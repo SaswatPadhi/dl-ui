@@ -9,8 +9,8 @@ from __future__ import annotations
 import threading
 from functools import lru_cache
 
-# gallery-dl categories that match almost anything or need a prefix; we handle
-# those cases ourselves (direct links go to curl).
+# gallery-dl categories that match almost anything or need a URL prefix. These
+# cases are handled by dl-ui's own rules instead (direct links go to curl).
 _GDL_IGNORED = frozenset({"directlink", "generic", "ytdl", "recursive", "noop", "test", "oauth"})
 
 # gallery-dl loads extractor modules lazily from one shared iterator, so two

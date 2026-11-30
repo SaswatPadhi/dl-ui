@@ -1,83 +1,163 @@
 # dl-ui
 
-A small self-hosted web UI that queues downloads for **yt-dlp**, **gallery-dl** and **curl**. Downloads can go through saved **proxy profiles** (SOCKS5/SOCKS5h/HTTP, including proxies on the Docker host). It runs unattended in Docker; paste a link from your phone and it downloads on the server.
+[![CI](https://github.com/SaswatPadhi/dl-ui/actions/workflows/ci.yml/badge.svg)](https://github.com/SaswatPadhi/dl-ui/actions/workflows/ci.yml)
+[![Docker](https://github.com/SaswatPadhi/dl-ui/actions/workflows/docker.yml/badge.svg)](https://github.com/SaswatPadhi/dl-ui/actions/workflows/docker.yml)
 
-- **Auto mode** picks the tool for each link: direct files go to curl, video sites to yt-dlp, galleries to gallery-dl. It uses the tools' own URL matchers, offline.
-- **One page, few taps.** Essential options are visible with sensible defaults, and the form remembers your last choices. A live queue shows progress, speed and ETA, with cancel, retry (with another tool or proxy) and logs.
-- **Proxy profiles** work with every tool, and **Test** shows your exit IP.
-- **A durable queue** (SQLite): interrupted downloads resume after a restart.
-- **Modular:** a downloader is one Python file; the UI is generated from its option specs.
+A small, self-hosted web UI that queues downloads for [yt-dlp], [gallery-dl] and [curl], and can route each download through a saved proxy profile. It runs unattended in Docker, works behind a reverse proxy (including under a subpath), and is comfortable to use from a phone.
 
-Status: early, but working. Progress is tracked in [docs/GOALS.md](docs/GOALS.md) and the design in [docs/PLAN.md](docs/PLAN.md).
+![The add form with detected tools, next to a live download queue](docs/screenshots/overview.png)
 
-## Run it with Docker
+## Features
 
-```sh
-mkdir dl-ui && cd dl-ui
-curl -fsSLO https://raw.githubusercontent.com/SaswatPadhi/dl-ui/main/compose.yaml
-# edit the volumes (where downloads go) and PUID/PGID
-docker compose up -d
+- **Automatic tool selection.** Direct file links go to curl, video and audio sites to yt-dlp, and galleries to gallery-dl. The choice is made offline by each tool's own URL matchers, and you can always override it.
+- **Proxy profiles.** Save SOCKS5h, SOCKS5 or HTTP(S) proxies, including ones running on the Docker host, and choose one per download.
+  - **Test** shows the exit IP.
+  - Proxy environment variables are ignored, so the chosen profile always decides the route.
+- **Few taps.** Essential options appear inline with sensible defaults; advanced ones are one tap away. The form remembers your last choices.
+- **Live queue.** Progress, speed and ETA stream over Server-Sent Events. You can cancel, retry with another tool or proxy, and read logs without leaving the page.
+- **Durable.** Jobs are stored in SQLite, and downloads interrupted by a restart resume automatically.
+- **Secure by default.**
+  - Sign-in for the web UI and revocable API tokens for scripts.
+  - Protection against cross-site requests.
+  - Runs unprivileged.
+- **Extensible.** A downloader is a single Python class, and its option specs drive both validation and the UI.
+
+<p align="center">
+  <img src="docs/screenshots/mobile.png" alt="The queue on a phone, in dark mode" width="280">
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/settings.png" alt="Settings: proxy profiles with a successful test, and API tokens" width="480">
+</p>
+
+## Quick start
+
+```yaml
+services:
+  dl-ui:
+    image: ghcr.io/saswatpadhi/dl-ui:latest
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      DOCKER_UID: 1000          # owner of downloaded files (`id -u`)
+      DOCKER_GID: 1000          # (`id -g`)
+      DLUI_PASSWORD: change-me
+    volumes:
+      - ./config:/config
+      - /path/to/downloads:/downloads
 ```
 
-Then open `http://<server>:8080`. The image (`ghcr.io/saswatpadhi/dl-ui`, amd64 + arm64) bundles yt-dlp, gallery-dl, curl, ffmpeg and Deno, which yt-dlp needs for YouTube. It's rebuilt automatically when yt-dlp or gallery-dl publish a release; update with `docker compose pull && docker compose up -d`.
+Start it with `docker compose up -d`, open `http://<host>:8080`, and sign in as `admin`.
 
-| Setting | Default | |
+The image is built on [padhihomelab/alpine-base] for `linux/amd64` and `linux/arm64`. It bundles yt-dlp, gallery-dl, curl, FFmpeg and Deno, which yt-dlp uses for YouTube. New images are published automatically when yt-dlp or gallery-dl release; update with `docker compose pull && docker compose up -d`.
+
+## Configuration
+
+| Variable | Default | Description |
 |---|---|---|
-| `PUID` / `PGID` / `UMASK` | `1000` / `1000` / `022` | owner and mode of downloaded files |
-| `DLUI_PASSWORD` | — | set to require HTTP Basic auth (any username) |
-| `DLUI_ALLOWED_HOSTS` | — | host names you reach it by, beyond IPs, single-label and `.lan`/`.local`/`.home.arpa`/`.internal` names (DNS-rebinding guard) |
-| `DLUI_MAX_CONCURRENT` | `2` | parallel downloads |
-| `DLUI_MIN_FREE_GB` | `2` | pause the queue below this much free space |
-| `DLUI_PROXY_TEST_URL` | `https://api.ipify.org` | what proxy **Test** fetches |
+| `DLUI_PASSWORD` | — | Password for signing in. Required unless `DLUI_AUTH=none`. |
+| `DLUI_PASSWORD_FILE` | — | Read the password from a file instead, e.g. a Docker secret. |
+| `DLUI_USERNAME` | `admin` | Username for signing in. |
+| `DLUI_AUTH` | `password` | Set to `none` to turn authentication off, e.g. behind a proxy that already authenticates users. |
+| `DLUI_SESSION_DAYS` | `30` | How long a sign-in lasts. |
+| `DLUI_BASE_PATH` | — | URL prefix when served under a subpath, e.g. `/dl-ui`. |
+| `DLUI_TRUSTED_PROXIES` | private networks | Reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` headers are trusted (comma-separated IPs or CIDRs). |
+| `DLUI_ALLOWED_HOSTS` | — | With `DLUI_AUTH=none` only: host names to accept besides IPs and local names (comma-separated, `*.example.com` allowed). |
+| `DLUI_MAX_CONCURRENT` | `2` | Number of downloads that run at the same time. |
+| `DLUI_MIN_FREE_GB` | `2` | Pause the queue when free space in `/downloads` drops below this. |
+| `DLUI_PROXY_TEST_URL` | `https://api.ipify.org` | Fetched by the **Test** button of a proxy profile. |
+| `DOCKER_UID` / `DOCKER_GID` | `12345` / `23456` | User and group that run dl-ui and own its files (see [padhihomelab/alpine-base]). |
+| `UMASK` | `022` | Permissions of new files. |
+| `TZ` | `UTC` | Time zone. |
 
 **Volumes**
-- `/downloads` is one shared tree:
-  - gallery-dl keeps its own layout (`twitter/<user>/…`).
-  - yt-dlp uses `<site>/<uploader>/<title> [<id>].<ext>`.
-  - curl uses `<host>/<file>`.
-- `/config` holds the database, logs and caches, plus optional files you can drop in:
-  - `cookies/*.txt` (Netscape format), selectable per download
-  - `yt-dlp/config`, `gallery-dl/config.json` and `curl/curlrc` for options the UI doesn't expose
 
-It's meant for a private network (LAN or VPN). Don't expose it to the internet.
+- `/downloads` is one shared tree:
+  - gallery-dl keeps its own layout, e.g. `twitter/<user>/…`.
+  - yt-dlp saves to `<site>/<uploader>/<title> [<id>].<ext>`.
+  - curl saves to `<host>/<file>`.
+- `/config` holds the database, logs and caches. You can also add:
+  - `cookies/*.txt` cookie files (Netscape format), selectable per download;
+  - `yt-dlp/config`, `gallery-dl/config.json` and `curl/curlrc` for tool options the UI doesn't expose.
+
+## Behind a reverse proxy
+
+dl-ui can be served at the root of a host, or under a subpath such as `https://example.com/dl-ui/`. For a subpath, set `DLUI_BASE_PATH=/dl-ui`. The reverse proxy may either keep or strip the prefix.
+
+**Caddy**
+
+```caddyfile
+example.com {
+	@dlui path /dl-ui /dl-ui/*
+	handle @dlui {
+		reverse_proxy dl-ui:8080
+	}
+}
+```
+
+**nginx**
+
+```nginx
+location /dl-ui/ {
+    proxy_pass http://dl-ui:8080;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+**Live updates.** These use Server-Sent Events. dl-ui sends `X-Accel-Buffering: no`, so nginx streams them without extra configuration.
+
+**Forwarded headers.** Client addresses and protocols are trusted from private networks by default, which covers reverse proxies running in Docker. They are used for sign-in throttling and secure cookies.
 
 ## Proxy profiles
 
-Add profiles in **Settings** (gear icon), then pick one per download under **Via**. The profile marked default is pre-selected, and **Direct** means no proxy.
+Add profiles under **Settings** (the gear icon), then choose one per download under **Via**. The default profile is pre-selected; **Direct** means no proxy.
 
-- Use `socks5h://host:port` so the proxy resolves host names too (no DNS leaks). `socks5://`, `http://` and `https://` work too, with optional `user:pass@`.
-- **A proxy on the Docker host:** use `socks5h://host.docker.internal:1080`. The compose file maps that name, but the proxy must listen on the Docker bridge, e.g. `ssh -N -D 172.17.0.1:1080 you@vps`. A proxy bound only to `127.0.0.1` isn't reachable from the container. In that case use `network_mode: host` and `socks5h://127.0.0.1:1080`.
-- The chosen profile is passed to each tool's own proxy flag, and proxy environment variables are ignored, so the profile always decides the route. yt-dlp's ffmpeg-based modes, such as live streams, can't use SOCKS and fail instead of bypassing the proxy.
+- **Use `socks5h://host:port`** so that the proxy also resolves host names, and DNS lookups don't leak. `socks5://`, `http://` and `https://` proxies work too, with optional `user:password@` credentials.
+- **A proxy on the Docker host.** Add `extra_hosts: ["host.docker.internal:host-gateway"]` to the service and use `socks5h://host.docker.internal:1080`.
+  - The proxy must listen on the Docker bridge, e.g. `ssh -N -D 172.17.0.1:1080 user@server`.
+  - A proxy that listens only on `127.0.0.1` isn't reachable from the container. In that case, run the container with `network_mode: host` and use `socks5h://127.0.0.1:1080`.
+- **yt-dlp's FFmpeg-based downloads can't use SOCKS proxies.** This covers live streams and some segmented formats. Rather than bypass the proxy, these downloads fail.
 
 ## API
 
-Everything the UI does goes through a small JSON API (interactive docs at `/docs`). For example, to queue from a script or an iOS Shortcut:
+Everything the UI does goes through a JSON API. Interactive documentation is served at `/docs` once you are signed in. Scripts authenticate with an API token, created under **Settings → API tokens**:
 
 ```sh
-curl -H 'Content-Type: application/json' \
-  -d '{"url": "https://www.youtube.com/watch?v=…", "proxy": "home-ssh", "options": {"ytdlp": {"quality": "720"}}}' \
-  http://dl-ui.lan:8080/api/jobs
+curl -H "Authorization: Bearer $DLUI_TOKEN" \
+     -H 'Content-Type: application/json' \
+     -d '{"url": "https://www.youtube.com/watch?v=…", "proxy": "home-ssh"}' \
+     https://example.com/dl-ui/api/jobs
 ```
 
-`tool` defaults to `auto` and `proxy` to the default profile. `options` is keyed by tool (`ytdlp`, `gallerydl`, `curl`); `GET /api/tools` lists every option.
+`tool` defaults to `auto`, and `proxy` to the default profile. `options` are keyed by tool (`ytdlp`, `gallerydl`, `curl`), and `GET /api/tools` lists every option.
 
 ## Development
 
-You need [uv](https://docs.astral.sh/uv/) and `curl`.
+You need [uv] and curl.
 
 ```sh
 uv sync
-DLUI_CONFIG_DIR=data/config DLUI_DOWNLOAD_DIR=data/downloads uv run dlui
-# open http://localhost:8080
+DLUI_AUTH=none DLUI_CONFIG_DIR=data/config DLUI_DOWNLOAD_DIR=data/downloads uv run dlui
+# then open http://localhost:8080
 
-uv run pytest     # unit + integration tests; no internet needed
+uv run pytest                                      # unit and integration tests, offline
 uv run ruff check . && uv run ruff format --check .
+uv run --with playwright python scripts/screenshots.py   # regenerate the screenshots (uses Google Chrome)
 ```
 
-The integration tests run the real yt-dlp, gallery-dl and curl against a local file server, through a local SOCKS5 proxy that alone can resolve the test host. A download only succeeds if the tool really used the proxy.
+**Integration tests.** These run the real yt-dlp, gallery-dl and curl against a local file server, through a local SOCKS5 proxy. The test host name can only be resolved by the proxy, so a download only succeeds when a tool genuinely uses it.
 
-**Adding a downloader:** subclass `dlui.downloaders.Downloader` (see `src/dlui/downloaders/curl.py`) and register it in `registry.py`. Or ship it in your own package under the `dlui.downloaders` entry-point group.
+**Adding a downloader.** Subclass `dlui.downloaders.Downloader` (see `src/dlui/downloaders/curl.py` for a compact example) and register it in `registry.py`. Alternatively, ship it as a separate package that exposes the class under the `dlui.downloaders` entry-point group.
+
+The design is described in [docs/PLAN.md](docs/PLAN.md); progress and ideas are tracked in [docs/GOALS.md](docs/GOALS.md).
 
 ## License
 
-MIT
+[MIT](LICENSE)
+
+[curl]: https://curl.se
+[gallery-dl]: https://github.com/mikf/gallery-dl
+[padhihomelab/alpine-base]: https://github.com/padhi-homelab/docker_alpine-base
+[uv]: https://docs.astral.sh/uv/
+[yt-dlp]: https://github.com/yt-dlp/yt-dlp

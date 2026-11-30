@@ -1,31 +1,31 @@
-# dl-ui — Implementation Plan
+# dl-ui — Design
 
-*v2 · 2026-11-30 · This is the design reference. The live checklist and brainstorm list is [GOALS.md](GOALS.md).*
+*v3 · 2026-11-30 · This document describes how dl-ui works. Progress and ideas are tracked in [GOALS.md](GOALS.md).*
 
-A small self-hosted web app that queues downloads through **yt-dlp**, **gallery-dl** or plain **curl**, optionally through a saved **proxy profile**. It runs unattended in Docker on a home server that's reached over WireGuard, so downloads can be queued from a phone, a browser or a script.
+dl-ui is a small self-hosted web app that queues downloads for **yt-dlp**, **gallery-dl** and **curl**, optionally through a saved **proxy profile**. It runs unattended in Docker, directly or behind a reverse proxy (also under a subpath), and is designed to be used from a phone as much as from a desktop browser.
 
 ---
 
 ## 1. Goals and principles
 
 **Goals**
-- Paste URLs, pick a tool (or **Auto**) and a proxy profile, then watch a live queue.
-- A durable queue that survives restarts; interrupted jobs resume.
-- **Every tool can run through a proxy.** Proxy profiles (SOCKS5, SOCKS5h, HTTP, including services on the Docker host) are saved once and picked per job.
-- One Docker image (amd64 + arm64) with everything bundled.
-- Modular: a downloader is one Python file, and the UI picks it up automatically.
+- Paste links, pick a tool (or let dl-ui choose) and a proxy profile, then follow a live queue.
+- A durable queue: it survives restarts, and interrupted jobs resume.
+- **Every tool can run through a proxy.** Proxy profiles (SOCKS5h, SOCKS5, HTTP(S), including services on the Docker host) are saved once and chosen per job.
+- Secure by default: sign-in for the UI, revocable tokens for scripts.
+- One Docker image (amd64 and arm64) with every tool bundled.
+- Modular: a downloader is one Python class, and the UI is generated from its option specs.
 
 **UI principles**
 - No pagination, and as little scrolling and tapping as possible.
-- Essential options are visible up front with sensible defaults. Only exceptions take a tap: advanced options, logs, and managing proxy profiles.
-- The form remembers your last choices, so a repeat download is one paste and one tap.
+- Essential options are visible with sensible defaults. Only exceptions take a tap: advanced options, logs, and settings.
+- The form remembers the last choices, so a repeat download is one paste and one tap.
 
-**Non-goals (v1)**
-- Multiple user accounts.
-- A media library or player (leave that to Jellyfin/Plex).
-- Redis, Celery or separate worker containers.
-- Passing arbitrary CLI flags from the web UI (§13).
-- Exposure to the public internet. It's reached over WireGuard.
+**Non-goals**
+- Multiple user accounts or roles.
+- A media library or player (that's Jellyfin's or Plex's job).
+- External brokers (Redis, Celery) or separate worker containers.
+- Passing arbitrary command-line flags from the web UI (§13).
 
 ---
 
@@ -33,41 +33,43 @@ A small self-hosted web app that queues downloads through **yt-dlp**, **gallery-
 
 | Area | Choice |
 |---|---|
-| Backend | Python + FastAPI (uvicorn). The image runs Python 3.14; the code supports ≥ 3.11 |
-| Queue | SQLite (WAL) + in-process asyncio worker pool |
+| Backend | Python and FastAPI (uvicorn). The image runs Python 3.14; the code supports 3.11+ |
+| Queue | SQLite (WAL) and an in-process asyncio worker pool |
 | Running tools | One subprocess per job, never in-process |
-| Live updates | Server-Sent Events (FastAPI's built-in `EventSourceResponse`) |
-| Frontend | Bootstrap 5.3 + vanilla JS modules, no build step |
-| Proxies | Named profiles, chosen per job, mapped to each tool's own proxy flag |
-| Access | WireGuard only. A built-in password is optional and off by default |
+| Live updates | Server-Sent Events (FastAPI's `EventSourceResponse`) |
+| Frontend | Bootstrap 5.3 and plain ES modules, no build step |
+| Proxies | Named profiles, chosen per job, mapped to each tool's own proxy option |
+| Authentication | Sign-in with a session cookie for the UI; Bearer API tokens for scripts |
+| Reverse proxies | Root or subpath (`DLUI_BASE_PATH`); trusted `X-Forwarded-*` headers |
 | Files | One shared `/downloads` tree; gallery-dl keeps its own layout |
-| Packaging | uv + multi-stage Dockerfile; GHCR, multi-arch, auto-refresh |
-| Workflow | Commit straight to `main`; GOALS.md tracks progress |
+| Image | `padhihomelab/alpine-base` (Alpine 3.24, tini, su-exec), multi-arch, on GHCR |
+| Workflow | Commits go to `main`; GOALS.md tracks progress |
 
 ---
 
-## 3. Why Python for the backend
+## 3. Why Python
 
-- **The downloaders are Python.** The image needs a Python runtime whatever the backend is written in, so a Python backend means one runtime, one dependency manager and one set of updates.
-- **Reuse their URL matchers.** Auto mode asks yt-dlp's and gallery-dl's own extractor registries whether they support a URL. This is fast and offline: about 1 ms per URL once warmed up.
+- **The downloaders are Python.** The image needs a Python runtime regardless, so a Python backend means one runtime, one dependency manager and one set of updates.
+- **Their URL matchers can be reused.** Automatic tool selection asks yt-dlp's and gallery-dl's own extractor registries whether they support a link: offline, about a millisecond per link once warm.
 - **asyncio fits the workload.** The server mostly waits on subprocesses and streams their output.
-- **FastAPI** gives typed validation, API docs at `/docs` (handy for shortcuts) and built-in SSE.
-- **Go** would give a smaller binary, but that advantage disappears in an image that already carries Python, ffmpeg and Deno. **Node** would add a second runtime for no gain.
+- **FastAPI** provides typed validation, interactive API documentation and Server-Sent Events.
+- **Go** would give a smaller binary, but the image carries Python, FFmpeg and Deno anyway. **Node** would add a second runtime for no gain.
 
 ---
 
 ## 4. Architecture
 
 ```
- Phone / browser / script
-          │  WireGuard
+ Browser / phone / script
+          │  HTTP(S), optionally via a reverse proxy
           ▼
 ┌─ dl-ui container ─────────────┐
 │ FastAPI (uvicorn, 1 process)  │
-│  ├ Static UI (Bootstrap)      │
+│  ├ Web UI (static files)      │
 │  ├ REST API    /api/...       │
 │  └ SSE stream  /api/events    │
-│ SQLite: jobs, proxy profiles  │
+│ SQLite: jobs, proxy profiles, │
+│   sessions, API tokens        │
 │ Queue + worker pool (N slots) │
 │  └ one subprocess per job:    │
 │    yt-dlp | gallery-dl | curl │
@@ -76,102 +78,85 @@ A small self-hosted web app that queues downloads through **yt-dlp**, **gallery-
      /config   │   /downloads
 ```
 
-- **One process, one container.** The web server and the workers share one asyncio event loop. uvicorn runs with one worker process, because the queue lives in-process.
+- **One process, one container.** The web server and the workers share one asyncio event loop; uvicorn runs a single worker process because the queue lives in-process.
 - **One subprocess per job**, in its own process group:
-  - A hung or crashing tool can't take the server down.
-  - Cancel kills the whole group, including ffmpeg children.
-  - The tools upgrade without code changes, because their CLI is the contract.
-- **Two volumes.** `/config` holds the database, logs, cookies and per-tool config. `/downloads` holds the files.
+  - A hung or crashing tool cannot take the server down.
+  - Cancelling stops the whole group, including FFmpeg children.
+  - Tools can be upgraded independently; their command line is the contract.
+- **Two volumes.** `/config` holds the database, logs, caches, cookies and tool configuration; `/downloads` holds the files.
 
 **Job lifecycle:** `queued → running → completed | failed | cancelled`
-- **Retry** re-queues a job, optionally with another tool or proxy profile.
-- **Restart recovery:** on startup, jobs still marked `running` go back to `queued`.
+- **Retry** re-queues a finished job, optionally with another tool or proxy profile.
+- **Restart recovery:** jobs still marked `running` at startup return to `queued`.
   - yt-dlp continues `.part` files.
   - gallery-dl skips files it already has.
-  - curl resumes when the filename is known.
+  - curl resumes when the file name is known.
 
 ---
 
 ## 5. Downloader plugins
 
-Each tool is a class in `src/dlui/downloaders/`. The queue, API and UI only talk to this interface:
+Each tool is a class in `src/dlui/downloaders/`. The queue, the API and the UI only use this interface:
 
 ```python
 class Downloader:
     id = "ytdlp"
     name = "yt-dlp"
-    options: list[OptionSpec]
+    options: tuple[OptionSpec, ...]
 
     def score(self, url) -> int: ...
-        # 0 = can't handle; Auto picks the max
-    def build_command(self, job, ctx) -> list[str]: ...
-        # argv, never a shell string;
-        # ctx carries paths + the proxy profile
-    def parse_line(self, line, stream, state): ...
-        # tool output -> progress/title/files
-    def finish(self, returncode, state) -> Outcome: ...
+        # 0 = can't handle; the highest score wins
+    def build_command(self, url, options, ctx) -> list[str]: ...
+        # argv (never a shell string); ctx holds
+        # paths, cookies and the proxy profile
+    def parse_line(self, line, stream, state, ctx): ...
+        # output -> progress, title, files;
+        # True keeps a line out of the log
+    def finish(self, returncode, state, ctx) -> Outcome: ...
 ```
 
-`OptionSpec` is declarative: `key`, `label`, `type` (`bool | select | text | int`), `default`, `choices`, `help`, `advanced`, `show_if`.
-- The UI renders option controls from `GET /api/tools`. Essentials are inline; `advanced` ones sit behind one "More" tap.
-- The server validates submitted options against the same spec.
-- **A new tool (aria2c, spotdl…) is one file plus one registry line, with no frontend changes.**
+`OptionSpec` is declarative: key, label, type (`bool`, `select`, `text`, `int`), default, choices, help, `advanced` and `show_if`.
+- The UI renders the option controls from `GET /api/tools`. Essential options are inline; advanced ones are behind **More**.
+- The server validates submitted options against the same specs.
+- A new tool is one class registered in `registry.py`, or a separate package exposing it under the `dlui.downloaders` entry-point group.
 
-### 5.1 Auto mode
-Resolved at enqueue time, stored on the job, shown as a badge, and changeable on retry. The add form also shows each URL's detected tool live as you paste.
-1. **Direct file URLs** go to **curl**: `.zip`, `.iso`, `.pdf`, `.jpg`, `.mp4` and so on.
-2. **Video/audio platforms** go to **yt-dlp**: YouTube, Vimeo, Twitch, TikTok, SoundCloud, …
-3. **Sites with a gallery-dl extractor** go to **gallery-dl**: X/Twitter, Instagram, Reddit, Pixiv, Bluesky, boorus, …
+### 5.1 Automatic tool selection
+The tool is resolved when a job is queued, stored with it, shown as a badge, and can be changed on retry. The form also shows the detected tools while you paste.
+1. **Direct file links** (`.zip`, `.iso`, `.pdf`, `.jpg`, `.mp4`, …) go to **curl**.
+2. **Video and audio platforms** (YouTube, Vimeo, Twitch, TikTok, SoundCloud, …) go to **yt-dlp**.
+3. **Sites with a gallery-dl extractor** (X, Instagram, Reddit, Pixiv, Bluesky, Flickr, boorus, …) go to **gallery-dl**.
 4. **Sites with a yt-dlp extractor** go to **yt-dlp**.
 5. **Anything else** goes to **yt-dlp**, whose generic extractor finds embedded media.
 
-Later, per-domain rules can override this (GOALS.md → Ideas).
-
 ### 5.2 yt-dlp
-- **Install:** `yt-dlp[default,curl-cffi]`, plus Deno and ffmpeg in the image. The `default` extra includes `yt-dlp-ejs`, needed for YouTube with Deno.
-- **Config:** `--ignore-config`, plus `--config-locations /config/yt-dlp/config` if that file exists. So only that file applies.
-- **Progress:** `--newline --progress-template "download:[dlui] %(progress.{…})j %(info.{…})j"` prints one JSON line per update. This was verified locally.
-- **Final paths:** `--print-to-file after_move:filepath <job dir>/files.txt`. Verified: it doesn't quiet the normal log output.
-- **Layout:** `-P /downloads -o "<site>/%(uploader,channel|Unknown)s/%(title)s [%(id)s].%(ext)s"`.
-  - `<site>` is yt-dlp's extractor name, lowercased: `youtube`, `vimeo`, `tiktok`, …
-  - This lines up with gallery-dl's `twitter/…` and `instagram/…` folders.
-- **Essential options:**
-  - Quality: Best, 2160p, 1440p, **1080p**, 720p, 480p, or Audio.
-  - Format: **mp4**, mkv or webm; for audio, **m4a**, mp3 or opus.
-  - Full playlist: off.
-  - Subtitles: off.
-- **Advanced options:** embed metadata and thumbnail (on), SponsorBlock removal (off), download archive (off).
+- **Dependencies:** `yt-dlp[default,curl-cffi]`, plus Deno and FFmpeg in the image. The `default` extra includes `yt-dlp-ejs`, which yt-dlp needs together with Deno for YouTube.
+- **Configuration:** `--ignore-config`, plus `--config-locations /config/yt-dlp/config` when that file exists.
+- **Progress:** `--newline --progress-template "download:[dlui] %(progress.{…})j %(info.{…})j"` prints one JSON line per update, rate-limited with `--progress-delta`.
+- **Final paths:** `--print-to-file after_move:filepath <job dir>/files.txt`.
+- **Layout:** `-P /downloads -o "<site>/%(uploader,channel|Unknown)s/%(title)s [%(id)s].%(ext)s"`. `<site>` is the extractor name in lower case, matching gallery-dl's folders.
+- **Essential options:** quality (Best, 2160p, 1440p, 1080p, 720p, 480p or audio only), format, full playlist, subtitles.
+- **Advanced options:** subtitle languages, embedded metadata and thumbnail, SponsorBlock, download archive, speed limit.
 
 ### 5.3 gallery-dl
-- **Config:** `--config-ignore`, plus `-c /config/gallery-dl/config.json` if it exists.
-- **Layout:** `-d /downloads`, then gallery-dl's own structure, e.g. `/downloads/twitter/<user>/…`.
-- **Output (verified):** one path per downloaded file, and `# <path>` for skipped ones. Progress is therefore a file counter.
-- **Exit codes are bit flags.** For example, 4 = HTTP error and 64 = unsupported URL. Errors arrive on stderr as `[category][level] message`.
-- **Essential option:** Range (e.g. `1-50`).
-- **Advanced options:** images only, download archive.
+- **Configuration:** `--config-ignore`, plus `-c /config/gallery-dl/config.json` when it exists.
+- **Layout:** `-d /downloads`, then gallery-dl's own structure (e.g. `twitter/<user>/…`).
+- **Output:** one path per downloaded file, and `# <path>` for skipped ones. Progress is therefore a file count.
+- **Errors:** the exit status is a bit field (4 = HTTP error, 64 = unsupported URL, …); messages arrive on stderr as `[category][level] message`.
+- **Options:** range (essential); images only and download archive (advanced).
 
 ### 5.4 curl
-- **Command:** `curl -q --fail --location --proto =http,https --proto-redir =http,https --retry 3 --create-dirs --output-dir /downloads/<host> …`
-- **Filename:**
-  - If given: `-o NAME -C -`, which resumes.
-  - Otherwise: `-O -J`. curl refuses `-J` with `--continue-at`, so these restart from zero on retry.
-- **Progress:** curl's meter on stderr: 12 columns, `\r`-separated, sizes like `585k`. Verified.
-- **Result:** `--write-out '%{json}'` reports `filename_effective`, `http_code` and `size_download`.
-- **Essential option:** Filename.
-- **Advanced options:** max speed, Referer, User-Agent.
+- **Command:** `curl -q --fail --location --proto =http,https --proto-redir =http,https --retry 3 --create-dirs --output-dir /downloads/<host> …`, plus `-K /config/curl/curlrc` when that file exists.
+- **File names:**
+  - A known name (given, or taken from a file-like URL) uses `-o NAME -C -`, which resumes.
+  - Otherwise `-O -J --no-clobber` lets the server choose. curl cannot combine `-J` with resuming, so these downloads restart on retry.
+- **Progress:** curl's progress meter on stderr (`\r`-separated); `--write-out '%{json}'` reports the final file, size and HTTP status.
+- **Options:** file name (essential); speed limit, Referer and User-Agent (advanced).
 
 ---
 
 ## 6. Proxy profiles
 
-**What a profile is**
-- A **name** plus a **URL**: `socks5h://`, `socks5://`, `http://` or `https://`, with optional `user:pass@`.
-- A built-in **Direct** profile (no proxy) always exists. Any one profile can be the default.
-- Each job picks a profile in the add form (**Via**). The job card shows it, and Retry can switch it.
-- Profiles are managed in Settings: add, edit, delete and set default.
-- **Test** fetches your exit IP through the profile and reports it with the latency.
-
-**How each tool gets it** (all verified through a local SOCKS5 server)
+A profile is a **name** and a **URL** (`socks5h://`, `socks5://`, `http://` or `https://`, with optional credentials). The built-in **Direct** profile means no proxy, and any profile can be the default. Profiles are managed in Settings; **Test** fetches the exit IP through a profile and reports it with the latency.
 
 | Tool | With a profile | Direct |
 |---|---|---|
@@ -179,272 +164,187 @@ Later, per-domain rules can override this (GOALS.md → Ideas).
 | gallery-dl | `--proxy URL` (PySocks bundled) | `-o proxy=null` |
 | curl | `--proxy URL` | `--noproxy '*'` |
 
-- **The profile is the only source of truth.** The runner strips `HTTP(S)_PROXY`, `ALL_PROXY` and `NO_PROXY` from every child process's environment. An explicit job profile also overrides any proxy set in the tools' own config files.
-- **gallery-dl passes its proxy on** when it hands videos to yt-dlp.
-- **ffmpeg can't use SOCKS.** yt-dlp falls back to ffmpeg for some streams: live streams and section downloads. So with a SOCKS profile, dl-ui adds `--downloader dash,m3u8:native` to keep HLS/DASH on yt-dlp's own proxy-aware downloader. The remaining ffmpeg cases fail rather than bypass the proxy.
-
-**socks5h vs socks5**
-- `socks5h://`: the proxy resolves hostnames. There's no DNS leak, and it can reach names only the proxy knows. This is the suggested default in the editor.
-- `socks5://`: hostnames are resolved locally first.
-
-**Reaching a proxy on the Docker host**
-- **Bridge networking (default):** compose maps `host.docker.internal` to the host with `extra_hosts: ["host.docker.internal:host-gateway"]`. The profile URL is then e.g. `socks5h://host.docker.internal:1080`.
-  - The host service must listen on an address the container can reach, such as the Docker bridge IP or `0.0.0.0` with a firewall. **A service bound only to `127.0.0.1` is not reachable this way.**
-  - Example: `ssh -D 172.17.0.1:1080 you@vps`.
-- **Host networking:** set `network_mode: host`. Then `socks5h://127.0.0.1:1080` works as-is. The UI listens directly on the host's port 8080, and the `ports:` section isn't used.
-
-**Credentials**
-- Stored in SQLite under `/config`, which is mode 0700.
-- The API never returns passwords, and logs redact them.
-- They're passed as command-line arguments, so `ps` inside the container can see them. That's acceptable on a single-user box. A later step can move them into per-job 0600 config files; all three tools support config files.
+- **The profile is authoritative.** `HTTP(S)_PROXY`, `ALL_PROXY` and `NO_PROXY` are removed from every child process's environment, and an explicit profile overrides proxies set in the tools' configuration files.
+- **gallery-dl passes the proxy on** when it hands videos to yt-dlp.
+- **FFmpeg cannot use SOCKS proxies.** With a SOCKS profile, dl-ui adds `--downloader dash,m3u8:native` so that HLS and DASH stay on yt-dlp's own downloader. The remaining FFmpeg-only cases (e.g. live streams) fail rather than bypass the proxy.
+- **socks5h** lets the proxy resolve host names (no DNS leaks, and names only the proxy knows still work); **socks5** resolves them locally.
+- **Proxies on the Docker host** are reached through `host.docker.internal` (mapped with `extra_hosts: host-gateway`). They must listen on the Docker bridge rather than only on `127.0.0.1`. Alternatively, run the container with `network_mode: host`.
+- **Credentials** are stored under `/config` (mode 0700) and are never returned by the API; logs redact them. They are passed on the command line, which is visible to `ps` inside the container; moving them to per-job configuration files is planned (GOALS.md).
 
 ---
 
-## 7. Data model (SQLite)
+## 7. Authentication
 
-**`jobs` table**
-- `id`, `url`
-- `requested_tool`, `tool`
-- `options` (JSON)
-- `proxy_id`: a profile id, or `direct`
-- `cookies`
-- `status`, `title`
-- `progress` (0–100, or null when indeterminate)
-- `stats` (JSON): bytes, total, speed, ETA, files, playlist item, stage
-- `files` (JSON, relative to `/downloads`)
-- `error`, `exit_code`, `attempts`, `priority`
-- `created_at`, `started_at`, `finished_at`
-
-**Other tables**
-- **`proxies`:** `id`, `name` (unique), `url`, timestamps.
-- **`settings`:** key/value, e.g. `default_proxy`.
-
-**Storage notes**
-- Logs are files (`/config/logs/<id>.log`), deleted with their job; orphans are cleaned up at startup.
-- Migrations use `PRAGMA user_version` plus ordered SQL. There's no ORM.
+- **Credentials:** `DLUI_USERNAME` (default `admin`) and `DLUI_PASSWORD` or `DLUI_PASSWORD_FILE`. dl-ui refuses to start without a password unless `DLUI_AUTH=none`, which is meant for deployments behind an authenticating proxy.
+- **Web UI:** the sign-in page posts to `/api/auth/login` and receives a session cookie (`HttpOnly`, `SameSite=Lax`, `Secure` over HTTPS, scoped to the base path).
+  - Sessions are stored server-side (hashed) and last `DLUI_SESSION_DAYS`, renewed while in use.
+  - Signing out deletes the session.
+- **Scripts:** API tokens (`Authorization: Bearer dlui_…`) are created and revoked in Settings, shown once, and stored as SHA-256 hashes. A token cannot create or list tokens, so a leaked token cannot mint new ones.
+- **Throttling:** ten failed sign-ins from one client within fifteen minutes block further attempts from that client until the oldest of them is fifteen minutes old. Behind a trusted proxy, the client address comes from `X-Forwarded-For`.
+- **Public paths:** the static UI files, `/api/health`, and the sign-in endpoints. Everything else under `/api`, and the API documentation, requires a session or a token.
 
 ---
 
-## 8. Queue and runner
+## 8. Reverse proxies and subpaths
 
-- **Concurrency:** `DLUI_MAX_CONCURRENT` slots, default 2.
-- **Claiming:** each worker atomically claims the next queued job (`UPDATE … RETURNING`). New jobs wake workers through an event, with no polling.
+- **Base path.** With `DLUI_BASE_PATH=/dl-ui`, a small ASGI middleware (`dlui.app.BasePath`) accepts requests with the prefix (`/dl-ui/api/…`, when the proxy keeps it) and without it (`/api/…`, when the proxy strips it). Both are normalized to the ASGI form, in which `root_path` names the prefix.
+  - uvicorn's own `root_path` setting is not used: it always prepends the prefix, which breaks proxies that keep it.
+  - `/dl-ui` redirects to `/dl-ui/`.
+- **Relative URLs.** The UI uses relative URLs only, and the page is served with `<base href="/dl-ui/">`, so scripts, API calls and the event stream all follow the prefix. The session cookie is scoped to it, and the API documentation points at it.
+- **Forwarded headers.** uvicorn honours `X-Forwarded-For` and `X-Forwarded-Proto` from `DLUI_TRUSTED_PROXIES` (private networks by default). They feed sign-in throttling and the cookie's `Secure` flag.
+- **Server-Sent Events** carry `X-Accel-Buffering: no`, so nginx doesn't buffer them, and a keep-alive comment every 15 seconds keeps idle streams open.
+
+---
+
+## 9. Data model (SQLite)
+
+| Table | Contents |
+|---|---|
+| `jobs` | URL, requested and resolved tool, options (JSON), proxy profile, cookies file, status, title, progress, stats (JSON: bytes, speed, ETA, files, playlist item, stage), files (JSON), error, exit code, attempts, timestamps |
+| `proxies` | id, unique name, URL, timestamps |
+| `settings` | key/value, e.g. `default_proxy` |
+| `sessions` | SHA-256 of the session id, created and expiry times, user agent |
+| `api_tokens` | id, name, SHA-256 of the token, display hint, created and last-used times |
+
+- Logs are files (`/config/logs/<id>.log`), deleted with their job; orphans are removed at startup.
+- Migrations are ordered SQL scripts tracked with `PRAGMA user_version`; there is no ORM.
+
+---
+
+## 10. Queue and runner
+
+- **Concurrency:** `DLUI_MAX_CONCURRENT` workers (default 2) claim jobs atomically (`UPDATE … RETURNING`). New jobs wake idle workers; there is no polling.
 - **Runner:**
-  - Runs `asyncio.create_subprocess_exec(..., start_new_session=True)`.
-  - Uses a scrubbed environment: no proxy variables, plus `PYTHONUNBUFFERED=1` and UTF-8 I/O.
-  - Reads stdout and stderr concurrently, splitting on `\n` and `\r`. Each line goes to the job log and to `parse_line`.
-- **Throttling:** at most 2 SSE updates/s per job, and at most one SQLite write every few seconds. The final state is always written.
-- **Cancel:** SIGTERM to the process group, a 10 s grace period, then SIGKILL. Partial files are kept for resuming.
-- **Pause/resume** applies to the whole queue.
-- **Disk guard:** below `DLUI_MIN_FREE_GB` free, the queue pauses itself and shows why.
+  - Starts the tool with `asyncio.create_subprocess_exec(..., start_new_session=True)`, in an environment without proxy variables and with unbuffered UTF-8 output.
+  - Reads stdout and stderr concurrently, splitting on `\n` and `\r`. Each line goes to the plugin's parser and, unless it is progress noise, to the job log (with credentials redacted).
+- **Updates:** at most two per second per job over SSE; progress is written to SQLite every five seconds, and the final state always.
+- **Cancel:** SIGTERM to the process group, then SIGKILL after 10 s. Partial files are kept so that a retry can resume.
+- **Pause and resume** apply to the whole queue.
+- **Storage guard:** the queue pauses itself, with the reason shown in the UI, when `/downloads` isn't writable or has less than `DLUI_MIN_FREE_GB` free.
+- **Shutdown:** running jobs are stopped and returned to the queue, to resume on the next start.
 
 ---
 
-## 9. HTTP API
+## 11. HTTP API
 
-Everything is under `/api`, JSON in and out. Interactive docs are at `/docs`.
+Everything is under `/api`, JSON in and out. Interactive documentation is at `/docs` (signed in).
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /tools` | tools, versions, option specs |
-| `POST /resolve` | `{urls}` → detected tool per URL (live badges) |
-| `POST /jobs` | `{urls, tool, options, proxy, cookies}` |
-| `GET /jobs` · `GET /jobs/{id}` | list and detail |
-| `GET /jobs/{id}/log?tail=500` | log text |
-| `POST /jobs/{id}/cancel` · `/retry` | retry takes optional `tool` / `proxy` |
-| `DELETE /jobs/{id}` · `POST /jobs/clear` | remove one / remove all finished |
-| `POST /queue/pause` · `/queue/resume` | |
-| `GET/POST /proxies`, `PUT/DELETE /proxies/{id}` | manage profiles (passwords masked) |
-| `POST /proxies/test` | test a saved or unsaved profile |
+| `GET /health` | health check (public) |
+| `GET /auth/status`, `POST /auth/login`, `POST /auth/logout` | sign-in (public) |
+| `GET/POST /auth/tokens`, `DELETE /auth/tokens/{id}` | API tokens (session only) |
+| `GET /state` | everything the UI needs, in one response |
+| `GET /tools` | tools, versions and option specs |
+| `POST /resolve` | `{urls}` → the tool that automatic selection would use |
+| `POST /jobs` | `{urls or url, tool, options, proxy, cookies}` |
+| `GET /jobs`, `GET /jobs/{id}`, `GET /jobs/{id}/log` | jobs and logs |
+| `POST /jobs/{id}/cancel`, `POST /jobs/{id}/retry` | retry accepts `tool`, `proxy` and `options` |
+| `DELETE /jobs/{id}`, `POST /jobs/clear` | remove one job, or all completed and cancelled ones |
+| `POST /queue/pause`, `POST /queue/resume` | |
+| `GET/POST /proxies`, `PUT/DELETE /proxies/{id}`, `POST /proxies/test` | proxy profiles (passwords masked) |
 | `PUT /settings` | e.g. `default_proxy` |
 | `GET /cookies` | cookie files in `/config/cookies` |
-| `GET /events` | SSE stream |
-| `GET /health` | healthcheck |
-
-`options` is keyed by tool id, e.g. `{"ytdlp": {"quality": "720"}}`, so one form can carry options for several detected tools.
-
-**Example** (any script, or an iOS Shortcut "Get contents of URL"):
-```sh
-curl -H 'Content-Type: application/json' \
-  -d '{"urls":["https://…"],"proxy":"home-ssh"}' \
-  http://dl-ui.lan:8080/api/jobs
-```
+| `GET /events` | Server-Sent Events: a `state` snapshot first, then `job`, `job_removed`, `queue` and `proxies` |
 
 ---
 
-## 10. Frontend
+## 12. Frontend
 
-- A single page of static files: **Bootstrap 5.3.9 + Bootstrap Icons, vendored** (no CDN).
-- Plain ES modules, no build step.
-- Stay on 5.3.x; Bootstrap 6 is still in alpha.
-
-**Layout:** two columns on desktop (form left, queue right); stacked on a phone.
-
-1. **Navbar:** app name, queue state with a pause/resume toggle, a settings gear (proxy profiles, tool versions) and a theme toggle.
-2. **Add form:** everything essential is visible; nothing is hidden behind a tap unless it's an exception.
-   - A URL box, one URL per line, with live "detected tool" chips.
-   - A tool picker: Auto · yt-dlp · gallery-dl · curl.
-   - **Via** (proxy profile), plus **Cookies** if any cookie files exist.
-   - One compact row of essential options per detected tool, pre-filled with defaults or your last choices. **More** reveals the advanced options.
-   - A **Queue** button.
-3. **Queue:** one list, no pagination and no filter tabs.
-   - Order: running, then queued, then finished (newest first).
-   - Compact cards: title, tool/proxy/status badges, a thin progress bar, a stats line, and the error for failed jobs.
-   - Icon buttons are always visible: cancel, retry (with a "retry with…" dropdown for tool/proxy), log, remove.
-   - A header shows the counts and has **Clear finished**.
-4. **Log modal** and **Settings modal**: the only screens that take a tap to reach.
+- **Assets:** static files with no build step, using Bootstrap 5.3.9 and Bootstrap Icons, vendored (no CDN).
+- **Layout:** two columns on desktop (form and queue), stacked on a phone.
+- **Add form:**
+  - A URL box that grows with its content, with the detected tools shown as chips.
+  - A tool picker, a proxy picker (**Via**), and a cookies picker when cookie files exist.
+  - The essential options of the detected tools, with **More** for advanced ones.
+- **Queue:** one list, ordered running, queued, then finished (newest first).
+  - Each card shows progress, speed, ETA, file counts and errors.
+  - Actions are always visible: cancel, retry (with another tool or proxy), log and remove.
+- **Settings:** proxy profiles, API tokens and tool versions.
+- **Sign-in screen:** shown whenever the API answers 401; the event stream reconnects after signing in.
 
 ---
 
-## 11. Configuration
+## 13. Security
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `DLUI_PORT` | `8080` | |
-| `DLUI_MAX_CONCURRENT` | `2` | parallel jobs |
-| `DLUI_PASSWORD` | — | set it to require HTTP Basic auth |
-| `DLUI_ALLOWED_HOSTS` | — | extra host names for the Host check (§13) |
-| `DLUI_MIN_FREE_GB` | `2` | disk guard |
-| `DLUI_PROXY_TEST_URL` | `https://api.ipify.org` | used by profile Test |
-| `PUID` / `PGID` / `UMASK` | `1000` / `1000` / `022` | file ownership |
-| `TZ` | `UTC` | |
-
-`/config` layout:
-```
-/config
-├── dlui.db           jobs, proxies, settings
-├── logs/<id>.log
-├── jobs/<id>/        per-job scratch
-├── cookies/*.txt     Netscape format
-├── yt-dlp/config     optional
-├── gallery-dl/config.json   optional
-├── curl/curlrc       optional
-├── archive/          download archives
-└── cache/            XDG_CACHE_HOME
-```
-The per-tool config files are the escape hatch for anything the UI doesn't expose.
+1. **Authentication on by default** (§7), with throttled sign-in and hashed sessions and tokens.
+2. **CSRF:** cookies are `SameSite=Lax`, and state-changing requests from a browser must carry an `Origin` that matches the `Host` (or `X-Forwarded-Host`). There is no CORS.
+3. **With `DLUI_AUTH=none`**, the `Host` header must also be an IP address, `localhost`, a single-label name, a `.lan`/`.local`/`.home.arpa`/`.internal` name, or listed in `DLUI_ALLOWED_HOSTS` (a DNS-rebinding guard).
+4. **No raw command-line flags from the web.** Options are typed and mapped to flags by dl-ui. Options such as yt-dlp's `--exec` are unreachable; advanced settings belong in `/config` files.
+5. **Path safety:** file names and other free-text options cannot escape `/downloads`.
+6. **curl is limited to HTTP(S)**, including redirects.
+7. **Least privilege:** the app runs as `DOCKER_UID:DOCKER_GID`, and `/config` is mode 0700 because cookies and proxy credentials are secrets.
 
 ---
 
-## 12. Docker
+## 14. Docker
 
-- **Base:** `python:3.14-slim`, plus `ffmpeg`, `curl`, `ca-certificates` and `tini` from Debian.
-- **Deno** comes from `denoland/deno:bin-2.9.x`, and **uv** from `ghcr.io/astral-sh/uv`.
-- **Downloader versions** are build args resolved from PyPI by CI. That keeps builds reproducible and stops Docker's layer cache from serving a stale yt-dlp. The versions are also recorded as image labels.
-- **Entrypoint:** when started as root, it maps the app user to `PUID`/`PGID`, fixes `/config` ownership (never touching `/downloads` recursively), applies `UMASK` and drops privileges with `setpriv`. tini reaps orphaned processes.
-
-**compose.yaml**
-```yaml
-services:
-  dl-ui:
-    image: ghcr.io/saswatpadhi/dl-ui:latest
-    restart: unless-stopped
-    ports: ["8080:8080"]
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    environment:
-      PUID: "1000"
-      PGID: "1000"
-      TZ: America/Los_Angeles
-    volumes:
-      - ./config:/config
-      - /srv/downloads:/downloads
-```
-- Keep `/config` on local disk, because SQLite and network shares don't mix.
-- To reach host-only proxies on `127.0.0.1`, use `network_mode: host` instead (§6).
-
-**CI/CD (GitHub Actions)**
-- **CI** (every push): ruff, then pytest, including integration tests that run the real tools against local servers.
-- **Docker** (pushes to `main`, `v*` tags, daily schedule): resolve the latest yt-dlp and gallery-dl, smoke-test an amd64 build, then push the multi-arch image to `ghcr.io/saswatpadhi/dl-ui`.
-  - The scheduled run only rebuilds when a downloader version changed.
-  - On the server, use any auto-updater, or a nightly `docker compose pull && docker compose up -d`.
+- **Base:** `padhihomelab/alpine-base` (Alpine 3.24 with tini, su-exec and a modular entrypoint).
+  - The entrypoint creates the `DOCKER_UID`/`DOCKER_GID` user and runs `docker/entrypoint-scripts/` as root.
+  - These scripts take ownership of `/config`, and of the top level of `/downloads` only if needed.
+  - dl-ui then starts unprivileged through `su-exec`.
+- **Packages:** `python3`, `deno`, `ffmpeg`, `curl` and `tzdata` from Alpine.
+- **Python environment:** dl-ui and its dependencies are installed with uv into `/opt/dl-ui` from musl wheels, so the image needs no compiler.
+- **Downloader versions:** build arguments resolved from PyPI by CI, recorded as image labels.
+- **Health check:** `wget` on `/api/health`.
+- **CI:**
+  - **CI** (every push): ruff and pytest, including the integration tests.
+  - **Docker** (pushes to `main`, `v*` tags, and a daily schedule):
+    - Resolves the newest yt-dlp and gallery-dl.
+    - Smoke-tests an amd64 build: sign-in, a subpath, a real download and file ownership.
+    - Pushes `ghcr.io/saswatpadhi/dl-ui` for amd64 and arm64.
+    - The daily run rebuilds only when a downloader version changed.
 
 ---
 
-## 13. Security (WireGuard-only deployment)
-
-1. **No public exposure.** Access is via WireGuard. `DLUI_PASSWORD` adds HTTP Basic auth if you ever want it.
-2. **Browser-based attacks still matter on a LAN.** A malicious web page could otherwise make your browser hit dl-ui. So:
-   - Changes require a JSON body and a matching `Origin`. There's no CORS.
-   - The `Host` header must be an IP address, `localhost`, a single-label name, a `.lan`/`.local`/`.home.arpa`/`.internal` name, or listed in `DLUI_ALLOWED_HOSTS`. This blocks DNS rebinding.
-3. **No raw CLI flags from the web.** Options are typed and mapped to flags by our code; yt-dlp's `--exec` and similar are unreachable. Advanced flags belong in `/config` files.
-4. **Path safety:** filename and folder inputs can't escape `/downloads`.
-5. **curl is limited to http/https,** including redirects.
-6. **Least privilege:** non-root (PUID/PGID). `/config` is 0700, because cookies and proxy passwords are secrets.
-
----
-
-## 14. Repository layout
+## 15. Repository layout
 
 ```
 dl-ui/
 ├── src/dlui/
 │   ├── __main__.py      `dlui` entry point
-│   ├── app.py           app factory, middleware
-│   ├── config.py        settings (env)
-│   ├── db.py            SQLite + migrations
-│   ├── models.py        API/data models
-│   ├── options.py       OptionSpec + validation
-│   ├── proxies.py       profile parsing, per-tool mapping
+│   ├── app.py           app factory, request guard
+│   ├── api.py           REST API and SSE
+│   ├── auth.py          sessions, API tokens
+│   ├── config.py        settings (environment)
+│   ├── db.py            SQLite and migrations
+│   ├── store.py         data access
 │   ├── queue.py         worker pool
-│   ├── runner.py        subprocess, logs, cancel
-│   ├── events.py        SSE pub/sub
-│   ├── api.py           routes
-│   ├── downloaders/     base, registry, ytdlp,
-│   │                    gallerydl, curl
+│   ├── runner.py        subprocesses
+│   ├── events.py        SSE publish/subscribe
+│   ├── options.py       option specs
+│   ├── proxies.py       proxy profiles
+│   ├── downloaders/     base, registry, matchers,
+│   │                    ytdlp, gallerydl, curl
 │   └── web/             index.html, js/, css/,
 │                        vendor/
-├── tests/               unit + integration
-├── docker/entrypoint.sh
-├── Dockerfile, compose.yaml
-├── .github/workflows/   ci, docker
-├── docs/PLAN.md         this document
-├── docs/GOALS.md        checklist + ideas
+├── tests/               unit, API, integration
+├── scripts/             screenshots.py
+├── docker/              dl-ui.sh, entrypoint-scripts/
+├── docs/                PLAN.md, GOALS.md,
+│                        screenshots/
+├── Dockerfile
 └── pyproject.toml, uv.lock
 ```
 
 ---
 
-## 15. Testing
+## 16. Testing
 
-- **Unit:**
-  - Option validation and proxy URL parsing.
-  - Per-tool argv: golden command lines, including proxy and Direct.
-  - Output parsers fed with real captured lines.
-  - Auto detection.
-- **Integration:** a local file server and a local SOCKS5 proxy (`tests/support/servers.py`).
-  - Each tool downloads through `socks5h`.
-  - The proxy alone can resolve `media.test`, so a download only succeeds if the tool really used the proxy.
-  - Also covered: proxy auth, resume and cancel.
-- **API:** httpx against the app.
-- **Container smoke test** in CI.
-
----
-
-## 16. Milestones
-
-Tracked with checkboxes in [GOALS.md](GOALS.md):
-
-| Milestone | Scope |
-|---|---|
-| M0 | Scaffold |
-| M1 | Backend + proxy profiles |
-| M2 | Web UI |
-| M3 | Docker |
-| M4 | Hardening |
-| M5+ | Ideas |
-
-M0–M3 is the MVP.
+- **Unit:** option validation, proxy URL handling, each tool's command line (including proxy and Direct), output parsers fed with real captured lines, automatic tool selection.
+- **API:** jobs, queue control, proxy profiles, request guards, sign-in, sessions, API tokens, throttling, and both reverse-proxy styles (also against a real uvicorn server).
+- **Integration:** the real tools against a local file server, through a local SOCKS5 proxy that alone can resolve the test host. Also covers proxy credentials, cancellation and resuming after a restart.
+- **Container:** the smoke test described in §14.
 
 ---
 
 ## 17. Risks
 
 - **Sites change constantly.**
-  - The daily image refresh tracks yt-dlp and gallery-dl.
-  - Tool versions show in the UI.
-  - Parsers are covered by fixture tests, and unparseable lines still reach the log.
-- **YouTube bot checks.** Home IPs usually fare better than datacenter IPs. Otherwise, pick a cookies file per job, or route through a different proxy profile.
-- **Proxy gaps.** ffmpeg-only download paths can't use SOCKS and will fail rather than leak (§6).
-- **Disk filling up.** The disk guard covers it.
-- **SQLite on network storage.** Keep `/config` on local disk.
+  - The daily image rebuild tracks yt-dlp and gallery-dl.
+  - Tool versions are shown in Settings.
+  - Unparseable output still reaches the job log.
+- **YouTube bot checks.** Use a cookies file from `/config/cookies`, or a different proxy profile.
+- **Proxy gaps.** FFmpeg-only download paths cannot use SOCKS proxies; they fail rather than leak (§6).
+- **Disk space.** The storage guard pauses the queue.
+- **SQLite on network storage.** Keep `/config` on a local disk; `/downloads` may be a network share.
