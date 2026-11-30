@@ -99,6 +99,9 @@ MIGRATIONS: list[str] = [
     """,
     """
     ALTER TABLE jobs ADD COLUMN site TEXT;
+    -- gallery-dl jobs were titled by their folder's path ("twitter/someone"): its name now
+    UPDATE jobs SET title = replace(title, rtrim(title, replace(title, '/', '')), '')
+     WHERE tool = 'gallerydl' AND title LIKE '%/%';
     """,
 ]
 

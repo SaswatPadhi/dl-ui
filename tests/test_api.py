@@ -30,11 +30,18 @@ def test_jobs_name_their_site(settings, registry):
         assert add(c, "https://youtu.be/dQw4w9WgXcQ")["site"] == "YouTube"
         assert add(c, "https://www.example.org/a.zip")["site"] == "example.org"
     db = sqlite3.connect(settings.db_path)
-    db.execute("UPDATE jobs SET site = NULL")  # as if added before sites were kept
-    db.commit()
+    db.executescript(  # as before schema 6, with a gallery-dl job titled by its folder's path
+        """
+        ALTER TABLE jobs DROP COLUMN site;
+        UPDATE jobs SET tool = 'gallerydl', title = 'flickr/someone' WHERE url LIKE '%.org%';
+        PRAGMA user_version = 5;
+        """
+    )
     db.close()
     with TestClient(create_app(settings, registry)) as c:
-        assert {job["site"] for job in c.get("/api/jobs").json()} == {"YouTube", "example.org"}
+        jobs = c.get("/api/jobs").json()
+        assert {job["site"] for job in jobs} == {"YouTube", "example.org"}
+        assert [job["title"] for job in jobs if job["tool"] == "gallerydl"] == ["someone"]
 
 
 def test_job_validation(client):
