@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import time
@@ -9,6 +10,7 @@ import time
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from dlui import queue
 from dlui.app import create_app, host_allowed
@@ -96,7 +98,14 @@ def test_add_paused_choose_files_and_resume(client, settings):
     job = client.post("/api/jobs", json=body).json()[0]
     assert job["status"] == "paused"
     job = wait_listed(client, job["id"])
-    assert job["listing"] == {"state": "ready", "total": 3, "selected": 3, "done": 0, "size": 600}
+    assert job["listing"] == {
+        "state": "ready",
+        "total": 3,
+        "selected": 3,
+        "done": 0,
+        "size": 600,
+        "looked_up": True,
+    }
     items = client.get(f"/api/jobs/{job['id']}/items").json()
     assert [(i["idx"], i["name"], i["selected"], i["done"]) for i in items] == [
         (0, "a.bin", True, False),
@@ -150,11 +159,80 @@ def test_pause_rules(client):
     job = add(client)  # the dummy lists nothing without "files": no listing
     assert client.post(f"/api/jobs/{job['id']}/pause").json()["status"] == "paused"
     assert client.post(f"/api/jobs/{job['id']}/resume").json()["status"] == "queued"
+    assert client.post(f"/api/jobs/{job['id']}/resume").status_code == 409
     client.post(f"/api/jobs/{job['id']}/pause")
     assert client.put(f"/api/jobs/{job['id']}/items", json={"selected": []}).status_code == 409
     assert client.post(f"/api/jobs/{job['id']}/cancel").json()["status"] == "cancelled"
-    assert client.post(f"/api/jobs/{job['id']}/pause").status_code == 409
-    assert client.post(f"/api/jobs/{job['id']}/resume").status_code == 409
+    job = client.post(f"/api/jobs/{job['id']}/pause").json()  # finished jobs re-open
+    assert (job["status"], job["finished_at"]) == ("paused", None)
+
+
+def test_reopen_a_finished_job(client):
+    # It failed after two files: re-opened, its files are listed with those two done.
+    job = add(client, files="a,b,c", fail="HTTP Error 404: Not Found")
+    assert wait_job(client, job["id"])["status"] == "failed"
+    (client.app.state.services.settings.jobs_dir / job["id"] / "done.txt").write_text("a\nb\n")
+    assert client.post(f"/api/jobs/{job['id']}/pause").json()["status"] == "paused"
+    job = wait_listed(client, job["id"])
+    assert (job["listing"]["total"], job["listing"]["done"]) == (3, 2)
+    client.put(f"/api/jobs/{job['id']}/items", json={"selected": []})
+    client.post(f"/api/jobs/{job['id']}/resume")
+    done = wait_job(client, job["id"])  # nothing left to download
+    assert (done["status"], done["error"]) == ("completed", None)
+
+
+def test_sizes_are_looked_up_after_listing(client):
+    body = {"files": "a,bb,ccc", "look_up": True, "delay": "0.01"}
+    job = client.post(
+        "/api/jobs", json={"url": "https://a.b/s", "tool": "dummy", "paused": True, "options": body}
+    ).json()[0]
+    job = wait_listed(client, job["id"])
+    assert job["listing"]["size"] == 6000
+    items = client.get(f"/api/jobs/{job['id']}/items").json()
+    assert [i["size"] for i in items] == [1000, 2000, 3000]
+    assert "looking up sizes" in client.get(f"/api/jobs/{job['id']}/log").text
+
+
+def test_resuming_stops_the_lookup(client):
+    body = {"files": "a,b,c,d", "look_up": True, "delay": "0.4"}
+    job = client.post(
+        "/api/jobs", json={"url": "https://a.b/r", "tool": "dummy", "paused": True, "options": body}
+    ).json()[0]
+    for _ in range(100):  # listed; sizes still being looked up
+        listing = client.get(f"/api/jobs/{job['id']}").json()["listing"]
+        if listing["state"] == "ready":
+            break
+        time.sleep(0.05)
+    client.post(f"/api/jobs/{job['id']}/resume")
+    done = wait_job(client, job["id"])
+    assert done["status"] == "completed"
+    assert "looked_up" not in done["listing"]  # cut short: done again if re-opened
+    sizes = [i["size"] for i in client.get(f"/api/jobs/{job['id']}/items").json()]
+    assert None in sizes
+
+
+def test_pictures_of_listed_files(client, file_server):
+    pic = add(client, files="a,b", thumb=file_server.url("/pics/red/a.png"))
+    none = add(client, files="c", thumb=file_server.url("/files/c.bin"))
+    for job in (pic, none):
+        client.post(f"/api/jobs/{job['id']}/pause")
+        wait_listed(client, job["id"])
+    items = client.get(f"/api/jobs/{pic['id']}/items").json()
+    assert items[0]["thumb"] == items[1]["thumb"] and len(items[0]["thumb"]) == 16
+    assert "url" not in items[0] and "key" not in items[0]
+
+    res = client.get(f"/api/jobs/{pic['id']}/items/0/thumb?v={items[0]['thumb']}")
+    assert res.status_code == 200 and res.headers["content-type"] == "image/webp"
+    with Image.open(io.BytesIO(res.content)) as image:
+        assert image.size == (360, 270) and image.convert("RGB").getpixel((5, 5))[0] > 200
+    fetched = len(file_server.requests)
+    assert client.get(f"/api/jobs/{pic['id']}/items/1/thumb").status_code == 200
+    assert len(file_server.requests) == fetched  # kept from the first time
+
+    assert client.get(f"/api/jobs/{none['id']}/items/0/thumb").status_code == 404  # no picture
+    assert client.get(f"/api/jobs/{none['id']}/items/0/thumb").status_code == 404
+    assert len(file_server.requests) == fetched + 1  # not tried again
+    assert client.get(f"/api/jobs/{pic['id']}/items/7/thumb").status_code == 404
 
 
 def test_cancel_queued_and_running(client):

@@ -28,6 +28,8 @@ PERMANENT_STATUS = frozenset({400, 401, 404, 405, 410, 451})
 # yt-dlp: "HTTP Error 404: ...", gallery-dl: "'404 Not Found' for ...",
 # curl: "The requested URL returned error: 404"
 _HTTP_STATUS = re.compile(r"(?:HTTP Error |returned error: |')(\d{3})\b")
+# Some sites turn away curl's own User-Agent.
+BROWSER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
 
 
 @dataclass
@@ -39,6 +41,8 @@ class Item:
     size: int | None = None  # bytes
     duration: float | None = None  # seconds
     date: str | None = None  # ISO 8601
+    url: str | None = None  # where the file itself is, if known
+    thumb: str | None = None  # URL of a picture of it
     data: dict[str, Any] | None = None  # what the plugin needs to download just this item
     idx: int = 0  # position in the listing
     selected: bool = True
@@ -57,6 +61,10 @@ class RunContext:
     cookies: Path | None = None
     # The listed items chosen for download and not downloaded yet; None: everything.
     selection: list[Item] | None = None
+
+
+# A command line, and what each of its output lines says about which item.
+Details = tuple[list[str], Callable[[str], tuple[Item, dict[str, Any]] | None]] | None
 
 
 @dataclass
@@ -164,6 +172,16 @@ class Downloader:
         """Keys of the items this job has downloaded (or found on disk) so far."""
         return set()
 
+    def details_command(
+        self, options: dict[str, Any], ctx: RunContext, items: list[Item]
+    ) -> Details:
+        """A command that finds what the listing lacked for ``items``, such as sizes,
+        and a reader for its output lines that returns ``(item, {"size": ...})``.
+
+        Runs in the background after listing, for the files without a size.
+        """
+        return None
+
     def initial_title(self, url: str, options: dict[str, Any]) -> str | None:
         """A title to show before the tool reports one."""
         return None
@@ -205,6 +223,7 @@ class Downloader:
             "name": self.name,
             "homepage": self.homepage,
             "description": self.description,
+            "can_list": self.can_list,
             "options": [o.to_dict() for o in self.options],
         }
 
@@ -218,6 +237,18 @@ def find_binary(name: str) -> str:
     if os.path.isfile(local) and os.access(local, os.X_OK):
         return local
     return shutil.which(name) or name
+
+
+def fetch_args(ctx: RunContext) -> list[str]:
+    """curl options to fetch a job's files on the side (sizes, pictures) as its page
+    would: through the job's proxy, with its cookies."""
+    argv = [find_binary("curl"), "-q", "-sS", "--globoff", "--location", "--max-time", "30"]
+    argv += ["--proto", "=http,https", "--proto-redir", "=http,https"]
+    argv += ["--user-agent", BROWSER_AGENT, "--referer", ctx.url]
+    argv += ["--noproxy", "*"] if ctx.proxy is None else ["--proxy", ctx.proxy.url]
+    if ctx.cookies:
+        argv += ["--cookie", str(ctx.cookies)]
+    return argv
 
 
 _SAFE_SEGMENT = re.compile(r"[^A-Za-z0-9._\-]+")

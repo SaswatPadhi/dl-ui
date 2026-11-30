@@ -6,17 +6,20 @@ it succeeds only if the tool really went through the proxy with remote DNS.
 
 from __future__ import annotations
 
+import io
+import json
 import os
 import time
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from dlui import proxies
 from dlui.app import create_app
 from tests.conftest import wait_job, wait_listed
-from tests.support.servers import FAKE_HOST, GEO, Socks5Proxy, make_payload
+from tests.support.servers import FAKE_HOST, GEO, Socks5Proxy, make_payload, picture
 
 pytestmark = pytest.mark.integration
 
@@ -160,3 +163,47 @@ def test_choose_episodes_of_a_feed(client, settings, file_server):
     assert done["listing"]["done"] == 2
     saved = sorted(p.name for p in settings.download_dir.rglob("*.mp4"))
     assert saved == ["Episode 1 [ep1].mp4", "Episode 3 [ep3].mp4"]
+
+
+def test_choose_gallery_files_with_the_same_name(client, settings, file_server):
+    # Both pictures on the page are "pic.png"; saved as 1_pic.png and 2_pic.png, they
+    # are two files to choose from, each with its size and picture, via the proxy.
+    config = settings.config_dir / "gallery-dl" / "config.json"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    generic = {"enabled": True, "filename": "{num}_{filename}.{extension}"}
+    config.write_text(json.dumps({"extractor": {"generic": generic}}))
+    # gallery-dl's generic extractor drops the port: the proxy puts it back.
+    with Socks5Proxy(ports={80: file_server.port}) as proxy:
+        page = f"http://{FAKE_HOST}/gallery.html"
+        job = queue(client, page, "gallerydl", proxy=add_proxy(client, proxy), paused=True)
+        job = wait_listed(client, job["id"])
+        log = client.get(f"/api/jobs/{job['id']}/log").text
+        assert job["listing"]["state"] == "ready", log
+        items = client.get(f"/api/jobs/{job['id']}/items").json()
+        assert [(i["name"], i["size"]) for i in items] == [
+            ("1_pic.png", len(picture("red"))),
+            ("2_pic.png", len(picture("blue"))),
+        ]
+        res = client.get(f"/api/jobs/{job['id']}/items/1/thumb?v={items[1]['thumb']}")
+        assert res.status_code == 200, log
+        with Image.open(io.BytesIO(res.content)) as image:
+            assert image.convert("RGB").getpixel((5, 5))[2] > 200  # blue
+
+        client.put(f"/api/jobs/{job['id']}/items", json={"selected": [1]})
+        client.post(f"/api/jobs/{job['id']}/resume")
+        done = wait_job(client, job["id"], timeout=60)
+        assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
+        assert sorted(p.name for p in settings.download_dir.rglob("*.png")) == ["2_pic.png"]
+        assert done["listing"]["done"] == 1
+
+        # Re-opened, the job downloads the other one as well.
+        assert client.post(f"/api/jobs/{job['id']}/pause").json()["status"] == "paused"
+        client.put(f"/api/jobs/{job['id']}/items", json={"selected": [0]})
+        client.post(f"/api/jobs/{job['id']}/resume")
+        done = wait_job(client, job["id"], timeout=60)
+        assert sorted(p.name for p in settings.download_dir.rglob("*.png")) == [
+            "1_pic.png",
+            "2_pic.png",
+        ]
+        assert done["listing"]["done"] == 2
+        assert ("domain", FAKE_HOST, 80) in proxy.connections

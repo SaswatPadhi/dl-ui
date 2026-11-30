@@ -173,6 +173,7 @@ def test_gallerydl_command(tmp_path):
     assert flag(argv, "--range") == "1-5"
     assert "--filter" in argv
     assert flag(argv, "-o") == "proxy=null"  # Direct overrides config files
+    assert "metadata-path=_path" in argv  # the files' keys need it
     argv = GDL.build_command("https://x.com/u", opts, ctx(tmp_path, SOCKS))
     assert flag(argv, "--proxy") == SOCKS.url
 
@@ -265,7 +266,14 @@ async def test_ytdlp_lists_a_channel(tmp_path):
         "webpage_url": "https://www.youtube.com/@c",
         "entries": [
             {"_type": "url", "ie_key": "YoutubeTab", "url": "https://www.youtube.com/@c/videos"},
-            {"_type": "url", "ie_key": "Youtube", "id": "v3", "url": "https://y/v3", "title": "C"},
+            {
+                "_type": "url",
+                "ie_key": "Youtube",
+                "id": "v3",
+                "url": "https://y/v3",
+                "title": "C",
+                "thumbnails": [{"url": "https://i/v3/a.jpg"}, {"url": "https://i/v3/b.jpg"}],
+            },
         ],
     }
     videos = {
@@ -279,6 +287,11 @@ async def test_ytdlp_lists_a_channel(tmp_path):
                 "duration": 61.0,
                 "timestamp": 1794218400,
                 "url": "https://y/v1",
+                "thumbnails": [
+                    {"url": "https://i/v1/s.jpg", "width": 168},
+                    {"url": "https://i/v1/l.jpg", "width": 480},
+                    {"url": "https://i/v1/m.jpg", "width": 336},
+                ],
             },
             {
                 "_type": "url",
@@ -295,10 +308,10 @@ async def test_ytdlp_lists_a_channel(tmp_path):
         {"https://www.youtube.com/@c": channel, "https://www.youtube.com/@c/videos": videos}
     )
     items = await YT.list_items("https://www.youtube.com/@c", YT.validate({}), c, run)
-    assert [(i.key, i.name, i.duration, i.date) for i in items] == [
-        ("v1", "A", 61.0, "2026-11-09T10:00:00+00:00"),
-        ("v2", "B", None, "2026-11-02"),
-        ("v3", "C", None, None),
+    assert [(i.key, i.name, i.duration, i.date, i.thumb) for i in items] == [
+        ("v1", "A", 61.0, "2026-11-09T10:00:00+00:00", "https://i/v1/m.jpg"),  # big enough
+        ("v2", "B", None, "2026-11-02", None),
+        ("v3", "C", None, None, "https://i/v3/b.jpg"),  # the best, without sizes
     ]
     assert "--flat-playlist" in calls[0]
     assert "webpage_url" not in json.loads((c.job_dir / "playlist.json").read_text())
@@ -314,12 +327,33 @@ async def test_ytdlp_lists_a_channel(tmp_path):
     assert [e["id"] for e in chosen["entries"]] == ["v1", "v3"]
     assert chosen["title"] == "Channel"
 
+    # Sizes come from extracting each video in full, in a playlist cut down to them.
+    argv, read = YT.details_command(YT.validate({}), c, [items[1], items[2]])
+    assert argv[-3:] == [
+        "--no-clean-info-json",
+        "--load-info-json",
+        str(c.job_dir / "details.json"),
+    ]
+    assert flag(argv, "--print").startswith("%(.{playlist_index,")
+    looked_up = json.loads((c.job_dir / "details.json").read_text())
+    assert [e["id"] for e in looked_up["entries"]] == ["v2", "v3"]
+    line = {
+        "playlist_index": 2,
+        "filesize_approx": 1234.5,
+        "duration": 7,
+        "upload_date": "20261103",
+    }
+    assert read(json.dumps(line)) == (items[2], {"size": 1234, "duration": 7, "date": "2026-11-03"})
+    for noise in ("WARNING: slow", '{"playlist_index": 9}', '{"playlist_index": null}', "{}"):
+        assert read(noise) is None
+
 
 async def test_ytdlp_lists_a_single_video(tmp_path):
     video = {"id": "abc", "title": "Clip", "duration": 5, "filesize_approx": 123456.7}
     run, _ = runner({"https://vimeo.com/1": video})
     items = await YT.list_items("https://vimeo.com/1", YT.validate({}), ctx(tmp_path), run)
     assert [(i.key, i.size, i.data) for i in items] == [("abc", 123456, None)]
+    assert YT.details_command(YT.validate({}), ctx(tmp_path), items) is None  # has its size
     c = ctx(tmp_path)
     c.selection = items
     assert YT.build_command("https://vimeo.com/1", YT.validate({}), c)[-2:] == [
@@ -329,34 +363,61 @@ async def test_ytdlp_lists_a_single_video(tmp_path):
 
 
 async def test_gallerydl_lists_and_chooses(tmp_path):
-    lines = [
-        {
-            "key": "a1",
-            "name": "a1.jpg",
-            "size": 2048,
-            "date": "2026-11-02 10:00:00",
-            "duration": None,
-        },
-        {"key": "b2", "name": "b2.mp4", "size": "big", "date": None, "duration": 9.5},
-    ]
-    run, calls = runner({"https://x.com/u": "".join(json.dumps(line) + "\n" for line in lines)})
+    def line(path, size=None, date=None, duration=None, image=True):
+        url = f"https://k.party/data/{path}"
+        return json.dumps(locals() | {"url": url}) + "\n"
+
+    # Files are told apart by where gallery-dl saves them: "01.jpg" of two posts are
+    # two files, while files saved alike (whatever the extension) are one.
+    listed = line("kemono/u/1/01.jpg", 2048, "2026-11-02 10:00:00") + line("kemono/u/2/01.jpg")
+    listed += line("kemono/u/2/01.png", 5) + line("kemono/u/2/c.mp4", "big", None, 9.5, False)
+    run, calls = runner({"https://k.party/u": listed})
     options = GDL.validate({"images_only": True})
     c = ctx(tmp_path)
-    items = await GDL.list_items("https://x.com/u", options, c, run)
-    assert [(i.key, i.name, i.size, i.date, i.duration) for i in items] == [
-        ("a1", "a1.jpg", 2048, "2026-11-02T10:00:00", None),
-        ("b2", "b2.mp4", None, None, 9.5),
+    (c.download_dir / "kemono/u/2").mkdir(parents=True)
+    (c.download_dir / "kemono/u/2/01.jpeg").write_bytes(b"x" * 77)  # downloaded before
+    items = await GDL.list_items("https://k.party/u", options, c, run)
+    assert [(i.key, i.name, i.size, i.date, i.duration, i.done) for i in items] == [
+        ("kemono/u/1/01", "1/01.jpg", 2048, "2026-11-02T10:00:00", None, False),
+        ("kemono/u/2/01", "2/01.jpg", 77, None, None, True),
+        ("kemono/u/2/c", "2/c.mp4", None, None, 9.5, False),
     ]
-    assert "--print" in calls[0] and flag(calls[0], "--filter").startswith("extension not in")
+    assert (items[0].url, items[0].thumb) == ("https://k.party/data/kemono/u/1/01.jpg",) * 2
+    assert items[2].thumb is None  # not a picture
+    assert flag(calls[0], "--filter") == "extension not in exts_video"
+    assert flag(calls[0], "--print").startswith(r"\fE ")
 
-    c.selection = [Item("it's", "x.jpg"), items[0]]
-    argv = GDL.build_command("https://x.com/u", options, c)
+    c.selection = [Item("it's", "x.jpg"), items[1]]
+    argv = GDL.build_command("https://k.party/u", options, c)
     assert flag(argv, "-c") == str(c.job_dir / "selection.json")
     assert "--filter" not in argv  # combined into the selection's filter
     expr = json.loads((c.job_dir / "selection.json").read_text())["image-filter"]
-    assert expr.endswith("""and filename in {'a1', "it's"}""")
-    (c.job_dir / "done.txt").write_text("a1\nit's\n")
-    assert GDL.done_keys(c) == {"a1", "it's"}
+    assert expr.startswith("extension not in exts_video and std.os.path.splitext(")
+    assert expr.endswith(""" in {"it's", 'kemono/u/2/01'}""")
+    assert flag(argv, "--Print-to-file").startswith(r"skip:\fE std.os.path.splitext(")
+    (c.job_dir / "done.txt").write_text("kemono/u/2/01\nit's\n")
+    assert GDL.done_keys(c) == {"kemono/u/2/01", "it's"}
+
+
+def test_gallerydl_looks_up_sizes(tmp_path):
+    c = ctx(tmp_path, SOCKS, cookies=tmp_path / "cookies.txt")
+    items = [
+        Item("a", "a.jpg", url="https://k/a b.jpg", idx=0),
+        Item("t", "t.txt", url="text:hello", idx=1),  # not a file on the web
+        Item("q", 'q".jpg', url='https://k/q".jpg', idx=2),
+    ]
+    argv, read = GDL.details_command(GDL.validate({}), c, items)
+    assert (c.job_dir / "sizes.curlrc").read_text() == (
+        'url = "https://k/a b.jpg"\noutput = "/dev/null"\n'
+        'url = "https://k/q\\".jpg"\noutput = "/dev/null"\n'
+    )
+    assert argv[1] == "-q" and "--head" in argv and "--globoff" in argv
+    assert (flag(argv, "--proxy"), flag(argv, "--cookie")) == (SOCKS.url, str(c.cookies))
+    assert flag(argv, "-K") == str(c.job_dir / "sizes.curlrc")
+    assert read("1\t200\t5120") == (items[2], {"size": 5120})
+    for noise in ("0\t404\t12", "0\t200\t", "2\t200\t1", "curl: (6) Could not resolve host"):
+        assert read(noise) is None
+    assert GDL.details_command(GDL.validate({}), c, items[1:2]) is None
 
 
 def test_gallerydl_parsing(tmp_path):

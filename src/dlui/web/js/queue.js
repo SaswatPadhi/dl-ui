@@ -35,7 +35,7 @@ function statsText(job) {
     if (!parts.length) parts.push("starting…");
   } else if (job.status === "queued" || job.status === "paused") {
     parts.push(job.status === "paused" ? "paused" : job.retry_at ? `retrying at ${clock(job.retry_at)}` : "waiting");
-    parts.push(listingText(job.listing));
+    parts.push(listingText(job.listing, job.status === "paused"));
   } else {
     if (job.status === "completed") {
       if (job.file_count > 1) parts.push(`${job.file_count} files`);
@@ -49,12 +49,13 @@ function statsText(job) {
 }
 
 /** "Listing files…", or "37 of 120 files · 5 downloaded · 1.2 GB". */
-function listingText(listing) {
+function listingText(listing, paused) {
   if (listing?.state === "listing") return "listing files…";
   if (listing?.state !== "ready") return "";
   const parts = [`${listing.selected} of ${listing.total} file${listing.total === 1 ? "" : "s"}`];
   if (listing.done) parts.push(`${listing.done} downloaded`);
   if (listing.size) parts.push(bytes(listing.size));
+  if (paused && !listing.looked_up) parts.push("finding sizes…");
   return parts.join(" · ");
 }
 
@@ -65,7 +66,8 @@ function button(action, icon, title, id, cls = "btn-outline-secondary") {
 function actions(job) {
   const id = esc(job.id);
   const log = button("log", "bi-journal-text", "Log", id);
-  const files = job.listing?.state === "ready" && job.status !== "running"
+  // Any job but a running one: finished ones re-open, paused, to download more files.
+  const files = state.tools.find((t) => t.id === job.tool)?.can_list && job.status !== "running"
     ? button("files", "bi-list-check", "Choose files", id) : "";
   const group = (...buttons) => `<div class="btn-group btn-group-sm">${buttons.join("")}</div>`;
   const cancel = button("cancel", "bi-x-lg", "Cancel", id);

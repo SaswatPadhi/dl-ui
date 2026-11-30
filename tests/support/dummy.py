@@ -1,5 +1,6 @@
 """A fake downloader for queue tests: prints progress, can fail, run slowly, and
-list "files" (the ``files`` option) that it then downloads one per step."""
+list "files" (the ``files`` option) that it then downloads one per step. Their
+sizes can come from a lookup after listing, and their pictures from a URL."""
 
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from dlui.downloaders import Downloader, Item, JobState, RunContext
+from dlui.downloaders.base import Details
 from dlui.options import OptionSpec
 
 _SCRIPT = """
@@ -36,6 +38,8 @@ class Dummy(Downloader):
         # The error to fail with, e.g. "HTTP Error 404: Not Found"; empty: succeed.
         OptionSpec("fail", "Fail", "text", default=""),
         OptionSpec("files", "Files", "text", default=""),  # comma-separated names
+        OptionSpec("look_up", "Look up sizes", "bool", default=False),  # 1000 bytes per letter
+        OptionSpec("thumb", "Picture", "text", default=""),  # the URL of every file's picture
     )
 
     def build_command(self, url: str, options: dict[str, Any], ctx: RunContext) -> list[str]:
@@ -73,7 +77,30 @@ class Dummy(Downloader):
                 ]
             )
         )
-        return [Item(name, f"{name}.bin", size=100 * i) for i, name in enumerate(names, 1)]
+        return [
+            Item(
+                name,
+                f"{name}.bin",
+                size=None if options["look_up"] else 100 * i,
+                thumb=options["thumb"] or None,
+            )
+            for i, name in enumerate(names, 1)
+        ]
+
+    def details_command(
+        self, options: dict[str, Any], ctx: RunContext, items: list[Item]
+    ) -> Details:
+        if not options["look_up"]:
+            return None
+        script = "import sys, time\nfor i, key in enumerate(sys.argv[2:]):\n"
+        script += "    time.sleep(float(sys.argv[1]))\n    print(i, 1000 * len(key), flush=True)"
+        argv = [sys.executable, "-c", script, options["delay"], *(item.key for item in items)]
+
+        def read(line: str) -> tuple[Item, dict[str, Any]]:
+            i, size = map(int, line.split())
+            return items[i], {"size": size}
+
+        return argv, read
 
     def done_keys(self, ctx: RunContext) -> set[str]:
         path = ctx.job_dir / "done.txt"

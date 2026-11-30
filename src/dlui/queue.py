@@ -9,9 +9,11 @@ import os
 import shlex
 import shutil
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from pathlib import Path
+from typing import Any, TextIO
 
 from dlui.config import Settings
 from dlui.downloaders import AUTO, Downloader, Item, JobState, Outcome, Registry, RunContext
@@ -30,6 +32,7 @@ from dlui.store import (
     new_job_id,
     now,
 )
+from dlui.thumbs import thumbnail
 
 log = logging.getLogger(__name__)
 
@@ -38,7 +41,9 @@ SAVE_INTERVAL = 5.0  # seconds between progress writes to SQLite
 # A failure that isn't permanent (see Downloader.is_permanent) is retried after
 # these delays, so a job runs at most len(RETRY_DELAYS) + 1 times by itself.
 RETRY_DELAYS = (60, 300, 1800)
-MAX_LISTINGS = 2  # file listings that run at the same time
+MAX_LISTINGS = 2  # file listings that run at the same time, and as many lookups of sizes
+LOOKUP_SAVE_INTERVAL = 2.0  # seconds between saves of the sizes found
+MAX_THUMBNAILS = 4  # pictures fetched at the same time
 
 
 class JobError(UserError):
@@ -68,8 +73,10 @@ class JobManager:
         self._wakeup = asyncio.Event()
         self._resumed = asyncio.Event()
         self._workers: list[asyncio.Task] = []
-        self._listings: set[asyncio.Task] = set()
+        self._listings: dict[str, asyncio.Task] = {}  # by job: listing, then lookup
         self._listing_slots = asyncio.Semaphore(MAX_LISTINGS)
+        self._lookup_slots = asyncio.Semaphore(MAX_LISTINGS)
+        self._thumb_slots = asyncio.Semaphore(MAX_THUMBNAILS)
         self._stopping = False
 
     # --- lifecycle ----------------------------------------------------------
@@ -85,8 +92,8 @@ class JobManager:
             asyncio.create_task(self._worker(), name=f"dlui-worker-{i}")
             for i in range(self.settings.max_concurrent)
         ]
-        for job in await self.store.list_jobs():  # listings cut short by a restart
-            if job.listing and job.listing["state"] == "listing":
+        for job in await self.store.list_jobs():  # listings and lookups cut short by a restart
+            if job.status == PAUSED and job.listing and job.listing["state"] != "error":
                 self._list(job)
 
     async def stop(self) -> None:
@@ -96,8 +103,9 @@ class JobManager:
             active.cancel.set()
         self._resumed.set()
         self._wakeup.set()
-        for task in self._listings:
+        for task in self._listings.values():
             task.cancel()
+        await asyncio.gather(*self._listings.values(), return_exceptions=True)
         if self._workers:
             _, pending = await asyncio.wait(self._workers, timeout=20)
             for task in pending:
@@ -171,6 +179,7 @@ class JobManager:
             cookies=cookies,
             title=downloader.initial_title(url, options),
             status=PAUSED if paused else QUEUED,
+            listing={"state": "listing"} if paused and downloader.can_list else None,
         )
 
     async def add_jobs(self, jobs: list[Job]) -> None:
@@ -182,15 +191,14 @@ class JobManager:
         self._wakeup.set()
 
     async def pause_job(self, job_id: str) -> Job:
-        """Hold a job until it is resumed; a running one stops, keeping partial files."""
+        """Hold a job until it is resumed, listing its files: a running job stops (keeping
+        partial files), and a finished one re-opens, to download more of its files."""
         if active := self.active.get(job_id):
             active.paused = True
             active.cancel.set()  # _run() marks the job paused once the tool has stopped
             return active.job
         job = await self.get_job(job_id)
-        if job.status not in (QUEUED, PAUSED):
-            raise JobError("Only queued or running jobs can be paused")
-        job.status, job.retry_at = PAUSED, None
+        job.status, job.retry_at, job.finished_at = PAUSED, None, None
         self._list(job)
         await self._save(job)
         return job
@@ -199,6 +207,9 @@ class JobManager:
         job = await self.get_job(job_id)
         if job.status != PAUSED:
             raise JobError("Only paused jobs can be resumed")
+        self._stop_listing(job_id)
+        if job.listing and job.listing["state"] != "ready":
+            job.listing = None  # not listed: the job downloads everything
         job.status, job.error, job.attempts = QUEUED, None, 0
         await self._save(job)
         self._wakeup.set()
@@ -207,6 +218,19 @@ class JobManager:
     async def items(self, job_id: str) -> list[Item]:
         await self.get_job(job_id)
         return await self.store.list_items(job_id)
+
+    async def thumbnail(self, job_id: str, idx: int) -> Path:
+        """A small picture of a listed file, fetched through the job's proxy once."""
+        job = await self.get_job(job_id)
+        item = await self.store.get_item(job_id, idx)
+        if not item or not item.thumb:
+            raise JobError("No picture of this file", 404)
+        _, ctx = await self._context(job)
+        async with self._thumb_slots:
+            path = await thumbnail(item.thumb, ctx)
+        if not path:
+            raise JobError("Couldn't get a picture of this file", 404)
+        return path
 
     async def select(self, job_id: str, selected: set[int]) -> Job:
         """Choose which listed items to download (downloaded ones can't change)."""
@@ -226,6 +250,7 @@ class JobManager:
         job = await self.get_job(job_id)
         if job.status not in (QUEUED, PAUSED):
             raise JobError("Only queued, paused or running jobs can be cancelled")
+        self._stop_listing(job_id)
         job.status, job.retry_at, job.finished_at = CANCELLED, None, now()
         await self._save(job)
         return job
@@ -259,6 +284,7 @@ class JobManager:
     async def remove(self, job_id: str) -> None:
         if job_id in self.active:
             raise JobError("Cancel the job before removing it")
+        self._stop_listing(job_id)
         if not await self.store.delete_job(job_id):
             raise JobError("No such job", 404)
         self._forget(job_id)
@@ -409,40 +435,111 @@ class JobManager:
             job.listing |= await self.store.item_counts(job.id)
 
     def _list(self, job: Job) -> None:
-        """List the job's files in the background, unless they are listed already."""
+        """List a paused job's files in the background, then look up what the listing
+        lacked (sizes), unless that is done or underway."""
         tool = self.registry.get(job.tool) if job.tool in self.registry else None
-        if not tool or not tool.can_list or (job.listing and job.listing["state"] == "ready"):
+        listed = bool(job.listing and job.listing["state"] == "ready")
+        if not tool or not tool.can_list or job.id in self._listings:
             return
-        job.listing = {"state": "listing"}
-        task = asyncio.create_task(self._listing(job.id, tool))
-        self._listings.add(task)
-        task.add_done_callback(self._listings.discard)
+        if listed and job.listing.get("looked_up"):
+            return
+        if not listed:
+            job.listing = {"state": "listing"}
+        task = self._listings[job.id] = asyncio.create_task(self._listing(job.id, tool, listed))
 
-    async def _listing(self, job_id: str, downloader: Downloader) -> None:
-        async with self._listing_slots:
-            try:
-                job = await self.get_job(job_id)
-                _, ctx = await self._context(job)
-                items = await downloader.list_items(
-                    job.url, job.options, ctx, lambda argv: self._capture(job_id, argv, ctx)
-                )
-                if items == []:
-                    raise UserError("No files found")
-                listing = None  # unless the tool listed something
-                if items:
-                    done = downloader.done_keys(ctx)
-                    for item in items:
-                        item.done = item.key in done
-                    await self.store.save_items(job_id, items)
-                    listing = {"state": "ready"} | await self.store.item_counts(job_id)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                if not isinstance(exc, UserError):
-                    log.exception("listing job %s failed", job_id)
-                listing = {"state": "error", "error": str(exc)}
+        def forget(done: asyncio.Task) -> None:
+            if self._listings.get(job.id) is done:
+                del self._listings[job.id]
+
+        task.add_done_callback(forget)
+
+    def _stop_listing(self, job_id: str) -> None:
+        if task := self._listings.pop(job_id, None):
+            task.cancel()
+
+    async def _listing(self, job_id: str, downloader: Downloader, listed: bool) -> None:
+        if not listed:
+            async with self._listing_slots:
+                listing = await self._list_files(job_id, downloader)
             with contextlib.suppress(JobError):  # unless the job was removed meanwhile
                 await self._set_listing(job_id, listing)
+            if not listing or listing["state"] != "ready":
+                return
+        async with self._lookup_slots:
+            await self._look_up(job_id, downloader)
+
+    async def _list_files(self, job_id: str, downloader: Downloader) -> dict[str, Any] | None:
+        """List a job's files; return its listing."""
+        try:
+            job = await self.get_job(job_id)
+            _, ctx = await self._context(job)
+            items = await downloader.list_items(
+                job.url, job.options, ctx, lambda argv: self._capture(job_id, argv, ctx)
+            )
+            if items is None:
+                return None  # the tool can't list this one
+            if not items:
+                raise UserError("No files found")
+            done = downloader.done_keys(ctx)
+            for item in items:
+                item.done = item.done or item.key in done
+            await self.store.save_items(job_id, items)
+            return {"state": "ready"} | await self.store.item_counts(job_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            if not isinstance(exc, UserError):
+                log.exception("listing job %s failed", job_id)
+            return {"state": "error", "error": str(exc)}
+
+    async def _look_up(self, job_id: str, downloader: Downloader) -> None:
+        """Find the sizes (and such) that the listing lacked; save them as they come."""
+        found: dict[int, dict[str, Any]] = {}
+
+        async def save(**extra: Any) -> None:
+            await self.store.update_items(job_id, found)
+            found.clear()
+            counts = await self.store.item_counts(job_id)
+            await self._set_listing(job_id, {"state": "ready", **counts, **extra})
+
+        try:
+            job = await self.get_job(job_id)
+            _, ctx = await self._context(job)
+            items = [
+                i for i in await self.store.list_items(job_id) if i.size is None and not i.done
+            ]
+            command = downloader.details_command(job.options, ctx, items) if items else None
+            if command:
+                argv, read = command
+                saved = time.monotonic()
+                with self._job_log(job_id, "looking up sizes", argv) as log_file:
+
+                    async def on_line(line: str, stream: str) -> None:
+                        nonlocal saved
+                        if stream == "err":
+                            log_file.write(redact(line) + "\n")
+                        elif result := read(line):
+                            found[result[0].idx] = result[1]
+                            if time.monotonic() - saved >= LOOKUP_SAVE_INTERVAL:
+                                saved = time.monotonic()
+                                await save()
+
+                    code = await run_process(
+                        argv,
+                        cwd=ctx.job_dir,
+                        env=scrubbed_env(dict(os.environ)),
+                        on_line=on_line,
+                        cancel=asyncio.Event(),  # cancelling the task stops it
+                    )
+                    log_file.write(f"=== exit code {code}\n")
+        except asyncio.CancelledError:
+            raise
+        except JobError:
+            return  # the job is gone, or its proxy: try again when it's paused again
+        except Exception:
+            log.exception("looking up sizes for job %s failed", job_id)
+        with contextlib.suppress(JobError):
+            await save(looked_up=True)
 
     async def _set_listing(self, job_id: str, listing: dict[str, Any] | None) -> Job:
         """Save a job's listing (only that: the job may change meanwhile) and publish it."""
@@ -452,12 +549,17 @@ class JobManager:
         self.bus.publish("job", self.job_api(job))
         return job
 
+    @contextlib.contextmanager
+    def _job_log(self, job_id: str, what: str, argv: list[str]) -> Iterator[TextIO]:
+        """The job's log, open to add what a side command (listing, lookup) says."""
+        path = self.settings.logs_dir / f"{job_id}.log"
+        with path.open("a", encoding="utf-8", buffering=1) as log_file:  # readable as it goes
+            log_file.write(f"\n=== {what} · {now()}\n$ {redact(shlex.join(argv))}\n")
+            yield log_file
+
     async def _capture(self, job_id: str, argv: list[str], ctx: RunContext) -> str:
         """Run a listing command; return its output (errors go to the job log)."""
-        log_path = self.settings.logs_dir / f"{job_id}.log"
-        with log_path.open("a", encoding="utf-8") as log_file:
-            command = redact(shlex.join(argv))
-            log_file.write(f"\n=== listing files · {now()}\n$ {command}\n")
+        with self._job_log(job_id, "listing files", argv) as log_file:
             proc = await asyncio.create_subprocess_exec(
                 *argv,
                 cwd=ctx.job_dir,

@@ -11,6 +11,8 @@ dependencies = [
     "aiosqlite>=0.22",
     "fastapi>=0.135",
     "gallery-dl>=1.32",
+    # thumbnails in the file picker
+    "pillow>=11",
     "pydantic>=2.10",
     "pydantic-settings>=2.6",
     # gallery-dl talks to SOCKS proxies through requests + PySocks

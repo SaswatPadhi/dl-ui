@@ -14,7 +14,9 @@ binaries without network access:
 from __future__ import annotations
 
 import contextlib
+import functools
 import http.server
+import io
 import json
 import mimetypes
 import os
@@ -30,6 +32,7 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import uvicorn
+from PIL import Image
 
 FAKE_HOST = "media.test"
 TEST_IP = "203.0.113.7"  # TEST-NET-3, reserved for documentation
@@ -96,6 +99,13 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
         if parts.path == "/feed.xml":  # a podcast with three video episodes
             self._send_bytes(_feed(self.headers["Host"]).encode(), "application/rss+xml", head)
             return
+        if parts.path == "/gallery.html":  # two pictures with the same file name
+            page = '<img src="/pics/red/pic.png"> <img src="/pics/blue/pic.png">'
+            self._send_bytes(page.encode(), "text/html", head)
+            return
+        if match := re.fullmatch(r"/pics/(\w+)/\w+\.png", parts.path):  # in that color
+            self._send_bytes(picture(match[1]), "image/png", head)
+            return
         match = re.fullmatch(r"/(files|cd)/([^/]+)", parts.path)
         if not match:
             self.send_error(404)
@@ -152,6 +162,14 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(body)
 
 
+@functools.cache
+def picture(color: str, size: tuple[int, int] = (800, 600)) -> bytes:
+    """A PNG picture of one color."""
+    buf = io.BytesIO()
+    Image.new("RGB", size, color).save(buf, "PNG")
+    return buf.getvalue()
+
+
 def _feed(host: str) -> str:
     items = "".join(
         f"<item><title>Episode {n}</title><pubDate>Mon, 0{n} Nov 2026 10:00:00 GMT</pubDate>"
@@ -199,6 +217,7 @@ class FileServer(_Threaded):
 @dataclass
 class _ProxyState:
     hosts: dict[str, str]
+    ports: dict[int, int]
     username: str | None = None
     password: str | None = None
     connections: list[tuple[str, str, int]] = field(default_factory=list)  # (atyp, host, port)
@@ -273,7 +292,7 @@ class _Socks5Handler(socketserver.BaseRequestHandler):
                 client.sendall(b"\x05\x02\x00\x01" + b"\x00" * 6)
                 return
             try:
-                upstream = socket.create_connection((target, port), timeout=10)
+                upstream = socket.create_connection((target, state.ports.get(port, port)), 10)
             except OSError:
                 client.sendall(b"\x05\x05\x00\x01" + b"\x00" * 6)
                 return
@@ -300,7 +319,8 @@ class _Socks5Server(socketserver.ThreadingTCPServer):
 class Socks5Proxy(_Threaded):
     """SOCKS5 proxy on 127.0.0.1 that resolves ``media.test`` to 127.0.0.1.
 
-    ``hosts`` adds more fake host names that only the proxy can resolve.
+    ``hosts`` adds more fake host names that only the proxy can resolve, and
+    ``ports`` connects to other ports than asked, e.g. ``{80: file_server.port}``.
     """
 
     def __init__(
@@ -309,10 +329,11 @@ class Socks5Proxy(_Threaded):
         password: str | None = None,
         port: int = 0,
         hosts: tuple[str, ...] = (),
+        ports: dict[int, int] | None = None,
     ) -> None:
         self._server = _Socks5Server(("127.0.0.1", port), _Socks5Handler)
         hosts = dict.fromkeys((FAKE_HOST, "localhost", *hosts), "127.0.0.1")
-        self.state = self._server.state = _ProxyState(hosts, username, password)
+        self.state = self._server.state = _ProxyState(hosts, ports or {}, username, password)
         self.connections = self.state.connections
         self.port = self._server.server_address[1]
 

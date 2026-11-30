@@ -93,6 +93,10 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (job_id, idx)
     );
     """,
+    """
+    ALTER TABLE items ADD COLUMN url TEXT;
+    ALTER TABLE items ADD COLUMN thumb TEXT;
+    """,
 ]
 
 

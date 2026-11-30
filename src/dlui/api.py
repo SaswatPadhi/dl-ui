@@ -11,7 +11,7 @@ from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, Field
 
@@ -28,6 +28,7 @@ from dlui.proxies import (
     submitted_url,
 )
 from dlui.services import Services
+from dlui.thumbs import thumb_id
 
 router = APIRouter(prefix="/api")
 
@@ -298,9 +299,22 @@ async def resume_job(job_id: str, svc: Svc) -> dict[str, Any]:
 
 @router.get("/jobs/{job_id}/items")
 async def get_items(job_id: str, svc: Svc) -> list[dict[str, Any]]:
-    """The job's listed files, to choose which to download."""
-    items = await svc.manager.items(job_id)
-    return [{k: v for k, v in asdict(item).items() if k not in ("key", "data")} for item in items]
+    """The job's listed files, to choose which to download. ``thumb`` names the
+    file's picture, if it has one (see below)."""
+    return [
+        {k: v for k, v in asdict(item).items() if k not in ("key", "url", "data")}
+        | {"thumb": item.thumb and thumb_id(item.thumb)}
+        for item in await svc.manager.items(job_id)
+    ]
+
+
+@router.get("/jobs/{job_id}/items/{idx}/thumb")
+async def get_thumb(job_id: str, idx: int, svc: Svc) -> FileResponse:
+    """A listed file's picture. Clients add ``?v=<thumb>``: it changes with the picture."""
+    path = await svc.manager.thumbnail(job_id, idx)
+    return FileResponse(
+        path, media_type="image/webp", headers={"Cache-Control": "private, max-age=604800"}
+    )
 
 
 @router.put("/jobs/{job_id}/items")

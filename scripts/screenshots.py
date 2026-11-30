@@ -14,7 +14,9 @@ instead, run ``playwright install chromium`` and set
 from __future__ import annotations
 
 import asyncio
+import math
 import os
+import random
 import sys
 import tempfile
 import time
@@ -24,6 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from PIL import Image, ImageDraw, ImageFilter  # noqa: E402
 from playwright.sync_api import Browser, Page, sync_playwright  # noqa: E402
 
 from dlui.app import create_app  # noqa: E402
@@ -32,6 +35,7 @@ from dlui.db import Database  # noqa: E402
 from dlui.downloaders import Item  # noqa: E402
 from dlui.proxies import PROXY_ENV_VARS, ProxyProfile  # noqa: E402
 from dlui.store import Job, Store  # noqa: E402
+from dlui.thumbs import thumb_id  # noqa: E402
 from tests.support.servers import FileServer, Socks5Proxy, serve_app  # noqa: E402
 
 OUT = ROOT / "docs" / "screenshots"
@@ -105,7 +109,7 @@ CHANNEL = finished(
     finished_at=None,
     proxy_id="vps-frankfurt",
 )
-VIDEOS = [
+VIDEOS = [  # title, seconds, date, chosen, downloaded
     ("Charge - Blender Open Movie", 233, "2022-06-21", True, False),
     ("Sprite Fright - Blender Open Movie", 629, "2021-10-29", True, True),
     ("Coffee Run - Blender Open Movie", 184, "2020-05-29", True, True),
@@ -124,6 +128,56 @@ VIDEOS = [
     ),
 ]
 
+# A photo album added paused: its pictures, some downloaded (illustrative).
+ALBUM = finished(
+    1,
+    "https://www.flickr.com/photos/skyline-nights/albums/72177720324412345",
+    "gallerydl",
+    status="paused",
+    title="flickr/Skyline Nights",
+    finished_at=None,
+)
+PHOTOS = 15
+
+
+def night_sky(n: int) -> Image.Image:
+    """An original picture of a night sky for the album, different for each ``n``."""
+    rng = random.Random(n)
+    w, h = 360, 240
+    top, bottom = rng.choice(SKIES)
+    sky = Image.new("RGB", (w, h))
+    draw = ImageDraw.Draw(sky)
+    for y in range(h):
+        draw.line(
+            [(0, y), (w, y)],
+            tuple(round(a + (b - a) * y / h) for a, b in zip(top, bottom, strict=True)),
+        )
+    for _ in range(160):
+        x, y, light = rng.randrange(w), rng.randrange(h * 3 // 4), rng.randint(150, 255)
+        draw.point((x, y), (light, light, light))
+    glow = Image.new("RGBA", (w, h))
+    shine = ImageDraw.Draw(glow)
+    if n % 3:  # an aurora
+        phase, color = (
+            rng.uniform(0, 6),
+            rng.choice(((60, 255, 160), (120, 200, 255), (200, 120, 255))),
+        )
+        for x in range(0, w, 3):
+            y = h * 0.35 + 25 * math.sin(x / 45 + phase)
+            shine.line([(x, y - 45), (x, y + 10)], (*color, 70), 3)
+    else:  # the moon
+        x, y = rng.randrange(60, w - 60), rng.randrange(30, 80)
+        shine.ellipse([x - 16, y - 16, x + 16, y + 16], (250, 245, 225, 255))
+    sky.paste(
+        glow.filter(ImageFilter.GaussianBlur(6)), mask=glow.filter(ImageFilter.GaussianBlur(6))
+    )
+    hills = [(0, h)] + [(x, h * 0.78 + 14 * math.sin(x / 50 + n)) for x in range(0, w + 10, 10)]
+    draw.polygon([*hills, (w, h)], (8, 12, 24))
+    return sky
+
+
+SKIES = [((8, 16, 48), (38, 62, 120)), ((14, 10, 40), (72, 46, 110)), ((4, 22, 40), (24, 86, 112))]
+
 
 async def seed(settings: Settings, proxy_port: int) -> None:
     db = Database(settings.db_path)
@@ -136,13 +190,38 @@ async def seed(settings: Settings, proxy_port: int) -> None:
     await store.set_setting("default_proxy", "home-ssh")
     for job in HISTORY:
         await store.add_job(job)
-    await store.add_job(CHANNEL)
-    videos = [
-        Item(f"v{n}", title, None, length, date, {}, n, selected=chosen, done=done)
+    videos = [  # about 4 Mbit/s in 1080p
+        Item(
+            f"v{n}",
+            title,
+            length * 537_000,
+            length,
+            date,
+            data={},
+            idx=n,
+            selected=chosen,
+            done=done,
+        )
         for n, (title, length, date, chosen, done) in enumerate(VIDEOS)
     ]
-    await store.save_items(CHANNEL.id, videos)
-    await store.set_listing(CHANNEL.id, {"state": "ready"} | await store.item_counts(CHANNEL.id))
+    photos = []
+    for n in range(PHOTOS):
+        thumb = f"https://live.staticflickr.com/65535/541990{n:02d}_b.jpg"
+        name, size = f"IMG_{4021 + n * 3}.jpg", 3_100_000 + (n * 937_000) % 5_000_000
+        date = f"2026-10-{1 + n // 3:02d}T2{n % 4}:1{n % 6}:00"
+        chosen, done = n not in (6, 11), n < 4
+        photos.append(
+            Item(name[:-4], name, size, date=date, thumb=thumb, idx=n, selected=chosen, done=done)
+        )
+        # The pictures are kept as if fetched already.
+        kept = settings.jobs_dir / ALBUM.id / "thumbs" / f"{thumb_id(thumb)}.webp"
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        night_sky(n).save(kept, "WEBP", quality=85)
+    for job, items in ((CHANNEL, videos), (ALBUM, photos)):
+        await store.add_job(job)
+        await store.save_items(job.id, items)
+        counts = await store.item_counts(job.id)
+        await store.set_listing(job.id, {"state": "ready", **counts, "looked_up": True})
     await db.close()
 
 
@@ -258,10 +337,23 @@ def main() -> None:
             page.click("#settings-modal .btn-close")
             page.wait_for_selector("#settings-modal", state="hidden")
             page.click(f".job[data-id='{CHANNEL.id}'] [data-action='files']")
-            page.wait_for_selector("#files-list input[data-idx]")
+            page.wait_for_selector("#files-list input")
             page.evaluate("document.activeElement.blur()")
             page.wait_for_timeout(400)
             page.locator("#files-modal .modal-content").screenshot(path=OUT / "files.png")
+
+            page.click("#files-modal .btn-close")
+            page.wait_for_selector("#files-modal", state="hidden")
+            page.click(f".job[data-id='{ALBUM.id}'] [data-action='files']")
+            page.wait_for_selector("#files-list input")
+            page.click("#files-modal [data-view='grid']")
+            page.wait_for_function(
+                "[...document.querySelectorAll('#files-list img')].every((i) => i.complete)"
+            )
+            page.evaluate("document.activeElement.blur()")
+            page.mouse.move(1, 1)
+            page.wait_for_timeout(400)
+            page.locator("#files-modal .modal-content").screenshot(path=OUT / "files-grid.png")
 
             phone = browser.new_context(
                 viewport={"width": 390, "height": 844}, device_scale_factor=3, is_mobile=True
@@ -274,7 +366,7 @@ def main() -> None:
             browser.close()
 
     for path in (
-        *(OUT / n for n in ("overview.png", "settings.png", "files.png", "mobile.png")),
+        *(OUT / f"{n}.png" for n in ("overview", "settings", "files", "files-grid", "mobile")),
         WEB / "icon-180.png",
     ):
         print(path)

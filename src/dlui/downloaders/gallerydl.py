@@ -2,29 +2,44 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from dlui.downloaders.base import Downloader, Item, JobState, RunContext, find_binary
+from dlui.downloaders.base import (
+    Details,
+    Downloader,
+    Item,
+    JobState,
+    RunContext,
+    fetch_args,
+    find_binary,
+)
 from dlui.downloaders.matchers import gallerydl_category
 from dlui.options import OptionSpec
 
 _LOG_LINE = re.compile(r"^\[(?P<source>[^\]]+)\]\[(?P<level>\w+)\] (?P<message>.*)$")
-_VIDEO_EXTS = "('mp4', 'webm', 'mkv', 'mov', 'm4v', 'avi', 'flv', 'wmv')"
-# Items are matched by gallery-dl's "filename" (the name in the file's URL): the
-# extension can change on download, when the content shows another file type.
+# A file is identified by where gallery-dl saves it, relative to the downloads folder
+# and without the extension (which can change on download, when the content shows
+# another file type). Different files with the same name land in different folders;
+# files that land on the same path are one file to gallery-dl as well.
+_KEY = (
+    "std.os.path.splitext(_path.directory + _path.build_filename(locals()))[0]"
+    "[len(_path.basedirectory):]"
+)
 # A listing prints one JSON line per file instead of downloading it.
 _LISTING = (
-    r"\fE (lambda d: std.json.dumps({'key': d['filename'], 'name': d['filename'] + '.'"
-    r" + d['extension'], 'size': d.get('filesize') or d.get('file_size'), 'date': d.get('date'),"
-    r" 'duration': d.get('duration')}, default=str) + chr(10))(locals())"
+    r"\fE (lambda d, _path: std.json.dumps({'path': (_path.directory + _path.build_filename(d))"
+    r"[len(_path.basedirectory):], 'url': d.get('_url'), 'size': d.get('filesize') or"
+    r" d.get('file_size'), 'date': d.get('date'), 'duration': d.get('duration'),"
+    r" 'image': d['extension'].lower() in exts_image}, default=str) + chr(10))(locals(), _path)"
 )
-_DONE = "done.txt"  # in the job directory: the filename of each file downloaded or found
+_DONE = "done.txt"  # in the job directory: the key of each file downloaded or found
 
 
 class GalleryDl(Downloader):
@@ -71,6 +86,8 @@ class GalleryDl(Downloader):
             argv += ["-c", str(user_config)]
         # gallery-dl keeps its own folder layout under /downloads
         argv += ["--no-colors", "-d", str(ctx.download_dir)]
+        # gallery-dl's defaults, which the keys and the listing rely on
+        argv += ["-o", "metadata-path=_path", "-o", "metadata-url=_url"]
         if options["range"]:
             argv += ["--range", options["range"].replace(" ", "")]
         if ctx.cookies:
@@ -83,22 +100,15 @@ class GalleryDl(Downloader):
 
     def build_command(self, url: str, options: dict[str, Any], ctx: RunContext) -> list[str]:
         argv = self._shared(options, ctx)
-        done = str(ctx.job_dir / _DONE)
-        argv += [
-            "--Print-to-file",
-            "after:{filename}",
-            done,
-            "--Print-to-file",
-            "skip:{filename}",
-            done,
-        ]
+        done, key = str(ctx.job_dir / _DONE), rf"\fE {_KEY} + chr(10)"
+        argv += ["--Print-to-file", f"after:{key}", done, "--Print-to-file", f"skip:{key}", done]
         if options["archive"]:
             argv += ["--download-archive", str(ctx.config_dir / "archive" / "gallery-dl.sqlite3")]
-        conditions = [f"extension not in {_VIDEO_EXTS}"] if options["images_only"] else []
+        conditions = ["extension not in exts_video"] if options["images_only"] else []
         if ctx.selection is not None:
             # In a config file: the chosen names can be longer than a command-line argument.
-            names = ", ".join(map(repr, sorted({item.key for item in ctx.selection})))
-            conditions.append(f"filename in {{{names}}}")  # a set literal: constant-time lookups
+            keys = ", ".join(map(repr, sorted({item.key for item in ctx.selection})))
+            conditions.append(f"{_KEY} in {{{keys}}}")  # a set literal: constant-time lookups
             chosen = ctx.job_dir / "selection.json"
             chosen.write_text(json.dumps({"image-filter": " and ".join(conditions)}), "utf-8")
             argv += ["-c", str(chosen)]
@@ -115,18 +125,56 @@ class GalleryDl(Downloader):
     ) -> list[Item]:
         argv = self._shared(options, ctx)
         if options["images_only"]:
-            argv += ["--filter", f"extension not in {_VIDEO_EXTS}"]
-        items = []
+            argv += ["--filter", "extension not in exts_video"]
+        files: dict[str, dict[str, Any]] = {}  # by key: the first of the files saved alike
         for line in (await run([*argv, "--print", _LISTING, "--", url])).splitlines():
             try:
                 info = json.loads(line)
             except ValueError:
                 continue
-            size = info["size"] if isinstance(info["size"], int) else None
-            items.append(
-                Item(info["key"], info["name"], size, info["duration"], _iso(info["date"]))
+            files.setdefault(os.path.splitext(info["path"])[0], info)
+        # Names are shown from the folder that all files share, so that "001.jpg"
+        # of one chapter can be told from "001.jpg" of another.
+        folders = [os.path.dirname(info["path"]) for info in files.values()]
+        common = os.path.commonpath(folders) if all(folders) else ""
+        start = len(common) + 1 if common else 0
+        saved = await asyncio.to_thread(_saved, ctx.download_dir, files)
+        return [
+            Item(
+                key,
+                info["path"][start:],
+                size=info["size"] if isinstance(info["size"], int) else saved.get(key),
+                duration=info["duration"],
+                date=_iso(info["date"]),
+                url=info["url"],
+                thumb=info["url"] if info["image"] else None,
+                done=key in saved,
             )
-        return items
+            for key, info in files.items()
+        ]
+
+    def details_command(
+        self, options: dict[str, Any], ctx: RunContext, items: list[Item]
+    ) -> Details:
+        """HEAD requests for the sizes, a few at a time."""
+        files = [item for item in items if (item.url or "").startswith(("http://", "https://"))]
+        if not files:
+            return None
+        # A config file holds any number of URLs. JSON's quotes are curl's as well.
+        urls = "".join(
+            f'url = {json.dumps(f.url, ensure_ascii=False)}\noutput = "/dev/null"\n' for f in files
+        )
+        (ctx.job_dir / "sizes.curlrc").write_text(urls, "utf-8")
+        argv = [*fetch_args(ctx), "--head", "--parallel", "--parallel-max", "4"]
+        argv += ["--write-out", "%{urlnum}\t%{http_code}\t%header{content-length}\n"]
+
+        def read(line: str) -> tuple[Item, dict[str, Any]] | None:
+            num, status, length = [*line.split("\t"), "", ""][:3]
+            if num.isdigit() and int(num) < len(files) and status[:1] == "2" and length.isdigit():
+                return files[int(num)], {"size": int(length)}
+            return None
+
+        return [*argv, "-K", str(ctx.job_dir / "sizes.curlrc")], read
 
     def done_keys(self, ctx: RunContext) -> set[str]:
         path = ctx.job_dir / _DONE
@@ -162,6 +210,26 @@ class GalleryDl(Downloader):
         if match and match["level"] == "error":
             state.add_error(match["message"])
         return None
+
+
+def _saved(download_dir: Path, keys: Iterable[str]) -> dict[str, int]:
+    """The files that are in the downloads folder already: their sizes by key."""
+    folders: dict[str, dict[str, int]] = {}  # each one's files: sizes by name sans extension
+    found = {}
+    for key in keys:
+        folder, name = os.path.split(key)
+        if folder not in folders:
+            try:
+                with os.scandir(download_dir / folder) as files:
+                    sizes = {
+                        os.path.splitext(f.name)[0]: f.stat().st_size for f in files if f.is_file()
+                    }
+            except OSError:
+                sizes = {}
+            folders[folder] = sizes
+        if name in folders[folder]:
+            found[key] = folders[folder][name]
+    return found
 
 
 def _iso(text: str | None) -> str | None:

@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from dlui.downloaders.base import (
+    Details,
     Downloader,
     Item,
     JobState,
@@ -221,12 +222,7 @@ class YtDlp(Downloader):
         template = f"{site}/%(uploader,channel|Unknown)s/%(title)s [%(id)s].%(ext)s"
         argv += ["-P", str(ctx.download_dir), "-o", template]
         if ctx.selection and ctx.selection[0].data is not None:
-            # Chosen entries of a playlist: the listed playlist, cut down to them.
-            playlist = json.loads((ctx.job_dir / _PLAYLIST).read_text("utf-8"))
-            playlist["entries"] = [item.data for item in ctx.selection]
-            chosen = ctx.job_dir / "selection.json"
-            chosen.write_text(json.dumps(playlist), "utf-8")
-            return [*argv, "--no-clean-info-json", "--load-info-json", str(chosen)]
+            return [*argv, *_playlist_of(ctx.selection, ctx, "selection.json")]
         return [*argv, "--", url]
 
     async def list_items(
@@ -236,8 +232,8 @@ class YtDlp(Downloader):
         ctx: RunContext,
         run: Callable[[list[str]], Awaitable[str]],
     ) -> list[Item]:
-        """Videos of a playlist or channel from a flat listing (fast; no sizes), or the
-        single video. Nested playlists, such as a channel's tabs, are expanded once."""
+        """Videos of a playlist or channel from a flat listing (fast; few details), or
+        the single video. Nested playlists, such as a channel's tabs, are expanded once."""
 
         async def flat(target: str) -> dict[str, Any]:
             return json.loads(
@@ -262,6 +258,28 @@ class YtDlp(Downloader):
         header = {key: value for key, value in info.items() if key not in skip}
         (ctx.job_dir / _PLAYLIST).write_text(json.dumps(header), "utf-8")
         return [_item(entry, data=entry) for entry in entries]
+
+    def details_command(
+        self, options: dict[str, Any], ctx: RunContext, items: list[Item]
+    ) -> Details:
+        """Each video's size (in the chosen quality), date and duration, from extracting
+        it in full: a few seconds per video."""
+        videos = [item for item in items if item.data is not None]
+        if not videos:
+            return None
+        fields = "%(.{playlist_index,filesize,filesize_approx,duration,timestamp,upload_date})j"
+        argv = [*self._shared(options, ctx), "--print", fields]
+
+        def read(line: str) -> tuple[Item, dict[str, Any]] | None:
+            try:
+                info = json.loads(line)
+                item = videos[info["playlist_index"] - 1]  # the cut-down playlist's order
+            except (ValueError, LookupError, TypeError):
+                return None
+            found = _item(info)
+            return item, {"size": found.size, "duration": found.duration, "date": found.date}
+
+        return [*argv, *_playlist_of(videos, ctx, "details.json")], read
 
     def done_keys(self, ctx: RunContext) -> set[str]:
         return {key for line in _lines(ctx) for key in line[:2]}
@@ -344,6 +362,24 @@ def _lines(ctx: RunContext) -> list[list[str]]:
     return [row for row in rows if len(row) == 3]
 
 
+def _playlist_of(items: list[Item], ctx: RunContext, name: str) -> list[str]:
+    """Options that load the listed playlist, cut down to ``items`` (saved as ``name``)."""
+    playlist = json.loads((ctx.job_dir / _PLAYLIST).read_text("utf-8"))
+    playlist["entries"] = [item.data for item in items]
+    path = ctx.job_dir / name
+    path.write_text(json.dumps(playlist), "utf-8")
+    # Without --no-clean-info-json, yt-dlp would drop the entries it is given.
+    return ["--no-clean-info-json", "--load-info-json", str(path)]
+
+
+def _thumb(info: dict[str, Any]) -> str | None:
+    """A picture of the video: the smallest that still fills a grid tile."""
+    thumbs = [t for t in info.get("thumbnails") or () if t.get("url")]
+    if big := [t for t in thumbs if (t.get("width") or 0) >= 320]:
+        return min(big, key=lambda t: t["width"])["url"]
+    return thumbs[-1]["url"] if thumbs else info.get("thumbnail")  # best last
+
+
 def _item(info: dict[str, Any], data: dict[str, Any] | None = None) -> Item:
     """A listing item for a video (flat playlist entries lack most details)."""
     key = str(info.get("id") or info.get("url"))
@@ -359,5 +395,6 @@ def _item(info: dict[str, Any], data: dict[str, Any] | None = None) -> Item:
         size=int(size) if size else None,
         duration=info.get("duration"),
         date=date,
+        thumb=_thumb(info),
         data=data,
     )

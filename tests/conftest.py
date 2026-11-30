@@ -53,13 +53,15 @@ def socks_proxy() -> Iterator[Socks5Proxy]:
 
 
 def wait_listed(client: TestClient, job_id: str) -> dict:
-    """Wait until a job's files are listed (or listing failed)."""
+    """Wait until a job's files are listed and their sizes looked up (or listing failed)."""
     for _ in range(600):
         job = client.get(f"/api/jobs/{job_id}").json()
-        if job["listing"] and job["listing"]["state"] != "listing":
+        if job["listing"] and (
+            job["listing"]["state"] == "error" or job["listing"].get("looked_up")
+        ):
             return job
         time.sleep(0.05)
-    raise AssertionError(f"job {job_id} was never listed")
+    raise AssertionError(f"job {job_id} was never listed: {job}")
 
 
 def wait_job(client: TestClient, job_id: str, until=FINISHED, timeout: float = 30) -> dict:

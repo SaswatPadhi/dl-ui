@@ -18,7 +18,7 @@ QUEUED, PAUSED = "queued", "paused"
 COMPLETED, FAILED, CANCELLED = "completed", "failed", "cancelled"
 _JSON_FIELDS = ("options", "stats", "files", "listing")
 _PROXY_COLUMNS = "id, name, url, color, icon"
-_ITEM_COLUMNS = "idx, key, name, size, duration, date, data, selected, done"
+_ITEM_COLUMNS = "idx, key, name, size, duration, date, url, thumb, data, selected, done"
 
 
 def now(later: float = 0) -> str:
@@ -166,19 +166,11 @@ class Store:
         """Replace a job's listing."""
         await self.db.execute("DELETE FROM items WHERE job_id = ?", (job_id,))
         await self.db.conn.executemany(
-            f"INSERT INTO items (job_id, {_ITEM_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            f"INSERT INTO items (job_id, {_ITEM_COLUMNS}) VALUES ({', '.join('?' * 12)})",
             [
                 (
-                    job_id,
-                    i,
-                    it.key,
-                    it.name,
-                    it.size,
-                    it.duration,
-                    it.date,
-                    json.dumps(it.data) if it.data is not None else None,
-                    it.selected,
-                    it.done,
+                    *(job_id, i, it.key, it.name, it.size, it.duration, it.date, it.url, it.thumb),
+                    *(json.dumps(it.data) if it.data is not None else None, it.selected, it.done),
                 )
                 for i, it in enumerate(items)
             ],
@@ -187,33 +179,50 @@ class Store:
     async def list_items(self, job_id: str, pending: bool = False) -> list[Item]:
         """A job's listed items; ``pending``: only those chosen and not downloaded yet."""
         where = " AND selected AND NOT done" if pending else ""
-        rows = await self.db.fetchall(
-            f"SELECT {_ITEM_COLUMNS} FROM items WHERE job_id = ?{where} ORDER BY idx", (job_id,)
-        )
+        return await self._items(f"WHERE job_id = ?{where} ORDER BY idx", (job_id,))
+
+    async def _items(self, where: str, params: tuple) -> list[Item]:
+        rows = await self.db.fetchall(f"SELECT {_ITEM_COLUMNS} FROM items {where}", params)
         return [
             Item(
                 **{
-                    **r,
-                    "data": json.loads(r["data"]) if r["data"] else None,
-                    "selected": bool(r["selected"]),
-                    "done": bool(r["done"]),
+                    **row,
+                    "data": json.loads(row["data"]) if row["data"] else None,
+                    "selected": bool(row["selected"]),
+                    "done": bool(row["done"]),
                 }
             )
-            for r in rows
+            for row in rows
         ]
+
+    async def get_item(self, job_id: str, idx: int) -> Item | None:
+        items = await self._items("WHERE job_id = ? AND idx = ?", (job_id, idx))
+        return items[0] if items else None
+
+    async def update_items(self, job_id: str, details: dict[int, dict[str, Any]]) -> None:
+        """Fill in details found after listing: ``{idx: {"size": ...}}``."""
+        await self.db.conn.executemany(
+            "UPDATE items SET size = coalesce(:size, size),"
+            " duration = coalesce(:duration, duration), date = coalesce(:date, date)"
+            " WHERE job_id = :job_id AND idx = :idx",
+            [
+                {"size": None, "duration": None, "date": None, **info, "job_id": job_id, "idx": idx}
+                for idx, info in details.items()
+            ],
+        )
 
     async def select_items(self, job_id: str, selected: set[int]) -> None:
         """Choose which items to download; downloaded ones stay as they are."""
         await self.db.execute(
-            f"UPDATE items SET selected = idx IN ({', '.join('?' * len(selected)) or 'NULL'})"
+            f"UPDATE items SET selected = idx IN ({', '.join('?' * len(selected))})"
             " WHERE job_id = ? AND NOT done",
             (*sorted(selected), job_id),
         )
 
     async def mark_done(self, job_id: str, keys: set[str]) -> None:
-        marks = ", ".join("?" * len(keys))
+        marks = ", ".join("?" * len(keys))  # SQLite takes an empty list too
         await self.db.execute(
-            f"UPDATE items SET done = 1 WHERE job_id = ? AND key IN ({marks or 'NULL'})",
+            f"UPDATE items SET done = 1 WHERE job_id = ? AND key IN ({marks})",
             (job_id, *keys),
         )
 

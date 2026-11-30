@@ -70,6 +70,10 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Choose files in a dialog; all are chosen at first; downloaded ones can't be deselected
 - [x] Resuming downloads only the chosen files (yt-dlp: a cut-down playlist; gallery-dl: a filter)
 - [x] Channels: their tabs are expanded into videos
+- [x] gallery-dl files identified by where they are saved: same-named files of different posts are told apart
+- [x] Sizes looked up after listing (yt-dlp: each video in the chosen quality; gallery-dl: HEAD requests)
+- [x] Grid view with pictures, fetched through the job's proxy and kept small
+- [x] Finished jobs re-open, paused, to download more of their files; gallery-dl marks files already on disk
 
 ### M7 · Hardening
 - [ ] Per-tool concurrency limits
@@ -116,4 +120,6 @@ Nothing here is committed to yet.
 - **2026-11-30 · Colors.** Proxy profiles are white on vivid colors and tools black on pastel: the route matters more than the tool.
 - **2026-11-30 · Exit IP and location.** Looked up with GeoJS (HTTPS, no API key), through the profile being tested.
 - **2026-11-30 · Choosing files.** Listed with the tools themselves (yt-dlp's flat playlists, gallery-dl's `--print`), so they match what the tools download; sizes only where a listing provides them. Chosen yt-dlp entries are downloaded from the cut-down listed playlist rather than by index, so new uploads can't shift the choice.
+- **2026-11-30 · gallery-dl keys.** Files are identified by their path under `/downloads` without the extension, computed by gallery-dl's own path formatter in the listing, the filter and the done records alike. Matching by name failed for the many galleries whose files share names (`1.jpg` of every post).
+- **2026-11-30 · Sizes and pictures.** Looked up in the background after listing rather than during it, so that the list shows up at once. Pictures go through the job's proxy like the downloads, and are re-encoded by Pillow before reaching the browser.
 - **2026-11-30 · Reverse proxies.** Served at a host's root or under a subpath via `DLUI_BASE_PATH`; the page sets `<base href>` so that every relative URL follows the prefix.
