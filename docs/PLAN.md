@@ -371,7 +371,8 @@ dl-ui/
 │   │                    ytdlp, gallerydl, curl
 │   └── web/             index.html, js/, css/,
 │                        vendor/
-├── tests/               unit, API, integration
+├── tests/               unit, API, integration,
+│                        resilience
 ├── scripts/             screenshots.py
 ├── docker/              dl-ui.sh, entrypoint-scripts/
 ├── docs/                PLAN.md, GOALS.md,
