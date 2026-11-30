@@ -1,9 +1,11 @@
-<img src="src/dlui/web/icon.svg" width="88" align="right" alt="">
+<p align="center"><img src="src/dlui/web/icon.svg" width="96" alt=""></p>
 
-# dl-ui
+<h1 align="center">dl-ui</h1>
 
-[![CI](https://github.com/SaswatPadhi/dl-ui/actions/workflows/ci.yml/badge.svg)](https://github.com/SaswatPadhi/dl-ui/actions/workflows/ci.yml)
-[![Docker](https://github.com/SaswatPadhi/dl-ui/actions/workflows/docker.yml/badge.svg)](https://github.com/SaswatPadhi/dl-ui/actions/workflows/docker.yml)
+<p align="center">
+  <a href="https://github.com/SaswatPadhi/dl-ui/actions/workflows/ci.yml"><img src="https://github.com/SaswatPadhi/dl-ui/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/SaswatPadhi/dl-ui/actions/workflows/docker.yml"><img src="https://github.com/SaswatPadhi/dl-ui/actions/workflows/docker.yml/badge.svg" alt="Docker"></a>
+</p>
 
 A small, self-hosted web UI that queues downloads for [yt-dlp], [gallery-dl] and [curl], and can route each download through a saved proxy profile. It runs unattended in Docker, works behind a reverse proxy (including under a subpath), and is comfortable to use from a phone.
 
