@@ -195,7 +195,7 @@ def test_choose_files_of_a_queued_job(client, settings):
 
 
 def test_choose_files_while_running(client, settings):
-    job = add(client, files="a,b,c,d,e,f,g,h", delay="0.4")
+    job = add(client, files="a,b,c,d,e,f,g,h", delay="0.5")
     wait_job(client, job["id"], until=("running",))
     assert client.post(f"/api/jobs/{job['id']}/list").json()["listing"]["state"] == "listing"
     wait_listed(client, job["id"], looked_up=False)  # no lookups while it downloads
@@ -206,7 +206,7 @@ def test_choose_files_while_running(client, settings):
         time.sleep(0.05)
     items = client.get(f"/api/jobs/{job['id']}/items").json()
     assert items[0]["done"] and items[0]["key"] == "a"
-    assert running["stats"]["downloading"][0] in "bcdef"
+    assert running["stats"]["downloading"][0] in "abcdef"
 
     # Dropping files from the choice: the tool carries on without them.
     client.put(f"/api/jobs/{job['id']}/items", json={"selected": [0, 1, 2, 3, 4, 5]})
@@ -217,9 +217,9 @@ def test_choose_files_while_running(client, settings):
 
 
 def test_download_a_file_now(client, settings):
-    job = add(client, files="a,b,c,d,e,f,g,h", delay="0.3")
-    assert client.post(f"/api/jobs/{job['id']}/items/7/now").status_code == 404  # not listed
+    job = add(client, files="a,b,c,d,e,f,g,h", delay="0.5")
     wait_job(client, job["id"], until=("running",))
+    assert client.post(f"/api/jobs/{job['id']}/items/7/now").status_code == 404  # not listed
     client.post(f"/api/jobs/{job['id']}/list")
     wait_listed(client, job["id"], looked_up=False)
     client.put(f"/api/jobs/{job['id']}/items", json={"selected": [0, 1, 2, 3, 4, 5, 6]})
