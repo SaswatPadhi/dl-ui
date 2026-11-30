@@ -6,6 +6,7 @@ import io
 import json
 import os
 import sqlite3
+import sys
 import time
 
 import httpx2
@@ -16,11 +17,12 @@ from PIL import Image
 from dlui import queue, thumbs
 from dlui.app import create_app, host_allowed
 from tests.conftest import wait_job, wait_listed
+from tests.support.dummy import Dummy
 from tests.support.servers import serve_app
 
 
-def add(client: TestClient, url: str = "https://a.b/c", **options) -> dict:
-    res = client.post("/api/jobs", json={"url": url, "tool": "dummy", "options": options})
+def add(client: TestClient, url: str = "https://a.b/c", tool: str = "dummy", **options) -> dict:
+    res = client.post("/api/jobs", json={"url": url, "tool": tool, "options": options})
     assert res.status_code == 201, res.text
     return res.json()[0]
 
@@ -42,6 +44,35 @@ def test_jobs_name_their_site(settings, registry):
         jobs = c.get("/api/jobs").json()
         assert {job["site"] for job in jobs} == {"YouTube", "example.org"}
         assert [job["title"] for job in jobs if job["tool"] == "gallerydl"] == ["someone"]
+
+
+class Titled(Dummy):
+    """Finds its title with a command, as yt-dlp and gallery-dl do; ``fail`` fails it."""
+
+    id = name = "titled"
+
+    async def find_title(self, url, options, ctx, run):  # type: ignore[no-untyped-def]
+        script = "import sys; sys.exit(sys.argv[1]) if sys.argv[1] else print('My channel')"
+        return (await run([sys.executable, "-c", script, options["fail"]])).strip()
+
+
+def test_waiting_jobs_find_their_titles(settings, registry):
+    registry.add(Titled())
+    with TestClient(create_app(settings, registry)) as c:
+        c.post("/api/queue/pause")
+        titled = add(c, tool="titled")
+        failing = add(c, "https://a.b/d", tool="titled", fail="Not Found")
+        for _ in range(100):
+            if (job := c.get(f"/api/jobs/{titled['id']}").json())["title"]:
+                break
+            time.sleep(0.05)
+        assert job["title"] == "My channel"
+        assert "=== finding the title" in c.get(f"/api/jobs/{titled['id']}/log").text
+        for _ in range(100):  # then the other one's turn: it fails, and keeps showing its link
+            if "Not Found" in c.get(f"/api/jobs/{failing['id']}/log").text:
+                break
+            time.sleep(0.05)
+        assert c.get(f"/api/jobs/{failing['id']}").json()["title"] is None
 
 
 def test_job_validation(client):

@@ -183,6 +183,22 @@ class GalleryDl(Downloader):
 
         return [*argv, "-K", str(ctx.job_dir / "sizes.curlrc")], read
 
+    async def find_title(
+        self,
+        url: str,
+        options: dict[str, Any],
+        ctx: RunContext,
+        run: Callable[[list[str]], Awaitable[str]],
+    ) -> str | None:
+        argv = [*self._shared(options, ctx), "--range", "1", "--print", _LISTING, "--", url]
+        for line in (await run(argv)).splitlines():
+            try:
+                path = json.loads(line)["path"]
+            except (ValueError, KeyError, TypeError):
+                continue
+            return _folder_title(os.path.dirname(path)) or os.path.basename(path)
+        return None
+
     def listing_title(self, items: list[Item], ctx: RunContext) -> str | None:
         folders = [os.path.dirname(item.key) for item in items]
         common = os.path.commonpath(folders) if all(folders) else ""
@@ -196,7 +212,10 @@ class GalleryDl(Downloader):
         self, line: str, stream: str, state: JobState, ctx: RunContext
     ) -> bool | str | None:
         if stream == "out" and line.startswith("[dlui] "):
-            state.update(downloading=[line[len("[dlui] ") :]])
+            key = line[len("[dlui] ") :]
+            state.update(downloading=[key])
+            if state.title is None and (title := _folder_title(os.path.dirname(key))):
+                state.set_title(title)  # as soon as the first file starts
             return True
         if stream == "out":
             skipped = line.startswith("# ")

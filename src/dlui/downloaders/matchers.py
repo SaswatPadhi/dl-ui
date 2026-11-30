@@ -28,6 +28,8 @@ _SITE_NAMES = {
     "twitter": "X",
     "youtube": "YouTube",
 }
+# Second levels that country codes register sites under, as in "bbc.co.uk".
+_SECOND_LEVELS = frozenset({"ac", "co", "com", "edu", "go", "gob", "gov", "ne", "net", "or", "org"})
 
 # gallery-dl loads extractor modules lazily from one shared iterator, so two
 # threads matching at once can each see only part of the list. Serialize.
@@ -88,11 +90,21 @@ def site_name(url: str) -> str | None:
 
 def site_label(url: str) -> str:
     """The site ``url`` is on, as people call it ("YouTube", "Flickr", "CNN"), from the
-    tools' names for it; the host for sites they don't know, such as direct links."""
+    tools' names for it; the host's domain for sites they don't know, such as direct links."""
     name = gallerydl_category(url) or site_name(url)
     if not name or "." in name:  # unknown, or named by its host
-        return (urlsplit(url).hostname or "").removeprefix("www.") or url
+        return _domain(urlsplit(url).hostname or "") or url
     return _SITE_NAMES.get(name) or (name.upper() if len(name) <= 3 else name.capitalize())
+
+
+def _domain(host: str) -> str:
+    """The domain a host is part of, for display: "debian.org" of "cdimage.debian.org",
+    "bbc.co.uk" of "www.bbc.co.uk". IP addresses stay as they are."""
+    labels = host.split(".")
+    if labels[-1].isdigit() or ":" in host:
+        return host
+    under_country = len(labels) > 2 and len(labels[-1]) == 2 and labels[-2] in _SECOND_LEVELS
+    return ".".join(labels[-3:] if under_country else labels[-2:])
 
 
 def warm_up() -> None:

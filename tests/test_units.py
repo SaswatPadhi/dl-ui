@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -461,6 +462,9 @@ def test_gallerydl_parsing(tmp_path):
     single = JobState()
     GDL.parse_line(f"{root}/directlink/example.com_a.jpg", "out", single, c)
     assert single.title == "example.com_a.jpg"
+    starting = JobState()  # titled as soon as the first file starts
+    GDL.parse_line("[dlui] instagram/someone/123_1", "out", starting, c)
+    assert starting.title == "someone"
 
 
 def test_gallerydl_failures_name_their_cause(tmp_path):
@@ -546,7 +550,32 @@ def test_site_labels():
     assert site_label("https://www.flickr.com/photos/someone/albums/72157720123456789") == "Flickr"
     assert site_label("https://x.com/user/status/123456789") == "X"
     assert site_label("https://edition.cnn.com/2026/11/30/world/video/x") == "CNN"
-    assert site_label("https://www.example.com/files/archive.zip") == "example.com"
+    # Hosts: the domain they are part of
+    assert site_label("https://cdimage.debian.org/debian-cd/current/a.iso") == "debian.org"
+    assert site_label("https://download.example.co.uk/a.zip") == "example.co.uk"
+    assert site_label("http://127.0.0.1:8080/a.zip") == "127.0.0.1"
+
+
+def test_quick_titles(tmp_path):
+    c, argvs = ctx(tmp_path), []
+
+    def replying(out: str):
+        async def run(argv: list[str]) -> str:
+            argvs.append(argv)
+            return out
+
+        return run
+
+    options = YT.validate({})
+    assert asyncio.run(YT.find_title("https://y/p", options, c, replying("My channel\n"))) == (
+        "My channel"
+    )
+    assert {"--flat-playlist", "1"} <= set(argvs[-1])  # the first entry only
+    assert asyncio.run(YT.find_title("https://y/p", options, c, replying("NA\n"))) is None
+    line = '{"path": "flickr/someone/Albums/72157720123456789 My photos/1.jpg"}\n'
+    options = validate_options(GDL.options, {})
+    assert asyncio.run(GDL.find_title("https://f/a", options, c, replying(line))) == "My photos"
+    assert argvs[-1][argvs[-1].index("--range") + 1] == "1"
 
 
 def test_listing_titles(tmp_path):

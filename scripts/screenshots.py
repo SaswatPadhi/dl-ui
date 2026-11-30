@@ -41,7 +41,7 @@ from tests.support.servers import FileServer, Socks5Proxy, serve_app  # noqa: E4
 OUT = ROOT / "docs" / "screenshots"
 WEB = ROOT / "src" / "dlui" / "web"
 PASSWORD = "demo-password"
-HOSTS = ("media.example.org", "releases.example.org", "ip.example.org")
+HOSTS = ("media.example.net", "releases.example.org", "ip.example.org")
 
 
 def finished(minutes_ago: float, url: str, tool: str, **fields) -> Job:
@@ -71,9 +71,10 @@ HISTORY = [
     ),
     finished(
         13,
-        "https://www.instagram.com/p/C9xYz12AbCd/",
+        "https://www.instagram.com/skyline.nights/",
         "gallerydl",
         status="failed",
+        title="skyline.nights",
         proxy_id="vps-frankfurt",
         attempts=4,
         error="HttpError: '429 Too Many Requests' for 'https://www.instagram.com/api/v1/media/…'",
@@ -300,7 +301,15 @@ def main() -> None:
                 }
             )
             queue({"url": files.url(image, host=HOSTS[1])})
-            queue({"url": "https://vimeo.com/76979871", "proxy": "direct"})
+            # Waiting in line: its title is looked up meanwhile.
+            sintel = "/files/Sintel.mp4?size=190000000&rate=9500000"
+            queue(
+                {
+                    "url": files.url(sintel, host=HOSTS[0]),
+                    "tool": "ytdlp",
+                    "options": {"embed": False},
+                }
+            )
             page.request.post(f"{base}api/auth/tokens", data={"name": "iOS Shortcut"})
 
             page.fill(

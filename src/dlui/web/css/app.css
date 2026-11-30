@@ -34,6 +34,9 @@
 .btn-check:checked + .swatch { outline: 2px solid var(--bs-body-color); outline-offset: 2px; }
 .btn-check:focus-visible + .swatch { box-shadow: 0 0 0 .25rem rgba(var(--bs-primary-rgb), .5); }
 
+/* Sites: a neutral chip, quieter than the tool and profile badges. */
+.site { color: var(--bs-secondary-color); background: var(--bs-tertiary-bg); border: 1px solid var(--bs-border-color); font-weight: 500; max-width: 10rem; overflow: hidden; text-overflow: ellipsis; }
+
 .conn-dot { width: .5rem; height: .5rem; border-radius: 50%; background: var(--bs-secondary); display: inline-block; }
 .conn-dot.ok { background: var(--bs-success); }
 .conn-dot.bad { background: var(--bs-danger); }
@@ -48,6 +51,7 @@
 .job .err { font-size: .78rem; word-break: break-word; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .job .files { font-size: .75rem; }
 .job .actions .btn { padding: .1rem .4rem; }
+.job .site { font-size: .7rem; }
 .job.status-failed { box-shadow: inset 3px 0 0 var(--bs-danger); }
 .min-w-0 { min-width: 0; }
 

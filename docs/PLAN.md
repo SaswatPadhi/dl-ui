@@ -117,6 +117,10 @@ class Downloader:
         # ok, error, and whether retrying can help
     permanent_errors: re.Pattern  # e.g. "Video unavailable"
 
+    async def find_title(self, url, options, ctx, run): ...
+        # the job's title, from the first file only,
+        # while it waits in the queue
+
     # Optional (can_list = True): choosing files
     async def list_items(self, url, options, ctx, run) -> list[Item]: ...
         # the files a job would download; run(argv) -> output
@@ -145,7 +149,7 @@ The tool is resolved when a job is queued, stored with it, shown as a badge, and
 4. **Sites with a yt-dlp extractor** go to **yt-dlp**.
 5. **Anything else** goes to **yt-dlp**, whose generic extractor finds embedded media.
 
-**Site names.** Each job keeps the site its link is on, and is shown as `[Site] Title`. The name is gallery-dl's category or yt-dlp's extractor name for the link, spelled as the site writes it where capitalizing falls short (YouTube, TikTok, X, …); short names are acronyms (CNN, VK). Links that no extractor knows, such as direct links, are named by their host.
+**Site names.** Each job keeps the site its link is on, shown as a chip next to its title. The name is gallery-dl's category or yt-dlp's extractor name for the link, spelled as the site writes it where capitalizing falls short (YouTube, TikTok, X, …); short names are acronyms (CNN, VK). Links that no extractor knows, such as direct links, are named by their host's domain: `debian.org` for `cdimage.debian.org`, and `bbc.co.uk` with a country's common second levels.
 
 ### 5.2 yt-dlp
 - **Dependencies:** `yt-dlp[default,curl-cffi]`, plus Deno and FFmpeg in the image. The `default` extra includes `yt-dlp-ejs`, which yt-dlp needs together with Deno for YouTube.
@@ -158,7 +162,7 @@ The tool is resolved when a job is queued, stored with it, shown as a badge, and
 - **Sizes:** each listed video is then extracted in full, in a cut-down playlist like the chosen entries below, with `--print` of its size in the chosen quality (`filesize`, or `filesize_approx`), date and duration. Lines map back to items by `playlist_index`.
 - **Chosen entries:** the listed playlist, cut down to the chosen entries, is passed with `--load-info-json` (and `--no-clean-info-json`, which keeps the entries). It has no `webpage_url`, so a failure can't fall back to downloading the whole playlist.
 - **Done:** `--print-to-file after_move:"%(id)s\t%(webpage_url)s\t%(filepath)s"` records each file; items match by id, or by URL for entries without one.
-- **Title:** the playlist's or channel's (`playlist_title`, also from a listing), or else the video's. In a playlist, the video it is on is reported as `stats.current`, next to the item count.
+- **Title:** the playlist's or channel's (`playlist_title`, also from a listing), or else the video's. While the job waits, `--flat-playlist -I 1 --print "%(playlist_title,title)s"` looks it up. In a playlist, the video it is on is reported as `stats.current`, next to the item count.
 
 ### 5.3 gallery-dl
 - **Configuration:** `--config-ignore`, plus `-c /config/gallery-dl/config.json` when it exists.
@@ -171,7 +175,7 @@ The tool is resolved when a job is queued, stored with it, shown as a badge, and
 - **Sizes:** HEAD requests with curl, through the job's proxy and cookies, four at a time, with `%{urlnum}` to map lines back to files.
 - **Chosen files:** an `image-filter` of `<key> in {…}`, written to a job config file (`-c`), since the keys can exceed the command-line limit.
 - **Done:** `--Print-to-file` of the key at the `after` and `skip` events records downloaded and existing files.
-- **Title:** the gallery's folder: `someone` of `twitter/someone`, or the folder all listed files share. Album folders named `<id> <title>` give the title alone. Files in a folder of the site alone (e.g. `directlink/`) give their file name.
+- **Title:** the gallery's folder: `someone` of `twitter/someone`, or the folder all listed files share. Album folders named `<id> <title>` give the title alone. Files in a folder of the site alone (e.g. `directlink/`) give their file name. While the job waits, the listing's `--print` with `--range 1` looks it up; a download takes it when its first file starts.
 
 ### 5.4 curl
 - **Command:** `curl -q --fail --location --proto =http,https --proto-redir =http,https --retry 3 --speed-limit 1 --speed-time 60 --create-dirs --output-dir /downloads/<host> …`, plus `-K /config/curl/curlrc` when that file exists. A transfer that stalls for a minute fails, and is retried.
@@ -258,6 +262,7 @@ A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `htt
   - Idle workers sleep until the next retry is due; a manual retry resets the count, and **Retry now** skips the wait.
   - Database errors (e.g. a full disk) are temporary. A finished job's state is saved with retries until it succeeds, so it can't stay `running`; API requests answer 503 with the reason meanwhile. A worker that hits an unexpected error waits longer each time, up to a minute.
 - **One job per link and tool:** adding a link that an unfinished job has with the same tool is refused, as is retrying or re-opening a finished one meanwhile. Two runs would write the same files at once (yt-dlp's would end up broken).
+- **Titles:** a job added to the queue without a title (curl's come from the link) has it looked up with `find_title` while it waits, one job at a time. The lookup stops when the job starts, since the tool then reports the title; if it fails, the job shows its link until it runs.
 - **Pause and resume** the whole queue, or single jobs (§10.1).
 - **Storage guard:** the queue pauses itself, with the reason shown in the UI, when `/downloads` is missing (an unmounted volume), isn't writable or has less than `DLUI_MIN_FREE_GB` free, or `/config` has less than 50 MB. It checks again every 30 s and resumes by itself once that's solved. This pause isn't saved, since the disk may be full; storage is checked again on start.
 - **Shutdown:** running jobs are stopped and returned to the queue, to resume on the next start. After a crash, jobs left `running` are queued again on start.
@@ -315,7 +320,7 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
   - The essential options of the detected tools, with **More** for advanced ones.
   - **Queue**, and **Add paused** next to it (yellow).
 - **Queue:** one list, ordered running, queued, then finished (newest first).
-  - Each card shows `[Site] Title` (the link, until a title is known), the tool and profile badges, progress, speed, ETA, file counts, errors, and when a failed job will be retried. The file picker and the log are headed the same way.
+  - Each card shows the title (the link, until one is known), the tool and profile badges, progress, speed, ETA, file counts, errors, and when a failed job will be retried. The site is a neutral chip under the actions. The file picker and the log show the title and the chip as well.
   - Actions are always visible: pause, resume, choose files, cancel, retry (with another tool or proxy), log and remove.
 - **Choosing files:** a dialog with the job's files as a list (checkboxes, durations, sizes and dates) or a grid of pictures (tap to choose), sorted as listed or by name, size, date or length; view and order are remembered per browser. A name filter, All and None, and the chosen count and size. Sizes fill in while they are looked up, and for a running job, downloaded files and the one it is on as it goes; ⚡ or a double-click downloads a file now. **Save**, or **Save and resume** for a paused job, applies the choice. The action is on every job: a finished job re-opens, paused, and a job without a listing is listed.
 - **Settings:** proxy profiles (with color and icon pickers), API tokens and tool versions.
@@ -408,6 +413,7 @@ dl-ui/
   - Unparseable output still reaches the job log.
 - **YouTube bot checks.** Use a cookies file from `/config/cookies`, or a different proxy profile.
 - **Size lookups cost requests.** yt-dlp extracts every listed video for its size, which takes a while for a large channel and adds to bot checks. It runs in the background for at most two jobs at a time, and stops when the job starts downloading.
+- **Title lookups cost a request.** Each job that waits in the queue costs its site one more request: a single video is extracted twice, once for its title. They run one at a time and stop when the job starts.
 - **A new choice restarts the tool.** The file it was on resumes, but yt-dlp extracts it again and gallery-dl walks the gallery again (skipping what it has).
 - **Proxy gaps.** FFmpeg-only download paths cannot use SOCKS proxies; they fail rather than leak (§6).
 - **Disk space.** The storage guard pauses the queue, and resumes it once there's room.

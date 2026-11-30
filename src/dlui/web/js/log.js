@@ -1,6 +1,6 @@
 // Log viewer modal; refreshes every 2 s while the job is active.
 
-import { ACTIVE, jobName, state } from "./state.js";
+import { ACTIVE, jobTitle, state } from "./state.js";
 import { $, api, toast } from "./util.js";
 
 const modalEl = $("#log-modal");
@@ -11,7 +11,8 @@ let timer = null;
 export function openLog(id) {
   current = id;
   const job = state.jobs.get(id);
-  $("#log-title").textContent = job ? jobName(job) : id;
+  $("#log-title").textContent = job ? jobTitle(job) : id;
+  $("#log-site").textContent = job?.site || "";
   $("#log-text").textContent = "Loading…";
   modal.show();
   refresh(true);

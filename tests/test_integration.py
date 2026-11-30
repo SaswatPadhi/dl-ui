@@ -150,6 +150,16 @@ def test_restart_resumes_download(settings, registry, file_server):
     assert os.path.exists(settings.logs_dir / f"{job['id']}.log")
 
 
+def test_waiting_jobs_find_their_titles(client, file_server):
+    client.post("/api/queue/pause")
+    job = queue(client, file_server.url("/feed.xml"), "ytdlp")
+    for _ in range(300):
+        if (found := client.get(f"/api/jobs/{job['id']}").json())["title"]:
+            break
+        time.sleep(0.1)
+    assert (found["status"], found["title"]) == ("queued", "Test feed")
+
+
 def test_choose_episodes_of_a_feed(client, settings, file_server):
     body = {
         "url": file_server.url("/feed.xml"),

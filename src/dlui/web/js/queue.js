@@ -2,7 +2,7 @@
 
 import { openFiles } from "./files.js";
 import { openLog } from "./log.js";
-import { ACTIVE, jobName, on, profile, proxyBadge, sortedJobs, state, toolBadge } from "./state.js";
+import { ACTIVE, jobTitle, on, profile, proxyBadge, sortedJobs, state, toolBadge } from "./state.js";
 import { $, api, bytes, clock, duration, esc, toast } from "./util.js";
 
 const list = $("#jobs");
@@ -130,12 +130,15 @@ function render(job) {
       <i class="bi ${icon} ${color} status-icon align-self-center" title="${label}"></i>
       <div class="flex-grow-1 min-w-0">
         <a class="title d-block text-truncate" href="${esc(job.url)}" target="_blank" rel="noopener noreferrer"
-          title="${esc(job.url)}">${esc(jobName(job))}</a>
+          title="${esc(job.url)}">${esc(jobTitle(job))}</a>
         <div class="meta text-body-secondary">
           ${toolBadge(job.tool)} ${via} ${esc(statsText(job))}</div>
         ${progress}${error}${files}
       </div>
-      <div class="actions d-flex gap-1 flex-shrink-0">${actions(job)}</div>
+      <div class="d-flex flex-column align-items-end gap-1 flex-shrink-0">
+        <div class="actions d-flex gap-1">${actions(job)}</div>
+        ${job.site ? `<span class="badge rounded-pill site">${esc(job.site)}</span>` : ""}
+      </div>
     </div>`;
   return el;
 }

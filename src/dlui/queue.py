@@ -10,7 +10,7 @@ import shlex
 import shutil
 import sqlite3
 import time
-from collections.abc import Iterator
+from collections.abc import Coroutine, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -69,6 +69,12 @@ class _Active:
     first: int | None = None  # a listed file to download before the others
 
 
+def _track(tasks: dict[str, asyncio.Task], job_id: str, work: Coroutine[Any, Any, None]) -> None:
+    """Run ``work`` in the background as ``tasks[job_id]``, until it ends."""
+    task = tasks[job_id] = asyncio.create_task(work)
+    task.add_done_callback(lambda done: tasks.pop(job_id) if tasks.get(job_id) is done else None)
+
+
 class JobManager:
     def __init__(self, settings: Settings, store: Store, registry: Registry, bus: EventBus) -> None:
         self.settings = settings
@@ -83,6 +89,8 @@ class JobManager:
         self._workers: list[asyncio.Task] = []
         self._listings: dict[str, asyncio.Task] = {}  # by job: listing, then lookup
         self._looking_up: set[str] = set()  # jobs whose sizes are being looked up
+        self._naming: dict[str, asyncio.Task] = {}  # by job: finding its title
+        self._naming_slots = asyncio.Semaphore(1)  # one at a time: few extra requests
         self._listing_slots = asyncio.Semaphore(MAX_LISTINGS)
         self._lookup_slots = asyncio.Semaphore(MAX_LISTINGS)
         self._thumb_slots = asyncio.Semaphore(MAX_THUMBNAILS)
@@ -104,9 +112,11 @@ class JobManager:
             asyncio.create_task(self._worker(), name=f"dlui-worker-{i}")
             for i in range(self.settings.max_concurrent)
         ]
-        for job in await self.store.list_jobs():  # listings and lookups cut short by a restart
+        for job in await self.store.list_jobs():  # what a restart cut short
             if job.status in (QUEUED, PAUSED) and job.listing and job.listing["state"] != "error":
                 self._list(job)
+            if job.status == QUEUED:
+                self._name(job)
 
     async def stop(self) -> None:
         """Stop workers; running jobs are interrupted and stay queued."""
@@ -115,9 +125,10 @@ class JobManager:
             active.cancel.set()
         self._resumed.set()
         self._wakeup.set()
-        for task in self._listings.values():
+        side = [*self._listings.values(), *self._naming.values()]
+        for task in side:
             task.cancel()
-        await asyncio.gather(*self._listings.values(), return_exceptions=True)
+        await asyncio.gather(*side, return_exceptions=True)
         if self._workers:
             _, pending = await asyncio.wait(self._workers, timeout=20)
             for task in pending:
@@ -213,6 +224,8 @@ class JobManager:
             await self.store.add_job(job)
             if job.status == PAUSED:
                 self._list(job)
+            else:
+                self._name(job)
             self.bus.publish("job", self.job_api(job))
         self._wakeup.set()
         return jobs
@@ -352,6 +365,7 @@ class JobManager:
         job.attempts, job.retry_at, job.started_at, job.finished_at = 0, None, None, None
         job.created_at = now()  # retried jobs go to the back of the queue
         await self._save(job)
+        self._name(job)
         self._wakeup.set()
         return job
 
@@ -471,6 +485,7 @@ class JobManager:
     async def _run(self, job: Job) -> None:
         active = self.active[job.id] = _Active(job, JobState(title=job.title))
         self._stop_lookup(job.id)  # not while downloading
+        self._stop_naming(job.id)  # the tool reports the title
         self.bus.publish("job", self.job_api(job))
         self.bus.publish("queue", self.queue_state())
         returncode = None
@@ -568,13 +583,41 @@ class JobManager:
             return
         if not listed:
             job.listing = {"state": "listing"}
-        task = self._listings[job.id] = asyncio.create_task(self._listing(job.id, tool, listed))
+        _track(self._listings, job.id, self._listing(job.id, tool, listed))
 
-        def forget(done: asyncio.Task) -> None:
-            if self._listings.get(job.id) is done:
-                del self._listings[job.id]
+    def _name(self, job: Job) -> None:
+        """Find the title of a job that waits in the queue, unless it has one: the tool
+        reports one only once the job runs."""
+        tool = self.registry.get(job.tool) if job.tool in self.registry else None
+        if not job.title and tool and job.id not in self._naming:
+            _track(self._naming, job.id, self._find_title(job.id, tool))
 
-        task.add_done_callback(forget)
+    async def _find_title(self, job_id: str, downloader: Downloader) -> None:
+        async with self._naming_slots:
+            try:
+                job = await self.get_job(job_id)
+                if job.status != QUEUED or job.title:
+                    return
+                _, ctx = await self._context(job)
+                title = await downloader.find_title(
+                    job.url,
+                    job.options,
+                    ctx,
+                    lambda argv: self._capture(job_id, argv, ctx, "finding the title"),
+                )
+                job = await self.get_job(job_id)
+            except Exception as exc:  # e.g. the site refused: the run will say why
+                if not isinstance(exc, UserError):
+                    log.exception("finding the title of job %s failed", job_id)
+                return
+        if title and not job.title:
+            await self.store.set_title(job_id, title)
+            job.title = title
+            self.bus.publish("job", self.job_api(job))
+
+    def _stop_naming(self, job_id: str) -> None:
+        if task := self._naming.pop(job_id, None):
+            task.cancel()
 
     def _stop_listing(self, job_id: str) -> None:
         if task := self._listings.pop(job_id, None):
@@ -694,9 +737,11 @@ class JobManager:
             log_file.write(f"\n=== {what} · {now()}\n$ {redact(shlex.join(argv))}\n")
             yield log_file
 
-    async def _capture(self, job_id: str, argv: list[str], ctx: RunContext) -> str:
+    async def _capture(
+        self, job_id: str, argv: list[str], ctx: RunContext, what: str = "listing files"
+    ) -> str:
         """Run a listing command; return its output (errors go to the job log)."""
-        with self._job_log(job_id, "listing files", argv) as log_file:
+        with self._job_log(job_id, what, argv) as log_file:
             proc = await asyncio.create_subprocess_exec(
                 *argv,
                 cwd=ctx.job_dir,

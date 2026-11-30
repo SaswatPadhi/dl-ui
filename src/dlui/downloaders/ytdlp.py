@@ -284,6 +284,18 @@ class YtDlp(Downloader):
 
         return [*argv, *_playlist_of(videos, ctx, "details.json")], read
 
+    async def find_title(
+        self,
+        url: str,
+        options: dict[str, Any],
+        ctx: RunContext,
+        run: Callable[[list[str]], Awaitable[str]],
+    ) -> str | None:
+        argv = [*self._shared(options, ctx), "--flat-playlist", "-I", "1"]
+        out = await run([*argv, "--print", "%(playlist_title,title)s", "--", url])
+        title = out.strip().split("\n")[0]
+        return title if title and title != "NA" else None
+
     def listing_title(self, items: list[Item], ctx: RunContext) -> str | None:
         try:  # a playlist's or channel's
             return json.loads((ctx.job_dir / _PLAYLIST).read_text("utf-8")).get("title")

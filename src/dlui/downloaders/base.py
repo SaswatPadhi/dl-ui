@@ -168,6 +168,17 @@ class Downloader:
         """
         return None
 
+    async def find_title(
+        self,
+        url: str,
+        options: dict[str, Any],
+        ctx: RunContext,
+        run: Callable[[list[str]], Awaitable[str]],
+    ) -> str | None:
+        """The job's title, looked up quickly (from the first file, not a whole listing)
+        while it waits in the queue. ``run`` is as for ``list_items``."""
+        return None
+
     def listing_title(self, items: list[Item], ctx: RunContext) -> str | None:
         """The job's title, from what ``list_items`` found: a playlist's or gallery's
         name, or the only file's."""
