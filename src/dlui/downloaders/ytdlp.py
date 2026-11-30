@@ -37,7 +37,7 @@ _PROGRESS = (
     "download:[dlui] "
     "%(progress.{status,downloaded_bytes,total_bytes,total_bytes_estimate,"
     "speed,eta,fragment_index,fragment_count})j "
-    "%(info.{id,title,playlist_index,playlist_autonumber,n_entries,playlist_count})j"
+    "%(info.{id,original_url,title,playlist_index,playlist_autonumber,n_entries,playlist_count})j"
 )
 _POSTPROCESS = "postprocess:[dlui-pp] %(progress.{status,postprocessor})j"
 
@@ -335,6 +335,8 @@ class YtDlp(Downloader):
 
         state.set_title(info.get("title"))
         state.update(
+            # The file it is on, as a listing knows it: by id, or else by URL.
+            downloading=[str(key) for key in (info.get("id"), info.get("original_url")) if key],
             stage="downloading" if progress.get("status") == "downloading" else "downloaded",
             bytes_done=done,
             bytes_total=total,

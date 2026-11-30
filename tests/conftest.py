@@ -52,12 +52,14 @@ def socks_proxy() -> Iterator[Socks5Proxy]:
         yield proxy
 
 
-def wait_listed(client: TestClient, job_id: str) -> dict:
-    """Wait until a job's files are listed and their sizes looked up (or listing failed)."""
+def wait_listed(client: TestClient, job_id: str, looked_up: bool = True) -> dict:
+    """Wait until a job's files are listed (or listing failed), and with ``looked_up``
+    their sizes too."""
     for _ in range(600):
         job = client.get(f"/api/jobs/{job_id}").json()
-        if job["listing"] and (
-            job["listing"]["state"] == "error" or job["listing"].get("looked_up")
+        listing = job["listing"] or {}
+        if listing.get("state") == "error" or (
+            listing.get("state") == "ready" and (listing.get("looked_up") or not looked_up)
         ):
             return job
         time.sleep(0.05)

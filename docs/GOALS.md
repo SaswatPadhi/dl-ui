@@ -74,6 +74,9 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Sizes looked up after listing (yt-dlp: each video in the chosen quality; gallery-dl: HEAD requests)
 - [x] Grid view with pictures, fetched through the job's proxy and kept small
 - [x] Finished jobs re-open, paused, to download more of their files; gallery-dl marks files already on disk
+- [x] Sort files by name, size, date or length
+- [x] Choose files of queued and running jobs; a running job's picker follows it live
+- [x] Download a file now, then the rest in their original order
 
 ### M7 · Hardening
 - [ ] Per-tool concurrency limits
@@ -122,4 +125,5 @@ Nothing here is committed to yet.
 - **2026-11-30 · Choosing files.** Listed with the tools themselves (yt-dlp's flat playlists, gallery-dl's `--print`), so they match what the tools download; sizes only where a listing provides them. Chosen yt-dlp entries are downloaded from the cut-down listed playlist rather than by index, so new uploads can't shift the choice.
 - **2026-11-30 · gallery-dl keys.** Files are identified by their path under `/downloads` without the extension, computed by gallery-dl's own path formatter in the listing, the filter and the done records alike. Matching by name failed for the many galleries whose files share names (`1.jpg` of every post).
 - **2026-11-30 · Sizes and pictures.** Looked up in the background after listing rather than during it, so that the list shows up at once. Pictures go through the job's proxy like the downloads, and are re-encoded by Pillow before reaching the browser.
+- **2026-11-30 · Choosing while running.** A new choice, or a file wanted now, stops the tool and runs it again (partial files resume) rather than running it once per file: one gallery-dl run per file would walk the gallery each time, and neither tool can change its choice in mid-run.
 - **2026-11-30 · Reverse proxies.** Served at a host's root or under a subpath via `DLUI_BASE_PATH`; the page sets `<base href>` so that every relative URL follows the prefix.

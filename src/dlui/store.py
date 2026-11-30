@@ -211,10 +211,12 @@ class Store:
             ],
         )
 
-    async def select_items(self, job_id: str, selected: set[int]) -> None:
-        """Choose which items to download; downloaded ones stay as they are."""
+    async def select_items(self, job_id: str, selected: set[int], add: bool = False) -> None:
+        """Choose which items to download (``add``: these as well); downloaded ones stay
+        as they are."""
+        chosen = f"idx IN ({', '.join('?' * len(selected))})"
         await self.db.execute(
-            f"UPDATE items SET selected = idx IN ({', '.join('?' * len(selected))})"
+            f"UPDATE items SET selected = {f'selected OR {chosen}' if add else chosen}"
             " WHERE job_id = ? AND NOT done",
             (*sorted(selected), job_id),
         )

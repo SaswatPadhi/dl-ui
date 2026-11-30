@@ -102,6 +102,7 @@ class GalleryDl(Downloader):
         argv = self._shared(options, ctx)
         done, key = str(ctx.job_dir / _DONE), rf"\fE {_KEY} + chr(10)"
         argv += ["--Print-to-file", f"after:{key}", done, "--Print-to-file", f"skip:{key}", done]
+        argv += ["--Print", rf"prepare:\fE '[dlui] ' + {_KEY} + chr(10)"]  # the file it is on
         if options["archive"]:
             argv += ["--download-archive", str(ctx.config_dir / "archive" / "gallery-dl.sqlite3")]
         conditions = ["extension not in exts_video"] if options["images_only"] else []
@@ -183,6 +184,9 @@ class GalleryDl(Downloader):
     def parse_line(
         self, line: str, stream: str, state: JobState, ctx: RunContext
     ) -> bool | str | None:
+        if stream == "out" and line.startswith("[dlui] "):
+            state.update(downloading=[line[len("[dlui] ") :]])
+            return True
         if stream == "out":
             skipped = line.startswith("# ")
             path = line[2:] if skipped else line

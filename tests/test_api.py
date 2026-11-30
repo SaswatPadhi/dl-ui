@@ -181,6 +181,58 @@ def test_reopen_a_finished_job(client):
     assert (done["status"], done["error"]) == ("completed", None)
 
 
+def test_choose_files_of_a_queued_job(client, settings):
+    client.post("/api/queue/pause")
+    job = add(client, files="a,b,c")
+    assert client.post(f"/api/jobs/{job['id']}/list").json()["status"] == "queued"  # not held
+    wait_listed(client, job["id"])
+    client.put(f"/api/jobs/{job['id']}/items", json={"selected": [1]})
+    client.post("/api/queue/resume")
+    assert wait_job(client, job["id"])["status"] == "completed"
+    assert (settings.jobs_dir / job["id"] / "done.txt").read_text().split() == ["b"]
+    res = client.post(f"/api/jobs/{job['id']}/list")
+    assert res.status_code == 409  # finished: re-open it instead
+
+
+def test_choose_files_while_running(client, settings):
+    job = add(client, files="a,b,c,d,e,f,g,h", delay="0.4")
+    wait_job(client, job["id"], until=("running",))
+    assert client.post(f"/api/jobs/{job['id']}/list").json()["listing"]["state"] == "listing"
+    wait_listed(client, job["id"], looked_up=False)  # no lookups while it downloads
+    for _ in range(100):  # files done, and the one it is on, as it goes
+        running = client.get(f"/api/jobs/{job['id']}").json()
+        if running["listing"]["done"] >= 1:
+            break
+        time.sleep(0.05)
+    items = client.get(f"/api/jobs/{job['id']}/items").json()
+    assert items[0]["done"] and items[0]["key"] == "a"
+    assert running["stats"]["downloading"][0] in "bcdef"
+
+    # Dropping files from the choice: the tool carries on without them.
+    client.put(f"/api/jobs/{job['id']}/items", json={"selected": [0, 1, 2, 3, 4, 5]})
+    done = wait_job(client, job["id"])
+    assert (done["status"], done["listing"]["done"]) == ("completed", 6)
+    saved = (settings.jobs_dir / job["id"] / "done.txt").read_text().split()
+    assert sorted(saved) == list("abcdef")  # each once: an interrupted file resumes
+
+
+def test_download_a_file_now(client, settings):
+    job = add(client, files="a,b,c,d,e,f,g,h", delay="0.3")
+    assert client.post(f"/api/jobs/{job['id']}/items/7/now").status_code == 404  # not listed
+    wait_job(client, job["id"], until=("running",))
+    client.post(f"/api/jobs/{job['id']}/list")
+    wait_listed(client, job["id"], looked_up=False)
+    client.put(f"/api/jobs/{job['id']}/items", json={"selected": [0, 1, 2, 3, 4, 5, 6]})
+    res = client.post(f"/api/jobs/{job['id']}/items/7/now")  # also chooses it again
+    assert res.json()["listing"]["selected"] == 8
+    done = wait_job(client, job["id"])
+    saved = (settings.jobs_dir / job["id"] / "done.txt").read_text().split()
+    assert sorted(saved) == list("abcdefgh")
+    assert saved.index("h") < saved.index("g")  # next, then the others in their order
+    assert client.post(f"/api/jobs/{job['id']}/items/7/now").status_code == 409  # finished
+    assert done["status"] == "completed"
+
+
 def test_sizes_are_looked_up_after_listing(client):
     body = {"files": "a,bb,ccc", "look_up": True, "delay": "0.01"}
     job = client.post(
@@ -219,7 +271,7 @@ def test_pictures_of_listed_files(client, file_server):
         wait_listed(client, job["id"])
     items = client.get(f"/api/jobs/{pic['id']}/items").json()
     assert items[0]["thumb"] == items[1]["thumb"] and len(items[0]["thumb"]) == 16
-    assert "url" not in items[0] and "key" not in items[0]
+    assert "url" not in items[0] and items[0]["key"] == "a"
 
     res = client.get(f"/api/jobs/{pic['id']}/items/0/thumb?v={items[0]['thumb']}")
     assert res.status_code == 200 and res.headers["content-type"] == "image/webp"

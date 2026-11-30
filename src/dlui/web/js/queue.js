@@ -35,7 +35,7 @@ function statsText(job) {
     if (!parts.length) parts.push("starting…");
   } else if (job.status === "queued" || job.status === "paused") {
     parts.push(job.status === "paused" ? "paused" : job.retry_at ? `retrying at ${clock(job.retry_at)}` : "waiting");
-    parts.push(listingText(job.listing, job.status === "paused"));
+    parts.push(listingText(job.listing));
   } else {
     if (job.status === "completed") {
       if (job.file_count > 1) parts.push(`${job.file_count} files`);
@@ -49,13 +49,13 @@ function statsText(job) {
 }
 
 /** "Listing files…", or "37 of 120 files · 5 downloaded · 1.2 GB". */
-function listingText(listing, paused) {
+function listingText(listing) {
   if (listing?.state === "listing") return "listing files…";
   if (listing?.state !== "ready") return "";
   const parts = [`${listing.selected} of ${listing.total} file${listing.total === 1 ? "" : "s"}`];
   if (listing.done) parts.push(`${listing.done} downloaded`);
   if (listing.size) parts.push(bytes(listing.size));
-  if (paused && !listing.looked_up) parts.push("finding sizes…");
+  if (listing.looking_up) parts.push("finding sizes…");
   return parts.join(" · ");
 }
 
@@ -66,8 +66,8 @@ function button(action, icon, title, id, cls = "btn-outline-secondary") {
 function actions(job) {
   const id = esc(job.id);
   const log = button("log", "bi-journal-text", "Log", id);
-  // Any job but a running one: finished ones re-open, paused, to download more files.
-  const files = state.tools.find((t) => t.id === job.tool)?.can_list && job.status !== "running"
+  // Any job: running ones carry on with the new choice, finished ones re-open, paused.
+  const files = state.tools.find((t) => t.id === job.tool)?.can_list
     ? button("files", "bi-list-check", "Choose files", id) : "";
   const group = (...buttons) => `<div class="btn-group btn-group-sm">${buttons.join("")}</div>`;
   const cancel = button("cancel", "bi-x-lg", "Cancel", id);
@@ -126,7 +126,7 @@ function render(job) {
     ? `<div class="files text-body-secondary text-truncate" title="${esc(job.files[0])}"><i class="bi bi-folder2"></i> ${esc(job.files[0])}${
       job.file_count > 1 ? ` <span class="text-body-tertiary">+${job.file_count - 1} more</span>` : ""}</div>` : "";
   el.innerHTML = `<div class="d-flex align-items-start gap-2">
-      <i class="bi ${icon} ${color} status-icon" title="${label}"></i>
+      <i class="bi ${icon} ${color} status-icon align-self-center" title="${label}"></i>
       <div class="flex-grow-1 min-w-0">
         <a class="title d-block text-truncate" href="${esc(job.url)}" target="_blank" rel="noopener noreferrer"
           title="${esc(job.url)}">${esc(job.title || job.url)}</a>

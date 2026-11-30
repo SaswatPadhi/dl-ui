@@ -161,6 +161,7 @@ def test_choose_episodes_of_a_feed(client, settings, file_server):
     done = wait_job(client, job["id"], timeout=60)
     assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
     assert done["listing"]["done"] == 2
+    assert items[2]["key"] in done["stats"]["downloading"]  # the file it was on
     saved = sorted(p.name for p in settings.download_dir.rglob("*.mp4"))
     assert saved == ["Episode 1 [ep1].mp4", "Episode 3 [ep3].mp4"]
 
@@ -195,6 +196,7 @@ def test_choose_gallery_files_with_the_same_name(client, settings, file_server):
         assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
         assert sorted(p.name for p in settings.download_dir.rglob("*.png")) == ["2_pic.png"]
         assert done["listing"]["done"] == 1
+        assert done["stats"]["downloading"] == [items[1]["key"]]  # the file it was on
 
         # Re-opened, the job downloads the other one as well.
         assert client.post(f"/api/jobs/{job['id']}/pause").json()["status"] == "paused"

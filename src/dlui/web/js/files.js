@@ -1,43 +1,52 @@
-// Choosing which files of a job to download: its listed files as a list, or as a
-// grid of pictures. Files already downloaded stay checked and can't be changed.
+// Choosing which files of a job to download: its listed files as a list or as a grid
+// of pictures, in any order. Files already downloaded, and the one a running job is
+// on, can't be changed; a running job can be told to get a file next.
 
 import { on, state } from "./state.js";
 import { $, api, bytes, day, duration, esc, storage, toast } from "./util.js";
 
+const FINISHED = new Set(["completed", "failed", "cancelled"]);
 const modalEl = $("#files-modal");
 const modal = new bootstrap.Modal(modalEl);
 const list = $("#files-list");
+const orderEl = $("#files-order");
 let jobId = null;
-let items = []; // {idx, name, size, duration, date, thumb, selected, done}, by idx
+let items = []; // {idx, key, name, size, duration, date, thumb, selected, done}, by idx
 let chosen = new Set(); // idx of the files to download, downloaded ones included
+let shown = new Map(); // idx -> the markup shown for it, to redraw only what changed
 let view = storage.get("dlui.files.view", "list");
+let order = storage.get("dlui.files.order", "listed"); // e.g. "name", or "-size": largest first
 
-/** Open the dialog. Choosing files holds a job: a finished one re-opens as paused,
- * and one whose files aren't listed yet gets listed. */
+const job = () => state.jobs.get(jobId);
+/** Whether the running job is on this file now. */
+const busy = (it) => job()?.status === "running" && (job().stats?.downloading || []).includes(it.key);
+
+/** Open the dialog. A finished job re-opens, paused; a job's files are listed if
+ * they aren't yet (a queued or running job carries on meanwhile). */
 export async function openFiles(id) {
-  const job = state.jobs.get(id);
-  if (!job) return;
+  const target = state.jobs.get(id);
+  if (!target) return;
   jobId = id;
   items = [];
   list.replaceChildren(); // no files of the last job meanwhile
   summarize();
-  $("#files-title").textContent = job.title || job.url;
+  $("#files-title").textContent = target.title || target.url;
   $("#files-filter").value = "";
-  const keep = job.status === "queued" && job.listing?.state === "ready"; // it runs as is
-  $("#files-go").classList.toggle("d-none", keep);
   modal.show();
-  let listing = job.listing;
-  if (!keep && (job.status !== "paused" || !["ready", "listing"].includes(listing?.state))) {
-    try {
+  let { listing } = target;
+  try {
+    if (FINISHED.has(target.status)) {
       ({ listing } = await api(`/jobs/${id}/pause`, { method: "POST" }));
-    } catch (e) {
-      toast(e.message);
+    } else if (!["ready", "listing"].includes(listing?.state)) {
+      ({ listing } = await api(`/jobs/${id}/list`, { method: "POST" }));
     }
+  } catch (e) {
+    toast(e.message);
   }
   load(listing);
 }
 
-async function load(listing = state.jobs.get(jobId)?.listing) {
+async function load(listing = job()?.listing) {
   if (listing?.state !== "ready") {
     items = [];
     list.className = "";
@@ -57,74 +66,105 @@ async function load(listing = state.jobs.get(jobId)?.listing) {
     return;
   }
   if (id !== jobId) return; // the dialog moved on to another job meanwhile
-  const same = fresh.length === items.length && fresh.every((it, i) => it.done === items[i].done);
+  const listed = fresh.length !== items.length; // a new listing: start from its choice
   items = fresh;
-  if (same) {
-    // Sizes found since: shown in place, keeping what is chosen.
-    for (const it of items) {
-      const el = list.querySelector(`[data-idx="${it.idx}"] .meta`);
-      if (el) el.innerHTML = meta(it);
-    }
-  } else {
+  if (listed) {
     chosen = new Set(items.filter((it) => it.selected || it.done).map((it) => it.idx));
     render();
+  } else {
+    update(); // sizes found, files downloaded: in place, keeping what is chosen
   }
+}
+
+/** Draw every file, in the chosen order. */
+function render() {
+  list.className = view === "grid" ? "files-grid" : "list-group list-group-flush";
+  shown = new Map(sorted().map((it) => [it.idx, draw(it)]));
+  list.innerHTML = [...shown.values()].join("");
+  for (const opt of orderEl.options) {
+    const key = opt.value.replace("-", "");
+    opt.hidden = key !== "listed" && !items.some((it) => it[key] != null); // nothing to sort by
+  }
+  filter();
   summarize();
 }
 
-function render() {
-  const grid = view === "grid";
-  list.className = grid ? "files-grid" : "list-group list-group-flush";
-  list.innerHTML = items.map(grid ? tile : row).join("");
-  filter();
-}
-
-function showView() {
-  for (const btn of modalEl.querySelectorAll("[data-view]")) {
-    btn.classList.toggle("active", btn.dataset.view === view);
-    btn.setAttribute("aria-pressed", btn.dataset.view === view);
+/** Redraw the files that changed, where they are. */
+function update() {
+  for (const it of items) {
+    if (it.done || busy(it)) chosen.add(it.idx);
+    const html = draw(it);
+    if (shown.get(it.idx) === html) continue;
+    shown.set(it.idx, html);
+    const tmp = document.createElement("template");
+    tmp.innerHTML = html;
+    list.querySelector(`[data-idx="${it.idx}"]`)?.replaceWith(tmp.content);
   }
+  filter();
+  summarize();
 }
 
-const box = (it, cls = "") => `<input class="form-check-input ${cls}" type="checkbox"
-  ${chosen.has(it.idx) ? "checked" : ""} ${it.done ? "disabled" : ""}>`;
+function sorted() {
+  const key = order.replace("-", "");
+  if (key === "listed") return items;
+  const dir = order.startsWith("-") ? -1 : 1;
+  return [...items].sort((a, b) => {
+    const x = a[key], y = b[key];
+    if (x == null || y == null) return (x == null) - (y == null) || a.idx - b.idx; // unknown last
+    const diff = key === "name" ? x.localeCompare(y, undefined, { numeric: true }) : (x > y) - (x < y);
+    return dir * diff || a.idx - b.idx;
+  });
+}
 
-const row = (it) => `<label class="list-group-item d-flex gap-2 align-items-start file-row${it.done ? " done" : ""}" data-idx="${it.idx}">
-    ${box(it, "mt-1 flex-shrink-0")}
-    <span class="min-w-0 flex-grow-1">
-      <span class="d-block text-truncate" title="${esc(it.name)}">${esc(it.name)}</span>
-      <span class="d-block meta text-body-secondary">${meta(it)}</span>
-    </span>
-  </label>`;
-
-const tile = (it) => `<label class="file-tile${it.done ? " done" : ""}" data-idx="${it.idx}" title="${esc(it.name)}">
-    <span class="pic">${it.thumb
-      ? `<img src="api/jobs/${jobId}/items/${it.idx}/thumb?v=${it.thumb}" alt="" loading="lazy">`
-      : `<i class="bi ${it.duration ? "bi-film" : "bi-file-earmark"}"></i>`}</span>
-    ${box(it)}
-    <span class="name text-truncate">${esc(it.name)}</span>
-    <span class="meta text-body-secondary text-truncate">${meta(it)}</span>
-  </label>`;
+function draw(it) {
+  const now = busy(it);
+  const box = (cls = "") => `<input class="form-check-input ${cls}" type="checkbox"
+    ${chosen.has(it.idx) || now ? "checked" : ""} ${it.done || now ? "disabled" : ""}>`;
+  const next = job()?.status === "running" && !it.done && !now
+    ? '<button type="button" class="btn btn-sm now" data-now title="Download now" aria-label="Download now"><i class="bi bi-lightning-charge-fill"></i></button>'
+    : "";
+  const cls = it.done ? " done" : now ? " busy" : "";
+  if (view === "grid") {
+    return `<label class="file-tile${cls}" data-idx="${it.idx}" title="${esc(it.name)}">
+      <span class="pic">${it.thumb
+        ? `<img src="api/jobs/${jobId}/items/${it.idx}/thumb?v=${it.thumb}" alt="" loading="lazy">`
+        : `<i class="bi ${it.duration ? "bi-film" : "bi-file-earmark"}"></i>`}</span>
+      ${box()}${next}
+      <span class="name text-truncate">${esc(it.name)}</span>
+      <span class="meta text-body-secondary text-truncate">${meta(it, now)}</span>
+    </label>`;
+  }
+  return `<label class="list-group-item d-flex gap-2 align-items-start file-row${cls}" data-idx="${it.idx}">
+      ${box("mt-1 flex-shrink-0")}
+      <span class="min-w-0 flex-grow-1">
+        <span class="d-block text-truncate" title="${esc(it.name)}">${esc(it.name)}</span>
+        <span class="d-block meta text-body-secondary">${meta(it, now)}</span>
+      </span>${next}
+    </label>`;
+}
 
 /** "4:12 · 12.3 MB · Nov 2, 2026 · downloaded"; tiles leave out the date. */
-function meta(it) {
+function meta(it, now) {
   const grid = view === "grid";
   const parts = [duration(it.duration), bytes(it.size), grid ? "" : day(it.date)].filter(Boolean).map(esc);
-  if (!it.done) return parts.join(" · ");
-  if (grid) return `<i class="bi bi-check-circle-fill text-success" title="Downloaded"></i> ${parts.join(" · ")}`;
-  return [...parts, '<span class="text-success"><i class="bi bi-check-circle-fill"></i> downloaded</span>'].join(" · ");
+  const mark = it.done ? '<i class="bi bi-check-circle-fill text-success"></i>'
+    : now ? '<span class="spinner-border spinner-border-sm text-primary"></span>' : "";
+  if (!mark) return parts.join(" · ");
+  if (grid) return `${mark} ${parts.join(" · ")}`;
+  const label = it.done ? `<span class="text-success">${mark} downloaded</span>` : `<span class="text-primary">${mark} downloading</span>`;
+  return [...parts, label].join(" · ");
 }
 
 /** "37 of 120 chosen · 1.2 GB", counting downloaded files as chosen. */
 function summarize() {
   const picked = items.filter((it) => chosen.has(it.idx));
   const size = picked.reduce((sum, it) => sum + (it.size || 0), 0);
-  const job = state.jobs.get(jobId);
-  const finding = job?.status === "paused" && job.listing?.state === "ready" && !job.listing.looked_up;
   $("#files-summary").textContent = items.length
-    ? `${picked.length} of ${items.length} chosen${size ? ` · ${bytes(size)}` : ""}${finding ? " · finding sizes…" : ""}`
+    ? `${picked.length} of ${items.length} chosen${size ? ` · ${bytes(size)}` : ""}${
+      job()?.listing?.looking_up ? " · finding sizes…" : ""}`
     : "";
   $("#files-save").disabled = $("#files-go").disabled = !items.length;
+  $("#files-go").classList.toggle("d-none", job()?.status !== "paused"); // others run anyway
 }
 
 function filter() {
@@ -132,6 +172,14 @@ function filter() {
   for (const el of list.querySelectorAll("[data-idx]")) {
     el.classList.toggle("d-none", Boolean(query) && !items[el.dataset.idx].name.toLowerCase().includes(query));
   }
+}
+
+function showView() {
+  for (const btn of modalEl.querySelectorAll("[data-view]")) {
+    btn.classList.toggle("active", btn.dataset.view === view);
+    btn.setAttribute("aria-pressed", btn.dataset.view === view);
+  }
+  orderEl.value = order;
 }
 
 async function save(andGo) {
@@ -145,11 +193,31 @@ async function save(andGo) {
   }
 }
 
+/** A running job gets this file next, then carries on with the others. */
+async function downloadNow(idx) {
+  try {
+    await api(`/jobs/${jobId}/items/${idx}/now`, { method: "POST" });
+    chosen.add(idx);
+    update();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
 list.addEventListener("change", (ev) => {
   const idx = Number(ev.target.closest("[data-idx]").dataset.idx);
   if (ev.target.checked) chosen.add(idx);
   else chosen.delete(idx);
   summarize();
+});
+list.addEventListener("click", (ev) => {
+  if (!ev.target.closest("[data-now]")) return;
+  ev.preventDefault();
+  downloadNow(Number(ev.target.closest("[data-idx]").dataset.idx));
+});
+list.addEventListener("dblclick", (ev) => {
+  const el = ev.target.closest("[data-idx]");
+  if (el?.querySelector("[data-now]")) downloadNow(Number(el.dataset.idx));
 });
 // A picture that can't be had: a plain icon instead.
 list.addEventListener("error", (ev) => {
@@ -160,10 +228,12 @@ modalEl.querySelector('[aria-label="Select"]').addEventListener("click", (ev) =>
   const btn = ev.target.closest("[data-select]");
   if (!btn) return;
   const all = btn.dataset.select === "all";
-  for (const el of list.querySelectorAll("[data-idx]:not(.d-none):not(.done)")) {
+  for (const el of list.querySelectorAll("[data-idx]:not(.d-none)")) {
+    const box = el.querySelector("input");
+    if (box.disabled) continue;
     if (all) chosen.add(Number(el.dataset.idx));
     else chosen.delete(Number(el.dataset.idx));
-    el.querySelector("input").checked = all;
+    box.checked = all;
   }
   summarize();
 });
@@ -175,12 +245,21 @@ modalEl.querySelector('[aria-label="View"]').addEventListener("click", (ev) => {
   showView();
   if (items.length) render();
 });
-showView();
+orderEl.addEventListener("change", () => {
+  order = orderEl.value;
+  storage.set("dlui.files.order", order);
+  if (items.length) render();
+});
 $("#files-save").addEventListener("click", () => save(false));
 $("#files-go").addEventListener("click", () => save(true));
 modalEl.addEventListener("hidden.bs.modal", () => { jobId = null; });
+showView();
 
-// Follow the listing: the files once listed, then their sizes as they are found.
-on("job", ({ job, prev }) => {
-  if (job.id === jobId && JSON.stringify(job.listing) !== JSON.stringify(prev?.listing)) load();
+// Follow the job: its files once listed, sizes as they are found, and while it runs,
+// the files it has downloaded and the one it is on.
+on("job", ({ job: changed, prev }) => {
+  if (changed.id !== jobId) return;
+  if (JSON.stringify(changed.listing) !== JSON.stringify(prev?.listing)) load();
+  else if (changed.status !== prev?.status
+    || JSON.stringify(changed.stats?.downloading) !== JSON.stringify(prev?.stats?.downloading)) update();
 });

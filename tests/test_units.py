@@ -207,12 +207,13 @@ def test_ytdlp_progress_parsing(tmp_path):
     c, state = ctx(tmp_path), JobState()
     line = (
         '[dlui] {"status": "downloading", "downloaded_bytes": 1000, "total_bytes": 4000, '
-        '"speed": 512.5, "eta": 6} {"id": "a", "title": "My video"}'
+        '"speed": 512.5, "eta": 6} {"id": "a", "original_url": "https://y/a", "title": "My video"}'
     )
     assert YT.parse_line(line, "out", state, c) is True
     assert state.progress == 25.0
     assert state.title == "My video"
     assert state.stats["speed"] == 512
+    assert state.stats["downloading"] == ["a", "https://y/a"]  # as a listing may know it
     # playlist: item 2 of 4, half done -> 37.5%
     line = (
         '[dlui] {"status": "downloading", "downloaded_bytes": 50, "total_bytes": 100} '
@@ -395,6 +396,7 @@ async def test_gallerydl_lists_and_chooses(tmp_path):
     assert expr.startswith("extension not in exts_video and std.os.path.splitext(")
     assert expr.endswith(""" in {"it's", 'kemono/u/2/01'}""")
     assert flag(argv, "--Print-to-file").startswith(r"skip:\fE std.os.path.splitext(")
+    assert flag(argv, "--Print").startswith(r"prepare:\fE '[dlui] ' + std.os.path.splitext(")
     (c.job_dir / "done.txt").write_text("kemono/u/2/01\nit's\n")
     assert GDL.done_keys(c) == {"kemono/u/2/01", "it's"}
 
@@ -425,6 +427,8 @@ def test_gallerydl_parsing(tmp_path):
     root = str(tmp_path / "dl")
     GDL.parse_line(f"{root}/twitter/someone/1.jpg", "out", state, c)
     GDL.parse_line(f"# {root}/twitter/someone/2.jpg", "out", state, c)
+    assert GDL.parse_line("[dlui] twitter/someone/3", "out", state, c) is True
+    assert state.stats["downloading"] == ["twitter/someone/3"]  # the file it is on
     assert state.title == "twitter/someone"
     assert state.stats["files_done"] == 1
     assert state.stats["files_skipped"] == 1

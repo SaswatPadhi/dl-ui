@@ -59,6 +59,9 @@ class _Active:
     cancel: asyncio.Event = field(default_factory=asyncio.Event)
     user_cancelled: bool = False
     paused: bool = False  # stopped by a pause, not a cancel
+    restart: bool = False  # stopped to carry on with a new choice of files
+    batch: set[int] | None = None  # the listed files the tool is getting; None: all
+    first: int | None = None  # a listed file to download before the others
 
 
 class JobManager:
@@ -74,6 +77,7 @@ class JobManager:
         self._resumed = asyncio.Event()
         self._workers: list[asyncio.Task] = []
         self._listings: dict[str, asyncio.Task] = {}  # by job: listing, then lookup
+        self._looking_up: set[str] = set()  # jobs whose sizes are being looked up
         self._listing_slots = asyncio.Semaphore(MAX_LISTINGS)
         self._lookup_slots = asyncio.Semaphore(MAX_LISTINGS)
         self._thumb_slots = asyncio.Semaphore(MAX_THUMBNAILS)
@@ -93,7 +97,7 @@ class JobManager:
             for i in range(self.settings.max_concurrent)
         ]
         for job in await self.store.list_jobs():  # listings and lookups cut short by a restart
-            if job.status == PAUSED and job.listing and job.listing["state"] != "error":
+            if job.status in (QUEUED, PAUSED) and job.listing and job.listing["state"] != "error":
                 self._list(job)
 
     async def stop(self) -> None:
@@ -138,7 +142,10 @@ class JobManager:
     # --- jobs API --------------------------------------------------------------
 
     def job_api(self, job: Job, max_files: int | None = 20) -> dict[str, Any]:
-        return job.to_api(self.settings.download_dir, max_files=max_files)
+        data = job.to_api(self.settings.download_dir, max_files=max_files)
+        if job.id in self._looking_up:
+            data["listing"] = {**data["listing"], "looking_up": True}
+        return data
 
     async def _save(self, job: Job) -> None:
         await self.store.save_job(job)
@@ -207,9 +214,8 @@ class JobManager:
         job = await self.get_job(job_id)
         if job.status != PAUSED:
             raise JobError("Only paused jobs can be resumed")
-        self._stop_listing(job_id)
-        if job.listing and job.listing["state"] != "ready":
-            job.listing = None  # not listed: the job downloads everything
+        if job.listing and job.listing["state"] == "error":
+            job.listing = None  # the job downloads everything
         job.status, job.error, job.attempts = QUEUED, None, 0
         await self._save(job)
         self._wakeup.set()
@@ -232,15 +238,48 @@ class JobManager:
             raise JobError("Couldn't get a picture of this file", 404)
         return path
 
-    async def select(self, job_id: str, selected: set[int]) -> Job:
-        """Choose which listed items to download (downloaded ones can't change)."""
+    async def list_files(self, job_id: str) -> Job:
+        """List the files of a job that isn't finished, without holding it."""
         job = await self.get_job(job_id)
-        if job_id in self.active:
-            raise JobError("Pause the job to change which files it downloads")
+        if job.status in (COMPLETED, FAILED, CANCELLED):
+            raise JobError("Re-open (pause) a finished job to choose its files")
+        self._list(job)
+        return await self._set_listing(job_id, job.listing)
+
+    async def select(self, job_id: str, selected: set[int]) -> Job:
+        """Choose which listed items to download (downloaded ones can't change). A running
+        job carries on with the new choice."""
+        job = await self.get_job(job_id)
         if not job.listing or job.listing["state"] != "ready":
             raise JobError("The job's files aren't listed")
         await self.store.select_items(job_id, selected)
+        if active := self.active.get(job_id):
+            undone = {item.idx for item in await self.store.list_items(job_id) if not item.done}
+            if (undone if active.batch is None else active.batch & undone) - selected:
+                self._restart(active)  # the tool would get files no longer chosen
         return await self._set_listing(job_id, job.listing | await self.store.item_counts(job_id))
+
+    async def download_now(self, job_id: str, idx: int) -> Job:
+        """Download a listed file of a running job next, then the others as before."""
+        if not (active := self.active.get(job_id)):
+            raise JobError("Only a running job can download a file now")
+        item = await self.store.get_item(job_id, idx)
+        if not item:
+            raise JobError("No such file", 404)
+        if item.done:
+            raise JobError("That file is downloaded already")
+        await self.store.select_items(job_id, {idx}, add=True)
+        if item.key not in active.state.stats.get("downloading", ()):
+            active.first = idx
+            self._restart(active)
+        job = active.job
+        return await self._set_listing(job_id, job.listing | await self.store.item_counts(job_id))
+
+    @staticmethod
+    def _restart(active: _Active) -> None:
+        """Stop the tool (keeping partial files) to run it again with the new choice."""
+        active.restart = True
+        active.cancel.set()
 
     async def cancel(self, job_id: str) -> Job:
         if active := self.active.get(job_id):
@@ -382,20 +421,13 @@ class JobManager:
 
     async def _run(self, job: Job) -> None:
         active = self.active[job.id] = _Active(job, JobState(title=job.title))
+        self._stop_lookup(job.id)  # not while downloading
         self.bus.publish("job", self.job_api(job))
         self.bus.publish("queue", self.queue_state())
         returncode = None
         try:
             downloader, ctx = await self._context(job)
-            if job.listing and job.listing["state"] == "ready":
-                ctx.selection = await self.store.list_items(job.id, pending=True)
-            if ctx.selection == []:
-                outcome = Outcome(ok=True)  # all chosen files are downloaded already
-            else:
-                try:
-                    outcome, returncode = await self._execute(job, active, downloader, ctx)
-                finally:
-                    await self._mark_done(job, downloader.done_keys(ctx))
+            outcome, returncode = await self._download(job, active, downloader, ctx)
         except JobError as exc:
             outcome = Outcome(ok=False, error=str(exc), permanent=True)
         except FileNotFoundError as exc:
@@ -412,10 +444,9 @@ class JobManager:
         if active.paused:
             job.status = PAUSED
             self._list(job)
-        elif active.cancel.is_set():
+        elif active.user_cancelled or self._stopping:
             # Jobs interrupted by a shutdown run again on the next start.
-            interrupted = self._stopping and not active.user_cancelled
-            job.status = QUEUED if interrupted else CANCELLED
+            job.status = CANCELLED if active.user_cancelled else QUEUED
         elif outcome.ok:
             job.status, job.progress = COMPLETED, 100.0
         elif not outcome.permanent and job.attempts <= len(RETRY_DELAYS):
@@ -429,14 +460,46 @@ class JobManager:
         if job.retry_at:
             self._wakeup.set()  # idle workers: recompute when the next retry is due
 
+    async def _download(
+        self, job: Job, active: _Active, downloader: Downloader, ctx: RunContext
+    ) -> tuple[Outcome, int | None]:
+        """Run the tool for the chosen files: again with a new choice, a file asked for
+        first, or files chosen while it ran."""
+        tried: set[int] = set()  # files of runs that ended by themselves
+        returncode = None
+        while True:
+            ctx.selection = await self._batch(job, active, tried)
+            if ctx.selection == []:
+                return Outcome(ok=True), returncode  # all chosen files are downloaded
+            active.batch = None if ctx.selection is None else {i.idx for i in ctx.selection}
+            try:
+                outcome, returncode = await self._execute(job, active, downloader, ctx)
+            finally:
+                await self._mark_done(job, downloader.done_keys(ctx))
+            if active.restart and not (active.paused or active.user_cancelled or self._stopping):
+                active.restart = False
+                active.cancel.clear()
+            elif outcome.ok and active.batch is not None and not active.cancel.is_set():
+                tried |= active.batch
+            else:
+                return outcome, returncode
+
+    async def _batch(self, job: Job, active: _Active, tried: set[int]) -> list[Item] | None:
+        """The files for the tool's next run, in order; None: everything (no listing)."""
+        if not job.listing or job.listing["state"] != "ready":
+            return None
+        pending = await self.store.list_items(job.id, pending=True)
+        first, active.first = active.first, None
+        return [i for i in pending if i.idx == first] or [i for i in pending if i.idx not in tried]
+
     async def _mark_done(self, job: Job, keys: set[str]) -> None:
         if job.listing and job.listing["state"] == "ready":
             await self.store.mark_done(job.id, keys)
             job.listing |= await self.store.item_counts(job.id)
 
     def _list(self, job: Job) -> None:
-        """List a paused job's files in the background, then look up what the listing
-        lacked (sizes), unless that is done or underway."""
+        """List a job's files in the background, then look up what the listing lacked
+        (sizes) while the job waits, unless that is done or underway."""
         tool = self.registry.get(job.tool) if job.tool in self.registry else None
         listed = bool(job.listing and job.listing["state"] == "ready")
         if not tool or not tool.can_list or job.id in self._listings:
@@ -456,6 +519,12 @@ class JobManager:
     def _stop_listing(self, job_id: str) -> None:
         if task := self._listings.pop(job_id, None):
             task.cancel()
+        self._looking_up.discard(job_id)
+
+    def _stop_lookup(self, job_id: str) -> None:
+        """Stop looking up sizes; a listing under way goes on."""
+        if job_id in self._looking_up:
+            self._stop_listing(job_id)
 
     async def _listing(self, job_id: str, downloader: Downloader, listed: bool) -> None:
         if not listed:
@@ -466,7 +535,8 @@ class JobManager:
             if not listing or listing["state"] != "ready":
                 return
         async with self._lookup_slots:
-            await self._look_up(job_id, downloader)
+            if job_id not in self.active:  # not while it downloads
+                await self._look_up(job_id, downloader)
 
     async def _list_files(self, job_id: str, downloader: Downloader) -> dict[str, Any] | None:
         """List a job's files; return its listing."""
@@ -508,6 +578,8 @@ class JobManager:
             items = [
                 i for i in await self.store.list_items(job_id) if i.size is None and not i.done
             ]
+            self._looking_up.add(job_id)
+            self.bus.publish("job", self.job_api(job))
             command = downloader.details_command(job.options, ctx, items) if items else None
             if command:
                 argv, read = command
@@ -538,6 +610,8 @@ class JobManager:
             return  # the job is gone, or its proxy: try again when it's paused again
         except Exception:
             log.exception("looking up sizes for job %s failed", job_id)
+        finally:
+            self._looking_up.discard(job_id)
         with contextlib.suppress(JobError):
             await save(looked_up=True)
 
@@ -585,7 +659,30 @@ class JobManager:
     ) -> tuple[Outcome, int]:
         state = active.state
         argv = downloader.build_command(job.url, job.options, ctx)
-        last_emit = last_save = time.monotonic()
+
+        async def publish() -> None:
+            """Live updates, at most twice a second (saved every few seconds), also of
+            what came between output lines: a tool can be silent while it downloads."""
+            last_save, done = time.monotonic(), 0  # done: files marked as downloaded
+            while True:
+                await asyncio.sleep(EMIT_INTERVAL)
+                if not state.dirty:
+                    continue
+                state.dirty = False
+                self._apply_state(job, state)
+                try:
+                    if job.listing and job.listing["state"] == "ready":  # listed files, live
+                        keys = downloader.done_keys(ctx)
+                        if len(keys) != done:
+                            done = len(keys)
+                            await self._mark_done(job, keys)
+                    if time.monotonic() - last_save >= SAVE_INTERVAL:
+                        last_save = time.monotonic()
+                        await self._save(job)
+                    else:
+                        self.bus.publish("job", self.job_api(job))
+                except Exception:  # the download goes on regardless
+                    log.exception("updating job %s failed", job.id)
 
         log_path = self.settings.logs_dir / f"{job.id}.log"
         with log_path.open("a", encoding="utf-8", buffering=1) as log_file:
@@ -595,28 +692,23 @@ class JobManager:
             log_file.write(f" · via {via}\n$ {command}\n")
 
             async def on_line(line: str, stream: str) -> None:
-                nonlocal last_emit, last_save
                 verdict = downloader.parse_line(line, stream, state, ctx)
                 if verdict is not True:  # True: progress noise, kept out of the log
                     log_file.write(redact(verdict if isinstance(verdict, str) else line) + "\n")
-                tick = time.monotonic()
-                if not state.dirty or tick - last_emit < EMIT_INTERVAL:
-                    return
-                last_emit, state.dirty = tick, False
-                self._apply_state(job, state)
-                if tick - last_save >= SAVE_INTERVAL:
-                    last_save = tick
-                    await self._save(job)
-                else:
-                    self.bus.publish("job", self.job_api(job))
 
-            returncode = await run_process(
-                argv,
-                cwd=ctx.job_dir,
-                env=scrubbed_env(dict(os.environ)),
-                on_line=on_line,
-                cancel=active.cancel,
-            )
+            updates = asyncio.create_task(publish())
+            try:
+                returncode = await run_process(
+                    argv,
+                    cwd=ctx.job_dir,
+                    env=scrubbed_env(dict(os.environ)),
+                    on_line=on_line,
+                    cancel=active.cancel,
+                )
+            finally:
+                updates.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await updates
             outcome = downloader.finish(returncode, state, ctx)
             error = "" if outcome.ok else f" · {redact(outcome.error or 'failed')}"
             log_file.write(f"=== exit code {returncode}{error}\n")

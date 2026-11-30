@@ -243,7 +243,7 @@ A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `htt
 - **Runner:**
   - Starts the tool with `asyncio.create_subprocess_exec(..., start_new_session=True)`, in an environment without proxy variables and with unbuffered UTF-8 output.
   - Reads stdout and stderr concurrently, splitting on `\n` and `\r`. Each line goes to the plugin's parser and, unless it is progress noise, to the job log (with credentials redacted).
-- **Updates:** at most two per second per job over SSE; progress is written to SQLite every five seconds, and the final state always.
+- **Updates:** at most two per second per job over SSE, on a timer, so that what a tool reported before going quiet (gallery-dl prints nothing while it downloads a file) shows up too; progress is written to SQLite every five seconds, and the final state always.
 - **Cancel:** SIGTERM to the process group, then SIGKILL after 10 s. Partial files are kept so that a retry can resume.
 - **Automatic retries:** a failed job goes back in the queue after 1, 5 and 30 minutes (`retry_at`), then fails for good.
   - Permanent errors fail at once: HTTP 400, 401, 404, 405, 410 and 451, plus each tool's own (`permanent_errors`), such as removed or private videos and unsupported URLs. HTTP 403 is retried, because sites also use it for rate limits and expired links.
@@ -255,11 +255,13 @@ A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `htt
 ### 10.1 Paused jobs and choosing files
 
 - **Pausing:** a queued job is held; a running one is stopped like a cancel, but becomes `paused` and keeps its partial files; a finished one re-opens, to download more of its files. **Add paused** creates jobs paused. Resuming queues the job again, with a fresh retry count.
-- **Listing:** a paused job's files are listed in the background (at most two listings at a time) with the job's proxy and cookies, and stored in `items`, all chosen. Listings cut short by a restart run again; a failed listing is shown, and the job then downloads everything.
-- **Looking up:** then the plugin's `details_command` finds what the listing lacked (sizes), at most two jobs at a time; findings are saved and published every two seconds. Resuming stops it, and the next pause carries on with the files still without a size; `listing.looked_up` marks a finished lookup.
+- **Listing:** a paused job's files are listed in the background, and any other unfinished job's on request (`POST /jobs/{id}/list`), without holding it: at most two listings at a time, with the job's proxy and cookies. They are stored in `items`, all chosen. Listings cut short by a restart run again; a failed listing is shown, and the job then downloads everything.
+- **Looking up:** then the plugin's `details_command` finds what the listing lacked (sizes), while the job waits, at most two jobs at a time; findings are saved and published every two seconds. A job that starts downloading stops it, and the next pause carries on with the files still without a size. `listing.looked_up` marks a finished lookup, and `looking_up` (in the API only) one under way.
 - **Pictures:** fetched when first shown, with curl through the job's proxy and cookies (at most four at a time, 25 MB each), shrunk by Pillow to 360 px WebP and kept in the job's directory; failures are remembered. Only re-encoded pictures reach the browser.
-- **Choosing:** the choice can change whenever the job isn't running. Downloaded items stay chosen and can't change.
-- **Running:** the chosen items that aren't downloaded yet go to the plugin as `ctx.selection`. If there are none, the job completes at once. Afterwards the plugin's `done_keys` mark items as downloaded, also when the run was paused or failed.
+- **Choosing:** the choice can change at any time. Downloaded items stay chosen and can't change.
+- **Running:** the chosen items that aren't downloaded yet go to the plugin as `ctx.selection` (all files when there is no listing). If there are none, the job completes at once. The plugin's `done_keys` mark items as downloaded while the tool runs, and after it, also when the run was paused or failed. Plugins report the item they are on in `stats.downloading` (yt-dlp: from its progress lines; gallery-dl: printed at its `prepare` event).
+- **A new choice while running:** if the tool would still get items no longer chosen, it is stopped (keeping partial files) and run again with the new choice; items chosen meanwhile get a run of their own once it ends. Interrupted files resume.
+- **Download now** (`POST /jobs/{id}/items/{index}/now`): the tool stops, runs for that item alone, then carries on with the rest in their original order. Each tool needs a run of its own for this, since gallery-dl can't reorder a gallery.
 
 ---
 
@@ -279,7 +281,9 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 | `GET /jobs`, `GET /jobs/{id}`, `GET /jobs/{id}/log` | jobs and logs |
 | `POST /jobs/{id}/cancel`, `POST /jobs/{id}/retry` | retry accepts `tool`, `proxy` and `options` |
 | `POST /jobs/{id}/pause`, `POST /jobs/{id}/resume` | pause (a finished job: re-open) or resume one job |
+| `POST /jobs/{id}/list` | list an unfinished job's files without holding it |
 | `GET /jobs/{id}/items`, `PUT /jobs/{id}/items` | a job's listed files; `{selected: [indexes]}` chooses which to download |
+| `POST /jobs/{id}/items/{index}/now` | a running job downloads this file next |
 | `GET /jobs/{id}/items/{index}/thumb` | a listed file's picture (WebP); `?v=` from the item's `thumb` makes it cacheable |
 | `DELETE /jobs/{id}`, `POST /jobs/clear` | remove one job, or all completed and cancelled ones |
 | `POST /queue/pause`, `POST /queue/resume` | |
@@ -302,7 +306,7 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 - **Queue:** one list, ordered running, queued, then finished (newest first).
   - Each card shows the tool and profile badges, progress, speed, ETA, file counts, errors, and when a failed job will be retried.
   - Actions are always visible: pause, resume, choose files, cancel, retry (with another tool or proxy), log and remove.
-- **Choosing files:** a dialog with the job's files as a list (checkboxes, durations, sizes and dates) or a grid of pictures (tap to choose), remembered per browser; a name filter, All and None, and the chosen count and size. Sizes fill in while they are looked up. **Save and resume** applies the choice. The action is on every job but a running one: a finished job re-opens, paused, and a job without a listing is listed.
+- **Choosing files:** a dialog with the job's files as a list (checkboxes, durations, sizes and dates) or a grid of pictures (tap to choose), sorted as listed or by name, size, date or length; view and order are remembered per browser. A name filter, All and None, and the chosen count and size. Sizes fill in while they are looked up, and for a running job, downloaded files and the one it is on as it goes; ⚡ or a double-click downloads a file now. **Save**, or **Save and resume** for a paused job, applies the choice. The action is on every job: a finished job re-opens, paused, and a job without a listing is listed.
 - **Settings:** proxy profiles (with color and icon pickers), API tokens and tool versions.
 - **Sign-in screen:** shown whenever the API answers 401; the event stream reconnects after signing in.
 
@@ -390,7 +394,8 @@ dl-ui/
   - Tool versions are shown in Settings.
   - Unparseable output still reaches the job log.
 - **YouTube bot checks.** Use a cookies file from `/config/cookies`, or a different proxy profile.
-- **Size lookups cost requests.** yt-dlp extracts every listed video for its size, which takes a while for a large channel and adds to bot checks. It runs in the background for at most two jobs at a time, and stops when the job resumes.
+- **Size lookups cost requests.** yt-dlp extracts every listed video for its size, which takes a while for a large channel and adds to bot checks. It runs in the background for at most two jobs at a time, and stops when the job starts downloading.
+- **A new choice restarts the tool.** The file it was on resumes, but yt-dlp extracts it again and gallery-dl walks the gallery again (skipping what it has).
 - **Proxy gaps.** FFmpeg-only download paths cannot use SOCKS proxies; they fail rather than leak (§6).
 - **Disk space.** The storage guard pauses the queue.
 - **SQLite on network storage.** Keep `/config` on a local disk; `/downloads` may be a network share.

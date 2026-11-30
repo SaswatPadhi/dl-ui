@@ -158,6 +158,17 @@
             <button type="button" class="btn btn-outline-secondary" data-view="grid" title="Pictures"
               aria-label="Pictures"><i class="bi bi-grid-3x3-gap"></i></button>
           </div>
+          <select id="files-order" class="form-select form-select-sm w-auto" aria-label="Order">
+            <option value="listed">As listed</option>
+            <option value="name">Name, A to Z</option>
+            <option value="-name">Name, Z to A</option>
+            <option value="-size">Largest first</option>
+            <option value="size">Smallest first</option>
+            <option value="-date">Newest first</option>
+            <option value="date">Oldest first</option>
+            <option value="-duration">Longest first</option>
+            <option value="duration">Shortest first</option>
+          </select>
           <span id="files-summary" class="small text-body-secondary ms-auto"></span>
         </div>
         <div class="modal-body p-0">

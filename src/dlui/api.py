@@ -297,15 +297,28 @@ async def resume_job(job_id: str, svc: Svc) -> dict[str, Any]:
     return svc.manager.job_api(await svc.manager.resume_job(job_id))
 
 
+@router.post("/jobs/{job_id}/list")
+async def list_files(job_id: str, svc: Svc) -> dict[str, Any]:
+    """List the files of a queued, paused or running job, to choose which to download."""
+    return svc.manager.job_api(await svc.manager.list_files(job_id))
+
+
 @router.get("/jobs/{job_id}/items")
 async def get_items(job_id: str, svc: Svc) -> list[dict[str, Any]]:
     """The job's listed files, to choose which to download. ``thumb`` names the
-    file's picture, if it has one (see below)."""
+    file's picture, if it has one (see below); a running job's ``stats.downloading``
+    holds the ``key`` of the file it is on."""
     return [
-        {k: v for k, v in asdict(item).items() if k not in ("key", "url", "data")}
+        {k: v for k, v in asdict(item).items() if k not in ("url", "data")}
         | {"thumb": item.thumb and thumb_id(item.thumb)}
         for item in await svc.manager.items(job_id)
     ]
+
+
+@router.post("/jobs/{job_id}/items/{idx}/now")
+async def download_now(job_id: str, idx: int, svc: Svc) -> dict[str, Any]:
+    """A running job downloads this file next, then carries on with the others."""
+    return svc.manager.job_api(await svc.manager.download_now(job_id, idx))
 
 
 @router.get("/jobs/{job_id}/items/{idx}/thumb")

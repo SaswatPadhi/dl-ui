@@ -18,6 +18,8 @@ import sys, time
 steps, delay, error, done, *files = sys.argv[1:]
 for i, name in enumerate(files or [None] * int(steps), 1):
     print(f"PROGRESS {i} {len(files) or steps}", flush=True)
+    if name:
+        print(f"FILE {name}", flush=True)
     time.sleep(float(delay))
     if name:
         open(done, "a").write(name + "\\n")
@@ -109,6 +111,9 @@ class Dummy(Downloader):
     def parse_line(
         self, line: str, stream: str, state: JobState, ctx: RunContext
     ) -> bool | str | None:
+        if line.startswith("FILE "):
+            state.update(downloading=[line[5:]])
+            return True
         if line.startswith("PROGRESS "):
             i, n = map(int, line.split()[1:3])
             state.set_progress(100 * i / n)
