@@ -1,0 +1,137 @@
+"""The real yt-dlp, gallery-dl and curl, against local servers.
+
+``media.test`` only resolves inside the test SOCKS5 proxy, so a download from
+it succeeds only if the tool really went through the proxy with remote DNS.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from dlui.app import create_app
+from tests.conftest import wait_job
+from tests.support.servers import FAKE_HOST, Socks5Proxy, make_payload
+
+pytestmark = pytest.mark.integration
+
+NO_EMBED = {"ytdlp": {"embed": False}}  # our fake mp4 bytes can't be remuxed
+
+
+def add_proxy(client: TestClient, proxy: Socks5Proxy, name: str = "Test") -> str:
+    res = client.post("/api/proxies", json={"name": name, "url": proxy.url("socks5h")})
+    assert res.status_code == 201, res.text
+    return res.json()["id"]
+
+
+def queue(client: TestClient, url: str, tool: str, proxy: str = "direct", **extra) -> dict:
+    body = {"url": url, "tool": tool, "proxy": proxy, "options": NO_EMBED, **extra}
+    res = client.post("/api/jobs", json=body)
+    assert res.status_code == 201, res.text
+    return res.json()[0]
+
+
+@pytest.mark.parametrize(
+    ("tool", "path", "expected"),
+    [
+        ("ytdlp", "/files/clip.mp4?size=200000", "Unknown/clip [clip].mp4"),
+        ("gallerydl", "/files/pic.jpg?size=30000", "pic.jpg"),
+        ("curl", "/files/data.bin?size=100000", "data.bin"),
+    ],
+)
+def test_each_tool_through_socks5h(
+    client, settings, file_server, socks_proxy, tool, path, expected
+):
+    proxy_id = add_proxy(client, socks_proxy)
+    job = queue(client, file_server.url(path, host=FAKE_HOST), tool, proxy=proxy_id)
+    done = wait_job(client, job["id"], timeout=60)
+    assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
+    assert done["file_count"] == 1
+    saved = settings.download_dir / done["files"][0]
+    assert saved.name.endswith(expected.rsplit("/", 1)[-1])
+    name = path.split("/")[-1].split("?")[0]
+    assert saved.read_bytes() == make_payload(name, len(saved.read_bytes()))
+    # the proxy saw the hostname: DNS was resolved remotely, nothing leaked
+    assert ("domain", FAKE_HOST, file_server.port) in socks_proxy.connections
+
+
+def test_socks_with_credentials(settings, registry, file_server):
+    with Socks5Proxy("alice", "s3cret") as proxy, TestClient(create_app(settings, registry)) as c:
+        res = c.post("/api/proxies", json={"name": "Auth", "url": proxy.url("socks5h")})
+        proxy_id = res.json()["id"]
+        for tool in ("curl", "ytdlp", "gallerydl"):
+            ext = {"curl": "bin", "ytdlp": "mp4", "gallerydl": "jpg"}[tool]
+            url = file_server.url(f"/files/auth-{tool}.{ext}?size=5000", host=FAKE_HOST)
+            done = wait_job(c, queue(c, url, tool, proxy=proxy_id)["id"], timeout=60)
+            assert done["status"] == "completed", c.get(f"/api/jobs/{done['id']}/log").text
+            log = c.get(f"/api/jobs/{done['id']}/log").text
+            assert "s3cret" not in log  # credentials are redacted
+
+
+def test_direct_ignores_proxy_environment(client, settings, file_server, monkeypatch):
+    # A bogus proxy in the environment must not affect Direct downloads.
+    for var in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "all_proxy"):
+        monkeypatch.setenv(var, "socks5h://127.0.0.1:9")
+    for tool, name in (("curl", "env.bin"), ("ytdlp", "env.mp4"), ("gallerydl", "env.jpg")):
+        job = queue(client, file_server.url(f"/files/{name}?size=4000"), tool)
+        done = wait_job(client, job["id"], timeout=60)
+        assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
+
+
+def test_proxy_test_endpoint(client, file_server, socks_proxy, settings):
+    settings.proxy_test_url = file_server.url("/files/ip.txt?size=12", host=FAKE_HOST)
+    proxy_id = add_proxy(client, socks_proxy)
+    ok = client.post("/api/proxies/test", json={"id": proxy_id}).json()
+    assert ok["ok"] is True, ok
+    assert ok["http_code"] == 200
+    # media.test only exists behind the proxy, so a direct test must fail
+    direct = client.post("/api/proxies/test", json={"id": "direct"}).json()
+    assert direct["ok"] is False
+    unsaved = client.post("/api/proxies/test", json={"url": socks_proxy.url("socks5h")}).json()
+    assert unsaved["ok"] is True
+
+
+def test_curl_failure_reports_http_error(client, file_server):
+    job = queue(client, file_server.url("/missing/file.zip"), "curl")
+    done = wait_job(client, job["id"])
+    assert done["status"] == "failed"
+    assert "404" in done["error"]
+
+
+def test_cancel_kills_download(client, file_server, settings):
+    url = file_server.url("/files/big.bin?size=50000000&rate=200000")
+    job = queue(client, url, "curl")
+    wait_job(client, job["id"], until=("running",))
+    for _ in range(100):  # wait for curl to report progress
+        if client.get(f"/api/jobs/{job['id']}").json()["stats"].get("bytes_done"):
+            break
+        import time
+
+        time.sleep(0.1)
+    client.post(f"/api/jobs/{job['id']}/cancel")
+    done = wait_job(client, job["id"], timeout=20)
+    assert done["status"] == "cancelled"
+    partial = settings.download_dir / "127.0.0.1" / "big.bin"
+    assert 0 < partial.stat().st_size < 50_000_000
+
+
+def test_restart_resumes_download(settings, registry, file_server):
+    url = file_server.url("/files/resume.bin?size=3000000&rate=600000")
+    with TestClient(create_app(settings, registry)) as c:
+        job = queue(c, url, "curl")
+        wait_job(c, job["id"], until=("running",))
+        import time
+
+        time.sleep(1.5)  # let some bytes arrive, then "restart" the app
+    with TestClient(create_app(settings, registry)) as c:
+        done = wait_job(c, job["id"], timeout=60)
+        assert done["status"] == "completed"
+        assert done["attempts"] == 2
+    saved = Path(settings.download_dir, "127.0.0.1", "resume.bin")
+    assert saved.read_bytes() == make_payload("resume.bin", 3_000_000)
+    ranges = [h.get("Range") for (_, p, h) in file_server.requests if "resume.bin" in p]
+    assert any(r and r != "bytes=0-" for r in ranges), "second attempt should resume"
+    assert os.path.exists(settings.logs_dir / f"{job['id']}.log")

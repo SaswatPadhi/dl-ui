@@ -1,0 +1,202 @@
+"""The downloader plugin interface.
+
+A plugin describes one command-line tool: which URLs it's good for, its
+options, how to build its command line, and how to read its output. The queue,
+API and UI only ever talk to this interface.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+import shutil
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+from urllib.parse import unquote, urlsplit
+
+from dlui.options import OptionSpec
+from dlui.proxies import ProxyProfile
+
+MAX_FILES_KEPT = 500  # paths stored per job; the count is always exact
+
+
+@dataclass
+class RunContext:
+    """Everything a plugin needs to build a command line for one attempt."""
+
+    url: str
+    download_dir: Path
+    config_dir: Path
+    job_dir: Path  # per-job scratch directory (exists, writable)
+    proxy: ProxyProfile | None  # None = Direct
+    cookies: Path | None = None
+
+
+@dataclass
+class JobState:
+    """Live state of a running job, updated by ``parse_line``."""
+
+    title: str | None = None
+    progress: float | None = None  # 0-100, None = indeterminate
+    stats: dict[str, Any] = field(default_factory=dict)
+    files: list[str] = field(default_factory=list)  # absolute paths
+    file_count: int = 0
+    errors: list[str] = field(default_factory=list)
+    dirty: bool = False
+
+    def update(self, **stats: Any) -> None:
+        for key, value in stats.items():
+            if self.stats.get(key) != value:
+                self.stats[key] = value
+                self.dirty = True
+
+    def set_progress(self, value: float | None) -> None:
+        if value is not None:
+            value = round(max(0.0, min(100.0, value)), 1)
+        if value != self.progress:
+            self.progress = value
+            self.dirty = True
+
+    def set_title(self, title: str | None) -> None:
+        if title and title != self.title:
+            self.title = title[:300]
+            self.dirty = True
+
+    def add_file(self, path: str) -> None:
+        if path in self.files:
+            return
+        self.file_count += 1
+        if len(self.files) < MAX_FILES_KEPT:
+            self.files.append(path)
+        self.dirty = True
+
+    def add_error(self, message: str) -> None:
+        message = message.strip()
+        if message:
+            self.errors = [*self.errors[-9:], message[:1000]]
+            self.dirty = True
+
+
+@dataclass
+class Outcome:
+    ok: bool
+    error: str | None = None
+
+
+class Downloader:
+    """Base class for downloader plugins. Subclasses override the hooks."""
+
+    id: str = ""
+    name: str = ""
+    binary: str = ""
+    homepage: str = ""
+    description: str = ""
+    options: tuple[OptionSpec, ...] = ()
+
+    def score(self, url: str) -> int:
+        """How well this tool fits ``url``: 0 = can't, higher = better (Auto)."""
+        return 0
+
+    def build_command(self, url: str, options: dict[str, Any], ctx: RunContext) -> list[str]:
+        """argv for one attempt. Always a list (no shell)."""
+        raise NotImplementedError
+
+    def parse_line(self, line: str, stream: str, state: JobState, ctx: RunContext) -> bool | None:
+        """Consume one line of output (``stream`` is "out" or "err").
+
+        Return True to keep the line out of the job log (progress noise).
+        """
+        return None
+
+    def initial_title(self, url: str, options: dict[str, Any]) -> str | None:
+        """A title to show before the tool reports one."""
+        return None
+
+    def finish(self, returncode: int, state: JobState, ctx: RunContext) -> Outcome:
+        if returncode == 0:
+            return Outcome(ok=True)
+        error = state.errors[-1] if state.errors else None
+        return Outcome(ok=False, error=error or f"{self.name} exited with code {returncode}")
+
+    async def version(self) -> str | None:
+        """The tool's version string, or None if it isn't installed."""
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                find_binary(self.binary),
+                "--version",
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            out, _ = await asyncio.wait_for(proc.communicate(), 30)
+        except (OSError, TimeoutError):
+            return None
+        first = out.decode("utf-8", "replace").strip().splitlines()
+        return self.parse_version(first[0]) if first else None
+
+    def parse_version(self, first_line: str) -> str:
+        return first_line.strip()
+
+    def describe(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "homepage": self.homepage,
+            "description": self.description,
+            "options": [o.to_dict() for o in self.options],
+        }
+
+
+# --- helpers shared by plugins -------------------------------------------
+
+
+def find_binary(name: str) -> str:
+    """Prefer the tool installed next to this Python (same venv), then PATH."""
+    local = os.path.join(os.path.dirname(sys.executable), name)
+    if os.path.isfile(local) and os.access(local, os.X_OK):
+        return local
+    return shutil.which(name) or name
+
+
+_SAFE_SEGMENT = re.compile(r"[^A-Za-z0-9._\-]+")
+
+DIRECT_EXTENSIONS = frozenset(
+    """
+    zip 7z rar tar gz tgz bz2 tbz2 xz txz zst lz lzma cab
+    iso img dmg exe msi deb rpm apk appimage pkg jar whl bin
+    pdf epub mobi azw3 cbz cbr djvu doc docx xls xlsx ppt pptx odt ods odp csv txt json xml
+    mp4 mkv webm mov avi m4v wmv flv mp3 m4a flac wav ogg oga opus aac wma
+    jpg jpeg png gif webp avif bmp tif tiff svg heic heif jxl
+    torrent srt vtt ass
+    """.split()
+)
+
+
+def url_basename(url: str) -> str:
+    """Last path segment of a URL, percent-decoded ('' if none)."""
+    path = urlsplit(url).path
+    return unquote(path.rsplit("/", 1)[-1]) if path else ""
+
+
+def url_extension(url: str) -> str:
+    name = url_basename(url)
+    return name.rsplit(".", 1)[-1].lower() if "." in name else ""
+
+
+def is_direct_file_url(url: str) -> bool:
+    return url_extension(url) in DIRECT_EXTENSIONS
+
+
+def safe_segment(text: str, fallback: str = "unknown") -> str:
+    """A string usable as a single folder name."""
+    cleaned = _SAFE_SEGMENT.sub("-", text).strip(".-")
+    return cleaned[:80] or fallback
+
+
+def host_folder(url: str) -> str:
+    host = (urlsplit(url).hostname or "").lower()
+    host = host.removeprefix("www.")
+    return safe_segment(host)

@@ -24,7 +24,7 @@ dlui = "dlui.__main__:main"
 
 [dependency-groups]
 dev = [
-    "httpx>=0.28",
+    "httpx2>=2.16",
     "pytest>=9",
     "pytest-asyncio>=1.0",
     "ruff>=0.15",
@@ -48,6 +48,8 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "ASYNC"]
 ignore = [
     "RUF001", # ambiguous unicode in strings (UI text uses typographic characters)
     "RUF012", # ClassVar annotations on plugin attributes are verbose for no gain
+    "SIM905", # """a b c""".split() keeps long word lists readable
+    "ASYNC109", # explicit timeout parameters are clearer here than asyncio.timeout
 ]
 
 [tool.pytest.ini_options]

@@ -1,0 +1,61 @@
+from __future__ import annotations
+
+import time
+from collections.abc import Iterator
+
+import pytest
+from fastapi.testclient import TestClient
+
+from dlui.app import create_app
+from dlui.config import Settings
+from dlui.downloaders import default_registry
+from tests.support.dummy import Dummy
+from tests.support.servers import FileServer, Socks5Proxy
+
+FINISHED = ("completed", "failed", "cancelled")
+
+
+@pytest.fixture
+def settings(tmp_path) -> Settings:
+    return Settings(
+        config_dir=tmp_path / "config",
+        download_dir=tmp_path / "downloads",
+        min_free_gb=0,
+        max_concurrent=2,
+    )
+
+
+@pytest.fixture
+def registry():
+    reg = default_registry()
+    reg.add(Dummy())
+    return reg
+
+
+@pytest.fixture
+def client(settings, registry) -> Iterator[TestClient]:
+    with TestClient(create_app(settings, registry)) as c:
+        yield c
+
+
+@pytest.fixture
+def file_server() -> Iterator[FileServer]:
+    with FileServer() as server:
+        yield server
+
+
+@pytest.fixture
+def socks_proxy() -> Iterator[Socks5Proxy]:
+    with Socks5Proxy() as proxy:
+        yield proxy
+
+
+def wait_job(client: TestClient, job_id: str, until=FINISHED, timeout: float = 30) -> dict:
+    deadline = time.monotonic() + timeout
+    while True:
+        job = client.get(f"/api/jobs/{job_id}").json()
+        if job["status"] in until:
+            return job
+        if time.monotonic() > deadline:
+            raise AssertionError(f"job {job_id} stuck in {job['status']}: {job}")
+        time.sleep(0.1)

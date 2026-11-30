@@ -14,25 +14,25 @@ A living checklist. Claude ticks items off as they land on `main`. Anyone can ad
 ## Milestones
 
 ### M0 · Scaffold
-- [ ] uv project, `src/dlui` package, `dlui` entry point
-- [ ] ruff + pytest
-- [ ] GitHub Actions CI
+- [x] uv project, `src/dlui` package, `dlui` entry point
+- [x] ruff + pytest
+- [x] GitHub Actions CI
 
 ### M1 · Backend + proxy profiles
-- [ ] SQLite store with migrations (jobs, proxies, settings)
-- [ ] Downloader plugin interface, option specs and registry
-- [ ] Plugins: yt-dlp, gallery-dl, curl
-- [ ] Auto tool detection (offline URL matchers)
-- [ ] Proxy profiles:
-  - [ ] Direct plus saved SOCKS5/SOCKS5h/HTTP profiles, with a default
-  - [ ] Mapped to each tool's own proxy flag
-  - [ ] Proxy environment variables scrubbed from child processes
-- [ ] Profile **Test**: exit IP and latency
-- [ ] Runner: subprocess, live progress parsing, logs, cancel
-- [ ] Worker pool: pause/resume, restart recovery, disk guard
-- [ ] REST API + SSE
-- [ ] Host/Origin checks; optional password
-- [ ] Integration tests: every tool through a local SOCKS5 proxy (remote DNS, auth)
+- [x] SQLite store with migrations (jobs, proxies, settings)
+- [x] Downloader plugin interface, option specs and registry
+- [x] Plugins: yt-dlp, gallery-dl, curl
+- [x] Auto tool detection (offline URL matchers)
+- [x] Proxy profiles:
+  - [x] Direct plus saved SOCKS5/SOCKS5h/HTTP profiles, with a default
+  - [x] Mapped to each tool's own proxy flag
+  - [x] Proxy environment variables scrubbed from child processes
+- [x] Profile **Test**: exit IP and latency
+- [x] Runner: subprocess, live progress parsing, logs, cancel
+- [x] Worker pool: pause/resume, restart recovery, disk guard
+- [x] REST API + SSE
+- [x] Host/Origin checks; optional password
+- [x] Integration tests: every tool through a local SOCKS5 proxy (remote DNS, auth)
 
 ### M2 · Web UI
 - [ ] Dense single page: form and queue side by side on desktop, stacked on a phone

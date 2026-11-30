@@ -1,0 +1,64 @@
+"""Offline URL matching with yt-dlp's and gallery-dl's own extractor lists.
+
+Both are regex-only (no network). The first call imports and compiles the
+extractors (about a second), so ``warm_up`` runs at startup in a thread.
+"""
+
+from __future__ import annotations
+
+import threading
+from functools import lru_cache
+
+# gallery-dl categories that match almost anything or need a prefix; we handle
+# those cases ourselves (direct links go to curl).
+_GDL_IGNORED = frozenset({"directlink", "generic", "ytdl", "recursive", "noop", "test", "oauth"})
+
+# gallery-dl loads extractor modules lazily from one shared iterator, so two
+# threads matching at once can each see only part of the list. Serialize.
+_lock = threading.Lock()
+
+
+@lru_cache(maxsize=1)
+def _ytdlp_extractors() -> tuple:
+    from yt_dlp.extractor import gen_extractor_classes
+
+    return tuple(ie for ie in gen_extractor_classes() if ie.ie_key() != "Generic")
+
+
+@lru_cache(maxsize=4096)
+def ytdlp_extractor(url: str) -> str | None:
+    """yt-dlp extractor name (e.g. ``youtube:tab``) for ``url``, or None."""
+    with _lock:
+        try:
+            for ie in _ytdlp_extractors():
+                if ie.suitable(url):
+                    return ie.IE_NAME
+        except Exception:  # an odd extractor must never break Auto mode
+            return None
+    return None
+
+
+@lru_cache(maxsize=4096)
+def gallerydl_category(url: str) -> str | None:
+    """gallery-dl extractor category (e.g. ``twitter``) for ``url``, or None."""
+    with _lock:
+        try:
+            from gallery_dl import extractor
+
+            found = extractor.find(url)
+        except Exception:
+            return None
+    if found is None or found.category in _GDL_IGNORED:
+        return None
+    return found.category
+
+
+def site_name(url: str) -> str | None:
+    """Lower-case site name from yt-dlp's extractor, e.g. ``youtube``."""
+    name = ytdlp_extractor(url)
+    return name.split(":", 1)[0].lower() if name else None
+
+
+def warm_up() -> None:
+    ytdlp_extractor("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+    gallerydl_category("https://x.com/user/status/1")
