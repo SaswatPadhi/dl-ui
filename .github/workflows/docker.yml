@@ -76,8 +76,12 @@ jobs:
         if: steps.check.outputs.skip != 'true'
         run: |
           set -eu
+          base=http://127.0.0.1:8080/dl-ui
+          jar="$RUNNER_TEMP/cookies.txt"
           mkdir -p "$RUNNER_TEMP/dl"
-          docker run -d --name dlui -p 8080:8080 -e PUID=1001 -e PGID=1001 \
+          docker run -d --name dlui -p 8080:8080 \
+            -e DOCKER_UID=1001 -e DOCKER_GID=1001 \
+            -e DLUI_PASSWORD=smoke-test -e DLUI_BASE_PATH=/dl-ui \
             -v "$RUNNER_TEMP/dl:/downloads" dl-ui:test
           fail() {
             echo "::error title=Smoke test::$1"
@@ -89,25 +93,33 @@ jobs:
             sleep 1
           done
           curl -fsS http://127.0.0.1:8080/api/health || fail "health endpoint did not come up"
-          curl -fsS http://127.0.0.1:8080/ | grep -q "dl-ui" || fail "web UI not served"
+          curl -fsS "$base/" | grep -q '<base href="/dl-ui/">' || fail "web UI not served under the base path"
           for tool in "yt-dlp --version" "gallery-dl --version" "deno --version" "ffmpeg -version" "curl --version"; do
             out=$(docker exec dlui sh -c "$tool") || fail "$tool failed"
             echo "$out" | head -1
           done
-          [ "$(docker exec dlui stat -c %u /config/dlui.db)" = "1001" ] || fail "app is not running as PUID"
-          # queue a real download from the container to itself and wait for it
-          job=$(curl -fsS -H 'Content-Type: application/json' \
+          [ "$(docker exec dlui stat -c %u /config/dlui.db)" = "1001" ] || fail "dl-ui is not running as DOCKER_UID"
+
+          code=$(curl -s -o /dev/null -w '%{http_code}' "$base/api/jobs")
+          [ "$code" = 401 ] || fail "the API answered $code without signing in"
+          curl -fsS -c "$jar" -H 'Content-Type: application/json' \
+            -d '{"username":"admin","password":"smoke-test"}' "$base/api/auth/login" >/dev/null \
+            || fail "sign-in failed"
+
+          # Queue a real download (from the container to itself) and wait for it.
+          job=$(curl -fsS -b "$jar" -H 'Content-Type: application/json' \
             -d '{"url":"http://127.0.0.1:8080/vendor/bootstrap/bootstrap.min.css","tool":"curl"}' \
-            http://127.0.0.1:8080/api/jobs | jq -r '.[0].id')
+            "$base/api/jobs" | jq -r '.[0].id')
+          status=queued
           for _ in $(seq 1 30); do
-            status=$(curl -fsS "http://127.0.0.1:8080/api/jobs/$job" | jq -r .status)
+            status=$(curl -fsS -b "$jar" "$base/api/jobs/$job" | jq -r .status)
             [ "$status" = completed ] && break
-            [ "$status" = failed ] && fail "download failed: $(curl -fsS "http://127.0.0.1:8080/api/jobs/$job" | jq -r .error)"
+            [ "$status" = failed ] && fail "download failed: $(curl -fsS -b "$jar" "$base/api/jobs/$job" | jq -r .error)"
             sleep 1
           done
           [ "$status" = completed ] || fail "download did not finish (status: $status)"
-          [ "$(stat -c %u "$RUNNER_TEMP/dl/127.0.0.1/bootstrap.min.css")" = "1001" ] || fail "downloaded file has the wrong owner"
-          docker inspect --format '{{.State.Health.Status}}' dlui
+          [ "$(stat -c %u "$RUNNER_TEMP/dl/127.0.0.1/bootstrap.min.css")" = "1001" ] \
+            || fail "the downloaded file has the wrong owner"
           echo "Smoke test passed"
 
       - name: Log in to GHCR

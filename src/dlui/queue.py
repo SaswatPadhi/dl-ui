@@ -262,8 +262,8 @@ class JobManager:
         target = self.settings.download_dir
         if not os.access(target, os.W_OK | os.X_OK):
             return (
-                f"Can't write to {target}. Check the folder's owner/permissions "
-                "(or PUID/PGID), then resume."
+                f"Can't write to {target}. Check the folder's owner and permissions "
+                "(or DOCKER_UID/DOCKER_GID), then resume."
             )
         if self.settings.min_free_gb <= 0:
             return None

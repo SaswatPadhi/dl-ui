@@ -6,8 +6,7 @@
 .ruff_cache
 data
 docs
+scripts
 tests
-GOALS.md
-compose.yaml
 Dockerfile
 .dockerignore

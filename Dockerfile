@@ -1,64 +1,80 @@
 # syntax=docker/dockerfile:1
-# dl-ui: web UI for yt-dlp, gallery-dl and curl.
-# CI passes YTDLP_VERSION / GALLERYDL_VERSION (newest on PyPI); empty = uv.lock's.
 
-ARG PYTHON_VERSION=3.14
-ARG DENO_VERSION=2.9.8
+# dl-ui on padhihomelab/alpine-base (tini, su-exec and a modular entrypoint).
+#
+# CI passes YTDLP_VERSION and GALLERYDL_VERSION (the newest releases on PyPI);
+# when they are empty, the versions pinned in uv.lock are used.
+
+ARG BASE_IMAGE=padhihomelab/alpine-base:3.24.4_0.19.0_0.3
 ARG UV_VERSION=0.13.10
 
-FROM denoland/deno:bin-${DENO_VERSION} AS deno
 FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv
 
-# ---- build: the app and its Python dependencies in /app/.venv ----------------
-FROM python:${PYTHON_VERSION}-slim AS build
+
+# ---- Build: dl-ui and its Python dependencies in /opt/dl-ui ----------------------
+FROM ${BASE_IMAGE} AS build
+
+RUN apk add --no-cache --update python3
+
 COPY --from=uv /uv /usr/local/bin/uv
+
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
     UV_PYTHON_DOWNLOADS=never \
-    UV_PROJECT_ENVIRONMENT=/app/.venv
+    UV_PYTHON=/usr/bin/python3 \
+    UV_PROJECT_ENVIRONMENT=/opt/dl-ui
+
 WORKDIR /src
+
 COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --no-install-project
+
 COPY README.md LICENSE ./
 COPY src ./src
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --no-editable
-# The downloaders release often; install the versions CI resolved from PyPI.
+
 ARG YTDLP_VERSION=""
 ARG GALLERYDL_VERSION=""
 RUN --mount=type=cache,target=/root/.cache/uv \
     set -eu; \
     if [ -n "$YTDLP_VERSION" ]; then \
-      uv pip install --python /app/.venv/bin/python "yt-dlp[default,curl-cffi]==${YTDLP_VERSION}"; \
+      uv pip install --python /opt/dl-ui/bin/python "yt-dlp[default,curl-cffi]==${YTDLP_VERSION}"; \
     fi; \
     if [ -n "$GALLERYDL_VERSION" ]; then \
-      uv pip install --python /app/.venv/bin/python "gallery-dl==${GALLERYDL_VERSION}"; \
+      uv pip install --python /opt/dl-ui/bin/python "gallery-dl==${GALLERYDL_VERSION}"; \
     fi; \
-    /app/.venv/bin/yt-dlp --version; \
-    /app/.venv/bin/gallery-dl --version
+    /opt/dl-ui/bin/yt-dlp --version; \
+    /opt/dl-ui/bin/gallery-dl --version
 
-# ---- runtime ----------------------------------------------------------------------------
-FROM python:${PYTHON_VERSION}-slim
+
+# ---- Runtime -------------------------------------------------------------------------
+FROM ${BASE_IMAGE}
+
 ARG YTDLP_VERSION=""
 ARG GALLERYDL_VERSION=""
 
-RUN set -eu; \
-    apt-get update; \
-    apt-get install -y --no-install-recommends ffmpeg curl ca-certificates tini tzdata; \
-    rm -rf /var/lib/apt/lists/*; \
-    useradd --uid 1000 --user-group --no-create-home --home-dir /config \
-      --shell /usr/sbin/nologin dlui; \
-    mkdir -p /config /downloads; \
-    chown dlui:dlui /config /downloads
+# deno: the JavaScript runtime yt-dlp needs for YouTube.
+RUN apk add --no-cache --update \
+            ca-certificates \
+            curl \
+            deno \
+            ffmpeg \
+            python3 \
+            tzdata
 
-COPY --from=deno /deno /usr/local/bin/deno
-COPY --from=build /app/.venv /app/.venv
-COPY --chmod=755 docker/entrypoint.sh /usr/local/bin/entrypoint.sh
+COPY --from=build /opt/dl-ui /opt/dl-ui
+COPY docker/dl-ui.sh \
+     /usr/local/bin/dl-ui
+COPY docker/entrypoint-scripts \
+     /etc/docker-entrypoint.d/99-dl-ui
 
-ENV PATH=/app/.venv/bin:$PATH \
+RUN chmod +x /usr/local/bin/dl-ui \
+             /etc/docker-entrypoint.d/99-dl-ui/*.sh
+
+ENV PATH=/opt/dl-ui/bin:$PATH \
     PYTHONUNBUFFERED=1 \
-    HOME=/config \
     XDG_CACHE_HOME=/config/cache \
     DENO_DIR=/config/cache/deno \
     DLUI_CONFIG_DIR=/config \
@@ -66,16 +82,19 @@ ENV PATH=/app/.venv/bin:$PATH \
     DLUI_PORT=8080
 
 LABEL org.opencontainers.image.title="dl-ui" \
-      org.opencontainers.image.description="Web UI that queues downloads for yt-dlp, gallery-dl and curl, with proxy profiles" \
+      org.opencontainers.image.description="A web UI that queues downloads for yt-dlp, gallery-dl and curl, with proxy profiles" \
       org.opencontainers.image.source="https://github.com/SaswatPadhi/dl-ui" \
       org.opencontainers.image.licenses="MIT" \
       io.github.dl-ui.yt-dlp="${YTDLP_VERSION}" \
       io.github.dl-ui.gallery-dl="${GALLERYDL_VERSION}"
 
-VOLUME ["/config", "/downloads"]
-EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD curl -fsS --noproxy '*' "http://127.0.0.1:${DLUI_PORT}/api/health" || exit 1
 
-ENTRYPOINT ["tini", "--", "entrypoint.sh"]
-CMD ["dlui"]
+EXPOSE 8080
+VOLUME [ "/config", "/downloads" ]
+
+
+CMD [ "dl-ui" ]
+
+
+HEALTHCHECK --start-period=20s --interval=30s --timeout=5s --retries=3 \
+        CMD wget -qO /dev/null "http://127.0.0.1:${DLUI_PORT}/api/health" || exit 1
