@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from typing import Any
 
 from dlui.downloaders.base import (
     Downloader,
+    Item,
     JobState,
     Outcome,
     RunContext,
@@ -16,7 +19,7 @@ from dlui.downloaders.base import (
     is_direct_file_url,
     safe_segment,
 )
-from dlui.downloaders.matchers import site_name
+from dlui.downloaders.matchers import site_name, ytdlp_returns_playlist
 from dlui.options import OptionSpec
 
 # Sites where yt-dlp beats gallery-dl even when both have an extractor.
@@ -49,6 +52,10 @@ _PP_STAGES = {
     "MoveFiles": "moving files",
 }
 
+# In the job directory: one "id, webpage URL, path" line per file, and the playlist
+# a listing found (without its entries).
+_FILES, _PLAYLIST = "files.tsv", "playlist.json"
+
 _decoder = json.JSONDecoder()
 # yt-dlp appends bug-report instructions to many errors; they don't help here.
 _BOILERPLATE = re.compile(r";?\s*please report this issue on https://github\.com/yt-dlp.*$", re.I)
@@ -60,6 +67,7 @@ class YtDlp(Downloader):
     binary = "yt-dlp"
     homepage = "https://github.com/yt-dlp/yt-dlp"
     description = "Video and audio from YouTube and ~1800 other sites."
+    can_list = True
     permanent_errors = re.compile(
         r"Unsupported URL|not a valid URL|video unavailable|video is (?:private|unavailable)"
         r"|private video|has been removed|members[- ]only|copyright|terminated"
@@ -155,35 +163,48 @@ class YtDlp(Downloader):
             return 10  # the generic extractor still finds embedded media
         return 90 if site in VIDEO_SITES else 70
 
-    def build_command(self, url: str, options: dict[str, Any], ctx: RunContext) -> list[str]:
+    def _shared(self, options: dict[str, Any], ctx: RunContext) -> list[str]:
+        """Options for both listing and downloading."""
         argv = [find_binary(self.binary), "--ignore-config"]
         user_config = ctx.config_dir / "yt-dlp" / "config"
         if user_config.is_file():
             argv += ["--config-locations", str(user_config)]
-
-        argv += ["--newline", "--progress-delta", "0.5"]
-        argv += ["--progress-template", _PROGRESS, "--progress-template", _POSTPROCESS]
-        argv += ["--print-to-file", "after_move:filepath", str(ctx.job_dir / "files.txt")]
         argv.append("--yes-playlist" if options["playlist"] else "--no-playlist")
-
-        quality = options["quality"]
-        audio = quality == "audio"
-        if audio:
-            argv += ["-f", "ba/b", "-x", "--audio-format", options["audio_format"]]
+        if options["quality"] == "audio":
+            argv += ["-f", "ba/b"]
         else:
-            container = options["container"]
-            sort = [] if quality == "best" else [f"res:{quality}"]
-            if container == "mp4":
-                sort.append("ext:mp4:m4a")
-            elif container == "webm":
-                sort.append("ext:webm:webm")
+            sort = [] if options["quality"] == "best" else [f"res:{options['quality']}"]
+            sort += {"mp4": ["ext:mp4:m4a"], "webm": ["ext:webm:webm"]}.get(
+                options["container"], []
+            )
             if sort:
                 argv += ["-S", ",".join(sort)]
-            argv += ["--merge-output-format", container]
+        if ctx.cookies:
+            argv += ["--cookies", str(ctx.cookies)]
+        if ctx.proxy is None:
+            argv += ["--proxy", ""]  # explicit Direct beats any config file
+        else:
+            argv += ["--proxy", ctx.proxy.url]
+            if ctx.proxy.is_socks:
+                # ffmpeg can't speak SOCKS; keep HLS/DASH on yt-dlp's own downloader
+                argv += ["--downloader", "dash,m3u8:native"]
+        return argv
+
+    def build_command(self, url: str, options: dict[str, Any], ctx: RunContext) -> list[str]:
+        argv = self._shared(options, ctx)
+        argv += ["--newline", "--progress-delta", "0.5"]
+        argv += ["--progress-template", _PROGRESS, "--progress-template", _POSTPROCESS]
+        files = str(ctx.job_dir / _FILES)
+        argv += ["--print-to-file", "after_move:%(id)s\t%(webpage_url)s\t%(filepath)s", files]
+
+        audio = options["quality"] == "audio"
+        if audio:
+            argv += ["-x", "--audio-format", options["audio_format"]]
+        else:
+            argv += ["--merge-output-format", options["container"]]
             if options["subtitles"]:
                 langs = options["sub_langs"] or "en.*"
                 argv += ["--write-subs", "--sub-langs", langs, "--embed-subs"]
-
         if options["embed"]:
             argv.append("--embed-metadata")
             # webm can't hold an embedded thumbnail
@@ -195,21 +216,55 @@ class YtDlp(Downloader):
             argv += ["--download-archive", str(ctx.config_dir / "archive" / "yt-dlp.txt")]
         if options["rate_limit"]:
             argv += ["--limit-rate", options["rate_limit"]]
-        if ctx.cookies:
-            argv += ["--cookies", str(ctx.cookies)]
-
-        if ctx.proxy is None:
-            argv += ["--proxy", ""]  # explicit Direct beats any config file
-        else:
-            argv += ["--proxy", ctx.proxy.url]
-            if ctx.proxy.is_socks:
-                # ffmpeg can't speak SOCKS; keep HLS/DASH on yt-dlp's own downloader
-                argv += ["--downloader", "dash,m3u8:native"]
 
         site = safe_segment(site_name(url) or host_folder(url))
         template = f"{site}/%(uploader,channel|Unknown)s/%(title)s [%(id)s].%(ext)s"
-        argv += ["-P", str(ctx.download_dir), "-o", template, "--", url]
-        return argv
+        argv += ["-P", str(ctx.download_dir), "-o", template]
+        if ctx.selection and ctx.selection[0].data is not None:
+            # Chosen entries of a playlist: the listed playlist, cut down to them.
+            playlist = json.loads((ctx.job_dir / _PLAYLIST).read_text("utf-8"))
+            playlist["entries"] = [item.data for item in ctx.selection]
+            chosen = ctx.job_dir / "selection.json"
+            chosen.write_text(json.dumps(playlist), "utf-8")
+            return [*argv, "--no-clean-info-json", "--load-info-json", str(chosen)]
+        return [*argv, "--", url]
+
+    async def list_items(
+        self,
+        url: str,
+        options: dict[str, Any],
+        ctx: RunContext,
+        run: Callable[[list[str]], Awaitable[str]],
+    ) -> list[Item]:
+        """Videos of a playlist or channel from a flat listing (fast; no sizes), or the
+        single video. Nested playlists, such as a channel's tabs, are expanded once."""
+
+        async def flat(target: str) -> dict[str, Any]:
+            return json.loads(
+                await run([*self._shared(options, ctx), "--flat-playlist", "-J", "--", target])
+            )
+
+        info = await flat(url)
+        if "entries" not in info:
+            return [_item(info)]
+        entries = []
+        for entry in filter(None, info["entries"] or ()):
+            ie_key = entry.get("ie_key")
+            nested = ie_key and (
+                ie_key == info.get("extractor_key") or ytdlp_returns_playlist(ie_key)
+            )
+            if nested and entry.get("_type") in ("url", "url_transparent"):
+                entries += filter(None, (await flat(entry["url"])).get("entries") or ())
+            else:
+                entries.append(entry)
+        skip = ("entries", "requested_entries", "webpage_url", "original_url")
+        # Without webpage_url, a failure can't make yt-dlp fall back to the whole playlist.
+        header = {key: value for key, value in info.items() if key not in skip}
+        (ctx.job_dir / _PLAYLIST).write_text(json.dumps(header), "utf-8")
+        return [_item(entry, data=entry) for entry in entries]
+
+    def done_keys(self, ctx: RunContext) -> set[str]:
+        return {key for line in _lines(ctx) for key in line[:2]}
 
     def parse_line(
         self, line: str, stream: str, state: JobState, ctx: RunContext
@@ -275,9 +330,34 @@ class YtDlp(Downloader):
         return None
 
     def finish(self, returncode: int, state: JobState, ctx: RunContext) -> Outcome:
-        listing = ctx.job_dir / "files.txt"
-        if listing.is_file():
-            for line in listing.read_text("utf-8", "replace").splitlines():
-                if line.strip():
-                    state.add_file(line.strip())
+        for *_, path in _lines(ctx):
+            state.add_file(path)
         return super().finish(returncode, state, ctx)
+
+
+def _lines(ctx: RunContext) -> list[list[str]]:
+    """The (id, webpage URL, path) lines that downloads have written."""
+    path = ctx.job_dir / _FILES
+    if not path.is_file():
+        return []
+    rows = (line.split("\t") for line in path.read_text("utf-8", "replace").splitlines())
+    return [row for row in rows if len(row) == 3]
+
+
+def _item(info: dict[str, Any], data: dict[str, Any] | None = None) -> Item:
+    """A listing item for a video (flat playlist entries lack most details)."""
+    key = str(info.get("id") or info.get("url"))
+    date = None
+    if timestamp := info.get("timestamp") or info.get("release_timestamp"):
+        date = datetime.fromtimestamp(timestamp, UTC).isoformat(timespec="seconds")
+    elif day := info.get("upload_date") or info.get("release_date"):
+        date = f"{day[:4]}-{day[4:6]}-{day[6:8]}"
+    size = info.get("filesize") or info.get("filesize_approx")
+    return Item(
+        key=key,
+        name=info.get("title") or key,
+        size=int(size) if size else None,
+        duration=info.get("duration"),
+        date=date,
+        data=data,
+    )

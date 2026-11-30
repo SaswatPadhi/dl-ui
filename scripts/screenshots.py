@@ -29,6 +29,7 @@ from playwright.sync_api import Browser, Page, sync_playwright  # noqa: E402
 from dlui.app import create_app  # noqa: E402
 from dlui.config import Settings  # noqa: E402
 from dlui.db import Database  # noqa: E402
+from dlui.downloaders import Item  # noqa: E402
 from dlui.proxies import PROXY_ENV_VARS, ProxyProfile  # noqa: E402
 from dlui.store import Job, Store  # noqa: E402
 from tests.support.servers import FileServer, Socks5Proxy, serve_app  # noqa: E402
@@ -42,11 +43,17 @@ HOSTS = ("media.example.org", "releases.example.org", "ip.example.org")
 def finished(minutes_ago: float, url: str, tool: str, **fields) -> Job:
     """A finished download for the history shown in the queue (illustrative)."""
     stamp = (datetime.now(UTC) - timedelta(minutes=minutes_ago)).isoformat(timespec="seconds")
-    fields = {"status": "completed", "attempts": 1, **fields}
+    fields = {
+        "status": "completed",
+        "attempts": 1,
+        "created_at": stamp,
+        "finished_at": stamp,
+        **fields,
+    }
     if fields["status"] == "completed":
         fields = {"progress": 100.0, "file_count": 1, **fields}
     job_id = f"{int(minutes_ago):02d}{tool}"[:10]
-    return Job(job_id, url, "auto", tool, created_at=stamp, finished_at=stamp, **fields)
+    return Job(job_id, url, "auto", tool, **fields)
 
 
 HISTORY = [
@@ -88,6 +95,36 @@ HISTORY = [
 ]
 
 
+# A channel added paused, with its videos listed and partly chosen (illustrative).
+CHANNEL = finished(
+    3,
+    "https://www.youtube.com/@BlenderStudio/videos",
+    "ytdlp",
+    status="paused",
+    title="Blender Studio - Videos",
+    finished_at=None,
+    proxy_id="vps-frankfurt",
+)
+VIDEOS = [
+    ("Charge - Blender Open Movie", 233, "2022-06-21", True, False),
+    ("Sprite Fright - Blender Open Movie", 629, "2021-10-29", True, True),
+    ("Coffee Run - Blender Open Movie", 184, "2020-05-29", True, True),
+    ("Spring - Blender Open Movie", 464, "2019-04-04", True, True),
+    ("Agent 327: Operation Barbershop", 231, "2017-05-15", False, False),
+    ("Cosmos Laundromat - First Cycle", 730, "2015-08-10", True, False),
+    ("Glass Half - Blender Animated Cartoon", 192, "2015-12-01", False, False),
+    ("Tears of Steel - Blender Open Movie", 734, "2012-09-26", True, False),
+    ("Sintel - Third Open Movie by Blender Foundation", 888, "2010-09-27", True, True),
+    (
+        "Big Buck Bunny 60fps 4K - Official Blender Foundation Short Film",
+        634,
+        "2014-11-10",
+        True,
+        False,
+    ),
+]
+
+
 async def seed(settings: Settings, proxy_port: int) -> None:
     db = Database(settings.db_path)
     await db.connect()
@@ -99,6 +136,13 @@ async def seed(settings: Settings, proxy_port: int) -> None:
     await store.set_setting("default_proxy", "home-ssh")
     for job in HISTORY:
         await store.add_job(job)
+    await store.add_job(CHANNEL)
+    videos = [
+        Item(f"v{n}", title, None, length, date, {}, n, selected=chosen, done=done)
+        for n, (title, length, date, chosen, done) in enumerate(VIDEOS)
+    ]
+    await store.save_items(CHANNEL.id, videos)
+    await store.set_listing(CHANNEL.id, {"state": "ready"} | await store.item_counts(CHANNEL.id))
     await db.close()
 
 
@@ -195,6 +239,7 @@ def main() -> None:
 
             wait_for(lambda: len(progress()) == 2 and min(progress()) > 30)
             page.evaluate("document.activeElement.blur()")
+            page.mouse.move(1, 1)  # no hover effects
             # Crop to the content, so there is no empty band under it.
             height = page.evaluate("document.querySelector('main').getBoundingClientRect().bottom")
             clip = {"x": 0, "y": 0, "width": 1280, "height": height}
@@ -210,6 +255,14 @@ def main() -> None:
             page.wait_for_timeout(400)
             page.locator("#settings-modal .modal-content").screenshot(path=OUT / "settings.png")
 
+            page.click("#settings-modal .btn-close")
+            page.wait_for_selector("#settings-modal", state="hidden")
+            page.click(f".job[data-id='{CHANNEL.id}'] [data-action='files']")
+            page.wait_for_selector("#files-list input[data-idx]")
+            page.evaluate("document.activeElement.blur()")
+            page.wait_for_timeout(400)
+            page.locator("#files-modal .modal-content").screenshot(path=OUT / "files.png")
+
             phone = browser.new_context(
                 viewport={"width": 390, "height": 844}, device_scale_factor=3, is_mobile=True
             )
@@ -221,7 +274,7 @@ def main() -> None:
             browser.close()
 
     for path in (
-        *(OUT / n for n in ("overview.png", "settings.png", "mobile.png")),
+        *(OUT / n for n in ("overview.png", "settings.png", "files.png", "mobile.png")),
         WEB / "icon-180.png",
     ):
         print(path)

@@ -190,7 +190,7 @@ const detect = debounce(async () => {
 
 // --- submit --------------------------------------------------------------------------
 
-async function submit(ev) {
+async function submit(ev, paused = false) {
   ev?.preventDefault();
   const urls = urlLines();
   if (!urls.length) {
@@ -199,7 +199,7 @@ async function submit(ev) {
   }
   const options = structuredClone(values);
   if (options.curl && counts.curl > 1) options.curl.filename = "";
-  $("#queue-btn").disabled = true;
+  $("#queue-btn").disabled = $("#paused-btn").disabled = true;
   try {
     const jobs = await api("/jobs", {
       method: "POST",
@@ -209,9 +209,10 @@ async function submit(ev) {
         proxy: $("#proxy-select").value || null,
         cookies: $("#cookies-select").value || null,
         options,
+        paused,
       },
     });
-    toast(`Queued ${plural(jobs.length, "download")}`, "success");
+    toast(`${paused ? "Added" : "Queued"} ${plural(jobs.length, "download")}${paused ? ", paused" : ""}`, "success");
     $("#urls").value = "";
     autosize();
     counts = {};
@@ -221,7 +222,7 @@ async function submit(ev) {
   } catch (e) {
     toast(e.message);
   } finally {
-    $("#queue-btn").disabled = false;
+    $("#queue-btn").disabled = $("#paused-btn").disabled = false;
   }
 }
 
@@ -235,6 +236,7 @@ function autosize() {
 }
 
 $("#add-form").addEventListener("submit", submit);
+$("#paused-btn").addEventListener("click", (ev) => submit(ev, true));
 $("#urls").addEventListener("input", () => {
   autosize();
   detect();

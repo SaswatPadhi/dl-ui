@@ -84,10 +84,16 @@
 
             <div id="tool-options" class="vstack gap-2"></div>
 
-            <button id="queue-btn" class="btn btn-primary" type="submit">
-              <i class="bi bi-download"></i> <span>Queue</span>
-              <span class="kbd-hint d-none d-md-inline small opacity-75 ms-1">Ctrl+Enter</span>
-            </button>
+            <div class="d-flex gap-2">
+              <button id="queue-btn" class="btn btn-primary flex-grow-1" type="submit">
+                <i class="bi bi-download"></i> <span>Queue</span>
+                <span class="kbd-hint d-none d-md-inline small opacity-75 ms-1">Ctrl+Enter</span>
+              </button>
+              <button id="paused-btn" class="btn btn-warning text-nowrap" type="button"
+                title="Add without starting, to choose its files first. Resume it to download.">
+                <i class="bi bi-pause-fill"></i> Add paused
+              </button>
+            </div>
           </div>
         </form>
       </section>
@@ -126,6 +132,35 @@
           <span id="log-live" class="small text-body-secondary me-auto"></span>
           <button id="log-copy" type="button" class="btn btn-sm btn-outline-secondary"><i class="bi bi-clipboard"></i> Copy</button>
           <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Choosing which files of a job to download -->
+  <div class="modal fade" id="files-modal" tabindex="-1" aria-labelledby="files-title" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-fullscreen-md-down modal-dialog-scrollable">
+      <div class="modal-content">
+        <div class="modal-header py-2">
+          <h2 class="modal-title h6 text-truncate" id="files-title">Files</h2>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="d-flex flex-wrap gap-2 align-items-center px-3 py-2 border-bottom">
+          <input id="files-filter" class="form-control form-control-sm files-filter" type="search"
+            placeholder="Filter by name" aria-label="Filter files by name">
+          <div class="btn-group btn-group-sm" role="group" aria-label="Select">
+            <button type="button" class="btn btn-outline-secondary" data-select="all">All</button>
+            <button type="button" class="btn btn-outline-secondary" data-select="none">None</button>
+          </div>
+          <span id="files-summary" class="small text-body-secondary ms-auto"></span>
+        </div>
+        <div class="modal-body p-0">
+          <div id="files-list" class="list-group list-group-flush"></div>
+        </div>
+        <div class="modal-footer py-2">
+          <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button>
+          <button id="files-save" type="button" class="btn btn-sm btn-outline-primary">Save</button>
+          <button id="files-go" type="button" class="btn btn-sm btn-primary">Save and resume</button>
         </div>
       </div>
     </div>

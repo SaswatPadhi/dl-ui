@@ -1,5 +1,6 @@
 // The job list: one card per job, kept in sync with SSE events. No pagination.
 
+import { openFiles } from "./files.js";
 import { openLog } from "./log.js";
 import { ACTIVE, on, profile, proxyBadge, sortedJobs, state, toolBadge } from "./state.js";
 import { $, api, bytes, clock, duration, esc, toast } from "./util.js";
@@ -9,6 +10,7 @@ const nodes = new Map(); // job id -> element
 
 const STATUS = {
   queued: ["bi-hourglass-split", "text-body-secondary", "Queued"],
+  paused: ["bi-pause-circle-fill", "text-warning", "Paused"],
   running: ["bi-arrow-down-circle-fill", "text-primary", "Downloading"],
   completed: ["bi-check-circle-fill", "text-success", "Done"],
   failed: ["bi-x-octagon-fill", "text-danger", "Failed"],
@@ -31,8 +33,9 @@ function statsText(job) {
         + (s.files_skipped ? `, ${s.files_skipped} skipped` : ""));
     }
     if (!parts.length) parts.push("starting…");
-  } else if (job.status === "queued") {
-    parts.push(job.retry_at ? `retrying at ${clock(job.retry_at)}` : "waiting");
+  } else if (job.status === "queued" || job.status === "paused") {
+    parts.push(job.status === "paused" ? "paused" : job.retry_at ? `retrying at ${clock(job.retry_at)}` : "waiting");
+    parts.push(listingText(job.listing));
   } else {
     if (job.status === "completed") {
       if (job.file_count > 1) parts.push(`${job.file_count} files`);
@@ -45,15 +48,33 @@ function statsText(job) {
   return parts.filter(Boolean).join(" · ");
 }
 
+/** "Listing files…", or "37 of 120 files · 5 downloaded · 1.2 GB". */
+function listingText(listing) {
+  if (listing?.state === "listing") return "listing files…";
+  if (listing?.state !== "ready") return "";
+  const parts = [`${listing.selected} of ${listing.total} file${listing.total === 1 ? "" : "s"}`];
+  if (listing.done) parts.push(`${listing.done} downloaded`);
+  if (listing.size) parts.push(bytes(listing.size));
+  return parts.join(" · ");
+}
+
 function button(action, icon, title, id, cls = "btn-outline-secondary") {
   return `<button type="button" class="btn ${cls}" data-action="${action}" data-id="${id}" title="${title}" aria-label="${title}"><i class="bi ${icon}"></i></button>`;
 }
 
 function actions(job) {
   const id = esc(job.id);
+  const log = button("log", "bi-journal-text", "Log", id);
+  const files = job.listing?.state === "ready" && job.status !== "running"
+    ? button("files", "bi-list-check", "Choose files", id) : "";
+  const group = (...buttons) => `<div class="btn-group btn-group-sm">${buttons.join("")}</div>`;
+  const cancel = button("cancel", "bi-x-lg", "Cancel", id);
   if (ACTIVE.has(job.status)) {
-    return `<div class="btn-group btn-group-sm">${button("cancel", "bi-x-lg", "Cancel", id)}${
-      job.status === "running" ? button("log", "bi-journal-text", "Log", id) : ""}</div>`;
+    const pause = button("pause", "bi-pause-fill", "Pause (choose files, resume later)", id);
+    return group(pause, files, cancel) + (job.status === "running" ? group(log) : "");
+  }
+  if (job.status === "paused") {
+    return group(button("resume", "bi-play-fill", "Resume", id, "btn-outline-success"), files, cancel) + group(log);
   }
   const toolItems = [{ id: "auto", name: "Auto" }, ...state.tools]
     .map((t) => `<li><button class="dropdown-item" type="button" data-action="retry" data-id="${id}" data-tool="${esc(t.id)}">
@@ -73,8 +94,7 @@ function actions(job) {
         <li><h6 class="dropdown-header">Retry via</h6></li>${proxyItems}
       </ul>
     </div>
-    <div class="btn-group btn-group-sm">${button("log", "bi-journal-text", "Log", id)}${
-      button("remove", "bi-trash3", "Remove from list (files stay)", id)}</div>`;
+    ${group(files, log, button("remove", "bi-trash3", "Remove from list (files stay)", id))}`;
 }
 
 function render(job) {
@@ -94,10 +114,12 @@ function render(job) {
            <div class="progress-bar" style="width:${job.progress}%"></div></div>`;
   }
   const via = job.proxy !== "direct" ? proxyBadge(profile(job.proxy)) : "";
-  // Failed jobs show why; queued ones show why the last attempt failed, if it did.
-  const error = job.error && (job.status === "failed" || job.status === "queued")
+  // Failed jobs show why; queued ones why the last attempt failed; any why listing failed.
+  const shown = job.status === "failed" || job.status === "queued" ? job.error : null;
+  const problem = shown || (job.listing?.state === "error" ? job.listing.error : null);
+  const error = problem
     ? `<div class="err ${job.status === "failed" ? "text-danger-emphasis" : "text-warning-emphasis"} mt-1"
-        title="${esc(job.error)}">${esc(job.error)}</div>` : "";
+        title="${esc(problem)}">${esc(problem)}</div>` : "";
   const files = job.status === "completed" && job.files?.length
     ? `<div class="files text-body-secondary text-truncate" title="${esc(job.files[0])}"><i class="bi bi-folder2"></i> ${esc(job.files[0])}${
       job.file_count > 1 ? ` <span class="text-body-tertiary">+${job.file_count - 1} more</span>` : ""}</div>` : "";
@@ -116,11 +138,12 @@ function render(job) {
 }
 
 function renderHeader() {
-  const c = { running: 0, queued: 0, completed: 0, failed: 0, cancelled: 0 };
+  const c = { running: 0, queued: 0, paused: 0, completed: 0, failed: 0, cancelled: 0 };
   for (const job of state.jobs.values()) c[job.status] = (c[job.status] || 0) + 1;
   const parts = [];
   if (c.running) parts.push(`${c.running} running`);
   if (c.queued) parts.push(`${c.queued} queued`);
+  if (c.paused) parts.push(`<span class="text-warning-emphasis">${c.paused} paused</span>`);
   if (c.completed) parts.push(`${c.completed} done`);
   if (c.failed) parts.push(`<span class="text-danger-emphasis">${c.failed} failed</span>`);
   $("#queue-counts").innerHTML = parts.join(" · ");
@@ -166,7 +189,8 @@ list.addEventListener("click", async (ev) => {
   if (!btn) return;
   const { action, id, tool, proxy } = btn.dataset;
   try {
-    if (action === "cancel") await api(`/jobs/${id}/cancel`, { method: "POST" });
+    if (["cancel", "pause", "resume"].includes(action)) await api(`/jobs/${id}/${action}`, { method: "POST" });
+    else if (action === "files") openFiles(id);
     else if (action === "retry") {
       await api(`/jobs/${id}/retry`, { method: "POST", body: { tool: tool || null, proxy: proxy || null } });
     } else if (action === "remove") await api(`/jobs/${id}`, { method: "DELETE" });

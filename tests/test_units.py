@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
-from dlui.downloaders import RunContext, default_registry
+from dlui.downloaders import Item, RunContext, default_registry
 from dlui.downloaders.base import JobState
 from dlui.options import OptionError, OptionSpec, validate_options
 from dlui.proxies import (
@@ -233,9 +234,129 @@ def test_ytdlp_progress_parsing(tmp_path):
 
 def test_ytdlp_finish_reads_files(tmp_path):
     c, state = ctx(tmp_path), JobState()
-    (c.job_dir / "files.txt").write_text("/dl/a.mp4\n/dl/b.mp4\n/dl/a.mp4\n")
+    lines = ["a\thttps://v/a\t/dl/a.mp4", "b\thttps://v/b\t/dl/b.mp4", "a\thttps://v/a\t/dl/a.mp4"]
+    (c.job_dir / "files.tsv").write_text("\n".join(lines) + "\n")
     assert YT.finish(0, state, c).ok
     assert state.files == ["/dl/a.mp4", "/dl/b.mp4"]
+    assert YT.done_keys(c) == {"a", "b", "https://v/a", "https://v/b"}
+
+
+# --- listing files, and downloading the chosen ones ----------------------------------------
+
+
+def runner(outputs: dict[str, object]):
+    """A fake ``run`` for list_items(): JSON output by the URL at the end of argv."""
+    calls = []
+
+    async def run(argv: list[str]) -> str:
+        calls.append(argv)
+        out = outputs[argv[-1]]
+        return out if isinstance(out, str) else json.dumps(out)
+
+    return run, calls
+
+
+async def test_ytdlp_lists_a_channel(tmp_path):
+    channel = {
+        "_type": "playlist",
+        "id": "UC1",
+        "title": "Channel",
+        "extractor_key": "YoutubeTab",
+        "webpage_url": "https://www.youtube.com/@c",
+        "entries": [
+            {"_type": "url", "ie_key": "YoutubeTab", "url": "https://www.youtube.com/@c/videos"},
+            {"_type": "url", "ie_key": "Youtube", "id": "v3", "url": "https://y/v3", "title": "C"},
+        ],
+    }
+    videos = {
+        "_type": "playlist",
+        "entries": [
+            {
+                "_type": "url",
+                "ie_key": "Youtube",
+                "id": "v1",
+                "title": "A",
+                "duration": 61.0,
+                "timestamp": 1794218400,
+                "url": "https://y/v1",
+            },
+            {
+                "_type": "url",
+                "ie_key": "Youtube",
+                "id": "v2",
+                "title": "B",
+                "upload_date": "20261102",
+                "url": "https://y/v2",
+            },
+        ],
+    }
+    c = ctx(tmp_path)
+    run, calls = runner(
+        {"https://www.youtube.com/@c": channel, "https://www.youtube.com/@c/videos": videos}
+    )
+    items = await YT.list_items("https://www.youtube.com/@c", YT.validate({}), c, run)
+    assert [(i.key, i.name, i.duration, i.date) for i in items] == [
+        ("v1", "A", 61.0, "2026-11-09T10:00:00+00:00"),
+        ("v2", "B", None, "2026-11-02"),
+        ("v3", "C", None, None),
+    ]
+    assert "--flat-playlist" in calls[0]
+    assert "webpage_url" not in json.loads((c.job_dir / "playlist.json").read_text())
+
+    c.selection = [items[0], items[2]]
+    argv = YT.build_command("https://www.youtube.com/@c", YT.validate({}), c)
+    assert argv[-3:] == [
+        "--no-clean-info-json",
+        "--load-info-json",
+        str(c.job_dir / "selection.json"),
+    ]
+    chosen = json.loads((c.job_dir / "selection.json").read_text())
+    assert [e["id"] for e in chosen["entries"]] == ["v1", "v3"]
+    assert chosen["title"] == "Channel"
+
+
+async def test_ytdlp_lists_a_single_video(tmp_path):
+    video = {"id": "abc", "title": "Clip", "duration": 5, "filesize_approx": 123456.7}
+    run, _ = runner({"https://vimeo.com/1": video})
+    items = await YT.list_items("https://vimeo.com/1", YT.validate({}), ctx(tmp_path), run)
+    assert [(i.key, i.size, i.data) for i in items] == [("abc", 123456, None)]
+    c = ctx(tmp_path)
+    c.selection = items
+    assert YT.build_command("https://vimeo.com/1", YT.validate({}), c)[-2:] == [
+        "--",
+        "https://vimeo.com/1",
+    ]
+
+
+async def test_gallerydl_lists_and_chooses(tmp_path):
+    lines = [
+        {
+            "key": "a1",
+            "name": "a1.jpg",
+            "size": 2048,
+            "date": "2026-11-02 10:00:00",
+            "duration": None,
+        },
+        {"key": "b2", "name": "b2.mp4", "size": "big", "date": None, "duration": 9.5},
+    ]
+    run, calls = runner({"https://x.com/u": "".join(json.dumps(line) + "\n" for line in lines)})
+    options = GDL.validate({"images_only": True})
+    c = ctx(tmp_path)
+    items = await GDL.list_items("https://x.com/u", options, c, run)
+    assert [(i.key, i.name, i.size, i.date, i.duration) for i in items] == [
+        ("a1", "a1.jpg", 2048, "2026-11-02T10:00:00", None),
+        ("b2", "b2.mp4", None, None, 9.5),
+    ]
+    assert "--print" in calls[0] and flag(calls[0], "--filter").startswith("extension not in")
+
+    c.selection = [Item("it's", "x.jpg"), items[0]]
+    argv = GDL.build_command("https://x.com/u", options, c)
+    assert flag(argv, "-c") == str(c.job_dir / "selection.json")
+    assert "--filter" not in argv  # combined into the selection's filter
+    expr = json.loads((c.job_dir / "selection.json").read_text())["image-filter"]
+    assert expr.endswith("""and filename in {'a1', "it's"}""")
+    (c.job_dir / "done.txt").write_text("a1\nit's\n")
+    assert GDL.done_keys(c) == {"a1", "it's"}
 
 
 def test_gallerydl_parsing(tmp_path):

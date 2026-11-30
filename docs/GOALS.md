@@ -64,7 +64,14 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Traefik example; README screenshot cropped to its content
 - [x] Trim and dedup pass over the code
 
-### M6 · Hardening
+### M6 · Paused jobs and choosing files
+- [x] **Add paused**, next to Queue; pause and resume any job (a running one keeps its partial files)
+- [x] Paused jobs list their files in the background: names, sizes, durations and dates where known
+- [x] Choose files in a dialog; all are chosen at first; downloaded ones can't be deselected
+- [x] Resuming downloads only the chosen files (yt-dlp: a cut-down playlist; gallery-dl: a filter)
+- [x] Channels: their tabs are expanded into videos
+
+### M7 · Hardening
 - [ ] Per-tool concurrency limits
 - [ ] Log retention (today, logs are deleted with their job, and orphans at startup)
 - [ ] Pass proxy credentials through per-job config files instead of command-line arguments
@@ -108,4 +115,5 @@ Nothing here is committed to yet.
 - **2026-11-30 · Retries.** Failed jobs are retried after 1, 5 and 30 minutes unless the error is permanent. HTTP 403 counts as temporary: sites also use it for rate limits and expired links.
 - **2026-11-30 · Colors.** Proxy profiles are white on vivid colors and tools black on pastel: the route matters more than the tool.
 - **2026-11-30 · Exit IP and location.** Looked up with GeoJS (HTTPS, no API key), through the profile being tested.
+- **2026-11-30 · Choosing files.** Listed with the tools themselves (yt-dlp's flat playlists, gallery-dl's `--print`), so they match what the tools download; sizes only where a listing provides them. Chosen yt-dlp entries are downloaded from the cut-down listed playlist rather than by index, so new uploads can't shift the choice.
 - **2026-11-30 · Reverse proxies.** Served at a host's root or under a subpath via `DLUI_BASE_PATH`; the page sets `<base href>` so that every relative URL follows the prefix.

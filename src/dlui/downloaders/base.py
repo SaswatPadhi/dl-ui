@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import sys
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,21 @@ _HTTP_STATUS = re.compile(r"(?:HTTP Error |returned error: |')(\d{3})\b")
 
 
 @dataclass
+class Item:
+    """One file (or video) of a job, listed before it is downloaded."""
+
+    key: str  # identifies the item in the tool's output and in filters
+    name: str
+    size: int | None = None  # bytes
+    duration: float | None = None  # seconds
+    date: str | None = None  # ISO 8601
+    data: dict[str, Any] | None = None  # what the plugin needs to download just this item
+    idx: int = 0  # position in the listing
+    selected: bool = True
+    done: bool = False
+
+
+@dataclass
 class RunContext:
     """Everything a plugin needs to build a command line for one attempt."""
 
@@ -39,6 +55,8 @@ class RunContext:
     job_dir: Path  # per-job scratch directory (exists, writable)
     proxy: ProxyProfile | None  # None = Direct
     cookies: Path | None = None
+    # The listed items chosen for download and not downloaded yet; None: everything.
+    selection: list[Item] | None = None
 
 
 @dataclass
@@ -104,6 +122,7 @@ class Downloader:
     options: tuple[OptionSpec, ...] = ()
     # Errors (besides HTTP statuses) that retrying can't fix, e.g. removed videos.
     permanent_errors: re.Pattern[str] | None = None
+    can_list = False  # implements list_items()
 
     def validate(self, raw: dict[str, Any] | None) -> dict[str, Any]:
         """Complete, checked options for this tool (see ``validate_options``)."""
@@ -126,6 +145,24 @@ class Downloader:
         string to log instead of the line (e.g. a short summary).
         """
         return None
+
+    async def list_items(
+        self,
+        url: str,
+        options: dict[str, Any],
+        ctx: RunContext,
+        run: Callable[[list[str]], Awaitable[str]],
+    ) -> list[Item] | None:
+        """The files a job would download, so that some can be skipped.
+
+        ``run(argv)`` runs a command and returns its output. None: this tool
+        can't list (the job then always downloads everything).
+        """
+        return None
+
+    def done_keys(self, ctx: RunContext) -> set[str]:
+        """Keys of the items this job has downloaded (or found on disk) so far."""
+        return set()
 
     def initial_title(self, url: str, options: dict[str, Any]) -> str | None:
         """A title to show before the tool reports one."""

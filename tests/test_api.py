@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from dlui import queue
 from dlui.app import create_app, host_allowed
-from tests.conftest import wait_job
+from tests.conftest import wait_job, wait_listed
 from tests.support.servers import serve_app
 
 
@@ -89,6 +89,72 @@ def test_retry_waits_until_due(client, monkeypatch):
     assert (job["status"], job["error"], job["attempts"]) == ("queued", "connection reset", 1)
     assert job["retry_at"] > job["created_at"]
     assert client.post(f"/api/jobs/{job['id']}/cancel").json()["status"] == "cancelled"
+
+
+def test_add_paused_choose_files_and_resume(client, settings):
+    body = {"url": "https://a.b/g", "tool": "dummy", "paused": True, "options": {"files": "a,b,c"}}
+    job = client.post("/api/jobs", json=body).json()[0]
+    assert job["status"] == "paused"
+    job = wait_listed(client, job["id"])
+    assert job["listing"] == {"state": "ready", "total": 3, "selected": 3, "done": 0, "size": 600}
+    items = client.get(f"/api/jobs/{job['id']}/items").json()
+    assert [(i["idx"], i["name"], i["selected"], i["done"]) for i in items] == [
+        (0, "a.bin", True, False),
+        (1, "b.bin", True, False),
+        (2, "c.bin", True, False),
+    ]
+    assert "listing files" in client.get(f"/api/jobs/{job['id']}/log").text
+
+    res = client.put(f"/api/jobs/{job['id']}/items", json={"selected": [0, 2]})
+    assert res.json()["listing"]["selected"] == 2
+    assert client.post(f"/api/jobs/{job['id']}/resume").json()["status"] == "queued"
+    done = wait_job(client, job["id"])
+    assert done["status"] == "completed"
+    assert done["listing"] | {"state": "ready"} == done["listing"]
+    assert (done["listing"]["done"], done["listing"]["selected"]) == (2, 2)
+    assert (settings.jobs_dir / job["id"] / "done.txt").read_text().split() == ["a", "c"]
+
+    # Downloaded files can't be deselected; the rest can still be chosen and fetched.
+    client.put(f"/api/jobs/{job['id']}/items", json={"selected": [1]})
+    items = client.get(f"/api/jobs/{job['id']}/items").json()
+    assert [(i["selected"], i["done"]) for i in items] == [
+        (True, True),
+        (True, False),
+        (True, True),
+    ]
+    client.post(f"/api/jobs/{job['id']}/retry")
+    assert wait_job(client, job["id"])["listing"]["done"] == 3
+
+
+def test_pause_a_running_job(client):
+    options = {"files": "a,b,c,d,e,f,g,h", "delay": "0.3"}
+    job = client.post(
+        "/api/jobs", json={"url": "https://a.b/p", "tool": "dummy", "options": options}
+    ).json()[0]
+    wait_job(client, job["id"], until=("running",))
+    time.sleep(0.5)
+    client.post(f"/api/jobs/{job['id']}/pause")
+    job = wait_job(client, job["id"], until=("paused",))
+    job = wait_listed(client, job["id"])
+    assert 0 < job["listing"]["done"] < 8  # stopped partway; done files can't be deselected
+    res = client.put(f"/api/jobs/{job['id']}/items", json={"selected": [7]})
+    pending = res.json()["listing"]["selected"] - res.json()["listing"]["done"]
+    assert pending == (0 if job["listing"]["done"] == 8 else 1)
+    client.post(f"/api/jobs/{job['id']}/resume")
+    done = wait_job(client, job["id"])
+    assert (done["status"], done["listing"]["selected"]) == ("completed", done["listing"]["done"])
+
+
+def test_pause_rules(client):
+    client.post("/api/queue/pause")
+    job = add(client)  # the dummy lists nothing without "files": no listing
+    assert client.post(f"/api/jobs/{job['id']}/pause").json()["status"] == "paused"
+    assert client.post(f"/api/jobs/{job['id']}/resume").json()["status"] == "queued"
+    client.post(f"/api/jobs/{job['id']}/pause")
+    assert client.put(f"/api/jobs/{job['id']}/items", json={"selected": []}).status_code == 409
+    assert client.post(f"/api/jobs/{job['id']}/cancel").json()["status"] == "cancelled"
+    assert client.post(f"/api/jobs/{job['id']}/pause").status_code == 409
+    assert client.post(f"/api/jobs/{job['id']}/resume").status_code == 409
 
 
 def test_cancel_queued_and_running(client):

@@ -51,6 +51,11 @@
 .job.status-failed { box-shadow: inset 3px 0 0 var(--bs-danger); }
 .min-w-0 { min-width: 0; }
 
+.files-filter { flex: 1 1 10rem; }
+.file-row { padding: .4rem .75rem; }
+.file-row .meta { font-size: .75rem; }
+.file-row.done { opacity: .75; }
+
 .log-text { font-size: .75rem; white-space: pre-wrap; word-break: break-all; min-height: 40vh; background: var(--bs-tertiary-bg); }
 
 .proxy-row .url { font-size: .78rem; word-break: break-all; }

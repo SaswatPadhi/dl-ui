@@ -78,6 +78,14 @@ export function duration(seconds) {
   return `${h ? h + ":" : ""}${mm}:${String(s).padStart(2, "0")}`;
 }
 
+/** A calendar date, e.g. "Nov 2, 2026" (date-only values aren't shifted by time zones). */
+export function day(iso) {
+  if (!iso) return "";
+  const [y, m, d] = iso.split(/\D/).map(Number);
+  const date = iso.length === 10 ? new Date(y, m - 1, d) : new Date(iso);
+  return date.toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
+}
+
 export function clock(iso) {
   if (!iso) return "";
   const d = new Date(iso);

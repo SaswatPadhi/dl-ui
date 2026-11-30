@@ -11,11 +11,14 @@ from pathlib import Path
 from typing import Any
 
 from dlui.db import Database
+from dlui.downloaders import Item
 from dlui.proxies import DIRECT_ID, ProxyProfile, slugify
 
-QUEUED, COMPLETED, FAILED, CANCELLED = "queued", "completed", "failed", "cancelled"
-_JSON_FIELDS = ("options", "stats", "files")
+QUEUED, PAUSED = "queued", "paused"
+COMPLETED, FAILED, CANCELLED = "completed", "failed", "cancelled"
+_JSON_FIELDS = ("options", "stats", "files", "listing")
 _PROXY_COLUMNS = "id, name, url, color, icon"
+_ITEM_COLUMNS = "idx, key, name, size, duration, date, data, selected, done"
 
 
 def now(later: float = 0) -> str:
@@ -46,6 +49,9 @@ class Job:
     exit_code: int | None = None
     attempts: int = 0  # runs since the job was queued by hand
     retry_at: str | None = None  # when a queued job is due again after a failure
+    # The job's files, listed so that some can be skipped: {"state": "listing" |
+    # "ready" | "error", "error", "total", "selected", "done", "size"}, or None.
+    listing: dict[str, Any] | None = None
     created_at: str = field(default_factory=now)
     started_at: str | None = None
     finished_at: str | None = None
@@ -94,12 +100,13 @@ class Store:
         return Job.from_row(row) if row else None
 
     async def list_jobs(self) -> list[Job]:
-        """Running first, then queued (oldest first), then finished (newest first)."""
+        """Running, queued and paused jobs (oldest first), then finished ones (newest first)."""
         rows = await self.db.fetchall(
             """
             SELECT * FROM jobs ORDER BY
-              CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END,
-              CASE WHEN status IN ('running', 'queued') THEN created_at END,
+              CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1
+                          WHEN 'paused' THEN 2 ELSE 3 END,
+              CASE WHEN status IN ('running', 'queued', 'paused') THEN created_at END,
               finished_at DESC, created_at DESC
             """
         )
@@ -142,10 +149,82 @@ class Store:
 
     async def jobs_using_proxy(self, proxy_id: str) -> int:
         row = await self.db.fetchone(
-            "SELECT COUNT(*) FROM jobs WHERE proxy_id = ? AND status IN ('queued', 'running')",
+            "SELECT COUNT(*) FROM jobs"
+            " WHERE proxy_id = ? AND status IN ('queued', 'running', 'paused')",
             (proxy_id,),
         )
         return row[0]
+
+    # --- listed items -------------------------------------------------------
+
+    async def set_listing(self, job_id: str, listing: dict[str, Any] | None) -> None:
+        await self.db.execute(
+            "UPDATE jobs SET listing = ? WHERE id = ?", (json.dumps(listing), job_id)
+        )
+
+    async def save_items(self, job_id: str, items: list[Item]) -> None:
+        """Replace a job's listing."""
+        await self.db.execute("DELETE FROM items WHERE job_id = ?", (job_id,))
+        await self.db.conn.executemany(
+            f"INSERT INTO items (job_id, {_ITEM_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    job_id,
+                    i,
+                    it.key,
+                    it.name,
+                    it.size,
+                    it.duration,
+                    it.date,
+                    json.dumps(it.data) if it.data is not None else None,
+                    it.selected,
+                    it.done,
+                )
+                for i, it in enumerate(items)
+            ],
+        )
+
+    async def list_items(self, job_id: str, pending: bool = False) -> list[Item]:
+        """A job's listed items; ``pending``: only those chosen and not downloaded yet."""
+        where = " AND selected AND NOT done" if pending else ""
+        rows = await self.db.fetchall(
+            f"SELECT {_ITEM_COLUMNS} FROM items WHERE job_id = ?{where} ORDER BY idx", (job_id,)
+        )
+        return [
+            Item(
+                **{
+                    **r,
+                    "data": json.loads(r["data"]) if r["data"] else None,
+                    "selected": bool(r["selected"]),
+                    "done": bool(r["done"]),
+                }
+            )
+            for r in rows
+        ]
+
+    async def select_items(self, job_id: str, selected: set[int]) -> None:
+        """Choose which items to download; downloaded ones stay as they are."""
+        await self.db.execute(
+            f"UPDATE items SET selected = idx IN ({', '.join('?' * len(selected)) or 'NULL'})"
+            " WHERE job_id = ? AND NOT done",
+            (*sorted(selected), job_id),
+        )
+
+    async def mark_done(self, job_id: str, keys: set[str]) -> None:
+        marks = ", ".join("?" * len(keys))
+        await self.db.execute(
+            f"UPDATE items SET done = 1 WHERE job_id = ? AND key IN ({marks or 'NULL'})",
+            (job_id, *keys),
+        )
+
+    async def item_counts(self, job_id: str) -> dict[str, int]:
+        """Totals for the job's listing: items, selected, done, and the selected size."""
+        row = await self.db.fetchone(
+            "SELECT COUNT(*), TOTAL(selected), TOTAL(done), TOTAL(CASE WHEN selected THEN size END)"
+            " FROM items WHERE job_id = ?",
+            (job_id,),
+        )
+        return dict(zip(("total", "selected", "done", "size"), map(int, row), strict=True))
 
     # --- proxy profiles -----------------------------------------------------
 

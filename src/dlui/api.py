@@ -6,6 +6,7 @@ import asyncio
 import math
 import os
 from collections.abc import AsyncIterable
+from dataclasses import asdict
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
@@ -53,6 +54,7 @@ class JobCreate(BaseModel):
     options: dict[str, Any] = Field(default_factory=dict)
     proxy: str | None = None  # profile id or "direct"; None = the default profile
     cookies: str | None = None
+    paused: bool = False  # add without starting; the job's files are listed to choose from
 
 
 class ResolveRequest(BaseModel):
@@ -71,6 +73,10 @@ class ProxyIn(BaseModel):
     color: Literal[COLORS] | None = None  # None: the first color not in use
     icon: Literal[ICONS] = ICONS[0]
     make_default: bool = False
+
+
+class SelectionIn(BaseModel):
+    selected: list[int] = Field(max_length=1_000_000)  # indexes of the items to download
 
 
 class ProxyTestRequest(BaseModel):
@@ -246,7 +252,8 @@ async def create_jobs(body: JobCreate, svc: Svc) -> list[dict[str, Any]]:
         raw = options.get(downloader.id)
         if raw is not None and not isinstance(raw, dict):
             raise HTTPException(422, f"options.{downloader.id} must be an object")
-        jobs.append(svc.manager.make_job(url, body.tool, downloader, raw, proxy_id, cookies))
+        job = svc.manager.make_job(url, body.tool, downloader, raw, proxy_id, cookies, body.paused)
+        jobs.append(job)
     if sum(1 for j in jobs if j.options.get("filename")) > 1:
         raise HTTPException(422, "A file name can only be used with a single link")
     await svc.manager.add_jobs(jobs)
@@ -279,6 +286,28 @@ async def cancel_job(job_id: str, svc: Svc) -> dict[str, Any]:
     return svc.manager.job_api(await svc.manager.cancel(job_id))
 
 
+@router.post("/jobs/{job_id}/pause")
+async def pause_job(job_id: str, svc: Svc) -> dict[str, Any]:
+    return svc.manager.job_api(await svc.manager.pause_job(job_id))
+
+
+@router.post("/jobs/{job_id}/resume")
+async def resume_job(job_id: str, svc: Svc) -> dict[str, Any]:
+    return svc.manager.job_api(await svc.manager.resume_job(job_id))
+
+
+@router.get("/jobs/{job_id}/items")
+async def get_items(job_id: str, svc: Svc) -> list[dict[str, Any]]:
+    """The job's listed files, to choose which to download."""
+    items = await svc.manager.items(job_id)
+    return [{k: v for k, v in asdict(item).items() if k not in ("key", "data")} for item in items]
+
+
+@router.put("/jobs/{job_id}/items")
+async def select_items(job_id: str, body: SelectionIn, svc: Svc) -> dict[str, Any]:
+    return svc.manager.job_api(await svc.manager.select(job_id, set(body.selected)))
+
+
 @router.post("/jobs/{job_id}/retry")
 async def retry_job(job_id: str, svc: Svc, body: RetryRequest | None = None) -> dict[str, Any]:
     body = body or RetryRequest()
@@ -299,13 +328,13 @@ async def delete_job(job_id: str, svc: Svc) -> None:
 
 @router.post("/queue/pause")
 async def pause_queue(svc: Svc) -> dict[str, Any]:
-    await svc.manager.pause()
+    await svc.manager.pause_queue()
     return svc.manager.queue_state()
 
 
 @router.post("/queue/resume")
 async def resume_queue(svc: Svc) -> dict[str, Any]:
-    await svc.manager.resume()
+    await svc.manager.resume_queue()
     return svc.manager.queue_state()
 
 

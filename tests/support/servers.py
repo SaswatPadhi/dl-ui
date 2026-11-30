@@ -93,6 +93,9 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
         if parts.path == "/page":  # an ordinary web page
             self._send_bytes(b"<!doctype html><title>Hello</title>", "text/html", head)
             return
+        if parts.path == "/feed.xml":  # a podcast with three video episodes
+            self._send_bytes(_feed(self.headers["Host"]).encode(), "application/rss+xml", head)
+            return
         match = re.fullmatch(r"/(files|cd)/([^/]+)", parts.path)
         if not match:
             self.send_error(404)
@@ -147,6 +150,19 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         if not head:
             self.wfile.write(body)
+
+
+def _feed(host: str) -> str:
+    items = "".join(
+        f"<item><title>Episode {n}</title><pubDate>Mon, 0{n} Nov 2026 10:00:00 GMT</pubDate>"
+        f"<itunes:duration>{n}:00</itunes:duration>"
+        f'<enclosure url="http://{host}/files/ep{n}.mp4?size=30000" type="video/mp4"/></item>'
+        for n in (1, 2, 3)
+    )
+    return (
+        '<?xml version="1.0"?><rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/'
+        f'podcast-1.0.dtd"><channel><title>Test feed</title>{items}</channel></rss>'
+    )
 
 
 class _FileHTTPServer(http.server.ThreadingHTTPServer):

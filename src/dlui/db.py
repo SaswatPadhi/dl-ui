@@ -76,6 +76,23 @@ MIGRATIONS: list[str] = [
         WHEN 1 THEN 'violet' WHEN 2 THEN 'fuchsia' WHEN 3 THEN 'pink' WHEN 4 THEN 'orange'
         WHEN 5 THEN 'green' WHEN 6 THEN 'teal' WHEN 7 THEN 'slate' ELSE 'blue' END;
     """,
+    """
+    ALTER TABLE jobs ADD COLUMN listing TEXT NOT NULL DEFAULT 'null';
+
+    CREATE TABLE items (
+        job_id TEXT NOT NULL REFERENCES jobs (id) ON DELETE CASCADE,
+        idx INTEGER NOT NULL,
+        key TEXT NOT NULL,
+        name TEXT NOT NULL,
+        size INTEGER,
+        duration REAL,
+        date TEXT,
+        data TEXT,
+        selected INTEGER NOT NULL DEFAULT 1,
+        done INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (job_id, idx)
+    );
+    """,
 ]
 
 
@@ -97,6 +114,7 @@ class Database:
         self._conn.row_factory = aiosqlite.Row
         await self._conn.execute("PRAGMA journal_mode=WAL")
         await self._conn.execute("PRAGMA busy_timeout=5000")
+        await self._conn.execute("PRAGMA foreign_keys=ON")
         version = (await self.fetchone("PRAGMA user_version"))[0]
         for number, script in enumerate(MIGRATIONS[version:], start=version + 1):
             await self._conn.executescript(

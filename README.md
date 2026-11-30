@@ -18,6 +18,7 @@ A small, self-hosted web UI that queues downloads for [yt-dlp], [gallery-dl] and
   - Each profile has a color and an icon, so you can see at a glance which route a download takes.
   - **Test** shows the exit IP and its location.
   - Proxy environment variables are ignored, so the chosen profile always decides the route.
+- **Pause and choose files.** Add a download paused, or pause one at any time, and choose which of its files to download: the videos of a playlist or channel, or the images of a gallery ([details](#choosing-files)).
 - **Automatic retries.** A failed download is queued again after 1, 5 and 30 minutes, unless the error is permanent, such as HTTP 404, a removed or private video, or an unsupported link.
 - **Few taps.** Essential options appear inline with sensible defaults; advanced ones are one tap away. The form remembers your last choices.
 - **Live queue.** Progress, speed and ETA stream over Server-Sent Events. You can cancel, retry with another tool or proxy, and read logs without leaving the page.
@@ -141,6 +142,17 @@ Add profiles under **Settings** (the gear icon), each with a color and an icon, 
   - A proxy that listens only on `127.0.0.1` isn't reachable from the container. In that case, run the container with `network_mode: host` and use `socks5h://127.0.0.1:1080`.
 - **yt-dlp's FFmpeg-based downloads can't use SOCKS proxies.** This covers live streams and some segmented formats. Rather than bypass the proxy, these downloads fail.
 
+## Choosing files
+
+**Add paused** queues links without starting them; **Pause** (⏸ on a job) stops a running download, keeping what it has downloaded so far. A paused job lists its files in the background, and **Choose files** shows them, all chosen at first. **Resume** downloads the chosen ones.
+
+<p align="center"><img src="docs/screenshots/files.png" alt="Choosing the videos of a channel to download" width="560"></p>
+
+- **yt-dlp** lists the videos of a playlist or a channel (all of its tabs) quickly, with titles, durations and dates where the site provides them, but without sizes. A single video comes with its estimated size.
+- **gallery-dl** lists every file, with dates and sizes when the site provides them.
+- **Downloaded files** are marked and can't be deselected. You can change the choice of the rest whenever the job isn't running, also after it has finished; **Retry** then fetches the newly chosen files.
+- **curl** downloads are single files: they can be paused and resumed, but have nothing to choose.
+
 ## API
 
 Everything the UI does goes through a JSON API. Interactive documentation is served at `/docs` once you are signed in. Scripts authenticate with an API token, created under **Settings → API tokens**:
@@ -152,7 +164,7 @@ curl -H "Authorization: Bearer $DLUI_TOKEN" \
      https://example.com/dl-ui/api/jobs
 ```
 
-`tool` defaults to `auto`, and `proxy` to the default profile. `options` are keyed by tool (`ytdlp`, `gallerydl`, `curl`), and `GET /api/tools` lists every option.
+`tool` defaults to `auto`, and `proxy` to the default profile. `options` are keyed by tool (`ytdlp`, `gallerydl`, `curl`), and `GET /api/tools` lists every option. Add `"paused": true` to add jobs paused; `POST /api/jobs/{id}/pause` and `/resume` pause and resume them, and `GET` or `PUT /api/jobs/{id}/items` reads or sets which files to download.
 
 ## Development
 

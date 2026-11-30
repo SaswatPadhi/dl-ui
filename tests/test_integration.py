@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 
 from dlui import proxies
 from dlui.app import create_app
-from tests.conftest import wait_job
+from tests.conftest import wait_job, wait_listed
 from tests.support.servers import FAKE_HOST, GEO, Socks5Proxy, make_payload
 
 pytestmark = pytest.mark.integration
@@ -138,3 +138,25 @@ def test_restart_resumes_download(settings, registry, file_server):
     ranges = [h.get("Range") for (_, p, h) in file_server.requests if "resume.bin" in p]
     assert any(r and r != "bytes=0-" for r in ranges), "second attempt should resume"
     assert os.path.exists(settings.logs_dir / f"{job['id']}.log")
+
+
+def test_choose_episodes_of_a_feed(client, settings, file_server):
+    body = {
+        "url": file_server.url("/feed.xml"),
+        "tool": "ytdlp",
+        "paused": True,
+        "options": NO_EMBED,
+    }
+    job = wait_listed(client, client.post("/api/jobs", json=body).json()[0]["id"])
+    assert job["listing"]["state"] == "ready", client.get(f"/api/jobs/{job['id']}/log").text
+    items = client.get(f"/api/jobs/{job['id']}/items").json()
+    assert [(i["name"], i["duration"], i["date"]) for i in items] == [
+        (f"Episode {n}", n * 60, f"2026-11-0{n}T10:00:00+00:00") for n in (1, 2, 3)
+    ]
+    client.put(f"/api/jobs/{job['id']}/items", json={"selected": [0, 2]})
+    client.post(f"/api/jobs/{job['id']}/resume")
+    done = wait_job(client, job["id"], timeout=60)
+    assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
+    assert done["listing"]["done"] == 2
+    saved = sorted(p.name for p in settings.download_dir.rglob("*.mp4"))
+    assert saved == ["Episode 1 [ep1].mp4", "Episode 3 [ep3].mp4"]

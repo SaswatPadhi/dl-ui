@@ -14,12 +14,22 @@ from datetime import UTC, datetime
 from typing import Any
 
 from dlui.config import Settings
-from dlui.downloaders import AUTO, Downloader, JobState, Outcome, Registry, RunContext
+from dlui.downloaders import AUTO, Downloader, Item, JobState, Outcome, Registry, RunContext
 from dlui.errors import UserError
 from dlui.events import EventBus
 from dlui.proxies import DIRECT_ID, redact, scrubbed_env
 from dlui.runner import run_process
-from dlui.store import CANCELLED, COMPLETED, FAILED, QUEUED, Job, Store, new_job_id, now
+from dlui.store import (
+    CANCELLED,
+    COMPLETED,
+    FAILED,
+    PAUSED,
+    QUEUED,
+    Job,
+    Store,
+    new_job_id,
+    now,
+)
 
 log = logging.getLogger(__name__)
 
@@ -28,6 +38,7 @@ SAVE_INTERVAL = 5.0  # seconds between progress writes to SQLite
 # A failure that isn't permanent (see Downloader.is_permanent) is retried after
 # these delays, so a job runs at most len(RETRY_DELAYS) + 1 times by itself.
 RETRY_DELAYS = (60, 300, 1800)
+MAX_LISTINGS = 2  # file listings that run at the same time
 
 
 class JobError(UserError):
@@ -42,6 +53,7 @@ class _Active:
     state: JobState
     cancel: asyncio.Event = field(default_factory=asyncio.Event)
     user_cancelled: bool = False
+    paused: bool = False  # stopped by a pause, not a cancel
 
 
 class JobManager:
@@ -56,6 +68,8 @@ class JobManager:
         self._wakeup = asyncio.Event()
         self._resumed = asyncio.Event()
         self._workers: list[asyncio.Task] = []
+        self._listings: set[asyncio.Task] = set()
+        self._listing_slots = asyncio.Semaphore(MAX_LISTINGS)
         self._stopping = False
 
     # --- lifecycle ----------------------------------------------------------
@@ -71,6 +85,9 @@ class JobManager:
             asyncio.create_task(self._worker(), name=f"dlui-worker-{i}")
             for i in range(self.settings.max_concurrent)
         ]
+        for job in await self.store.list_jobs():  # listings cut short by a restart
+            if job.listing and job.listing["state"] == "listing":
+                self._list(job)
 
     async def stop(self) -> None:
         """Stop workers; running jobs are interrupted and stay queued."""
@@ -79,6 +96,8 @@ class JobManager:
             active.cancel.set()
         self._resumed.set()
         self._wakeup.set()
+        for task in self._listings:
+            task.cancel()
         if self._workers:
             _, pending = await asyncio.wait(self._workers, timeout=20)
             for task in pending:
@@ -95,13 +114,13 @@ class JobManager:
             "slots": self.settings.max_concurrent,
         }
 
-    async def pause(self, reason: str | None = None) -> None:
+    async def pause_queue(self, reason: str | None = None) -> None:
         self.paused, self.pause_reason = True, reason
         self._resumed.clear()
         await self.store.set_setting("paused", "1")
         self.bus.publish("queue", self.queue_state())
 
-    async def resume(self) -> None:
+    async def resume_queue(self) -> None:
         self.paused, self.pause_reason = False, None
         await self.store.set_setting("paused", "0")
         self._resumed.set()
@@ -139,6 +158,7 @@ class JobManager:
         raw_options: dict[str, Any] | None,
         proxy_id: str,
         cookies: str | None,
+        paused: bool = False,
     ) -> Job:
         options = downloader.validate(raw_options)
         return Job(
@@ -150,13 +170,53 @@ class JobManager:
             proxy_id=proxy_id,
             cookies=cookies,
             title=downloader.initial_title(url, options),
+            status=PAUSED if paused else QUEUED,
         )
 
     async def add_jobs(self, jobs: list[Job]) -> None:
         for job in jobs:
             await self.store.add_job(job)
+            if job.status == PAUSED:
+                self._list(job)
             self.bus.publish("job", self.job_api(job))
         self._wakeup.set()
+
+    async def pause_job(self, job_id: str) -> Job:
+        """Hold a job until it is resumed; a running one stops, keeping partial files."""
+        if active := self.active.get(job_id):
+            active.paused = True
+            active.cancel.set()  # _run() marks the job paused once the tool has stopped
+            return active.job
+        job = await self.get_job(job_id)
+        if job.status not in (QUEUED, PAUSED):
+            raise JobError("Only queued or running jobs can be paused")
+        job.status, job.retry_at = PAUSED, None
+        self._list(job)
+        await self._save(job)
+        return job
+
+    async def resume_job(self, job_id: str) -> Job:
+        job = await self.get_job(job_id)
+        if job.status != PAUSED:
+            raise JobError("Only paused jobs can be resumed")
+        job.status, job.error, job.attempts = QUEUED, None, 0
+        await self._save(job)
+        self._wakeup.set()
+        return job
+
+    async def items(self, job_id: str) -> list[Item]:
+        await self.get_job(job_id)
+        return await self.store.list_items(job_id)
+
+    async def select(self, job_id: str, selected: set[int]) -> Job:
+        """Choose which listed items to download (downloaded ones can't change)."""
+        job = await self.get_job(job_id)
+        if job_id in self.active:
+            raise JobError("Pause the job to change which files it downloads")
+        if not job.listing or job.listing["state"] != "ready":
+            raise JobError("The job's files aren't listed")
+        await self.store.select_items(job_id, selected)
+        return await self._set_listing(job_id, job.listing | await self.store.item_counts(job_id))
 
     async def cancel(self, job_id: str) -> Job:
         if active := self.active.get(job_id):
@@ -164,8 +224,8 @@ class JobManager:
             active.cancel.set()
             return active.job
         job = await self.get_job(job_id)
-        if job.status != QUEUED:
-            raise JobError("Only queued or running jobs can be cancelled")
+        if job.status not in (QUEUED, PAUSED):
+            raise JobError("Only queued, paused or running jobs can be cancelled")
         job.status, job.retry_at, job.finished_at = CANCELLED, None, now()
         await self._save(job)
         return job
@@ -184,6 +244,8 @@ class JobManager:
             tool = (await asyncio.to_thread(self.registry.resolve, job.url)).id
         if tool and tool != job.tool:
             job.tool, job.options = tool, self.registry.get(tool).validate(options)
+            job.listing = None  # listings are specific to the tool
+            await self.store.save_items(job.id, [])
         elif options is not None:
             job.options = self.registry.get(job.tool).validate(options)
         job.proxy_id = proxy_id or job.proxy_id
@@ -243,7 +305,7 @@ class JobManager:
                 if self.paused:
                     await self._resumed.wait()
                 elif problem := self._storage_problem():
-                    await self.pause(problem)
+                    await self.pause_queue(problem)
                 elif job := await self._next_job():
                     if self._stopping:  # shutdown began while claiming: put it back
                         job.status, job.started_at = QUEUED, None
@@ -299,7 +361,15 @@ class JobManager:
         returncode = None
         try:
             downloader, ctx = await self._context(job)
-            outcome, returncode = await self._execute(job, active, downloader, ctx)
+            if job.listing and job.listing["state"] == "ready":
+                ctx.selection = await self.store.list_items(job.id, pending=True)
+            if ctx.selection == []:
+                outcome = Outcome(ok=True)  # all chosen files are downloaded already
+            else:
+                try:
+                    outcome, returncode = await self._execute(job, active, downloader, ctx)
+                finally:
+                    await self._mark_done(job, downloader.done_keys(ctx))
         except JobError as exc:
             outcome = Outcome(ok=False, error=str(exc), permanent=True)
         except FileNotFoundError as exc:
@@ -313,7 +383,10 @@ class JobManager:
 
         self._apply_state(job, active.state)
         job.exit_code, job.error = returncode, None
-        if active.cancel.is_set():
+        if active.paused:
+            job.status = PAUSED
+            self._list(job)
+        elif active.cancel.is_set():
             # Jobs interrupted by a shutdown run again on the next start.
             interrupted = self._stopping and not active.user_cancelled
             job.status = QUEUED if interrupted else CANCELLED
@@ -324,11 +397,86 @@ class JobManager:
             job.retry_at = now(RETRY_DELAYS[job.attempts - 1])
         else:
             job.status, job.error = FAILED, outcome.error
-        job.finished_at = None if job.status == QUEUED else now()
+        job.finished_at = None if job.status in (QUEUED, PAUSED) else now()
         await self._save(job)
         self.bus.publish("queue", self.queue_state())
         if job.retry_at:
             self._wakeup.set()  # idle workers: recompute when the next retry is due
+
+    async def _mark_done(self, job: Job, keys: set[str]) -> None:
+        if job.listing and job.listing["state"] == "ready":
+            await self.store.mark_done(job.id, keys)
+            job.listing |= await self.store.item_counts(job.id)
+
+    def _list(self, job: Job) -> None:
+        """List the job's files in the background, unless they are listed already."""
+        tool = self.registry.get(job.tool) if job.tool in self.registry else None
+        if not tool or not tool.can_list or (job.listing and job.listing["state"] == "ready"):
+            return
+        job.listing = {"state": "listing"}
+        task = asyncio.create_task(self._listing(job.id, tool))
+        self._listings.add(task)
+        task.add_done_callback(self._listings.discard)
+
+    async def _listing(self, job_id: str, downloader: Downloader) -> None:
+        async with self._listing_slots:
+            try:
+                job = await self.get_job(job_id)
+                _, ctx = await self._context(job)
+                items = await downloader.list_items(
+                    job.url, job.options, ctx, lambda argv: self._capture(job_id, argv, ctx)
+                )
+                if items == []:
+                    raise UserError("No files found")
+                listing = None  # unless the tool listed something
+                if items:
+                    done = downloader.done_keys(ctx)
+                    for item in items:
+                        item.done = item.key in done
+                    await self.store.save_items(job_id, items)
+                    listing = {"state": "ready"} | await self.store.item_counts(job_id)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                if not isinstance(exc, UserError):
+                    log.exception("listing job %s failed", job_id)
+                listing = {"state": "error", "error": str(exc)}
+            with contextlib.suppress(JobError):  # unless the job was removed meanwhile
+                await self._set_listing(job_id, listing)
+
+    async def _set_listing(self, job_id: str, listing: dict[str, Any] | None) -> Job:
+        """Save a job's listing (only that: the job may change meanwhile) and publish it."""
+        await self.store.set_listing(job_id, listing)
+        job = await self.get_job(job_id)
+        job.listing = listing
+        self.bus.publish("job", self.job_api(job))
+        return job
+
+    async def _capture(self, job_id: str, argv: list[str], ctx: RunContext) -> str:
+        """Run a listing command; return its output (errors go to the job log)."""
+        log_path = self.settings.logs_dir / f"{job_id}.log"
+        with log_path.open("a", encoding="utf-8") as log_file:
+            command = redact(shlex.join(argv))
+            log_file.write(f"\n=== listing files · {now()}\n$ {command}\n")
+            proc = await asyncio.create_subprocess_exec(
+                *argv,
+                cwd=ctx.job_dir,
+                env=scrubbed_env(dict(os.environ)),
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            try:
+                out, err = await proc.communicate()
+            except asyncio.CancelledError:
+                proc.kill()
+                raise
+            errors = redact(err.decode("utf-8", "replace")).strip()
+            log_file.write(f"{errors}\n=== exit code {proc.returncode}\n" if errors else "")
+        if proc.returncode and not out.strip():
+            last = errors.splitlines()[-1] if errors else f"exit code {proc.returncode}"
+            raise UserError(f"Couldn't list the files: {last.removeprefix('ERROR: ')}")
+        return out.decode("utf-8", "replace")
 
     async def _execute(
         self, job: Job, active: _Active, downloader: Downloader, ctx: RunContext

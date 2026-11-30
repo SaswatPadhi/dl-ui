@@ -53,6 +53,17 @@ def gallerydl_category(url: str) -> str | None:
     return found.category
 
 
+@lru_cache(maxsize=256)
+def ytdlp_returns_playlist(ie_key: str) -> bool:
+    """Whether yt-dlp's extractor ``ie_key`` returns playlists (rather than videos)."""
+    from yt_dlp.extractor import get_info_extractor
+
+    try:
+        return get_info_extractor(ie_key)._RETURN_TYPE == "playlist"
+    except Exception:
+        return False
+
+
 def site_name(url: str) -> str | None:
     """Lower-case site name from yt-dlp's extractor, e.g. ``youtube``."""
     name = ytdlp_extractor(url)

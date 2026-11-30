@@ -37,14 +37,14 @@ export const toolBadge = (id, text = toolName(id)) =>
   `<span class="badge rounded-pill tool tool-${esc(id)}">${esc(text)}</span>`;
 
 export const ACTIVE = new Set(["queued", "running"]);
-const RANK = { running: 0, queued: 1 };
+const RANK = { running: 0, queued: 1, paused: 2 };
 
-/** Running first, then queued (oldest first), then finished (newest first). */
+/** Running, queued and paused jobs (oldest first), then finished ones (newest first). */
 export function sortedJobs() {
   return [...state.jobs.values()].sort((a, b) => {
-    const ra = RANK[a.status] ?? 2, rb = RANK[b.status] ?? 2;
+    const ra = RANK[a.status] ?? 3, rb = RANK[b.status] ?? 3;
     if (ra !== rb) return ra - rb;
-    if (ra < 2) return a.created_at.localeCompare(b.created_at);
+    if (ra < 3) return a.created_at.localeCompare(b.created_at);
     return (b.finished_at || b.created_at).localeCompare(a.finished_at || a.created_at);
   });
 }

@@ -11,6 +11,7 @@ dl-ui is a small self-hosted web app that queues downloads for **yt-dlp**, **gal
 **Goals**
 - Paste links, pick a tool (or let dl-ui choose) and a proxy profile, then follow a live queue.
 - A durable queue: it survives restarts, interrupted jobs resume, and failed jobs are retried unless the error is permanent.
+- Pause any job, and choose which of its files to download (a playlist's or channel's videos, a gallery's images).
 - **Every tool can run through a proxy.** Proxy profiles (SOCKS5h, SOCKS5, HTTP(S), including services on the Docker host) are saved once, with a color and an icon, and chosen per job.
 - Secure by default: sign-in for the UI, revocable tokens for scripts.
 - One Docker image (amd64 and arm64) with every tool bundled.
@@ -85,7 +86,7 @@ dl-ui is a small self-hosted web app that queues downloads for **yt-dlp**, **gal
   - Tools can be upgraded independently; their command line is the contract.
 - **Two volumes.** `/config` holds the database, logs, caches, cookies and tool configuration; `/downloads` holds the files.
 
-**Job lifecycle:** `queued → running → completed | failed | cancelled`
+**Job lifecycle:** `queued → running → completed | failed | cancelled`, and `paused` (§10.1)
 - **Retry** re-queues a finished job, optionally with another tool or proxy profile.
 - **Restart recovery:** jobs still marked `running` at startup return to `queued`.
   - yt-dlp continues `.part` files.
@@ -115,7 +116,15 @@ class Downloader:
     def finish(self, returncode, state, ctx) -> Outcome: ...
         # ok, error, and whether retrying can help
     permanent_errors: re.Pattern  # e.g. "Video unavailable"
+
+    # Optional (can_list = True): choosing files
+    async def list_items(self, url, options, ctx, run) -> list[Item]: ...
+        # the files a job would download; run(argv) -> output
+    def done_keys(self, ctx) -> set[str]: ...
+        # items downloaded so far (recorded by the tool)
 ```
+
+When a job has a listing, `ctx.selection` holds the chosen items that aren't downloaded yet, and `build_command` downloads only those.
 
 `OptionSpec` is declarative: key, label, type (`bool`, `select`, `text`, `int`), default, choices, help, `advanced` and `show_if`.
 - The UI renders the option controls from `GET /api/tools`. Essential options are inline; advanced ones are behind **More**.
@@ -138,6 +147,9 @@ The tool is resolved when a job is queued, stored with it, shown as a badge, and
 - **Layout:** `-P /downloads -o "<site>/%(uploader,channel|Unknown)s/%(title)s [%(id)s].%(ext)s"`. `<site>` is the extractor name in lower case, matching gallery-dl's folders.
 - **Essential options:** quality (Best, 2160p, 1440p, 1080p, 720p, 480p or audio only), format, full playlist, subtitles.
 - **Advanced options:** subtitle languages, embedded metadata and thumbnail, SponsorBlock, download archive, speed limit.
+- **Listing:** `--flat-playlist -J` lists a playlist's entries without visiting each (titles, durations, dates; no sizes). Entries that are playlists themselves, such as a channel's tabs, are listed once more. A single video is extracted fully, with an estimated size.
+- **Chosen entries:** the listed playlist, cut down to the chosen entries, is passed with `--load-info-json` (and `--no-clean-info-json`, which keeps the entries). It has no `webpage_url`, so a failure can't fall back to downloading the whole playlist.
+- **Done:** `--print-to-file after_move:"%(id)s\t%(webpage_url)s\t%(filepath)s"` records each file; items match by id, or by URL for entries without one.
 
 ### 5.3 gallery-dl
 - **Configuration:** `--config-ignore`, plus `-c /config/gallery-dl/config.json` when it exists.
@@ -145,6 +157,9 @@ The tool is resolved when a job is queued, stored with it, shown as a badge, and
 - **Output:** one path per downloaded file, and `# <path>` for skipped ones. Progress is therefore a file count.
 - **Errors:** the exit status is a bit field (4 = HTTP error, 64 = unsupported URL, …); messages arrive on stderr as `[category][level] message`.
 - **Options:** range (essential); images only and download archive (advanced).
+- **Listing:** `--print` with a Python expression writes one JSON line per file (`filename`, extension, date, size when known) instead of downloading.
+- **Chosen files:** an `image-filter` of `filename in {…}`, written to a job config file (`-c`), since the names can exceed the command-line limit. Items match by `filename`: gallery-dl may correct the extension on download.
+- **Done:** `--Print-to-file after:{filename}` and `skip:{filename}` record downloaded and existing files.
 
 ### 5.4 curl
 - **Command:** `curl -q --fail --location --proto =http,https --proto-redir =http,https --retry 3 --create-dirs --output-dir /downloads/<host> …`, plus `-K /config/curl/curlrc` when that file exists.
@@ -205,8 +220,9 @@ A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `htt
 
 | Table | Contents |
 |---|---|
-| `jobs` | URL, requested and resolved tool, options (JSON), proxy profile, cookies file, status, title, progress, stats (JSON: bytes, speed, ETA, files, playlist item, stage), files (JSON), error, exit code, attempts, `retry_at`, timestamps |
+| `jobs` | URL, requested and resolved tool, options (JSON), proxy profile, cookies file, status, title, progress, stats (JSON: bytes, speed, ETA, files, playlist item, stage), files (JSON), error, exit code, attempts, `retry_at`, listing (JSON: state and counts), timestamps |
 | `proxies` | id, unique name, URL, color, icon, timestamps |
+| `items` | a job's listed files: index, key, name, size, duration, date, tool data (JSON), chosen, done |
 | `settings` | key/value, e.g. `default_proxy` |
 | `sessions` | SHA-256 of the session id, created and expiry times, user agent |
 | `api_tokens` | id, name, SHA-256 of the token, display hint, created and last-used times |
@@ -227,9 +243,16 @@ A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `htt
 - **Automatic retries:** a failed job goes back in the queue after 1, 5 and 30 minutes (`retry_at`), then fails for good.
   - Permanent errors fail at once: HTTP 400, 401, 404, 405, 410 and 451, plus each tool's own (`permanent_errors`), such as removed or private videos and unsupported URLs. HTTP 403 is retried, because sites also use it for rate limits and expired links.
   - Idle workers sleep until the next retry is due; a manual retry resets the count.
-- **Pause and resume** apply to the whole queue.
+- **Pause and resume** the whole queue, or single jobs (§10.1).
 - **Storage guard:** the queue pauses itself, with the reason shown in the UI, when `/downloads` isn't writable or has less than `DLUI_MIN_FREE_GB` free.
 - **Shutdown:** running jobs are stopped and returned to the queue, to resume on the next start.
+
+### 10.1 Paused jobs and choosing files
+
+- **Pausing:** a queued job is held; a running one is stopped like a cancel, but becomes `paused` and keeps its partial files. **Add paused** creates jobs paused. Resuming queues the job again, with a fresh retry count.
+- **Listing:** a paused job's files are listed in the background (at most two listings at a time) with the job's proxy and cookies, and stored in `items`, all chosen. Listings cut short by a restart run again; a failed listing is shown, and the job then downloads everything.
+- **Choosing:** the choice can change whenever the job isn't running. Downloaded items stay chosen and can't change.
+- **Running:** the chosen items that aren't downloaded yet go to the plugin as `ctx.selection`. If there are none, the job completes at once. Afterwards the plugin's `done_keys` mark items as downloaded, also when the run was paused or failed.
 
 ---
 
@@ -245,9 +268,11 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 | `GET /state` | everything the UI needs, in one response |
 | `GET /tools` | tools, versions and option specs |
 | `POST /resolve` | `{urls}` → the tool that automatic selection would use |
-| `POST /jobs` | `{urls or url, tool, options, proxy, cookies}` |
+| `POST /jobs` | `{urls or url, tool, options, proxy, cookies, paused}` |
 | `GET /jobs`, `GET /jobs/{id}`, `GET /jobs/{id}/log` | jobs and logs |
 | `POST /jobs/{id}/cancel`, `POST /jobs/{id}/retry` | retry accepts `tool`, `proxy` and `options` |
+| `POST /jobs/{id}/pause`, `POST /jobs/{id}/resume` | pause or resume one job |
+| `GET /jobs/{id}/items`, `PUT /jobs/{id}/items` | a job's listed files; `{selected: [indexes]}` chooses which to download |
 | `DELETE /jobs/{id}`, `POST /jobs/clear` | remove one job, or all completed and cancelled ones |
 | `POST /queue/pause`, `POST /queue/resume` | |
 | `GET/POST /proxies`, `PUT/DELETE /proxies/{id}` | proxy profiles (passwords masked) |
@@ -265,9 +290,11 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
   - A URL box that grows with its content, with the detected tools shown as chips.
   - A tool picker, a proxy picker (**Via**, with the profile's colored icon), and a cookies picker when cookie files exist.
   - The essential options of the detected tools, with **More** for advanced ones.
+  - **Queue**, and **Add paused** next to it (yellow).
 - **Queue:** one list, ordered running, queued, then finished (newest first).
   - Each card shows the tool and profile badges, progress, speed, ETA, file counts, errors, and when a failed job will be retried.
-  - Actions are always visible: cancel, retry (with another tool or proxy), log and remove.
+  - Actions are always visible: pause, resume, choose files, cancel, retry (with another tool or proxy), log and remove.
+- **Choosing files:** a dialog listing the job's files with checkboxes, durations, sizes and dates; a name filter, All and None, and the chosen count and size. **Save and resume** (or **Save and retry** for finished jobs) applies the choice.
 - **Settings:** proxy profiles (with color and icon pickers), API tokens and tool versions.
 - **Sign-in screen:** shown whenever the API answers 401; the event stream reconnects after signing in.
 
