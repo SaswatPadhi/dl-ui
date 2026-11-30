@@ -22,7 +22,7 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/saswatpadhi/dl-ui
-  DOCKER_HUB_IMAGE: padhihomelab/dl-ui
+  DOCKER_HUB_IMAGE: padhi/dl-ui
 
 jobs:
   image:

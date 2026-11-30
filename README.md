@@ -56,7 +56,7 @@ services:
 
 Start it with `docker compose up -d`, open `http://<host>:8080`, and sign in as `admin`.
 
-The image is also on Docker Hub, as `padhihomelab/dl-ui`. It is built on [padhihomelab/alpine-base] for `linux/amd64` and `linux/arm64`, and bundles yt-dlp, gallery-dl, curl, FFmpeg and Deno, which yt-dlp uses for YouTube.
+The image is also on Docker Hub, as `padhi/dl-ui`. It is built on [padhihomelab/alpine-base] for `linux/amd64` and `linux/arm64`, and bundles yt-dlp, gallery-dl, curl, FFmpeg and Deno, which yt-dlp uses for YouTube.
 
 - `latest` is the newest release, and `1.0` (and so on) a particular one. Both are rebuilt when yt-dlp or gallery-dl release; update with `docker compose pull && docker compose up -d`.
 - `testing` follows the `main` branch.

@@ -320,7 +320,7 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
   - The essential options of the detected tools, with **More** for advanced ones.
   - **Queue**, and **Add paused** next to it (yellow).
 - **Queue:** one list, ordered running, queued, then finished (newest first).
-  - Each card shows the title (the link, until one is known), the tool and profile badges, progress, speed, ETA, file counts, errors, and when a failed job will be retried. The site is a neutral chip above the actions. The file picker and the log show the title and the chip as well.
+  - Each card shows the title (the link, until one is known); then the site as a neutral chip, the profile badge, progress, speed, ETA, file counts, errors, and when a failed job will be retried. The tool badge sits above the actions. The file picker and the log show the title and the site chip as well.
   - Actions are always visible: pause, resume, choose files, cancel, retry (with another tool or proxy), log and remove.
 - **Choosing files:** a dialog with the job's files as a list (checkboxes, durations, sizes and dates) or a grid of pictures (tap to choose), sorted as listed or by name, size, date or length; view and order are remembered per browser. A name filter, All and None, and the chosen count and size. Sizes fill in while they are looked up, and for a running job, downloaded files and the one it is on as it goes; ⚡ or a double-click downloads a file now. **Save**, or **Save and resume** for a paused job, applies the choice. The action is on every job: a finished job re-opens, paused, and a job without a listing is listed.
 - **Settings:** proxy profiles (with color and icon pickers), API tokens and tool versions.
@@ -356,7 +356,7 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
     - Resolves the newest yt-dlp and gallery-dl.
     - Smoke-tests an amd64 build: sign-in, a subpath, a real download and file ownership.
     - Scans it for known vulnerabilities (Anchore), reported in the repository's Security tab.
-    - Pushes amd64 and arm64 images to `ghcr.io/saswatpadhi/dl-ui` and, once the `DOCKER_HUB_USERNAME` and `DOCKER_HUB_PASSWORD` secrets are set, to `padhihomelab/dl-ui` on Docker Hub, whose description follows the README.
+    - Pushes amd64 and arm64 images to `ghcr.io/saswatpadhi/dl-ui` and, once the `DOCKER_HUB_USERNAME` and `DOCKER_HUB_PASSWORD` secrets are set, to `padhi/dl-ui` on Docker Hub, whose description follows the README.
     - Tags, as for the other padhi-homelab images: `testing` for `main` (and `sha-<commit>` on GHCR); `X.Y` and `latest` for a tag `vX.Y`, which also publishes a GitHub release with the tag's message as its notes. Pre-releases (`v1.1-rc1`) get their own tag only.
     - The daily run rebuilds the latest release, only when a downloader version changed; a manual run rebuilds it regardless.
   - **Dependabot:** base images and GitHub Actions daily; Python packages weekly, in one pull request.

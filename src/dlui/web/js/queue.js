@@ -132,11 +132,11 @@ function render(job) {
         <a class="title d-block text-truncate" href="${esc(job.url)}" target="_blank" rel="noopener noreferrer"
           title="${esc(job.url)}">${esc(jobTitle(job))}</a>
         <div class="meta text-body-secondary">
-          ${toolBadge(job.tool)} ${via} ${esc(statsText(job))}</div>
+          ${job.site ? `<span class="badge rounded-pill site">${esc(job.site)}</span>` : ""} ${via} ${esc(statsText(job))}</div>
         ${progress}${error}${files}
       </div>
       <div class="d-flex flex-column align-items-end gap-1 flex-shrink-0">
-        ${job.site ? `<span class="badge rounded-pill site">${esc(job.site)}</span>` : ""}
+        ${toolBadge(job.tool)}
         <div class="actions d-flex gap-1">${actions(job)}</div>
       </div>
     </div>`;
