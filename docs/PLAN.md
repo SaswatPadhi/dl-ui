@@ -320,7 +320,7 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
   - The essential options of the detected tools, with **More** for advanced ones.
   - **Queue**, and **Add paused** next to it (yellow).
 - **Queue:** one list, ordered running, queued, then finished (newest first).
-  - Each card shows the title (the link, until one is known), the tool and profile badges, progress, speed, ETA, file counts, errors, and when a failed job will be retried. The site is a neutral chip under the actions. The file picker and the log show the title and the chip as well.
+  - Each card shows the title (the link, until one is known), the tool and profile badges, progress, speed, ETA, file counts, errors, and when a failed job will be retried. The site is a neutral chip above the actions. The file picker and the log show the title and the chip as well.
   - Actions are always visible: pause, resume, choose files, cancel, retry (with another tool or proxy), log and remove.
 - **Choosing files:** a dialog with the job's files as a list (checkboxes, durations, sizes and dates) or a grid of pictures (tap to choose), sorted as listed or by name, size, date or length; view and order are remembered per browser. A name filter, All and None, and the chosen count and size. Sizes fill in while they are looked up, and for a running job, downloaded files and the one it is on as it goes; ⚡ or a double-click downloads a file now. **Save**, or **Save and resume** for a paused job, applies the choice. The action is on every job: a finished job re-opens, paused, and a job without a listing is listed.
 - **Settings:** proxy profiles (with color and icon pickers), API tokens and tool versions.

@@ -136,8 +136,8 @@ function render(job) {
         ${progress}${error}${files}
       </div>
       <div class="d-flex flex-column align-items-end gap-1 flex-shrink-0">
-        <div class="actions d-flex gap-1">${actions(job)}</div>
         ${job.site ? `<span class="badge rounded-pill site">${esc(job.site)}</span>` : ""}
+        <div class="actions d-flex gap-1">${actions(job)}</div>
       </div>
     </div>`;
   return el;
