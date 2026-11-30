@@ -8,7 +8,7 @@ A small self-hosted web UI that queues downloads for **yt-dlp**, **gallery-dl** 
 - **A durable queue** (SQLite): interrupted downloads resume after a restart.
 - **Modular:** a downloader is one Python file; the UI is generated from its option specs.
 
-Status: early, but working. Progress is tracked in [GOALS.md](GOALS.md) and the design in [docs/PLAN.md](docs/PLAN.md).
+Status: early, but working. Progress is tracked in [docs/GOALS.md](docs/GOALS.md) and the design in [docs/PLAN.md](docs/PLAN.md).
 
 ## Run it with Docker
 

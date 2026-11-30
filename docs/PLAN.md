@@ -1,6 +1,6 @@
 # dl-ui — Implementation Plan
 
-*v2 · 2026-11-30 · This is the design reference. The live checklist and brainstorm list is [GOALS.md](../GOALS.md).*
+*v2 · 2026-11-30 · This is the design reference. The live checklist and brainstorm list is [GOALS.md](GOALS.md).*
 
 A small self-hosted web app that queues downloads through **yt-dlp**, **gallery-dl** or plain **curl**, optionally through a saved **proxy profile**. It runs unattended in Docker on a home server that's reached over WireGuard, so downloads can be queued from a phone, a browser or a script.
 
@@ -399,7 +399,7 @@ dl-ui/
 ├── Dockerfile, compose.yaml
 ├── .github/workflows/   ci, docker
 ├── docs/PLAN.md         this document
-├── GOALS.md             checklist + ideas
+├── docs/GOALS.md        checklist + ideas
 └── pyproject.toml, uv.lock
 ```
 
@@ -423,7 +423,7 @@ dl-ui/
 
 ## 16. Milestones
 
-Tracked with checkboxes in [GOALS.md](../GOALS.md):
+Tracked with checkboxes in [GOALS.md](GOALS.md):
 
 | Milestone | Scope |
 |---|---|

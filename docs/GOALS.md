@@ -1,6 +1,6 @@
 # dl-ui goals
 
-A living checklist. Claude ticks items off as they land on `main`. Anyone can add ideas under **Ideas**, rough or half-formed. Design details are in [docs/PLAN.md](docs/PLAN.md).
+A living checklist. Claude ticks items off as they land on `main`. Anyone can add ideas under **Ideas**, rough or half-formed. Design details are in [PLAN.md](PLAN.md).
 
 ## Principles
 
