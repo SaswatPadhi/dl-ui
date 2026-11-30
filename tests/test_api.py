@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from dlui import queue
+from dlui import queue, thumbs
 from dlui.app import create_app, host_allowed
 from tests.conftest import wait_job, wait_listed
 from tests.support.servers import serve_app
@@ -265,7 +265,7 @@ def test_resuming_stops_the_lookup(client):
 
 def test_pictures_of_listed_files(client, file_server):
     pic = add(client, files="a,b", thumb=file_server.url("/pics/red/a.png"))
-    none = add(client, files="c", thumb=file_server.url("/files/c.bin"))
+    none = add(client, "https://a.b/d", files="c", thumb=file_server.url("/files/c.bin"))
     for job in (pic, none):
         client.post(f"/api/jobs/{job['id']}/pause")
         wait_listed(client, job["id"])
@@ -285,6 +285,27 @@ def test_pictures_of_listed_files(client, file_server):
     assert client.get(f"/api/jobs/{none['id']}/items/0/thumb").status_code == 404
     assert len(file_server.requests) == fetched + 1  # not tried again
     assert client.get(f"/api/jobs/{pic['id']}/items/7/thumb").status_code == 404
+
+
+def test_pictures_that_fail_for_now(client, file_server, monkeypatch):
+    """A failing server or a full disk isn't the picture's fault: it's tried again."""
+    down = add(client, files="a", thumb=file_server.url("/pics/red/a.png?status=503"))
+    full = add(client, "https://a.b/d", files="a", thumb=file_server.url("/pics/red/a.png"))
+    for job in (down, full):
+        client.post(f"/api/jobs/{job['id']}/pause")
+        wait_listed(client, job["id"])
+    fetched = len(file_server.requests)
+    for _ in range(2):
+        assert client.get(f"/api/jobs/{down['id']}/items/0/thumb").status_code == 404
+    assert len(file_server.requests) == fetched + 2
+
+    def no_space(*_: object) -> bool:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(thumbs, "_shrink", no_space)
+    assert client.get(f"/api/jobs/{full['id']}/items/0/thumb").status_code == 404
+    monkeypatch.undo()  # space again
+    assert client.get(f"/api/jobs/{full['id']}/items/0/thumb").status_code == 200
 
 
 def test_cancel_queued_and_running(client):

@@ -146,7 +146,7 @@ The tool is resolved when a job is queued, stored with it, shown as a badge, and
 - **Dependencies:** `yt-dlp[default,curl-cffi]`, plus Deno and FFmpeg in the image. The `default` extra includes `yt-dlp-ejs`, which yt-dlp needs together with Deno for YouTube.
 - **Configuration:** `--ignore-config`, plus `--config-locations /config/yt-dlp/config` when that file exists.
 - **Progress:** `--newline --progress-template "download:[dlui] %(progress.{…})j %(info.{…})j"` prints one JSON line per update, rate-limited with `--progress-delta`.
-- **Layout:** `-P /downloads -o "<site>/%(uploader,channel|Unknown)s/%(title)s [%(id)s].%(ext)s"`. `<site>` is the extractor name in lower case, matching gallery-dl's folders.
+- **Layout:** `-P /downloads -o "<site>/%(uploader,channel|Unknown).100B/%(title).150B [%(id).40B].%(ext)s"`. `<site>` is the extractor name in lower case, matching gallery-dl's folders. Fields are cut to bytes, so names fit file systems' 255 bytes with room for suffixes such as `.f137.mp4.part`.
 - **Essential options:** quality (Best, 2160p, 1440p, 1080p, 720p, 480p or audio only), format, full playlist, subtitles.
 - **Advanced options:** subtitle languages, embedded metadata and thumbnail, SponsorBlock, download archive, speed limit.
 - **Listing:** `--flat-playlist -J` lists a playlist's entries without visiting each (titles, durations, dates, pictures; no sizes). Entries that are playlists themselves, such as a channel's tabs, are listed once more. A single video is extracted fully, with an estimated size. The picture is the smallest thumbnail at least 320 px wide.
@@ -158,7 +158,7 @@ The tool is resolved when a job is queued, stored with it, shown as a badge, and
 - **Configuration:** `--config-ignore`, plus `-c /config/gallery-dl/config.json` when it exists.
 - **Layout:** `-d /downloads`, then gallery-dl's own structure (e.g. `twitter/<user>/…`).
 - **Output:** one path per downloaded file, and `# <path>` for skipped ones. Progress is therefore a file count.
-- **Errors:** the exit status is a bit field (4 = HTTP error, 64 = unsupported URL, …); messages arrive on stderr as `[category][level] message`.
+- **Errors:** the exit status is a bit field (4 = HTTP error, 64 = unsupported URL, …); messages arrive on stderr as `[category][level] message`. A file's failure carries its cause from the warning before it (`'404 Not Found' for …`, `File name too long`), so permanent causes fail at once.
 - **Options:** range (essential); images only and download archive (advanced).
 - **Keys:** a file is identified by where gallery-dl saves it, relative to `/downloads` and without the extension (gallery-dl may correct the extension on download). The `_path` metadata, gallery-dl's path formatter, computes it: `directory + build_filename(…)`. Same-named files of different posts differ in their folder or file name; files saved alike are one file to gallery-dl too, and listed once.
 - **Listing:** `--print` with a Python expression writes one JSON line per file (path, URL, date, size and duration when known, whether it is a picture) instead of downloading. Names are shown relative to the folder all files share. Files already in `/downloads` (with any extension) are marked as downloaded, with their sizes.
@@ -167,9 +167,9 @@ The tool is resolved when a job is queued, stored with it, shown as a badge, and
 - **Done:** `--Print-to-file` of the key at the `after` and `skip` events records downloaded and existing files.
 
 ### 5.4 curl
-- **Command:** `curl -q --fail --location --proto =http,https --proto-redir =http,https --retry 3 --create-dirs --output-dir /downloads/<host> …`, plus `-K /config/curl/curlrc` when that file exists.
+- **Command:** `curl -q --fail --location --proto =http,https --proto-redir =http,https --retry 3 --speed-limit 1 --speed-time 60 --create-dirs --output-dir /downloads/<host> …`, plus `-K /config/curl/curlrc` when that file exists. A transfer that stalls for a minute fails, and is retried.
 - **File names:**
-  - A known name (given, or taken from a file-like URL) uses `-o NAME -C -`, which resumes.
+  - A known name (given, or taken from a file-like URL) uses `-o NAME -C -`, which resumes. Names are cut to 200 bytes, keeping the extension.
   - Otherwise `-O -J --no-clobber` lets the server choose. curl cannot combine `-J` with resuming, so these downloads restart on retry.
 - **Progress:** curl's progress meter on stderr (`\r`-separated); `--write-out '%{json}'` reports the final file, size and HTTP status.
 - **Options:** file name (essential); speed limit, Referer and User-Agent (advanced).
@@ -243,21 +243,25 @@ A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `htt
 - **Runner:**
   - Starts the tool with `asyncio.create_subprocess_exec(..., start_new_session=True)`, in an environment without proxy variables and with unbuffered UTF-8 output.
   - Reads stdout and stderr concurrently, splitting on `\n` and `\r`. Each line goes to the plugin's parser and, unless it is progress noise, to the job log (with credentials redacted).
+  - A tool that isn't installed fails the job at once.
 - **Updates:** at most two per second per job over SSE, on a timer, so that what a tool reported before going quiet (gallery-dl prints nothing while it downloads a file) shows up too; progress is written to SQLite every five seconds, and the final state always.
 - **Cancel:** SIGTERM to the process group, then SIGKILL after 10 s. Partial files are kept so that a retry can resume.
 - **Automatic retries:** a failed job goes back in the queue after 1, 5 and 30 minutes (`retry_at`), then fails for good.
   - Permanent errors fail at once: HTTP 400, 401, 404, 405, 410 and 451, plus each tool's own (`permanent_errors`), such as removed or private videos and unsupported URLs. HTTP 403 is retried, because sites also use it for rate limits and expired links.
-  - Idle workers sleep until the next retry is due; a manual retry resets the count.
+  - Idle workers sleep until the next retry is due; a manual retry resets the count, and **Retry now** skips the wait.
+  - Database errors (e.g. a full disk) are temporary. A finished job's state is saved with retries until it succeeds, so it can't stay `running`; API requests answer 503 with the reason meanwhile. A worker that hits an unexpected error waits longer each time, up to a minute.
+- **One job per link and tool:** adding a link that an unfinished job has with the same tool is refused, as is retrying or re-opening a finished one meanwhile. Two runs would write the same files at once (yt-dlp's would end up broken).
 - **Pause and resume** the whole queue, or single jobs (§10.1).
-- **Storage guard:** the queue pauses itself, with the reason shown in the UI, when `/downloads` isn't writable or has less than `DLUI_MIN_FREE_GB` free.
-- **Shutdown:** running jobs are stopped and returned to the queue, to resume on the next start.
+- **Storage guard:** the queue pauses itself, with the reason shown in the UI, when `/downloads` is missing (an unmounted volume), isn't writable or has less than `DLUI_MIN_FREE_GB` free, or `/config` has less than 50 MB. It checks again every 30 s and resumes by itself once that's solved. This pause isn't saved, since the disk may be full; storage is checked again on start.
+- **Shutdown:** running jobs are stopped and returned to the queue, to resume on the next start. After a crash, jobs left `running` are queued again on start.
+- **One dl-ui per `/config`:** an exclusive `flock` on `/config/dlui.lock`. A second instance (say, a container left running) refuses to start, instead of taking over the first one's jobs. On file systems without locks, dl-ui starts without one.
 
 ### 10.1 Paused jobs and choosing files
 
 - **Pausing:** a queued job is held; a running one is stopped like a cancel, but becomes `paused` and keeps its partial files; a finished one re-opens, to download more of its files. **Add paused** creates jobs paused. Resuming queues the job again, with a fresh retry count.
 - **Listing:** a paused job's files are listed in the background, and any other unfinished job's on request (`POST /jobs/{id}/list`), without holding it: at most two listings at a time, with the job's proxy and cookies. They are stored in `items`, all chosen. Listings cut short by a restart run again; a failed listing is shown, and the job then downloads everything.
 - **Looking up:** then the plugin's `details_command` finds what the listing lacked (sizes), while the job waits, at most two jobs at a time; findings are saved and published every two seconds. A job that starts downloading stops it, and the next pause carries on with the files still without a size. `listing.looked_up` marks a finished lookup, and `looking_up` (in the API only) one under way.
-- **Pictures:** fetched when first shown, with curl through the job's proxy and cookies (at most four at a time, 25 MB each), shrunk by Pillow to 360 px WebP and kept in the job's directory; failures are remembered. Only re-encoded pictures reach the browser.
+- **Pictures:** fetched when first shown, with curl through the job's proxy and cookies (at most four at a time, 25 MB each), shrunk by Pillow to 360 px WebP and kept in the job's directory. Files that aren't pictures, or are too big, are remembered as such; failures of the network, the server or the disk are tried again next time. Only re-encoded pictures reach the browser.
 - **Choosing:** the choice can change at any time. Downloaded items stay chosen and can't change.
 - **Running:** the chosen items that aren't downloaded yet go to the plugin as `ctx.selection` (all files when there is no listing). If there are none, the job completes at once. The plugin's `done_keys` mark items as downloaded while the tool runs, and after it, also when the run was paused or failed. Plugins report the item they are on in `stats.downloading` (yt-dlp: from its progress lines; gallery-dl: printed at its `prepare` event).
 - **A new choice while running:** if the tool would still get items no longer chosen, it is stopped (keeping partial files) and run again with the new choice; items chosen meanwhile get a run of their own once it ends. Interrupted files resume.
@@ -383,6 +387,7 @@ dl-ui/
 - **Unit:** option validation, proxy URL handling, geo-IP replies, each tool's command line (including proxy and Direct), output parsers fed with real captured lines, permanent-error classification, automatic tool selection.
 - **API:** jobs, automatic retries, queue control, proxy profiles, request guards, sign-in, sessions, API tokens, throttling, and both reverse-proxy styles (also against a real uvicorn server).
 - **Integration:** the real tools against a local file server, through a local SOCKS5 proxy that alone can resolve the test host. Also covers proxy credentials, cancellation, resuming after a restart, and choosing files: a feed's episodes with yt-dlp, and same-named pictures of a gallery with gallery-dl, with their sizes and pictures.
+- **Resilience:** tools that are missing, crash, ignore SIGTERM or print binary output; failing and huge listings and lookups; database errors and full disks; storage pauses across restarts; duplicate links; a second instance. With the real tools: connections that break off, servers that fail, names too long for the file system, and a crash (SIGKILL) mid-download that resumes with a Range request after a restart.
 - **Container:** the smoke test described in §14.
 
 ---
@@ -397,5 +402,6 @@ dl-ui/
 - **Size lookups cost requests.** yt-dlp extracts every listed video for its size, which takes a while for a large channel and adds to bot checks. It runs in the background for at most two jobs at a time, and stops when the job starts downloading.
 - **A new choice restarts the tool.** The file it was on resumes, but yt-dlp extracts it again and gallery-dl walks the gallery again (skipping what it has).
 - **Proxy gaps.** FFmpeg-only download paths cannot use SOCKS proxies; they fail rather than leak (§6).
-- **Disk space.** The storage guard pauses the queue.
-- **SQLite on network storage.** Keep `/config` on a local disk; `/downloads` may be a network share.
+- **Disk space.** The storage guard pauses the queue, and resumes it once there's room.
+- **Long names with gallery-dl.** gallery-dl can't shorten file names, so a file whose name is too long for the file system fails, with that cause. A shorter `filename` format for the site in `/config/gallery-dl/config.json` avoids it.
+- **SQLite on network storage.** Keep `/config` on a local disk: SQLite and the instance lock need working file locks. `/downloads` may be a network share.

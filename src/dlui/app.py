@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import fcntl
 import html
 import ipaddress
 import logging
+import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -20,7 +22,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from dlui import __version__
 from dlui.api import router
 from dlui.auth import Authenticator
-from dlui.config import Settings, get_settings
+from dlui.config import ConfigError, Settings, get_settings
 from dlui.db import Database
 from dlui.downloaders import Registry, default_registry
 from dlui.downloaders.matchers import warm_up
@@ -123,6 +125,16 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         settings.ensure_dirs()
         with contextlib.suppress(OSError):
             settings.config_dir.chmod(0o700)
+        # One dl-ui per config folder: a second one (say, a container left running)
+        # would take over the first one's jobs and download them twice at once.
+        lock = (settings.config_dir / "dlui.lock").open("w")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            lock.close()
+            raise ConfigError(f"Another dl-ui is using {settings.config_dir}") from None
+        except OSError as exc:  # a file system without locks: go on without one
+            log.warning("couldn't lock %s: %s", lock.name, exc)
         db = Database(settings.db_path)
         await db.connect()
         store = Store(db)
@@ -142,6 +154,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         finally:
             await manager.stop()
             await db.close()
+            lock.close()
 
     app = FastAPI(title="dl-ui", version=__version__, lifespan=lifespan, redoc_url=None)
     app.state.settings = settings
@@ -152,6 +165,13 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
     @app.exception_handler(UserError)
     async def user_error(_: Request, exc: UserError) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=exc.status)
+
+    @app.exception_handler(sqlite3.OperationalError)
+    async def database_error(_: Request, exc: sqlite3.OperationalError) -> JSONResponse:
+        # e.g. "database or disk is full": the request may work again later
+        log.error("database error: %s", exc)
+        detail = f"Couldn't use the database in {settings.config_dir}: {exc}"
+        return JSONResponse({"detail": detail}, status_code=503)
 
     @app.middleware("http")
     async def guard(request: Request, call_next):  # type: ignore[no-untyped-def]

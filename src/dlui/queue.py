@@ -8,6 +8,7 @@ import logging
 import os
 import shlex
 import shutil
+import sqlite3
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -44,6 +45,9 @@ RETRY_DELAYS = (60, 300, 1800)
 MAX_LISTINGS = 2  # file listings that run at the same time, and as many lookups of sizes
 LOOKUP_SAVE_INTERVAL = 2.0  # seconds between saves of the sizes found
 MAX_THUMBNAILS = 4  # pictures fetched at the same time
+FINISHED = (COMPLETED, FAILED, CANCELLED)
+MIN_CONFIG_FREE = 50 * 1024**2  # bytes free in /config (database, logs) to start jobs
+STORAGE_CHECK_INTERVAL = 30.0  # seconds between checks of a queue paused for storage
 
 
 class JobError(UserError):
@@ -127,9 +131,12 @@ class JobManager:
         }
 
     async def pause_queue(self, reason: str | None = None) -> None:
+        """Pause by hand, or for a storage problem (``reason``). Only the former is
+        kept across restarts: storage is checked again on start (and the disk may be full)."""
         self.paused, self.pause_reason = True, reason
         self._resumed.clear()
-        await self.store.set_setting("paused", "1")
+        if not reason:
+            await self.store.set_setting("paused", "1")
         self.bus.publish("queue", self.queue_state())
 
     async def resume_queue(self) -> None:
@@ -189,13 +196,29 @@ class JobManager:
             listing={"state": "listing"} if paused and downloader.can_list else None,
         )
 
-    async def add_jobs(self, jobs: list[Job]) -> None:
+    async def add_jobs(self, jobs: list[Job]) -> list[Job]:
+        """Add jobs, leaving out links already in the queue with the same tool."""
+        busy = await self._unfinished()
+        jobs = [job for job in jobs if (job.url, job.tool) not in busy]
+        if not jobs:
+            raise JobError("Already in the queue")
         for job in jobs:
             await self.store.add_job(job)
             if job.status == PAUSED:
                 self._list(job)
             self.bus.publish("job", self.job_api(job))
         self._wakeup.set()
+        return jobs
+
+    async def _unfinished(self, but: str = "") -> set[tuple[str, str]]:
+        """Links and tools of the jobs that aren't finished: no two jobs may get the same
+        link with the same tool at once, since they would write the same files."""
+        jobs = await self.list_jobs()
+        return {(j.url, j.tool) for j in jobs if j.id != but and j.status not in FINISHED}
+
+    async def _check_unfinished(self, job: Job) -> None:
+        if (job.url, job.tool) in await self._unfinished(but=job.id):
+            raise JobError("This link is in the queue already, with the same tool")
 
     async def pause_job(self, job_id: str) -> Job:
         """Hold a job until it is resumed, listing its files: a running job stops (keeping
@@ -205,6 +228,8 @@ class JobManager:
             active.cancel.set()  # _run() marks the job paused once the tool has stopped
             return active.job
         job = await self.get_job(job_id)
+        if job.status in FINISHED:
+            await self._check_unfinished(job)
         job.status, job.retry_at, job.finished_at = PAUSED, None, None
         self._list(job)
         await self._save(job)
@@ -241,7 +266,7 @@ class JobManager:
     async def list_files(self, job_id: str) -> Job:
         """List the files of a job that isn't finished, without holding it."""
         job = await self.get_job(job_id)
-        if job.status in (COMPLETED, FAILED, CANCELLED):
+        if job.status in FINISHED:
             raise JobError("Re-open (pause) a finished job to choose its files")
         self._list(job)
         return await self._set_listing(job_id, job.listing)
@@ -302,8 +327,9 @@ class JobManager:
         options: dict[str, Any] | None = None,
     ) -> Job:
         job = await self.get_job(job_id)
-        if job.status not in (COMPLETED, FAILED, CANCELLED):
-            raise JobError("Only finished jobs can be retried")
+        waiting = job.status == QUEUED and job.retry_at  # for an automatic retry: now instead
+        if job.status not in FINISHED and not waiting:
+            raise JobError("Only finished jobs, and ones waiting to be retried, can be retried")
         if tool == AUTO:
             tool = (await asyncio.to_thread(self.registry.resolve, job.url)).id
         if tool and tool != job.tool:
@@ -313,6 +339,8 @@ class JobManager:
         elif options is not None:
             job.options = self.registry.get(job.tool).validate(options)
         job.proxy_id = proxy_id or job.proxy_id
+        if job.status in FINISHED:
+            await self._check_unfinished(job)
         job.status, job.progress, job.stats, job.error, job.exit_code = QUEUED, None, {}, None, None
         job.attempts, job.retry_at, job.started_at, job.finished_at = 0, None, None, None
         job.created_at = now()  # retried jobs go to the back of the queue
@@ -352,22 +380,34 @@ class JobManager:
     # --- workers ---------------------------------------------------------------
 
     def _storage_problem(self) -> str | None:
-        """Why downloads can't start right now (or None if they can)."""
+        """Why downloads can't start right now (or None if they can). The queue
+        pauses for it, and resumes by itself once it's solved."""
         target, min_free = self.settings.download_dir, self.settings.min_free_gb
+        if not target.is_dir():
+            return f"{target} doesn't exist. Is its volume mounted?"
         if not os.access(target, os.W_OK | os.X_OK):
             return (
                 f"Can't write to {target}. Check the folder's owner and permissions "
-                "(or DOCKER_UID/DOCKER_GID), then resume."
+                "(or DOCKER_UID/DOCKER_GID)."
             )
         with contextlib.suppress(OSError):
             if min_free > 0 and shutil.disk_usage(target).free < min_free * 1024**3:
-                return f"Less than {min_free:g} GB free in {target}. Free up space, then resume."
+                return f"Less than {min_free:g} GB free in {target}. Free up some space."
+            config = self.settings.config_dir
+            if shutil.disk_usage(config).free < MIN_CONFIG_FREE:
+                return f"Less than 50 MB free in {config} (the database and logs)."
         return None
 
     async def _worker(self) -> None:
+        failures = 0  # in a row: wait longer each time, e.g. while a disk is full
         while not self._stopping:
             try:
-                if self.paused:
+                if self.paused and self.pause_reason:  # paused for storage: until it's solved
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(self._resumed.wait(), STORAGE_CHECK_INTERVAL)
+                    if self.paused and self.pause_reason and not self._storage_problem():
+                        await self.resume_queue()
+                elif self.paused:
                     await self._resumed.wait()
                 elif problem := self._storage_problem():
                     await self.pause_queue(problem)
@@ -377,11 +417,13 @@ class JobManager:
                         await self.store.save_job(job)
                         break
                     await self._run(job)
+                failures = 0
             except asyncio.CancelledError:
                 raise
             except Exception:
                 log.exception("worker error")
-                await asyncio.sleep(1)
+                failures += 1
+                await asyncio.sleep(min(2**failures, 60))
 
     async def _next_job(self) -> Job | None:
         """Claim the next job that is due, or wait until one may be."""
@@ -428,11 +470,10 @@ class JobManager:
         try:
             downloader, ctx = await self._context(job)
             outcome, returncode = await self._download(job, active, downloader, ctx)
-        except JobError as exc:
+        except UserError as exc:  # e.g. the tool isn't installed
             outcome = Outcome(ok=False, error=str(exc), permanent=True)
-        except FileNotFoundError as exc:
-            error = f"{exc.filename or 'The tool'} is not installed"
-            outcome = Outcome(ok=False, error=error, permanent=True)
+        except sqlite3.OperationalError as exc:  # e.g. a full disk: try again later
+            outcome = Outcome(ok=False, error=f"Couldn't save to the database: {exc}")
         except Exception as exc:
             log.exception("job %s crashed", job.id)
             outcome = Outcome(ok=False, error=f"Internal error: {exc}", permanent=True)
@@ -455,7 +496,7 @@ class JobManager:
         else:
             job.status, job.error = FAILED, outcome.error
         job.finished_at = None if job.status in (QUEUED, PAUSED) else now()
-        await self._save(job)
+        await self._save_firmly(job)
         self.bus.publish("queue", self.queue_state())
         if job.retry_at:
             self._wakeup.set()  # idle workers: recompute when the next retry is due
@@ -491,6 +532,18 @@ class JobManager:
         pending = await self.store.list_items(job.id, pending=True)
         first, active.first = active.first, None
         return [i for i in pending if i.idx == first] or [i for i in pending if i.idx not in tried]
+
+    async def _save_firmly(self, job: Job) -> None:
+        """Save how a run ended. A full disk only delays it: the job can't be left
+        looking as if it were still running."""
+        delay = 1
+        while True:
+            try:
+                return await self._save(job)
+            except sqlite3.OperationalError as exc:
+                log.warning("saving job %s failed (%s); trying again in %ss", job.id, exc, delay)
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, 60)
 
     async def _mark_done(self, job: Job, keys: set[str]) -> None:
         if job.listing and job.listing["state"] == "ready":

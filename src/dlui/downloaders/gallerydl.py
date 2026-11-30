@@ -24,6 +24,10 @@ from dlui.downloaders.matchers import gallerydl_category
 from dlui.options import OptionSpec
 
 _LOG_LINE = re.compile(r"^\[(?P<source>[^\]]+)\]\[(?P<level>\w+)\] (?P<message>.*)$")
+# The downloader warns why a file fails, try by try ("… (2/5)"); the error that
+# follows only names the file.
+_ATTEMPT = re.compile(r" \(\d+/\d+\)$")
+_FAILED = "Failed to download"
 # A file is identified by where gallery-dl saves it, relative to the downloads folder
 # and without the extension (which can change on download, when the content shows
 # another file type). Different files with the same name land in different folders;
@@ -51,7 +55,7 @@ class GalleryDl(Downloader):
     can_list = True
     permanent_errors = re.compile(
         r"NotFoundError|Authentication|Authorization|AuthRequired|Unsupported URL"
-        r"|FormatError|FilterError"
+        r"|FormatError|FilterError|File name too long"
     )
     options = (
         OptionSpec(
@@ -211,8 +215,20 @@ class GalleryDl(Downloader):
                 state.set_title(rel if deep else os.path.basename(path))
             return None
         match = _LOG_LINE.match(line)
-        if match and match["level"] == "error":
-            state.add_error(match["message"])
+        if not match or match["level"] not in ("warning", "error"):
+            return None
+        message = _ATTEMPT.sub("", match["message"])
+        if match["level"] == "warning":
+            if match["source"].startswith("download"):  # why a file fails, if it does
+                state.add_error(message)
+        elif (
+            message.startswith(_FAILED)
+            and state.errors
+            and not state.errors[-1].startswith(_FAILED)
+        ):
+            state.add_error(f"{message}: {state.errors[-1]}")  # e.g. "'404 Not Found' for …"
+        else:
+            state.add_error(message)
         return None
 
 

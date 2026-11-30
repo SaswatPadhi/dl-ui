@@ -1,7 +1,8 @@
 """Small pictures of listed files, to choose them from a grid.
 
 Each picture is fetched once, the way the job fetches its files (through its
-proxy), shrunk, and kept in the job's directory. Only pictures that Pillow
+proxy), shrunk, and kept in the job's directory; it's fetched again only if the
+network, the server or the disk failed the first time. Only pictures that Pillow
 decodes are served, re-encoded, so a fetched file never reaches the browser as is.
 """
 
@@ -9,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import os
 import secrets
 from pathlib import Path
@@ -18,6 +20,8 @@ from PIL import Image, ImageOps
 from dlui.downloaders import RunContext
 from dlui.downloaders.base import fetch_args
 from dlui.proxies import scrubbed_env
+
+log = logging.getLogger(__name__)
 
 SIZE = 360  # pixels, the longer side
 MAX_PIXELS = 50_000_000  # bigger pictures aren't decoded
@@ -36,8 +40,19 @@ async def thumbnail(url: str, ctx: RunContext) -> Path | None:
     failed = path.with_suffix(".none")  # tried before: no picture
     if path.exists() or failed.exists():
         return path if path.exists() else None
-    folder.mkdir(exist_ok=True)
-    download = folder / f"{path.stem}-{secrets.token_hex(4)}.part"
+    try:
+        folder.mkdir(exist_ok=True)
+        if await _fetch(url, ctx, path):
+            return path
+        failed.touch()
+    except OSError as exc:  # the network, the server or the disk: maybe next time
+        log.info("no picture in %s for now: %s", folder, exc)
+    return None
+
+
+async def _fetch(url: str, ctx: RunContext, path: Path) -> bool:
+    """Keep a small copy of the picture at ``url`` in ``path``; False if it isn't one."""
+    download = path.with_name(f"{path.stem}-{secrets.token_hex(4)}.part")
     proc = await asyncio.create_subprocess_exec(
         *fetch_args(ctx),
         *("--fail", "--max-filesize", MAX_DOWNLOAD, "--output", str(download), "--", url),
@@ -47,14 +62,16 @@ async def thumbnail(url: str, ctx: RunContext) -> Path | None:
         stderr=asyncio.subprocess.DEVNULL,
     )
     try:
-        ok = await proc.wait() == 0 and await asyncio.to_thread(_shrink, download, path)
+        code = await proc.wait()
+        if code == 63:  # bigger than MAX_DOWNLOAD
+            return False
+        if code:
+            raise OSError(f"curl exited with code {code}")
+        return await asyncio.to_thread(_shrink, download, path)
     finally:
         if proc.returncode is None:
             proc.kill()
         download.unlink(missing_ok=True)
-    if not ok:
-        failed.touch()
-    return path if ok else None
 
 
 def _shrink(source: Path, dest: Path) -> bool:
@@ -69,6 +86,9 @@ def _shrink(source: Path, dest: Path) -> bool:
     except Exception:  # anything Pillow can't read
         return False
     part = dest.with_name(f"{dest.stem}-{secrets.token_hex(4)}.tmp")
-    small.save(part, "WEBP", quality=80)
-    part.replace(dest)  # whole files only, even with two requests at once
+    try:
+        small.save(part, "WEBP", quality=80)
+        part.replace(dest)  # whole files only, even with two requests at once
+    finally:
+        part.unlink(missing_ok=True)  # what's left of it on a full disk
     return True

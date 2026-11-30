@@ -257,8 +257,7 @@ async def create_jobs(body: JobCreate, svc: Svc) -> list[dict[str, Any]]:
         jobs.append(job)
     if sum(1 for j in jobs if j.options.get("filename")) > 1:
         raise HTTPException(422, "A file name can only be used with a single link")
-    await svc.manager.add_jobs(jobs)
-    return [svc.manager.job_api(j) for j in jobs]
+    return [svc.manager.job_api(j) for j in await svc.manager.add_jobs(jobs)]
 
 
 @router.post("/jobs/clear")

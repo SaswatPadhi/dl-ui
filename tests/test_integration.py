@@ -6,12 +6,19 @@ it succeeds only if the tool really went through the proxy with remote DNS.
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
+import signal
+import socket
+import subprocess
+import sys
 import time
 from pathlib import Path
+from urllib.parse import quote
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -209,3 +216,129 @@ def test_choose_gallery_files_with_the_same_name(client, settings, file_server):
         ]
         assert done["listing"]["done"] == 2
         assert ("domain", FAKE_HOST, 80) in proxy.connections
+
+
+def test_gallery_file_gone_fails_for_good(client, file_server):
+    job = queue(client, file_server.url("/files/gone.jpg?status=404"), "gallerydl")
+    done = wait_job(client, job["id"], timeout=60)
+    assert done["status"] == "failed", done  # not retried: gallery-dl's cause is kept
+    assert done["error"].endswith(
+        f"'404 Not Found' for '{file_server.url('/files/gone.jpg')}?status=404'"
+    )
+
+
+@pytest.mark.parametrize("tool", ["curl", "ytdlp", "gallerydl"])
+def test_connection_breaks_off(client, settings, file_server, tool):
+    name = {"curl": "cut.bin", "ytdlp": "cut.mp4", "gallerydl": "cut.jpg"}[tool]
+    job = queue(client, file_server.url(f"/files/{name}?size=3000000&drop=1000000"), tool)
+    for _ in range(600):
+        done = client.get(f"/api/jobs/{job['id']}").json()
+        if done["status"] == "completed" or done["retry_at"]:
+            break
+        time.sleep(0.1)
+    if done["retry_at"]:  # curl gives up on a broken transfer; retried, it resumes
+        assert tool == "curl"
+        client.post(f"/api/jobs/{job['id']}/retry")
+        done = wait_job(client, job["id"], timeout=60)
+    assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
+    saved = [p for p in settings.download_dir.rglob("*cut*") if p.is_file()]
+    assert len(saved) == 1 and saved[0].read_bytes() == make_payload(name, 3_000_000)
+
+
+@pytest.mark.parametrize("tool", ["curl", "ytdlp", "gallerydl"])
+def test_names_too_long_for_the_file_system(client, settings, file_server, tool):
+    stem = "日本語のとても長いタイトル" * 12  # 468 bytes; file systems allow 255
+    ext = {"curl": "bin", "ytdlp": "mp4", "gallerydl": "jpg"}[tool]
+    job = queue(client, file_server.url(f"/files/{quote(stem)}.{ext}?size=1000"), tool)
+    done = wait_job(client, job["id"], timeout=60)
+    if tool == "gallerydl":  # it can't shorten names: this fails for good, with the cause
+        assert done["status"] == "failed" and "File name too long" in done["error"]
+        return
+    assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
+    (saved,) = settings.download_dir.rglob(f"*.{ext}")
+    assert stem.startswith(saved.name.split(" [")[0].removesuffix(f".{ext}"))
+
+
+def test_chosen_entries_without_their_listing_file(client, settings, file_server):
+    body = {"url": file_server.url("/feed.xml"), "tool": "ytdlp", "paused": True}
+    job = wait_listed(
+        client, client.post("/api/jobs", json=body | {"options": NO_EMBED}).json()[0]["id"]
+    )
+    (settings.jobs_dir / job["id"] / "playlist.json").unlink()  # e.g. /config/jobs cleaned up
+    client.put(f"/api/jobs/{job['id']}/items", json={"selected": [1]})
+    client.post(f"/api/jobs/{job['id']}/resume")
+    done = wait_job(client, job["id"], timeout=60)
+    assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
+    assert [p.name for p in settings.download_dir.rglob("*.mp4")] == ["ep2 [ep2].mp4"]
+    assert done["listing"]["done"] == 1
+
+
+def test_crash_mid_download_resumes(settings, file_server):
+    """Like a container that is killed: the server and its tools die at once."""
+    port = free_port()
+    env = {k: v for k, v in os.environ.items() if k.lower() not in proxies.PROXY_ENV_VARS}
+    env |= {
+        "DLUI_CONFIG_DIR": str(settings.config_dir),
+        "DLUI_DOWNLOAD_DIR": str(settings.download_dir),
+        "DLUI_AUTH": "none",
+        "DLUI_HOST": "127.0.0.1",
+        "DLUI_PORT": str(port),
+        "DLUI_MIN_FREE_GB": "0",
+    }
+    base = f"http://127.0.0.1:{port}/api"
+
+    def serve() -> subprocess.Popen:
+        proc = subprocess.Popen([sys.executable, "-m", "dlui"], env=env)
+        for _ in range(150):
+            with contextlib.suppress(httpx2.TransportError):
+                if httpx2.get(f"{base}/health").status_code == 200:
+                    return proc
+            time.sleep(0.1)
+        raise AssertionError("dl-ui did not start")
+
+    url = file_server.url("/files/crash.bin?size=4000000&rate=1000000")
+    server = serve()
+    try:
+        job = httpx2.post(f"{base}/jobs", json={"url": url, "tool": "curl"}).json()[0]
+        for _ in range(100):
+            if httpx2.get(f"{base}/jobs/{job['id']}").json()["stats"].get("bytes_done"):
+                break
+            time.sleep(0.1)
+        for pid in [server.pid, *descendants(server.pid)]:
+            os.kill(pid, signal.SIGKILL)
+        server.wait()
+        server = serve()
+        for _ in range(300):
+            done = httpx2.get(f"{base}/jobs/{job['id']}").json()
+            if done["status"] in ("completed", "failed"):
+                break
+            time.sleep(0.1)
+        assert (done["status"], done["attempts"]) == ("completed", 2)
+    finally:
+        server.terminate()
+        server.wait(30)
+    saved = settings.download_dir / "127.0.0.1" / "crash.bin"
+    assert saved.read_bytes() == make_payload("crash.bin", 4_000_000)
+    ranges = [h.get("Range") for (_, p, h) in file_server.requests if "crash.bin" in p]
+    assert any(r and r != "bytes=0-" for r in ranges), "the second run should resume"
+
+
+def free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def descendants(pid: int) -> list[int]:
+    """The processes under ``pid`` (Linux)."""
+    children: dict[int, list[int]] = {}
+    for entry in Path("/proc").iterdir():
+        with contextlib.suppress(OSError, IndexError, ValueError):
+            ppid = int((entry / "stat").read_text().rsplit(")", 1)[1].split()[1])
+            children.setdefault(ppid, []).append(int(entry.name))
+    found, todo = [], [pid]
+    while todo:
+        kids = children.get(todo.pop(), [])
+        found += kids
+        todo += kids
+    return found

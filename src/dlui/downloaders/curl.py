@@ -12,6 +12,7 @@ from dlui.downloaders.base import (
     JobState,
     RunContext,
     find_binary,
+    fit_name,
     host_folder,
     is_direct_file_url,
     url_basename,
@@ -102,10 +103,10 @@ class Curl(Downloader):
         are left to the server and restart from scratch on retry.
         """
         if options.get("filename"):
-            return options["filename"]
+            return fit_name(options["filename"])
         name = url_basename(url)
         if name and is_direct_file_url(url) and name not in (".", ".."):
-            return name
+            return fit_name(name)
         if not name:
             return "index.html"
         return None
@@ -119,6 +120,8 @@ class Curl(Downloader):
         if user_config.is_file():
             argv += ["-K", str(user_config)]
         argv += "--fail --location --max-redirs 10 --retry 3 --connect-timeout 30".split()
+        # A stalled transfer (no data for a minute) fails rather than hangs, and retries.
+        argv += ["--speed-limit", "1", "--speed-time", "60"]
         argv += ["--proto", "=http,https", "--proto-redir", "=http,https", "--create-dirs"]
         argv += ["--output-dir", str(ctx.download_dir / host_folder(url))]
         argv += ["--write-out", f"\n{_RESULT}%{{json}}\n"]

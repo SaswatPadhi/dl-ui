@@ -79,6 +79,9 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Download a file now, then the rest in their original order
 
 ### M7 · Hardening
+- [x] Failure testing: networks that fail, stall or break off; tools that are missing, crash or hang; restarts and crashes; full, missing or unwritable storage; names too long for the file system
+- [x] One job per link and tool at a time, and one dl-ui per `/config`
+- [x] The storage guard resumes the queue by itself; **Retry now** for jobs waiting to be retried
 - [ ] Per-tool concurrency limits
 - [ ] Log retention (today, logs are deleted with their job, and orphans at startup)
 - [ ] Pass proxy credentials through per-job config files instead of command-line arguments
@@ -127,3 +130,4 @@ Nothing here is committed to yet.
 - **2026-11-30 · Sizes and pictures.** Looked up in the background after listing rather than during it, so that the list shows up at once. Pictures go through the job's proxy like the downloads, and are re-encoded by Pillow before reaching the browser.
 - **2026-11-30 · Choosing while running.** A new choice, or a file wanted now, stops the tool and runs it again (partial files resume) rather than running it once per file: one gallery-dl run per file would walk the gallery each time, and neither tool can change its choice in mid-run.
 - **2026-11-30 · Reverse proxies.** Served at a host's root or under a subpath via `DLUI_BASE_PATH`; the page sets `<base href>` so that every relative URL follows the prefix.
+- **2026-11-30 · Failures.** A failure is temporary unless retrying can't help: a missing tool, a permanent HTTP error, a name the file system can't hold. Database errors are temporary too, since disks get freed. Running the same link twice at once, or two dl-ui on one `/config`, would write the same files, so both are refused.

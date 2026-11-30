@@ -72,7 +72,8 @@ class YtDlp(Downloader):
     permanent_errors = re.compile(
         r"Unsupported URL|not a valid URL|video unavailable|video is (?:private|unavailable)"
         r"|private video|has been removed|members[- ]only|copyright|terminated"
-        r"|not available in your country|confirm your age|Requested format is not available",
+        r"|not available in your country|confirm your age|Requested format is not available"
+        r"|File name too long",
         re.I,
     )
     options = (
@@ -219,7 +220,8 @@ class YtDlp(Downloader):
             argv += ["--limit-rate", options["rate_limit"]]
 
         site = safe_segment(site_name(url) or host_folder(url))
-        template = f"{site}/%(uploader,channel|Unknown)s/%(title)s [%(id)s].%(ext)s"
+        # Names are cut to fit file systems' 255 bytes, with room for ".f137.mp4.part".
+        template = f"{site}/%(uploader,channel|Unknown).100B/%(title).150B [%(id).40B].%(ext)s"
         argv += ["-P", str(ctx.download_dir), "-o", template]
         if ctx.selection and ctx.selection[0].data is not None:
             return [*argv, *_playlist_of(ctx.selection, ctx, "selection.json")]
@@ -265,7 +267,7 @@ class YtDlp(Downloader):
         """Each video's size (in the chosen quality), date and duration, from extracting
         it in full: a few seconds per video."""
         videos = [item for item in items if item.data is not None]
-        if not videos:
+        if not videos or not (ctx.job_dir / _PLAYLIST).is_file():
             return None
         fields = "%(.{playlist_index,filesize,filesize_approx,duration,timestamp,upload_date})j"
         argv = [*self._shared(options, ctx), "--print", fields]
@@ -365,8 +367,12 @@ def _lines(ctx: RunContext) -> list[list[str]]:
 
 
 def _playlist_of(items: list[Item], ctx: RunContext, name: str) -> list[str]:
-    """Options that load the listed playlist, cut down to ``items`` (saved as ``name``)."""
-    playlist = json.loads((ctx.job_dir / _PLAYLIST).read_text("utf-8"))
+    """Options that load the listed playlist, cut down to ``items`` (saved as ``name``);
+    without the listed playlist (its file deleted), the items' own URLs."""
+    try:
+        playlist = json.loads((ctx.job_dir / _PLAYLIST).read_text("utf-8"))
+    except FileNotFoundError:
+        return ["--", *(item.data.get("url") or item.key for item in items if item.data)]
     playlist["entries"] = [item.data for item in items]
     path = ctx.job_dir / name
     path.write_text(json.dumps(playlist), "utf-8")

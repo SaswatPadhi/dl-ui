@@ -6,9 +6,11 @@ import json
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
+from dlui import thumbs
 from dlui.downloaders import Item, RunContext, default_registry
-from dlui.downloaders.base import JobState
+from dlui.downloaders.base import JobState, fit_name
 from dlui.options import OptionError, OptionSpec, validate_options
 from dlui.proxies import (
     ProxyError,
@@ -187,11 +189,25 @@ def test_curl_command_names_and_resume(tmp_path):
     assert flag(argv, "--output-dir") == str(tmp_path / "dl" / "ex.com")
     assert flag(argv, "--noproxy") == "*"
     assert flag(argv, "--proto") == "=http,https"
+    assert (flag(argv, "--speed-limit"), flag(argv, "--speed-time")) == ("1", "60")  # stalls
     # no file-like name: let the server name it (no resume possible)
     argv = CURL.build_command("https://ex.com/download?id=3", opts, ctx(tmp_path, SOCKS))
     assert "-J" in argv
     assert "-C" not in argv
     assert flag(argv, "--proxy") == SOCKS.url
+
+
+def test_names_fit_file_systems(tmp_path):
+    assert fit_name("short.zip") == "short.zip"
+    long = "日本語のタイトル" * 20  # 480 bytes
+    fitted = fit_name(f"{long}.mp4")
+    assert fitted.endswith(".mp4") and len(fitted.encode()) <= 200 and long.startswith(fitted[:-4])
+    assert len(fit_name(long).encode()) <= 200  # no extension
+    opts = validate_options(CURL.options, {})
+    argv = CURL.build_command(f"https://ex.com/{long}.iso", opts, ctx(tmp_path))
+    assert flag(argv, "-o") == fit_name(f"{long}.iso")
+    argv = YT.build_command("https://y/v", YT.validate({}), ctx(tmp_path))
+    assert flag(argv, "-o").endswith("/%(title).150B [%(id).40B].%(ext)s")  # bytes, not characters
 
 
 def test_option_validation_blocks_path_tricks():
@@ -443,6 +459,44 @@ def test_gallerydl_parsing(tmp_path):
     single = JobState()
     GDL.parse_line(f"{root}/directlink/example.com_a.jpg", "out", single, c)
     assert single.title == "example.com_a.jpg"
+
+
+def test_gallerydl_failures_name_their_cause(tmp_path):
+    # The downloader warns why, try by try; the error that follows only names the file.
+    c, state = ctx(tmp_path), JobState()
+    for line in (
+        "[downloader.http][warning] NewConnectionError: Connection refused (1/5)",
+        "[downloader.http][warning] NewConnectionError: Connection refused (5/5)",
+        "[download][error] Failed to download a.jpg",
+        "[downloader.http][warning] '404 Not Found' for 'https://i/b.jpg'",
+        "[download][error] Failed to download b.jpg",
+    ):
+        GDL.parse_line(line, "err", state, c)
+    assert state.errors[2] == "Failed to download a.jpg: NewConnectionError: Connection refused"
+    outcome = GDL.finish(4, state, c)
+    assert outcome.error == "Failed to download b.jpg: '404 Not Found' for 'https://i/b.jpg'"
+    assert outcome.permanent
+    GDL.parse_line("[download][error] Failed to download c.jpg", "err", state, c)
+    assert state.errors[-1] == "Failed to download c.jpg"  # no cause of its own
+    GDL.parse_line(
+        "[download][warning] OSError: [Errno 36] File name too long: 'x'", "err", state, c
+    )
+    GDL.parse_line("[download][error] Failed to download d.jpg", "err", state, c)
+    assert GDL.finish(4, state, c).permanent  # retrying won't shorten it
+
+
+def test_pictures_that_cant_be_made(tmp_path, monkeypatch):
+    broken = tmp_path / "broken.jpg"
+    broken.write_bytes(b"\xff\xd8\xff\xe0 not a picture")
+    assert not thumbs._shrink(broken, tmp_path / "a.webp")
+    big = tmp_path / "big.png"
+    Image.new("RGB", (400, 300), "red").save(big)
+    monkeypatch.setattr(thumbs, "MAX_PIXELS", 100_000)  # 400 x 300 is more
+    assert not thumbs._shrink(big, tmp_path / "b.webp")
+    monkeypatch.setattr(thumbs, "MAX_PIXELS", 1_000_000)
+    assert thumbs._shrink(big, tmp_path / "c.webp")
+    with Image.open(tmp_path / "c.webp") as image:
+        assert image.size == (360, 270)
 
 
 def test_curl_parsing(tmp_path):

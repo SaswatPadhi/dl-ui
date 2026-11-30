@@ -19,10 +19,10 @@ A small, self-hosted web UI that queues downloads for [yt-dlp], [gallery-dl] and
   - **Test** shows the exit IP and its location.
   - Proxy environment variables are ignored, so the chosen profile always decides the route.
 - **Choose files.** Pick which files of a download to get, from a list or a grid of pictures, also while it runs: the videos of a playlist or channel, or the images of a gallery. Add downloads paused, pause them at any time, get one file next, and re-open finished downloads for more ([details](#choosing-files)).
-- **Automatic retries.** A failed download is queued again after 1, 5 and 30 minutes, unless the error is permanent, such as HTTP 404, a removed or private video, or an unsupported link.
+- **Automatic retries.** A failed download, including one whose connection broke off or stalled, is queued again after 1, 5 and 30 minutes and resumes where it stopped; **Retry now** skips the wait. Permanent errors, such as HTTP 404, a removed or private video, or an unsupported link, fail at once.
 - **Few taps.** Essential options appear inline with sensible defaults; advanced ones are one tap away. The form remembers your last choices.
 - **Live queue.** Progress, speed and ETA stream over Server-Sent Events. You can cancel, retry with another tool or proxy, and read logs without leaving the page.
-- **Durable.** Jobs are stored in SQLite, and downloads interrupted by a restart resume automatically.
+- **Durable.** Jobs are stored in SQLite, and downloads interrupted by a restart or a crash resume where they stopped. When disk space runs low or a volume is missing, the queue pauses, and resumes by itself once that's fixed. A link is queued once per tool at a time, so two jobs never write the same files.
 - **Secure by default.**
   - Sign-in for the web UI and revocable API tokens for scripts.
   - Protection against cross-site requests.
@@ -70,7 +70,7 @@ The image is built on [padhihomelab/alpine-base] for `linux/amd64` and `linux/ar
 | `DLUI_TRUSTED_PROXIES` | private networks | Reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` headers are trusted (comma-separated IPs or CIDRs). |
 | `DLUI_ALLOWED_HOSTS` | — | With `DLUI_AUTH=none` only: host names to accept besides IPs and local names (comma-separated, `*.example.com` allowed). |
 | `DLUI_MAX_CONCURRENT` | `2` | Number of downloads that run at the same time. |
-| `DLUI_MIN_FREE_GB` | `2` | Pause the queue when free space in `/downloads` drops below this. |
+| `DLUI_MIN_FREE_GB` | `2` | Pause the queue when free space in `/downloads` drops below this (or below 50 MB in `/config`). It resumes by itself once there's room. |
 | `DLUI_PROXY_TEST_URL` | [GeoJS] | Fetched through a profile by **Test**. Any URL works; the exit IP and location are then looked up with GeoJS. |
 | `DOCKER_UID` / `DOCKER_GID` | `12345` / `23456` | User and group that run dl-ui and own its files (see [padhihomelab/alpine-base]). |
 | `UMASK` | `022` | Permissions of new files. |
@@ -82,7 +82,8 @@ The image is built on [padhihomelab/alpine-base] for `linux/amd64` and `linux/ar
   - gallery-dl keeps its own layout, e.g. `twitter/<user>/…`.
   - yt-dlp saves to `<site>/<uploader>/<title> [<id>].<ext>`.
   - curl saves to `<host>/<file>`.
-- `/config` holds the database, logs and caches. You can also add:
+  - yt-dlp and curl shorten names that are too long for the file system.
+- `/config` holds the database, logs and caches, for one dl-ui at a time: a second one using it refuses to start. You can also add:
   - `cookies/*.txt` cookie files (Netscape format), selectable per download;
   - `yt-dlp/config`, `gallery-dl/config.json` and `curl/curlrc` for tool options the UI doesn't expose.
 

@@ -73,7 +73,8 @@ function actions(job) {
   const cancel = button("cancel", "bi-x-lg", "Cancel", id);
   if (ACTIVE.has(job.status)) {
     const pause = button("pause", "bi-pause-fill", "Pause (choose files, resume later)", id);
-    return group(pause, files, cancel) + (job.status === "running" ? group(log) : "");
+    const now = job.retry_at ? button("retry", "bi-arrow-clockwise", "Retry now", id) : "";
+    return group(now, pause, files, cancel) + (job.status !== "queued" || job.retry_at ? group(log) : "");
   }
   if (job.status === "paused") {
     return group(button("resume", "bi-play-fill", "Resume", id, "btn-outline-success"), files, cancel) + group(log);

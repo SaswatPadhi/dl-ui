@@ -4,7 +4,8 @@ They let the integration tests run the real yt-dlp, gallery-dl and curl
 binaries without network access:
 
 * ``FileServer`` serves generated files, with Range support and optional
-  throttling so that the tools report progress.
+  throttling so that the tools report progress. It can also misbehave, as
+  servers do: be slow, fail, drop a connection or stall (see ``_FileHandler``).
 * ``Socks5Proxy`` is a small SOCKS5 server that resolves a fake host name
   (``media.test``) itself. A tool can only reach ``http://media.test:<port>``
   by passing the host name to the proxy, which shows that it used the proxy
@@ -24,6 +25,7 @@ import re
 import socket
 import socketserver
 import struct
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -90,6 +92,14 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
         parts = urlsplit(self.path)
         query = parse_qs(parts.query)
         self.server.requests.append((self.command, self.path, dict(self.headers)))
+        if delay := float(query.get("delay", ["0"])[0]):  # a slow server
+            time.sleep(delay)
+        if status := int(query.get("status", ["0"])[0]):  # a failing one
+            self.send_error(status)
+            return
+        if head and "nohead" in query:  # one that only answers GET
+            self.send_error(405)
+            return
         if parts.path == "/ip":  # behaves like GeoJS
             self._send_bytes(json.dumps(GEO).encode(), "application/json", head)
             return
@@ -97,7 +107,8 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
             self._send_bytes(b"<!doctype html><title>Hello</title>", "text/html", head)
             return
         if parts.path == "/feed.xml":  # a podcast with three video episodes
-            self._send_bytes(_feed(self.headers["Host"]).encode(), "application/rss+xml", head)
+            feed = _feed(self.headers["Host"], query.get("slow", ["0"])[0])
+            self._send_bytes(feed.encode(), "application/rss+xml", head)
             return
         if parts.path == "/gallery.html":  # two pictures with the same file name
             page = '<img src="/pics/red/pic.png"> <img src="/pics/blue/pic.png">'
@@ -140,9 +151,24 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         if head:
             return
+        # drop=N: the first download of the file breaks off after N bytes;
+        # stall=N: every download stops sending after N bytes, keeping the connection.
+        drop = int(query.get("drop", ["-1"])[0]) if parts.path not in self.server.dropped else -1
+        cut = drop if drop >= 0 else int(query.get("stall", ["-1"])[0])
         with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+            sent = 0
             for chunk in self._chunks(name, start, end, rate):
+                if 0 <= cut < sent + len(chunk):
+                    self.wfile.write(chunk[: cut - sent])
+                    self.wfile.flush()
+                    if drop >= 0:
+                        self.server.dropped.add(parts.path)
+                        self.connection.shutdown(socket.SHUT_RDWR)
+                    else:
+                        time.sleep(600)
+                    return
                 self.wfile.write(chunk)
+                sent += len(chunk)
 
     @staticmethod
     def _chunks(name: str, start: int, end: int, rate: int) -> Iterator[bytes]:
@@ -170,11 +196,13 @@ def picture(color: str, size: tuple[int, int] = (800, 600)) -> bytes:
     return buf.getvalue()
 
 
-def _feed(host: str) -> str:
+def _feed(host: str, slow: str = "0") -> str:
+    """The feed; ``slow``: seconds the server takes to answer for each episode."""
     items = "".join(
         f"<item><title>Episode {n}</title><pubDate>Mon, 0{n} Nov 2026 10:00:00 GMT</pubDate>"
         f"<itunes:duration>{n}:00</itunes:duration>"
-        f'<enclosure url="http://{host}/files/ep{n}.mp4?size=30000" type="video/mp4"/></item>'
+        f'<enclosure url="http://{host}/files/ep{n}.mp4?size=30000&amp;delay={slow}"'
+        ' type="video/mp4"/></item>'
         for n in (1, 2, 3)
     )
     return (
@@ -186,6 +214,11 @@ def _feed(host: str) -> str:
 class _FileHTTPServer(http.server.ThreadingHTTPServer):
     daemon_threads = True
     requests: list
+    dropped: set[str]
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        if not isinstance(sys.exc_info()[1], ConnectionError):  # clients that hung up
+            super().handle_error(request, client_address)
 
 
 class _Threaded:
@@ -208,6 +241,7 @@ class FileServer(_Threaded):
     def __init__(self) -> None:
         self._server = _FileHTTPServer(("127.0.0.1", 0), _FileHandler)
         self._server.requests = self.requests = []
+        self._server.dropped = set()
         self.port = self._server.server_address[1]
 
     def url(self, path: str, host: str = "127.0.0.1") -> str:

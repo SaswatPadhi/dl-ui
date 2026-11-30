@@ -11,6 +11,8 @@ import signal
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
+from dlui.errors import UserError
+
 log = logging.getLogger(__name__)
 
 LineHandler = Callable[[str, str], Awaitable[None]]
@@ -39,15 +41,20 @@ async def run_process(
     "out" or "err". Setting ``cancel`` sends SIGTERM to the whole process
     group (including ffmpeg children), then SIGKILL after ``kill_grace``.
     """
-    proc = await asyncio.create_subprocess_exec(
-        *argv,
-        cwd=cwd,
-        env=env,
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,
-    )
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *argv,
+            cwd=cwd,
+            env=env,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,
+        )
+    except FileNotFoundError as exc:
+        if exc.filename != argv[0]:
+            raise
+        raise UserError(f"{os.path.basename(argv[0])} is not installed") from exc
 
     async def pump(stream: asyncio.StreamReader, name: str) -> None:
         pending = b""

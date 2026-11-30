@@ -280,6 +280,18 @@ def is_direct_file_url(url: str) -> bool:
     return url_extension(url) in DIRECT_EXTENSIONS
 
 
+def fit_name(name: str, limit: int = 200) -> str:
+    """``name`` cut to ``limit`` bytes (file systems allow 255), keeping its extension."""
+    if len(name.encode()) <= limit:
+        return name
+    stem, dot, ext = name.rpartition(".")
+    if not dot or len(ext) > 10:
+        stem, ext = name, ""
+    room = limit - len(ext.encode()) - (1 if ext else 0)
+    cut = stem.encode()[:room].decode("utf-8", "ignore")
+    return f"{cut}.{ext}" if ext else cut
+
+
 def safe_segment(text: str, fallback: str = "unknown") -> str:
     """A string usable as a single folder name."""
     cleaned = _SAFE_SEGMENT.sub("-", text).strip(".-")
