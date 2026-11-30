@@ -10,8 +10,8 @@ dl-ui is a small self-hosted web app that queues downloads for **yt-dlp**, **gal
 
 **Goals**
 - Paste links, pick a tool (or let dl-ui choose) and a proxy profile, then follow a live queue.
-- A durable queue: it survives restarts, and interrupted jobs resume.
-- **Every tool can run through a proxy.** Proxy profiles (SOCKS5h, SOCKS5, HTTP(S), including services on the Docker host) are saved once and chosen per job.
+- A durable queue: it survives restarts, interrupted jobs resume, and failed jobs are retried unless the error is permanent.
+- **Every tool can run through a proxy.** Proxy profiles (SOCKS5h, SOCKS5, HTTP(S), including services on the Docker host) are saved once, with a color and an icon, and chosen per job.
 - Secure by default: sign-in for the UI, revocable tokens for scripts.
 - One Docker image (amd64 and arm64) with every tool bundled.
 - Modular: a downloader is one Python class, and the UI is generated from its option specs.
@@ -113,11 +113,13 @@ class Downloader:
         # output -> progress, title, files;
         # True keeps a line out of the log
     def finish(self, returncode, state, ctx) -> Outcome: ...
+        # ok, error, and whether retrying can help
+    permanent_errors: re.Pattern  # e.g. "Video unavailable"
 ```
 
 `OptionSpec` is declarative: key, label, type (`bool`, `select`, `text`, `int`), default, choices, help, `advanced` and `show_if`.
 - The UI renders the option controls from `GET /api/tools`. Essential options are inline; advanced ones are behind **More**.
-- The server validates submitted options against the same specs.
+- The server validates submitted options against the same specs (`Downloader.validate`).
 - A new tool is one class registered in `registry.py`, or a separate package exposing it under the `dlui.downloaders` entry-point group.
 
 ### 5.1 Automatic tool selection
@@ -156,7 +158,10 @@ The tool is resolved when a job is queued, stored with it, shown as a badge, and
 
 ## 6. Proxy profiles
 
-A profile is a **name** and a **URL** (`socks5h://`, `socks5://`, `http://` or `https://`, with optional credentials). The built-in **Direct** profile means no proxy, and any profile can be the default. Profiles are managed in Settings; **Test** fetches the exit IP through a profile and reports it with the latency.
+A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `https://`, with optional credentials), and a **color** and **icon** from fixed sets. The built-in **Direct** profile means no proxy, and any profile can be the default. Profiles are managed in Settings.
+
+- **Badges:** profiles are shown as white-on-color badges with their icon, on job cards and next to **Via**. Tools are black on pastel, so the route stands out more than the tool.
+- **Test** fetches `DLUI_PROXY_TEST_URL` through the profile and reports its status and latency, plus the exit IP, place and network. These come from [GeoJS](https://www.geojs.io) (`get.geojs.io/v1/ip/geo.json`, the default test URL); when the test URL is any other page, GeoJS is asked separately, through the same proxy.
 
 | Tool | With a profile | Direct |
 |---|---|---|
@@ -200,8 +205,8 @@ A profile is a **name** and a **URL** (`socks5h://`, `socks5://`, `http://` or `
 
 | Table | Contents |
 |---|---|
-| `jobs` | URL, requested and resolved tool, options (JSON), proxy profile, cookies file, status, title, progress, stats (JSON: bytes, speed, ETA, files, playlist item, stage), files (JSON), error, exit code, attempts, timestamps |
-| `proxies` | id, unique name, URL, timestamps |
+| `jobs` | URL, requested and resolved tool, options (JSON), proxy profile, cookies file, status, title, progress, stats (JSON: bytes, speed, ETA, files, playlist item, stage), files (JSON), error, exit code, attempts, `retry_at`, timestamps |
+| `proxies` | id, unique name, URL, color, icon, timestamps |
 | `settings` | key/value, e.g. `default_proxy` |
 | `sessions` | SHA-256 of the session id, created and expiry times, user agent |
 | `api_tokens` | id, name, SHA-256 of the token, display hint, created and last-used times |
@@ -219,6 +224,9 @@ A profile is a **name** and a **URL** (`socks5h://`, `socks5://`, `http://` or `
   - Reads stdout and stderr concurrently, splitting on `\n` and `\r`. Each line goes to the plugin's parser and, unless it is progress noise, to the job log (with credentials redacted).
 - **Updates:** at most two per second per job over SSE; progress is written to SQLite every five seconds, and the final state always.
 - **Cancel:** SIGTERM to the process group, then SIGKILL after 10 s. Partial files are kept so that a retry can resume.
+- **Automatic retries:** a failed job goes back in the queue after 1, 5 and 30 minutes (`retry_at`), then fails for good.
+  - Permanent errors fail at once: HTTP 400, 401, 404, 405, 410 and 451, plus each tool's own (`permanent_errors`), such as removed or private videos and unsupported URLs. HTTP 403 is retried, because sites also use it for rate limits and expired links.
+  - Idle workers sleep until the next retry is due; a manual retry resets the count.
 - **Pause and resume** apply to the whole queue.
 - **Storage guard:** the queue pauses itself, with the reason shown in the UI, when `/downloads` isn't writable or has less than `DLUI_MIN_FREE_GB` free.
 - **Shutdown:** running jobs are stopped and returned to the queue, to resume on the next start.
@@ -242,9 +250,9 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 | `POST /jobs/{id}/cancel`, `POST /jobs/{id}/retry` | retry accepts `tool`, `proxy` and `options` |
 | `DELETE /jobs/{id}`, `POST /jobs/clear` | remove one job, or all completed and cancelled ones |
 | `POST /queue/pause`, `POST /queue/resume` | |
-| `GET/POST /proxies`, `PUT/DELETE /proxies/{id}`, `POST /proxies/test` | proxy profiles (passwords masked) |
-| `PUT /settings` | e.g. `default_proxy` |
-| `GET /cookies` | cookie files in `/config/cookies` |
+| `GET/POST /proxies`, `PUT/DELETE /proxies/{id}` | proxy profiles (passwords masked) |
+| `POST /proxies/test` | status, latency, exit IP and location through a saved or unsaved profile |
+| `PUT /settings` | `default_proxy` |
 | `GET /events` | Server-Sent Events: a `state` snapshot first, then `job`, `job_removed`, `queue` and `proxies` |
 
 ---
@@ -255,12 +263,12 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 - **Layout:** two columns on desktop (form and queue), stacked on a phone.
 - **Add form:**
   - A URL box that grows with its content, with the detected tools shown as chips.
-  - A tool picker, a proxy picker (**Via**), and a cookies picker when cookie files exist.
+  - A tool picker, a proxy picker (**Via**, with the profile's colored icon), and a cookies picker when cookie files exist.
   - The essential options of the detected tools, with **More** for advanced ones.
 - **Queue:** one list, ordered running, queued, then finished (newest first).
-  - Each card shows progress, speed, ETA, file counts and errors.
+  - Each card shows the tool and profile badges, progress, speed, ETA, file counts, errors, and when a failed job will be retried.
   - Actions are always visible: cancel, retry (with another tool or proxy), log and remove.
-- **Settings:** proxy profiles, API tokens and tool versions.
+- **Settings:** proxy profiles (with color and icon pickers), API tokens and tool versions.
 - **Sign-in screen:** shown whenever the API answers 401; the event stream reconnects after signing in.
 
 ---
@@ -307,6 +315,7 @@ dl-ui/
 │   ├── api.py           REST API and SSE
 │   ├── auth.py          sessions, API tokens
 │   ├── config.py        settings (environment)
+│   ├── errors.py        errors reported to clients
 │   ├── db.py            SQLite and migrations
 │   ├── store.py         data access
 │   ├── queue.py         worker pool
@@ -331,8 +340,8 @@ dl-ui/
 
 ## 16. Testing
 
-- **Unit:** option validation, proxy URL handling, each tool's command line (including proxy and Direct), output parsers fed with real captured lines, automatic tool selection.
-- **API:** jobs, queue control, proxy profiles, request guards, sign-in, sessions, API tokens, throttling, and both reverse-proxy styles (also against a real uvicorn server).
+- **Unit:** option validation, proxy URL handling, geo-IP replies, each tool's command line (including proxy and Direct), output parsers fed with real captured lines, permanent-error classification, automatic tool selection.
+- **API:** jobs, automatic retries, queue control, proxy profiles, request guards, sign-in, sessions, API tokens, throttling, and both reverse-proxy styles (also against a real uvicorn server).
 - **Integration:** the real tools against a local file server, through a local SOCKS5 proxy that alone can resolve the test host. Also covers proxy credentials, cancellation and resuming after a restart.
 - **Container:** the smoke test described in §14.
 

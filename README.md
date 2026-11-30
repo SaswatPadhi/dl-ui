@@ -1,3 +1,5 @@
+<img src="src/dlui/web/icon.svg" width="88" align="right" alt="">
+
 # dl-ui
 
 [![CI](https://github.com/SaswatPadhi/dl-ui/actions/workflows/ci.yml/badge.svg)](https://github.com/SaswatPadhi/dl-ui/actions/workflows/ci.yml)
@@ -11,8 +13,10 @@ A small, self-hosted web UI that queues downloads for [yt-dlp], [gallery-dl] and
 
 - **Automatic tool selection.** Direct file links go to curl, video and audio sites to yt-dlp, and galleries to gallery-dl. The choice is made offline by each tool's own URL matchers, and you can always override it.
 - **Proxy profiles.** Save SOCKS5h, SOCKS5 or HTTP(S) proxies, including ones running on the Docker host, and choose one per download.
-  - **Test** shows the exit IP.
+  - Each profile has a color and an icon, so you can see at a glance which route a download takes.
+  - **Test** shows the exit IP and its location.
   - Proxy environment variables are ignored, so the chosen profile always decides the route.
+- **Automatic retries.** A failed download is queued again after 1, 5 and 30 minutes, unless the error is permanent, such as HTTP 404, a removed or private video, or an unsupported link.
 - **Few taps.** Essential options appear inline with sensible defaults; advanced ones are one tap away. The form remembers your last choices.
 - **Live queue.** Progress, speed and ETA stream over Server-Sent Events. You can cancel, retry with another tool or proxy, and read logs without leaving the page.
 - **Durable.** Jobs are stored in SQLite, and downloads interrupted by a restart resume automatically.
@@ -64,7 +68,7 @@ The image is built on [padhihomelab/alpine-base] for `linux/amd64` and `linux/ar
 | `DLUI_ALLOWED_HOSTS` | — | With `DLUI_AUTH=none` only: host names to accept besides IPs and local names (comma-separated, `*.example.com` allowed). |
 | `DLUI_MAX_CONCURRENT` | `2` | Number of downloads that run at the same time. |
 | `DLUI_MIN_FREE_GB` | `2` | Pause the queue when free space in `/downloads` drops below this. |
-| `DLUI_PROXY_TEST_URL` | `https://api.ipify.org` | Fetched by the **Test** button of a proxy profile. |
+| `DLUI_PROXY_TEST_URL` | [GeoJS] | Fetched through a profile by **Test**. Any URL works; the exit IP and location are then looked up with GeoJS. |
 | `DOCKER_UID` / `DOCKER_GID` | `12345` / `23456` | User and group that run dl-ui and own its files (see [padhihomelab/alpine-base]). |
 | `UMASK` | `022` | Permissions of new files. |
 | `TZ` | `UTC` | Time zone. |
@@ -105,13 +109,29 @@ location /dl-ui/ {
 }
 ```
 
+**Traefik**
+
+```yaml
+services:
+  dl-ui:
+    # … as in the quick start, plus:
+    environment:
+      DLUI_BASE_PATH: /dl-ui
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.dl-ui.rule: Host(`example.com`) && PathPrefix(`/dl-ui`)
+      traefik.http.services.dl-ui.loadbalancer.server.port: "8080"
+```
+
+No `StripPrefix` middleware is needed, though dl-ui works with one too.
+
 **Live updates.** These use Server-Sent Events. dl-ui sends `X-Accel-Buffering: no`, so nginx streams them without extra configuration.
 
 **Forwarded headers.** Client addresses and protocols are trusted from private networks by default, which covers reverse proxies running in Docker. They are used for sign-in throttling and secure cookies.
 
 ## Proxy profiles
 
-Add profiles under **Settings** (the gear icon), then choose one per download under **Via**. The default profile is pre-selected; **Direct** means no proxy.
+Add profiles under **Settings** (the gear icon), each with a color and an icon, then choose one per download under **Via**. The default profile is pre-selected; **Direct** means no proxy. **Test** fetches the exit IP and its location through a profile, from [GeoJS].
 
 - **Use `socks5h://host:port`** so that the proxy also resolves host names, and DNS lookups don't leak. `socks5://`, `http://` and `https://` proxies work too, with optional `user:password@` credentials.
 - **A proxy on the Docker host.** Add `extra_hosts: ["host.docker.internal:host-gateway"]` to the service and use `socks5h://host.docker.internal:1080`.
@@ -158,6 +178,7 @@ The design is described in [docs/PLAN.md](docs/PLAN.md); progress and ideas are 
 
 [curl]: https://curl.se
 [gallery-dl]: https://github.com/mikf/gallery-dl
+[GeoJS]: https://www.geojs.io
 [padhihomelab/alpine-base]: https://github.com/padhi-homelab/docker_alpine-base
 [uv]: https://docs.astral.sh/uv/
 [yt-dlp]: https://github.com/yt-dlp/yt-dlp

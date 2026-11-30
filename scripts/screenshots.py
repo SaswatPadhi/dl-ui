@@ -1,4 +1,4 @@
-"""Regenerate the README screenshots in docs/screenshots/.
+"""Regenerate the README screenshots (docs/screenshots/) and the touch icon.
 
 Runs dl-ui against the local test servers (no network access needed): a few
 finished downloads are seeded into the history, and two live downloads run
@@ -15,10 +15,8 @@ from __future__ import annotations
 
 import asyncio
 import os
-import socket
 import sys
 import tempfile
-import threading
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -26,108 +24,86 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-import uvicorn  # noqa: E402
-from playwright.sync_api import Page, sync_playwright  # noqa: E402
+from playwright.sync_api import Browser, Page, sync_playwright  # noqa: E402
 
 from dlui.app import create_app  # noqa: E402
 from dlui.config import Settings  # noqa: E402
 from dlui.db import Database  # noqa: E402
+from dlui.proxies import PROXY_ENV_VARS, ProxyProfile  # noqa: E402
 from dlui.store import Job, Store  # noqa: E402
-from tests.support.servers import FileServer, Socks5Proxy  # noqa: E402
+from tests.support.servers import FileServer, Socks5Proxy, serve_app  # noqa: E402
 
 OUT = ROOT / "docs" / "screenshots"
+WEB = ROOT / "src" / "dlui" / "web"
 PASSWORD = "demo-password"
 HOSTS = ("media.example.org", "releases.example.org", "ip.example.org")
 
 
-def ago(minutes: float) -> str:
-    return (datetime.now(UTC) - timedelta(minutes=minutes)).isoformat(timespec="seconds")
+def finished(minutes_ago: float, url: str, tool: str, **fields) -> Job:
+    """A finished download for the history shown in the queue (illustrative)."""
+    stamp = (datetime.now(UTC) - timedelta(minutes=minutes_ago)).isoformat(timespec="seconds")
+    fields = {"status": "completed", "attempts": 1, **fields}
+    if fields["status"] == "completed":
+        fields = {"progress": 100.0, "file_count": 1, **fields}
+    job_id = f"{int(minutes_ago):02d}{tool}"[:10]
+    return Job(job_id, url, "auto", tool, created_at=stamp, finished_at=stamp, **fields)
 
 
-def history() -> list[Job]:
-    """Finished downloads shown in the queue (illustrative)."""
-    return [
-        Job(
-            id="a1b2c3d4e5",
-            url="https://www.youtube.com/watch?v=eRsGyueVLvQ",
-            requested_tool="auto",
-            tool="ytdlp",
-            status="completed",
-            title="Sintel (2010) · Open Movie",
-            progress=100.0,
-            stats={"bytes_total": 1_311_528_000},
-            files=["youtube/Blender Studio/Sintel (2010) · Open Movie [eRsGyueVLvQ].mp4"],
-            file_count=1,
-            attempts=1,
-            created_at=ago(9),
-            finished_at=ago(6),
-        ),
-        Job(
-            id="b2c3d4e5f6",
-            url="https://www.instagram.com/p/C9xYz12AbCd/",
-            requested_tool="auto",
-            tool="gallerydl",
-            status="failed",
-            error="HttpError: '429 Too Many Requests' for 'https://www.instagram.com/api/v1/media/…'",
-            exit_code=4,
-            attempts=1,
-            created_at=ago(14),
-            finished_at=ago(13),
-        ),
-        Job(
-            id="c3d4e5f6a7",
-            url="https://www.flickr.com/photos/nasa2explore/albums/72157719264386711",
-            requested_tool="auto",
-            tool="gallerydl",
-            proxy_id="vps-frankfurt",
-            status="completed",
-            title="flickr/NASA Johnson",
-            progress=100.0,
-            stats={"files_done": 48, "files_skipped": 0},
-            files=["flickr/NASA Johnson/53642315011_1f0c0b2d4a_o.jpg"],
-            file_count=48,
-            attempts=1,
-            created_at=ago(31),
-            finished_at=ago(27),
-        ),
-        Job(
-            id="d4e5f6a7b8",
-            url="https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-13.2.0-amd64-netinst.iso",
-            requested_tool="auto",
-            tool="curl",
-            status="completed",
-            title="debian-13.2.0-amd64-netinst.iso",
-            progress=100.0,
-            stats={"bytes_total": 790_626_304},
-            files=["cdimage.debian.org/debian-13.2.0-amd64-netinst.iso"],
-            file_count=1,
-            attempts=1,
-            created_at=ago(52),
-            finished_at=ago(44),
-        ),
-    ]
+HISTORY = [
+    finished(
+        6,
+        "https://www.youtube.com/watch?v=eRsGyueVLvQ",
+        "ytdlp",
+        title="Sintel (2010) · Open Movie",
+        stats={"bytes_total": 1_311_528_000},
+        files=["youtube/Blender Studio/Sintel (2010) · Open Movie [eRsGyueVLvQ].mp4"],
+    ),
+    finished(
+        13,
+        "https://www.instagram.com/p/C9xYz12AbCd/",
+        "gallerydl",
+        status="failed",
+        proxy_id="vps-frankfurt",
+        attempts=4,
+        error="HttpError: '429 Too Many Requests' for 'https://www.instagram.com/api/v1/media/…'",
+    ),
+    finished(
+        27,
+        "https://www.flickr.com/photos/nasa2explore/albums/72157719264386711",
+        "gallerydl",
+        proxy_id="vps-frankfurt",
+        title="flickr/NASA Johnson",
+        stats={"files_done": 48},
+        files=["flickr/NASA Johnson/53642315011_1f0c0b2d4a_o.jpg"],
+        file_count=48,
+    ),
+    finished(
+        44,
+        "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-13.2.0-amd64-netinst.iso",
+        "curl",
+        title="debian-13.2.0-amd64-netinst.iso",
+        stats={"bytes_total": 790_626_304},
+        files=["cdimage.debian.org/debian-13.2.0-amd64-netinst.iso"],
+    ),
+]
 
 
 async def seed(settings: Settings, proxy_port: int) -> None:
     db = Database(settings.db_path)
     await db.connect()
     store = Store(db)
-    await store.add_proxy("Home SSH", f"socks5h://127.0.0.1:{proxy_port}")
-    await store.add_proxy("VPS (Frankfurt)", "socks5h://alice:secret@vps.example.net:1080")
+    url = f"socks5h://127.0.0.1:{proxy_port}"
+    await store.add_proxy(ProxyProfile("", "Home SSH", url, "teal", "house-door"))
+    vps = "socks5h://alice:secret@vps.example.net:1080"
+    await store.add_proxy(ProxyProfile("", "VPS (Frankfurt)", vps, "violet", "cloud"))
     await store.set_setting("default_proxy", "home-ssh")
-    for job in history():
+    for job in HISTORY:
         await store.add_job(job)
     await db.close()
 
 
-def free_socket() -> socket.socket:
-    sock = socket.socket()
-    sock.bind(("127.0.0.1", 0))
-    return sock
-
-
-def proxy_on_1080() -> Socks5Proxy:
-    """A local SOCKS5 proxy, on port 1080 when available (as a real one would be)."""
+def local_proxy() -> Socks5Proxy:
+    """A SOCKS5 proxy on port 1080 when available, as a real one would be."""
     try:
         return Socks5Proxy(port=1080, hosts=HOSTS)
     except OSError:
@@ -150,64 +126,60 @@ def sign_in(page: Page, base: str) -> None:
     page.wait_for_selector("#conn.ok")
 
 
+def touch_icon(browser: Browser) -> None:
+    """A 180 px PNG of the icon, full-bleed (iOS rounds the corners itself)."""
+    svg = (WEB / "icon.svg").read_text().replace('rx="16"', 'rx="0"')
+    page = browser.new_page(viewport={"width": 180, "height": 180})
+    page.set_content(f"<body style='margin:0'><div style='width:180px;height:180px'>{svg}</div>")
+    page.screenshot(path=WEB / "icon-180.png", omit_background=True)
+
+
 def main() -> None:
-    for name in (
-        "HTTP_PROXY",
-        "HTTPS_PROXY",
-        "ALL_PROXY",
-        "http_proxy",
-        "https_proxy",
-        "all_proxy",
-    ):
-        os.environ.pop(name, None)
+    for name in [k for k in os.environ if k.lower() in PROXY_ENV_VARS]:
+        del os.environ[name]
     OUT.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix="dlui-screenshots-"))
 
-    with FileServer() as files, proxy_on_1080() as proxy:
+    with FileServer() as files, local_proxy() as proxy:
         settings = Settings(
             config_dir=tmp / "config",
             download_dir=tmp / "downloads",
             password=PASSWORD,
-            max_concurrent=2,
             min_free_gb=0,
             proxy_test_url=files.url("/ip", host="ip.example.org"),
         )
         settings.ensure_dirs()
         asyncio.run(seed(settings, proxy.port))
 
-        sock = free_socket()
-        server = uvicorn.Server(uvicorn.Config(create_app(settings), log_level="warning"))
-        threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True).start()
-        wait_for(lambda: server.started)
-        base = f"http://127.0.0.1:{sock.getsockname()[1]}/"
+        with serve_app(create_app(settings)) as port, sync_playwright() as pw:
+            base = f"http://127.0.0.1:{port}/"
+            channel = os.environ.get("DLUI_SCREENSHOT_CHANNEL", "chrome")
+            browser = pw.chromium.launch(channel=channel)
+            touch_icon(browser)
 
-        with sync_playwright() as pw:
-            browser = pw.chromium.launch(
-                channel=os.environ.get("DLUI_SCREENSHOT_CHANNEL", "chrome")
-            )
             desktop = browser.new_context(
                 viewport={"width": 1280, "height": 800}, device_scale_factor=2
             )
             page = desktop.new_page()
             sign_in(page, base)
 
-            # Live downloads through the "Home SSH" profile, plus one waiting in line.
+            # Live downloads through "Home SSH", and one waiting in line.
             def queue(body: dict) -> None:
-                page.request.post(f"{base}api/jobs", data=body).json()
+                page.request.post(f"{base}api/jobs", data=body)
 
-            video = files.url(
-                "/files/Big%20Buck%20Bunny.mp4?size=276000000&rate=9500000", host=HOSTS[0]
+            video = "/files/Big%20Buck%20Bunny.mp4?size=276000000&rate=9500000"
+            image = "/files/alpine-standard-3.24.4-x86_64.iso?size=231000000&rate=7800000"
+            queue(
+                {
+                    "url": files.url(video, host=HOSTS[0]),
+                    "tool": "ytdlp",
+                    "options": {"embed": False},
+                }
             )
-            image = files.url(
-                "/files/alpine-standard-3.24.4-x86_64.iso?size=231000000&rate=7800000",
-                host=HOSTS[1],
-            )
-            queue({"url": video, "tool": "ytdlp", "options": {"embed": False}})
-            queue({"url": image})
+            queue({"url": files.url(image, host=HOSTS[1])})
             queue({"url": "https://vimeo.com/76979871", "proxy": "direct"})
             page.request.post(f"{base}api/auth/tokens", data={"name": "iOS Shortcut"})
 
-            page.locator("#urls").press_sequentially(" ")  # focus the box like a user would
             page.fill(
                 "#urls",
                 "https://www.youtube.com/watch?v=YE7VzlLtp-4\n"
@@ -223,9 +195,12 @@ def main() -> None:
 
             wait_for(lambda: len(progress()) == 2 and min(progress()) > 30)
             page.evaluate("document.activeElement.blur()")
-            page.screenshot(path=OUT / "overview.png")
+            # Crop to the content, so there is no empty band under it.
+            height = page.evaluate("document.querySelector('main').getBoundingClientRect().bottom")
+            clip = {"x": 0, "y": 0, "width": 1280, "height": height}
+            page.screenshot(path=OUT / "overview.png", clip=clip, full_page=True)
 
-            page.set_viewport_size({"width": 1280, "height": 1300})
+            page.set_viewport_size({"width": 1280, "height": 1400})
             page.click("[data-bs-target='#settings-modal']")
             page.wait_for_selector("#settings-modal.show")
             page.click("[data-id='home-ssh'] [data-act='test']")
@@ -244,10 +219,12 @@ def main() -> None:
             mobile.wait_for_timeout(1500)
             mobile.screenshot(path=OUT / "mobile.png")
             browser.close()
-        server.should_exit = True
 
-    for name in ("overview.png", "settings.png", "mobile.png"):
-        print(OUT / name)
+    for path in (
+        *(OUT / n for n in ("overview.png", "settings.png", "mobile.png")),
+        WEB / "icon-180.png",
+    ):
+        print(path)
 
 
 if __name__ == "__main__":
