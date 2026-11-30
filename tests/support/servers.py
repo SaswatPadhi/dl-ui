@@ -1,14 +1,14 @@
 """Local test servers: a file server and a SOCKS5 proxy.
 
 They let the integration tests run the real yt-dlp, gallery-dl and curl
-binaries without touching the internet:
+binaries without network access:
 
-* ``FileServer`` serves generated files (with Range support and optional
-  throttling, so the tools print progress).
-* ``Socks5Proxy`` is a small SOCKS5 server that resolves a fake hostname
+* ``FileServer`` serves generated files, with Range support and optional
+  throttling so that the tools report progress.
+* ``Socks5Proxy`` is a small SOCKS5 server that resolves a fake host name
   (``media.test``) itself. A tool can only reach ``http://media.test:<port>``
-  by sending the hostname to the proxy, which proves it used the proxy and did
-  not resolve DNS locally (i.e. ``socks5h`` semantics, no DNS leak).
+  by passing the host name to the proxy, which shows that it used the proxy
+  and did not resolve the name locally (``socks5h`` semantics, no DNS leak).
 """
 
 from __future__ import annotations
@@ -21,10 +21,12 @@ import socketserver
 import struct
 import threading
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass, field
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 FAKE_HOST = "media.test"
+TEST_IP = "203.0.113.7"  # TEST-NET-3, reserved for documentation
 
 _SIGNATURES = {
     ".jpg": b"\xff\xd8\xff\xe0\x00\x10JFIF\x00",
@@ -36,24 +38,42 @@ _TYPES = {
     ".png": "image/png",
     ".mp4": "video/mp4",
     ".zip": "application/zip",
+    ".iso": "application/octet-stream",
     ".bin": "application/octet-stream",
 }
+_PATTERN = bytes((i * 31 + 7) % 251 for i in range(251))  # repeats every 251 bytes
+
+
+def _extension(name: str) -> str:
+    return name[name.rfind(".") :].lower() if "." in name else ""
+
+
+def _payload_range(name: str, start: int, length: int) -> bytes:
+    """Bytes ``start`` to ``start + length`` of the generated file ``name``."""
+    head = _SIGNATURES.get(_extension(name), b"")
+    out = bytearray()
+    if start < len(head):
+        out += head[start : start + length]
+    offset = max(0, start - len(head))
+    remaining = length - len(out)
+    if remaining > 0:
+        first = offset % len(_PATTERN)
+        repeats = (first + remaining) // len(_PATTERN) + 1
+        out += (_PATTERN * repeats)[first : first + remaining]
+    return bytes(out)
 
 
 def make_payload(name: str, size: int) -> bytes:
-    """Deterministic file content, starting with a plausible magic number."""
-    ext = name[name.rfind(".") :] if "." in name else ""
-    head = _SIGNATURES.get(ext, b"")
-    body = bytes((i * 31 + 7) % 251 for i in range(max(0, size - len(head))))
-    return (head + body)[:size]
+    """Deterministic file content that starts with a plausible magic number."""
+    return _payload_range(name, 0, size)
 
 
 class _FileHandler(http.server.BaseHTTPRequestHandler):
     server: _FileHTTPServer
     protocol_version = "HTTP/1.1"
 
-    def log_message(self, format: str, *args: object) -> None:  # silence
-        pass
+    def log_message(self, format: str, *args: object) -> None:
+        """Suppress per-request logging."""
 
     def do_HEAD(self) -> None:
         self._serve(head=True)
@@ -65,57 +85,61 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
         parts = urlsplit(self.path)
         query = parse_qs(parts.query)
         self.server.requests.append((self.command, self.path, dict(self.headers)))
-        if parts.path == "/ip":  # like api.ipify.org
-            body = b"203.0.113.7"
-            self.send_response(200)
-            self.send_header("Content-Type", "text/plain")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            if not head:
-                self.wfile.write(body)
+        if parts.path == "/ip":  # behaves like api.ipify.org
+            self._send_bytes(TEST_IP.encode(), "text/plain", head)
             return
-        m = re.fullmatch(r"/(files|cd)/([\w.\-]+)", parts.path)
-        if not m:
+        match = re.fullmatch(r"/(files|cd)/([^/]+)", parts.path)
+        if not match:
             self.send_error(404)
             return
-        kind, name = m.groups()
+        kind, name = match[1], unquote(match[2])
         size = int(query.get("size", ["65536"])[0])
-        rate = int(query.get("rate", ["0"])[0])  # bytes/second, 0 = unthrottled
-        data = make_payload(name, size)
-        ext = name[name.rfind(".") :] if "." in name else ""
+        rate = int(query.get("rate", ["0"])[0])  # bytes per second; 0 = unthrottled
 
-        start = 0
-        status = 200
-        rng = self.headers.get("Range")
-        if rng and (rm := re.fullmatch(r"bytes=(\d+)-(\d*)", rng.strip())):
-            start = int(rm.group(1))
-            end = int(rm.group(2)) if rm.group(2) else size - 1
+        start, end, status = 0, size - 1, 200
+        requested = self.headers.get("Range")
+        if requested and (rm := re.fullmatch(r"bytes=(\d+)-(\d*)", requested.strip())):
+            start = int(rm[1])
+            end = min(int(rm[2]), size - 1) if rm[2] else size - 1
             if start >= size:
                 self.send_response(416)
                 self.send_header("Content-Range", f"bytes */{size}")
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
-            data = data[start : end + 1]
             status = 206
 
         self.send_response(status)
-        self.send_header("Content-Type", _TYPES.get(ext, "application/octet-stream"))
-        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Type", _TYPES.get(_extension(name), "application/octet-stream"))
+        self.send_header("Content-Length", str(end - start + 1))
         self.send_header("Accept-Ranges", "bytes")
         if status == 206:
-            self.send_header("Content-Range", f"bytes {start}-{start + len(data) - 1}/{size}")
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         if kind == "cd":
             self.send_header("Content-Disposition", f'attachment; filename="served-{name}"')
         self.end_headers()
         if head:
             return
-        chunk = 8192
         with contextlib.suppress(BrokenPipeError, ConnectionResetError):
-            for i in range(0, len(data), chunk):
-                self.wfile.write(data[i : i + chunk])
-                if rate:
-                    time.sleep(chunk / rate)
+            for chunk in self._chunks(name, start, end, rate):
+                self.wfile.write(chunk)
+
+    @staticmethod
+    def _chunks(name: str, start: int, end: int, rate: int) -> Iterator[bytes]:
+        step = 64 * 1024
+        for offset in range(start, end + 1, step):
+            length = min(step, end + 1 - offset)
+            yield _payload_range(name, offset, length)
+            if rate:
+                time.sleep(length / rate)
+
+    def _send_bytes(self, body: bytes, content_type: str, head: bool) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if not head:
+            self.wfile.write(body)
 
 
 class _FileHTTPServer(http.server.ThreadingHTTPServer):
@@ -221,7 +245,7 @@ class _Socks5Handler(socketserver.BaseRequestHandler):
                 return
             target = state.hosts.get(host, host)
             if target not in ("127.0.0.1", "::1", "localhost"):
-                # never let tests reach the real network
+                # Never let tests reach the real network.
                 client.sendall(b"\x05\x02\x00\x01" + b"\x00" * 6)
                 return
             try:
@@ -250,12 +274,22 @@ class _Socks5Server(socketserver.ThreadingTCPServer):
 
 
 class Socks5Proxy:
-    """SOCKS5 proxy on 127.0.0.1 that maps ``media.test`` to 127.0.0.1."""
+    """SOCKS5 proxy on 127.0.0.1 that resolves ``media.test`` to 127.0.0.1.
 
-    def __init__(self, username: str | None = None, password: str | None = None) -> None:
-        self._srv = _Socks5Server(("127.0.0.1", 0), _Socks5Handler)
+    ``hosts`` adds more fake host names that only the proxy can resolve.
+    """
+
+    def __init__(
+        self,
+        username: str | None = None,
+        password: str | None = None,
+        port: int = 0,
+        hosts: tuple[str, ...] = (),
+    ) -> None:
+        self._srv = _Socks5Server(("127.0.0.1", port), _Socks5Handler)
+        names = (FAKE_HOST, "localhost", *hosts)
         self._srv.state = _ProxyState(
-            hosts={FAKE_HOST: "127.0.0.1", "localhost": "127.0.0.1"},
+            hosts=dict.fromkeys(names, "127.0.0.1"),
             username=username,
             password=password,
         )

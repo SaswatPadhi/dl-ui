@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from dlui.app import create_app
 from tests.conftest import wait_job
-from tests.support.servers import FAKE_HOST, Socks5Proxy, make_payload
+from tests.support.servers import FAKE_HOST, TEST_IP, Socks5Proxy, make_payload
 
 pytestmark = pytest.mark.integration
 
@@ -87,7 +87,7 @@ def test_proxy_test_endpoint(client, file_server, socks_proxy, settings):
     ok = client.post("/api/proxies/test", json={"id": proxy_id}).json()
     assert ok["ok"] is True, ok
     assert ok["http_code"] == 200
-    assert ok["ip"] == "203.0.113.7"
+    assert ok["ip"] == TEST_IP
     # media.test only exists behind the proxy, so a direct test must fail
     direct = client.post("/api/proxies/test", json={"id": "direct"}).json()
     assert direct["ok"] is False
