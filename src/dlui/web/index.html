@@ -1,6 +1,168 @@
 <!doctype html>
-<html lang="en">
-<meta charset="utf-8">
-<title>dl-ui</title>
-<p>dl-ui API is running. The web UI arrives in M2; see <a href="/docs">/docs</a>.</p>
+<html lang="en" data-bs-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>dl-ui</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="vendor/bootstrap/bootstrap.min.css">
+  <link rel="stylesheet" href="vendor/bootstrap-icons/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="css/app.css">
+  <script src="js/theme.js"></script>
+</head>
+<body>
+  <nav class="navbar border-bottom bg-body-tertiary py-1">
+    <div class="container-xxl gap-2">
+      <span class="navbar-brand fw-semibold d-flex align-items-center gap-2 me-auto">
+        <i class="bi bi-cloud-arrow-down-fill text-primary"></i> dl-ui
+        <span id="conn" class="conn-dot" title="Connecting…"></span>
+      </span>
+      <button id="theme-btn" class="btn btn-sm btn-outline-secondary" type="button" title="Theme"><i class="bi bi-circle-half"></i></button>
+      <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#settings-modal" title="Settings: proxy profiles, tools"><i class="bi bi-gear"></i></button>
+    </div>
+  </nav>
+
+  <main class="container-xxl py-3">
+    <div class="row g-3">
+      <section class="col-lg-5">
+        <form id="add-form" class="card shadow-sm sticky-lg-top add-card" autocomplete="off" novalidate>
+          <div class="card-body p-2 p-sm-3 vstack gap-2">
+            <div class="position-relative">
+              <textarea id="urls" class="form-control font-monospace urls" rows="3" spellcheck="false"
+                placeholder="Paste links, one per line" aria-label="URLs"></textarea>
+              <button id="paste-btn" type="button" class="btn btn-sm btn-link paste-btn d-none" title="Paste from clipboard"><i class="bi bi-clipboard"></i></button>
+            </div>
+            <div id="detected" class="small text-body-secondary d-flex flex-wrap gap-1 align-items-center"></div>
+
+            <div class="d-flex flex-wrap gap-2 align-items-end">
+              <div>
+                <div class="form-label small text-body-secondary mb-0">Tool</div>
+                <div id="tool-picker" class="btn-group btn-group-sm" role="group" aria-label="Tool"></div>
+              </div>
+              <div class="opt">
+                <label for="proxy-select" class="form-label small text-body-secondary mb-0">Via</label>
+                <select id="proxy-select" class="form-select form-select-sm"></select>
+              </div>
+              <div class="opt d-none" id="cookies-wrap">
+                <label for="cookies-select" class="form-label small text-body-secondary mb-0">Cookies</label>
+                <select id="cookies-select" class="form-select form-select-sm"></select>
+              </div>
+            </div>
+
+            <div id="tool-options" class="vstack gap-2"></div>
+
+            <button id="queue-btn" class="btn btn-primary" type="submit">
+              <i class="bi bi-download"></i> <span>Queue</span>
+              <span class="kbd-hint d-none d-md-inline small opacity-75 ms-1">Ctrl+Enter</span>
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <section class="col-lg-7">
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+          <h2 class="h6 mb-0">Queue</h2>
+          <span id="queue-counts" class="small text-body-secondary"></span>
+          <div class="ms-auto d-flex gap-2">
+            <button id="pause-btn" class="btn btn-sm btn-outline-secondary" type="button"></button>
+            <button id="clear-btn" class="btn btn-sm btn-outline-secondary" type="button" title="Remove completed and cancelled jobs"><i class="bi bi-check2-all"></i> Clear done</button>
+          </div>
+        </div>
+        <div id="paused-banner" class="alert alert-warning py-2 small d-none" role="status"></div>
+        <div id="jobs" class="list-group shadow-sm"></div>
+        <div id="empty" class="text-center text-body-secondary small py-5 d-none">
+          <i class="bi bi-inbox fs-3 d-block mb-1"></i>Nothing here yet. Paste a link to get started.
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- Log viewer -->
+  <div class="modal fade" id="log-modal" tabindex="-1" aria-labelledby="log-title" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-fullscreen-md-down modal-dialog-scrollable">
+      <div class="modal-content">
+        <div class="modal-header py-2">
+          <h2 class="modal-title h6 text-truncate" id="log-title">Log</h2>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body p-0">
+          <pre id="log-text" class="log-text m-0 p-3"></pre>
+        </div>
+        <div class="modal-footer py-2">
+          <span id="log-live" class="small text-body-secondary me-auto"></span>
+          <button id="log-copy" type="button" class="btn btn-sm btn-outline-secondary"><i class="bi bi-clipboard"></i> Copy</button>
+          <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings: proxy profiles, tools -->
+  <div class="modal fade" id="settings-modal" tabindex="-1" aria-labelledby="settings-title" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-fullscreen-sm-down modal-dialog-scrollable">
+      <div class="modal-content">
+        <div class="modal-header py-2">
+          <h2 class="modal-title h6" id="settings-title"><i class="bi bi-gear"></i> Settings</h2>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body vstack gap-3">
+          <section>
+            <h3 class="h6">Proxy profiles</h3>
+            <p class="small text-body-secondary mb-2">The selected default is pre-picked in <b>Via</b>. <b>Test</b> fetches your exit IP through the profile.</p>
+            <div id="proxy-list" class="list-group mb-3"></div>
+
+            <form id="proxy-form" class="card card-body p-2 vstack gap-2" autocomplete="off" novalidate>
+              <div class="d-flex align-items-center">
+                <span id="proxy-form-title" class="small fw-semibold">Add a profile</span>
+                <button id="proxy-cancel-edit" type="button" class="btn btn-sm btn-link ms-auto d-none">Cancel edit</button>
+              </div>
+              <div class="row g-2">
+                <div class="col-sm-4">
+                  <input id="proxy-name" class="form-control form-control-sm" placeholder="Name, e.g. Home SSH" maxlength="60" aria-label="Profile name">
+                </div>
+                <div class="col-sm-8">
+                  <input id="proxy-url" class="form-control form-control-sm font-monospace" placeholder="socks5h://host.docker.internal:1080" aria-label="Proxy URL">
+                </div>
+              </div>
+              <div class="d-flex flex-wrap gap-2 align-items-center">
+                <div class="form-check mb-0">
+                  <input id="proxy-default" class="form-check-input" type="checkbox">
+                  <label for="proxy-default" class="form-check-label small">Make default</label>
+                </div>
+                <span id="proxy-form-result" class="small"></span>
+                <button id="proxy-form-test" type="button" class="btn btn-sm btn-outline-secondary ms-auto">Test</button>
+                <button type="submit" class="btn btn-sm btn-primary" id="proxy-save">Save</button>
+              </div>
+              <details class="small text-body-secondary">
+                <summary>Tips: socks5h, proxies on the Docker host</summary>
+                <ul class="mb-0 mt-1 ps-3">
+                  <li><code>socks5h://</code> lets the proxy resolve hostnames, so DNS doesn't leak. <code>socks5://</code> resolves locally first. HTTP(S) proxies work too.</li>
+                  <li>Credentials go in the URL: <code>socks5h://user:pass@host:1080</code>. Passwords are never shown again.</li>
+                  <li>A proxy on the Docker host: <code>socks5h://host.docker.internal:1080</code>. It must listen on the Docker bridge (e.g. <code>ssh -D 172.17.0.1:1080 …</code>), not only on 127.0.0.1.</li>
+                  <li>Or run the container with <code>network_mode: host</code> and use <code>127.0.0.1</code>.</li>
+                </ul>
+              </details>
+            </form>
+          </section>
+
+          <section>
+            <h3 class="h6">Tools</h3>
+            <div id="tool-list" class="list-group list-group-flush small"></div>
+          </section>
+
+          <section class="small text-body-secondary">
+            dl-ui <span id="app-version"></span> · <a href="docs" target="_blank" rel="noopener">API docs</a> ·
+            <a href="https://github.com/SaswatPadhi/dl-ui" target="_blank" rel="noopener">GitHub</a>
+          </section>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-container position-fixed bottom-0 end-0 p-3" id="toasts"></div>
+
+  <script src="vendor/bootstrap/bootstrap.bundle.min.js"></script>
+  <script type="module" src="js/main.js"></script>
+</body>
 </html>

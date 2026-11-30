@@ -151,8 +151,10 @@ async def proxies_payload(svc: Services) -> dict[str, Any]:
 
 
 def tools_payload(svc: Services) -> list[dict[str, Any]]:
+    versions = svc.registry.versions
     return [
-        {**d.describe(), "version": svc.registry.versions.get(d.id)} for d in svc.registry.all()
+        {**d.describe(), "version": versions.get(d.id), "checked": d.id in versions}
+        for d in svc.registry.all()
     ]
 
 
@@ -256,6 +258,9 @@ async def create_jobs(body: JobCreate, svc: Svc) -> list[dict[str, Any]]:
             jobs.append(svc.manager.make_job(url, tool, downloader, raw, proxy_id, cookies))
         except OptionError as exc:
             raise HTTPException(422, f"{downloader.name}: {exc}") from None
+    named = [j for j in jobs if j.tool == "curl" and j.options.get("filename")]
+    if len(named) > 1:
+        raise HTTPException(422, "A curl filename can only be used with a single link")
     await svc.manager.add_jobs(jobs)
     return [svc.manager.job_api(j) for j in jobs]
 

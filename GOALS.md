@@ -35,13 +35,13 @@ A living checklist. Claude ticks items off as they land on `main`. Anyone can ad
 - [x] Integration tests: every tool through a local SOCKS5 proxy (remote DNS, auth)
 
 ### M2 · Web UI
-- [ ] Dense single page: form and queue side by side on desktop, stacked on a phone
-- [ ] Live detected-tool chips; essential options inline with defaults; advanced behind one tap
-- [ ] Remember last choices (tool, proxy, options)
-- [ ] Live queue via SSE: progress, cancel, retry (with another tool/proxy), remove, clear finished
-- [ ] Log viewer
-- [ ] Settings: proxy profiles (add/edit/delete/default/test) and tool versions
-- [ ] Light/dark/auto theme
+- [x] Dense single page: form and queue side by side on desktop, stacked on a phone
+- [x] Live detected-tool chips; essential options inline with defaults (shown for the detected tools); advanced behind one tap
+- [x] Remember last choices (tool, proxy, options)
+- [x] Live queue via SSE: progress, cancel, retry (with another tool/proxy), remove, clear finished
+- [x] Log viewer
+- [x] Settings: proxy profiles (add/edit/delete/default/test) and tool versions
+- [x] Light/dark/auto theme
 
 ### M3 · Docker
 - [ ] Multi-stage Dockerfile: Python 3.14, Deno, ffmpeg, curl, tini

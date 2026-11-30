@@ -82,11 +82,12 @@ def test_direct_ignores_proxy_environment(client, settings, file_server, monkeyp
 
 
 def test_proxy_test_endpoint(client, file_server, socks_proxy, settings):
-    settings.proxy_test_url = file_server.url("/files/ip.txt?size=12", host=FAKE_HOST)
+    settings.proxy_test_url = file_server.url("/ip", host=FAKE_HOST)
     proxy_id = add_proxy(client, socks_proxy)
     ok = client.post("/api/proxies/test", json={"id": proxy_id}).json()
     assert ok["ok"] is True, ok
     assert ok["http_code"] == 200
+    assert ok["ip"] == "203.0.113.7"
     # media.test only exists behind the proxy, so a direct test must fail
     direct = client.post("/api/proxies/test", json={"id": "direct"}).json()
     assert direct["ok"] is False

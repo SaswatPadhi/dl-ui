@@ -211,6 +211,12 @@ def test_ytdlp_progress_parsing(tmp_path):
     assert state.stats["stage"] == "merging"
     assert YT.parse_line("ERROR: [youtube] abc: Video unavailable", "err", state, c) is None
     assert state.errors[-1] == "[youtube] abc: Video unavailable"
+    noisy = (
+        "ERROR: [x] y: Unable to download; please report this issue on "
+        "https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the template."
+    )
+    YT.parse_line(noisy, "err", state, c)
+    assert state.errors[-1] == "[x] y: Unable to download"
 
 
 def test_ytdlp_finish_reads_files(tmp_path):
@@ -234,6 +240,9 @@ def test_gallerydl_parsing(tmp_path):
     assert not outcome.ok
     assert outcome.error == "404 Not Found"
     assert GDL.finish(64, JobState(), c).error == "Unsupported URL"
+    single = JobState()
+    GDL.parse_line(f"{root}/directlink/example.com_a.jpg", "out", single, c)
+    assert single.title == "example.com_a.jpg"
 
 
 def test_curl_parsing(tmp_path):

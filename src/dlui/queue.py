@@ -370,15 +370,18 @@ class JobManager:
 
         with log_path.open("a", encoding="utf-8", buffering=1) as log_file:
             via = ctx.proxy.name if ctx.proxy else "Direct"
+            command = shlex.join(arg.replace("\n", "\\n") for arg in argv)
             log_file.write(
                 f"\n=== attempt {job.attempts} · {now()} · {downloader.name} · via {via}\n"
-                f"$ {redact(shlex.join(argv))}\n"
+                f"$ {redact(command)}\n"
             )
 
             async def on_line(line: str, stream: str) -> None:
                 nonlocal last_emit, last_save
-                quiet = downloader.parse_line(line, stream, state, ctx)
-                if not quiet:
+                verdict = downloader.parse_line(line, stream, state, ctx)
+                if isinstance(verdict, str):
+                    log_file.write(redact(verdict) + "\n")
+                elif not verdict:
                     log_file.write(redact(line) + "\n")
                 if not state.dirty:
                     return

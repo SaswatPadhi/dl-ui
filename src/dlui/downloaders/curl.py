@@ -97,6 +97,10 @@ class Curl(Downloader):
     def score(self, url: str) -> int:
         return 100 if is_direct_file_url(url) else 1
 
+    def parse_version(self, first_line: str) -> str:
+        parts = first_line.split()  # "curl 8.14.1 (x86_64-pc-linux-gnu) libcurl/..."
+        return parts[1] if len(parts) > 1 else first_line
+
     def output_name(self, url: str, options: dict[str, Any]) -> str | None:
         """The filename we pick up front, or None to let the server name it.
 
@@ -160,21 +164,26 @@ class Curl(Downloader):
         argv += ["--", url]
         return argv
 
-    def parse_line(self, line: str, stream: str, state: JobState, ctx: RunContext) -> bool | None:
+    def parse_line(
+        self, line: str, stream: str, state: JobState, ctx: RunContext
+    ) -> bool | str | None:
         if stream == "out" and line.startswith(_RESULT):
             try:
                 info = json.loads(line[len(_RESULT) :])
             except ValueError:
                 return True
             path = info.get("filename_effective")
+            code = info.get("http_code")
+            state.update(http_code=code)
             if path and info.get("exitcode", 0) == 0:
                 # curl reports -J names relative to --output-dir
                 if not os.path.isabs(path):
                     path = str(ctx.download_dir / host_folder(ctx.url) / path)
                 state.add_file(path)
                 state.set_title(os.path.basename(path))
-            state.update(http_code=info.get("http_code"))
-            return True
+                size = info.get("size_download", 0)
+                return f"[curl] saved {path} · HTTP {code} · {size} bytes this attempt"
+            return f"[curl] HTTP {code}"
         if stream != "err":
             return None
         if match := _METER.match(line):

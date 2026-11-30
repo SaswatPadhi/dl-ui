@@ -1,0 +1,45 @@
+/* dl-ui: small tweaks on top of Bootstrap 5.3 */
+
+.add-card { top: 1rem; z-index: 10; }
+
+.urls { resize: vertical; min-height: 4.5rem; font-size: .85rem; }
+.paste-btn { position: absolute; top: .15rem; right: .25rem; }
+
+.opt .form-select, .opt .form-control { min-width: 6.5rem; }
+.opt.wide { flex: 1 1 14rem; }
+.opt.narrow .form-control { width: 8rem; min-width: 0; }
+.opt .form-check { min-height: 0; }
+
+.tool-group { border-left: 3px solid var(--tool-color, var(--bs-border-color)); padding-left: .6rem; transition: opacity .15s; }
+.tool-group .group-head { line-height: 1.2; }
+.tool-group[data-tool="ytdlp"] { --tool-color: var(--bs-danger); }
+.tool-group[data-tool="gallerydl"] { --tool-color: var(--bs-success); }
+.tool-group[data-tool="curl"] { --tool-color: var(--bs-info); }
+
+.tool-chip { font-weight: 500; }
+.chip-ytdlp { background: var(--bs-danger-bg-subtle); color: var(--bs-danger-text-emphasis); }
+.chip-gallerydl { background: var(--bs-success-bg-subtle); color: var(--bs-success-text-emphasis); }
+.chip-curl { background: var(--bs-info-bg-subtle); color: var(--bs-info-text-emphasis); }
+.chip-other { background: var(--bs-secondary-bg-subtle); color: var(--bs-secondary-text-emphasis); }
+
+.conn-dot { width: .5rem; height: .5rem; border-radius: 50%; background: var(--bs-secondary); display: inline-block; }
+.conn-dot.ok { background: var(--bs-success); }
+.conn-dot.bad { background: var(--bs-danger); }
+
+.job { padding: .45rem .6rem; }
+.job .status-icon { font-size: 1.05rem; line-height: 1.4; width: 1.1rem; text-align: center; }
+.job .title { font-weight: 500; color: inherit; text-decoration: none; }
+.job .title:hover { text-decoration: underline; }
+.job .meta { font-size: .78rem; }
+.job .meta .badge { font-size: .7rem; font-weight: 500; vertical-align: 1px; }
+.job .progress { height: 4px; }
+.job .err { font-size: .78rem; word-break: break-word; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.job .files { font-size: .75rem; }
+.job .actions .btn { padding: .1rem .4rem; }
+.job.status-failed { box-shadow: inset 3px 0 0 var(--bs-danger); }
+.min-w-0 { min-width: 0; }
+
+.log-text { font-size: .75rem; white-space: pre-wrap; word-break: break-all; min-height: 40vh; background: var(--bs-tertiary-bg); }
+
+.proxy-row .url { font-size: .78rem; word-break: break-all; }
+.proxy-test { font-size: .75rem; }

@@ -104,10 +104,13 @@ class Downloader:
         """argv for one attempt. Always a list (no shell)."""
         raise NotImplementedError
 
-    def parse_line(self, line: str, stream: str, state: JobState, ctx: RunContext) -> bool | None:
+    def parse_line(
+        self, line: str, stream: str, state: JobState, ctx: RunContext
+    ) -> bool | str | None:
         """Consume one line of output (``stream`` is "out" or "err").
 
-        Return True to keep the line out of the job log (progress noise).
+        Return True to keep the line out of the job log (progress noise), or a
+        string to log instead of the line (e.g. a short summary).
         """
         return None
 

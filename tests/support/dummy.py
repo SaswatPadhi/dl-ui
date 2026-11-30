@@ -41,7 +41,9 @@ class Dummy(Downloader):
             "1" if options["fail"] else "0",
         ]
 
-    def parse_line(self, line: str, stream: str, state: JobState, ctx: RunContext) -> bool | None:
+    def parse_line(
+        self, line: str, stream: str, state: JobState, ctx: RunContext
+    ) -> bool | str | None:
         if line.startswith("PROGRESS "):
             i, n = map(int, line.split()[1:3])
             state.set_progress(100 * i / n)

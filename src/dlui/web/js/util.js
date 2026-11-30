@@ -1,0 +1,91 @@
+// Small helpers shared by the UI modules.
+
+const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+
+/** Escape text for safe use inside HTML (titles, errors, paths come from the web). */
+export function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (c) => ESC[c]);
+}
+
+export const $ = (sel, root = document) => root.querySelector(sel);
+
+/** JSON API call. Throws Error(message) on HTTP errors. */
+export async function api(path, { method = "GET", body } = {}) {
+  const init = { method, headers: {} };
+  if (body !== undefined) {
+    init.headers["Content-Type"] = "application/json";
+    init.body = JSON.stringify(body);
+  }
+  const res = await fetch("api" + path, init);
+  if (!res.ok) {
+    let message = `${res.status} ${res.statusText}`;
+    try {
+      const data = await res.json();
+      if (typeof data.detail === "string") message = data.detail;
+      else if (Array.isArray(data.detail)) message = data.detail.map((d) => d.msg).join("; ");
+    } catch { /* not JSON */ }
+    throw new Error(message);
+  }
+  if (res.status === 204) return null;
+  const type = res.headers.get("content-type") || "";
+  return type.includes("json") ? res.json() : res.text();
+}
+
+export function toast(message, kind = "danger") {
+  const el = document.createElement("div");
+  el.className = `toast align-items-center text-bg-${kind} border-0`;
+  el.setAttribute("role", kind === "danger" ? "alert" : "status");
+  el.innerHTML = `<div class="d-flex"><div class="toast-body">${esc(message)}</div>
+    <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Close"></button></div>`;
+  document.getElementById("toasts").append(el);
+  const t = new bootstrap.Toast(el, { delay: kind === "danger" ? 8000 : 3000 });
+  el.addEventListener("hidden.bs.toast", () => el.remove());
+  t.show();
+}
+
+export const storage = {
+  get(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw === null ? fallback : JSON.parse(raw);
+    } catch { return fallback; }
+  },
+  set(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage off */ }
+  },
+};
+
+const UNITS = ["B", "KB", "MB", "GB", "TB"];
+
+export function bytes(n) {
+  if (n == null || !isFinite(n)) return "";
+  let i = 0;
+  while (n >= 1024 && i < UNITS.length - 1) { n /= 1024; i++; }
+  return `${n >= 100 || i === 0 ? Math.round(n) : n.toFixed(1)} ${UNITS[i]}`;
+}
+
+export function duration(seconds) {
+  if (seconds == null || !isFinite(seconds)) return "";
+  seconds = Math.max(0, Math.round(seconds));
+  const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60), s = seconds % 60;
+  const mm = h ? String(m).padStart(2, "0") : String(m);
+  return `${h ? h + ":" : ""}${mm}:${String(s).padStart(2, "0")}`;
+}
+
+export function clock(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  const today = new Date();
+  const sameDay = d.toDateString() === today.toDateString();
+  return sameDay
+    ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : d.toLocaleDateString([], { month: "short", day: "numeric" });
+}
+
+export function debounce(fn, ms) {
+  let timer;
+  return (...args) => { clearTimeout(timer); timer = setTimeout(() => fn(...args), ms); };
+}
+
+export const TOOL_CHIP = { ytdlp: "chip-ytdlp", gallerydl: "chip-gallerydl", curl: "chip-curl" };
+export const chipClass = (tool) => TOOL_CHIP[tool] || "chip-other";

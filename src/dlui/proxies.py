@@ -177,9 +177,15 @@ async def check_proxy(proxy_url: str | None, test_url: str, env: dict[str, str],
     error = None
     if not ok:
         error = redact(err.decode("utf-8", "replace").strip() or f"HTTP {code}")
+    ip = None
+    if ok:
+        try:
+            ip = str(ipaddress.ip_address(body.strip()))
+        except ValueError:
+            ip = None  # the test URL didn't return a bare IP address
     return {
         "ok": ok,
-        "ip": body.strip()[:64] if ok else None,
+        "ip": ip,
         "http_code": code or None,
         "seconds": round(info.get("time_total", 0.0), 3) if info else None,
         "error": error,

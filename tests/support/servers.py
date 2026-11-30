@@ -65,6 +65,15 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
         parts = urlsplit(self.path)
         query = parse_qs(parts.query)
         self.server.requests.append((self.command, self.path, dict(self.headers)))
+        if parts.path == "/ip":  # like api.ipify.org
+            body = b"203.0.113.7"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if not head:
+                self.wfile.write(body)
+            return
         m = re.fullmatch(r"/(files|cd)/([\w.\-]+)", parts.path)
         if not m:
             self.send_error(404)

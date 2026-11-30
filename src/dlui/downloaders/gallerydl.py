@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from pathlib import Path
 from typing import Any
 
 from dlui.downloaders.base import Downloader, JobState, Outcome, RunContext, find_binary
@@ -82,7 +83,9 @@ class GalleryDl(Downloader):
         argv += ["--", url]
         return argv
 
-    def parse_line(self, line: str, stream: str, state: JobState, ctx: RunContext) -> bool | None:
+    def parse_line(
+        self, line: str, stream: str, state: JobState, ctx: RunContext
+    ) -> bool | str | None:
         if stream == "out":
             skipped = line.startswith("# ")
             path = line[2:] if skipped else line
@@ -95,11 +98,13 @@ class GalleryDl(Downloader):
                 current=os.path.basename(path),
             )
             if state.title is None:
+                # galleries: "<site>/<user>"; single files (e.g. directlink): the name
                 try:
                     rel = os.path.relpath(os.path.dirname(path), ctx.download_dir)
                 except ValueError:
                     rel = ""
-                state.set_title(rel if rel and not rel.startswith("..") else os.path.basename(path))
+                deep = rel and not rel.startswith("..") and len(Path(rel).parts) >= 2
+                state.set_title(rel if deep else os.path.basename(path))
             return None
         match = _LOG_LINE.match(line)
         if match and match["level"] == "error":

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from dlui.downloaders.base import (
@@ -49,6 +50,8 @@ _PP_STAGES = {
 }
 
 _decoder = json.JSONDecoder()
+# yt-dlp appends bug-report instructions to many errors; they don't help here.
+_BOILERPLATE = re.compile(r";?\s*please report this issue on https://github\.com/yt-dlp.*$", re.I)
 
 
 class YtDlp(Downloader):
@@ -212,9 +215,13 @@ class YtDlp(Downloader):
         argv += ["-P", str(ctx.download_dir), "-o", template, "--", url]
         return argv
 
-    def parse_line(self, line: str, stream: str, state: JobState, ctx: RunContext) -> bool | None:
+    def parse_line(
+        self, line: str, stream: str, state: JobState, ctx: RunContext
+    ) -> bool | str | None:
         if line.startswith("[dlui] "):
-            self._parse_progress(line[len("[dlui] ") :], state)
+            finished = self._parse_progress(line[len("[dlui] ") :], state)
+            if finished is not None:
+                return f"[download] finished: {finished} bytes"
             return True
         if line.startswith("[dlui-pp] "):
             try:
@@ -226,16 +233,17 @@ class YtDlp(Downloader):
                 state.update(stage=_PP_STAGES.get(name, "post-processing"))
             return True
         if line.startswith("ERROR: "):
-            state.add_error(line[len("ERROR: ") :])
+            state.add_error(_BOILERPLATE.sub("", line[len("ERROR: ") :]))
         return None
 
-    def _parse_progress(self, payload: str, state: JobState) -> None:
+    def _parse_progress(self, payload: str, state: JobState) -> int | None:
+        """Update state; return the byte count when a file just finished."""
         try:
             progress, end = _decoder.raw_decode(payload)
             rest = payload[end:].lstrip()
             info = _decoder.raw_decode(rest)[0] if rest else {}
         except ValueError:
-            return
+            return None
         done = progress.get("downloaded_bytes")
         total = progress.get("total_bytes") or progress.get("total_bytes_estimate")
         frag_i, frag_n = progress.get("fragment_index"), progress.get("fragment_count")
@@ -266,6 +274,9 @@ class YtDlp(Downloader):
             item=item if count and count > 1 else None,
             items=count if count and count > 1 else None,
         )
+        if progress.get("status") == "finished":
+            return int(total or done or 0)
+        return None
 
     def finish(self, returncode: int, state: JobState, ctx: RunContext) -> Outcome:
         listing = ctx.job_dir / "files.txt"

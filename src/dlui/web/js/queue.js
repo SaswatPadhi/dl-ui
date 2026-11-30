@@ -1,0 +1,198 @@
+// The job list: one card per job, kept in sync with SSE events. No pagination.
+
+import { openLog } from "./log.js";
+import { ACTIVE, on, proxyName, sortedJobs, state, toolName } from "./state.js";
+import { $, api, bytes, chipClass, clock, duration, esc, toast } from "./util.js";
+
+const list = $("#jobs");
+const nodes = new Map(); // job id -> element
+
+const STATUS = {
+  queued: ["bi-hourglass-split", "text-body-secondary", "Queued"],
+  running: ["bi-arrow-down-circle-fill", "text-primary", "Downloading"],
+  completed: ["bi-check-circle-fill", "text-success", "Done"],
+  failed: ["bi-x-octagon-fill", "text-danger", "Failed"],
+  cancelled: ["bi-slash-circle", "text-body-secondary", "Cancelled"],
+};
+
+function statsText(job) {
+  const s = job.stats || {};
+  const parts = [];
+  if (job.status === "running") {
+    if (s.stage && s.stage !== "downloading" && s.stage !== "downloaded") parts.push(s.stage);
+    if (s.items) parts.push(`item ${s.item}/${s.items}`);
+    if (job.progress != null) parts.push(`${Math.floor(job.progress)}%`);
+    if (s.bytes_total) parts.push(`${bytes(s.bytes_done)} / ${bytes(s.bytes_total)}`);
+    else if (s.bytes_done) parts.push(bytes(s.bytes_done));
+    if (s.speed) parts.push(`${bytes(s.speed)}/s`);
+    if (s.eta != null && s.stage === "downloading") parts.push(`ETA ${duration(s.eta)}`);
+    if (s.files_done != null) {
+      parts.push(`${s.files_done} file${s.files_done === 1 ? "" : "s"}`
+        + (s.files_skipped ? `, ${s.files_skipped} skipped` : ""));
+    }
+    if (!parts.length) parts.push("starting…");
+  } else if (job.status === "queued") {
+    parts.push(job.attempts ? `waiting · attempt ${job.attempts + 1}` : "waiting");
+  } else {
+    if (job.status === "completed") {
+      if (job.file_count > 1) parts.push(`${job.file_count} files`);
+      else if (s.bytes_total || s.bytes_done) parts.push(bytes(s.bytes_total || s.bytes_done));
+      if (s.files_skipped) parts.push(`${s.files_skipped} skipped`);
+    }
+    parts.push(clock(job.finished_at));
+  }
+  return parts.filter(Boolean).join(" · ");
+}
+
+function button(action, icon, title, id, cls = "btn-outline-secondary") {
+  return `<button type="button" class="btn ${cls}" data-action="${action}" data-id="${id}" title="${title}" aria-label="${title}"><i class="bi ${icon}"></i></button>`;
+}
+
+function actions(job) {
+  const id = esc(job.id);
+  if (ACTIVE.has(job.status)) {
+    return `<div class="btn-group btn-group-sm">${button("cancel", "bi-x-lg", "Cancel", id)}${
+      job.status === "running" ? button("log", "bi-journal-text", "Log", id) : ""}</div>`;
+  }
+  const toolItems = [{ id: "auto", name: "Auto" }, ...state.tools]
+    .map((t) => `<li><button class="dropdown-item" type="button" data-action="retry" data-id="${id}" data-tool="${esc(t.id)}">
+        ${esc(t.name)}${t.id === job.tool ? ' <span class="text-body-secondary">(same)</span>' : ""}</button></li>`)
+    .join("");
+  const proxyItems = state.proxies.profiles
+    .map((p) => `<li><button class="dropdown-item" type="button" data-action="retry" data-id="${id}" data-proxy="${esc(p.id)}">
+        ${esc(p.name)}${p.id === job.proxy ? ' <span class="text-body-secondary">(same)</span>' : ""}</button></li>`)
+    .join("");
+  return `<div class="btn-group btn-group-sm">
+      ${button("retry", "bi-arrow-clockwise", "Retry", id)}
+      <button type="button" class="btn btn-outline-secondary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown"
+        aria-expanded="false" title="Retry with another tool or proxy"><span class="visually-hidden">Retry with…</span></button>
+      <ul class="dropdown-menu dropdown-menu-end small">
+        <li><h6 class="dropdown-header">Retry with tool</h6></li>${toolItems}
+        <li><hr class="dropdown-divider"></li>
+        <li><h6 class="dropdown-header">Retry via</h6></li>${proxyItems}
+      </ul>
+    </div>
+    <div class="btn-group btn-group-sm">${button("log", "bi-journal-text", "Log", id)}${
+      button("remove", "bi-trash3", "Remove from list (files stay)", id)}</div>`;
+}
+
+function render(job) {
+  let el = nodes.get(job.id);
+  if (!el) {
+    el = document.createElement("div");
+    nodes.set(job.id, el);
+  }
+  const [icon, color, label] = STATUS[job.status] || STATUS.queued;
+  el.className = `list-group-item job status-${job.status}`;
+  el.dataset.id = job.id;
+  let progress = "";
+  if (job.status === "running") {
+    progress = job.progress == null
+      ? `<div class="progress mt-1"><div class="progress-bar progress-bar-striped progress-bar-animated w-100"></div></div>`
+      : `<div class="progress mt-1" role="progressbar" aria-valuenow="${job.progress}" aria-valuemin="0" aria-valuemax="100">
+           <div class="progress-bar" style="width:${job.progress}%"></div></div>`;
+  }
+  const via = job.proxy && job.proxy !== "direct"
+    ? `<span class="badge border text-body-secondary" title="Proxy profile"><i class="bi bi-shield-lock"></i> ${esc(proxyName(job.proxy))}</span>`
+    : "";
+  const error = job.status === "failed" && job.error
+    ? `<div class="err text-danger-emphasis mt-1" title="${esc(job.error)}">${esc(job.error)}</div>` : "";
+  const files = job.status === "completed" && job.files?.length
+    ? `<div class="files text-body-secondary text-truncate" title="${esc(job.files[0])}"><i class="bi bi-folder2"></i> ${esc(job.files[0])}${
+      job.file_count > 1 ? ` <span class="text-body-tertiary">+${job.file_count - 1} more</span>` : ""}</div>` : "";
+  el.innerHTML = `<div class="d-flex align-items-start gap-2">
+      <i class="bi ${icon} ${color} status-icon" title="${label}"></i>
+      <div class="flex-grow-1 min-w-0">
+        <a class="title d-block text-truncate" href="${esc(job.url)}" target="_blank" rel="noopener noreferrer"
+          title="${esc(job.url)}">${esc(job.title || job.url)}</a>
+        <div class="meta text-body-secondary">
+          <span class="badge rounded-pill tool-chip ${chipClass(job.tool)}">${esc(toolName(job.tool))}</span>
+          ${via} ${esc(statsText(job))}</div>
+        ${progress}${error}${files}
+      </div>
+      <div class="actions d-flex gap-1 flex-shrink-0">${actions(job)}</div>
+    </div>`;
+  return el;
+}
+
+function renderHeader() {
+  const c = { running: 0, queued: 0, completed: 0, failed: 0, cancelled: 0 };
+  for (const job of state.jobs.values()) c[job.status] = (c[job.status] || 0) + 1;
+  const parts = [];
+  if (c.running) parts.push(`${c.running} running`);
+  if (c.queued) parts.push(`${c.queued} queued`);
+  if (c.completed) parts.push(`${c.completed} done`);
+  if (c.failed) parts.push(`<span class="text-danger-emphasis">${c.failed} failed</span>`);
+  $("#queue-counts").innerHTML = parts.join(" · ");
+  $("#clear-btn").disabled = !(c.completed || c.cancelled);
+  $("#empty").classList.toggle("d-none", state.jobs.size > 0);
+}
+
+function renderQueueState() {
+  const q = state.queue;
+  const btn = $("#pause-btn");
+  btn.innerHTML = q.paused ? `<i class="bi bi-play-fill"></i> Resume` : `<i class="bi bi-pause-fill"></i> Pause`;
+  btn.className = `btn btn-sm ${q.paused ? "btn-warning" : "btn-outline-secondary"}`;
+  btn.title = q.paused ? "Start queued downloads again" : "Finish running downloads, start nothing new";
+  const banner = $("#paused-banner");
+  banner.classList.toggle("d-none", !q.paused);
+  banner.innerHTML = q.paused
+    ? `<i class="bi bi-pause-circle"></i> Queue paused${q.reason ? `: ${esc(q.reason)}` : "."}`
+    : "";
+}
+
+/** Put cards in display order; drop cards of removed jobs. */
+function reorder() {
+  sortedJobs().forEach((job, i) => {
+    const el = nodes.get(job.id) || render(job);
+    if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null);
+  });
+  for (const [id, el] of nodes) {
+    if (!state.jobs.has(id)) {
+      el.remove();
+      nodes.delete(id);
+    }
+  }
+  renderHeader();
+}
+
+function renderAll() {
+  for (const job of state.jobs.values()) render(job);
+  reorder();
+}
+
+list.addEventListener("click", async (ev) => {
+  const btn = ev.target.closest("[data-action]");
+  if (!btn) return;
+  const { action, id, tool, proxy } = btn.dataset;
+  try {
+    if (action === "cancel") await api(`/jobs/${id}/cancel`, { method: "POST" });
+    else if (action === "retry") {
+      await api(`/jobs/${id}/retry`, { method: "POST", body: { tool: tool || null, proxy: proxy || null } });
+    } else if (action === "remove") await api(`/jobs/${id}`, { method: "DELETE" });
+    else if (action === "log") openLog(id);
+  } catch (e) {
+    toast(e.message);
+  }
+});
+
+$("#pause-btn").addEventListener("click", () => {
+  api(state.queue.paused ? "/queue/resume" : "/queue/pause", { method: "POST" }).catch((e) => toast(e.message));
+});
+
+$("#clear-btn").addEventListener("click", () => {
+  api("/jobs/clear", { method: "POST" }).catch((e) => toast(e.message));
+});
+
+on("jobs", () => {
+  for (const el of nodes.values()) el.remove();
+  nodes.clear();
+  renderAll();
+});
+on("job", ({ job, prev }) => {
+  render(job);
+  if (!prev || prev.status !== job.status) reorder();
+});
+on("queue", renderQueueState);
+on("proxies", renderAll); // names and retry menus
+on("tools", renderAll);
