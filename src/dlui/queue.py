@@ -288,19 +288,30 @@ class JobManager:
                 if problem:
                     await self.pause(problem)
                     continue
-                job = await self.store.claim_next()
+                job = await self._next_job()
                 if job is None:
-                    self._wakeup.clear()
-                    job = await self.store.claim_next()  # avoid a missed wakeup
-                    if job is None:
-                        await self._wakeup.wait()
-                        continue
+                    continue
+                if self._stopping:  # shutdown began while claiming: put it back
+                    await self.store.update_job(job.id, status=QUEUED, started_at=None)
+                    break
                 await self._run(job)
             except asyncio.CancelledError:
                 raise
             except Exception:
                 log.exception("worker error")
                 await asyncio.sleep(1)
+
+    async def _next_job(self) -> Job | None:
+        """Claim the next queued job, or wait until one may be available."""
+        job = await self.store.claim_next()
+        if job is not None:
+            return job
+        self._wakeup.clear()
+        # Re-check after clearing: a job (or stop()) may have arrived meanwhile.
+        job = await self.store.claim_next()
+        if job is None and not self._stopping:
+            await self._wakeup.wait()
+        return job
 
     async def _resolve_context(self, job: Job) -> tuple[Downloader, RunContext]:
         if job.tool not in self.registry:
