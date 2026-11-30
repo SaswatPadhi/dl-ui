@@ -11,7 +11,7 @@ dl-ui is a small self-hosted web app that queues downloads for **yt-dlp**, **gal
 **Goals**
 - Paste links, pick a tool (or let dl-ui choose) and a proxy profile, then follow a live queue.
 - A durable queue: it survives restarts, interrupted jobs resume, and failed jobs are retried unless the error is permanent.
-- Pause any job, and choose which of its files to download (a playlist's or channel's videos, a gallery's images).
+- Choose which files of any job to download (a playlist's or channel's videos, a gallery's images), also while it runs; pause any job.
 - **Every tool can run through a proxy.** Proxy profiles (SOCKS5h, SOCKS5, HTTP(S), including services on the Docker host) are saved once, with a color and an icon, and chosen per job.
 - Secure by default: sign-in for the UI, revocable tokens for scripts.
 - One Docker image (amd64 and arm64) with every tool bundled.
@@ -261,7 +261,7 @@ A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `htt
 - **Choosing:** the choice can change at any time. Downloaded items stay chosen and can't change.
 - **Running:** the chosen items that aren't downloaded yet go to the plugin as `ctx.selection` (all files when there is no listing). If there are none, the job completes at once. The plugin's `done_keys` mark items as downloaded while the tool runs, and after it, also when the run was paused or failed. Plugins report the item they are on in `stats.downloading` (yt-dlp: from its progress lines; gallery-dl: printed at its `prepare` event).
 - **A new choice while running:** if the tool would still get items no longer chosen, it is stopped (keeping partial files) and run again with the new choice; items chosen meanwhile get a run of their own once it ends. Interrupted files resume.
-- **Download now** (`POST /jobs/{id}/items/{index}/now`): the tool stops, runs for that item alone, then carries on with the rest in their original order. Each tool needs a run of its own for this, since gallery-dl can't reorder a gallery.
+- **Download now** (`POST /jobs/{id}/items/{index}/now`): the tool stops, runs for that item alone, then carries on with the rest in their original order. The file gets a run of its own because gallery-dl can't reorder a gallery.
 
 ---
 
