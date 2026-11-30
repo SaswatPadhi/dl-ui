@@ -1,4 +1,7 @@
-/* dl-ui: small tweaks on top of Bootstrap 5.3 */
+/* dl-ui: layout and component styles on top of Bootstrap 5.3. */
+
+.login-view { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 1rem; }
+.login-card { width: 100%; max-width: 22rem; }
 
 .add-card { top: 1rem; z-index: 10; }
 
@@ -43,3 +46,5 @@
 
 .proxy-row .url { font-size: .78rem; word-break: break-all; }
 .proxy-test { font-size: .75rem; }
+
+.token-value { font-size: .8rem; }

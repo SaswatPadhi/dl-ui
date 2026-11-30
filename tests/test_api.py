@@ -174,18 +174,6 @@ def test_request_guards(client):
     assert res.status_code == 200
 
 
-def test_password(settings, registry):
-    settings.password = "hunter2"  # type: ignore[assignment]
-    from pydantic import SecretStr
-
-    settings.password = SecretStr("hunter2")
-    with TestClient(create_app(settings, registry)) as c:
-        assert c.get("/api/health").status_code == 200  # healthcheck stays open
-        assert c.get("/api/state").status_code == 401
-        assert c.get("/api/state", auth=("any", "wrong")).status_code == 401
-        assert c.get("/api/state", auth=("any", "hunter2")).status_code == 200
-
-
 def test_event_stream(settings, registry):
     """SSE over a real server: a snapshot first, then live job events."""
     import json

@@ -1,25 +1,25 @@
-"""FastAPI application factory: lifespan, request guards and static UI."""
+"""FastAPI application factory: lifespan, request guard and the web UI."""
 
 from __future__ import annotations
 
 import asyncio
-import base64
-import binascii
 import contextlib
+import html
 import ipaddress
 import logging
-import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from dlui import __version__
 from dlui.api import router
+from dlui.auth import Authenticator
 from dlui.config import Settings, get_settings
 from dlui.db import Database
 from dlui.downloaders import Registry, default_registry
@@ -34,13 +34,17 @@ log = logging.getLogger("dlui")
 WEB_DIR = Path(__file__).parent / "web"
 LOCAL_SUFFIXES = (".lan", ".local", ".home.arpa", ".internal", ".localhost")
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+# Reachable without signing in. Everything else under /api, and the API docs,
+# need a session cookie or an API token.
+PUBLIC_API = {"/api/health", "/api/auth/status", "/api/auth/login", "/api/auth/logout"}
+PROTECTED_PREFIXES = ("/api/", "/docs", "/openapi.json")
 
 
 def host_allowed(host_header: str, allowed: list[str]) -> bool:
-    """Guard against DNS rebinding: only accept LAN-style host names.
+    """DNS-rebinding guard for deployments without authentication.
 
-    IPs, localhost, single-label names (``nas``) and .lan/.local/.home.arpa/
-    .internal names pass. Anything else must be listed in DLUI_ALLOWED_HOSTS
+    Accepts IPs, ``localhost``, single-label names (``nas``) and
+    .lan/.local/.home.arpa/.internal names, plus DLUI_ALLOWED_HOSTS entries
     (``*`` disables the check, ``*.example.com`` matches subdomains).
     """
     if "*" in allowed:
@@ -60,27 +64,67 @@ def host_allowed(host_header: str, allowed: list[str]) -> bool:
         pass
     if host == "localhost" or "." not in host or host.endswith(LOCAL_SUFFIXES):
         return True
-    for entry in allowed:
-        if host == entry or (entry.startswith("*.") and host.endswith(entry[1:])):
-            return True
-    return False
+    return any(
+        host == entry or (entry.startswith("*.") and host.endswith(entry[1:])) for entry in allowed
+    )
 
 
-def password_ok(header: str | None, password: str) -> bool:
-    if not header or not header.lower().startswith("basic "):
-        return False
-    try:
-        decoded = base64.b64decode(header[6:].strip(), validate=True).decode("utf-8")
-    except (binascii.Error, UnicodeDecodeError):
-        return False
-    _, _, given = decoded.partition(":")
-    return secrets.compare_digest(given.encode(), password.encode())
+class BasePath:
+    """Serve the app under a URL prefix, whether or not the reverse proxy strips it.
+
+    A proxy forwards ``/dl-ui/api/...`` when it keeps the prefix and ``/api/...``
+    when it strips it. Both are normalized to the ASGI form, in which ``path``
+    includes the prefix and ``root_path`` names it. Routing, the static files,
+    cookie paths and the API docs all work from that.
+    """
+
+    def __init__(self, app: ASGIApp, prefix: str) -> None:
+        self.app = app
+        self.prefix = prefix
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            scope = dict(scope)
+            path = scope["path"]
+            if path != self.prefix and not path.startswith(self.prefix + "/"):
+                scope["path"] = self.prefix + path
+                if "raw_path" in scope:
+                    scope["raw_path"] = self.prefix.encode() + scope["raw_path"]
+            scope["root_path"] = self.prefix
+        await self.app(scope, receive, send)
+
+
+def route_path(request: Request) -> str:
+    """The request path without the base path, as the router sees it."""
+    path = request.scope["path"]
+    root = request.scope.get("root_path", "")
+    if root and path.startswith(root + "/"):
+        return path[len(root) :]
+    return path
+
+
+def same_origin(request: Request) -> bool:
+    """True unless a browser sent an Origin from another site (CSRF guard).
+
+    Behind a reverse proxy the Host header may name the upstream, so the
+    original host in X-Forwarded-Host is accepted as well.
+    """
+    origin = request.headers.get("origin")
+    if origin is None:
+        return True  # not a browser cross-origin request
+    origin_host = urlsplit(origin).netloc.lower()
+    hosts = {request.headers.get("host", "").lower()}
+    forwarded = request.headers.get("x-forwarded-host")
+    if forwarded:
+        hosts.add(forwarded.split(",")[0].strip().lower())
+    return origin_host in hosts
 
 
 def create_app(settings: Settings | None = None, registry: Registry | None = None) -> FastAPI:
     settings = settings or get_settings()
     registry = registry or default_registry()
     background: set[asyncio.Task] = set()
+    index_html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -92,49 +136,67 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         store = Store(db)
         bus = EventBus()
         manager = JobManager(settings, store, registry, bus)
-        app.state.services = Services(settings, db, store, registry, bus, manager)
+        auth.attach(db)
+        app.state.services = Services(settings, db, store, registry, bus, manager, auth)
         await manager.start()
         for coro in (registry.detect_versions(), asyncio.to_thread(warm_up)):
             task = asyncio.create_task(coro)
             background.add(task)
             task.add_done_callback(background.discard)
-        if settings.password is None:
-            log.info(
-                "dl-ui %s: no password set (DLUI_PASSWORD); keep it on a private network",
-                __version__,
-            )
+        if not settings.auth_enabled:
+            log.warning("Authentication is off (DLUI_AUTH=none); keep dl-ui on a private network")
         try:
             yield
         finally:
             await manager.stop()
             await db.close()
 
-    app = FastAPI(title="dl-ui", version=__version__, lifespan=lifespan)
+    app = FastAPI(title="dl-ui", version=__version__, lifespan=lifespan, redoc_url=None)
     app.state.settings = settings
-    allowed = settings.allowed_host_list()
+    # Created here so a missing password stops startup before anything runs.
+    auth = Authenticator(settings)
+    allowed_hosts = settings.allowed_host_list()
 
     @app.middleware("http")
     async def guard(request: Request, call_next):  # type: ignore[no-untyped-def]
-        if not host_allowed(request.headers.get("host", ""), allowed):
+        root = request.scope.get("root_path", "")
+        if root and request.scope["path"] == root:
+            return RedirectResponse(f"{root}/", status_code=308)
+        if not settings.auth_enabled and not host_allowed(
+            request.headers.get("host", ""), allowed_hosts
+        ):
             return JSONResponse(
                 {"detail": "Host not allowed. Add it to DLUI_ALLOWED_HOSTS."}, status_code=421
             )
-        if settings.password is not None and request.url.path != "/api/health":
-            secret = settings.password.get_secret_value()
-            if not password_ok(request.headers.get("authorization"), secret):
-                return Response(
-                    status_code=401,
-                    headers={"WWW-Authenticate": 'Basic realm="dl-ui", charset="UTF-8"'},
-                )
-        if request.method not in SAFE_METHODS:
-            origin = request.headers.get("origin")
-            if origin is not None:
-                origin_host = urlsplit(origin).netloc.lower()
-                if origin_host != request.headers.get("host", "").lower():
-                    return JSONResponse({"detail": "Cross-origin request blocked"}, status_code=403)
-        return await call_next(request)
+        if request.method not in SAFE_METHODS and not same_origin(request):
+            return JSONResponse({"detail": "Cross-origin request blocked"}, status_code=403)
+
+        path = route_path(request)
+        if settings.auth_enabled and path.startswith(PROTECTED_PREFIXES) and path not in PUBLIC_API:
+            services: Services = request.app.state.services
+            principal = await services.auth.authenticate(request.headers, request.cookies)
+            if principal is None:
+                return JSONResponse({"detail": "Not signed in"}, status_code=401)
+            request.state.principal = principal
+
+        response: Response = await call_next(request)
+        if not path.startswith("/api/"):
+            # Revalidate UI files on every load, so upgrades take effect at once.
+            response.headers.setdefault("Cache-Control", "no-cache")
+        return response
 
     app.include_router(router)
-    if WEB_DIR.is_dir():
-        app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
+
+    @app.get("/", include_in_schema=False)
+    @app.get("/index.html", include_in_schema=False)
+    async def index(request: Request) -> HTMLResponse:
+        # A <base href> makes every relative URL in the UI (scripts, API calls,
+        # the event stream) resolve under the base path behind a reverse proxy.
+        base = html.escape(request.scope.get("root_path", "").rstrip("/") + "/", quote=True)
+        return HTMLResponse(index_html.replace('<base href="/">', f'<base href="{base}">', 1))
+
+    app.mount("/", StaticFiles(directory=WEB_DIR), name="web")
+    if settings.base_path:
+        # Added last, so it runs first: the guard sees the normalized path.
+        app.add_middleware(BasePath, prefix=settings.base_path)
     return app

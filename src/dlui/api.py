@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import os
 from collections.abc import AsyncIterable
 from typing import Annotated, Any
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import PlainTextResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, Field
 
 from dlui import __version__
+from dlui.auth import SESSION_COOKIE, Principal
 from dlui.downloaders import AUTO
 from dlui.options import OptionError
 from dlui.proxies import (
@@ -167,7 +169,6 @@ async def state_payload(svc: Services) -> dict[str, Any]:
         "proxies": await proxies_payload(svc),
         "tools": tools_payload(svc),
         "cookies": list_cookies(svc),
-        "auth": svc.settings.password is not None,
     }
 
 
@@ -444,3 +445,106 @@ async def update_settings(body: SettingsIn, svc: Svc) -> dict[str, Any]:
 @router.get("/cookies")
 async def get_cookies(svc: Svc) -> list[str]:
     return list_cookies(svc)
+
+
+# --- authentication -----------------------------------------------------------------------
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(max_length=200)
+    password: str = Field(max_length=1000)
+
+
+class TokenCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+
+
+def _principal(request: Request) -> Principal | None:
+    return getattr(request.state, "principal", None)
+
+
+def _set_session_cookie(response: Response, request: Request, svc: Svc, value: str) -> None:
+    response.set_cookie(
+        SESSION_COOKIE,
+        value,
+        max_age=svc.settings.session_days * 86400,
+        path=request.scope.get("root_path", "").rstrip("/") + "/",
+        secure=request.url.scheme == "https",
+        httponly=True,
+        samesite="lax",
+    )
+
+
+@router.get("/auth/status")
+async def auth_status(request: Request, svc: Svc) -> dict[str, Any]:
+    principal = await svc.auth.authenticate(request.headers, request.cookies)
+    return {
+        "enabled": svc.auth.enabled,
+        "authenticated": principal is not None,
+        "user": principal.name if principal else None,
+        "via": principal.kind if principal else None,
+    }
+
+
+@router.post("/auth/login")
+async def login(
+    body: LoginRequest, request: Request, response: Response, svc: Svc
+) -> dict[str, Any]:
+    if not svc.auth.enabled:
+        return {"authenticated": True, "user": None}
+    client = request.client.host if request.client else "unknown"
+    wait = svc.auth.throttle.retry_after(client)
+    if wait:
+        minutes = math.ceil(wait / 60)
+        raise HTTPException(
+            429,
+            f"Too many failed sign-in attempts. Try again in {minutes} minute"
+            f"{'' if minutes == 1 else 's'}.",
+        )
+    if not svc.auth.check_credentials(body.username, body.password):
+        svc.auth.throttle.failed(client)
+        await asyncio.sleep(0.5)  # slow down guessing
+        raise HTTPException(401, "Incorrect username or password")
+    svc.auth.throttle.succeeded(client)
+    session_id = await svc.auth.create_session(request.headers.get("user-agent"))
+    _set_session_cookie(response, request, svc, session_id)
+    return {"authenticated": True, "user": svc.auth.username}
+
+
+@router.post("/auth/logout", status_code=204)
+async def logout(request: Request, response: Response, svc: Svc) -> None:
+    session_id = request.cookies.get(SESSION_COOKIE)
+    if session_id:
+        await svc.auth.delete_session(session_id)
+    response.delete_cookie(
+        SESSION_COOKIE, path=request.scope.get("root_path", "").rstrip("/") + "/"
+    )
+
+
+def _require_session(request: Request, svc: Svc) -> None:
+    """API tokens can't manage tokens: a leaked token must not mint new ones."""
+    principal = _principal(request)
+    if svc.auth.enabled and (principal is None or principal.kind != "session"):
+        raise HTTPException(403, "Sign in to the web UI to manage API tokens")
+
+
+@router.get("/auth/tokens")
+async def list_tokens(request: Request, svc: Svc) -> list[dict[str, Any]]:
+    _require_session(request, svc)
+    return await svc.auth.list_tokens()
+
+
+@router.post("/auth/tokens", status_code=201)
+async def create_token(body: TokenCreate, request: Request, svc: Svc) -> dict[str, Any]:
+    _require_session(request, svc)
+    if not svc.auth.enabled:
+        raise HTTPException(409, "Authentication is off (DLUI_AUTH=none); tokens aren't needed")
+    record, token = await svc.auth.create_token(body.name.strip())
+    return {**record, "token": token}
+
+
+@router.delete("/auth/tokens/{token_id}", status_code=204)
+async def revoke_token(token_id: str, request: Request, svc: Svc) -> None:
+    _require_session(request, svc)
+    if not await svc.auth.revoke_token(token_id):
+        raise HTTPException(404, "No such token")

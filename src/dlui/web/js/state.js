@@ -8,6 +8,7 @@ export const state = {
   tools: [],
   cookies: [],
   connected: false,
+  auth: { enabled: false, authenticated: true, user: null },
 };
 
 const listeners = new Map(); // topic -> Set(fn)

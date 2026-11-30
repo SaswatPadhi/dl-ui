@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from dlui.auth import Authenticator
 from dlui.config import Settings
 from dlui.db import Database
 from dlui.downloaders import Registry
@@ -20,3 +21,4 @@ class Services:
     registry: Registry
     bus: EventBus
     manager: JobManager
+    auth: Authenticator

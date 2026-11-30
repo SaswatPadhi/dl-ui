@@ -1,0 +1,133 @@
+"""Sign-in, sessions, API tokens and login throttling."""
+
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+from dlui.app import create_app
+from dlui.auth import SESSION_COOKIE, LoginThrottle
+from dlui.config import ConfigError
+
+PASSWORD = "correct horse battery staple"
+
+
+@pytest.fixture
+def secured(settings):
+    settings.auth = "password"
+    settings.password = PASSWORD
+    return settings
+
+
+@pytest.fixture
+def anon(secured, registry):
+    with TestClient(create_app(secured, registry)) as client:
+        yield client
+
+
+def sign_in(client: TestClient, password: str = PASSWORD):
+    return client.post("/api/auth/login", json={"username": "admin", "password": password})
+
+
+def test_startup_requires_a_password(settings, registry):
+    settings.auth = "password"
+    with pytest.raises(ConfigError, match="DLUI_PASSWORD"):
+        create_app(settings, registry)
+
+
+def test_password_file(settings, registry, tmp_path):
+    secret = tmp_path / "secret"
+    secret.write_text("from-a-file\n")
+    settings.auth = "password"
+    settings.password_file = secret
+    with TestClient(create_app(settings, registry)) as client:
+        assert sign_in(client, "from-a-file").status_code == 200
+
+
+def test_public_and_protected_paths(anon):
+    assert anon.get("/api/health").status_code == 200
+    assert anon.get("/").status_code == 200  # the sign-in page itself
+    assert anon.get("/css/app.css").status_code == 200
+    status = anon.get("/api/auth/status").json()
+    assert status == {"enabled": True, "authenticated": False, "user": None, "via": None}
+    for path in ("/api/state", "/api/jobs", "/api/events", "/docs", "/openapi.json"):
+        assert anon.get(path).status_code == 401, path
+    assert anon.post("/api/jobs", json={"url": "https://a.b"}).status_code == 401
+
+
+def test_sign_in_and_out(anon):
+    assert sign_in(anon, "wrong").status_code == 401
+    res = sign_in(anon)
+    assert res.status_code == 200
+    cookie = res.headers["set-cookie"]
+    assert f"{SESSION_COOKIE}=" in cookie
+    assert "HttpOnly" in cookie
+    assert "SameSite=lax" in cookie
+    assert "Path=/" in cookie
+    assert anon.get("/api/state").status_code == 200
+    assert anon.get("/api/auth/status").json()["via"] == "session"
+
+    assert anon.post("/api/auth/logout").status_code == 204
+    assert anon.get("/api/state").status_code == 401
+
+
+def test_session_is_revoked_server_side(anon):
+    sign_in(anon)
+    stolen = anon.cookies.get(SESSION_COOKIE)
+    anon.post("/api/auth/logout")
+    anon.cookies.set(SESSION_COOKIE, stolen)
+    assert anon.get("/api/state").status_code == 401
+
+
+def test_api_tokens(anon):
+    sign_in(anon)
+    created = anon.post("/api/auth/tokens", json={"name": "iOS Shortcut"})
+    assert created.status_code == 201
+    token = created.json()["token"]
+    assert token.startswith("dlui_")
+    listed = anon.get("/api/auth/tokens").json()
+    assert [t["name"] for t in listed] == ["iOS Shortcut"]
+    assert "token" not in listed[0]  # shown once, never again
+    anon.post("/api/auth/logout")
+
+    bearer = {"Authorization": f"Bearer {token}"}
+    res = anon.post("/api/jobs", json={"url": "https://a.b/c", "tool": "dummy"}, headers=bearer)
+    assert res.status_code == 201
+    assert anon.get("/api/auth/status", headers=bearer).json()["via"] == "token"
+    # a token can't mint or list tokens
+    assert anon.post("/api/auth/tokens", json={"name": "x"}, headers=bearer).status_code == 403
+    assert anon.get("/api/jobs", headers={"Authorization": "Bearer dlui_nope"}).status_code == 401
+
+    sign_in(anon)
+    token_id = listed[0]["id"]
+    assert anon.delete(f"/api/auth/tokens/{token_id}").status_code == 204
+    anon.post("/api/auth/logout")
+    assert anon.get("/api/jobs", headers=bearer).status_code == 401
+
+
+def test_failed_sign_ins_are_throttled(anon):
+    services = anon.app.state.services
+    services.auth.throttle = LoginThrottle(limit=3, window=60)
+    for _ in range(3):
+        assert sign_in(anon, "wrong").status_code == 401
+    res = sign_in(anon)  # even the right password is refused for now
+    assert res.status_code == 429
+    assert "Try again in 1 minute" in res.json()["detail"]
+
+
+def test_cross_site_requests_are_blocked(anon):
+    sign_in(anon)
+    evil = {"Origin": "https://evil.example", "Host": "dl.example.com"}
+    assert anon.post("/api/queue/pause", headers=evil).status_code == 403
+    proxied = {
+        "Origin": "https://dl.example.com",
+        "Host": "127.0.0.1:8080",
+        "X-Forwarded-Host": "dl.example.com",
+    }
+    assert anon.post("/api/queue/pause", headers=proxied).status_code == 200
+
+
+def test_auth_none_keeps_everything_open(settings, registry):
+    with TestClient(create_app(settings, registry)) as client:
+        assert client.get("/api/state").status_code == 200
+        assert client.get("/api/auth/status").json()["enabled"] is False

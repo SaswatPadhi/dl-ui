@@ -17,11 +17,13 @@ FINISHED = ("completed", "failed", "cancelled")
 
 @pytest.fixture
 def settings(tmp_path) -> Settings:
+    # Authentication is exercised in test_auth.py; elsewhere it's off.
     return Settings(
         config_dir=tmp_path / "config",
         download_dir=tmp_path / "downloads",
         min_free_gb=0,
         max_concurrent=2,
+        auth="none",
     )
 
 

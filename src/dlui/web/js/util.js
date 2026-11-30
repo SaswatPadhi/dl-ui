@@ -9,7 +9,10 @@ export function esc(value) {
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 
-/** JSON API call. Throws Error(message) on HTTP errors. */
+/**
+ * JSON API call. Throws Error(message) on HTTP errors. A 401 also dispatches
+ * "dlui:unauthorized" so the app can return to the sign-in screen.
+ */
 export async function api(path, { method = "GET", body } = {}) {
   const init = { method, headers: {} };
   if (body !== undefined) {
@@ -17,6 +20,9 @@ export async function api(path, { method = "GET", body } = {}) {
     init.body = JSON.stringify(body);
   }
   const res = await fetch("api" + path, init);
+  if (res.status === 401 && !path.startsWith("/auth/")) {
+    document.dispatchEvent(new CustomEvent("dlui:unauthorized"));
+  }
   if (!res.ok) {
     let message = `${res.status} ${res.statusText}`;
     try {

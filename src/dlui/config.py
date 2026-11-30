@@ -4,29 +4,59 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Reverse proxies on these networks may set X-Forwarded-For/-Proto.
+PRIVATE_NETWORKS = "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
+
+
+class ConfigError(RuntimeError):
+    """Raised for settings that prevent dl-ui from starting."""
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="DLUI_", extra="ignore")
+    model_config = SettingsConfigDict(env_prefix="DLUI_", extra="ignore", validate_assignment=True)
 
     host: str = "0.0.0.0"
     port: int = 8080
+    # URL prefix when served under a subpath by a reverse proxy, e.g. "/dl-ui".
+    base_path: str = ""
     config_dir: Path = Path("/config")
     download_dir: Path = Path("/downloads")
     max_concurrent: int = Field(default=2, ge=1, le=32)
-    # When set, every request (except /api/health) needs HTTP Basic auth with
-    # this password. Any username is accepted.
+
+    # Authentication. "password" (default) requires signing in to the UI, and
+    # a session cookie or an API token for the API. "none" disables it, e.g.
+    # behind a reverse proxy that already authenticates users.
+    auth: Literal["password", "none"] = "password"
+    username: str = "admin"
     password: SecretStr | None = None
-    # Extra host names accepted in the Host header, comma separated. "*" turns
-    # the check off. IPs, localhost, single-label names and .lan/.local/
-    # .home.arpa/.internal names are always accepted.
+    password_file: Path | None = None
+    session_days: int = Field(default=30, ge=1, le=365)
+
+    # Proxies allowed to set X-Forwarded-For/-Proto (IPs or CIDRs, comma
+    # separated; "*" trusts everyone).
+    trusted_proxies: str = PRIVATE_NETWORKS
+    # Only used with DLUI_AUTH=none: extra host names accepted in the Host
+    # header (DNS-rebinding guard). "*" turns the check off.
     allowed_hosts: str = ""
+
     min_free_gb: float = Field(default=2.0, ge=0)
     proxy_test_url: str = "https://api.ipify.org"
     log_level: str = "info"
+
+    @field_validator("base_path")
+    @classmethod
+    def _normalize_base_path(cls, value: str) -> str:
+        value = value.strip().strip("/")
+        return f"/{value}" if value else ""
+
+    @property
+    def auth_enabled(self) -> bool:
+        return self.auth != "none"
 
     @property
     def db_path(self) -> Path:
@@ -50,6 +80,23 @@ class Settings(BaseSettings):
 
     def allowed_host_list(self) -> list[str]:
         return [h.strip().lower() for h in self.allowed_hosts.split(",") if h.strip()]
+
+    def resolve_password(self) -> str:
+        """The configured password; raises ConfigError if auth needs one."""
+        if self.password is not None and self.password.get_secret_value():
+            return self.password.get_secret_value()
+        if self.password_file is not None:
+            try:
+                secret = self.password_file.read_text(encoding="utf-8").strip()
+            except OSError as exc:
+                raise ConfigError(f"Cannot read DLUI_PASSWORD_FILE: {exc}") from None
+            if secret:
+                return secret
+            raise ConfigError(f"DLUI_PASSWORD_FILE ({self.password_file}) is empty")
+        raise ConfigError(
+            "Set DLUI_PASSWORD (or DLUI_PASSWORD_FILE) to protect dl-ui, "
+            "or set DLUI_AUTH=none to turn authentication off."
+        )
 
     def ensure_dirs(self) -> None:
         for path in (

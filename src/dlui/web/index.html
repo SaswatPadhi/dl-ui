@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
+  <base href="/">
   <title>dl-ui</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="vendor/bootstrap/bootstrap.min.css">
@@ -12,6 +13,32 @@
   <script src="js/theme.js"></script>
 </head>
 <body>
+  <!-- Sign-in screen (shown when authentication is on and there's no session) -->
+  <div id="login-view" class="login-view d-none">
+    <form id="login-form" class="card shadow-sm login-card" autocomplete="on" novalidate>
+      <div class="card-body vstack gap-3 p-4">
+        <div class="text-center">
+          <img src="icon.svg" width="44" height="44" alt="">
+          <h1 class="h5 mt-2 mb-0">dl-ui</h1>
+          <p class="small text-body-secondary mb-0">Sign in to continue</p>
+        </div>
+        <div>
+          <label for="login-user" class="form-label small mb-1">Username</label>
+          <input id="login-user" name="username" class="form-control" autocomplete="username"
+            autocapitalize="off" spellcheck="false" required>
+        </div>
+        <div>
+          <label for="login-pass" class="form-label small mb-1">Password</label>
+          <input id="login-pass" name="password" type="password" class="form-control"
+            autocomplete="current-password" required>
+        </div>
+        <div id="login-error" class="small text-danger d-none" role="alert"></div>
+        <button id="login-btn" class="btn btn-primary" type="submit">Sign in</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="app-view" class="d-none">
   <nav class="navbar border-bottom bg-body-tertiary py-1">
     <div class="container-xxl gap-2">
       <span class="navbar-brand fw-semibold d-flex align-items-center gap-2 me-auto">
@@ -19,7 +46,8 @@
         <span id="conn" class="conn-dot" title="Connecting…"></span>
       </span>
       <button id="theme-btn" class="btn btn-sm btn-outline-secondary" type="button" title="Theme"><i class="bi bi-circle-half"></i></button>
-      <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#settings-modal" title="Settings: proxy profiles, tools"><i class="bi bi-gear"></i></button>
+      <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#settings-modal" title="Settings"><i class="bi bi-gear"></i></button>
+      <button id="logout-btn" class="btn btn-sm btn-outline-secondary d-none" type="button" title="Sign out"><i class="bi bi-box-arrow-right"></i></button>
     </div>
   </nav>
 
@@ -77,6 +105,7 @@
       </section>
     </div>
   </main>
+  </div>
 
   <!-- Log viewer -->
   <div class="modal fade" id="log-modal" tabindex="-1" aria-labelledby="log-title" aria-hidden="true">
@@ -144,6 +173,17 @@
                 </ul>
               </details>
             </form>
+          </section>
+
+          <section id="tokens-section" class="d-none">
+            <h3 class="h6">API tokens</h3>
+            <p class="small text-body-secondary mb-2">For scripts and shortcuts. Send the token as <code>Authorization: Bearer &lt;token&gt;</code>.</p>
+            <div id="token-list" class="list-group mb-2"></div>
+            <form id="token-form" class="d-flex gap-2" autocomplete="off" novalidate>
+              <input id="token-name" class="form-control form-control-sm" placeholder="Name, e.g. iOS Shortcut" maxlength="60" aria-label="Token name">
+              <button class="btn btn-sm btn-primary text-nowrap" type="submit">Create token</button>
+            </form>
+            <div id="token-created" class="alert alert-success small mt-2 mb-0 d-none" role="status"></div>
           </section>
 
           <section>
