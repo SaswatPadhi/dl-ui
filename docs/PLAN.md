@@ -149,7 +149,7 @@ The tool is resolved when a job is queued, stored with it, shown as a badge, and
 4. **Sites with a yt-dlp extractor** go to **yt-dlp**.
 5. **Anything else** goes to **yt-dlp**, whose generic extractor finds embedded media.
 
-**Site names.** Each job keeps the site its link is on, shown as a chip next to its title. The name is gallery-dl's category or yt-dlp's extractor name for the link, spelled as the site writes it where capitalizing falls short (YouTube, TikTok, X, …); short names are acronyms (CNN, VK). Links that no extractor knows, such as direct links, are named by their host's domain: `debian.org` for `cdimage.debian.org`, and `bbc.co.uk` with a country's common second levels.
+**Site names.** Each job keeps the site its link is on, shown as a chip with its title. The name is gallery-dl's category or yt-dlp's extractor name for the link, spelled as the site writes it where capitalizing falls short (YouTube, TikTok, X, …); short names are acronyms (CNN, VK). Links that no extractor knows, such as direct links, are named by their host's domain: `debian.org` for `cdimage.debian.org`, and `bbc.co.uk` with a country's common second levels.
 
 ### 5.2 yt-dlp
 - **Dependencies:** `yt-dlp[default,curl-cffi]`, plus Deno and FFmpeg in the image. The `default` extra includes `yt-dlp-ejs`, which yt-dlp needs together with Deno for YouTube.
