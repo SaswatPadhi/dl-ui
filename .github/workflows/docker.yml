@@ -224,6 +224,7 @@ jobs:
 
       - name: Update the Docker Hub description
         if: github.event_name != 'pull_request' && steps.check.outputs.skip != 'true' && env.DOCKER_HUB_USERNAME != ''
+        continue-on-error: true # cosmetic: it must not hold up a release
         uses: peter-evans/dockerhub-description@v5
         with:
           username: ${{ env.DOCKER_HUB_USERNAME }}
