@@ -1,0 +1,148 @@
+name: Docker
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  # Daily: rebuild only when yt-dlp or gallery-dl released something new.
+  schedule:
+    - cron: "41 10 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/saswatpadhi/dl-ui
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Resolve downloader versions on PyPI
+        id: versions
+        run: |
+          set -euo pipefail
+          ytdlp=$(curl -fsS https://pypi.org/pypi/yt-dlp/json | jq -r .info.version)
+          gallerydl=$(curl -fsS https://pypi.org/pypi/gallery-dl/json | jq -r .info.version)
+          echo "ytdlp=$ytdlp" >> "$GITHUB_OUTPUT"
+          echo "gallerydl=$gallerydl" >> "$GITHUB_OUTPUT"
+          echo "yt-dlp $ytdlp, gallery-dl $gallerydl"
+
+      - name: Skip the scheduled build if nothing changed
+        id: check
+        if: github.event_name == 'schedule'
+        env:
+          YTDLP: ${{ steps.versions.outputs.ytdlp }}
+          GALLERYDL: ${{ steps.versions.outputs.gallerydl }}
+        run: |
+          labels=$(skopeo inspect --no-tags "docker://${IMAGE}:latest" 2>/dev/null | jq -c '.Labels // {}' || echo '{}')
+          old_ytdlp=$(jq -r '."io.github.dl-ui.yt-dlp" // ""' <<< "$labels")
+          old_gallerydl=$(jq -r '."io.github.dl-ui.gallery-dl" // ""' <<< "$labels")
+          if [ "$old_ytdlp" = "$YTDLP" ] && [ "$old_gallerydl" = "$GALLERYDL" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Image is up to date (yt-dlp $old_ytdlp, gallery-dl $old_gallerydl)"
+          fi
+
+      - uses: docker/setup-qemu-action@v4
+        if: steps.check.outputs.skip != 'true'
+
+      - uses: docker/setup-buildx-action@v4
+        if: steps.check.outputs.skip != 'true'
+
+      - name: Build amd64 image for the smoke test
+        if: steps.check.outputs.skip != 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: dl-ui:test
+          build-args: |
+            YTDLP_VERSION=${{ steps.versions.outputs.ytdlp }}
+            GALLERYDL_VERSION=${{ steps.versions.outputs.gallerydl }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/dl"
+          docker run -d --name dlui -p 8080:8080 -e PUID=1001 -e PGID=1001 \
+            -v "$RUNNER_TEMP/dl:/downloads" dl-ui:test
+          fail() {
+            echo "::error title=Smoke test::$1"
+            docker logs dlui 2>&1 | tail -40 | while IFS= read -r line; do echo "::error title=container log::$line"; done
+            exit 1
+          }
+          for _ in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:8080/api/health >/dev/null 2>&1 && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/api/health || fail "health endpoint did not come up"
+          curl -fsS http://127.0.0.1:8080/ | grep -q "dl-ui" || fail "web UI not served"
+          for tool in "yt-dlp --version" "gallery-dl --version" "deno --version" "ffmpeg -version" "curl --version"; do
+            out=$(docker exec dlui sh -c "$tool") || fail "$tool failed"
+            echo "$out" | head -1
+          done
+          [ "$(docker exec dlui stat -c %u /config/dlui.db)" = "1001" ] || fail "app is not running as PUID"
+          # queue a real download from the container to itself and wait for it
+          job=$(curl -fsS -H 'Content-Type: application/json' \
+            -d '{"url":"http://127.0.0.1:8080/vendor/bootstrap/bootstrap.min.css","tool":"curl"}' \
+            http://127.0.0.1:8080/api/jobs | jq -r '.[0].id')
+          for _ in $(seq 1 30); do
+            status=$(curl -fsS "http://127.0.0.1:8080/api/jobs/$job" | jq -r .status)
+            [ "$status" = completed ] && break
+            [ "$status" = failed ] && fail "download failed: $(curl -fsS "http://127.0.0.1:8080/api/jobs/$job" | jq -r .error)"
+            sleep 1
+          done
+          [ "$status" = completed ] || fail "download did not finish (status: $status)"
+          [ "$(stat -c %u "$RUNNER_TEMP/dl/127.0.0.1/bootstrap.min.css")" = "1001" ] || fail "downloaded file has the wrong owner"
+          docker inspect --format '{{.State.Health.Status}}' dlui
+          echo "Smoke test passed"
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request' && steps.check.outputs.skip != 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image tags and labels
+        id: meta
+        if: github.event_name != 'pull_request' && steps.check.outputs.skip != 'true'
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha
+          labels: |
+            io.github.dl-ui.yt-dlp=${{ steps.versions.outputs.ytdlp }}
+            io.github.dl-ui.gallery-dl=${{ steps.versions.outputs.gallerydl }}
+
+      - name: Build and push amd64 + arm64
+        if: github.event_name != 'pull_request' && steps.check.outputs.skip != 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            YTDLP_VERSION=${{ steps.versions.outputs.ytdlp }}
+            GALLERYDL_VERSION=${{ steps.versions.outputs.gallerydl }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

@@ -1,0 +1,31 @@
+# dl-ui on a home server. Reach it over your VPN at http://<server>:8080
+#   docker compose up -d
+#   docker compose pull && docker compose up -d   # update (yt-dlp moves fast)
+services:
+  dl-ui:
+    image: ghcr.io/saswatpadhi/dl-ui:latest
+    container_name: dl-ui
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      PUID: "1000"  # owner of downloaded files (`id -u` on the host)
+      PGID: "1000"  # (`id -g`)
+      TZ: America/Los_Angeles
+      # DLUI_PASSWORD: change-me              # optional HTTP Basic auth
+      # DLUI_ALLOWED_HOSTS: dl.home.example   # other host names you use to reach it
+      # DLUI_MAX_CONCURRENT: "2"
+    volumes:
+      - ./config:/config            # database, logs, cookies, tool configs (keep on local disk)
+      - /srv/downloads:/downloads   # where files go
+    extra_hosts:
+      # lets proxy profiles reach services on the Docker host:
+      #   socks5h://host.docker.internal:1080
+      # (the service must listen on the Docker bridge, not only on 127.0.0.1)
+      - "host.docker.internal:host-gateway"
+    stop_grace_period: 30s  # running downloads are paused and re-queued on stop
+
+# A proxy that only listens on the host's 127.0.0.1 (e.g. `ssh -D 1080`)?
+# Use host networking instead: replace `ports:` and `extra_hosts:` with
+#     network_mode: host
+# and use socks5h://127.0.0.1:1080 in the proxy profile.

@@ -231,3 +231,28 @@ def test_event_stream(settings, registry):
     finally:
         server.should_exit = True
         thread.join(timeout=10)
+
+
+def test_unwritable_downloads_pause_the_queue(settings, registry):
+    import os
+
+    if os.geteuid() == 0:
+        import pytest
+
+        pytest.skip("root can write anywhere")
+    settings.download_dir.mkdir(parents=True)
+    settings.download_dir.chmod(0o500)
+    try:
+        with TestClient(create_app(settings, registry)) as c:
+            c.post("/api/jobs", json={"url": "https://a.b/c", "tool": "dummy"})
+            for _ in range(50):
+                queue = c.get("/api/state").json()["queue"]
+                if queue["paused"]:
+                    break
+                import time
+
+                time.sleep(0.1)
+            assert queue["paused"] is True
+            assert "Can't write" in queue["reason"]
+    finally:
+        settings.download_dir.chmod(0o700)

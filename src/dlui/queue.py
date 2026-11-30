@@ -246,14 +246,26 @@ class JobManager:
 
     # --- workers ---------------------------------------------------------------
 
-    def _disk_ok(self) -> bool:
+    def _storage_problem(self) -> str | None:
+        """Why downloads can't start right now (or None if they can)."""
+        target = self.settings.download_dir
+        if not os.access(target, os.W_OK | os.X_OK):
+            return (
+                f"Can't write to {target}. Check the folder's owner/permissions "
+                "(or PUID/PGID), then resume."
+            )
         if self.settings.min_free_gb <= 0:
-            return True
+            return None
         try:
-            free = shutil.disk_usage(self.settings.download_dir).free
+            free = shutil.disk_usage(target).free
         except OSError:
-            return True
-        return free >= self.settings.min_free_gb * 1024**3
+            return None
+        if free < self.settings.min_free_gb * 1024**3:
+            return (
+                f"Less than {self.settings.min_free_gb:g} GB free in {target}. "
+                "Free up space, then resume."
+            )
+        return None
 
     async def _worker(self) -> None:
         while not self._stopping:
@@ -261,11 +273,9 @@ class JobManager:
                 if self.paused:
                     await self._resumed.wait()
                     continue
-                if not self._disk_ok():
-                    await self.pause(
-                        f"Less than {self.settings.min_free_gb:g} GB free in "
-                        f"{self.settings.download_dir}. Free up space, then resume."
-                    )
+                problem = self._storage_problem()
+                if problem:
+                    await self.pause(problem)
                     continue
                 job = await self.store.claim_next()
                 if job is None:
