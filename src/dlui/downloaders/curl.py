@@ -10,7 +10,6 @@ from typing import Any
 from dlui.downloaders.base import (
     Downloader,
     JobState,
-    Outcome,
     RunContext,
     find_binary,
     host_folder,
@@ -54,22 +53,23 @@ class Curl(Downloader):
     binary = "curl"
     homepage = "https://curl.se"
     description = "Plain file downloads over HTTP(S)."
+    permanent_errors = re.compile(r"not supported|URL rejected|illegal format")
     options = (
         OptionSpec(
             "filename",
             "Filename",
             "text",
-            default="",
+            "",
             placeholder="auto",
-            help="Save as this name (lets interrupted downloads resume)",
             pattern=r"(?!\.{1,2}$)[^/\\]+",
+            help="Save as this name (lets interrupted downloads resume)",
             max_length=255,
         ),
         OptionSpec(
             "rate_limit",
             "Max speed",
             "text",
-            default="",
+            "",
             advanced=True,
             placeholder="e.g. 5M",
             pattern=r"\d+(\.\d+)?[KMGkmg]?",
@@ -78,20 +78,13 @@ class Curl(Downloader):
             "referer",
             "Referer",
             "text",
-            default="",
+            "",
             advanced=True,
             placeholder="https://…",
             pattern=r"https?://\S+",
             max_length=2000,
         ),
-        OptionSpec(
-            "user_agent",
-            "User-Agent",
-            "text",
-            default="",
-            advanced=True,
-            max_length=300,
-        ),
+        OptionSpec("user_agent", "User-Agent", "text", "", advanced=True, max_length=300),
     )
 
     def score(self, url: str) -> int:
@@ -125,25 +118,10 @@ class Curl(Downloader):
         user_config = ctx.config_dir / "curl" / "curlrc"
         if user_config.is_file():
             argv += ["-K", str(user_config)]
-        argv += [
-            "--fail",
-            "--location",
-            "--max-redirs",
-            "10",
-            "--proto",
-            "=http,https",
-            "--proto-redir",
-            "=http,https",
-            "--retry",
-            "3",
-            "--connect-timeout",
-            "30",
-            "--create-dirs",
-            "--output-dir",
-            str(ctx.download_dir / host_folder(url)),
-            "--write-out",
-            f"\n{_RESULT}%{{json}}\n",
-        ]
+        argv += "--fail --location --max-redirs 10 --retry 3 --connect-timeout 30".split()
+        argv += ["--proto", "=http,https", "--proto-redir", "=http,https", "--create-dirs"]
+        argv += ["--output-dir", str(ctx.download_dir / host_folder(url))]
+        argv += ["--write-out", f"\n{_RESULT}%{{json}}\n"]
         name = self.output_name(url, options)
         if name:
             argv += ["-o", name, "-C", "-"]
@@ -204,8 +182,3 @@ class Curl(Downloader):
         if match := _CURL_ERROR.search(line):
             state.add_error(match[2])
         return None
-
-    def finish(self, returncode: int, state: JobState, ctx: RunContext) -> Outcome:
-        if returncode == 0:
-            state.set_progress(100)
-        return super().finish(returncode, state, ctx)

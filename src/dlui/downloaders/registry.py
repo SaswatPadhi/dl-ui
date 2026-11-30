@@ -19,9 +19,9 @@ ENTRY_POINT_GROUP = "dlui.downloaders"
 class Registry:
     def __init__(self, downloaders: list[Downloader]) -> None:
         self._tools: dict[str, Downloader] = {}
+        self.versions: dict[str, str | None] = {}
         for downloader in downloaders:
             self.add(downloader)
-        self.versions: dict[str, str | None] = {}
 
     def add(self, downloader: Downloader) -> None:
         if not downloader.id or downloader.id == AUTO:
@@ -37,16 +37,9 @@ class Registry:
     def all(self) -> list[Downloader]:
         return list(self._tools.values())
 
-    def resolve(self, url: str) -> tuple[Downloader, int]:
-        """Pick the best tool for ``url``. Ties go to the earlier-registered tool."""
-        best: tuple[Downloader, int] | None = None
-        for downloader in self._tools.values():
-            score = downloader.score(url)
-            if best is None or score > best[1]:
-                best = (downloader, score)
-        if best is None:
-            raise LookupError("no downloaders registered")
-        return best
+    def resolve(self, url: str) -> Downloader:
+        """The best tool for ``url``. Ties go to the earlier-registered tool."""
+        return max(self._tools.values(), key=lambda downloader: downloader.score(url))
 
     async def detect_versions(self) -> None:
         for downloader in self._tools.values():

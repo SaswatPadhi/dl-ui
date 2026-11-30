@@ -7,14 +7,16 @@ it succeeds only if the tool really went through the proxy with remote DNS.
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
+from dlui import proxies
 from dlui.app import create_app
 from tests.conftest import wait_job
-from tests.support.servers import FAKE_HOST, TEST_IP, Socks5Proxy, make_payload
+from tests.support.servers import FAKE_HOST, GEO, Socks5Proxy, make_payload
 
 pytestmark = pytest.mark.integration
 
@@ -81,18 +83,22 @@ def test_direct_ignores_proxy_environment(client, settings, file_server, monkeyp
         assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
 
 
-def test_proxy_test_endpoint(client, file_server, socks_proxy, settings):
+def test_proxy_test_endpoint(client, file_server, socks_proxy, settings, monkeypatch):
     settings.proxy_test_url = file_server.url("/ip", host=FAKE_HOST)
     proxy_id = add_proxy(client, socks_proxy)
     ok = client.post("/api/proxies/test", json={"id": proxy_id}).json()
-    assert ok["ok"] is True, ok
-    assert ok["http_code"] == 200
-    assert ok["ip"] == TEST_IP
+    assert (ok["ok"], ok["http_code"], ok["ip"]) == (True, 200, GEO["ip"]), ok
+    assert (ok["place"], ok["country_code"]) == ("Frankfurt am Main, Germany", "DE")
     # media.test only exists behind the proxy, so a direct test must fail
     direct = client.post("/api/proxies/test", json={"id": "direct"}).json()
     assert direct["ok"] is False
     unsaved = client.post("/api/proxies/test", json={"url": socks_proxy.url("socks5h")}).json()
     assert unsaved["ok"] is True
+    # Any test URL: the exit IP is then looked up separately, through the same proxy.
+    settings.proxy_test_url = file_server.url("/page", host=FAKE_HOST)
+    monkeypatch.setattr(proxies, "GEO_URL", file_server.url("/ip", host=FAKE_HOST))
+    page = client.post("/api/proxies/test", json={"id": proxy_id}).json()
+    assert (page["ok"], page["ip"], page["org"]) == (True, GEO["ip"], "Example Hosting")
 
 
 def test_curl_failure_reports_http_error(client, file_server):
@@ -109,8 +115,6 @@ def test_cancel_kills_download(client, file_server, settings):
     for _ in range(100):  # wait for curl to report progress
         if client.get(f"/api/jobs/{job['id']}").json()["stats"].get("bytes_done"):
             break
-        import time
-
         time.sleep(0.1)
     client.post(f"/api/jobs/{job['id']}/cancel")
     done = wait_job(client, job["id"], timeout=20)
@@ -124,8 +128,6 @@ def test_restart_resumes_download(settings, registry, file_server):
     with TestClient(create_app(settings, registry)) as c:
         job = queue(c, url, "curl")
         wait_job(c, job["id"], until=("running",))
-        import time
-
         time.sleep(1.5)  # let some bytes arrive, then "restart" the app
     with TestClient(create_app(settings, registry)) as c:
         done = wait_job(c, job["id"], timeout=60)

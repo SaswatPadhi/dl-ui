@@ -1,4 +1,4 @@
-"""Local test servers: a file server and a SOCKS5 proxy.
+"""Local test servers: a file server, a SOCKS5 proxy, and uvicorn for the app.
 
 They let the integration tests run the real yt-dlp, gallery-dl and curl
 binaries without network access:
@@ -15,6 +15,9 @@ from __future__ import annotations
 
 import contextlib
 import http.server
+import json
+import mimetypes
+import os
 import re
 import socket
 import socketserver
@@ -23,34 +26,33 @@ import threading
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
+
+import uvicorn
 
 FAKE_HOST = "media.test"
 TEST_IP = "203.0.113.7"  # TEST-NET-3, reserved for documentation
+# What /ip returns, in the format of GeoJS (the default proxy test URL).
+GEO = {
+    "ip": TEST_IP,
+    "city": "Frankfurt am Main",
+    "country": "Germany",
+    "country_code": "DE",
+    "organization_name": "Example Hosting",
+}
 
 _SIGNATURES = {
     ".jpg": b"\xff\xd8\xff\xe0\x00\x10JFIF\x00",
     ".png": b"\x89PNG\r\n\x1a\n",
     ".mp4": b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom",
 }
-_TYPES = {
-    ".jpg": "image/jpeg",
-    ".png": "image/png",
-    ".mp4": "video/mp4",
-    ".zip": "application/zip",
-    ".iso": "application/octet-stream",
-    ".bin": "application/octet-stream",
-}
 _PATTERN = bytes((i * 31 + 7) % 251 for i in range(251))  # repeats every 251 bytes
-
-
-def _extension(name: str) -> str:
-    return name[name.rfind(".") :].lower() if "." in name else ""
 
 
 def _payload_range(name: str, start: int, length: int) -> bytes:
     """Bytes ``start`` to ``start + length`` of the generated file ``name``."""
-    head = _SIGNATURES.get(_extension(name), b"")
+    head = _SIGNATURES.get(os.path.splitext(name)[1].lower(), b"")
     out = bytearray()
     if start < len(head):
         out += head[start : start + length]
@@ -85,8 +87,11 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
         parts = urlsplit(self.path)
         query = parse_qs(parts.query)
         self.server.requests.append((self.command, self.path, dict(self.headers)))
-        if parts.path == "/ip":  # behaves like api.ipify.org
-            self._send_bytes(TEST_IP.encode(), "text/plain", head)
+        if parts.path == "/ip":  # behaves like GeoJS
+            self._send_bytes(json.dumps(GEO).encode(), "application/json", head)
+            return
+        if parts.path == "/page":  # an ordinary web page
+            self._send_bytes(b"<!doctype html><title>Hello</title>", "text/html", head)
             return
         match = re.fullmatch(r"/(files|cd)/([^/]+)", parts.path)
         if not match:
@@ -110,7 +115,9 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
             status = 206
 
         self.send_response(status)
-        self.send_header("Content-Type", _TYPES.get(_extension(name), "application/octet-stream"))
+        self.send_header(
+            "Content-Type", mimetypes.guess_type(name)[0] or "application/octet-stream"
+        )
         self.send_header("Content-Length", str(end - start + 1))
         self.send_header("Accept-Ranges", "bytes")
         if status == 206:
@@ -147,29 +154,30 @@ class _FileHTTPServer(http.server.ThreadingHTTPServer):
     requests: list
 
 
-class FileServer:
-    """Threaded HTTP file server on 127.0.0.1 with a random port."""
+class _Threaded:
+    """Runs ``self._server`` in a background thread inside a ``with`` block."""
 
-    def __init__(self) -> None:
-        self._httpd = _FileHTTPServer(("127.0.0.1", 0), _FileHandler)
-        self._httpd.requests = []
-        self.port = self._httpd.server_address[1]
-        self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
+    _server: socketserver.BaseServer
 
-    @property
-    def requests(self) -> list:
-        return self._httpd.requests
-
-    def url(self, path: str, host: str = "127.0.0.1") -> str:
-        return f"http://{host}:{self.port}{path}"
-
-    def __enter__(self) -> FileServer:
-        self._thread.start()
+    def __enter__(self) -> Any:
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
         return self
 
     def __exit__(self, *exc: object) -> None:
-        self._httpd.shutdown()
-        self._httpd.server_close()
+        self._server.shutdown()
+        self._server.server_close()
+
+
+class FileServer(_Threaded):
+    """Threaded HTTP file server on 127.0.0.1 with a random port."""
+
+    def __init__(self) -> None:
+        self._server = _FileHTTPServer(("127.0.0.1", 0), _FileHandler)
+        self._server.requests = self.requests = []
+        self.port = self._server.server_address[1]
+
+    def url(self, path: str, host: str = "127.0.0.1") -> str:
+        return f"http://{host}:{self.port}{path}"
 
 
 @dataclass
@@ -273,7 +281,7 @@ class _Socks5Server(socketserver.ThreadingTCPServer):
     state: _ProxyState
 
 
-class Socks5Proxy:
+class Socks5Proxy(_Threaded):
     """SOCKS5 proxy on 127.0.0.1 that resolves ``media.test`` to 127.0.0.1.
 
     ``hosts`` adds more fake host names that only the proxy can resolve.
@@ -286,29 +294,34 @@ class Socks5Proxy:
         port: int = 0,
         hosts: tuple[str, ...] = (),
     ) -> None:
-        self._srv = _Socks5Server(("127.0.0.1", port), _Socks5Handler)
-        names = (FAKE_HOST, "localhost", *hosts)
-        self._srv.state = _ProxyState(
-            hosts=dict.fromkeys(names, "127.0.0.1"),
-            username=username,
-            password=password,
-        )
-        self.port = self._srv.server_address[1]
-        self._thread = threading.Thread(target=self._srv.serve_forever, daemon=True)
-
-    @property
-    def connections(self) -> list[tuple[str, str, int]]:
-        return self._srv.state.connections
+        self._server = _Socks5Server(("127.0.0.1", port), _Socks5Handler)
+        hosts = dict.fromkeys((FAKE_HOST, "localhost", *hosts), "127.0.0.1")
+        self.state = self._server.state = _ProxyState(hosts, username, password)
+        self.connections = self.state.connections
+        self.port = self._server.server_address[1]
 
     def url(self, scheme: str = "socks5h") -> str:
-        st = self._srv.state
+        st = self.state
         auth = f"{st.username}:{st.password}@" if st.username is not None else ""
         return f"{scheme}://{auth}127.0.0.1:{self.port}"
 
-    def __enter__(self) -> Socks5Proxy:
-        self._thread.start()
-        return self
 
-    def __exit__(self, *exc: object) -> None:
-        self._srv.shutdown()
-        self._srv.server_close()
+@contextlib.contextmanager
+def serve_app(app: Any) -> Iterator[int]:
+    """Run an ASGI app with uvicorn on a free local port; yield the port."""
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not server.started:
+        if not thread.is_alive() or time.monotonic() > deadline:
+            raise RuntimeError("uvicorn did not start")
+        time.sleep(0.05)
+    try:
+        yield sock.getsockname()[1]
+    finally:
+        server.should_exit = True
+        thread.join(10)
+        sock.close()

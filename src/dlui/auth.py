@@ -76,24 +76,15 @@ class LoginThrottle:
 
 
 class Authenticator:
+    db: Database  # set during app startup, once the database is connected
+
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
-        self._db: Database | None = None
         self.enabled = settings.auth_enabled
         self.username = settings.username
         # Resolved eagerly so a missing password fails at startup, not at login.
         self._password = settings.resolve_password() if self.enabled else ""
         self.throttle = LoginThrottle()
-
-    def attach(self, db: Database) -> None:
-        """Use ``db`` (connected during app startup) for sessions and tokens."""
-        self._db = db
-
-    @property
-    def db(self) -> Database:
-        if self._db is None:
-            raise RuntimeError("authenticator is not attached to a database")
-        return self._db
 
     def check_credentials(self, username: str, password: str) -> bool:
         user_ok = secrets.compare_digest(username.encode(), self.username.encode())

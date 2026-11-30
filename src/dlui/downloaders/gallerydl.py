@@ -7,18 +7,9 @@ import re
 from pathlib import Path
 from typing import Any
 
-from dlui.downloaders.base import Downloader, JobState, Outcome, RunContext, find_binary
+from dlui.downloaders.base import Downloader, JobState, RunContext, find_binary
 from dlui.downloaders.matchers import gallerydl_category
 from dlui.options import OptionSpec
-
-# gallery-dl exit status is a bit field of these error classes.
-_EXIT_REASONS = (
-    (64, "Unsupported URL"),
-    (32, "Invalid format string or filter"),
-    (16, "Login required or access denied"),
-    (8, "Not found"),
-    (4, "HTTP error"),
-)
 
 _LOG_LINE = re.compile(r"^\[(?P<source>[^\]]+)\]\[(?P<level>\w+)\] (?P<message>.*)$")
 _VIDEO_EXTS = "('mp4', 'webm', 'mkv', 'mov', 'm4v', 'avi', 'flv', 'wmv')"
@@ -30,29 +21,27 @@ class GalleryDl(Downloader):
     binary = "gallery-dl"
     homepage = "https://github.com/mikf/gallery-dl"
     description = "Image galleries and collections from X, Instagram, Reddit, Pixiv and more."
+    permanent_errors = re.compile(
+        r"NotFoundError|Authentication|Authorization|AuthRequired|Unsupported URL"
+        r"|FormatError|FilterError"
+    )
     options = (
         OptionSpec(
             "range",
             "Range",
             "text",
-            default="",
+            "",
             placeholder="all files",
-            help="Which files to get, e.g. 1-50 or 5,10-20",
             pattern=r"[\d\s,:\-]+",
+            help="Which files to get, e.g. 1-50 or 5,10-20",
             max_length=60,
         ),
-        OptionSpec(
-            "images_only",
-            "Skip videos",
-            "bool",
-            default=False,
-            advanced=True,
-        ),
+        OptionSpec("images_only", "Skip videos", "bool", False, advanced=True),
         OptionSpec(
             "archive",
             "Skip if downloaded before",
             "bool",
-            default=False,
+            False,
             advanced=True,
             help="Remember downloaded files in /config/archive/gallery-dl.sqlite3",
         ),
@@ -110,15 +99,3 @@ class GalleryDl(Downloader):
         if match and match["level"] == "error":
             state.add_error(match["message"])
         return None
-
-    def finish(self, returncode: int, state: JobState, ctx: RunContext) -> Outcome:
-        if returncode == 0:
-            state.set_progress(100)
-            return Outcome(ok=True)
-        if state.errors:
-            return Outcome(ok=False, error=state.errors[-1])
-        reasons = [text for bit, text in _EXIT_REASONS if returncode & bit]
-        return Outcome(
-            ok=False,
-            error=", ".join(reasons) if reasons else f"gallery-dl exited with code {returncode}",
-        )

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 import aiosqlite
 
@@ -65,6 +64,18 @@ MIGRATIONS: list[str] = [
         last_used_at TEXT
     );
     """,
+    """
+    DROP INDEX jobs_queue;
+    ALTER TABLE jobs DROP COLUMN priority;
+    ALTER TABLE jobs ADD COLUMN retry_at TEXT;
+    CREATE INDEX jobs_queue ON jobs (status, created_at);
+
+    ALTER TABLE proxies ADD COLUMN color TEXT NOT NULL DEFAULT 'blue';
+    ALTER TABLE proxies ADD COLUMN icon TEXT NOT NULL DEFAULT 'shield-lock';
+    UPDATE proxies SET color = CASE (rowid - 1) % 8
+        WHEN 1 THEN 'violet' WHEN 2 THEN 'fuchsia' WHEN 3 THEN 'pink' WHEN 4 THEN 'orange'
+        WHEN 5 THEN 'green' WHEN 6 THEN 'teal' WHEN 7 THEN 'slate' ELSE 'blue' END;
+    """,
 ]
 
 
@@ -86,16 +97,12 @@ class Database:
         self._conn.row_factory = aiosqlite.Row
         await self._conn.execute("PRAGMA journal_mode=WAL")
         await self._conn.execute("PRAGMA busy_timeout=5000")
-        await self._migrate()
-        self.path.chmod(0o600)
-
-    async def _migrate(self) -> None:
-        row = await self.fetchone("PRAGMA user_version")
-        version = row[0] if row else 0
+        version = (await self.fetchone("PRAGMA user_version"))[0]
         for number, script in enumerate(MIGRATIONS[version:], start=version + 1):
-            await self.conn.executescript(
+            await self._conn.executescript(
                 f"BEGIN;\n{script}\nPRAGMA user_version = {number};\nCOMMIT;"
             )
+        self.path.chmod(0o600)
 
     async def close(self) -> None:
         if self._conn is not None:
@@ -103,19 +110,12 @@ class Database:
             self._conn = None
 
     async def execute(self, sql: str, params: tuple | dict = ()) -> int:
-        cursor = await self.conn.execute(sql, params)
-        count = cursor.rowcount
-        await cursor.close()
-        return count
+        async with self.conn.execute(sql, params) as cursor:
+            return cursor.rowcount
 
     async def fetchone(self, sql: str, params: tuple | dict = ()) -> aiosqlite.Row | None:
-        cursor = await self.conn.execute(sql, params)
-        row = await cursor.fetchone()
-        await cursor.close()
-        return row
+        async with self.conn.execute(sql, params) as cursor:
+            return await cursor.fetchone()
 
-    async def fetchall(self, sql: str, params: tuple | dict = ()) -> list[Any]:
-        cursor = await self.conn.execute(sql, params)
-        rows = await cursor.fetchall()
-        await cursor.close()
-        return list(rows)
+    async def fetchall(self, sql: str, params: tuple | dict = ()) -> list[aiosqlite.Row]:
+        return list(await self.conn.execute_fetchall(sql, params))

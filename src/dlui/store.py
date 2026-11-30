@@ -5,22 +5,22 @@ from __future__ import annotations
 import json
 import os
 import secrets
-from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime
+from dataclasses import asdict, dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from dlui.db import Database
 from dlui.proxies import DIRECT_ID, ProxyProfile, slugify
 
-QUEUED, RUNNING = "queued", "running"
-COMPLETED, FAILED, CANCELLED = "completed", "failed", "cancelled"
-FINISHED = (COMPLETED, FAILED, CANCELLED)
+QUEUED, COMPLETED, FAILED, CANCELLED = "queued", "completed", "failed", "cancelled"
 _JSON_FIELDS = ("options", "stats", "files")
+_PROXY_COLUMNS = "id, name, url, color, icon"
 
 
-def now() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")
+def now(later: float = 0) -> str:
+    """The time (``later`` seconds from now) as a sortable ISO 8601 string."""
+    return (datetime.now(UTC) + timedelta(seconds=later)).isoformat(timespec="seconds")
 
 
 def new_job_id() -> str:
@@ -44,8 +44,8 @@ class Job:
     file_count: int = 0
     error: str | None = None
     exit_code: int | None = None
-    attempts: int = 0
-    priority: int = 0
+    attempts: int = 0  # runs since the job was queued by hand
+    retry_at: str | None = None  # when a queued job is due again after a failure
     created_at: str = field(default_factory=now)
     started_at: str | None = None
     finished_at: str | None = None
@@ -54,27 +54,23 @@ class Job:
     def from_row(cls, row: Any) -> Job:
         data = dict(row)
         for key in _JSON_FIELDS:
-            data[key] = json.loads(data[key]) if data.get(key) else ({} if key != "files" else [])
+            data[key] = json.loads(data[key])
         return cls(**data)
 
     def to_api(self, download_dir: Path, max_files: int | None = 20) -> dict[str, Any]:
         data = asdict(self)
         data["proxy"] = data.pop("proxy_id")
-        files = self.files if max_files is None else self.files[:max_files]
-        data["files"] = [_relative(p, download_dir) for p in files]
+        data["files"] = [_relative(p, download_dir) for p in self.files[:max_files]]
         return data
 
 
 def _relative(path: str, root: Path) -> str:
-    try:
-        rel = os.path.relpath(path, root)
-    except ValueError:
-        return path
+    rel = os.path.relpath(path, root)
     return path if rel.startswith("..") else rel
 
 
-def _encode(fields: dict[str, Any]) -> dict[str, Any]:
-    return {k: json.dumps(v) if k in _JSON_FIELDS else v for k, v in fields.items()}
+def _encode(job: Job) -> dict[str, Any]:
+    return {k: json.dumps(v) if k in _JSON_FIELDS else v for k, v in asdict(job).items()}
 
 
 class Store:
@@ -84,48 +80,51 @@ class Store:
     # --- jobs -------------------------------------------------------------
 
     async def add_job(self, job: Job) -> None:
-        data = _encode(asdict(job))
-        cols = ", ".join(data)
+        data = _encode(job)
         marks = ", ".join(f":{k}" for k in data)
-        await self.db.execute(f"INSERT INTO jobs ({cols}) VALUES ({marks})", data)
+        await self.db.execute(f"INSERT INTO jobs ({', '.join(data)}) VALUES ({marks})", data)
+
+    async def save_job(self, job: Job) -> None:
+        data = _encode(job)
+        sets = ", ".join(f"{k} = :{k}" for k in data if k != "id")
+        await self.db.execute(f"UPDATE jobs SET {sets} WHERE id = :id", data)
 
     async def get_job(self, job_id: str) -> Job | None:
         row = await self.db.fetchone("SELECT * FROM jobs WHERE id = ?", (job_id,))
         return Job.from_row(row) if row else None
 
     async def list_jobs(self) -> list[Job]:
+        """Running first, then queued (oldest first), then finished (newest first)."""
         rows = await self.db.fetchall(
             """
             SELECT * FROM jobs ORDER BY
               CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END,
-              CASE WHEN status IN ('running', 'queued') THEN -priority ELSE 0 END,
-              CASE WHEN status IN ('running', 'queued') THEN created_at END ASC,
+              CASE WHEN status IN ('running', 'queued') THEN created_at END,
               finished_at DESC, created_at DESC
             """
         )
         return [Job.from_row(r) for r in rows]
 
-    async def update_job(self, job_id: str, **fields: Any) -> None:
-        if not fields:
-            return
-        data = _encode(fields)
-        sets = ", ".join(f"{k} = :{k}" for k in data)
-        await self.db.execute(f"UPDATE jobs SET {sets} WHERE id = :_id", {**data, "_id": job_id})
-
     async def claim_next(self) -> Job | None:
-        """Atomically mark the next queued job as running and return it."""
+        """Atomically mark the next due queued job as running and return it."""
         row = await self.db.fetchone(
             """
             UPDATE jobs
                SET status = 'running', started_at = :now, attempts = attempts + 1,
-                   error = NULL, exit_code = NULL, finished_at = NULL
-             WHERE id = (SELECT id FROM jobs WHERE status = 'queued'
-                         ORDER BY priority DESC, created_at ASC LIMIT 1)
+                   retry_at = NULL, error = NULL, exit_code = NULL, finished_at = NULL
+             WHERE id = (SELECT id FROM jobs
+                          WHERE status = 'queued' AND (retry_at IS NULL OR retry_at <= :now)
+                          ORDER BY created_at LIMIT 1)
             RETURNING *
             """,
             {"now": now()},
         )
         return Job.from_row(row) if row else None
+
+    async def next_retry(self) -> str | None:
+        """When the next job waiting to be retried is due."""
+        row = await self.db.fetchone("SELECT MIN(retry_at) FROM jobs WHERE status = 'queued'")
+        return row[0] if row else None
 
     async def requeue_interrupted(self) -> int:
         """Jobs left 'running' by a crash or restart go back in the queue."""
@@ -134,61 +133,62 @@ class Store:
     async def delete_job(self, job_id: str) -> bool:
         return await self.db.execute("DELETE FROM jobs WHERE id = ?", (job_id,)) > 0
 
-    async def delete_jobs(self, statuses: tuple[str, ...]) -> list[str]:
-        marks = ", ".join("?" for _ in statuses)
+    async def delete_finished(self) -> list[str]:
+        """Remove completed and cancelled jobs; failed ones stay."""
         rows = await self.db.fetchall(
-            f"DELETE FROM jobs WHERE status IN ({marks}) RETURNING id", statuses
+            "DELETE FROM jobs WHERE status IN ('completed', 'cancelled') RETURNING id"
         )
         return [r[0] for r in rows]
 
-    async def count_jobs(self, **where: Any) -> int:
-        clause = " AND ".join(f"{k} = :{k}" for k in where) or "1"
-        row = await self.db.fetchone(f"SELECT COUNT(*) FROM jobs WHERE {clause}", where)
-        return row[0] if row else 0
-
-    async def count_active_jobs_using(self, proxy_id: str) -> int:
+    async def jobs_using_proxy(self, proxy_id: str) -> int:
         row = await self.db.fetchone(
             "SELECT COUNT(*) FROM jobs WHERE proxy_id = ? AND status IN ('queued', 'running')",
             (proxy_id,),
         )
-        return row[0] if row else 0
+        return row[0]
 
     # --- proxy profiles -----------------------------------------------------
 
     async def list_proxies(self) -> list[ProxyProfile]:
         rows = await self.db.fetchall(
-            "SELECT id, name, url FROM proxies ORDER BY name COLLATE NOCASE"
+            f"SELECT {_PROXY_COLUMNS} FROM proxies ORDER BY name COLLATE NOCASE"
         )
-        return [ProxyProfile(r["id"], r["name"], r["url"]) for r in rows]
+        return [ProxyProfile(**r) for r in rows]
 
     async def get_proxy(self, proxy_id: str) -> ProxyProfile | None:
-        row = await self.db.fetchone("SELECT id, name, url FROM proxies WHERE id = ?", (proxy_id,))
-        return ProxyProfile(row["id"], row["name"], row["url"]) if row else None
+        row = await self.db.fetchone(
+            f"SELECT {_PROXY_COLUMNS} FROM proxies WHERE id = ?", (proxy_id,)
+        )
+        return ProxyProfile(**row) if row else None
 
     async def proxy_name_taken(self, name: str, except_id: str | None = None) -> bool:
         row = await self.db.fetchone(
             "SELECT id FROM proxies WHERE name = ? COLLATE NOCASE AND id IS NOT ?",
             (name, except_id),
         )
-        return row is not None or name.strip().lower() == "direct"
+        return row is not None or name.lower() == DIRECT_ID
 
-    async def add_proxy(self, name: str, url: str) -> ProxyProfile:
-        base = slugify(name)
-        candidate, n = base, 1
-        while candidate == DIRECT_ID or await self.get_proxy(candidate):
+    async def add_proxy(self, profile: ProxyProfile) -> ProxyProfile:
+        """Insert a new profile; its id is made from its name."""
+        taken = {p.id for p in await self.list_proxies()} | {DIRECT_ID}
+        base = new_id = slugify(profile.name)
+        n = 1
+        while new_id in taken:
             n += 1
-            candidate = f"{base}-{n}"
-        stamp = now()
+            new_id = f"{base}-{n}"
+        profile = replace(profile, id=new_id)
         await self.db.execute(
-            "INSERT INTO proxies (id, name, url, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
-            (candidate, name, url, stamp, stamp),
+            "INSERT INTO proxies (id, name, url, color, icon, created_at, updated_at)"
+            " VALUES (:id, :name, :url, :color, :icon, :now, :now)",
+            {**asdict(profile), "now": now()},
         )
-        return ProxyProfile(candidate, name, url)
+        return profile
 
-    async def update_proxy(self, proxy_id: str, name: str, url: str) -> None:
+    async def update_proxy(self, profile: ProxyProfile) -> None:
         await self.db.execute(
-            "UPDATE proxies SET name = ?, url = ?, updated_at = ? WHERE id = ?",
-            (name, url, now(), proxy_id),
+            "UPDATE proxies SET name = :name, url = :url, color = :color, icon = :icon,"
+            " updated_at = :now WHERE id = :id",
+            {**asdict(profile), "now": now()},
         )
 
     async def delete_proxy(self, proxy_id: str) -> bool:

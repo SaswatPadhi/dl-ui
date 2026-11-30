@@ -17,10 +17,16 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-from dlui.options import OptionSpec
+from dlui.options import OptionSpec, validate_options
 from dlui.proxies import ProxyProfile
 
 MAX_FILES_KEPT = 500  # paths stored per job; the count is always exact
+# HTTP statuses that a retry won't change. 403 is retried: sites also use it for
+# rate limiting and expired links.
+PERMANENT_STATUS = frozenset({400, 401, 404, 405, 410, 451})
+# yt-dlp: "HTTP Error 404: ...", gallery-dl: "'404 Not Found' for ...",
+# curl: "The requested URL returned error: 404"
+_HTTP_STATUS = re.compile(r"(?:HTTP Error |returned error: |')(\d{3})\b")
 
 
 @dataclass
@@ -84,6 +90,7 @@ class JobState:
 class Outcome:
     ok: bool
     error: str | None = None
+    permanent: bool = False  # retrying won't help, e.g. HTTP 404
 
 
 class Downloader:
@@ -95,6 +102,12 @@ class Downloader:
     homepage: str = ""
     description: str = ""
     options: tuple[OptionSpec, ...] = ()
+    # Errors (besides HTTP statuses) that retrying can't fix, e.g. removed videos.
+    permanent_errors: re.Pattern[str] | None = None
+
+    def validate(self, raw: dict[str, Any] | None) -> dict[str, Any]:
+        """Complete, checked options for this tool (see ``validate_options``)."""
+        return validate_options(self.options, raw, self.name)
 
     def score(self, url: str) -> int:
         """How well this tool fits ``url``: 0 = can't, higher = better (Auto)."""
@@ -121,8 +134,14 @@ class Downloader:
     def finish(self, returncode: int, state: JobState, ctx: RunContext) -> Outcome:
         if returncode == 0:
             return Outcome(ok=True)
-        error = state.errors[-1] if state.errors else None
-        return Outcome(ok=False, error=error or f"{self.name} exited with code {returncode}")
+        error = state.errors[-1] if state.errors else f"{self.name} exited with code {returncode}"
+        return Outcome(ok=False, error=error, permanent=self.is_permanent(error))
+
+    def is_permanent(self, error: str) -> bool:
+        """Whether retrying can't fix ``error``: missing content, bad input and so on."""
+        if match := _HTTP_STATUS.search(error):
+            return int(match[1]) in PERMANENT_STATUS
+        return bool(self.permanent_errors and self.permanent_errors.search(error))
 
     async def version(self) -> str | None:
         """The tool's version string, or None if it isn't installed."""

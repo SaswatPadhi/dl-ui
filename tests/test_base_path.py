@@ -7,19 +7,13 @@ uvicorn builds differs from the TestClient's.
 
 from __future__ import annotations
 
-import contextlib
 import http.client
-import socket
-import threading
-import time
-from collections.abc import Iterator
 
 import pytest
-import uvicorn
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from dlui.app import create_app
+from tests.support.servers import serve_app
 
 
 @pytest.fixture
@@ -29,27 +23,6 @@ def client(settings, registry):
     settings.password = "pw"
     with TestClient(create_app(settings, registry)) as c:
         yield c
-
-
-@contextlib.contextmanager
-def serve(app: FastAPI) -> Iterator[int]:
-    """Run ``app`` with uvicorn on a free local port; yield the port."""
-    sock = socket.socket()
-    sock.bind(("127.0.0.1", 0))
-    server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
-    thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 10
-    while not server.started:
-        if not thread.is_alive() or time.monotonic() > deadline:
-            raise RuntimeError("uvicorn did not start")
-        time.sleep(0.05)
-    try:
-        yield sock.getsockname()[1]
-    finally:
-        server.should_exit = True
-        thread.join(10)
-        sock.close()
 
 
 def get(port: int, path: str) -> tuple[int, str, str]:
@@ -109,7 +82,7 @@ def test_no_prefix_by_default(settings, registry):
 
 def test_real_server_accepts_both_proxy_styles(settings, registry):
     settings.base_path = "/dl-ui"
-    with serve(create_app(settings, registry)) as port:
+    with serve_app(create_app(settings, registry)) as port:
         assert get(port, "/dl-ui/api/health")[0] == 200  # prefix kept
         assert get(port, "/api/health")[0] == 200  # prefix stripped
         assert '<base href="/dl-ui/">' in get(port, "/dl-ui/")[2]

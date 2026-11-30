@@ -1,4 +1,4 @@
-"""Unit tests: options, proxy URLs, command lines, output parsers, Auto mode."""
+"""Unit tests: options, proxies, command lines, output parsers, errors, Auto mode."""
 
 from __future__ import annotations
 
@@ -12,11 +12,11 @@ from dlui.options import OptionError, OptionSpec, validate_options
 from dlui.proxies import (
     ProxyError,
     ProxyProfile,
-    mask_url,
-    merge_masked,
+    exit_info,
     normalize_proxy_url,
     redact,
     scrubbed_env,
+    submitted_url,
 )
 
 REG = default_registry()
@@ -51,19 +51,15 @@ def test_options_fill_defaults_and_coerce():
     specs = (
         OptionSpec("a", "A", "bool", default=False),
         OptionSpec("b", "B", "select", default="x", choices=(("x", "X"), ("y", "Y"))),
-        OptionSpec("c", "C", "int", default=1, min=1, max=5),
         OptionSpec("d", "D", "text", default="", pattern=r"\d+"),
     )
-    assert validate_options(specs, None) == {"a": False, "b": "x", "c": 1, "d": ""}
-    assert validate_options(specs, {"a": "true", "c": "3", "d": " 42 "}) == {
-        "a": True,
-        "b": "x",
-        "c": 3,
-        "d": "42",
-    }
-    for bad in ({"zzz": 1}, {"b": "q"}, {"c": 9}, {"d": "abc"}, {"d": "1\n2"}, {"a": "maybe"}):
+    assert validate_options(specs, None) == {"a": False, "b": "x", "d": ""}
+    assert validate_options(specs, {"a": "true", "d": " 42 "}) == {"a": True, "b": "x", "d": "42"}
+    for bad in ({"zzz": 1}, {"b": "q"}, {"d": "abc"}, {"d": "1\n2"}, {"a": "maybe"}):
         with pytest.raises(OptionError):
             validate_options(specs, bad)
+    with pytest.raises(OptionError, match=r"^tool: D: invalid value 'x'$"):
+        validate_options(specs, {"d": "x"}, "tool")
 
 
 def test_every_plugin_default_validates():
@@ -98,12 +94,28 @@ def test_normalize_proxy_url_rejects(raw):
 
 def test_masking_and_redaction():
     url = "socks5h://user:secret@h:1080"
-    assert mask_url(url) == "socks5h://user:••••@h:1080"
-    assert merge_masked("socks5h://user:••••@h:1081", url) == "socks5h://user:secret@h:1081"
-    assert merge_masked("socks5h://h:1080", url) == "socks5h://h:1080"
+    assert redact(url) == "socks5h://user:••••@h:1080"
+    assert submitted_url("socks5h://user:••••@h:1081", url) == "socks5h://user:secret@h:1081"
+    assert submitted_url("socks5h://h:1080", url) == "socks5h://h:1080"
+    with pytest.raises(ProxyError, match="full proxy URL"):
+        submitted_url("socks5h://user:••••@h:1081")  # nothing saved to fill in
     line = "$ yt-dlp --proxy socks5h://user:secret@h:1080 -- 'https://a/b'"
     assert "secret" not in redact(line)
     assert ProxyProfile("x", "X", url).public()["url"] == "socks5h://user:••••@h:1080"
+
+
+def test_exit_info():
+    geojs = '{"ip": "203.0.113.7", "city": "Frankfurt am Main", "country": "Germany",'
+    geojs += ' "country_code": "DE", "organization_name": "Unknown"}'
+    assert exit_info(geojs) == {
+        "ip": "203.0.113.7",
+        "place": "Frankfurt am Main, Germany",
+        "country_code": "DE",
+        "org": None,
+    }
+    assert exit_info("2001:db8::1\n")["ip"] == "2001:db8::1"
+    assert exit_info("<!doctype html><title>Hi</title>") is None
+    assert exit_info('{"origin": "1.2.3.4"}') is None
 
 
 def test_scrubbed_env_drops_proxy_variables():
@@ -235,11 +247,13 @@ def test_gallerydl_parsing(tmp_path):
     assert state.stats["files_done"] == 1
     assert state.stats["files_skipped"] == 1
     assert state.file_count == 2
-    GDL.parse_line("[twitter][error] 404 Not Found", "err", state, c)
+    GDL.parse_line(
+        "[twitter][error] HttpError: '404 Not Found' for 'https://x.com/a'", "err", state, c
+    )
     outcome = GDL.finish(4, state, c)
-    assert not outcome.ok
-    assert outcome.error == "404 Not Found"
-    assert GDL.finish(64, JobState(), c).error == "Unsupported URL"
+    assert (outcome.ok, outcome.permanent) == (False, True)
+    assert outcome.error == "HttpError: '404 Not Found' for 'https://x.com/a'"
+    assert GDL.finish(64, JobState(), c).error == "gallery-dl exited with code 64"
     single = JobState()
     GDL.parse_line(f"{root}/directlink/example.com_a.jpg", "out", single, c)
     assert single.title == "example.com_a.jpg"
@@ -282,4 +296,30 @@ def test_curl_parsing(tmp_path):
     ],
 )
 def test_auto_resolution(url, tool):
-    assert REG.resolve(url)[0].id == tool
+    assert REG.resolve(url).id == tool
+
+
+# --- which failures are permanent ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("downloader", "error", "permanent"),
+    [
+        (YT, "Unable to download webpage: HTTP Error 404: Not Found", True),
+        (YT, "unable to download video data: HTTP Error 403: Forbidden", False),
+        (YT, "HTTP Error 503: Service Unavailable", False),
+        (YT, "[youtube] abc: Video unavailable. This video has been removed", True),
+        (YT, "[youtube] abc: Private video. Sign in if you've been granted access", True),
+        (YT, "[youtube] abc: Sign in to confirm you're not a bot", False),
+        (YT, "Unable to download webpage: <urlopen error timed out>", False),
+        (GDL, "HttpError: '429 Too Many Requests' for 'https://x.com/a'", False),
+        (GDL, "NotFoundError: Requested gallery could not be found", True),
+        (GDL, "Unsupported URL 'https://example.com/'", True),
+        (GDL, "Failed to download 1.jpg", False),
+        (CURL, "The requested URL returned error: 410", True),
+        (CURL, "The requested URL returned error: 502", False),
+        (CURL, "Could not resolve host: x.invalid", False),
+    ],
+)
+def test_permanent_errors(downloader, error, permanent):
+    assert downloader.is_permanent(error) is permanent

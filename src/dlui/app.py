@@ -24,6 +24,7 @@ from dlui.config import Settings, get_settings
 from dlui.db import Database
 from dlui.downloaders import Registry, default_registry
 from dlui.downloaders.matchers import warm_up
+from dlui.errors import UserError
 from dlui.events import EventBus
 from dlui.queue import JobManager
 from dlui.services import Services
@@ -84,23 +85,14 @@ class BasePath:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http":
-            scope = dict(scope)
-            path = scope["path"]
-            if path != self.prefix and not path.startswith(self.prefix + "/"):
-                scope["path"] = self.prefix + path
-                if "raw_path" in scope:
-                    scope["raw_path"] = self.prefix.encode() + scope["raw_path"]
-            scope["root_path"] = self.prefix
+            if scope["path"] == self.prefix:
+                await RedirectResponse(f"{self.prefix}/", 308)(scope, receive, send)
+                return
+            scope = {**scope, "root_path": self.prefix}
+            if not scope["path"].startswith(self.prefix + "/"):
+                scope["path"] = self.prefix + scope["path"]
+                scope["raw_path"] = self.prefix.encode() + scope.get("raw_path", b"")
         await self.app(scope, receive, send)
-
-
-def route_path(request: Request) -> str:
-    """The request path without the base path, as the router sees it."""
-    path = request.scope["path"]
-    root = request.scope.get("root_path", "")
-    if root and path.startswith(root + "/"):
-        return path[len(root) :]
-    return path
 
 
 def same_origin(request: Request) -> bool:
@@ -136,8 +128,8 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         store = Store(db)
         bus = EventBus()
         manager = JobManager(settings, store, registry, bus)
-        auth.attach(db)
-        app.state.services = Services(settings, db, store, registry, bus, manager, auth)
+        auth.db = db
+        app.state.services = Services(settings, store, registry, bus, manager, auth)
         await manager.start()
         for coro in (registry.detect_versions(), asyncio.to_thread(warm_up)):
             task = asyncio.create_task(coro)
@@ -157,11 +149,12 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
     auth = Authenticator(settings)
     allowed_hosts = settings.allowed_host_list()
 
+    @app.exception_handler(UserError)
+    async def user_error(_: Request, exc: UserError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=exc.status)
+
     @app.middleware("http")
     async def guard(request: Request, call_next):  # type: ignore[no-untyped-def]
-        root = request.scope.get("root_path", "")
-        if root and request.scope["path"] == root:
-            return RedirectResponse(f"{root}/", status_code=308)
         if not settings.auth_enabled and not host_allowed(
             request.headers.get("host", ""), allowed_hosts
         ):
@@ -171,7 +164,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         if request.method not in SAFE_METHODS and not same_origin(request):
             return JSONResponse({"detail": "Cross-origin request blocked"}, status_code=403)
 
-        path = route_path(request)
+        path = request.scope["path"].removeprefix(settings.base_path)
         if settings.auth_enabled and path.startswith(PROTECTED_PREFIXES) and path not in PUBLIC_API:
             services: Services = request.app.state.services
             principal = await services.auth.authenticate(request.headers, request.cookies)
