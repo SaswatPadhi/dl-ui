@@ -146,7 +146,6 @@ The tool is resolved when a job is queued, stored with it, shown as a badge, and
 - **Dependencies:** `yt-dlp[default,curl-cffi]`, plus Deno and FFmpeg in the image. The `default` extra includes `yt-dlp-ejs`, which yt-dlp needs together with Deno for YouTube.
 - **Configuration:** `--ignore-config`, plus `--config-locations /config/yt-dlp/config` when that file exists.
 - **Progress:** `--newline --progress-template "download:[dlui] %(progress.{…})j %(info.{…})j"` prints one JSON line per update, rate-limited with `--progress-delta`.
-- **Final paths:** `--print-to-file after_move:filepath <job dir>/files.txt`.
 - **Layout:** `-P /downloads -o "<site>/%(uploader,channel|Unknown)s/%(title)s [%(id)s].%(ext)s"`. `<site>` is the extractor name in lower case, matching gallery-dl's folders.
 - **Essential options:** quality (Best, 2160p, 1440p, 1080p, 720p, 480p or audio only), format, full playlist, subtitles.
 - **Advanced options:** subtitle languages, embedded metadata and thumbnail, SponsorBlock, download archive, speed limit.
@@ -391,6 +390,7 @@ dl-ui/
   - Tool versions are shown in Settings.
   - Unparseable output still reaches the job log.
 - **YouTube bot checks.** Use a cookies file from `/config/cookies`, or a different proxy profile.
+- **Size lookups cost requests.** yt-dlp extracts every listed video for its size, which takes a while for a large channel and adds to bot checks. It runs in the background, one job at a time per slot, and stops when the job resumes.
 - **Proxy gaps.** FFmpeg-only download paths cannot use SOCKS proxies; they fail rather than leak (§6).
 - **Disk space.** The storage guard pauses the queue.
 - **SQLite on network storage.** Keep `/config` on a local disk; `/downloads` may be a network share.
