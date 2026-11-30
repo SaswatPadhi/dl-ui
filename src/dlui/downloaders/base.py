@@ -168,6 +168,11 @@ class Downloader:
         """
         return None
 
+    def listing_title(self, items: list[Item], ctx: RunContext) -> str | None:
+        """The job's title, from what ``list_items`` found: a playlist's or gallery's
+        name, or the only file's."""
+        return None
+
     def done_keys(self, ctx: RunContext) -> set[str]:
         """Keys of the items this job has downloaded (or found on disk) so far."""
         return set()

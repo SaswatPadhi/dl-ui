@@ -2,7 +2,7 @@
 
 import { openFiles } from "./files.js";
 import { openLog } from "./log.js";
-import { ACTIVE, on, profile, proxyBadge, sortedJobs, state, toolBadge } from "./state.js";
+import { ACTIVE, jobName, on, profile, proxyBadge, sortedJobs, state, toolBadge } from "./state.js";
 import { $, api, bytes, clock, duration, esc, toast } from "./util.js";
 
 const list = $("#jobs");
@@ -22,7 +22,7 @@ function statsText(job) {
   const parts = [];
   if (job.status === "running") {
     if (s.stage && s.stage !== "downloading" && s.stage !== "downloaded") parts.push(s.stage);
-    if (s.items) parts.push(`item ${s.item}/${s.items}`);
+    if (s.items) parts.push(`item ${s.item}/${s.items}${s.current ? `: ${s.current}` : ""}`);
     if (job.progress != null) parts.push(`${Math.floor(job.progress)}%`);
     if (s.bytes_total) parts.push(`${bytes(s.bytes_done)} / ${bytes(s.bytes_total)}`);
     else if (s.bytes_done) parts.push(bytes(s.bytes_done));
@@ -130,7 +130,7 @@ function render(job) {
       <i class="bi ${icon} ${color} status-icon align-self-center" title="${label}"></i>
       <div class="flex-grow-1 min-w-0">
         <a class="title d-block text-truncate" href="${esc(job.url)}" target="_blank" rel="noopener noreferrer"
-          title="${esc(job.url)}">${esc(job.title || job.url)}</a>
+          title="${esc(job.url)}">${esc(jobName(job))}</a>
         <div class="meta text-body-secondary">
           ${toolBadge(job.tool)} ${via} ${esc(statsText(job))}</div>
         ${progress}${error}${files}

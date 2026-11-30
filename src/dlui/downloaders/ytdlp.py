@@ -37,7 +37,8 @@ _PROGRESS = (
     "download:[dlui] "
     "%(progress.{status,downloaded_bytes,total_bytes,total_bytes_estimate,"
     "speed,eta,fragment_index,fragment_count})j "
-    "%(info.{id,original_url,title,playlist_index,playlist_autonumber,n_entries,playlist_count})j"
+    "%(info.{id,original_url,title,playlist_title,playlist_index,playlist_autonumber,"
+    "n_entries,playlist_count})j"
 )
 _POSTPROCESS = "postprocess:[dlui-pp] %(progress.{status,postprocessor})j"
 
@@ -283,6 +284,12 @@ class YtDlp(Downloader):
 
         return [*argv, *_playlist_of(videos, ctx, "details.json")], read
 
+    def listing_title(self, items: list[Item], ctx: RunContext) -> str | None:
+        try:  # a playlist's or channel's
+            return json.loads((ctx.job_dir / _PLAYLIST).read_text("utf-8")).get("title")
+        except FileNotFoundError:  # a single video's
+            return items[0].name if len(items) == 1 else None
+
     def done_keys(self, ctx: RunContext) -> set[str]:
         return {key for line in _lines(ctx) for key in line[:2]}
 
@@ -335,7 +342,8 @@ class YtDlp(Downloader):
             else:
                 state.set_progress(100 * fraction)
 
-        state.set_title(info.get("title"))
+        playlist = bool(count and count > 1)
+        state.set_title(info.get("playlist_title") or info.get("title"))
         state.update(
             # The file it is on, as a listing knows it: by id, or else by URL.
             downloading=[str(key) for key in (info.get("id"), info.get("original_url")) if key],
@@ -344,8 +352,9 @@ class YtDlp(Downloader):
             bytes_total=total,
             speed=round(progress["speed"]) if progress.get("speed") else None,
             eta=progress.get("eta"),
-            item=item if count and count > 1 else None,
-            items=count if count and count > 1 else None,
+            item=item if playlist else None,
+            items=count if playlist else None,
+            current=info.get("title") if playlist else None,  # the video, in a playlist
         )
         if progress.get("status") == "finished":
             return int(total or done or 0)

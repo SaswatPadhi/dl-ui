@@ -33,6 +33,10 @@ export const profile = (id) =>
 export const proxyBadge = (p) =>
   `<span class="badge proxy proxy-${esc(p.color)}" title="Proxy profile"><i class="bi bi-${esc(p.icon)}"></i> ${esc(p.name)}</span>`;
 
+/** "[YouTube] My Channel": the site a job's link is on, and its title (or the link). */
+export const jobName = (job) =>
+  `${job.site ? `[${job.site}] ` : ""}${job.title || job.url.replace(/^https?:\/\/(www\.)?/, "")}`;
+
 export const toolBadge = (id, text = toolName(id)) =>
   `<span class="badge rounded-pill tool tool-${esc(id)}">${esc(text)}</span>`;
 

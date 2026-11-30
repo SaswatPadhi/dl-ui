@@ -2,7 +2,7 @@
 // of pictures, in any order. Files already downloaded, and the one a running job is
 // on, can't be changed; a running job can be told to get a file next.
 
-import { on, state } from "./state.js";
+import { jobName, on, state } from "./state.js";
 import { $, api, bytes, day, duration, esc, storage, toast } from "./util.js";
 
 const FINISHED = new Set(["completed", "failed", "cancelled"]);
@@ -30,7 +30,7 @@ export async function openFiles(id) {
   items = [];
   list.replaceChildren(); // no files of the last job meanwhile
   summarize();
-  $("#files-title").textContent = target.title || target.url;
+  $("#files-title").textContent = jobName(target);
   $("#files-filter").value = "";
   modal.show();
   let { listing } = target;
@@ -259,6 +259,7 @@ showView();
 // the files it has downloaded and the one it is on.
 on("job", ({ job: changed, prev }) => {
   if (changed.id !== jobId) return;
+  $("#files-title").textContent = jobName(changed); // e.g. titled by its listing
   if (JSON.stringify(changed.listing) !== JSON.stringify(prev?.listing)) load();
   else if (changed.status !== prev?.status
     || JSON.stringify(changed.stats?.downloading) !== JSON.stringify(prev?.stats?.downloading)) update();

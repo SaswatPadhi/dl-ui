@@ -80,10 +80,10 @@ HISTORY = [
     ),
     finished(
         27,
-        "https://www.flickr.com/photos/nasa2explore/albums/72157719264386711",
+        "https://www.flickr.com/photos/nasa2explore/",
         "gallerydl",
         proxy_id="vps-frankfurt",
-        title="flickr/NASA Johnson",
+        title="NASA Johnson",
         stats={"files_done": 48},
         files=["flickr/NASA Johnson/53642315011_1f0c0b2d4a_o.jpg"],
         file_count=48,
@@ -134,7 +134,7 @@ ALBUM = finished(
     "https://www.flickr.com/photos/skyline-nights/albums/72177720324412345",
     "gallerydl",
     status="paused",
-    title="flickr/Skyline Nights",
+    title="Northern Lights",
     finished_at=None,
 )
 PHOTOS = 15

@@ -159,6 +159,7 @@ def test_choose_episodes_of_a_feed(client, settings, file_server):
     }
     job = wait_listed(client, client.post("/api/jobs", json=body).json()[0]["id"])
     assert job["listing"]["state"] == "ready", client.get(f"/api/jobs/{job['id']}/log").text
+    assert (job["site"], job["title"]) == ("127.0.0.1", "Test feed")  # the feed's, as listed
     items = client.get(f"/api/jobs/{job['id']}/items").json()
     assert [(i["name"], i["duration"], i["date"]) for i in items] == [
         (f"Episode {n}", n * 60, f"2026-11-0{n}T10:00:00+00:00") for n in (1, 2, 3)
@@ -169,6 +170,7 @@ def test_choose_episodes_of_a_feed(client, settings, file_server):
     assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
     assert done["listing"]["done"] == 2
     assert items[2]["key"] in done["stats"]["downloading"]  # the file it was on
+    assert (done["title"], done["stats"]["current"]) == ("Test feed", "Episode 3")
     saved = sorted(p.name for p in settings.download_dir.rglob("*.mp4"))
     assert saved == ["Episode 1 [ep1].mp4", "Episode 3 [ep3].mp4"]
 
@@ -187,6 +189,7 @@ def test_choose_gallery_files_with_the_same_name(client, settings, file_server):
         job = wait_listed(client, job["id"])
         log = client.get(f"/api/jobs/{job['id']}/log").text
         assert job["listing"]["state"] == "ready", log
+        assert (job["site"], job["title"]) == (FAKE_HOST, "gallery.html")  # the page's folder
         items = client.get(f"/api/jobs/{job['id']}/items").json()
         assert [(i["name"], i["size"]) for i in items] == [
             ("1_pic.png", len(picture("red"))),

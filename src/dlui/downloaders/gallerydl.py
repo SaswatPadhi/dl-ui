@@ -27,6 +27,8 @@ _LOG_LINE = re.compile(r"^\[(?P<source>[^\]]+)\]\[(?P<level>\w+)\] (?P<message>.
 # The downloader warns why a file fails, try by try ("… (2/5)"); the error that
 # follows only names the file.
 _ATTEMPT = re.compile(r" \(\d+/\d+\)$")
+# Album folders are named "<id> <title>", e.g. "72157720123456789 My photos" on Flickr.
+_ID_PREFIX = re.compile(r"^\d{5,} (?=\S)")
 _FAILED = "Failed to download"
 # A file is identified by where gallery-dl saves it, relative to the downloads folder
 # and without the extension (which can change on download, when the content shows
@@ -181,6 +183,11 @@ class GalleryDl(Downloader):
 
         return [*argv, "-K", str(ctx.job_dir / "sizes.curlrc")], read
 
+    def listing_title(self, items: list[Item], ctx: RunContext) -> str | None:
+        folders = [os.path.dirname(item.key) for item in items]
+        common = os.path.commonpath(folders) if all(folders) else ""
+        return _folder_title(common) or (items[0].name if len(items) == 1 else None)
+
     def done_keys(self, ctx: RunContext) -> set[str]:
         path = ctx.job_dir / _DONE
         return set(path.read_text("utf-8", "replace").splitlines()) if path.is_file() else set()
@@ -206,13 +213,11 @@ class GalleryDl(Downloader):
                 handled = state.stats["files_done"] + state.stats["files_skipped"]
                 state.set_progress(100 * handled / len(ctx.selection))
             if state.title is None:
-                # galleries: "<site>/<user>"; single files (e.g. directlink): the name
                 try:
-                    rel = os.path.relpath(os.path.dirname(path), ctx.download_dir)
-                except ValueError:
-                    rel = ""
-                deep = rel and not rel.startswith("..") and len(Path(rel).parts) >= 2
-                state.set_title(rel if deep else os.path.basename(path))
+                    folder = os.path.relpath(os.path.dirname(path), ctx.download_dir)
+                except ValueError:  # on another drive
+                    folder = ""
+                state.set_title(_folder_title(folder) or os.path.basename(path))
             return None
         match = _LOG_LINE.match(line)
         if not match or match["level"] not in ("warning", "error"):
@@ -230,6 +235,14 @@ class GalleryDl(Downloader):
         else:
             state.add_error(message)
         return None
+
+
+def _folder_title(folder: str) -> str | None:
+    """A gallery's name from its folder: "someone" of "twitter/someone", "My photos" of
+    "flickr/someone/Albums/72157720123456789 My photos". None for folders of the site
+    alone (such as "directlink") or outside the downloads."""
+    parts = Path(folder).parts
+    return _ID_PREFIX.sub("", parts[-1]) if len(parts) >= 2 and parts[0] != ".." else None
 
 
 def _saved(download_dir: Path, keys: Iterable[str]) -> dict[str, int]:

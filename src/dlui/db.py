@@ -97,6 +97,9 @@ MIGRATIONS: list[str] = [
     ALTER TABLE items ADD COLUMN url TEXT;
     ALTER TABLE items ADD COLUMN thumb TEXT;
     """,
+    """
+    ALTER TABLE jobs ADD COLUMN site TEXT;
+    """,
 ]
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import sqlite3
 import time
 
 import httpx2
@@ -22,6 +23,18 @@ def add(client: TestClient, url: str = "https://a.b/c", **options) -> dict:
     res = client.post("/api/jobs", json={"url": url, "tool": "dummy", "options": options})
     assert res.status_code == 201, res.text
     return res.json()[0]
+
+
+def test_jobs_name_their_site(settings, registry):
+    with TestClient(create_app(settings, registry)) as c:
+        assert add(c, "https://youtu.be/dQw4w9WgXcQ")["site"] == "YouTube"
+        assert add(c, "https://www.example.org/a.zip")["site"] == "example.org"
+    db = sqlite3.connect(settings.db_path)
+    db.execute("UPDATE jobs SET site = NULL")  # as if added before sites were kept
+    db.commit()
+    db.close()
+    with TestClient(create_app(settings, registry)) as c:
+        assert {job["site"] for job in c.get("/api/jobs").json()} == {"YouTube", "example.org"}
 
 
 def test_job_validation(client):

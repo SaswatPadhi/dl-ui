@@ -18,6 +18,7 @@ from typing import Any, TextIO
 
 from dlui.config import Settings
 from dlui.downloaders import AUTO, Downloader, Item, JobState, Outcome, Registry, RunContext
+from dlui.downloaders.matchers import site_label
 from dlui.errors import UserError
 from dlui.events import EventBus
 from dlui.proxies import DIRECT_ID, redact, scrubbed_env
@@ -93,6 +94,9 @@ class JobManager:
         await self._remove_orphans()
         if requeued := await self.store.requeue_interrupted():
             log.info("re-queued %d interrupted job(s)", requeued)
+        for job in await self.store.list_jobs():  # added before sites were kept
+            if job.site is None:
+                await self.store.set_site(job.id, await asyncio.to_thread(site_label, job.url))
         self.paused = await self.store.get_setting("paused") == "1"
         if not self.paused:
             self._resumed.set()
@@ -198,6 +202,9 @@ class JobManager:
 
     async def add_jobs(self, jobs: list[Job]) -> list[Job]:
         """Add jobs, leaving out links already in the queue with the same tool."""
+        sites = await asyncio.to_thread(lambda: [site_label(job.url) for job in jobs])
+        for job, site in zip(jobs, sites, strict=True):
+            job.site = site
         busy = await self._unfinished()
         jobs = [job for job in jobs if (job.url, job.tool) not in busy]
         if not jobs:
@@ -607,6 +614,9 @@ class JobManager:
             for item in items:
                 item.done = item.done or item.key in done
             await self.store.save_items(job_id, items)
+            if title := downloader.listing_title(items, ctx):  # e.g. the playlist's
+                await self.store.set_title(job_id, title)
+                job.title = title  # if it's running, the live copy too
             return {"state": "ready"} | await self.store.item_counts(job_id)
         except asyncio.CancelledError:
             raise

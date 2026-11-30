@@ -11,6 +11,7 @@ from PIL import Image
 from dlui import thumbs
 from dlui.downloaders import Item, RunContext, default_registry
 from dlui.downloaders.base import JobState, fit_name
+from dlui.downloaders.matchers import site_label
 from dlui.options import OptionError, OptionSpec, validate_options
 from dlui.proxies import (
     ProxyError,
@@ -230,14 +231,15 @@ def test_ytdlp_progress_parsing(tmp_path):
     assert state.title == "My video"
     assert state.stats["speed"] == 512
     assert state.stats["downloading"] == ["a", "https://y/a"]  # as a listing may know it
-    # playlist: item 2 of 4, half done -> 37.5%
+    # playlist: item 2 of 4, half done -> 37.5%; the job is the playlist
     line = (
         '[dlui] {"status": "downloading", "downloaded_bytes": 50, "total_bytes": 100} '
-        '{"title": "t", "playlist_index": 2, "n_entries": 4}'
+        '{"title": "t", "playlist_title": "My channel", "playlist_index": 2, "n_entries": 4}'
     )
     YT.parse_line(line, "out", state, c)
     assert state.progress == 37.5
     assert (state.stats["item"], state.stats["items"]) == (2, 4)
+    assert (state.title, state.stats["current"]) == ("My channel", "t")
     YT.parse_line('[dlui-pp] {"status": "started", "postprocessor": "Merger"}', "out", state, c)
     assert state.stats["stage"] == "merging"
     assert YT.parse_line("ERROR: [youtube] abc: Video unavailable", "err", state, c) is None
@@ -445,7 +447,7 @@ def test_gallerydl_parsing(tmp_path):
     GDL.parse_line(f"# {root}/twitter/someone/2.jpg", "out", state, c)
     assert GDL.parse_line("[dlui] twitter/someone/3", "out", state, c) is True
     assert state.stats["downloading"] == ["twitter/someone/3"]  # the file it is on
-    assert state.title == "twitter/someone"
+    assert state.title == "someone"  # the gallery's folder
     assert state.stats["files_done"] == 1
     assert state.stats["files_skipped"] == 1
     assert state.file_count == 2
@@ -537,6 +539,27 @@ def test_curl_parsing(tmp_path):
 )
 def test_auto_resolution(url, tool):
     assert REG.resolve(url).id == tool
+
+
+def test_site_labels():
+    assert site_label("https://youtu.be/dQw4w9WgXcQ") == "YouTube"
+    assert site_label("https://www.flickr.com/photos/someone/albums/72157720123456789") == "Flickr"
+    assert site_label("https://x.com/user/status/123456789") == "X"
+    assert site_label("https://edition.cnn.com/2026/11/30/world/video/x") == "CNN"
+    assert site_label("https://www.example.com/files/archive.zip") == "example.com"
+
+
+def test_listing_titles(tmp_path):
+    c = ctx(tmp_path)
+    assert YT.listing_title([Item("a", "My video")], c) == "My video"
+    (c.job_dir / "playlist.json").write_text('{"title": "My channel"}')
+    assert YT.listing_title([Item("a", "My video"), Item("b", "Another")], c) == "My channel"
+    album = [Item(f"flickr/someone/Albums/72157720123456789 My photos/{n}", "") for n in (1, 2)]
+    assert GDL.listing_title(album, c) == "My photos"  # without the album's id
+    assert GDL.listing_title([Item("deviantart/someone/2024 sketches/1", "")], c) == "2024 sketches"
+    assert GDL.listing_title([Item("directlink/example.com_a", "example.com_a.jpg")], c) == (
+        "example.com_a.jpg"
+    )
 
 
 # --- which failures are permanent ---------------------------------------------------------------

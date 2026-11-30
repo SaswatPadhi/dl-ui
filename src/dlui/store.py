@@ -40,7 +40,8 @@ class Job:
     proxy_id: str = DIRECT_ID
     cookies: str | None = None
     status: str = QUEUED
-    title: str | None = None
+    title: str | None = None  # the video's, playlist's, gallery's or file's
+    site: str | None = None  # where the link points, as people call it: "YouTube"
     progress: float | None = None
     stats: dict[str, Any] = field(default_factory=dict)
     files: list[str] = field(default_factory=list)
@@ -94,6 +95,12 @@ class Store:
         data = _encode(job)
         sets = ", ".join(f"{k} = :{k}" for k in data if k != "id")
         await self.db.execute(f"UPDATE jobs SET {sets} WHERE id = :id", data)
+
+    async def set_title(self, job_id: str, title: str) -> None:
+        await self.db.execute("UPDATE jobs SET title = ? WHERE id = ?", (title, job_id))
+
+    async def set_site(self, job_id: str, site: str) -> None:
+        await self.db.execute("UPDATE jobs SET site = ? WHERE id = ?", (site, job_id))
 
     async def get_job(self, job_id: str) -> Job | None:
         row = await self.db.fetchone("SELECT * FROM jobs WHERE id = ?", (job_id,))

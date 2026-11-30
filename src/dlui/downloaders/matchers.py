@@ -8,10 +8,26 @@ from __future__ import annotations
 
 import threading
 from functools import lru_cache
+from urllib.parse import urlsplit
 
 # gallery-dl categories that match almost anything or need a URL prefix. These
 # cases are handled by dl-ui's own rules instead (direct links go to curl).
 _GDL_IGNORED = frozenset({"directlink", "generic", "ytdl", "recursive", "noop", "test", "oauth"})
+
+# Sites as they write their names, where capitalizing the tools' names for them falls short.
+_SITE_NAMES = {
+    "artstation": "ArtStation",
+    "deviantart": "DeviantArt",
+    "imdb": "IMDb",
+    "lbry": "Odysee",
+    "linkedin": "LinkedIn",
+    "mangadex": "MangaDex",
+    "peertube": "PeerTube",
+    "soundcloud": "SoundCloud",
+    "tiktok": "TikTok",
+    "twitter": "X",
+    "youtube": "YouTube",
+}
 
 # gallery-dl loads extractor modules lazily from one shared iterator, so two
 # threads matching at once can each see only part of the list. Serialize.
@@ -68,6 +84,15 @@ def site_name(url: str) -> str | None:
     """Lower-case site name from yt-dlp's extractor, e.g. ``youtube``."""
     name = ytdlp_extractor(url)
     return name.split(":", 1)[0].lower() if name else None
+
+
+def site_label(url: str) -> str:
+    """The site ``url`` is on, as people call it ("YouTube", "Flickr", "CNN"), from the
+    tools' names for it; the host for sites they don't know, such as direct links."""
+    name = gallerydl_category(url) or site_name(url)
+    if not name or "." in name:  # unknown, or named by its host
+        return (urlsplit(url).hostname or "").removeprefix("www.") or url
+    return _SITE_NAMES.get(name) or (name.upper() if len(name) <= 3 else name.capitalize())
 
 
 def warm_up() -> None:
