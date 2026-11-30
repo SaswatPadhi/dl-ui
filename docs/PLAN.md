@@ -220,7 +220,7 @@ Later, per-domain rules can override this (GOALS.md → Ideas).
 - **`settings`:** key/value, e.g. `default_proxy`.
 
 **Storage notes**
-- Logs are files (`/config/logs/<id>.log`), pruned after 14 days.
+- Logs are files (`/config/logs/<id>.log`), deleted with their job; orphans are cleaned up at startup.
 - Migrations use `PRAGMA user_version` plus ordered SQL. There's no ORM.
 
 ---
@@ -305,7 +305,6 @@ curl -H 'Content-Type: application/json' \
 | `DLUI_PASSWORD` | — | set it to require HTTP Basic auth |
 | `DLUI_ALLOWED_HOSTS` | — | extra host names for the Host check (§13) |
 | `DLUI_MIN_FREE_GB` | `2` | disk guard |
-| `DLUI_LOG_RETENTION_DAYS` | `14` | |
 | `DLUI_PROXY_TEST_URL` | `https://api.ipify.org` | used by profile Test |
 | `PUID` / `PGID` / `UMASK` | `1000` / `1000` / `022` | file ownership |
 | `TZ` | `UTC` | |

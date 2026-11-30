@@ -44,16 +44,16 @@ A living checklist. Claude ticks items off as they land on `main`. Anyone can ad
 - [x] Light/dark/auto theme
 
 ### M3 · Docker
-- [ ] Multi-stage Dockerfile: Python 3.14, Deno, ffmpeg, curl, tini
-- [ ] Entrypoint with PUID/PGID/UMASK
-- [ ] compose.yaml with `host.docker.internal`; host-networking variant documented
-- [ ] GHCR publishing for amd64 + arm64
-- [ ] Daily refresh when yt-dlp or gallery-dl releases
-- [ ] Container smoke test in CI
+- [x] Multi-stage Dockerfile: Python 3.14, Deno, ffmpeg, curl, tini
+- [x] Entrypoint with PUID/PGID/UMASK
+- [x] compose.yaml with `host.docker.internal`; host-networking variant documented
+- [x] GHCR publishing for amd64 + arm64
+- [x] Daily refresh when yt-dlp or gallery-dl releases
+- [x] Container smoke test in CI
 
 ### M4 · Hardening
 - [ ] Per-tool concurrency limits
-- [ ] Log retention / pruning
+- [ ] Log retention / pruning (logs go with their job; orphans are removed at startup)
 - [ ] Proxy credentials passed via per-job 0600 config files instead of argv
 - [ ] Remove job + delete its files (with confirmation)
 
@@ -87,3 +87,5 @@ Brainstorm freely. Nothing here is committed to yet.
 - **2026-11-30: file layout.** One shared `/downloads` tree. gallery-dl keeps its own layout; yt-dlp mirrors it with `<site>/<uploader>/`, and curl uses `<host>/`.
 - **2026-11-30: workflow.** Commit straight to `main`; this file tracks progress.
 - **2026-11-30: UI and proxies.** Dense UI, with essentials visible and exceptions behind a tap. Proxy profiles (SOCKS5/5h/HTTP, host-reachable) are a core feature.
+- **2026-11-30: Auto mode on phones.** The form shows option controls only for the tools detected in the pasted links, with a one-line summary of the defaults when the box is empty. This keeps the queue visible on a phone.
+- **2026-11-30: Clear done.** It removes completed and cancelled jobs. Failed ones stay until they're retried or removed.

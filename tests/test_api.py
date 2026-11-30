@@ -256,3 +256,17 @@ def test_unwritable_downloads_pause_the_queue(settings, registry):
             assert "Can't write" in queue["reason"]
     finally:
         settings.download_dir.chmod(0o700)
+
+
+def test_orphaned_logs_are_cleaned_up(settings, registry):
+    settings.ensure_dirs()
+    (settings.logs_dir / "deadbeef00.log").write_text("old")
+    (settings.jobs_dir / "deadbeef00").mkdir()
+    with TestClient(create_app(settings, registry)) as c:
+        job = c.post("/api/jobs", json={"url": "https://a.b/c", "tool": "dummy"}).json()[0]
+        wait_job(c, job["id"])
+    assert not (settings.logs_dir / "deadbeef00.log").exists()
+    assert not (settings.jobs_dir / "deadbeef00").exists()
+    with TestClient(create_app(settings, registry)):
+        pass  # restart: the real job's log survives
+    assert (settings.logs_dir / f"{job['id']}.log").exists()

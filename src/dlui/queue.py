@@ -69,6 +69,7 @@ class JobManager:
     # --- lifecycle ----------------------------------------------------------
 
     async def start(self) -> None:
+        await self._remove_orphans()
         requeued = await self.store.requeue_interrupted()
         if requeued:
             log.info("re-queued %d interrupted job(s)", requeued)
@@ -237,6 +238,16 @@ class JobManager:
             self._forget(job_id)
             self.bus.publish("job_removed", {"id": job_id})
         return removed
+
+    async def _remove_orphans(self) -> None:
+        """Delete logs and scratch dirs left behind by jobs that no longer exist."""
+        known = {job.id for job in await self.store.list_jobs()}
+        for log_file in self.settings.logs_dir.glob("*.log"):
+            if log_file.stem not in known:
+                self._forget(log_file.stem)
+        for job_dir in self.settings.jobs_dir.iterdir():
+            if job_dir.is_dir() and job_dir.name not in known:
+                self._forget(job_dir.name)
 
     def _forget(self, job_id: str) -> None:
         """Delete a removed job's log and scratch directory (never its files)."""

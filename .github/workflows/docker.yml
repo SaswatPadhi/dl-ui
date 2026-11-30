@@ -43,8 +43,9 @@ jobs:
         env:
           YTDLP: ${{ steps.versions.outputs.ytdlp }}
           GALLERYDL: ${{ steps.versions.outputs.gallerydl }}
+          CREDS: ${{ github.actor }}:${{ secrets.GITHUB_TOKEN }}
         run: |
-          labels=$(skopeo inspect --no-tags "docker://${IMAGE}:latest" 2>/dev/null | jq -c '.Labels // {}' || echo '{}')
+          labels=$(skopeo inspect --no-tags --creds "$CREDS" "docker://${IMAGE}:latest" 2>/dev/null | jq -c '.Labels // {}' || echo '{}')
           old_ytdlp=$(jq -r '."io.github.dl-ui.yt-dlp" // ""' <<< "$labels")
           old_gallerydl=$(jq -r '."io.github.dl-ui.gallery-dl" // ""' <<< "$labels")
           if [ "$old_ytdlp" = "$YTDLP" ] && [ "$old_gallerydl" = "$GALLERYDL" ]; then

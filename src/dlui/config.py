@@ -25,7 +25,6 @@ class Settings(BaseSettings):
     # .home.arpa/.internal names are always accepted.
     allowed_hosts: str = ""
     min_free_gb: float = Field(default=2.0, ge=0)
-    log_retention_days: int = Field(default=14, ge=1)
     proxy_test_url: str = "https://api.ipify.org"
     log_level: str = "info"
 
