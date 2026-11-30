@@ -40,6 +40,8 @@ packages = ["src/dlui"]
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+# Keep hand-written code sketches in the docs as they are.
+extend-exclude = ["*.md"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF", "ASYNC"]
