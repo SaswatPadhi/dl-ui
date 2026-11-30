@@ -7,6 +7,7 @@
   <base href="/">
   <title>dl-ui</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-180.png">
   <link rel="stylesheet" href="vendor/bootstrap/bootstrap.min.css">
   <link rel="stylesheet" href="vendor/bootstrap-icons/bootstrap-icons.min.css">
   <link rel="stylesheet" href="css/app.css">
@@ -18,7 +19,7 @@
     <form id="login-form" class="card shadow-sm login-card" autocomplete="on" novalidate>
       <div class="card-body vstack gap-3 p-4">
         <div class="text-center">
-          <img src="icon.svg" width="44" height="44" alt="">
+          <img src="icon.svg" width="56" height="56" alt="">
           <h1 class="h5 mt-2 mb-0">dl-ui</h1>
           <p class="small text-body-secondary mb-0">Sign in to continue</p>
         </div>
@@ -42,7 +43,7 @@
   <nav class="navbar border-bottom bg-body-tertiary py-1">
     <div class="container-xxl gap-2">
       <span class="navbar-brand fw-semibold d-flex align-items-center gap-2 me-auto">
-        <i class="bi bi-cloud-arrow-down-fill text-primary"></i> dl-ui
+        <img src="icon.svg" width="28" height="28" alt=""> dl-ui
         <span id="conn" class="conn-dot" title="Connecting…"></span>
       </span>
       <button id="theme-btn" class="btn btn-sm btn-outline-secondary" type="button" title="Theme"><i class="bi bi-circle-half"></i></button>
@@ -70,7 +71,10 @@
               </div>
               <div class="opt">
                 <label for="proxy-select" class="form-label small text-body-secondary mb-0">Via</label>
-                <select id="proxy-select" class="form-select form-select-sm"></select>
+                <div class="input-group input-group-sm flex-nowrap">
+                  <span id="proxy-badge" class="input-group-text proxy"></span>
+                  <select id="proxy-select" class="form-select form-select-sm"></select>
+                </div>
               </div>
               <div class="opt d-none" id="cookies-wrap">
                 <label for="cookies-select" class="form-label small text-body-secondary mb-0">Cookies</label>
@@ -138,7 +142,7 @@
         <div class="modal-body vstack gap-3">
           <section>
             <h3 class="h6">Proxy profiles</h3>
-            <p class="small text-body-secondary mb-2">The selected default is pre-picked in <b>Via</b>. <b>Test</b> fetches your exit IP through the profile.</p>
+            <p class="small text-body-secondary mb-2">The selected default is pre-picked in <b>Via</b>. <b>Test</b> shows the exit IP and its location.</p>
             <div id="proxy-list" class="list-group mb-3"></div>
 
             <form id="proxy-form" class="card card-body p-2 vstack gap-2" autocomplete="off" novalidate>
@@ -153,6 +157,10 @@
                 <div class="col-sm-8">
                   <input id="proxy-url" class="form-control form-control-sm font-monospace" placeholder="socks5h://host.docker.internal:1080" aria-label="Proxy URL">
                 </div>
+              </div>
+              <div class="d-flex flex-wrap gap-3 align-items-center">
+                <div id="proxy-colors" class="d-flex flex-wrap gap-1" role="radiogroup" aria-label="Color"></div>
+                <div id="proxy-icons" class="btn-group btn-group-sm flex-wrap" role="radiogroup" aria-label="Icon"></div>
               </div>
               <div class="d-flex flex-wrap gap-2 align-items-center">
                 <div class="form-check mb-0">

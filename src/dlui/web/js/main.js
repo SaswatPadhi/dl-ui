@@ -8,52 +8,43 @@ import { $, api, storage } from "./util.js";
 
 let source = null; // the EventSource, while signed in
 
-function applySnapshot(s) {
-  state.version = s.version;
-  state.queue = s.queue;
-  state.proxies = s.proxies;
-  state.tools = s.tools;
-  state.cookies = s.cookies;
-  state.jobs = new Map(s.jobs.map((j) => [j.id, j]));
-  emit("tools");
-  emit("proxies");
-  emit("queue");
-  emit("jobs");
-}
-
 function setConnected(ok) {
-  state.connected = ok;
   const dot = $("#conn");
   dot.className = `conn-dot ${ok ? "ok" : "bad"}`;
   dot.title = ok ? "Live" : "Reconnecting…";
 }
 
-function connect() {
-  disconnect();
-  source = new EventSource("api/events");
-  const data = (ev) => JSON.parse(ev.data);
-  source.addEventListener("state", (ev) => {
-    applySnapshot(data(ev));
+const HANDLERS = {
+  state(s) {
+    Object.assign(state, s, { jobs: new Map(s.jobs.map((j) => [j.id, j])) });
+    ["tools", "proxies", "queue", "jobs"].forEach((topic) => emit(topic));
     setConnected(true);
-  });
-  source.addEventListener("job", (ev) => {
-    const job = data(ev);
+  },
+  job(job) {
     const prev = state.jobs.get(job.id);
     state.jobs.set(job.id, job);
     emit("job", { job, prev });
-  });
-  source.addEventListener("job_removed", (ev) => {
-    state.jobs.delete(data(ev).id);
+  },
+  job_removed({ id }) {
+    state.jobs.delete(id);
     emit("jobs");
-  });
-  source.addEventListener("queue", (ev) => {
-    state.queue = data(ev);
+  },
+  queue(queue) {
+    state.queue = queue;
     emit("queue");
-  });
-  source.addEventListener("proxies", (ev) => {
-    state.proxies = data(ev);
+  },
+  proxies(proxies) {
+    state.proxies = proxies;
     emit("proxies");
-  });
+  },
+};
+
+function connect() {
+  disconnect();
+  source = new EventSource("api/events");
+  for (const [name, handle] of Object.entries(HANDLERS)) {
+    source.addEventListener(name, (ev) => handle(JSON.parse(ev.data)));
+  }
   source.addEventListener("error", () => {
     setConnected(false);
     // EventSource retries network errors itself, but gives up on HTTP errors
@@ -137,25 +128,21 @@ document.addEventListener("dlui:unauthorized", () => {
 // --- theme: auto -> light -> dark ---------------------------------------------------
 
 const THEMES = { auto: "bi-circle-half", light: "bi-sun", dark: "bi-moon-stars" };
-const media = window.matchMedia("(prefers-color-scheme: dark)");
+const themeMode = () => document.documentElement.dataset.themeMode || "auto";
 
 function applyTheme(mode) {
-  const dark = mode === "dark" || (mode === "auto" && media.matches);
-  document.documentElement.setAttribute("data-bs-theme", dark ? "dark" : "light");
-  document.documentElement.dataset.themeMode = mode;
-  const btn = $("#theme-btn");
-  btn.innerHTML = `<i class="bi ${THEMES[mode]}"></i>`;
-  btn.title = `Theme: ${mode}`;
+  window.dluiTheme(mode); // see theme.js
+  $("#theme-btn").innerHTML = `<i class="bi ${THEMES[mode]}"></i>`;
+  $("#theme-btn").title = `Theme: ${mode}`;
 }
 
 $("#theme-btn").addEventListener("click", () => {
   const order = Object.keys(THEMES);
-  const current = document.documentElement.dataset.themeMode || "auto";
-  const next = order[(order.indexOf(current) + 1) % order.length];
+  const next = order[(order.indexOf(themeMode()) + 1) % order.length];
   storage.set("dlui.theme", next);
   applyTheme(next);
 });
-media.addEventListener("change", () => applyTheme(document.documentElement.dataset.themeMode || "auto"));
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme(themeMode()));
 
 applyTheme(storage.get("dlui.theme", "auto"));
 resume();

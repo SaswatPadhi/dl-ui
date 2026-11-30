@@ -1,1 +1,26 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0d6efd"/><path d="M32 14v26m0 0-10-10m10 10 10-10M18 48h28" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5b8cff"/>
+      <stop offset="1" stop-color="#8b5cf6"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#bg)"/>
+  <!-- the arrow buddy -->
+  <path d="M26 9h12a4 4 0 0 1 4 4v14h7.6a2.6 2.6 0 0 1 1.9 4.4L34.2 49.6a3 3 0 0 1-4.4 0L12.5 31.4a2.6 2.6 0 0 1 1.9-4.4H22V13a4 4 0 0 1 4-4z" fill="#fff" stroke="#fff" stroke-width="2" stroke-linejoin="round"/>
+  <g fill="#2b2250">
+    <circle cx="27" cy="33" r="2.7"/>
+    <circle cx="37" cy="33" r="2.7"/>
+  </g>
+  <g fill="#fff">
+    <circle cx="27.9" cy="32.1" r=".9"/>
+    <circle cx="37.9" cy="32.1" r=".9"/>
+  </g>
+  <g fill="#ff8fb1" opacity=".85">
+    <ellipse cx="22.6" cy="37.4" rx="2.6" ry="1.6"/>
+    <ellipse cx="41.4" cy="37.4" rx="2.6" ry="1.6"/>
+  </g>
+  <path d="M29.6 37.4q2.4 2.5 4.8 0" fill="none" stroke="#2b2250" stroke-width="1.8" stroke-linecap="round"/>
+  <!-- the tray it lands in -->
+  <path d="M14.5 52v2a3.5 3.5 0 0 0 3.5 3.5h28a3.5 3.5 0 0 0 3.5-3.5v-2" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

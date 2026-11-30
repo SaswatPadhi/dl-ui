@@ -13,17 +13,26 @@
 .opt.narrow .form-control { width: 8rem; min-width: 0; }
 .opt .form-check { min-height: 0; }
 
-.tool-group { border-left: 3px solid var(--tool-color, var(--bs-border-color)); padding-left: .6rem; transition: opacity .15s; }
-.tool-group .group-head { line-height: 1.2; }
-.tool-group[data-tool="ytdlp"] { --tool-color: var(--bs-danger); }
-.tool-group[data-tool="gallerydl"] { --tool-color: var(--bs-success); }
-.tool-group[data-tool="curl"] { --tool-color: var(--bs-info); }
+/* Tools: black on pastel. Proxy profiles stand out more: white on vivid colors. */
+.tool { background: var(--tool, #e2e3e5); color: #000; font-weight: 500; }
+.tool-ytdlp { --tool: #ffd2d2; }
+.tool-gallerydl { --tool: #c8f0d2; }
+.tool-curl { --tool: #cde6ff; }
+.tool-group { border-left: 3px solid var(--tool, var(--bs-border-color)); padding-left: .6rem; }
 
-.tool-chip { font-weight: 500; }
-.chip-ytdlp { background: var(--bs-danger-bg-subtle); color: var(--bs-danger-text-emphasis); }
-.chip-gallerydl { background: var(--bs-success-bg-subtle); color: var(--bs-success-text-emphasis); }
-.chip-curl { background: var(--bs-info-bg-subtle); color: var(--bs-info-text-emphasis); }
-.chip-other { background: var(--bs-secondary-bg-subtle); color: var(--bs-secondary-text-emphasis); }
+.proxy { background: var(--proxy); color: #fff; font-weight: 500; border-color: var(--proxy); }
+.proxy-blue { --proxy: #2563eb; }
+.proxy-violet { --proxy: #7c3aed; }
+.proxy-fuchsia { --proxy: #c026d3; }
+.proxy-pink { --proxy: #db2777; }
+.proxy-orange { --proxy: #c2410c; }
+.proxy-green { --proxy: #15803d; }
+.proxy-teal { --proxy: #0f766e; }
+.proxy-slate { --proxy: #475569; }
+.proxy-gray { --proxy: #6c757d; }
+.swatch { width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--proxy); cursor: pointer; }
+.btn-check:checked + .swatch { outline: 2px solid var(--bs-body-color); outline-offset: 2px; }
+.btn-check:focus-visible + .swatch { box-shadow: 0 0 0 .25rem rgba(var(--bs-primary-rgb), .5); }
 
 .conn-dot { width: .5rem; height: .5rem; border-radius: 50%; background: var(--bs-secondary); display: inline-block; }
 .conn-dot.ok { background: var(--bs-success); }
@@ -34,7 +43,7 @@
 .job .title { font-weight: 500; color: inherit; text-decoration: none; }
 .job .title:hover { text-decoration: underline; }
 .job .meta { font-size: .78rem; }
-.job .meta .badge { font-size: .7rem; font-weight: 500; vertical-align: 1px; }
+.job .meta .badge { font-size: .7rem; vertical-align: 1px; }
 .job .progress { height: 4px; }
 .job .err { font-size: .78rem; word-break: break-word; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .job .files { font-size: .75rem; }

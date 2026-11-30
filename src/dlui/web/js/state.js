@@ -1,19 +1,20 @@
 // Client-side state, kept in sync by the SSE stream (see main.js).
 
+import { esc } from "./util.js";
+
 export const state = {
   version: "",
   jobs: new Map(), // id -> job
   queue: { paused: false, reason: null, running: 0, slots: 0 },
-  proxies: { default: "direct", profiles: [] },
+  proxies: { default: "direct", profiles: [], colors: [], icons: [] },
   tools: [],
   cookies: [],
-  connected: false,
   auth: { enabled: false, authenticated: true, user: null },
 };
 
 const listeners = new Map(); // topic -> Set(fn)
 
-/** Subscribe to "jobs" | "job" | "queue" | "proxies" | "tools" | "conn". */
+/** Subscribe to "jobs" | "job" | "queue" | "proxies" | "tools" | "auth". */
 export function on(topic, fn) {
   if (!listeners.has(topic)) listeners.set(topic, new Set());
   listeners.get(topic).add(fn);
@@ -25,10 +26,15 @@ export function emit(topic, detail) {
 
 export const toolName = (id) => state.tools.find((t) => t.id === id)?.name || id;
 
-export function proxyName(id) {
-  if (!id || id === "direct") return "Direct";
-  return state.proxies.profiles.find((p) => p.id === id)?.name || id;
-}
+export const profile = (id) =>
+  state.proxies.profiles.find((p) => p.id === id) || { id, name: id, color: "gray", icon: "question-circle" };
+
+/** A proxy profile's badge: its icon and name, white on its color. */
+export const proxyBadge = (p) =>
+  `<span class="badge proxy proxy-${esc(p.color)}" title="Proxy profile"><i class="bi bi-${esc(p.icon)}"></i> ${esc(p.name)}</span>`;
+
+export const toolBadge = (id, text = toolName(id)) =>
+  `<span class="badge rounded-pill tool tool-${esc(id)}">${esc(text)}</span>`;
 
 export const ACTIVE = new Set(["queued", "running"]);
 const RANK = { running: 0, queued: 1 };
@@ -38,7 +44,7 @@ export function sortedJobs() {
   return [...state.jobs.values()].sort((a, b) => {
     const ra = RANK[a.status] ?? 2, rb = RANK[b.status] ?? 2;
     if (ra !== rb) return ra - rb;
-    if (ra < 2) return (b.priority - a.priority) || a.created_at.localeCompare(b.created_at);
+    if (ra < 2) return a.created_at.localeCompare(b.created_at);
     return (b.finished_at || b.created_at).localeCompare(a.finished_at || a.created_at);
   });
 }

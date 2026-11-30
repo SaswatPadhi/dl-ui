@@ -1,17 +1,29 @@
 // Settings modal: proxy profiles (add, edit, delete, default, test), API
 // tokens and installed tool versions.
 
-import { on, state } from "./state.js";
+import { on, proxyBadge, state } from "./state.js";
 import { $, api, clock, esc, toast } from "./util.js";
 
 let editing = null; // id of the profile being edited, or null when adding
 
+/** Emoji flag for a two-letter country code, e.g. "DE". */
+const flag = (code) => (/^[A-Z]{2}$/i.test(code || "")
+  ? String.fromCodePoint(...[...code.toUpperCase()].map((c) => 0x1f1a5 + c.charCodeAt(0))) : "");
+
 function testResult(r) {
-  if (r.ok) {
-    return `<span class="text-success"><i class="bi bi-check-circle"></i> Works · exit IP
-      <span class="font-monospace">${esc(r.ip || "?")}</span> · ${esc(r.seconds)} s</span>`;
+  if (!r.ok) return `<span class="text-danger"><i class="bi bi-x-circle"></i> ${esc(r.error || "Failed")}</span>`;
+  const where = [r.ip && `exit IP <span class="font-monospace">${esc(r.ip)}</span>`,
+    r.place && `${flag(r.country_code)} ${esc(r.place)}`, r.org && esc(r.org), `${esc(r.seconds)} s`];
+  return `<span class="text-success"><i class="bi bi-check-circle"></i> Works · ${where.filter(Boolean).join(" · ")}</span>`;
+}
+
+async function runTest(out, body) {
+  out.innerHTML = `<span class="spinner-border spinner-border-sm"></span> Testing…`;
+  try {
+    out.innerHTML = testResult(await api("/proxies/test", { method: "POST", body }));
+  } catch (e) {
+    out.innerHTML = testResult({ ok: false, error: e.message });
   }
-  return `<span class="text-danger"><i class="bi bi-x-circle"></i> ${esc(r.error || "Failed")}</span>`;
 }
 
 function renderProxies() {
@@ -22,7 +34,7 @@ function renderProxies() {
       <input class="form-check-input mt-0 flex-shrink-0" type="radio" name="default-proxy" value="${esc(p.id)}"
         ${isDefault ? "checked" : ""} title="Use by default" aria-label="Make ${esc(p.name)} the default">
       <div class="flex-grow-1 min-w-0">
-        <div class="fw-medium">${esc(p.name)}${isDefault ? ' <span class="badge text-bg-primary">default</span>' : ""}</div>
+        <div>${proxyBadge(p)}${isDefault ? ' <span class="small text-body-secondary">default</span>' : ""}</div>
         <div class="url font-monospace text-body-secondary">${direct ? "No proxy" : esc(p.url)}</div>
         <div class="proxy-test" data-result></div>
       </div>
@@ -35,10 +47,23 @@ function renderProxies() {
   }).join("");
 }
 
+/** Color and icon choices in the profile form; new profiles start with an unused color. */
+function renderPickers(color, icon) {
+  const { colors, icons, profiles } = state.proxies;
+  color ||= colors.find((c) => !profiles.some((p) => p.color === c)) || colors[0];
+  icon ||= icons[0];
+  $("#proxy-colors").innerHTML = colors.map((c) => `<input type="radio" class="btn-check" name="proxy-color"
+      id="color-${c}" value="${c}" ${c === color ? "checked" : ""}>
+    <label class="swatch proxy-${c}" for="color-${c}" title="${c}"></label>`).join("");
+  $("#proxy-icons").innerHTML = icons.map((i) => `<input type="radio" class="btn-check" name="proxy-icon"
+      id="icon-${i}" value="${i}" ${i === icon ? "checked" : ""}>
+    <label class="btn btn-outline-secondary" for="icon-${i}" title="${i}"><i class="bi bi-${i}"></i></label>`).join("");
+}
+
 function renderTools() {
   $("#tool-list").innerHTML = state.tools.map((t) => `<div class="list-group-item px-0 d-flex gap-2 align-items-baseline">
       <a class="fw-medium" href="${esc(t.homepage)}" target="_blank" rel="noopener">${esc(t.name)}</a>
-      <span class="text-body-secondary flex-grow-1 text-truncate">${esc(t.description || "")}</span>
+      <span class="text-body-secondary flex-grow-1 text-truncate">${esc(t.description)}</span>
       <span class="font-monospace">${t.version ? esc(t.version)
         : t.checked ? '<span class="text-danger">not installed</span>' : '<span class="text-body-secondary">checking…</span>'}</span>
     </div>`).join("");
@@ -52,6 +77,7 @@ function resetForm() {
   $("#proxy-save").textContent = "Save";
   $("#proxy-cancel-edit").classList.add("d-none");
   $("#proxy-form-result").innerHTML = "";
+  renderPickers();
 }
 
 $("#proxy-list").addEventListener("change", async (ev) => {
@@ -70,18 +96,13 @@ $("#proxy-list").addEventListener("click", async (ev) => {
   const id = row.dataset.id;
   const profile = state.proxies.profiles.find((p) => p.id === id);
   if (btn.dataset.act === "test") {
-    const out = row.querySelector("[data-result]");
-    out.innerHTML = `<span class="spinner-border spinner-border-sm"></span> Testing…`;
-    try {
-      out.innerHTML = testResult(await api("/proxies/test", { method: "POST", body: { id } }));
-    } catch (e) {
-      out.innerHTML = testResult({ ok: false, error: e.message });
-    }
+    await runTest(row.querySelector("[data-result]"), { id });
   } else if (btn.dataset.act === "edit") {
     editing = id;
     $("#proxy-name").value = profile.name;
     $("#proxy-url").value = profile.url;
     $("#proxy-default").checked = id === state.proxies.default;
+    renderPickers(profile.color, profile.icon);
     $("#proxy-form-title").textContent = `Edit “${profile.name}”`;
     $("#proxy-save").textContent = "Save changes";
     $("#proxy-cancel-edit").classList.remove("d-none");
@@ -103,6 +124,8 @@ $("#proxy-form").addEventListener("submit", async (ev) => {
   const body = {
     name: $("#proxy-name").value.trim(),
     url: $("#proxy-url").value.trim(),
+    color: $("[name=proxy-color]:checked")?.value,
+    icon: $("[name=proxy-icon]:checked")?.value,
     make_default: $("#proxy-default").checked,
   };
   if (!body.name || !body.url) {
@@ -126,12 +149,7 @@ $("#proxy-form-test").addEventListener("click", async () => {
     out.innerHTML = `<span class="text-danger">Enter a proxy URL first</span>`;
     return;
   }
-  out.innerHTML = `<span class="spinner-border spinner-border-sm"></span> Testing…`;
-  try {
-    out.innerHTML = testResult(await api("/proxies/test", { method: "POST", body: { url, id: editing } }));
-  } catch (e) {
-    out.innerHTML = testResult({ ok: false, error: e.message });
-  }
+  await runTest(out, { url, id: editing });
 });
 
 $("#proxy-cancel-edit").addEventListener("click", resetForm);
@@ -219,6 +237,7 @@ $("#token-list").addEventListener("click", async (ev) => {
 
 $("#settings-modal").addEventListener("show.bs.modal", async () => {
   renderProxies();
+  if (!editing) renderPickers();
   renderTools();
   $("#token-created").classList.add("d-none");
   loadTokens();

@@ -92,6 +92,3 @@ export function debounce(fn, ms) {
   let timer;
   return (...args) => { clearTimeout(timer); timer = setTimeout(() => fn(...args), ms); };
 }
-
-export const TOOL_CHIP = { ytdlp: "chip-ytdlp", gallerydl: "chip-gallerydl", curl: "chip-curl" };
-export const chipClass = (tool) => TOOL_CHIP[tool] || "chip-other";

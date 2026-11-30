@@ -1,8 +1,8 @@
 // The job list: one card per job, kept in sync with SSE events. No pagination.
 
 import { openLog } from "./log.js";
-import { ACTIVE, on, proxyName, sortedJobs, state, toolName } from "./state.js";
-import { $, api, bytes, chipClass, clock, duration, esc, toast } from "./util.js";
+import { ACTIVE, on, profile, proxyBadge, sortedJobs, state, toolBadge } from "./state.js";
+import { $, api, bytes, clock, duration, esc, toast } from "./util.js";
 
 const list = $("#jobs");
 const nodes = new Map(); // job id -> element
@@ -32,13 +32,14 @@ function statsText(job) {
     }
     if (!parts.length) parts.push("starting…");
   } else if (job.status === "queued") {
-    parts.push(job.attempts ? `waiting · attempt ${job.attempts + 1}` : "waiting");
+    parts.push(job.retry_at ? `retrying at ${clock(job.retry_at)}` : "waiting");
   } else {
     if (job.status === "completed") {
       if (job.file_count > 1) parts.push(`${job.file_count} files`);
       else if (s.bytes_total || s.bytes_done) parts.push(bytes(s.bytes_total || s.bytes_done));
       if (s.files_skipped) parts.push(`${s.files_skipped} skipped`);
     }
+    if (job.status === "failed" && job.attempts > 1) parts.push(`${job.attempts} attempts`);
     parts.push(clock(job.finished_at));
   }
   return parts.filter(Boolean).join(" · ");
@@ -60,7 +61,7 @@ function actions(job) {
     .join("");
   const proxyItems = state.proxies.profiles
     .map((p) => `<li><button class="dropdown-item" type="button" data-action="retry" data-id="${id}" data-proxy="${esc(p.id)}">
-        ${esc(p.name)}${p.id === job.proxy ? ' <span class="text-body-secondary">(same)</span>' : ""}</button></li>`)
+        ${proxyBadge(p)}${p.id === job.proxy ? ' <span class="text-body-secondary">(same)</span>' : ""}</button></li>`)
     .join("");
   return `<div class="btn-group btn-group-sm">
       ${button("retry", "bi-arrow-clockwise", "Retry", id)}
@@ -92,11 +93,11 @@ function render(job) {
       : `<div class="progress mt-1" role="progressbar" aria-valuenow="${job.progress}" aria-valuemin="0" aria-valuemax="100">
            <div class="progress-bar" style="width:${job.progress}%"></div></div>`;
   }
-  const via = job.proxy && job.proxy !== "direct"
-    ? `<span class="badge border text-body-secondary" title="Proxy profile"><i class="bi bi-shield-lock"></i> ${esc(proxyName(job.proxy))}</span>`
-    : "";
-  const error = job.status === "failed" && job.error
-    ? `<div class="err text-danger-emphasis mt-1" title="${esc(job.error)}">${esc(job.error)}</div>` : "";
+  const via = job.proxy !== "direct" ? proxyBadge(profile(job.proxy)) : "";
+  // Failed jobs show why; queued ones show why the last attempt failed, if it did.
+  const error = job.error && (job.status === "failed" || job.status === "queued")
+    ? `<div class="err ${job.status === "failed" ? "text-danger-emphasis" : "text-warning-emphasis"} mt-1"
+        title="${esc(job.error)}">${esc(job.error)}</div>` : "";
   const files = job.status === "completed" && job.files?.length
     ? `<div class="files text-body-secondary text-truncate" title="${esc(job.files[0])}"><i class="bi bi-folder2"></i> ${esc(job.files[0])}${
       job.file_count > 1 ? ` <span class="text-body-tertiary">+${job.file_count - 1} more</span>` : ""}</div>` : "";
@@ -106,8 +107,7 @@ function render(job) {
         <a class="title d-block text-truncate" href="${esc(job.url)}" target="_blank" rel="noopener noreferrer"
           title="${esc(job.url)}">${esc(job.title || job.url)}</a>
         <div class="meta text-body-secondary">
-          <span class="badge rounded-pill tool-chip ${chipClass(job.tool)}">${esc(toolName(job.tool))}</span>
-          ${via} ${esc(statsText(job))}</div>
+          ${toolBadge(job.tool)} ${via} ${esc(statsText(job))}</div>
         ${progress}${error}${files}
       </div>
       <div class="actions d-flex gap-1 flex-shrink-0">${actions(job)}</div>
