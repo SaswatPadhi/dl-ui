@@ -43,8 +43,8 @@ dl-ui is a small self-hosted web app that queues downloads for **yt-dlp**, **gal
 | Authentication | Sign-in with a session cookie for the UI; Bearer API tokens for scripts |
 | Reverse proxies | Root or subpath (`DLUI_BASE_PATH`); trusted `X-Forwarded-*` headers |
 | Files | One shared `/downloads` tree; gallery-dl keeps its own layout |
-| Image | `padhihomelab/alpine-base` (Alpine 3.24, tini, su-exec), multi-arch, on GHCR |
-| Workflow | Commits go to `main`; GOALS.md tracks progress |
+| Image | `padhihomelab/alpine-base` (Alpine 3.24, tini, su-exec), multi-arch, on GHCR and Docker Hub |
+| Workflow | Commits go to `main`, releases are tags `vX.Y`; GOALS.md tracks progress |
 
 ---
 
@@ -351,12 +351,16 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 - **Downloader versions:** build arguments resolved from PyPI by CI, recorded as image labels.
 - **Health check:** `wget` on `/api/health`.
 - **CI:**
-  - **CI** (every push): ruff and pytest, including the integration tests.
-  - **Docker** (pushes to `main`, `v*` tags, and a daily schedule):
+  - **CI** (every push and pull request): ruff and pytest, including the integration tests.
+  - **Docker** (pull requests, pushes to `main`, `v*` tags, and a daily schedule):
     - Resolves the newest yt-dlp and gallery-dl.
     - Smoke-tests an amd64 build: sign-in, a subpath, a real download and file ownership.
-    - Pushes `ghcr.io/saswatpadhi/dl-ui` for amd64 and arm64.
-    - The daily run rebuilds only when a downloader version changed.
+    - Scans it for known vulnerabilities (Anchore), reported in the repository's Security tab.
+    - Pushes amd64 and arm64 images to `ghcr.io/saswatpadhi/dl-ui` and, once the `DOCKER_HUB_USERNAME` and `DOCKER_HUB_PASSWORD` secrets are set, to `padhihomelab/dl-ui` on Docker Hub, whose description follows the README.
+    - Tags, as for the other padhi-homelab images: `testing` for `main` (and `sha-<commit>` on GHCR); `X.Y` and `latest` for a tag `vX.Y`, which also publishes a GitHub release with the tag's message as its notes. Pre-releases (`v1.1-rc1`) get their own tag only.
+    - The daily run rebuilds the latest release, only when a downloader version changed; a manual run rebuilds it regardless.
+  - **Dependabot:** base images and GitHub Actions daily; Python packages weekly, in one pull request.
+- **Versions:** `pyproject.toml` holds the version, which `dlui.__version__` reads. A release is an annotated tag `vX.Y` on `main`.
 
 ---
 

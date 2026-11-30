@@ -1,18 +1,20 @@
 name: Docker
 
+# Images on GHCR and Docker Hub, tagged like the other padhi-homelab images:
+#   main  -> testing
+#   vX.Y  -> X.Y and latest, and a GitHub release with the tag's message as its notes
+# Daily, the latest release is rebuilt if yt-dlp or gallery-dl released something new.
 on:
   push:
     branches: [main]
     tags: ["v*"]
   pull_request:
-  # Daily: rebuild only when yt-dlp or gallery-dl released something new.
   schedule:
     - cron: "41 10 * * *"
-  workflow_dispatch:
+  workflow_dispatch: # rebuilds the latest release now
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: docker-${{ github.ref }}
@@ -20,12 +22,61 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/saswatpadhi/dl-ui
+  DOCKER_HUB_IMAGE: padhihomelab/dl-ui
 
 jobs:
   image:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      security-events: write # the vulnerability scan's report
+    env:
+      # Docker Hub is used once these secrets are set (Settings > Secrets and variables > Actions).
+      DOCKER_HUB_USERNAME: ${{ secrets.DOCKER_HUB_USERNAME }}
+      DOCKER_HUB_PASSWORD: ${{ secrets.DOCKER_HUB_PASSWORD }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # with the tags, to find the latest release
+
+      - name: Version and tags
+        id: release
+        run: |
+          set -euo pipefail
+          tag=""
+          if [[ $GITHUB_REF == refs/tags/v* ]]; then
+            tag=${GITHUB_REF#refs/tags/}
+          elif [[ $GITHUB_EVENT_NAME == schedule || $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
+            tag=$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+(\.[0-9]+)*$' | head -1 || true)
+          fi
+          version=testing
+          if [[ -n $tag ]]; then
+            git checkout -q "$tag"
+            version=${tag#v}
+          fi
+          names=("$version")
+          if [[ $version =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+            names+=(latest) # a release, not a pre-release such as 1.1-rc1
+          fi
+          images=("$IMAGE")
+          if [[ -n $DOCKER_HUB_USERNAME ]]; then
+            images+=("$DOCKER_HUB_IMAGE")
+          fi
+          tags=()
+          for image in "${images[@]}"; do
+            for name in "${names[@]}"; do tags+=("$image:$name"); done
+          done
+          if [[ $version == testing ]]; then
+            tags+=("$IMAGE:sha-${GITHUB_SHA::7}")
+          fi
+          {
+            echo "version=$version"
+            echo "revision=$(git rev-parse HEAD)"
+            echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "tags=$(IFS=,; echo "${tags[*]}")"
+          } >> "$GITHUB_OUTPUT"
+          echo "dl-ui $version: ${tags[*]}"
 
       - name: Resolve downloader versions on PyPI
         id: versions
@@ -122,6 +173,22 @@ jobs:
             || fail "the downloaded file has the wrong owner"
           echo "Smoke test passed"
 
+      # Known vulnerabilities, reported in the repository's Security tab (not a failure).
+      - name: Scan for vulnerabilities
+        id: scan
+        if: github.event_name != 'pull_request' && steps.check.outputs.skip != 'true'
+        uses: anchore/scan-action@v7
+        with:
+          image: dl-ui:test
+          fail-build: false
+          severity-cutoff: critical
+
+      - name: Report vulnerabilities
+        if: github.event_name != 'pull_request' && steps.check.outputs.skip != 'true'
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: ${{ steps.scan.outputs.sarif }}
+
       - name: Log in to GHCR
         if: github.event_name != 'pull_request' && steps.check.outputs.skip != 'true'
         uses: docker/login-action@v4
@@ -130,20 +197,12 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Image tags and labels
-        id: meta
-        if: github.event_name != 'pull_request' && steps.check.outputs.skip != 'true'
-        uses: docker/metadata-action@v6
+      - name: Log in to Docker Hub
+        if: github.event_name != 'pull_request' && steps.check.outputs.skip != 'true' && env.DOCKER_HUB_USERNAME != ''
+        uses: docker/login-action@v4
         with:
-          images: ${{ env.IMAGE }}
-          tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=sha
-          labels: |
-            io.github.dl-ui.yt-dlp=${{ steps.versions.outputs.ytdlp }}
-            io.github.dl-ui.gallery-dl=${{ steps.versions.outputs.gallerydl }}
+          username: ${{ env.DOCKER_HUB_USERNAME }}
+          password: ${{ env.DOCKER_HUB_PASSWORD }}
 
       - name: Build and push amd64 + arm64
         if: github.event_name != 'pull_request' && steps.check.outputs.skip != 'true'
@@ -152,10 +211,50 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          tags: ${{ steps.release.outputs.tags }}
+          labels: |
+            org.opencontainers.image.version=${{ steps.release.outputs.version }}
+            org.opencontainers.image.revision=${{ steps.release.outputs.revision }}
+            org.opencontainers.image.created=${{ steps.release.outputs.created }}
           build-args: |
             YTDLP_VERSION=${{ steps.versions.outputs.ytdlp }}
             GALLERYDL_VERSION=${{ steps.versions.outputs.gallerydl }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Update the Docker Hub description
+        if: github.event_name != 'pull_request' && steps.check.outputs.skip != 'true' && env.DOCKER_HUB_USERNAME != ''
+        uses: peter-evans/dockerhub-description@v5
+        with:
+          username: ${{ env.DOCKER_HUB_USERNAME }}
+          password: ${{ env.DOCKER_HUB_PASSWORD }}
+          repository: ${{ env.DOCKER_HUB_IMAGE }}
+          short-description: Self-hosted web UI for yt-dlp, gallery-dl and curl, with proxy profiles
+          enable-url-completion: true
+
+  release:
+    needs: image
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the tag itself, with its message
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "$TAG is released already"
+            exit 0
+          fi
+          flags=()
+          if [[ ! $TAG =~ ^v[0-9]+(\.[0-9]+)*$ ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$TAG" --verify-tag --notes-from-tag --title "$TAG" "${flags[@]}"

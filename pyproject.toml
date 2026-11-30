@@ -1,6 +1,6 @@
 [project]
 name = "dl-ui"
-version = "0.1.0"
+version = "1.0"
 description = "A small self-hosted web UI that queues downloads for yt-dlp, gallery-dl and curl."
 readme = "README.md"
 license = "MIT"

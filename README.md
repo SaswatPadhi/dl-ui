@@ -5,6 +5,7 @@
 <p align="center">
   <a href="https://github.com/SaswatPadhi/dl-ui/actions/workflows/ci.yml"><img src="https://github.com/SaswatPadhi/dl-ui/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/SaswatPadhi/dl-ui/actions/workflows/docker.yml"><img src="https://github.com/SaswatPadhi/dl-ui/actions/workflows/docker.yml/badge.svg" alt="Docker"></a>
+  <a href="https://github.com/SaswatPadhi/dl-ui/releases/latest"><img src="https://img.shields.io/github/v/release/SaswatPadhi/dl-ui" alt="Release"></a>
 </p>
 
 A small, self-hosted web UI that queues downloads for [yt-dlp], [gallery-dl] and [curl], and can route each download through a saved proxy profile. It runs unattended in Docker, works behind a reverse proxy (including under a subpath), and is comfortable to use from a phone.
@@ -55,7 +56,10 @@ services:
 
 Start it with `docker compose up -d`, open `http://<host>:8080`, and sign in as `admin`.
 
-The image is built on [padhihomelab/alpine-base] for `linux/amd64` and `linux/arm64`. It bundles yt-dlp, gallery-dl, curl, FFmpeg and Deno, which yt-dlp uses for YouTube. New images are published automatically when yt-dlp or gallery-dl release; update with `docker compose pull && docker compose up -d`.
+The image is also on Docker Hub, as `padhihomelab/dl-ui`. It is built on [padhihomelab/alpine-base] for `linux/amd64` and `linux/arm64`, and bundles yt-dlp, gallery-dl, curl, FFmpeg and Deno, which yt-dlp uses for YouTube.
+
+- `latest` is the newest release, and `1.0` (and so on) a particular one. Both are rebuilt when yt-dlp or gallery-dl release; update with `docker compose pull && docker compose up -d`.
+- `testing` follows the `main` branch.
 
 ## Configuration
 
@@ -189,6 +193,8 @@ uv run --with playwright python scripts/screenshots.py   # regenerate the screen
 ```
 
 **Integration tests.** These run the real yt-dlp, gallery-dl and curl against a local file server, through a local SOCKS5 proxy. The test host name can only be resolved by the proxy, so a download only succeeds when a tool genuinely uses it.
+
+**Releasing.** Set the version in `pyproject.toml` (then run `uv lock`), commit, and push an annotated tag, e.g. `git tag -a v1.1 -m "What changed" && git push origin v1.1`. CI publishes the `1.1` and `latest` images, and a GitHub release with the tag's message as its notes.
 
 **Adding a downloader.** Subclass `dlui.downloaders.Downloader` (see `src/dlui/downloaders/curl.py` for a compact example) and register it in `registry.py`. Alternatively, ship it as a separate package that exposes the class under the `dlui.downloaders` entry-point group.
 

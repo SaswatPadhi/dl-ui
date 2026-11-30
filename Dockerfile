@@ -3,16 +3,14 @@
 # dl-ui on padhihomelab/alpine-base (tini, su-exec and a modular entrypoint).
 #
 # CI passes YTDLP_VERSION and GALLERYDL_VERSION (the newest releases on PyPI);
-# when they are empty, the versions pinned in uv.lock are used.
+# when they are empty, the versions pinned in uv.lock are used. Base images are
+# written out in full, so that Dependabot can update them.
 
-ARG BASE_IMAGE=padhihomelab/alpine-base:3.24.4_0.19.0_0.3
-ARG UV_VERSION=0.13.10
-
-FROM ghcr.io/astral-sh/uv:${UV_VERSION} AS uv
+FROM ghcr.io/astral-sh/uv:0.13.10 AS uv
 
 
 # ---- Build: dl-ui and its Python dependencies in /opt/dl-ui ----------------------
-FROM ${BASE_IMAGE} AS build
+FROM padhihomelab/alpine-base:3.24.4_0.19.0_0.3 AS build
 
 RUN apk add --no-cache --update python3
 
@@ -50,7 +48,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 
 # ---- Runtime -------------------------------------------------------------------------
-FROM ${BASE_IMAGE}
+FROM padhihomelab/alpine-base:3.24.4_0.19.0_0.3
 
 ARG YTDLP_VERSION=""
 ARG GALLERYDL_VERSION=""
