@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import io
 import json
 import os
@@ -19,7 +20,7 @@ from dlui import queue, thumbs
 from dlui.app import create_app, host_allowed
 from tests.conftest import wait_job, wait_listed
 from tests.support.dummy import Dummy
-from tests.support.servers import serve_app
+from tests.support.servers import picture, serve_app
 
 
 def add(client: TestClient, url: str = "https://a.b/c", tool: str = "dummy", **options) -> dict:
@@ -374,6 +375,45 @@ def test_pictures_that_fail_for_now(client, file_server, monkeypatch):
     assert client.get(f"/api/jobs/{full['id']}/items/0/thumb").status_code == 200
 
 
+def test_pictures_only_ever_come_from_the_web_and_whole(client, file_server, tmp_path):
+    """Whatever a site says a file's picture is, it's only fetched over http(s); pictures too
+    big, or too big once decoded, are given up on, unread."""
+    local = tmp_path / "local.png"
+    local.write_bytes(picture("red"))
+    cases = {
+        "file": f"file://{local}",  # a file here
+        "sent": file_server.url(f"/page?redirect=file://{local}"),  # sent to one
+        "big": file_server.url("/files/big.png?size=30000000"),  # over 25 MB
+        "bomb": file_server.url("/bomb.png"),  # 900 million pixels
+    }
+    jobs = {
+        name: add(client, f"https://a.b/{name}", files="a", thumb=url)
+        for name, url in cases.items()
+    }
+    for job in jobs.values():
+        client.post(f"/api/jobs/{job['id']}/pause")
+        wait_listed(client, job["id"])
+    fetched = len(file_server.requests)
+    for _ in range(2):
+        for name, job in jobs.items():
+            assert client.get(f"/api/jobs/{job['id']}/items/0/thumb").status_code == 404, name
+    paths = [path.split("?")[0] for _, path, _ in file_server.requests[fetched:]]
+    assert sorted(paths) == ["/bomb.png", "/files/big.png", "/page", "/page"]  # given up, or not
+
+    # A job removed while its picture is on the way: nothing breaks, nothing is left.
+    slow = add(
+        client, "https://a.b/slow", files="a", thumb=file_server.url("/pics/red/a.png?delay=1")
+    )
+    client.post(f"/api/jobs/{slow['id']}/pause")
+    wait_listed(client, slow["id"])
+    with concurrent.futures.ThreadPoolExecutor() as pool:
+        picture_of = pool.submit(client.get, f"/api/jobs/{slow['id']}/items/0/thumb")
+        time.sleep(0.3)
+        assert client.delete(f"/api/jobs/{slow['id']}").status_code == 204
+        assert picture_of.result().status_code == 404
+    assert not (client.app.state.services.settings.jobs_dir / slow["id"]).exists()
+
+
 def test_cancel_queued_and_running(client):
     client.post("/api/queue/pause")
     job = add(client)
@@ -578,25 +618,38 @@ def test_proxy_profiles_crud(client):
         == 422
     )
 
-    # editing with the masked URL keeps the stored password
-    edit = {
-        "name": "Home",
-        "url": "socks5h://me:••••@host:1081",
-        "color": "teal",
-        "make_default": True,
-    }
-    res = client.put("/api/proxies/home-ssh", json=edit)
+    # editing with the masked URL keeps the stored password, for the same proxy and user
+    edit = {"name": "Home", "url": "socks5h://me:••••@host:1080", "color": "teal"}
+    res = client.put("/api/proxies/home-ssh", json={**edit, "make_default": True})
     assert (res.status_code, res.json()["color"]) == (200, "teal")
     assert client.get("/api/proxies").json()["default"] == "home-ssh"
     stored = client.portal.call(client.app.state.services.store.get_proxy, "home-ssh")
-    assert stored.url == "socks5h://me:secret@host:1081"
+    assert stored.url == "socks5h://me:secret@host:1080"
+    # but it never goes to another proxy, port or user
+    for elsewhere in (
+        "socks5h://me:••••@evil:1080",
+        "socks5h://me:••••@host:1081",
+        "socks5h://you:••••@host:1080",
+    ):
+        for res in (
+            client.put("/api/proxies/home-ssh", json={**edit, "url": elsewhere}),
+            client.post("/api/proxies/test", json={"id": "home-ssh", "url": elsewhere}),
+        ):
+            assert res.status_code == 422 and "password again" in res.text, (elsewhere, res.text)
+    res = client.put("/api/proxies/home-ssh", json={**edit, "url": "socks5h://me:new@host:1081"})
+    assert res.status_code == 200
+    stored = client.portal.call(client.app.state.services.store.get_proxy, "home-ssh")
+    assert stored.url == "socks5h://me:new@host:1081"
 
-    # jobs pick up the default profile; in-use profiles can't be deleted
+    # jobs pick up the default profile; in-use profiles, and the default, can't be deleted
     client.post("/api/queue/pause")
     job = add(client)
     assert job["proxy"] == "home-ssh"
     assert client.delete("/api/proxies/home-ssh").status_code == 409
     client.post(f"/api/jobs/{job['id']}/cancel")
+    res = client.delete("/api/proxies/home-ssh")
+    assert res.status_code == 409 and "default" in res.text  # new jobs would go Direct
+    client.put("/api/settings", json={"default_proxy": "direct"})
     assert client.delete("/api/proxies/home-ssh").status_code == 204
     assert client.get("/api/proxies").json()["default"] == "direct"
 
@@ -633,6 +686,11 @@ def test_host_guard():
     assert not host_allowed("evil.example.com", [])
     assert host_allowed("dl.example.com", ["*.example.com"])
     assert host_allowed("anything.com", ["*"])
+
+
+def test_other_sites_never_learn_where_dl_ui_is(client):
+    for path in ("/", "/api/state", "/docs"):
+        assert client.get(path).headers["referrer-policy"] == "same-origin", path
 
 
 def test_request_guards(client):

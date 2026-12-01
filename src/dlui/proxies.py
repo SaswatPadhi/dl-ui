@@ -9,6 +9,7 @@ profile (no proxy). Each downloader maps a profile to its own proxy option
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import ipaddress
 import json
 import re
@@ -19,6 +20,9 @@ from urllib.parse import quote, unquote, urlsplit
 from dlui.errors import UserError
 
 DIRECT_ID = "direct"
+# Choices that spread downloads over the profiles in turn (with Direct, or without it).
+ROUND_ROBIN = ("round-robin", "round-robin-proxied")
+RESERVED_IDS = frozenset({DIRECT_ID, *ROUND_ROBIN})  # never a profile's id
 SCHEMES = ("socks5h", "socks5", "http", "https")
 MASK = "••••"
 # Badge colors (defined in app.css) and Bootstrap Icons that a profile can use.
@@ -87,14 +91,30 @@ def normalize_proxy_url(url: str) -> str:
 
 
 def submitted_url(url: str, saved_url: str | None = None) -> str:
-    """Validate a proxy URL from the UI, where a masked password stands for the
-    password of the saved profile (the UI never sees it)."""
+    """Validate a proxy URL from the UI, where a masked password stands for the password
+    of the saved profile (the UI never sees it), as long as it goes to the same proxy as
+    the same user: a password is never sent anywhere else."""
     if MASK in url:
         if saved_url is None:
             raise ProxyError("Enter the full proxy URL, including any password")
-        password = quote(unquote(urlsplit(saved_url).password or ""), safe="")
+        new, old = urlsplit(url.strip()), urlsplit(saved_url)
+        try:
+            where = new.hostname, new.port, unquote(new.username or "")
+        except ValueError:
+            return normalize_proxy_url(url)  # it says what's wrong
+        if where != (old.hostname, old.port, unquote(old.username or "")):
+            raise ProxyError("Enter the password again: a saved one only goes to its own proxy")
+        password = quote(unquote(old.password or ""), safe="")
         url = url.replace(MASK, password, 1)
     return normalize_proxy_url(url)
+
+
+def curl_proxy_args(url: str | None) -> list[str]:
+    """curl's options for a proxy (None: Direct). They also clear a config file's
+    no-proxy list and pre-proxy, which would route around the proxy."""
+    if url is None:
+        return ["--noproxy", "*"]
+    return ["--proxy", url, "--noproxy", "", "--preproxy", ""]
 
 
 def redact(text: str) -> str:
@@ -115,16 +135,30 @@ class ProxyProfile:
     icon: str = ICONS[0]
 
     @property
-    def is_socks(self) -> bool:
-        return self.url.startswith("socks")
+    def ffmpeg_can_use(self) -> bool:
+        """FFmpeg goes through http:// proxies only (see dlui.ffmpeg)."""
+        return self.url.startswith("http://")
 
     def public(self) -> dict[str, Any]:
         return {**asdict(self), "url": redact(self.url)}
 
 
-def scrubbed_env(base: dict[str, str]) -> dict[str, str]:
-    """Copy of ``base`` without proxy variables, so profiles are authoritative."""
+def cache_key(proxy: ProxyProfile | None) -> str:
+    """The name of the tools' cache for a profile: its own, and a new one when it goes
+    to another proxy, so that what a site hands out (tokens, sessions) through one
+    profile is never shown through another."""
+    if proxy is None:
+        return DIRECT_ID
+    return f"{proxy.id}-{hashlib.sha256(proxy.url.encode()).hexdigest()[:12]}"
+
+
+def scrubbed_env(base: dict[str, str], proxy: str | None = None) -> dict[str, str]:
+    """Copy of ``base`` whose proxy variables are all ``proxy``, or gone, so that profiles
+    are authoritative: whatever falls back to them keeps to the profile too."""
     env = {k: v for k, v in base.items() if k.lower() not in PROXY_ENV_VARS}
+    if proxy:
+        for var in ("http_proxy", "https_proxy", "ftp_proxy", "all_proxy"):
+            env[var] = env[var.upper()] = proxy
     env.update(PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8", LANG="C.UTF-8", LC_ALL="C.UTF-8")
     return env
 
@@ -155,7 +189,7 @@ def exit_info(body: str) -> dict[str, Any] | None:
 async def _fetch(proxy_url: str | None, url: str, env: dict[str, str]) -> dict[str, Any]:
     """GET ``url`` with curl, through the proxy (``None``: directly)."""
     argv = ["curl", "-q", "-sS", "--max-time", "20", "--proto", "=http,https"]
-    argv += ["--noproxy", "*"] if proxy_url is None else ["--proxy", proxy_url]
+    argv += curl_proxy_args(proxy_url)
     argv += ["--write-out", "\n%{json}", "--", url]
     try:
         proc = await asyncio.create_subprocess_exec(

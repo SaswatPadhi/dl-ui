@@ -25,6 +25,7 @@ from dlui.proxies import (
     DIRECT,
     DIRECT_ID,
     ICONS,
+    ROUND_ROBIN,
     ProxyProfile,
     check_proxy,
     submitted_url,
@@ -36,7 +37,6 @@ from dlui.thumbs import thumb_id
 router = APIRouter(prefix="/api")
 
 MAX_URLS = 500
-ROUND_ROBIN = ("round-robin", "round-robin-proxied")  # proxy choices that take turns
 RANDOM = "random"  # the browser choice that picks one for each link
 MAX_URL_LENGTH = 4000
 AtOnce = Annotated[int, Field(ge=1, le=32)]  # downloads at once
@@ -146,13 +146,17 @@ def clean_urls(values: list[str]) -> list[str]:
 
 
 async def default_proxy_id(svc: Services) -> str:
-    value = await svc.store.get_setting("default_proxy") or DIRECT_ID
-    return value if value == DIRECT_ID or await svc.store.get_proxy(value) else DIRECT_ID
+    return await svc.store.get_setting("default_proxy") or DIRECT_ID
 
 
 async def resolve_proxy_id(svc: Services, proxy: str | None) -> str:
+    """A profile that exists, or Direct; None: the default profile, which is never Direct
+    in its place if it's gone (downloads would leave without a proxy)."""
     if proxy is None:
-        return await default_proxy_id(svc)
+        proxy = await default_proxy_id(svc)
+        if proxy != DIRECT_ID and not await svc.store.get_proxy(proxy):
+            raise HTTPException(409, "The default proxy profile is gone: choose another")
+        return proxy
     if proxy == DIRECT_ID or await svc.store.get_proxy(proxy):
         return proxy
     raise HTTPException(422, f"Unknown proxy profile {proxy!r}")
@@ -422,6 +426,8 @@ async def save_proxy(svc: Services, body: ProxyIn, saved: ProxyProfile | None = 
     profile = ProxyProfile(saved.id if saved else "", name, url, color, body.icon)
     if saved:
         await svc.store.update_proxy(profile)
+        if url != saved.url:  # it goes somewhere else now
+            await svc.manager.proxy_moved(saved)
     else:
         profile = await svc.store.add_proxy(profile)
     if body.make_default:
@@ -447,13 +453,14 @@ async def update_proxy(proxy_id: str, body: ProxyIn, svc: Svc) -> dict[str, Any]
 
 @router.delete("/proxies/{proxy_id}", status_code=204)
 async def delete_proxy(proxy_id: str, svc: Svc) -> None:
-    await saved_proxy(svc, proxy_id)
+    profile = await saved_proxy(svc, proxy_id)
+    if await default_proxy_id(svc) == proxy_id:  # new downloads would go Direct instead
+        raise HTTPException(409, "It's the default profile: make another one the default first")
     if in_use := await svc.store.jobs_using_proxy(proxy_id):
         raise HTTPException(409, f"{in_use} queued or running job(s) use this profile")
     await svc.store.delete_proxy(proxy_id)
-    if await svc.store.get_setting("default_proxy") == proxy_id:
-        await svc.store.set_setting("default_proxy", DIRECT_ID)
     await svc.manager.set_profile_max_active({proxy_id: None})
+    svc.manager.forget_cache(profile)
     await publish_proxies(svc)
 
 

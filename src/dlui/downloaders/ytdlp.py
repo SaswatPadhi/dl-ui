@@ -18,6 +18,7 @@ from dlui.downloaders.base import (
     find_binary,
     host_folder,
     is_direct_file_url,
+    limit_rate,
     safe_segment,
 )
 from dlui.downloaders.matchers import site_name, ytdlp_returns_playlist
@@ -84,7 +85,7 @@ class YtDlp(Downloader):
         r"Unsupported URL|not a valid URL|video unavailable|video is (?:private|unavailable)"
         r"|private video|has been removed|members[- ]only|copyright|terminated"
         r"|not available in your country|confirm your age|Requested format is not available"
-        r"|File name too long",
+        r"|File name too long|around the proxy profile",
         re.I,
     )
     options = (
@@ -196,13 +197,17 @@ class YtDlp(Downloader):
             argv += ["--cookies", str(ctx.cookies)]
         if ctx.user_agent:
             argv += ["--add-headers", f"User-Agent:{ctx.user_agent}"]
-        if ctx.proxy is None:
-            argv += ["--proxy", ""]  # explicit Direct beats any config file
-        else:
-            argv += ["--proxy", ctx.proxy.url]
-            if ctx.proxy.is_socks:
-                # ffmpeg can't speak SOCKS; keep HLS/DASH on yt-dlp's own downloader
-                argv += ["--downloader", "dash,m3u8:native"]
+        if ctx.cache_dir:
+            argv += ["--cache-dir", str(ctx.cache_dir / "yt-dlp")]
+        # The command line beats any config file; "": Direct. Some sites check where a
+        # download comes from with their own proxy: the same one.
+        proxy = ctx.proxy.url if ctx.proxy else ""
+        argv += ["--proxy", proxy, "--geo-verification-proxy", proxy]
+        if ctx.ffmpeg:
+            argv += ["--ffmpeg-location", str(ctx.ffmpeg)]
+        if ctx.proxy and not ctx.proxy.ffmpeg_can_use:
+            # Keep HLS and DASH on yt-dlp's own downloader (live HLS is FFmpeg's regardless)
+            argv += ["--downloader", "dash,m3u8:native"]
         return argv
 
     def build_command(self, url: str, options: dict[str, Any], ctx: RunContext) -> list[str]:
@@ -229,8 +234,7 @@ class YtDlp(Downloader):
             argv += ["--sponsorblock-remove", "sponsor"]
         if options["archive"]:
             argv += ["--download-archive", str(ctx.config_dir / "archive" / "yt-dlp.txt")]
-        if options["rate_limit"]:
-            argv += ["--limit-rate", options["rate_limit"]]
+        argv += limit_rate(options["rate_limit"])
 
         site = safe_segment(site_name(url) or host_folder(url))
         # Names are cut to fit file systems' 255 bytes, with room for ".f137.mp4.part".
@@ -334,8 +338,15 @@ class YtDlp(Downloader):
             if pp.get("status") == "started":
                 state.update(stage=_PP_STAGES.get(name, "post-processing"))
             return True
+        if line.startswith("dl-ui: FFmpeg would"):  # it stopped (see dlui.ffmpeg)
+            state.add_error(line.removeprefix("dl-ui: "))
+            state.failed += 1
+            return None
         if line.startswith("ERROR: "):
             error = _BOILERPLATE.sub("", line[len("ERROR: ") :])
+            stopped = state.errors and state.errors[-1].startswith("FFmpeg would")
+            if stopped and error.startswith("ffmpeg exited"):
+                return None  # dl-ui's FFmpeg said why
             state.add_error(error)
             state.failed += 1
             video = _VIDEO_ERROR.match(error)
@@ -405,7 +416,7 @@ def _lines(ctx: RunContext) -> list[list[str]]:
     path = ctx.job_dir / _FILES
     if not path.is_file():
         return []
-    rows = (line.split("\t") for line in path.read_text("utf-8", "replace").splitlines())
+    rows = (line.split("\t") for line in path.read_text("utf-8", "replace").split("\n"))
     return [row for row in rows if len(row) == 3]
 
 

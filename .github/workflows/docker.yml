@@ -145,7 +145,7 @@ jobs:
           done
           curl -fsS http://127.0.0.1:8080/api/health || fail "health endpoint did not come up"
           curl -fsS "$base/" | grep -q '<base href="/dl-ui/">' || fail "web UI not served under the base path"
-          for tool in "yt-dlp --version" "gallery-dl --version" "deno --version" "ffmpeg -version" "curl --version"; do
+          for tool in "yt-dlp --version" "gallery-dl --version" "deno --version" "ffmpeg -version" "dlui-ffmpeg -version" "curl --version"; do
             out=$(docker exec dlui sh -c "$tool") || fail "$tool failed"
             echo "$out" | head -1
           done

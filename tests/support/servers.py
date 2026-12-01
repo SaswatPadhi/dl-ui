@@ -29,6 +29,7 @@ import struct
 import sys
 import threading
 import time
+import zlib
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -83,6 +84,11 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: object) -> None:
         """Suppress per-request logging."""
 
+    def end_headers(self) -> None:
+        if cookie := parse_qs(urlsplit(self.path).query).get("cookie"):  # a site's own
+            self.send_header("Set-Cookie", f"{cookie[0]}; Path=/")
+        super().end_headers()
+
     def do_HEAD(self) -> None:
         self._serve(head=True)
 
@@ -100,6 +106,15 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
             return
         if head and "nohead" in query:  # one that only answers GET
             self.send_error(405)
+            return
+        if target := query.get("redirect", [""])[0]:  # one that sends you elsewhere
+            self.send_response(302)
+            self.send_header("Location", target)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if parts.path == "/bomb.png":  # a picture far too big to decode
+            self._send_bytes(bomb(), "image/png", head)
             return
         if parts.path == "/ip":  # behaves like GeoJS
             self._send_bytes(json.dumps(GEO).encode(), "application/json", head)
@@ -200,6 +215,19 @@ _FEED = (("slow", "0"), ("size", "30000"), ("rate", "0"))  # the feed's options,
 
 
 @functools.cache
+def bomb() -> bytes:
+    """A small PNG that says it is 30,000 pixels square (900 million pixels)."""
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(kind + data)
+        return struct.pack("!I", len(data)) + kind + data + struct.pack("!I", crc)
+
+    header = struct.pack("!IIBBBBB", 30_000, 30_000, 8, 2, 0, 0, 0)
+    body = chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(bytes(1000)))
+    return b"\x89PNG\r\n\x1a\n" + body + chunk(b"IEND", b"")
+
+
+@functools.cache
 def picture(color: str, size: tuple[int, int] = (800, 600)) -> bytes:
     """A PNG picture of one color."""
     buf = io.BytesIO()
@@ -268,6 +296,7 @@ class _ProxyState:
     username: str | None = None
     password: str | None = None
     connections: list[tuple[str, str, int]] = field(default_factory=list)  # (atyp, host, port)
+    logins: list[str] = field(default_factory=list)  # the user names it was asked to accept
 
 
 def _recv_exact(sock: socket.socket, n: int) -> bytes:
@@ -308,6 +337,7 @@ class _Socks5Handler(socketserver.BaseRequestHandler):
                 user = _recv_exact(client, ulen).decode()
                 (plen,) = _recv_exact(client, 1)
                 pwd = _recv_exact(client, plen).decode()
+                state.logins.append(user)
                 if (user, pwd) != (state.username, state.password):
                     client.sendall(b"\x01\x01")
                     return
@@ -381,7 +411,7 @@ class Socks5Proxy(_Threaded):
         self._server = _Socks5Server(("127.0.0.1", port), _Socks5Handler)
         hosts = dict.fromkeys((FAKE_HOST, "localhost", *hosts), "127.0.0.1")
         self.state = self._server.state = _ProxyState(hosts, ports or {}, username, password)
-        self.connections = self.state.connections
+        self.connections, self.logins = self.state.connections, self.state.logins
         self.port = self._server.server_address[1]
 
     def url(self, scheme: str = "socks5h") -> str:
@@ -391,7 +421,8 @@ class Socks5Proxy(_Threaded):
 
 
 class _ConnectHandler(socketserver.StreamRequestHandler):
-    """An HTTP proxy's CONNECT tunnel, with Basic sign-in when the proxy has one."""
+    """An HTTP proxy: CONNECT tunnels, and plain http:// requests (FFmpeg's), with Basic
+    sign-in when the proxy has one."""
 
     server: _Socks5Server  # the same state: fake hosts and credentials
 
@@ -402,22 +433,37 @@ class _ConnectHandler(socketserver.StreamRequestHandler):
         while (line := self.rfile.readline().decode().strip()) and ":" in line:
             name, _, value = line.partition(":")
             headers[name.strip().lower()] = value.strip()
-        if len(head) < 2 or head[0] != "CONNECT":
+        target = urlsplit(head[1]) if len(head) > 1 else None
+        if not target or (head[0] != "CONNECT" and target.scheme != "http"):
             self.wfile.write(b"HTTP/1.1 405 Method Not Allowed\r\n\r\n")
             return
+        if given := headers.get("proxy-authorization", "").removeprefix("Basic "):
+            state.logins.append(base64.b64decode(given).decode().partition(":")[0])
         if state.username is not None:
             token = base64.b64encode(f"{state.username}:{state.password}".encode()).decode()
             if headers.get("proxy-authorization") != f"Basic {token}":
                 self.wfile.write(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n")
                 return
-        host, _, port = head[1].rpartition(":")
-        state.connections.append(("connect", host, int(port)))
+        if head[0] != "CONNECT":  # forwarded as is, one request a connection
+            host, port = target.hostname or "", target.port or 80
+        else:
+            host, _, number = head[1].rpartition(":")
+            port = int(number)
+        state.connections.append(("connect" if head[0] == "CONNECT" else "get", host, port))
         try:
             upstream = socket.create_connection(
-                (state.hosts.get(host, host), int(port)), timeout=10
+                (state.hosts.get(host, host), state.ports.get(port, port)), timeout=10
             )
         except OSError:
             self.wfile.write(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
+            return
+        if head[0] != "CONNECT":
+            path = target.path + (f"?{target.query}" if target.query else "")
+            lines = [f"{head[0]} {path} HTTP/1.0"]
+            lines += [f"{k}: {v}" for k, v in headers.items() if not k.startswith("proxy-")]
+            with upstream:
+                upstream.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
+                _pipe(upstream, self.request)
             return
         self.wfile.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
         self.wfile.flush()
@@ -431,17 +477,53 @@ class _ConnectHandler(socketserver.StreamRequestHandler):
 class HttpProxy(_Threaded):
     """HTTP proxy on 127.0.0.1 that tunnels with CONNECT, and resolves ``media.test``."""
 
-    def __init__(self, username: str | None = None, password: str | None = None) -> None:
+    def __init__(
+        self,
+        username: str | None = None,
+        password: str | None = None,
+        hosts: tuple[str, ...] = (),
+        ports: dict[int, int] | None = None,
+    ) -> None:
         self._server = _Socks5Server(("127.0.0.1", 0), _ConnectHandler)
-        hosts = dict.fromkeys((FAKE_HOST, "localhost"), "127.0.0.1")
-        self.state = self._server.state = _ProxyState(hosts, {}, username, password)
-        self.connections = self.state.connections
+        hosts = dict.fromkeys((FAKE_HOST, "localhost", *hosts), "127.0.0.1")
+        self.state = self._server.state = _ProxyState(hosts, ports or {}, username, password)
+        self.connections, self.logins = self.state.connections, self.state.logins
         self.port = self._server.server_address[1]
 
     def url(self) -> str:
         st = self.state
         auth = f"{st.username}:{st.password}@" if st.username is not None else ""
         return f"http://{auth}127.0.0.1:{self.port}"
+
+
+class _LiveHandler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+    def do_GET(self) -> None:
+        self.server.requests.append(self.path)
+        path = self.server.folder / urlsplit(self.path).path.lstrip("/")
+        if not path.is_file():
+            self.send_error(404)
+            return
+        body = path.read_bytes()
+        if path.suffix == ".m3u8" and "Icy-MetaData" not in self.headers:
+            body = body.replace(b"#EXT-X-ENDLIST\n", b"")  # no end yet, to all but FFmpeg
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class LiveServer(_Threaded):
+    """HLS from ``folder`` on 127.0.0.1: a live stream to yt-dlp, which so hands it to
+    FFmpeg; FFmpeg (which asks for stream metadata) finds its end, and stops there."""
+
+    def __init__(self, folder: Any) -> None:
+        self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _LiveHandler)
+        self._server.folder, self._server.requests = folder, []
+        self.requests: list[str] = self._server.requests
+        self.port = self._server.server_address[1]
 
 
 @contextlib.contextmanager

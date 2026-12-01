@@ -193,6 +193,9 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
             request.state.principal = principal
 
         response: Response = await call_next(request)
+        # Links to other sites (a job's page, the docs' scripts) don't tell them where
+        # dl-ui is. Not "no-referrer": browsers would then send "Origin: null" here.
+        response.headers.setdefault("Referrer-Policy", "same-origin")
         if not path.startswith("/api/"):
             # Revalidate UI files on every load, so upgrades take effect at once.
             response.headers.setdefault("Cache-Control", "no-cache")

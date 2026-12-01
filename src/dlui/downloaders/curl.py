@@ -15,9 +15,11 @@ from dlui.downloaders.base import (
     fit_name,
     host_folder,
     is_direct_file_url,
+    limit_rate,
     url_basename,
 )
 from dlui.options import OptionSpec
+from dlui.proxies import curl_proxy_args
 
 _RESULT = "[dlui-result] "
 # curl's progress meter, e.g.
@@ -130,18 +132,14 @@ class Curl(Downloader):
             argv += ["-o", name, "-C", "-"]
         else:
             argv += ["-O", "-J", "--no-clobber", "--remove-on-error"]
-        if options["rate_limit"]:
-            argv += ["--limit-rate", options["rate_limit"]]
+        argv += limit_rate(options["rate_limit"])
         if options["referer"]:
             argv += ["--referer", options["referer"]]
         if agent := options["user_agent"] or ctx.user_agent:  # the option is more specific
             argv += ["--user-agent", agent]
         if ctx.cookies:
             argv += ["--cookie", str(ctx.cookies)]
-        if ctx.proxy is None:
-            argv += ["--noproxy", "*"]
-        else:
-            argv += ["--proxy", ctx.proxy.url]
+        argv += curl_proxy_args(ctx.proxy and ctx.proxy.url)  # after any config file
         argv += ["--", url]
         return argv
 

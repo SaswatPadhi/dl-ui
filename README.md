@@ -20,7 +20,7 @@ A small, self-hosted web UI that queues downloads for [yt-dlp], [gallery-dl] and
   - **Test** shows the exit IP and its location.
   - **Round robin** spreads the pasted links over every profile in turn, with or without Direct.
   - A profile can run fewer downloads at once than the rest.
-  - Proxy environment variables are ignored, so the chosen profile always decides the route.
+  - **No leaks between profiles.** Everything a download sends goes through its own profile: listing its files, looking up their sizes and title, fetching their pictures. Neither proxy environment variables nor the tools' config files can route around it, and each profile keeps the tools' caches and cookies to itself, so sites can't link downloads made through different profiles ([details](#proxy-profiles)).
 - **Speed limit.** A slider at the top limits all downloads together, right away. A download can have a limit of its own (**Max speed**, under **More**), which moves with the slider in proportion.
 - **Downloads at once**: how many run together is set beside the slider, and a proxy profile can be held to fewer in Settings.
 - **Browsers.** Downloads can present themselves as Chrome, Edge, Firefox or Samsung Browser on Windows, Linux or Android, or as one of them at random, instead of each tool's own user agent.
@@ -148,11 +148,19 @@ No `StripPrefix` middleware is needed, though dl-ui works with one too.
 
 Add profiles under **Settings** (the gear icon), each with a color and an icon, then choose one per download in the form's proxy picker. The default profile (★) is pre-selected, and tapping another's ☆ makes it the default; **Direct** means no proxy. Beside each profile: how many downloads may go through it at once, a test that fetches its exit IP and location from [GeoJS], and edit and delete.
 
+A download never goes another way than its profile's:
+
+- **Everything it sends.** Listing its files, looking up their sizes and its title, fetching their pictures and downloading them all go through its profile, also under a speed limit. With `socks5h`, host names are only ever resolved by the proxy.
+- **Whatever else is set.** Proxy environment variables and proxies in the tools' own config files (`/config/curl/curlrc`, `/config/yt-dlp/config`, `/config/gallery-dl/config.json`) are overridden.
+- **Never Direct by mistake.** A profile in use, or the default one, can't be deleted (make another one the default first), and a download whose profile is gone fails rather than go Direct. Retried through another profile, nothing more goes the old way; when a profile's address changes, its downloads move to the new one at once, and resume.
+- **Nothing that ties profiles together.** The tools keep what sites hand out, such as guest tokens and the cookies they set: each profile keeps its own, under `/config/cache/profiles`, starting over when its address changes. Your cookies files stay as they are; replace one, and every profile starts over from it. (A login set up with gallery-dl's `oauth:` commands would stay in one cache: put its token in `/config/gallery-dl/config.json` instead.)
+- **Passwords stay with their proxy.** Editing a profile, the saved password is kept as long as the host, port and user stay the same; for another proxy, type it again.
+
 - **Use `socks5h://host:port`** so that the proxy also resolves host names, and DNS lookups don't leak. `socks5://`, `http://` and `https://` proxies work too, with optional `user:password@` credentials.
 - **A proxy on the Docker host.** Add `extra_hosts: ["host.docker.internal:host-gateway"]` to the service and use `socks5h://host.docker.internal:1080`.
   - The proxy must listen on the Docker bridge, e.g. `ssh -N -D 172.17.0.1:1080 user@server`.
   - A proxy that listens only on `127.0.0.1` isn't reachable from the container. In that case, run the container with `network_mode: host` and use `socks5h://127.0.0.1:1080`.
-- **yt-dlp's FFmpeg-based downloads can't use SOCKS proxies.** This covers live streams and some segmented formats. Rather than bypass the proxy, these downloads fail.
+- **Live streams need an `http://` profile, or Direct.** yt-dlp hands them (and RTMP streams) to FFmpeg, which can't use SOCKS or `https://` proxies and would connect directly. Through any other profile, or any profile under a speed limit, dl-ui stops FFmpeg: the download fails rather than leak. Other HLS and DASH downloads stay on yt-dlp's own downloader, which keeps to the profile.
 
 ## Choosing files
 

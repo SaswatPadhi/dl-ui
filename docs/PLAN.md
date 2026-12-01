@@ -109,7 +109,8 @@ class Downloader:
         # 0 = can't handle; the highest score wins
     def build_command(self, url, options, ctx) -> list[str]: ...
         # argv (never a shell string); ctx holds
-        # paths, cookies and the proxy profile
+        # paths, cookies, the proxy profile and
+        # its cache (§6)
     def parse_line(self, line, stream, state, ctx): ...
         # output -> progress, title, files;
         # True keeps a line out of the log
@@ -212,13 +213,17 @@ A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `htt
 
 | Tool | With a profile | Direct |
 |---|---|---|
-| yt-dlp | `--proxy URL` | `--proxy ""` |
+| yt-dlp | `--proxy URL --geo-verification-proxy URL` | `--proxy "" --geo-verification-proxy ""` |
 | gallery-dl | `--proxy URL` (PySocks bundled) | `-o proxy=null` |
-| curl | `--proxy URL` | `--noproxy '*'` |
+| curl | `--proxy URL --noproxy "" --preproxy ""` | `--noproxy '*'` |
 
-- **The profile is authoritative.** `HTTP(S)_PROXY`, `ALL_PROXY` and `NO_PROXY` are removed from every child process's environment, and an explicit profile overrides proxies set in the tools' configuration files.
-- **gallery-dl passes the proxy on** when it hands videos to yt-dlp.
-- **FFmpeg cannot use SOCKS proxies.** With a SOCKS profile, dl-ui adds `--downloader dash,m3u8:native` so that HLS and DASH stay on yt-dlp's own downloader. The remaining FFmpeg-only cases (e.g. live streams) fail rather than bypass the proxy.
+- **The profile is authoritative.** In every child process's environment, the proxy variables (`HTTP(S)_PROXY`, `ALL_PROXY`, `FTP_PROXY`) name the profile's proxy, for whatever falls back to them, and `NO_PROXY` is gone (Direct: none of them). The command line beats the tools' configuration files: gallery-dl's top-level `proxy` beats its site-specific ones, curl's options also clear a config file's no-proxy list and pre-proxy (which would go around or elsewhere), and some sites' geo checks in yt-dlp go through the same proxy.
+- **Every request of a job** goes through its profile: downloads, listings, size and title lookups, pictures, and the relay under a speed limit (§10.2). The profile is looked up again for each run.
+- **Nothing that ties profiles together.** The tools keep what sites hand out (gallery-dl's guest tokens and sessions, yt-dlp's cache), and add the cookies a site sets to the cookies file they're given. Each profile has its own: `/config/cache/profiles/<id>-<hash of its URL>` holds yt-dlp's `--cache-dir`, gallery-dl's `cache.file`, and copies of cookies files, made again when the file changes (its time or size). A profile that goes elsewhere, or is deleted, loses its cache.
+- **Never Direct by mistake.** The default profile can't be deleted, nor one that unfinished jobs use; a default that is gone turns new jobs down, and a job whose profile is gone fails. `direct`, `round-robin` and `round-robin-proxied` are never a profile's id.
+- **Passwords stay with their proxy.** In an edited URL, the masked password stands for the saved one only for the same host, port and user; for another proxy it must be typed again.
+- **gallery-dl passes the proxy on** when it hands videos to yt-dlp; dl-ui also sets that yt-dlp's geo-verification proxy and FFmpeg (`-o downloader.ytdl.raw-options.…`).
+- **FFmpeg goes through `http://` proxies only**, and only over http(s); otherwise it connects directly. yt-dlp hands it live HLS whatever `--downloader` says, as well as RTMP and `--download-sections`. So the tools run `dlui-ffmpeg` (`dlui/ffmpeg.py`) as FFmpeg and ffprobe, from a folder first in their PATH and in yt-dlp's `--ffmpeg-location`: in a download through a profile (`ALL_PROXY` set), it refuses any input it would fetch around the profile, and the job fails at once, saying why. For other proxies, and the relay, HLS and DASH stay on yt-dlp's own downloader (`--downloader dash,m3u8:native`). RTSP and MMS need mpv or MPlayer, which the image doesn't have.
 - **socks5h** lets the proxy resolve host names (no DNS leaks, and names only the proxy knows still work); **socks5** resolves them locally.
 - **Proxies on the Docker host** are reached through `host.docker.internal` (mapped with `extra_hosts: host-gateway`). They must listen on the Docker bridge rather than only on `127.0.0.1`. Alternatively, run the container with `network_mode: host`.
 - **At once:** a profile can be held to fewer downloads at a time than overall (§10), e.g. a VPS with little bandwidth.
@@ -273,12 +278,13 @@ A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `htt
   - Reads stdout and stderr concurrently, splitting on `\n` and `\r`. Each line goes to the plugin's parser and, unless it is progress noise, to the job log (with credentials redacted).
   - A tool that isn't installed fails the job at once.
 - **Updates:** at most two per second per job over SSE, on a timer, so that what a tool reported before going quiet (gallery-dl prints nothing while it downloads a file) shows up too; progress is written to SQLite every five seconds, and the final state always.
-- **Cancel:** SIGTERM to the process group, then SIGKILL after 10 s. Partial files are kept so that a retry can resume.
+- **Cancel:** SIGTERM to the process group, then SIGKILL after 10 s. Partial files are kept so that a retry can resume. Listings and lookups run in a process group of their own too, and are stopped whole.
 - **Automatic retries:** a failed job goes back in the queue after 1, 5 and 30 minutes (`retry_at`), then fails for good.
   - Permanent errors fail at once: HTTP 400, 401, 404, 405, 410 and 451, plus each tool's own (`permanent_errors`), such as removed or private videos and unsupported URLs. HTTP 403 is retried, because sites also use it for rate limits and expired links.
   - The dispatcher sleeps until the next retry is due; a manual retry resets the count, and **Retry now** skips the wait.
   - Database errors (e.g. a full disk) are temporary. A finished job's state is saved with retries until it succeeds, so it can't stay `running`; API requests answer 503 with the reason meanwhile. A dispatcher that hits an unexpected error waits longer each time, up to a minute.
 - **One job per link and tool:** adding a link that an unfinished job has with the same tool is refused, as is retrying or re-opening a finished one meanwhile. Two runs would write the same files at once (yt-dlp's would end up broken).
+- **A job's route:** retried through another profile (or with another tool), its listing, lookups and title lookup stop at once, rather than go on the old way. A profile that goes elsewhere (its URL edited) restarts the runs and lookups going through it, which resume the new way.
 - **Titles:** a job added to the queue without a title (curl's come from the link) has it looked up with `find_title` while it waits, one job at a time. The lookup stops when the job starts, since the tool then reports the title; if it fails, the job shows its link until it runs.
 - **Pause All:** nothing new starts, and running jobs stop and go back in line with their partial files (not counted as a failed try), to carry on once the queue resumes. Single jobs pause on their own (§10.1).
 - **Storage guard:** the queue pauses itself, with the reason shown in the UI, when `/downloads` is missing (an unmounted volume), isn't writable or has less than `DLUI_MIN_FREE_GB` free, or `/config` has less than 50 MB. It checks again every 30 s and resumes by itself once that's solved. This pause isn't saved, since the disk may be full; storage is checked again on start.
@@ -330,7 +336,7 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 | `GET /jobs/{id}/items/{index}/thumb` | a listed file's picture (WebP); `?v=` from the item's `thumb` makes it cacheable |
 | `DELETE /jobs/{id}`, `POST /jobs/clear` | remove one job, or all completed and cancelled ones |
 | `POST /queue/pause`, `POST /queue/resume` | Pause All (running jobs go back in line, to carry on) and Resume All |
-| `GET/POST /proxies`, `PUT/DELETE /proxies/{id}` | proxy profiles (passwords masked), with their `max_active` |
+| `GET/POST /proxies`, `PUT/DELETE /proxies/{id}` | proxy profiles (passwords masked), with their `max_active`; neither the default nor one in use can be deleted |
 | `POST /proxies/test` | status, latency, exit IP and location through a saved or unsaved profile |
 | `PUT /settings` | `default_proxy`, `speed_limit` (e.g. `"5M"`; `""`: none), `max_active`, `profile_max_active` (`{"direct": 1}`; `null`: none) |
 | `GET /events` | Server-Sent Events: a `state` snapshot first, then `job`, `job_removed`, `queue` and `proxies` |
@@ -368,8 +374,9 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 3. **With `DLUI_AUTH=none`**, the `Host` header must also be an IP address, `localhost`, a single-label name, a `.lan`/`.local`/`.home.arpa`/`.internal` name, or listed in `DLUI_ALLOWED_HOSTS` (a DNS-rebinding guard).
 4. **No raw command-line flags from the web.** Options are typed and mapped to flags by dl-ui. Options such as yt-dlp's `--exec` are unreachable; advanced settings belong in `/config` files.
 5. **Path safety:** file names and other free-text options cannot escape `/downloads`.
-6. **curl is limited to HTTP(S)**, including redirects.
+6. **curl is limited to HTTP(S)**, including redirects, and so are the pictures of listed files, whatever a site says they are.
 7. **Least privilege:** the app runs as `DOCKER_UID:DOCKER_GID`, and `/config` is mode 0700 because cookies and proxy credentials are secrets.
+8. **Referrer policy `same-origin`:** links to other sites (a job's page, the API docs' scripts) don't tell them where dl-ui is. Not `no-referrer`, with which browsers send `Origin: null` on dl-ui's own requests.
 
 ---
 
@@ -416,6 +423,7 @@ dl-ui/
 │   ├── options.py       option specs
 │   ├── proxies.py       proxy profiles
 │   ├── relay.py         speed limits
+│   ├── ffmpeg.py        FFmpeg that keeps to them
 │   ├── agents.py        browsers to present as
 │   ├── thumbs.py        pictures of listed files
 │   ├── downloaders/     base, registry, matchers,
@@ -423,7 +431,7 @@ dl-ui/
 │   └── web/             index.html, js/, css/,
 │                        vendor/
 ├── tests/               unit, API, integration,
-│                        resilience
+│                        resilience, leaks
 ├── scripts/             screenshots.py
 ├── docker/              dl-ui.sh, entrypoint-scripts/
 ├── docs/                PLAN.md, GOALS.md,
@@ -440,6 +448,7 @@ dl-ui/
 - **API:** jobs, automatic retries, queue control, downloads at once (overall and per profile, changed while jobs run), files that are gone, a speed limit set mid-download, proxy profiles, request guards, sign-in, sessions, API tokens, throttling, and both reverse-proxy styles (also against a real uvicorn server).
 - **Integration:** the real tools against a local file server, through a local SOCKS5 proxy that alone can resolve the test host, and through the speed-limit relay (on through SOCKS5h, HTTP CONNECT and Direct; own limits, moved with the overall one, also mid-download). Also covers proxy credentials, cancellation, resuming after a restart, choosing files (a feed's episodes with yt-dlp, and same-named pictures of a gallery with gallery-dl, with their sizes and pictures), files that are gone (a removed picture, a missing episode), and how far gallery-dl is with a file.
 - **Resilience:** tools that are missing, crash, ignore SIGTERM, print binary output or are stopped midway; failing and huge listings and lookups; database errors and full disks; storage pauses across restarts; duplicate links; a second instance. With the real tools: connections that break off, servers that fail, names too long for the file system, and a crash (SIGKILL) mid-download that resumes with a Range request after a restart.
+- **Leaks between profiles** (`test_leaks.py`): two proxies that both reach two hosts, one host per profile, so that a request going the wrong way would succeed and show. Every request of a job goes through its own profile (listing, sizes, pictures, titles, downloads, speed-limited runs); retries, edited and deleted profiles and reserved ids don't change that; nor do the tools' config files, the environment, or the cookies a site sets; FFmpeg, which yt-dlp hands live streams, goes through `http://` profiles and stops at any other; passwords only reach their own proxy. A hook loaded into the Python tools shows they never resolve the hosts themselves, and only speak to the proxies.
 - **Container:** the smoke test described in §14.
 
 ---
@@ -454,7 +463,7 @@ dl-ui/
 - **Size lookups cost requests.** yt-dlp extracts every listed video for its size, which takes a while for a large channel and adds to bot checks. It runs in the background for at most two jobs at a time, and stops when the job starts downloading.
 - **Title lookups cost a request.** Each job that waits in the queue costs its site one more request: a single video is extracted twice, once for its title. They run one at a time and stop when the job starts.
 - **A new choice restarts the tool.** The file it was on resumes, but yt-dlp extracts it again and gallery-dl walks the gallery again (skipping what it has).
-- **Proxy gaps.** FFmpeg-only download paths cannot use SOCKS proxies; they fail rather than leak (§6). Downloads under a speed limit go through a SOCKS relay, so this holds for them on any profile.
+- **Proxy gaps.** Live streams and RTMP need FFmpeg, which only goes through `http://` proxies: through other profiles, and under a speed limit on any profile (the relay speaks SOCKS), they fail rather than leak (§6). gallery-dl's yt-dlp fallback for links it doesn't support (`extractor.ytdl.enabled`, off by default) takes yt-dlp options from its config's `ytdl-<site>` sections as they are: a proxy set there wins.
 - **Speed limits set mid-download.** A download that started without any limit is metered from its next file; a single file only from its next run (pause and resume). One already metered follows changes at once.
 - **Gone or not.** A site may send a placeholder for a while (say, during maintenance) without saying why; such files are taken for removed. **Retry** tries them again.
 - **Disk space.** The storage guard pauses the queue, and resumes it once there's room.

@@ -13,7 +13,7 @@ from typing import Any
 
 from dlui.db import Database
 from dlui.downloaders import Item
-from dlui.proxies import DIRECT_ID, ProxyProfile, slugify
+from dlui.proxies import DIRECT_ID, RESERVED_IDS, ProxyProfile, slugify
 
 QUEUED, PAUSED = "queued", "paused"
 COMPLETED, FAILED, CANCELLED = "completed", "failed", "cancelled"
@@ -295,7 +295,7 @@ class Store:
 
     async def add_proxy(self, profile: ProxyProfile) -> ProxyProfile:
         """Insert a new profile; its id is made from its name."""
-        taken = {p.id for p in await self.list_proxies()} | {DIRECT_ID}
+        taken = {p.id for p in await self.list_proxies()} | RESERVED_IDS
         base = new_id = slugify(profile.name)
         n = 1
         while new_id in taken:

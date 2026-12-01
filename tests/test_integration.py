@@ -23,7 +23,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from dlui import proxies
+from dlui import proxies, relay
 from dlui.app import create_app
 from tests.conftest import wait_job, wait_listed
 from tests.support.servers import (
@@ -189,6 +189,30 @@ def test_each_tool_through_the_relay(client, file_server, socks_proxy, tool):
         add_proxy(client, socks_proxy),
     )
     assert relay in log
+
+
+def test_own_speed_limits_without_the_relay(settings, registry, file_server, monkeypatch):
+    """If the relay can't start, each tool keeps a download's own limit itself, given in
+    bytes per second (curl can't read "1.5M", and yt-dlp turns "0" down)."""
+
+    async def no_relay(self: relay.Relay) -> None:
+        raise OSError("no port for the relay")
+
+    monkeypatch.setattr(relay.Relay, "start", no_relay)
+    with TestClient(create_app(settings, registry)) as c:
+        for tool, ext, limit in (
+            ("curl", "bin", "1.5M"),
+            ("ytdlp", "mp4", "0"),
+            ("gallerydl", "jpg", "409.6K"),
+        ):
+            options = {tool: {"rate_limit": limit} | ({"embed": False} if tool == "ytdlp" else {})}
+            job = queue(
+                c, file_server.url(f"/files/own-{tool}.{ext}?size=20000"), tool, options=options
+            )
+            done = wait_job(c, job["id"], timeout=60)
+            log = c.get(f"/api/jobs/{job['id']}/log").text
+            assert done["status"] == "completed", log
+            assert "speed limited" not in log  # the tool's own doing
 
 
 def test_relay_through_an_http_proxy(client, file_server):

@@ -203,6 +203,35 @@ def test_a_tool_stopped_midway_leaves_no_errors(tmp_path):
     assert errors == []
 
 
+def test_a_listing_stopped_midway_leaves_nothing_running(client, tmp_path):
+    """Listings and title lookups are stopped by cancelling them (a retry through another
+    profile, say): what the tool started goes with it."""
+    manager = client.app.state.services.manager
+    pid_file = tmp_path / "child.pid"
+    script = "import subprocess, sys, time\nchild = subprocess.Popen(['sleep', '60'])\n"
+    script += "open(sys.argv[1], 'w').write(str(child.pid))\ntime.sleep(60)"
+    ctx = RunContext("https://a.b/c", tmp_path, tmp_path, tmp_path, proxy=None)
+
+    async def stop_midway() -> None:
+        argv = [sys.executable, "-c", script, str(pid_file)]
+        task = asyncio.create_task(manager._capture("listed", argv, ctx))
+        for _ in range(200):  # until the tool has started its own
+            if pid_file.exists() and pid_file.read_text():
+                break
+            await asyncio.sleep(0.05)
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+    client.portal.call(stop_midway)
+    child = int(pid_file.read_text())
+    for _ in range(50):
+        if not alive(child):
+            break
+        time.sleep(0.1)
+    assert not alive(child)
+
+
 # --- listings and lookups -----------------------------------------------------------------
 
 

@@ -9,6 +9,7 @@ import logging
 import os
 import shlex
 import shutil
+import signal
 import sqlite3
 import time
 from collections import Counter
@@ -25,7 +26,8 @@ from dlui.downloaders.base import forget_gone
 from dlui.downloaders.matchers import site_label
 from dlui.errors import UserError
 from dlui.events import EventBus
-from dlui.proxies import DIRECT_ID, redact, scrubbed_env
+from dlui.ffmpeg import folder
+from dlui.proxies import DIRECT_ID, ProxyProfile, cache_key, redact, scrubbed_env
 from dlui.relay import Bucket, Limit, Relay, format_rate, parse_rate
 from dlui.runner import run_process
 from dlui.store import (
@@ -467,6 +469,11 @@ class JobManager:
             raise JobError("Only finished jobs, and ones waiting to be retried, can be retried")
         if tool == AUTO:
             tool = (await asyncio.to_thread(self.registry.resolve, job.url)).id
+        # Nothing more for it through its old profile, or with its old tool.
+        self._stop_listing(job.id)
+        self._stop_naming(job.id)
+        if job.listing and job.listing["state"] != "ready":
+            job.listing = None  # listed again when it's paused, or its files are asked for
         if tool and tool != job.tool:
             job.tool, job.options = tool, self.registry.get(tool).validate(options)
             job.listing = None  # listings are specific to the tool
@@ -487,6 +494,28 @@ class JobManager:
         self._name(job)
         self._wakeup.set()
         return job
+
+    async def proxy_moved(self, old: ProxyProfile) -> None:
+        """A profile goes to another proxy now: what goes through it starts over that way
+        (downloads resume), so that nothing more goes the old way, and its old cache goes."""
+        for active in self.active.values():
+            if active.job.proxy_id == old.id:
+                self._restart(active)
+        for job_id in {*self._listings, *self._naming}:
+            job = await self.store.get_job(job_id)
+            if job and job.proxy_id == old.id:
+                listing, naming = job_id in self._listings, job_id in self._naming
+                self._stop_listing(job_id)
+                self._stop_naming(job_id)
+                if listing:
+                    self._list(job)
+                if naming:
+                    self._name(job)
+        self.forget_cache(old)
+
+    def forget_cache(self, proxy: ProxyProfile) -> None:
+        """Delete what the tools kept for a profile at its address."""
+        shutil.rmtree(self.settings.config_dir / "cache" / "profiles" / cache_key(proxy), True)
 
     async def remove(self, job_id: str) -> None:
         if job_id in self.active:
@@ -607,15 +636,37 @@ class JobManager:
             await asyncio.wait_for(self._wakeup.wait(), timeout and max(timeout, 1))
         return None
 
-    async def _context(self, job: Job) -> tuple[Downloader, RunContext]:
-        if job.tool not in self.registry:
-            raise JobError(f"Unknown tool {job.tool!r}")
+    async def _profile(self, job: Job) -> tuple[ProxyProfile | None, Path]:
+        """The job's proxy profile (None: Direct), never another, and the tools' cache for it."""
         proxy = None
         if job.proxy_id != DIRECT_ID and not (proxy := await self.store.get_proxy(job.proxy_id)):
             raise JobError(f"Proxy profile {job.proxy_id!r} no longer exists")
-        cookies = self.settings.cookies_dir / job.cookies if job.cookies else None
-        if cookies and not cookies.is_file():
+        cache = self.settings.config_dir / "cache" / "profiles" / cache_key(proxy)
+        cache.mkdir(parents=True, exist_ok=True)
+        return proxy, cache
+
+    def _cookies(self, job: Job, cache: Path) -> Path | None:
+        """The job's cookies file, as its profile's own copy: the tools add the cookies a
+        site sets to it, which must not reach the site through another profile. A new
+        version of the file starts the copies over."""
+        if not job.cookies:
+            return None
+        source = self.settings.cookies_dir / job.cookies
+        if not source.is_file():
             raise JobError(f"Cookies file {job.cookies!r} not found")
+        copy, seen = cache / "cookies" / job.cookies, cache / "cookies" / f"{job.cookies}.from"
+        version = f"{source.stat().st_mtime_ns} {source.stat().st_size}"
+        if not (copy.is_file() and seen.is_file() and seen.read_text() == version):
+            copy.parent.mkdir(exist_ok=True)
+            shutil.copyfile(source, copy)
+            seen.write_text(version)
+        return copy
+
+    async def _context(self, job: Job) -> tuple[Downloader, RunContext]:
+        if job.tool not in self.registry:
+            raise JobError(f"Unknown tool {job.tool!r}")
+        proxy, cache = await self._profile(job)
+        cookies = self._cookies(job, cache)
         job_dir = self.settings.jobs_dir / job.id
         job_dir.mkdir(parents=True, exist_ok=True)
         ctx = RunContext(
@@ -626,8 +677,20 @@ class JobManager:
             proxy=proxy,
             cookies=cookies,
             user_agent=user_agent(job.agent),
+            cache_dir=cache,
+            ffmpeg=folder(),
         )
         return self.registry.get(job.tool), ctx
+
+    @staticmethod
+    def _env(ctx: RunContext) -> dict[str, str]:
+        """The tools' environment: their proxy in every proxy variable, for whatever falls
+        back to them (none for Direct, even through the relay), and dl-ui's FFmpeg first."""
+        proxied = ctx.proxy and ctx.proxy.id != DIRECT_ID
+        env = scrubbed_env(dict(os.environ), ctx.proxy.url if proxied else None)
+        if ctx.ffmpeg:
+            env["PATH"] = f"{ctx.ffmpeg}{os.pathsep}{env.get('PATH', '')}"
+        return env
 
     async def _run(self, job: Job) -> None:
         active = self.active[job.id]
@@ -680,6 +743,8 @@ class JobManager:
         tried: set[int] = set()  # files of runs that ended by themselves
         returncode = None
         while True:
+            ctx.proxy, ctx.cache_dir = await self._profile(job)  # as it is now, if edited
+            ctx.cookies = self._cookies(job, ctx.cache_dir)
             ctx.selection = await self._batch(job, active, tried)
             if ctx.selection == []:
                 return Outcome(ok=True), returncode  # all chosen files are downloaded
@@ -866,7 +931,7 @@ class JobManager:
                     code = await run_process(
                         argv,
                         cwd=ctx.job_dir,
-                        env=scrubbed_env(dict(os.environ)),
+                        env=self._env(ctx),
                         on_line=on_line,
                         cancel=asyncio.Event(),  # cancelling the task stops it
                     )
@@ -906,15 +971,17 @@ class JobManager:
             proc = await asyncio.create_subprocess_exec(
                 *argv,
                 cwd=ctx.job_dir,
-                env=scrubbed_env(dict(os.environ)),
+                env=self._env(ctx),
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
+                start_new_session=True,  # a group of its own, to stop with what it started
             )
             try:
                 out, err = await proc.communicate()
             except asyncio.CancelledError:
-                proc.kill()
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGKILL)
                 raise
             errors = redact(err.decode("utf-8", "replace")).strip()
             log_file.write(f"{errors}\n=== exit code {proc.returncode}\n" if errors else "")
@@ -982,7 +1049,7 @@ class JobManager:
                 returncode = await run_process(
                     argv,
                     cwd=ctx.job_dir,
-                    env=scrubbed_env(dict(os.environ)),
+                    env=self._env(ctx),
                     on_line=on_line,
                     cancel=active.cancel,
                 )

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import time
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -14,13 +16,15 @@ from dlui import thumbs
 from dlui.agents import user_agent
 from dlui.config import Settings
 from dlui.downloaders import Item, RunContext, default_registry, gallerydl
-from dlui.downloaders.base import JobState, fit_name
+from dlui.downloaders.base import JobState, fetch_args, fit_name, limit_rate
 from dlui.downloaders.matchers import site_label
+from dlui.ffmpeg import around
 from dlui.options import OptionError, OptionSpec, validate_options
 from dlui.proxies import (
     GEO_URL,
     ProxyError,
     ProxyProfile,
+    cache_key,
     exit_info,
     normalize_proxy_url,
     redact,
@@ -105,10 +109,17 @@ def test_normalize_proxy_url_rejects(raw):
 def test_masking_and_redaction():
     url = "socks5h://user:secret@h:1080"
     assert redact(url) == "socks5h://user:••••@h:1080"
-    assert submitted_url("socks5h://user:••••@h:1081", url) == "socks5h://user:secret@h:1081"
+    assert submitted_url("socks5h://user:••••@H:1080", url) == "socks5h://user:secret@h:1080"
+    assert submitted_url("socks5://user:••••@h:1080", url) == "socks5://user:secret@h:1080"
     assert submitted_url("socks5h://h:1080", url) == "socks5h://h:1080"
     with pytest.raises(ProxyError, match="full proxy URL"):
         submitted_url("socks5h://user:••••@h:1081")  # nothing saved to fill in
+    # The saved password only goes to its own proxy (host and port), as its own user.
+    for elsewhere in ("user:••••@evil:1080", "user:••••@h:1081", "other:••••@h:1080"):
+        with pytest.raises(ProxyError, match="password again"):
+            submitted_url(f"socks5h://{elsewhere}", url)
+    with pytest.raises(ProxyError, match="Invalid port"):
+        submitted_url("socks5h://user:••••@h:99999", url)
     line = "$ yt-dlp --proxy socks5h://user:secret@h:1080 -- 'https://a/b'"
     assert "secret" not in redact(line)
     assert ProxyProfile("x", "X", url).public()["url"] == "socks5h://user:••••@h:1080"
@@ -138,6 +149,28 @@ def test_scrubbed_env_drops_proxy_variables():
     env = scrubbed_env({"HTTPS_PROXY": "x", "all_proxy": "y", "No_Proxy": "z", "PATH": "/bin"})
     assert env["PATH"] == "/bin"
     assert not {"HTTPS_PROXY", "all_proxy", "No_Proxy"} & set(env)
+    # Through a profile, whatever falls back to them keeps to it.
+    env = scrubbed_env({"HTTPS_PROXY": "x", "no_proxy": "*"}, SOCKS.url)
+    assert {k: v for k, v in env.items() if "proxy" in k.lower()} == {
+        name: SOCKS.url
+        for var in ("http_proxy", "https_proxy", "ftp_proxy", "all_proxy")
+        for name in (var, var.upper())
+    }
+
+
+def test_ffmpeg_never_fetches_around_a_proxy():
+    """FFmpeg only goes through http:// proxies, and only over http(s)."""
+    live = ["-y", "-headers", "Referer: https://a.b/\r\n", "-i", "https://a.b/live.m3u8"]
+    live += ["-c", "copy", "-metadata", "purl=https://a.b/", "file:out.mp4"]
+    assert around(live, HTTP.url) is None
+    for proxy in (SOCKS.url, "socks5://p:1080", "https://p:443", ""):
+        assert around(live, proxy) == "https://a.b/live.m3u8"
+    for url in ("rtmp://a.b/live", "async:http://a.b/x", "tcp://a.b:80", "srt://a.b:9000"):
+        assert around(["-i", url, "file:out.flv"], HTTP.url) == url
+    assert around(["-show_streams", "https://a.b/x.mp4"], SOCKS.url)  # ffprobe's input
+    local = ["-i", "file:a.mp4", "-i", "/tmp/b.m4a", "-i", "pipe:0", "-i", "-", "-i", "c.txt"]
+    local += ["-map", "0:v", "-map", "1:a", "file:out.mkv"]
+    assert around(local, SOCKS.url) is None
 
 
 # --- command lines --------------------------------------------------------------------------
@@ -189,7 +222,7 @@ def test_gallerydl_command(tmp_path):
     assert flag(argv, "-c") == str(tmp_path / "job" / "selection.json")
     filters = json.loads((tmp_path / "job" / "selection.json").read_text())
     assert filters == {"image-filter": "extension not in exts_video"}
-    assert flag(argv, "-o") == "proxy=null"  # Direct overrides config files
+    assert "proxy=null" in argv  # Direct overrides config files
     assert "metadata-path=_path" in argv  # the files' keys need it
     argv = GDL.build_command("https://x.com/u", opts, ctx(tmp_path, SOCKS))
     assert flag(argv, "--proxy") == SOCKS.url
@@ -210,6 +243,102 @@ def test_curl_command_names_and_resume(tmp_path):
     assert "-J" in argv
     assert "-C" not in argv
     assert flag(argv, "--proxy") == SOCKS.url
+
+
+# Every command a tool runs for a job: its listing, title lookup and size lookup too.
+async def _commands(tool, url: str, c: RunContext) -> list[list[str]]:
+    seen: list[list[str]] = []
+
+    async def run(argv: list[str]) -> str:
+        seen.append(argv)
+        return ""
+
+    opts = validate_options(tool.options, {})
+    for step in (tool.list_items, tool.find_title):
+        with contextlib.suppress(Exception):  # nothing listed: that's all we need
+            await step(url, opts, c, run)
+    item = Item("k", "k.jpg", url="https://cdn.example.com/k.jpg")
+    if details := tool.details_command(opts, c, [item]):
+        seen.append(details[0])
+    return [tool.build_command(url, opts, c), *seen]
+
+
+@pytest.mark.parametrize("proxy", [None, SOCKS, HTTP], ids=["direct", "socks", "http"])
+def test_every_command_goes_only_through_its_profile(tmp_path, proxy):
+    c = ctx(tmp_path, proxy)
+    c.ffmpeg = tmp_path / "ffmpeg"  # dl-ui's (dlui.ffmpeg)
+    for name in ("curl/curlrc", "yt-dlp/config", "gallery-dl/config.json"):  # config files
+        (c.config_dir / name).parent.mkdir(parents=True, exist_ok=True)
+        (c.config_dir / name).write_text("{}" if name.endswith("json") else "")
+    url = proxy.url if proxy else None
+    commands = [*asyncio.run(_commands(YT, "https://vimeo.com/1", c))]
+    commands += asyncio.run(_commands(GDL, "https://x.com/u", c))
+    commands += asyncio.run(_commands(CURL, "https://ex.com/a.zip", c))
+    commands.append(fetch_args(c))  # pictures
+    tools = Counter(Path(argv[0]).name for argv in commands)
+    assert tools["yt-dlp"] >= 3 and tools["gallery-dl"] >= 3 and tools["curl"] >= 3, tools
+    for argv in commands:
+        tool = Path(argv[0]).name
+        native = proxy is SOCKS  # FFmpeg can't go through it
+        if tool == "yt-dlp":
+            assert (flag(argv, "--proxy"), flag(argv, "--geo-verification-proxy")) == (
+                url or "",
+            ) * 2
+            assert flag(argv, "--ffmpeg-location") == str(c.ffmpeg)
+            assert (flag(argv, "--downloader") == "dash,m3u8:native") is native
+        elif tool == "gallery-dl":
+            assert flag(argv, "--proxy") == url if url else "proxy=null" in argv
+            ytdl = {  # the yt-dlp it hands some sites' videos to
+                a.removeprefix("downloader.ytdl.raw-options.")
+                for a in argv
+                if a.startswith("downloader.ytdl.raw-options.")
+            }
+            assert f"geo_verification_proxy={url or ''}" in ytdl
+            assert f"ffmpeg_location={c.ffmpeg}" in ytdl
+            native_hls = 'external_downloader={"dash": "native", "m3u8": "native"}'
+            assert (native_hls in ytdl) is native
+        else:  # curl: after any config file, and clearing its no-proxy list and pre-proxy
+            assert argv[1] == "-q"
+            last_config = max((i for i, a in enumerate(argv) if a == "-K"), default=0)
+            if url:
+                at = argv.index("--proxy")
+                assert argv[at : at + 6] == ["--proxy", url, "--noproxy", "", "--preproxy", ""]
+                assert at > last_config or argv[last_config + 1].endswith("sizes.curlrc")
+            else:
+                assert flag(argv, "--noproxy") == "*" and "--proxy" not in argv
+
+
+def test_tools_keep_a_cache_per_profile(tmp_path):
+    c = ctx(tmp_path, SOCKS)
+    c.cache_dir = tmp_path / "cache" / cache_key(SOCKS)
+    argv = YT.build_command("https://vimeo.com/1", validate_options(YT.options, {}), c)
+    assert flag(argv, "--cache-dir") == str(c.cache_dir / "yt-dlp")
+    argv = GDL.build_command("https://x.com/u", validate_options(GDL.options, {}), c)
+    assert f"cache.file={c.cache_dir / 'gallery-dl.sqlite3'}" in argv
+    moved = ProxyProfile("home", "Home", "socks5h://elsewhere:1080")
+    keys = {cache_key(None), cache_key(SOCKS), cache_key(HTTP), cache_key(moved)}
+    assert len(keys) == 4 and cache_key(None) == "direct"  # a new place, a new cache
+
+
+def test_tools_get_their_own_speed_limit_in_bytes(tmp_path):
+    assert limit_rate("1.5M") == ["--limit-rate", str(3 << 19)]  # curl can't read "1.5M"
+    assert limit_rate("0") == limit_rate("") == []  # yt-dlp turns 0 down: no limit of its own
+    for tool, url in (
+        (YT, "https://vimeo.com/1"),
+        (GDL, "https://x.com/u"),
+        (CURL, "https://e.x/a"),
+    ):
+        opts = validate_options(tool.options, {"rate_limit": "409.6K"})
+        assert flag(tool.build_command(url, opts, ctx(tmp_path)), "--limit-rate") == "419430"
+
+
+def test_keys_with_other_line_breaks(tmp_path):
+    c = ctx(tmp_path)
+    key = "site/u/a\u2028b"  # a name may hold any character but a newline
+    GDL.note_gone(JobState(), c, key, "404 Not Found")
+    assert GDL.gone_keys(c) == {key: "404 Not Found"}
+    (c.job_dir / gallerydl._DONE).write_text(f"{key}\nsite/u/c\n", "utf-8")
+    assert GDL.done_keys(c) == {key, "site/u/c"}
 
 
 def test_tools_present_the_chosen_browser(tmp_path):

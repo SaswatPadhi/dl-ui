@@ -1,7 +1,8 @@
 """A fake downloader for queue tests: prints progress, can fail, run slowly, and
 list "files" (the ``files`` option) that it then downloads one per step, unless
 they are ``gone``. Their sizes can come from a lookup after listing, and their
-pictures from a URL."""
+pictures from a URL. Each listing, lookup and run notes the way it would go (its
+proxy, or "direct", and its cache) in ``routes.txt`` in the job's folder."""
 
 from __future__ import annotations
 
@@ -48,9 +49,11 @@ class Dummy(Downloader):
         OptionSpec("gone", "Gone", "text", default=""),  # files the "site" no longer has
         OptionSpec("look_up", "Look up sizes", "bool", default=False),  # 1000 bytes per letter
         OptionSpec("thumb", "Picture", "text", default=""),  # the URL of every file's picture
+        OptionSpec("list_delay", "Listing takes", "text", default="0", pattern=r"\d+(\.\d+)?"),
     )
 
     def build_command(self, url: str, options: dict[str, Any], ctx: RunContext) -> list[str]:
+        note_route(ctx, "run")
         files = options["files"].split(",") if options["files"] else []
         if ctx.selection is not None:
             files = [item.key for item in ctx.selection]
@@ -76,14 +79,12 @@ class Dummy(Downloader):
     ) -> list[Item] | None:
         if not options["files"]:
             return None
+        note_route(ctx, "list")
+        script = "import json, sys, time\ntime.sleep(float(sys.argv[1]))\n"
+        script += "print(json.dumps(sys.argv[2:]))"
         names = json.loads(
             await run(
-                [
-                    sys.executable,
-                    "-c",
-                    "import json, sys; print(json.dumps(sys.argv[1:]))",
-                    *options["files"].split(","),
-                ]
+                [sys.executable, "-c", script, options["list_delay"], *options["files"].split(",")]
             )
         )
         return [
@@ -101,6 +102,7 @@ class Dummy(Downloader):
     ) -> Details:
         if not options["look_up"]:
             return None
+        note_route(ctx, "look up")
         script = "import sys, time\nfor i, key in enumerate(sys.argv[2:]):\n"
         script += "    time.sleep(float(sys.argv[1]))\n    print(i, 1000 * len(key), flush=True)"
         argv = [sys.executable, "-c", script, options["delay"], *(item.key for item in items)]
@@ -132,3 +134,15 @@ class Dummy(Downloader):
             state.add_error(line[7:])
             state.failed += 1
         return None
+
+
+def note_route(ctx: RunContext, step: str) -> None:
+    with (ctx.job_dir / "routes.txt").open("a") as routes:
+        routes.write(f"{step}\t{ctx.proxy.url if ctx.proxy else 'direct'}\t{ctx.cache_dir}\n")
+
+
+def routes(job_dir: Any) -> list[tuple[str, str, str]]:
+    """The steps a dummy job took: (step, proxy URL or "direct", cache folder)."""
+    path = job_dir / "routes.txt"
+    lines = path.read_text().splitlines() if path.is_file() else []
+    return [tuple(line.split("\t")) for line in lines]

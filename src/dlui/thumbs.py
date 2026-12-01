@@ -42,6 +42,8 @@ async def thumbnail(url: str, ctx: RunContext) -> Path | None:
     failed = path.with_suffix(".none")  # tried before: no picture
     if path.exists() or failed.exists():
         return path if path.exists() else None
+    if not url.startswith(("http://", "https://")):  # never a local file, say
+        return None
     try:
         folder.mkdir(exist_ok=True)
         if await _fetch(url, ctx, path):

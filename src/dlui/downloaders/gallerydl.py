@@ -23,6 +23,7 @@ from dlui.downloaders.base import (
     RunContext,
     fetch_args,
     find_binary,
+    limit_rate,
 )
 from dlui.downloaders.matchers import gallerydl_category
 from dlui.options import OptionSpec
@@ -141,10 +142,21 @@ class GalleryDl(Downloader):
             argv += ["--cookies", str(ctx.cookies)]
         if ctx.user_agent:
             argv += ["--user-agent", ctx.user_agent]
+        if ctx.cache_dir:
+            argv += ["-o", f"cache.file={ctx.cache_dir / 'gallery-dl.sqlite3'}"]
         if ctx.proxy is None:
             argv += ["-o", "proxy=null"]  # explicit Direct beats any config file
         else:
             argv += ["--proxy", ctx.proxy.url]
+        # Some sites' videos go to yt-dlp, which gallery-dl gives its proxy; its geo checks
+        # and its FFmpeg keep to it too, whatever the config file says.
+        ytdl = {"geo_verification_proxy": ctx.proxy.url if ctx.proxy else ""}
+        if ctx.ffmpeg:
+            ytdl["ffmpeg_location"] = str(ctx.ffmpeg)
+        if ctx.proxy and not ctx.proxy.ffmpeg_can_use:
+            ytdl["external_downloader"] = '{"dash": "native", "m3u8": "native"}'
+        for key, value in ytdl.items():
+            argv += ["-o", f"downloader.ytdl.raw-options.{key}={value}"]
         return argv
 
     def build_command(self, url: str, options: dict[str, Any], ctx: RunContext) -> list[str]:
@@ -155,8 +167,7 @@ class GalleryDl(Downloader):
         argv += ["--Print", rf"error:\fE '{_FAILED_KEY}' + {_KEY} + chr(10)"]
         if options["archive"]:
             argv += ["--download-archive", str(ctx.config_dir / "archive" / "gallery-dl.sqlite3")]
-        if options["rate_limit"]:
-            argv += ["--limit-rate", options["rate_limit"]]
+        argv += limit_rate(options["rate_limit"])
         conditions = ["extension not in exts_video"] if options["images_only"] else []
         if ctx.selection is not None:
             conditions.append(f"{_KEY} in {_literal({item.key for item in ctx.selection})}")
@@ -255,8 +266,9 @@ class GalleryDl(Downloader):
         return _folder_title(common) or (items[0].name if len(items) == 1 else None)
 
     def done_keys(self, ctx: RunContext) -> set[str]:
-        path = ctx.job_dir / _DONE
-        return set(path.read_text("utf-8", "replace").splitlines()) if path.is_file() else set()
+        path = ctx.job_dir / _DONE  # one key a line: names can hold other line breaks
+        lines = path.read_text("utf-8", "replace").split("\n") if path.is_file() else []
+        return set(lines) - {""}
 
     def parse_line(
         self, line: str, stream: str, state: JobState, ctx: RunContext

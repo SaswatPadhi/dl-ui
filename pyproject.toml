@@ -23,6 +23,8 @@ dependencies = [
 
 [project.scripts]
 dlui = "dlui.__main__:main"
+# FFmpeg as the tools run it (dlui/ffmpeg.py)
+dlui-ffmpeg = "dlui.ffmpeg:main"
 
 [dependency-groups]
 dev = [

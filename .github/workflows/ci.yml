@@ -28,12 +28,16 @@ jobs:
       - name: Install
         run: uv sync --locked
 
+      # The tests of how FFmpeg keeps to proxy profiles need it.
+      - name: FFmpeg
+        run: command -v ffmpeg || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg; }
+
       - name: Lint
         run: |
           uv run ruff check .
           uv run ruff format --check .
 
-      # Integration tests run the real yt-dlp, gallery-dl and curl binaries
-      # against local test servers (no internet needed).
+      # Integration tests run the real yt-dlp, gallery-dl, curl and FFmpeg
+      # binaries against local test servers (no internet needed).
       - name: Test
         run: uv run pytest -q

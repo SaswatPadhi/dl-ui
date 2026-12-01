@@ -21,7 +21,8 @@ from urllib.parse import unquote, urlsplit
 
 from dlui.agents import user_agent
 from dlui.options import OptionSpec, validate_options
-from dlui.proxies import ProxyProfile
+from dlui.proxies import ProxyProfile, curl_proxy_args
+from dlui.relay import parse_rate
 
 MAX_FILES_KEPT = 500  # paths stored per job; the count is always exact
 # HTTP statuses that a retry won't change. 403 is retried: sites also use it for
@@ -67,6 +68,9 @@ class RunContext:
     user_agent: str | None = None  # None: the tool's own
     # The listed items chosen for download and not downloaded yet; None: everything.
     selection: list[Item] | None = None
+    # The profile's own folder for the tools' caches (tokens, sessions); None: theirs.
+    cache_dir: Path | None = None
+    ffmpeg: Path | None = None  # a folder with dl-ui's FFmpeg (dlui.ffmpeg); None: the system's
 
 
 # A command line, and what each of its output lines says about which item.
@@ -213,7 +217,7 @@ class Downloader:
         """Keys of the items whose site no longer has them, with why: they aren't
         downloaded again (until the job is retried by hand)."""
         path = ctx.job_dir / _GONE
-        lines = path.read_text("utf-8", "replace").splitlines() if path.is_file() else ()
+        lines = path.read_text("utf-8", "replace").split("\n") if path.is_file() else ()
         return dict(line.rsplit("\t", 1) for line in lines if "\t" in line)
 
     def note_gone(self, state: JobState, ctx: RunContext, key: str, why: str) -> None:
@@ -299,13 +303,18 @@ def find_binary(name: str) -> str:
     return shutil.which(name) or name
 
 
+def limit_rate(rate: str) -> list[str]:
+    """A tool's own speed limit, in bytes per second (curl can't read "1.5M"); none for 0."""
+    return ["--limit-rate", str(limit)] if (limit := parse_rate(rate)) else []
+
+
 def fetch_args(ctx: RunContext) -> list[str]:
     """curl options to fetch a job's files on the side (sizes, pictures) as its page
     would: through the job's proxy, with its cookies."""
     argv = [find_binary("curl"), "-q", "-sS", "--globoff", "--location", "--max-time", "30"]
     argv += ["--proto", "=http,https", "--proto-redir", "=http,https"]
     argv += ["--user-agent", ctx.user_agent or BROWSER_AGENT, "--referer", ctx.url]
-    argv += ["--noproxy", "*"] if ctx.proxy is None else ["--proxy", ctx.proxy.url]
+    argv += curl_proxy_args(ctx.proxy and ctx.proxy.url)
     if ctx.cookies:
         argv += ["--cookie", str(ctx.cookies)]
     return argv
