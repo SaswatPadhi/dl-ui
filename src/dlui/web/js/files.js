@@ -239,7 +239,7 @@ function showOrder() {
     btn.hidden = !has(key);
     btn.classList.toggle("active", value === drawn);
     btn.setAttribute("aria-pressed", value === drawn);
-    btn.lastElementChild.className = `bi bi-chevron-${value.startsWith("-") ? "down" : "up"}`;
+    btn.lastElementChild.className = `bi bi-caret-${value.startsWith("-") ? "down" : "up"}-fill`;
     btn.title = TITLES[value];
   }
 }

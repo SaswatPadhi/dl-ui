@@ -112,9 +112,6 @@
 .files-copy { display: flex; align-items: baseline; gap: .5rem; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
 .modal-footer .form-check { min-height: 0; margin: 0; } /* labels level with the buttons' text */
 @media (max-width: 575.98px) { .files-show, #files-save { flex-basis: 100%; } }
-/* The order's way: one big chevron, up for increasing, down for decreasing. */
-#files-sort .bi { font-size: 1.15em; -webkit-text-stroke: .06em; }
-#files-sort .btn:not(.active, :hover) .bi { color: var(--bs-emphasis-color); }
 #files-sort > :not(:has(~ :not([hidden]))) { /* keys no file has are hidden: the last one shown ends the group */
   border-top-right-radius: var(--bs-btn-border-radius); border-bottom-right-radius: var(--bs-btn-border-radius); }
 @media (max-width: 991.98px) { #files-sort { flex-basis: 100%; } #files-sort .btn { padding-inline: .25rem; } } /* filling a row */
