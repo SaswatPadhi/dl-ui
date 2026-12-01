@@ -104,6 +104,8 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] The navbar holds the speed limit and downloads at once; theme and signing out live in Settings
 - [x] No leaks between profiles, tested end to end: every request through its own profile (FFmpeg's too), caches and cookies kept per profile, never Direct by mistake
 - [x] Pages load nothing from other sites: Swagger UI vendored for the API docs, and a Content-Security-Policy that says so
+- [x] Icons and dropdown arrows level with the text beside them, everywhere
+- [x] The file picker can hide downloaded and unavailable files, remembered for every job
 
 ## Ideas
 

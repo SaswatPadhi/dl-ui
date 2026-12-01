@@ -154,9 +154,9 @@
     <div class="modal-dialog modal-lg modal-fullscreen-md-down modal-dialog-scrollable">
       <div class="modal-content">
         <div class="modal-header py-2">
+          <span class="badge rounded-pill site me-2" id="files-site"></span>
           <h2 class="modal-title h6 text-truncate" id="files-title"><a class="link-body-emphasis link-underline-opacity-0 link-underline-opacity-75-hover"
             target="_blank" rel="noopener noreferrer" title="Open the page">Files <i class="bi bi-box-arrow-up-right small"></i></a></h2>
-          <span class="badge rounded-pill site ms-2" id="files-site"></span>
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
         </div>
         <div class="d-flex flex-wrap gap-2 align-items-center px-3 py-2 border-bottom">
@@ -187,11 +187,26 @@
         </div>
         <div class="modal-body p-0">
           <div id="files-list"></div>
+          <div id="files-none" class="p-3 small text-body-secondary d-none">No files to show.</div>
         </div>
         <div class="modal-footer py-2">
-          <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
-          <button id="files-save" type="button" class="btn btn-sm btn-outline-primary">Save</button>
-          <button id="files-go" type="button" class="btn btn-sm btn-primary">Save and download</button>
+          <!-- Remembered for every job's files -->
+          <div class="me-auto d-flex flex-wrap column-gap-3 small">
+            <div class="form-check">
+              <input id="files-show-done" class="form-check-input" type="checkbox" checked>
+              <label class="form-check-label" for="files-show-done">Show completed</label>
+            </div>
+            <div class="form-check">
+              <input id="files-show-gone" class="form-check-input" type="checkbox" checked>
+              <label class="form-check-label" for="files-show-gone">Show unavailable</label>
+            </div>
+          </div>
+          <!-- Together, so that on a phone they move under the checkboxes as one -->
+          <div class="d-flex gap-2">
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+            <button id="files-save" type="button" class="btn btn-sm btn-outline-primary">Save</button>
+            <button id="files-go" type="button" class="btn btn-sm btn-primary">Save and download</button>
+          </div>
         </div>
       </div>
     </div>

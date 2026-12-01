@@ -12,37 +12,6 @@ A small, self-hosted web UI that queues downloads for [yt-dlp], [gallery-dl] and
 
 ![The add form with detected tools, next to a live download queue](docs/screenshots/overview.png)
 
-## Features
-
-- **Automatic tool selection.** Direct file links go to curl, video and audio sites to yt-dlp, and galleries to gallery-dl. The choice is made offline by each tool's own URL matchers, and you can always override it.
-- **Proxy profiles.** Save SOCKS5h, SOCKS5 or HTTP(S) proxies, including ones running on the Docker host, and choose one per download.
-  - Each profile has a color and an icon, so you can see at a glance which route a download takes.
-  - **Test** shows the exit IP and its location.
-  - **Round robin** spreads the pasted links over every profile in turn, with or without Direct.
-  - A profile can run fewer downloads at once than the rest.
-  - **No leaks between profiles.** Everything a download sends goes through its own profile: listing its files, looking up their sizes and title, fetching their pictures. Neither proxy environment variables nor the tools' config files can route around it, and each profile keeps the tools' caches and cookies to itself, so sites can't link downloads made through different profiles ([details](#proxy-profiles)).
-- **Speed limit.** A slider at the top limits all downloads together, right away. A download can have a limit of its own (**Max speed**, under **More**), which moves with the slider in proportion.
-- **Downloads at once**: how many run together is set beside the slider, and a proxy profile can be held to fewer in Settings.
-- **Browsers.** Downloads can present themselves as Chrome, Edge, Firefox or Samsung Browser on Windows, Linux or Android, or as one of them at random, instead of each tool's own user agent.
-- **Choose files.** Pick which files of a download to get, from a list or a grid of pictures, also while it runs: the videos of a playlist or channel, or the images of a gallery. Add downloads paused, pause them at any time, get one file next, and choose more files of finished downloads ([details](#choosing-files)).
-- **Automatic retries.** A failed download, including one whose connection broke off or stalled, is queued again after 1, 5 and 30 minutes and resumes where it stopped; **Retry now** skips the wait. Permanent errors, such as HTTP 404, a removed or private video, or an unsupported link, fail at once.
-- **Removed files.** Files that a gallery or playlist no longer has (HTTP 404 or 410, a site's "removed" placeholder, a deleted or private video) don't fail the rest. They are shown as unavailable and not tried again, unless you retry by hand.
-- **Few taps.** Essential options appear inline with sensible defaults; advanced ones are one tap away. The form remembers your last choices.
-- **Live queue.** Each download shows its title, looked up while it waits in line, and its site (*YouTube*, *Flickr*, *debian.org*). Progress, speed and ETA stream over Server-Sent Events, with the free space and overall speed above the queue. **Pause All** holds every download, to carry on where it left off. You can cancel, retry with another tool or proxy, and read logs without leaving the page.
-- **Durable.** Jobs are stored in SQLite, and downloads interrupted by a restart or a crash resume where they stopped. When disk space runs low or a volume is missing, the queue pauses, and resumes by itself once that's fixed. A link is queued once per tool at a time, so two jobs never write the same files.
-- **Secure by default.**
-  - Sign-in for the web UI and revocable API tokens for scripts.
-  - Protection against cross-site requests.
-  - The web UI and the API docs load nothing from other sites.
-  - Runs unprivileged.
-- **Extensible.** A downloader is a single Python class, and its option specs drive both validation and the UI.
-
-<p align="center">
-  <img src="docs/screenshots/mobile.png" alt="The queue on a phone, in dark mode" width="280">
-  &nbsp;&nbsp;
-  <img src="docs/screenshots/settings.png" alt="Settings: proxy profiles with a successful test, and API tokens" width="480">
-</p>
-
 ## Quick start
 
 ```yaml
@@ -63,10 +32,30 @@ services:
 
 Start it with `docker compose up -d`, open `http://<host>:8080`, and sign in as `admin`.
 
-The image is also on Docker Hub, as `padhi/dl-ui`. It is built on [padhihomelab/alpine-base] for `linux/amd64` and `linux/arm64`, and bundles yt-dlp, gallery-dl, curl, FFmpeg and Deno, which yt-dlp uses for YouTube.
+`latest` is the newest release (also on Docker Hub as `padhi/dl-ui`), rebuilt whenever yt-dlp or gallery-dl release: update with `docker compose pull && docker compose up -d`.
 
-- `latest` is the newest release, and `1.0` (and so on) a particular one. Both are rebuilt when yt-dlp or gallery-dl release; update with `docker compose pull && docker compose up -d`.
-- `testing` follows the `main` branch.
+## Features
+
+- **Automatic tool selection.** Files go to curl, video sites to yt-dlp, galleries to gallery-dl; override it any time.
+- **Proxy profiles.** Send each download through a saved SOCKS or HTTP proxy, see where it exits, or spread links over them all.
+- **No leaks between profiles.** Everything a download sends goes through its own profile, and profiles share no cookies or caches ([details](#proxy-profiles)).
+- **Speed limit.** One slider for all downloads together, applied at once.
+- **Downloads at once.** Set how many run together, overall and per profile.
+- **Browsers.** Downloads can pass as Chrome, Edge, Firefox or Samsung Browser.
+- **Choose files.** Pick the videos of a playlist or the pictures of a gallery, even mid-download ([details](#choosing-files)).
+- **Automatic retries.** Dropped or stalled downloads retry by themselves and resume where they stopped.
+- **Removed files.** Files a site no longer has are skipped, not fatal.
+- **Few taps.** Sensible defaults, advanced options a tap away, last choices remembered.
+- **Live queue.** Progress, speed and ETA as they happen; pause, cancel, retry or read logs in place.
+- **Durable.** Survives restarts and crashes, and pauses itself when the disk runs low.
+- **Secure by default.** Sign-in, revocable API tokens, CSRF protection, fully local pages, no root.
+- **Extensible.** A downloader is a single Python class.
+
+<p align="center">
+  <img src="docs/screenshots/mobile.png" alt="The queue on a phone, in dark mode" width="280">
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/settings.png" alt="Settings: proxy profiles with a successful test, and API tokens" width="480">
+</p>
 
 ## Configuration
 
@@ -177,8 +166,8 @@ A download never goes another way than its profile's:
 - **While a job runs**, the files it has downloaded are marked as it goes, and the one it is on shows how far it is. Neither can be changed. A new choice applies at once: the tool starts over with it, and an interrupted file resumes. ⚡ (or a double-click) downloads a file next, then the others in their original order.
 - **yt-dlp** lists the videos of a playlist or a channel (all of its tabs) quickly, then extracts each video for its size in the chosen quality: a few seconds per video, in the background.
 - **gallery-dl** lists every file under the name it will be saved as, so same-named files of different posts are told apart. Sizes come from the files' servers.
-- **Downloaded files** are marked and can't be deselected. gallery-dl also recognizes files that are in the downloads folder already.
-- **Unavailable files**, which the site no longer has, are grayed out with why (*404 Not Found*, *Video unavailable*) and can't be chosen.
+- **Downloaded files** are marked and can't be deselected; unticking **Show completed** hides them, for every job. gallery-dl also recognizes files that are in the downloads folder already.
+- **Unavailable files**, which the site no longer has, are grayed out with why (*404 Not Found*, *Video unavailable*) and can't be chosen; unticking **Show unavailable** hides them.
 - **More files later.** A finished job shows its files as it is; choosing files it doesn't have re-opens it, paused, and **Save and download** gets them.
 - **curl** downloads are single files: they can be paused and resumed, but have nothing to choose.
 

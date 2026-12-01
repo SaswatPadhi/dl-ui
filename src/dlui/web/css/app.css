@@ -1,5 +1,13 @@
 /* dl-ui: layout and component styles on top of Bootstrap 5.3. */
 
+/* Icons beside text: their middle on the middle of its capitals and digits, .35em above the baseline
+   in the system fonts of Apple, Windows and Android (Bootstrap Icons sets them .025em higher). The
+   drop is in whole pixels, as browsers place text on whole pixels: a drop between pixels set icons
+   a pixel too high or low wherever a line fell between pixels. The same for dropdown arrows. */
+.bi::before { vertical-align: round(-.15em, 1px); }
+.bi.small::before { vertical-align: round(-.1em, 1px); } /* beside larger text */
+.dropdown-toggle::after { vertical-align: round(.2em, 1px); }
+
 .login-view { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 1rem; }
 .login-card { width: 100%; max-width: 22rem; }
 
@@ -86,6 +94,7 @@
 .min-w-0 { min-width: 0; }
 
 .files-filter { flex: 1 1 10rem; }
+.modal-footer .form-check { min-height: 0; margin: 0; } /* labels level with the buttons' text */
 .file-row { padding: .4rem .75rem; }
 .file-row .meta { font-size: .75rem; }
 .file-row.done { opacity: .75; }
@@ -108,20 +117,23 @@
 
 .log-text { font-size: .75rem; white-space: pre-wrap; word-break: break-all; min-height: 40vh; background: var(--bs-tertiary-bg); }
 
-/* A proxy profile: its badge and star, the same tools in every row (so that they line up), then
-   its URL and a test's result. On a phone the tools take a line of their own, under the URL. */
-.proxy-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name tools" "url url" "test test"; align-items: center; column-gap: .75rem; }
+/* Settings' lists: rows padded .5rem all round, like the form under the profiles. */
+#settings-modal .list-group { --bs-list-group-item-padding-x: .5rem; }
+/* A proxy profile: its star (all in a column) and badge, the same tools in every row (so that they
+   line up), then its URL and a test's result under the badge. On a phone the tools take a line of
+   their own, under the URL. */
+.proxy-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "star name tools" ". url url" ". test test"; align-items: center; column-gap: .5rem; }
 .proxy-row .name { grid-area: name; display: flex; align-items: center; min-width: 0; }
 .proxy-row .tools { grid-area: tools; display: grid; grid-template-columns: 4.75rem repeat(3, 2.1rem); gap: .3rem; }
 .proxy-row .tools .btn { width: 100%; }
 .proxy-row .url { grid-area: url; font-size: .78rem; overflow-wrap: anywhere; }
 .proxy-row .proxy-test { grid-area: test; }
 @media (max-width: 575.98px) {
-  .proxy-row { grid-template-columns: minmax(0, 1fr); grid-template-areas: "name" "url" "tools" "test"; }
+  .proxy-row { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "star name" ". url" ". tools" ". test"; }
   .proxy-row .tools { margin-top: .35rem; }
 }
-.star { padding: 0 .35rem; color: var(--bs-secondary-color); }
-.star.on { color: var(--bs-warning); }
+.proxy-row .star { grid-area: star; padding: 0; border: 0; color: var(--bs-secondary-color); }
+.proxy-row .star.on { color: var(--bs-warning); }
 .proxy-test { font-size: .75rem; }
 .proxy-test:empty { display: none; }
 /* Downloads at once: a number that reads like the speed limit's. */

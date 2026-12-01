@@ -1,7 +1,7 @@
 // Choosing which files of a job to download: its listed files as a list or as a grid
 // of pictures, in any order. Files already downloaded, the one a running job is on (with
-// a bar of how far it is), and those the site no longer has can't be changed; a running
-// job can get a file next.
+// a bar of how far it is), and those the site no longer has can't be changed, and the
+// downloaded and unavailable ones can be hidden; a running job can get a file next.
 
 import { jobTitle, on, state } from "./state.js";
 import { $, api, bytes, day, duration, esc, storage, toast } from "./util.js";
@@ -17,6 +17,8 @@ let chosen = new Set(); // idx of the files to download, downloaded ones include
 let shown = new Map(); // idx -> the markup shown for it, to redraw only what changed
 let view = storage.get("dlui.files.view", "list");
 let order = storage.get("dlui.files.order", "listed"); // e.g. "name", or "-size": largest first
+// Whether downloaded files, and those the site no longer has, are shown: for every job's files.
+const show = { done: $("#files-show-done"), gone: $("#files-show-gone") };
 
 const job = () => state.jobs.get(jobId);
 /** Whether the running job is on this file now. */
@@ -30,6 +32,7 @@ export async function openFiles(id) {
   jobId = id;
   items = [];
   list.replaceChildren(); // no files of the last job meanwhile
+  filter();
   summarize();
   heading(target);
   $("#files-filter").value = "";
@@ -53,6 +56,7 @@ async function load(listing = job()?.listing) {
       listing?.state === "error" ? esc(listing.error)
       : listing ? '<span class="spinner-border spinner-border-sm"></span> Listing files…'
       : "This job's files can't be listed."}</div>`;
+    filter();
     summarize();
     return;
   }
@@ -203,9 +207,15 @@ function summarize() {
 
 function filter() {
   const query = $("#files-filter").value.trim().toLowerCase();
+  let visible = 0;
   for (const el of list.querySelectorAll("[data-idx]")) {
-    el.classList.toggle("d-none", Boolean(query) && !items[el.dataset.idx].name.toLowerCase().includes(query));
+    const it = items[el.dataset.idx];
+    const hidden = (query && !it.name.toLowerCase().includes(query))
+      || (it.done && !show.done.checked) || (it.gone && !show.gone.checked);
+    el.classList.toggle("d-none", hidden);
+    visible += !hidden;
   }
+  $("#files-none").classList.toggle("d-none", !items.length || visible > 0);
 }
 
 function showView() {
@@ -258,6 +268,13 @@ list.addEventListener("error", (ev) => {
   if (ev.target.tagName === "IMG") ev.target.outerHTML = '<i class="bi bi-image"></i>';
 }, true);
 $("#files-filter").addEventListener("input", filter);
+for (const [kind, box] of Object.entries(show)) {
+  box.checked = storage.get(`dlui.files.show-${kind}`, true);
+  box.addEventListener("change", () => {
+    storage.set(`dlui.files.show-${kind}`, box.checked);
+    filter();
+  });
+}
 modalEl.querySelector('[aria-label="Select"]').addEventListener("click", (ev) => {
   const btn = ev.target.closest("[data-select]");
   if (!btn) return;

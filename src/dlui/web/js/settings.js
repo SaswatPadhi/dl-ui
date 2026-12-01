@@ -42,21 +42,22 @@ async function runTest(btn, out, body) {
 const tool = (act, icon, title, tone = "secondary") => `<button type="button" class="btn btn-sm btn-outline-${tone}"
   data-act="${act}" title="${title}" aria-label="${title}"><i class="bi bi-${icon}"></i></button>`;
 
-/** Each profile: its badge and a star, the default's filled (tap another to make it the default),
- * then the same tools in every row: downloads at once, test, edit, delete. */
+/** Each profile: a star, the default's filled (tap another to make it the default), its badge, then
+ * the same tools in every row: downloads at once, test, edit, delete. Under it, its URL. */
 function renderProxies() {
   $("#proxy-list").innerHTML = state.proxies.profiles.map((p) => {
     const star = p.id === state.proxies.default;
     return `<div class="list-group-item proxy-row" data-id="${esc(p.id)}">
-      <div class="name">${proxyBadge(p)}<button type="button" class="btn btn-link star${star ? " on" : ""}" data-act="default"
+      <button type="button" class="btn btn-link star${star ? " on" : ""}" data-act="default"
         title="${star ? "The default" : "Make it the default"}" aria-label="${star ? "The default" : "Make it the default"}"
-        aria-pressed="${star}"><i class="bi bi-star${star ? "-fill" : ""}"></i></button></div>
+        aria-pressed="${star}"><i class="bi bi-star${star ? "-fill" : ""}"></i></button>
+      <div class="name">${proxyBadge(p)}</div>
       <div class="tools">
         <div class="dropdown">${atOnce(p.max_active, `Downloads at once via ${p.name}`, true)}</div>
         ${tool("test", "arrow-clockwise", "Test: exit IP and location")}
         ${p.id === "direct" ? "" : tool("edit", "pencil", "Edit") + tool("delete", "trash3", "Delete", "danger")}
       </div>
-      <div class="url text-body-secondary">${p.id === "direct" ? "No proxy" : breakable(p.url)}</div>
+      <div class="url text-body-secondary">${p.id === "direct" ? "No proxy" : `<span class="font-monospace">${breakable(p.url)}</span>`}</div>
       <div class="proxy-test" data-result></div>
     </div>`;
   }).join("");

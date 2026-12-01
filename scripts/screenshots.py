@@ -255,6 +255,20 @@ def sign_in(page: Page, base: str) -> None:
     page.mouse.move(0, 0)  # away from where the button was, so nothing shows a hover
 
 
+def downloading(page: Page, job_id: str, key: str, done: int, size: int) -> None:
+    """Show a paused job as if it were downloading the file ``key`` (in the page only)."""
+    page.evaluate(
+        """async ([id, key, done, size]) => {
+          const { state, emit } = await import("./js/state.js");
+          const job = state.jobs.get(id), prev = structuredClone(job);
+          job.status = "running";
+          job.stats = { ...job.stats, downloading: [key], file_bytes: done, file_size: size };
+          emit("job", { job, prev });
+        }""",
+        [job_id, key, done, size],
+    )
+
+
 def touch_icon(browser: Browser) -> None:
     """A 180 px PNG of the icon, full-bleed (iOS rounds the corners itself)."""
     svg = (WEB / "icon.svg").read_text().replace('rx="16"', 'rx="0"')
@@ -286,8 +300,9 @@ def main() -> None:
             browser = pw.chromium.launch(channel=channel)
             touch_icon(browser)
 
+            # Playwright's waits run code the pages' policy otherwise turns down (eval).
             desktop = browser.new_context(
-                viewport={"width": 1280, "height": 800}, device_scale_factor=2
+                viewport={"width": 1280, "height": 800}, device_scale_factor=2, bypass_csp=True
             )
             page = desktop.new_page()
             sign_in(page, base)
@@ -352,6 +367,9 @@ def main() -> None:
             page.wait_for_selector("#settings-modal", state="hidden")
             page.click(f".job[data-id='{CHANNEL.id}'] [data-action='files']")
             page.wait_for_selector("#files-list input")
+            size = VIDEOS[5][1] * 537_000  # Cosmos Laundromat, under way
+            downloading(page, CHANNEL.id, "v5", size * 43 // 100, size)
+            page.wait_for_selector("#files-list .file-progress")
             page.evaluate("document.activeElement.blur()")
             page.wait_for_timeout(400)
             page.locator("#files-modal .modal-content").screenshot(path=OUT / "files.png")
@@ -361,6 +379,8 @@ def main() -> None:
             page.click(f".job[data-id='{ALBUM.id}'] [data-action='files']")
             page.wait_for_selector("#files-list input")
             page.click("#files-modal [data-view='grid']")
+            downloading(page, ALBUM.id, "IMG_4033", 4_100_000, 6_848_000)
+            page.wait_for_selector("#files-list .file-progress")
             page.wait_for_function(
                 "[...document.querySelectorAll('#files-list img')].every((i) => i.complete)"
             )
