@@ -116,7 +116,7 @@
 .files-copy { display: flex; align-items: baseline; gap: .5rem; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
 .files-eye { padding: 0; border: 0; background: none; color: inherit; }
 .files-eye[aria-pressed="false"] { color: var(--bs-secondary-color); } /* those files hidden */
-@media (max-width: 575.98px) { .files-show, #files-save { flex-basis: 100%; } }
+@media (max-width: 575.98px) { .files-show { flex-direction: column; align-items: start; } } /* the eyes stacked, beside Save */
 #files-sort > :not(:has(~ :not([hidden]))) { /* keys no file has are hidden: the last one shown ends the group */
   border-top-right-radius: var(--bs-btn-border-radius); border-bottom-right-radius: var(--bs-btn-border-radius); }
 @media (max-width: 991.98px) { #files-sort { flex-basis: 100%; } #files-sort .btn { padding-inline: .25rem; } } /* filling a row */
