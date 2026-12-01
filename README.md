@@ -139,7 +139,7 @@ No `StripPrefix` middleware is needed, though dl-ui works with one too.
 
 ## Proxy profiles
 
-Add profiles under **Settings** (the gear icon), each with a color and an icon, then choose one per download under **Via**. The default profile is pre-selected; **Direct** means no proxy. **Test** fetches the exit IP and its location through a profile, from [GeoJS].
+Add profiles under **Settings** (the gear icon), each with a color and an icon, then choose one per download in the picker after *via*. The default profile is pre-selected; **Direct** means no proxy. **Test** fetches the exit IP and its location through a profile, from [GeoJS].
 
 - **Use `socks5h://host:port`** so that the proxy also resolves host names, and DNS lookups don't leak. `socks5://`, `http://` and `https://` proxies work too, with optional `user:password@` credentials.
 - **A proxy on the Docker host.** Add `extra_hosts: ["host.docker.internal:host-gateway"]` to the service and use `socks5h://host.docker.internal:1080`.

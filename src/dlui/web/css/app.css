@@ -6,13 +6,20 @@
 /* Only while sticky: on narrow screens .card is position: relative, and top would push it onto the queue. */
 @media (min-width: 992px) { .add-card { top: 1rem; z-index: 10; } }
 
-.urls { resize: vertical; min-height: 4.5rem; font-size: .85rem; }
+.urls { resize: vertical; min-height: 4.5rem; }
+#detected:empty, #tool-options:empty { display: none; }
 .paste-btn { position: absolute; top: .15rem; right: .25rem; }
+/* On a phone the tool picker fills its line, in equal parts. */
+@media (max-width: 575.98px) { #tool-picker > .btn { flex: 1 1 0; } }
 
-.opt .form-select, .opt .form-control { min-width: 6.5rem; }
+/* Tool options carry their label inside the box, like the proxy picker. */
+.opt.input-group { width: auto; flex: 0 1 auto; }
+.opt > .form-select { width: auto; padding-right: 2rem; } /* Bootstrap leaves 3rem for the arrow in small groups */
+.opt.narrow > .form-control { width: 7rem; flex: none; }
 .opt.wide { flex: 1 1 14rem; }
-.opt.narrow .form-control { width: 8rem; min-width: 0; }
-.opt .form-check { min-height: 0; }
+.opt.form-check { min-height: 0; margin: 0; }
+/* iOS zooms into fields with text under 16px. */
+@supports (-webkit-touch-callout: none) { .form-control, .form-select { font-size: 16px !important; } }
 
 /* Tools: black on pastel. Proxy profiles stand out more: white on vivid colors. */
 .tool { background: var(--tool, #e2e3e5); color: #000; font-weight: 500; }
@@ -46,13 +53,23 @@
 .job .status-icon { font-size: 1.05rem; line-height: 1.4; width: 1.1rem; text-align: center; }
 .job .title { font-weight: 500; color: inherit; text-decoration: none; }
 .job .title:hover { text-decoration: underline; }
-.job .meta { font-size: .78rem; }
+/* Under the title: the chips, the stats and the actions on one line, then the progress, error and
+   files across the card. On a phone the stats take a line of their own instead of wrapping beside
+   the buttons. */
+.job .body { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .25rem .4rem; margin-left: 1.6rem; font-size: .78rem; }
+.job .chips { grid-area: 1 / 1; display: flex; flex-wrap: wrap; gap: .25rem; }
+.job .stats { grid-area: 1 / 2; }
+.job .actions { grid-area: 1 / 3; display: flex; gap: .25rem; }
+.job .body > :nth-child(n + 4) { grid-column: 1 / -1; }
+@media (max-width: 575.98px) {
+  .job .chips { grid-column: 1 / 3; }
+  .job .stats { grid-area: 2 / 1 / 3 / -1; }
+}
 .job .badge { font-size: .7rem; }
-.job .meta .badge { vertical-align: 1px; }
 .job .progress { height: 4px; }
 .job .err { font-size: .78rem; word-break: break-word; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .job .files { font-size: .75rem; }
-.job .actions .btn { padding: .1rem .4rem; }
+@media (min-width: 576px) { .job .actions .btn { padding: .1rem .4rem; } } /* full size for fingers */
 .job.status-failed { box-shadow: inset 3px 0 0 var(--bs-danger); }
 .min-w-0 { min-width: 0; }
 

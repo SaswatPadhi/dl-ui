@@ -2,7 +2,7 @@
 // Essentials are always visible with defaults; advanced options sit behind one
 // "More" tap. Choices are remembered in localStorage.
 
-import { on, profile, state, toolBadge, toolName } from "./state.js";
+import { on, profile, state } from "./state.js";
 import { $, api, debounce, esc, storage, toast } from "./util.js";
 
 const KEY = "dlui.form.v1";
@@ -62,7 +62,7 @@ function renderProxySelect() {
   renderProxyBadge();
 }
 
-/** The colored icon next to Via, so the chosen profile is recognizable at a glance. */
+/** The profile's colored icon beside the picker, so the route is recognizable at a glance. */
 function renderProxyBadge() {
   const p = profile($("#proxy-select").value);
   $("#proxy-badge").className = `input-group-text proxy proxy-${p.color}`;
@@ -72,7 +72,7 @@ function renderProxyBadge() {
 function renderCookies() {
   const current = $("#cookies-select").value || saved.cookies || "";
   $("#cookies-wrap").classList.toggle("d-none", state.cookies.length === 0);
-  $("#cookies-select").innerHTML = `<option value="">None</option>` + state.cookies
+  $("#cookies-select").innerHTML = `<option value="">No cookies</option>` + state.cookies
     .map((c) => `<option value="${esc(c)}" ${c === current ? "selected" : ""}>${esc(c)}</option>`)
     .join("");
 }
@@ -86,19 +86,19 @@ function control(tool, spec) {
   const title = spec.help ? ` title="${esc(spec.help)}"` : "";
   const data = `data-tool="${esc(tool.id)}" data-key="${esc(spec.key)}" data-type="${spec.type}"`;
   if (spec.type === "bool") {
-    return `<div class="opt form-check form-switch mb-1"${title}>
+    return `<div class="opt form-check form-switch"${title}>
       <input class="form-check-input" type="checkbox" role="switch" id="${id}" ${data} ${v ? "checked" : ""}>
       <label class="form-check-label small" for="${id}">${esc(spec.label)}</label></div>`;
   }
-  const label = `<label class="form-label small text-body-secondary mb-0" for="${id}">${esc(spec.label)}</label>`;
+  const label = `<label class="input-group-text" for="${id}">${esc(spec.label)}</label>`;
   if (spec.type === "select") {
     const opts = spec.choices
       .map((c) => `<option value="${esc(c.value)}" ${v === c.value ? "selected" : ""}>${esc(c.label)}</option>`)
       .join("");
-    return `<div class="opt"${title}>${label}<select class="form-select form-select-sm" id="${id}" ${data}>${opts}</select></div>`;
+    return `<div class="opt input-group input-group-sm"${title}>${label}<select class="form-select" id="${id}" ${data}>${opts}</select></div>`;
   }
-  return `<div class="opt ${spec.max_length > 250 ? "wide" : "narrow"}"${title}>${label}
-    <input class="form-control form-control-sm" id="${id}" ${data} type="text" maxlength="${spec.max_length}"
+  return `<div class="opt input-group input-group-sm ${spec.max_length > 250 ? "wide" : "narrow"}"${title}>${label}
+    <input class="form-control" id="${id}" ${data} type="text" maxlength="${spec.max_length}"
       value="${esc(v)}" placeholder="${esc(spec.placeholder)}" autocapitalize="off" autocorrect="off"></div>`;
 }
 
@@ -108,23 +108,10 @@ function shownTools() {
     && (selectedTool === "auto" ? counts[t.id] > 0 : t.id === selectedTool));
 }
 
-/** One line describing the current essential choices of every tool. */
-function summary() {
-  return state.tools.filter((t) => t.options.length).map((t) => {
-    const bits = t.options.filter((o) => !o.advanced && visible(t, o)).map((o) => {
-      const v = values[t.id][o.key];
-      if (o.type === "select") return o.choices.find((c) => c.value === v)?.label;
-      if (o.type === "bool") return v ? o.label.toLowerCase() : null;
-      return v ? `${o.label.toLowerCase()} ${v}` : null;
-    }).filter(Boolean);
-    return `<span class="text-nowrap">${toolBadge(t.id, t.name)} ${esc(bits.join(", ") || "defaults")}</span>`;
-  }).join(" ");
-}
-
 function renderOptions() {
   const tools = shownTools();
   shownKey = tools.map((t) => t.id).join(",");
-  $("#tool-options").innerHTML = tools.length ? tools.map((t) => {
+  $("#tool-options").innerHTML = tools.map((t) => {
     const [essentials, advanced] = [false, true].map((adv) =>
       t.options.filter((o) => o.advanced === adv && visible(t, o)).map((o) => control(t, o)).join(""));
     const open = expanded.has(t.id);
@@ -137,11 +124,10 @@ function renderOptions() {
         <span class="small fw-semibold">${esc(t.name)}</span>
         <span class="badge rounded-pill tool tool-${esc(t.id)} d-none" data-count></span>${more}
       </div>
-      <div class="d-flex flex-wrap gap-2 align-items-end">${essentials}</div>
-      ${advanced ? `<div class="d-flex flex-wrap gap-2 align-items-end mt-2 ${open ? "" : "d-none"}">${advanced}</div>` : ""}
+      <div class="d-flex flex-wrap gap-2 align-items-center">${essentials}</div>
+      ${advanced ? `<div class="d-flex flex-wrap gap-2 align-items-center mt-2 ${open ? "" : "d-none"}">${advanced}</div>` : ""}
     </div>`;
-  }).join("") : `<div class="small text-body-secondary d-flex flex-wrap gap-2 align-items-center">
-      <span>Options for the detected tool show up here.</span>${summary()}</div>`;
+  }).join("");
   applyCounts();
 }
 
@@ -158,13 +144,8 @@ function applyCounts() {
     filename.disabled = counts.curl > 1;
     filename.placeholder = counts.curl > 1 ? "auto (several links)" : "auto";
   }
-  const parts = Object.entries(counts).map(([t, n]) => toolBadge(t, `${toolName(t)}${n > 1 ? ` ×${n}` : ""}`));
-  if (invalid) {
-    parts.push(`<span class="text-warning-emphasis"><i class="bi bi-exclamation-triangle"></i> ${invalid} line${
-      invalid > 1 ? "s aren't links" : " isn't a link"}</span>`);
-  }
-  $("#detected").innerHTML = parts.length
-    ? `<span>${selectedTool === "auto" ? "Detected" : "Using"}:</span>${parts.join("")}` : "";
+  $("#detected").innerHTML = invalid
+    ? `<i class="bi bi-exclamation-triangle"></i> ${invalid} line${invalid > 1 ? "s aren't links" : " isn't a link"}` : "";
 }
 
 // --- detection ---------------------------------------------------------------------
@@ -235,6 +216,7 @@ function autosize() {
   box.style.height = `${Math.min(box.scrollHeight + 2, 280)}px`;
 }
 
+if (/Mac|iPhone|iPad/.test(navigator.platform)) $(".kbd-hint").textContent = "⌘ Enter";
 $("#add-form").addEventListener("submit", submit);
 $("#paused-btn").addEventListener("click", (ev) => submit(ev, true));
 $("#urls").addEventListener("input", () => {

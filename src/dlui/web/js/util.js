@@ -67,7 +67,7 @@ export function bytes(n) {
   if (n == null || !isFinite(n)) return "";
   let i = 0;
   while (n >= 1024 && i < UNITS.length - 1) { n /= 1024; i++; }
-  return `${n >= 100 || i === 0 ? Math.round(n) : n.toFixed(1)} ${UNITS[i]}`;
+  return `${n >= 100 || i === 0 ? Math.round(n) : n.toFixed(1)}\u00a0${UNITS[i]}`; // never split across lines
 }
 
 export function duration(seconds) {
@@ -92,7 +92,7 @@ export function clock(iso) {
   const today = new Date();
   const sameDay = d.toDateString() === today.toDateString();
   return sameDay
-    ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
     : d.toLocaleDateString([], { month: "short", day: "numeric" });
 }
 

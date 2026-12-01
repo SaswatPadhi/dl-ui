@@ -26,7 +26,7 @@ async function refresh(scrollToEnd) {
     const text = await api(`/jobs/${id}/log?tail=2000`);
     if (id !== current) return;
     const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
-    $("#log-text").textContent = text.trim() ? text : "(no output yet)";
+    $("#log-text").textContent = text.trim() ? text.replace(/^\n+/, "") : "(no output yet)";
     if (scrollToEnd || atEnd) body.scrollTop = body.scrollHeight;
   } catch (e) {
     $("#log-text").textContent = e.message;

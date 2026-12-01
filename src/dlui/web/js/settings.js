@@ -10,19 +10,31 @@ let editing = null; // id of the profile being edited, or null when adding
 const flag = (code) => (/^[A-Z]{2}$/i.test(code || "")
   ? String.fromCodePoint(...[...code.toUpperCase()].map((c) => 0x1f1a5 + c.charCodeAt(0))) : "");
 
+/** "320 ms", or "1.4 s". */
+const took = (s) => (s < 1 ? `${Math.max(1, Math.round(s * 1000))} ms` : `${s.toFixed(1)} s`);
+
 function testResult(r) {
   if (!r.ok) return `<span class="text-danger"><i class="bi bi-x-circle"></i> ${esc(r.error || "Failed")}</span>`;
-  const where = [r.ip && `exit IP <span class="font-monospace">${esc(r.ip)}</span>`,
-    r.place && `${flag(r.country_code)} ${esc(r.place)}`, r.org && esc(r.org), `${esc(r.seconds)} s`];
+  const where = [r.ip && `exit IP ${esc(r.ip)}`,
+    r.place && `${flag(r.country_code)} ${esc(r.place)}`, r.org && esc(r.org), took(r.seconds)];
   return `<span class="text-success"><i class="bi bi-check-circle"></i> Works · ${where.filter(Boolean).join(" · ")}</span>`;
 }
 
-async function runTest(out, body) {
-  out.innerHTML = `<span class="spinner-border spinner-border-sm"></span> Testing…`;
+/** The button spins while testing, at the same size, and the result then takes the last one's place. */
+async function runTest(btn, out, body) {
+  btn.style.width = `${btn.getBoundingClientRect().width}px`;
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status"><span class="visually-hidden">Testing…</span></span>';
+  out.classList.add("opacity-50");
   try {
     out.innerHTML = testResult(await api("/proxies/test", { method: "POST", body }));
   } catch (e) {
     out.innerHTML = testResult({ ok: false, error: e.message });
+  } finally {
+    btn.textContent = "Test";
+    btn.disabled = false;
+    btn.style.width = "";
+    out.classList.remove("opacity-50");
   }
 }
 
@@ -30,18 +42,20 @@ function renderProxies() {
   $("#proxy-list").innerHTML = state.proxies.profiles.map((p) => {
     const isDefault = p.id === state.proxies.default;
     const direct = p.id === "direct";
-    return `<div class="list-group-item proxy-row d-flex align-items-center gap-2" data-id="${esc(p.id)}">
-      <input class="form-check-input mt-0 flex-shrink-0" type="radio" name="default-proxy" value="${esc(p.id)}"
-        ${isDefault ? "checked" : ""} title="Use by default" aria-label="Make ${esc(p.name)} the default">
-      <div class="flex-grow-1 min-w-0">
-        <div>${proxyBadge(p)}${isDefault ? ' <span class="small text-body-secondary">default</span>' : ""}</div>
-        <div class="url font-monospace text-body-secondary">${direct ? "No proxy" : esc(p.url)}</div>
-        <div class="proxy-test" data-result></div>
+    return `<div class="list-group-item proxy-row" data-id="${esc(p.id)}">
+      <div class="d-flex align-items-center gap-2">
+        <input class="form-check-input mt-0 flex-shrink-0" type="radio" name="default-proxy" value="${esc(p.id)}"
+          ${isDefault ? "checked" : ""} title="Use by default" aria-label="Make ${esc(p.name)} the default">
+        <div class="flex-grow-1 min-w-0">${proxyBadge(p)}${isDefault ? ' <span class="small text-body-secondary">default</span>' : ""}</div>
+        ${direct ? "" : `<div class="btn-group btn-group-sm">
+          <button type="button" class="btn btn-outline-secondary" data-act="edit" title="Edit" aria-label="Edit"><i class="bi bi-pencil"></i></button>
+          <button type="button" class="btn btn-outline-danger" data-act="delete" title="Delete" aria-label="Delete"><i class="bi bi-trash3"></i></button>
+        </div>`}
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-act="test">Test</button>
       </div>
-      <div class="btn-group btn-group-sm flex-shrink-0">
-        <button type="button" class="btn btn-outline-secondary" data-act="test">Test</button>
-        ${direct ? "" : `<button type="button" class="btn btn-outline-secondary" data-act="edit" title="Edit" aria-label="Edit"><i class="bi bi-pencil"></i></button>
-        <button type="button" class="btn btn-outline-danger" data-act="delete" title="Delete" aria-label="Delete"><i class="bi bi-trash3"></i></button>`}
+      <div class="ms-4">
+        <div class="url text-body-secondary">${direct ? "No proxy" : esc(p.url)}</div>
+        <div class="proxy-test" data-result></div>
       </div>
     </div>`;
   }).join("");
@@ -61,11 +75,13 @@ function renderPickers(color, icon) {
 }
 
 function renderTools() {
-  $("#tool-list").innerHTML = state.tools.map((t) => `<div class="list-group-item px-0 d-flex gap-2 align-items-baseline">
-      <a class="fw-medium" href="${esc(t.homepage)}" target="_blank" rel="noopener">${esc(t.name)}</a>
-      <span class="text-body-secondary flex-grow-1 text-truncate">${esc(t.description)}</span>
-      <span class="font-monospace">${t.version ? esc(t.version)
-        : t.checked ? '<span class="text-danger">not installed</span>' : '<span class="text-body-secondary">checking…</span>'}</span>
+  $("#tool-list").innerHTML = state.tools.map((t) => `<div class="list-group-item px-0">
+      <div class="d-flex justify-content-between gap-2">
+        <a class="fw-medium" href="${esc(t.homepage)}" target="_blank" rel="noopener">${esc(t.name)}</a>
+        <span class="text-body-secondary">${t.version ? esc(t.version)
+          : t.checked ? '<span class="text-danger">not installed</span>' : "checking…"}</span>
+      </div>
+      <div class="text-body-secondary">${esc(t.description)}</div>
     </div>`).join("");
   $("#app-version").textContent = state.version;
 }
@@ -96,7 +112,7 @@ $("#proxy-list").addEventListener("click", async (ev) => {
   const id = row.dataset.id;
   const profile = state.proxies.profiles.find((p) => p.id === id);
   if (btn.dataset.act === "test") {
-    await runTest(row.querySelector("[data-result]"), { id });
+    await runTest(btn, row.querySelector("[data-result]"), { id });
   } else if (btn.dataset.act === "edit") {
     editing = id;
     $("#proxy-name").value = profile.name;
@@ -149,7 +165,7 @@ $("#proxy-form-test").addEventListener("click", async () => {
     out.innerHTML = `<span class="text-danger">Enter a proxy URL first</span>`;
     return;
   }
-  await runTest(out, { url, id: editing });
+  await runTest($("#proxy-form-test"), out, { url, id: editing });
 });
 
 $("#proxy-cancel-edit").addEventListener("click", resetForm);

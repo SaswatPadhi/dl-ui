@@ -17,43 +17,47 @@ const STATUS = {
   cancelled: ["bi-slash-circle", "text-body-secondary", "Cancelled"],
 };
 
+/** A value that never breaks across lines, e.g. "ETA 3:33". */
+const tight = (text) => text.replaceAll(" ", "\u00a0");
+const count = (n, word) => tight(`${n} ${word}${n === 1 ? "" : "s"}`);
+
 function statsText(job) {
   const s = job.stats || {};
   const parts = [];
   if (job.status === "running") {
     if (s.stage && s.stage !== "downloading" && s.stage !== "downloaded") parts.push(s.stage);
-    if (s.items) parts.push(`item ${s.item}/${s.items}${s.current ? `: ${s.current}` : ""}`);
+    if (s.items) parts.push(tight(`item ${s.item}/${s.items}`) + (s.current ? `: ${s.current}` : ""));
     if (job.progress != null) parts.push(`${Math.floor(job.progress)}%`);
     if (s.bytes_total) parts.push(`${bytes(s.bytes_done)} / ${bytes(s.bytes_total)}`);
     else if (s.bytes_done) parts.push(bytes(s.bytes_done));
     if (s.speed) parts.push(`${bytes(s.speed)}/s`);
-    if (s.eta != null && s.stage === "downloading") parts.push(`ETA ${duration(s.eta)}`);
+    if (s.eta != null && s.stage === "downloading") parts.push(tight(`ETA ${duration(s.eta)}`));
     if (s.files_done != null) {
-      parts.push(`${s.files_done} file${s.files_done === 1 ? "" : "s"}`
-        + (s.files_skipped ? `, ${s.files_skipped} skipped` : ""));
+      parts.push(count(s.files_done, "file") + (s.files_skipped ? `, ${tight(`${s.files_skipped} skipped`)}` : ""));
     }
     if (!parts.length) parts.push("starting…");
   } else if (job.status === "queued" || job.status === "paused") {
-    parts.push(job.status === "paused" ? "paused" : job.retry_at ? `retrying at ${clock(job.retry_at)}` : "waiting");
+    parts.push(job.status === "paused" ? "paused" : job.retry_at ? tight(`retrying at ${clock(job.retry_at)}`) : "waiting");
+    if (!job.listing && job.progress) parts.push(tight(`${Math.floor(job.progress)}% done`)); // e.g. held by Pause All
     parts.push(listingText(job.listing));
   } else {
     if (job.status === "completed") {
-      if (job.file_count > 1) parts.push(`${job.file_count} files`);
+      if (job.file_count > 1) parts.push(count(job.file_count, "file"));
       else if (s.bytes_total || s.bytes_done) parts.push(bytes(s.bytes_total || s.bytes_done));
-      if (s.files_skipped) parts.push(`${s.files_skipped} skipped`);
+      if (s.files_skipped) parts.push(tight(`${s.files_skipped} skipped`));
     }
-    if (job.status === "failed" && job.attempts > 1) parts.push(`${job.attempts} attempts`);
+    if (job.status === "failed" && job.attempts > 1) parts.push(count(job.attempts, "attempt"));
     parts.push(clock(job.finished_at));
   }
   return parts.filter(Boolean).join(" · ");
 }
 
-/** "Listing files…", or "37 of 120 files · 5 downloaded · 1.2 GB". */
+/** "listing files…", or "37 of 120 chosen · 5 downloaded · 1.2 GB". */
 function listingText(listing) {
   if (listing?.state === "listing") return "listing files…";
   if (listing?.state !== "ready") return "";
-  const parts = [`${listing.selected} of ${listing.total} file${listing.total === 1 ? "" : "s"}`];
-  if (listing.done) parts.push(`${listing.done} downloaded`);
+  const parts = [tight(`${listing.selected} of ${listing.total} chosen`)];
+  if (listing.done) parts.push(tight(`${listing.done} downloaded`));
   if (listing.size) parts.push(bytes(listing.size));
   if (listing.looking_up) parts.push("finding sizes…");
   return parts.join(" · ");
@@ -63,21 +67,22 @@ function button(action, icon, title, id, cls = "btn-outline-secondary") {
   return `<button type="button" class="btn ${cls}" data-action="${action}" data-id="${id}" title="${title}" aria-label="${title}"><i class="bi ${icon}"></i></button>`;
 }
 
+const group = (...buttons) => `<div class="btn-group btn-group-sm">${buttons.join("")}</div>`;
+
 function actions(job) {
   const id = esc(job.id);
-  const log = button("log", "bi-journal-text", "Log", id);
+  const log = group(button("log", "bi-journal-text", "Log", id)); // last on every card
   // Any job: running ones carry on with the new choice, finished ones re-open, paused.
   const files = state.tools.find((t) => t.id === job.tool)?.can_list
     ? button("files", "bi-list-check", "Choose files", id) : "";
-  const group = (...buttons) => `<div class="btn-group btn-group-sm">${buttons.join("")}</div>`;
   const cancel = button("cancel", "bi-x-lg", "Cancel", id);
   if (ACTIVE.has(job.status)) {
     const pause = button("pause", "bi-pause-fill", "Pause (choose files, resume later)", id);
     const now = job.retry_at ? button("retry", "bi-arrow-clockwise", "Retry now", id) : "";
-    return group(now, pause, files, cancel) + (job.status !== "queued" || job.retry_at ? group(log) : "");
+    return group(now, pause, files, cancel) + log;
   }
   if (job.status === "paused") {
-    return group(button("resume", "bi-play-fill", "Resume", id, "btn-outline-success"), files, cancel) + group(log);
+    return group(button("resume", "bi-play-fill", "Resume", id, "btn-outline-success"), files, cancel) + log;
   }
   const toolItems = [{ id: "auto", name: "Auto" }, ...state.tools]
     .map((t) => `<li><button class="dropdown-item" type="button" data-action="retry" data-id="${id}" data-tool="${esc(t.id)}">
@@ -97,7 +102,7 @@ function actions(job) {
         <li><h6 class="dropdown-header">Retry via</h6></li>${proxyItems}
       </ul>
     </div>
-    ${group(files, log, button("remove", "bi-trash3", "Remove from list (files stay)", id))}`;
+    ${group(files, button("remove", "bi-trash3", "Remove from list (files stay)", id))}${log}`;
 }
 
 function render(job) {
@@ -112,8 +117,8 @@ function render(job) {
   let progress = "";
   if (job.status === "running") {
     progress = job.progress == null
-      ? `<div class="progress mt-1"><div class="progress-bar progress-bar-striped progress-bar-animated w-100"></div></div>`
-      : `<div class="progress mt-1" role="progressbar" aria-valuenow="${job.progress}" aria-valuemin="0" aria-valuemax="100">
+      ? `<div class="progress"><div class="progress-bar progress-bar-striped progress-bar-animated w-100"></div></div>`
+      : `<div class="progress" role="progressbar" aria-valuenow="${job.progress}" aria-valuemin="0" aria-valuemax="100">
            <div class="progress-bar" style="width:${job.progress}%"></div></div>`;
   }
   const via = job.proxy !== "direct" ? proxyBadge(profile(job.proxy)) : "";
@@ -121,24 +126,22 @@ function render(job) {
   const shown = job.status === "failed" || job.status === "queued" ? job.error : null;
   const problem = shown || (job.listing?.state === "error" ? job.listing.error : null);
   const error = problem
-    ? `<div class="err ${job.status === "failed" ? "text-danger-emphasis" : "text-warning-emphasis"} mt-1"
+    ? `<div class="err ${job.status === "failed" ? "text-danger-emphasis" : "text-warning-emphasis"}"
         title="${esc(problem)}">${esc(problem)}</div>` : "";
   const files = job.status === "completed" && job.files?.length
     ? `<div class="files text-body-secondary text-truncate" title="${esc(job.files[0])}"><i class="bi bi-folder2"></i> ${esc(job.files[0])}${
       job.file_count > 1 ? ` <span class="text-body-tertiary">+${job.file_count - 1} more</span>` : ""}</div>` : "";
-  el.innerHTML = `<div class="d-flex align-items-start gap-2">
-      <i class="bi ${icon} ${color} status-icon align-self-center" title="${label}"></i>
-      <div class="flex-grow-1 min-w-0">
-        <a class="title d-block text-truncate" href="${esc(job.url)}" target="_blank" rel="noopener noreferrer"
-          title="${esc(job.url)}">${esc(jobTitle(job))}</a>
-        <div class="meta text-body-secondary">
-          ${job.site ? `<span class="badge rounded-pill site">${esc(job.site)}</span>` : ""} ${via} ${esc(statsText(job))}</div>
-        ${progress}${error}${files}
-      </div>
-      <div class="d-flex flex-column align-items-end gap-1 flex-shrink-0">
-        ${toolBadge(job.tool)}
-        <div class="actions d-flex gap-1">${actions(job)}</div>
-      </div>
+  el.innerHTML = `<div class="d-flex align-items-center gap-2">
+      <i class="bi ${icon} ${color} status-icon" title="${label}"></i>
+      <a class="title text-truncate min-w-0 flex-grow-1" href="${esc(job.url)}" target="_blank" rel="noopener noreferrer"
+        title="${esc(job.url)}">${esc(jobTitle(job))}</a>
+      ${toolBadge(job.tool)}
+    </div>
+    <div class="body text-body-secondary">
+      <div class="chips">${job.site ? `<span class="badge rounded-pill site">${esc(job.site)}</span>` : ""}${via}</div>
+      <div class="stats">${esc(statsText(job))}</div>
+      <div class="actions">${actions(job)}</div>
+      ${progress}${error}${files}
     </div>`;
   return el;
 }
@@ -182,7 +185,7 @@ function renderQueueState() {
   const banner = $("#paused-banner");
   banner.classList.toggle("d-none", !q.paused);
   banner.innerHTML = q.paused
-    ? `<i class="bi bi-pause-circle"></i> Queue paused${q.reason ? `: ${esc(q.reason)}` : "."}`
+    ? `<i class="bi bi-pause-circle"></i> ${q.reason ? `Queue paused: ${esc(q.reason)}` : "Queue paused. Downloads carry on when you resume."}`
     : "";
 }
 

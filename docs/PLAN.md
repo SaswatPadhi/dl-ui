@@ -191,7 +191,7 @@ The tool is resolved when a job is queued, stored with it, shown as a badge, and
 
 A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `https://`, with optional credentials), and a **color** and **icon** from fixed sets. The built-in **Direct** profile means no proxy, and any profile can be the default. Profiles are managed in Settings.
 
-- **Badges:** profiles are shown as white-on-color badges with their icon, on job cards and next to **Via**. Tools are black on pastel, so the route stands out more than the tool.
+- **Badges:** profiles are shown as white-on-color badges with their icon, on job cards and beside the proxy picker. Tools are black on pastel, so the route stands out more than the tool.
 - **Test** fetches `DLUI_PROXY_TEST_URL` through the profile and reports its status and latency, plus the exit IP, place and network. These come from [GeoJS](https://www.geojs.io) (`get.geojs.io/v1/ip/geo.json`, the default test URL); when the test URL is any other page, GeoJS is asked separately, through the same proxy.
 
 | Tool | With a profile | Direct |
@@ -315,17 +315,19 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 
 - **Assets:** static files with no build step, using Bootstrap 5.3.9 and Bootstrap Icons, vendored (no CDN).
 - **Layout:** two columns on desktop (form and queue), stacked on a phone.
-- **Add form:**
-  - A URL box that grows with its content, with the detected tools shown as chips.
-  - A tool picker, a proxy picker (**Via**, with the profile's colored icon), and a cookies picker when cookie files exist.
-  - The essential options of the detected tools, with **More** for advanced ones.
+- **Add form:** no labels on lines of their own; the controls say what they are.
+  - A URL box that grows with its content.
+  - The tool picker, "via" and the proxy picker (with the profile's colored icon) on one line, as wide as the URL box. On a phone, each fills a line, with "via" centered between them.
+  - A cookies picker (*No cookies*, or a file) when cookie files exist.
+  - Once links are pasted, the options of the tools they go to, each with its link count and its label inside the box (*Quality* 1080p); **More** shows advanced ones. Lines that aren't links are pointed out.
   - **Queue**, and **Add paused** next to it (yellow).
 - **Queue:** one list, ordered running, queued, then finished (newest first).
   - The header: the title, the counts by status, the free space in `/downloads` and, while jobs run, their overall speed, then **Pause All** and **Clear done**. On a phone the buttons share the title's row.
-  - Each card shows the title (the link, until one is known); then the site as a neutral chip, the profile badge, progress, speed, ETA, file counts, errors, and when a failed job will be retried. The tool badge sits above the actions. The file picker and the log show the title and the site chip as well.
-  - Actions are always visible: pause, resume, choose files, cancel, retry (with another tool or proxy), log and remove.
+  - Each card shows its status icon, the title (the link, until one is known) and the tool badge; below them, the site as a neutral chip, the profile badge and the actions; then progress, speed, ETA, file counts, errors, and when a failed job will be retried. On a phone these stats take a line of their own, under the actions. Values never break across lines ("8.8 MB/s"). Jobs held by **Pause All** show how far they got. The file picker and the log show the title and the site chip as well.
+  - Actions are always visible: pause, resume, choose files, cancel, retry (with another tool or proxy), remove, and the log, always last. Buttons are full size on a phone.
 - **Choosing files:** a dialog with the job's files as a list (checkboxes, durations, sizes and dates) or a grid of pictures (tap to choose), sorted as listed or by name, size, date or length; view and order are remembered per browser. A name filter, All and None, and the chosen count and size. Sizes fill in while they are looked up, and for a running job, downloaded files and the one it is on as it goes; ⚡ or a double-click downloads a file now. **Save**, or **Save and resume** for a paused job, applies the choice. The action is on every job: a finished job re-opens, paused, and a job without a listing is listed.
-- **Settings:** proxy profiles (with color and icon pickers), API tokens and tool versions.
+- **Settings:** proxy profiles (with color and icon pickers), API tokens and tool versions. **Test** spins in place while it runs, so nothing moves until the result shows.
+- **Phones:** fields use 16 px text on iOS, which otherwise zooms into them.
 - **Sign-in screen:** shown whenever the API answers 401; the event stream reconnects after signing in.
 
 ---
