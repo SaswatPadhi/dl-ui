@@ -202,6 +202,15 @@
         </div>
         <div class="modal-body vstack gap-3">
           <section>
+            <h3 class="h6">Speed limit</h3>
+            <form id="limit-form" class="input-group input-group-sm limit-form" autocomplete="off" novalidate>
+              <input id="speed-limit" class="form-control" placeholder="No limit" aria-label="Speed limit for all downloads, e.g. 5M">
+              <button class="btn btn-outline-primary" type="submit">Save</button>
+            </form>
+            <p class="small text-body-secondary mt-1 mb-0">For all downloads together, per second: e.g. <code>5M</code> or <code>500K</code>. A proxy profile's limit takes its place for that profile's downloads, and a download's own <b>Max speed</b> (under <b>More</b>) for that download.</p>
+          </section>
+
+          <section>
             <h3 class="h6">Proxy profiles</h3>
             <p class="small text-body-secondary mb-2">New downloads go through the default profile unless you pick another. <b>Test</b> shows the exit IP and its location.</p>
             <div id="proxy-list" class="list-group mb-3"></div>
@@ -215,8 +224,11 @@
                 <div class="col-sm-4">
                   <input id="proxy-name" class="form-control form-control-sm" placeholder="Name, e.g. Home SSH" maxlength="60" aria-label="Profile name">
                 </div>
-                <div class="col-sm-8">
+                <div class="col-sm-5">
                   <input id="proxy-url" class="form-control form-control-sm" placeholder="socks5h://host.docker.internal:1080" aria-label="Proxy URL">
+                </div>
+                <div class="col-sm-3">
+                  <input id="proxy-limit" class="form-control form-control-sm" placeholder="Speed limit" aria-label="Speed limit for this profile's downloads, e.g. 5M">
                 </div>
               </div>
               <div class="d-flex flex-wrap gap-3 align-items-center">

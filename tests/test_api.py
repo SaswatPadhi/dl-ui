@@ -454,6 +454,7 @@ def test_proxy_profiles_crud(client):
         "url": "socks5h://me:••••@host:1080",
         "color": "blue",  # the first color not in use
         "icon": "shield-lock",
+        "speed_limit": None,
     }
     assert "secret" not in client.get("/api/proxies").text
     second = {"name": "VPS", "url": "http://p.lan:3128", "icon": "cloud"}
@@ -498,7 +499,10 @@ def test_proxy_profiles_crud(client):
 def test_settings_default_proxy(client):
     assert client.put("/api/settings", json={"default_proxy": "nope"}).status_code == 422
     client.post("/api/proxies", json={"name": "A", "url": "http://p.lan:3128"})
-    assert client.put("/api/settings", json={"default_proxy": "a"}).json() == {"default_proxy": "a"}
+    assert client.put("/api/settings", json={"default_proxy": "a"}).json() == {
+        "default_proxy": "a",
+        "speed_limit": None,
+    }
 
 
 def test_state_and_resolve(client, settings):

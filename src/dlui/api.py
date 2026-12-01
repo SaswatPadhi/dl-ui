@@ -28,6 +28,7 @@ from dlui.proxies import (
     check_proxy,
     submitted_url,
 )
+from dlui.relay import parse_rate
 from dlui.services import Services
 from dlui.thumbs import thumb_id
 
@@ -78,6 +79,7 @@ class ProxyIn(BaseModel):
     url: str = Field(min_length=1, max_length=500)
     color: Literal[COLORS] | None = None  # None: the first color not in use
     icon: Literal[ICONS] = ICONS[0]
+    speed_limit: str | int | None = None  # shared by the profile's downloads: "5M"; none
     make_default: bool = False
 
 
@@ -91,7 +93,9 @@ class ProxyTestRequest(BaseModel):
 
 
 class SettingsIn(BaseModel):
-    default_proxy: str
+    default_proxy: str | None = None
+    # Shared by all downloads that have no profile's or own limit: "5M"; "" or null: none.
+    speed_limit: str | int | None = None
 
 
 class LoginRequest(BaseModel):
@@ -104,6 +108,14 @@ class TokenCreate(BaseModel):
 
 
 # --- helpers ---------------------------------------------------------------------
+
+
+def speed(value: str | int | None) -> int | None:
+    """A speed limit in bytes/s, from "5M", "500K" or a number."""
+    try:
+        return parse_rate(value)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
 
 
 def is_http_url(url: str) -> bool:
@@ -394,13 +406,15 @@ async def save_proxy(svc: Services, body: ProxyIn, saved: ProxyProfile | None = 
     url = submitted_url(body.url, saved and saved.url)
     used = {p.color for p in await svc.store.list_proxies()}
     color = body.color or next((c for c in COLORS if c not in used), COLORS[0])
-    profile = ProxyProfile(saved.id if saved else "", name, url, color, body.icon)
+    limit = speed(body.speed_limit)
+    profile = ProxyProfile(saved.id if saved else "", name, url, color, body.icon, limit)
     if saved:
         await svc.store.update_proxy(profile)
     else:
         profile = await svc.store.add_proxy(profile)
     if body.make_default:
         await svc.store.set_setting("default_proxy", profile.id)
+    await svc.manager.load_limits()
     await publish_proxies(svc)
     return profile.public()
 
@@ -428,6 +442,7 @@ async def delete_proxy(proxy_id: str, svc: Svc) -> None:
     await svc.store.delete_proxy(proxy_id)
     if await svc.store.get_setting("default_proxy") == proxy_id:
         await svc.store.set_setting("default_proxy", DIRECT_ID)
+    await svc.manager.load_limits()
     await publish_proxies(svc)
 
 
@@ -444,9 +459,18 @@ async def test_proxy(body: ProxyTestRequest, svc: Svc) -> dict[str, Any]:
 
 @router.put("/settings")
 async def update_settings(body: SettingsIn, svc: Svc) -> dict[str, Any]:
-    await svc.store.set_setting("default_proxy", await resolve_proxy_id(svc, body.default_proxy))
-    await publish_proxies(svc)
-    return {"default_proxy": await default_proxy_id(svc)}
+    """Change the settings given: the default profile, the overall speed limit."""
+    if body.default_proxy is not None:
+        proxy_id = await resolve_proxy_id(svc, body.default_proxy)
+        await svc.store.set_setting("default_proxy", proxy_id)
+        await publish_proxies(svc)
+    if "speed_limit" in body.model_fields_set:
+        await svc.store.set_setting("speed_limit", str(speed(body.speed_limit) or ""))
+        await svc.manager.load_limits()
+    return {
+        "default_proxy": await default_proxy_id(svc),
+        "speed_limit": svc.manager.limits.get("overall"),
+    }
 
 
 # --- authentication -----------------------------------------------------------------------

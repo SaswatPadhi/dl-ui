@@ -99,6 +99,15 @@ class GalleryDl(Downloader):
         ),
         OptionSpec("images_only", "Skip videos", "bool", False, advanced=True),
         OptionSpec(
+            "rate_limit",
+            "Max speed",
+            "text",
+            "",
+            advanced=True,
+            placeholder="e.g. 5M",
+            pattern=r"\d+(\.\d+)?[KMGkmg]?",
+        ),
+        OptionSpec(
             "archive",
             "Skip if downloaded before",
             "bool",
@@ -140,6 +149,8 @@ class GalleryDl(Downloader):
         argv += ["--Print", rf"prepare:\fE '[dlui] ' + {_KEY} + chr(10)"]  # the file it is on
         if options["archive"]:
             argv += ["--download-archive", str(ctx.config_dir / "archive" / "gallery-dl.sqlite3")]
+        if options["rate_limit"]:
+            argv += ["--limit-rate", options["rate_limit"]]
         conditions = ["extension not in exts_video"] if options["images_only"] else []
         if ctx.selection is not None:
             # In a config file: the chosen names can be longer than a command-line argument.

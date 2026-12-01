@@ -113,6 +113,7 @@ class ProxyProfile:
     url: str
     color: str = COLORS[0]
     icon: str = ICONS[0]
+    speed_limit: int | None = None  # bytes/s that the profile's downloads share
 
     @property
     def is_socks(self) -> bool:

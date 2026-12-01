@@ -2,13 +2,16 @@
 // tokens and installed tool versions.
 
 import { on, proxyBadge, state } from "./state.js";
-import { $, api, clock, esc, toast } from "./util.js";
+import { $, api, bytes, clock, esc, toast } from "./util.js";
 
 let editing = null; // id of the profile being edited, or null when adding
 
 /** Emoji flag for a two-letter country code, e.g. "DE". */
 const flag = (code) => (/^[A-Z]{2}$/i.test(code || "")
   ? String.fromCodePoint(...[...code.toUpperCase()].map((c) => 0x1f1a5 + c.charCodeAt(0))) : "");
+
+/** A speed limit as the fields take it: "5M", "500K"; "" for none. */
+const rate = (n) => (!n ? "" : n >= 1048576 ? `${+(n / 1048576).toFixed(2)}M` : `${+(n / 1024).toFixed(2)}K`);
 
 /** "320 ms", or "1.4 s". */
 const took = (s) => (s < 1 ? `${Math.max(1, Math.round(s * 1000))} ms` : `${s.toFixed(1)} s`);
@@ -54,7 +57,8 @@ function renderProxies() {
         <button type="button" class="btn btn-sm btn-outline-secondary" data-act="test">Test</button>
       </div>
       <div class="ms-4">
-        <div class="url text-body-secondary">${direct ? "No proxy" : esc(p.url)}</div>
+        <div class="url text-body-secondary">${direct ? "No proxy" : esc(p.url)}${
+          p.speed_limit ? ` <span class="text-nowrap">· at most ${bytes(p.speed_limit)}/s</span>` : ""}</div>
         <div class="proxy-test" data-result></div>
       </div>
     </div>`;
@@ -117,6 +121,7 @@ $("#proxy-list").addEventListener("click", async (ev) => {
     editing = id;
     $("#proxy-name").value = profile.name;
     $("#proxy-url").value = profile.url;
+    $("#proxy-limit").value = rate(profile.speed_limit);
     $("#proxy-default").checked = id === state.proxies.default;
     renderPickers(profile.color, profile.icon);
     $("#proxy-form-title").textContent = `Edit “${profile.name}”`;
@@ -142,6 +147,7 @@ $("#proxy-form").addEventListener("submit", async (ev) => {
     url: $("#proxy-url").value.trim(),
     color: $("[name=proxy-color]:checked")?.value,
     icon: $("[name=proxy-icon]:checked")?.value,
+    speed_limit: $("#proxy-limit").value.trim(),
     make_default: $("#proxy-default").checked,
   };
   if (!body.name || !body.url) {
@@ -169,6 +175,18 @@ $("#proxy-form-test").addEventListener("click", async () => {
 });
 
 $("#proxy-cancel-edit").addEventListener("click", resetForm);
+
+$("#limit-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  try {
+    const body = { speed_limit: $("#speed-limit").value.trim() };
+    const { speed_limit: limit } = await api("/settings", { method: "PUT", body });
+    $("#speed-limit").value = rate(limit);
+    toast(limit ? `Downloads share ${bytes(limit)}/s` : "No speed limit", "success");
+  } catch (e) {
+    toast(e.message);
+  }
+});
 
 // --- API tokens ------------------------------------------------------------------
 
@@ -252,6 +270,7 @@ $("#token-list").addEventListener("click", async (ev) => {
 });
 
 $("#settings-modal").addEventListener("show.bs.modal", async () => {
+  $("#speed-limit").value = rate(state.queue.speed_limit);
   renderProxies();
   if (!editing) renderPickers();
   renderTools();

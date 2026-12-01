@@ -23,6 +23,7 @@ from dlui.downloaders.matchers import site_label
 from dlui.errors import UserError
 from dlui.events import EventBus
 from dlui.proxies import DIRECT_ID, redact, scrubbed_env
+from dlui.relay import Limit, Relay, parse_rate
 from dlui.runner import run_process
 from dlui.store import (
     CANCELLED,
@@ -92,6 +93,8 @@ class JobManager:
         self._workers: list[asyncio.Task] = []
         self._space: asyncio.Task | None = None  # reports the free space
         self._turn = 0  # where round-robin proxies carry on
+        self.relay = Relay()  # meters downloads that share a speed limit
+        self.limits: dict[str, int] = {}  # bytes/s: "overall", and "proxy:<id>" per profile
         self._listings: dict[str, asyncio.Task] = {}  # by job: listing, then lookup
         self._looking_up: set[str] = set()  # jobs whose sizes are being looked up
         self._naming: dict[str, asyncio.Task] = {}  # by job: finding its title
@@ -113,6 +116,11 @@ class JobManager:
         self.paused = await self.store.get_setting("paused") == "1"
         if not self.paused:
             self._resumed.set()
+        await self.load_limits()
+        try:
+            await self.relay.start()
+        except OSError as exc:  # downloads then go by their own limits only
+            log.warning("no shared speed limits: %s", exc)
         self._workers = [
             asyncio.create_task(self._worker(), name=f"dlui-worker-{i}")
             for i in range(self.settings.max_concurrent)
@@ -142,6 +150,7 @@ class JobManager:
             for task in pending:
                 task.cancel()
             await asyncio.gather(*self._workers, return_exceptions=True)
+        await self.relay.stop()
 
     # --- queue state -----------------------------------------------------------
 
@@ -158,6 +167,7 @@ class JobManager:
             "slots": self.settings.max_concurrent,
             "free": free,  # bytes free in /downloads
             "total": total,
+            "speed_limit": self.limits.get("overall"),  # bytes/s that all downloads share
         }
 
     async def _report_space(self) -> None:
@@ -168,6 +178,29 @@ class JobManager:
                 free = state["free"]
                 self.bus.publish("queue", state)
             await asyncio.sleep(SPACE_INTERVAL)
+
+    async def load_limits(self) -> None:
+        """Read the speed limits that downloads share: overall, and per proxy profile.
+        Downloads going by them follow a change at once."""
+        limits = {f"proxy:{p.id}": p.speed_limit for p in await self.store.list_proxies()}
+        limits["overall"] = parse_rate(await self.store.get_setting("speed_limit"))
+        self.limits = {key: rate for key, rate in limits.items() if rate}
+        self.bus.publish("queue", self.queue_state())
+
+    def _metering(self, job: Job) -> Limit | None:
+        """The shared limit that a job's download goes by, the most specific first: its
+        profile's, else the overall one. None if it has a limit of its own (the tools
+        keep that themselves), or if no shared one applies to it as it starts."""
+        if job.options.get("rate_limit") or not self.relay.port:
+            return None
+        key = f"proxy:{job.proxy_id}"
+
+        def limit() -> tuple[str, int] | None:
+            if rate := self.limits.get(key):
+                return key, rate
+            return ("overall", self.limits["overall"]) if "overall" in self.limits else None
+
+        return limit if limit() else None
 
     async def pause_queue(self, reason: str | None = None) -> None:
         """Pause by hand, or for a storage problem (``reason``). Only the former is
@@ -536,8 +569,11 @@ class JobManager:
         self.bus.publish("job", self.job_api(job))
         self.bus.publish("queue", self.queue_state())
         returncode = None
+        metered = None
         try:
             downloader, ctx = await self._context(job)
+            if limit := self._metering(job):
+                ctx.proxy = metered = self.relay.route(ctx.proxy, limit)
             outcome, returncode = await self._download(job, active, downloader, ctx)
         except UserError as exc:  # e.g. the tool isn't installed
             outcome = Outcome(ok=False, error=str(exc), permanent=True)
@@ -548,6 +584,8 @@ class JobManager:
             outcome = Outcome(ok=False, error=f"Internal error: {exc}", permanent=True)
         finally:
             del self.active[job.id]
+            if metered:
+                self.relay.unroute(metered)
 
         self._apply_state(job, active.state)
         job.exit_code, job.error = returncode, None

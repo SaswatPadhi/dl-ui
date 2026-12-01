@@ -93,6 +93,12 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] An add form without labels on lines of their own, and job cards that read well on a phone
 - [x] Proxy tests show where the exit is, and stay still while they run
 
+### M9 · More control
+- [x] Grid pictures from the sites' own previews (videos too), shown whole
+- [x] A finished job's files can be seen without re-opening it
+- [x] Browsers to present downloads as; round robin over proxy profiles
+- [x] Speed limits: overall, per proxy profile, per download
+
 ## Ideas
 
 Nothing here is committed to yet.
@@ -140,4 +146,6 @@ Nothing here is committed to yet.
 - **2026-11-30 · Job names.** Jobs show their title, with the site as a quiet chip; a `[Site]` prefix to the title was easy to miss. The site comes from the tools' own names for the link, or the host's domain. The title is what the link is (a channel, playlist, gallery or file, not the file being downloaded), looked up while the job waits rather than showing the link.
 - **2026-11-30 · Pause All.** Holds running downloads too, rather than letting them finish: they go back in line with their partial files and carry on when the queue resumes, so the button does what it says. Jobs paused one by one stay paused.
 - **2026-11-30 · Labels.** Controls say what they are (*via*, *Quality* inside its box, *No cookies*) instead of having labels on lines of their own, which cost a phone screen several lines.
+- **2026-11-30 · Previews.** Grid pictures come from what sites already offer (smaller sizes at a file's URL, previews in gallery-dl's metadata); fetching the whole file is the last resort, for pictures only.
+- **2026-11-30 · Speed limits.** Overall and per-profile limits are shared by many downloads, which no tool can do: downloads under one go through a SOCKS5 relay inside dl-ui with a token bucket per limit, rather than per-tool limits divided up, which couldn't follow downloads as they start and finish. The most specific limit applies (download, then profile, then overall).
 - **2026-11-30 · Releases.** Versions start at 1.0. As for the other padhi-homelab images, `main` publishes `testing` and a tag `vX.Y` publishes `X.Y` and `latest`, on GHCR and Docker Hub. Releases are rebuilt daily when yt-dlp or gallery-dl change, so `latest` never falls behind the sites.

@@ -17,7 +17,7 @@ from dlui.proxies import DIRECT_ID, ProxyProfile, slugify
 QUEUED, PAUSED = "queued", "paused"
 COMPLETED, FAILED, CANCELLED = "completed", "failed", "cancelled"
 _JSON_FIELDS = ("options", "stats", "files", "listing")
-_PROXY_COLUMNS = "id, name, url, color, icon"
+_PROXY_COLUMNS = "id, name, url, color, icon, speed_limit"
 _ITEM_COLUMNS = "idx, key, name, size, duration, date, url, thumb, data, selected, done"
 
 
@@ -276,8 +276,8 @@ class Store:
             new_id = f"{base}-{n}"
         profile = replace(profile, id=new_id)
         await self.db.execute(
-            "INSERT INTO proxies (id, name, url, color, icon, created_at, updated_at)"
-            " VALUES (:id, :name, :url, :color, :icon, :now, :now)",
+            "INSERT INTO proxies (id, name, url, color, icon, speed_limit, created_at, updated_at)"
+            " VALUES (:id, :name, :url, :color, :icon, :speed_limit, :now, :now)",
             {**asdict(profile), "now": now()},
         )
         return profile
@@ -285,7 +285,7 @@ class Store:
     async def update_proxy(self, profile: ProxyProfile) -> None:
         await self.db.execute(
             "UPDATE proxies SET name = :name, url = :url, color = :color, icon = :icon,"
-            " updated_at = :now WHERE id = :id",
+            " speed_limit = :speed_limit, updated_at = :now WHERE id = :id",
             {**asdict(profile), "now": now()},
         )
 

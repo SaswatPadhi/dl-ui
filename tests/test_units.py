@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -26,6 +27,7 @@ from dlui.proxies import (
     scrubbed_env,
     submitted_url,
 )
+from dlui.relay import Bucket, parse_rate
 
 REG = default_registry()
 YT, GDL, CURL = REG.get("ytdlp"), REG.get("gallerydl"), REG.get("curl")
@@ -221,6 +223,36 @@ def test_tools_present_the_chosen_browser(tmp_path):
     custom = validate_options(CURL.options, {"user_agent": "Mine/1.0"})  # more specific
     assert flag(CURL.build_command("https://ex.com/a.zip", custom, c), "--user-agent") == "Mine/1.0"
     assert user_agent("") is None and user_agent("netscape") is None  # the tools' own
+
+
+def test_speed_limits_read_as_the_tools_do():
+    assert [parse_rate(v) for v in ("5M", "500k", "1.5G", "2048", 4096, "", None, "0")] == [
+        5 << 20,
+        500 << 10,
+        3 << 29,
+        2048,
+        4096,
+        None,
+        None,
+        None,
+    ]
+    for wrong in ("fast", "5 MB/s", "-1", -1):
+        with pytest.raises(ValueError):
+            parse_rate(wrong)
+
+
+async def test_a_bucket_is_shared():
+    """Two downloads taking from one bucket share its rate."""
+    bucket, rate, got = Bucket(), 400_000, [0, 0]
+
+    async def download(n: int) -> None:
+        while got[n] < 150_000:
+            got[n] += await bucket.take(65536, rate)
+
+    started = time.monotonic()
+    await asyncio.gather(download(0), download(1))
+    took = time.monotonic() - started  # 300 KB at 400 KB/s, less a quarter second's burst
+    assert 0.5 < took < 1.2 and abs(got[0] - got[1]) < 100_000
 
 
 def test_names_fit_file_systems(tmp_path):

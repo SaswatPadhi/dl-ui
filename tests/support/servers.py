@@ -14,6 +14,7 @@ binaries without network access:
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import functools
 import http.server
@@ -378,6 +379,60 @@ class Socks5Proxy(_Threaded):
         st = self.state
         auth = f"{st.username}:{st.password}@" if st.username is not None else ""
         return f"{scheme}://{auth}127.0.0.1:{self.port}"
+
+
+class _ConnectHandler(socketserver.StreamRequestHandler):
+    """An HTTP proxy's CONNECT tunnel, with Basic sign-in when the proxy has one."""
+
+    server: _Socks5Server  # the same state: fake hosts and credentials
+
+    def handle(self) -> None:
+        state = self.server.state
+        head = self.rfile.readline().decode().split()
+        headers = {}
+        while (line := self.rfile.readline().decode().strip()) and ":" in line:
+            name, _, value = line.partition(":")
+            headers[name.strip().lower()] = value.strip()
+        if len(head) < 2 or head[0] != "CONNECT":
+            self.wfile.write(b"HTTP/1.1 405 Method Not Allowed\r\n\r\n")
+            return
+        if state.username is not None:
+            token = base64.b64encode(f"{state.username}:{state.password}".encode()).decode()
+            if headers.get("proxy-authorization") != f"Basic {token}":
+                self.wfile.write(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n")
+                return
+        host, _, port = head[1].rpartition(":")
+        state.connections.append(("connect", host, int(port)))
+        try:
+            upstream = socket.create_connection(
+                (state.hosts.get(host, host), int(port)), timeout=10
+            )
+        except OSError:
+            self.wfile.write(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
+            return
+        self.wfile.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
+        self.wfile.flush()
+        with upstream:
+            thread = threading.Thread(target=_pipe, args=(upstream, self.request), daemon=True)
+            thread.start()
+            _pipe(self.request, upstream)
+            thread.join(30)
+
+
+class HttpProxy(_Threaded):
+    """HTTP proxy on 127.0.0.1 that tunnels with CONNECT, and resolves ``media.test``."""
+
+    def __init__(self, username: str | None = None, password: str | None = None) -> None:
+        self._server = _Socks5Server(("127.0.0.1", 0), _ConnectHandler)
+        hosts = dict.fromkeys((FAKE_HOST, "localhost"), "127.0.0.1")
+        self.state = self._server.state = _ProxyState(hosts, {}, username, password)
+        self.connections = self.state.connections
+        self.port = self._server.server_address[1]
+
+    def url(self) -> str:
+        st = self.state
+        auth = f"{st.username}:{st.password}@" if st.username is not None else ""
+        return f"http://{auth}127.0.0.1:{self.port}"
 
 
 @contextlib.contextmanager

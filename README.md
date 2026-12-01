@@ -20,6 +20,7 @@ A small, self-hosted web UI that queues downloads for [yt-dlp], [gallery-dl] and
   - **Test** shows the exit IP and its location.
   - **Round robin** spreads the pasted links over every profile in turn, with or without Direct.
   - Proxy environment variables are ignored, so the chosen profile always decides the route.
+- **Speed limits.** For all downloads together, per proxy profile, and per download; the most specific one applies. Shared limits apply at once to downloads under them.
 - **Browsers.** Downloads can present themselves as Chrome, Edge, Firefox or Samsung Browser on Windows, Linux or Android, instead of each tool's own user agent.
 - **Choose files.** Pick which files of a download to get, from a list or a grid of pictures, also while it runs: the videos of a playlist or channel, or the images of a gallery. Add downloads paused, pause them at any time, get one file next, and choose more files of finished downloads ([details](#choosing-files)).
 - **Automatic retries.** A failed download, including one whose connection broke off or stalled, is queued again after 1, 5 and 30 minutes and resumes where it stopped; **Retry now** skips the wait. Permanent errors, such as HTTP 404, a removed or private video, or an unsupported link, fail at once.
@@ -178,7 +179,7 @@ curl -H "Authorization: Bearer $DLUI_TOKEN" \
      https://example.com/dl-ui/api/jobs
 ```
 
-`tool` defaults to `auto`, and `proxy` to the default profile; `round-robin` (or `round-robin-proxied`, without Direct) spreads the links over the profiles. `agent` presents downloads as a browser (`GET /api/state` lists them). `options` are keyed by tool (`ytdlp`, `gallerydl`, `curl`), and `GET /api/tools` lists every option. Add `"paused": true` to add jobs paused; `POST /api/jobs/{id}/pause` and `/resume` pause (or re-open) and resume them. `POST /api/jobs/{id}/list` lists a job's files, `GET` or `PUT /api/jobs/{id}/items` reads or sets which ones to download (a finished job re-opens if that adds files), and `POST /api/jobs/{id}/items/{index}/now` has a running job get one next.
+`tool` defaults to `auto`, and `proxy` to the default profile; `round-robin` (or `round-robin-proxied`, without Direct) spreads the links over the profiles. `agent` presents downloads as a browser (`GET /api/state` lists them). `PUT /api/settings` with `{"speed_limit": "5M"}` limits all downloads together; profiles take a `speed_limit` too. `options` are keyed by tool (`ytdlp`, `gallerydl`, `curl`), and `GET /api/tools` lists every option. Add `"paused": true` to add jobs paused; `POST /api/jobs/{id}/pause` and `/resume` pause (or re-open) and resume them. `POST /api/jobs/{id}/list` lists a job's files, `GET` or `PUT /api/jobs/{id}/items` reads or sets which ones to download (a finished job re-opens if that adds files), and `POST /api/jobs/{id}/items/{index}/now` has a running job get one next.
 
 ## Development
 

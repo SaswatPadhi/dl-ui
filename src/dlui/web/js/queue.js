@@ -169,7 +169,8 @@ function renderTotals() {
   const running = [...state.jobs.values()].filter((job) => job.status === "running");
   if (running.length) {
     const speed = running.reduce((sum, job) => sum + (job.stats?.speed || 0), 0);
-    parts.push(`Overall speed: ${bytes(speed)}/s`);
+    const limit = state.queue.speed_limit ? ` (limit ${bytes(state.queue.speed_limit)}/s)` : "";
+    parts.push(`Overall speed: ${bytes(speed)}/s${limit}`);
   }
   $("#queue-totals").textContent = parts.join(" · ");
 }

@@ -26,7 +26,14 @@ from PIL import Image
 from dlui import proxies
 from dlui.app import create_app
 from tests.conftest import wait_job, wait_listed
-from tests.support.servers import FAKE_HOST, GEO, Socks5Proxy, make_payload, picture
+from tests.support.servers import (
+    FAKE_HOST,
+    GEO,
+    HttpProxy,
+    Socks5Proxy,
+    make_payload,
+    picture,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -113,6 +120,66 @@ def test_proxy_test_endpoint(client, file_server, socks_proxy, settings, monkeyp
     settings.proxy_test_url = file_server.url("/ip.txt", host=FAKE_HOST)
     bare = client.post("/api/proxies/test", json={"id": proxy_id}).json()
     assert (bare["ip"], bare["place"]) == (GEO["ip"], "Frankfurt am Main, Germany")
+
+
+def timed(client: TestClient, url: str, tool: str, proxy: str, **extra) -> tuple[float, str]:
+    """How long a download took, and its log."""
+    started = time.monotonic()
+    job = queue(client, url, tool, proxy=proxy, **extra)
+    done = wait_job(client, job["id"], timeout=60)
+    log = client.get(f"/api/jobs/{job['id']}/log").text
+    assert done["status"] == "completed", log
+    return time.monotonic() - started, log
+
+
+def test_speed_limits_and_their_precedence(client, file_server, socks_proxy):
+    """Overall, then per profile, then per download: the most specific wins. Shared
+    limits meter downloads through dl-ui's relay, which goes on through the profile."""
+    relay = f"127.0.0.1:{client.app.state.services.manager.relay.port}"
+    proxy_id = add_proxy(client, socks_proxy)
+
+    def url(name: str) -> str:
+        return file_server.url(f"/files/{name}.bin?size=300000", host=FAKE_HOST)
+
+    assert client.put("/api/settings", json={"speed_limit": "fast"}).status_code == 422
+    assert client.put("/api/settings", json={"speed_limit": "150K"}).json()["speed_limit"] == 153600
+    metered, log = timed(client, url("overall"), "curl", proxy_id)
+    assert metered > 1.2 and relay in log  # 300 KB at 150 KB/s, less a quarter second's burst
+    assert ("domain", FAKE_HOST, file_server.port) in socks_proxy.connections  # remote DNS still
+    profile = {"name": "Test", "url": socks_proxy.url("socks5h"), "speed_limit": "8M"}
+    assert client.put(f"/api/proxies/{proxy_id}", json=profile).json()["speed_limit"] == 8 << 20
+    took, log = timed(client, url("profile"), "curl", proxy_id)
+    assert metered - took > 1 and relay in log  # the same overhead, a far higher limit
+    own = {"curl": {"rate_limit": "100K"}}  # the tool keeps a download's own limit itself
+    took, log = timed(client, url("own"), "curl", proxy_id, options=own)
+    assert took > 2 and relay not in log
+
+
+@pytest.mark.parametrize("tool", ["ytdlp", "gallerydl", "curl"])
+def test_each_tool_through_the_relay(client, file_server, socks_proxy, tool):
+    relay = f"127.0.0.1:{client.app.state.services.manager.relay.port}"
+    client.put("/api/settings", json={"speed_limit": "50M"})
+    ext = {"curl": "bin", "ytdlp": "mp4", "gallerydl": "jpg"}[tool]
+    _, log = timed(client, file_server.url(f"/files/r.{ext}?size=20000"), tool, "direct")
+    assert relay in log
+    _, log = timed(
+        client,
+        file_server.url(f"/files/s.{ext}?size=20000", host=FAKE_HOST),
+        tool,
+        add_proxy(client, socks_proxy),
+    )
+    assert relay in log
+
+
+def test_relay_through_an_http_proxy(client, file_server):
+    with HttpProxy("bob", "pw") as http:
+        res = client.post(
+            "/api/proxies", json={"name": "HTTP", "url": http.url(), "speed_limit": "50M"}
+        )
+        url = file_server.url("/files/h.bin?size=50000", host=FAKE_HOST)
+        _, log = timed(client, url, "curl", res.json()["id"])
+        assert ("connect", FAKE_HOST, file_server.port) in http.connections
+        assert f"127.0.0.1:{client.app.state.services.manager.relay.port}" in log
 
 
 def test_curl_failure_reports_http_error(client, file_server):

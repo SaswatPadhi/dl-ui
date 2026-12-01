@@ -90,6 +90,7 @@
 .log-text { font-size: .75rem; white-space: pre-wrap; word-break: break-all; min-height: 40vh; background: var(--bs-tertiary-bg); }
 
 .proxy-row .url { font-size: .78rem; word-break: break-all; }
+.limit-form { max-width: 14rem; }
 .proxy-test { font-size: .75rem; }
 
 .token-value { font-size: .8rem; }
