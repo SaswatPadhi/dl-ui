@@ -30,7 +30,7 @@ from dlui.proxies import (
     check_proxy,
     submitted_url,
 )
-from dlui.relay import parse_rate
+from dlui.rates import parse_rate
 from dlui.services import Services
 from dlui.thumbs import thumb_id
 
@@ -98,8 +98,8 @@ class ProxyTestRequest(BaseModel):
 
 class SettingsIn(BaseModel):
     default_proxy: str | None = None
-    # Shared by the downloads that have no limit of their own: "5M"; "" or null: none. Moved
-    # from one speed to another, it moves the downloads' own limits in proportion.
+    # Each download's, unless it has a limit of its own: "5M"; "" or null: none. Moved from
+    # one speed to another, it moves the downloads' own limits in proportion.
     speed_limit: str | int | None = None
     max_active: AtOnce | None = None  # downloads at once
     # And per proxy profile, e.g. {"direct": 1}; null: as many as overall.
@@ -484,8 +484,8 @@ async def test_proxy(body: ProxyTestRequest, svc: Svc) -> dict[str, Any]:
 
 @router.put("/settings")
 async def update_settings(body: SettingsIn, svc: Svc) -> dict[str, Any]:
-    """Change the settings given: the default profile, the overall speed limit, and how
-    many downloads run at once (overall and per profile)."""
+    """Change the settings given: the default profile, the speed limit of each download,
+    and how many downloads run at once (overall and per profile)."""
     manager = svc.manager
     if body.default_proxy is not None:
         proxy_id = await resolve_proxy_id(svc, body.default_proxy)

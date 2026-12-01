@@ -14,10 +14,8 @@
 /* Only while sticky: on narrow screens .card is position: relative, and top would push it onto the queue. */
 @media (min-width: 992px) { .add-card { top: 1rem; z-index: 10; } }
 
-.urls { resize: vertical; font-size: .875rem; } /* as tall as the tool column (flex); scrolls */
+.urls { resize: vertical; font-size: .75rem; } /* as tall as the tool column (flex); scrolls */
 #detected:empty, #tool-options:empty { display: none; }
-.paste-btn { position: absolute; top: .15rem; right: .25rem; }
-.urls:has(~ .paste-btn:not(.d-none)) { padding-right: 1.9rem; } /* lines wrap before it */
 
 /* Tool options carry their label inside the box, like the proxy picker. */
 .opt.input-group { width: auto; flex: 0 1 auto; }
@@ -71,7 +69,7 @@
    of their own. Lines that never wrap or go away, so that nothing below moves. */
 .queue-col { container-type: inline-size; }
 .queue-info > div { min-height: 1.5em; }
-@container (min-width: 44rem) {
+@container (min-width: 32rem) {
   .queue-info { display: flex; justify-content: space-between; column-gap: 1rem; }
   #queue-totals { flex-shrink: 0; }
 }
@@ -114,6 +112,9 @@
 .files-copy { display: flex; align-items: baseline; gap: .5rem; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
 .modal-footer .form-check { min-height: 0; margin: 0; } /* labels level with the buttons' text */
 @media (max-width: 575.98px) { .files-show, #files-save { flex-basis: 100%; } }
+/* The order's way: one big chevron, up for increasing, down for decreasing. */
+#files-sort .bi { font-size: 1.15em; -webkit-text-stroke: .06em; }
+#files-sort .btn:not(.active, :hover) .bi { color: var(--bs-emphasis-color); }
 #files-sort > :not(:has(~ :not([hidden]))) { /* keys no file has are hidden: the last one shown ends the group */
   border-top-right-radius: var(--bs-btn-border-radius); border-bottom-right-radius: var(--bs-btn-border-radius); }
 @media (max-width: 991.98px) { #files-sort { flex-basis: 100%; } #files-sort .btn { padding-inline: .25rem; } } /* filling a row */
@@ -139,7 +140,18 @@
 .file-tile .name { margin-top: .25rem; font-size: .8rem; }
 .file-tile .meta { font-size: .7rem; min-height: 1.1em; }
 
-.log-text { font-size: .75rem; white-space: pre-wrap; word-break: break-all; min-height: 40vh; background: var(--bs-tertiary-bg); }
+/* The log: each run (what, when, the tool and its way) folds away. A heading's wrapped line goes
+   under its text, not its triangle, and so does the run's output. */
+.log-text { font-size: .75rem; min-height: 40vh; }
+#log-modal .modal-body { background: var(--bs-tertiary-bg); } /* all of it, on a phone too */
+.log-text pre { margin: 0; font-size: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.log-text summary { font-weight: 600; cursor: pointer; list-style-position: outside; margin-left: 1.1em; }
+.log-text details > pre { padding: .25rem 0 .5rem 1.1em; }
+/* In command lines: the tool, its proxy and the link; and a run that failed */
+.log-tool { color: var(--bs-primary-text-emphasis); font-weight: 600; }
+.log-proxy { color: var(--bs-warning-text-emphasis); }
+.log-url { color: var(--bs-success-text-emphasis); }
+.log-failed { color: var(--bs-danger-text-emphasis); }
 
 /* Settings' lists: rows padded .5rem all round, like the form under the profiles. */
 #settings-modal .list-group { --bs-list-group-item-padding-x: .5rem; }

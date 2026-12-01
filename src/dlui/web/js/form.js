@@ -267,22 +267,6 @@ $("#tool-options").addEventListener("input", (ev) => {
   remember();
 });
 
-if (window.isSecureContext && navigator.clipboard?.readText) {
-  $("#paste-btn").classList.remove("d-none");
-  $("#paste-btn").addEventListener("click", async () => {
-    try {
-      const text = (await navigator.clipboard.readText()).trim();
-      if (!text) return;
-      const box = $("#urls");
-      box.value = box.value.trim() ? `${box.value.trim()}\n${text}` : text;
-      box.scrollTop = box.scrollHeight; // the links just pasted
-      detect();
-    } catch (e) {
-      toast(`Couldn't read the clipboard: ${e.message}`, "secondary");
-    }
-  });
-}
-
 on("tools", () => {
   initValues();
   renderToolPicker();

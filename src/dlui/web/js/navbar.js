@@ -1,5 +1,5 @@
-// The navbar's controls: the overall speed limit, as a slider from 100 KB/s to no limit,
-// and how many downloads run at once.
+// The navbar's controls: the speed limit of each download, as a slider from 100 KB/s to no
+// limit, and how many downloads run at once.
 
 import { atOnce, on, state } from "./state.js";
 import { $, api, speed, toast } from "./util.js";

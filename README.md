@@ -39,14 +39,14 @@ Start it with `docker compose up -d`, open `http://<host>:8080`, and sign in as 
 - **Automatic tool selection.** Files go to curl, video sites to yt-dlp, galleries to gallery-dl; override it any time.
 - **Proxy profiles.** Send each download through a saved SOCKS or HTTP proxy, see where it exits, or spread links over them all.
 - **No leaks between profiles.** Everything a download sends goes through its own profile, and profiles share no cookies or caches ([details](#proxy-profiles)).
-- **Speed limit.** One slider for all downloads together, applied at once.
+- **Speed limit.** One slider, for each download: the tools keep it, and a running download takes a new one at once if it can resume.
 - **Downloads at once.** Set how many run together, overall and per profile.
 - **Browsers.** Downloads can pass as Chrome, Edge, Firefox or Samsung Browser.
 - **Choose files.** Pick the videos of a playlist or the pictures of a gallery, even mid-download ([details](#choosing-files)).
 - **Automatic retries.** Dropped or stalled downloads retry by themselves and resume where they stopped.
 - **Removed files.** Files a site no longer has are skipped, not fatal.
 - **Few taps.** Sensible defaults, advanced options a tap away, last choices remembered.
-- **Live queue.** Progress, speed and ETA as they happen; pause, cancel, retry or read logs in place.
+- **Live queue.** Progress, speed and ETA as they happen, and what a download does as it starts; pause, cancel, retry or read logs in place.
 - **Durable.** Survives restarts and crashes, and pauses itself when the disk runs low.
 - **Secure by default.** Sign-in, revocable API tokens, CSRF protection, fully local pages, no root.
 - **Extensible.** A downloader is a single Python class.
@@ -140,7 +140,7 @@ Add profiles under **Settings** (the gear icon), each with a color and an icon, 
 
 A download never goes another way than its profile's:
 
-- **Everything it sends.** Listing its files, looking up their sizes and its title, fetching their pictures and downloading them all go through its profile, also under a speed limit. With `socks5h`, host names are only ever resolved by the proxy.
+- **Everything it sends.** Listing its files, looking up their sizes and its title, fetching their pictures and downloading them all go through its profile. With `socks5h`, host names are only ever resolved by the proxy.
 - **Whatever else is set.** Proxy environment variables and proxies in the tools' own config files (`/config/curl/curlrc`, `/config/yt-dlp/config`, `/config/gallery-dl/config.json`) are overridden.
 - **Never Direct by mistake.** A profile in use, or the default one, can't be deleted (make another one the default first), and a download whose profile is gone fails rather than go Direct. Retried through another profile, nothing more goes the old way; when a profile's address changes, its downloads move to the new one at once, and resume.
 - **Nothing that ties profiles together.** The tools keep what sites hand out, such as guest tokens and the cookies they set: each profile keeps its own, under `/config/cache/profiles`, starting over when its address changes. Your cookies files stay as they are; replace one, and every profile starts over from it. (A login set up with gallery-dl's `oauth:` commands would stay in one cache: put its token in `/config/gallery-dl/config.json` instead.)
@@ -150,7 +150,7 @@ A download never goes another way than its profile's:
 - **A proxy on the Docker host.** Add `extra_hosts: ["host.docker.internal:host-gateway"]` to the service and use `socks5h://host.docker.internal:1080`.
   - The proxy must listen on the Docker bridge, e.g. `ssh -N -D 172.17.0.1:1080 user@server`.
   - A proxy that listens only on `127.0.0.1` isn't reachable from the container. In that case, run the container with `network_mode: host` and use `socks5h://127.0.0.1:1080`.
-- **Live streams need an `http://` profile, or Direct.** yt-dlp hands them (and RTMP streams) to FFmpeg, which can't use SOCKS or `https://` proxies and would connect directly. Through any other profile, or any profile under a speed limit, dl-ui stops FFmpeg: the download fails rather than leak. Other HLS and DASH downloads stay on yt-dlp's own downloader, which keeps to the profile.
+- **Live streams need an `http://` profile, or Direct.** yt-dlp hands them (and RTMP streams) to FFmpeg, which can't use SOCKS or `https://` proxies and would connect directly. Through any other profile, dl-ui stops FFmpeg: the download fails rather than leak. Other HLS and DASH downloads stay on yt-dlp's own downloader, which keeps to the profile.
 
 ## Choosing files
 
@@ -169,7 +169,7 @@ A download never goes another way than its profile's:
 - **Downloaded files** are marked and can't be deselected; **Show: Completed** hides or shows them, for every job. gallery-dl also recognizes files that are in the downloads folder already.
 - **Unavailable files**, which the site no longer has, are grayed out with why (*404 Not Found*, *Video unavailable*) and can't be chosen; **Show: Unavailable** hides or shows them.
 - **More files later.** A finished job shows its files as it is; choosing files it doesn't have re-opens it, paused, to resume when you like.
-- **curl** downloads are single files: they can be paused and resumed, but have nothing to choose. A ⚠ under the status icon marks one that can't resume (its server can't send part of a file, or names it): paused, it starts over.
+- **curl** downloads are single files: they can be paused and resumed, but have nothing to choose. A ⚠ under the status icon marks one that can't resume (its server can't send part of a file, or names it): paused, it starts over, and a file the server names keeps what it had as `<name>.partial.<time>`.
 
 ## API
 
@@ -182,7 +182,7 @@ curl -H "Authorization: Bearer $DLUI_TOKEN" \
      https://example.com/dl-ui/api/jobs
 ```
 
-`tool` defaults to `auto`, and `proxy` to the default profile; `round-robin` (or `round-robin-proxied`, without Direct) spreads the links over the profiles. `agent` presents downloads as a browser (`GET /api/state` lists them), or as one `random`ly. `PUT /api/settings` takes `speed_limit` (`"5M"` for all downloads together; moving it moves the downloads' own limits in proportion), `max_active` (downloads at once) and `profile_max_active` (`{"direct": 1}`). `options` are keyed by tool (`ytdlp`, `gallerydl`, `curl`), and `GET /api/tools` lists every option. New jobs go on top of the queue, and `POST /api/jobs/sort` sorts it. Add `"paused": true` to add jobs paused; `POST /api/jobs/{id}/pause` and `/resume` pause (or re-open) and resume them. `POST /api/jobs/{id}/list` lists a job's files, `GET` or `PUT /api/jobs/{id}/items` reads or sets which ones to download (a finished job re-opens if that adds files), and `POST /api/jobs/{id}/items/{index}/now` has a running job get one next.
+`tool` defaults to `auto`, and `proxy` to the default profile; `round-robin` (or `round-robin-proxied`, without Direct) spreads the links over the profiles. `agent` presents downloads as a browser (`GET /api/state` lists them), or as one `random`ly. `PUT /api/settings` takes `speed_limit` (`"5M"` for each download; moving it moves the downloads' own limits in proportion), `max_active` (downloads at once) and `profile_max_active` (`{"direct": 1}`). `options` are keyed by tool (`ytdlp`, `gallerydl`, `curl`), and `GET /api/tools` lists every option. New jobs go on top of the queue, and `POST /api/jobs/sort` sorts it. Add `"paused": true` to add jobs paused; `POST /api/jobs/{id}/pause` and `/resume` pause (or re-open) and resume them. `POST /api/jobs/{id}/list` lists a job's files, `GET` or `PUT /api/jobs/{id}/items` reads or sets which ones to download (a finished job re-opens if that adds files), and `POST /api/jobs/{id}/items/{index}/now` has a running job get one next.
 
 ## Development
 

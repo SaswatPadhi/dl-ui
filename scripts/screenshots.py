@@ -190,7 +190,7 @@ async def seed(settings: Settings, proxy_port: int) -> None:
     vps = "socks5h://alice:secret@vps.example.net:1080"
     await store.add_proxy(ProxyProfile("", "VPS (Frankfurt)", vps, "violet", "cloud"))
     await store.set_setting("default_proxy", "home-ssh")
-    await store.set_setting("speed_limit", str(20 << 20))  # 20 MB/s for all downloads
+    await store.set_setting("speed_limit", str(20 << 20))  # 20 MB/s for each download
     await store.set_setting("profile_max_active", json.dumps({"vps-frankfurt": 1}))
     for job in HISTORY:
         await store.add_job(job)

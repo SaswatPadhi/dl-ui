@@ -643,15 +643,15 @@ def test_files_that_are_gone(client):
     assert wait_job(client, job["id"])["status"] == "failed"
 
 
-def test_a_new_speed_limit_applies_from_the_next_file(client):
-    """A download that started without a limit starts over, through the relay, as it moves
-    on to its next file; one with a limit follows it as it goes."""
+def test_a_new_speed_limit_restarts_running_downloads(client):
+    """The tools keep speed limits as they start: a running download that can resume
+    starts over to take a new one, once."""
     job = add(client, files="a,b,c", delay="0.4")
     wait_until(lambda: client.get(f"/api/jobs/{job['id']}").json()["stats"].get("downloading"))
     client.put("/api/settings", json={"speed_limit": "50M"})
     assert wait_job(client, job["id"])["status"] == "completed"
     log = client.get(f"/api/jobs/{job['id']}/log").text
-    assert (log.count("=== attempt"), log.count("· speed limited")) == (2, 1)
+    assert (log.count("=== attempt"), log.count("· at most 50MB/s")) == (2, 1)
 
 
 def test_proxy_profiles_crud(client):

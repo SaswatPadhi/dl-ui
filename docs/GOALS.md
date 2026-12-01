@@ -110,7 +110,10 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] A plainer file picker: sort buttons, **Save** with the chosen count, *Show:* with counts, and a title that copies the link
 
 ### M10 · Next (1.3)
-- [x] curl downloads that can't resume say so (⚠ under the status icon), and pausing starts them over rather than fail
+- [x] curl downloads that can't resume say so (⚠ under the status icon), and pausing starts them over rather than fail; a file the server names keeps what it had as `<name>.partial.<time>`
+- [x] Speed limits kept by the tools, for each download: no relay, which made downloads crawl to start or fail
+- [x] What a starting yt-dlp download does (extracting, solving YouTube's challenge) shown on its card
+- [x] "on" before the proxy picker; free space beside the counts on tablets; a smaller links box without a paste button; one chevron per sort button; a log whose runs fold away, with the tool, proxy and link in color
 
 ## Ideas
 
@@ -160,7 +163,7 @@ Nothing here is committed to yet.
 - **2026-11-30 · Pause All.** Holds running downloads too, rather than letting them finish: they go back in line with their partial files and carry on when the queue resumes, so the button does what it says. Jobs paused one by one stay paused.
 - **2026-11-30 · Labels.** Controls say what they are (*via*, *Quality* inside its box, *No cookies*) instead of having labels on lines of their own, which cost a phone screen several lines.
 - **2026-11-30 · Previews.** Grid pictures come from what sites already offer (smaller sizes at a file's URL, previews in gallery-dl's metadata); fetching the whole file is the last resort, for pictures only.
-- **2026-11-30 · Speed limits.** The overall limit is shared by many downloads, which no tool can do: downloads under it go through a SOCKS5 relay inside dl-ui with a token bucket, rather than per-tool limits divided up, which couldn't follow downloads as they start and finish. A download's own limit applies instead, kept by the relay too, so that it can move with the overall one in proportion, at once. Per-profile limits were dropped: a profile's downloads at once does that job more simply.
+- **2026-11-30 · Speed limits.** (Replaced on 2026-12-01, below.) The overall limit is shared by many downloads, which no tool can do: downloads under it go through a SOCKS5 relay inside dl-ui with a token bucket, rather than per-tool limits divided up, which couldn't follow downloads as they start and finish. A download's own limit applies instead, kept by the relay too, so that it can move with the overall one in proportion, at once. Per-profile limits were dropped: a profile's downloads at once does that job more simply.
 - **2026-11-30 · Downloads at once.** A setting in the UI rather than an environment variable, so that it can change while dl-ui runs, overall and per proxy profile. A dispatcher starts jobs as slots free up, instead of a fixed pool of workers.
 - **2026-11-30 · Gone files.** A file that a gallery or playlist no longer has fails on its own, without failing the rest, and isn't tried again: told by what the tools report for it (404 or 410, a site's placeholder, a removed or private video). A retry by hand tries again, since some of these are only for a while.
 - **2026-11-30 · Finished jobs.** Their cards no longer show where the files went: that line made them taller than the other cards and set their buttons off-center. The log says where each file went, and the file picker lists a playlist's or gallery's files.
@@ -168,3 +171,4 @@ Nothing here is committed to yet.
 - **2026-12-01 · Queue order.** Jobs stay where they are: new ones go on top, and only **Sort** moves them, instead of the queue reordering itself by status, which made jobs jump around (a paused one added under the others). The server keeps the order, so that every device shows the same.
 - **2026-12-01 · Fully local pages.** The API docs use dl-ui's own copy of Swagger UI, not FastAPI's default from a CDN, so they work offline and tell no other site about dl-ui. A Content-Security-Policy (`default-src 'self'`) has browsers refuse anything else, whatever a script tries; pages have no inline scripts, so it needs no exceptions for them.
 - **2026-11-30 · Releases.** Versions start at 1.0. As for the other padhi-homelab images, `main` publishes `testing` and a tag `vX.Y` publishes `X.Y` and `latest`, on GHCR and Docker Hub. Releases are rebuilt daily when yt-dlp or gallery-dl change, so `latest` never falls behind the sites.
+- **2026-12-01 · Speed limits, kept by the tools.** The relay made every request of a limited download wait its turn, pages and API requests too, so downloads crawled to start, or failed. Now each tool keeps the limit itself (`--limit-rate`), for each download rather than all together, and only for files. A running download takes a new limit by starting over, if it can resume.

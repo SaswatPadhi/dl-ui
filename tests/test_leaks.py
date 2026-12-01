@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import json
 import shutil
-import socket
 import subprocess
 import time
 from collections.abc import Callable, Iterator
@@ -287,18 +286,11 @@ def test_every_request_goes_through_its_own_profile(client, settings, file_serve
 
 
 @pytest.mark.integration
-def test_speed_limited_runs_keep_their_profiles(client, file_server, proxies, netlog, monkeypatch):
-    """Under a speed limit, downloads go through dl-ui's relay, which goes on through each
-    one's own profile, and passes host names on unresolved."""
+def test_speed_limited_runs_keep_their_profiles(client, file_server, proxies, netlog):
+    """Under a speed limit, which the tools keep, downloads go through their own profiles
+    as ever."""
     a, b = proxies
     alpha, bravo = add_proxy(client, "Alpha", a.url()), add_proxy(client, "Bravo", b.url())
-    resolved = []  # here, in dl-ui: by the relay
-    resolve = socket.getaddrinfo
-    monkeypatch.setattr(
-        socket,
-        "getaddrinfo",
-        lambda host, *args, **kw: resolved.append(host) or resolve(host, *args, **kw),
-    )
     client.put("/api/settings", json={"speed_limit": "50M", "max_active": 4})
     own = {"ytdlp": {"embed": False, "rate_limit": "20M"}}
     jobs = [
@@ -317,16 +309,13 @@ def test_speed_limited_runs_keep_their_profiles(client, file_server, proxies, ne
     ]
     for job in jobs:
         assert wait_job(client, job["id"], timeout=90)["status"] == "completed", log(client, job)
-        assert "speed limited" in log(client, job)
+        assert "--limit-rate" in log(client, job)
     assert through(a) == {("domain", "a.test")}
     assert through(b) == {("domain", "b.test")}
-    relay = client.app.state.services.manager.relay.port
     events = netlog()
-    assert {(e["host"], e["port"]) for e in events if e["event"] == "connect"} == {
-        ("127.0.0.1", relay)
-    }
-    assert not {e["host"] for e in events if e["event"] == "resolve"} & set(HOSTS)
-    assert not set(resolved) & set(HOSTS)
+    assert events and not {e["host"] for e in events if e["event"] == "resolve"} & set(HOSTS)
+    reached = {(e["host"], e["port"]) for e in events if e["event"] == "connect"}
+    assert reached <= {("127.0.0.1", port) for port in (a.port, b.port, file_server.port)}
 
 
 @pytest.mark.integration
@@ -460,17 +449,18 @@ def live(tmp_path) -> Iterator[LiveServer]:
 @pytest.mark.integration
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs FFmpeg")
 @pytest.mark.parametrize(
-    ("way", "metered"), [("socks5h", False), ("http", False), ("http", True), ("direct", True)]
+    ("way", "limited"), [("socks5h", False), ("http", False), ("http", True), ("direct", True)]
 )
-def test_ffmpeg_never_goes_around_a_profile(client, live, way, metered):
+def test_ffmpeg_never_goes_around_a_profile(client, live, way, limited):
     """yt-dlp hands live streams to FFmpeg, which only goes through http:// proxies (and
-    connects directly otherwise): through any other profile, or the relay, it stops."""
+    connects directly otherwise): through any other profile, it stops. A speed limit
+    changes nothing."""
     ports = {80: live.port}
     with (
         Socks5Proxy(hosts=HOSTS, ports=ports) as socks,
         HttpProxy(hosts=HOSTS, ports=ports) as http,
     ):
-        if metered:
+        if limited:
             client.put("/api/settings", json={"speed_limit": "50M"})
         url = {"socks5h": socks.url(), "http": http.url()}.get(way)
         proxy = add_proxy(client, way, url) if url else "direct"
@@ -478,14 +468,14 @@ def test_ffmpeg_never_goes_around_a_profile(client, live, way, metered):
         job = queue(client, f"http://{host}/live.m3u8", "ytdlp", proxy)
         done, text = wait_job(client, job["id"], timeout=60), log(client, job)
         parts = [path for path in live.requests if path.endswith(".ts")]
-        if url and (way == "socks5h" or metered):
+        if way == "socks5h":
             assert done["status"] == "failed"
             assert "dl-ui: FFmpeg would fetch http://a.test around the proxy profile" in text
             assert parts == []
         else:
             assert done["status"] == "completed", text
             assert parts  # FFmpeg's
-        if way == "http" and not metered:
+        if way == "http":
             assert ("get", "a.test", 80) in http.connections  # FFmpeg's, through it
         if way != "socks5h":
             assert socks.connections == []

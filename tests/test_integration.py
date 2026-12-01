@@ -23,13 +23,12 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from dlui import proxies, relay
+from dlui import proxies
 from dlui.app import create_app
 from tests.conftest import wait_job, wait_listed
 from tests.support.servers import (
     FAKE_HOST,
     GEO,
-    HttpProxy,
     Socks5Proxy,
     make_payload,
     picture,
@@ -122,6 +121,13 @@ def test_proxy_test_endpoint(client, file_server, socks_proxy, settings, monkeyp
     assert (bare["ip"], bare["place"]) == (GEO["ip"], "Frankfurt am Main, Germany")
 
 
+def flag(log: str, name: str) -> str | None:
+    """The value after ``name`` on the command line of a job's first run, in its log."""
+    runs = log.split("=== attempt")[1:2]
+    words = runs[0].split("\n$ ", 1)[1].split("\n", 1)[0].split() if runs else []
+    return words[words.index(name) + 1] if name in words else None
+
+
 def timed(client: TestClient, url: str, tool: str, proxy: str, **extra) -> tuple[float, str]:
     """How long a download took, and its log."""
     started = time.monotonic()
@@ -133,24 +139,23 @@ def timed(client: TestClient, url: str, tool: str, proxy: str, **extra) -> tuple
 
 
 def test_speed_limits(client, file_server, socks_proxy):
-    """The overall limit, shared by downloads without a limit of their own, and a download's
-    own limit, which moves with the overall one. dl-ui's relay keeps both, going on through
-    the job's profile."""
-    relay = f"127.0.0.1:{client.app.state.services.manager.relay.port}"
+    """Each download keeps the speed limit (its own, else the overall one) with its tool's
+    own option, through its profile. A running download takes a new one as it starts
+    over, if it can resume; one that can't keeps its speed."""
     proxy_id = add_proxy(client, socks_proxy)
 
-    def url(name: str, size: int = 300_000) -> str:
-        return file_server.url(f"/files/{name}.bin?size={size}", host=FAKE_HOST)
+    def url(name: str, size: int = 300_000, more: str = "") -> str:
+        return file_server.url(f"/files/{name}.bin?size={size}{more}", host=FAKE_HOST)
 
     assert client.put("/api/settings", json={"speed_limit": "fast"}).status_code == 422
     assert client.put("/api/settings", json={"speed_limit": "150K"}).json()["speed_limit"] == 153600
-    metered, log = timed(client, url("overall"), "curl", proxy_id)
-    assert metered > 1.2 and relay in log  # 300 KB at 150 KB/s, less a quarter second's burst
-    assert "· speed limited" in log
+    limited, log = timed(client, url("overall", 450_000), "curl", proxy_id)
+    assert limited > 2 and flag(log, "--limit-rate") == "153600"  # 450 KB at 150 KB/s
+    assert "· at most 150KB/s" in log
     assert ("domain", FAKE_HOST, file_server.port) in socks_proxy.connections  # remote DNS still
     own = {"curl": {"rate_limit": "8M"}}  # a download's own limit applies instead
     took, log = timed(client, url("own"), "curl", proxy_id, options=own)
-    assert metered - took > 1 and relay in log and "--limit-rate" not in log  # the relay's
+    assert limited - took > 1 and flag(log, "--limit-rate") == str(8 << 20)
 
     # Moved from one speed to another, the overall limit moves the own limits in proportion:
     # 100K at 150K is 200K at 300K. Through no limit and back, they stay as they are.
@@ -161,68 +166,38 @@ def test_speed_limits(client, file_server, socks_proxy):
         client.put("/api/settings", json={"speed_limit": limit})
     assert client.get(f"/api/jobs/{job['id']}").json()["options"]["rate_limit"] == "200K"
     client.post("/api/queue/resume")
-    started = time.monotonic()
     assert wait_job(client, job["id"])["status"] == "completed"
-    assert time.monotonic() - started > 1.1  # 300 KB at 200 KB/s
+    assert flag(client.get(f"/api/jobs/{job['id']}/log").text, "--limit-rate") == str(200 << 10)
 
-    # A running download follows at once: 1 MB at 100 KB/s, then 100 times as fast.
+    # A running download takes a new limit at once, resuming: 1 MB at 100 KB/s, then 10 MB/s.
     job = queue(client, url("faster", 1_000_000), "curl", proxy_id, options=slow)
     started = time.monotonic()
     wait_job(client, job["id"], until=("running",))
-    time.sleep(1)
+    time.sleep(1.5)  # its server is found to send parts of files
     client.put("/api/settings", json={"speed_limit": "100M"})  # from 1M: 100K becomes 10M
     assert wait_job(client, job["id"])["status"] == "completed"
     assert time.monotonic() - started < 5
+    log = client.get(f"/api/jobs/{job['id']}/log").text
+    commands = [line for line in log.splitlines() if line.startswith("$ ")]
+    assert len(commands) == 2 and " -C - " in commands[1]  # resumed
+    # One that can't resume keeps its speed, rather than start over
+    job = queue(client, url("whole", 400_000, "&noranges=1"), "curl", proxy_id, options=slow)
+    wait_job(client, job["id"], until=("running",))
+    time.sleep(1.5)
+    client.put("/api/settings", json={"speed_limit": "1M"})
+    assert wait_job(client, job["id"])["status"] == "completed"
+    assert client.get(f"/api/jobs/{job['id']}/log").text.count("$ ") == 1
 
 
-@pytest.mark.parametrize("tool", ["ytdlp", "gallerydl", "curl"])
-def test_each_tool_through_the_relay(client, file_server, socks_proxy, tool):
-    relay = f"127.0.0.1:{client.app.state.services.manager.relay.port}"
+def test_each_tool_keeps_its_speed_limit(client, file_server):
+    """Given in bytes per second: curl can't read "1.5M", and yt-dlp turns "0" down."""
     client.put("/api/settings", json={"speed_limit": "50M"})
-    ext = {"curl": "bin", "ytdlp": "mp4", "gallerydl": "jpg"}[tool]
-    _, log = timed(client, file_server.url(f"/files/r.{ext}?size=20000"), tool, "direct")
-    assert relay in log
-    _, log = timed(
-        client,
-        file_server.url(f"/files/s.{ext}?size=20000", host=FAKE_HOST),
-        tool,
-        add_proxy(client, socks_proxy),
-    )
-    assert relay in log
-
-
-def test_own_speed_limits_without_the_relay(settings, registry, file_server, monkeypatch):
-    """If the relay can't start, each tool keeps a download's own limit itself, given in
-    bytes per second (curl can't read "1.5M", and yt-dlp turns "0" down)."""
-
-    async def no_relay(self: relay.Relay) -> None:
-        raise OSError("no port for the relay")
-
-    monkeypatch.setattr(relay.Relay, "start", no_relay)
-    with TestClient(create_app(settings, registry)) as c:
-        for tool, ext, limit in (
-            ("curl", "bin", "1.5M"),
-            ("ytdlp", "mp4", "0"),
-            ("gallerydl", "jpg", "409.6K"),
-        ):
-            options = {tool: {"rate_limit": limit} | ({"embed": False} if tool == "ytdlp" else {})}
-            job = queue(
-                c, file_server.url(f"/files/own-{tool}.{ext}?size=20000"), tool, options=options
-            )
-            done = wait_job(c, job["id"], timeout=60)
-            log = c.get(f"/api/jobs/{job['id']}/log").text
-            assert done["status"] == "completed", log
-            assert "speed limited" not in log  # the tool's own doing
-
-
-def test_relay_through_an_http_proxy(client, file_server):
-    with HttpProxy("bob", "pw") as http:
-        client.put("/api/settings", json={"speed_limit": "50M"})
-        res = client.post("/api/proxies", json={"name": "HTTP", "url": http.url()})
-        url = file_server.url("/files/h.bin?size=50000", host=FAKE_HOST)
-        _, log = timed(client, url, "curl", res.json()["id"])
-        assert ("connect", FAKE_HOST, file_server.port) in http.connections
-        assert f"127.0.0.1:{client.app.state.services.manager.relay.port}" in log
+    tools = (("curl", "bin", "1.5M"), ("ytdlp", "mp4", "0"), ("gallerydl", "jpg", ""))
+    for tool, ext, limit in tools:
+        options = {tool: {"rate_limit": limit} | ({"embed": False} if tool == "ytdlp" else {})}
+        url = file_server.url(f"/files/own-{tool}.{ext}?size=20000")
+        _, log = timed(client, url, tool, "direct", options=options)
+        assert flag(log, "--limit-rate") == str({"1.5M": 3 << 19}.get(limit, 50 << 20)), log
 
 
 def test_curl_failure_reports_http_error(client, file_server):
@@ -286,6 +261,25 @@ def test_a_download_that_cant_resume_starts_over(client, file_server, settings):
     # A name that the server gives can't resume either, which is known up front
     named = queue(client, file_server.url("/cd/served?size=1000"), "curl", paused=True)
     assert named["resumable"] is False
+
+
+def test_a_file_the_server_names_starts_over_under_its_name(client, file_server, settings):
+    """curl can't resume a file that the server names (-J): paused, it starts over under the
+    same name, and what it had keeps one of its own, name.partial.<time>."""
+    job = queue(client, file_server.url("/cd/big?size=2000000&rate=500000"), "curl")
+    for _ in range(100):
+        if client.get(f"/api/jobs/{job['id']}").json()["stats"].get("partial"):
+            break
+        time.sleep(0.1)
+    client.post(f"/api/jobs/{job['id']}/pause")
+    wait_job(client, job["id"], until=("paused",))
+    client.post(f"/api/jobs/{job['id']}/resume")
+    assert wait_job(client, job["id"], timeout=60)["status"] == "completed"
+    folder = settings.download_dir / "127.0.0.1"
+    names = sorted(path.name for path in folder.iterdir())
+    assert len(names) == 2 and names[0] == "served-big", names
+    assert names[1].startswith("served-big.partial.")
+    assert (folder / "served-big").read_bytes() == make_payload("big", 2_000_000)
 
 
 def test_waiting_jobs_find_their_titles(client, file_server):

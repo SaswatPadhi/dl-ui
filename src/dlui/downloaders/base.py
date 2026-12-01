@@ -22,7 +22,7 @@ from urllib.parse import unquote, urlsplit
 from dlui.agents import user_agent
 from dlui.options import OptionSpec, validate_options
 from dlui.proxies import ProxyProfile, curl_proxy_args
-from dlui.relay import parse_rate
+from dlui.rates import parse_rate
 
 MAX_FILES_KEPT = 500  # paths stored per job; the count is always exact
 # HTTP statuses that a retry won't change. 403 is retried: sites also use it for
@@ -71,9 +71,9 @@ class RunContext:
     # The profile's own folder for the tools' caches (tokens, sessions); None: theirs.
     cache_dir: Path | None = None
     ffmpeg: Path | None = None  # a folder with dl-ui's FFmpeg (dlui.ffmpeg); None: the system's
-    # Whether the server sent part of a file when asked, as far as known (``stats.ranges``):
-    # where it didn't, a stopped download starts over rather than resume.
-    ranges: bool | None = None
+    # What the job's last run found out (its stats, as kept): whether the server sends part of
+    # a file (``ranges``), and the file it left unfinished (``partial``).
+    last: dict[str, Any] = field(default_factory=dict)
 
 
 # A command line, and what each of its output lines says about which item.
@@ -244,10 +244,10 @@ class Downloader:
         return None
 
     def resumable(self, url: str, options: dict[str, Any], stats: dict[str, Any]) -> bool | None:
-        """Whether the download, paused, carries on where it stopped: False if it starts
-        over, None if not known. yt-dlp and gallery-dl start over a file that can't resume
-        on their own, and resume the rest."""
-        return None
+        """Whether the download, stopped, carries on where it was: False if it starts over,
+        None if not known yet. yt-dlp and gallery-dl carry on what they can, and start over
+        on their own a file whose server can't."""
+        return True
 
     def finish(self, returncode: int, state: JobState, ctx: RunContext) -> Outcome:
         if returncode == 0:

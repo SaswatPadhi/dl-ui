@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-import time
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
@@ -32,7 +31,7 @@ from dlui.proxies import (
     scrubbed_env,
     submitted_url,
 )
-from dlui.relay import Bucket, format_rate, parse_rate
+from dlui.rates import format_rate, parse_rate
 
 REG = default_registry()
 YT, GDL, CURL = REG.get("ytdlp"), REG.get("gallerydl"), REG.get("curl")
@@ -241,7 +240,7 @@ def test_curl_command_names_and_resume(tmp_path):
     assert (flag(argv, "--speed-limit"), flag(argv, "--speed-time")) == ("1", "60")  # stalls
     assert flag(argv, "-D") == "-"  # the response headers: whether the server can resume
     # A server that can't send part of a file: the download starts over
-    no_ranges = replace(ctx(tmp_path), ranges=False)
+    no_ranges = replace(ctx(tmp_path), last={"ranges": False})
     argv = CURL.build_command("https://ex.com/a/file.zip", opts, no_ranges)
     assert flag(argv, "-o") == "file.zip"
     assert "-C" not in argv
@@ -251,6 +250,15 @@ def test_curl_command_names_and_resume(tmp_path):
     assert "-C" not in argv
     assert flag(argv, "--proxy") == SOCKS.url
     assert CURL.resumable("https://ex.com/download?id=3", opts, {"ranges": True}) is False
+    # Starting over, what the last run left keeps its own name: the file gets the server's.
+    left = tmp_path / "dl" / "ex.com" / "served.zip"
+    left.parent.mkdir(parents=True)
+    left.write_bytes(b"part")
+    CURL.build_command(
+        "https://ex.com/download?id=3", opts, replace(ctx(tmp_path), last={"partial": str(left)})
+    )
+    assert not left.exists()
+    assert [p.name.rsplit(".", 1)[0] for p in left.parent.iterdir()] == ["served.zip.partial"]
     assert CURL.resumable("https://ex.com/a/file.zip", opts, {}) is None  # not known yet
 
 
@@ -400,20 +408,6 @@ def test_speed_limits_read_as_the_tools_do():
     assert parse_rate(format_rate(419_430)) == 419_430  # as the tools and the API read them
 
 
-async def test_a_bucket_is_shared():
-    """Two downloads taking from one bucket share its rate."""
-    bucket, rate, got = Bucket(), 400_000, [0, 0]
-
-    async def download(n: int) -> None:
-        while got[n] < 150_000:
-            got[n] += await bucket.take(65536, rate)
-
-    started = time.monotonic()
-    await asyncio.gather(download(0), download(1))
-    took = time.monotonic() - started  # 300 KB at 400 KB/s, less a quarter second's burst
-    assert 0.5 < took < 1.2 and abs(got[0] - got[1]) < 100_000
-
-
 def test_names_fit_file_systems(tmp_path):
     assert fit_name("short.zip") == "short.zip"
     long = "日本語のタイトル" * 20  # 480 bytes
@@ -438,6 +432,16 @@ def test_option_validation_blocks_path_tricks():
 
 def test_ytdlp_progress_parsing(tmp_path):
     c, state = ctx(tmp_path), JobState()
+    # Before a file comes: what it does, as the stage
+    solving = "solving JS challenges using deno"
+    for line, stage in (
+        ("[youtube] Extracting URL: https://youtu.be/dQw4w9WgXcQ", "extracting URL"),
+        ("[youtube] dQw4w9WgXcQ: Downloading player 0004de42", "downloading player 0004de42"),
+        ("[youtube] [jsc:deno] Solving JS challenges using deno", solving),
+        ("[info] dQw4w9WgXcQ: Downloading 1 format(s): 137+140", solving),  # not a step
+    ):
+        assert YT.parse_line(line, "err", state, c) is None  # logged
+        assert state.stats["stage"] == stage
     line = (
         '[dlui] {"status": "downloading", "downloaded_bytes": 1000, "total_bytes": 4000, '
         '"speed": 512.5, "eta": 6} {"id": "a", "original_url": "https://y/a", "title": "My video"}'

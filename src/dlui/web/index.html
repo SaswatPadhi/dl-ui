@@ -47,9 +47,9 @@
         <span id="conn" class="conn-dot" title="Connecting…"></span>
       </span>
       <!-- The speed limit and downloads at once, beside Settings -->
-      <label class="speed-bar" title="Speed limit for all downloads">
+      <label class="speed-bar" title="Speed limit of each download">
         <i class="bi bi-speedometer2" aria-hidden="true"></i>
-        <input id="speed-range" class="form-range" type="range" min="0" step="1" aria-label="Speed limit for all downloads">
+        <input id="speed-range" class="form-range" type="range" min="0" step="1" aria-label="Speed limit of each download">
         <output id="speed-value" for="speed-range"></output>
       </label>
       <div id="at-once" class="dropdown"></div>
@@ -63,17 +63,15 @@
         <form id="add-form" class="card shadow-sm sticky-lg-top add-card" autocomplete="off" novalidate>
           <div class="card-body p-2 p-sm-3 vstack gap-2">
             <div class="d-flex gap-2">
-              <div class="position-relative flex-grow-1 min-w-0 d-flex flex-column">
-                <textarea id="urls" class="form-control font-monospace urls flex-grow-1" rows="3" spellcheck="false"
-                  placeholder="Links, one per line" aria-label="URLs"></textarea>
-                <button id="paste-btn" type="button" class="btn btn-sm btn-link paste-btn d-none" title="Paste from clipboard"><i class="bi bi-clipboard"></i></button>
-              </div>
+              <textarea id="urls" class="form-control font-monospace urls flex-grow-1 min-w-0" rows="3" spellcheck="false"
+                placeholder="Links, one per line" aria-label="URLs"></textarea>
               <div id="tool-picker" class="btn-group-vertical btn-group-sm align-self-start flex-shrink-0" role="group" aria-label="Tool"></div>
             </div>
             <div id="detected" class="small text-warning-emphasis"></div>
 
             <!-- One line from small screens up; on a phone, each part fills a line of its own. -->
             <div class="row g-2 align-items-center">
+              <div class="col-12 col-sm-auto text-center small text-body-secondary" aria-hidden="true">on</div>
               <div class="col-12 col-sm">
                 <div class="input-group input-group-sm flex-nowrap">
                   <span id="proxy-badge" class="input-group-text proxy"></span>
@@ -141,7 +139,7 @@
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
         </div>
         <div class="modal-body p-0">
-          <pre id="log-text" class="log-text m-0 p-3"></pre>
+          <div id="log-text" class="log-text font-monospace p-3"></div>
         </div>
         <div class="modal-footer py-2">
           <span id="log-live" class="small text-body-secondary me-auto"></span>

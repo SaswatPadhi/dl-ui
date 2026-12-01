@@ -14,7 +14,7 @@ import sqlite3
 import time
 from collections import Counter
 from collections.abc import Coroutine, Iterator
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
@@ -28,7 +28,7 @@ from dlui.errors import UserError
 from dlui.events import EventBus
 from dlui.ffmpeg import folder
 from dlui.proxies import DIRECT_ID, ProxyProfile, cache_key, redact, scrubbed_env
-from dlui.relay import Bucket, Limit, Relay, format_rate, parse_rate
+from dlui.rates import format_rate, parse_rate
 from dlui.runner import run_process
 from dlui.store import (
     CANCELLED,
@@ -59,9 +59,9 @@ MAX_ACTIVE = 2  # downloads at once, unless set otherwise
 STORAGE_CHECK_INTERVAL = 30.0  # seconds between checks of a queue paused for storage
 # Sorting the queue: downloading jobs first, then waiting, paused, failed, cancelled, completed
 SORT_ORDER = ("running", QUEUED, PAUSED, FAILED, CANCELLED, COMPLETED)
-# What a run learns about the job's source, kept for the next: whether its server sends
-# part of a file (curl), so that a download that can't resume starts over at once.
-KEPT_STATS = ("ranges",)
+# What a run finds out, kept for the next (curl's): whether the server sends part of a file,
+# so that a download that can't resume starts over at once, and the file it left unfinished.
+KEPT_STATS = ("ranges", "partial")
 SPACE_INTERVAL = 5.0  # seconds between checks of the free space shown
 
 
@@ -82,7 +82,7 @@ class _Active:
     restart: bool = False  # stopped to carry on with a new choice of files
     batch: set[int] | None = None  # the listed files the tool is getting; None: all
     first: int | None = None  # a listed file to download before the others
-    metered: Limit | None = None  # how the relay limits the tool's current run; None: not
+    limit: int | None = None  # the speed limit the tool's current run keeps, bytes/s
 
 
 def _kept(stats: dict[str, Any]) -> dict[str, Any]:
@@ -114,8 +114,6 @@ class JobManager:
         self._space: asyncio.Task | None = None  # reports the free space
         self._turn = 0  # where round-robin proxies carry on
         self.positions: dict[str, int] = {}  # where each job is in the queue, top first
-        self.relay = Relay()  # keeps the speed limits
-        self._shared = Bucket()  # what the downloads under the overall limit share
         self._listings: dict[str, asyncio.Task] = {}  # by job: listing, then lookup
         self._looking_up: set[str] = set()  # jobs whose sizes are being looked up
         self._naming: dict[str, asyncio.Task] = {}  # by job: finding its title
@@ -143,10 +141,6 @@ class JobManager:
             await self.store.get_setting("profile_max_active") or "{}"
         )
         self.speed_limit = parse_rate(await self.store.get_setting("speed_limit"))
-        try:
-            await self.relay.start()
-        except OSError as exc:  # the tools then keep the downloads' own limits
-            log.warning("no relay for speed limits: %s", exc)
         self._dispatcher = asyncio.create_task(self._dispatch(), name="dlui-dispatcher")
         self._space = asyncio.create_task(self._report_space())
         for job in await self.store.list_jobs():  # what a restart cut short
@@ -173,7 +167,6 @@ class JobManager:
             for task in pending:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
-        await self.relay.stop()
 
     # --- queue state -----------------------------------------------------------
 
@@ -190,7 +183,7 @@ class JobManager:
             "max_active": self.max_active,  # downloads at once
             "free": free,  # bytes free in /downloads
             "total": total,
-            "speed_limit": self.speed_limit,  # bytes/s for downloads without a limit of their own
+            "speed_limit": self.speed_limit,  # bytes/s, each download without a limit of its own
         }
 
     async def _report_space(self) -> None:
@@ -203,10 +196,9 @@ class JobManager:
             await asyncio.sleep(SPACE_INTERVAL)
 
     async def set_speed_limit(self, rate: int | None) -> None:
-        """Set the overall speed limit, which the downloads without a limit of their own
-        share. Moved from one speed to another, it moves each download's own limit in
-        proportion. Limited downloads follow at once; a download that started without any
-        limit follows from its next file."""
+        """Set the speed limit of each download without a limit of its own. Moved from one
+        speed to another, it moves each download's own limit in proportion. Running
+        downloads take theirs as they start over (see _execute), if they can resume."""
         old, self.speed_limit = self.speed_limit, rate
         await self.store.set_setting("speed_limit", str(rate or ""))
         if old and rate and rate != old:
@@ -233,20 +225,9 @@ class JobManager:
         await self.store.set_setting("profile_max_active", json.dumps(self.profile_max_active))
         self._wakeup.set()
 
-    def _metering(self, job: Job) -> Limit | None:
-        """How the relay limits a job's download: by the job's own limit, else by the
-        overall one, which such downloads share. Both are looked up as the bytes flow. None
-        if neither applies, or without a relay (the tools then keep the job's own)."""
-        if not self.relay.port or not (job.options.get("rate_limit") or self.speed_limit):
-            return None
-        own = Bucket()
-
-        def limit() -> tuple[Bucket, int] | None:
-            if rate := parse_rate(job.options.get("rate_limit")):
-                return own, rate
-            return (self._shared, self.speed_limit) if self.speed_limit else None
-
-        return limit
+    def _limit(self, job: Job) -> int | None:
+        """The speed limit a job's tool keeps: the job's own, else the overall one."""
+        return parse_rate(job.options.get("rate_limit")) or self.speed_limit
 
     async def pause_queue(self, reason: str | None = None) -> None:
         """Pause by hand, or for a storage problem (``reason``). Only the former is
@@ -714,7 +695,7 @@ class JobManager:
     @staticmethod
     def _env(ctx: RunContext) -> dict[str, str]:
         """The tools' environment: their proxy in every proxy variable, for whatever falls
-        back to them (none for Direct, even through the relay), and dl-ui's FFmpeg first."""
+        back to them (none for Direct), and dl-ui's FFmpeg first."""
         proxied = ctx.proxy and ctx.proxy.id != DIRECT_ID
         env = scrubbed_env(dict(os.environ), ctx.proxy.url if proxied else None)
         if ctx.ffmpeg:
@@ -775,19 +756,13 @@ class JobManager:
             ctx.proxy, ctx.cache_dir = await self._profile(job)  # as it is now, if edited
             ctx.cookies = self._cookies(job, ctx.cache_dir)
             ctx.selection = await self._batch(job, active, tried)
-            ctx.ranges = active.state.stats.get("ranges")  # as the last run found
+            ctx.last = _kept(active.state.stats)  # what the last run found out
             if ctx.selection == []:
                 return Outcome(ok=True), returncode  # all chosen files are downloaded
             active.batch = None if ctx.selection is None else {i.idx for i in ctx.selection}
-            # Through the relay while a speed limit applies to the job, for this run.
-            run, active.metered = ctx, self._metering(job)
-            if active.metered:
-                run = replace(ctx, proxy=self.relay.route(ctx.proxy, active.metered))
             try:
-                outcome, returncode = await self._execute(job, active, downloader, run)
+                outcome, returncode = await self._execute(job, active, downloader, ctx)
             finally:
-                if active.metered:
-                    self.relay.unroute(run.proxy)
                 await self._mark(job, downloader, ctx)
                 if gone := downloader.gone_keys(ctx):
                     active.state.update(files_gone=len(gone))
@@ -1025,28 +1000,29 @@ class JobManager:
     ) -> tuple[Outcome, int]:
         state = active.state
         state.new_run()
-        # Metered, the job's own limit is the relay's to keep: it moves with the overall one.
-        options = {**job.options, "rate_limit": ""} if active.metered else job.options
+        # The tool keeps the speed limit, as it starts: the job's own, else the overall one.
+        active.limit = self._limit(job)
+        options = {**job.options, "rate_limit": format_rate(active.limit) if active.limit else ""}
         argv = downloader.build_command(job.url, options, ctx)
 
         async def publish() -> None:
             """Live updates, at most twice a second (saved every few seconds), also of
             what came between output lines: a tool can be silent while it downloads."""
-            last_save, marked, on = time.monotonic(), (0, 0), None  # on: the file it's on
+            last_save, marked = time.monotonic(), (0, 0)
             while True:
                 await asyncio.sleep(EMIT_INTERVAL)
                 try:
                     downloader.poll(state, ctx)
                 except Exception:  # the download goes on regardless
                     log.exception("polling job %s failed", job.id)
+                # A new speed limit: the tool takes it as it starts over, if it can resume.
+                new_limit = self._limit(job) != active.limit
+                if new_limit and downloader.resumable(job.url, job.options, state.stats):
+                    self._restart(active)
                 if not state.dirty:
                     continue
                 state.dirty = False
                 self._apply_state(job, state)
-                # A run without a speed limit starts over at its next file once one applies.
-                moved_on, on = state.stats.get("downloading") != on, state.stats.get("downloading")
-                if moved_on and on and not active.metered and self._metering(job):
-                    self._restart(active)
                 try:
                     if job.listing and job.listing["state"] == "ready":  # listed files, live
                         marks = len(downloader.done_keys(ctx)), len(state.gone)
@@ -1066,7 +1042,8 @@ class JobManager:
             via = ctx.proxy.name if ctx.proxy else "Direct"
             command = redact(shlex.join(arg.replace("\n", "\\n") for arg in argv))
             log_file.write(f"\n=== attempt {job.attempts} · {now()} · {downloader.name}")
-            log_file.write(f" · via {via}{' · speed limited' if active.metered else ''}\n")
+            limit = f" · at most {format_rate(active.limit)}B/s" if active.limit else ""
+            log_file.write(f" · via {via}{limit}\n")
             log_file.write(f"$ {command}\n")
 
             async def on_line(line: str, stream: str) -> None:

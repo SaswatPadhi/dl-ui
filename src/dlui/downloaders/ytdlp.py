@@ -72,6 +72,12 @@ _GONE = re.compile(
     re.I,
 )
 _NOT_GONE = re.compile(r"country|region|location|members|confirm your age|try again", re.I)
+# What it does before a file comes, e.g. "[youtube] dQw4w9WgXcQ: Downloading player 0004de42"
+# or "[youtube] [jsc:deno] Solving JS challenges using deno": shown as the job's stage.
+_STEP = re.compile(
+    r"\[(?!download\]|info\])[^\]]+\] (?:\[[^\]]+\] )?(?:[^\s:]+: )?"
+    r"((?:Extracting|Downloading|Solving) [^:]+)"
+)
 
 
 class YtDlp(Downloader):
@@ -338,6 +344,9 @@ class YtDlp(Downloader):
             if pp.get("status") == "started":
                 state.update(stage=_PP_STAGES.get(name, "post-processing"))
             return True
+        if match := _STEP.match(line):
+            state.update(stage=match[1][0].lower() + match[1][1:])
+            return None
         if line.startswith("dl-ui: FFmpeg would"):  # it stopped (see dlui.ffmpeg)
             state.add_error(line.removeprefix("dl-ui: "))
             state.failed += 1

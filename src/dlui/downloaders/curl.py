@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from typing import Any
+from urllib.parse import urlsplit
 
 from dlui.downloaders.base import (
     Downloader,
@@ -36,6 +38,10 @@ _CURL_ERROR = re.compile(r"curl: \((\d+)\) (.*)$")
 # The response headers (-D -): a status line, then "Name: value" lines.
 _STATUS = re.compile(r"HTTP/[\d.]+ (\d{3})")
 _RANGES = re.compile(r"accept-ranges:\s*bytes\b", re.I)
+# The name a server gives a file, as curl -J takes it: filename= (not filename*=), its last part
+_DISPOSITION = re.compile(
+    r"content-disposition:.*?;\s*filename=(?:\"([^\"]*)|'([^']*)|([^;]*))", re.I
+)
 # A pre-proxy in curl's config file, which a profile's proxy would be reached through.
 _PREPROXY = re.compile(r"^[ \t]*(?:--)?preproxy\b.*\n?", re.M)
 
@@ -140,8 +146,12 @@ class Curl(Downloader):
         name = self.output_name(url, options)
         if name:
             # Resume what's there, unless the server can't: then start over.
-            argv += ["-o", name, *(["-C", "-"] if ctx.ranges is not False else [])]
+            argv += ["-o", name, *(["-C", "-"] if ctx.last.get("ranges") is not False else [])]
         else:
+            # Starting over: what the last run left keeps its own name, so that the file gets
+            # the server's again (--no-clobber would add ".1").
+            if (left := ctx.last.get("partial")) and os.path.isfile(left):
+                os.replace(left, f"{left}.partial.{time.strftime('%Y%m%d-%H%M%S')}")
             argv += ["-O", "-J", "--no-clobber", "--remove-on-error"]
         argv += limit_rate(options["rate_limit"])
         if options["referer"]:
@@ -153,6 +163,17 @@ class Curl(Downloader):
         argv += curl_proxy_args(ctx.proxy and ctx.proxy.url)  # after any config file
         argv += ["--", url]
         return argv
+
+    @staticmethod
+    def _writing(state: JobState, ctx: RunContext) -> str | None:
+        """The file curl is writing as -J names it (the server's name, else the link's, as
+        it is), with --no-clobber's number if any: of those, the one written to just now."""
+        name = state.notes.get("served") or urlsplit(ctx.url).path.rsplit("/", 1)[-1]
+        folder = ctx.download_dir / host_folder(ctx.url)
+        paths = [folder / name, *(folder / f"{name}.{n}" for n in range(1, 101))] if name else []
+        fresh = [(path.stat().st_mtime, path) for path in paths if path.is_file()]
+        fresh = [(when, path) for when, path in fresh if time.time() - when < 5]
+        return str(max(fresh)[1]) if fresh else None
 
     def resumable(self, url: str, options: dict[str, Any], stats: dict[str, Any]) -> bool | None:
         # A name the server gives can't resume (-J); one known up front, if the server can.
@@ -173,6 +194,7 @@ class Curl(Downloader):
                 # curl reports -J names relative to --output-dir
                 if not os.path.isabs(path):
                     path = str(ctx.download_dir / host_folder(ctx.url) / path)
+                state.update(partial=None)  # finished
                 state.add_file(path)
                 state.set_title(os.path.basename(path))
                 size = info.get("size_download", 0)
@@ -183,6 +205,9 @@ class Curl(Downloader):
                 state.notes["ranges"] = match[1] == "206"  # a part, as asked: it resumes
             elif _RANGES.match(line):
                 state.notes["ranges"] = True
+            elif match := _DISPOSITION.match(line):  # the first names it
+                served = re.split(r"[/\\]", next(filter(None, match.groups()), ""))[-1]
+                state.notes.setdefault("served", served.strip())
             return True
         if match := _METER.match(line):
             total = _size(match["total"])
@@ -190,7 +215,7 @@ class Curl(Downloader):
             # The file is coming: its response said whether the server sends a part.
             told = done and "ranges" in state.notes
             if told:
-                state.update(ranges=state.notes.pop("ranges"))
+                state.update(ranges=state.notes.pop("ranges"), partial=self._writing(state, ctx))
             if total:
                 state.set_progress(float(match["pct_recv"]))
             state.update(

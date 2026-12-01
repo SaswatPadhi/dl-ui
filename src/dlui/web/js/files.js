@@ -236,11 +236,10 @@ function showOrder() {
   for (const btn of sortEl.children) {
     const key = btn.dataset.sort;
     const value = key === drawn.replace("-", "") ? drawn : START[key];
-    const way = `${key === "name" ? "alpha" : "numeric"}-down${value.startsWith("-") ? "-alt" : ""}`;
     btn.hidden = !has(key);
     btn.classList.toggle("active", value === drawn);
     btn.setAttribute("aria-pressed", value === drawn);
-    btn.lastElementChild.className = `bi bi-sort-${way}`;
+    btn.lastElementChild.className = `bi bi-chevron-${value.startsWith("-") ? "down" : "up"}`;
     btn.title = TITLES[value];
   }
 }
