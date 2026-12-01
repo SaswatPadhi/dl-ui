@@ -93,7 +93,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] An add form without labels on lines of their own, and job cards that read well on a phone
 - [x] Proxy tests show where the exit is, and stay still while they run
 
-### M9 · More control
+### M9 · More control (1.2)
 - [x] Grid pictures from the sites' own previews (videos too), shown whole
 - [x] A finished job's files can be seen without re-opening it
 - [x] Browsers to present downloads as (or one at random); round robin over proxy profiles
