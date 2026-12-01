@@ -343,7 +343,7 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 - **Layout:** two columns on desktop (form and queue), stacked on a phone.
 - **Navbar:** the speed limit as a slider (100 KB/s to no limit, in steps of 1, 2, 3 and 5, applied when let go) and downloads at once as a dropdown, right before the settings button; on a phone, right after the connection dot, filling the room of the name.
 - **Add form:** no labels on lines of their own; the controls say what they are.
-  - A URL box in a fixed-width font that grows with its content (its lines stop short of the paste button), with the tool picker stacked in a column beside it.
+  - A URL box in a 14 px fixed-width font that grows with its content (its lines stop short of the paste button), with the tool picker stacked in a column beside it.
   - The proxy picker (with the profile's colored icon: Direct, the profiles, then the round-robin choices, with lines between them), "with" and the browser picker (*Default user agent*, nine browsers, then *Random user agent*) on one line. On a phone, each fills a line, with "with" centered between them.
   - A cookies picker (*No cookies*, or a file) when cookie files exist.
   - Once links are pasted, the options of the tools they go to, each with its link count and its label inside the box (*Quality* 1080p); **More** shows advanced ones. Lines that aren't links are pointed out.
@@ -356,7 +356,7 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 - **Settings:** proxy profiles, API tokens, tool versions (folded away), then the theme (auto, light or dark) and signing out. Choices apply as they are made.
   - Each profile: its badge and a star (filled for the default; tapping another's makes it the default), then the same tools in every row, so that they line up: downloads at once, test (an arrow that turns while it runs), edit and delete. Its URL and a test's result follow; on a phone the tools take a line of their own, under the URL.
   - Below them, a form to add or edit one: its name and URL, then its color and icon, with **Test** and **Save** at the end of their line.
-- **Phones:** fields use 16 px text on iOS, which otherwise zooms into them.
+- **Phones:** iOS zooms into a field with text under 16 px when it's tapped. There, fields use 16 px text, all but the links box (14 px), and the page sets `maximum-scale=1` so that it doesn't zoom (pinching still does).
 - **Sign-in screen:** shown whenever the API answers 401; the event stream reconnects after signing in.
 
 ---

@@ -134,9 +134,6 @@ function render(job) {
   const error = problem
     ? `<div class="err ${job.status === "failed" ? "text-danger-emphasis" : "text-warning-emphasis"}"
         title="${esc(problem)}">${esc(problem)}</div>` : "";
-  const files = job.status === "completed" && job.files?.length
-    ? `<div class="files text-body-secondary text-truncate" title="${esc(job.files[0])}"><i class="bi bi-folder2"></i> ${esc(job.files[0])}${
-      job.file_count > 1 ? ` <span class="text-body-tertiary">+${job.file_count - 1} more</span>` : ""}</div>` : "";
   el.innerHTML = `<i class="bi ${icon} ${color} status-icon" title="${label}"></i>
     <div class="head d-flex align-items-center gap-2">
       <span class="title text-truncate min-w-0 flex-grow-1" title="${esc(job.url)}">${esc(jobTitle(job))}</span>
@@ -146,7 +143,7 @@ function render(job) {
       <div class="chips">${job.site ? `<span class="badge rounded-pill site">${esc(job.site)}</span>` : ""}${via}${limit}</div>
       <div class="stats">${esc(statsText(job))}</div>
       <div class="actions">${actions(job)}</div>
-      ${progress}${error}${files}
+      ${progress}${error}
     </div>`;
   return el;
 }
