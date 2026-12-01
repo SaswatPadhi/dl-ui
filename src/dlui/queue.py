@@ -59,6 +59,9 @@ MAX_ACTIVE = 2  # downloads at once, unless set otherwise
 STORAGE_CHECK_INTERVAL = 30.0  # seconds between checks of a queue paused for storage
 # Sorting the queue: downloading jobs first, then waiting, paused, failed, cancelled, completed
 SORT_ORDER = ("running", QUEUED, PAUSED, FAILED, CANCELLED, COMPLETED)
+# What a run learns about the job's source, kept for the next: whether its server sends
+# part of a file (curl), so that a download that can't resume starts over at once.
+KEPT_STATS = ("ranges",)
 SPACE_INTERVAL = 5.0  # seconds between checks of the free space shown
 
 
@@ -80,6 +83,10 @@ class _Active:
     batch: set[int] | None = None  # the listed files the tool is getting; None: all
     first: int | None = None  # a listed file to download before the others
     metered: Limit | None = None  # how the relay limits the tool's current run; None: not
+
+
+def _kept(stats: dict[str, Any]) -> dict[str, Any]:
+    return {key: stats[key] for key in KEPT_STATS if key in stats}
 
 
 def _track(tasks: dict[str, asyncio.Task], job_id: str, work: Coroutine[Any, Any, None]) -> None:
@@ -272,6 +279,9 @@ class JobManager:
         data["position"] = self.positions.get(job.id, job.position)  # copies may be older
         if job.id in self._looking_up:
             data["listing"] = {**data["listing"], "looking_up": True}
+        if job.tool in self.registry:  # whether pausing it starts it over
+            tool = self.registry.get(job.tool)
+            data["resumable"] = tool.resumable(job.url, job.options, job.stats)
         return data
 
     async def _save(self, job: Job) -> None:
@@ -494,7 +504,8 @@ class JobManager:
         await self.store.clear_gone(job.id)
         if job.listing and job.listing["state"] == "ready":
             job.listing |= await self.store.item_counts(job.id)
-        job.status, job.progress, job.stats, job.error, job.exit_code = QUEUED, None, {}, None, None
+        job.status, job.progress, job.error, job.exit_code = QUEUED, None, None, None
+        job.stats = _kept(job.stats)
         job.attempts, job.retry_at, job.started_at, job.finished_at = 0, None, None, None
         job.created_at = now()  # retried jobs go to the back of the queue
         await self._save(job)
@@ -615,7 +626,7 @@ class JobManager:
 
     def _start(self, job: Job) -> None:
         """Run a claimed job in the background."""
-        self.active[job.id] = _Active(job, JobState(title=job.title))
+        self.active[job.id] = _Active(job, JobState(title=job.title, stats=_kept(job.stats)))
         task = asyncio.create_task(self._run(job), name=f"dlui-job-{job.id}")
         self._running.add(task)
         task.add_done_callback(self._ended)
@@ -764,6 +775,7 @@ class JobManager:
             ctx.proxy, ctx.cache_dir = await self._profile(job)  # as it is now, if edited
             ctx.cookies = self._cookies(job, ctx.cache_dir)
             ctx.selection = await self._batch(job, active, tried)
+            ctx.ranges = active.state.stats.get("ranges")  # as the last run found
             if ctx.selection == []:
                 return Outcome(ok=True), returncode  # all chosen files are downloaded
             active.batch = None if ctx.selection is None else {i.idx for i in ctx.selection}

@@ -134,7 +134,11 @@ function render(job) {
   const error = problem
     ? `<div class="err ${job.status === "failed" ? "text-danger-emphasis" : "text-warning-emphasis"}"
         title="${esc(problem)}">${esc(problem)}</div>` : "";
-  el.innerHTML = `<i class="bi ${icon} ${color} status-icon" title="${label}"></i>
+  // Under the status icon: a download that pausing would start over, as it can't resume.
+  const restarts = job.resumable === false && (ACTIVE.has(job.status) || job.status === "paused")
+    ? '<i class="bi bi-exclamation-triangle-fill text-warning restarts" title="Can\'t resume: pausing starts this download over"></i>'
+    : "";
+  el.innerHTML = `<i class="bi ${icon} ${color} status-icon" title="${label}"></i>${restarts}
     <div class="head d-flex align-items-center gap-2">
       <span class="title text-truncate min-w-0 flex-grow-1" title="${esc(job.url)}">${esc(jobTitle(job))}</span>
       ${toolBadge(job.tool)}

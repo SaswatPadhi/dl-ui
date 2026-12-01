@@ -169,7 +169,7 @@ A download never goes another way than its profile's:
 - **Downloaded files** are marked and can't be deselected; **Show: Completed** hides or shows them, for every job. gallery-dl also recognizes files that are in the downloads folder already.
 - **Unavailable files**, which the site no longer has, are grayed out with why (*404 Not Found*, *Video unavailable*) and can't be chosen; **Show: Unavailable** hides or shows them.
 - **More files later.** A finished job shows its files as it is; choosing files it doesn't have re-opens it, paused, to resume when you like.
-- **curl** downloads are single files: they can be paused and resumed, but have nothing to choose.
+- **curl** downloads are single files: they can be paused and resumed, but have nothing to choose. A ⚠ under the status icon marks one that can't resume (its server can't send part of a file, or names it): paused, it starts over.
 
 ## API
 

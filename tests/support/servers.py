@@ -149,7 +149,8 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
         rate = int(query.get("rate", ["0"])[0])  # bytes per second; 0 = unthrottled
 
         start, end, status = 0, size - 1, 200
-        requested = self.headers.get("Range")
+        ranges = "noranges" not in query  # one that can't send a part: the whole file, always
+        requested = self.headers.get("Range") if ranges else None
         if requested and (rm := re.fullmatch(r"bytes=(\d+)-(\d*)", requested.strip())):
             start = int(rm[1])
             end = min(int(rm[2]), size - 1) if rm[2] else size - 1
@@ -166,7 +167,8 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
             "Content-Type", mimetypes.guess_type(name)[0] or "application/octet-stream"
         )
         self.send_header("Content-Length", str(end - start + 1))
-        self.send_header("Accept-Ranges", "bytes")
+        if ranges:
+            self.send_header("Accept-Ranges", "bytes")
         if status == 206:
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         if kind == "cd":

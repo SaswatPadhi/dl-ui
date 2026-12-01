@@ -33,6 +33,9 @@ _METER = re.compile(
 _UNITS = {"": 1, "k": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4, "P": 1024**5}
 # curl may print its error right after a meter update, on the same line
 _CURL_ERROR = re.compile(r"curl: \((\d+)\) (.*)$")
+# The response headers (-D -): a status line, then "Name: value" lines.
+_STATUS = re.compile(r"HTTP/[\d.]+ (\d{3})")
+_RANGES = re.compile(r"accept-ranges:\s*bytes\b", re.I)
 # A pre-proxy in curl's config file, which a profile's proxy would be reached through.
 _PREPROXY = re.compile(r"^[ \t]*(?:--)?preproxy\b.*\n?", re.M)
 
@@ -133,9 +136,11 @@ class Curl(Downloader):
         argv += ["--proto", "=http,https", "--proto-redir", "=http,https", "--create-dirs"]
         argv += ["--output-dir", str(ctx.download_dir / host_folder(url))]
         argv += ["--write-out", f"\n{_RESULT}%{{json}}\n"]
+        argv += ["-D", "-", "--suppress-connect-headers"]  # whether the server can resume
         name = self.output_name(url, options)
         if name:
-            argv += ["-o", name, "-C", "-"]
+            # Resume what's there, unless the server can't: then start over.
+            argv += ["-o", name, *(["-C", "-"] if ctx.ranges is not False else [])]
         else:
             argv += ["-O", "-J", "--no-clobber", "--remove-on-error"]
         argv += limit_rate(options["rate_limit"])
@@ -148,6 +153,10 @@ class Curl(Downloader):
         argv += curl_proxy_args(ctx.proxy and ctx.proxy.url)  # after any config file
         argv += ["--", url]
         return argv
+
+    def resumable(self, url: str, options: dict[str, Any], stats: dict[str, Any]) -> bool | None:
+        # A name the server gives can't resume (-J); one known up front, if the server can.
+        return stats.get("ranges") if self.output_name(url, options) else False
 
     def parse_line(
         self, line: str, stream: str, state: JobState, ctx: RunContext
@@ -169,11 +178,19 @@ class Curl(Downloader):
                 size = info.get("size_download", 0)
                 return f"[curl] saved {path} · HTTP {code} · {size} bytes this attempt"
             return f"[curl] HTTP {code}"
-        if stream != "err":
-            return None
+        if stream == "out":  # the response headers (-D -)
+            if match := _STATUS.match(line):  # each response's: a redirect's, then the file's
+                state.notes["ranges"] = match[1] == "206"  # a part, as asked: it resumes
+            elif _RANGES.match(line):
+                state.notes["ranges"] = True
+            return True
         if match := _METER.match(line):
             total = _size(match["total"])
             done = _size(match["recv"])
+            # The file is coming: its response said whether the server sends a part.
+            told = done and "ranges" in state.notes
+            if told:
+                state.update(ranges=state.notes.pop("ranges"))
             if total:
                 state.set_progress(float(match["pct_recv"]))
             state.update(
@@ -183,9 +200,13 @@ class Curl(Downloader):
                 speed=_size(match["speed"]),
                 eta=_seconds(match["t_left"]),
             )
+            if told and not state.stats["ranges"]:
+                return "[curl] the server can't resume downloads: paused, this one starts over"
             return True
         if "% Total" in line or line.lstrip().startswith("Dload"):
             return True  # meter header
         if match := _CURL_ERROR.search(line):
             state.add_error(match[2])
+            if match[1] == "33":  # it can't resume after all: the next try starts over
+                state.update(ranges=False)
         return None

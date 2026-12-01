@@ -264,6 +264,30 @@ def test_restart_resumes_download(settings, registry, file_server):
     assert os.path.exists(settings.logs_dir / f"{job['id']}.log")
 
 
+def test_a_download_that_cant_resume_starts_over(client, file_server, settings):
+    """From a server that can't send part of a file, a paused download starts over when it
+    resumes, rather than fail; the job says so as soon as the file comes."""
+    url = file_server.url("/files/whole.bin?size=3000000&rate=600000&noranges=1")
+    job = queue(client, url, "curl")
+    for _ in range(100):
+        if (found := client.get(f"/api/jobs/{job['id']}").json())["resumable"] is not None:
+            break
+        time.sleep(0.1)
+    assert found["resumable"] is False
+    client.post(f"/api/jobs/{job['id']}/pause")
+    paused = wait_job(client, job["id"], until=("paused",))
+    assert paused["resumable"] is False  # still known
+    client.post(f"/api/jobs/{job['id']}/resume")
+    done = wait_job(client, job["id"], timeout=60)
+    assert (done["status"], done["error"]) == ("completed", None)
+    saved = settings.download_dir / "127.0.0.1" / "whole.bin"
+    assert saved.read_bytes() == make_payload("whole.bin", 3_000_000)
+    assert [h.get("Range") for (_, p, h) in file_server.requests if "whole.bin" in p] == [None] * 2
+    # A name that the server gives can't resume either, which is known up front
+    named = queue(client, file_server.url("/cd/served?size=1000"), "curl", paused=True)
+    assert named["resumable"] is False
+
+
 def test_waiting_jobs_find_their_titles(client, file_server):
     client.post("/api/queue/pause")
     job = queue(client, file_server.url("/feed.xml"), "ytdlp")

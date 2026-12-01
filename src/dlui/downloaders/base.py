@@ -71,6 +71,9 @@ class RunContext:
     # The profile's own folder for the tools' caches (tokens, sessions); None: theirs.
     cache_dir: Path | None = None
     ffmpeg: Path | None = None  # a folder with dl-ui's FFmpeg (dlui.ffmpeg); None: the system's
+    # Whether the server sent part of a file when asked, as far as known (``stats.ranges``):
+    # where it didn't, a stopped download starts over rather than resume.
+    ranges: bool | None = None
 
 
 # A command line, and what each of its output lines says about which item.
@@ -238,6 +241,12 @@ class Downloader:
 
     def initial_title(self, url: str, options: dict[str, Any]) -> str | None:
         """A title to show before the tool reports one."""
+        return None
+
+    def resumable(self, url: str, options: dict[str, Any], stats: dict[str, Any]) -> bool | None:
+        """Whether the download, paused, carries on where it stopped: False if it starts
+        over, None if not known. yt-dlp and gallery-dl start over a file that can't resume
+        on their own, and resume the rest."""
         return None
 
     def finish(self, returncode: int, state: JobState, ctx: RunContext) -> Outcome:

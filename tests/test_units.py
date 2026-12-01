@@ -7,6 +7,7 @@ import contextlib
 import json
 import time
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -238,11 +239,19 @@ def test_curl_command_names_and_resume(tmp_path):
     assert flag(argv, "--noproxy") == "*"
     assert flag(argv, "--proto") == "=http,https"
     assert (flag(argv, "--speed-limit"), flag(argv, "--speed-time")) == ("1", "60")  # stalls
+    assert flag(argv, "-D") == "-"  # the response headers: whether the server can resume
+    # A server that can't send part of a file: the download starts over
+    no_ranges = replace(ctx(tmp_path), ranges=False)
+    argv = CURL.build_command("https://ex.com/a/file.zip", opts, no_ranges)
+    assert flag(argv, "-o") == "file.zip"
+    assert "-C" not in argv
     # no file-like name: let the server name it (no resume possible)
     argv = CURL.build_command("https://ex.com/download?id=3", opts, ctx(tmp_path, SOCKS))
     assert "-J" in argv
     assert "-C" not in argv
     assert flag(argv, "--proxy") == SOCKS.url
+    assert CURL.resumable("https://ex.com/download?id=3", opts, {"ranges": True}) is False
+    assert CURL.resumable("https://ex.com/a/file.zip", opts, {}) is None  # not known yet
 
 
 # Every command a tool runs for a job: its listing, title lookup and size lookup too.
@@ -918,6 +927,28 @@ def test_curl_parsing(tmp_path):
     glued = "  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0"
     CURL.parse_line(glued + "curl: (6) Could not resolve host: x.invalid", "err", state, c)
     assert CURL.finish(6, state, c).error == "Could not resolve host: x.invalid"
+
+
+@pytest.mark.parametrize(
+    ("headers", "ranges"),
+    [
+        (["HTTP/1.1 200 OK", "Accept-Ranges: bytes"], True),
+        (["HTTP/2 206", "content-range: bytes 100-999/1000"], True),  # a part, as asked
+        (["HTTP/1.1 200 OK", "Content-Length: 1000"], False),  # says nothing: can't
+        (["HTTP/1.1 302 Found", "Accept-Ranges: bytes", "HTTP/1.1 200 OK"], False),  # the file's
+    ],
+)
+def test_curl_finds_whether_the_server_can_resume(tmp_path, headers, ranges):
+    c, state = ctx(tmp_path, url="https://ex.com/f.zip"), JobState()
+    for line in headers:
+        assert CURL.parse_line(line, "out", state, c) is True  # kept out of the log
+    assert "ranges" not in state.stats  # until the file comes
+    meter = " 10  1000   10   100    0     0   287k      0  0:00:02  0:00:01  0:00:01  287k"
+    CURL.parse_line(meter, "err", state, c)
+    assert state.stats["ranges"] is ranges
+    # One that said it could, yet sent the whole file when asked for the rest
+    CURL.parse_line("curl: (33) HTTP server doesn't seem to support byte ranges", "err", state, c)
+    assert state.stats["ranges"] is False
 
 
 # --- Auto mode ---------------------------------------------------------------------------------
