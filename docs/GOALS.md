@@ -100,6 +100,8 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Speed limits: overall (a slider at the top) and per download, moving together
 - [x] Downloads at once, overall and per proxy profile, set in the UI
 - [x] Files a site no longer has: shown as unavailable, not tried again, not failing the rest
+- [x] The file picker shows how far the current file is
+- [x] The navbar holds the speed limit and downloads at once; theme and signing out live in Settings
 
 ## Ideas
 

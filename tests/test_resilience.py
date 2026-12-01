@@ -1,11 +1,15 @@
-"""Edge cases: tools that are missing, crash, ignore SIGTERM or print garbage;
-listings and lookups that fail; a database that can't be written; storage trouble;
+"""Edge cases: tools that are missing, crash, ignore SIGTERM, print garbage or are stopped
+midway; listings and lookups that fail; a database that can't be written; storage trouble;
 restarts in the middle of things."""
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import fcntl
 import functools
+import gc
+import os
 import sqlite3
 import sys
 import time
@@ -164,6 +168,39 @@ def test_output_that_isnt_text(client, settings):
     assert job["status"] == "completed" and job["progress"] == 100.0
     log = (settings.logs_dir / f"{job['id']}.log").read_text(encoding="utf-8")
     assert "� broken" in log and "x" * 1000 in log
+
+
+def test_a_tool_stopped_midway_leaves_no_errors(tmp_path):
+    """Lookups are stopped by cancelling them: the tool's output readers go quietly, rather
+    than as an error nobody saw (a traceback in the log)."""
+    errors = []
+
+    async def stop_midway() -> None:
+        asyncio.get_running_loop().set_exception_handler(lambda _, ctx: errors.append(ctx))
+        printed = asyncio.Event()
+
+        async def on_line(line: str, stream: str) -> None:
+            printed.set()
+
+        script = "import time; print('listing', flush=True); time.sleep(30)"
+        task = asyncio.create_task(
+            run_process(
+                [sys.executable, "-c", script],
+                cwd=tmp_path,
+                env=dict(os.environ),
+                on_line=on_line,
+                cancel=asyncio.Event(),
+            )
+        )
+        await asyncio.wait_for(printed.wait(), 10)
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        await asyncio.sleep(0.1)
+        gc.collect()
+
+    asyncio.run(stop_midway())
+    assert errors == []
 
 
 # --- listings and lookups -----------------------------------------------------------------

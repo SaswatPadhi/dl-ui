@@ -34,6 +34,19 @@ export const profile = (id) =>
 export const proxyBadge = (p) =>
   `<span class="badge proxy proxy-${esc(p.color)}" title="Proxy profile"><i class="bi bi-${esc(p.icon)}"></i> ${esc(p.name)}</span>`;
 
+/** How many downloads run at once ("Any": as many as overall): a button with the count, and a
+ * menu of counts under `header`. Choices are buttons with `data-count`. */
+export function atOnce(value, header, any = false) {
+  const counts = Array.from({ length: Math.max(10, value || 0) }, (_, i) => i + 1);
+  const item = (n, text) => `<li><button type="button" class="dropdown-item${n === (value ?? "") ? " active" : ""}"
+    data-count="${n}">${text}</button></li>`;
+  return `<button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown"
+      aria-expanded="false" title="${esc(header)}"><i class="bi bi-arrow-down-circle"></i> <span class="count">${value ?? "Any"}</span></button>
+    <ul class="dropdown-menu dropdown-menu-end at-once-menu">
+      <li><h6 class="dropdown-header">${esc(header)}</h6></li>${any ? item("", "Any") : ""}${counts.map((n) => item(n, n)).join("")}
+    </ul>`;
+}
+
 /** A job's title, or its link until the title is known. */
 export const jobTitle = (job) => job.title || job.url.replace(/^https?:\/\/(www\.)?/, "");
 

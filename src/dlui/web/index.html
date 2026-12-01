@@ -46,15 +46,14 @@
         <img src="icon.svg" width="28" height="28" alt="dl-ui"> <span class="d-none d-sm-inline">dl-ui</span>
         <span id="conn" class="conn-dot" title="Connecting…"></span>
       </span>
-      <!-- The overall speed limit: after the brand on a phone (with the room of its name), beside the buttons otherwise. -->
+      <!-- The speed limit and downloads at once: after the brand on a phone (with the room of its name), beside Settings otherwise. -->
       <label class="speed-bar me-auto me-sm-0" title="Speed limit for all downloads">
         <i class="bi bi-speedometer2" aria-hidden="true"></i>
         <input id="speed-range" class="form-range" type="range" min="0" step="1" aria-label="Speed limit for all downloads">
         <output id="speed-value" for="speed-range"></output>
       </label>
-      <button id="theme-btn" class="btn btn-sm btn-outline-secondary" type="button" title="Theme"><i class="bi bi-circle-half"></i></button>
+      <div id="at-once" class="dropdown"></div>
       <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#settings-modal" title="Settings"><i class="bi bi-gear"></i></button>
-      <button id="logout-btn" class="btn btn-sm btn-outline-secondary d-none" type="button" title="Sign out"><i class="bi bi-box-arrow-right"></i></button>
     </div>
   </nav>
 
@@ -198,7 +197,7 @@
     </div>
   </div>
 
-  <!-- Settings: downloads at once, proxy profiles, API tokens, tools -->
+  <!-- Settings: proxy profiles, API tokens, tools, theme and signing out -->
   <div class="modal fade" id="settings-modal" tabindex="-1" aria-labelledby="settings-title" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-fullscreen-sm-down modal-dialog-scrollable">
       <div class="modal-content">
@@ -208,16 +207,8 @@
         </div>
         <div class="modal-body vstack gap-3">
           <section>
-            <h3 class="h6">Downloads</h3>
-            <div class="input-group input-group-sm w-auto d-inline-flex" title="How many downloads run at a time">
-              <label class="input-group-text" for="max-active">At once</label>
-              <select id="max-active" class="form-select"></select>
-            </div>
-          </section>
-
-          <section>
             <h3 class="h6">Proxy profiles</h3>
-            <p class="small text-body-secondary mb-2">New downloads go through the default profile unless you pick another. <b>Test</b> shows the exit IP and its location.</p>
+            <p class="small text-body-secondary mb-2">New downloads go through the default profile (<i class="bi bi-star-fill text-warning"></i>) unless you pick another. <i class="bi bi-arrow-clockwise"></i> tests a profile: its exit IP and location.</p>
             <div id="proxy-list" class="list-group mb-3"></div>
 
             <form id="proxy-form" class="card card-body p-2 vstack gap-2" autocomplete="off" novalidate>
@@ -236,16 +227,12 @@
               <div class="d-flex flex-wrap gap-3 align-items-center">
                 <div id="proxy-colors" class="d-flex flex-wrap gap-1" role="radiogroup" aria-label="Color"></div>
                 <div id="proxy-icons" class="btn-group btn-group-sm flex-wrap" role="radiogroup" aria-label="Icon"></div>
-              </div>
-              <div class="d-flex flex-wrap gap-2 align-items-center">
-                <div class="form-check mb-0">
-                  <input id="proxy-default" class="form-check-input" type="checkbox">
-                  <label for="proxy-default" class="form-check-label small">Make default</label>
+                <div class="d-flex gap-2 ms-auto">
+                  <button id="proxy-form-test" type="button" class="btn btn-sm btn-outline-secondary text-nowrap"><i class="bi bi-arrow-clockwise"></i> Test</button>
+                  <button type="submit" class="btn btn-sm btn-primary text-nowrap" id="proxy-save">Save</button>
                 </div>
-                <span id="proxy-form-result" class="small"></span>
-                <button id="proxy-form-test" type="button" class="btn btn-sm btn-outline-secondary ms-auto">Test</button>
-                <button type="submit" class="btn btn-sm btn-primary" id="proxy-save">Save</button>
               </div>
+              <span id="proxy-form-result" class="proxy-test"></span>
               <details class="small text-body-secondary">
                 <summary>Tips: socks5h, proxies on the Docker host</summary>
                 <ul class="mb-0 mt-1 ps-3">
@@ -269,9 +256,21 @@
             <div id="token-created" class="alert alert-success small mt-2 mb-0 d-none" role="status"></div>
           </section>
 
-          <section>
-            <h3 class="h6">Tools</h3>
-            <div id="tool-list" class="list-group list-group-flush small"></div>
+          <details>
+            <summary class="h6 mb-0">Tools</summary>
+            <div id="tool-list" class="list-group list-group-flush small mt-1"></div>
+          </details>
+
+          <section class="d-flex flex-wrap align-items-center gap-2">
+            <div id="theme-picker" class="btn-group btn-group-sm" role="radiogroup" aria-label="Theme">
+              <input type="radio" class="btn-check" name="theme" id="theme-auto" value="auto">
+              <label class="btn btn-outline-secondary" for="theme-auto"><i class="bi bi-circle-half"></i> Auto</label>
+              <input type="radio" class="btn-check" name="theme" id="theme-light" value="light">
+              <label class="btn btn-outline-secondary" for="theme-light"><i class="bi bi-sun"></i> Light</label>
+              <input type="radio" class="btn-check" name="theme" id="theme-dark" value="dark">
+              <label class="btn btn-outline-secondary" for="theme-dark"><i class="bi bi-moon-stars"></i> Dark</label>
+            </div>
+            <button id="logout-btn" class="btn btn-sm btn-outline-secondary ms-auto d-none" type="button"><i class="bi bi-box-arrow-right"></i> Sign out</button>
           </section>
 
           <section class="small text-body-secondary">

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import glob
 import json
 import os
 import re
@@ -320,6 +321,21 @@ class GalleryDl(Downloader):
         self._pair(state, ctx)
         return None
 
+    def poll(self, state: JobState, ctx: RunContext) -> None:
+        """How far it is with the file it is on. gallery-dl prints nothing until a file is
+        done, but writes it to "<file>.part" meanwhile; its size is the listed one."""
+        key = next(iter(state.stats.get("downloading") or ()), None)
+        if not key:
+            return
+        part = state.notes.get("part")
+        if not part or part[0] != key:
+            state.update(file_bytes=0, file_size=None)
+        if not part or part[0] != key or part[1] is None:  # unlisted: until it shows up
+            part = state.notes["part"] = (key, *_part_file(key, ctx))
+        if part[1]:
+            with contextlib.suppress(OSError):  # not begun, or done
+                state.update(file_bytes=os.path.getsize(part[1]), file_size=part[2])
+
     def _pair(self, state: JobState, ctx: RunContext) -> None:
         """Pair the files that failed (their keys, printed at the error event) with why (from
         the log), in order: each failure has one of both, though on two streams."""
@@ -328,6 +344,15 @@ class GalleryDl(Downloader):
             key, why = keys.pop(0), whys.pop(0)
             if why:
                 self.note_gone(state, ctx, key, why)
+
+
+def _part_file(key: str, ctx: RunContext) -> tuple[str | None, int | None]:
+    """Where gallery-dl writes a file while it downloads it, and the file's listed size."""
+    for item in ctx.selection or ():
+        if item.key == key:  # its name has the extension
+            return f"{ctx.download_dir / key}{os.path.splitext(item.name)[1]}.part", item.size
+    found = glob.glob(f"{glob.escape(str(ctx.download_dir / key))}.*.part")
+    return (found[0] if found else None), None
 
 
 def _literal(keys: Iterable[str]) -> str:

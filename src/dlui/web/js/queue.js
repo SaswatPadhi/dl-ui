@@ -137,8 +137,8 @@ function render(job) {
   const files = job.status === "completed" && job.files?.length
     ? `<div class="files text-body-secondary text-truncate" title="${esc(job.files[0])}"><i class="bi bi-folder2"></i> ${esc(job.files[0])}${
       job.file_count > 1 ? ` <span class="text-body-tertiary">+${job.file_count - 1} more</span>` : ""}</div>` : "";
-  el.innerHTML = `<div class="d-flex align-items-center gap-2">
-      <i class="bi ${icon} ${color} status-icon" title="${label}"></i>
+  el.innerHTML = `<i class="bi ${icon} ${color} status-icon" title="${label}"></i>
+    <div class="head d-flex align-items-center gap-2">
       <span class="title text-truncate min-w-0 flex-grow-1" title="${esc(job.url)}">${esc(jobTitle(job))}</span>
       ${toolBadge(job.tool)}
     </div>

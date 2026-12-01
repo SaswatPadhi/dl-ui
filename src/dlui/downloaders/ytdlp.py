@@ -385,7 +385,12 @@ class YtDlp(Downloader):
             items=count if playlist else None,
             current=info.get("title") if playlist else None,  # the video, in a playlist
         )
-        if progress.get("status") == "finished":
+        # The file it is on: its formats add up (a video's, then its audio's).
+        video, finished = info.get("id"), progress.get("status") == "finished"
+        before = state.notes.get("formats", {}).get(video, 0)
+        state.update(file_bytes=before + (done or 0), file_size=before + total if total else None)
+        if finished:
+            state.notes["formats"] = {video: before + int(total or done or 0)}
             return int(total or done or 0)
         return None
 

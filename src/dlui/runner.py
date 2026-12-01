@@ -95,4 +95,5 @@ async def run_process(
             with contextlib.suppress(Exception):
                 await proc.wait()
         if not pumps.done():
-            pumps.cancel()
+            pumps.cancel()  # which gather reports as its error; an expected one, so mark it seen
+            pumps.add_done_callback(lambda done: done.cancelled() or done.exception())

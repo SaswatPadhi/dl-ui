@@ -1,7 +1,7 @@
-// Entry point: sign-in, live state over Server-Sent Events, theme toggle.
+// Entry point: sign-in, live state over Server-Sent Events, and the theme.
 
 import "./form.js";
-import "./limit.js";
+import "./navbar.js";
 import "./queue.js";
 import "./settings.js";
 import { emit, state } from "./state.js";
@@ -126,22 +126,18 @@ document.addEventListener("dlui:unauthorized", () => {
   if (state.auth.enabled) showLogin("Your session has ended. Please sign in again.");
 });
 
-// --- theme: auto -> light -> dark ---------------------------------------------------
+// --- theme: auto (as the system's), light or dark -------------------------------
 
-const THEMES = { auto: "bi-circle-half", light: "bi-sun", dark: "bi-moon-stars" };
 const themeMode = () => document.documentElement.dataset.themeMode || "auto";
 
 function applyTheme(mode) {
   window.dluiTheme(mode); // see theme.js
-  $("#theme-btn").innerHTML = `<i class="bi ${THEMES[mode]}"></i>`;
-  $("#theme-btn").title = `Theme: ${mode}`;
+  $(`#theme-${mode}`).checked = true;
 }
 
-$("#theme-btn").addEventListener("click", () => {
-  const order = Object.keys(THEMES);
-  const next = order[(order.indexOf(themeMode()) + 1) % order.length];
-  storage.set("dlui.theme", next);
-  applyTheme(next);
+$("#theme-picker").addEventListener("change", (ev) => {
+  storage.set("dlui.theme", ev.target.value);
+  applyTheme(ev.target.value);
 });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme(themeMode()));
 

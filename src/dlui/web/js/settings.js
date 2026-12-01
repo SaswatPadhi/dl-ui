@@ -1,7 +1,7 @@
-// Settings modal: downloads at once, proxy profiles (add, edit, delete, default,
-// at once, test), API tokens and installed tool versions.
+// Settings modal: proxy profiles (add, edit, delete, default, downloads at once, test),
+// API tokens and installed tool versions.
 
-import { on, proxyBadge, state } from "./state.js";
+import { atOnce, on, proxyBadge, state } from "./state.js";
 import { $, api, clock, esc, toast } from "./util.js";
 
 let editing = null; // id of the profile being edited, or null when adding
@@ -9,14 +9,6 @@ let editing = null; // id of the profile being edited, or null when adding
 /** Emoji flag for a two-letter country code, e.g. "DE". */
 const flag = (code) => (/^[A-Z]{2}$/i.test(code || "")
   ? String.fromCodePoint(...[...code.toUpperCase()].map((c) => 0x1f1a5 + c.charCodeAt(0))) : "");
-
-/** How many downloads may run at once: 1 to 10 (or more, if set so), or "Any". */
-function atOnce(current, any = false) {
-  const counts = Array.from({ length: Math.max(10, current || 0) }, (_, i) => [i + 1, i + 1]);
-  return [...(any ? [["", "Any"]] : []), ...counts]
-    .map(([n, text]) => `<option value="${n}" ${n === (current ?? "") ? "selected" : ""}>${text}</option>`)
-    .join("");
-}
 
 /** A proxy URL that wraps after its scheme and its credentials, where it must wrap. */
 const breakable = (url) => esc(url).replace("://", "://<wbr>").replace("@", "@<wbr>");
@@ -31,50 +23,41 @@ function testResult(r) {
   return `<span class="text-success"><i class="bi bi-check-circle"></i> Works · ${where.filter(Boolean).join(" · ")}</span>`;
 }
 
-/** The button spins while testing, at the same size, and the result then takes the last one's place. */
+/** The arrow turns while testing, and the result then takes the last one's place. */
 async function runTest(btn, out, body) {
-  btn.style.width = `${btn.getBoundingClientRect().width}px`;
   btn.disabled = true;
-  btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status"><span class="visually-hidden">Testing…</span></span>';
+  btn.querySelector("i").classList.add("spin");
   out.classList.add("opacity-50");
   try {
     out.innerHTML = testResult(await api("/proxies/test", { method: "POST", body }));
   } catch (e) {
     out.innerHTML = testResult({ ok: false, error: e.message });
   } finally {
-    btn.textContent = "Test";
     btn.disabled = false;
-    btn.style.width = "";
+    btn.querySelector("i").classList.remove("spin");
     out.classList.remove("opacity-50");
   }
 }
 
+const tool = (act, icon, title, tone = "secondary") => `<button type="button" class="btn btn-sm btn-outline-${tone}"
+  data-act="${act}" title="${title}" aria-label="${title}"><i class="bi bi-${icon}"></i></button>`;
+
+/** Each profile: its badge and a star, the default's filled (tap another to make it the default),
+ * then the same tools in every row: downloads at once, test, edit, delete. */
 function renderProxies() {
   $("#proxy-list").innerHTML = state.proxies.profiles.map((p) => {
-    const isDefault = p.id === state.proxies.default;
-    const direct = p.id === "direct";
+    const star = p.id === state.proxies.default;
     return `<div class="list-group-item proxy-row" data-id="${esc(p.id)}">
-      <div class="d-flex align-items-center gap-2">
-        <input class="form-check-input mt-0 flex-shrink-0" type="radio" name="default-proxy" value="${esc(p.id)}"
-          ${isDefault ? "checked" : ""} title="Use by default" aria-label="Make ${esc(p.name)} the default">
-        <div class="flex-grow-1 min-w-0">${proxyBadge(p)}${isDefault ? ' <span class="small text-body-secondary">default</span>' : ""}</div>
-        ${direct ? "" : `<div class="btn-group btn-group-sm">
-          <button type="button" class="btn btn-outline-secondary" data-act="edit" title="Edit" aria-label="Edit"><i class="bi bi-pencil"></i></button>
-          <button type="button" class="btn btn-outline-danger" data-act="delete" title="Delete" aria-label="Delete"><i class="bi bi-trash3"></i></button>
-        </div>`}
-        <button type="button" class="btn btn-sm btn-outline-secondary" data-act="test">Test</button>
+      <div class="name">${proxyBadge(p)}<button type="button" class="btn btn-link star${star ? " on" : ""}" data-act="default"
+        title="${star ? "The default" : "Make it the default"}" aria-label="${star ? "The default" : "Make it the default"}"
+        aria-pressed="${star}"><i class="bi bi-star${star ? "-fill" : ""}"></i></button></div>
+      <div class="tools">
+        <div class="dropdown">${atOnce(p.max_active, `Downloads at once via ${p.name}`, true)}</div>
+        ${tool("test", "arrow-clockwise", "Test: exit IP and location")}
+        ${p.id === "direct" ? "" : tool("edit", "pencil", "Edit") + tool("delete", "trash3", "Delete", "danger")}
       </div>
-      <div class="ms-4">
-        <div class="d-flex align-items-center gap-2">
-          <div class="url text-body-secondary flex-grow-1 min-w-0">${direct ? "No proxy" : breakable(p.url)}</div>
-          <div class="input-group input-group-sm w-auto flex-nowrap flex-shrink-0"
-            title="How many downloads run through ${esc(p.name)} at a time (Any: as many as overall)">
-            <label class="input-group-text" for="at-once-${esc(p.id)}">At once</label>
-            <select class="form-select" id="at-once-${esc(p.id)}" data-at-once>${atOnce(p.max_active, true)}</select>
-          </div>
-        </div>
-        <div class="proxy-test" data-result></div>
-      </div>
+      <div class="url text-body-secondary">${p.id === "direct" ? "No proxy" : breakable(p.url)}</div>
+      <div class="proxy-test" data-result></div>
     </div>`;
   }).join("");
 }
@@ -114,30 +97,31 @@ function resetForm() {
   renderPickers();
 }
 
-$("#proxy-list").addEventListener("change", async (ev) => {
-  const id = ev.target.closest("[data-id]").dataset.id;
-  const body = ev.target.name === "default-proxy" ? { default_proxy: id }
-    : ev.target.matches("[data-at-once]") ? { profile_max_active: { [id]: Number(ev.target.value) || null } } : null;
+async function saveSettings(body) {
   try {
-    if (body) await api("/settings", { method: "PUT", body });
+    await api("/settings", { method: "PUT", body });
   } catch (e) {
     toast(e.message);
   }
-});
+}
 
 $("#proxy-list").addEventListener("click", async (ev) => {
+  const row = ev.target.closest("[data-id]");
+  const choice = ev.target.closest("[data-count]"); // downloads at once
   const btn = ev.target.closest("[data-act]");
-  if (!btn) return;
-  const row = btn.closest("[data-id]");
+  if (!row || !(choice || btn)) return;
   const id = row.dataset.id;
   const profile = state.proxies.profiles.find((p) => p.id === id);
-  if (btn.dataset.act === "test") {
+  if (choice) {
+    await saveSettings({ profile_max_active: { [id]: Number(choice.dataset.count) || null } });
+  } else if (btn.dataset.act === "default") {
+    if (id !== state.proxies.default) await saveSettings({ default_proxy: id });
+  } else if (btn.dataset.act === "test") {
     await runTest(btn, row.querySelector("[data-result]"), { id });
   } else if (btn.dataset.act === "edit") {
     editing = id;
     $("#proxy-name").value = profile.name;
     $("#proxy-url").value = profile.url;
-    $("#proxy-default").checked = id === state.proxies.default;
     renderPickers(profile.color, profile.icon);
     $("#proxy-form-title").textContent = `Edit “${profile.name}”`;
     $("#proxy-save").textContent = "Save changes";
@@ -162,7 +146,6 @@ $("#proxy-form").addEventListener("submit", async (ev) => {
     url: $("#proxy-url").value.trim(),
     color: $("[name=proxy-color]:checked")?.value,
     icon: $("[name=proxy-icon]:checked")?.value,
-    make_default: $("#proxy-default").checked,
   };
   if (!body.name || !body.url) {
     $("#proxy-form-result").innerHTML = `<span class="text-danger">Name and URL are required</span>`;
@@ -189,20 +172,6 @@ $("#proxy-form-test").addEventListener("click", async () => {
 });
 
 $("#proxy-cancel-edit").addEventListener("click", resetForm);
-
-$("#max-active").addEventListener("change", async (ev) => {
-  try {
-    await api("/settings", { method: "PUT", body: { max_active: Number(ev.target.value) } });
-  } catch (e) {
-    toast(e.message);
-  }
-});
-
-function renderMaxActive() {
-  if ($("#max-active").value !== String(state.queue.max_active)) { // not while it's open
-    $("#max-active").innerHTML = atOnce(state.queue.max_active);
-  }
-}
 
 // --- API tokens ------------------------------------------------------------------
 
@@ -286,7 +255,6 @@ $("#token-list").addEventListener("click", async (ev) => {
 });
 
 $("#settings-modal").addEventListener("show.bs.modal", async () => {
-  renderMaxActive();
   renderProxies();
   if (!editing) renderPickers();
   renderTools();
@@ -300,4 +268,3 @@ $("#settings-modal").addEventListener("show.bs.modal", async () => {
 
 on("proxies", renderProxies);
 on("tools", renderTools);
-on("queue", renderMaxActive);

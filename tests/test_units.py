@@ -314,6 +314,37 @@ def test_ytdlp_progress_parsing(tmp_path):
     assert state.errors[-1] == "[x] y: Unable to download"
 
 
+def test_the_file_each_tool_is_on(tmp_path):
+    """How far a download is with its current file: yt-dlp's formats add up, and gallery-dl's
+    partial file is measured, against its listed size."""
+    c, state = ctx(tmp_path), JobState()
+
+    def progress(status, done, total, video="v"):
+        info = {"status": status, "downloaded_bytes": done, "total_bytes": total}
+        YT.parse_line(f"[dlui] {json.dumps(info)} {json.dumps({'id': video})}", "out", state, c)
+        return state.stats["file_bytes"], state.stats["file_size"]
+
+    assert progress("downloading", 300, 1000) == (300, 1000)  # the video
+    assert progress("finished", 1000, 1000) == (1000, 1000)
+    assert progress("downloading", 50, 200) == (1050, 1200)  # then its audio
+    assert progress("downloading", 10, 500, video="w") == (10, 500)  # the next one
+
+    folder = c.download_dir / "site" / "u"
+    folder.mkdir(parents=True)
+    (folder / "1.jpg.part").write_bytes(b"x" * 700)
+    (folder / "2[a].png.part").write_bytes(b"x" * 30)
+    gallery = JobState()
+    c.selection = [Item("site/u/1", "u/1.jpg", size=2000)]
+    GDL.poll(gallery, c)  # not on a file yet
+    assert "file_bytes" not in gallery.stats
+    GDL.parse_line("[dlui] site/u/1", "out", gallery, c)
+    GDL.poll(gallery, c)
+    assert (gallery.stats["file_bytes"], gallery.stats["file_size"]) == (700, 2000)
+    GDL.parse_line("[dlui] site/u/2[a]", "out", gallery, c)  # not listed: found as it shows up
+    GDL.poll(gallery, c)
+    assert (gallery.stats["file_bytes"], gallery.stats["file_size"]) == (30, None)
+
+
 def test_ytdlp_finish_reads_files(tmp_path):
     c, state = ctx(tmp_path), JobState()
     lines = ["a\thttps://v/a\t/dl/a.mp4", "b\thttps://v/b\t/dl/b.mp4", "a\thttps://v/a\t/dl/a.mp4"]

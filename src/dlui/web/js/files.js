@@ -1,6 +1,7 @@
 // Choosing which files of a job to download: its listed files as a list or as a grid
-// of pictures, in any order. Files already downloaded, the one a running job is on, and
-// those the site no longer has can't be changed; a running job can get a file next.
+// of pictures, in any order. Files already downloaded, the one a running job is on (with
+// a bar of how far it is), and those the site no longer has can't be changed; a running
+// job can get a file next.
 
 import { jobTitle, on, state } from "./state.js";
 import { $, api, bytes, day, duration, esc, storage, toast } from "./util.js";
@@ -117,6 +118,36 @@ function sorted() {
   });
 }
 
+/** How far the running job is with a file: 0 to 1, or null if that isn't known. */
+function progressOf(it) {
+  const s = job()?.stats || {};
+  const size = s.file_size || it.size;
+  return size && s.file_bytes != null ? Math.min(s.file_bytes / size, 1) : null;
+}
+
+/** The bar of a file being downloaded: how far it is, or stripes while that isn't known. */
+function bar(it) {
+  const p = progressOf(it);
+  return p == null
+    ? '<span class="progress file-progress"><span class="progress-bar progress-bar-striped progress-bar-animated w-100"></span></span>'
+    : `<span class="progress file-progress" title="${Math.floor(100 * p)}%"><span class="progress-bar" style="width:${(100 * p).toFixed(1)}%"></span></span>`;
+}
+
+/** Move the bars of the files being downloaded along, in place. */
+function tick() {
+  for (const it of items.filter(busy)) {
+    const el = list.querySelector(`[data-idx="${it.idx}"] .file-progress`);
+    if (!el) continue;
+    const p = progressOf(it);
+    if ((p == null) !== el.firstElementChild.classList.contains("progress-bar-striped")) {
+      el.outerHTML = bar(it); // known now, or no longer
+    } else if (p != null) {
+      el.firstElementChild.style.width = `${(100 * p).toFixed(1)}%`;
+      el.title = `${Math.floor(100 * p)}%`;
+    }
+  }
+}
+
 function draw(it) {
   const now = busy(it);
   const box = (cls = "") => `<input class="form-check-input ${cls}" type="checkbox"
@@ -130,30 +161,29 @@ function draw(it) {
       <span class="pic">${it.thumb
         ? `<img src="api/jobs/${jobId}/items/${it.idx}/thumb?v=${it.thumb}" alt="" loading="lazy">`
         : `<i class="bi ${it.duration ? "bi-film" : "bi-file-earmark"}"></i>`}</span>
-      ${box()}${next}
+      ${box()}${next}${now ? bar(it) : ""}
       <span class="name text-truncate">${esc(it.name)}</span>
-      <span class="meta text-body-secondary text-truncate">${meta(it, now)}</span>
+      <span class="meta text-body-secondary text-truncate">${meta(it)}</span>
     </label>`;
   }
   return `<label class="list-group-item d-flex gap-2 align-items-start file-row${cls}" data-idx="${it.idx}">
       ${box("mt-1 flex-shrink-0")}
       <span class="min-w-0 flex-grow-1">
         <span class="d-block text-truncate" title="${esc(it.name)}">${esc(it.name)}</span>
-        <span class="d-block meta text-body-secondary">${meta(it, now)}</span>
+        <span class="d-flex align-items-center gap-2 meta text-body-secondary"><span>${meta(it)}</span>${now ? bar(it) : ""}</span>
       </span>${next}
     </label>`;
 }
 
-/** "4:12 · 12.3 MB · Nov 2, 2026 · downloaded"; tiles leave out the date. */
-function meta(it, now) {
+/** "4:12 · 12.3 MB · Nov 2, 2026 · downloaded"; tiles leave out the date. A file being
+ * downloaded has a bar after it instead. */
+function meta(it) {
   const grid = view === "grid";
   const parts = [duration(it.duration), bytes(it.size), grid ? "" : day(it.date)].filter(Boolean).map(esc);
-  const [mark, label] = it.done ? ['<i class="bi bi-check-circle-fill text-success"></i>', "downloaded"]
-    : now ? ['<span class="spinner-border spinner-border-sm text-primary"></span>', "downloading"]
-    : it.gone ? ['<i class="bi bi-slash-circle"></i>', `unavailable: ${esc(it.gone)}`] : [];
+  const [mark, label, tone] = it.done ? ['<i class="bi bi-check-circle-fill text-success"></i>', "downloaded", "text-success"]
+    : it.gone ? ['<i class="bi bi-slash-circle"></i>', `unavailable: ${esc(it.gone)}`, ""] : [];
   if (!mark) return parts.join(" · ");
   if (grid) return `${mark} ${parts.join(" · ")}`;
-  const tone = it.done ? "text-success" : now ? "text-primary" : "";
   return [...parts, `<span class="${tone}">${mark} ${label}</span>`].join(" · ");
 }
 
@@ -271,7 +301,9 @@ function heading(job) {
 on("job", ({ job: changed, prev }) => {
   if (changed.id !== jobId) return;
   heading(changed); // e.g. titled by its listing
+  const [now, before] = [changed.stats || {}, prev?.stats || {}];
   if (JSON.stringify(changed.listing) !== JSON.stringify(prev?.listing)) load();
   else if (changed.status !== prev?.status
-    || JSON.stringify(changed.stats?.downloading) !== JSON.stringify(prev?.stats?.downloading)) update();
+    || JSON.stringify(now.downloading) !== JSON.stringify(before.downloading)) update();
+  else if (now.file_bytes !== before.file_bytes || now.file_size !== before.file_size) tick();
 });

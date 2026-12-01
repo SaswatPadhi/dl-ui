@@ -938,6 +938,10 @@ class JobManager:
             last_save, marked, on = time.monotonic(), (0, 0), None  # on: the file it's on
             while True:
                 await asyncio.sleep(EMIT_INTERVAL)
+                try:
+                    downloader.poll(state, ctx)
+                except Exception:  # the download goes on regardless
+                    log.exception("polling job %s failed", job.id)
                 if not state.dirty:
                     continue
                 state.dirty = False

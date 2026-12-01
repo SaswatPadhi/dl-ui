@@ -22,7 +22,7 @@ A small, self-hosted web UI that queues downloads for [yt-dlp], [gallery-dl] and
   - A profile can run fewer downloads at once than the rest.
   - Proxy environment variables are ignored, so the chosen profile always decides the route.
 - **Speed limit.** A slider at the top limits all downloads together, right away. A download can have a limit of its own (**Max speed**, under **More**), which moves with the slider in proportion.
-- **Downloads at once**, overall and per proxy profile, are set in Settings.
+- **Downloads at once**: how many run together is set beside the slider, and a proxy profile can be held to fewer in Settings.
 - **Browsers.** Downloads can present themselves as Chrome, Edge, Firefox or Samsung Browser on Windows, Linux or Android, or as one of them at random, instead of each tool's own user agent.
 - **Choose files.** Pick which files of a download to get, from a list or a grid of pictures, also while it runs: the videos of a playlist or channel, or the images of a gallery. Add downloads paused, pause them at any time, get one file next, and choose more files of finished downloads ([details](#choosing-files)).
 - **Automatic retries.** A failed download, including one whose connection broke off or stalled, is queued again after 1, 5 and 30 minutes and resumes where it stopped; **Retry now** skips the wait. Permanent errors, such as HTTP 404, a removed or private video, or an unsupported link, fail at once.
@@ -85,7 +85,7 @@ The image is also on Docker Hub, as `padhi/dl-ui`. It is built on [padhihomelab/
 | `UMASK` | `022` | Permissions of new files. |
 | `TZ` | `UTC` | Time zone. |
 
-How many downloads run at once (2 to begin with) is set in **Settings**, and the speed limit with the slider at the top. `DLUI_MAX_CONCURRENT` is no longer read.
+How many downloads run at once (2 to begin with) and the speed limit are set at the top of the page. `DLUI_MAX_CONCURRENT` is no longer read.
 
 **Volumes**
 
@@ -146,7 +146,7 @@ No `StripPrefix` middleware is needed, though dl-ui works with one too.
 
 ## Proxy profiles
 
-Add profiles under **Settings** (the gear icon), each with a color and an icon, then choose one per download in the form's proxy picker. The default profile is pre-selected; **Direct** means no proxy. **At once** beside a profile holds it to fewer downloads at a time, and **Test** fetches its exit IP and location, from [GeoJS].
+Add profiles under **Settings** (the gear icon), each with a color and an icon, then choose one per download in the form's proxy picker. The default profile (★) is pre-selected, and tapping another's ☆ makes it the default; **Direct** means no proxy. Beside each profile: how many downloads may go through it at once, a test that fetches its exit IP and location from [GeoJS], and edit and delete.
 
 - **Use `socks5h://host:port`** so that the proxy also resolves host names, and DNS lookups don't leak. `socks5://`, `http://` and `https://` proxies work too, with optional `user:password@` credentials.
 - **A proxy on the Docker host.** Add `extra_hosts: ["host.docker.internal:host-gateway"]` to the service and use `socks5h://host.docker.internal:1080`.
@@ -165,7 +165,7 @@ Add profiles under **Settings** (the gear icon), each with a color and an icon, 
 </p>
 
 - **A list or a grid**, in any order: as listed, or by name, size, date or length. The grid shows a picture of each file, whole and centered: the small one the site offers where there is one (Twitter, Instagram, Pixiv, Flickr, Bluesky, Tumblr, Reddit, boorus and more, videos included), else the picture itself. Pictures are fetched once through the job's proxy, kept small, and fetched again if they failed. The title links to the page.
-- **While a job runs**, the files it has downloaded and the one it is on are marked as it goes, and can't be changed. A new choice applies at once: the tool starts over with it, and an interrupted file resumes. ⚡ (or a double-click) downloads a file next, then the others in their original order.
+- **While a job runs**, the files it has downloaded are marked as it goes, and the one it is on shows how far it is. Neither can be changed. A new choice applies at once: the tool starts over with it, and an interrupted file resumes. ⚡ (or a double-click) downloads a file next, then the others in their original order.
 - **yt-dlp** lists the videos of a playlist or a channel (all of its tabs) quickly, then extracts each video for its size in the chosen quality: a few seconds per video, in the background.
 - **gallery-dl** lists every file under the name it will be saved as, so same-named files of different posts are told apart. Sizes come from the files' servers.
 - **Downloaded files** are marked and can't be deselected. gallery-dl also recognizes files that are in the downloads folder already.

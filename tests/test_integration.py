@@ -344,6 +344,31 @@ def test_a_gallery_with_a_removed_picture(client, settings, file_server):
         ]
 
 
+def test_how_far_a_gallery_file_is(client, settings, file_server):
+    """gallery-dl prints nothing while it downloads a file: its partial file is measured."""
+    config = settings.config_dir / "gallery-dl" / "config.json"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(json.dumps({"extractor": {"generic": {"enabled": True}}}))
+    with Socks5Proxy(ports={80: file_server.port}) as proxy:
+        page = f"http://{FAKE_HOST}/gallery.html?slow=1"
+        job = queue(client, page, "gallerydl", proxy=add_proxy(client, proxy), paused=True)
+        job = wait_listed(client, job["id"])
+        sizes = [i["size"] for i in client.get(f"/api/jobs/{job['id']}/items").json()]
+        assert sizes == [1_000_000, 1_000_000], client.get(f"/api/jobs/{job['id']}/log").text
+        client.post(f"/api/jobs/{job['id']}/resume")
+
+        def stats() -> dict:
+            return client.get(f"/api/jobs/{job['id']}").json()["stats"]
+
+        deadline = time.monotonic() + 20
+        while not 0 < stats().get("file_bytes", 0) < 1_000_000:  # under way
+            assert time.monotonic() < deadline, stats()
+            time.sleep(0.2)
+        assert stats()["file_size"] == 1_000_000  # as listed
+        client.post(f"/api/jobs/{job['id']}/cancel")
+        wait_job(client, job["id"])
+
+
 def test_a_feed_with_a_missing_episode(client, file_server):
     body = {
         "url": file_server.url("/feed.xml?gone=2"),

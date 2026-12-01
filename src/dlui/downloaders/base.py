@@ -166,8 +166,14 @@ class Downloader:
 
         Return True to keep the line out of the job log (progress noise), or a
         string to log instead of the line (e.g. a short summary).
+
+        Plugins report the file they are on as ``stats.downloading`` (its keys), and how
+        far they are with it as ``stats.file_bytes`` and ``stats.file_size`` (if known).
         """
         return None
+
+    def poll(self, state: JobState, ctx: RunContext) -> None:
+        """Update ``state`` with what the tool doesn't print, twice a second while it runs."""
 
     async def list_items(
         self,
