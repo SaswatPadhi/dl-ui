@@ -66,9 +66,15 @@
 .conn-dot.ok { background: var(--bs-success); }
 .conn-dot.bad { background: var(--bs-danger); }
 
-/* Under the queue's title and buttons, at any width: the counts, then the free space (and while
-   downloads run, their speed), each on one line that stays, so that nothing below moves. */
+/* Under the queue's title and buttons: the counts and the free space (and while downloads run, their
+   speed), on one line with the free space on the right where the queue is wide enough, else on lines
+   of their own. Lines that never wrap or go away, so that nothing below moves. */
+.queue-col { container-type: inline-size; }
 .queue-info > div { min-height: 1.5em; }
+@container (min-width: 44rem) {
+  .queue-info { display: flex; justify-content: space-between; column-gap: 1rem; }
+  #queue-totals { flex-shrink: 0; }
+}
 
 /* A job: its status icon, centered on the card, beside the title and the body. */
 .job { display: grid; grid-template-columns: 1.1rem minmax(0, 1fr); column-gap: .5rem; padding: .45rem .6rem; }
@@ -88,7 +94,13 @@
   .job .chips { grid-column: 1 / 3; }
   .job .stats { grid-area: 2 / 1 / 3 / -1; }
 }
+/* Beside the chips (not on a phone), the stats' digits on the chips' middle: in a line no taller
+   than the text (in a taller one, browsers set it up to a pixel above its middle), and a pixel
+   lower, as text lands on the pixel above where it should. */
+@media (min-width: 576px) { .job .stats { line-height: normal; position: relative; top: 1px; } }
 .job .badge { font-size: .7rem; }
+/* A border like the site chip's, so as tall as it: stretched to it, its text sat above its middle. */
+.job .proxy { border: 1px solid var(--proxy); }
 .job .progress { height: 4px; }
 .job .err { font-size: .78rem; word-break: break-word; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 @media (min-width: 576px) { .job .actions .btn { padding: .1rem .4rem; } } /* full size for fingers */

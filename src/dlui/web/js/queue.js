@@ -37,7 +37,7 @@ function statsText(job) {
     }
     if (!parts.length) parts.push("starting…");
   } else if (job.status === "queued" || job.status === "paused") {
-    parts.push(job.status === "paused" ? "paused" : job.retry_at ? tight(`retrying at ${clock(job.retry_at)}`) : "waiting");
+    if (job.status === "queued") parts.push(job.retry_at ? tight(`retrying at ${clock(job.retry_at)}`) : "waiting");
     if (!job.listing && job.progress) parts.push(tight(`${Math.floor(job.progress)}% done`)); // e.g. held by Pause All
     parts.push(listingText(job.listing));
   } else {
