@@ -109,7 +109,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] A queue that stays put: new jobs on top, **Sort** to order it; a header that never moves; a links box that scrolls
 - [x] A plainer file picker: sort buttons, **Save** with the chosen count, *Show:* with counts, and a title that copies the link
 
-### M10 · Next (1.3)
+### M10 · Steadier downloads (1.3)
 - [x] curl downloads that can't resume say so (⚠ under the status icon), and pausing starts them over rather than fail; a file the server names keeps what it had as `<name>.partial.<time>`
 - [x] Speed limits kept by the tools, for each download: no relay, which made downloads crawl to start or fail
 - [x] What a starting yt-dlp download does (extracting, solving YouTube's challenge) shown on its card
