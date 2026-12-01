@@ -9,6 +9,7 @@
 .urls { resize: vertical; font-size: .875rem; } /* at least as tall as the tool column (flex) */
 #detected:empty, #tool-options:empty { display: none; }
 .paste-btn { position: absolute; top: .15rem; right: .25rem; }
+.urls:has(~ .paste-btn:not(.d-none)) { padding-right: 1.9rem; } /* lines wrap before it */
 
 /* Tool options carry their label inside the box, like the proxy picker. */
 .opt.input-group { width: auto; flex: 0 1 auto; }

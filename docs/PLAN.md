@@ -343,7 +343,7 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 - **Layout:** two columns on desktop (form and queue), stacked on a phone.
 - **Navbar:** the speed limit as a slider (100 KB/s to no limit, in steps of 1, 2, 3 and 5, applied when let go) and downloads at once as a dropdown, right before the settings button; on a phone, right after the connection dot, filling the room of the name.
 - **Add form:** no labels on lines of their own; the controls say what they are.
-  - A URL box that grows with its content, with the tool picker stacked in a column beside it.
+  - A URL box in a fixed-width font that grows with its content (its lines stop short of the paste button), with the tool picker stacked in a column beside it.
   - The proxy picker (with the profile's colored icon: Direct, the profiles, then the round-robin choices, with lines between them), "with" and the browser picker (*Default user agent*, nine browsers, then *Random user agent*) on one line. On a phone, each fills a line, with "with" centered between them.
   - A cookies picker (*No cookies*, or a file) when cookie files exist.
   - Once links are pasted, the options of the tools they go to, each with its link count and its label inside the box (*Quality* 1080p); **More** shows advanced ones. Lines that aren't links are pointed out.

@@ -63,12 +63,12 @@
         <form id="add-form" class="card shadow-sm sticky-lg-top add-card" autocomplete="off" novalidate>
           <div class="card-body p-2 p-sm-3 vstack gap-2">
             <div class="d-flex gap-2">
-              <div class="position-relative flex-grow-1 d-flex flex-column">
-                <textarea id="urls" class="form-control urls flex-grow-1" rows="3" spellcheck="false"
-                  placeholder="Paste links, one per line" aria-label="URLs"></textarea>
+              <div class="position-relative flex-grow-1 min-w-0 d-flex flex-column">
+                <textarea id="urls" class="form-control font-monospace urls flex-grow-1" rows="3" spellcheck="false"
+                  placeholder="Links, one per line" aria-label="URLs"></textarea>
                 <button id="paste-btn" type="button" class="btn btn-sm btn-link paste-btn d-none" title="Paste from clipboard"><i class="bi bi-clipboard"></i></button>
               </div>
-              <div id="tool-picker" class="btn-group-vertical btn-group-sm align-self-start" role="group" aria-label="Tool"></div>
+              <div id="tool-picker" class="btn-group-vertical btn-group-sm align-self-start flex-shrink-0" role="group" aria-label="Tool"></div>
             </div>
             <div id="detected" class="small text-warning-emphasis"></div>
 
