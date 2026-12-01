@@ -27,7 +27,10 @@ const TITLES = {
   duration: "Shortest first", "-duration": "Longest first",
 };
 // Whether downloaded files, and those the site no longer has, are shown: for every job's files.
-const show = { done: $("#files-show-done"), gone: $("#files-show-gone") };
+const show = {
+  done: storage.get("dlui.files.show-done", true),
+  gone: storage.get("dlui.files.show-gone", true),
+};
 
 const job = () => state.jobs.get(jobId);
 /** Whether some file has a key: the files can be sorted by those only. */
@@ -216,7 +219,7 @@ function filter() {
   for (const el of list.querySelectorAll("[data-idx]")) {
     const it = items[el.dataset.idx];
     const hidden = (query && !it.name.toLowerCase().includes(query))
-      || (it.done && !show.done.checked) || (it.gone && !show.gone.checked);
+      || (it.done && !show.done) || (it.gone && !show.gone);
     el.classList.toggle("d-none", hidden);
     visible += !hidden;
   }
@@ -292,13 +295,24 @@ list.addEventListener("error", (ev) => {
   if (ev.target.tagName === "IMG") ev.target.outerHTML = '<i class="bi bi-image"></i>';
 }, true);
 $("#files-filter").addEventListener("input", filter);
-for (const [kind, box] of Object.entries(show)) {
-  box.checked = storage.get(`dlui.files.show-${kind}`, true);
-  box.addEventListener("change", () => {
-    storage.set(`dlui.files.show-${kind}`, box.checked);
+/** Each eye: open while its files are shown, shut while they're hidden. */
+function showEyes() {
+  for (const [kind, shown] of Object.entries(show)) {
+    const eye = $(`#files-show-${kind}`);
+    eye.setAttribute("aria-pressed", shown);
+    eye.firstElementChild.className = `bi bi-eye${shown ? "" : "-slash"}`;
+    eye.title = `${shown ? "Hide" : "Show"} ${kind === "done" ? "downloaded" : "unavailable"} files`;
+  }
+}
+for (const kind of Object.keys(show)) {
+  $(`#files-show-${kind}`).addEventListener("click", () => {
+    show[kind] = !show[kind];
+    storage.set(`dlui.files.show-${kind}`, show[kind]);
+    showEyes();
     filter();
   });
 }
+showEyes();
 modalEl.querySelector('[aria-label="Select"]').addEventListener("click", (ev) => {
   const btn = ev.target.closest("[data-select]");
   if (!btn) return;

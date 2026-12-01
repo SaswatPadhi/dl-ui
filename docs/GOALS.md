@@ -113,7 +113,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] curl downloads that can't resume say so (⚠ under the status icon), and pausing starts them over rather than fail; a file the server names keeps what it had as `<name>.partial.<time>`
 - [x] Speed limits kept by the tools, for each download: no relay, which made downloads crawl to start or fail
 - [x] What a starting yt-dlp download does (extracting, solving YouTube's challenge) shown on its card
-- [x] "on" before the proxy picker; free space beside the counts on tablets; a smaller links box without a paste button; one filled triangle per sort button; a log whose runs fold away, with the tool, proxy and link in color
+- [x] "on" before the proxy picker (and on a phone, "on" and "with" beside the pickers); free space beside the counts on tablets; a smaller links box without a paste button; one filled triangle per sort button; eyes that show or hide completed and unavailable files; a log whose runs fold away, with the tool, proxy and link in color
 
 ## Ideas
 

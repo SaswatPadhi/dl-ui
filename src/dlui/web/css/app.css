@@ -16,6 +16,10 @@
 
 .urls { resize: vertical; font-size: .75rem; } /* as tall as the tool column (flex); scrolls */
 #detected:empty, #tool-options:empty { display: none; }
+/* "on" a proxy "with" a browser: one line, or on a phone a line each, each word beside its list */
+.route { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: .5rem; }
+.route > span { justify-self: end; }
+@media (min-width: 576px) { .route { grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr); } }
 
 /* Tool options carry their label inside the box, like the proxy picker. */
 .opt.input-group { width: auto; flex: 0 1 auto; }
@@ -110,7 +114,8 @@
 .files-filter { flex: 1 1 10rem; }
 /* The title copies the job's link: a button that looks like the title, its icon a little apart */
 .files-copy { display: flex; align-items: baseline; gap: .5rem; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
-.modal-footer .form-check { min-height: 0; margin: 0; } /* labels level with the buttons' text */
+.files-eye { padding: 0; border: 0; background: none; color: inherit; }
+.files-eye[aria-pressed="false"] { color: var(--bs-secondary-color); } /* those files hidden */
 @media (max-width: 575.98px) { .files-show, #files-save { flex-basis: 100%; } }
 #files-sort > :not(:has(~ :not([hidden]))) { /* keys no file has are hidden: the last one shown ends the group */
   border-top-right-radius: var(--bs-btn-border-radius); border-bottom-right-radius: var(--bs-btn-border-radius); }

@@ -69,19 +69,15 @@
             </div>
             <div id="detected" class="small text-warning-emphasis"></div>
 
-            <!-- One line from small screens up; on a phone, each part fills a line of its own. -->
-            <div class="row g-2 align-items-center">
-              <div class="col-12 col-sm-auto text-center small text-body-secondary" aria-hidden="true">on</div>
-              <div class="col-12 col-sm">
-                <div class="input-group input-group-sm flex-nowrap">
-                  <span id="proxy-badge" class="input-group-text proxy"></span>
-                  <select id="proxy-select" class="form-select form-select-sm" aria-label="Proxy profile"></select>
-                </div>
+            <!-- "on" a proxy "with" a browser: one line from small screens up; on a phone, a line each -->
+            <div class="route">
+              <span class="small text-body-secondary" aria-hidden="true">on</span>
+              <div class="input-group input-group-sm flex-nowrap">
+                <span id="proxy-badge" class="input-group-text proxy"></span>
+                <select id="proxy-select" class="form-select form-select-sm" aria-label="Proxy profile"></select>
               </div>
-              <div class="col-12 col-sm-auto text-center small text-body-secondary" aria-hidden="true">with</div>
-              <div class="col-12 col-sm">
-                <select id="agent-select" class="form-select form-select-sm" aria-label="Browser to present as"></select>
-              </div>
+              <span class="small text-body-secondary" aria-hidden="true">with</span>
+              <select id="agent-select" class="form-select form-select-sm" aria-label="Browser to present as"></select>
             </div>
             <div id="cookies-wrap" class="input-group input-group-sm d-none">
               <span class="input-group-text" title="Cookies"><i class="bi bi-cookie"></i></span>
@@ -187,19 +183,10 @@
           <div id="files-none" class="p-3 small text-body-secondary d-none">No files to show.</div>
         </div>
         <div class="modal-footer py-2">
-          <!-- Remembered for every job's files; on a phone, Save goes under them, as wide -->
-          <div class="files-show me-auto d-flex align-items-baseline column-gap-3 small">
-            <span class="text-body-secondary">Show:</span>
-            <div class="d-flex flex-wrap column-gap-3">
-              <div class="form-check">
-                <input id="files-show-done" class="form-check-input" type="checkbox" checked>
-                <label class="form-check-label" for="files-show-done">Completed <span id="files-done-count"></span></label>
-              </div>
-              <div class="form-check">
-                <input id="files-show-gone" class="form-check-input" type="checkbox" checked>
-                <label class="form-check-label" for="files-show-gone">Unavailable <span id="files-gone-count"></span></label>
-              </div>
-            </div>
+          <!-- Shown or hidden, as the eye says, for every job's files; on a phone, Save goes under them -->
+          <div class="files-show me-auto d-flex flex-wrap column-gap-3 small">
+            <button id="files-show-done" type="button" class="files-eye"><i class="bi"></i> Completed <span id="files-done-count"></span></button>
+            <button id="files-show-gone" type="button" class="files-eye"><i class="bi"></i> Unavailable <span id="files-gone-count"></span></button>
           </div>
           <button id="files-save" type="button" class="btn btn-sm btn-primary">Save</button>
         </div>

@@ -166,8 +166,8 @@ A download never goes another way than its profile's:
 - **While a job runs**, the files it has downloaded are marked as it goes, and the one it is on shows how far it is. Neither can be changed. A new choice applies at once: the tool starts over with it, and an interrupted file resumes. ⚡ (or a double-click) downloads a file next, then the others in their original order.
 - **yt-dlp** lists the videos of a playlist or a channel (all of its tabs) quickly, then extracts each video for its size in the chosen quality: a few seconds per video, in the background.
 - **gallery-dl** lists every file under the name it will be saved as, so same-named files of different posts are told apart. Sizes come from the files' servers.
-- **Downloaded files** are marked and can't be deselected; **Show: Completed** hides or shows them, for every job. gallery-dl also recognizes files that are in the downloads folder already.
-- **Unavailable files**, which the site no longer has, are grayed out with why (*404 Not Found*, *Video unavailable*) and can't be chosen; **Show: Unavailable** hides or shows them.
+- **Downloaded files** are marked and can't be deselected; the eye beside **Completed** hides or shows them, for every job. gallery-dl also recognizes files that are in the downloads folder already.
+- **Unavailable files**, which the site no longer has, are grayed out with why (*404 Not Found*, *Video unavailable*) and can't be chosen; the eye beside **Unavailable** hides or shows them.
 - **More files later.** A finished job shows its files as it is; choosing files it doesn't have re-opens it, paused, to resume when you like.
 - **curl** downloads are single files: they can be paused and resumed, but have nothing to choose. A ⚠ under the status icon marks one that can't resume (its server can't send part of a file, or names it): paused, it starts over, and a file the server names keeps what it had as `<name>.partial.<time>`.
 
