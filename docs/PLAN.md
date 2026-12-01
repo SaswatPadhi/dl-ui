@@ -192,7 +192,7 @@ The tool is resolved when a job is queued, stored with it, shown as a badge, and
 A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `https://`, with optional credentials), and a **color** and **icon** from fixed sets. The built-in **Direct** profile means no proxy, and any profile can be the default. Profiles are managed in Settings.
 
 - **Badges:** profiles are shown as white-on-color badges with their icon, on job cards and beside the proxy picker. Tools are black on pastel, so the route stands out more than the tool.
-- **Test** fetches `DLUI_PROXY_TEST_URL` through the profile and reports its status and latency, plus the exit IP, place and network. These come from [GeoJS](https://www.geojs.io) (`get.geojs.io/v1/ip/geo.json`, the default test URL); when the test URL is any other page, GeoJS is asked separately, through the same proxy.
+- **Test** fetches `DLUI_PROXY_TEST_URL` through the profile and reports its status and latency, plus the exit IP, place (city, region and country, as far as known) and network. These come from [GeoJS](https://www.geojs.io) (`get.geojs.io/v1/ip/geo.json`, the default test URL); when the test URL's reply doesn't say where the exit is (an ordinary page, or the IP alone, as `api.ipify.org` replies), GeoJS is asked separately, through the same proxy.
 
 | Tool | With a profile | Direct |
 |---|---|---|

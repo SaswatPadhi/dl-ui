@@ -109,6 +109,10 @@ def test_proxy_test_endpoint(client, file_server, socks_proxy, settings, monkeyp
     monkeypatch.setattr(proxies, "GEO_URL", file_server.url("/ip", host=FAKE_HOST))
     page = client.post("/api/proxies/test", json={"id": proxy_id}).json()
     assert (page["ok"], page["ip"], page["org"]) == (True, GEO["ip"], "Example Hosting")
+    # So is the location, when the test URL replies with the IP alone.
+    settings.proxy_test_url = file_server.url("/ip.txt", host=FAKE_HOST)
+    bare = client.post("/api/proxies/test", json={"id": proxy_id}).json()
+    assert (bare["ip"], bare["place"]) == (GEO["ip"], "Frankfurt am Main, Germany")
 
 
 def test_curl_failure_reports_http_error(client, file_server):

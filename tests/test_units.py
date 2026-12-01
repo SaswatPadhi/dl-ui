@@ -10,11 +10,13 @@ import pytest
 from PIL import Image
 
 from dlui import thumbs
+from dlui.config import Settings
 from dlui.downloaders import Item, RunContext, default_registry
 from dlui.downloaders.base import JobState, fit_name
 from dlui.downloaders.matchers import site_label
 from dlui.options import OptionError, OptionSpec, validate_options
 from dlui.proxies import (
+    GEO_URL,
     ProxyError,
     ProxyProfile,
     exit_info,
@@ -118,9 +120,15 @@ def test_exit_info():
         "country_code": "DE",
         "org": None,
     }
-    assert exit_info("2001:db8::1\n")["ip"] == "2001:db8::1"
+    # GeoJS often knows no city for a hosting provider's address.
+    hosted = '{"ip": "198.51.100.4", "region": "California", "country": "United States",'
+    hosted += ' "country_code": "US", "organization_name": "Google LLC"}'
+    assert exit_info(hosted)["place"] == "California, United States"
+    bare = exit_info("2001:db8::1\n")  # the IP alone: GeoJS is asked for the rest
+    assert (bare["ip"], bare["place"]) == ("2001:db8::1", "")
     assert exit_info("<!doctype html><title>Hi</title>") is None
     assert exit_info('{"origin": "1.2.3.4"}') is None
+    assert Settings.model_fields["proxy_test_url"].default == GEO_URL
 
 
 def test_scrubbed_env_drops_proxy_variables():

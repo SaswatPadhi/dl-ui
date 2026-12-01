@@ -9,6 +9,8 @@ from typing import Literal
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from dlui.proxies import GEO_URL
+
 # Reverse proxies on these networks may set X-Forwarded-For/-Proto.
 PRIVATE_NETWORKS = "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
 
@@ -45,7 +47,7 @@ class Settings(BaseSettings):
     allowed_hosts: str = ""
 
     min_free_gb: float = Field(default=2.0, ge=0)
-    proxy_test_url: str = "https://api.ipify.org"
+    proxy_test_url: str = GEO_URL
     log_level: str = "info"
 
     @field_validator("base_path")

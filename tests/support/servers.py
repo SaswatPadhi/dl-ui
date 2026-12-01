@@ -103,6 +103,9 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
         if parts.path == "/ip":  # behaves like GeoJS
             self._send_bytes(json.dumps(GEO).encode(), "application/json", head)
             return
+        if parts.path == "/ip.txt":  # the IP alone, like api.ipify.org
+            self._send_bytes(TEST_IP.encode(), "text/plain", head)
+            return
         if parts.path == "/page":  # an ordinary web page
             self._send_bytes(b"<!doctype html><title>Hello</title>", "text/html", head)
             return

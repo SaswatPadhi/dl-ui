@@ -143,9 +143,10 @@ def exit_info(body: str) -> dict[str, Any] | None:
     except ValueError:
         return None
     org = data.get("organization_name") or data.get("org")
+    place = filter(None, map(data.get, ("city", "region", "country")))
     return {
         "ip": ip,
-        "place": ", ".join(dict.fromkeys(filter(None, (data.get("city"), data.get("country"))))),
+        "place": ", ".join(dict.fromkeys(place)),
         "country_code": data.get("country_code"),
         "org": None if org == "Unknown" else org,
     }
@@ -182,12 +183,12 @@ async def _fetch(proxy_url: str | None, url: str, env: dict[str, str]) -> dict[s
 async def check_proxy(proxy_url: str | None, test_url: str, env: dict[str, str]) -> dict[str, Any]:
     """Fetch ``test_url`` through a proxy and report the exit IP and location.
 
-    When ``test_url`` doesn't return them (e.g. it is an ordinary web page),
-    they are looked up with GeoJS, through the same proxy.
+    When ``test_url`` doesn't tell where the exit is (an ordinary web page, or
+    only the IP, as api.ipify.org replies), GeoJS is asked, through the same proxy.
     """
     result = await _fetch(proxy_url, test_url, env)
     found = exit_info(result.pop("body"))
-    if result["ok"] and found is None and test_url != GEO_URL:
+    if result["ok"] and not (found and found["place"]) and test_url != GEO_URL:
         lookup = await _fetch(proxy_url, GEO_URL, env)
-        found = exit_info(lookup["body"]) if lookup["ok"] else None
+        found = (exit_info(lookup["body"]) if lookup["ok"] else None) or found
     return {**result, **(found or {"ip": None})}
