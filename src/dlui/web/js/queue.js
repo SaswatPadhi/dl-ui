@@ -155,14 +155,30 @@ function renderHeader() {
   $("#queue-counts").innerHTML = parts.join(" · ");
   $("#clear-btn").disabled = !(c.completed || c.cancelled);
   $("#empty").classList.toggle("d-none", state.jobs.size > 0);
+  renderTotals();
+}
+
+/** Free space in /downloads, and while downloads run, their speed together. */
+function renderTotals() {
+  const { free, total } = state.queue;
+  const parts = [];
+  if (free != null && total) parts.push(`Free space: ${bytes(free)} (${Math.round((100 * free) / total)}%)`);
+  const running = [...state.jobs.values()].filter((job) => job.status === "running");
+  if (running.length) {
+    const speed = running.reduce((sum, job) => sum + (job.stats?.speed || 0), 0);
+    parts.push(`Overall speed: ${bytes(speed)}/s`);
+  }
+  $("#queue-totals").textContent = parts.join(" · ");
 }
 
 function renderQueueState() {
   const q = state.queue;
   const btn = $("#pause-btn");
-  btn.innerHTML = q.paused ? `<i class="bi bi-play-fill"></i> Resume` : `<i class="bi bi-pause-fill"></i> Pause`;
+  btn.innerHTML = q.paused ? `<i class="bi bi-play-fill"></i> Resume All` : `<i class="bi bi-pause-fill"></i> Pause All`;
   btn.className = `btn btn-sm ${q.paused ? "btn-warning" : "btn-outline-secondary"}`;
-  btn.title = q.paused ? "Start queued downloads again" : "Finish running downloads, start nothing new";
+  btn.title = q.paused
+    ? "Carry on with the queue, and the downloads it held where they left off"
+    : "Hold running downloads (they carry on where they left off) and start nothing new";
   const banner = $("#paused-banner");
   banner.classList.toggle("d-none", !q.paused);
   banner.innerHTML = q.paused
@@ -222,7 +238,11 @@ on("jobs", () => {
 on("job", ({ job, prev }) => {
   render(job);
   if (!prev || prev.status !== job.status) reorder();
+  else renderTotals(); // its speed
 });
-on("queue", renderQueueState);
+on("queue", () => {
+  renderQueueState();
+  renderTotals(); // the free space
+});
 on("proxies", renderAll); // names and retry menus
 on("tools", renderAll);

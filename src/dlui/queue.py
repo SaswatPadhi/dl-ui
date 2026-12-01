@@ -49,6 +49,7 @@ MAX_THUMBNAILS = 4  # pictures fetched at the same time
 FINISHED = (COMPLETED, FAILED, CANCELLED)
 MIN_CONFIG_FREE = 50 * 1024**2  # bytes free in /config (database, logs) to start jobs
 STORAGE_CHECK_INTERVAL = 30.0  # seconds between checks of a queue paused for storage
+SPACE_INTERVAL = 5.0  # seconds between checks of the free space shown
 
 
 class JobError(UserError):
@@ -64,6 +65,7 @@ class _Active:
     cancel: asyncio.Event = field(default_factory=asyncio.Event)
     user_cancelled: bool = False
     paused: bool = False  # stopped by a pause, not a cancel
+    held: bool = False  # stopped by Pause All: back in line, to carry on with the queue
     restart: bool = False  # stopped to carry on with a new choice of files
     batch: set[int] | None = None  # the listed files the tool is getting; None: all
     first: int | None = None  # a listed file to download before the others
@@ -87,6 +89,7 @@ class JobManager:
         self._wakeup = asyncio.Event()
         self._resumed = asyncio.Event()
         self._workers: list[asyncio.Task] = []
+        self._space: asyncio.Task | None = None  # reports the free space
         self._listings: dict[str, asyncio.Task] = {}  # by job: listing, then lookup
         self._looking_up: set[str] = set()  # jobs whose sizes are being looked up
         self._naming: dict[str, asyncio.Task] = {}  # by job: finding its title
@@ -112,6 +115,7 @@ class JobManager:
             asyncio.create_task(self._worker(), name=f"dlui-worker-{i}")
             for i in range(self.settings.max_concurrent)
         ]
+        self._space = asyncio.create_task(self._report_space())
         for job in await self.store.list_jobs():  # what a restart cut short
             if job.status in (QUEUED, PAUSED) and job.listing and job.listing["state"] != "error":
                 self._list(job)
@@ -126,6 +130,8 @@ class JobManager:
         self._resumed.set()
         self._wakeup.set()
         side = [*self._listings.values(), *self._naming.values()]
+        if self._space:
+            side.append(self._space)
         for task in side:
             task.cancel()
         await asyncio.gather(*side, return_exceptions=True)
@@ -138,12 +144,28 @@ class JobManager:
     # --- queue state -----------------------------------------------------------
 
     def queue_state(self) -> dict[str, Any]:
+        try:
+            disk = shutil.disk_usage(self.settings.download_dir)
+            free, total = disk.free, disk.total
+        except OSError:  # e.g. its volume isn't mounted
+            free = total = None
         return {
             "paused": self.paused,
             "reason": self.pause_reason,
             "running": len(self.active),
             "slots": self.settings.max_concurrent,
+            "free": free,  # bytes free in /downloads
+            "total": total,
         }
+
+    async def _report_space(self) -> None:
+        """Publish the queue's state when the free space changes, as downloads fill it."""
+        free = None
+        while True:
+            if (state := self.queue_state())["free"] != free:
+                free = state["free"]
+                self.bus.publish("queue", state)
+            await asyncio.sleep(SPACE_INTERVAL)
 
     async def pause_queue(self, reason: str | None = None) -> None:
         """Pause by hand, or for a storage problem (``reason``). Only the former is
@@ -153,6 +175,14 @@ class JobManager:
         if not reason:
             await self.store.set_setting("paused", "1")
         self.bus.publish("queue", self.queue_state())
+
+    async def pause_all(self) -> None:
+        """Pause the queue by hand, and put running jobs back in line: they carry on
+        where they left off once the queue resumes."""
+        await self.pause_queue()
+        for active in self.active.values():
+            active.held = True
+            active.cancel.set()
 
     async def resume_queue(self) -> None:
         self.paused, self.pause_reason = False, None
@@ -507,9 +537,12 @@ class JobManager:
         if active.paused:
             job.status = PAUSED
             self._list(job)
-        elif active.user_cancelled or self._stopping:
-            # Jobs interrupted by a shutdown run again on the next start.
+        elif active.user_cancelled or active.held or self._stopping:
+            # Jobs held by Pause All run again once the queue resumes, and jobs
+            # interrupted by a shutdown on the next start.
             job.status = CANCELLED if active.user_cancelled else QUEUED
+            if active.held and not active.user_cancelled:
+                job.attempts -= 1  # not a failed try
         elif outcome.ok:
             job.status, job.progress = COMPLETED, 100.0
         elif not outcome.permanent and job.attempts <= len(RETRY_DELAYS):
@@ -539,7 +572,8 @@ class JobManager:
                 outcome, returncode = await self._execute(job, active, downloader, ctx)
             finally:
                 await self._mark_done(job, downloader.done_keys(ctx))
-            if active.restart and not (active.paused or active.user_cancelled or self._stopping):
+            stopped = active.paused or active.held or active.user_cancelled or self._stopping
+            if active.restart and not stopped:
                 active.restart = False
                 active.cancel.clear()
             elif outcome.ok and active.batch is not None and not active.cancel.is_set():

@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import shutil
 import sqlite3
 import sys
 import time
@@ -379,6 +380,23 @@ def test_pause_holds_queue(client):
     assert client.get(f"/api/jobs/{job['id']}").json()["status"] == "queued"
     client.post("/api/queue/resume")
     assert wait_job(client, job["id"])["status"] == "completed"
+
+
+def test_pause_all_holds_running_downloads(client):
+    job = add(client, steps="1000", delay="0.05")
+    wait_job(client, job["id"], until=("running",))
+    client.post("/api/queue/pause")
+    held = wait_job(client, job["id"], until=("queued",), timeout=15)
+    assert (held["error"], held["attempts"]) == (None, 0)  # back in line, not a failed try
+    client.post("/api/queue/resume")
+    wait_job(client, job["id"], until=("running",))
+    client.post(f"/api/jobs/{job['id']}/cancel")
+
+
+def test_free_space(client, settings):
+    queue = client.get("/api/state").json()["queue"]
+    usage = shutil.disk_usage(settings.download_dir)
+    assert 0 < queue["free"] <= queue["total"] == usage.total
 
 
 def test_flat_options_for_explicit_tool(client):

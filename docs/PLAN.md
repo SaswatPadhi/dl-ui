@@ -167,7 +167,7 @@ The tool is resolved when a job is queued, stored with it, shown as a badge, and
 ### 5.3 gallery-dl
 - **Configuration:** `--config-ignore`, plus `-c /config/gallery-dl/config.json` when it exists.
 - **Layout:** `-d /downloads`, then gallery-dl's own structure (e.g. `twitter/<user>/…`).
-- **Output:** one path per downloaded file, and `# <path>` for skipped ones. Progress is therefore a file count.
+- **Output:** one path per downloaded file, and `# <path>` for skipped ones. Progress is therefore a file count, plus the downloaded files' bytes and their average speed over the run.
 - **Errors:** the exit status is a bit field (4 = HTTP error, 64 = unsupported URL, …); messages arrive on stderr as `[category][level] message`. A file's failure carries its cause from the warning before it (`'404 Not Found' for …`, `File name too long`), so permanent causes fail at once.
 - **Options:** range (essential); images only and download archive (advanced).
 - **Keys:** a file is identified by where gallery-dl saves it, relative to `/downloads` and without the extension (gallery-dl may correct the extension on download). The `_path` metadata, gallery-dl's path formatter, computes it: `directory + build_filename(…)`. Same-named files of different posts differ in their folder or file name; files saved alike are one file to gallery-dl too, and listed once.
@@ -263,8 +263,9 @@ A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `htt
   - Database errors (e.g. a full disk) are temporary. A finished job's state is saved with retries until it succeeds, so it can't stay `running`; API requests answer 503 with the reason meanwhile. A worker that hits an unexpected error waits longer each time, up to a minute.
 - **One job per link and tool:** adding a link that an unfinished job has with the same tool is refused, as is retrying or re-opening a finished one meanwhile. Two runs would write the same files at once (yt-dlp's would end up broken).
 - **Titles:** a job added to the queue without a title (curl's come from the link) has it looked up with `find_title` while it waits, one job at a time. The lookup stops when the job starts, since the tool then reports the title; if it fails, the job shows its link until it runs.
-- **Pause and resume** the whole queue, or single jobs (§10.1).
+- **Pause All:** nothing new starts, and running jobs stop and go back in line with their partial files (not counted as a failed try), to carry on once the queue resumes. Single jobs pause on their own (§10.1).
 - **Storage guard:** the queue pauses itself, with the reason shown in the UI, when `/downloads` is missing (an unmounted volume), isn't writable or has less than `DLUI_MIN_FREE_GB` free, or `/config` has less than 50 MB. It checks again every 30 s and resumes by itself once that's solved. This pause isn't saved, since the disk may be full; storage is checked again on start.
+- **Free space:** the queue's state carries the free and total bytes of `/downloads`, checked every 5 s and published when they change.
 - **Shutdown:** running jobs are stopped and returned to the queue, to resume on the next start. After a crash, jobs left `running` are queued again on start.
 - **One dl-ui per `/config`:** an exclusive `flock` on `/config/dlui.lock`. A second instance (say, a container left running) refuses to start, instead of taking over the first one's jobs. On file systems without locks, dl-ui starts without one.
 
@@ -302,7 +303,7 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 | `POST /jobs/{id}/items/{index}/now` | a running job downloads this file next |
 | `GET /jobs/{id}/items/{index}/thumb` | a listed file's picture (WebP); `?v=` from the item's `thumb` makes it cacheable |
 | `DELETE /jobs/{id}`, `POST /jobs/clear` | remove one job, or all completed and cancelled ones |
-| `POST /queue/pause`, `POST /queue/resume` | |
+| `POST /queue/pause`, `POST /queue/resume` | Pause All (running jobs go back in line, to carry on) and Resume All |
 | `GET/POST /proxies`, `PUT/DELETE /proxies/{id}` | proxy profiles (passwords masked) |
 | `POST /proxies/test` | status, latency, exit IP and location through a saved or unsaved profile |
 | `PUT /settings` | `default_proxy` |
@@ -320,6 +321,7 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
   - The essential options of the detected tools, with **More** for advanced ones.
   - **Queue**, and **Add paused** next to it (yellow).
 - **Queue:** one list, ordered running, queued, then finished (newest first).
+  - The header: the title, the counts by status, the free space in `/downloads` and, while jobs run, their overall speed, then **Pause All** and **Clear done**. On a phone the buttons share the title's row.
   - Each card shows the title (the link, until one is known); then the site as a neutral chip, the profile badge, progress, speed, ETA, file counts, errors, and when a failed job will be retried. The tool badge sits above the actions. The file picker and the log show the title and the site chip as well.
   - Actions are always visible: pause, resume, choose files, cancel, retry (with another tool or proxy), log and remove.
 - **Choosing files:** a dialog with the job's files as a list (checkboxes, durations, sizes and dates) or a grid of pictures (tap to choose), sorted as listed or by name, size, date or length; view and order are remembered per browser. A name filter, All and None, and the chosen count and size. Sizes fill in while they are looked up, and for a running job, downloaded files and the one it is on as it goes; ⚡ or a double-click downloads a file now. **Save**, or **Save and resume** for a paused job, applies the choice. The action is on every job: a finished job re-opens, paused, and a job without a listing is listed.

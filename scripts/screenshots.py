@@ -248,6 +248,7 @@ def sign_in(page: Page, base: str) -> None:
     page.fill("#login-pass", PASSWORD)
     page.click("#login-btn")
     page.wait_for_selector("#conn.ok")
+    page.mouse.move(0, 0)  # away from where the button was, so nothing shows a hover
 
 
 def touch_icon(browser: Browser) -> None:

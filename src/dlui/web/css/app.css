@@ -3,7 +3,8 @@
 .login-view { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 1rem; }
 .login-card { width: 100%; max-width: 22rem; }
 
-.add-card { top: 1rem; z-index: 10; }
+/* Only while sticky: on narrow screens .card is position: relative, and top would push it onto the queue. */
+@media (min-width: 992px) { .add-card { top: 1rem; z-index: 10; } }
 
 .urls { resize: vertical; min-height: 4.5rem; font-size: .85rem; }
 .paste-btn { position: absolute; top: .15rem; right: .25rem; }

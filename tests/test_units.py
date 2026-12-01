@@ -444,7 +444,10 @@ def test_gallerydl_looks_up_sizes(tmp_path):
 def test_gallerydl_parsing(tmp_path):
     c, state = ctx(tmp_path), JobState()
     root = str(tmp_path / "dl")
+    (tmp_path / "dl" / "twitter" / "someone").mkdir(parents=True)
+    (tmp_path / "dl" / "twitter" / "someone" / "1.jpg").write_bytes(b"x" * 5000)
     GDL.parse_line(f"{root}/twitter/someone/1.jpg", "out", state, c)
+    assert state.stats["bytes_done"] == 5000 and state.stats["speed"] > 0  # files, not progress
     GDL.parse_line(f"# {root}/twitter/someone/2.jpg", "out", state, c)
     assert GDL.parse_line("[dlui] twitter/someone/3", "out", state, c) is True
     assert state.stats["downloading"] == ["twitter/someone/3"]  # the file it is on

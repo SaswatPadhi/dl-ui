@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import sys
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -78,6 +79,7 @@ class JobState:
     file_count: int = 0
     errors: list[str] = field(default_factory=list)
     dirty: bool = False
+    started: float = field(default_factory=time.monotonic)
 
     def update(self, **stats: Any) -> None:
         for key, value in stats.items():

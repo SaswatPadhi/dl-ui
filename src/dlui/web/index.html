@@ -53,7 +53,7 @@
   </nav>
 
   <main class="container-xxl py-3">
-    <div class="row g-3">
+    <div class="row g-3 gy-4">
       <section class="col-lg-5">
         <form id="add-form" class="card shadow-sm sticky-lg-top add-card" autocomplete="off" novalidate>
           <div class="card-body p-2 p-sm-3 vstack gap-2">
@@ -99,9 +99,12 @@
       </section>
 
       <section class="col-lg-7">
-        <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
-          <h2 class="h6 mb-0">Queue</h2>
-          <span id="queue-counts" class="small text-body-secondary"></span>
+        <div class="d-flex flex-wrap align-items-center column-gap-3 row-gap-2 mb-2">
+          <h2 class="h5 mb-0">Queue</h2>
+          <div class="small text-body-secondary order-last order-md-0">
+            <div id="queue-counts"></div>
+            <div id="queue-totals"></div>
+          </div>
           <div class="ms-auto d-flex gap-2">
             <button id="pause-btn" class="btn btn-sm btn-outline-secondary" type="button"></button>
             <button id="clear-btn" class="btn btn-sm btn-outline-secondary" type="button" title="Remove completed and cancelled jobs"><i class="bi bi-check2-all"></i> Clear done</button>

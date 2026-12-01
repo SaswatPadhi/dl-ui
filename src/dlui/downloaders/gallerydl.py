@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import re
+import time
 from collections.abc import Awaitable, Callable, Iterable
 from datetime import datetime
 from pathlib import Path
@@ -228,6 +230,11 @@ class GalleryDl(Downloader):
                 files_skipped=state.stats.get("files_skipped", 0) + (1 if skipped else 0),
                 current=os.path.basename(path),
             )
+            if not skipped:  # its bytes, and the average speed so far
+                with contextlib.suppress(OSError):
+                    done = state.stats.get("bytes_done", 0) + os.path.getsize(path)
+                    elapsed = max(time.monotonic() - state.started, 1.0)
+                    state.update(bytes_done=done, speed=round(done / elapsed))
             if ctx.selection:  # the number of files is known
                 handled = state.stats["files_done"] + state.stats["files_skipped"]
                 state.set_progress(100 * handled / len(ctx.selection))
