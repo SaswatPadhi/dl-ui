@@ -49,6 +49,27 @@ export function toast(message, kind = "danger") {
   t.show();
 }
 
+/** Copy text: with the Clipboard API where the page may use it (over HTTPS, or on localhost),
+ * else the old way, from a hidden box put in `place` (in an open dialog, which keeps the focus
+ * in itself). Whether it worked. */
+export async function copyText(text, place = document.body) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const box = document.createElement("textarea");
+    box.value = text;
+    box.readOnly = true;
+    box.className = "position-fixed top-0 start-0 opacity-0";
+    place.append(box);
+    box.select();
+    box.setSelectionRange(0, text.length); // iOS
+    const done = document.execCommand("copy");
+    box.remove();
+    return done;
+  }
+}
+
 export const storage = {
   get(key, fallback) {
     try {

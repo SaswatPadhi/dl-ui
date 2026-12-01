@@ -157,18 +157,18 @@ A download never goes another way than its profile's:
 **Choose files** (on any job of yt-dlp or gallery-dl) lists the job's files, all chosen at first, and looks up their sizes while the job waits. **Add paused** queues links without starting them, and their files are listed right away; **Pause** (⏸ on a job) stops a running download, keeping what it has downloaded so far. **Resume** downloads the chosen files.
 
 <p align="center">
-  <img src="docs/screenshots/files-grid.png" alt="Choosing the pictures of a gallery, as a grid" width="440">
-  &nbsp;
-  <img src="docs/screenshots/files.png" alt="Choosing the videos of a channel, as a list" width="440">
+  <img src="docs/screenshots/files-grid.png" alt="Choosing the pictures of a gallery, as a grid" width="527">
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/files.png" alt="Choosing the videos of a channel, as a list, on a phone" width="217">
 </p>
 
-- **A list or a grid**, in any order: as listed, or by name, size, date or length. The grid shows a picture of each file, whole and centered: the small one the site offers where there is one (Twitter, Instagram, Pixiv, Flickr, Bluesky, Tumblr, Reddit, boorus and more, videos included), else the picture itself. Pictures are fetched once through the job's proxy, kept small, and fetched again if they failed. The title links to the page.
+- **A list or a grid**, in any order, either way round: as listed, or by name, size, date or length. The grid shows a picture of each file, whole and centered: the small one the site offers where there is one (Twitter, Instagram, Pixiv, Flickr, Bluesky, Tumblr, Reddit, boorus and more, videos included), else the picture itself. Pictures are fetched once through the job's proxy, kept small, and fetched again if they failed. Tapping the title copies the page's link.
 - **While a job runs**, the files it has downloaded are marked as it goes, and the one it is on shows how far it is. Neither can be changed. A new choice applies at once: the tool starts over with it, and an interrupted file resumes. ⚡ (or a double-click) downloads a file next, then the others in their original order.
 - **yt-dlp** lists the videos of a playlist or a channel (all of its tabs) quickly, then extracts each video for its size in the chosen quality: a few seconds per video, in the background.
 - **gallery-dl** lists every file under the name it will be saved as, so same-named files of different posts are told apart. Sizes come from the files' servers.
-- **Downloaded files** are marked and can't be deselected; unticking **Show completed** hides them, for every job. gallery-dl also recognizes files that are in the downloads folder already.
-- **Unavailable files**, which the site no longer has, are grayed out with why (*404 Not Found*, *Video unavailable*) and can't be chosen; unticking **Show unavailable** hides them.
-- **More files later.** A finished job shows its files as it is; choosing files it doesn't have re-opens it, paused, and **Save and download** gets them.
+- **Downloaded files** are marked and can't be deselected; **Show: Completed** hides or shows them, for every job. gallery-dl also recognizes files that are in the downloads folder already.
+- **Unavailable files**, which the site no longer has, are grayed out with why (*404 Not Found*, *Video unavailable*) and can't be chosen; **Show: Unavailable** hides or shows them.
+- **More files later.** A finished job shows its files as it is; choosing files it doesn't have re-opens it, paused, to resume when you like.
 - **curl** downloads are single files: they can be paused and resumed, but have nothing to choose.
 
 ## API

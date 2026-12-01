@@ -107,6 +107,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Icons and dropdown arrows level with the text beside them, everywhere
 - [x] The file picker can hide downloaded and unavailable files, remembered for every job
 - [x] A queue that stays put: new jobs on top, **Sort** to order it; a header that never moves; a links box that scrolls
+- [x] A plainer file picker: sort buttons, **Save** with the chosen count, *Show:* with counts, and a title that copies the link
 
 ## Ideas
 

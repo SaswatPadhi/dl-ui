@@ -1,26 +1,37 @@
 // Choosing which files of a job to download: its listed files as a list or as a grid
 // of pictures, in any order. Files already downloaded, the one a running job is on (with
 // a bar of how far it is), and those the site no longer has can't be changed, and the
-// downloaded and unavailable ones can be hidden; a running job can get a file next.
+// downloaded and unavailable ones can be hidden; a running job can get a file next. The
+// title copies the job's link.
 
 import { jobTitle, on, state } from "./state.js";
-import { $, api, bytes, day, duration, esc, storage, toast } from "./util.js";
+import { $, api, bytes, copyText, day, duration, esc, storage, toast } from "./util.js";
 
 const FINISHED = new Set(["completed", "failed", "cancelled"]);
 const modalEl = $("#files-modal");
 const modal = new bootstrap.Modal(modalEl);
 const list = $("#files-list");
-const orderEl = $("#files-order");
+const sortEl = $("#files-sort"); // a button for each key
 let jobId = null;
 let items = []; // {idx, key, name, size, duration, date, thumb, selected, done, gone}, by idx
 let chosen = new Set(); // idx of the files to download, downloaded ones included
 let shown = new Map(); // idx -> the markup shown for it, to redraw only what changed
 let view = storage.get("dlui.files.view", "list");
 let order = storage.get("dlui.files.order", "listed"); // e.g. "name", or "-size": largest first
+let drawn = order; // the order the files are in: the chosen one, or as listed while no file has its key
+// A key chosen anew starts the way most wanted: names A to Z, the largest, newest, longest first.
+const START = { listed: "listed", name: "name", size: "-size", date: "-date", duration: "-duration" };
+const TITLES = {
+  listed: "As listed", "-listed": "As listed, reversed", name: "Name, A to Z", "-name": "Name, Z to A",
+  size: "Smallest first", "-size": "Largest first", date: "Oldest first", "-date": "Newest first",
+  duration: "Shortest first", "-duration": "Longest first",
+};
 // Whether downloaded files, and those the site no longer has, are shown: for every job's files.
 const show = { done: $("#files-show-done"), gone: $("#files-show-gone") };
 
 const job = () => state.jobs.get(jobId);
+/** Whether some file has a key: the files can be sorted by those only. */
+const has = (key) => key === "listed" || key === "name" || items.some((it) => it[key] != null);
 /** Whether the running job is on this file now. */
 const busy = (it) => job()?.status === "running" && (job().stats?.downloading || []).includes(it.key);
 
@@ -31,9 +42,7 @@ export async function openFiles(id) {
   if (!target) return;
   jobId = id;
   items = [];
-  list.replaceChildren(); // no files of the last job meanwhile
-  filter();
-  summarize();
+  render(); // no files of the last job meanwhile
   heading(target);
   $("#files-filter").value = "";
   modal.show();
@@ -83,13 +92,11 @@ async function load(listing = job()?.listing) {
 
 /** Draw every file, in the chosen order. */
 function render() {
+  drawn = has(order.replace("-", "")) ? order : "listed";
   list.className = view === "grid" ? "files-grid" : "list-group list-group-flush";
   shown = new Map(sorted().map((it) => [it.idx, draw(it)]));
   list.innerHTML = [...shown.values()].join("");
-  for (const opt of orderEl.options) {
-    const key = opt.value.replace("-", "");
-    opt.hidden = key !== "listed" && !items.some((it) => it[key] != null); // nothing to sort by
-  }
+  showOrder();
   filter();
   summarize();
 }
@@ -106,14 +113,15 @@ function update() {
     tmp.innerHTML = html;
     list.querySelector(`[data-idx="${it.idx}"]`)?.replaceWith(tmp.content);
   }
+  showOrder(); // e.g. sizes found: Size offered
   filter();
   summarize();
 }
 
 function sorted() {
-  const key = order.replace("-", "");
-  if (key === "listed") return items;
-  const dir = order.startsWith("-") ? -1 : 1;
+  const key = drawn.replace("-", "");
+  const dir = drawn.startsWith("-") ? -1 : 1;
+  if (key === "listed") return dir > 0 ? items : [...items].reverse();
   return [...items].sort((a, b) => {
     const x = a[key], y = b[key];
     if (x == null || y == null) return (x == null) - (y == null) || a.idx - b.idx; // unknown last
@@ -191,18 +199,15 @@ function meta(it) {
   return [...parts, `<span class="${tone}">${mark} ${label}</span>`].join(" · ");
 }
 
-/** "37 of 120 chosen · 1.2 GB · 2 unavailable", counting downloaded files as chosen. */
+/** "Save 37/120", downloaded files counting as chosen, and how many files are downloaded and
+ * unavailable, beside the boxes that show them. */
 function summarize() {
-  const picked = items.filter((it) => chosen.has(it.idx));
-  const size = picked.reduce((sum, it) => sum + (it.size || 0), 0);
-  const gone = items.filter((it) => it.gone).length;
-  $("#files-summary").textContent = items.length
-    ? [`${picked.length} of ${items.length} chosen`, size && bytes(size), gone && `${gone} unavailable`,
-      job()?.listing?.looking_up && "finding sizes…"].filter(Boolean).join(" · ")
-    : "";
-  $("#files-save").disabled = $("#files-go").disabled = !items.length;
-  const status = job()?.status;
-  $("#files-go").classList.toggle("d-none", status !== "paused" && !FINISHED.has(status)); // others run anyway
+  const count = (test) => items.filter(test).length;
+  const save = $("#files-save");
+  save.textContent = items.length ? `Save ${count((it) => chosen.has(it.idx))}/${items.length}` : "Save";
+  save.disabled = !items.length;
+  $("#files-done-count").textContent = items.length ? `(${count((it) => it.done)})` : "";
+  $("#files-gone-count").textContent = items.length ? `(${count((it) => it.gone)})` : "";
 }
 
 function filter() {
@@ -223,14 +228,34 @@ function showView() {
     btn.classList.toggle("active", btn.dataset.view === view);
     btn.setAttribute("aria-pressed", btn.dataset.view === view);
   }
-  orderEl.value = order;
 }
 
-async function save(andGo) {
+/** The order on its buttons: one for each key some file has, the files' order pressed, and
+ * each key's icon the way it sorts (or would, chosen). */
+function showOrder() {
+  for (const btn of sortEl.children) {
+    const key = btn.dataset.sort;
+    const value = key === drawn.replace("-", "") ? drawn : START[key];
+    const way = `${key === "name" ? "alpha" : "numeric"}-down${value.startsWith("-") ? "-alt" : ""}`;
+    btn.hidden = !has(key);
+    btn.classList.toggle("active", value === drawn);
+    btn.setAttribute("aria-pressed", value === drawn);
+    btn.lastElementChild.className = `bi bi-sort-${way}`;
+    btn.title = TITLES[value];
+  }
+}
+
+function setOrder(value) {
+  order = drawn = value;
+  storage.set("dlui.files.order", order);
+  if (items.length) render();
+  else showOrder();
+}
+
+async function save() {
   try {
     const selected = [...chosen].filter((idx) => !items[idx].done);
-    const saved = await api(`/jobs/${jobId}/items`, { method: "PUT", body: { selected } });
-    if (andGo && saved.status === "paused") await api(`/jobs/${jobId}/resume`, { method: "POST" });
+    await api(`/jobs/${jobId}/items`, { method: "PUT", body: { selected } });
     modal.hide();
   } catch (e) {
     toast(e.message);
@@ -296,20 +321,24 @@ modalEl.querySelector('[aria-label="View"]').addEventListener("click", (ev) => {
   showView();
   if (items.length) render();
 });
-orderEl.addEventListener("change", () => {
-  order = orderEl.value;
-  storage.set("dlui.files.order", order);
-  if (items.length) render();
+sortEl.addEventListener("click", (ev) => {
+  const key = ev.target.closest("[data-sort]")?.dataset.sort;
+  if (!key) return;
+  if (key !== drawn.replace("-", "")) setOrder(START[key]);
+  else setOrder(drawn.startsWith("-") ? key : `-${key}`); // the other way round
 });
-$("#files-save").addEventListener("click", () => save(false));
-$("#files-go").addEventListener("click", () => save(true));
+$("#files-save").addEventListener("click", save);
+$("#files-title button").addEventListener("click", async () => {
+  const url = job()?.url;
+  if (!url) return;
+  if (await copyText(url, modalEl)) toast("Link copied", "success");
+  else toast("Couldn't copy the link", "secondary");
+});
 modalEl.addEventListener("hidden.bs.modal", () => { jobId = null; });
 showView();
 
 function heading(job) {
-  const link = $("#files-title a");
-  link.href = job.url;
-  link.firstChild.textContent = `${jobTitle(job)} `;
+  $("#files-title span").textContent = jobTitle(job);
   $("#files-site").textContent = job.site || "";
 }
 

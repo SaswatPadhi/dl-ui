@@ -368,17 +368,6 @@ def main() -> None:
 
             page.click("#settings-modal .btn-close")
             page.wait_for_selector("#settings-modal", state="hidden")
-            page.click(f".job[data-id='{CHANNEL.id}'] [data-action='files']")
-            page.wait_for_selector("#files-list input")
-            size = VIDEOS[5][1] * 537_000  # Cosmos Laundromat, under way
-            downloading(page, CHANNEL.id, "v5", size * 43 // 100, size)
-            page.wait_for_selector("#files-list .file-progress")
-            page.evaluate("document.activeElement.blur()")
-            page.wait_for_timeout(400)
-            page.locator("#files-modal .modal-content").screenshot(path=OUT / "files.png")
-
-            page.click("#files-modal .btn-close")
-            page.wait_for_selector("#files-modal", state="hidden")
             page.click(f".job[data-id='{ALBUM.id}'] [data-action='files']")
             page.wait_for_selector("#files-list input")
             page.click("#files-modal [data-view='grid']")
@@ -391,6 +380,20 @@ def main() -> None:
             page.mouse.move(1, 1)
             page.wait_for_timeout(400)
             page.locator("#files-modal .modal-content").screenshot(path=OUT / "files-grid.png")
+
+            # The channel's videos on a phone, beside the gallery's pictures in the README
+            small = browser.new_context(
+                viewport={"width": 390, "height": 780}, device_scale_factor=3, is_mobile=True
+            )
+            page = small.new_page()
+            sign_in(page, base)
+            page.click(f".job[data-id='{CHANNEL.id}'] [data-action='files']")
+            page.wait_for_selector("#files-list input")
+            size = VIDEOS[5][1] * 537_000  # Cosmos Laundromat, under way
+            downloading(page, CHANNEL.id, "v5", size * 43 // 100, size)
+            page.wait_for_selector("#files-list .file-progress")
+            page.wait_for_timeout(400)
+            page.screenshot(path=OUT / "files.png")
 
             phone = browser.new_context(
                 viewport={"width": 390, "height": 844}, device_scale_factor=3, is_mobile=True

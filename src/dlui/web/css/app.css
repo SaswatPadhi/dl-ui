@@ -108,7 +108,15 @@
 .min-w-0 { min-width: 0; }
 
 .files-filter { flex: 1 1 10rem; }
+/* The title copies the job's link: a button that looks like the title, its icon a little apart */
+.files-copy { display: flex; align-items: baseline; gap: .5rem; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
 .modal-footer .form-check { min-height: 0; margin: 0; } /* labels level with the buttons' text */
+@media (max-width: 575.98px) { .files-show, #files-save { flex-basis: 100%; } }
+#files-sort > :not(:has(~ :not([hidden]))) { /* keys no file has are hidden: the last one shown ends the group */
+  border-top-right-radius: var(--bs-btn-border-radius); border-bottom-right-radius: var(--bs-btn-border-radius); }
+@media (max-width: 991.98px) { #files-sort { flex-basis: 100%; } #files-sort .btn { padding-inline: .25rem; } } /* filling a row */
+@media (max-width: 359.98px) { /* the narrowest phones: the filter on a row of its own, each row filled, smaller labels */
+  .files-filter { flex-basis: 100%; } .files-filter ~ .btn-group { flex-grow: 1; } #files-sort .btn { font-size: .75rem; line-height: 1.75; } }
 .file-row { padding: .4rem .75rem; }
 .file-row .meta { font-size: .75rem; }
 .file-row.done { opacity: .75; }
