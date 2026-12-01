@@ -1,9 +1,11 @@
 """Small pictures of listed files, to choose them from a grid.
 
 Each picture is fetched once, the way the job fetches its files (through its
-proxy), shrunk, and kept in the job's directory; it's fetched again only if the
-network, the server or the disk failed the first time. Only pictures that Pillow
-decodes are served, re-encoded, so a fetched file never reaches the browser as is.
+proxy), shrunk, and kept in the job's directory. A file is given up on only when
+it's too big, or when the server calls it a picture that Pillow can't read (such
+as HEIC); anything else (the network, the server, the disk, or an error page in
+place of the picture) is tried again next time. Only pictures that Pillow decodes
+are served, re-encoded, so a fetched file never reaches the browser as is.
 """
 
 from __future__ import annotations
@@ -55,19 +57,25 @@ async def _fetch(url: str, ctx: RunContext, path: Path) -> bool:
     download = path.with_name(f"{path.stem}-{secrets.token_hex(4)}.part")
     proc = await asyncio.create_subprocess_exec(
         *fetch_args(ctx),
-        *("--fail", "--max-filesize", MAX_DOWNLOAD, "--output", str(download), "--", url),
+        *("--fail", "--max-filesize", MAX_DOWNLOAD, "--output", str(download)),
+        *("--write-out", "%{content_type}", "--", url),
         env=scrubbed_env(dict(os.environ)),
         stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.DEVNULL,
-        stderr=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
     )
     try:
-        code = await proc.wait()
-        if code == 63:  # bigger than MAX_DOWNLOAD
+        out, err = await proc.communicate()
+        if proc.returncode == 63:  # bigger than MAX_DOWNLOAD
             return False
-        if code:
-            raise OSError(f"curl exited with code {code}")
-        return await asyncio.to_thread(_shrink, download, path)
+        if proc.returncode:
+            raise OSError(err.decode(errors="replace").strip() or f"curl: {proc.returncode}")
+        if await asyncio.to_thread(_shrink, download, path):
+            return True
+        kind = out.decode(errors="replace").strip()
+        if not kind.startswith("image/"):  # e.g. an error page: maybe next time
+            raise OSError(f"got {kind or 'something'} instead of a picture")
+        return False
     finally:
         if proc.returncode is None:
             proc.kill()

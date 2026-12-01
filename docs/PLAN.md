@@ -173,6 +173,12 @@ The tool is resolved when a job is queued, stored with it, shown as a badge, and
 - **Keys:** a file is identified by where gallery-dl saves it, relative to `/downloads` and without the extension (gallery-dl may correct the extension on download). The `_path` metadata, gallery-dl's path formatter, computes it: `directory + build_filename(…)`. Same-named files of different posts differ in their folder or file name; files saved alike are one file to gallery-dl too, and listed once.
 - **Listing:** `--print` with a Python expression writes one JSON line per file (path, URL, date, size and duration when known, whether it is a picture) instead of downloading. Names are shown relative to the folder all files share. Files already in `/downloads` (with any extension) are marked as downloaded, with their sizes.
 - **Sizes:** HEAD requests with curl, through the job's proxy and cookies, four at a time, with `%{urlnum}` to map lines back to files.
+- **Pictures:** the listing also prints the metadata in which sites give a file a small picture. In order:
+  - A smaller size at the file's own URL: Twitter (`name=small`), Pixiv (`c/540x540_70/img-master/…_master1200.jpg`), Tumblr (`s400x600`), Imgur (`…m.jpg`), 4chan (`…s.jpg`), Bluesky (its CDN's thumbnail, of videos too), Flickr (`_n.jpg`, from the photo's `server` and `secret`), and Kemono and Coomer (their thumbnail server).
+  - A preview with sizes (the smallest at least 300 px on its longer side): Danbooru's variants, Reddit's resolutions, e621's and DeviantArt's previews, the boorus' samples.
+  - A plain preview URL: `display_url` (Instagram, video covers included), `thumbnail_url`, `thumbnail`, `thumb`, `poster`.
+  - Else, for a picture, the file itself; videos without a preview have none.
+  - A preview that several files share is their post's: those files get their own picture instead.
 - **Chosen files:** an `image-filter` of `<key> in {…}`, written to a job config file (`-c`), since the keys can exceed the command-line limit.
 - **Done:** `--Print-to-file` of the key at the `after` and `skip` events records downloaded and existing files.
 - **Title:** the gallery's folder: `someone` of `twitter/someone`, or the folder all listed files share. Album folders named `<id> <title>` give the title alone. Files in a folder of the site alone (e.g. `directlink/`) give their file name. While the job waits, the listing's `--print` with `--range 1` looks it up; a download takes it when its first file starts.
@@ -191,6 +197,7 @@ The tool is resolved when a job is queued, stored with it, shown as a badge, and
 
 A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `https://`, with optional credentials), and a **color** and **icon** from fixed sets. The built-in **Direct** profile means no proxy, and any profile can be the default. Profiles are managed in Settings.
 
+- **Round robin:** the picker also offers *Round robin* (every profile in turn, Direct first, then by name) and *Round robin without Direct*. Each link gets the next profile, carrying on from the last spread, so links added one at a time take turns too.
 - **Badges:** profiles are shown as white-on-color badges with their icon, on job cards and beside the proxy picker. Tools are black on pastel, so the route stands out more than the tool.
 - **Test** fetches `DLUI_PROXY_TEST_URL` through the profile and reports its status and latency, plus the exit IP, place (city, region and country, as far as known) and network. These come from [GeoJS](https://www.geojs.io) (`get.geojs.io/v1/ip/geo.json`, the default test URL); when the test URL's reply doesn't say where the exit is (an ordinary page, or the IP alone, as `api.ipify.org` replies), GeoJS is asked separately, through the same proxy.
 
@@ -272,9 +279,10 @@ A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `htt
 ### 10.1 Paused jobs and choosing files
 
 - **Pausing:** a queued job is held; a running one is stopped like a cancel, but becomes `paused` and keeps its partial files; a finished one re-opens, to download more of its files. **Add paused** creates jobs paused. Resuming queues the job again, with a fresh retry count.
+- **Finished jobs:** their files can be listed and seen without changing them. Choosing files a finished job doesn't have re-opens it, paused.
 - **Listing:** a paused job's files are listed in the background, and any other unfinished job's on request (`POST /jobs/{id}/list`), without holding it: at most two listings at a time, with the job's proxy and cookies. They are stored in `items`, all chosen, and the job takes its title from the listing (`listing_title`). Listings cut short by a restart run again; a failed listing is shown, and the job then downloads everything.
 - **Looking up:** then the plugin's `details_command` finds what the listing lacked (sizes), while the job waits, at most two jobs at a time; findings are saved and published every two seconds. A job that starts downloading stops it, and the next pause carries on with the files still without a size. `listing.looked_up` marks a finished lookup, and `looking_up` (in the API only) one under way.
-- **Pictures:** fetched when first shown, with curl through the job's proxy and cookies (at most four at a time, 25 MB each), shrunk by Pillow to 360 px WebP and kept in the job's directory. Files that aren't pictures, or are too big, are remembered as such; failures of the network, the server or the disk are tried again next time. Only re-encoded pictures reach the browser.
+- **Pictures:** the plugin's preview of each file (§5.3), fetched when first shown with curl, through the job's proxy and cookies and as the job's browser (at most four at a time, 25 MB each), shrunk by Pillow to 360 px WebP and kept in the job's directory. A picture is given up on only if it's too big, or if the server says it's a picture but Pillow can't read it (HEIC); anything else (the network, the server, the disk, an error page instead of the picture) is tried again next time. Only re-encoded pictures reach the browser.
 - **Choosing:** the choice can change at any time. Downloaded items stay chosen and can't change.
 - **Running:** the chosen items that aren't downloaded yet go to the plugin as `ctx.selection` (all files when there is no listing). If there are none, the job completes at once. The plugin's `done_keys` mark items as downloaded while the tool runs, and after it, also when the run was paused or failed. Plugins report the item they are on in `stats.downloading` (yt-dlp: from its progress lines; gallery-dl: printed at its `prepare` event).
 - **A new choice while running:** if the tool would still get items no longer chosen, it is stopped (keeping partial files) and run again with the new choice; items chosen meanwhile get a run of their own once it ends. Interrupted files resume.
@@ -294,12 +302,12 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 | `GET /state` | everything the UI needs, in one response |
 | `GET /tools` | tools, versions and option specs |
 | `POST /resolve` | `{urls}` → the tool that automatic selection would use |
-| `POST /jobs` | `{urls or url, tool, options, proxy, cookies, paused}` |
+| `POST /jobs` | `{urls or url, tool, options, proxy, cookies, agent, paused}`; `proxy` may be `round-robin` or `round-robin-proxied` |
 | `GET /jobs`, `GET /jobs/{id}`, `GET /jobs/{id}/log` | jobs and logs |
 | `POST /jobs/{id}/cancel`, `POST /jobs/{id}/retry` | retry accepts `tool`, `proxy` and `options` |
 | `POST /jobs/{id}/pause`, `POST /jobs/{id}/resume` | pause (a finished job: re-open) or resume one job |
-| `POST /jobs/{id}/list` | list an unfinished job's files without holding it |
-| `GET /jobs/{id}/items`, `PUT /jobs/{id}/items` | a job's listed files; `{selected: [indexes]}` chooses which to download |
+| `POST /jobs/{id}/list` | list a job's files without holding it (a finished job stays finished) |
+| `GET /jobs/{id}/items`, `PUT /jobs/{id}/items` | a job's listed files; `{selected: [indexes]}` chooses which to download (a finished job re-opens if that adds files) |
 | `POST /jobs/{id}/items/{index}/now` | a running job downloads this file next |
 | `GET /jobs/{id}/items/{index}/thumb` | a listed file's picture (WebP); `?v=` from the item's `thumb` makes it cacheable |
 | `DELETE /jobs/{id}`, `POST /jobs/clear` | remove one job, or all completed and cancelled ones |
@@ -316,16 +324,16 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 - **Assets:** static files with no build step, using Bootstrap 5.3.9 and Bootstrap Icons, vendored (no CDN).
 - **Layout:** two columns on desktop (form and queue), stacked on a phone.
 - **Add form:** no labels on lines of their own; the controls say what they are.
-  - A URL box that grows with its content.
-  - The tool picker, "via" and the proxy picker (with the profile's colored icon) on one line, as wide as the URL box. On a phone, each fills a line, with "via" centered between them.
+  - A URL box that grows with its content, with the tool picker stacked in a column beside it.
+  - The proxy picker (with the profile's colored icon, and the round-robin choices), "with" and the browser picker (*Default user agent*, or one of nine browsers) on one line. On a phone, each fills a line, with "with" centered between them.
   - A cookies picker (*No cookies*, or a file) when cookie files exist.
   - Once links are pasted, the options of the tools they go to, each with its link count and its label inside the box (*Quality* 1080p); **More** shows advanced ones. Lines that aren't links are pointed out.
   - **Queue**, and **Add paused** next to it (yellow).
 - **Queue:** one list, ordered running, queued, then finished (newest first).
   - The header: the title, the counts by status, the free space in `/downloads` and, while jobs run, their overall speed, then **Pause All** and **Clear done**. On a phone the buttons share the title's row.
-  - Each card shows its status icon, the title (the link, until one is known) and the tool badge; below them, the site as a neutral chip, the profile badge and the actions; then progress, speed, ETA, file counts, errors, and when a failed job will be retried. On a phone these stats take a line of their own, under the actions. Values never break across lines ("8.8 MB/s"). Jobs held by **Pause All** show how far they got. The file picker and the log show the title and the site chip as well.
+  - Each card shows its status icon, the title (the link, until one is known; not a link itself) and the tool badge; below them, the site as a neutral chip, the profile badge and the actions; then progress, speed, ETA, file counts, errors, and when a failed job will be retried. On a phone these stats take a line of their own, under the actions. Values never break across lines ("8.8 MB/s"). Jobs held by **Pause All** show how far they got. The file picker and the log show the title and the site chip as well.
   - Actions are always visible: pause, resume, choose files, cancel, retry (with another tool or proxy), remove, and the log, always last. Buttons are full size on a phone.
-- **Choosing files:** a dialog with the job's files as a list (checkboxes, durations, sizes and dates) or a grid of pictures (tap to choose), sorted as listed or by name, size, date or length; view and order are remembered per browser. A name filter, All and None, and the chosen count and size. Sizes fill in while they are looked up, and for a running job, downloaded files and the one it is on as it goes; ⚡ or a double-click downloads a file now. **Save**, or **Save and resume** for a paused job, applies the choice. The action is on every job: a finished job re-opens, paused, and a job without a listing is listed.
+- **Choosing files:** a dialog with the job's files as a list (checkboxes, durations, sizes and dates) or a grid of pictures (tap to choose), sorted as listed or by name, size, date or length; view and order are remembered per browser. A name filter, All and None, and the chosen count and size. Sizes fill in while they are looked up, and for a running job, downloaded files and the one it is on as it goes; ⚡ or a double-click downloads a file now. **Save**, or **Save and download** for a paused or finished job, applies the choice. The title links to the job's page. The action is on every job: a job without a listing is listed, and a finished one shows what it has, re-opening only if more files are chosen. Grid pictures are shown whole and centered.
 - **Settings:** proxy profiles (with color and icon pickers), API tokens and tool versions. **Test** spins in place while it runs, so nothing moves until the result shows.
 - **Phones:** fields use 16 px text on iOS, which otherwise zooms into them.
 - **Sign-in screen:** shown whenever the API answers 401; the event stream reconnects after signing in.

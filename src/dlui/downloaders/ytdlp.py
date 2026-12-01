@@ -184,6 +184,8 @@ class YtDlp(Downloader):
                 argv += ["-S", ",".join(sort)]
         if ctx.cookies:
             argv += ["--cookies", str(ctx.cookies)]
+        if ctx.user_agent:
+            argv += ["--add-headers", f"User-Agent:{ctx.user_agent}"]
         if ctx.proxy is None:
             argv += ["--proxy", ""]  # explicit Direct beats any config file
         else:

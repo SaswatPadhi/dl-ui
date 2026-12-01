@@ -57,24 +57,27 @@
       <section class="col-lg-5">
         <form id="add-form" class="card shadow-sm sticky-lg-top add-card" autocomplete="off" novalidate>
           <div class="card-body p-2 p-sm-3 vstack gap-2">
-            <div class="position-relative">
-              <textarea id="urls" class="form-control urls" rows="3" spellcheck="false"
-                placeholder="Paste links, one per line" aria-label="URLs"></textarea>
-              <button id="paste-btn" type="button" class="btn btn-sm btn-link paste-btn d-none" title="Paste from clipboard"><i class="bi bi-clipboard"></i></button>
+            <div class="d-flex gap-2">
+              <div class="position-relative flex-grow-1 d-flex flex-column">
+                <textarea id="urls" class="form-control urls flex-grow-1" rows="3" spellcheck="false"
+                  placeholder="Paste links, one per line" aria-label="URLs"></textarea>
+                <button id="paste-btn" type="button" class="btn btn-sm btn-link paste-btn d-none" title="Paste from clipboard"><i class="bi bi-clipboard"></i></button>
+              </div>
+              <div id="tool-picker" class="btn-group-vertical btn-group-sm align-self-start" role="group" aria-label="Tool"></div>
             </div>
             <div id="detected" class="small text-warning-emphasis"></div>
 
             <!-- One line from small screens up; on a phone, each part fills a line of its own. -->
             <div class="row g-2 align-items-center">
-              <div class="col-12 col-sm-auto">
-                <div id="tool-picker" class="btn-group btn-group-sm d-flex" role="group" aria-label="Tool"></div>
-              </div>
-              <div class="col-12 col-sm-auto text-center small text-body-secondary" aria-hidden="true">via</div>
               <div class="col-12 col-sm">
                 <div class="input-group input-group-sm flex-nowrap">
                   <span id="proxy-badge" class="input-group-text proxy"></span>
                   <select id="proxy-select" class="form-select form-select-sm" aria-label="Proxy profile"></select>
                 </div>
+              </div>
+              <div class="col-12 col-sm-auto text-center small text-body-secondary" aria-hidden="true">with</div>
+              <div class="col-12 col-sm">
+                <select id="agent-select" class="form-select form-select-sm" aria-label="Browser to present as"></select>
               </div>
             </div>
             <div id="cookies-wrap" class="input-group input-group-sm d-none">
@@ -146,7 +149,8 @@
     <div class="modal-dialog modal-lg modal-fullscreen-md-down modal-dialog-scrollable">
       <div class="modal-content">
         <div class="modal-header py-2">
-          <h2 class="modal-title h6 text-truncate" id="files-title">Files</h2>
+          <h2 class="modal-title h6 text-truncate" id="files-title"><a class="link-body-emphasis link-underline-opacity-0 link-underline-opacity-75-hover"
+            target="_blank" rel="noopener noreferrer" title="Open the page">Files <i class="bi bi-box-arrow-up-right small"></i></a></h2>
           <span class="badge rounded-pill site ms-2" id="files-site"></span>
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
         </div>
@@ -182,7 +186,7 @@
         <div class="modal-footer py-2">
           <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
           <button id="files-save" type="button" class="btn btn-sm btn-outline-primary">Save</button>
-          <button id="files-go" type="button" class="btn btn-sm btn-primary">Save and resume</button>
+          <button id="files-go" type="button" class="btn btn-sm btn-primary">Save and download</button>
         </div>
       </div>
     </div>

@@ -6,11 +6,9 @@
 /* Only while sticky: on narrow screens .card is position: relative, and top would push it onto the queue. */
 @media (min-width: 992px) { .add-card { top: 1rem; z-index: 10; } }
 
-.urls { resize: vertical; min-height: 4.5rem; }
+.urls { resize: vertical; font-size: .875rem; } /* at least as tall as the tool column (flex) */
 #detected:empty, #tool-options:empty { display: none; }
 .paste-btn { position: absolute; top: .15rem; right: .25rem; }
-/* On a phone the tool picker fills its line, in equal parts. */
-@media (max-width: 575.98px) { #tool-picker > .btn { flex: 1 1 0; } }
 
 /* Tool options carry their label inside the box, like the proxy picker. */
 .opt.input-group { width: auto; flex: 0 1 auto; }
@@ -51,8 +49,7 @@
 
 .job { padding: .45rem .6rem; }
 .job .status-icon { font-size: 1.05rem; line-height: 1.4; width: 1.1rem; text-align: center; }
-.job .title { font-weight: 500; color: inherit; text-decoration: none; }
-.job .title:hover { text-decoration: underline; }
+.job .title { font-weight: 500; }
 /* Under the title: the chips, the stats and the actions on one line, then the progress, error and
    files across the card. On a phone the stats take a line of their own instead of wrapping beside
    the buttons. */
@@ -83,7 +80,7 @@
 .file-tile:has(input:checked:not(:disabled)) { border-color: var(--bs-primary); background: var(--bs-primary-bg-subtle); }
 .file-tile.done { opacity: .75; }
 .file-tile .pic { display: grid; place-items: center; aspect-ratio: 4 / 3; overflow: hidden; border-radius: .375rem; background: var(--bs-tertiary-bg); color: var(--bs-secondary-color); font-size: 1.75rem; }
-.file-tile .pic img { width: 100%; height: 100%; object-fit: cover; }
+.file-tile .pic img { width: 100%; height: 100%; object-fit: contain; } /* whole, centered */
 .file-tile input { position: absolute; top: .55rem; left: .55rem; margin: 0; }
 .file-tile .now { position: absolute; top: .4rem; right: .4rem; padding: 0 .3rem; border-radius: 50%; background: rgba(var(--bs-body-bg-rgb), .85); color: var(--bs-warning-text-emphasis); }
 .file-tile.busy { border-color: var(--bs-primary-border-subtle); }

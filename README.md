@@ -18,8 +18,10 @@ A small, self-hosted web UI that queues downloads for [yt-dlp], [gallery-dl] and
 - **Proxy profiles.** Save SOCKS5h, SOCKS5 or HTTP(S) proxies, including ones running on the Docker host, and choose one per download.
   - Each profile has a color and an icon, so you can see at a glance which route a download takes.
   - **Test** shows the exit IP and its location.
+  - **Round robin** spreads the pasted links over every profile in turn, with or without Direct.
   - Proxy environment variables are ignored, so the chosen profile always decides the route.
-- **Choose files.** Pick which files of a download to get, from a list or a grid of pictures, also while it runs: the videos of a playlist or channel, or the images of a gallery. Add downloads paused, pause them at any time, get one file next, and re-open finished downloads for more ([details](#choosing-files)).
+- **Browsers.** Downloads can present themselves as Chrome, Edge, Firefox or Samsung Browser on Windows, Linux or Android, instead of each tool's own user agent.
+- **Choose files.** Pick which files of a download to get, from a list or a grid of pictures, also while it runs: the videos of a playlist or channel, or the images of a gallery. Add downloads paused, pause them at any time, get one file next, and choose more files of finished downloads ([details](#choosing-files)).
 - **Automatic retries.** A failed download, including one whose connection broke off or stalled, is queued again after 1, 5 and 30 minutes and resumes where it stopped; **Retry now** skips the wait. Permanent errors, such as HTTP 404, a removed or private video, or an unsupported link, fail at once.
 - **Few taps.** Essential options appear inline with sensible defaults; advanced ones are one tap away. The form remembers your last choices.
 - **Live queue.** Each download shows its title, looked up while it waits in line, and its site (*YouTube*, *Flickr*, *debian.org*). Progress, speed and ETA stream over Server-Sent Events, with the free space and overall speed above the queue. **Pause All** holds every download, to carry on where it left off. You can cancel, retry with another tool or proxy, and read logs without leaving the page.
@@ -157,12 +159,12 @@ Add profiles under **Settings** (the gear icon), each with a color and an icon, 
   <img src="docs/screenshots/files.png" alt="Choosing the videos of a channel, as a list" width="440">
 </p>
 
-- **A list or a grid**, in any order: as listed, or by name, size, date or length. The grid shows a picture of each file, fetched once through the job's proxy and kept small.
+- **A list or a grid**, in any order: as listed, or by name, size, date or length. The grid shows a picture of each file, whole and centered: the small one the site offers where there is one (Twitter, Instagram, Pixiv, Flickr, Bluesky, Tumblr, Reddit, boorus and more, videos included), else the picture itself. Pictures are fetched once through the job's proxy, kept small, and fetched again if they failed. The title links to the page.
 - **While a job runs**, the files it has downloaded and the one it is on are marked as it goes, and can't be changed. A new choice applies at once: the tool starts over with it, and an interrupted file resumes. ⚡ (or a double-click) downloads a file next, then the others in their original order.
 - **yt-dlp** lists the videos of a playlist or a channel (all of its tabs) quickly, then extracts each video for its size in the chosen quality: a few seconds per video, in the background.
 - **gallery-dl** lists every file under the name it will be saved as, so same-named files of different posts are told apart. Sizes come from the files' servers.
 - **Downloaded files** are marked and can't be deselected. gallery-dl also recognizes files that are in the downloads folder already.
-- **More files later.** **Choose files** on a finished job re-opens it, paused: choose more of its files, then resume.
+- **More files later.** A finished job shows its files as it is; choosing files it doesn't have re-opens it, paused, and **Save and download** gets them.
 - **curl** downloads are single files: they can be paused and resumed, but have nothing to choose.
 
 ## API
@@ -176,7 +178,7 @@ curl -H "Authorization: Bearer $DLUI_TOKEN" \
      https://example.com/dl-ui/api/jobs
 ```
 
-`tool` defaults to `auto`, and `proxy` to the default profile. `options` are keyed by tool (`ytdlp`, `gallerydl`, `curl`), and `GET /api/tools` lists every option. Add `"paused": true` to add jobs paused; `POST /api/jobs/{id}/pause` and `/resume` pause (or re-open) and resume them. `POST /api/jobs/{id}/list` lists a job's files, `GET` or `PUT /api/jobs/{id}/items` reads or sets which ones to download, and `POST /api/jobs/{id}/items/{index}/now` has a running job get one next.
+`tool` defaults to `auto`, and `proxy` to the default profile; `round-robin` (or `round-robin-proxied`, without Direct) spreads the links over the profiles. `agent` presents downloads as a browser (`GET /api/state` lists them). `options` are keyed by tool (`ytdlp`, `gallerydl`, `curl`), and `GET /api/tools` lists every option. Add `"paused": true` to add jobs paused; `POST /api/jobs/{id}/pause` and `/resume` pause (or re-open) and resume them. `POST /api/jobs/{id}/list` lists a job's files, `GET` or `PUT /api/jobs/{id}/items` reads or sets which ones to download (a finished job re-opens if that adds files), and `POST /api/jobs/{id}/items/{index}/now` has a running job get one next.
 
 ## Development
 

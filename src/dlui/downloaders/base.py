@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+from dlui.agents import user_agent
 from dlui.options import OptionSpec, validate_options
 from dlui.proxies import ProxyProfile
 
@@ -30,7 +31,7 @@ PERMANENT_STATUS = frozenset({400, 401, 404, 405, 410, 451})
 # curl: "The requested URL returned error: 404"
 _HTTP_STATUS = re.compile(r"(?:HTTP Error |returned error: |')(\d{3})\b")
 # Some sites turn away curl's own User-Agent.
-BROWSER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
+BROWSER_AGENT = user_agent("firefox-windows")
 
 
 @dataclass
@@ -60,6 +61,7 @@ class RunContext:
     job_dir: Path  # per-job scratch directory (exists, writable)
     proxy: ProxyProfile | None  # None = Direct
     cookies: Path | None = None
+    user_agent: str | None = None  # None: the tool's own
     # The listed items chosen for download and not downloaded yet; None: everything.
     selection: list[Item] | None = None
 
@@ -262,7 +264,7 @@ def fetch_args(ctx: RunContext) -> list[str]:
     would: through the job's proxy, with its cookies."""
     argv = [find_binary("curl"), "-q", "-sS", "--globoff", "--location", "--max-time", "30"]
     argv += ["--proto", "=http,https", "--proto-redir", "=http,https"]
-    argv += ["--user-agent", BROWSER_AGENT, "--referer", ctx.url]
+    argv += ["--user-agent", ctx.user_agent or BROWSER_AGENT, "--referer", ctx.url]
     argv += ["--noproxy", "*"] if ctx.proxy is None else ["--proxy", ctx.proxy.url]
     if ctx.cookies:
         argv += ["--cookie", str(ctx.cookies)]

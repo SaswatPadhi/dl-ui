@@ -11,6 +11,11 @@ const values = {}; // tool id -> { option key -> value }
 const expanded = new Set(saved.expanded || []);
 let selectedTool = saved.tool || "auto";
 let proxyChosen = saved.proxy || null; // explicit pick; null = follow the default
+// Proxy choices that spread the links over the profiles in turn.
+const TURNS = {
+  "round-robin": { name: "Round robin", color: "slate", icon: "arrow-repeat" },
+  "round-robin-proxied": { name: "Round robin without Direct", color: "slate", icon: "arrow-repeat" },
+};
 let counts = {}; // tool id -> number of URLs that will use it
 let invalid = 0;
 let resolveSeq = 0;
@@ -25,6 +30,7 @@ function remember() {
     tool: selectedTool,
     proxy: proxyChosen,
     cookies: $("#cookies-select").value || null,
+    agent: $("#agent-select").value,
     options: values,
     expanded: [...expanded],
   });
@@ -54,19 +60,26 @@ function renderToolPicker() {
 
 function renderProxySelect() {
   const { profiles, default: fallback } = state.proxies;
-  const pick = profiles.some((p) => p.id === proxyChosen) ? proxyChosen : fallback;
-  $("#proxy-select").innerHTML = profiles
-    .map((p) => `<option value="${esc(p.id)}" ${p.id === pick ? "selected" : ""}>${esc(p.name)}${
-      p.id === fallback ? " ★" : ""}</option>`)
-    .join("");
+  const turns = profiles.length > 1 ? TURNS : {}; // with only Direct, there's nothing to spread
+  const pick = profiles.some((p) => p.id === proxyChosen) || proxyChosen in turns ? proxyChosen : fallback;
+  const option = (id, name) => `<option value="${esc(id)}" ${id === pick ? "selected" : ""}>${esc(name)}</option>`;
+  $("#proxy-select").innerHTML = profiles.map((p) => option(p.id, `${p.name}${p.id === fallback ? " ★" : ""}`)).join("")
+    + Object.entries(turns).map(([id, t]) => option(id, t.name)).join("");
   renderProxyBadge();
 }
 
 /** The profile's colored icon beside the picker, so the route is recognizable at a glance. */
 function renderProxyBadge() {
-  const p = profile($("#proxy-select").value);
+  const p = TURNS[$("#proxy-select").value] || profile($("#proxy-select").value);
   $("#proxy-badge").className = `input-group-text proxy proxy-${p.color}`;
   $("#proxy-badge").innerHTML = `<i class="bi bi-${esc(p.icon)}"></i>`;
+}
+
+function renderAgents() {
+  const current = $("#agent-select").value || saved.agent || "";
+  $("#agent-select").innerHTML = [{ id: "", name: "Default user agent" }, ...state.agents]
+    .map((a) => `<option value="${esc(a.id)}" ${a.id === current ? "selected" : ""}>${esc(a.name)}</option>`)
+    .join("");
 }
 
 function renderCookies() {
@@ -189,6 +202,7 @@ async function submit(ev, paused = false) {
         tool: selectedTool,
         proxy: $("#proxy-select").value || null,
         cookies: $("#cookies-select").value || null,
+        agent: $("#agent-select").value,
         options,
         paused,
       },
@@ -240,6 +254,7 @@ $("#proxy-select").addEventListener("change", (ev) => {
   remember();
 });
 $("#cookies-select").addEventListener("change", remember);
+$("#agent-select").addEventListener("change", remember);
 
 $("#tool-options").addEventListener("click", (ev) => {
   const id = ev.target.closest("[data-more]")?.dataset.more;
@@ -277,5 +292,6 @@ on("tools", () => {
   renderToolPicker();
   renderOptions();
   renderCookies();
+  renderAgents();
 });
 on("proxies", renderProxySelect);

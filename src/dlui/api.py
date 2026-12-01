@@ -16,6 +16,7 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, Field
 
 from dlui import __version__
+from dlui.agents import AGENTS
 from dlui.auth import SESSION_COOKIE
 from dlui.downloaders import AUTO, Downloader
 from dlui.proxies import (
@@ -33,6 +34,7 @@ from dlui.thumbs import thumb_id
 router = APIRouter(prefix="/api")
 
 MAX_URLS = 500
+ROUND_ROBIN = ("round-robin", "round-robin-proxied")  # proxy choices that take turns
 MAX_URL_LENGTH = 4000
 
 
@@ -53,8 +55,11 @@ class JobCreate(BaseModel):
     # Keyed by tool id: {"ytdlp": {"quality": "720"}}. With an explicit tool,
     # a flat dict of that tool's options is accepted too.
     options: dict[str, Any] = Field(default_factory=dict)
-    proxy: str | None = None  # profile id or "direct"; None = the default profile
+    # A profile id or "direct"; None: the default profile. "round-robin" spreads the links
+    # over every profile in turn, "round-robin-proxied" over every one but Direct.
+    proxy: str | None = None
     cookies: str | None = None
+    agent: str = ""  # a browser to present as (GET /state lists them); "": the tool's own
     paused: bool = False  # add without starting; the job's files are listed to choose from
 
 
@@ -179,6 +184,7 @@ async def state_payload(svc: Services) -> dict[str, Any]:
         "proxies": await proxies_payload(svc),
         "tools": tools_payload(svc),
         "cookies": list_cookies(svc),
+        "agents": [{"id": key, "name": name} for key, (name, _) in AGENTS.items()],
     }
 
 
@@ -241,20 +247,33 @@ async def create_jobs(body: JobCreate, svc: Svc) -> list[dict[str, Any]]:
     options = body.options
     if body.tool != AUTO and options and not set(options) & {d.id for d in svc.registry.all()}:
         options = {body.tool: options}  # flat options for an explicit tool
-    proxy_id = await resolve_proxy_id(svc, body.proxy)
+    if body.proxy in ROUND_ROBIN:
+        turns = [p.id for p in await svc.store.list_proxies()]
+        if body.proxy == "round-robin":
+            turns.insert(0, DIRECT_ID)
+        if not turns:
+            raise HTTPException(422, "There are no proxy profiles to take turns")
+        proxy_ids = svc.manager.take_turns(turns, len(urls))
+    else:
+        proxy_ids = [await resolve_proxy_id(svc, body.proxy)] * len(urls)
     cookies = check_cookies(svc, body.cookies)
+    if body.agent and body.agent not in AGENTS:
+        raise HTTPException(422, f"Unknown browser {body.agent!r}")
 
     def pick(url: str) -> Downloader:
         return svc.registry.get(body.tool) if body.tool != AUTO else svc.registry.resolve(url)
 
     picked = await asyncio.to_thread(lambda: [(url, pick(url)) for url in urls])
     jobs = []
-    for url, downloader in picked:
+    for (url, downloader), proxy_id in zip(picked, proxy_ids, strict=True):
         raw = options.get(downloader.id)
         if raw is not None and not isinstance(raw, dict):
             raise HTTPException(422, f"options.{downloader.id} must be an object")
-        job = svc.manager.make_job(url, body.tool, downloader, raw, proxy_id, cookies, body.paused)
-        jobs.append(job)
+        jobs.append(
+            svc.manager.make_job(
+                url, body.tool, downloader, raw, proxy_id, cookies, body.paused, body.agent
+            )
+        )
     if sum(1 for j in jobs if j.options.get("filename")) > 1:
         raise HTTPException(422, "A file name can only be used with a single link")
     return [svc.manager.job_api(j) for j in await svc.manager.add_jobs(jobs)]

@@ -35,6 +35,8 @@ def test_jobs_name_their_site(settings, registry):
     db = sqlite3.connect(settings.db_path)
     db.executescript(  # as before schema 6, with a gallery-dl job titled by its folder's path
         """
+        ALTER TABLE jobs DROP COLUMN agent;
+        ALTER TABLE proxies DROP COLUMN speed_limit;
         ALTER TABLE jobs DROP COLUMN site;
         UPDATE jobs SET tool = 'gallerydl', title = 'flickr/someone' WHERE url LIKE '%.org%';
         PRAGMA user_version = 5;
@@ -175,15 +177,16 @@ def test_add_paused_choose_files_and_resume(client, settings):
     assert (done["listing"]["done"], done["listing"]["selected"]) == (2, 2)
     assert (settings.jobs_dir / job["id"] / "done.txt").read_text().split() == ["a", "c"]
 
-    # Downloaded files can't be deselected; the rest can still be chosen and fetched.
-    client.put(f"/api/jobs/{job['id']}/items", json={"selected": [1]})
+    # Downloaded files can't be deselected; choosing the other one re-opens the job.
+    res = client.put(f"/api/jobs/{job['id']}/items", json={"selected": [1]})
+    assert res.json()["status"] == "paused"
     items = client.get(f"/api/jobs/{job['id']}/items").json()
     assert [(i["selected"], i["done"]) for i in items] == [
         (True, True),
         (True, False),
         (True, True),
     ]
-    client.post(f"/api/jobs/{job['id']}/retry")
+    client.post(f"/api/jobs/{job['id']}/resume")
     assert wait_job(client, job["id"])["listing"]["done"] == 3
 
 
@@ -242,8 +245,14 @@ def test_choose_files_of_a_queued_job(client, settings):
     client.post("/api/queue/resume")
     assert wait_job(client, job["id"])["status"] == "completed"
     assert (settings.jobs_dir / job["id"] / "done.txt").read_text().split() == ["b"]
-    res = client.post(f"/api/jobs/{job['id']}/list")
-    assert res.status_code == 409  # finished: re-open it instead
+    # Its files can be seen once it's finished, and it stays finished...
+    res = client.post(f"/api/jobs/{job['id']}/list").json()
+    assert (res["status"], res["listing"]["done"]) == ("completed", 1)
+    res = client.put(f"/api/jobs/{job['id']}/items", json={"selected": [1]}).json()
+    assert res["status"] == "completed"
+    # ...until a file it doesn't have is chosen: then it re-opens, paused.
+    res = client.put(f"/api/jobs/{job['id']}/items", json={"selected": [0, 1]}).json()
+    assert (res["status"], res["finished_at"]) == ("paused", None)
 
 
 def test_choose_files_while_running(client, settings):
@@ -317,7 +326,8 @@ def test_resuming_stops_the_lookup(client):
 
 def test_pictures_of_listed_files(client, file_server):
     pic = add(client, files="a,b", thumb=file_server.url("/pics/red/a.png"))
-    none = add(client, "https://a.b/d", files="c", thumb=file_server.url("/files/c.bin"))
+    # A picture, the server says, but not one that can be read: given up on.
+    none = add(client, "https://a.b/d", files="c", thumb=file_server.url("/files/c.jpg"))
     for job in (pic, none):
         client.post(f"/api/jobs/{job['id']}/pause")
         wait_listed(client, job["id"])
@@ -340,16 +350,19 @@ def test_pictures_of_listed_files(client, file_server):
 
 
 def test_pictures_that_fail_for_now(client, file_server, monkeypatch):
-    """A failing server or a full disk isn't the picture's fault: it's tried again."""
+    """A failing server, an error page or a full disk isn't the picture's fault: it's
+    tried again."""
     down = add(client, files="a", thumb=file_server.url("/pics/red/a.png?status=503"))
+    page = add(client, "https://a.b/e", files="a", thumb=file_server.url("/page"))
     full = add(client, "https://a.b/d", files="a", thumb=file_server.url("/pics/red/a.png"))
-    for job in (down, full):
+    for job in (down, page, full):
         client.post(f"/api/jobs/{job['id']}/pause")
         wait_listed(client, job["id"])
     fetched = len(file_server.requests)
     for _ in range(2):
         assert client.get(f"/api/jobs/{down['id']}/items/0/thumb").status_code == 404
-    assert len(file_server.requests) == fetched + 2
+        assert client.get(f"/api/jobs/{page['id']}/items/0/thumb").status_code == 404
+    assert len(file_server.requests) == fetched + 4
 
     def no_space(*_: object) -> bool:
         raise OSError(28, "No space left on device")
@@ -404,6 +417,30 @@ def test_flat_options_for_explicit_tool(client):
         "/api/jobs", json={"url": "https://a.b", "tool": "dummy", "options": {"steps": 2}}
     )
     assert res.json()[0]["options"]["steps"] == "2"
+
+
+def test_browsers_and_round_robin(client):
+    agents = {a["id"]: a["name"] for a in client.get("/api/state").json()["agents"]}
+    assert agents["samsung-android"] == "Samsung Browser on Android" and len(agents) == 9
+    body = {"url": "https://a.b/c", "tool": "dummy", "agent": "edge-linux"}
+    assert client.post("/api/jobs", json=body).json()[0]["agent"] == "edge-linux"
+    assert client.post("/api/jobs", json={**body, "agent": "netscape"}).status_code == 422
+
+    def spread(proxy, *urls):
+        res = client.post("/api/jobs", json={"urls": urls, "tool": "dummy", "proxy": proxy})
+        return [job["proxy"] for job in res.json()] if res.status_code == 201 else res.status_code
+
+    assert spread("round-robin-proxied", "https://a.b/1") == 422  # no profiles yet
+    for name in ("B", "A"):
+        client.post("/api/proxies", json={"name": name, "url": f"socks5h://{name}:1080"})
+    # In the order they're listed (Direct first, then by name), carrying on each time.
+    assert spread("round-robin", "https://a.b/2", "https://a.b/3", "https://a.b/4") == [
+        "direct",
+        "a",
+        "b",
+    ]
+    assert spread("round-robin", "https://a.b/5") == ["direct"]
+    assert spread("round-robin-proxied", "https://a.b/6", "https://a.b/7") == ["a", "b"]
 
 
 def test_proxy_profiles_crud(client):

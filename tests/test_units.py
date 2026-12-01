@@ -10,8 +10,9 @@ import pytest
 from PIL import Image
 
 from dlui import thumbs
+from dlui.agents import user_agent
 from dlui.config import Settings
-from dlui.downloaders import Item, RunContext, default_registry
+from dlui.downloaders import Item, RunContext, default_registry, gallerydl
 from dlui.downloaders.base import JobState, fit_name
 from dlui.downloaders.matchers import site_label
 from dlui.options import OptionError, OptionSpec, validate_options
@@ -205,6 +206,21 @@ def test_curl_command_names_and_resume(tmp_path):
     assert "-J" in argv
     assert "-C" not in argv
     assert flag(argv, "--proxy") == SOCKS.url
+
+
+def test_tools_present_the_chosen_browser(tmp_path):
+    c = ctx(tmp_path)
+    c.user_agent = user_agent("edge-linux")
+    assert "Edg/" in c.user_agent and "Linux" in c.user_agent
+    argv = YT.build_command("https://vimeo.com/1", validate_options(YT.options, {}), c)
+    assert flag(argv, "--add-headers") == f"User-Agent:{c.user_agent}"
+    argv = GDL.build_command("https://x.com/u", validate_options(GDL.options, {}), c)
+    assert flag(argv, "--user-agent") == c.user_agent
+    argv = CURL.build_command("https://ex.com/a.zip", validate_options(CURL.options, {}), c)
+    assert flag(argv, "--user-agent") == c.user_agent
+    custom = validate_options(CURL.options, {"user_agent": "Mine/1.0"})  # more specific
+    assert flag(CURL.build_command("https://ex.com/a.zip", custom, c), "--user-agent") == "Mine/1.0"
+    assert user_agent("") is None and user_agent("netscape") is None  # the tools' own
 
 
 def test_names_fit_file_systems(tmp_path):
@@ -426,6 +442,99 @@ async def test_gallerydl_lists_and_chooses(tmp_path):
     assert flag(argv, "--Print").startswith(r"prepare:\fE '[dlui] ' + std.os.path.splitext(")
     (c.job_dir / "done.txt").write_text("kemono/u/2/01\nit's\n")
     assert GDL.done_keys(c) == {"kemono/u/2/01", "it's"}
+
+
+def test_gallerydl_previews():
+    """Small pictures where sites offer them, rather than the files themselves."""
+
+    def preview(url, image=True, page="https://site.test/u", **meta):
+        info = {"url": url, "image": image, "video": not image, "meta": meta}
+        return gallerydl._preview(info, page)
+
+    assert preview("https://pbs.twimg.com/media/Ab1?format=jpg&name=orig") == (
+        "https://pbs.twimg.com/media/Ab1?format=jpg&name=small"
+    )
+    assert preview("https://i.pximg.net/img-original/img/2026/01/02/03/04/05/7_p1.png") == (
+        "https://i.pximg.net/c/540x540_70/img-master/img/2026/01/02/03/04/05/7_p1_master1200.jpg"
+    )
+    assert preview("https://64.media.tumblr.com/a/b-c/s2048x3072/d.jpg") == (
+        "https://64.media.tumblr.com/a/b-c/s400x600/d.jpg"
+    )
+    assert preview("https://i.imgur.com/AbCdE12.mp4", False) == "https://i.imgur.com/AbCdE12m.jpg"
+    assert preview("https://i.4cdn.org/g/1712.webm", False) == "https://i.4cdn.org/g/1712s.jpg"
+    blob = "https://pds.test/xrpc/com.atproto.sync.getBlob?did=did:plc:ab&cid=bafy1"
+    assert preview(blob) == "https://cdn.bsky.app/img/feed_thumbnail/plain/did:plc:ab/bafy1@jpeg"
+    assert preview(blob, False) == (
+        "https://video.bsky.app/watch/did%3Aplc%3Aab/bafy1/thumbnail.jpg"
+    )
+    flickr = {"farm": 66, "server": "65535", "secret": "s3", "id": 42}
+    assert preview("https://live.staticflickr.com/65535/42_o9_o.jpg", **flickr) == (
+        "https://live.staticflickr.com/65535/42_s3_n.jpg"
+    )
+    kemono = {"thumbnail": True, "path": "/ab/cd/f.png"}
+    assert preview(
+        "https://n1.kemono.cr/data/ab/cd/f.png", page="https://kemono.cr/u", **kemono
+    ) == ("https://img.kemono.cr/thumbnail/data/ab/cd/f.png")
+    # The smallest preview that is big enough: Reddit's 320 px, Danbooru's 360 px, a sample.
+    sizes = [{"url": f"https://p.test/{w}.jpg", "width": w, "height": w} for w in (108, 320, 640)]
+    reddit = {"preview": {"images": [{"resolutions": sizes}]}, "thumbnail": "nsfw"}
+    assert preview("https://i.redd.it/a.jpg", **reddit) == "https://p.test/320.jpg"
+    variants = [
+        {"type": t, "url": f"https://d.test/{t}", "width": w, "height": w}
+        for t, w in (("180x180", 180), ("360x360", 360), ("original", 4000))
+    ]
+    assert (
+        preview("https://d.test/o.png", media_asset={"variants": variants})
+        == "https://d.test/360x360"
+    )
+    booru = {
+        "preview_url": "https://b.test/p",
+        "preview_width": 150,
+        "sample_url": "https://b.test/s",
+        "sample_width": 850,
+        "sample_height": "1200",
+    }
+    assert preview("https://b.test/o.jpg", **booru) == "https://b.test/s"
+    assert preview("https://ig.test/v.mp4", False, display_url="https://ig.test/c.jpg") == (
+        "https://ig.test/c.jpg"
+    )
+    assert preview("https://x.test/a.jpg") == "https://x.test/a.jpg"  # the picture itself
+    assert preview("https://x.test/a.mp4", False, thumbnail=False) is None
+
+
+async def test_gallerydl_shared_previews_are_the_posts(tmp_path):
+    """A preview that several files have is their post's, not theirs."""
+
+    def line(path, thumb):
+        url = f"https://r.test/{path}"
+        meta = {"thumbnail": thumb}
+        return (
+            json.dumps(
+                {
+                    "path": path,
+                    "url": url,
+                    "size": None,
+                    "date": None,
+                    "duration": None,
+                    "image": True,
+                    "video": False,
+                    "meta": meta,
+                }
+            )
+            + "\n"
+        )
+
+    listed = line("g/1/a.jpg", "https://r.test/post.jpg") + line(
+        "g/1/b.jpg", "https://r.test/post.jpg"
+    )
+    listed += line("g/2/c.jpg", "https://r.test/own.jpg")
+    run, _ = runner({"https://r.test/g": listed})
+    items = await GDL.list_items("https://r.test/g", GDL.validate({}), ctx(tmp_path), run)
+    assert [i.thumb for i in items] == [
+        "https://r.test/g/1/a.jpg",
+        "https://r.test/g/1/b.jpg",
+        "https://r.test/own.jpg",
+    ]
 
 
 def test_gallerydl_looks_up_sizes(tmp_path):

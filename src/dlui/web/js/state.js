@@ -9,6 +9,7 @@ export const state = {
   proxies: { default: "direct", profiles: [], colors: [], icons: [] },
   tools: [],
   cookies: [],
+  agents: [], // browsers that downloads can present themselves as
   auth: { enabled: false, authenticated: true, user: null },
 };
 

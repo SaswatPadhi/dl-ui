@@ -12,6 +12,7 @@ from collections.abc import Awaitable, Callable, Iterable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, urlsplit
 
 from dlui.downloaders.base import (
     Details,
@@ -40,13 +41,37 @@ _KEY = (
     "std.os.path.splitext(_path.directory + _path.build_filename(locals()))[0]"
     "[len(_path.basedirectory):]"
 )
+# Metadata in which sites give a file a small picture of its own (see _preview).
+_PREVIEW_KEYS = (
+    *("display_url", "media_asset", "preview", "sample", "thumbs", "preview_url"),
+    *("preview_width", "preview_height", "sample_url", "sample_width", "sample_height"),
+    *("preview_file_url", "thumbnail_url", "thumbnail", "thumb", "poster"),
+    *("farm", "server", "secret", "id", "path"),
+)
 # A listing prints one JSON line per file instead of downloading it.
 _LISTING = (
     r"\fE (lambda d, _path: std.json.dumps({'path': (_path.directory + _path.build_filename(d))"
     r"[len(_path.basedirectory):], 'url': d.get('_url'), 'size': d.get('filesize') or"
     r" d.get('file_size'), 'date': d.get('date'), 'duration': d.get('duration'),"
-    r" 'image': d['extension'].lower() in exts_image}, default=str) + chr(10))(locals(), _path)"
+    r" 'image': d['extension'].lower() in exts_image,"
+    r" 'video': d['extension'].lower() in exts_video,"
+    f" 'meta': {{k: d[k] for k in {_PREVIEW_KEYS!r} if k in d}}}},"
+    r" default=str) + chr(10))(locals(), _path)"
 )
+# Smaller sizes of a file at its own URL, on sites that serve them.
+_SMALLER = (
+    (r"^(https://pbs\.twimg\.com/media/[^?]+\?format=\w+&name=)\w+$", r"\1small"),
+    (
+        r"^https://i\.pximg\.net/img-original/(img/.+)\.\w+$",
+        r"https://i.pximg.net/c/540x540_70/img-master/\1_master1200.jpg",
+    ),
+    (r"^(https://\d+\.media\.tumblr\.com/.+/)s\d+x\d+(/[^/]+)$", r"\1s400x600\2"),
+    (r"^https://i\.imgur\.com/(\w{5,7})\.\w+$", r"https://i.imgur.com/\1m.jpg"),
+    (r"^https://i\.4cdn\.org/(\w+)/(\d+)\.\w+$", r"https://i.4cdn.org/\1/\2s.jpg"),
+)
+_SMALLER = tuple((re.compile(pattern), size) for pattern, size in _SMALLER)
+_BLOB = re.compile(r"/xrpc/com\.atproto\.sync\.getBlob\?did=([^&]+)&cid=(\w+)$")  # Bluesky
+_FIT = 300  # pixels: previews at least this big on their longer side are sharp enough
 _DONE = "done.txt"  # in the job directory: the key of each file downloaded or found
 
 
@@ -100,6 +125,8 @@ class GalleryDl(Downloader):
             argv += ["--range", options["range"].replace(" ", "")]
         if ctx.cookies:
             argv += ["--cookies", str(ctx.cookies)]
+        if ctx.user_agent:
+            argv += ["--user-agent", ctx.user_agent]
         if ctx.proxy is None:
             argv += ["-o", "proxy=null"]  # explicit Direct beats any config file
         else:
@@ -148,6 +175,10 @@ class GalleryDl(Downloader):
         common = os.path.commonpath(folders) if all(folders) else ""
         start = len(common) + 1 if common else 0
         saved = await asyncio.to_thread(_saved, ctx.download_dir, files)
+        previews = {key: _preview(info, url) for key, info in files.items()}
+        owners: dict[str | None, set[str]] = {}
+        for key, preview in previews.items():
+            owners.setdefault(preview, set()).add(files[key]["url"])
         return [
             Item(
                 key,
@@ -156,7 +187,8 @@ class GalleryDl(Downloader):
                 duration=info["duration"],
                 date=_iso(info["date"]),
                 url=info["url"],
-                thumb=info["url"] if info["image"] else None,
+                # A preview of several files is their post's: the picture itself, then.
+                thumb=previews[key] if len(owners[previews[key]]) == 1 else _itself(info),
                 done=key in saved,
             )
             for key, info in files.items()
@@ -289,6 +321,79 @@ def _saved(download_dir: Path, keys: Iterable[str]) -> dict[str, int]:
         if name in folders[folder]:
             found[key] = folders[folder][name]
     return found
+
+
+def _preview(info: dict[str, Any], page: str) -> str | None:
+    """A small picture of a listed file, where its site offers one (a smaller size at its
+    own URL, or a preview in its metadata); else the file itself, if it is a picture."""
+    url, meta = info["url"] or "", info.get("meta") or {}
+    for pattern, size in _SMALLER:
+        if pattern.match(url):
+            return pattern.sub(size, url)
+    if match := _BLOB.search(url):  # Bluesky
+        did, cid = match.groups()
+        if info.get("video"):
+            return f"https://video.bsky.app/watch/{quote(did, safe='')}/{cid}/thumbnail.jpg"
+        return f"https://cdn.bsky.app/img/feed_thumbnail/plain/{did}/{cid}@jpeg"
+    if {"farm", "server", "secret", "id"} <= meta.keys():  # Flickr
+        return f"https://live.staticflickr.com/{meta['server']}/{meta['id']}_{meta['secret']}_n.jpg"
+    if meta.get("thumbnail") is True and str(meta.get("path")).startswith("/"):  # Kemono
+        host = (urlsplit(page).hostname or "").removeprefix("www.")
+        return f"https://img.{host}/thumbnail/data{meta['path']}"
+    if fitting := _fitting(_sizes(meta)):
+        return fitting
+    for key in ("display_url", "thumbnail_url", "thumbnail", "thumb", "poster", "preview_file_url"):
+        if _web(meta.get(key)):
+            return meta[key]
+    return _itself(info)
+
+
+def _sizes(meta: dict[str, Any]) -> Iterable[tuple[Any, Any, Any]]:
+    """Previews in a file's metadata, with their sizes where known: Danbooru's variants,
+    Reddit's resolutions, e621's and DeviantArt's previews, and the boorus' samples."""
+
+    def dicts(value: Any) -> list[dict[str, Any]]:
+        return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
+
+    asset = meta.get("media_asset")
+    for variant in dicts(asset.get("variants") if isinstance(asset, dict) else None):
+        if variant.get("type") != "original":
+            yield variant.get("url"), variant.get("width"), variant.get("height")
+    for key in ("preview", "sample"):
+        if isinstance(data := meta.get(key), dict):
+            for image in dicts(data.get("images")):
+                for size in dicts(image.get("resolutions")):
+                    yield size.get("url"), size.get("width"), size.get("height")
+            yield data.get("url") or data.get("src"), data.get("width"), data.get("height")
+        yield meta.get(f"{key}_url"), meta.get(f"{key}_width"), meta.get(f"{key}_height")
+    for thumb in dicts(meta.get("thumbs")):
+        yield thumb.get("src"), thumb.get("width"), thumb.get("height")
+
+
+def _fitting(sizes: Iterable[tuple[Any, Any, Any]]) -> str | None:
+    """The smallest preview that is big enough, else the biggest one (the first one, of
+    those without sizes)."""
+    known = [
+        (_pixels(w) * _pixels(h), max(_pixels(w), _pixels(h)), url)
+        for url, w, h in sizes
+        if _web(url)
+    ]
+    if big := [size for size in known if size[1] >= _FIT]:
+        return min(big)[2]
+    return max(known, key=lambda size: size[0])[2] if known else None
+
+
+def _pixels(value: Any) -> int:
+    return value if isinstance(value, int) else int(value) if str(value).isdigit() else 0
+
+
+def _web(value: Any) -> bool:
+    return isinstance(value, str) and value.startswith(("https://", "http://"))
+
+
+def _itself(info: dict[str, Any]) -> str | None:
+    """The file itself as its picture, if it is one (gallery-dl's file types)."""
+    return info["url"] if info["image"] and _web(info["url"]) else None
 
 
 def _iso(text: str | None) -> str | None:

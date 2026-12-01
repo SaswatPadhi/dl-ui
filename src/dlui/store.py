@@ -39,6 +39,7 @@ class Job:
     options: dict[str, Any] = field(default_factory=dict)
     proxy_id: str = DIRECT_ID
     cookies: str | None = None
+    agent: str = ""  # a browser in agents.AGENTS to present as; "": the tool's own
     status: str = QUEUED
     title: str | None = None  # the video's, playlist's, gallery's or file's
     site: str | None = None  # where the link points, as people call it: "YouTube"

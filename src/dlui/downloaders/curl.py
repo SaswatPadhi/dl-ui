@@ -134,8 +134,8 @@ class Curl(Downloader):
             argv += ["--limit-rate", options["rate_limit"]]
         if options["referer"]:
             argv += ["--referer", options["referer"]]
-        if options["user_agent"]:
-            argv += ["--user-agent", options["user_agent"]]
+        if agent := options["user_agent"] or ctx.user_agent:  # the option is more specific
+            argv += ["--user-agent", agent]
         if ctx.cookies:
             argv += ["--cookie", str(ctx.cookies)]
         if ctx.proxy is None:

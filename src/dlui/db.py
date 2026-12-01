@@ -103,6 +103,10 @@ MIGRATIONS: list[str] = [
     UPDATE jobs SET title = replace(title, rtrim(title, replace(title, '/', '')), '')
      WHERE tool = 'gallerydl' AND title LIKE '%/%';
     """,
+    """
+    ALTER TABLE jobs ADD COLUMN agent TEXT NOT NULL DEFAULT '';
+    ALTER TABLE proxies ADD COLUMN speed_limit INTEGER;
+    """,
 ]
 
 

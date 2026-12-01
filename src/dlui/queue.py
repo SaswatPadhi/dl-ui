@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
 
+from dlui.agents import user_agent
 from dlui.config import Settings
 from dlui.downloaders import AUTO, Downloader, Item, JobState, Outcome, Registry, RunContext
 from dlui.downloaders.matchers import site_label
@@ -90,6 +91,7 @@ class JobManager:
         self._resumed = asyncio.Event()
         self._workers: list[asyncio.Task] = []
         self._space: asyncio.Task | None = None  # reports the free space
+        self._turn = 0  # where round-robin proxies carry on
         self._listings: dict[str, asyncio.Task] = {}  # by job: listing, then lookup
         self._looking_up: set[str] = set()  # jobs whose sizes are being looked up
         self._naming: dict[str, asyncio.Task] = {}  # by job: finding its title
@@ -226,6 +228,7 @@ class JobManager:
         proxy_id: str,
         cookies: str | None,
         paused: bool = False,
+        agent: str = "",
     ) -> Job:
         options = downloader.validate(raw_options)
         return Job(
@@ -236,10 +239,18 @@ class JobManager:
             options=options,
             proxy_id=proxy_id,
             cookies=cookies,
+            agent=agent,
             title=downloader.initial_title(url, options),
             status=PAUSED if paused else QUEUED,
             listing={"state": "listing"} if paused and downloader.can_list else None,
         )
+
+    def take_turns(self, choices: list[str], count: int) -> list[str]:
+        """Spread ``count`` downloads over ``choices`` in turn, carrying on from where the
+        last spread ended (so that one link at a time takes turns as well)."""
+        picks = [choices[(self._turn + n) % len(choices)] for n in range(count)]
+        self._turn += count
+        return picks
 
     async def add_jobs(self, jobs: list[Job]) -> list[Job]:
         """Add jobs, leaving out links already in the queue with the same tool."""
@@ -314,24 +325,29 @@ class JobManager:
         return path
 
     async def list_files(self, job_id: str) -> Job:
-        """List the files of a job that isn't finished, without holding it."""
+        """List a job's files without holding it; a finished job stays finished."""
         job = await self.get_job(job_id)
-        if job.status in FINISHED:
-            raise JobError("Re-open (pause) a finished job to choose its files")
         self._list(job)
         return await self._set_listing(job_id, job.listing)
 
     async def select(self, job_id: str, selected: set[int]) -> Job:
         """Choose which listed items to download (downloaded ones can't change). A running
-        job carries on with the new choice."""
+        job carries on with the new choice, and a finished one re-opens, paused, if the
+        choice has files it hasn't downloaded."""
         job = await self.get_job(job_id)
         if not job.listing or job.listing["state"] != "ready":
             raise JobError("The job's files aren't listed")
+        undone = {item.idx for item in await self.store.list_items(job_id) if not item.done}
+        reopen = job.status in FINISHED and bool(undone & selected)
+        if reopen:
+            await self._check_unfinished(job)
         await self.store.select_items(job_id, selected)
-        if active := self.active.get(job_id):
-            undone = {item.idx for item in await self.store.list_items(job_id) if not item.done}
-            if (undone if active.batch is None else active.batch & undone) - selected:
-                self._restart(active)  # the tool would get files no longer chosen
+        if reopen:
+            job.status, job.retry_at, job.finished_at = PAUSED, None, None
+            await self._save(job)
+        active = self.active.get(job_id)
+        if active and (undone if active.batch is None else active.batch & undone) - selected:
+            self._restart(active)  # the tool would get files no longer chosen
         return await self._set_listing(job_id, job.listing | await self.store.item_counts(job_id))
 
     async def download_now(self, job_id: str, idx: int) -> Job:
@@ -509,6 +525,7 @@ class JobManager:
             job_dir=job_dir,
             proxy=proxy,
             cookies=cookies,
+            user_agent=user_agent(job.agent),
         )
         return self.registry.get(job.tool), ctx
 

@@ -72,9 +72,10 @@ const group = (...buttons) => `<div class="btn-group btn-group-sm">${buttons.joi
 function actions(job) {
   const id = esc(job.id);
   const log = group(button("log", "bi-journal-text", "Log", id)); // last on every card
-  // Any job: running ones carry on with the new choice, finished ones re-open, paused.
+  // Any job: running ones carry on with the new choice; finished ones re-open if it adds files.
+  const unfinished = ACTIVE.has(job.status) || job.status === "paused";
   const files = state.tools.find((t) => t.id === job.tool)?.can_list
-    ? button("files", "bi-list-check", "Choose files", id) : "";
+    ? button("files", "bi-list-check", unfinished ? "Choose files" : "Files: see them, or choose more", id) : "";
   const cancel = button("cancel", "bi-x-lg", "Cancel", id);
   if (ACTIVE.has(job.status)) {
     const pause = button("pause", "bi-pause-fill", "Pause (choose files, resume later)", id);
@@ -133,8 +134,7 @@ function render(job) {
       job.file_count > 1 ? ` <span class="text-body-tertiary">+${job.file_count - 1} more</span>` : ""}</div>` : "";
   el.innerHTML = `<div class="d-flex align-items-center gap-2">
       <i class="bi ${icon} ${color} status-icon" title="${label}"></i>
-      <a class="title text-truncate min-w-0 flex-grow-1" href="${esc(job.url)}" target="_blank" rel="noopener noreferrer"
-        title="${esc(job.url)}">${esc(jobTitle(job))}</a>
+      <span class="title text-truncate min-w-0 flex-grow-1" title="${esc(job.url)}">${esc(jobTitle(job))}</span>
       ${toolBadge(job.tool)}
     </div>
     <div class="body text-body-secondary">

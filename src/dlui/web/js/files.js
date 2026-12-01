@@ -21,8 +21,8 @@ const job = () => state.jobs.get(jobId);
 /** Whether the running job is on this file now. */
 const busy = (it) => job()?.status === "running" && (job().stats?.downloading || []).includes(it.key);
 
-/** Open the dialog. A finished job re-opens, paused; a job's files are listed if
- * they aren't yet (a queued or running job carries on meanwhile). */
+/** Open the dialog. A job's files are listed if they aren't yet; the job carries on
+ * meanwhile, and a finished one stays finished until files it lacks are chosen. */
 export async function openFiles(id) {
   const target = state.jobs.get(id);
   if (!target) return;
@@ -35,9 +35,7 @@ export async function openFiles(id) {
   modal.show();
   let { listing } = target;
   try {
-    if (FINISHED.has(target.status)) {
-      ({ listing } = await api(`/jobs/${id}/pause`, { method: "POST" }));
-    } else if (!["ready", "listing"].includes(listing?.state)) {
+    if (!["ready", "listing"].includes(listing?.state)) {
       ({ listing } = await api(`/jobs/${id}/list`, { method: "POST" }));
     }
   } catch (e) {
@@ -69,7 +67,9 @@ async function load(listing = job()?.listing) {
   const listed = fresh.length !== items.length; // a new listing: start from its choice
   items = fresh;
   if (listed) {
-    chosen = new Set(items.filter((it) => it.selected || it.done).map((it) => it.idx));
+    // A finished job starts from what it has: choosing more re-opens it.
+    const finished = FINISHED.has(job()?.status);
+    chosen = new Set(items.filter((it) => it.done || (it.selected && !finished)).map((it) => it.idx));
     render();
   } else {
     update(); // sizes found, files downloaded: in place, keeping what is chosen
@@ -164,7 +164,8 @@ function summarize() {
       job()?.listing?.looking_up ? " · finding sizes…" : ""}`
     : "";
   $("#files-save").disabled = $("#files-go").disabled = !items.length;
-  $("#files-go").classList.toggle("d-none", job()?.status !== "paused"); // others run anyway
+  const status = job()?.status;
+  $("#files-go").classList.toggle("d-none", status !== "paused" && !FINISHED.has(status)); // others run anyway
 }
 
 function filter() {
@@ -185,8 +186,8 @@ function showView() {
 async function save(andGo) {
   try {
     const selected = [...chosen].filter((idx) => !items[idx].done);
-    await api(`/jobs/${jobId}/items`, { method: "PUT", body: { selected } });
-    if (andGo) await api(`/jobs/${jobId}/resume`, { method: "POST" });
+    const saved = await api(`/jobs/${jobId}/items`, { method: "PUT", body: { selected } });
+    if (andGo && saved.status === "paused") await api(`/jobs/${jobId}/resume`, { method: "POST" });
     modal.hide();
   } catch (e) {
     toast(e.message);
@@ -256,7 +257,9 @@ modalEl.addEventListener("hidden.bs.modal", () => { jobId = null; });
 showView();
 
 function heading(job) {
-  $("#files-title").textContent = jobTitle(job);
+  const link = $("#files-title a");
+  link.href = job.url;
+  link.firstChild.textContent = `${jobTitle(job)} `;
   $("#files-site").textContent = job.site || "";
 }
 
