@@ -110,11 +110,11 @@ def submitted_url(url: str, saved_url: str | None = None) -> str:
 
 
 def curl_proxy_args(url: str | None) -> list[str]:
-    """curl's options for a proxy (None: Direct). They also clear a config file's
-    no-proxy list and pre-proxy, which would route around the proxy."""
+    """curl's options for a proxy (None: Direct). They also clear a config file's no-proxy
+    list, which would route around the proxy (curl can't clear a pre-proxy: see curl.py)."""
     if url is None:
         return ["--noproxy", "*"]
-    return ["--proxy", url, "--noproxy", "", "--preproxy", ""]
+    return ["--proxy", url, "--noproxy", ""]
 
 
 def redact(text: str) -> str:

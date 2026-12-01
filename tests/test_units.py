@@ -297,15 +297,31 @@ def test_every_command_goes_only_through_its_profile(tmp_path, proxy):
             assert f"ffmpeg_location={c.ffmpeg}" in ytdl
             native_hls = 'external_downloader={"dash": "native", "m3u8": "native"}'
             assert (native_hls in ytdl) is native
-        else:  # curl: after any config file, and clearing its no-proxy list and pre-proxy
+        else:  # curl: after any config file, clearing its no-proxy list
             assert argv[1] == "-q"
+            blank = {argv[i - 1] for i, arg in enumerate(argv) if arg == ""}
+            assert blank <= {"--noproxy"}, blank  # curl turns down most empty values
             last_config = max((i for i, a in enumerate(argv) if a == "-K"), default=0)
             if url:
                 at = argv.index("--proxy")
-                assert argv[at : at + 6] == ["--proxy", url, "--noproxy", "", "--preproxy", ""]
+                assert argv[at : at + 4] == ["--proxy", url, "--noproxy", ""]
+                assert "--preproxy" not in argv  # curl turns down an empty one
                 assert at > last_config or argv[last_config + 1].endswith("sizes.curlrc")
             else:
                 assert flag(argv, "--noproxy") == "*" and "--proxy" not in argv
+
+
+def test_curl_leaves_out_a_config_files_pre_proxy(tmp_path):
+    """A pre-proxy would lead to the profile's proxy through another, and curl can't
+    clear it on the command line: it reads a copy of its config file without it."""
+    rc = tmp_path / "cfg" / "curl" / "curlrc"
+    rc.parent.mkdir(parents=True)
+    rc.write_text("retry = 5\npreproxy = socks5h://elsewhere:1080\n  --preproxy x:1\n")
+    opts = validate_options(CURL.options, {})
+    argv = CURL.build_command("https://ex.com/a.zip", opts, ctx(tmp_path, SOCKS))
+    assert Path(flag(argv, "-K")).read_text() == "retry = 5\n"
+    argv = CURL.build_command("https://ex.com/a.zip", opts, ctx(tmp_path))  # no proxy at all
+    assert flag(argv, "-K") == str(rc)
 
 
 def test_tools_keep_a_cache_per_profile(tmp_path):

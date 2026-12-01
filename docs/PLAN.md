@@ -1,6 +1,6 @@
 # dl-ui — Design
 
-*v3 · 2026-11-30 · This document describes how dl-ui works. Progress and ideas are tracked in [GOALS.md](GOALS.md).*
+*v3 · 2026-12-01 · This document describes how dl-ui works. Progress and ideas are tracked in [GOALS.md](GOALS.md).*
 
 dl-ui is a small self-hosted web app that queues downloads for **yt-dlp**, **gallery-dl** and **curl**, optionally through a saved **proxy profile**. It runs unattended in Docker, directly or behind a reverse proxy (also under a subpath), and is designed to be used from a phone as much as from a desktop browser.
 
@@ -215,9 +215,9 @@ A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `htt
 |---|---|---|
 | yt-dlp | `--proxy URL --geo-verification-proxy URL` | `--proxy "" --geo-verification-proxy ""` |
 | gallery-dl | `--proxy URL` (PySocks bundled) | `-o proxy=null` |
-| curl | `--proxy URL --noproxy "" --preproxy ""` | `--noproxy '*'` |
+| curl | `--proxy URL --noproxy ""` | `--noproxy '*'` |
 
-- **The profile is authoritative.** In every child process's environment, the proxy variables (`HTTP(S)_PROXY`, `ALL_PROXY`, `FTP_PROXY`) name the profile's proxy, for whatever falls back to them, and `NO_PROXY` is gone (Direct: none of them). The command line beats the tools' configuration files: gallery-dl's top-level `proxy` beats its site-specific ones, curl's options also clear a config file's no-proxy list and pre-proxy (which would go around or elsewhere), and some sites' geo checks in yt-dlp go through the same proxy.
+- **The profile is authoritative.** In every child process's environment, the proxy variables (`HTTP(S)_PROXY`, `ALL_PROXY`, `FTP_PROXY`) name the profile's proxy, for whatever falls back to them, and `NO_PROXY` is gone (Direct: none of them). The command line beats the tools' configuration files: gallery-dl's top-level `proxy` beats its site-specific ones; curl's options clear a config file's no-proxy list (which would go around the proxy), and curl reads a copy of the file without its pre-proxy (which would lead elsewhere, and can't be cleared: curl turns down an empty `--preproxy`); some sites' geo checks in yt-dlp go through the same proxy.
 - **Every request of a job** goes through its profile: downloads, listings, size and title lookups, pictures, and the relay under a speed limit (§10.2). The profile is looked up again for each run.
 - **Nothing that ties profiles together.** The tools keep what sites hand out (gallery-dl's guest tokens and sessions, yt-dlp's cache), and add the cookies a site sets to the cookies file they're given. Each profile has its own: `/config/cache/profiles/<id>-<hash of its URL>` holds yt-dlp's `--cache-dir`, gallery-dl's `cache.file`, and copies of cookies files, made again when the file changes (its time or size). A profile that goes elsewhere, or is deleted, loses its cache.
 - **Never Direct by mistake.** The default profile can't be deleted, nor one that unfinished jobs use; a default that is gone turns new jobs down, and a job whose profile is gone fails. `direct`, `round-robin` and `round-robin-proxied` are never a profile's id.
@@ -274,7 +274,7 @@ A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `htt
 
 - **Concurrency:** a dispatcher starts queued jobs as slots free up: at most `max_active` at once (2 to begin with), and on each profile at most its own number, where set. Jobs of a full profile wait while later ones go ahead. Jobs are claimed atomically (`UPDATE … RETURNING`); new and finished jobs and changed settings wake the dispatcher, and there is no polling. The overall number is set in the navbar and each profile's in Settings; changes apply at once, and running jobs carry on either way.
 - **Runner:**
-  - Starts the tool with `asyncio.create_subprocess_exec(..., start_new_session=True)`, in an environment without proxy variables and with unbuffered UTF-8 output.
+  - Starts the tool with `asyncio.create_subprocess_exec(..., start_new_session=True)`, in an environment whose proxy variables are its profile's, with dl-ui's FFmpeg first in its PATH (§6), and with unbuffered UTF-8 output.
   - Reads stdout and stderr concurrently, splitting on `\n` and `\r`. Each line goes to the plugin's parser and, unless it is progress noise, to the job log (with credentials redacted).
   - A tool that isn't installed fails the job at once.
 - **Updates:** at most two per second per job over SSE, on a timer, so that what a tool reported before going quiet (gallery-dl prints nothing while it downloads a file) shows up too; progress is written to SQLite every five seconds, and the final state always.
@@ -463,7 +463,7 @@ dl-ui/
 - **Size lookups cost requests.** yt-dlp extracts every listed video for its size, which takes a while for a large channel and adds to bot checks. It runs in the background for at most two jobs at a time, and stops when the job starts downloading.
 - **Title lookups cost a request.** Each job that waits in the queue costs its site one more request: a single video is extracted twice, once for its title. They run one at a time and stop when the job starts.
 - **A new choice restarts the tool.** The file it was on resumes, but yt-dlp extracts it again and gallery-dl walks the gallery again (skipping what it has).
-- **Proxy gaps.** Live streams and RTMP need FFmpeg, which only goes through `http://` proxies: through other profiles, and under a speed limit on any profile (the relay speaks SOCKS), they fail rather than leak (§6). gallery-dl's yt-dlp fallback for links it doesn't support (`extractor.ytdl.enabled`, off by default) takes yt-dlp options from its config's `ytdl-<site>` sections as they are: a proxy set there wins.
+- **Proxy gaps.** Live streams and RTMP need FFmpeg, which only goes through `http://` proxies: through other profiles, and any proxy profile under a speed limit (the relay speaks SOCKS), they fail rather than leak (§6). gallery-dl's yt-dlp fallback for links it doesn't support (`extractor.ytdl.enabled`, off by default) takes yt-dlp options from its config's `ytdl-<site>` sections as they are: a proxy set there wins.
 - **Speed limits set mid-download.** A download that started without any limit is metered from its next file; a single file only from its next run (pause and resume). One already metered follows changes at once.
 - **Gone or not.** A site may send a placeholder for a while (say, during maintenance) without saying why; such files are taken for removed. **Retry** tries them again.
 - **Disk space.** The storage guard pauses the queue, and resumes it once there's room.

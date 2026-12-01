@@ -33,6 +33,8 @@ _METER = re.compile(
 _UNITS = {"": 1, "k": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4, "P": 1024**5}
 # curl may print its error right after a meter update, on the same line
 _CURL_ERROR = re.compile(r"curl: \((\d+)\) (.*)$")
+# A pre-proxy in curl's config file, which a profile's proxy would be reached through.
+_PREPROXY = re.compile(r"^[ \t]*(?:--)?preproxy\b.*\n?", re.M)
 
 
 def _size(text: str) -> int:
@@ -120,6 +122,10 @@ class Curl(Downloader):
         argv = [find_binary(self.binary), "-q"]  # -q must come first: ignore ~/.curlrc
         user_config = ctx.config_dir / "curl" / "curlrc"
         if user_config.is_file():
+            text = user_config.read_text("utf-8", "replace")
+            if ctx.proxy and _PREPROXY.search(text):  # curl turns down an empty --preproxy
+                user_config = ctx.job_dir / "curlrc"
+                user_config.write_text(_PREPROXY.sub("", text), "utf-8")
             argv += ["-K", str(user_config)]
         argv += "--fail --location --max-redirs 10 --retry 3 --connect-timeout 30".split()
         # A stalled transfer (no data for a minute) fails rather than hangs, and retries.
