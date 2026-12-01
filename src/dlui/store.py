@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
+from collections.abc import Collection
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,8 +18,8 @@ from dlui.proxies import DIRECT_ID, ProxyProfile, slugify
 QUEUED, PAUSED = "queued", "paused"
 COMPLETED, FAILED, CANCELLED = "completed", "failed", "cancelled"
 _JSON_FIELDS = ("options", "stats", "files", "listing")
-_PROXY_COLUMNS = "id, name, url, color, icon, speed_limit"
-_ITEM_COLUMNS = "idx, key, name, size, duration, date, url, thumb, data, selected, done"
+_PROXY_COLUMNS = "id, name, url, color, icon"
+_ITEM_COLUMNS = "idx, key, name, size, duration, date, url, thumb, data, selected, done, gone"
 
 
 def now(later: float = 0) -> str:
@@ -103,6 +104,11 @@ class Store:
     async def set_site(self, job_id: str, site: str) -> None:
         await self.db.execute("UPDATE jobs SET site = ? WHERE id = ?", (site, job_id))
 
+    async def set_options(self, job_id: str, options: dict[str, Any]) -> None:
+        await self.db.execute(
+            "UPDATE jobs SET options = ? WHERE id = ?", (json.dumps(options), job_id)
+        )
+
     async def get_job(self, job_id: str) -> Job | None:
         row = await self.db.fetchone("SELECT * FROM jobs WHERE id = ?", (job_id,))
         return Job.from_row(row) if row else None
@@ -120,25 +126,31 @@ class Store:
         )
         return [Job.from_row(r) for r in rows]
 
-    async def claim_next(self) -> Job | None:
-        """Atomically mark the next due queued job as running and return it."""
+    async def claim_next(self, full: Collection[str] = ()) -> Job | None:
+        """Atomically mark the next due queued job as running and return it, skipping the
+        jobs of the proxy profiles that are ``full``."""
         row = await self.db.fetchone(
-            """
+            f"""
             UPDATE jobs
-               SET status = 'running', started_at = :now, attempts = attempts + 1,
+               SET status = 'running', started_at = ?, attempts = attempts + 1,
                    retry_at = NULL, error = NULL, exit_code = NULL, finished_at = NULL
              WHERE id = (SELECT id FROM jobs
-                          WHERE status = 'queued' AND (retry_at IS NULL OR retry_at <= :now)
+                          WHERE status = 'queued' AND (retry_at IS NULL OR retry_at <= ?)
+                            AND proxy_id NOT IN ({", ".join("?" * len(full))})
                           ORDER BY created_at LIMIT 1)
             RETURNING *
             """,
-            {"now": now()},
+            (stamp := now(), stamp, *full),
         )
         return Job.from_row(row) if row else None
 
-    async def next_retry(self) -> str | None:
-        """When the next job waiting to be retried is due."""
-        row = await self.db.fetchone("SELECT MIN(retry_at) FROM jobs WHERE status = 'queued'")
+    async def next_retry(self, full: Collection[str] = ()) -> str | None:
+        """When the next job waiting to be retried is due (but those of ``full`` profiles)."""
+        row = await self.db.fetchone(
+            "SELECT MIN(retry_at) FROM jobs WHERE status = 'queued'"
+            f" AND proxy_id NOT IN ({', '.join('?' * len(full))})",
+            tuple(full),
+        )
         return row[0] if row else None
 
     async def requeue_interrupted(self) -> int:
@@ -174,19 +186,21 @@ class Store:
         """Replace a job's listing."""
         await self.db.execute("DELETE FROM items WHERE job_id = ?", (job_id,))
         await self.db.conn.executemany(
-            f"INSERT INTO items (job_id, {_ITEM_COLUMNS}) VALUES ({', '.join('?' * 12)})",
+            f"INSERT INTO items (job_id, {_ITEM_COLUMNS}) VALUES ({', '.join('?' * 13)})",
             [
                 (
                     *(job_id, i, it.key, it.name, it.size, it.duration, it.date, it.url, it.thumb),
-                    *(json.dumps(it.data) if it.data is not None else None, it.selected, it.done),
+                    json.dumps(it.data) if it.data is not None else None,
+                    *(it.selected, it.done, it.gone),
                 )
                 for i, it in enumerate(items)
             ],
         )
 
     async def list_items(self, job_id: str, pending: bool = False) -> list[Item]:
-        """A job's listed items; ``pending``: only those chosen and not downloaded yet."""
-        where = " AND selected AND NOT done" if pending else ""
+        """A job's listed items; ``pending``: only those chosen, not downloaded yet, and
+        not gone."""
+        where = " AND selected AND NOT done AND gone IS NULL" if pending else ""
         return await self._items(f"WHERE job_id = ?{where} ORDER BY idx", (job_id,))
 
     async def _items(self, where: str, params: tuple) -> list[Item]:
@@ -236,14 +250,27 @@ class Store:
             (job_id, *keys),
         )
 
+    async def mark_gone(self, job_id: str, gone: dict[str, str]) -> None:
+        """Mark the items that the site no longer has: ``{key: why}``."""
+        await self.db.conn.executemany(
+            "UPDATE items SET gone = ? WHERE job_id = ? AND key = ? AND NOT done",
+            [(why, job_id, key) for key, why in gone.items()],
+        )
+
+    async def clear_gone(self, job_id: str) -> None:
+        await self.db.execute("UPDATE items SET gone = NULL WHERE job_id = ?", (job_id,))
+
     async def item_counts(self, job_id: str) -> dict[str, int]:
-        """Totals for the job's listing: items, selected, done, and the selected size."""
+        """Totals for the job's listing: items, those chosen (and still there), done and
+        gone, and the size of those chosen."""
         row = await self.db.fetchone(
-            "SELECT COUNT(*), TOTAL(selected), TOTAL(done), TOTAL(CASE WHEN selected THEN size END)"
+            "SELECT COUNT(*), TOTAL(selected AND gone IS NULL), TOTAL(done),"
+            " TOTAL(gone IS NOT NULL), TOTAL(CASE WHEN selected AND gone IS NULL THEN size END)"
             " FROM items WHERE job_id = ?",
             (job_id,),
         )
-        return dict(zip(("total", "selected", "done", "size"), map(int, row), strict=True))
+        keys = ("total", "selected", "done", "gone", "size")
+        return dict(zip(keys, map(int, row), strict=True))
 
     # --- proxy profiles -----------------------------------------------------
 
@@ -276,8 +303,8 @@ class Store:
             new_id = f"{base}-{n}"
         profile = replace(profile, id=new_id)
         await self.db.execute(
-            "INSERT INTO proxies (id, name, url, color, icon, speed_limit, created_at, updated_at)"
-            " VALUES (:id, :name, :url, :color, :icon, :speed_limit, :now, :now)",
+            "INSERT INTO proxies (id, name, url, color, icon, created_at, updated_at)"
+            " VALUES (:id, :name, :url, :color, :icon, :now, :now)",
             {**asdict(profile), "now": now()},
         )
         return profile
@@ -285,7 +312,7 @@ class Store:
     async def update_proxy(self, profile: ProxyProfile) -> None:
         await self.db.execute(
             "UPDATE proxies SET name = :name, url = :url, color = :color, icon = :icon,"
-            " speed_limit = :speed_limit, updated_at = :now WHERE id = :id",
+            " updated_at = :now WHERE id = :id",
             {**asdict(profile), "now": now()},
         )
 

@@ -35,7 +35,7 @@ dl-ui is a small self-hosted web app that queues downloads for **yt-dlp**, **gal
 | Area | Choice |
 |---|---|
 | Backend | Python and FastAPI (uvicorn). The image runs Python 3.14; the code supports 3.11+ |
-| Queue | SQLite (WAL) and an in-process asyncio worker pool |
+| Queue | SQLite (WAL) and an in-process asyncio dispatcher |
 | Running tools | One subprocess per job, never in-process |
 | Live updates | Server-Sent Events (FastAPI's `EventSourceResponse`) |
 | Frontend | Bootstrap 5.3 and plain ES modules, no build step |
@@ -71,7 +71,7 @@ dl-ui is a small self-hosted web app that queues downloads for **yt-dlp**, **gal
 │  └ SSE stream  /api/events    │
 │ SQLite: jobs, proxy profiles, │
 │   sessions, API tokens        │
-│ Queue + worker pool (N slots) │
+│ Queue + dispatcher (N slots)  │
 │  └ one subprocess per job:    │
 │    yt-dlp | gallery-dl | curl │
 │       └─► proxy profile ─►    │
@@ -79,7 +79,7 @@ dl-ui is a small self-hosted web app that queues downloads for **yt-dlp**, **gal
      /config   │   /downloads
 ```
 
-- **One process, one container.** The web server and the workers share one asyncio event loop; uvicorn runs a single worker process because the queue lives in-process.
+- **One process, one container.** The web server and the queue share one asyncio event loop; uvicorn runs a single worker process because the queue lives in-process.
 - **One subprocess per job**, in its own process group:
   - A hung or crashing tool cannot take the server down.
   - Cancelling stops the whole group, including FFmpeg children.
@@ -129,6 +129,9 @@ class Downloader:
         # such as sizes; read(line) -> (item, {"size": …})
     def done_keys(self, ctx) -> set[str]: ...
         # items downloaded so far (recorded by the tool)
+    def gone_keys(self, ctx) -> dict[str, str]: ...
+        # items the site no longer has, and why (noted
+        # by parse_line with note_gone)
     def listing_title(self, items, ctx) -> str | None: ...
         # the job's title: the playlist's, gallery's
         # or only file's name
@@ -162,6 +165,7 @@ The tool is resolved when a job is queued, stored with it, shown as a badge, and
 - **Sizes:** each listed video is then extracted in full, in a cut-down playlist like the chosen entries below, with `--print` of its size in the chosen quality (`filesize`, or `filesize_approx`), date and duration. Lines map back to items by `playlist_index`.
 - **Chosen entries:** the listed playlist, cut down to the chosen entries, is passed with `--load-info-json` (and `--no-clean-info-json`, which keeps the entries). It has no `webpage_url`, so a failure can't fall back to downloading the whole playlist.
 - **Done:** `--print-to-file after_move:"%(id)s\t%(webpage_url)s\t%(filepath)s"` records each file; items match by id, or by URL for entries without one.
+- **Gone:** an error that names a video (`[youtube] <id>: Video unavailable. This video has been removed…`) marks it gone when it is removed, deleted, private or not found (HTTP 404, 410). Not when another proxy, cookies or a later try could get it: a country, members only, age, "try again".
 - **Title:** the playlist's or channel's (`playlist_title`, also from a listing), or else the video's. While the job waits, `--flat-playlist -I 1 --print "%(playlist_title,title)s"` looks it up. In a playlist, the video it is on is reported as `stats.current`, next to the item count.
 
 ### 5.3 gallery-dl
@@ -169,6 +173,7 @@ The tool is resolved when a job is queued, stored with it, shown as a badge, and
 - **Layout:** `-d /downloads`, then gallery-dl's own structure (e.g. `twitter/<user>/…`).
 - **Output:** one path per downloaded file, and `# <path>` for skipped ones. Progress is therefore a file count, plus the downloaded files' bytes and their average speed over the run.
 - **Errors:** the exit status is a bit field (4 = HTTP error, 64 = unsupported URL, …); messages arrive on stderr as `[category][level] message`. A file's failure carries its cause from the warning before it (`'404 Not Found' for …`, `File name too long`), so permanent causes fail at once.
+- **Gone:** `--Print` at the `error` event prints the failed file's key on stdout. Keys and causes pair up in order, whichever stream comes first. A file is gone if its site answered 404 or 410, or sent a placeholder instead (`Invalid response`: Imgur's "removed" picture, Kemono's "not found", …) without its extractor warning first (a server in maintenance).
 - **Options:** range (essential); images only, download archive and speed limit (advanced).
 - **Keys:** a file is identified by where gallery-dl saves it, relative to `/downloads` and without the extension (gallery-dl may correct the extension on download). The `_path` metadata, gallery-dl's path formatter, computes it: `directory + build_filename(…)`. Same-named files of different posts differ in their folder or file name; files saved alike are one file to gallery-dl too, and listed once.
 - **Listing:** `--print` with a Python expression writes one JSON line per file (path, URL, date, size and duration when known, whether it is a picture) instead of downloading. Names are shown relative to the folder all files share. Files already in `/downloads` (with any extension) are marked as downloaded, with their sizes.
@@ -179,7 +184,7 @@ The tool is resolved when a job is queued, stored with it, shown as a badge, and
   - A plain preview URL: `display_url` (Instagram, video covers included), `thumbnail_url`, `thumbnail`, `thumb`, `poster`.
   - Else, for a picture, the file itself; videos without a preview have none.
   - A preview that several files share is their post's: those files get their own picture instead.
-- **Chosen files:** an `image-filter` of `<key> in {…}`, written to a job config file (`-c`), since the keys can exceed the command-line limit.
+- **Chosen files:** an `image-filter` of `<key> in {…}`, written to a job config file (`-c`), since the keys can exceed the command-line limit. Without a listing, the filter leaves out the files that are gone.
 - **Done:** `--Print-to-file` of the key at the `after` and `skip` events records downloaded and existing files.
 - **Title:** the gallery's folder: `someone` of `twitter/someone`, or the folder all listed files share. Album folders named `<id> <title>` give the title alone. Files in a folder of the site alone (e.g. `directlink/`) give their file name. While the job waits, the listing's `--print` with `--range 1` looks it up; a download takes it when its first file starts.
 
@@ -212,7 +217,7 @@ A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `htt
 - **FFmpeg cannot use SOCKS proxies.** With a SOCKS profile, dl-ui adds `--downloader dash,m3u8:native` so that HLS and DASH stay on yt-dlp's own downloader. The remaining FFmpeg-only cases (e.g. live streams) fail rather than bypass the proxy.
 - **socks5h** lets the proxy resolve host names (no DNS leaks, and names only the proxy knows still work); **socks5** resolves them locally.
 - **Proxies on the Docker host** are reached through `host.docker.internal` (mapped with `extra_hosts: host-gateway`). They must listen on the Docker bridge rather than only on `127.0.0.1`. Alternatively, run the container with `network_mode: host`.
-- **Speed limits** (§10.2) can be set per profile, for its downloads together.
+- **At once:** a profile can be held to fewer downloads at a time than overall (§10), e.g. a VPS with little bandwidth.
 - **Credentials** are stored under `/config` (mode 0700) and are never returned by the API; logs redact them. They are passed on the command line, which is visible to `ps` inside the container; moving them to per-job configuration files is planned (GOALS.md).
 
 ---
@@ -245,9 +250,9 @@ A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `htt
 | Table | Contents |
 |---|---|
 | `jobs` | URL, site, requested and resolved tool, options (JSON), proxy profile, cookies file, browser (`agent`), status, title, progress, stats (JSON: bytes, speed, ETA, files, playlist item, stage), files (JSON), error, exit code, attempts, `retry_at`, listing (JSON: state and counts), timestamps |
-| `proxies` | id, unique name, URL, color, icon, speed limit (bytes/s), timestamps |
-| `items` | a job's listed files: index, key, name, size, duration, date, file and picture URLs, tool data (JSON), chosen, done |
-| `settings` | key/value: `default_proxy`, `speed_limit` (bytes/s, all downloads), `paused` |
+| `proxies` | id, unique name, URL, color, icon, timestamps |
+| `items` | a job's listed files: index, key, name, size, duration, date, file and picture URLs, tool data (JSON), chosen, done, gone (why) |
+| `settings` | key/value: `default_proxy`, `speed_limit` (bytes/s), `max_active`, `profile_max_active` (JSON: per profile), `paused` |
 | `sessions` | SHA-256 of the session id, created and expiry times, user agent |
 | `api_tokens` | id, name, SHA-256 of the token, display hint, created and last-used times |
 
@@ -258,7 +263,7 @@ A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `htt
 
 ## 10. Queue and runner
 
-- **Concurrency:** `DLUI_MAX_CONCURRENT` workers (default 2) claim jobs atomically (`UPDATE … RETURNING`). New jobs wake idle workers; there is no polling.
+- **Concurrency:** a dispatcher starts queued jobs as slots free up: at most `max_active` at once (2 to begin with), and on each profile at most its own number, where set. Jobs of a full profile wait while later ones go ahead. Jobs are claimed atomically (`UPDATE … RETURNING`); new and finished jobs and changed settings wake the dispatcher, and there is no polling. Both numbers are set in Settings and apply at once; running jobs carry on either way.
 - **Runner:**
   - Starts the tool with `asyncio.create_subprocess_exec(..., start_new_session=True)`, in an environment without proxy variables and with unbuffered UTF-8 output.
   - Reads stdout and stderr concurrently, splitting on `\n` and `\r`. Each line goes to the plugin's parser and, unless it is progress noise, to the job log (with credentials redacted).
@@ -267,8 +272,8 @@ A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `htt
 - **Cancel:** SIGTERM to the process group, then SIGKILL after 10 s. Partial files are kept so that a retry can resume.
 - **Automatic retries:** a failed job goes back in the queue after 1, 5 and 30 minutes (`retry_at`), then fails for good.
   - Permanent errors fail at once: HTTP 400, 401, 404, 405, 410 and 451, plus each tool's own (`permanent_errors`), such as removed or private videos and unsupported URLs. HTTP 403 is retried, because sites also use it for rate limits and expired links.
-  - Idle workers sleep until the next retry is due; a manual retry resets the count, and **Retry now** skips the wait.
-  - Database errors (e.g. a full disk) are temporary. A finished job's state is saved with retries until it succeeds, so it can't stay `running`; API requests answer 503 with the reason meanwhile. A worker that hits an unexpected error waits longer each time, up to a minute.
+  - The dispatcher sleeps until the next retry is due; a manual retry resets the count, and **Retry now** skips the wait.
+  - Database errors (e.g. a full disk) are temporary. A finished job's state is saved with retries until it succeeds, so it can't stay `running`; API requests answer 503 with the reason meanwhile. A dispatcher that hits an unexpected error waits longer each time, up to a minute.
 - **One job per link and tool:** adding a link that an unfinished job has with the same tool is refused, as is retrying or re-opening a finished one meanwhile. Two runs would write the same files at once (yt-dlp's would end up broken).
 - **Titles:** a job added to the queue without a title (curl's come from the link) has it looked up with `find_title` while it waits, one job at a time. The lookup stops when the job starts, since the tool then reports the title; if it fails, the job shows its link until it runs.
 - **Pause All:** nothing new starts, and running jobs stop and go back in line with their partial files (not counted as a failed try), to carry on once the queue resumes. Single jobs pause on their own (§10.1).
@@ -288,13 +293,14 @@ A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `htt
 - **Running:** the chosen items that aren't downloaded yet go to the plugin as `ctx.selection` (all files when there is no listing). If there are none, the job completes at once. The plugin's `done_keys` mark items as downloaded while the tool runs, and after it, also when the run was paused or failed. Plugins report the item they are on in `stats.downloading` (yt-dlp: from its progress lines; gallery-dl: printed at its `prepare` event).
 - **A new choice while running:** if the tool would still get items no longer chosen, it is stopped (keeping partial files) and run again with the new choice; items chosen meanwhile get a run of their own once it ends. Interrupted files resume.
 - **Download now** (`POST /jobs/{id}/items/{index}/now`): the tool stops, runs for that item alone, then carries on with the rest in their original order. The file gets a run of its own because gallery-dl can't reorder a gallery.
+- **Gone files:** files the site no longer has (§5.2, §5.3) are kept per job (`gone.tsv` in its directory, and `items.gone`), shown grayed out with why, and left out of later runs: resumes, automatic retries, more files chosen. A run whose only failures are gone files succeeds if the job has other files (`stats.files_gone` counts them), and fails for good if it has none. A retry by hand tries them again.
 
 ### 10.2 Speed limits
 
-- **Three levels, the most specific first:** a download's own **Max speed** (each tool's option), else its profile's limit, else the overall one. A level's limit applies instead of the ones above it, not on top of them.
-- **Per download:** the tool limits itself (`--limit-rate`).
-- **Shared (per profile, overall):** the tools have no shared limits, so downloads under one go through `relay.py`: a SOCKS5 proxy on 127.0.0.1 (a random user name per download, and a secret) that connects on through the job's own profile (SOCKS5 or SOCKS5h, HTTP(S) with `CONNECT`, or directly) and lets what the downloads receive through one token bucket per limit (a tenth of a second's worth at a time, a quarter second's burst). Limits are looked up as the bytes flow, so changes apply at once. Only received bytes are metered.
-- **Which downloads:** those that have no limit of their own and that a shared limit applies to as they start. Others go straight through their profile, as before.
+- **Two levels:** the overall limit, which the downloads without a limit of their own share, and a download's own **Max speed** (each tool's option), which applies instead.
+- **Moving together:** moved from one speed to another, the overall limit moves every download's own limit in proportion (100K at 1M becomes 200K at 2M). Through no limit and back, they stay as they are.
+- **The relay:** the tools only limit a download as it starts, and never together, so limited downloads go through `relay.py`: a SOCKS5 proxy on 127.0.0.1 (a random user name per download, and a secret) that connects on through the job's own profile (SOCKS5 or SOCKS5h, HTTP(S) with `CONNECT`, or directly) and lets what a download receives through a token bucket (a tenth of a second's worth at a time, a quarter second's burst): its own, or the one that the overall limit's downloads share. Limits are looked up as the bytes flow, so changes apply at once. Only received bytes are metered.
+- **Which downloads:** those with a limit as they start: their own, or the overall one. A download that started without any limit starts over through the relay as it moves on to its next file, once one applies; a single file, on its next run. Without the relay (it couldn't start), the tools keep their own limits (`--limit-rate`).
 
 ---
 
@@ -310,7 +316,7 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 | `GET /state` | everything the UI needs, in one response |
 | `GET /tools` | tools, versions and option specs |
 | `POST /resolve` | `{urls}` → the tool that automatic selection would use |
-| `POST /jobs` | `{urls or url, tool, options, proxy, cookies, agent, paused}`; `proxy` may be `round-robin` or `round-robin-proxied` |
+| `POST /jobs` | `{urls or url, tool, options, proxy, cookies, agent, paused}`; `proxy` may be `round-robin` or `round-robin-proxied`, and `agent` `random` |
 | `GET /jobs`, `GET /jobs/{id}`, `GET /jobs/{id}/log` | jobs and logs |
 | `POST /jobs/{id}/cancel`, `POST /jobs/{id}/retry` | retry accepts `tool`, `proxy` and `options` |
 | `POST /jobs/{id}/pause`, `POST /jobs/{id}/resume` | pause (a finished job: re-open) or resume one job |
@@ -320,9 +326,9 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 | `GET /jobs/{id}/items/{index}/thumb` | a listed file's picture (WebP); `?v=` from the item's `thumb` makes it cacheable |
 | `DELETE /jobs/{id}`, `POST /jobs/clear` | remove one job, or all completed and cancelled ones |
 | `POST /queue/pause`, `POST /queue/resume` | Pause All (running jobs go back in line, to carry on) and Resume All |
-| `GET/POST /proxies`, `PUT/DELETE /proxies/{id}` | proxy profiles (passwords masked), with their `speed_limit` |
+| `GET/POST /proxies`, `PUT/DELETE /proxies/{id}` | proxy profiles (passwords masked), with their `max_active` |
 | `POST /proxies/test` | status, latency, exit IP and location through a saved or unsaved profile |
-| `PUT /settings` | `default_proxy`, `speed_limit` (e.g. `"5M"`; `""`: none) |
+| `PUT /settings` | `default_proxy`, `speed_limit` (e.g. `"5M"`; `""`: none), `max_active`, `profile_max_active` (`{"direct": 1}`; `null`: none) |
 | `GET /events` | Server-Sent Events: a `state` snapshot first, then `job`, `job_removed`, `queue` and `proxies` |
 
 ---
@@ -331,18 +337,19 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 
 - **Assets:** static files with no build step, using Bootstrap 5.3.9 and Bootstrap Icons, vendored (no CDN).
 - **Layout:** two columns on desktop (form and queue), stacked on a phone.
+- **Navbar:** the speed limit as a slider (100 KB/s to no limit, in steps of 1, 2, 3 and 5), right before the theme, settings and sign-out buttons; on a phone, right after the connection dot, filling the room of the name. It applies when let go.
 - **Add form:** no labels on lines of their own; the controls say what they are.
   - A URL box that grows with its content, with the tool picker stacked in a column beside it.
-  - The proxy picker (with the profile's colored icon, and the round-robin choices), "with" and the browser picker (*Default user agent*, or one of nine browsers) on one line. On a phone, each fills a line, with "with" centered between them.
+  - The proxy picker (with the profile's colored icon: Direct, the profiles, then the round-robin choices, with lines between them), "with" and the browser picker (*Default user agent*, nine browsers, then *Random user agent*) on one line. On a phone, each fills a line, with "with" centered between them.
   - A cookies picker (*No cookies*, or a file) when cookie files exist.
   - Once links are pasted, the options of the tools they go to, each with its link count and its label inside the box (*Quality* 1080p); **More** shows advanced ones. Lines that aren't links are pointed out.
   - **Queue**, and **Add paused** next to it (yellow).
 - **Queue:** one list, ordered running, queued, then finished (newest first).
   - The header: the title, the counts by status, the free space in `/downloads` and, while jobs run, their overall speed, then **Pause All** and **Clear done**. On a phone the buttons share the title's row.
-  - Each card shows its status icon, the title (the link, until one is known; not a link itself) and the tool badge; below them, the site as a neutral chip, the profile badge and the actions; then progress, speed, ETA, file counts, errors, and when a failed job will be retried. On a phone these stats take a line of their own, under the actions. Values never break across lines ("8.8 MB/s"). Jobs held by **Pause All** show how far they got. The file picker and the log show the title and the site chip as well.
+  - Each card shows its status icon, the title (the link, until one is known; not a link itself) and the tool badge; below them, the site as a neutral chip, the profile badge, the download's own speed limit if it has one, and the actions; then progress, speed, ETA, file counts (also of unavailable files), errors, and when a failed job will be retried. On a phone these stats take a line of their own, under the actions. Values never break across lines ("8.8 MB/s"). Jobs held by **Pause All** show how far they got. The file picker and the log show the title and the site chip as well.
   - Actions are always visible: pause, resume, choose files, cancel, retry (with another tool or proxy), remove, and the log, always last. Buttons are full size on a phone.
-- **Choosing files:** a dialog with the job's files as a list (checkboxes, durations, sizes and dates) or a grid of pictures (tap to choose), sorted as listed or by name, size, date or length; view and order are remembered per browser. A name filter, All and None, and the chosen count and size. Sizes fill in while they are looked up, and for a running job, downloaded files and the one it is on as it goes; ⚡ or a double-click downloads a file now. **Save**, or **Save and download** for a paused or finished job, applies the choice. The title links to the job's page. The action is on every job: a job without a listing is listed, and a finished one shows what it has, re-opening only if more files are chosen. Grid pictures are shown whole and centered.
-- **Settings:** the overall speed limit, proxy profiles (with color and icon pickers, and speed limits), API tokens and tool versions. **Test** spins in place while it runs, so nothing moves until the result shows.
+- **Choosing files:** a dialog with the job's files as a list (checkboxes, durations, sizes and dates) or a grid of pictures (tap to choose), sorted as listed or by name, size, date or length; view and order are remembered per browser. A name filter, All and None, and the chosen count and size. Sizes fill in while they are looked up, and for a running job, downloaded files and the one it is on as it goes; ⚡ or a double-click downloads a file now. **Save**, or **Save and download** for a paused or finished job, applies the choice. The title links to the job's page. The action is on every job: a job without a listing is listed, and a finished one shows what it has, re-opening only if more files are chosen. Grid pictures are shown whole and centered. Unavailable files are grayed out, with why, and can't be chosen.
+- **Settings:** downloads at once, proxy profiles (with color and icon pickers, and each one's downloads at once beside its URL), API tokens and tool versions. Choices apply as they are made. **Test** spins in place while it runs, so nothing moves until the result shows.
 - **Phones:** fields use 16 px text on iOS, which otherwise zooms into them.
 - **Sign-in screen:** shown whenever the API answers 401; the event stream reconnects after signing in.
 
@@ -397,12 +404,12 @@ dl-ui/
 │   ├── errors.py        errors reported to clients
 │   ├── db.py            SQLite and migrations
 │   ├── store.py         data access
-│   ├── queue.py         worker pool
+│   ├── queue.py         queue and dispatcher
 │   ├── runner.py        subprocesses
 │   ├── events.py        SSE publish/subscribe
 │   ├── options.py       option specs
 │   ├── proxies.py       proxy profiles
-│   ├── relay.py         shared speed limits
+│   ├── relay.py         speed limits
 │   ├── agents.py        browsers to present as
 │   ├── thumbs.py        pictures of listed files
 │   ├── downloaders/     base, registry, matchers,
@@ -424,8 +431,8 @@ dl-ui/
 ## 16. Testing
 
 - **Unit:** option validation, proxy URL handling, geo-IP replies, each tool's command line (including proxy and Direct), output parsers fed with real captured lines, permanent-error classification, automatic tool selection.
-- **API:** jobs, automatic retries, queue control, proxy profiles, request guards, sign-in, sessions, API tokens, throttling, and both reverse-proxy styles (also against a real uvicorn server).
-- **Integration:** the real tools against a local file server, through a local SOCKS5 proxy that alone can resolve the test host, and through the speed-limit relay (on through SOCKS5h, HTTP CONNECT and Direct, with the limits' precedence). Also covers proxy credentials, cancellation, resuming after a restart, and choosing files: a feed's episodes with yt-dlp, and same-named pictures of a gallery with gallery-dl, with their sizes and pictures.
+- **API:** jobs, automatic retries, queue control, downloads at once (overall and per profile, changed while jobs run), files that are gone, a speed limit set mid-download, proxy profiles, request guards, sign-in, sessions, API tokens, throttling, and both reverse-proxy styles (also against a real uvicorn server).
+- **Integration:** the real tools against a local file server, through a local SOCKS5 proxy that alone can resolve the test host, and through the speed-limit relay (on through SOCKS5h, HTTP CONNECT and Direct; own limits, moved with the overall one, also mid-download). Also covers proxy credentials, cancellation, resuming after a restart, choosing files (a feed's episodes with yt-dlp, and same-named pictures of a gallery with gallery-dl, with their sizes and pictures), and files that are gone (a removed picture, a missing episode).
 - **Resilience:** tools that are missing, crash, ignore SIGTERM or print binary output; failing and huge listings and lookups; database errors and full disks; storage pauses across restarts; duplicate links; a second instance. With the real tools: connections that break off, servers that fail, names too long for the file system, and a crash (SIGKILL) mid-download that resumes with a Range request after a restart.
 - **Container:** the smoke test described in §14.
 
@@ -441,8 +448,9 @@ dl-ui/
 - **Size lookups cost requests.** yt-dlp extracts every listed video for its size, which takes a while for a large channel and adds to bot checks. It runs in the background for at most two jobs at a time, and stops when the job starts downloading.
 - **Title lookups cost a request.** Each job that waits in the queue costs its site one more request: a single video is extracted twice, once for its title. They run one at a time and stop when the job starts.
 - **A new choice restarts the tool.** The file it was on resumes, but yt-dlp extracts it again and gallery-dl walks the gallery again (skipping what it has).
-- **Proxy gaps.** FFmpeg-only download paths cannot use SOCKS proxies; they fail rather than leak (§6). Downloads metered by a shared speed limit go through a SOCKS relay, so this holds for them on any profile.
-- **Speed limits set mid-download.** A download that started without a shared limit isn't metered until it starts again (pause and resume); one already metered follows changes at once.
+- **Proxy gaps.** FFmpeg-only download paths cannot use SOCKS proxies; they fail rather than leak (§6). Downloads under a speed limit go through a SOCKS relay, so this holds for them on any profile.
+- **Speed limits set mid-download.** A download that started without any limit is metered from its next file; a single file only from its next run (pause and resume). One already metered follows changes at once.
+- **Gone or not.** A site may send a placeholder for a while (say, during maintenance) without saying why; such files are taken for removed. **Retry** tries them again.
 - **Disk space.** The storage guard pauses the queue, and resumes it once there's room.
 - **Long names with gallery-dl.** gallery-dl can't shorten file names, so a file whose name is too long for the file system fails, with that cause. A shorter `filename` format for the site in `/config/gallery-dl/config.json` avoids it.
 - **SQLite on network storage.** Keep `/config` on a local disk: SQLite and the instance lock need working file locks. `/downloads` may be a network share.

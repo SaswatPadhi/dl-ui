@@ -107,6 +107,10 @@ MIGRATIONS: list[str] = [
     ALTER TABLE jobs ADD COLUMN agent TEXT NOT NULL DEFAULT '';
     ALTER TABLE proxies ADD COLUMN speed_limit INTEGER;
     """,
+    """
+    ALTER TABLE proxies DROP COLUMN speed_limit;
+    ALTER TABLE items ADD COLUMN gone TEXT;
+    """,
 ]
 
 

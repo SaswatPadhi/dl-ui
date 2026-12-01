@@ -1,6 +1,7 @@
 // Entry point: sign-in, live state over Server-Sent Events, theme toggle.
 
 import "./form.js";
+import "./limit.js";
 import "./queue.js";
 import "./settings.js";
 import { emit, state } from "./state.js";

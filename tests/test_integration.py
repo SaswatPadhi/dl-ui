@@ -132,27 +132,47 @@ def timed(client: TestClient, url: str, tool: str, proxy: str, **extra) -> tuple
     return time.monotonic() - started, log
 
 
-def test_speed_limits_and_their_precedence(client, file_server, socks_proxy):
-    """Overall, then per profile, then per download: the most specific wins. Shared
-    limits meter downloads through dl-ui's relay, which goes on through the profile."""
+def test_speed_limits(client, file_server, socks_proxy):
+    """The overall limit, shared by downloads without a limit of their own, and a download's
+    own limit, which moves with the overall one. dl-ui's relay keeps both, going on through
+    the job's profile."""
     relay = f"127.0.0.1:{client.app.state.services.manager.relay.port}"
     proxy_id = add_proxy(client, socks_proxy)
 
-    def url(name: str) -> str:
-        return file_server.url(f"/files/{name}.bin?size=300000", host=FAKE_HOST)
+    def url(name: str, size: int = 300_000) -> str:
+        return file_server.url(f"/files/{name}.bin?size={size}", host=FAKE_HOST)
 
     assert client.put("/api/settings", json={"speed_limit": "fast"}).status_code == 422
     assert client.put("/api/settings", json={"speed_limit": "150K"}).json()["speed_limit"] == 153600
     metered, log = timed(client, url("overall"), "curl", proxy_id)
     assert metered > 1.2 and relay in log  # 300 KB at 150 KB/s, less a quarter second's burst
+    assert "· speed limited" in log
     assert ("domain", FAKE_HOST, file_server.port) in socks_proxy.connections  # remote DNS still
-    profile = {"name": "Test", "url": socks_proxy.url("socks5h"), "speed_limit": "8M"}
-    assert client.put(f"/api/proxies/{proxy_id}", json=profile).json()["speed_limit"] == 8 << 20
-    took, log = timed(client, url("profile"), "curl", proxy_id)
-    assert metered - took > 1 and relay in log  # the same overhead, a far higher limit
-    own = {"curl": {"rate_limit": "100K"}}  # the tool keeps a download's own limit itself
+    own = {"curl": {"rate_limit": "8M"}}  # a download's own limit applies instead
     took, log = timed(client, url("own"), "curl", proxy_id, options=own)
-    assert took > 2 and relay not in log
+    assert metered - took > 1 and relay in log and "--limit-rate" not in log  # the relay's
+
+    # Moved from one speed to another, the overall limit moves the own limits in proportion:
+    # 100K at 150K is 200K at 300K. Through no limit and back, they stay as they are.
+    client.post("/api/queue/pause")
+    slow = {"curl": {"rate_limit": "100K"}}
+    job = queue(client, url("moved"), "curl", proxy_id, options=slow)
+    for limit in ("300K", None, "1M"):
+        client.put("/api/settings", json={"speed_limit": limit})
+    assert client.get(f"/api/jobs/{job['id']}").json()["options"]["rate_limit"] == "200K"
+    client.post("/api/queue/resume")
+    started = time.monotonic()
+    assert wait_job(client, job["id"])["status"] == "completed"
+    assert time.monotonic() - started > 1.1  # 300 KB at 200 KB/s
+
+    # A running download follows at once: 1 MB at 100 KB/s, then 100 times as fast.
+    job = queue(client, url("faster", 1_000_000), "curl", proxy_id, options=slow)
+    started = time.monotonic()
+    wait_job(client, job["id"], until=("running",))
+    time.sleep(1)
+    client.put("/api/settings", json={"speed_limit": "100M"})  # from 1M: 100K becomes 10M
+    assert wait_job(client, job["id"])["status"] == "completed"
+    assert time.monotonic() - started < 5
 
 
 @pytest.mark.parametrize("tool", ["ytdlp", "gallerydl", "curl"])
@@ -173,9 +193,8 @@ def test_each_tool_through_the_relay(client, file_server, socks_proxy, tool):
 
 def test_relay_through_an_http_proxy(client, file_server):
     with HttpProxy("bob", "pw") as http:
-        res = client.post(
-            "/api/proxies", json={"name": "HTTP", "url": http.url(), "speed_limit": "50M"}
-        )
+        client.put("/api/settings", json={"speed_limit": "50M"})
+        res = client.post("/api/proxies", json={"name": "HTTP", "url": http.url()})
         url = file_server.url("/files/h.bin?size=50000", host=FAKE_HOST)
         _, log = timed(client, url, "curl", res.json()["id"])
         assert ("connect", FAKE_HOST, file_server.port) in http.connections
@@ -300,6 +319,43 @@ def test_choose_gallery_files_with_the_same_name(client, settings, file_server):
         ]
         assert done["listing"]["done"] == 2
         assert ("domain", FAKE_HOST, 80) in proxy.connections
+
+
+def test_a_gallery_with_a_removed_picture(client, settings, file_server):
+    """The other picture is downloaded and the job done; listed, the removed one shows as
+    gone, and isn't tried again."""
+    config = settings.config_dir / "gallery-dl" / "config.json"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    generic = {"enabled": True, "filename": "{num}_{filename}.{extension}"}
+    config.write_text(json.dumps({"extractor": {"generic": generic}}))
+    with Socks5Proxy(ports={80: file_server.port}) as proxy:
+        page = f"http://{FAKE_HOST}/gallery.html?gone=1"
+        job = queue(client, page, "gallerydl", proxy=add_proxy(client, proxy))
+        done = wait_job(client, job["id"], timeout=60)
+        assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
+        assert done["stats"]["files_gone"] == 1
+        assert [p.name for p in settings.download_dir.rglob("*.png")] == ["1_pic.png"]
+        client.post(f"/api/jobs/{job['id']}/list")
+        assert wait_listed(client, job["id"], looked_up=False)["listing"]["gone"] == 1
+        items = client.get(f"/api/jobs/{job['id']}/items").json()
+        assert [(i["name"], i["done"], i["gone"]) for i in items] == [
+            ("1_pic.png", True, None),
+            ("2_pic.png", False, "404 Not Found"),
+        ]
+
+
+def test_a_feed_with_a_missing_episode(client, file_server):
+    body = {
+        "url": file_server.url("/feed.xml?gone=2"),
+        "tool": "ytdlp",
+        "paused": True,
+        "options": NO_EMBED,
+    }
+    job = wait_listed(client, client.post("/api/jobs", json=body).json()[0]["id"])
+    client.post(f"/api/jobs/{job['id']}/resume")
+    done = wait_job(client, job["id"], timeout=60)
+    assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
+    assert (done["listing"]["done"], done["stats"]["files_gone"]) == (2, 1)
 
 
 def test_gallery_file_gone_fails_for_good(client, file_server):

@@ -96,8 +96,10 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 ### M9 · More control
 - [x] Grid pictures from the sites' own previews (videos too), shown whole
 - [x] A finished job's files can be seen without re-opening it
-- [x] Browsers to present downloads as; round robin over proxy profiles
-- [x] Speed limits: overall, per proxy profile, per download
+- [x] Browsers to present downloads as (or one at random); round robin over proxy profiles
+- [x] Speed limits: overall (a slider at the top) and per download, moving together
+- [x] Downloads at once, overall and per proxy profile, set in the UI
+- [x] Files a site no longer has: shown as unavailable, not tried again, not failing the rest
 
 ## Ideas
 
@@ -147,5 +149,7 @@ Nothing here is committed to yet.
 - **2026-11-30 · Pause All.** Holds running downloads too, rather than letting them finish: they go back in line with their partial files and carry on when the queue resumes, so the button does what it says. Jobs paused one by one stay paused.
 - **2026-11-30 · Labels.** Controls say what they are (*via*, *Quality* inside its box, *No cookies*) instead of having labels on lines of their own, which cost a phone screen several lines.
 - **2026-11-30 · Previews.** Grid pictures come from what sites already offer (smaller sizes at a file's URL, previews in gallery-dl's metadata); fetching the whole file is the last resort, for pictures only.
-- **2026-11-30 · Speed limits.** Overall and per-profile limits are shared by many downloads, which no tool can do: downloads under one go through a SOCKS5 relay inside dl-ui with a token bucket per limit, rather than per-tool limits divided up, which couldn't follow downloads as they start and finish. The most specific limit applies (download, then profile, then overall).
+- **2026-11-30 · Speed limits.** The overall limit is shared by many downloads, which no tool can do: downloads under it go through a SOCKS5 relay inside dl-ui with a token bucket, rather than per-tool limits divided up, which couldn't follow downloads as they start and finish. A download's own limit applies instead, kept by the relay too, so that it can move with the overall one in proportion, at once. Per-profile limits were dropped: a profile's downloads at once does that job more simply.
+- **2026-11-30 · Downloads at once.** A setting in the UI rather than an environment variable, so that it can change while dl-ui runs, overall and per proxy profile. A dispatcher starts jobs as slots free up, instead of a fixed pool of workers.
+- **2026-11-30 · Gone files.** A file that a gallery or playlist no longer has fails on its own, without failing the rest, and isn't tried again: told by what the tools report for it (404 or 410, a site's placeholder, a removed or private video). A retry by hand tries again, since some of these are only for a while.
 - **2026-11-30 · Releases.** Versions start at 1.0. As for the other padhi-homelab images, `main` publishes `testing` and a tag `vX.Y` publishes `X.Y` and `latest`, on GHCR and Docker Hub. Releases are rebuilt daily when yt-dlp or gallery-dl change, so `latest` never falls behind the sites.

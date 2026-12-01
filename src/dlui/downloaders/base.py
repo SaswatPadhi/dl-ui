@@ -32,6 +32,8 @@ PERMANENT_STATUS = frozenset({400, 401, 404, 405, 410, 451})
 _HTTP_STATUS = re.compile(r"(?:HTTP Error |returned error: |')(\d{3})\b")
 # Some sites turn away curl's own User-Agent.
 BROWSER_AGENT = user_agent("firefox-windows")
+# In the job directory: the files that the site no longer has, "key\twhy" per line.
+_GONE = "gone.tsv"
 
 
 @dataclass
@@ -49,6 +51,7 @@ class Item:
     idx: int = 0  # position in the listing
     selected: bool = True
     done: bool = False
+    gone: str | None = None  # why the site no longer has it (removed, unavailable)
 
 
 @dataclass
@@ -82,6 +85,14 @@ class JobState:
     errors: list[str] = field(default_factory=list)
     dirty: bool = False
     started: float = field(default_factory=time.monotonic)
+    # Of the tool's current run: its failures, the files among them that are gone (by
+    # key, with why), and the plugin's own notes.
+    failed: int = 0
+    gone: dict[str, str] = field(default_factory=dict)
+    notes: dict[str, Any] = field(default_factory=dict)
+
+    def new_run(self) -> None:
+        self.failed, self.gone, self.notes = 0, {}, {}
 
     def update(self, **stats: Any) -> None:
         for key, value in stats.items():
@@ -192,6 +203,19 @@ class Downloader:
         """Keys of the items this job has downloaded (or found on disk) so far."""
         return set()
 
+    def gone_keys(self, ctx: RunContext) -> dict[str, str]:
+        """Keys of the items whose site no longer has them, with why: they aren't
+        downloaded again (until the job is retried by hand)."""
+        path = ctx.job_dir / _GONE
+        lines = path.read_text("utf-8", "replace").splitlines() if path.is_file() else ()
+        return dict(line.rsplit("\t", 1) for line in lines if "\t" in line)
+
+    def note_gone(self, state: JobState, ctx: RunContext, key: str, why: str) -> None:
+        """Record that a file failed because its site no longer has it (for parse_line)."""
+        state.gone[key] = why = " ".join(why.split())
+        with (ctx.job_dir / _GONE).open("a", encoding="utf-8") as file:
+            file.write(f"{key}\t{why}\n")
+
     def details_command(
         self, options: dict[str, Any], ctx: RunContext, items: list[Item]
     ) -> Details:
@@ -209,6 +233,11 @@ class Downloader:
     def finish(self, returncode: int, state: JobState, ctx: RunContext) -> Outcome:
         if returncode == 0:
             return Outcome(ok=True)
+        if state.gone and state.failed == len(state.gone):  # only files that are gone failed
+            if self.done_keys(ctx):
+                return Outcome(ok=True)  # the job has others
+            error = state.errors[-1] if state.errors else next(iter(state.gone.values()))
+            return Outcome(ok=False, error=error, permanent=True)
         error = state.errors[-1] if state.errors else f"{self.name} exited with code {returncode}"
         return Outcome(ok=False, error=error, permanent=self.is_permanent(error))
 
@@ -249,6 +278,11 @@ class Downloader:
 
 
 # --- helpers shared by plugins -------------------------------------------
+
+
+def forget_gone(job_dir: Path) -> None:
+    """Forget which files of a job were gone, to try them again."""
+    (job_dir / _GONE).unlink(missing_ok=True)
 
 
 def find_binary(name: str) -> str:

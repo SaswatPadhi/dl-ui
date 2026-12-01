@@ -28,7 +28,6 @@ class Settings(BaseSettings):
     base_path: str = ""
     config_dir: Path = Path("/config")
     download_dir: Path = Path("/downloads")
-    max_concurrent: int = Field(default=2, ge=1, le=32)
 
     # Authentication. "password" (default) requires signing in to the UI, and
     # a session cookie or an API token for the API. "none" disables it, e.g.

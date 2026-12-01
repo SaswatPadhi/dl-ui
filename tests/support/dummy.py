@@ -1,6 +1,7 @@
 """A fake downloader for queue tests: prints progress, can fail, run slowly, and
-list "files" (the ``files`` option) that it then downloads one per step. Their
-sizes can come from a lookup after listing, and their pictures from a URL."""
+list "files" (the ``files`` option) that it then downloads one per step, unless
+they are ``gone``. Their sizes can come from a lookup after listing, and their
+pictures from a URL."""
 
 from __future__ import annotations
 
@@ -15,16 +16,20 @@ from dlui.options import OptionSpec
 
 _SCRIPT = """
 import sys, time
-steps, delay, error, done, *files = sys.argv[1:]
+steps, delay, error, done, gone, *files = sys.argv[1:]
 for i, name in enumerate(files or [None] * int(steps), 1):
     print(f"PROGRESS {i} {len(files) or steps}", flush=True)
     if name:
         print(f"FILE {name}", flush=True)
     time.sleep(float(delay))
-    if name:
+    if name in gone.split(","):
+        print(f"GONE {name}", flush=True)
+    elif name:
         open(done, "a").write(name + "\\n")
 if error:
     sys.exit(f"ERROR: {error}")
+if set(files) & set(gone.split(",")):
+    sys.exit(4)
 print("DONE", flush=True)
 """
 
@@ -40,6 +45,7 @@ class Dummy(Downloader):
         # The error to fail with, e.g. "HTTP Error 404: Not Found"; empty: succeed.
         OptionSpec("fail", "Fail", "text", default=""),
         OptionSpec("files", "Files", "text", default=""),  # comma-separated names
+        OptionSpec("gone", "Gone", "text", default=""),  # files the "site" no longer has
         OptionSpec("look_up", "Look up sizes", "bool", default=False),  # 1000 bytes per letter
         OptionSpec("thumb", "Picture", "text", default=""),  # the URL of every file's picture
     )
@@ -57,6 +63,7 @@ class Dummy(Downloader):
             options["delay"],
             options["fail"],
             done,
+            options["gone"],
             *files,
         ]
 
@@ -118,6 +125,10 @@ class Dummy(Downloader):
             i, n = map(int, line.split()[1:3])
             state.set_progress(100 * i / n)
             return True
-        if line.startswith("ERROR: "):
+        if line.startswith("GONE "):
+            state.failed += 1
+            self.note_gone(state, ctx, line[5:], "404 Not Found")
+        elif line.startswith("ERROR: "):
             state.add_error(line[7:])
+            state.failed += 1
         return None

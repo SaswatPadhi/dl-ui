@@ -61,6 +61,16 @@ _FILES, _PLAYLIST = "files.tsv", "playlist.json"
 _decoder = json.JSONDecoder()
 # yt-dlp appends bug-report instructions to many errors; they don't help here.
 _BOILERPLATE = re.compile(r";?\s*please report this issue on https://github\.com/yt-dlp.*$", re.I)
+# An error about one video, e.g. of a playlist: "[youtube] dQw4w9WgXcQ: Video unavailable".
+_VIDEO_ERROR = re.compile(r"\[[^\]]+\] (?P<id>[^\s:]+): (?P<why>.+?)(?: \(caused by .*\))?$")
+# Errors that make a video gone for good (removed, deleted, private, not found), but not
+# those that another proxy, cookies or a later try can get past.
+_GONE = re.compile(
+    r"HTTP Error 4(?:04|10)\b|unavailable|removed|deleted|private|no longer available"
+    r"|terminated|copyright",
+    re.I,
+)
+_NOT_GONE = re.compile(r"country|region|location|members|confirm your age|try again", re.I)
 
 
 class YtDlp(Downloader):
@@ -325,7 +335,12 @@ class YtDlp(Downloader):
                 state.update(stage=_PP_STAGES.get(name, "post-processing"))
             return True
         if line.startswith("ERROR: "):
-            state.add_error(_BOILERPLATE.sub("", line[len("ERROR: ") :]))
+            error = _BOILERPLATE.sub("", line[len("ERROR: ") :])
+            state.add_error(error)
+            state.failed += 1
+            video = _VIDEO_ERROR.match(error)
+            if video and _GONE.search(video["why"]) and not _NOT_GONE.search(video["why"]):
+                self.note_gone(state, ctx, video["id"], video["why"])
         return None
 
     def _parse_progress(self, payload: str, state: JobState) -> int | None:

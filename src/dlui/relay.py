@@ -1,10 +1,11 @@
-"""Speed limits that downloads share: overall, and per proxy profile.
+"""Speed limits, kept by dl-ui: overall, and per download.
 
-The tools have per-download limits of their own, but no shared ones. Downloads that
-share a limit therefore go through this relay: a SOCKS5 proxy on 127.0.0.1 that
-connects on through the job's own profile (or directly), and lets everything those
-downloads receive through one token bucket. Limits are looked up as the bytes flow,
-so changing one applies at once. Only received bytes are metered: requests are small.
+The tools can limit a download's speed, but only as it starts, and not together with
+other downloads. Limited downloads therefore go through this relay: a SOCKS5 proxy on
+127.0.0.1 that connects on through the job's own profile (or directly), and lets what a
+download receives through a token bucket: its own, or the one that all downloads without
+a limit of their own share. Limits are looked up as the bytes flow, so changing one
+applies at once. Only received bytes are metered: requests are small.
 """
 
 from __future__ import annotations
@@ -29,8 +30,6 @@ from dlui.proxies import DIRECT_ID, ProxyProfile
 log = logging.getLogger(__name__)
 
 CHUNK = 64 * 1024
-# The bucket a download shares and its rate in bytes per second; None: not limited.
-Limit = Callable[[], tuple[str, int] | None]
 _RATE = re.compile(r"(\d+(?:\.\d+)?)([KMG]?)", re.IGNORECASE)
 _SOCKS_ERRORS = {1: "failure", 2: "not allowed", 3: "network unreachable", 4: "host unreachable"}
 _SOCKS_ERRORS |= {5: "connection refused", 6: "timed out", 7: "command", 8: "address type"}
@@ -49,6 +48,14 @@ def parse_rate(value: str | int | None) -> int | None:
         raise ValueError(f"Not a speed: {value!r} (e.g. 5M, 500K)")
     number, unit = match.groups()
     return round(float(number) * 1024 ** " KMG".index(unit.upper() or " ")) or None
+
+
+def format_rate(rate: int) -> str:
+    """A speed as parse_rate reads it, and the tools: "5M", "409.6K", "300"."""
+    for unit, size in (("G", 1024**3), ("M", 1024**2), ("K", 1024)):
+        if rate >= size:
+            return f"{rate / size:.4g}{unit}"
+    return str(rate)
 
 
 class Bucket:
@@ -75,6 +82,10 @@ class Bucket:
         self.tokens += unused
 
 
+# The bucket a download takes from and its rate in bytes per second; None: not limited.
+Limit = Callable[[], tuple[Bucket, int] | None]
+
+
 @dataclass
 class _Route:
     upstream: ProxyProfile | None  # the job's own profile; None: Direct
@@ -87,7 +98,6 @@ class Relay:
         self._server: asyncio.Server | None = None
         self._secret = secrets.token_urlsafe(16)  # only dl-ui's own downloads get through
         self._routes: dict[str, _Route] = {}  # by SOCKS user name
-        self._buckets: dict[str, Bucket] = {}
         self._clients: set[asyncio.StreamWriter] = set()
 
     async def start(self) -> None:
@@ -178,8 +188,7 @@ class Relay:
         while True:
             bucket, allowed = None, CHUNK
             if limit := route.limit():
-                key, rate = limit
-                bucket = self._buckets.setdefault(key, Bucket())
+                bucket, rate = limit
                 allowed = await bucket.take(CHUNK, rate)
             data = await reader.read(allowed)
             if bucket and len(data) < allowed:

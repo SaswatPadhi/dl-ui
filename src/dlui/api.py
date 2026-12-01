@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import math
 import os
+import random
 from collections.abc import AsyncIterable
 from dataclasses import asdict
 from typing import Annotated, Any, Literal
@@ -36,7 +37,9 @@ router = APIRouter(prefix="/api")
 
 MAX_URLS = 500
 ROUND_ROBIN = ("round-robin", "round-robin-proxied")  # proxy choices that take turns
+RANDOM = "random"  # the browser choice that picks one for each link
 MAX_URL_LENGTH = 4000
+AtOnce = Annotated[int, Field(ge=1, le=32)]  # downloads at once
 
 
 def services(request: Request) -> Services:
@@ -60,7 +63,9 @@ class JobCreate(BaseModel):
     # over every profile in turn, "round-robin-proxied" over every one but Direct.
     proxy: str | None = None
     cookies: str | None = None
-    agent: str = ""  # a browser to present as (GET /state lists them); "": the tool's own
+    # A browser to present as (GET /state lists them); "random": any, for each link; "": the
+    # tool's own user agent.
+    agent: str = ""
     paused: bool = False  # add without starting; the job's files are listed to choose from
 
 
@@ -79,7 +84,6 @@ class ProxyIn(BaseModel):
     url: str = Field(min_length=1, max_length=500)
     color: Literal[COLORS] | None = None  # None: the first color not in use
     icon: Literal[ICONS] = ICONS[0]
-    speed_limit: str | int | None = None  # shared by the profile's downloads: "5M"; none
     make_default: bool = False
 
 
@@ -94,8 +98,12 @@ class ProxyTestRequest(BaseModel):
 
 class SettingsIn(BaseModel):
     default_proxy: str | None = None
-    # Shared by all downloads that have no profile's or own limit: "5M"; "" or null: none.
+    # Shared by the downloads that have no limit of their own: "5M"; "" or null: none. Moved
+    # from one speed to another, it moves the downloads' own limits in proportion.
     speed_limit: str | int | None = None
+    max_active: AtOnce | None = None  # downloads at once
+    # And per proxy profile, e.g. {"direct": 1}; null: as many as overall.
+    profile_max_active: dict[str, AtOnce | None] | None = None
 
 
 class LoginRequest(BaseModel):
@@ -171,7 +179,11 @@ def check_cookies(svc: Services, name: str | None) -> str | None:
 
 
 async def proxies_payload(svc: Services) -> dict[str, Any]:
-    profiles = [DIRECT, *(p.public() for p in await svc.store.list_proxies())]
+    at_once = svc.manager.profile_max_active  # downloads at once, where limited
+    profiles = [
+        {**profile, "max_active": at_once.get(profile["id"])}
+        for profile in [DIRECT, *(p.public() for p in await svc.store.list_proxies())]
+    ]
     default = await default_proxy_id(svc)
     return {"default": default, "profiles": profiles, "colors": COLORS, "icons": ICONS}
 
@@ -269,21 +281,22 @@ async def create_jobs(body: JobCreate, svc: Svc) -> list[dict[str, Any]]:
     else:
         proxy_ids = [await resolve_proxy_id(svc, body.proxy)] * len(urls)
     cookies = check_cookies(svc, body.cookies)
-    if body.agent and body.agent not in AGENTS:
+    if body.agent and body.agent not in (*AGENTS, RANDOM):
         raise HTTPException(422, f"Unknown browser {body.agent!r}")
+    agents = [random.choice(list(AGENTS)) if body.agent == RANDOM else body.agent for _ in urls]
 
     def pick(url: str) -> Downloader:
         return svc.registry.get(body.tool) if body.tool != AUTO else svc.registry.resolve(url)
 
     picked = await asyncio.to_thread(lambda: [(url, pick(url)) for url in urls])
     jobs = []
-    for (url, downloader), proxy_id in zip(picked, proxy_ids, strict=True):
+    for (url, downloader), proxy_id, agent in zip(picked, proxy_ids, agents, strict=True):
         raw = options.get(downloader.id)
         if raw is not None and not isinstance(raw, dict):
             raise HTTPException(422, f"options.{downloader.id} must be an object")
         jobs.append(
             svc.manager.make_job(
-                url, body.tool, downloader, raw, proxy_id, cookies, body.paused, body.agent
+                url, body.tool, downloader, raw, proxy_id, cookies, body.paused, agent
             )
         )
     if sum(1 for j in jobs if j.options.get("filename")) > 1:
@@ -406,17 +419,15 @@ async def save_proxy(svc: Services, body: ProxyIn, saved: ProxyProfile | None = 
     url = submitted_url(body.url, saved and saved.url)
     used = {p.color for p in await svc.store.list_proxies()}
     color = body.color or next((c for c in COLORS if c not in used), COLORS[0])
-    limit = speed(body.speed_limit)
-    profile = ProxyProfile(saved.id if saved else "", name, url, color, body.icon, limit)
+    profile = ProxyProfile(saved.id if saved else "", name, url, color, body.icon)
     if saved:
         await svc.store.update_proxy(profile)
     else:
         profile = await svc.store.add_proxy(profile)
     if body.make_default:
         await svc.store.set_setting("default_proxy", profile.id)
-    await svc.manager.load_limits()
     await publish_proxies(svc)
-    return profile.public()
+    return {**profile.public(), "max_active": svc.manager.profile_max_active.get(profile.id)}
 
 
 @router.get("/proxies")
@@ -442,7 +453,7 @@ async def delete_proxy(proxy_id: str, svc: Svc) -> None:
     await svc.store.delete_proxy(proxy_id)
     if await svc.store.get_setting("default_proxy") == proxy_id:
         await svc.store.set_setting("default_proxy", DIRECT_ID)
-    await svc.manager.load_limits()
+    await svc.manager.set_profile_max_active({proxy_id: None})
     await publish_proxies(svc)
 
 
@@ -459,17 +470,27 @@ async def test_proxy(body: ProxyTestRequest, svc: Svc) -> dict[str, Any]:
 
 @router.put("/settings")
 async def update_settings(body: SettingsIn, svc: Svc) -> dict[str, Any]:
-    """Change the settings given: the default profile, the overall speed limit."""
+    """Change the settings given: the default profile, the overall speed limit, and how
+    many downloads run at once (overall and per profile)."""
+    manager = svc.manager
     if body.default_proxy is not None:
         proxy_id = await resolve_proxy_id(svc, body.default_proxy)
         await svc.store.set_setting("default_proxy", proxy_id)
-        await publish_proxies(svc)
     if "speed_limit" in body.model_fields_set:
-        await svc.store.set_setting("speed_limit", str(speed(body.speed_limit) or ""))
-        await svc.manager.load_limits()
+        await manager.set_speed_limit(speed(body.speed_limit))
+    if body.max_active is not None:
+        await manager.set_max_active(body.max_active)
+    if body.profile_max_active:
+        for proxy_id in body.profile_max_active:
+            await resolve_proxy_id(svc, proxy_id)  # an unknown profile: 422
+        await manager.set_profile_max_active(body.profile_max_active)
+    if body.default_proxy is not None or body.profile_max_active:
+        await publish_proxies(svc)
     return {
         "default_proxy": await default_proxy_id(svc),
-        "speed_limit": svc.manager.limits.get("overall"),
+        "speed_limit": manager.speed_limit,
+        "max_active": manager.max_active,
+        "profile_max_active": manager.profile_max_active,
     }
 
 

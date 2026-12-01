@@ -58,13 +58,20 @@ function renderToolPicker() {
     .join("");
 }
 
+/** Options for a select, with lines between their groups. */
+const optionGroups = (groups, current) => groups.filter((group) => group.length)
+  .map((group) => group.map(({ id, name }) =>
+    `<option value="${esc(id)}" ${id === current ? "selected" : ""}>${esc(name)}</option>`).join(""))
+  .join("<hr>");
+
+/** Direct, then the saved profiles, then the ways of taking turns. */
 function renderProxySelect() {
   const { profiles, default: fallback } = state.proxies;
   const turns = profiles.length > 1 ? TURNS : {}; // with only Direct, there's nothing to spread
   const pick = profiles.some((p) => p.id === proxyChosen) || proxyChosen in turns ? proxyChosen : fallback;
-  const option = (id, name) => `<option value="${esc(id)}" ${id === pick ? "selected" : ""}>${esc(name)}</option>`;
-  $("#proxy-select").innerHTML = profiles.map((p) => option(p.id, `${p.name}${p.id === fallback ? " ★" : ""}`)).join("")
-    + Object.entries(turns).map(([id, t]) => option(id, t.name)).join("");
+  const [direct, ...others] = profiles.map((p) => ({ id: p.id, name: `${p.name}${p.id === fallback ? " ★" : ""}` }));
+  const spread = Object.entries(turns).map(([id, t]) => ({ id, name: t.name }));
+  $("#proxy-select").innerHTML = optionGroups([[direct], others, spread], pick);
   renderProxyBadge();
 }
 
@@ -75,11 +82,11 @@ function renderProxyBadge() {
   $("#proxy-badge").innerHTML = `<i class="bi bi-${esc(p.icon)}"></i>`;
 }
 
+/** The tool's own user agent, the browsers, then one of them at random for each link. */
 function renderAgents() {
   const current = $("#agent-select").value || saved.agent || "";
-  $("#agent-select").innerHTML = [{ id: "", name: "Default user agent" }, ...state.agents]
-    .map((a) => `<option value="${esc(a.id)}" ${a.id === current ? "selected" : ""}>${esc(a.name)}</option>`)
-    .join("");
+  const agents = [{ id: "", name: "Default user agent" }, ...state.agents];
+  $("#agent-select").innerHTML = optionGroups([agents, [{ id: "random", name: "Random user agent" }]], current);
 }
 
 function renderCookies() {

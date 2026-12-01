@@ -22,7 +22,6 @@ def settings(tmp_path) -> Settings:
         config_dir=tmp_path / "config",
         download_dir=tmp_path / "downloads",
         min_free_gb=0,
-        max_concurrent=2,
         auth="none",
     )
 

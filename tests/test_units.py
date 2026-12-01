@@ -27,7 +27,7 @@ from dlui.proxies import (
     scrubbed_env,
     submitted_url,
 )
-from dlui.relay import Bucket, parse_rate
+from dlui.relay import Bucket, format_rate, parse_rate
 
 REG = default_registry()
 YT, GDL, CURL = REG.get("ytdlp"), REG.get("gallerydl"), REG.get("curl")
@@ -186,7 +186,9 @@ def test_gallerydl_command(tmp_path):
     assert argv[1] == "--config-ignore"
     assert flag(argv, "-d") == str(tmp_path / "dl")
     assert flag(argv, "--range") == "1-5"
-    assert "--filter" in argv
+    assert flag(argv, "-c") == str(tmp_path / "job" / "selection.json")
+    filters = json.loads((tmp_path / "job" / "selection.json").read_text())
+    assert filters == {"image-filter": "extension not in exts_video"}
     assert flag(argv, "-o") == "proxy=null"  # Direct overrides config files
     assert "metadata-path=_path" in argv  # the files' keys need it
     argv = GDL.build_command("https://x.com/u", opts, ctx(tmp_path, SOCKS))
@@ -239,6 +241,9 @@ def test_speed_limits_read_as_the_tools_do():
     for wrong in ("fast", "5 MB/s", "-1", -1):
         with pytest.raises(ValueError):
             parse_rate(wrong)
+    rates = (5 << 20, 419_430, 1536, 300)
+    assert [format_rate(n) for n in rates] == ["5M", "409.6K", "1.5K", "300"]
+    assert parse_rate(format_rate(419_430)) == 419_430  # as the tools and the API read them
 
 
 async def test_a_bucket_is_shared():
@@ -471,7 +476,9 @@ async def test_gallerydl_lists_and_chooses(tmp_path):
     assert expr.startswith("extension not in exts_video and std.os.path.splitext(")
     assert expr.endswith(""" in {"it's", 'kemono/u/2/01'}""")
     assert flag(argv, "--Print-to-file").startswith(r"skip:\fE std.os.path.splitext(")
-    assert flag(argv, "--Print").startswith(r"prepare:\fE '[dlui] ' + std.os.path.splitext(")
+    prints = [argv[i + 1] for i, arg in enumerate(argv) if arg == "--Print"]
+    assert [p.split(":", 1)[0] for p in prints] == ["prepare", "error"]  # the file it is on
+    assert all("std.os.path.splitext(" in p for p in prints)  # and one that failed
     (c.job_dir / "done.txt").write_text("kemono/u/2/01\nit's\n")
     assert GDL.done_keys(c) == {"kemono/u/2/01", "it's"}
 
@@ -641,6 +648,69 @@ def test_gallerydl_failures_name_their_cause(tmp_path):
     )
     GDL.parse_line("[download][error] Failed to download d.jpg", "err", state, c)
     assert GDL.finish(4, state, c).permanent  # retrying won't shorten it
+
+
+def test_gallerydl_files_that_are_gone(tmp_path):
+    """A file is gone if its site answers 404 or 410, or sends a placeholder instead (unless
+    it says why). Its key, printed on the other stream, may come before or after why."""
+    c, state = ctx(tmp_path), JobState()
+    for stream, line in (
+        ("out", "[dlui-failed] s/1"),
+        ("err", "[downloader.http][warning] '404 Not Found' for 'https://x/1.jpg'"),
+        ("err", "[download][error] Failed to download 1.jpg"),
+        ("err", "[downloader.http][warning] '503 Service Unavailable' for 'https://x/2.jpg' (5/5)"),
+        ("err", "[download][error] Failed to download 2.jpg"),
+        ("err", "[downloader.http][warning] Invalid response"),
+        ("err", "[download][error] Failed to download 3.png"),
+        ("err", "[bunkr][warning] File server in maintenance mode"),
+        ("err", "[downloader.http][warning] Invalid response"),
+        ("err", "[download][error] Failed to download 4.mp4"),
+        ("out", "[dlui-failed] s/2"),
+        ("out", "[dlui-failed] s/3"),
+        ("out", "[dlui-failed] s/4"),
+    ):
+        assert GDL.parse_line(line, stream, state, c) is not False
+    assert state.gone == GDL.gone_keys(c) == {"s/1": "404 Not Found", "s/3": "Removed"}
+    assert state.errors[1] == "Failed to download 1.jpg: '404 Not Found' for 'https://x/1.jpg'"
+    assert not GDL.finish(4, state, c).ok  # others failed as well
+    only = JobState()
+    for stream, line in (
+        ("err", "[downloader.http][warning] '410 Gone' for 'https://x/5.jpg'"),
+        ("err", "[download][error] Failed to download 5.jpg"),
+        ("out", "[dlui-failed] s/5"),
+    ):
+        GDL.parse_line(line, stream, only, c)
+    outcome = GDL.finish(4, only, c)  # nothing else: the job failed for good
+    assert (outcome.ok, outcome.permanent) == (False, True)
+    (c.job_dir / "done.txt").write_text("s/6\n")
+    assert GDL.finish(4, only, c).ok  # with another file: done
+    gallery = GDL.build_command("https://x/u", GDL.validate({}), c)  # not tried again
+    filters = json.loads((c.job_dir / "selection.json").read_text())["image-filter"]
+    assert flag(gallery, "-c") and filters.endswith(" not in {'s/1', 's/3', 's/5'}")
+
+
+def test_ytdlp_videos_that_are_gone(tmp_path):
+    """Removed, deleted, private or not found; not those that another proxy (a country),
+    cookies (members, age) or a later try could get."""
+    c, state = ctx(tmp_path), JobState()
+    for line in (
+        "ERROR: [youtube] gone1: Video unavailable. This video has been removed by the uploader",
+        "ERROR: [youtube] geo1: Video unavailable. The uploader has not made this video "
+        "available in your country",
+        "ERROR: [youtube] priv1: Private video. Sign in if you've been granted access to this "
+        "video",
+        "ERROR: [youtube] age1: Sign in to confirm your age. This video may be inappropriate",
+        "ERROR: [generic] ep2: Unable to download webpage: HTTP Error 404: Not Found (caused by "
+        "<HTTPError 404: Not Found>)",
+        "ERROR: unable to download video data: HTTP Error 403: Forbidden",
+    ):
+        YT.parse_line(line, "err", state, c)
+    assert state.gone == {
+        "gone1": "Video unavailable. This video has been removed by the uploader",
+        "priv1": "Private video. Sign in if you've been granted access to this video",
+        "ep2": "Unable to download webpage: HTTP Error 404: Not Found",
+    }
+    assert state.failed == 6
 
 
 def test_pictures_that_cant_be_made(tmp_path, monkeypatch):

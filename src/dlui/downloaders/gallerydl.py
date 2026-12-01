@@ -33,6 +33,10 @@ _ATTEMPT = re.compile(r" \(\d+/\d+\)$")
 # Album folders are named "<id> <title>", e.g. "72157720123456789 My photos" on Flickr.
 _ID_PREFIX = re.compile(r"^\d{5,} (?=\S)")
 _FAILED = "Failed to download"
+_FAILED_KEY = "[dlui-failed] "  # printed at the error event: the key of the file that failed
+# Causes that make a file gone for good: the site answered 404 or 410, or sent a placeholder
+# instead of it ("Invalid response": Imgur's "removed" picture, Kemono's "not found", …).
+_GONE = re.compile(r"'((?:404|410) [^']*)' for |(Invalid response)$")
 # A file is identified by where gallery-dl saves it, relative to the downloads folder
 # and without the extension (which can change on download, when the content shows
 # another file type). Different files with the same name land in different folders;
@@ -147,20 +151,20 @@ class GalleryDl(Downloader):
         done, key = str(ctx.job_dir / _DONE), rf"\fE {_KEY} + chr(10)"
         argv += ["--Print-to-file", f"after:{key}", done, "--Print-to-file", f"skip:{key}", done]
         argv += ["--Print", rf"prepare:\fE '[dlui] ' + {_KEY} + chr(10)"]  # the file it is on
+        argv += ["--Print", rf"error:\fE '{_FAILED_KEY}' + {_KEY} + chr(10)"]
         if options["archive"]:
             argv += ["--download-archive", str(ctx.config_dir / "archive" / "gallery-dl.sqlite3")]
         if options["rate_limit"]:
             argv += ["--limit-rate", options["rate_limit"]]
         conditions = ["extension not in exts_video"] if options["images_only"] else []
         if ctx.selection is not None:
-            # In a config file: the chosen names can be longer than a command-line argument.
-            keys = ", ".join(map(repr, sorted({item.key for item in ctx.selection})))
-            conditions.append(f"{_KEY} in {{{keys}}}")  # a set literal: constant-time lookups
+            conditions.append(f"{_KEY} in {_literal({item.key for item in ctx.selection})}")
+        elif gone := self.gone_keys(ctx):  # (the chosen files leave them out already)
+            conditions.append(f"{_KEY} not in {_literal(gone)}")
+        if conditions:  # in a config file: the keys can be longer than a command line
             chosen = ctx.job_dir / "selection.json"
             chosen.write_text(json.dumps({"image-filter": " and ".join(conditions)}), "utf-8")
             argv += ["-c", str(chosen)]
-        elif conditions:
-            argv += ["--filter", conditions[0]]
         return [*argv, "--", url]
 
     async def list_items(
@@ -262,6 +266,10 @@ class GalleryDl(Downloader):
             if state.title is None and (title := _folder_title(os.path.dirname(key))):
                 state.set_title(title)  # as soon as the first file starts
             return True
+        if stream == "out" and line.startswith(_FAILED_KEY):
+            state.notes.setdefault("failed", []).append(line[len(_FAILED_KEY) :])
+            self._pair(state, ctx)
+            return True
         if stream == "out":
             skipped = line.startswith("# ")
             path = line[2:] if skipped else line
@@ -292,18 +300,39 @@ class GalleryDl(Downloader):
         if not match or match["level"] not in ("warning", "error"):
             return None
         message = _ATTEMPT.sub("", match["message"])
+        downloader = match["source"].startswith("download")
         if match["level"] == "warning":
-            if match["source"].startswith("download"):  # why a file fails, if it does
+            if downloader:  # why a file fails, if it does
                 state.add_error(message)
-        elif (
-            message.startswith(_FAILED)
-            and state.errors
-            and not state.errors[-1].startswith(_FAILED)
-        ):
-            state.add_error(f"{message}: {state.errors[-1]}")  # e.g. "'404 Not Found' for …"
-        else:
+                # A placeholder sent instead of a file ("Invalid response") means that it was
+                # removed, unless the site's extractor said why just before (maintenance).
+                state.notes["cause"] = message, bool(state.notes.get("site_warned"))
+            state.notes["site_warned"] = not downloader
+            return None
+        state.failed += 1
+        if not message.startswith(_FAILED):
             state.add_error(message)
+            return None
+        cause, explained = state.notes.pop("cause", ("", False))
+        state.add_error(f"{message}: {cause}" if cause else message)  # "…: '404 Not Found' for …"
+        gone = None if explained else _GONE.match(cause)
+        state.notes.setdefault("whys", []).append(gone and (gone[1] or "Removed"))
+        self._pair(state, ctx)
         return None
+
+    def _pair(self, state: JobState, ctx: RunContext) -> None:
+        """Pair the files that failed (their keys, printed at the error event) with why (from
+        the log), in order: each failure has one of both, though on two streams."""
+        keys, whys = state.notes.get("failed", []), state.notes.get("whys", [])
+        while keys and whys:
+            key, why = keys.pop(0), whys.pop(0)
+            if why:
+                self.note_gone(state, ctx, key, why)
+
+
+def _literal(keys: Iterable[str]) -> str:
+    """A Python set literal of ``keys``, for filters: constant-time lookups."""
+    return "{" + ", ".join(map(repr, sorted(keys))) + "}"
 
 
 def _folder_title(folder: str) -> str | None:

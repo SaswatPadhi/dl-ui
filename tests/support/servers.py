@@ -111,11 +111,12 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
             self._send_bytes(b"<!doctype html><title>Hello</title>", "text/html", head)
             return
         if parts.path == "/feed.xml":  # a podcast with three video episodes
-            feed = _feed(self.headers["Host"], query.get("slow", ["0"])[0])
+            feed = _feed(self.headers["Host"], query.get("slow", ["0"])[0], query.get("gone"))
             self._send_bytes(feed.encode(), "application/rss+xml", head)
             return
         if parts.path == "/gallery.html":  # two pictures with the same file name
-            page = '<img src="/pics/red/pic.png"> <img src="/pics/blue/pic.png">'
+            gone = "?status=404" if "gone" in query else ""  # the second one removed
+            page = f'<img src="/pics/red/pic.png"> <img src="/pics/blue/pic.png{gone}">'
             self._send_bytes(page.encode(), "text/html", head)
             return
         if match := re.fullmatch(r"/pics/(\w+)/\w+\.png", parts.path):  # in that color
@@ -200,13 +201,14 @@ def picture(color: str, size: tuple[int, int] = (800, 600)) -> bytes:
     return buf.getvalue()
 
 
-def _feed(host: str, slow: str = "0") -> str:
-    """The feed; ``slow``: seconds the server takes to answer for each episode."""
+def _feed(host: str, slow: str = "0", gone: list[str] | None = None) -> str:
+    """The feed; ``slow``: seconds the server takes to answer for each episode; ``gone``:
+    episodes that are no longer there."""
     items = "".join(
         f"<item><title>Episode {n}</title><pubDate>Mon, 0{n} Nov 2026 10:00:00 GMT</pubDate>"
         f"<itunes:duration>{n}:00</itunes:duration>"
-        f'<enclosure url="http://{host}/files/ep{n}.mp4?size=30000&amp;delay={slow}"'
-        ' type="video/mp4"/></item>'
+        f'<enclosure url="http://{host}/files/ep{n}.mp4?size=30000&amp;delay={slow}'
+        f'{"&amp;status=404" if str(n) in (gone or ()) else ""}" type="video/mp4"/></item>'
         for n in (1, 2, 3)
     )
     return (

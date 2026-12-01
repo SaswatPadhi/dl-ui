@@ -3,7 +3,7 @@
 import { openFiles } from "./files.js";
 import { openLog } from "./log.js";
 import { ACTIVE, jobTitle, on, profile, proxyBadge, sortedJobs, state, toolBadge } from "./state.js";
-import { $, api, bytes, clock, duration, esc, toast } from "./util.js";
+import { $, api, bytes, clock, duration, esc, parseSpeed, speed, toast } from "./util.js";
 
 const list = $("#jobs");
 const nodes = new Map(); // job id -> element
@@ -46,18 +46,20 @@ function statsText(job) {
       else if (s.bytes_total || s.bytes_done) parts.push(bytes(s.bytes_total || s.bytes_done));
       if (s.files_skipped) parts.push(tight(`${s.files_skipped} skipped`));
     }
+    if (s.files_gone) parts.push(tight(`${s.files_gone} unavailable`));
     if (job.status === "failed" && job.attempts > 1) parts.push(count(job.attempts, "attempt"));
     parts.push(clock(job.finished_at));
   }
   return parts.filter(Boolean).join(" · ");
 }
 
-/** "listing files…", or "37 of 120 chosen · 5 downloaded · 1.2 GB". */
+/** "listing files…", or "37 of 120 chosen · 5 downloaded · 2 unavailable · 1.2 GB". */
 function listingText(listing) {
   if (listing?.state === "listing") return "listing files…";
   if (listing?.state !== "ready") return "";
   const parts = [tight(`${listing.selected} of ${listing.total} chosen`)];
   if (listing.done) parts.push(tight(`${listing.done} downloaded`));
+  if (listing.gone) parts.push(tight(`${listing.gone} unavailable`));
   if (listing.size) parts.push(bytes(listing.size));
   if (listing.looking_up) parts.push("finding sizes…");
   return parts.join(" · ");
@@ -123,6 +125,9 @@ function render(job) {
            <div class="progress-bar" style="width:${job.progress}%"></div></div>`;
   }
   const via = job.proxy !== "direct" ? proxyBadge(profile(job.proxy)) : "";
+  const own = parseSpeed(job.options?.rate_limit); // its own speed limit
+  const limit = own ? `<span class="badge rounded-pill site" title="This download's speed limit">
+    <i class="bi bi-speedometer2"></i> ${speed(own)}</span>` : "";
   // Failed jobs show why; queued ones why the last attempt failed; any why listing failed.
   const shown = job.status === "failed" || job.status === "queued" ? job.error : null;
   const problem = shown || (job.listing?.state === "error" ? job.listing.error : null);
@@ -138,7 +143,7 @@ function render(job) {
       ${toolBadge(job.tool)}
     </div>
     <div class="body text-body-secondary">
-      <div class="chips">${job.site ? `<span class="badge rounded-pill site">${esc(job.site)}</span>` : ""}${via}</div>
+      <div class="chips">${job.site ? `<span class="badge rounded-pill site">${esc(job.site)}</span>` : ""}${via}${limit}</div>
       <div class="stats">${esc(statsText(job))}</div>
       <div class="actions">${actions(job)}</div>
       ${progress}${error}${files}
@@ -168,9 +173,7 @@ function renderTotals() {
   if (free != null && total) parts.push(`Free space: ${bytes(free)} (${Math.round((100 * free) / total)}%)`);
   const running = [...state.jobs.values()].filter((job) => job.status === "running");
   if (running.length) {
-    const speed = running.reduce((sum, job) => sum + (job.stats?.speed || 0), 0);
-    const limit = state.queue.speed_limit ? ` (limit ${bytes(state.queue.speed_limit)}/s)` : "";
-    parts.push(`Overall speed: ${bytes(speed)}/s${limit}`);
+    parts.push(`Overall speed: ${bytes(running.reduce((sum, job) => sum + (job.stats?.speed || 0), 0))}/s`);
   }
   $("#queue-totals").textContent = parts.join(" · ");
 }

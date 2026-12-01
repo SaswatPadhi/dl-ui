@@ -14,6 +14,7 @@ instead, run ``playwright install chromium`` and set
 from __future__ import annotations
 
 import asyncio
+import json
 import math
 import os
 import random
@@ -189,6 +190,8 @@ async def seed(settings: Settings, proxy_port: int) -> None:
     vps = "socks5h://alice:secret@vps.example.net:1080"
     await store.add_proxy(ProxyProfile("", "VPS (Frankfurt)", vps, "violet", "cloud"))
     await store.set_setting("default_proxy", "home-ssh")
+    await store.set_setting("speed_limit", str(20 << 20))  # 20 MB/s for all downloads
+    await store.set_setting("profile_max_active", json.dumps({"vps-frankfurt": 1}))
     for job in HISTORY:
         await store.add_job(job)
     videos = [  # about 4 Mbit/s in 1080p
@@ -210,9 +213,10 @@ async def seed(settings: Settings, proxy_port: int) -> None:
         thumb = f"https://live.staticflickr.com/65535/541990{n:02d}_b.jpg"
         name, size = f"IMG_{4021 + n * 3}.jpg", 3_100_000 + (n * 937_000) % 5_000_000
         date = f"2026-10-{1 + n // 3:02d}T2{n % 4}:1{n % 6}:00"
-        chosen, done = n not in (6, 11), n < 4
+        chosen, done = n not in (6, 9, 11), n < 4
+        gone = "404 Not Found" if n == 9 else None  # deleted from the album
         photos.append(
-            Item(name[:-4], name, size, date=date, thumb=thumb, idx=n, selected=chosen, done=done)
+            Item(name[:-4], name, size, None, date, None, thumb, None, n, chosen, done, gone)
         )
         # The pictures are kept as if fetched already.
         kept = settings.jobs_dir / ALBUM.id / "thumbs" / f"{thumb_id(thumb)}.webp"

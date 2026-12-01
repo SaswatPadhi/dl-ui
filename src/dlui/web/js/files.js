@@ -1,6 +1,6 @@
 // Choosing which files of a job to download: its listed files as a list or as a grid
-// of pictures, in any order. Files already downloaded, and the one a running job is
-// on, can't be changed; a running job can be told to get a file next.
+// of pictures, in any order. Files already downloaded, the one a running job is on, and
+// those the site no longer has can't be changed; a running job can get a file next.
 
 import { jobTitle, on, state } from "./state.js";
 import { $, api, bytes, day, duration, esc, storage, toast } from "./util.js";
@@ -11,7 +11,7 @@ const modal = new bootstrap.Modal(modalEl);
 const list = $("#files-list");
 const orderEl = $("#files-order");
 let jobId = null;
-let items = []; // {idx, key, name, size, duration, date, thumb, selected, done}, by idx
+let items = []; // {idx, key, name, size, duration, date, thumb, selected, done, gone}, by idx
 let chosen = new Set(); // idx of the files to download, downloaded ones included
 let shown = new Map(); // idx -> the markup shown for it, to redraw only what changed
 let view = storage.get("dlui.files.view", "list");
@@ -69,7 +69,7 @@ async function load(listing = job()?.listing) {
   if (listed) {
     // A finished job starts from what it has: choosing more re-opens it.
     const finished = FINISHED.has(job()?.status);
-    chosen = new Set(items.filter((it) => it.done || (it.selected && !finished)).map((it) => it.idx));
+    chosen = new Set(items.filter((it) => it.done || (it.selected && !finished && !it.gone)).map((it) => it.idx));
     render();
   } else {
     update(); // sizes found, files downloaded: in place, keeping what is chosen
@@ -93,6 +93,7 @@ function render() {
 function update() {
   for (const it of items) {
     if (it.done || busy(it)) chosen.add(it.idx);
+    else if (it.gone) chosen.delete(it.idx);
     const html = draw(it);
     if (shown.get(it.idx) === html) continue;
     shown.set(it.idx, html);
@@ -119,13 +120,13 @@ function sorted() {
 function draw(it) {
   const now = busy(it);
   const box = (cls = "") => `<input class="form-check-input ${cls}" type="checkbox"
-    ${chosen.has(it.idx) || now ? "checked" : ""} ${it.done || now ? "disabled" : ""}>`;
-  const next = job()?.status === "running" && !it.done && !now
+    ${chosen.has(it.idx) || now ? "checked" : ""} ${it.done || now || it.gone ? "disabled" : ""}>`;
+  const next = job()?.status === "running" && !it.done && !now && !it.gone
     ? '<button type="button" class="btn btn-sm now" data-now title="Download now" aria-label="Download now"><i class="bi bi-lightning-charge-fill"></i></button>'
     : "";
-  const cls = it.done ? " done" : now ? " busy" : "";
+  const cls = it.done ? " done" : now ? " busy" : it.gone ? " gone" : "";
   if (view === "grid") {
-    return `<label class="file-tile${cls}" data-idx="${it.idx}" title="${esc(it.name)}">
+    return `<label class="file-tile${cls}" data-idx="${it.idx}" title="${esc(it.gone ? `${it.name}: ${it.gone}` : it.name)}">
       <span class="pic">${it.thumb
         ? `<img src="api/jobs/${jobId}/items/${it.idx}/thumb?v=${it.thumb}" alt="" loading="lazy">`
         : `<i class="bi ${it.duration ? "bi-film" : "bi-file-earmark"}"></i>`}</span>
@@ -147,21 +148,23 @@ function draw(it) {
 function meta(it, now) {
   const grid = view === "grid";
   const parts = [duration(it.duration), bytes(it.size), grid ? "" : day(it.date)].filter(Boolean).map(esc);
-  const mark = it.done ? '<i class="bi bi-check-circle-fill text-success"></i>'
-    : now ? '<span class="spinner-border spinner-border-sm text-primary"></span>' : "";
+  const [mark, label] = it.done ? ['<i class="bi bi-check-circle-fill text-success"></i>', "downloaded"]
+    : now ? ['<span class="spinner-border spinner-border-sm text-primary"></span>', "downloading"]
+    : it.gone ? ['<i class="bi bi-slash-circle"></i>', `unavailable: ${esc(it.gone)}`] : [];
   if (!mark) return parts.join(" · ");
   if (grid) return `${mark} ${parts.join(" · ")}`;
-  const label = it.done ? `<span class="text-success">${mark} downloaded</span>` : `<span class="text-primary">${mark} downloading</span>`;
-  return [...parts, label].join(" · ");
+  const tone = it.done ? "text-success" : now ? "text-primary" : "";
+  return [...parts, `<span class="${tone}">${mark} ${label}</span>`].join(" · ");
 }
 
-/** "37 of 120 chosen · 1.2 GB", counting downloaded files as chosen. */
+/** "37 of 120 chosen · 1.2 GB · 2 unavailable", counting downloaded files as chosen. */
 function summarize() {
   const picked = items.filter((it) => chosen.has(it.idx));
   const size = picked.reduce((sum, it) => sum + (it.size || 0), 0);
+  const gone = items.filter((it) => it.gone).length;
   $("#files-summary").textContent = items.length
-    ? `${picked.length} of ${items.length} chosen${size ? ` · ${bytes(size)}` : ""}${
-      job()?.listing?.looking_up ? " · finding sizes…" : ""}`
+    ? [`${picked.length} of ${items.length} chosen`, size && bytes(size), gone && `${gone} unavailable`,
+      job()?.listing?.looking_up && "finding sizes…"].filter(Boolean).join(" · ")
     : "";
   $("#files-save").disabled = $("#files-go").disabled = !items.length;
   const status = job()?.status;

@@ -35,8 +35,8 @@ def test_jobs_name_their_site(settings, registry):
     db = sqlite3.connect(settings.db_path)
     db.executescript(  # as before schema 6, with a gallery-dl job titled by its folder's path
         """
+        ALTER TABLE items DROP COLUMN gone;
         ALTER TABLE jobs DROP COLUMN agent;
-        ALTER TABLE proxies DROP COLUMN speed_limit;
         ALTER TABLE jobs DROP COLUMN site;
         UPDATE jobs SET tool = 'gallerydl', title = 'flickr/someone' WHERE url LIKE '%.org%';
         PRAGMA user_version = 5;
@@ -157,6 +157,7 @@ def test_add_paused_choose_files_and_resume(client, settings):
         "total": 3,
         "selected": 3,
         "done": 0,
+        "gone": 0,
         "size": 600,
         "looked_up": True,
     }
@@ -443,6 +444,110 @@ def test_browsers_and_round_robin(client):
     assert spread("round-robin-proxied", "https://a.b/6", "https://a.b/7") == ["a", "b"]
 
 
+def test_random_browsers(client):
+    agents = {a["id"] for a in client.get("/api/state").json()["agents"]}
+    urls = [f"https://a.b/{n}" for n in range(12)]
+    res = client.post("/api/jobs", json={"urls": urls, "tool": "dummy", "agent": "random"})
+    picked = [job["agent"] for job in res.json()]
+    assert set(picked) <= agents and len(set(picked)) > 1  # one for each link
+
+
+def running(client: TestClient) -> list[dict]:
+    return [job for job in client.get("/api/jobs").json() if job["status"] == "running"]
+
+
+def test_downloads_at_once(client):
+    """As many as set overall, and on each profile at most as many as set for it."""
+    client.post("/api/proxies", json={"name": "A", "url": "http://p.lan:3128"})
+    assert client.put("/api/settings", json={"max_active": 0}).status_code == 422
+    assert client.put("/api/settings", json={"profile_max_active": {"b": 1}}).status_code == 422
+    res = client.put("/api/settings", json={"max_active": 3, "profile_max_active": {"a": 1}})
+    assert (res.json()["max_active"], res.json()["profile_max_active"]) == (3, {"a": 1})
+    assert [p["max_active"] for p in client.get("/api/proxies").json()["profiles"]] == [None, 1]
+
+    slow = {"steps": "15", "delay": "0.1"}
+    for n, proxy in enumerate(("a", "a", "direct", "direct")):
+        body = {"url": f"https://a.b/{n}", "tool": "dummy", "proxy": proxy, "options": slow}
+        assert client.post("/api/jobs", json=body).status_code == 201
+    peak, via_a = 0, 0
+    while jobs := [job for job in client.get("/api/jobs").json() if job["status"] != "completed"]:
+        now = [job["proxy"] for job in jobs if job["status"] == "running"]
+        peak, via_a = max(peak, len(now)), max(via_a, now.count("a"))
+        time.sleep(0.03)
+    assert (peak, via_a) == (3, 1)
+
+    # Changes apply at once: a free slot starts the next job.
+    client.put("/api/settings", json={"max_active": 1})
+    for n in (5, 6):
+        add(client, f"https://a.b/{n}", steps="100", delay="0.05")
+    wait_until(lambda: len(running(client)) == 1)
+    time.sleep(0.3)
+    assert len(running(client)) == 1
+    client.put("/api/settings", json={"max_active": 2})
+    wait_until(lambda: len(running(client)) == 2)
+    assert client.app.state.services.manager.queue_state()["max_active"] == 2
+    client.put("/api/settings", json={"profile_max_active": {"a": None}})  # as many as overall
+    assert client.app.state.services.manager.profile_max_active == {}
+
+
+def wait_until(condition, timeout: float = 10) -> None:
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, "condition not met in time"
+        time.sleep(0.05)
+
+
+def test_files_that_are_gone(client):
+    """Files the site no longer has don't fail a job that has others, and aren't tried
+    again: until the job is retried by hand."""
+    files = {"files": "a,b,c", "gone": "b"}
+    body = {"url": "https://a.b/g", "tool": "dummy", "paused": True, "options": files}
+    job = wait_listed(client, client.post("/api/jobs", json=body).json()[0]["id"])
+    client.post(f"/api/jobs/{job['id']}/resume")
+    done = wait_job(client, job["id"])
+    assert done["status"] == "completed", done
+    assert (done["listing"]["done"], done["listing"]["gone"]) == (2, 1)
+    assert done["stats"]["files_gone"] == 1
+    items = client.get(f"/api/jobs/{job['id']}/items").json()
+    assert [(i["done"], i["gone"]) for i in items] == [
+        (True, None),
+        (False, "404 Not Found"),
+        (True, None),
+    ]
+    # Choosing it doesn't re-open the job, and it can't be had now.
+    assert client.put(f"/api/jobs/{job['id']}/items", json={"selected": [1]}).json()["status"] == (
+        "completed"
+    )
+    # Retried by hand, it is tried again.
+    client.post(f"/api/jobs/{job['id']}/retry")
+    done = wait_job(client, job["id"])
+    assert (done["status"], done["listing"]["gone"]) == ("completed", 1)
+    log = client.get(f"/api/jobs/{job['id']}/log").text
+    assert log.count("=== attempt") == 2
+
+    # Without a listing as well: listed later, the picker knows.
+    job = add(client, "https://a.b/h", files="x,y", gone="x")
+    assert wait_job(client, job["id"])["stats"]["files_gone"] == 1
+    listed = client.post(f"/api/jobs/{job['id']}/list").json()
+    listed = wait_listed(client, listed["id"], looked_up=False)
+    gone = [i["gone"] for i in client.get(f"/api/jobs/{job['id']}/items").json()]
+    assert (listed["status"], gone) == ("completed", ["404 Not Found", None])
+    # All of a job's files gone: it fails.
+    job = add(client, "https://a.b/i", files="z", gone="z")
+    assert wait_job(client, job["id"])["status"] == "failed"
+
+
+def test_a_new_speed_limit_applies_from_the_next_file(client):
+    """A download that started without a limit starts over, through the relay, as it moves
+    on to its next file; one with a limit follows it as it goes."""
+    job = add(client, files="a,b,c", delay="0.4")
+    wait_until(lambda: client.get(f"/api/jobs/{job['id']}").json()["stats"].get("downloading"))
+    client.put("/api/settings", json={"speed_limit": "50M"})
+    assert wait_job(client, job["id"])["status"] == "completed"
+    log = client.get(f"/api/jobs/{job['id']}/log").text
+    assert (log.count("=== attempt"), log.count("· speed limited")) == (2, 1)
+
+
 def test_proxy_profiles_crud(client):
     res = client.post(
         "/api/proxies", json={"name": "Home SSH", "url": "socks5h://me:secret@host:1080"}
@@ -454,7 +559,7 @@ def test_proxy_profiles_crud(client):
         "url": "socks5h://me:••••@host:1080",
         "color": "blue",  # the first color not in use
         "icon": "shield-lock",
-        "speed_limit": None,
+        "max_active": None,
     }
     assert "secret" not in client.get("/api/proxies").text
     second = {"name": "VPS", "url": "http://p.lan:3128", "icon": "cloud"}
@@ -502,6 +607,8 @@ def test_settings_default_proxy(client):
     assert client.put("/api/settings", json={"default_proxy": "a"}).json() == {
         "default_proxy": "a",
         "speed_limit": None,
+        "max_active": 2,
+        "profile_max_active": {},
     }
 
 
