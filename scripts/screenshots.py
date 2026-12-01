@@ -346,7 +346,10 @@ def main() -> None:
                 return [j["progress"] or 0 for j in jobs if j["status"] == "running"]
 
             wait_for(lambda: len(progress()) == 2 and min(progress()) > 30)
+            page.click("#sort-btn")  # running ones first, then the waiting one, paused, ...
+            page.wait_for_selector("#jobs .job:first-child.status-running")
             page.evaluate("document.activeElement.blur()")
+            page.evaluate("document.querySelector('#urls').scrollTop = 0")  # from the first link
             page.mouse.move(1, 1)  # no hover effects
             # Crop to the content, so there is no empty band under it.
             height = page.evaluate("document.querySelector('main').getBoundingClientRect().bottom")

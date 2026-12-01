@@ -40,6 +40,7 @@ def test_jobs_name_their_site(settings, registry):
     db.executescript(  # as before schema 6, with a gallery-dl job titled by its folder's path
         """
         ALTER TABLE items DROP COLUMN gone;
+        ALTER TABLE jobs DROP COLUMN position;
         ALTER TABLE jobs DROP COLUMN agent;
         ALTER TABLE jobs DROP COLUMN site;
         UPDATE jobs SET tool = 'gallerydl', title = 'flickr/someone' WHERE url LIKE '%.org%';
@@ -448,6 +449,65 @@ def test_pause_all_holds_running_downloads(client):
     client.post("/api/queue/resume")
     wait_job(client, job["id"], until=("running",))
     client.post(f"/api/jobs/{job['id']}/cancel")
+
+
+def names(client) -> list[str]:
+    """The queue's jobs, top first, by the last part of their link."""
+    return [job["url"].rsplit("/", 1)[1] for job in client.get("/api/jobs").json()]
+
+
+def test_queue_order(client):
+    """New jobs go on top, paused or not, and in the order given; then they stay where they
+    are, whatever happens to them, until Sort: downloading, waiting, paused, failed,
+    cancelled, then completed jobs, each kind in the order it was in."""
+    wait_job(client, add(client, "https://a.b/done")["id"])
+    wait_job(client, add(client, "https://a.b/failed", fail="HTTP Error 404: Not Found")["id"])
+    client.put("/api/settings", json={"max_active": 1})
+    running = add(client, "https://a.b/running", steps="600", delay="0.05")
+    wait_job(client, running["id"], until=("running",))
+    add(client, "https://a.b/waiting", steps="600", delay="0.05")
+    cancelled = add(client, "https://a.b/cancelled")
+    client.post(f"/api/jobs/{cancelled['id']}/cancel")
+    body = {"urls": ["https://a.b/p1", "https://a.b/p2"], "tool": "dummy", "paused": True}
+    assert client.post("/api/jobs", json=body).status_code == 201
+    shown = ["p1", "p2", "cancelled", "waiting", "running", "failed", "done"]
+    assert names(client) == shown
+
+    positions = client.post("/api/jobs/sort").json()["positions"]
+    in_order = ["running", "waiting", "p1", "p2", "failed", "cancelled", "done"]
+    assert names(client) == in_order
+    assert sorted(positions.values()) == list(range(1, 8))
+    add(client, "https://a.b/new", steps="600", delay="0.05")
+    assert names(client) == ["new", *in_order]
+    client.post(f"/api/jobs/{running['id']}/cancel")
+    wait_job(client, running["id"])
+    assert names(client) == ["new", *in_order]  # finished, it stays where it was
+    for job in client.get("/api/jobs").json():
+        client.post(f"/api/jobs/{job['id']}/cancel")
+
+
+def test_queue_order_survives_restarts_and_upgrades(settings, registry):
+    with TestClient(create_app(settings, registry)) as c:
+        for name in ("a", "b"):
+            wait_job(c, add(c, f"https://a.b/{name}")["id"])
+        c.post("/api/jobs", json={"url": "https://a.b/c", "tool": "dummy", "paused": True})
+        c.post("/api/jobs", json={"url": "https://a.b/d", "tool": "dummy"})
+        assert names(c) == ["d", "c", "b", "a"]
+        wait_job(c, c.get("/api/jobs").json()[0]["id"])
+    with TestClient(create_app(settings, registry)) as c:
+        assert names(c) == ["d", "c", "b", "a"]
+    db = sqlite3.connect(settings.db_path)  # as before positions: jobs are shown as they were
+    db.executescript(
+        """
+        ALTER TABLE jobs DROP COLUMN position;
+        UPDATE jobs SET finished_at = '2026-11-30T00:00:0' || (instr('abd', substr(url, -1)))
+         WHERE status = 'completed';
+        PRAGMA user_version = 8;
+        """
+    )
+    db.close()
+    with TestClient(create_app(settings, registry)) as c:
+        assert names(c) == ["c", "d", "b", "a"]  # paused, then finished (newest first)
 
 
 def test_free_space(client, settings):

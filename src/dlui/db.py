@@ -111,6 +111,20 @@ MIGRATIONS: list[str] = [
     ALTER TABLE proxies DROP COLUMN speed_limit;
     ALTER TABLE items ADD COLUMN gone TEXT;
     """,
+    """
+    -- Where a job is shown in the queue, top first: new jobs go on top, and only sorting
+    -- moves them. Existing jobs keep the order they were shown in.
+    ALTER TABLE jobs ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+    UPDATE jobs SET position = (
+        SELECT n FROM (
+            SELECT id, row_number() OVER (ORDER BY
+                CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1
+                            WHEN 'paused' THEN 2 ELSE 3 END,
+                CASE WHEN status IN ('running', 'queued', 'paused') THEN created_at END,
+                finished_at DESC, created_at DESC) AS n
+            FROM jobs) AS shown
+        WHERE shown.id = jobs.id);
+    """,
 ]
 
 

@@ -314,6 +314,13 @@ async def clear_jobs(svc: Svc) -> dict[str, Any]:
     return {"removed": await svc.manager.clear()}
 
 
+@router.post("/jobs/sort")
+async def sort_jobs(svc: Svc) -> dict[str, Any]:
+    """Order the queue: downloading, waiting, paused, failed, cancelled, then completed jobs.
+    Otherwise jobs keep their place, and new ones go on top."""
+    return {"positions": await svc.manager.sort()}
+
+
 @router.get("/jobs/{job_id}")
 async def get_job(job_id: str, svc: Svc) -> dict[str, Any]:
     return svc.manager.job_api(await svc.manager.get_job(job_id), max_files=None)

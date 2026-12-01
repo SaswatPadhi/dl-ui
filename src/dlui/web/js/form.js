@@ -216,7 +216,6 @@ async function submit(ev, paused = false) {
     });
     toast(`${paused ? "Added" : "Queued"} ${plural(jobs.length, "download")}${paused ? ", paused" : ""}`, "success");
     $("#urls").value = "";
-    autosize();
     counts = {};
     invalid = 0;
     renderOptions();
@@ -230,20 +229,10 @@ async function submit(ev, paused = false) {
 
 // --- wiring ---------------------------------------------------------------------------
 
-/** Grow the URL box with its content (up to a limit), so pasted links stay visible. */
-function autosize() {
-  const box = $("#urls");
-  box.style.height = "auto";
-  box.style.height = `${Math.min(box.scrollHeight + 2, 280)}px`;
-}
-
 if (/Mac|iPhone|iPad/.test(navigator.platform)) $(".kbd-hint").textContent = "⌘ Enter";
 $("#add-form").addEventListener("submit", submit);
 $("#paused-btn").addEventListener("click", (ev) => submit(ev, true));
-$("#urls").addEventListener("input", () => {
-  autosize();
-  detect();
-});
+$("#urls").addEventListener("input", detect);
 $("#urls").addEventListener("keydown", (ev) => {
   if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) submit(ev);
 });
@@ -286,7 +275,7 @@ if (window.isSecureContext && navigator.clipboard?.readText) {
       if (!text) return;
       const box = $("#urls");
       box.value = box.value.trim() ? `${box.value.trim()}\n${text}` : text;
-      autosize();
+      box.scrollTop = box.scrollHeight; // the links just pasted
       detect();
     } catch (e) {
       toast(`Couldn't read the clipboard: ${e.message}`, "secondary");

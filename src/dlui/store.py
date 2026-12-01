@@ -58,6 +58,7 @@ class Job:
     created_at: str = field(default_factory=now)
     started_at: str | None = None
     finished_at: str | None = None
+    position: int = 0  # in the queue, top first; the JobManager keeps it (never save_job)
 
     @classmethod
     def from_row(cls, row: Any) -> Job:
@@ -95,7 +96,7 @@ class Store:
 
     async def save_job(self, job: Job) -> None:
         data = _encode(job)
-        sets = ", ".join(f"{k} = :{k}" for k in data if k != "id")
+        sets = ", ".join(f"{k} = :{k}" for k in data if k not in ("id", "position"))
         await self.db.execute(f"UPDATE jobs SET {sets} WHERE id = :id", data)
 
     async def set_title(self, job_id: str, title: str) -> None:
@@ -114,17 +115,14 @@ class Store:
         return Job.from_row(row) if row else None
 
     async def list_jobs(self) -> list[Job]:
-        """Running, queued and paused jobs (oldest first), then finished ones (newest first)."""
-        rows = await self.db.fetchall(
-            """
-            SELECT * FROM jobs ORDER BY
-              CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1
-                          WHEN 'paused' THEN 2 ELSE 3 END,
-              CASE WHEN status IN ('running', 'queued', 'paused') THEN created_at END,
-              finished_at DESC, created_at DESC
-            """
-        )
+        """In the queue's order, top first."""
+        rows = await self.db.fetchall("SELECT * FROM jobs ORDER BY position, created_at DESC")
         return [Job.from_row(r) for r in rows]
+
+    async def set_positions(self, positions: dict[str, int]) -> None:
+        await self.db.conn.executemany(
+            "UPDATE jobs SET position = ? WHERE id = ?", [(n, i) for i, n in positions.items()]
+        )
 
     async def claim_next(self, full: Collection[str] = ()) -> Job | None:
         """Atomically mark the next due queued job as running and return it, skipping the

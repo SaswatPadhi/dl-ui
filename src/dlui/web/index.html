@@ -42,12 +42,12 @@
   <div id="app-view" class="d-none">
   <nav class="navbar border-bottom bg-body-tertiary py-1">
     <div class="container-xxl gap-2 flex-nowrap">
-      <span class="navbar-brand fw-semibold d-flex align-items-center gap-2 me-0 me-sm-auto">
+      <span class="navbar-brand fw-semibold d-flex align-items-center gap-2 me-auto">
         <img src="icon.svg" width="28" height="28" alt="dl-ui"> <span class="d-none d-sm-inline">dl-ui</span>
         <span id="conn" class="conn-dot" title="Connecting…"></span>
       </span>
-      <!-- The speed limit and downloads at once: after the brand on a phone (with the room of its name), beside Settings otherwise. -->
-      <label class="speed-bar me-auto me-sm-0" title="Speed limit for all downloads">
+      <!-- The speed limit and downloads at once, beside Settings -->
+      <label class="speed-bar" title="Speed limit for all downloads">
         <i class="bi bi-speedometer2" aria-hidden="true"></i>
         <input id="speed-range" class="form-range" type="range" min="0" step="1" aria-label="Speed limit for all downloads">
         <output id="speed-value" for="speed-range"></output>
@@ -107,15 +107,18 @@
       </section>
 
       <section class="col-lg-7">
-        <div class="d-flex flex-wrap align-items-center column-gap-3 row-gap-2 mb-2">
+        <!-- On a phone the buttons' labels are shorter, so that they fit beside the title -->
+        <div class="d-flex flex-wrap align-items-center justify-content-between row-gap-2 mb-2">
           <h2 class="h5 mb-0">Queue</h2>
-          <div class="small text-body-secondary order-last order-md-0">
-            <div id="queue-counts"></div>
-            <div id="queue-totals"></div>
-          </div>
-          <div class="ms-auto d-flex gap-2">
+          <div class="d-flex gap-2">
+            <button id="sort-btn" class="btn btn-sm btn-outline-secondary" type="button"
+              title="Downloading first, then waiting, paused, failed, cancelled and completed"><i class="bi bi-sort-down"></i> Sort</button>
             <button id="pause-btn" class="btn btn-sm btn-outline-secondary" type="button"></button>
-            <button id="clear-btn" class="btn btn-sm btn-outline-secondary" type="button" title="Remove completed and cancelled jobs"><i class="bi bi-check2-all"></i> Clear done</button>
+            <button id="clear-btn" class="btn btn-sm btn-outline-secondary" type="button" title="Remove completed and cancelled jobs"><i class="bi bi-check2-all"></i> Clear<span class="d-none d-sm-inline"> done</span></button>
+          </div>
+          <div class="queue-info w-100 small text-body-secondary">
+            <div id="queue-counts" class="text-truncate"></div>
+            <div id="queue-totals" class="text-truncate"></div>
           </div>
         </div>
         <div id="paused-banner" class="alert alert-warning py-2 small d-none" role="status"></div>

@@ -57,6 +57,8 @@ FINISHED = (COMPLETED, FAILED, CANCELLED)
 MIN_CONFIG_FREE = 50 * 1024**2  # bytes free in /config (database, logs) to start jobs
 MAX_ACTIVE = 2  # downloads at once, unless set otherwise
 STORAGE_CHECK_INTERVAL = 30.0  # seconds between checks of a queue paused for storage
+# Sorting the queue: downloading jobs first, then waiting, paused, failed, cancelled, completed
+SORT_ORDER = ("running", QUEUED, PAUSED, FAILED, CANCELLED, COMPLETED)
 SPACE_INTERVAL = 5.0  # seconds between checks of the free space shown
 
 
@@ -104,6 +106,7 @@ class JobManager:
         self._running: set[asyncio.Task] = set()  # one per running job
         self._space: asyncio.Task | None = None  # reports the free space
         self._turn = 0  # where round-robin proxies carry on
+        self.positions: dict[str, int] = {}  # where each job is in the queue, top first
         self.relay = Relay()  # keeps the speed limits
         self._shared = Bucket()  # what the downloads under the overall limit share
         self._listings: dict[str, asyncio.Task] = {}  # by job: listing, then lookup
@@ -118,6 +121,7 @@ class JobManager:
     # --- lifecycle ----------------------------------------------------------
 
     async def start(self) -> None:
+        self.positions = {job.id: job.position for job in await self.store.list_jobs()}
         await self._remove_orphans()
         if requeued := await self.store.requeue_interrupted():
             log.info("re-queued %d interrupted job(s)", requeued)
@@ -265,6 +269,7 @@ class JobManager:
 
     def job_api(self, job: Job, max_files: int | None = 20) -> dict[str, Any]:
         data = job.to_api(self.settings.download_dir, max_files=max_files)
+        data["position"] = self.positions.get(job.id, job.position)  # copies may be older
         if job.id in self._looking_up:
             data["listing"] = {**data["listing"], "looking_up": True}
         return data
@@ -329,7 +334,9 @@ class JobManager:
         jobs = [job for job in jobs if (job.url, job.tool) not in busy]
         if not jobs:
             raise JobError("Already in the queue")
-        for job in jobs:
+        top = min(self.positions.values(), default=1)
+        for n, job in enumerate(jobs):  # on top, in the order given
+            job.position = self.positions[job.id] = top - len(jobs) + n
             await self.store.add_job(job)
             if job.status == PAUSED:
                 self._list(job)
@@ -531,6 +538,16 @@ class JobManager:
             self._forget(job_id)
         return removed
 
+    async def sort(self) -> dict[str, int]:
+        """Order the queue by SORT_ORDER, keeping the order jobs of a kind were in. Nothing
+        else moves a job: new ones go on top."""
+        jobs = sorted(await self.list_jobs(), key=lambda job: SORT_ORDER.index(job.status))
+        order = {job.id: n for n, job in enumerate(jobs, start=1)}
+        await self.store.set_positions(order)
+        self.positions.update(order)
+        self.bus.publish("order", {"positions": order})
+        return order
+
     async def _remove_orphans(self) -> None:
         """Delete logs and scratch dirs left behind by jobs that no longer exist."""
         known = {job.id for job in await self.store.list_jobs()}
@@ -544,6 +561,7 @@ class JobManager:
         with contextlib.suppress(OSError):
             (self.settings.logs_dir / f"{job_id}.log").unlink()
         shutil.rmtree(self.settings.jobs_dir / job_id, ignore_errors=True)
+        self.positions.pop(job_id, None)
         self.bus.publish("job_removed", {"id": job_id})
 
     # --- workers ---------------------------------------------------------------
@@ -985,7 +1003,7 @@ class JobManager:
                 raise
             errors = redact(err.decode("utf-8", "replace")).strip()
             log_file.write(f"{errors}\n=== exit code {proc.returncode}\n" if errors else "")
-        if proc.returncode and not out.strip():
+        if proc.returncode and out.strip() in (b"", b"null"):  # yt-dlp's -J: null, when it fails
             last = errors.splitlines()[-1] if errors else f"exit code {proc.returncode}"
             raise UserError(f"Couldn't list the files: {last.removeprefix('ERROR: ')}")
         return out.decode("utf-8", "replace")

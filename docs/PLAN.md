@@ -258,7 +258,7 @@ A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `htt
 
 | Table | Contents |
 |---|---|
-| `jobs` | URL, site, requested and resolved tool, options (JSON), proxy profile, cookies file, browser (`agent`), status, title, progress, stats (JSON: bytes, speed, ETA, files, playlist item, stage), files (JSON), error, exit code, attempts, `retry_at`, listing (JSON: state and counts), timestamps |
+| `jobs` | URL, site, requested and resolved tool, options (JSON), proxy profile, cookies file, browser (`agent`), status, place in the queue (`position`), title, progress, stats (JSON: bytes, speed, ETA, files, playlist item, stage), files (JSON), error, exit code, attempts, `retry_at`, listing (JSON: state and counts), timestamps |
 | `proxies` | id, unique name, URL, color, icon, timestamps |
 | `items` | a job's listed files: index, key, name, size, duration, date, file and picture URLs, tool data (JSON), chosen, done, gone (why) |
 | `settings` | key/value: `default_proxy`, `speed_limit` (bytes/s), `max_active`, `profile_max_active` (JSON: per profile), `paused` |
@@ -272,7 +272,7 @@ A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `htt
 
 ## 10. Queue and runner
 
-- **Concurrency:** a dispatcher starts queued jobs as slots free up: at most `max_active` at once (2 to begin with), and on each profile at most its own number, where set. Jobs of a full profile wait while later ones go ahead. Jobs are claimed atomically (`UPDATE … RETURNING`); new and finished jobs and changed settings wake the dispatcher, and there is no polling. The overall number is set in the navbar and each profile's in Settings; changes apply at once, and running jobs carry on either way.
+- **Concurrency:** a dispatcher starts queued jobs as slots free up: at most `max_active` at once (2 to begin with), and on each profile at most its own number, where set. Waiting jobs start oldest first, wherever they are shown; jobs of a full profile wait while later ones go ahead. Jobs are claimed atomically (`UPDATE … RETURNING`); new and finished jobs and changed settings wake the dispatcher, and there is no polling. The overall number is set in the navbar and each profile's in Settings; changes apply at once, and running jobs carry on either way.
 - **Runner:**
   - Starts the tool with `asyncio.create_subprocess_exec(..., start_new_session=True)`, in an environment whose proxy variables are its profile's, with dl-ui's FFmpeg first in its PATH (§6), and with unbuffered UTF-8 output.
   - Reads stdout and stderr concurrently, splitting on `\n` and `\r`. Each line goes to the plugin's parser and, unless it is progress noise, to the job log (with credentials redacted).
@@ -335,11 +335,12 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 | `POST /jobs/{id}/items/{index}/now` | a running job downloads this file next |
 | `GET /jobs/{id}/items/{index}/thumb` | a listed file's picture (WebP); `?v=` from the item's `thumb` makes it cacheable |
 | `DELETE /jobs/{id}`, `POST /jobs/clear` | remove one job, or all completed and cancelled ones |
+| `POST /jobs/sort` | order the queue: downloading, waiting, paused, failed, cancelled, then completed jobs |
 | `POST /queue/pause`, `POST /queue/resume` | Pause All (running jobs go back in line, to carry on) and Resume All |
 | `GET/POST /proxies`, `PUT/DELETE /proxies/{id}` | proxy profiles (passwords masked), with their `max_active`; neither the default nor one in use can be deleted |
 | `POST /proxies/test` | status, latency, exit IP and location through a saved or unsaved profile |
 | `PUT /settings` | `default_proxy`, `speed_limit` (e.g. `"5M"`; `""`: none), `max_active`, `profile_max_active` (`{"direct": 1}`; `null`: none) |
-| `GET /events` | Server-Sent Events: a `state` snapshot first, then `job`, `job_removed`, `queue` and `proxies` |
+| `GET /events` | Server-Sent Events: a `state` snapshot first, then `job`, `job_removed`, `order` (after sorting), `queue` and `proxies` |
 
 ---
 
@@ -348,15 +349,15 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 - **Assets:** static files with no build step, using Bootstrap 5.3.9 and Bootstrap Icons, and Swagger UI 5.36.0 for the API docs (`docs.html`), all vendored: pages load nothing from other sites (§13).
 - **Layout:** two columns on desktop (form and queue), stacked on a phone.
 - **Icons beside text** have their middle on the middle of its capitals and digits (.35em above the baseline in the system fonts of Apple, Windows and Android), and so do dropdown arrows. They are lowered by whole pixels, as browsers place text on whole pixels: otherwise they sat a pixel off wherever a line fell between pixels.
-- **Navbar:** the speed limit as a slider (100 KB/s to no limit, in steps of 1, 2, 3 and 5, applied when let go) and downloads at once as a dropdown, right before the settings button; on a phone, right after the connection dot, filling the room of the name.
+- **Navbar:** the speed limit as a slider (100 KB/s to no limit, in steps of 1, 2, 3 and 5, applied when let go) and downloads at once as a dropdown, right before the settings button, on a phone too (with a shorter slider).
 - **Add form:** no labels on lines of their own; the controls say what they are.
-  - A URL box in a 14 px fixed-width font that grows with its content (its lines stop short of the paste button), with the tool picker stacked in a column beside it.
+  - A URL box in a 14 px fixed-width font, as tall as the tool picker stacked in a column beside it, that scrolls rather than grows (its lines stop short of the paste button).
   - The proxy picker (with the profile's colored icon: Direct, the profiles, then the round-robin choices, with lines between them), "with" and the browser picker (*Default user agent*, nine browsers, then *Random user agent*) on one line. On a phone, each fills a line, with "with" centered between them.
   - A cookies picker (*No cookies*, or a file) when cookie files exist.
   - Once links are pasted, the options of the tools they go to, each with its link count and its label inside the box (*Quality* 1080p); **More** shows advanced ones. Lines that aren't links are pointed out.
   - **Queue**, and **Add paused** next to it (yellow).
-- **Queue:** one list, ordered running, queued, then finished (newest first).
-  - The header: the title, the counts by status, the free space in `/downloads` and, while jobs run, their overall speed, then **Pause All** and **Clear done**. On a phone the buttons share the title's row.
+- **Queue:** one list. New jobs go on top, paused ones too (several links in the order given), and jobs stay where they are, whatever happens to them, until **Sort** orders them: downloading, waiting, paused, failed, cancelled, then completed jobs, each kind in the order it was in. The server keeps the order (`position`, smallest on top), so every device shows the same.
+  - The header: the title with **Sort**, **Pause All** and **Clear done** (*Pause* and *Clear* on a phone, to fit), then on lines of their own that stay put: the counts by status, and the free space in `/downloads` with, while jobs run, their overall speed.
   - Each card shows its status icon (centered on the card), the title (the link, until one is known; not a link itself) and the tool badge; below them, the site as a neutral chip, the profile badge, the download's own speed limit if it has one, and the actions; then progress, speed, ETA, file counts (also of unavailable files), errors, and when a failed job will be retried. On a phone these stats take a line of their own, under the actions. Values never break across lines ("8.8 MB/s"). Jobs held by **Pause All** show how far they got. The file picker shows the site chip before its title, and the log after it.
   - Actions are always visible: pause, resume, choose files, cancel, retry (with another tool or proxy), remove, and the log, always last. Buttons are full size on a phone.
 - **Choosing files:** a dialog with the job's files as a list (checkboxes, durations, sizes and dates) or a grid of pictures (tap to choose), sorted as listed or by name, size, date or length; view and order are remembered per browser. A name filter, All and None, and the chosen count and size. Sizes fill in while they are looked up, and for a running job, downloaded files and the one it is on as it goes; ⚡ or a double-click downloads a file now. **Save**, or **Save and download** for a paused or finished job, applies the choice. The title links to the job's page. The action is on every job: a job without a listing is listed, and a finished one shows what it has, re-opening only if more files are chosen. Grid pictures are shown whole and centered. Unavailable files are grayed out, with why, and can't be chosen. **Show completed** and **Show unavailable**, beside the buttons (above them on a phone), hide downloaded and unavailable files; they are remembered per browser, for every job. The file a running job is on has a bar of how far it is: in the list after its date, in the grid under its picture.

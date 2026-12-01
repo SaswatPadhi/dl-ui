@@ -14,7 +14,7 @@
 /* Only while sticky: on narrow screens .card is position: relative, and top would push it onto the queue. */
 @media (min-width: 992px) { .add-card { top: 1rem; z-index: 10; } }
 
-.urls { resize: vertical; font-size: .875rem; } /* at least as tall as the tool column (flex) */
+.urls { resize: vertical; font-size: .875rem; } /* as tall as the tool column (flex); scrolls */
 #detected:empty, #tool-options:empty { display: none; }
 .paste-btn { position: absolute; top: .15rem; right: .25rem; }
 .urls:has(~ .paste-btn:not(.d-none)) { padding-right: 1.9rem; } /* lines wrap before it */
@@ -55,18 +55,20 @@
 
 .conn-dot { width: .5rem; height: .5rem; border-radius: 50%; background: var(--bs-secondary); display: inline-block; }
 
-/* The overall speed limit: as tall as the buttons beside it; on a phone, the room between the brand and them. */
+/* The overall speed limit: beside the buttons and as tall as they are; on a phone, with a shorter
+   slider, which gets shorter still if there isn't room. */
 .speed-bar { display: flex; align-items: center; gap: .45rem; min-width: 0; height: calc(1.5em + .5rem + 2px); padding: 0 .6rem;
   border: var(--bs-border-width) solid var(--bs-border-color); border-radius: var(--bs-border-radius-sm);
   font-size: .8rem; color: var(--bs-secondary-color); cursor: pointer; }
-.speed-bar .form-range { width: 8rem; height: 1rem; }
+.speed-bar .form-range { width: 8rem; height: 1rem; flex: 0 1 auto; min-width: 0; }
 .speed-bar output { min-width: 3.7rem; color: var(--bs-body-color); font-variant-numeric: tabular-nums; white-space: nowrap; }
-@media (max-width: 575.98px) {
-  .speed-bar { flex: 1 1 auto; max-width: 17rem; }
-  .speed-bar .form-range { width: auto; flex: 1 1 0; min-width: 0; }
-}
+@media (max-width: 575.98px) { .speed-bar .form-range { width: 4.5rem; } }
 .conn-dot.ok { background: var(--bs-success); }
 .conn-dot.bad { background: var(--bs-danger); }
+
+/* Under the queue's title and buttons, at any width: the counts, then the free space (and while
+   downloads run, their speed), each on one line that stays, so that nothing below moves. */
+.queue-info > div { min-height: 1.5em; }
 
 /* A job: its status icon, centered on the card, beside the title and the body. */
 .job { display: grid; grid-template-columns: 1.1rem minmax(0, 1fr); column-gap: .5rem; padding: .45rem .6rem; }

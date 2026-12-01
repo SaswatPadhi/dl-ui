@@ -30,6 +30,13 @@ const HANDLERS = {
     state.jobs.delete(id);
     emit("jobs");
   },
+  order({ positions }) {
+    for (const [id, position] of Object.entries(positions)) {
+      const job = state.jobs.get(id);
+      if (job) job.position = position;
+    }
+    emit("order");
+  },
   queue(queue) {
     state.queue = queue;
     emit("queue");

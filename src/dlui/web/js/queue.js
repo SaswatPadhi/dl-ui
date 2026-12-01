@@ -178,7 +178,8 @@ function renderTotals() {
 function renderQueueState() {
   const q = state.queue;
   const btn = $("#pause-btn");
-  btn.innerHTML = q.paused ? `<i class="bi bi-play-fill"></i> Resume All` : `<i class="bi bi-pause-fill"></i> Pause All`;
+  const all = '<span class="d-none d-sm-inline"> All</span>'; // too long for a phone
+  btn.innerHTML = q.paused ? `<i class="bi bi-play-fill"></i> Resume${all}` : `<i class="bi bi-pause-fill"></i> Pause${all}`;
   btn.className = `btn btn-sm ${q.paused ? "btn-warning" : "btn-outline-secondary"}`;
   btn.title = q.paused
     ? "Carry on with the queue, and the downloads it held where they left off"
@@ -234,6 +235,10 @@ $("#clear-btn").addEventListener("click", () => {
   api("/jobs/clear", { method: "POST" }).catch((e) => toast(e.message));
 });
 
+$("#sort-btn").addEventListener("click", () => {
+  api("/jobs/sort", { method: "POST" }).catch((e) => toast(e.message));
+});
+
 on("jobs", () => {
   for (const el of nodes.values()) el.remove();
   nodes.clear();
@@ -241,9 +246,11 @@ on("jobs", () => {
 });
 on("job", ({ job, prev }) => {
   render(job);
-  if (!prev || prev.status !== job.status) reorder();
+  if (!prev) reorder(); // a new job: on top
+  else if (prev.status !== job.status) renderHeader(); // it stays where it is
   else renderTotals(); // its speed
 });
+on("order", reorder);
 on("queue", () => {
   renderQueueState();
   renderTotals(); // the free space

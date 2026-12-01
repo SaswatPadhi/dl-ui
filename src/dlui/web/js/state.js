@@ -15,7 +15,7 @@ export const state = {
 
 const listeners = new Map(); // topic -> Set(fn)
 
-/** Subscribe to "jobs" | "job" | "queue" | "proxies" | "tools" | "auth". */
+/** Subscribe to "jobs" | "job" | "order" | "queue" | "proxies" | "tools" | "auth". */
 export function on(topic, fn) {
   if (!listeners.has(topic)) listeners.set(topic, new Set());
   listeners.get(topic).add(fn);
@@ -54,14 +54,6 @@ export const toolBadge = (id, text = toolName(id)) =>
   `<span class="badge rounded-pill tool tool-${esc(id)}">${esc(text)}</span>`;
 
 export const ACTIVE = new Set(["queued", "running"]);
-const RANK = { running: 0, queued: 1, paused: 2 };
 
-/** Running, queued and paused jobs (oldest first), then finished ones (newest first). */
-export function sortedJobs() {
-  return [...state.jobs.values()].sort((a, b) => {
-    const ra = RANK[a.status] ?? 3, rb = RANK[b.status] ?? 3;
-    if (ra !== rb) return ra - rb;
-    if (ra < 3) return a.created_at.localeCompare(b.created_at);
-    return (b.finished_at || b.created_at).localeCompare(a.finished_at || a.created_at);
-  });
-}
+/** Jobs in the queue's order, top first: new ones go on top, and only sorting moves them. */
+export const sortedJobs = () => [...state.jobs.values()].sort((a, b) => a.position - b.position);

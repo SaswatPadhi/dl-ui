@@ -83,7 +83,8 @@ class Listless(Dummy):
 
     async def list_items(self, url, options, ctx, run):  # type: ignore[no-untyped-def]
         if options["files"] == "fail":
-            await run([sys.executable, "-c", "import sys; sys.exit('ERROR: Unable to list it')"])
+            script = "import sys; print('null'); sys.exit('ERROR: Unable to list it')"  # as yt-dlp
+            await run([sys.executable, "-c", script])
         return []
 
 
