@@ -6,10 +6,13 @@ import concurrent.futures
 import io
 import json
 import os
+import re
 import shutil
 import sqlite3
 import sys
 import time
+from html.parser import HTMLParser
+from urllib.parse import urljoin
 
 import httpx2
 import pytest
@@ -691,6 +694,52 @@ def test_host_guard():
 def test_other_sites_never_learn_where_dl_ui_is(client):
     for path in ("/", "/api/state", "/docs"):
         assert client.get(path).headers["referrer-policy"] == "same-origin", path
+
+
+class _Loads(HTMLParser):
+    """What a page loads (scripts, style sheets, pictures, icons), and its inline scripts."""
+
+    def __init__(self, text: str) -> None:
+        super().__init__()
+        self.base, self.urls, self.inline, self._script = "/", [], 0, False
+        self.feed(text)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        a = dict(attrs)
+        if tag == "base":
+            self.base = a["href"] or "/"
+        elif url := a.get("href" if tag == "link" else "src"):
+            self.urls.append(url)
+        self._script = tag == "script" and "src" not in a
+
+    def handle_data(self, data: str) -> None:
+        if self._script and data.strip():
+            self.inline += 1
+
+
+@pytest.mark.parametrize("prefix", ["", "/dl-ui"])
+def test_pages_load_only_dl_uis_own_files(settings, registry, prefix):
+    """The UI and the API docs need no other site: every script, style sheet, font and
+    picture is dl-ui's own, and browsers are told to load nothing else."""
+    settings.base_path = prefix
+    with TestClient(create_app(settings, registry)) as c:
+        for page in ("/", "/docs"):
+            res = c.get(prefix + page)
+            policy = res.headers["content-security-policy"]
+            assert policy.startswith("default-src 'self';") and not re.search(r"//|\*", policy)
+            loads = _Loads(res.text)
+            assert loads.base == f"{prefix}/" and loads.inline == 0, page  # the policy bans them
+            urls = [urljoin(loads.base, url) for url in loads.urls]
+            assert len(urls) >= 3 and all(url.startswith(loads.base) for url in urls), urls
+            for url in urls:
+                file = c.get(url)
+                assert file.status_code == 200, url
+                if url.endswith(".css"):  # and what it loads: fonts, pictures
+                    assert "@import" not in file.text, url
+                    for ref in re.findall(r"""url\(\s*['"]?([^'")]+)""", file.text):
+                        if not ref.startswith("data:"):
+                            assert urljoin(url, ref).startswith(loads.base), ref
+                            assert c.get(urljoin(url, ref)).status_code == 200, ref
 
 
 def test_request_guards(client):

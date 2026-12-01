@@ -41,6 +41,9 @@ SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 # need a session cookie or an API token.
 PUBLIC_API = {"/api/health", "/api/auth/status", "/api/auth/login", "/api/auth/logout"}
 PROTECTED_PREFIXES = ("/api/", "/docs", "/openapi.json")
+# Pages load only what dl-ui serves (and what they make themselves): no other site is
+# asked for anything, whatever a script might try. Styles inline, for set widths.
+CSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'"
 
 
 def host_allowed(host_header: str, allowed: list[str]) -> bool:
@@ -118,7 +121,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
     settings = settings or get_settings()
     registry = registry or default_registry()
     background: set[asyncio.Task] = set()
-    index_html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+    pages = {name: (WEB_DIR / f"{name}.html").read_text("utf-8") for name in ("index", "docs")}
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -156,7 +159,10 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
             await db.close()
             lock.close()
 
-    app = FastAPI(title="dl-ui", version=__version__, lifespan=lifespan, redoc_url=None)
+    # The API docs are docs.html, which uses dl-ui's own copy of Swagger UI.
+    app = FastAPI(
+        title="dl-ui", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None
+    )
     app.state.settings = settings
     # Created here so a missing password stops startup before anything runs.
     auth = Authenticator(settings)
@@ -193,23 +199,31 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
             request.state.principal = principal
 
         response: Response = await call_next(request)
-        # Links to other sites (a job's page, the docs' scripts) don't tell them where
-        # dl-ui is. Not "no-referrer": browsers would then send "Origin: null" here.
+        # Links to other sites (a job's page, say) don't tell them where dl-ui is.
+        # Not "no-referrer": browsers would then send "Origin: null" here.
         response.headers.setdefault("Referrer-Policy", "same-origin")
         if not path.startswith("/api/"):
             # Revalidate UI files on every load, so upgrades take effect at once.
             response.headers.setdefault("Cache-Control", "no-cache")
+            response.headers.setdefault("Content-Security-Policy", CSP)
         return response
 
     app.include_router(router)
 
+    def page(name: str, request: Request) -> HTMLResponse:
+        # A <base href> makes every relative URL in a page (scripts, API calls, the
+        # event stream) resolve under the base path behind a reverse proxy.
+        base = html.escape(request.scope.get("root_path", "").rstrip("/") + "/", quote=True)
+        return HTMLResponse(pages[name].replace('<base href="/">', f'<base href="{base}">', 1))
+
     @app.get("/", include_in_schema=False)
     @app.get("/index.html", include_in_schema=False)
     async def index(request: Request) -> HTMLResponse:
-        # A <base href> makes every relative URL in the UI (scripts, API calls,
-        # the event stream) resolve under the base path behind a reverse proxy.
-        base = html.escape(request.scope.get("root_path", "").rstrip("/") + "/", quote=True)
-        return HTMLResponse(index_html.replace('<base href="/">', f'<base href="{base}">', 1))
+        return page("index", request)
+
+    @app.get("/docs", include_in_schema=False)
+    async def docs(request: Request) -> HTMLResponse:
+        return page("docs", request)
 
     app.mount("/", StaticFiles(directory=WEB_DIR), name="web")
     if settings.base_path:

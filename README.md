@@ -33,6 +33,7 @@ A small, self-hosted web UI that queues downloads for [yt-dlp], [gallery-dl] and
 - **Secure by default.**
   - Sign-in for the web UI and revocable API tokens for scripts.
   - Protection against cross-site requests.
+  - The web UI and the API docs load nothing from other sites.
   - Runs unprivileged.
 - **Extensible.** A downloader is a single Python class, and its option specs drive both validation and the UI.
 

@@ -70,7 +70,7 @@ def test_session_cookie_is_scoped_to_the_prefix(client):
 
 def test_api_docs_point_at_the_prefix(client):
     client.post("/dl-ui/api/auth/login", json={"username": "admin", "password": "pw"})
-    assert "/dl-ui/openapi.json" in client.get("/dl-ui/docs").text
+    assert '<base href="/dl-ui/">' in client.get("/dl-ui/docs").text  # for openapi.json too
     assert client.get("/dl-ui/openapi.json").json()["servers"] == [{"url": "/dl-ui"}]
 
 

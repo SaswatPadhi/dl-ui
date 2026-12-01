@@ -103,6 +103,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] The file picker shows how far the current file is
 - [x] The navbar holds the speed limit and downloads at once; theme and signing out live in Settings
 - [x] No leaks between profiles, tested end to end: every request through its own profile (FFmpeg's too), caches and cookies kept per profile, never Direct by mistake
+- [x] Pages load nothing from other sites: Swagger UI vendored for the API docs, and a Content-Security-Policy that says so
 
 ## Ideas
 
@@ -157,4 +158,5 @@ Nothing here is committed to yet.
 - **2026-11-30 · Gone files.** A file that a gallery or playlist no longer has fails on its own, without failing the rest, and isn't tried again: told by what the tools report for it (404 or 410, a site's placeholder, a removed or private video). A retry by hand tries again, since some of these are only for a while.
 - **2026-11-30 · Finished jobs.** Their cards no longer show where the files went: that line made them taller than the other cards and set their buttons off-center. The log says where each file went, and the file picker lists a playlist's or gallery's files.
 - **2026-12-01 · No leaks between profiles.** Everything a job sends goes through its own profile, as a matter of tests: each profile's jobs use a host of their own that every test proxy can reach, so a request that goes the wrong way succeeds and shows; a hook in the Python tools shows they never resolve hosts themselves. The tools' caches and cookies are kept per profile, since what a site hands out (a guest token, a visitor cookie) ties together whatever shows it. Never Direct by mistake: neither the default profile nor one in use can be deleted, and a job whose profile is gone fails. FFmpeg, which yt-dlp hands live streams, goes around any proxy but an `http://` one; through others it is stopped, and the download fails rather than leak.
+- **2026-12-01 · Fully local pages.** The API docs use dl-ui's own copy of Swagger UI, not FastAPI's default from a CDN, so they work offline and tell no other site about dl-ui. A Content-Security-Policy (`default-src 'self'`) has browsers refuse anything else, whatever a script tries; pages have no inline scripts, so it needs no exceptions for them.
 - **2026-11-30 · Releases.** Versions start at 1.0. As for the other padhi-homelab images, `main` publishes `testing` and a tag `vX.Y` publishes `X.Y` and `latest`, on GHCR and Docker Hub. Releases are rebuilt daily when yt-dlp or gallery-dl change, so `latest` never falls behind the sites.

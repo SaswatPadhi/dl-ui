@@ -316,7 +316,7 @@ A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `htt
 
 ## 11. HTTP API
 
-Everything is under `/api`, JSON in and out. Interactive documentation is at `/docs` (signed in).
+Everything is under `/api`, JSON in and out. Interactive documentation is at `/docs` (signed in): Swagger UI, from dl-ui's own copy (§12).
 
 | Endpoint | Purpose |
 |---|---|
@@ -345,7 +345,7 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 
 ## 12. Frontend
 
-- **Assets:** static files with no build step, using Bootstrap 5.3.9 and Bootstrap Icons, vendored (no CDN).
+- **Assets:** static files with no build step, using Bootstrap 5.3.9 and Bootstrap Icons, and Swagger UI 5.36.0 for the API docs (`docs.html`), all vendored: pages load nothing from other sites (§13).
 - **Layout:** two columns on desktop (form and queue), stacked on a phone.
 - **Navbar:** the speed limit as a slider (100 KB/s to no limit, in steps of 1, 2, 3 and 5, applied when let go) and downloads at once as a dropdown, right before the settings button; on a phone, right after the connection dot, filling the room of the name.
 - **Add form:** no labels on lines of their own; the controls say what they are.
@@ -376,7 +376,8 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 5. **Path safety:** file names and other free-text options cannot escape `/downloads`.
 6. **curl is limited to HTTP(S)**, including redirects, and so are the pictures of listed files, whatever a site says they are.
 7. **Least privilege:** the app runs as `DOCKER_UID:DOCKER_GID`, and `/config` is mode 0700 because cookies and proxy credentials are secrets.
-8. **Referrer policy `same-origin`:** links to other sites (a job's page, the API docs' scripts) don't tell them where dl-ui is. Not `no-referrer`, with which browsers send `Origin: null` on dl-ui's own requests.
+8. **Referrer policy `same-origin`:** links to other sites (a job's page) don't tell them where dl-ui is. Not `no-referrer`, with which browsers send `Origin: null` on dl-ui's own requests.
+9. **Content-Security-Policy** `default-src 'self'` (pictures also from `data:` and `blob:`, and styles inline): pages load only what dl-ui serves, so no other site is asked for anything, whatever a script might try. Pages have no inline scripts, so the policy needs no exceptions for them.
 
 ---
 
@@ -428,8 +429,8 @@ dl-ui/
 │   ├── thumbs.py        pictures of listed files
 │   ├── downloaders/     base, registry, matchers,
 │   │                    ytdlp, gallerydl, curl
-│   └── web/             index.html, js/, css/,
-│                        vendor/
+│   └── web/             index.html, docs.html, js/,
+│                        css/, vendor/
 ├── tests/               unit, API, integration,
 │                        resilience, leaks
 ├── scripts/             screenshots.py
@@ -445,7 +446,7 @@ dl-ui/
 ## 16. Testing
 
 - **Unit:** option validation, proxy URL handling, geo-IP replies, each tool's command line (including proxy and Direct), output parsers fed with real captured lines, how far each tool is with its file, permanent-error classification, automatic tool selection.
-- **API:** jobs, automatic retries, queue control, downloads at once (overall and per profile, changed while jobs run), files that are gone, a speed limit set mid-download, proxy profiles, request guards, sign-in, sessions, API tokens, throttling, and both reverse-proxy styles (also against a real uvicorn server).
+- **API:** jobs, automatic retries, queue control, downloads at once (overall and per profile, changed while jobs run), files that are gone, a speed limit set mid-download, proxy profiles, request guards, pages that load only dl-ui's own files, sign-in, sessions, API tokens, throttling, and both reverse-proxy styles (also against a real uvicorn server).
 - **Integration:** the real tools against a local file server, through a local SOCKS5 proxy that alone can resolve the test host, and through the speed-limit relay (on through SOCKS5h, HTTP CONNECT and Direct; own limits, moved with the overall one, also mid-download). Also covers proxy credentials, cancellation, resuming after a restart, choosing files (a feed's episodes with yt-dlp, and same-named pictures of a gallery with gallery-dl, with their sizes and pictures), files that are gone (a removed picture, a missing episode), and how far gallery-dl is with a file.
 - **Resilience:** tools that are missing, crash, ignore SIGTERM, print binary output or are stopped midway; failing and huge listings and lookups; database errors and full disks; storage pauses across restarts; duplicate links; a second instance. With the real tools: connections that break off, servers that fail, names too long for the file system, and a crash (SIGKILL) mid-download that resumes with a Range request after a restart.
 - **Leaks between profiles** (`test_leaks.py`): two proxies that both reach two hosts, one host per profile, so that a request going the wrong way would succeed and show. Every request of a job goes through its own profile (listing, sizes, pictures, titles, downloads, speed-limited runs); retries, edited and deleted profiles and reserved ids don't change that; nor do the tools' config files, the environment, or the cookies a site sets; FFmpeg, which yt-dlp hands live streams, goes through `http://` profiles and stops at any other; passwords only reach their own proxy. A hook loaded into the Python tools shows they never resolve the hosts themselves, and only speak to the proxies.
