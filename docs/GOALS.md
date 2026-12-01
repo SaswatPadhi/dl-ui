@@ -87,12 +87,18 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [ ] Pass proxy credentials through per-job config files instead of command-line arguments
 - [ ] Remove a job together with its files (with confirmation)
 
+### M8 · Polish (1.1)
+- [x] **Pause All** holds running downloads, which carry on where they left off once the queue resumes
+- [x] Free space in `/downloads` and the overall speed above the queue
+- [x] An add form without labels on lines of their own, and job cards that read well on a phone
+- [x] Proxy tests show where the exit is, and stay still while they run
+
 ## Ideas
 
 Nothing here is committed to yet.
 
 **Proxies**
-- Per-site proxy rules, e.g. `instagram.com → Home SSH`, with an "Auto" choice under **Via**.
+- Per-site proxy rules, e.g. `instagram.com → Home SSH`, with an "Auto" choice in the proxy picker.
 - A health indicator per profile (periodic test), and an option to hold the queue while a profile is unreachable.
 - Fallback chains: try one profile, then another.
 
@@ -132,4 +138,6 @@ Nothing here is committed to yet.
 - **2026-11-30 · Reverse proxies.** Served at a host's root or under a subpath via `DLUI_BASE_PATH`; the page sets `<base href>` so that every relative URL follows the prefix.
 - **2026-11-30 · Failures.** A failure is temporary unless retrying can't help: a missing tool, a permanent HTTP error, a name the file system can't hold. Database errors are temporary too, since disks get freed. Running the same link twice at once, or two dl-ui on one `/config`, would write the same files, so both are refused.
 - **2026-11-30 · Job names.** Jobs show their title, with the site as a quiet chip; a `[Site]` prefix to the title was easy to miss. The site comes from the tools' own names for the link, or the host's domain. The title is what the link is (a channel, playlist, gallery or file, not the file being downloaded), looked up while the job waits rather than showing the link.
+- **2026-11-30 · Pause All.** Holds running downloads too, rather than letting them finish: they go back in line with their partial files and carry on when the queue resumes, so the button does what it says. Jobs paused one by one stay paused.
+- **2026-11-30 · Labels.** Controls say what they are (*via*, *Quality* inside its box, *No cookies*) instead of having labels on lines of their own, which cost a phone screen several lines.
 - **2026-11-30 · Releases.** Versions start at 1.0. As for the other padhi-homelab images, `main` publishes `testing` and a tag `vX.Y` publishes `X.Y` and `latest`, on GHCR and Docker Hub. Releases are rebuilt daily when yt-dlp or gallery-dl change, so `latest` never falls behind the sites.
