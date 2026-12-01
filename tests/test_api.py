@@ -331,6 +331,7 @@ def test_resuming_stops_the_lookup(client):
 
 
 def test_pictures_of_listed_files(client, file_server):
+    client.post("/api/queue/pause")  # the jobs are paused before they could run and finish
     pic = add(client, files="a,b", thumb=file_server.url("/pics/red/a.png"))
     # A picture, the server says, but not one that can be read: given up on.
     none = add(client, "https://a.b/d", files="c", thumb=file_server.url("/files/c.jpg"))
@@ -358,6 +359,7 @@ def test_pictures_of_listed_files(client, file_server):
 def test_pictures_that_fail_for_now(client, file_server, monkeypatch):
     """A failing server, an error page or a full disk isn't the picture's fault: it's
     tried again."""
+    client.post("/api/queue/pause")  # the jobs are paused before they could run and finish
     down = add(client, files="a", thumb=file_server.url("/pics/red/a.png?status=503"))
     page = add(client, "https://a.b/e", files="a", thumb=file_server.url("/page"))
     full = add(client, "https://a.b/d", files="a", thumb=file_server.url("/pics/red/a.png"))
@@ -382,6 +384,7 @@ def test_pictures_that_fail_for_now(client, file_server, monkeypatch):
 def test_pictures_only_ever_come_from_the_web_and_whole(client, file_server, tmp_path):
     """Whatever a site says a file's picture is, it's only fetched over http(s); pictures too
     big, or too big once decoded, are given up on, unread."""
+    client.post("/api/queue/pause")  # the jobs are paused before they could run and finish
     local = tmp_path / "local.png"
     local.write_bytes(picture("red"))
     cases = {
