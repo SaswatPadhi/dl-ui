@@ -148,6 +148,7 @@ def test_exit_info():
 def test_scrubbed_env_drops_proxy_variables():
     env = scrubbed_env({"HTTPS_PROXY": "x", "all_proxy": "y", "No_Proxy": "z", "PATH": "/bin"})
     assert env["PATH"] == "/bin"
+    assert env["DENO_NO_UPDATE_CHECK"] == "1"  # nothing calls home
     assert not {"HTTPS_PROXY", "all_proxy", "No_Proxy"} & set(env)
     # Through a profile, whatever falls back to them keeps to it.
     env = scrubbed_env({"HTTPS_PROXY": "x", "no_proxy": "*"}, SOCKS.url)

@@ -49,6 +49,7 @@ Start it with `docker compose up -d`, open `http://<host>:8080`, and sign in as 
 - **Live queue.** Progress, speed and ETA as they happen, and what a download does as it starts; pause, cancel, retry or read logs in place.
 - **Durable.** Survives restarts and crashes, and pauses itself when the disk runs low.
 - **Secure by default.** Sign-in, revocable API tokens, CSRF protection, fully local pages, no root.
+- **Nothing calls home.** No telemetry or analytics, in dl-ui or the tools; Deno's update check and Swagger UI's online validator are off.
 - **Extensible.** A downloader is a single Python class.
 
 <p align="center">

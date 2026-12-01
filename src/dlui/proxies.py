@@ -160,6 +160,9 @@ def scrubbed_env(base: dict[str, str], proxy: str | None = None) -> dict[str, st
         for var in ("http_proxy", "https_proxy", "ftp_proxy", "all_proxy"):
             env[var] = env[var.upper()] = proxy
     env.update(PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8", LANG="C.UTF-8", LC_ALL="C.UTF-8")
+    # Nothing that calls home: Deno (yt-dlp's, for YouTube) looks for a newer Deno otherwise.
+    # The tools themselves send nothing of the kind.
+    env["DENO_NO_UPDATE_CHECK"] = "1"
     return env
 
 

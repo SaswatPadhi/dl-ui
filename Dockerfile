@@ -75,6 +75,7 @@ ENV PATH=/opt/dl-ui/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     XDG_CACHE_HOME=/config/cache \
     DENO_DIR=/config/cache/deno \
+    DENO_NO_UPDATE_CHECK=1 \
     DLUI_CONFIG_DIR=/config \
     DLUI_DOWNLOAD_DIR=/downloads \
     DLUI_PORT=8080

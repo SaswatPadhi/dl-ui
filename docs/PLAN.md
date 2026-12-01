@@ -382,6 +382,7 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 7. **Least privilege:** the app runs as `DOCKER_UID:DOCKER_GID`, and `/config` is mode 0700 because cookies and proxy credentials are secrets.
 8. **Referrer policy `same-origin`:** links to other sites (a job's page) don't tell them where dl-ui is. Not `no-referrer`, with which browsers send `Origin: null` on dl-ui's own requests.
 9. **Content-Security-Policy** `default-src 'self'` (pictures also from `data:` and `blob:`, and styles inline): pages load only what dl-ui serves, so no other site is asked for anything, whatever a script might try. Pages have no inline scripts, so the policy needs no exceptions for them.
+10. **Nothing calls home.** dl-ui and the tools send no telemetry or analytics, and update only when the image is rebuilt. Deno, which yt-dlp runs for YouTube, would look for a newer Deno: `DENO_NO_UPDATE_CHECK=1`, in the image and in every tool's environment. Swagger UI's validator would send swagger.io the address of the spec: `validatorUrl: null`. The proxy test asks GeoJS where a profile exits (§6), only when a test is run.
 
 ---
 
