@@ -116,21 +116,21 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Nothing calls home: Deno's update check off, as Swagger UI's validator already was
 - [x] "on" before the proxy picker (and on a phone, "on" and "with" beside the pickers); free space beside the counts on tablets; a smaller links box without a paste button; one filled triangle per sort button; eyes that show or hide completed and unavailable files; a log whose runs fold away, with the tool, proxy and link in color
 
-### M11 · Progress over every run
+### M11 · Progress over every run (1.4)
 - [x] A job's card shows how far it is with all of its chosen files, over all of its runs (*3 / 8 files*, their bytes, an ETA), from the moment it starts: no "starting…" while gallery-dl downloads a file, and no old 100% when a job re-opens for more files
 - [x] A finished job says how many of its chosen files it has and how much they take, over all of its runs (*8 / 8 files · 1.9 GB*); downloaded files count as big as they are on disk
 - [x] A smooth bar: cards change in place instead of being rebuilt twice a second; yt-dlp's goes on from a video to its audio; a resumed curl download counts what its file had
 - [x] gallery-dl's speed, from how fast its files grow
 - [x] ⚡ right after a new choice: the file comes first, not last
 
-### M12 · Pictures ahead, and previews
+### M12 · Pictures ahead, and previews (1.4)
 - [x] The files shown first in every order get their pictures as soon as they're listed; the rest load ahead of the scrolling, each fetched once
 - [x] Resting the mouse on a video plays short clips from across it, one after another; the first files' first clips are cut as they're listed
 - [x] Previews keep to the job's profile: FFmpeg only reads from a local relay that fetches through it
 - [x] Pictures and clips kept with the downloads, in a hidden `.dl-ui` folder (those kept in `/config` move there), and deleted with their job
 - [x] Pictures waiting their turn stop with their job, and follow a profile that moves; clips that can't be cut never hold up the size lookup
 
-### M13 · Quieter cards
+### M13 · Quieter cards (1.4)
 - [x] No "waiting" on a card: its icon says so, as a paused job's does
 - [x] A listing that failed grays out the files button, which says why (hovered, or tapped on a phone), instead of a warning on the card
 - [x] The file picker shows how far a file is with a ring where ⚡ would be, so that its name stays in line with the others
