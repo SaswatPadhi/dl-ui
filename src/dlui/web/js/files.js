@@ -192,13 +192,16 @@ modalEl.addEventListener("shown.bs.modal", pump);
 // again, one at a time and less often while they still can't be cut. The server cuts the clips
 // of the file asked for last first, then others' asked for before.
 const CLIPS = 5; // the most a video has (previews.AT); a short one, or one of unknown length, has one
+const SHORT = 12; // s: shorter, a video has one (previews.SHORT)
 const RETRY = 3000; // ms before a clip is asked for again; twice as long each time, up to a minute
 const AT_ONCE = 4; // clips fetched at once (as many as the server cuts at once)
 let clips = null; // {tile, timer, player: {loop, stop}}
 
 /** Clip ``n``'s dot: tapped, that clip plays over and over. */
-const dot = (n) => `<button type="button" class="clip-dot" data-n="${n}" title="Play clip ${n + 1} over and over"
-  aria-label="Play clip ${n + 1} over and over"></button>`;
+const dot = (n) => `<button type="button" class="clip-dot" data-n="${n}" style="grid-column: ${n + 1}"
+  title="Play clip ${n + 1} over and over" aria-label="Play clip ${n + 1} over and over"></button>`;
+/** The places for a video's dots: one for each clip it may have (a length unknown here may be found). */
+const slots = (it) => (it.duration && it.duration < SHORT ? 1 : CLIPS);
 
 /** Play a video tile's clips one after another, or clip ``first`` over and over. */
 function playClips(tile, first = -1) {
@@ -243,8 +246,11 @@ function playClips(tile, first = -1) {
     }
     return blobs.get(n);
   };
-  const dots = pic.querySelector(".clip-dots") // (those cut before)
-    || pic.appendChild(Object.assign(document.createElement("span"), { className: "clip-dots" }));
+  let dots = pic.querySelector(".clip-dots"); // (those cut before)
+  if (!dots) {
+    dots = pic.appendChild(Object.assign(document.createElement("span"), { className: "clip-dots" }));
+    dots.style.setProperty("--slots", slots(it));
+  }
   const start = Math.max(first, 0);
   let next = load(start); // null while none is to be had
   // Once it's in (if the video's still wanted), the others, in their order, a few at a time.
@@ -276,12 +282,13 @@ function playClips(tile, first = -1) {
         continue;
       }
       if (!el) {
-        const later = [...dots.children].find((other) => Number(other.dataset.n) > n);
-        if (later) later.insertAdjacentHTML("beforebegin", dot(n));
-        else dots.insertAdjacentHTML("beforeend", dot(n));
-        el = dots.querySelector(`[data-n="${n}"]`);
+        dots.insertAdjacentHTML("beforeend", dot(n)); // (in its own place)
+        el = dots.lastElementChild;
       }
-      el.classList.toggle("wait", !had.has(n));
+      const waiting = !had.has(n);
+      el.classList.toggle("wait", waiting);
+      if (waiting && !el.firstElementChild) el.innerHTML = '<span class="spinner-border" aria-hidden="true"></span>';
+      else if (!waiting) el.replaceChildren();
       el.classList.toggle("on", playing?.dataset.n === String(n));
     }
   }
@@ -482,15 +489,17 @@ function progressOf(it) {
 }
 
 const ROUND = 2 * Math.PI * 8; // the ring's length (its radius: 8 of 20)
-/** How much of the ring is left out: none of it, of a file downloaded; three quarters while spinning. */
-const gap = (p) => (ROUND * (1 - (p ?? 0.25))).toFixed(2);
+/** How much of the ring is left out: none of it, of a file downloaded. */
+const gap = (p) => (ROUND * (1 - p)).toFixed(2);
 const percent = (p) => (p == null ? "Downloading" : `${Math.floor(100 * p)}%`);
 
-/** How far a file being downloaded is, as a ring where its ⚡ would be: spinning while that isn't known. */
+/** How far a file being downloaded is, as a ring where its ⚡ would be; Bootstrap's spinner while that
+ * isn't known. */
 function ring(it) {
   const p = progressOf(it);
-  return `<span class="now ring${p == null ? " spinning" : ""}" role="img" title="${percent(p)}" aria-label="${percent(p)}">
-    <svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/><circle cx="10" cy="10" r="8" style="stroke-dashoffset: ${gap(p)}"/></svg></span>`;
+  const shown = p == null ? '<span class="spinner-border text-primary"></span>'
+    : `<svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/><circle cx="10" cy="10" r="8" style="stroke-dashoffset: ${gap(p)}"/></svg>`;
+  return `<span class="now ring${p == null ? " spinning" : ""}" role="img" title="${percent(p)}" aria-label="${percent(p)}">${shown}</span>`;
 }
 
 /** Move the rings of the files being downloaded along, in place (sliding, as a bar would). */
@@ -519,7 +528,8 @@ function draw(it) {
   const cls = it.done ? " done" : now ? " busy" : it.gone ? " gone" : "";
   if (view !== "list") {
     const src = it.thumb && `api/jobs/${jobId}/items/${it.idx}/thumb?v=${it.thumb}`; // loaded by pump()
-    const dots = it.preview && it.clips.length ? `<span class="clip-dots">${it.clips.map(dot).join("")}</span>` : "";
+    const dots = it.preview && it.clips.length
+      ? `<span class="clip-dots" style="--slots: ${slots(it)}">${it.clips.map(dot).join("")}</span>` : "";
     // (for: its checkbox, not the clips' dots before it, though they're buttons too)
     return `<label class="file-tile${cls}" for="file-${it.idx}" data-idx="${it.idx}"${it.preview ? " data-preview" : ""}
       title="${esc(it.gone ? `${it.name}: ${it.gone}` : it.name)}">
@@ -714,27 +724,10 @@ sortEl.addEventListener("click", (ev) => {
 });
 $("#files-save").addEventListener("click", save);
 let asking = false; // looking for new files, until the server answers: then as the job says
-let turn = null; // the arrows turning meanwhile
-
-/** Turn the arrows while the files are listed again, half a turn at a time; done, they stop at the
- * end of the half turn they're on, at rest as they began (they look the same turned half round),
- * rather than jump back. */
-function turning(on) {
-  const button = $("#files-refresh");
-  button.disabled = on;
-  if (on && turn?.playState !== "running") {
-    const half = [{ transform: "rotate(0)" }, { transform: "rotate(180deg)" }];
-    turn = button.firstElementChild.animate(half, { duration: 400, iterations: Infinity });
-  } else if (turn?.playState === "running") { // on again, or done at the end of this half turn
-    const { currentIteration } = turn.effect.getComputedTiming();
-    turn.effect.updateTiming({ iterations: on ? Infinity : currentIteration + 1 });
-  }
-}
-
 $("#files-refresh").addEventListener("click", async () => {
   const id = jobId;
   asking = true;
-  turning(true); // until the job's files are listed again
+  $("#files-refresh").disabled = true; // a spinner until the job's files are listed again
   let answer = null;
   try {
     answer = await api(`/jobs/${id}/refresh`, { method: "POST" });
@@ -759,7 +752,7 @@ showView();
 function heading(job) {
   $("#files-title span").textContent = jobTitle(job);
   $("#files-site").textContent = job.site || "";
-  turning(asking || Boolean(job.listing?.refreshing));
+  $("#files-refresh").disabled = asking || Boolean(job.listing?.refreshing); // (its spinner meanwhile)
 }
 
 // Follow the job: its files once listed, sizes as they are found, and while it runs,

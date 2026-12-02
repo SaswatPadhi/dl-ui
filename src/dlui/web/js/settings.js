@@ -23,10 +23,13 @@ function testResult(r) {
   return `<span class="text-success"><i class="bi bi-check-circle"></i> Works · ${where.filter(Boolean).join(" · ")}</span>`;
 }
 
-/** The arrow turns while testing, and the result then takes the last one's place. */
+/** Bootstrap's spinner stands in for the arrow while testing, and the result then takes the last one's place. */
 async function runTest(btn, out, body) {
+  const arrow = btn.querySelector("i");
+  const spinner = Object.assign(document.createElement("span"), { className: "spinner-border spinner-border-sm" });
+  spinner.setAttribute("aria-hidden", "true");
   btn.disabled = true;
-  btn.querySelector("i").classList.add("spin");
+  arrow.replaceWith(spinner);
   out.classList.add("opacity-50");
   try {
     out.innerHTML = testResult(await api("/proxies/test", { method: "POST", body }));
@@ -34,7 +37,7 @@ async function runTest(btn, out, body) {
     out.innerHTML = testResult({ ok: false, error: e.message });
   } finally {
     btn.disabled = false;
-    btn.querySelector("i").classList.remove("spin");
+    spinner.replaceWith(arrow);
     out.classList.remove("opacity-50");
   }
 }

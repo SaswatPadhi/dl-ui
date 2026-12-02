@@ -170,7 +170,8 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] The free space (*… free*) and overall speed in the queue's header after icons rather than words
 - [x] A video hovered or swiped across has all of its clips fetched at once, before anything else: the server cuts its clips first (four at a time), and the pictures and the clips fetched ahead of time wait until they're in
 - [x] The README's grid shows a gallery's videos too, with their clips' dots
-- [x] The button that lists files again first in the file picker's header; its arrows finish the half turn they're on and rest as they began, rather than jump back when it's done
+- [x] The button that lists files again first in the file picker's header
+- [x] Bootstrap's spinners for everything busy (listing files again, a clip being cut, a proxy test, a file whose progress isn't known), as big as what they stand in for; and each clip's dot in a place of its own, so that dots don't move as others come and go
 
 ## Ideas
 
@@ -242,3 +243,4 @@ Nothing here is committed to yet.
 - **2026-12-02 · Lookups in parts.** A big job's lookup (a channel's videos, extracted one by one) held its turn for many minutes, and other jobs' sizes waited behind it. Lookups now go a part of the files at a time, two parts of a job at once, each part waiting its turn, and there are four turns, as for listings.
 - **2026-12-02 · Listing again, quickly.** Listing a job's files again went on until the sizes it then looked up were found (the new files', and every one not found before), a few seconds a video for yt-dlp: a 700-file job took about ten minutes. Now it's done once the new files are shown, and only theirs are looked up; files whose sizes couldn't be found aren't tried again each time.
 - **2026-12-02 · Side runs written whole.** A listing's and a lookup's lines went into the job's log as they came, between other runs' (two lookup parts at once, a download), so an exit code could be read as another run's. Each is now written whole as it ends, with when it began and ended.
+- **2026-12-02 · Bootstrap's spinners.** Hand-made ones (icons turned with CSS or the Web Animations API, an SVG ring turned while a file's progress wasn't known) wobbled, and the clips' dots moved over as others came and went in a centered row. Bootstrap's `spinner-border` now stands in for whatever is busy, and each clip has a place of its own.

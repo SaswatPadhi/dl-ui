@@ -121,11 +121,12 @@
 .files-eye { padding: 0; border: 0; background: none; color: inherit; white-space: nowrap; }
 /* Looking for new files: first in the header, made as ✕ is (Bootstrap's close button: its size, color,
    hover, focus and dark theme), its icon two arrows chasing round (not retry's one), as bold as ✕'s and
-   centered. While the files are listed again, the arrows alone turn, half a turn at a time, and come to
-   rest as they began (they look the same turned half round): files.js. */
+   centered. While the files are listed again, Bootstrap's small spinner stands in for them. */
 #files-refresh { --bs-btn-close-bg: none; --bs-btn-close-disabled-opacity: .5; margin: calc(-.5 * var(--bs-modal-header-padding-y)) 0 calc(-.5 * var(--bs-modal-header-padding-y)) calc(-.5 * var(--bs-modal-header-padding-x)); }
 #files-refresh svg { display: block; width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
 #files-refresh path + path { fill: currentColor; stroke-width: .6; stroke-linejoin: round; }
+#files-refresh .spinner-border, #files-refresh:disabled svg { display: none; }
+#files-refresh:disabled .spinner-border { display: block; }
 .files-eye[aria-pressed="false"] { color: var(--bs-secondary-color); } /* those files hidden */
 /* The eyes beside Save: two by two, or the four in a row where the footer is wide enough */
 #files-modal .modal-footer { container-type: inline-size; }
@@ -142,12 +143,12 @@
 .file-row.gone, .file-tile.gone { opacity: .5; cursor: default; }
 .file-row .now { padding: 0 .35rem; color: var(--bs-warning-text-emphasis); }
 /* How far a file being downloaded is: a ring in the place of its ⚡ and as big as it (a small
-   button), sliding on between updates as bars do; spinning while that isn't known. */
+   button), sliding on between updates as bars do; Bootstrap's spinner, as big, while that isn't known. */
 .ring { display: inline-block; font-size: .875rem; line-height: 1.5; border: var(--bs-border-width) solid transparent; }
 .ring svg { width: 1em; height: 1em; vertical-align: -.125em; transform: rotate(-90deg); fill: none; stroke-width: 2.5; }
 .ring circle { stroke: rgba(var(--bs-primary-rgb), .25); }
 .ring circle + circle { stroke: var(--bs-primary); stroke-dasharray: 50.27; transition: stroke-dashoffset 1s linear; }
-.ring.spinning svg { transform: none; animation: spin .8s linear infinite; }
+.ring .spinner-border { --bs-spinner-width: 1em; --bs-spinner-height: 1em; --bs-spinner-border-width: .125em; }
 .files-grid { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); gap: .5rem; padding: .75rem; } /* --cols: chosen */
 /* Swiped sideways, its videos play their clips (files.js); up and down, it scrolls, and pinching
    still zooms where browsers can tell (else pan-y alone). */
@@ -162,11 +163,13 @@
 .file-tile .pic img, .file-tile .pic video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .file-tile .pic video { background: inherit; } /* its own bars: no picture of another shape round it */
 /* Over the bottom of a video's picture, a dot for each of its clips that's here (the playing one's lit) */
-.clip-dots { position: absolute; inset: auto 0 .25rem; z-index: 1; display: flex; justify-content: center; } /* over the clips */
-.clip-dot { display: grid; place-items: center; flex: 0 1 1.75rem; min-width: 0; height: 1.75rem; padding: 0; border: 0; background: none; }
+/* Over the clips, a place for each clip the video has, so that no dot moves as others come and go */
+.clip-dots { position: absolute; inset: auto 0 .25rem; z-index: 1; display: grid; grid-template-columns: repeat(var(--slots), minmax(0, 1.75rem)); justify-content: center; }
+.clip-dot { display: grid; place-items: center; min-width: 0; height: 1.75rem; padding: 0; border: 0; background: none; }
 .clip-dot::before { content: ""; width: .875rem; height: .875rem; border-radius: 50%; background: rgba(255, 255, 255, .5); box-shadow: 0 0 3px rgba(0, 0, 0, .8); }
 .clip-dot.on::before { background: #fff; }
-.clip-dot.wait::before { border: .15rem solid rgba(255, 255, 255, .9); border-right-color: transparent; background: none; box-shadow: none; filter: drop-shadow(0 0 1px rgba(0, 0, 0, .8)); animation: spinner-border .75s linear infinite; } /* on its way */
+.clip-dot.wait::before { display: none; } /* being cut: Bootstrap's spinner in its place, as big */
+.clip-dot .spinner-border { --bs-spinner-width: .875rem; --bs-spinner-height: .875rem; --bs-spinner-border-width: .15rem; color: #fff; box-shadow: 0 0 3px rgba(0, 0, 0, .8); }
 .file-tile input { position: absolute; top: .55rem; left: .55rem; margin: 0; }
 .file-tile .now { position: absolute; top: .4rem; right: .4rem; padding: 0 .3rem; border-radius: 50%; background: rgba(var(--bs-body-bg-rgb), .85); color: var(--bs-warning-text-emphasis); }
 .file-tile.busy { border-color: var(--bs-primary-border-subtle); }
@@ -176,8 +179,10 @@
 .file-tile .roomy { display: none; }
 @container (min-width: 15rem) {
   .file-tile .pic { font-size: 3rem; }
-  .clip-dot { flex-basis: 2.25rem; height: 2.25rem; }
+  .clip-dots { grid-template-columns: repeat(var(--slots), minmax(0, 2.25rem)); }
+  .clip-dot { height: 2.25rem; }
   .clip-dot::before { width: 1.125rem; height: 1.125rem; }
+  .clip-dot .spinner-border { --bs-spinner-width: 1.125rem; --bs-spinner-height: 1.125rem; }
   .file-tile .name { font-size: .875rem; }
   .file-tile .meta { font-size: .75rem; }
   .file-tile .roomy { display: inline; }
@@ -230,8 +235,8 @@
 /* Downloads at once: a number that reads like the speed limit's. */
 .btn:not(:hover, .show) > .count { color: var(--bs-body-color); }
 .at-once-menu .dropdown-item { padding-block: .2rem; }
-@keyframes spin { to { transform: rotate(360deg); } }
-.spin { display: inline-block; animation: spin .8s linear infinite; }
+/* Bootstrap's spinner in a button stands in for its icon, as big (a test under way) */
+.btn .spinner-border-sm { --bs-spinner-width: 1em; --bs-spinner-height: 1em; }
 summary { cursor: pointer; }
 
 .token-value { font-size: .8rem; }
