@@ -164,20 +164,27 @@ modalEl.addEventListener("shown.bs.modal", pump);
 // A video's clips, cut from across it, play one after another over its picture while the
 // mouse rests on it, or on a touch screen once it's swiped across; the next one loads as one
 // plays. The server cuts each as it's first asked for (the first files' first ones ahead).
-// One it couldn't cut just now (503: its site didn't answer, say) is skipped this time, and
-// isn't taken for the last (404): so they're fetched here, to see which, rather than by the
-// video itself.
+// One it couldn't cut just now (503: its site didn't answer, say) isn't taken for the last
+// (404), so they're fetched here, to see which, rather than by the video itself: those there
+// are play in turn, and the others are asked for again, one at a time and less often while
+// they still can't be cut. The server cuts clips in the order asked for: those of other
+// previews asked for before, first.
 const CLIPS = 4; // the most a video has (previews.AT); a short one, or one of unknown length, has one
+const RETRY = 3000; // ms before a clip is asked for again; twice as long each time, up to a minute
 let clips = null; // {tile, timer, stop}
 
 function playClips(tile) {
   const it = items[tile.dataset.idx];
   const pic = tile.querySelector(".pic");
   let count = CLIPS; // how many it has: fewer once the server says one past the last isn't there
-  const skipped = new Set(); // those it couldn't cut just now
+  const failed = new Set(); // those it couldn't cut just now, the first to fail first
+  let retry = null; // the next try of one of them: {timer, fetching}
+  let wait = RETRY;
   let playing = null; // the clip shown; ended, it holds its last picture until the next plays
   let stopped = false;
-  let next = load(0);
+  const url = (n) => `api/jobs/${jobId}/items/${it.idx}/preview/${n}?v=${it.preview}`;
+  const get = (n, signal) => fetch(url(n), { signal }).then((res) => (res.ok ? res.blob() : Promise.reject(res.status)));
+  let next = load(0); // null while none is to be had
   tile.classList.add("clipping"); // until the first one plays
 
   function load(n) {
@@ -186,9 +193,8 @@ function playClips(tile) {
     video.addEventListener("canplay", () => video === next && (!playing || playing.ended) && swap(), { once: true });
     video.addEventListener("ended", () => video === playing && next?.readyState >= 3 && swap());
     video.fetching = new AbortController();
-    fetch(`api/jobs/${jobId}/items/${it.idx}/preview/${n}?v=${it.preview}`, { signal: video.fetching.signal })
-      .then((res) => (res.ok ? res.blob() : Promise.reject(res.status)))
-      .then((blob) => { video.src = URL.createObjectURL(blob); })
+    get(n, video.fetching.signal)
+      .then((blob) => { if (!stopped) video.src = URL.createObjectURL(blob); })
       .catch((status) => video === next && !stopped && missing(n, status)); // (or the network's error)
     return video;
   }
@@ -196,7 +202,7 @@ function playClips(tile) {
   function after(n) {
     for (let k = 1; k <= count; k++) {
       const m = (n + k) % count;
-      if (!skipped.has(m)) return m;
+      if (!failed.has(m)) return m;
     }
     return -1;
   }
@@ -214,14 +220,51 @@ function playClips(tile) {
       tile.removeAttribute("data-preview");
       return stopClips();
     }
-    if (status === 404 && n > 0) count = Math.min(count, n); // one past the last
-    else skipped.add(n); // not now: the others meanwhile
+    if (status === 404 && n > 0) last(n);
+    else { failed.add(n); tryAgain(); } // the others meanwhile
     const m = after(playing ? Number(playing.dataset.n) : n);
-    if (m >= 0) next = load(m);
-    else tile.classList.remove("clipping"); // none to be had just now
+    next = m >= 0 ? load(m) : null;
+    if (!next) tile.classList.remove("clipping"); // none to be had just now
+  }
+  /** None from ``n`` on (a short video's). */
+  function last(n) {
+    count = Math.min(count, n);
+    for (const m of failed) if (m >= count) failed.delete(m);
+  }
+  /** Ask for the first clip that couldn't be cut again, after a while; it plays in its turn
+   * once it's there (the browser keeps it), or at once if none was to be had. */
+  function tryAgain() {
+    if (retry || stopped || !failed.size) return;
+    const n = failed.values().next().value;
+    const fetching = new AbortController();
+    const timer = setTimeout(() => get(n, fetching.signal)
+      .then(() => {
+        if (stopped) return;
+        failed.delete(n);
+        wait = RETRY;
+        next ??= load(n);
+      })
+      .catch((status) => {
+        if (stopped) return;
+        if (status === 404 && n > 0) return last(n);
+        if (status === 404 && !playing) { // none at all: not a video after all
+          tile.removeAttribute("data-preview");
+          return stopClips();
+        }
+        failed.delete(n); // to the back, and later
+        failed.add(n);
+        wait = Math.min(wait * 2, 60000);
+      })
+      .finally(() => {
+        retry = null;
+        tryAgain();
+      }), wait);
+    retry = { timer, fetching };
   }
   return () => {
     stopped = true;
+    clearTimeout(retry?.timer);
+    retry?.fetching.abort();
     tile.classList.remove("clipping");
     drop(playing);
     drop(next);
