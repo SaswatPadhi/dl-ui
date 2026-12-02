@@ -145,7 +145,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 
 ### M15 · The file picker on a phone (1.5)
 - [x] Swiping sideways across a video plays its previews, as hovering does with a mouse; a swipe doesn't choose the file
-- [x] Big pictures: a grid of fewer, larger tiles (one to a row on a phone, two on a desktop)
+- [x] Pictures one to six to a row, chosen in a menu beside the grid's button (one button for the grid, not one per size); wide tiles have bigger words, and dates
 - [x] Select all and none as icons, leaving the name filter more room
 - [x] The back button (Android's, or its gesture) closes an open dialog, as its ✕ does, rather than leave dl-ui
 - [x] A clip that couldn't be cut just now (its site didn't answer) is asked for again, less often each time and after the clips asked for before it, while those there loop; before, the first one looped as if it were the only one

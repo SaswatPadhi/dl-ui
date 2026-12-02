@@ -1,5 +1,5 @@
 // Choosing which files of a job to download: its listed files as a list or as a grid
-// of pictures, small or big, in any order. Files already downloaded, the one a running job
+// of pictures (one to six to a row), in any order. Files already downloaded, the one a running job
 // is on (with a ring of how far it is), and those the site no longer has can't be changed,
 // and the downloaded and unavailable ones can be hidden; a running job can get a file next
 // (⚡, where the ring would be). The title copies the job's link.
@@ -16,7 +16,8 @@ let jobId = null;
 let items = []; // {idx, key, name, size, duration, date, thumb, selected, done, gone}, by idx
 let chosen = new Set(); // idx of the files to download, downloaded ones included
 let shown = new Map(); // idx -> the markup shown for it, to redraw only what changed
-let view = storage.get("dlui.files.view", "list");
+let view = storage.get("dlui.files.view", "list").replace("big", "grid"); // ("big": 1.5's first builds)
+let cols = storage.get("dlui.files.cols", matchMedia("(max-width: 575.98px)").matches ? 2 : 4); // pictures to a row
 let order = storage.get("dlui.files.order", "listed"); // e.g. "name", or "-size": largest first
 let drawn = order; // the order the files are in: the chosen one, or as listed while no file has its key
 // A key chosen anew starts the way most wanted: names A to Z, the largest, newest, longest first.
@@ -97,7 +98,8 @@ async function load(listing = job()?.listing) {
 function render() {
   stopClips();
   drawn = has(order.replace("-", "")) ? order : "listed";
-  list.className = view === "list" ? "list-group list-group-flush" : `files-grid${view === "big" ? " big" : ""}`;
+  list.className = view === "list" ? "list-group list-group-flush" : "files-grid";
+  list.style.setProperty("--cols", cols);
   shown = new Map(sorted().map((it) => [it.idx, draw(it)]));
   list.innerHTML = [...shown.values()].join("");
   showOrder();
@@ -412,15 +414,17 @@ function draw(it) {
     </label>`;
 }
 
-/** "4:12 · 12.3 MB · Nov 2, 2026 · downloaded"; small tiles leave out the date and the word. */
+/** "4:12 · 12.3 MB · Nov 2, 2026 · downloaded"; a tile's mark comes first, and its date and the
+ * mark's word show where it's wide enough (.roomy). */
 function meta(it) {
-  const small = view === "grid";
-  const parts = [duration(it.duration), bytes(it.size), small ? "" : day(it.date)].filter(Boolean).map(esc);
+  const parts = [duration(it.duration), bytes(it.size)].filter(Boolean).map(esc);
+  const date = esc(day(it.date));
   const [mark, label, tone] = it.done ? ['<i class="bi bi-check-circle-fill text-success"></i>', "downloaded", "text-success"]
     : it.gone ? ['<i class="bi bi-slash-circle"></i>', `unavailable: ${esc(it.gone)}`, ""] : [];
-  if (!mark) return parts.join(" · ");
-  if (small) return `${mark} ${parts.join(" · ")}`;
-  return [...parts, `<span class="${tone}">${mark} ${label}</span>`].join(" · ");
+  if (view === "list") return [...parts, date, mark && `<span class="${tone}">${mark} ${label}</span>`].filter(Boolean).join(" · ");
+  const more = [date, mark && `<span class="${tone}">${label}</span>`].filter(Boolean);
+  const roomy = more.length ? `<span class="roomy">${parts.length ? " · " : ""}${more.join(" · ")}</span>` : "";
+  return `${mark ? `${mark} ` : ""}${parts.join(" · ")}${roomy}`;
 }
 
 /** "Save 37/120", downloaded files counting as chosen, and how many files are downloaded and
@@ -452,6 +456,11 @@ function showView() {
   for (const btn of modalEl.querySelectorAll("[data-view]")) {
     btn.classList.toggle("active", btn.dataset.view === view);
     btn.setAttribute("aria-pressed", btn.dataset.view === view);
+  }
+  $("#files-cols-menu").classList.toggle("active", view === "grid"); // the grid's own
+  for (const item of modalEl.querySelectorAll("[data-cols]")) {
+    item.classList.toggle("active", Number(item.dataset.cols) === cols);
+    item.setAttribute("aria-current", Number(item.dataset.cols) === cols);
   }
 }
 
@@ -549,12 +558,20 @@ modalEl.querySelector('[aria-label="Select"]').addEventListener("click", (ev) =>
   summarize();
 });
 modalEl.querySelector('[aria-label="View"]').addEventListener("click", (ev) => {
-  const next = ev.target.closest("[data-view]")?.dataset.view;
-  if (!next || next === view) return;
-  view = next;
-  storage.set("dlui.files.view", view);
+  const n = Number(ev.target.closest("[data-cols]")?.dataset.cols);
+  const next = n ? "grid" : ev.target.closest("[data-view]")?.dataset.view; // so many to a row: the grid
+  if (n && n !== cols) {
+    cols = n;
+    storage.set("dlui.files.cols", cols);
+    list.style.setProperty("--cols", cols);
+    if (view === "grid") pump(); // (more may be in view)
+  }
+  if (next && next !== view) {
+    view = next;
+    storage.set("dlui.files.view", view);
+    if (items.length) render();
+  }
   showView();
-  if (items.length) render();
 });
 sortEl.addEventListener("click", (ev) => {
   const key = ev.target.closest("[data-sort]")?.dataset.sort;

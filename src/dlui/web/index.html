@@ -168,10 +168,22 @@
           <div class="btn-group btn-group-sm" role="group" aria-label="View">
             <button type="button" class="btn btn-outline-secondary" data-view="list" title="List"
               aria-label="List"><i class="bi bi-list-ul"></i></button>
-            <button type="button" class="btn btn-outline-secondary" data-view="grid" title="Pictures"
-              aria-label="Pictures"><i class="bi bi-grid-3x3-gap"></i></button>
-            <button type="button" class="btn btn-outline-secondary" data-view="big" title="Big pictures"
-              aria-label="Big pictures"><i class="bi bi-grid"></i></button>
+            <div class="btn-group btn-group-sm" role="group"><!-- pictures, and how many to a row -->
+              <button type="button" class="btn btn-outline-secondary" data-view="grid" title="Pictures"
+                aria-label="Pictures"><i class="bi bi-grid"></i></button>
+              <button type="button" class="btn btn-outline-secondary dropdown-toggle dropdown-toggle-split"
+                id="files-cols-menu" data-bs-toggle="dropdown" aria-expanded="false" title="Pictures to a row"
+                aria-label="Pictures to a row"></button>
+              <ul class="dropdown-menu dropdown-menu-end files-cols" id="files-cols">
+                <li><h6 class="dropdown-header">To a row</h6></li>
+                <li><button type="button" class="dropdown-item" data-cols="1">1</button></li>
+                <li><button type="button" class="dropdown-item" data-cols="2">2</button></li>
+                <li><button type="button" class="dropdown-item" data-cols="3">3</button></li>
+                <li><button type="button" class="dropdown-item" data-cols="4">4</button></li>
+                <li><button type="button" class="dropdown-item" data-cols="5">5</button></li>
+                <li><button type="button" class="dropdown-item" data-cols="6">6</button></li>
+              </ul>
+            </div>
           </div>
           <!-- The order: the chosen key, pressed again, turns it round; a row of its own but on a desktop -->
           <div id="files-sort" class="btn-group btn-group-sm" role="group" aria-label="Order">

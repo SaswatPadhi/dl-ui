@@ -137,11 +137,11 @@
 .ring circle { stroke: rgba(var(--bs-primary-rgb), .25); }
 .ring circle + circle { stroke: var(--bs-primary); stroke-dasharray: 50.27; transition: stroke-dashoffset 1s linear; }
 .ring.spinning svg { transform: none; animation: spin .8s linear infinite; }
-.files-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: .5rem; padding: .75rem; }
+.files-grid { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); gap: .5rem; padding: .75rem; } /* --cols: chosen */
 /* Swiped sideways, its videos play their clips (files.js); up and down, it scrolls, and pinching
    still zooms where browsers can tell (else pan-y alone). */
 .files-grid { touch-action: pan-y; touch-action: pan-y pinch-zoom; }
-.file-tile { position: relative; display: flex; flex-direction: column; min-width: 0; padding: .25rem; border: 2px solid transparent; border-radius: .5rem; cursor: pointer; }
+.file-tile { position: relative; display: flex; flex-direction: column; min-width: 0; padding: .25rem; border: 2px solid transparent; border-radius: .5rem; cursor: pointer; container-type: inline-size; }
 .file-tile:has(input:checked:not(:disabled)) { border-color: var(--bs-primary); background: var(--bs-primary-bg-subtle); }
 .file-tile.done { opacity: .75; }
 .file-tile .pic { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 3; overflow: hidden; border-radius: .375rem; background: var(--bs-tertiary-bg); color: var(--bs-secondary-color); font-size: 1.75rem; }
@@ -154,11 +154,16 @@
 .file-tile.busy { border-color: var(--bs-primary-border-subtle); }
 .file-tile .name { margin-top: .25rem; font-size: .8rem; }
 .file-tile .meta { font-size: .7rem; min-height: 1.1em; }
-/* Big pictures: fewer to a row (one on a phone, two on a desktop), worded as the list is */
-.files-grid.big { grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); }
-.files-grid.big .pic { font-size: 3rem; }
-.files-grid.big .name { font-size: .875rem; }
-.files-grid.big .meta { font-size: .75rem; }
+/* A tile wide enough (few to a row) has bigger words, its date, and its mark's word */
+.file-tile .roomy { display: none; }
+@container (min-width: 15rem) {
+  .file-tile .pic { font-size: 3rem; }
+  .file-tile .name { font-size: .875rem; }
+  .file-tile .meta { font-size: .75rem; }
+  .file-tile .roomy { display: inline; }
+}
+.files-cols { min-width: 0; } /* a narrow menu of numbers */
+.files-cols .dropdown-item { text-align: center; }
 
 /* The log: each run (what, when, the tool and its way) folds away. A heading's wrapped line goes
    under its text, not its triangle, and so does the run's output. */
