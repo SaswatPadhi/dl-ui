@@ -329,7 +329,7 @@ def test_choose_files_while_running(client, settings):
 
 
 def test_download_a_file_now(client, settings):
-    job = add(client, files="a,b,c,d,e,f,g,h", delay="0.5")
+    job = add(client, files="a,b,c,d,e,f,g,h", delay="0.8")  # (time to list it, on slow runners)
     wait_job(client, job["id"], until=("running",))
     assert client.post(f"/api/jobs/{job['id']}/items/7/now").status_code == 404  # not listed
     client.post(f"/api/jobs/{job['id']}/list")
