@@ -56,6 +56,16 @@ class Item:
 
 
 @dataclass
+class Media:
+    """Where a listed video can be fetched from, part by part (to preview it): its URL, the
+    headers to send for it, and how long it is, if known."""
+
+    url: str
+    headers: dict[str, str] = field(default_factory=dict)
+    duration: float | None = None
+
+
+@dataclass
 class RunContext:
     """Everything a plugin needs to build a command line for one attempt."""
 
@@ -220,6 +230,21 @@ class Downloader:
         """The sizes on disk of downloaded ``items``, by key (of those found): a listing
         has only what the site said, if that."""
         return {}
+
+    def previews(self, item: Item) -> bool:
+        """Whether a listed file may be a video, which clips of can preview."""
+        return False
+
+    async def preview_source(
+        self,
+        item: Item,
+        options: dict[str, Any],
+        ctx: RunContext,
+        run: Callable[[list[str]], Awaitable[str]],
+    ) -> Media | None:
+        """Where a listed video can be fetched from, for its clips; None if it has no video.
+        ``run`` is as for ``list_items``; raising means: maybe next time."""
+        return None
 
     def gone_keys(self, ctx: RunContext) -> dict[str, str]:
         """Keys of the items whose site no longer has them, with why: they aren't

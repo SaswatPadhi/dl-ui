@@ -23,7 +23,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from dlui import proxies
+from dlui import previews, proxies
 from dlui.app import create_app
 from tests.conftest import wait_job, wait_listed
 from tests.support.servers import (
@@ -417,6 +417,77 @@ def test_how_far_a_gallery_file_is(client, settings, file_server):
         assert running["progress"] == round(100 * stats["file_bytes"] / 2_000_000, 1)
         client.post(f"/api/jobs/{job['id']}/cancel")
         wait_job(client, job["id"])
+
+
+def probe(clip: bytes, tmp_path: Path) -> dict:
+    """A clip's codec, height and length, as ffprobe reads them."""
+    path = tmp_path / "clip.mp4"
+    path.write_bytes(clip)
+    entries = ["-show_entries", "stream=codec_name,height:format=duration"]
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", *entries, "-of", "json", str(path)],
+        capture_output=True,
+        check=True,
+    )
+    info = json.loads(out.stdout)
+    stream = info["streams"][0]
+    return {
+        "codec": stream["codec_name"],
+        "height": stream["height"],
+        "seconds": round(float(info["format"]["duration"])),
+    }
+
+
+def test_previews_of_a_gallerys_video(client, settings, file_server, tmp_path):
+    """A listed video's clips are cut from across it, as its job fetches files: through its
+    proxy (FFmpeg reads the video from dl-ui's relay). The first files' pictures and first
+    clips are there before they're asked for."""
+    config = settings.config_dir / "gallery-dl" / "config.json"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(json.dumps({"extractor": {"generic": {"enabled": True}}}))
+    with Socks5Proxy(ports={80: file_server.port}) as proxy:
+        page = f"http://{FAKE_HOST}/gallery.html?video=1"
+        job = queue(client, page, "gallerydl", proxy=add_proxy(client, proxy), paused=True)
+        job = wait_listed(client, job["id"])
+        files = client.get(f"/api/jobs/{job['id']}/items").json()
+        video = next(item for item in files if item["name"].endswith(".mp4"))
+        assert video["preview"] and not any(i["preview"] for i in files if i is not video)
+        folder = settings.jobs_dir / job["id"]
+        for _ in range(300):  # fetched as it was listed
+            if (folder / "previews" / f"{video['preview']}-0.mp4").exists():
+                break
+            time.sleep(0.1)
+        log = client.get(f"/api/jobs/{job['id']}/log").text
+        assert len(list((folder / "thumbs").glob("*.webp"))) == 1, log  # (one, same-named)
+        assert (folder / "previews" / f"{video['preview']}-0.mp4").exists(), log
+
+        items = f"/api/jobs/{job['id']}/items"
+        clips = [client.get(f"{items}/{video['idx']}/preview/{n}") for n in range(4)]
+        assert [res.headers["content-type"] for res in clips] == ["video/mp4"] * 4
+        assert len({res.content for res in clips}) == 4  # from four places in it
+        assert probe(clips[1].content, tmp_path) == {"codec": "h264", "height": 240, "seconds": 2}
+        assert client.get(f"{items}/{video['idx']}/preview/4").status_code == 422  # four
+        picture = next(i for i in files if i is not video)
+        assert client.get(f"{items}/{picture['idx']}/preview/0").status_code == 404
+        assert ("domain", FAKE_HOST, 80) in proxy.connections
+
+
+async def test_a_clip_from_past_a_videos_end_is_none(file_server, tmp_path):
+    """A video can be shorter than its site says: past its end, there's no clip."""
+    url = file_server.url("/videos/short.mp4?seconds=4")
+    assert await previews.cut(url, 1, tmp_path / "in.mp4")
+    assert not await previews.cut(url, 9, tmp_path / "past.mp4")
+    assert not (tmp_path / "past.mp4").exists()
+
+
+def test_previews_of_a_feeds_videos(client, file_server, tmp_path):
+    """yt-dlp finds an episode's video for its clips, then the relay fetches it."""
+    body = {"url": file_server.url("/feed.xml?video=1"), "tool": "ytdlp", "paused": True}
+    job = wait_listed(client, client.post("/api/jobs", json=body).json()[0]["id"])
+    episode = client.get(f"/api/jobs/{job['id']}/items").json()[1]
+    res = client.get(f"/api/jobs/{job['id']}/items/{episode['idx']}/preview/3")
+    assert res.status_code == 200, client.get(f"/api/jobs/{job['id']}/log").text
+    assert probe(res.content, tmp_path)["seconds"] == 2
 
 
 def test_a_feed_with_a_missing_episode(client, file_server):

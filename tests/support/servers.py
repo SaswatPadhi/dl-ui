@@ -26,7 +26,9 @@ import re
 import socket
 import socketserver
 import struct
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import zlib
@@ -135,17 +137,21 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
             if "slow" in query:  # two big ones, sent slowly
                 big = "?size=1000000&rate=250000"
                 page = f'<img src="/files/red.jpg{big}"> <img src="/files/blue.jpg{big}">'
+            if "video" in query:  # and a video
+                page += ' <video src="/videos/clip.mp4?seconds=20"></video>'
             self._send_bytes(page.encode(), "text/html", head)
             return
         if match := re.fullmatch(r"/pics/(\w+)/\w+\.png", parts.path):  # in that color
             self._send_bytes(picture(match[1]), "image/png", head)
             return
-        match = re.fullmatch(r"/(files|cd)/([^/]+)", parts.path)
+        match = re.fullmatch(r"/(files|cd|videos)/([^/]+)", parts.path)
         if not match:
             self.send_error(404)
             return
         kind, name = match[1], unquote(match[2])
         size = int(query.get("size", ["65536"])[0])
+        data = video(int(query.get("seconds", ["20"])[0])) if kind == "videos" else None
+        size = len(data) if data else size
         rate = int(query.get("rate", ["0"])[0])  # bytes per second; 0 = unthrottled
 
         start, end, status = 0, size - 1, 200
@@ -182,7 +188,7 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
         cut = drop if drop >= 0 else int(query.get("stall", ["-1"])[0])
         with contextlib.suppress(BrokenPipeError, ConnectionResetError):
             sent = 0
-            for chunk in self._chunks(name, start, end, rate):
+            for chunk in self._chunks(name, start, end, rate, data):
                 if 0 <= cut < sent + len(chunk):
                     self.wfile.write(chunk[: cut - sent])
                     self.wfile.flush()
@@ -196,11 +202,13 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
                 sent += len(chunk)
 
     @staticmethod
-    def _chunks(name: str, start: int, end: int, rate: int) -> Iterator[bytes]:
+    def _chunks(
+        name: str, start: int, end: int, rate: int, data: bytes | None = None
+    ) -> Iterator[bytes]:
         step = 64 * 1024
         for offset in range(start, end + 1, step):
             length = min(step, end + 1 - offset)
-            yield _payload_range(name, offset, length)
+            yield data[offset : offset + length] if data else _payload_range(name, offset, length)
             if rate:
                 time.sleep(length / rate)
 
@@ -230,6 +238,28 @@ def bomb() -> bytes:
 
 
 @functools.cache
+def video(seconds: int) -> bytes:
+    """A real video of ``seconds``: a test pattern in H.264, 320x240, its index first."""
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, "video.mp4")
+        argv = ["ffmpeg", "-v", "error", "-f", "lavfi"]
+        argv += ["-i", f"testsrc=duration={seconds}:size=320x240:rate=25", "-c:v", "libx264"]
+        argv += [
+            "-preset",
+            "ultrafast",
+            "-g",
+            "25",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+        ]
+        subprocess.run([*argv, out], check=True)
+        with open(out, "rb") as file:
+            return file.read()
+
+
+@functools.cache
 def picture(color: str, size: tuple[int, int] = (800, 600)) -> bytes:
     """A PNG picture of one color."""
     buf = io.BytesIO()
@@ -241,10 +271,11 @@ def _feed(host: str, query: dict[str, list[str]]) -> str:
     """The feed. ``slow``: seconds the server takes to answer for each episode; ``gone``:
     episodes that are no longer there; ``size`` and ``rate`` (bytes per second) of each."""
     slow, size, rate = (query.get(key, [default])[0] for key, default in _FEED)
+    kind = "videos" if "video" in query else "files"  # real videos, or bytes
     items = "".join(
         f"<item><title>Episode {n}</title><pubDate>Mon, 0{n} Nov 2026 10:00:00 GMT</pubDate>"
-        f"<itunes:duration>{n}:00</itunes:duration>"
-        f'<enclosure url="http://{host}/files/ep{n}.mp4?size={size}&amp;rate={rate}&amp;delay={slow}'
+        f"<itunes:duration>{'0:20' if kind == 'videos' else f'{n}:00'}</itunes:duration>"
+        f'<enclosure url="http://{host}/{kind}/ep{n}.mp4?size={size}&amp;rate={rate}&amp;delay={slow}'
         f'{"&amp;status=404" if str(n) in query.get("gone", ()) else ""}" type="video/mp4"/></item>'
         for n in (1, 2, 3)
     )

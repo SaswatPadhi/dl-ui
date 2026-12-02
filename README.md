@@ -141,7 +141,7 @@ Add profiles under **Settings** (the gear icon), each with a color and an icon, 
 
 A download never goes another way than its profile's:
 
-- **Everything it sends.** Listing its files, looking up their sizes and its title, fetching their pictures and downloading them all go through its profile. With `socks5h`, host names are only ever resolved by the proxy.
+- **Everything it sends.** Listing its files, looking up their sizes and its title, fetching their pictures, cutting its videos' previews and downloading them all go through its profile. With `socks5h`, host names are only ever resolved by the proxy.
 - **Whatever else is set.** Proxy environment variables and proxies in the tools' own config files (`/config/curl/curlrc`, `/config/yt-dlp/config`, `/config/gallery-dl/config.json`) are overridden.
 - **Never Direct by mistake.** A profile in use, or the default one, can't be deleted (make another one the default first), and a download whose profile is gone fails rather than go Direct. Retried through another profile, nothing more goes the old way; when a profile's address changes, its downloads move to the new one at once, and resume.
 - **Nothing that ties profiles together.** The tools keep what sites hand out, such as guest tokens and the cookies they set: each profile keeps its own, under `/config/cache/profiles`, starting over when its address changes. Your cookies files stay as they are; replace one, and every profile starts over from it. (A login set up with gallery-dl's `oauth:` commands would stay in one cache: put its token in `/config/gallery-dl/config.json` instead.)
@@ -164,6 +164,7 @@ A download never goes another way than its profile's:
 </p>
 
 - **A list or a grid**, in any order, either way round: as listed, or by name, size, date or length. The grid shows a picture of each file, whole and centered: the small one the site offers where there is one (Twitter, Instagram, Pixiv, Flickr, Bluesky, Tumblr, Reddit, boorus and more, videos included), else the picture itself. Pictures are fetched once through the job's proxy, kept small, and fetched again if they failed. Tapping the title copies the page's link.
+- **Previews.** Resting the mouse on a video in the grid plays a few short clips from across it, one after another. dl-ui cuts them small, through the job's proxy, as they're first wanted. As soon as a job's files are listed, the files shown first in every order get their pictures and their videos' first clips, so they're there when you open the list. The rest of the pictures load ahead of your scrolling.
 - **While a job runs**, the files it has downloaded are marked as it goes, and the one it is on shows how far it is. Neither can be changed. A new choice applies at once: the tool starts over with it, and an interrupted file resumes. ⚡ (or a double-click) downloads a file next, then the others in their original order.
 - **yt-dlp** lists the videos of a playlist or a channel (all of its tabs) quickly, then extracts each video for its size in the chosen quality: a few seconds per video, in the background.
 - **gallery-dl** lists every file under the name it will be saved as, so same-named files of different posts are told apart. Sizes come from the files' servers.

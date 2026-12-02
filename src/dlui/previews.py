@@ -1,0 +1,238 @@
+"""Previews of listed videos: short clips from across each, which the file picker plays
+one after another while the pointer rests on the video's picture.
+
+FFmpeg cuts them, small, from the video as the job's tool finds it. FFmpeg goes through
+``http://`` proxies only, so it fetches nothing itself: it reads the video from a relay on
+127.0.0.1, which fetches each part FFmpeg asks for with curl, through the job's proxy
+profile. FFmpeg may only speak HTTP (to the relay) and read plain video files, not
+playlists or anything else that points elsewhere.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hashlib
+import heapq
+import logging
+import os
+import re
+import secrets
+import shutil
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+from dlui.downloaders import Item, Media, RunContext
+from dlui.downloaders.base import fetch_args
+from dlui.proxies import scrubbed_env
+
+log = logging.getLogger(__name__)
+
+CLIP = 2  # seconds of each clip
+AT = (0.1, 0.35, 0.6, 0.85)  # where the clips start, through the video
+SHORT = 12  # seconds: a shorter video (or one of unknown length) has one clip, from its start
+HEIGHT = 240  # pixels, at most
+FIRST = 24  # the files shown first in each order get their pictures and first clips early
+_TIMEOUT = 90  # seconds for a clip
+# FFmpeg speaks only HTTP (to the relay), and reads only plain video files: nothing that
+# points elsewhere, such as a playlist.
+_ONLY = ["-protocol_whitelist", "http,tcp"]
+_ONLY += ["-format_whitelist", "mov,matroska,webm,avi,flv,mpegts,asf,ogg"]
+_RANGE = re.compile(r"^range:\s*bytes=(\d+)-(\d*)\s*$", re.I | re.M)
+_TOTAL = re.compile(r"^content-range:\s*bytes\s+\d+-\d+/(\d+)", re.I | re.M)
+
+
+def preview_id(item: Item) -> str:
+    """The name a file's clips are kept under; it changes with the file."""
+    return hashlib.sha256(item.key.encode()).hexdigest()[:16]
+
+
+def starts(duration: float | None) -> list[float]:
+    """Where a video's clips start: across it, or at its start if it's short."""
+    if not duration or duration < SHORT:
+        return [0.0]
+    return [round(duration * at, 2) for at in AT]
+
+
+def _natural(name: str) -> list[tuple[bool, Any]]:
+    """A name's sort key, its numbers by value ("2" before "10")."""
+    parts = re.split(r"(\d+)", name)
+    return [(p.isdigit(), int(p) if p.isdigit() else p.casefold()) for p in parts]
+
+
+def firsts(items: list[Item], count: int | None = None) -> list[Item]:
+    """The files that the file picker shows first (``count``, else FIRST) in any of its
+    orders (as listed, or by name, size, date or length, either way round; with downloaded
+    and unavailable files or without), so that their pictures and clips are there when it
+    opens."""
+    count = FIRST if count is None else count
+    keys = {
+        "idx": lambda i: i.idx,
+        "name": lambda i: _natural(i.name),
+        "size": lambda i: i.size,
+        "date": lambda i: i.date,
+        "duration": lambda i: i.duration,
+    }
+    found: dict[int, Item] = {}
+    for shown in (items, [i for i in items if not (i.done or i.gone)]):
+        for field, key in keys.items():
+            known = [i for i in shown if getattr(i, field) is not None]
+            unknown = [i for i in shown if getattr(i, field) is None]  # last, either way round
+            for pick in (heapq.nsmallest, heapq.nlargest):  # as sorted, either way round
+                for item in (pick(count, known, key=key) + unknown)[:count]:
+                    found.setdefault(item.idx, item)
+    return list(found.values())
+
+
+class Relay:
+    """Serves FFmpeg remote files on 127.0.0.1: each part as FFmpeg asks for it, fetched
+    with curl through the job's proxy profile, while ``serving`` them."""
+
+    def __init__(self) -> None:
+        self._files: dict[str, tuple[Media, RunContext]] = {}
+        self._sizes: dict[str, int | None] = {}
+        self._server: asyncio.Server | None = None
+        self.port = 0
+
+    async def start(self) -> None:
+        self._server = await asyncio.start_server(self._serve, "127.0.0.1", 0)
+        self.port = self._server.sockets[0].getsockname()[1]
+
+    def stop(self) -> None:
+        if self._server:
+            self._server.close()
+
+    @contextlib.asynccontextmanager
+    async def serving(self, media: Media, ctx: RunContext) -> AsyncIterator[str]:
+        """A local URL of ``media`` for FFmpeg, while in the block."""
+        token = secrets.token_urlsafe(16)
+        self._files[token] = media, ctx
+        try:
+            yield f"http://127.0.0.1:{self.port}/{token}"
+        finally:
+            self._files.pop(token, None)
+            self._sizes.pop(token, None)
+
+    async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        proc = None
+        try:
+            head = (await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 10)).decode("latin-1")
+            method, target = [*head.split(" ", 2), ""][:2]
+            token = target.lstrip("/")
+            if method not in ("GET", "HEAD") or token not in self._files:
+                return _reply(writer, "404 Not Found")
+            if token not in self._sizes:
+                self._sizes[token] = await _size(*self._files[token])
+            if not (size := self._sizes[token]):  # not there, or no parts: FFmpeg gives up
+                return _reply(writer, "502 Bad Gateway")
+            wanted = _RANGE.search(head)
+            start = int(wanted[1]) if wanted else 0
+            end = min(int(wanted[2]), size - 1) if wanted and wanted[2] else size - 1
+            if start > end:
+                return _reply(writer, "416 Range Not Satisfiable", f"Content-Range: bytes */{size}")
+            part = f"Content-Range: bytes {start}-{end}/{size}\r\nContent-Length: {end - start + 1}"
+            _reply(writer, "206 Partial Content", part)
+            if method == "GET":
+                proc = await _curl(*self._files[token], "-r", f"{start}-{end}")
+                while proc.stdout and (chunk := await proc.stdout.read(1 << 16)):
+                    writer.write(chunk)
+                    await writer.drain()
+        except (OSError, ValueError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+            pass  # FFmpeg has what it wanted, or went away (or never said what it wanted)
+        finally:
+            if proc and proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+            writer.close()
+
+
+def _reply(writer: asyncio.StreamWriter, status: str, headers: str = "") -> None:
+    extra = f"{headers}\r\nAccept-Ranges: bytes\r\n" if headers else ""
+    writer.write(f"HTTP/1.1 {status}\r\n{extra}Connection: close\r\n\r\n".encode())
+
+
+async def _curl(media: Media, ctx: RunContext, *args: str) -> asyncio.subprocess.Process:
+    """curl, fetching (part of) ``media`` as the job fetches its files: through its proxy,
+    with its cookies, and the headers that the video needs."""
+    argv = [*fetch_args(ctx), "--fail", *args]
+    for name, value in media.headers.items():
+        if "\r" not in name + value and "\n" not in name + value:
+            argv += ["-H", f"{name}: {value}"]
+    return await asyncio.create_subprocess_exec(
+        *argv,
+        "--",
+        media.url,
+        env=scrubbed_env(dict(os.environ)),
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+
+async def _size(media: Media, ctx: RunContext) -> int | None:
+    """How big the video is, as its server says when asked for a part; None if it can't
+    send parts (FFmpeg couldn't seek in it), or isn't there."""
+    proc = await _curl(media, ctx, "-r", "0-0", "-D", "-", "-o", os.devnull)
+    out, _ = await proc.communicate()
+    totals = _TOTAL.findall(out.decode("latin-1"))  # the last response's: after redirects
+    return int(totals[-1]) if not proc.returncode and totals else None
+
+
+async def _run(name: str, *args: str) -> tuple[int | None, str]:
+    """FFmpeg or ffprobe, on the relay's URL: what it printed (its errors, if it failed)."""
+    proc = await asyncio.create_subprocess_exec(
+        shutil.which(name) or name,
+        *args,
+        env=scrubbed_env(dict(os.environ)),  # no proxy: it only reaches the relay
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        start_new_session=True,
+    )
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(), _TIMEOUT)
+    except TimeoutError:
+        return None, "timed out"
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+    return proc.returncode, (err if proc.returncode else out).decode(errors="replace").strip()
+
+
+async def length(url: str) -> float | None:
+    """How long the video at ``url`` (the relay's) is."""
+    args = ["-v", "error", *_ONLY, "-show_entries", "format=duration", "-of", "csv=p=0", url]
+    code, out = await _run("ffprobe", *args)
+    try:
+        return float(out) if code == 0 else None
+    except ValueError:
+        return None
+
+
+async def cut(url: str, start: float, path: Path) -> bool:
+    """Cut a clip of the video at ``url`` (the relay's) from ``start`` seconds into
+    ``path``: its picture only, at most HEIGHT high, in H.264, which every browser plays."""
+    part = path.with_name(f"{path.stem}-{secrets.token_hex(4)}.part")
+    args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", *_ONLY]
+    args += ["-ss", f"{start:.2f}", "-i", url, "-t", str(CLIP), "-map", "0:v:0", "-an", "-sn"]
+    args += ["-vf", f"scale=-2:min({HEIGHT}\\,ih)", "-c:v", "libx264", "-preset", "veryfast"]
+    args += ["-crf", "30", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4"]
+    args += [
+        "-progress",
+        "pipe:1",
+        "-nostats",
+    ]  # how many pictures it wrote: from past its end, none
+    code, out = await _run("ffmpeg", *args, str(part))
+    try:
+        if code == 0 and max(map(int, re.findall(r"^frame=(\d+)", out, re.M)), default=0):
+            part.replace(path)
+            return True
+    except OSError:
+        pass
+    finally:
+        part.unlink(missing_ok=True)
+    log.info("no clip of a video of job %s from %ss: %s", path.parent.parent.name, start, out)
+    return False

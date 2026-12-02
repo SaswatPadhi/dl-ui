@@ -25,6 +25,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from dlui import previews
 from tests.conftest import wait_job, wait_listed
 from tests.support.dummy import routes
 from tests.support.servers import HttpProxy, LiveServer, Socks5Proxy
@@ -160,7 +161,8 @@ def test_a_profile_that_moves_takes_its_jobs_along(client, settings):
     assert not old_cache.exists() and Path(steps[-1][2]) != old_cache
 
 
-def test_a_missing_profile_never_means_direct(client, settings):
+def test_a_missing_profile_never_means_direct(client, settings, monkeypatch):
+    monkeypatch.setattr(previews, "FIRST", 0)  # (pictures as asked for: any fetch shows below)
     alpha = add_proxy(client, "Alpha", ALPHA)
     client.put("/api/settings", json={"default_proxy": alpha})
     res = client.delete(f"/api/proxies/{alpha}")
@@ -233,12 +235,18 @@ def test_every_request_goes_through_its_own_profile(client, settings, file_serve
     config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text(json.dumps({"extractor": {"generic": {"enabled": True}}}))
     client.post("/api/queue/pause")
-    # Listed, with sizes and pictures, then downloaded:
+    # Listed, with sizes, pictures and their videos' clips, then downloaded:
     listed = [
         queue(
-            client, f"{site(file_server, 'a.test')}/gallery.html", "gallerydl", alpha, paused=True
+            client,
+            f"{site(file_server, 'a.test')}/gallery.html?video=1",
+            "gallerydl",
+            alpha,
+            paused=True,
         ),
-        queue(client, f"{site(file_server, 'b.test')}/feed.xml", "ytdlp", bravo, paused=True),
+        queue(
+            client, f"{site(file_server, 'b.test')}/feed.xml?video=1", "ytdlp", bravo, paused=True
+        ),
         queue(
             client,
             f"{site(file_server, '127.0.0.1')}/pics/red/d.png",
@@ -254,7 +262,7 @@ def test_every_request_goes_through_its_own_profile(client, settings, file_serve
         queue(client, f"{site(file_server, 'b.test')}/files/b.bin?size=3000", "curl", bravo),
         queue(client, f"{site(file_server, '127.0.0.1')}/files/d.bin?size=3000", "curl", "direct"),
     ]
-    pictures = 0
+    pictures = clips = 0
     for job in listed:
         assert wait_listed(client, job["id"])["listing"]["state"] == "ready", log(client, job)
         for item in client.get(f"/api/jobs/{job['id']}/items").json():
@@ -262,8 +270,13 @@ def test_every_request_goes_through_its_own_profile(client, settings, file_serve
                 res = client.get(f"/api/jobs/{job['id']}/items/{item['idx']}/thumb")
                 assert res.status_code == 200, log(client, job)
                 pictures += 1
+            if item["preview"]:  # (FFmpeg reads the video from dl-ui's relay)
+                res = client.get(f"/api/jobs/{job['id']}/items/{item['idx']}/preview/1")
+                assert res.status_code == 200, log(client, job)
+                clips += 1
         client.post(f"/api/jobs/{job['id']}/resume")
     assert pictures == 2  # the gallery's (its pictures share a name: one file), and the picture
+    assert clips == 4  # the gallery's video, and the feed's three
     for job in waiting[:2]:  # curl's titles come from their links
         eventually(lambda job=job: client.get(f"/api/jobs/{job['id']}").json()["title"])
     client.post("/api/queue/resume")

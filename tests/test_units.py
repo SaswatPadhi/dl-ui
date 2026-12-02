@@ -12,10 +12,10 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from dlui import thumbs
+from dlui import previews, thumbs
 from dlui.agents import user_agent
 from dlui.config import Settings
-from dlui.downloaders import Item, RunContext, default_registry, gallerydl
+from dlui.downloaders import Item, Media, RunContext, default_registry, gallerydl
 from dlui.downloaders.base import JobState, fetch_args, fit_name, limit_rate
 from dlui.downloaders.matchers import site_label
 from dlui.ffmpeg import around
@@ -602,6 +602,39 @@ def runner(outputs: dict[str, object]):
         return out if isinstance(out, str) else json.dumps(out)
 
     return run, calls
+
+
+def test_the_files_shown_first_in_each_order():
+    """Their pictures and first clips are fetched as files are listed: whichever the order,
+    with downloaded and unavailable files or without, the first ones are there."""
+    names = ["b10", "a2", "B1", "c", "a10"]
+    items = [
+        Item(n, n, size=s, date=d, idx=i, done=i == 1)
+        for i, (n, s, d) in enumerate(zip(names, (5, 1, None, 3, 2), "54321", strict=True))
+    ]
+    shown = previews.firsts(items, 1)
+    # As listed (0, 4), by name (a2, c: 1, 3), size (1, 0) and date (4, 0); not B1 (2)
+    assert sorted(i.idx for i in shown) == [0, 1, 3, 4]
+    assert [i.idx for i in previews.firsts(items, 0)] == []
+    assert previews.starts(None) == previews.starts(11) == [0.0]  # short: from its start
+    assert previews.starts(100) == [10.0, 35.0, 60.0, 85.0]
+
+
+async def test_where_videos_are_for_previews(tmp_path):
+    c = ctx(tmp_path, url="https://www.youtube.com/watch?v=a")
+    video, picture = Item("g/1", "clip.MP4", url="https://x/1.mp4"), Item("g/2", "2.jpg", url="u")
+    assert (GDL.previews(video), GDL.previews(picture)) == (True, False)
+    assert GDL.previews(Item("g/3", "3.mp4", url="ytdl:https://x")) is False  # not a file's
+    found = await GDL.preview_source(video, GDL.validate({}), c, runner({})[0])
+    assert found == Media("https://x/1.mp4")
+    # yt-dlp: the smallest format of the video, as one file over HTTP, from extracting it
+    run, calls = runner({c.url: 'https://v/a.mp4\t212.0\t{"User-Agent": "UA"}'})
+    found = await YT.preview_source(Item("a", "A"), YT.validate({}), c, run)
+    assert found == Media("https://v/a.mp4", {"User-Agent": "UA"}, 212)
+    assert flag(calls[0], "-f").startswith("wv*[height>=180][protocol^=http]")
+    assert "-S" not in calls[0]  # not the job's quality
+    run, _ = runner({c.url: "NA\tNA\tNA"})  # an audio file, say
+    assert await YT.preview_source(Item("a", "A"), YT.validate({}), c, run) is None
 
 
 async def test_ytdlp_lists_a_channel(tmp_path):

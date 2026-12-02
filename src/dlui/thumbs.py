@@ -11,6 +11,7 @@ are served, re-encoded, so a fetched file never reaches the browser as is.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import logging
 import os
@@ -30,28 +31,41 @@ MAX_PIXELS = 50_000_000  # bigger pictures aren't decoded
 MAX_DOWNLOAD = "25M"
 
 
+_fetching: dict[Path, asyncio.Task[bool]] = {}  # each picture once, however often it's asked for
+
+
 def thumb_id(url: str) -> str:
     """The name a picture is kept under; it changes with the picture's URL."""
     return hashlib.sha256(url.encode()).hexdigest()[:16]
 
 
-async def thumbnail(url: str, ctx: RunContext) -> Path | None:
-    """The kept picture of ``url``, fetched first if need be; None if there is none."""
-    folder = ctx.job_dir / "thumbs"
-    path = folder / f"{thumb_id(url)}.webp"
+async def thumbnail(
+    url: str, ctx: RunContext, slots: asyncio.Semaphore | None = None
+) -> Path | None:
+    """The kept picture of ``url``, fetched first if need be (holding one of ``slots``
+    meanwhile); None if there is none."""
+    path = ctx.job_dir / "thumbs" / f"{thumb_id(url)}.webp"
     failed = path.with_suffix(".none")  # tried before: no picture
     if path.exists() or failed.exists():
         return path if path.exists() else None
     if not url.startswith(("http://", "https://")):  # never a local file, say
         return None
+    if not (task := _fetching.get(path)):
+        task = _fetching[path] = asyncio.create_task(_keep(url, ctx, path, slots))
+        task.add_done_callback(lambda _: _fetching.pop(path, None))
+    return path if await asyncio.shield(task) else None  # kept on for later, if this goes
+
+
+async def _keep(url: str, ctx: RunContext, path: Path, slots: asyncio.Semaphore | None) -> bool:
     try:
-        folder.mkdir(exist_ok=True)
-        if await _fetch(url, ctx, path):
-            return path
-        failed.touch()
+        path.parent.mkdir(exist_ok=True)
+        async with slots or contextlib.nullcontext():
+            if await _fetch(url, ctx, path):
+                return True
+        path.with_suffix(".none").touch()
     except OSError as exc:  # the network, the server or the disk: maybe next time
-        log.info("no picture in %s for now: %s", folder, exc)
-    return None
+        log.info("no picture in %s for now: %s", path.parent, exc)
+    return False
 
 
 async def _fetch(url: str, ctx: RunContext, path: Path) -> bool:

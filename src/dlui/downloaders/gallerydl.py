@@ -20,6 +20,7 @@ from dlui.downloaders.base import (
     Downloader,
     Item,
     JobState,
+    Media,
     RunContext,
     fetch_args,
     find_binary,
@@ -79,6 +80,7 @@ _SMALLER = tuple((re.compile(pattern), size) for pattern, size in _SMALLER)
 _BLOB = re.compile(r"/xrpc/com\.atproto\.sync\.getBlob\?did=([^&]+)&cid=(\w+)$")  # Bluesky
 _FIT = 300  # pixels: previews at least this big on their longer side are sharp enough
 _DONE = "done.txt"  # in the job directory: the key of each file downloaded or found
+_VIDEOS = frozenset("mp4 m4v mov webm mkv ogv flv avi wmv".split())  # gallery-dl's exts_video
 
 
 class GalleryDl(Downloader):
@@ -281,6 +283,20 @@ class GalleryDl(Downloader):
             with contextlib.suppress(OSError):
                 found[item.key] = os.path.getsize(path)
         return found
+
+    def previews(self, item: Item) -> bool:
+        video = os.path.splitext(item.name)[1][1:].lower() in _VIDEOS
+        return video and _web(item.url)
+
+    async def preview_source(
+        self,
+        item: Item,
+        options: dict[str, Any],
+        ctx: RunContext,
+        run: Callable[[list[str]], Awaitable[str]],
+    ) -> Media | None:
+        """The file itself, at its listed URL."""
+        return Media(item.url, duration=item.duration) if self.previews(item) else None
 
     def parse_line(
         self, line: str, stream: str, state: JobState, ctx: RunContext

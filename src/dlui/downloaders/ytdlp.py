@@ -15,6 +15,7 @@ from dlui.downloaders.base import (
     Downloader,
     Item,
     JobState,
+    Media,
     Outcome,
     RunContext,
     find_binary,
@@ -24,6 +25,7 @@ from dlui.downloaders.base import (
     safe_segment,
 )
 from dlui.downloaders.matchers import site_name, ytdlp_returns_playlist
+from dlui.errors import UserError
 from dlui.options import OptionSpec
 
 # Sites where yt-dlp beats gallery-dl even when both have an extractor.
@@ -46,6 +48,11 @@ _PROGRESS = (
 _POSTPROCESS = "postprocess:[dlui-pp] %(progress.{status,postprocessor})j"
 # Before a video downloads: the size expected of all of its formats (a video's and its audio's).
 _EXPECTED = "before_dl:[dlui-size] %(id)s %(filesize,filesize_approx)s"
+# A preview's video: the smallest of 180 lines or more, else any, as one file over HTTP(S)
+# (which dl-ui's relay hands FFmpeg part by part), not a playlist of parts.
+_PLAIN = "[protocol^=http][protocol!*=dash]"
+_PREVIEW = f"wv*[height>=180]{_PLAIN}/wv*{_PLAIN}"
+_SOURCE = "%(url)s\t%(duration)s\t%(http_headers)j"
 
 _PP_STAGES = {
     "Merger": "merging",
@@ -187,16 +194,16 @@ class YtDlp(Downloader):
             return 10  # the generic extractor still finds embedded media
         return 90 if site in VIDEO_SITES else 70
 
-    def _shared(self, options: dict[str, Any], ctx: RunContext) -> list[str]:
-        """Options for both listing and downloading."""
+    def _shared(self, options: dict[str, Any], ctx: RunContext, quality: bool = True) -> list[str]:
+        """Options for listing, downloading and previews (which choose a format of their own)."""
         argv = [find_binary(self.binary), "--ignore-config"]
         user_config = ctx.config_dir / "yt-dlp" / "config"
         if user_config.is_file():
             argv += ["--config-locations", str(user_config)]
         argv.append("--yes-playlist" if options["playlist"] else "--no-playlist")
-        if options["quality"] == "audio":
+        if quality and options["quality"] == "audio":
             argv += ["-f", "ba/b"]
-        else:
+        elif quality:
             sort = [] if options["quality"] == "best" else [f"res:{options['quality']}"]
             sort += {"mp4": ["ext:mp4:m4a"], "webm": ["ext:webm:webm"]}.get(
                 options["container"], []
@@ -339,6 +346,41 @@ class YtDlp(Downloader):
                 with contextlib.suppress(OSError):
                     found |= dict.fromkeys(ours, os.path.getsize(path))
         return found
+
+    def previews(self, item: Item) -> bool:
+        return True  # a video, or else what its extraction says
+
+    async def preview_source(
+        self,
+        item: Item,
+        options: dict[str, Any],
+        ctx: RunContext,
+        run: Callable[[list[str]], Awaitable[str]],
+    ) -> Media | None:
+        """The video's smallest format, from extracting it."""
+        argv = [*self._shared(options, ctx, quality=False), "-f", _PREVIEW, "--print", _SOURCE]
+        if item.data is None:  # the job's only video
+            argv += ["--", ctx.url]
+        else:
+            argv += _playlist_of([item], ctx, f"preview-{item.idx}.json")
+        try:
+            out = await run(argv)
+        except UserError as exc:
+            if "Requested format is not available" in str(exc):
+                return None  # no video, or none that is one file
+            raise
+        url, duration, headers = [*out.strip().split("\n")[-1].split("\t", 2), "", ""][:3]
+        if not url.startswith(("http://", "https://")):
+            return None
+        try:
+            sent = {str(k): str(v) for k, v in json.loads(headers).items()}
+        except (ValueError, AttributeError):
+            sent = {}
+        try:
+            length = float(duration)
+        except ValueError:  # "NA"
+            length = None
+        return Media(url, sent, length)
 
     def parse_line(
         self, line: str, stream: str, state: JobState, ctx: RunContext

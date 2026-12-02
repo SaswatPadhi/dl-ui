@@ -135,8 +135,11 @@
 .file-tile { position: relative; display: flex; flex-direction: column; min-width: 0; padding: .25rem; border: 2px solid transparent; border-radius: .5rem; cursor: pointer; }
 .file-tile:has(input:checked:not(:disabled)) { border-color: var(--bs-primary); background: var(--bs-primary-bg-subtle); }
 .file-tile.done { opacity: .75; }
-.file-tile .pic { display: grid; place-items: center; aspect-ratio: 4 / 3; overflow: hidden; border-radius: .375rem; background: var(--bs-tertiary-bg); color: var(--bs-secondary-color); font-size: 1.75rem; }
-.file-tile .pic img { width: 100%; height: 100%; object-fit: contain; } /* whole, centered */
+.file-tile .pic { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 3; overflow: hidden; border-radius: .375rem; background: var(--bs-tertiary-bg); color: var(--bs-secondary-color); font-size: 1.75rem; }
+.file-tile .pic > * { grid-area: 1 / 1; } /* a video's clips play over its picture */
+.file-tile .pic img, .file-tile .pic video { width: 100%; height: 100%; object-fit: contain; } /* whole, centered */
+/* Its clips on the way: a small spinner in the corner */
+.file-tile.clipping .pic::after { content: ""; position: absolute; right: .35rem; bottom: .35rem; width: .9rem; height: .9rem; border: .15rem solid rgba(255, 255, 255, .9); border-right-color: transparent; border-radius: 50%; filter: drop-shadow(0 0 1px rgba(0, 0, 0, .8)); animation: spinner-border .75s linear infinite; }
 .file-tile input { position: absolute; top: .55rem; left: .55rem; margin: 0; }
 .file-tile .now { position: absolute; top: .4rem; right: .4rem; padding: 0 .3rem; border-radius: 50%; background: rgba(var(--bs-body-bg-rgb), .85); color: var(--bs-warning-text-emphasis); }
 .file-tile.busy { border-color: var(--bs-primary-border-subtle); }

@@ -123,6 +123,11 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] gallery-dl's speed, from how fast its files grow
 - [x] ⚡ right after a new choice: the file comes first, not last
 
+### M12 · Pictures ahead, and previews
+- [x] The files shown first in every order get their pictures as soon as they're listed; the rest load ahead of the scrolling, each fetched once
+- [x] Resting the mouse on a video plays short clips from across it, one after another; the first files' first clips are cut as they're listed
+- [x] Previews keep to the job's profile: FFmpeg only reads from a local relay that fetches through it
+
 ## Ideas
 
 Nothing here is committed to yet.
@@ -180,4 +185,5 @@ Nothing here is committed to yet.
 - **2026-12-01 · Fully local pages.** The API docs use dl-ui's own copy of Swagger UI, not FastAPI's default from a CDN, so they work offline and tell no other site about dl-ui. A Content-Security-Policy (`default-src 'self'`) has browsers refuse anything else, whatever a script tries; pages have no inline scripts, so it needs no exceptions for them.
 - **2026-11-30 · Releases.** Versions start at 1.0. As for the other padhi-homelab images, `main` publishes `testing` and a tag `vX.Y` publishes `X.Y` and `latest`, on GHCR and Docker Hub. Releases are rebuilt daily when yt-dlp or gallery-dl change, so `latest` never falls behind the sites.
 - **2026-12-01 · Speed limits, kept by the tools.** The relay made every request of a limited download wait its turn, pages and API requests too, so downloads crawled to start, or failed. Now each tool keeps the limit itself (`--limit-rate`), for each download rather than all together, and only for files. A running download takes a new limit by starting over, if it can resume.
+- **2026-12-01 · Previews through a relay.** FFmpeg, which cuts a video's clips, can't go through SOCKS or `https://` proxies, so it reads the video from a relay on 127.0.0.1 that fetches each part it asks for with curl, through the job's profile. FFmpeg may only speak HTTP to it and read plain video files, so nothing it reads can send it elsewhere. Clips are cut on the server, small and in H.264, rather than the browser playing the site's video: they play everywhere, cost a few parts of the video, and can be had ahead of time.
 - **2026-12-01 · Progress of listed jobs.** A tool only knows its own run (the files it was given, gallery-dl not even how far it is with one), so a job with a listing takes its progress from the listing instead: the downloaded files' sizes on disk and the bytes of the one under way, of all the chosen files. It holds across pauses, re-opened jobs and restarts, and it is the same for every tool.

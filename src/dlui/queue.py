@@ -21,12 +21,13 @@ from typing import Any, TextIO
 
 from dlui.agents import user_agent
 from dlui.config import Settings
-from dlui.downloaders import AUTO, Downloader, Item, JobState, Outcome, Registry, RunContext
+from dlui.downloaders import AUTO, Downloader, Item, JobState, Media, Outcome, Registry, RunContext
 from dlui.downloaders.base import forget_gone
 from dlui.downloaders.matchers import site_label
 from dlui.errors import UserError
 from dlui.events import EventBus
 from dlui.ffmpeg import folder
+from dlui.previews import Relay, cut, firsts, length, preview_id, starts
 from dlui.proxies import DIRECT_ID, ProxyProfile, cache_key, redact, scrubbed_env
 from dlui.rates import format_rate, parse_rate
 from dlui.runner import run_process
@@ -53,6 +54,8 @@ RETRY_DELAYS = (60, 300, 1800)
 MAX_LISTINGS = 2  # file listings that run at the same time, and as many lookups of sizes
 LOOKUP_SAVE_INTERVAL = 2.0  # seconds between saves of the sizes found
 MAX_THUMBNAILS = 4  # pictures fetched at the same time
+MAX_CLIPS = 2  # previews' clips cut at the same time
+SOURCE_TTL = 3600.0  # seconds a video's source is used for its clips (sites' links expire)
 FINISHED = (COMPLETED, FAILED, CANCELLED)
 MIN_CONFIG_FREE = 50 * 1024**2  # bytes free in /config (database, logs) to start jobs
 MAX_ACTIVE = 2  # downloads at once, unless set otherwise
@@ -154,6 +157,11 @@ class JobManager:
         self._listing_slots = asyncio.Semaphore(MAX_LISTINGS)
         self._lookup_slots = asyncio.Semaphore(MAX_LISTINGS)
         self._thumb_slots = asyncio.Semaphore(MAX_THUMBNAILS)
+        self._prefetching: set[str] = set()  # jobs whose first pictures and clips are fetched
+        self.relay = Relay()  # FFmpeg reads the videos it cuts clips of from here
+        self._clip_slots = asyncio.Semaphore(MAX_CLIPS)
+        self._clips: dict[tuple[str, str, int], asyncio.Task] = {}  # being cut
+        self._sources: dict[tuple[str, str], tuple[float, Media | None]] = {}  # videos, as found
         self._stopping = False
 
     # --- lifecycle ----------------------------------------------------------
@@ -174,6 +182,7 @@ class JobManager:
             await self.store.get_setting("profile_max_active") or "{}"
         )
         self.speed_limit = parse_rate(await self.store.get_setting("speed_limit"))
+        await self.relay.start()
         self._dispatcher = asyncio.create_task(self._dispatch(), name="dlui-dispatcher")
         self._space = asyncio.create_task(self._report_space())
         for job in await self.store.list_jobs():  # what a restart cut short
@@ -189,12 +198,13 @@ class JobManager:
             active.cancel.set()
         self._resumed.set()
         self._wakeup.set()
-        side = [*self._listings.values(), *self._naming.values()]
+        side = [*self._listings.values(), *self._naming.values(), *self._clips.values()]
         if self._space:
             side.append(self._space)
         for task in side:
             task.cancel()
         await asyncio.gather(*side, return_exceptions=True)
+        self.relay.stop()
         if tasks := [*self._running, *filter(None, [self._dispatcher])]:
             _, pending = await asyncio.wait(tasks, timeout=20)
             for task in pending:
@@ -417,11 +427,79 @@ class JobManager:
         if not item or not item.thumb:
             raise JobError("No picture of this file", 404)
         _, ctx = await self._context(job)
-        async with self._thumb_slots:
-            path = await thumbnail(item.thumb, ctx)
-        if not path:
+        if not (path := await thumbnail(item.thumb, ctx, self._thumb_slots)):
             raise JobError("Couldn't get a picture of this file", 404)
         return path
+
+    async def preview(self, job_id: str, idx: int, n: int) -> Path:
+        """Clip ``n`` of a listed video, from across it (cut first if need be, through the
+        job's proxy); there are a few, or one of a short video."""
+        job = await self.get_job(job_id)
+        item = await self.store.get_item(job_id, idx)
+        tool = self.registry.get(job.tool) if job.tool in self.registry else None
+        if not (item and tool and tool.previews(item)):
+            raise JobError("No preview of this file", 404)
+        _, ctx = await self._context(job)
+        if not (path := await self._clip(job, tool, ctx, item, n)):
+            raise JobError("No preview of this file", 404)
+        return path
+
+    async def _clip(
+        self, job: Job, tool: Downloader, ctx: RunContext, item: Item, n: int
+    ) -> Path | None:
+        """A video's clip ``n``, kept in the job's directory; None if there is none (no
+        video, or no such clip), for now (its site didn't answer) or for good."""
+        folder = ctx.job_dir / "previews"
+        path, none = folder / f"{preview_id(item)}-{n}.mp4", folder / f"{preview_id(item)}.none"
+        if path.exists() or none.exists():
+            return path if path.exists() else None
+        key = (job.id, preview_id(item), n)
+        if not (task := self._clips.get(key)):  # one cut at a time, however often it's asked
+            task = self._clips[key] = asyncio.create_task(self._cut(job, tool, ctx, item, n))
+            task.add_done_callback(lambda _: self._clips.pop(key, None))
+        try:
+            return await asyncio.shield(task)  # cut on, for later, if this request goes away
+        except asyncio.CancelledError:
+            if (me := asyncio.current_task()) and me.cancelling():
+                raise
+            return None  # stopped: the job's route changed, say
+
+    async def _cut(
+        self, job: Job, tool: Downloader, ctx: RunContext, item: Item, n: int
+    ) -> Path | None:
+        folder = ctx.job_dir / "previews"
+        path = folder / f"{preview_id(item)}-{n}.mp4"
+        async with self._clip_slots:
+            try:
+                video = await self._source(job, tool, ctx, item)
+            except Exception as exc:  # e.g. the site refused: maybe next time
+                log.info("no video of job %s's file %s for now: %s", job.id, item.idx, exc)
+                return None
+            folder.mkdir(exist_ok=True)
+            if video is None:  # not one, for good
+                (folder / f"{preview_id(item)}.none").touch()
+                return None
+            async with self.relay.serving(video, ctx) as url:
+                if video.duration is None:  # 0: not known (one clip, from its start)
+                    video.duration = await length(url) or 0.0
+                at = starts(video.duration)
+                return path if n < len(at) and await cut(url, at[n], path) else None
+
+    async def _source(
+        self, job: Job, tool: Downloader, ctx: RunContext, item: Item
+    ) -> Media | None:
+        """Where a listed video is, as its tool finds it (kept a while for its other clips)."""
+        key = (job.id, preview_id(item))
+        if (found := self._sources.get(key)) and time.monotonic() - found[0] < SOURCE_TTL:
+            return found[1]
+        video = await tool.preview_source(
+            item,
+            job.options,
+            ctx,
+            lambda argv: self._capture(job.id, argv, ctx, "finding a preview", quiet=True),
+        )
+        self._sources[key] = time.monotonic(), video
+        return video
 
     async def list_files(self, job_id: str) -> Job:
         """List a job's files without holding it; a finished job stays finished."""
@@ -533,7 +611,7 @@ class JobManager:
         for active in self.active.values():
             if active.job.proxy_id == old.id:
                 self._restart(active)
-        for job_id in {*self._listings, *self._naming}:
+        for job_id in {*self._listings, *self._naming, *(key[0] for key in self._clips)}:
             job = await self.store.get_job(job_id)
             if job and job.proxy_id == old.id:
                 listing, naming = job_id in self._listings, job_id in self._naming
@@ -583,6 +661,7 @@ class JobManager:
 
     def _forget(self, job_id: str) -> None:
         """Delete a removed job's log and scratch directory (never its files)."""
+        self._stop_clips(job_id)
         with contextlib.suppress(OSError):
             (self.settings.logs_dir / f"{job_id}.log").unlink()
         shutil.rmtree(self.settings.jobs_dir / job_id, ignore_errors=True)
@@ -900,10 +979,19 @@ class JobManager:
         if task := self._listings.pop(job_id, None):
             task.cancel()
         self._looking_up.discard(job_id)
+        self._prefetching.discard(job_id)
+        self._stop_clips(job_id)
+
+    def _stop_clips(self, job_id: str) -> None:
+        """Stop cutting a job's clips, and forget where its videos are (found its old way)."""
+        for key in [key for key in self._clips if key[0] == job_id]:
+            self._clips[key].cancel()
+        for key in [key for key in self._sources if key[0] == job_id]:
+            del self._sources[key]
 
     def _stop_lookup(self, job_id: str) -> None:
-        """Stop looking up sizes; a listing under way goes on."""
-        if job_id in self._looking_up:
+        """Stop looking up sizes, and fetching pictures and clips; a listing goes on."""
+        if job_id in self._looking_up or job_id in self._prefetching:
             self._stop_listing(job_id)
 
     async def _listing(self, job_id: str, downloader: Downloader, listed: bool) -> None:
@@ -914,9 +1002,33 @@ class JobManager:
                 await self._set_listing(job_id, listing)
             if not listing or listing["state"] != "ready":
                 return
+        await self._prefetch(job_id, downloader)
         async with self._lookup_slots:
             if job_id not in self.active:  # not while it downloads
                 await self._look_up(job_id, downloader)
+                await self._prefetch(job_id, downloader)  # in their orders by size and length too
+
+    async def _prefetch(self, job_id: str, downloader: Downloader) -> None:
+        """Fetch the pictures and first clips of the files the file picker shows first,
+        whichever its order, before it's opened (not while the job downloads)."""
+        if job_id in self.active:
+            return
+        self._prefetching.add(job_id)  # (from here, a run that starts stops it)
+        try:
+            job = await self.get_job(job_id)
+            _, ctx = await self._context(job)
+            files = await asyncio.to_thread(firsts, await self.store.list_items(job_id))
+            pictures = (
+                thumbnail(item.thumb, ctx, self._thumb_slots) for item in files if item.thumb
+            )
+            await asyncio.gather(*pictures)
+            for item in files:  # one at a time: stopped, it stops
+                if downloader.previews(item):
+                    await self._clip(job, downloader, ctx, item, 0)
+        except JobError:  # the job is gone, or its proxy: when it's paused again
+            pass
+        finally:
+            self._prefetching.discard(job_id)
 
     async def _list_files(self, job_id: str, downloader: Downloader) -> dict[str, Any] | None:
         """List a job's files; return its listing."""
@@ -1019,10 +1131,17 @@ class JobManager:
             yield log_file
 
     async def _capture(
-        self, job_id: str, argv: list[str], ctx: RunContext, what: str = "listing files"
+        self,
+        job_id: str,
+        argv: list[str],
+        ctx: RunContext,
+        what: str = "listing files",
+        quiet: bool = False,
     ) -> str:
-        """Run a listing command; return its output (errors go to the job log)."""
-        with self._job_log(job_id, what, argv) as log_file:
+        """Run a listing command; return its output (errors go to the job log). ``quiet``:
+        it goes to the log only if it fails (finding previews, often)."""
+        with contextlib.ExitStack() as stack:
+            log_file = None if quiet else stack.enter_context(self._job_log(job_id, what, argv))
             proc = await asyncio.create_subprocess_exec(
                 *argv,
                 cwd=ctx.job_dir,
@@ -1039,7 +1158,10 @@ class JobManager:
                     os.killpg(proc.pid, signal.SIGKILL)
                 raise
             errors = redact(err.decode("utf-8", "replace")).strip()
-            log_file.write(f"{errors}\n=== exit code {proc.returncode}\n" if errors else "")
+            if log_file is None and proc.returncode:
+                log_file = stack.enter_context(self._job_log(job_id, what, argv))
+            if log_file and errors:
+                log_file.write(f"{errors}\n=== exit code {proc.returncode}\n")
         if proc.returncode and out.strip() in (b"", b"null"):  # yt-dlp's -J: null, when it fails
             last = errors.splitlines()[-1] if errors else f"exit code {proc.returncode}"
             raise UserError(f"Couldn't list the files: {last.removeprefix('ERROR: ')}")

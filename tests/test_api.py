@@ -11,6 +11,7 @@ import shutil
 import sqlite3
 import sys
 import time
+from collections import Counter
 from html.parser import HTMLParser
 from urllib.parse import urljoin
 
@@ -19,7 +20,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from dlui import queue, thumbs
+from dlui import previews, queue, thumbs
 from dlui.app import create_app, host_allowed
 from dlui.downloaders import JobState
 from tests.conftest import wait_job, wait_listed
@@ -388,19 +389,20 @@ def test_pictures_of_listed_files(client, file_server):
     assert res.status_code == 200 and res.headers["content-type"] == "image/webp"
     with Image.open(io.BytesIO(res.content)) as image:
         assert image.size == (360, 270) and image.convert("RGB").getpixel((5, 5))[0] > 200
-    fetched = len(file_server.requests)
     assert client.get(f"/api/jobs/{pic['id']}/items/1/thumb").status_code == 200
-    assert len(file_server.requests) == fetched  # kept from the first time
-
     assert client.get(f"/api/jobs/{none['id']}/items/0/thumb").status_code == 404  # no picture
     assert client.get(f"/api/jobs/{none['id']}/items/0/thumb").status_code == 404
-    assert len(file_server.requests) == fetched + 1  # not tried again
     assert client.get(f"/api/jobs/{pic['id']}/items/7/thumb").status_code == 404
+    # Each fetched once, before they were asked for (listed, the first files' pictures are),
+    # or as they were: the two files' one picture is kept, and the one that isn't, given up on.
+    fetched = Counter(path for _, path, _ in file_server.requests)
+    assert fetched == {"/pics/red/a.png": 1, "/files/c.jpg": 1}
 
 
 def test_pictures_that_fail_for_now(client, file_server, monkeypatch):
     """A failing server, an error page or a full disk isn't the picture's fault: it's
     tried again."""
+    monkeypatch.setattr(previews, "FIRST", 0)  # as they're asked for only, to count them
     client.post("/api/queue/pause")  # the jobs are paused before they could run and finish
     down = add(client, files="a", thumb=file_server.url("/pics/red/a.png?status=503"))
     page = add(client, "https://a.b/e", files="a", thumb=file_server.url("/page"))
@@ -417,15 +419,17 @@ def test_pictures_that_fail_for_now(client, file_server, monkeypatch):
     def no_space(*_: object) -> bool:
         raise OSError(28, "No space left on device")
 
+    shrink = thumbs._shrink
     monkeypatch.setattr(thumbs, "_shrink", no_space)
     assert client.get(f"/api/jobs/{full['id']}/items/0/thumb").status_code == 404
-    monkeypatch.undo()  # space again
+    monkeypatch.setattr(thumbs, "_shrink", shrink)  # space again
     assert client.get(f"/api/jobs/{full['id']}/items/0/thumb").status_code == 200
 
 
-def test_pictures_only_ever_come_from_the_web_and_whole(client, file_server, tmp_path):
+def test_pictures_only_ever_come_from_the_web_and_whole(client, file_server, tmp_path, monkeypatch):
     """Whatever a site says a file's picture is, it's only fetched over http(s); pictures too
     big, or too big once decoded, are given up on, unread."""
+    monkeypatch.setattr(previews, "FIRST", 0)  # as they're asked for only, to count them
     client.post("/api/queue/pause")  # the jobs are paused before they could run and finish
     local = tmp_path / "local.png"
     local.write_bytes(picture("red"))

@@ -95,6 +95,7 @@ async function load(listing = job()?.listing) {
 
 /** Draw every file, in the chosen order. */
 function render() {
+  stopClips();
   drawn = has(order.replace("-", "")) ? order : "listed";
   list.className = view === "grid" ? "files-grid" : "list-group list-group-flush";
   shown = new Map(sorted().map((it) => [it.idx, draw(it)]));
@@ -116,10 +117,117 @@ function update() {
     tmp.innerHTML = html;
     list.querySelector(`[data-idx="${it.idx}"]`)?.replaceWith(tmp.content);
   }
+  if (clips && !clips.tile.isConnected) stopClips(); // its tile was drawn anew
   showOrder(); // e.g. sizes found: Size offered
   filter();
   summarize();
 }
+
+// Pictures load ahead of the scrolling, a few at a time: from the first one in view on down,
+// then those above it, while the dialog is open (the server has the first ones already).
+const LOADING = 6;
+const body = list.parentElement; // it scrolls
+const loaded = new Set(); // pictures' URLs: drawn again, they show at once
+let loading = 0;
+
+function pump() {
+  const waiting = [...list.querySelectorAll("img[data-src]")].filter((img) => img.offsetParent);
+  if (loading >= LOADING || !waiting.length) return; // (none while the dialog is shut)
+  const top = body.getBoundingClientRect().top;
+  const first = Math.max(0, waiting.findIndex((img) => img.getBoundingClientRect().bottom >= top));
+  for (const img of [...waiting.slice(first), ...waiting.slice(0, first)].slice(0, LOADING - loading)) {
+    const src = img.dataset.src;
+    const settle = () => {
+      loading -= 1;
+      loaded.add(src);
+      const idx = img.closest("[data-idx]")?.dataset.idx;
+      if (idx != null && img.isConnected) shown.set(Number(idx), draw(items[idx])); // as it is
+      pump();
+    };
+    loading += 1;
+    img.removeAttribute("data-src");
+    img.addEventListener("load", settle, { once: true });
+    img.addEventListener("error", settle, { once: true });
+    img.src = src;
+  }
+}
+
+let scrolled = false;
+body.addEventListener("scroll", () => {
+  if (scrolled) return;
+  scrolled = true;
+  requestAnimationFrame(() => { scrolled = false; pump(); });
+}, { passive: true });
+modalEl.addEventListener("shown.bs.modal", pump);
+
+// A video's clips, cut from across it, play one after another over its picture while the
+// mouse rests on it; the next one loads as one plays. The server cuts each as it's first
+// asked for (the first files' first ones already, as they were listed).
+let clips = null; // {tile, timer, stop}
+
+function playClips(tile) {
+  const it = items[tile.dataset.idx];
+  const pic = tile.querySelector(".pic");
+  let count = Infinity; // how many it has: known once one past the last isn't there
+  let playing = null; // the clip shown; ended, it holds its last picture until the next plays
+  let next = load(0);
+  tile.classList.add("clipping"); // until the first one plays
+
+  function load(n) {
+    const video = Object.assign(document.createElement("video"), { muted: true, playsInline: true, preload: "auto" });
+    video.dataset.n = n;
+    video.addEventListener("canplay", () => video === next && (!playing || playing.ended) && swap(), { once: true });
+    video.addEventListener("ended", () => video === playing && next?.readyState >= 3 && swap());
+    video.addEventListener("error", () => video === next && missing(n), { once: true });
+    video.src = `api/jobs/${jobId}/items/${it.idx}/preview/${n}?v=${it.preview}`;
+    return video;
+  }
+  function swap() {
+    const old = playing;
+    playing = next;
+    pic.append(playing);
+    playing.play().catch(() => {});
+    old?.remove();
+    tile.classList.remove("clipping");
+    next = load((Number(playing.dataset.n) + 1) % count);
+  }
+  function missing(n) {
+    if (n > 0) { // one past the last: from the first again
+      count = n;
+      next = load(0);
+    } else if (!playing) { // none at all: not a video after all
+      tile.removeAttribute("data-preview");
+      stopClips();
+    }
+  }
+  return () => {
+    tile.classList.remove("clipping");
+    for (const video of [playing, next]) {
+      video?.removeAttribute("src"); // and stop loading it
+      video?.load();
+      video?.remove();
+    }
+  };
+}
+
+function stopClips() {
+  if (!clips) return;
+  clearTimeout(clips.timer);
+  clips.stop?.();
+  clips = null;
+}
+
+list.addEventListener("pointerover", (ev) => {
+  const tile = ev.target.closest(".file-tile[data-preview]");
+  if (ev.pointerType !== "mouse" || !tile || tile === clips?.tile) return;
+  stopClips();
+  const hovered = { tile, stop: null };
+  hovered.timer = setTimeout(() => { hovered.stop = playClips(tile); }, 300); // resting on it
+  clips = hovered;
+});
+list.addEventListener("pointerout", (ev) => {
+  if (clips && !clips.tile.contains(ev.relatedTarget)) stopClips();
+});
 
 function sorted() {
   const key = drawn.replace("-", "");
@@ -172,10 +280,12 @@ function draw(it) {
     : "";
   const cls = it.done ? " done" : now ? " busy" : it.gone ? " gone" : "";
   if (view === "grid") {
-    return `<label class="file-tile${cls}" data-idx="${it.idx}" title="${esc(it.gone ? `${it.name}: ${it.gone}` : it.name)}">
-      <span class="pic">${it.thumb
-        ? `<img src="api/jobs/${jobId}/items/${it.idx}/thumb?v=${it.thumb}" alt="" loading="lazy">`
-        : `<i class="bi ${it.duration ? "bi-film" : "bi-file-earmark"}"></i>`}</span>
+    const src = it.thumb && `api/jobs/${jobId}/items/${it.idx}/thumb?v=${it.thumb}`; // loaded by pump()
+    return `<label class="file-tile${cls}" data-idx="${it.idx}"${it.preview ? " data-preview" : ""}
+      title="${esc(it.gone ? `${it.name}: ${it.gone}` : it.name)}">
+      <span class="pic">${src
+        ? `<img ${loaded.has(src) ? "src" : "data-src"}="${src}" alt="">`
+        : `<i class="bi ${it.duration || it.preview ? "bi-film" : "bi-file-earmark"}"></i>`}</span>
       ${box()}${next}${now ? bar(it) : ""}
       <span class="name text-truncate">${esc(it.name)}</span>
       <span class="meta text-body-secondary text-truncate">${meta(it)}</span>
@@ -224,6 +334,7 @@ function filter() {
     visible += !hidden;
   }
   $("#files-none").classList.toggle("d-none", !items.length || visible > 0);
+  pump(); // the pictures of the files shown
 }
 
 function showView() {
@@ -347,7 +458,10 @@ $("#files-title button").addEventListener("click", async () => {
   if (await copyText(url, modalEl)) toast("Link copied", "success");
   else toast("Couldn't copy the link", "secondary");
 });
-modalEl.addEventListener("hidden.bs.modal", () => { jobId = null; });
+modalEl.addEventListener("hidden.bs.modal", () => {
+  stopClips();
+  jobId = null;
+});
 showView();
 
 function heading(job) {

@@ -12,6 +12,7 @@ from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import Path as PathParam
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, Field
@@ -20,6 +21,7 @@ from dlui import __version__
 from dlui.agents import AGENTS
 from dlui.auth import SESSION_COOKIE
 from dlui.downloaders import AUTO, Downloader
+from dlui.previews import AT, preview_id
 from dlui.proxies import (
     COLORS,
     DIRECT,
@@ -360,11 +362,14 @@ async def list_files(job_id: str, svc: Svc) -> dict[str, Any]:
 @router.get("/jobs/{job_id}/items")
 async def get_items(job_id: str, svc: Svc) -> list[dict[str, Any]]:
     """The job's listed files, to choose which to download. ``thumb`` names the
-    file's picture, if it has one (see below); a running job's ``stats.downloading``
-    holds the ``key`` of the file it is on."""
+    file's picture, if it has one, and ``preview`` its clips, if it may be a video (see
+    below); a running job's ``stats.downloading`` holds the ``key`` of the file it is on."""
+    job = await svc.manager.get_job(job_id)
+    tool = svc.registry.get(job.tool) if job.tool in svc.registry else None
     return [
         {k: v for k, v in asdict(item).items() if k not in ("url", "data")}
         | {"thumb": item.thumb and thumb_id(item.thumb)}
+        | {"preview": preview_id(item) if tool and tool.previews(item) else None}
         for item in await svc.manager.items(job_id)
     ]
 
@@ -381,6 +386,19 @@ async def get_thumb(job_id: str, idx: int, svc: Svc) -> FileResponse:
     path = await svc.manager.thumbnail(job_id, idx)
     return FileResponse(
         path, media_type="image/webp", headers={"Cache-Control": "private, max-age=604800"}
+    )
+
+
+@router.get("/jobs/{job_id}/items/{idx}/preview/{n}")
+async def get_preview(
+    job_id: str, idx: int, n: Annotated[int, PathParam(ge=0, lt=len(AT))], svc: Svc
+) -> FileResponse:
+    """A short clip of a listed video, the ``n``th from across it, cut as it's first asked
+    for (through the job's proxy): played one after another, they preview the video. A
+    short video has one; 404 for none. Clients add ``?v=<preview>``: it changes with the file."""
+    path = await svc.manager.preview(job_id, idx, n)
+    return FileResponse(
+        path, media_type="video/mp4", headers={"Cache-Control": "private, max-age=604800"}
     )
 
 
