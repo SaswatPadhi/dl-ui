@@ -163,6 +163,13 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Sizes looked up a part of the files at a time, two parts of a job at once and four in all, other jobs' between a big job's; gallery-dl's sixteen HEAD requests at once; four listings at a time; a channel's tabs listed at the same time
 - [x] What the file picker waits for (a listing, sizes) goes first
 - [x] Grid pictures and clips whole, scaled to fit on gray bars, never cut off; five clips a video; ↻ made as ✕ is
+- [x] Listing again is done once the new files are shown (their sizes come after), and looks up only the new files' sizes, not all of them again; it doesn't wait for a lookup under way, which goes on after it
+- [x] The button that lists files again is two arrows chasing round, unlike retry's one, made as ✕ is; it and ✕ keep their size and place beside a long title (they were squeezed and moved), and only the arrows turn
+- [x] A dot for each clip cut so far over a video's picture, before any swipe too; tapped, it plays that clip over and over at once
+- [x] Each run in the log says when it started and ended (and how long it took) and its exit code; a listing's and a lookup's lines are written whole as they end, so that runs going at once don't mix
+- [x] The free space (*… free*) and overall speed in the queue's header after icons rather than words
+- [x] A video hovered or swiped across has all of its clips fetched at once, before anything else: the server cuts its clips first (four at a time), and the pictures and the clips fetched ahead of time wait until they're in
+- [x] The README's grid shows a gallery's videos too, with their clips' dots
 
 ## Ideas
 
@@ -232,3 +239,5 @@ Nothing here is committed to yet.
 - **2026-12-02 · The queue's header, fitted.** A breakpoint (32rem) put the free space on a line of its own on every phone, however short the counts. Now it goes beside the counts wherever both fit, and under them only where they don't; it goes back beside them once they've fit for 2 s with nothing downloading, so that the queue doesn't jump as one download ends and the next starts.
 - **2026-12-02 · Listing again.** Channels and galleries get new files on the same link, so listed jobs are listed again now and then, after everything else, and new files are marked rather than downloaded unasked: a waiting job that gets all of its files gets the new ones too, but a finished job stays finished, saying how many are new.
 - **2026-12-02 · Lookups in parts.** A big job's lookup (a channel's videos, extracted one by one) held its turn for many minutes, and other jobs' sizes waited behind it. Lookups now go a part of the files at a time, two parts of a job at once, each part waiting its turn, and there are four turns, as for listings.
+- **2026-12-02 · Listing again, quickly.** Listing a job's files again went on until the sizes it then looked up were found (the new files', and every one not found before), a few seconds a video for yt-dlp: a 700-file job took about ten minutes. Now it's done once the new files are shown, and only theirs are looked up; files whose sizes couldn't be found aren't tried again each time.
+- **2026-12-02 · Side runs written whole.** A listing's and a lookup's lines went into the job's log as they came, between other runs' (two lookup parts at once, a download), so an exit code could be read as another run's. Each is now written whole as it ends, with when it began and ended.

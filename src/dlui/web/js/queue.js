@@ -213,16 +213,20 @@ function renderHeader() {
   renderTotals();
 }
 
-/** Free space in /downloads, and while downloads run, their speed together. */
+/** Free space in /downloads, and while downloads run, their speed together: each after its icon. */
 function renderTotals() {
   const { free, total } = state.queue;
   const parts = [];
-  if (free != null && total) parts.push(`Free space: ${bytes(free)} (${Math.round((100 * free) / total)}%)`);
+  const shown = (icon, label, text) => `<span title="${label}"><i class="bi ${icon}" role="img" aria-label="${label}"></i> ${text}</span>`;
+  if (free != null && total) {
+    parts.push(shown("bi-hdd", "Free space", `${bytes(free)} (${Math.round((100 * free) / total)}%) free`));
+  }
   const running = [...state.jobs.values()].filter((job) => job.status === "running");
   if (running.length) {
-    parts.push(`Overall speed: ${bytes(running.reduce((sum, job) => sum + (job.stats?.speed || 0), 0))}/s`);
+    const rate = running.reduce((sum, job) => sum + (job.stats?.speed || 0), 0);
+    parts.push(shown("bi-arrow-down", "Overall speed", `${bytes(rate)}/s`));
   }
-  $("#queue-totals").textContent = parts.join(" · ");
+  $("#queue-totals").innerHTML = parts.join(" · ");
   fitInfo();
 }
 

@@ -197,10 +197,10 @@ class Store:
             ],
         )
 
-    async def merge_items(self, job_id: str, items: list[Item], chosen: bool) -> int:
+    async def merge_items(self, job_id: str, items: list[Item], chosen: bool) -> list[int]:
         """Add the files of a new listing that a job's lacks, at its end, ``chosen`` or not
         (those downloaded already, chosen), and marked new; and take the others' names, links,
-        pictures and such from it (sites' links expire). Return how many were new."""
+        pictures and such from it (sites' links expire). Return the new ones' idx."""
         rows = await self.db.fetchall("SELECT key, idx FROM items WHERE job_id = ?", (job_id,))
         known = {row["key"]: row["idx"] for row in rows}
         start = max(known.values(), default=-1) + 1
@@ -226,7 +226,7 @@ class Store:
                 for n, (i, it) in enumerate(added)
             ],
         )
-        return len(added)
+        return [start + n for n in range(len(added))]
 
     async def all_chosen(self, job_id: str) -> bool:
         """Whether a job gets all of its files: none left out (but those gone)."""

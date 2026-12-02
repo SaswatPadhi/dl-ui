@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import concurrent.futures
 import contextlib
 import io
@@ -23,7 +24,7 @@ from PIL import Image
 
 from dlui import previews, queue, thumbs
 from dlui.app import create_app, host_allowed
-from dlui.downloaders import JobState
+from dlui.downloaders import JobState, Media
 from dlui.store import now
 from tests.conftest import wait_job, wait_listed
 from tests.support.dummy import Dummy
@@ -579,6 +580,40 @@ def test_a_jobs_sizes_dont_wait_for_other_jobs_files(client, file_server):
         raise AssertionError(file_server.requests)
 
 
+def test_the_file_asked_for_last_has_its_clips_cut_first(settings, registry, monkeypatch):
+    """The file picker's clips are cut a few at a time (here one): those of the file it asked
+    for last first, before those of files asked for before (a swipe goes across many)."""
+    monkeypatch.setattr(queue, "MAX_CLIPS", 1)
+    cut = []
+
+    async def cutting(url, start, path):  # FFmpeg, slowly
+        if not path.name.endswith("-0.mp4"):  # (not the first clips, cut ahead of time)
+            cut.append(path.name)
+        await asyncio.sleep(0.3)
+        path.write_bytes(b"clip")
+        return True
+
+    async def source(self, item, options, ctx, run):
+        return Media("http://example.invalid/video.mp4", duration=60.0)
+
+    monkeypatch.setattr(queue, "cut", cutting)
+    monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
+    monkeypatch.setattr(Dummy, "preview_source", source)
+    with TestClient(create_app(settings, registry)) as client:
+        body = {"url": "https://a.b/v", "tool": "dummy", "paused": True}
+        body["options"] = {"files": "a,b"}
+        job_id = wait_listed(client, client.post("/api/jobs", json=body).json()[0]["id"])["id"]
+        items = f"/api/jobs/{job_id}/items"
+        a, b = (item["preview"] for item in client.get(items).json())
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            first = [pool.submit(client.get, f"{items}/0/preview/{n}") for n in (1, 2, 3)]
+            time.sleep(0.15)  # one of a's being cut, the others waiting
+            then = pool.submit(client.get, f"{items}/1/preview/1")  # b, hovered next
+            assert [res.result().status_code for res in [*first, then]] == [200] * 4
+    assert cut[1] == f"{b}-1.mp4"  # before a's that waited
+    assert sorted(cut) == sorted([f"{a}-1.mp4", f"{a}-2.mp4", f"{a}-3.mp4", f"{b}-1.mp4"])
+
+
 def test_sizes_are_looked_up_a_part_at_a_time(client, monkeypatch):
     """A lookup goes a part of a job's files at a time (two parts at once), each part waiting
     its turn: another job's sizes go between a big job's parts, not after all of them."""
@@ -657,6 +692,78 @@ def test_refresh_adds_new_files(client, tmp_path):
             break
         time.sleep(0.05)
     assert job["listing"]["state"] == "ready" and job["listing"]["total"] == 5
+
+
+def test_listed_again_files_are_shown_then_new_ones_sizes_found(client, tmp_path):
+    """Listed again, a job's files are shown at once, new ones and all (the refresh is done),
+    then the new ones' sizes are looked up: those alone, not again those of files whose sizes
+    couldn't be found before."""
+    site = tmp_path / "site.txt"
+    site.write_text("a,b")
+    body = {"url": "https://a.b/n", "tool": "dummy", "paused": True}
+    body["options"] = {"files": f"@{site}", "look_up": True, "look_delay": "0.5"}
+    job_id = wait_listed(client, client.post("/api/jobs", json=body).json()[0]["id"])["id"]
+    sql = "UPDATE items SET size = NULL WHERE job_id = ? AND key = 'b'"  # as if not found
+    client.portal.call(client.app.state.services.store.db.execute, sql, (job_id,))
+    site.write_text("a,b,c")
+    client.post(f"/api/jobs/{job_id}/refresh")
+    for _ in range(100):
+        listing = client.get(f"/api/jobs/{job_id}").json()["listing"]
+        if listing["total"] == 3:
+            break
+        time.sleep(0.05)
+    assert "refreshing" not in listing and not listing.get("looked_up")  # c's size: next
+    wait_listed(client, job_id)
+    sizes = {item["key"]: item["size"] for item in client.get(f"/api/jobs/{job_id}/items").json()}
+    assert sizes == {"a": 1000, "b": None, "c": 1000}
+    lookup = client.get(f"/api/jobs/{job_id}/log").text.split("=== looking up sizes")[-1]
+    assert "flush=True)' 0.5 c\n=== exit code 0 · " in lookup  # c's alone
+
+
+def test_listed_again_while_its_sizes_are_looked_up(client, tmp_path):
+    """Listing a job's files again doesn't wait for their sizes to be looked up: that stops (the
+    log says so), and goes on after, the new files' first."""
+    site = tmp_path / "site.txt"
+    site.write_text("a,b,c,d,e,f")
+    body = {"url": "https://a.b/w", "tool": "dummy", "paused": True}
+    body["options"] = {"files": f"@{site}", "look_up": True, "look_delay": "0.3"}
+    job_id = client.post("/api/jobs", json=body).json()[0]["id"]
+    for _ in range(100):
+        if (client.get(f"/api/jobs/{job_id}").json()["listing"] or {}).get("looking_up"):
+            break
+        time.sleep(0.05)
+    site.write_text("a,b,c,d,e,f,g")
+    assert client.post(f"/api/jobs/{job_id}/refresh").json()["listing"]["refreshing"]
+    listing = wait_listed(client, job_id)["listing"]
+    assert (listing["total"], listing["size"]) == (7, 7000)
+    log = client.get(f"/api/jobs/{job_id}/log").text
+    assert re.search(r"\n=== ended · \S+ · stopped by dl-ui\n", log)
+    assert re.search(r"flush=True\)' 0\.3 g ", log.split("=== looking up sizes")[-1])  # g first
+
+
+def test_each_run_in_the_log_says_when_it_began_and_ended(client, monkeypatch):
+    """Each run in a job's log says when it began, then when it ended and its exit code: its
+    listing, each part of its lookup (two at once, each written whole as it ends) and its
+    download."""
+    monkeypatch.setattr(Dummy, "details_chunk", 2)
+    body = {"url": "https://a.b/log", "tool": "dummy", "paused": True}
+    body["options"] = {"files": "a,b,c,d,e,f", "look_up": True, "look_delay": "0.1"}
+    job_id = wait_listed(client, client.post("/api/jobs", json=body).json()[0]["id"])["id"]
+    client.post(f"/api/jobs/{job_id}/resume")
+    wait_job(client, job_id)
+    runs = []
+    for line in client.get(f"/api/jobs/{job_id}/log").text.splitlines():
+        if line.startswith("=== ") and not re.match("=== (exit code|ended) ", line):
+            runs.append([line])
+        elif line.strip():
+            runs[-1].append(line)
+    heads = ["listing files"] + ["looking up sizes"] * 3 + ["attempt 1"]
+    assert [run[0].split(" · ")[0].removeprefix("=== ") for run in runs] == heads
+    at = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00"
+    for run in runs:
+        assert re.match(rf"=== [a-z1 ]+ · {at}", run[0]) and run[1].startswith("$ ")
+        assert re.fullmatch(rf"=== exit code 0 · {at}", run[-1])
+        assert sum(line.startswith("=== ") for line in run) == 2  # (its own lines alone)
 
 
 def test_listed_jobs_are_listed_again_now_and_then(settings, registry, monkeypatch, tmp_path):

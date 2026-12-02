@@ -13,7 +13,7 @@ const modal = new bootstrap.Modal(modalEl);
 const list = $("#files-list");
 const sortEl = $("#files-sort"); // a button for each key
 let jobId = null;
-let items = []; // {idx, key, name, size, duration, date, thumb, selected, done, gone}, by idx
+let items = []; // {idx, key, name, size, duration, date, thumb, preview, clips, selected, done, gone}, by idx
 let chosen = new Set(); // idx of the files to download, downloaded ones included
 let shown = new Map(); // idx -> the markup shown for it, to redraw only what changed
 let view = storage.get("dlui.files.view", "list").replace("big", "grid"); // ("big": 1.5's first builds)
@@ -141,13 +141,16 @@ function update() {
 
 // Pictures load ahead of the scrolling, a few at a time: from the first one in view on down,
 // then those above it, while the dialog is open (the server may have them already). Three:
-// browsers open six connections to a server, and the page needs some for everything else.
+// browsers open six connections to a server, and the page needs some for everything else. They
+// wait while the clips of a video hovered or swiped across are on their way: those come first.
 const LOADING = 3;
 const body = list.parentElement; // it scrolls
 const loaded = new Set(); // pictures' URLs: drawn again, they show at once
 let loading = 0;
+let clipping = 0; // clips on their way
 
 function pump() {
+  if (clipping) return; // (then the pictures)
   const waiting = [...list.querySelectorAll("img[data-src]")].filter((img) => img.offsetParent);
   if (loading >= LOADING || !waiting.length) return; // (none while the dialog is shut)
   const top = body.getBoundingClientRect().top;
@@ -179,86 +182,116 @@ modalEl.addEventListener("shown.bs.modal", pump);
 
 // A video's clips, cut from across it, play one after another over its picture while the
 // mouse rests on it, or on a touch screen once it's swiped across; the next one loads as one
-// plays. Over the bottom of the picture, a dot stands for each clip that's here (the playing
-// one's lit), spinning while one is on its way: tapped, that clip alone plays, over and over
-// (until the next swipe, or the mouse comes back). The server cuts each as it's first asked
-// for (the first files' first ones ahead). One it couldn't cut just now (503: its site didn't
-// answer, say) isn't taken for the last (404), so they're fetched here, to see which, rather
-// than by the video itself: those there are play in turn, and the others are asked for again,
-// one at a time and less often while they still can't be cut. The server cuts clips in the
-// order asked for: those of other previews asked for before, first.
+// plays, and once the first is in, the others are fetched too, four at a time (as the server cuts
+// them: the last file's first), while pictures wait. Over the bottom of the picture, a dot stands for each clip that's cut, playing or not
+// (the playing one's lit), and spins while one is being cut: tapped, that clip alone plays, over
+// and over (until the next swipe, or the mouse comes back). The server cuts each as it's first
+// asked for (the first files' first ones ahead). One it couldn't cut just now (503: its site
+// didn't answer, say) isn't taken for the last (404), so they're fetched here, to see which,
+// rather than by the video itself: those there are play in turn, and the others are asked for
+// again, one at a time and less often while they still can't be cut. The server cuts the clips
+// of the file asked for last first, then others' asked for before.
 const CLIPS = 5; // the most a video has (previews.AT); a short one, or one of unknown length, has one
 const RETRY = 3000; // ms before a clip is asked for again; twice as long each time, up to a minute
-let clips = null; // {tile, timer, stop}
+const AT_ONCE = 4; // clips fetched at once (as many as the server cuts at once)
+let clips = null; // {tile, timer, player: {loop, stop}}
 
-function playClips(tile) {
+/** Clip ``n``'s dot: tapped, that clip plays over and over. */
+const dot = (n) => `<button type="button" class="clip-dot" data-n="${n}" title="Play clip ${n + 1} over and over"
+  aria-label="Play clip ${n + 1} over and over"></button>`;
+
+/** Play a video tile's clips one after another, or clip ``first`` over and over. */
+function playClips(tile, first = -1) {
   const it = items[tile.dataset.idx];
   const pic = tile.querySelector(".pic");
   let count = CLIPS; // how many it has: fewer once the server says one past the last isn't there
-  const had = new Set(); // those fetched
+  const had = new Set(it.clips); // those cut
   const asked = new Map(); // those on their way: how many fetches of each
   const failed = new Set(); // those it couldn't cut just now, the first to fail first
   let retry = null; // the next try of one of them: {timer, fetching}
   let wait = RETRY;
   let playing = null; // the clip shown; ended, it holds its last picture until the next plays
-  let only = -1; // the clip that plays over and over, once its dot is tapped
+  let only = first; // the clip that plays over and over, once its dot is tapped
   let stopped = false;
   const url = (n) => `api/jobs/${jobId}/items/${it.idx}/preview/${n}?v=${it.preview}`;
   const get = (n, signal) => {
     asked.set(n, (asked.get(n) || 0) + 1);
+    clipping += 1;
     paint();
     return fetch(url(n), { signal })
       .then((res) => (res.ok ? res.blob() : Promise.reject(res.status)))
       .then((blob) => {
-        had.add(n);
+        cut(n);
         return blob;
       })
       .finally(() => {
         if (asked.get(n) > 1) asked.set(n, asked.get(n) - 1);
         else asked.delete(n);
-        if (!stopped) paint();
+        if (!stopped) {
+          paint();
+          more(); // the others, once one is in
+        }
+        if (!--clipping) pump(); // then the pictures
       });
   };
-  const dots = Object.assign(document.createElement("div"), { className: "clip-dots" });
-  pic.append(dots);
-  dots.addEventListener("click", (ev) => {
-    const dot = ev.target.closest(".clip-dot");
-    if (!dot) return;
-    ev.preventDefault(); // the file stays chosen or not
-    ev.stopPropagation();
-    loop(Number(dot.dataset.n));
-  });
-  let next = load(0); // null while none is to be had
+  const fetching = new AbortController(); // the clips' fetches, stopped with the player
+  const blobs = new Map(); // n -> clip n's fetch: here, or on its way (one that failed: forgotten)
+  const clip = (n) => {
+    if (!blobs.has(n)) {
+      blobs.set(n, get(n, fetching.signal));
+      blobs.get(n).catch(() => blobs.delete(n)); // (asked for again when it's next wanted)
+    }
+    return blobs.get(n);
+  };
+  const dots = pic.querySelector(".clip-dots") // (those cut before)
+    || pic.appendChild(Object.assign(document.createElement("span"), { className: "clip-dots" }));
+  const start = Math.max(first, 0);
+  let next = load(start); // null while none is to be had
+  // Once it's in (if the video's still wanted), the others, in their order, a few at a time.
+  const rest = Array.from({ length: CLIPS - 1 }, (_, k) => (start + k + 1) % CLIPS);
+  function more() {
+    while (!stopped && asked.size < AT_ONCE && rest.length) {
+      const n = rest.shift();
+      if (n >= count || blobs.has(n) || failed.has(n)) continue;
+      clip(n).catch((status) => status === 404 && n > 0 && last(n)); // (one past the last)
+    }
+  }
 
   function load(n) {
     const video = Object.assign(document.createElement("video"), { muted: true, playsInline: true, preload: "auto" });
     video.dataset.n = n;
     video.addEventListener("canplay", () => video === next && (!playing || playing.ended || only === n) && swap(), { once: true });
     video.addEventListener("ended", () => video === playing && next?.readyState >= 3 && swap());
-    video.fetching = new AbortController();
-    get(n, video.fetching.signal)
-      .then((blob) => { if (!stopped) video.src = URL.createObjectURL(blob); })
+    clip(n)
+      .then((blob) => { if (!stopped && video === next) video.src = URL.createObjectURL(blob); })
       .catch((status) => video === next && !stopped && missing(n, status)); // (or the network's error)
     return video;
   }
-  /** A dot for each clip that's here, the playing one's lit, and a spinning one for each on its way. */
+  /** A dot for each clip that's cut, the playing one's lit, and a spinning one for each being cut. */
   function paint() {
     for (let n = 0; n < CLIPS; n++) {
-      let dot = dots.querySelector(`[data-n="${n}"]`);
+      let el = dots.querySelector(`[data-n="${n}"]`);
       if (!had.has(n) && !asked.has(n)) {
-        dot?.remove();
+        el?.remove();
         continue;
       }
-      if (!dot) {
-        dot = Object.assign(document.createElement("button"), { type: "button", className: "clip-dot" });
-        dot.dataset.n = n;
-        dot.title = `Play clip ${n + 1} over and over`;
-        dot.setAttribute("aria-label", dot.title);
-        dots.insertBefore(dot, [...dots.children].find((other) => Number(other.dataset.n) > n) || null);
+      if (!el) {
+        const later = [...dots.children].find((other) => Number(other.dataset.n) > n);
+        if (later) later.insertAdjacentHTML("beforebegin", dot(n));
+        else dots.insertAdjacentHTML("beforeend", dot(n));
+        el = dots.querySelector(`[data-n="${n}"]`);
       }
-      dot.classList.toggle("wait", !had.has(n));
-      dot.classList.toggle("on", playing?.dataset.n === String(n));
+      el.classList.toggle("wait", !had.has(n));
+      el.classList.toggle("on", playing?.dataset.n === String(n));
     }
+  }
+  /** Clip ``n`` is cut: its dot stays, also when the file is drawn again (as it's drawn now). */
+  function cut(n) {
+    had.add(n);
+    const now = items[it.idx];
+    if (now?.preview !== it.preview || now.clips.includes(n)) return;
+    now.clips = [...now.clips, n].sort((a, b) => a - b);
+    shown.set(now.idx, draw(now));
   }
   /** Play clip ``n`` alone, over and over: at once if it's playing or here, else once it is. */
   function loop(n) {
@@ -337,20 +370,26 @@ function playClips(tile) {
       }), wait);
     retry = { timer, fetching };
   }
-  return () => {
-    stopped = true;
-    clearTimeout(retry?.timer);
-    retry?.fetching.abort();
-    drop(playing);
-    drop(next);
-    dots.remove();
+  return {
+    loop,
+    stop() {
+      stopped = true;
+      clearTimeout(retry?.timer);
+      retry?.fetching.abort();
+      fetching.abort();
+      drop(playing);
+      drop(next);
+      playing = next = null;
+      asked.clear();
+      paint(); // the dots of the clips that are cut, none lit
+      if (!dots.children.length) dots.remove();
+    },
   };
 }
 
-/** Put a clip's video away: its fetch stopped, its picture let go. */
+/** Put a clip's video away, its picture let go (the clip stays fetched, for its turn). */
 function drop(video) {
   if (!video) return;
-  video.fetching.abort();
   if (video.src.startsWith("blob:")) URL.revokeObjectURL(video.src);
   video.removeAttribute("src"); // and stop loading it
   video.load();
@@ -360,7 +399,7 @@ function drop(video) {
 function stopClips() {
   if (!clips) return;
   clearTimeout(clips.timer);
-  clips.stop?.();
+  clips.player?.stop();
   clips = null;
 }
 
@@ -368,10 +407,21 @@ function stopClips() {
 function preview(tile, wait) {
   if (tile === clips?.tile) return;
   stopClips();
-  const played = { tile, stop: null };
-  played.timer = setTimeout(() => { played.stop = playClips(tile); }, wait);
+  const played = { tile, player: null };
+  played.timer = setTimeout(() => { played.player = playClips(tile); }, wait);
   clips = played;
 }
+
+// A dot tapped: its clip plays over and over, at once.
+list.addEventListener("click", (ev) => {
+  const el = ev.target.closest(".clip-dot");
+  if (!el) return;
+  ev.preventDefault(); // the file stays chosen or not
+  const tile = el.closest(".file-tile");
+  if (clips?.tile === tile && clips.player) return clips.player.loop(Number(el.dataset.n));
+  stopClips();
+  clips = { tile, timer: null, player: playClips(tile, Number(el.dataset.n)) };
+});
 
 list.addEventListener("pointerover", (ev) => {
   const tile = ev.target.closest(".file-tile[data-preview]");
@@ -461,7 +511,7 @@ function tick() {
 
 function draw(it) {
   const now = busy(it);
-  const box = (cls = "") => `<input class="form-check-input ${cls}" type="checkbox"
+  const box = (cls = "") => `<input class="form-check-input ${cls}" type="checkbox" id="file-${it.idx}"
     ${chosen.has(it.idx) || now ? "checked" : ""} ${it.done || now || it.gone ? "disabled" : ""}>`;
   const next = job()?.status === "running" && !it.done && !now && !it.gone
     ? '<button type="button" class="btn btn-sm now" data-now title="Download now" aria-label="Download now"><i class="bi bi-lightning-charge-fill"></i></button>'
@@ -469,11 +519,13 @@ function draw(it) {
   const cls = it.done ? " done" : now ? " busy" : it.gone ? " gone" : "";
   if (view !== "list") {
     const src = it.thumb && `api/jobs/${jobId}/items/${it.idx}/thumb?v=${it.thumb}`; // loaded by pump()
-    return `<label class="file-tile${cls}" data-idx="${it.idx}"${it.preview ? " data-preview" : ""}
+    const dots = it.preview && it.clips.length ? `<span class="clip-dots">${it.clips.map(dot).join("")}</span>` : "";
+    // (for: its checkbox, not the clips' dots before it, though they're buttons too)
+    return `<label class="file-tile${cls}" for="file-${it.idx}" data-idx="${it.idx}"${it.preview ? " data-preview" : ""}
       title="${esc(it.gone ? `${it.name}: ${it.gone}` : it.name)}">
       <span class="pic">${src
         ? `<img ${loaded.has(src) ? "src" : "data-src"}="${src}" alt="">`
-        : `<i class="bi ${it.duration || it.preview ? "bi-film" : "bi-file-earmark"}"></i>`}</span>
+        : `<i class="bi ${it.duration || it.preview ? "bi-film" : "bi-file-earmark"}"></i>`}${dots}</span>
       ${box()}${now ? ring(it) : next}
       <span class="name text-truncate">${esc(it.name)}</span>
       <span class="meta text-body-secondary text-truncate">${meta(it)}</span>
@@ -661,14 +713,19 @@ sortEl.addEventListener("click", (ev) => {
   else setOrder(drawn.startsWith("-") ? key : `-${key}`); // the other way round
 });
 $("#files-save").addEventListener("click", save);
-$("#files-refresh").addEventListener("click", async (ev) => {
-  ev.currentTarget.disabled = true; // turning until the job says its files are listed again
+let asking = false; // looking for new files, until the server answers: then as the job says
+$("#files-refresh").addEventListener("click", async () => {
+  const id = jobId;
+  asking = true;
+  $("#files-refresh").disabled = true; // turning until the job's files are listed again
+  let answer = null;
   try {
-    await api(`/jobs/${jobId}/refresh`, { method: "POST" });
+    answer = await api(`/jobs/${id}/refresh`, { method: "POST" });
   } catch (e) {
-    $("#files-refresh").disabled = false;
     toast(e.message);
   }
+  asking = false;
+  if (id === jobId) heading(answer || job()); // (its updates may come after it)
 });
 $("#files-title button").addEventListener("click", async () => {
   const url = job()?.url;
@@ -685,7 +742,7 @@ showView();
 function heading(job) {
   $("#files-title span").textContent = jobTitle(job);
   $("#files-site").textContent = job.site || "";
-  $("#files-refresh").disabled = Boolean(job.listing?.refreshing); // turning meanwhile
+  $("#files-refresh").disabled = asking || Boolean(job.listing?.refreshing); // turning meanwhile
 }
 
 // Follow the job: its files once listed, sizes as they are found, and while it runs,

@@ -34,6 +34,7 @@ from dlui.app import create_app  # noqa: E402
 from dlui.config import Settings  # noqa: E402
 from dlui.db import Database  # noqa: E402
 from dlui.downloaders import Item  # noqa: E402
+from dlui.previews import preview_id  # noqa: E402
 from dlui.proxies import PROXY_ENV_VARS, ProxyProfile  # noqa: E402
 from dlui.store import Job, Store  # noqa: E402
 from dlui.thumbs import thumb_id  # noqa: E402
@@ -130,7 +131,7 @@ VIDEOS = [  # title, seconds, date, chosen, downloaded
     ),
 ]
 
-# A photo album added paused: its pictures, some downloaded (illustrative).
+# A photo album added paused: pictures and a few timelapse videos, some downloaded (illustrative).
 ALBUM = finished(
     1,
     "https://www.flickr.com/photos/skyline-nights/albums/72177720324412345",
@@ -140,6 +141,7 @@ ALBUM = finished(
     finished_at=None,
 )
 PHOTOS = 15
+CLIPS_OF = {5: (24, 5), 10: (72, 3), 14: (48, 1)}  # timelapse videos: seconds, clips cut so far
 
 
 def night_sky(n: int) -> Image.Image:
@@ -212,16 +214,24 @@ async def seed(settings: Settings, proxy_port: int) -> None:
     for n in range(PHOTOS):
         thumb = f"https://live.staticflickr.com/65535/541990{n:02d}_b.jpg"
         name, size = f"IMG_{4021 + n * 3}.jpg", 3_100_000 + (n * 937_000) % 5_000_000
+        seconds, url, cut = None, None, 0
+        if n in CLIPS_OF:  # a video, some of whose clips are cut already (a dot for each)
+            seconds, cut = CLIPS_OF[n]
+            name, size = f"VID_{4021 + n * 3}.mp4", seconds * 1_000_000
+            url = f"https://live.staticflickr.com/video/541990{n:02d}/orig.mp4"
         date = f"2026-10-{1 + n // 3:02d}T2{n % 4}:1{n % 6}:00"
         chosen, done = n not in (6, 9, 11), n < 4
         gone = "404 Not Found" if n == 9 else None  # deleted from the album
-        photos.append(
-            Item(name[:-4], name, size, None, date, None, thumb, None, n, chosen, done, gone)
-        )
-        # The pictures are kept as if fetched already.
+        item = Item(name[:-4], name, size, seconds, date, url, thumb, None, n, chosen, done, gone)
+        photos.append(item)
+        # The pictures are kept as if fetched already, and so are the clips cut so far.
         kept = settings.previews_dir / ALBUM.id / "thumbs" / f"{thumb_id(thumb)}.webp"
         kept.parent.mkdir(parents=True, exist_ok=True)
         night_sky(n).save(kept, "WEBP", quality=85)
+        clips = settings.previews_dir / ALBUM.id / "previews"
+        clips.mkdir(exist_ok=True)
+        for clip in range(cut):
+            (clips / f"{preview_id(item)}-{clip}.mp4").touch()
     for job, items in ((CHANNEL, videos), (ALBUM, photos)):
         await store.add_job(job)
         await store.save_items(job.id, items)

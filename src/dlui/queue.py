@@ -18,7 +18,7 @@ from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any
 
 from dlui.agents import user_agent
 from dlui.config import Settings
@@ -58,7 +58,7 @@ REFRESHES = 2  # jobs whose files are listed again in the background at the same
 REFRESH_CHECK = 60.0  # seconds between looks for jobs whose files are due to be listed again
 LOOKUP_SAVE_INTERVAL = 2.0  # seconds between saves of the sizes found
 MAX_THUMBNAILS = 4  # pictures fetched at the same time
-MAX_CLIPS = 2  # previews' clips cut at the same time
+MAX_CLIPS = 4  # previews' clips cut at the same time
 SOURCE_TTL = 3600.0  # seconds a video's source is used for its clips (sites' links expire)
 FINISHED = (COMPLETED, FAILED, CANCELLED)
 MIN_CONFIG_FREE = 50 * 1024**2  # bytes free in /config (database, logs) to start jobs
@@ -226,8 +226,9 @@ class JobManager:
         self._prefetching: set[str] = set()  # jobs whose first pictures and clips are fetched
         # A job's files, then its sizes, a few jobs' of each at a time (as in 1.2). Pictures and
         # clips ahead of time wait while any job's files or sizes are being found, or wait their
-        # turn (but those listed again in the background); they go a job at a time, gently, and
-        # what the file picker asks for goes first (its own slots).
+        # turn (but those listed again in the background), or a clip the file picker asked for is
+        # being cut; they go a job at a time, gently, and what the file picker asks for goes first
+        # (its own slots).
         self._in_line: set[str] = set()  # jobs whose files wait their turn to be listed
         self._finding_now = 0
         self._found = asyncio.Event()  # no files or sizes being found
@@ -235,7 +236,10 @@ class JobManager:
         self._ahead_pictures = asyncio.Lock()
         self._ahead_clips = asyncio.Lock()
         self.relay = Relay()  # FFmpeg reads the videos it cuts clips of from here
-        self._clip_slots = asyncio.Semaphore(MAX_CLIPS)
+        # Clips the file picker asks for, a few at a time: those of the file it asked for last
+        # first (the one hovered, or swiped across last), then others' asked for before.
+        self._clip_turns = _Turns(MAX_CLIPS)
+        self._shown: tuple[str, int] | None = None  # (job id, idx) of that file
         self._clips: dict[tuple[str, str, int], asyncio.Task] = {}  # being cut
         self._sources: dict[tuple[str, str], tuple[float, Media | None]] = {}  # videos, as found
         self._stopping = False
@@ -503,6 +507,16 @@ class JobManager:
         await self.get_job(job_id)
         return await self.store.list_items(job_id)
 
+    def clips_cut(self, job_id: str) -> dict[str, list[int]]:
+        """Which clips of a job's videos are cut already, by the videos' preview_id."""
+        cut: dict[str, list[int]] = {}
+        with contextlib.suppress(OSError):  # none yet
+            for entry in os.scandir(self._previews_dir(job_id) / "previews"):
+                video, _, clip = entry.name.rpartition("-")  # "<preview_id>-<n>.mp4"
+                if clip.endswith(".mp4") and clip[:-4].isdigit():
+                    cut.setdefault(video, []).append(int(clip[:-4]))
+        return {video: sorted(clips) for video, clips in cut.items()}
+
     async def thumbnail(self, job_id: str, idx: int) -> Path:
         """A small picture of a listed file, fetched through the job's proxy once."""
         job = await self.get_job(job_id)
@@ -517,15 +531,19 @@ class JobManager:
 
     async def preview(self, job_id: str, idx: int, n: int) -> Path:
         """Clip ``n`` of a listed video, from across it (cut first if need be, through the
-        job's proxy); there are a few, or one of a short video."""
+        job's proxy); there are a few, or one of a short video. The file asked for last goes
+        first: its clips before others' asked for before, while pictures and clips ahead of
+        time wait."""
         job = await self.get_job(job_id)
         item = await self.store.get_item(job_id, idx)
         tool = self.registry.get(job.tool) if job.tool in self.registry else None
         if not (item and tool and tool.previews(item)):
             raise JobError("No preview of this file", 404)
+        self._shown = job_id, idx
         _, ctx = await self._context(job)
         try:
-            path = await self._clip(job, tool, ctx, item, n, self._clip_slots)
+            with self._finding():  # (ahead of time: after it)
+                path = await self._clip(job, tool, ctx, item, n, shown=True)
         except ClipLater as exc:  # not none: the file picker plays the others meanwhile
             raise JobError("Couldn't cut this preview just now", 503) from exc
         if not path:
@@ -539,18 +557,19 @@ class JobManager:
         ctx: RunContext,
         item: Item,
         n: int,
-        slots: asyncio.Semaphore | None = None,
+        shown: bool = False,
     ) -> Path | None:
-        """A video's clip ``n``, kept with the downloads, cut holding one of ``slots``; None if
-        there is none (no video, or no such clip). Raises ClipLater if it couldn't be cut just
-        now (its site didn't answer, say)."""
+        """A video's clip ``n``, kept with the downloads; None if there is none (no video, or no
+        such clip). One the file picker asked for (``shown``) is cut in its turn; one ahead of
+        time, at once (they go one at a time). Raises ClipLater if it couldn't be cut just now
+        (its site didn't answer, say)."""
         folder = self._previews_dir(job.id) / "previews"
         path, none = folder / f"{preview_id(item)}-{n}.mp4", folder / f"{preview_id(item)}.none"
         if path.exists() or none.exists():
             return path if path.exists() else None
         key = (job.id, preview_id(item), n)
         if not (task := self._clips.get(key)):  # one cut at a time, however often it's asked
-            task = self._clips[key] = asyncio.create_task(self._cut(job, tool, ctx, item, n, slots))
+            task = self._clips[key] = asyncio.create_task(self._cut(job, tool, ctx, item, n, shown))
             task.add_done_callback(lambda _: self._clips.pop(key, None))
         try:
             return await asyncio.shield(task)  # cut on, for later, if this request goes away
@@ -566,11 +585,15 @@ class JobManager:
         ctx: RunContext,
         item: Item,
         n: int,
-        slots: asyncio.Semaphore | None,
+        shown: bool,
     ) -> Path | None:
         folder = self._previews_dir(job.id) / "previews"
         path = folder / f"{preview_id(item)}-{n}.mp4"
-        async with slots or contextlib.nullcontext():
+
+        def first() -> int:  # (the file the picker asked for last)
+            return 0 if self._shown == (job.id, item.idx) else 1
+
+        async with self._clip_turns(first) if shown else contextlib.nullcontext():
             try:
                 if here := item.done and await asyncio.to_thread(_downloaded, tool, ctx, item):
                     makedirs(folder, ctx.download_dir)  # downloaded: cut from the file, not fetched
@@ -617,15 +640,14 @@ class JobManager:
         return await self._set_listing(job_id, job.listing)
 
     async def refresh(self, job_id: str) -> Job:
-        """List a job's files again now, and look up the sizes of new ones, first in line:
-        its link may have more by now (a channel's, a gallery's)."""
+        """List a job's files again now, first in line, then look up the sizes of the new ones:
+        its link may have more by now (a channel's, a gallery's). Sizes still being looked up,
+        and pictures and clips fetched ahead of time, come after it."""
         job = await self.get_job(job_id)
-        if job_id in self._prefetching:  # pictures and clips ahead of time can wait
-            self._stop_listing(job_id, clips=False)
-        if job.listing and job.listing["state"] == "ready":
+        if job.listing and job.listing["state"] == "ready" and job_id not in self._refreshing:
+            self._stop_listing(job_id, clips=False)  # (the sizes not found yet: after it)
             self._refresh(job)
-            return await self.list_files(job_id)  # (first in line)
-        return await self.list_files(job_id)  # not listed yet: that first
+        return await self.list_files(job_id)  # first in line; not listed yet: that, first
 
     async def select(self, job_id: str, selected: set[int]) -> Job:
         """Choose which listed items to download (downloaded ones can't change). A running
@@ -1011,9 +1033,7 @@ class JobManager:
             job.status, job.error = FAILED, outcome.error
         job.finished_at = None if job.status in (QUEUED, PAUSED) else now()
         if job.status in FINISHED and job.id in self._looking_up:  # the rest: when they're shown
-            self._looking_up.discard(job.id)
-            if task := self._listings.pop(job.id, None):
-                task.cancel()
+            self._stop_listing(job.id, clips=False)
         await self._save_firmly(job)
         self.bus.publish("queue", self.queue_state())
         self._wakeup.set()  # a slot is free, and a retry may be due sooner
@@ -1207,34 +1227,36 @@ class JobManager:
     ) -> None:
         """A job's files, then their sizes, then pictures and clips ahead of time: a stage
         at a time, each shown as it comes (sizes as they're found), each after the last. A
-        ``refresh`` lists them again, adding new ones; in the ``background``, after everything
-        else, holding nothing up."""
+        ``refresh`` lists them again, adding new ones, and is done once they're shown; then
+        their sizes are looked up. In the ``background``, after everything else, holding
+        nothing up."""
         rank = self._rank(job_id, background)
         finding = contextlib.nullcontext if background else self._finding
+        me = asyncio.current_task()
+        only = None  # the files whose sizes are looked up, if not all whose sizes aren't known
         try:
             if not listed:
                 with finding():
                     try:
                         async with self._listing_slots(rank):
                             self._in_line.discard(job_id)
-                            listing = await self._list_files(job_id, downloader, refresh)
+                            listing, only = await self._list_files(job_id, downloader, refresh)
                     finally:
                         self._in_line.discard(job_id)
+                    self._refreshing.discard(job_id)  # listed again: done (shown just below)
                     with contextlib.suppress(JobError):  # unless the job was removed meanwhile
-                        if listing or not refresh:  # (listed again: as it was, if that failed)
-                            await self._set_listing(job_id, listing)
+                        if refresh and not listing:  # that failed: as it was (a running job
+                            listing = (await self.get_job(job_id)).listing  # would get all)
+                        await self._set_listing(job_id, listing)
                 if not listing or listing["state"] != "ready":
                     return
                 looked_up = bool(listing.get("looked_up"))  # listed again: nothing new
             if not looked_up:  # right away, as other jobs' files are listed; while it runs too
                 with finding():
-                    await self._look_up(job_id, downloader, rank)
+                    await self._look_up(job_id, downloader, rank, only)
         finally:
-            self._asked.discard(job_id)
-            if job_id in self._refreshing:
-                self._refreshing.discard(job_id)
-                with contextlib.suppress(JobError):
-                    self.bus.publish("job", self.job_api(await self.get_job(job_id)))
+            if self._listings.get(job_id) is me:  # (else stopped: what comes next is its own)
+                self._asked.discard(job_id)
         await self._ahead(job_id, downloader)
 
     def _rank(self, job_id: str, background: bool = False) -> Callable[[], int]:
@@ -1251,8 +1273,8 @@ class JobManager:
 
     @contextlib.contextmanager
     def _finding(self) -> Iterator[None]:
-        """A job's files or sizes are being found, or wait their turn: pictures and clips
-        ahead of time wait meanwhile."""
+        """A job's files or sizes are being found, or wait their turn, or a clip the file
+        picker asked for is being cut: pictures and clips ahead of time wait meanwhile."""
         self._finding_now += 1
         self._found.clear()
         try:
@@ -1265,9 +1287,9 @@ class JobManager:
     async def _ahead(self, job_id: str, downloader: Downloader) -> None:
         """Fetch the pictures, then the first clips, of the files the file picker shows first,
         whichever its order, before it's opened: last, in the background, gently (a job at a
-        time; two pictures or one clip at once; none while files or sizes are being found), and
-        not while the job downloads. What the file picker asks for comes first, as it has slots of
-        its own."""
+        time; two pictures or one clip at once; none while files or sizes are being found, or
+        a clip the file picker asked for is cut), and not while the job downloads. What the file
+        picker asks for comes first, as it has slots of its own."""
         if job_id in self.active:
             return
         self._prefetching.add(job_id)  # (from here, a run that starts stops it)
@@ -1307,8 +1329,10 @@ class JobManager:
 
     async def _list_files(
         self, job_id: str, downloader: Downloader, refresh: bool = False
-    ) -> dict[str, Any] | None:
-        """List a job's files (``refresh``: again, adding new ones); return its listing."""
+    ) -> tuple[dict[str, Any] | None, set[int] | None]:
+        """List a job's files (``refresh``: again, adding new ones); return its listing, and
+        the files whose sizes are to be looked up, if not all whose sizes aren't known: listed
+        again, the new ones (the others' were looked up already)."""
         began = time.monotonic()
         try:
             job = await self.get_job(job_id)
@@ -1322,7 +1346,7 @@ class JobManager:
                 job.url, job.options, ctx, lambda argv: self._capture(job_id, argv, ctx)
             )
             if items is None:
-                return None  # the tool can't list this one
+                return None, None  # the tool can't list this one
             if not items:
                 raise UserError("No files found")
             done, gone = downloader.done_keys(ctx), downloader.gone_keys(ctx)
@@ -1333,20 +1357,22 @@ class JobManager:
             for item in items:
                 item.size = sizes.get(item.key, item.size)  # downloaded: as big as it is
             listing: dict[str, Any] = {"state": "ready", "listed_at": now()}
+            only = None
             if refresh:  # new files: chosen if all of an unfinished job's are, and marked new
                 chosen = job.status not in FINISHED and await self.store.all_chosen(job_id)
                 added = await self.store.merge_items(job_id, items, chosen)
-                if not added and (job.listing or {}).get("looked_up"):
-                    listing["looked_up"] = True  # nothing new to look up
+                if (job.listing or {}).get("looked_up"):  # (else the rest are looked up too)
+                    only = set(added)
+                    listing["looked_up"] = not added  # nothing new: nothing to look up
             else:
                 await self.store.save_items(job_id, items)
             if title := downloader.listing_title(items, ctx):  # e.g. the playlist's
                 await self.store.set_title(job_id, title)
                 job.title = title  # if it's running, the live copy too
             took = time.monotonic() - began
-            new = f", {added} new," if refresh else ""
+            new = f", {len(added)} new," if refresh else ""
             log.info("job %s: %d files listed%s%s in %.0f s", job_id, len(items), again, new, took)
-            return listing | await self.store.item_counts(job_id)
+            return listing | await self.store.item_counts(job_id), only
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -1355,13 +1381,19 @@ class JobManager:
             else:
                 log.exception("listing job %s failed", job_id)
             # Listed again, it keeps its listing: a running job would get everything otherwise.
-            return None if refresh else {"state": "error", "error": str(exc)}
+            return (None if refresh else {"state": "error", "error": str(exc)}), None
 
-    async def _look_up(self, job_id: str, downloader: Downloader, rank: Callable[[], int]) -> None:
-        """Find the sizes (and such) that the listing lacked, a part of the files at a time
-        (``details_chunk``), each part waiting its turn (``rank``), so that other jobs' parts
-        go between them; two parts at once, if there are turns to spare. Save them as they
-        come."""
+    async def _look_up(
+        self,
+        job_id: str,
+        downloader: Downloader,
+        rank: Callable[[], int],
+        only: set[int] | None = None,
+    ) -> None:
+        """Find the sizes (and such) that the listing lacked (of ``only`` these files, if given),
+        new files' first, a part of the files at a time (``details_chunk``), each part waiting
+        its turn (``rank``), so that other jobs' parts go between them; two parts at once, if
+        there are turns to spare. Save them as they come."""
         found: dict[int, dict[str, Any]] = {}
         sized, began, saved = 0, time.monotonic(), time.monotonic()
 
@@ -1379,12 +1411,12 @@ class JobManager:
             if not command:
                 return
             argv, read = command
-            with self._job_log(job_id, "looking up sizes", argv) as log_file:
+            with self._job_log(job_id, "looking up sizes", argv) as logged:
 
                 async def on_line(line: str, stream: str) -> None:
                     nonlocal saved, sized
                     if stream == "err":
-                        log_file.write(redact(line) + "\n")
+                        logged.append(redact(line))
                     elif result := read(line):
                         found[result[0].idx] = result[1]
                         sized += 1
@@ -1399,14 +1431,17 @@ class JobManager:
                     on_line=on_line,
                     cancel=asyncio.Event(),  # cancelling the task stops it
                 )
-                log_file.write(f"=== exit code {code}\n")
+                logged.append(f"=== exit code {code} · {now()}")
 
         try:
             job = await self.get_job(job_id)
             _, ctx = await self._context(job)
             items = [
-                i for i in await self.store.list_items(job_id) if i.size is None and not i.done
+                i
+                for i in await self.store.list_items(job_id)
+                if i.size is None and not i.done and (only is None or i.idx in only)
             ]
+            items.sort(key=lambda i: not i.new)  # (listed again: the rest after the new ones)
             self._looking_up.add(job_id)
             self.bus.publish("job", self.job_api(job))
             size = max(1, downloader.details_chunk)
@@ -1454,12 +1489,25 @@ class JobManager:
         return job
 
     @contextlib.contextmanager
-    def _job_log(self, job_id: str, what: str, argv: list[str]) -> Iterator[TextIO]:
-        """The job's log, open to add what a side command (listing, lookup) says."""
-        path = self.settings.logs_dir / f"{job_id}.log"
-        with path.open("a", encoding="utf-8", buffering=1) as log_file:  # readable as it goes
-            log_file.write(f"\n=== {what} · {now()}\n$ {redact(shlex.join(argv))}\n")
-            yield log_file
+    def _job_log(
+        self, job_id: str, what: str, argv: list[str], began: str | None = None
+    ) -> Iterator[list[str]]:
+        """Lines of what a side command (listing, lookup) says, for the job's log: added as it
+        ends, all at once (others may run meanwhile, a download too), under what it is and when
+        it began (``began``, else now); last, its exit code and when it ended (the caller's to
+        add), or why it ended otherwise (dl-ui stopped it, say)."""
+        lines: list[str] = []
+        began = began or now()
+        try:
+            yield lines
+        except BaseException as exc:
+            why = "stopped by dl-ui" if isinstance(exc, asyncio.CancelledError) else str(exc)
+            lines.append(f"=== ended · {now()} · {redact(why or type(exc).__name__)}")
+            raise
+        finally:
+            with (self.settings.logs_dir / f"{job_id}.log").open("a", encoding="utf-8") as log:
+                log.write(f"\n=== {what} · {began}\n$ {redact(shlex.join(argv))}\n")
+                log.writelines(f"{line}\n" for line in lines)
 
     async def _capture(
         self,
@@ -1471,8 +1519,9 @@ class JobManager:
     ) -> str:
         """Run a listing command; return its output (errors go to the job log). ``quiet``:
         it goes to the log only if it fails (finding previews, often)."""
+        began = now()
         with contextlib.ExitStack() as stack:
-            log_file = None if quiet else stack.enter_context(self._job_log(job_id, what, argv))
+            logged = None if quiet else stack.enter_context(self._job_log(job_id, what, argv))
             proc = await asyncio.create_subprocess_exec(
                 *argv,
                 cwd=ctx.job_dir,
@@ -1489,10 +1538,11 @@ class JobManager:
                     os.killpg(proc.pid, signal.SIGKILL)
                 raise
             errors = redact(err.decode("utf-8", "replace")).strip()
-            if log_file is None and proc.returncode:
-                log_file = stack.enter_context(self._job_log(job_id, what, argv))
-            if log_file and errors:
-                log_file.write(f"{errors}\n=== exit code {proc.returncode}\n")
+            if logged is None and proc.returncode:
+                logged = stack.enter_context(self._job_log(job_id, what, argv, began))
+            if logged is not None:
+                logged += [errors] if errors else []
+                logged.append(f"=== exit code {proc.returncode} · {now()}")
         if proc.returncode and out.strip() in (b"", b"null"):  # yt-dlp's -J: null, when it fails
             last = errors.splitlines()[-1] if errors else f"exit code {proc.returncode}"
             raise UserError(f"Couldn't list the files: {last.removeprefix('ERROR: ')}")
@@ -1570,8 +1620,9 @@ class JobManager:
                     await updates
             outcome = downloader.finish(returncode, state, ctx)
             stopped = active.cancel.is_set()  # by dl-ui: no failure
-            error = "" if outcome.ok or stopped else f" · {redact(outcome.error or 'failed')}"
-            log_file.write(f"=== exit code {returncode}{error}\n")
+            why = "stopped by dl-ui" if stopped else redact(outcome.error or "failed")
+            ended = f"=== exit code {returncode} · {now()}"
+            log_file.write(f"{ended}\n" if outcome.ok else f"{ended} · {why}\n")
         return outcome, returncode
 
     @staticmethod

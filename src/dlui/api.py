@@ -369,16 +369,21 @@ async def refresh_files(job_id: str, svc: Svc) -> dict[str, Any]:
 @router.get("/jobs/{job_id}/items")
 async def get_items(job_id: str, svc: Svc) -> list[dict[str, Any]]:
     """The job's listed files, to choose which to download. ``thumb`` names the
-    file's picture, if it has one, and ``preview`` its clips, if it may be a video (see
-    below); a running job's ``stats.downloading`` holds the ``key`` of the file it is on."""
+    file's picture, if it has one, ``preview`` its clips, if it may be a video (see
+    below), and ``clips`` which of them are cut already; a running job's
+    ``stats.downloading`` holds the ``key`` of the file it is on."""
     job = await svc.manager.get_job(job_id)
     tool = svc.registry.get(job.tool) if job.tool in svc.registry else None
-    return [
-        {k: v for k, v in asdict(item).items() if k not in ("url", "data")}
-        | {"thumb": item.thumb and thumb_id(item.thumb)}
-        | {"preview": preview_id(item) if tool and tool.previews(item) else None}
-        for item in await svc.manager.items(job_id)
-    ]
+    cut = await asyncio.to_thread(svc.manager.clips_cut, job_id)
+    items = []
+    for item in await svc.manager.items(job_id):
+        preview = preview_id(item) if tool and tool.previews(item) else None
+        items.append(
+            {k: v for k, v in asdict(item).items() if k not in ("url", "data")}
+            | {"thumb": item.thumb and thumb_id(item.thumb), "preview": preview}
+            | {"clips": cut.get(preview, []) if preview else []}
+        )
+    return items
 
 
 @router.post("/jobs/{job_id}/items/{idx}/now")

@@ -462,9 +462,15 @@ def test_previews_of_a_gallerys_video(client, settings, file_server, tmp_path):
         assert (folder / "previews" / f"{video['preview']}-0.mp4").exists(), log
 
         items = f"/api/jobs/{job['id']}/items"
+
+        def cut() -> list[list[int]]:  # each file's clips cut so far
+            return [item["clips"] for item in client.get(items).json()]
+
+        assert cut() == [[0] if item is video else [] for item in files]  # (the first, ahead)
         clips = [client.get(f"{items}/{video['idx']}/preview/{n}") for n in range(5)]
         assert [res.headers["content-type"] for res in clips] == ["video/mp4"] * 5
         assert len({res.content for res in clips}) == 5  # from five places in it
+        assert cut() == [[0, 1, 2, 3, 4] if item is video else [] for item in files]
         assert probe(clips[1].content, tmp_path) == {"codec": "h264", "height": 240, "seconds": 2}
         assert client.get(f"{items}/{video['idx']}/preview/5").status_code == 422  # five
         picture = next(i for i in files if i is not video)
