@@ -816,8 +816,11 @@ class JobManager:
         if not job.listing or job.listing["state"] != "ready":
             return None
         pending = await self.store.list_items(job.id, pending=True)
-        first, active.first = active.first, None
-        return [i for i in pending if i.idx == first] or [i for i in pending if i.idx not in tried]
+        # A file asked for first, once it's among them: asked for as they were read, it waits.
+        if first := [i for i in pending if i.idx == active.first]:
+            active.first = None
+            return first
+        return [i for i in pending if i.idx not in tried]
 
     async def _save_firmly(self, job: Job) -> None:
         """Save how a run ended. A full disk only delays it: the job can't be left

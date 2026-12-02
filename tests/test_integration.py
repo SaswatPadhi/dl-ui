@@ -149,8 +149,9 @@ def test_speed_limits(client, file_server, socks_proxy):
 
     assert client.put("/api/settings", json={"speed_limit": "fast"}).status_code == 422
     assert client.put("/api/settings", json={"speed_limit": "150K"}).json()["speed_limit"] == 153600
-    limited, log = timed(client, url("overall", 450_000), "curl", proxy_id)
-    assert limited > 2 and flag(log, "--limit-rate") == "153600"  # 450 KB at 150 KB/s
+    limited, log = timed(client, url("overall", 600_000), "curl", proxy_id)
+    # 600 KB at 150 KB/s: 4 s, less the first part, which curl lets through at once
+    assert limited > 2 and flag(log, "--limit-rate") == "153600"
     assert "· at most 150KB/s" in log
     assert ("domain", FAKE_HOST, file_server.port) in socks_proxy.connections  # remote DNS still
     own = {"curl": {"rate_limit": "8M"}}  # a download's own limit applies instead

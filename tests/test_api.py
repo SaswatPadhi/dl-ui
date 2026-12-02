@@ -21,6 +21,7 @@ from PIL import Image
 
 from dlui import queue, thumbs
 from dlui.app import create_app, host_allowed
+from dlui.downloaders import JobState
 from tests.conftest import wait_job, wait_listed
 from tests.support.dummy import Dummy
 from tests.support.servers import picture, serve_app
@@ -323,6 +324,22 @@ def test_download_a_file_now(client, settings):
     assert saved.index("h") < saved.index("g")  # next, then the others in their order
     assert client.post(f"/api/jobs/{job['id']}/items/7/now").status_code == 409  # finished
     assert done["status"] == "completed"
+
+
+def test_a_file_asked_for_first_waits_until_it_is_chosen(client):
+    """Asked for while the files for the tool's next run were being read (just after a new
+    choice, say), a file comes first in the run after, rather than last."""
+    manager = client.app.state.services.manager
+    body = {"url": "https://a.b/f", "tool": "dummy", "paused": True, "options": {"files": "a,b,c"}}
+    job_id = wait_listed(client, client.post("/api/jobs", json=body).json()[0]["id"])["id"]
+    client.put(f"/api/jobs/{job_id}/items", json={"selected": [0, 1]})
+    job = client.portal.call(manager.get_job, job_id)
+    active = queue._Active(job, JobState(), first=2)  # "c", not chosen yet as the files are read
+    batch = client.portal.call(manager._batch, job, active, set())
+    assert ([i.key for i in batch], active.first) == (["a", "b"], 2)
+    client.put(f"/api/jobs/{job_id}/items", json={"selected": [0, 1, 2]})
+    batch = client.portal.call(manager._batch, job, active, set())
+    assert ([i.key for i in batch], active.first) == (["c"], None)
 
 
 def test_sizes_are_looked_up_after_listing(client):
