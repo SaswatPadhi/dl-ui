@@ -489,7 +489,7 @@ dl-ui/
   - Unparseable output still reaches the job log.
 - **YouTube bot checks.** Use a cookies file from `/config/cookies`, or a different proxy profile.
 - **Size lookups cost requests.** yt-dlp extracts every listed video for its size, which takes a while for a large channel and adds to bot checks. It runs in the background for at most two jobs at a time, and stops when the job starts downloading.
-- **Previews cost requests.** yt-dlp extracts a video to find its preview's source, and each clip fetches a few parts of the video. The first files' first clips are cut as soon as the files are listed (at most two at a time); the rest only as they're played.
+- **Previews cost requests.** yt-dlp extracts a video to find its preview's source, and each clip fetches a few parts of the video. The first files' first clips are cut ahead of time only after their sizes are found, one at a time; the rest only as they're played.
 - **Title lookups cost a request.** Each job that waits in the queue costs its site one more request: a single video is extracted twice, once for its title. They run one at a time and stop when the job starts.
 - **A new choice restarts the tool.** The file it was on resumes, but yt-dlp extracts it again and gallery-dl walks the gallery again (skipping what it has).
 - **Proxy gaps.** Live streams and RTMP need FFmpeg, which only goes through `http://` proxies: through other profiles, they fail rather than leak (§6). gallery-dl's yt-dlp fallback for links it doesn't support (`extractor.ytdl.enabled`, off by default) takes yt-dlp options from its config's `ytdl-<site>` sections as they are: a proxy set there wins.
