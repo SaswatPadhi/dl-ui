@@ -12,9 +12,10 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from dlui import previews, thumbs
+from dlui import previews, queue, thumbs
 from dlui.agents import user_agent
 from dlui.config import Settings
+from dlui.db import Database
 from dlui.downloaders import Item, Media, RunContext, default_registry, gallerydl, ytdlp
 from dlui.downloaders.base import JobState, fetch_args, fit_name, limit_rate
 from dlui.downloaders.matchers import site_label
@@ -33,7 +34,7 @@ from dlui.proxies import (
 )
 from dlui.queue import _overall
 from dlui.rates import format_rate, parse_rate
-from dlui.store import Job
+from dlui.store import Job, Store
 
 REG = default_registry()
 YT, GDL, CURL = REG.get("ytdlp"), REG.get("gallerydl"), REG.get("curl")
@@ -635,6 +636,42 @@ async def test_where_videos_are_for_previews(tmp_path):
     assert "-S" not in calls[0]  # not the job's quality
     run, _ = runner({c.url: "NA\tNA\tNA"})  # an audio file, say
     assert await YT.preview_source(Item("a", "A"), YT.validate({}), c, run) is None
+
+
+async def test_looked_up_sizes_leave_downloaded_files_as_on_disk(tmp_path):
+    """A lookup that ends after some of its files were downloaded (its job runs meanwhile)
+    leaves their sizes as on disk."""
+    db = Database(tmp_path / "db.sqlite")
+    await db.connect()
+    store = Store(db)
+    await store.add_job(Job("j", "https://a.b/c", "dummy", "dummy"))
+    await store.save_items("j", [Item("a", "a", idx=0), Item("b", "b", idx=1)])
+    await store.mark_done("j", {"a"})
+    await store.update_items("j", {0: {"size": 1234}})  # as on disk
+    await store.update_items("j", {0: {"size": 999}, 1: {"size": 999}}, undone_only=True)
+    assert [item.size for item in await store.list_items("j")] == [1234, 999]
+    await db.close()
+
+
+async def test_running_jobs_listings_and_lookups_go_first():
+    """Listings and lookups wait their turn: a running job's before a paused one's, also one
+    that started running as it waited, else the first to wait; one stopped as it waited
+    holds up none."""
+    turns, running, order = queue._Turns(1), set(), []
+
+    async def take(name):
+        async with turns(lambda: 0 if name in running else 1):
+            order.append(name)
+            await asyncio.sleep(0.01)
+
+    async with turns(lambda: 1):  # one under way
+        tasks = {name: asyncio.create_task(take(name)) for name in ("paused", "stopped", "later")}
+        tasks["resumed"] = asyncio.create_task(take("resumed"))
+        await asyncio.sleep(0.01)  # all waiting
+        running.add("resumed")
+        tasks["stopped"].cancel()
+    await asyncio.gather(*(task for name, task in tasks.items() if name != "stopped"))
+    assert order == ["resumed", "paused", "later"]
 
 
 def test_ytdlp_pictures_as_big_as_pictures_are_kept():

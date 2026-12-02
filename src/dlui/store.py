@@ -222,12 +222,15 @@ class Store:
         items = await self._items(f"{_SELECT_ITEMS} WHERE job_id = ? AND idx = ?", (job_id, idx))
         return items[0] if items else None
 
-    async def update_items(self, job_id: str, details: dict[int, dict[str, Any]]) -> None:
-        """Fill in details found after listing: ``{idx: {"size": ...}}``."""
+    async def update_items(
+        self, job_id: str, details: dict[int, dict[str, Any]], undone_only: bool = False
+    ) -> None:
+        """Fill in details found after listing: ``{idx: {"size": ...}}``; with ``undone_only``,
+        not of files downloaded meanwhile (theirs are as on disk)."""
         await self.db.conn.executemany(
             "UPDATE items SET size = coalesce(:size, size),"
             " duration = coalesce(:duration, duration), date = coalesce(:date, date)"
-            " WHERE job_id = :job_id AND idx = :idx",
+            f" WHERE job_id = :job_id AND idx = :idx{' AND NOT done' if undone_only else ''}",
             [
                 {"size": None, "duration": None, "date": None, **info, "job_id": job_id, "idx": idx}
                 for idx, info in details.items()

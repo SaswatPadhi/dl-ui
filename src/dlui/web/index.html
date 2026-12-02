@@ -168,14 +168,13 @@
           <div class="btn-group btn-group-sm" role="group" aria-label="View">
             <button type="button" class="btn btn-outline-secondary" data-view="list" title="List"
               aria-label="List"><i class="bi bi-list-ul"></i></button>
-            <div class="btn-group btn-group-sm" role="group"><!-- pictures, and how many to a row -->
+            <div class="btn-group btn-group-sm" role="group"><!-- pictures, and how many per row -->
               <button type="button" class="btn btn-outline-secondary" data-view="grid" title="Pictures"
                 aria-label="Pictures"><i class="bi bi-grid"></i></button>
               <button type="button" class="btn btn-outline-secondary dropdown-toggle dropdown-toggle-split"
-                id="files-cols-menu" data-bs-toggle="dropdown" aria-expanded="false" title="Pictures to a row"
-                aria-label="Pictures to a row"></button>
+                id="files-cols-menu" data-bs-toggle="dropdown" aria-expanded="false" title="Pictures per row"
+                aria-label="Pictures per row"></button>
               <ul class="dropdown-menu dropdown-menu-end files-cols" id="files-cols">
-                <li><h6 class="dropdown-header">To a row</h6></li>
                 <li><button type="button" class="dropdown-item" data-cols="1">1</button></li>
                 <li><button type="button" class="dropdown-item" data-cols="2">2</button></li>
                 <li><button type="button" class="dropdown-item" data-cols="3">3</button></li>
@@ -199,10 +198,12 @@
           <div id="files-none" class="p-3 small text-body-secondary d-none">No files to show.</div>
         </div>
         <div class="modal-footer py-2">
-          <!-- Shown or hidden, as the eye says, for every job's files; on a phone, one above the other -->
-          <div class="files-show me-auto d-flex flex-wrap column-gap-3 small">
+          <!-- Shown or hidden, as the eye says, for every job's files; two by two where four don't fit -->
+          <div class="files-show me-auto small">
             <button id="files-show-done" type="button" class="files-eye"><i class="bi"></i> Completed <span id="files-done-count"></span></button>
             <button id="files-show-gone" type="button" class="files-eye"><i class="bi"></i> Unavailable <span id="files-gone-count"></span></button>
+            <button id="files-show-selected" type="button" class="files-eye"><i class="bi"></i> Selected <span id="files-selected-count"></span></button>
+            <button id="files-show-unselected" type="button" class="files-eye"><i class="bi"></i> Unselected <span id="files-unselected-count"></span></button>
           </div>
           <button id="files-save" type="button" class="btn btn-sm btn-primary">Save</button>
         </div>

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import itertools
 import json
 import logging
 import os
@@ -13,7 +14,7 @@ import signal
 import sqlite3
 import time
 from collections import Counter
-from collections.abc import Coroutine, Iterator
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -72,6 +73,49 @@ class JobError(UserError):
     """A request that doesn't fit the job's current state."""
 
     status = 409
+
+
+class _Turns:
+    """At most ``n`` at once, the others waiting their turn: as one is done, the next is the
+    waiting one ranked first at that moment (``rank()``, lowest first), else the first to wait.
+    So a running job's listing or lookup goes before a paused one's, also one that started
+    running while it waited."""
+
+    def __init__(self, n: int) -> None:
+        self._free = n
+        self._waiting: list[tuple[Callable[[], int], int, asyncio.Future[None]]] = []
+        self._order = itertools.count()
+
+    @contextlib.asynccontextmanager
+    async def __call__(self, rank: Callable[[], int]) -> AsyncIterator[None]:
+        if self._free and not self._waiting:
+            self._free -= 1
+        else:
+            turn: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+            waiting = (rank, next(self._order), turn)
+            self._waiting.append(waiting)
+            try:
+                await turn
+            except asyncio.CancelledError:
+                if waiting in self._waiting:
+                    self._waiting.remove(waiting)
+                elif turn.done() and not turn.cancelled():  # its turn came as it was stopped
+                    self._next()
+                raise
+        try:
+            yield
+        finally:
+            self._next()
+
+    def _next(self) -> None:
+        """A turn is over: the next one waiting gets it, else it's free."""
+        while self._waiting:
+            waiting = min(self._waiting, key=lambda w: (w[0](), w[1]))
+            self._waiting.remove(waiting)
+            if not waiting[2].done():  # (not one stopped as it waited)
+                waiting[2].set_result(None)
+                return
+        self._free += 1
 
 
 class ClipLater(Exception):
@@ -160,8 +204,8 @@ class JobManager:
         self._looking_up: set[str] = set()  # jobs whose sizes are being looked up
         self._naming: dict[str, asyncio.Task] = {}  # by job: finding its title
         self._naming_slots = asyncio.Semaphore(1)  # one at a time: few extra requests
-        self._listing_slots = asyncio.Semaphore(MAX_LISTINGS)
-        self._lookup_slots = asyncio.Semaphore(MAX_LISTINGS)
+        self._listing_slots = _Turns(MAX_LISTINGS)  # running jobs' first, then paused ones'
+        self._lookup_slots = _Turns(MAX_LISTINGS)
         self._thumb_slots = asyncio.Semaphore(MAX_THUMBNAILS)
         self._prefetching: set[str] = set()  # jobs whose first pictures and clips are fetched
         # A job's files, then its sizes, two jobs' of each at a time (as in 1.2). Pictures and
@@ -887,8 +931,10 @@ class JobManager:
 
     async def _run(self, job: Job) -> None:
         active = self.active[job.id]
-        self._stop_lookup(job.id)  # not while downloading
+        self._stop_ahead(job.id)  # pictures and clips ahead of time: not while it downloads
         self._stop_naming(job.id)  # the tool reports the title
+        if job.listing and job.listing["state"] == "ready" and not job.listing.get("looked_up"):
+            self._list(job)  # its sizes, before paused jobs' (unless they're being found)
         self._apply_state(job, active)  # how far it is already, e.g. with its chosen files
         self.bus.publish("job", self.job_api(job))
         self.bus.publish("queue", self.queue_state())
@@ -926,6 +972,10 @@ class JobManager:
         else:
             job.status, job.error = FAILED, outcome.error
         job.finished_at = None if job.status in (QUEUED, PAUSED) else now()
+        if job.status in FINISHED and job.id in self._looking_up:  # the rest: when they're shown
+            self._looking_up.discard(job.id)
+            if task := self._listings.pop(job.id, None):
+                task.cancel()
         await self._save_firmly(job)
         self.bus.publish("queue", self.queue_state())
         self._wakeup.set()  # a slot is free, and a retry may be due sooner
@@ -999,7 +1049,7 @@ class JobManager:
         return done
 
     def _list(self, job: Job) -> None:
-        """In the background, while the job waits: list its files, then look up what the
+        """In the background (a running job's first): list its files, then look up what the
         listing lacked (sizes), then fetch pictures and clips ahead of time; each stage that
         isn't done already, unless they're under way."""
         tool = self.registry.get(job.tool) if job.tool in self.registry else None
@@ -1063,9 +1113,9 @@ class JobManager:
         for key in [key for key in self._sources if key[0] == job_id]:
             del self._sources[key]
 
-    def _stop_lookup(self, job_id: str) -> None:
-        """Stop looking up sizes, and fetching pictures and clips; a listing goes on."""
-        if job_id in self._looking_up or job_id in self._prefetching:
+    def _stop_ahead(self, job_id: str) -> None:
+        """Stop fetching pictures and clips ahead of time; a listing or a lookup goes on."""
+        if job_id in self._prefetching:
             self._stop_listing(job_id)
 
     async def _listing(
@@ -1076,7 +1126,7 @@ class JobManager:
         if not listed:
             with self._finding():
                 try:
-                    async with self._listing_slots:
+                    async with self._listing_slots(self._rank(job_id)):
                         self._in_line.discard(job_id)
                         listing = await self._list_files(job_id, downloader)
                 finally:
@@ -1085,12 +1135,16 @@ class JobManager:
                     await self._set_listing(job_id, listing)
             if not listing or listing["state"] != "ready":
                 return
-        if not looked_up:  # right away, as other jobs' files are listed
+        if not looked_up:  # right away, as other jobs' files are listed; while it runs too
             with self._finding():
-                async with self._lookup_slots:
-                    if job_id not in self.active:  # not while it downloads
-                        await self._look_up(job_id, downloader)
+                async with self._lookup_slots(self._rank(job_id)):
+                    await self._look_up(job_id, downloader)
         await self._ahead(job_id, downloader)
+
+    def _rank(self, job_id: str) -> Callable[[], int]:
+        """A job's place among those whose files or sizes wait their turn: a running job's
+        come first, then paused (and other) jobs'."""
+        return lambda: 0 if job_id in self.active else 1
 
     @contextlib.contextmanager
     def _finding(self) -> Iterator[None]:
@@ -1192,7 +1246,7 @@ class JobManager:
         sized, began = 0, time.monotonic()
 
         async def save(**extra: Any) -> None:
-            await self.store.update_items(job_id, found)
+            await self.store.update_items(job_id, found, undone_only=True)  # (it may be running)
             found.clear()
             counts = await self.store.item_counts(job_id)
             await self._set_listing(job_id, {"state": "ready", **counts, **extra})

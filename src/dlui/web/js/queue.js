@@ -219,7 +219,36 @@ function renderTotals() {
     parts.push(`Overall speed: ${bytes(running.reduce((sum, job) => sum + (job.stats?.speed || 0), 0))}/s`);
   }
   $("#queue-totals").textContent = parts.join(" · ");
+  fitInfo();
 }
+
+/** The counts and the free space on one line when they fit, else on two. Back on one only once
+ *  they've fit for a moment with no download running (or right away, as the queue is resized), so
+ *  that nothing below jumps as one download ends and the next starts. */
+let together = null;
+function fitInfo(now = false) {
+  const info = $(".queue-info");
+  const wide = (el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    return range.getBoundingClientRect().width;
+  };
+  const gap = parseFloat(getComputedStyle(info).columnGap) || 0;
+  const fits = wide($("#queue-counts")) + gap + wide($("#queue-totals")) <= info.getBoundingClientRect().width;
+  const running = [...state.jobs.values()].some((job) => job.status === "running");
+  if (!fits) info.classList.add("apart");
+  else if (now) info.classList.remove("apart");
+  if (!fits || running || now) {
+    clearTimeout(together);
+    together = null;
+  } else if (info.classList.contains("apart") && !together) together = setTimeout(() => fitInfo(true), 2000);
+}
+let infoWidth = 0;
+new ResizeObserver(([entry]) => {
+  if (entry.contentRect.width === infoWidth) return; // (its height changes with its lines)
+  infoWidth = entry.contentRect.width;
+  fitInfo(true);
+}).observe($(".queue-info"));
 
 function renderQueueState() {
   const q = state.queue;

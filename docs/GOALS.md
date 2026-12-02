@@ -145,11 +145,16 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 
 ### M15 · The file picker on a phone (1.5)
 - [x] Swiping sideways across a video plays its previews, as hovering does with a mouse; a swipe doesn't choose the file
-- [x] Pictures one to six to a row, chosen in a menu beside the grid's button (one button for the grid, not one per size); wide tiles have bigger words, and dates
+- [x] Pictures one to six per row, chosen in a menu beside the grid's button (one button for the grid, not one per size); wide tiles have bigger words, and dates
 - [x] Select all and none as icons, leaving the name filter more room
 - [x] The back button (Android's, or its gesture) closes an open dialog, as its ✕ does, rather than leave dl-ui
 - [x] A clip that couldn't be cut just now (its site didn't answer) is asked for again, less often each time and after the clips asked for before it, while those there loop; before, the first one looped as if it were the only one
 - [x] Pictures kept at 720 px and clips at 480 lines, so that big pictures are sharp: from the previews the tools tell of (the smallest of 720 px or more, else the biggest), with no site's sizes built in; those kept smaller are fetched again
+- [x] A dot over a video's picture for each clip that's there, spinning while one is on its way (no spinner in the corner); a tapped dot plays that clip alone, over and over
+- [x] Eyes for **Selected** and **Unselected** files, beside Completed and Unavailable; **Save** says how big the chosen files are (*Save 4.2 GB*), as the count is beside its eye
+- [x] The ▾ close beside the grid's icon, in the same box; the menu just numbers, with no heading
+- [x] The queue's counts and free space on one line wherever they fit, phones too; on two only where they don't, without jumping between downloads
+- [x] A running job's files and sizes are found before a paused job's, and its sizes go on being looked up as it runs
 
 ## Ideas
 
@@ -215,3 +220,5 @@ Nothing here is committed to yet.
 - **2026-12-01 · Bigger pictures and clips.** Kept at 720 px and 480 lines (from 360 and 240), and taken from bigger previews, so that the file picker's big pictures are sharp on a phone. They take about three times the room, but they go with their job.
 - **2026-12-01 · Pictures from what the tools tell of.** No site's sizes or URLs are built in any more (Twitter's `name=small`, Tumblr's `s400x600`, Flickr's `_n`, Bluesky's and Kemono's thumbnail servers, …): sites change them, and the tools keep up. A picture is the smallest preview in gallery-dl's metadata (or yt-dlp's thumbnails) of 720 px or more, else the biggest, else the picture itself, fetched whole where the metadata tells of no smaller one.
 - **2026-12-01 · Progress of listed jobs.** A tool only knows its own run (the files it was given, gallery-dl not even how far it is with one), so a job with a listing takes its progress from the listing instead: the downloaded files' sizes on disk and the bytes of the one under way, of all the chosen files. It holds across pauses, re-opened jobs and restarts, and it is the same for every tool.
+- **2026-12-02 · Running jobs first.** Listings and size lookups wait their turn (two of each at a time); a running job's go first, also one that started running as it waited, then paused jobs'. A job's lookup no longer stops when it starts downloading (its sizes are what the file picker shows while it runs), only when it finishes: the rest are looked up once its files are shown.
+- **2026-12-02 · The queue's header, fitted.** A breakpoint (32rem) put the free space on a line of its own on every phone, however short the counts. Now it goes beside the counts wherever both fit, and under them only where they don't; it goes back beside them once they've fit for 2 s with nothing downloading, so that the queue doesn't jump as one download ends and the next starts.

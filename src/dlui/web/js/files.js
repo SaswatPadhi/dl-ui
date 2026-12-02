@@ -1,5 +1,5 @@
 // Choosing which files of a job to download: its listed files as a list or as a grid
-// of pictures (one to six to a row), in any order. Files already downloaded, the one a running job
+// of pictures (one to six per row), in any order. Files already downloaded, the one a running job
 // is on (with a ring of how far it is), and those the site no longer has can't be changed,
 // and the downloaded and unavailable ones can be hidden; a running job can get a file next
 // (⚡, where the ring would be). The title copies the job's link.
@@ -17,7 +17,7 @@ let items = []; // {idx, key, name, size, duration, date, thumb, selected, done,
 let chosen = new Set(); // idx of the files to download, downloaded ones included
 let shown = new Map(); // idx -> the markup shown for it, to redraw only what changed
 let view = storage.get("dlui.files.view", "list").replace("big", "grid"); // ("big": 1.5's first builds)
-let cols = storage.get("dlui.files.cols", matchMedia("(max-width: 575.98px)").matches ? 2 : 4); // pictures to a row
+let cols = storage.get("dlui.files.cols", matchMedia("(max-width: 575.98px)").matches ? 2 : 4); // pictures per row
 let order = storage.get("dlui.files.order", "listed"); // e.g. "name", or "-size": largest first
 let drawn = order; // the order the files are in: the chosen one, or as listed while no file has its key
 // A key chosen anew starts the way most wanted: names A to Z, the largest, newest, longest first.
@@ -27,11 +27,15 @@ const TITLES = {
   size: "Smallest first", "-size": "Largest first", date: "Oldest first", "-date": "Newest first",
   duration: "Shortest first", "-duration": "Longest first",
 };
-// Whether downloaded files, and those the site no longer has, are shown: for every job's files.
+// Whether downloaded files, those the site no longer has, and chosen and unchosen ones are shown:
+// for every job's files.
 const show = {
   done: storage.get("dlui.files.show-done", true),
   gone: storage.get("dlui.files.show-gone", true),
+  selected: storage.get("dlui.files.show-selected", true),
+  unselected: storage.get("dlui.files.show-unselected", true),
 };
+const SHOWN = { done: "downloaded", gone: "unavailable", selected: "selected", unselected: "unselected" };
 
 const job = () => state.jobs.get(jobId);
 /** Whether some file has a key: the files can be sorted by those only. */
@@ -165,12 +169,14 @@ modalEl.addEventListener("shown.bs.modal", pump);
 
 // A video's clips, cut from across it, play one after another over its picture while the
 // mouse rests on it, or on a touch screen once it's swiped across; the next one loads as one
-// plays. The server cuts each as it's first asked for (the first files' first ones ahead).
-// One it couldn't cut just now (503: its site didn't answer, say) isn't taken for the last
-// (404), so they're fetched here, to see which, rather than by the video itself: those there
-// are play in turn, and the others are asked for again, one at a time and less often while
-// they still can't be cut. The server cuts clips in the order asked for: those of other
-// previews asked for before, first.
+// plays. Over the bottom of the picture, a dot stands for each clip that's here (the playing
+// one's lit), spinning while one is on its way: tapped, that clip alone plays, over and over
+// (until the next swipe, or the mouse comes back). The server cuts each as it's first asked
+// for (the first files' first ones ahead). One it couldn't cut just now (503: its site didn't
+// answer, say) isn't taken for the last (404), so they're fetched here, to see which, rather
+// than by the video itself: those there are play in turn, and the others are asked for again,
+// one at a time and less often while they still can't be cut. The server cuts clips in the
+// order asked for: those of other previews asked for before, first.
 const CLIPS = 4; // the most a video has (previews.AT); a short one, or one of unknown length, has one
 const RETRY = 3000; // ms before a clip is asked for again; twice as long each time, up to a minute
 let clips = null; // {tile, timer, stop}
@@ -179,26 +185,83 @@ function playClips(tile) {
   const it = items[tile.dataset.idx];
   const pic = tile.querySelector(".pic");
   let count = CLIPS; // how many it has: fewer once the server says one past the last isn't there
+  const had = new Set(); // those fetched
+  const asked = new Map(); // those on their way: how many fetches of each
   const failed = new Set(); // those it couldn't cut just now, the first to fail first
   let retry = null; // the next try of one of them: {timer, fetching}
   let wait = RETRY;
   let playing = null; // the clip shown; ended, it holds its last picture until the next plays
+  let only = -1; // the clip that plays over and over, once its dot is tapped
   let stopped = false;
   const url = (n) => `api/jobs/${jobId}/items/${it.idx}/preview/${n}?v=${it.preview}`;
-  const get = (n, signal) => fetch(url(n), { signal }).then((res) => (res.ok ? res.blob() : Promise.reject(res.status)));
+  const get = (n, signal) => {
+    asked.set(n, (asked.get(n) || 0) + 1);
+    paint();
+    return fetch(url(n), { signal })
+      .then((res) => (res.ok ? res.blob() : Promise.reject(res.status)))
+      .then((blob) => {
+        had.add(n);
+        return blob;
+      })
+      .finally(() => {
+        if (asked.get(n) > 1) asked.set(n, asked.get(n) - 1);
+        else asked.delete(n);
+        if (!stopped) paint();
+      });
+  };
+  const dots = Object.assign(document.createElement("div"), { className: "clip-dots" });
+  pic.append(dots);
+  dots.addEventListener("click", (ev) => {
+    const dot = ev.target.closest(".clip-dot");
+    if (!dot) return;
+    ev.preventDefault(); // the file stays chosen or not
+    ev.stopPropagation();
+    loop(Number(dot.dataset.n));
+  });
   let next = load(0); // null while none is to be had
-  tile.classList.add("clipping"); // until the first one plays
 
   function load(n) {
     const video = Object.assign(document.createElement("video"), { muted: true, playsInline: true, preload: "auto" });
     video.dataset.n = n;
-    video.addEventListener("canplay", () => video === next && (!playing || playing.ended) && swap(), { once: true });
+    video.addEventListener("canplay", () => video === next && (!playing || playing.ended || only === n) && swap(), { once: true });
     video.addEventListener("ended", () => video === playing && next?.readyState >= 3 && swap());
     video.fetching = new AbortController();
     get(n, video.fetching.signal)
       .then((blob) => { if (!stopped) video.src = URL.createObjectURL(blob); })
       .catch((status) => video === next && !stopped && missing(n, status)); // (or the network's error)
     return video;
+  }
+  /** A dot for each clip that's here, the playing one's lit, and a spinning one for each on its way. */
+  function paint() {
+    for (let n = 0; n < CLIPS; n++) {
+      let dot = dots.querySelector(`[data-n="${n}"]`);
+      if (!had.has(n) && !asked.has(n)) {
+        dot?.remove();
+        continue;
+      }
+      if (!dot) {
+        dot = Object.assign(document.createElement("button"), { type: "button", className: "clip-dot" });
+        dot.dataset.n = n;
+        dot.title = `Play clip ${n + 1} over and over`;
+        dot.setAttribute("aria-label", dot.title);
+        dots.insertBefore(dot, [...dots.children].find((other) => Number(other.dataset.n) > n) || null);
+      }
+      dot.classList.toggle("wait", !had.has(n));
+      dot.classList.toggle("on", playing?.dataset.n === String(n));
+    }
+  }
+  /** Play clip ``n`` alone, over and over: at once if it's playing or here, else once it is. */
+  function loop(n) {
+    only = n;
+    if (playing?.dataset.n === String(n)) {
+      playing.loop = true;
+      if (playing.ended) playing.play().catch(() => {});
+      drop(next);
+      next = null;
+    } else if (next?.dataset.n !== String(n)) {
+      drop(next);
+      next = load(n);
+    } else if (next.readyState >= 3) swap();
   }
   /** The clip to play after ``n``: the next that may be had, else ``n`` again; -1 if none. */
   function after(n) {
@@ -211,22 +274,23 @@ function playClips(tile) {
   function swap() {
     const old = playing;
     playing = next;
+    playing.loop = Number(playing.dataset.n) === only;
     pic.append(playing);
     playing.play().catch(() => {});
     drop(old);
-    tile.classList.remove("clipping");
-    next = load(after(Number(playing.dataset.n)));
+    next = playing.loop ? null : load(after(Number(playing.dataset.n)));
+    paint();
   }
   function missing(n, status) {
     if (status === 404 && n === 0 && !playing) { // none at all: not a video after all
       tile.removeAttribute("data-preview");
       return stopClips();
     }
+    if (n === only) only = -1; // not to be had just now: each in turn again
     if (status === 404 && n > 0) last(n);
     else { failed.add(n); tryAgain(); } // the others meanwhile
     const m = after(playing ? Number(playing.dataset.n) : n);
     next = m >= 0 ? load(m) : null;
-    if (!next) tile.classList.remove("clipping"); // none to be had just now
   }
   /** None from ``n`` on (a short video's). */
   function last(n) {
@@ -244,7 +308,7 @@ function playClips(tile) {
         if (stopped) return;
         failed.delete(n);
         wait = RETRY;
-        next ??= load(n);
+        if (only < 0) next ??= load(n);
       })
       .catch((status) => {
         if (stopped) return;
@@ -267,9 +331,9 @@ function playClips(tile) {
     stopped = true;
     clearTimeout(retry?.timer);
     retry?.fetching.abort();
-    tile.classList.remove("clipping");
     drop(playing);
     drop(next);
+    dots.remove();
   };
 }
 
@@ -313,7 +377,7 @@ list.addEventListener("pointerout", (ev) => {
 let swipe = null; // {x, y, sideways}: where the finger came down
 let swiped = 0; // when the last swipe ended: a click it brings is no tap
 list.addEventListener("pointerdown", (ev) => {
-  if (ev.pointerType !== "touch") return;
+  if (ev.pointerType !== "touch" || ev.target.closest(".clip-dot")) return; // a dot: one clip plays on
   stopClips(); // a new touch: what played stops
   swipe = { x: ev.clientX, y: ev.clientY, sideways: false };
 });
@@ -427,15 +491,18 @@ function meta(it) {
   return `${mark ? `${mark} ` : ""}${parts.join(" · ")}${roomy}`;
 }
 
-/** "Save 37/120", downloaded files counting as chosen, and how many files are downloaded and
- * unavailable, beside the boxes that show them. */
+/** "Save 4.2 GB": how big the chosen files are, downloaded ones included ("4.2 GB+" while some
+ * sizes aren't known); and how many files are downloaded, unavailable, chosen and not, beside
+ * the eyes that show them. */
 function summarize() {
   const count = (test) => items.filter(test).length;
+  const picked = items.filter((it) => chosen.has(it.idx));
+  const size = picked.reduce((sum, it) => sum + (it.size || 0), 0);
   const save = $("#files-save");
-  save.textContent = items.length ? `Save ${count((it) => chosen.has(it.idx))}/${items.length}` : "Save";
+  save.textContent = size ? `Save ${bytes(size)}${picked.some((it) => it.size == null) ? "+" : ""}` : "Save";
   save.disabled = !items.length;
-  $("#files-done-count").textContent = items.length ? `(${count((it) => it.done)})` : "";
-  $("#files-gone-count").textContent = items.length ? `(${count((it) => it.gone)})` : "";
+  const counts = { done: count((it) => it.done), gone: count((it) => it.gone), selected: picked.length, unselected: items.length - picked.length };
+  for (const [kind, n] of Object.entries(counts)) $(`#files-${kind}-count`).textContent = items.length ? `(${n})` : "";
 }
 
 function filter() {
@@ -444,7 +511,7 @@ function filter() {
   for (const el of list.querySelectorAll("[data-idx]")) {
     const it = items[el.dataset.idx];
     const hidden = (query && !it.name.toLowerCase().includes(query))
-      || (it.done && !show.done) || (it.gone && !show.gone);
+      || (it.done && !show.done) || (it.gone && !show.gone) || !show[chosen.has(it.idx) ? "selected" : "unselected"];
     el.classList.toggle("d-none", hidden);
     visible += !hidden;
   }
@@ -511,6 +578,7 @@ list.addEventListener("change", (ev) => {
   if (ev.target.checked) chosen.add(idx);
   else chosen.delete(idx);
   summarize();
+  filter(); // e.g. chosen, while chosen files are hidden
 });
 list.addEventListener("click", (ev) => {
   if (!ev.target.closest("[data-now]")) return;
@@ -518,6 +586,7 @@ list.addEventListener("click", (ev) => {
   downloadNow(Number(ev.target.closest("[data-idx]").dataset.idx));
 });
 list.addEventListener("dblclick", (ev) => {
+  if (ev.target.closest(".clip-dot")) return; // dots tapped in turn
   const el = ev.target.closest("[data-idx]");
   if (el?.querySelector("[data-now]")) downloadNow(Number(el.dataset.idx));
 });
@@ -532,7 +601,7 @@ function showEyes() {
     const eye = $(`#files-show-${kind}`);
     eye.setAttribute("aria-pressed", shown);
     eye.firstElementChild.className = `bi bi-eye${shown ? "" : "-slash"}`;
-    eye.title = `${shown ? "Hide" : "Show"} ${kind === "done" ? "downloaded" : "unavailable"} files`;
+    eye.title = `${shown ? "Hide" : "Show"} ${SHOWN[kind]} files`;
   }
 }
 for (const kind of Object.keys(show)) {
@@ -556,10 +625,11 @@ modalEl.querySelector('[aria-label="Select"]').addEventListener("click", (ev) =>
     box.checked = all;
   }
   summarize();
+  filter();
 });
 modalEl.querySelector('[aria-label="View"]').addEventListener("click", (ev) => {
   const n = Number(ev.target.closest("[data-cols]")?.dataset.cols);
-  const next = n ? "grid" : ev.target.closest("[data-view]")?.dataset.view; // so many to a row: the grid
+  const next = n ? "grid" : ev.target.closest("[data-view]")?.dataset.view; // so many per row: the grid
   if (n && n !== cols) {
     cols = n;
     storage.set("dlui.files.cols", cols);

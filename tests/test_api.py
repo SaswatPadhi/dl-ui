@@ -369,8 +369,10 @@ def test_sizes_are_looked_up_after_listing(client):
     assert "looking up sizes" in client.get(f"/api/jobs/{job['id']}/log").text
 
 
-def test_resuming_stops_the_lookup(client):
-    body = {"files": "a,b,c,d", "look_up": True, "delay": "0.4"}
+def test_a_running_jobs_sizes_are_still_looked_up(client):
+    """A job resumed while its sizes are looked up goes on looking them up as it runs (its
+    sizes, as its files, come before paused jobs'), until all its files are there."""
+    body = {"files": "a,b,c,d,e,f", "look_up": True, "delay": "0.4"}
     job = client.post(
         "/api/jobs", json={"url": "https://a.b/r", "tool": "dummy", "paused": True, "options": body}
     ).json()[0]
@@ -380,11 +382,37 @@ def test_resuming_stops_the_lookup(client):
             break
         time.sleep(0.05)
     client.post(f"/api/jobs/{job['id']}/resume")
+    seen = set()
+    for _ in range(200):
+        now = client.get(f"/api/jobs/{job['id']}").json()
+        seen.add((now["status"], bool(now["listing"].get("looking_up"))))
+        if now["status"] == "completed":
+            break
+        time.sleep(0.02)
+    assert ("running", True) in seen  # not stopped as it started
+    sizes = [i["size"] for i in client.get(f"/api/jobs/{job['id']}/items").json()]
+    assert sizes[0] == 1000  # found as it ran
+
+
+def test_a_finished_jobs_lookup_stops(client):
+    """A job that finishes while its sizes are looked up stops looking them up, as one that
+    waits would: the rest are looked up once its files are shown."""
+    body = {"files": "a,b,c,d,e,f,g,h", "look_up": True, "delay": "0.3"}
+    job = client.post(
+        "/api/jobs", json={"url": "https://a.b/f", "tool": "dummy", "paused": True, "options": body}
+    ).json()[0]
+    wait_listed(client, job["id"], looked_up=False)
+    client.put(f"/api/jobs/{job['id']}/items", json={"selected": [0]})  # done before the sizes
+    client.post(f"/api/jobs/{job['id']}/resume")
     done = wait_job(client, job["id"])
     assert done["status"] == "completed"
-    assert "looked_up" not in done["listing"]  # cut short: done again if re-opened
+    assert "looked_up" not in done["listing"] and "looking_up" not in done["listing"]
     sizes = [i["size"] for i in client.get(f"/api/jobs/{job['id']}/items").json()]
     assert None in sizes
+    client.post(f"/api/jobs/{job['id']}/list")  # its files shown: the rest looked up
+    wait_listed(client, job["id"])
+    sizes = [i["size"] for i in client.get(f"/api/jobs/{job['id']}/items").json()]
+    assert None not in sizes[1:]  # (the downloaded one's is what's on disk)
 
 
 def test_pictures_of_listed_files(client, file_server):

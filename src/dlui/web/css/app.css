@@ -68,15 +68,13 @@
 .conn-dot.ok { background: var(--bs-success); }
 .conn-dot.bad { background: var(--bs-danger); }
 
-/* Under the queue's title and buttons: the counts and the free space (and while downloads run, their
-   speed), on one line with the free space on the right where the queue is wide enough, else on lines
-   of their own. Lines that never wrap or go away, so that nothing below moves. */
-.queue-col { container-type: inline-size; }
+/* Under the queue's title and buttons: the counts, and the free space (and while downloads run, their
+   speed) on the right, on one line wherever they fit; else (.apart, as queue.js finds) on lines of
+   their own. Lines that never wrap. */
+.queue-info { display: flex; column-gap: .75rem; }
+.queue-info.apart { display: block; }
 .queue-info > div { min-height: 1.5em; }
-@container (min-width: 32rem) {
-  .queue-info { display: flex; justify-content: space-between; column-gap: 1rem; }
-  #queue-totals { flex-shrink: 0; }
-}
+#queue-totals { margin-left: auto; flex-shrink: 0; }
 
 /* A job: its status icon, centered on the card, beside the title and the body. */
 .job { display: grid; grid-template-columns: 1.1rem minmax(0, 1fr); column-gap: .5rem; padding: .45rem .6rem; }
@@ -117,9 +115,12 @@
 .files-filter { flex: 1 1 8rem; } /* beside the select and view buttons from 360px */
 /* The title copies the job's link: a button that looks like the title, its icon a little apart */
 .files-copy { display: flex; align-items: baseline; gap: .5rem; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
-.files-eye { padding: 0; border: 0; background: none; color: inherit; }
+.files-eye { padding: 0; border: 0; background: none; color: inherit; white-space: nowrap; }
 .files-eye[aria-pressed="false"] { color: var(--bs-secondary-color); } /* those files hidden */
-@media (max-width: 575.98px) { .files-show { flex-direction: column; align-items: start; } } /* the eyes stacked, beside Save */
+/* The eyes beside Save: two by two, or the four in a row where the footer is wide enough */
+#files-modal .modal-footer { container-type: inline-size; }
+.files-show { display: grid; grid-template-columns: repeat(2, auto); justify-content: start; justify-items: start; column-gap: 1rem; }
+@container (min-width: 44rem) { .files-show { grid-template-columns: repeat(4, auto); } }
 #files-sort > :not(:has(~ :not([hidden]))) { /* keys no file has are hidden: the last one shown ends the group */
   border-top-right-radius: var(--bs-btn-border-radius); border-bottom-right-radius: var(--bs-btn-border-radius); }
 @media (max-width: 991.98px) { #files-sort { flex-basis: 100%; } #files-sort .btn { padding-inline: .25rem; } } /* filling a row */
@@ -147,21 +148,30 @@
 .file-tile .pic { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 3; overflow: hidden; border-radius: .375rem; background: var(--bs-tertiary-bg); color: var(--bs-secondary-color); font-size: 1.75rem; }
 .file-tile .pic > * { grid-area: 1 / 1; } /* a video's clips play over its picture */
 .file-tile .pic img, .file-tile .pic video { width: 100%; height: 100%; object-fit: contain; } /* whole, centered */
-/* Its clips on the way: a small spinner in the corner */
-.file-tile.clipping .pic::after { content: ""; position: absolute; right: .35rem; bottom: .35rem; width: .9rem; height: .9rem; border: .15rem solid rgba(255, 255, 255, .9); border-right-color: transparent; border-radius: 50%; filter: drop-shadow(0 0 1px rgba(0, 0, 0, .8)); animation: spinner-border .75s linear infinite; }
+/* Over the bottom of a video's picture, a dot for each of its clips that's here (the playing one's lit) */
+.clip-dots { position: absolute; inset: auto 0 .25rem; display: flex; justify-content: center; }
+.clip-dot { display: grid; place-items: center; flex: 0 1 1.75rem; min-width: 0; height: 1.75rem; padding: 0; border: 0; background: none; }
+.clip-dot::before { content: ""; width: .875rem; height: .875rem; border-radius: 50%; background: rgba(255, 255, 255, .5); box-shadow: 0 0 3px rgba(0, 0, 0, .8); }
+.clip-dot.on::before { background: #fff; }
+.clip-dot.wait::before { border: .15rem solid rgba(255, 255, 255, .9); border-right-color: transparent; background: none; box-shadow: none; filter: drop-shadow(0 0 1px rgba(0, 0, 0, .8)); animation: spinner-border .75s linear infinite; } /* on its way */
 .file-tile input { position: absolute; top: .55rem; left: .55rem; margin: 0; }
 .file-tile .now { position: absolute; top: .4rem; right: .4rem; padding: 0 .3rem; border-radius: 50%; background: rgba(var(--bs-body-bg-rgb), .85); color: var(--bs-warning-text-emphasis); }
 .file-tile.busy { border-color: var(--bs-primary-border-subtle); }
 .file-tile .name { margin-top: .25rem; font-size: .8rem; }
 .file-tile .meta { font-size: .7rem; min-height: 1.1em; }
-/* A tile wide enough (few to a row) has bigger words, its date, and its mark's word */
+/* A tile wide enough (few per row) has bigger words, its date, and its mark's word */
 .file-tile .roomy { display: none; }
 @container (min-width: 15rem) {
   .file-tile .pic { font-size: 3rem; }
+  .clip-dot { flex-basis: 2.25rem; height: 2.25rem; }
+  .clip-dot::before { width: 1.125rem; height: 1.125rem; }
   .file-tile .name { font-size: .875rem; }
   .file-tile .meta { font-size: .75rem; }
   .file-tile .roomy { display: inline; }
 }
+/* The grid's button and its ▾ as one box: no line between them, the ▾ close to the grid */
+#files-modal [data-view="grid"] { padding-right: .25rem; border-right: 0; }
+#files-cols-menu { padding-left: .125rem; padding-right: .5rem; border-left: 0; }
 .files-cols { min-width: 0; } /* a narrow menu of numbers */
 .files-cols .dropdown-item { text-align: center; }
 
