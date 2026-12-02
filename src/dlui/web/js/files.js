@@ -66,7 +66,7 @@ async function load(listing = job()?.listing) {
     list.className = "";
     list.innerHTML = `<div class="p-3 small ${listing?.state === "error" ? "text-danger-emphasis" : "text-body-secondary"}">${
       listing?.state === "error" ? esc(listing.error)
-      : listing ? '<span class="spinner-border spinner-border-sm"></span> Listing files…'
+      : listing ? `<span class="spinner-border spinner-border-sm"></span> ${listing.in_line ? "In line to list files (two jobs' at a time)…" : "Listing files…"}`
       : "This job's files can't be listed."}</div>`;
     filter();
     summarize();

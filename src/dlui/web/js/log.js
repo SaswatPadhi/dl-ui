@@ -57,19 +57,26 @@ function command(line) {
   }).join(" ");
 }
 
+// A run that dl-ui stopped (a pause, a new choice of files or speed limit, a job that starts
+// while its sizes are looked up, …) ends with SIGTERM: exit code -15, which isn't a failure.
+const STOPPED = "=== exit code -15";
+
 function draw(text) {
   const runs = [{ head: null, lines: [] }];
   for (const line of text.replace(/^\n+/, "").split("\n")) {
     if (line.startsWith("=== ") && !line.startsWith("=== exit code")) runs.push({ head: line.slice(4), lines: [] });
     else runs.at(-1).lines.push(line);
   }
-  const body = (lines) => lines.map((line) => (line.startsWith("$ ") ? command(line) : esc(line))).join("\n").trimEnd();
+  const body = (lines) => lines.map((line) => (line.startsWith("$ ") ? command(line)
+    : line.startsWith(STOPPED) ? esc(`=== stopped by dl-ui${line.slice(STOPPED.length)} (exit code -15)`)
+    : esc(line))).join("\n").trimEnd();
   const last = runs.length - 1;
   box.innerHTML = runs.map((run, i) => {
     if (!run.head) return run.lines.some((line) => line.trim()) ? `<pre>${body(run.lines)}</pre>` : "";
     const [what, at, ...rest] = run.head.split(" · ");
     const exit = run.lines.find((line) => line.startsWith("=== exit code"))?.match(/-?\d+/)?.[0];
-    const ended = exit == null ? "" : `\u00a0· <span class="${exit === "0" ? "" : "log-failed"}">exit ${exit}</span>`;
+    const ended = exit == null ? "" : exit === "-15" ? "\u00a0· stopped" // by dl-ui (SIGTERM): not a failure
+      : `\u00a0· <span class="${exit === "0" ? "" : "log-failed"}">exit ${exit}</span>`;
     const open = folds.get(run.head) ?? i === last;
     return `<details data-head="${esc(run.head)}"${open ? " open" : ""}>
       <summary>${esc([what, when(at), ...rest].join("\u00a0· "))}${ended}</summary><pre>${body(run.lines)}</pre></details>`;

@@ -527,6 +527,31 @@ def test_a_jobs_files_then_their_sizes_then_pictures(client, file_server):
         raise AssertionError(file_server.requests)
 
 
+def test_a_jobs_sizes_dont_wait_for_other_jobs_files(client, file_server):
+    """A job's sizes are found once its files are listed, as other jobs' files are listed
+    (as in 1.2); pictures ahead of time wait until no job's files or sizes are being found.
+    A job whose files wait their turn (two jobs' at a time) says so."""
+    client.post("/api/queue/pause")  # the jobs are paused before they could run and finish
+    pic = file_server.url("/pics/red/{name}.png")
+    quick = add(client, "https://a.b/quick", files="a,b", look_up=True, thumb=pic)
+    slow = [add(client, f"https://a.b/slow{n}", files="c,d", list_delay="3") for n in range(3)]
+    for job in [quick, *slow]:
+        client.post(f"/api/jobs/{job['id']}/pause")
+    assert wait_listed(client, quick["id"])["listing"]["looked_up"]  # its sizes too
+    listings = [client.get(f"/api/jobs/{job['id']}").json()["listing"] for job in slow]
+    assert [listing["state"] for listing in listings] == ["listing"] * 3  # still
+    assert sum(bool(listing.get("in_line")) for listing in listings) >= 1  # two at a time
+    assert not [path for _, path, _ in file_server.requests if path.startswith("/pics/")]
+    for job in slow:
+        wait_listed(client, job["id"])
+    for _ in range(100):  # then the pictures
+        if len([path for _, path, _ in file_server.requests if path.startswith("/pics/")]) == 2:
+            break
+        time.sleep(0.05)
+    else:
+        raise AssertionError(file_server.requests)
+
+
 def test_pictures_asked_for_come_first(client, file_server):
     """Pictures fetched ahead of time never hold up one the file picker asks for."""
     client.post("/api/queue/pause")  # the job is paused before it could run and finish
