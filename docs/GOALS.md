@@ -141,6 +141,11 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] What the file picker asks for (pictures as you scroll, previews you hover) comes first, never behind what's fetched ahead of time; three pictures at a time, so the page always has connections to spare
 - [x] The server log (`docker compose logs`) says what each job is doing: listing its files, finding their sizes, fetching pictures and previews ahead of time
 
+### M15 · The file picker on a phone (1.4.1)
+- [x] Swiping sideways across a video plays its previews, as hovering does with a mouse; a swipe doesn't choose the file
+- [x] Big pictures: a grid of fewer, larger tiles (one to a row on a phone, two on a desktop)
+- [x] Select all and none as icons, leaving the name filter more room
+
 ## Ideas
 
 Nothing here is committed to yet.

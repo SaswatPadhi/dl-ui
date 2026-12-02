@@ -160,14 +160,18 @@
           <input id="files-filter" class="form-control form-control-sm files-filter" type="search"
             placeholder="Filter by name" aria-label="Filter files by name">
           <div class="btn-group btn-group-sm" role="group" aria-label="Select">
-            <button type="button" class="btn btn-outline-secondary" data-select="all">All</button>
-            <button type="button" class="btn btn-outline-secondary" data-select="none">None</button>
+            <button type="button" class="btn btn-outline-secondary" data-select="all" title="Select all"
+              aria-label="Select all"><i class="bi bi-check2-square"></i></button>
+            <button type="button" class="btn btn-outline-secondary" data-select="none" title="Select none"
+              aria-label="Select none"><i class="bi bi-square"></i></button>
           </div>
           <div class="btn-group btn-group-sm" role="group" aria-label="View">
             <button type="button" class="btn btn-outline-secondary" data-view="list" title="List"
               aria-label="List"><i class="bi bi-list-ul"></i></button>
             <button type="button" class="btn btn-outline-secondary" data-view="grid" title="Pictures"
               aria-label="Pictures"><i class="bi bi-grid-3x3-gap"></i></button>
+            <button type="button" class="btn btn-outline-secondary" data-view="big" title="Big pictures"
+              aria-label="Big pictures"><i class="bi bi-grid"></i></button>
           </div>
           <!-- The order: the chosen key, pressed again, turns it round; a row of its own but on a desktop -->
           <div id="files-sort" class="btn-group btn-group-sm" role="group" aria-label="Order">

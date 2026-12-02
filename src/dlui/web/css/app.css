@@ -114,7 +114,7 @@
 .job.status-failed { box-shadow: inset 3px 0 0 var(--bs-danger); }
 .min-w-0 { min-width: 0; }
 
-.files-filter { flex: 1 1 10rem; }
+.files-filter { flex: 1 1 8rem; } /* beside the select and view buttons from 360px */
 /* The title copies the job's link: a button that looks like the title, its icon a little apart */
 .files-copy { display: flex; align-items: baseline; gap: .5rem; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
 .files-eye { padding: 0; border: 0; background: none; color: inherit; }
@@ -138,6 +138,9 @@
 .ring circle + circle { stroke: var(--bs-primary); stroke-dasharray: 50.27; transition: stroke-dashoffset 1s linear; }
 .ring.spinning svg { transform: none; animation: spin .8s linear infinite; }
 .files-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: .5rem; padding: .75rem; }
+/* Swiped sideways, its videos play their clips (files.js); up and down, it scrolls, and pinching
+   still zooms where browsers can tell (else pan-y alone). */
+.files-grid { touch-action: pan-y; touch-action: pan-y pinch-zoom; }
 .file-tile { position: relative; display: flex; flex-direction: column; min-width: 0; padding: .25rem; border: 2px solid transparent; border-radius: .5rem; cursor: pointer; }
 .file-tile:has(input:checked:not(:disabled)) { border-color: var(--bs-primary); background: var(--bs-primary-bg-subtle); }
 .file-tile.done { opacity: .75; }
@@ -151,6 +154,11 @@
 .file-tile.busy { border-color: var(--bs-primary-border-subtle); }
 .file-tile .name { margin-top: .25rem; font-size: .8rem; }
 .file-tile .meta { font-size: .7rem; min-height: 1.1em; }
+/* Big pictures: fewer to a row (one on a phone, two on a desktop), worded as the list is */
+.files-grid.big { grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); }
+.files-grid.big .pic { font-size: 3rem; }
+.files-grid.big .name { font-size: .875rem; }
+.files-grid.big .meta { font-size: .75rem; }
 
 /* The log: each run (what, when, the tool and its way) folds away. A heading's wrapped line goes
    under its text, not its triangle, and so does the run's output. */

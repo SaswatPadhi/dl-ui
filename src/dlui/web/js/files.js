@@ -1,8 +1,8 @@
 // Choosing which files of a job to download: its listed files as a list or as a grid
-// of pictures, in any order. Files already downloaded, the one a running job is on (with
-// a ring of how far it is), and those the site no longer has can't be changed, and the
-// downloaded and unavailable ones can be hidden; a running job can get a file next (⚡,
-// where the ring would be). The title copies the job's link.
+// of pictures, small or big, in any order. Files already downloaded, the one a running job
+// is on (with a ring of how far it is), and those the site no longer has can't be changed,
+// and the downloaded and unavailable ones can be hidden; a running job can get a file next
+// (⚡, where the ring would be). The title copies the job's link.
 
 import { jobTitle, on, state } from "./state.js";
 import { $, api, bytes, copyText, day, duration, esc, storage, toast } from "./util.js";
@@ -97,7 +97,7 @@ async function load(listing = job()?.listing) {
 function render() {
   stopClips();
   drawn = has(order.replace("-", "")) ? order : "listed";
-  list.className = view === "grid" ? "files-grid" : "list-group list-group-flush";
+  list.className = view === "list" ? "list-group list-group-flush" : `files-grid${view === "big" ? " big" : ""}`;
   shown = new Map(sorted().map((it) => [it.idx, draw(it)]));
   list.innerHTML = [...shown.values()].join("");
   showOrder();
@@ -162,8 +162,8 @@ body.addEventListener("scroll", () => {
 modalEl.addEventListener("shown.bs.modal", pump);
 
 // A video's clips, cut from across it, play one after another over its picture while the
-// mouse rests on it; the next one loads as one plays. The server cuts each as it's first
-// asked for (the first files' first ones already, as they were listed).
+// mouse rests on it, or on a touch screen once it's swiped across; the next one loads as one
+// plays. The server cuts each as it's first asked for (the first files' first ones ahead).
 let clips = null; // {tile, timer, stop}
 
 function playClips(tile) {
@@ -218,17 +218,53 @@ function stopClips() {
   clips = null;
 }
 
+/** Play a tile's clips once it has been under the pointer for ``wait`` ms. */
+function preview(tile, wait) {
+  if (tile === clips?.tile) return;
+  stopClips();
+  const played = { tile, stop: null };
+  played.timer = setTimeout(() => { played.stop = playClips(tile); }, wait);
+  clips = played;
+}
+
 list.addEventListener("pointerover", (ev) => {
   const tile = ev.target.closest(".file-tile[data-preview]");
-  if (ev.pointerType !== "mouse" || !tile || tile === clips?.tile) return;
-  stopClips();
-  const hovered = { tile, stop: null };
-  hovered.timer = setTimeout(() => { hovered.stop = playClips(tile); }, 300); // resting on it
-  clips = hovered;
+  if (ev.pointerType === "mouse" && tile) preview(tile, 300); // resting on it
 });
 list.addEventListener("pointerout", (ev) => {
-  if (clips && !clips.tile.contains(ev.relatedTarget)) stopClips();
+  if (ev.pointerType === "mouse" && clips && !clips.tile.contains(ev.relatedTarget)) stopClips();
 });
+
+// On a touch screen, swiping sideways across videos plays the clips of the one under the finger;
+// they play on once it lifts, until the next touch. Up and down, the dialog scrolls as ever
+// (touch-action: pan-y), and a swipe doesn't choose or unchoose a file.
+let swipe = null; // {x, y, sideways}: where the finger came down
+let swiped = 0; // when the last swipe ended: a click it brings is no tap
+list.addEventListener("pointerdown", (ev) => {
+  if (ev.pointerType !== "touch") return;
+  stopClips(); // a new touch: what played stops
+  swipe = { x: ev.clientX, y: ev.clientY, sideways: false };
+});
+list.addEventListener("pointermove", (ev) => {
+  if (ev.pointerType !== "touch" || !swipe) return;
+  const dx = Math.abs(ev.clientX - swipe.x);
+  swipe.sideways ||= dx > 10 && dx > Math.abs(ev.clientY - swipe.y);
+  const under = swipe.sideways && document.elementFromPoint(ev.clientX, ev.clientY);
+  const tile = under && under.closest(".file-tile[data-preview]");
+  if (tile && list.contains(tile)) preview(tile, 150);
+});
+for (const type of ["pointerup", "pointercancel"]) {
+  list.addEventListener(type, (ev) => {
+    if (ev.pointerType !== "touch" || !swipe) return;
+    if (swipe.sideways) swiped = performance.now();
+    swipe = null;
+  });
+}
+list.addEventListener("click", (ev) => {
+  if (performance.now() - swiped > 400) return; // a tap
+  ev.preventDefault(); // a swipe's own click: the file stays chosen or not
+  ev.stopPropagation(); // nor is it downloaded now (⚡)
+}, true);
 
 function sorted() {
   const key = drawn.replace("-", "");
@@ -285,7 +321,7 @@ function draw(it) {
     ? '<button type="button" class="btn btn-sm now" data-now title="Download now" aria-label="Download now"><i class="bi bi-lightning-charge-fill"></i></button>'
     : "";
   const cls = it.done ? " done" : now ? " busy" : it.gone ? " gone" : "";
-  if (view === "grid") {
+  if (view !== "list") {
     const src = it.thumb && `api/jobs/${jobId}/items/${it.idx}/thumb?v=${it.thumb}`; // loaded by pump()
     return `<label class="file-tile${cls}" data-idx="${it.idx}"${it.preview ? " data-preview" : ""}
       title="${esc(it.gone ? `${it.name}: ${it.gone}` : it.name)}">
@@ -306,14 +342,14 @@ function draw(it) {
     </label>`;
 }
 
-/** "4:12 · 12.3 MB · Nov 2, 2026 · downloaded"; tiles leave out the date. */
+/** "4:12 · 12.3 MB · Nov 2, 2026 · downloaded"; small tiles leave out the date and the word. */
 function meta(it) {
-  const grid = view === "grid";
-  const parts = [duration(it.duration), bytes(it.size), grid ? "" : day(it.date)].filter(Boolean).map(esc);
+  const small = view === "grid";
+  const parts = [duration(it.duration), bytes(it.size), small ? "" : day(it.date)].filter(Boolean).map(esc);
   const [mark, label, tone] = it.done ? ['<i class="bi bi-check-circle-fill text-success"></i>', "downloaded", "text-success"]
     : it.gone ? ['<i class="bi bi-slash-circle"></i>', `unavailable: ${esc(it.gone)}`, ""] : [];
   if (!mark) return parts.join(" · ");
-  if (grid) return `${mark} ${parts.join(" · ")}`;
+  if (small) return `${mark} ${parts.join(" · ")}`;
   return [...parts, `<span class="${tone}">${mark} ${label}</span>`].join(" · ");
 }
 
