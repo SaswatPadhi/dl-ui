@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 import sys
 
 import uvicorn
+from uvicorn.logging import DefaultFormatter
 
 from dlui.config import ConfigError, get_settings
 
@@ -16,6 +18,14 @@ def main() -> None:
             settings.resolve_password()
         except ConfigError as exc:
             sys.exit(f"dl-ui: {exc}")
+    # dl-ui's own messages (what each job is doing: listing, sizes, pictures, previews) in
+    # the server's output, as uvicorn's are: else only warnings would show.
+    handler = logging.StreamHandler()
+    handler.setFormatter(DefaultFormatter("%(levelprefix)s %(message)s"))
+    dlui = logging.getLogger("dlui")
+    dlui.addHandler(handler)
+    dlui.setLevel(getattr(logging, settings.log_level.upper(), logging.DEBUG))  # trace: debug
+    dlui.propagate = False
     uvicorn.run(
         "dlui.app:create_app",
         factory=True,

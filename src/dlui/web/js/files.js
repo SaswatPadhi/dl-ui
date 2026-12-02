@@ -124,8 +124,9 @@ function update() {
 }
 
 // Pictures load ahead of the scrolling, a few at a time: from the first one in view on down,
-// then those above it, while the dialog is open (the server has the first ones already).
-const LOADING = 6;
+// then those above it, while the dialog is open (the server may have them already). Three:
+// browsers open six connections to a server, and the page needs some for everything else.
+const LOADING = 3;
 const body = list.parentElement; // it scrolls
 const loaded = new Set(); // pictures' URLs: drawn again, they show at once
 let loading = 0;

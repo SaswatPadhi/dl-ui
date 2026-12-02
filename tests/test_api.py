@@ -506,6 +506,40 @@ def test_a_jobs_pictures_stop_with_it(client, file_server):
     assert not settings.previews_dir.exists()
 
 
+def test_a_jobs_files_then_their_sizes_then_pictures(client, file_server):
+    """A stage at a time: a job's files are listed, then their sizes found (shown as they
+    come), and only then are pictures fetched ahead of time."""
+    client.post("/api/queue/pause")  # the job is paused before it could run and finish
+    pic = file_server.url("/pics/red/{name}.png")
+    job = add(client, files="a,b,c,d", look_up=True, delay="0.3", thumb=pic)
+    client.post(f"/api/jobs/{job['id']}/pause")
+    assert wait_listed(client, job["id"], looked_up=False)["listing"]["state"] == "ready"
+    time.sleep(0.5)  # its sizes are being found, 0.3 s each
+    assert not client.get(f"/api/jobs/{job['id']}").json()["listing"].get("looked_up")
+    assert not [path for _, path, _ in file_server.requests if path.startswith("/pics/")]
+    wait_listed(client, job["id"])  # sizes found: then the pictures
+    for _ in range(100):
+        if len([path for _, path, _ in file_server.requests if path.startswith("/pics/")]) == 4:
+            break
+        time.sleep(0.05)
+    else:
+        raise AssertionError(file_server.requests)
+
+
+def test_pictures_asked_for_come_first(client, file_server):
+    """Pictures fetched ahead of time never hold up one the file picker asks for."""
+    client.post("/api/queue/pause")  # the job is paused before it could run and finish
+    names = ",".join(f"f{n}" for n in range(20))
+    slow = file_server.url("/pics/red/{name}.png?delay=0.5")
+    job = add(client, files=names, thumb=slow)
+    client.post(f"/api/jobs/{job['id']}/pause")
+    wait_listed(client, job["id"], looked_up=False)
+    time.sleep(0.2)  # ahead of time, two at a time: five seconds' worth
+    began = time.monotonic()
+    assert client.get(f"/api/jobs/{job['id']}/items/19/thumb").status_code == 200
+    assert time.monotonic() - began < 1.5  # not behind the others
+
+
 def test_clips_that_cant_be_cut_keep_out_of_the_way(client, monkeypatch):
     """A clip that can't be cut (here, there's no FFmpeg) is none, for now: its file has no
     preview, and the job's sizes are looked up all the same."""

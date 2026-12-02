@@ -72,6 +72,7 @@ Start it with `docker compose up -d`, open `http://<host>:8080`, and sign in as 
 | `DLUI_ALLOWED_HOSTS` | — | With `DLUI_AUTH=none` only: host names to accept besides IPs and local names (comma-separated, `*.example.com` allowed). |
 | `DLUI_MIN_FREE_GB` | `2` | Pause the queue when free space in `/downloads` drops below this (or below 50 MB in `/config`). It resumes by itself once there's room. |
 | `DLUI_PROXY_TEST_URL` | [GeoJS] | Fetched through a profile by **Test**. Any URL works; the exit IP and location are then looked up with GeoJS. |
+| `DLUI_LOG_LEVEL` | `info` | How much the server's log (`docker compose logs`) says. At `info` it says what each job is doing in the background: listing its files, finding their sizes, and fetching pictures and previews. A job's own log (on its card) has the tools' output. |
 | `DOCKER_UID` / `DOCKER_GID` | `12345` / `23456` | User and group that run dl-ui and own its files (see [padhihomelab/alpine-base]). |
 | `UMASK` | `022` | Permissions of new files. |
 | `TZ` | `UTC` | Time zone. |
@@ -165,7 +166,8 @@ A download never goes another way than its profile's:
 </p>
 
 - **A list or a grid**, in any order, either way round: as listed, or by name, size, date or length. The grid shows a picture of each file, whole and centered: the small one the site offers where there is one (Twitter, Instagram, Pixiv, Flickr, Bluesky, Tumblr, Reddit, boorus and more, videos included), else the picture itself. Pictures are fetched once through the job's proxy, kept small, and fetched again if they failed. Tapping the title copies the page's link.
-- **Previews.** Resting the mouse on a video in the grid plays a few short clips from across it, one after another. dl-ui cuts them small, through the job's proxy, as they're first wanted. As soon as a job's files are listed, the files shown first in every order get their pictures and their videos' first clips, so they're there when you open the list. The rest of the pictures load ahead of your scrolling.
+- **Previews.** Resting the mouse on a video in the grid plays a few short clips from across it, one after another. dl-ui cuts them small, through the job's proxy, as they're first wanted.
+- **A stage at a time, each shown as it comes:** a job's files are listed, then their sizes are found, then the files shown first in every order get their pictures, then their videos' first clips, in the background. What you look at always comes first: pictures as you scroll, and the previews you hover.
 - **While a job runs**, the files it has downloaded are marked as it goes, and the one it is on has a ring of how far it is, where ⚡ would be. Neither can be changed. A new choice applies at once: the tool starts over with it, and an interrupted file resumes. ⚡ (or a double-click) downloads a file next, then the others in their original order.
 - **yt-dlp** lists the videos of a playlist or a channel (all of its tabs) quickly, then extracts each video for its size in the chosen quality: a few seconds per video, in the background.
 - **gallery-dl** lists every file under the name it will be saved as, so same-named files of different posts are told apart. Sizes come from the files' servers.
