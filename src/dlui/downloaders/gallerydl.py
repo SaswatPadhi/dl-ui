@@ -211,8 +211,7 @@ class GalleryDl(Downloader):
     def details_command(
         self, options: dict[str, Any], ctx: RunContext, items: list[Item]
     ) -> Details:
-        """HEAD requests for the sizes, one at a time: a tool does one thing at a time, and
-        dl-ui decides how many tools run at once."""
+        """HEAD requests for the sizes, a few at a time."""
         files = [item for item in items if (item.url or "").startswith(("http://", "https://"))]
         if not files:
             return None
@@ -221,7 +220,7 @@ class GalleryDl(Downloader):
             f'url = {json.dumps(f.url, ensure_ascii=False)}\noutput = "/dev/null"\n' for f in files
         )
         (ctx.job_dir / "sizes.curlrc").write_text(urls, "utf-8")
-        argv = [*fetch_args(ctx), "--head"]
+        argv = [*fetch_args(ctx), "--head", "--parallel", "--parallel-max", "4"]
         argv += ["--write-out", "%{urlnum}\t%{http_code}\t%header{content-length}\n"]
 
         def read(line: str) -> tuple[Item, dict[str, Any]] | None:

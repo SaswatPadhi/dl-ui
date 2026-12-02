@@ -204,18 +204,24 @@ async def _run(name: str, *args: str) -> tuple[int | None, str]:
 
 
 async def length(url: str) -> float | None:
-    """How long the video at ``url`` (the relay's) is."""
+    """How long the video at ``url`` (the relay's) is; None if it doesn't say (a webm
+    streamed out, say). Raises OSError if ffprobe couldn't read it (its site refused, say),
+    which may be for now only."""
     args = ["-v", "error", *_ONLY, "-show_entries", "format=duration", "-of", "csv=p=0", url]
     code, out = await _run("ffprobe", *args)
+    if code != 0:
+        raise OSError(f"ffprobe couldn't read the video: {out}")
     try:
-        return float(out) if code == 0 else None
-    except ValueError:
+        return float(out)
+    except ValueError:  # "N/A"
         return None
 
 
 async def cut(url: str, start: float, path: Path) -> bool:
     """Cut a clip of the video at ``url`` (the relay's) from ``start`` seconds into
-    ``path``: its picture only, at most HEIGHT high, in H.264, which every browser plays."""
+    ``path``: its picture only, at most HEIGHT high, in H.264, which every browser plays.
+    False if there's none (from past its end). Raises OSError if FFmpeg couldn't (its site
+    refused, say), which may be for now only."""
     part = path.with_name(f"{path.stem}-{secrets.token_hex(4)}.part")
     args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", *_ONLY]
     args += ["-ss", f"{start:.2f}", "-i", url, "-t", str(CLIP), "-map", "0:v:0", "-an", "-sn"]
@@ -228,12 +234,11 @@ async def cut(url: str, start: float, path: Path) -> bool:
     ]  # how many pictures it wrote: from past its end, none
     code, out = await _run("ffmpeg", *args, str(part))
     try:
-        if code == 0 and max(map(int, re.findall(r"^frame=(\d+)", out, re.M)), default=0):
-            part.replace(path)
-            return True
-    except OSError:
-        pass
+        if code == 0:  # with no pictures: from past its end
+            if max(map(int, re.findall(r"^frame=(\d+)", out, re.M)), default=0):
+                part.replace(path)
+                return True
+            return False
     finally:
         part.unlink(missing_ok=True)
-    log.info("no clip of a video of job %s from %ss: %s", path.parent.parent.name, start, out)
-    return False
+    raise OSError(f"FFmpeg couldn't cut a clip from {start}s: {out}")

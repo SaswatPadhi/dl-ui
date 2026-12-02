@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
 import io
 import json
 import os
@@ -541,8 +542,9 @@ def test_pictures_asked_for_come_first(client, file_server):
 
 
 def test_clips_that_cant_be_cut_keep_out_of_the_way(client, monkeypatch):
-    """A clip that can't be cut (here, there's no FFmpeg) is none, for now: its file has no
-    preview, and the job's sizes are looked up all the same."""
+    """A clip that can't be cut (here, there's no FFmpeg) is tried again when it's next asked
+    for (503, not 404, which would say it's none), and the job's sizes are looked up all the
+    same."""
 
     async def source(self, item, options, ctx, run):
         return previews.Media("http://127.0.0.1:9/v.mp4", duration=30.0)
@@ -562,7 +564,49 @@ def test_clips_that_cant_be_cut_keep_out_of_the_way(client, monkeypatch):
         time.sleep(0.05)
     sizes = [i["size"] for i in client.get(f"/api/jobs/{job['id']}/items").json()]
     assert sizes == [1000, 1000]
-    assert client.get(f"/api/jobs/{job['id']}/items/0/preview/0").status_code == 404
+    assert client.get(f"/api/jobs/{job['id']}/items/0/preview/0").status_code == 503
+
+
+def test_a_clip_that_couldnt_be_cut_just_now_isnt_taken_for_none(client, monkeypatch):
+    """The file picker takes a 404 for one past a video's last clip, so a clip that couldn't
+    be cut just now is 503; nor is a length that couldn't be read taken for unknown (one
+    clip, from the start): once the site answers, the video has its four clips."""
+    lengths = {"a": [OSError("ffprobe couldn't read the video: Connection refused"), 30.0]}
+    lengths["b"] = [5.0]  # short: one clip
+
+    async def source(self, item, options, ctx, run):
+        return previews.Media(f"http://127.0.0.1:9/{item.key}.mp4")  # its length not given
+
+    async def length(url):
+        found = lengths[url.rsplit("/", 1)[1].removesuffix(".mp4")].pop(0)
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+    async def cut(url, start, path):
+        path.write_bytes(b"clip")
+        return True
+
+    monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
+    monkeypatch.setattr(Dummy, "preview_source", source)
+    monkeypatch.setattr(previews.Relay, "serving", _serving)
+    monkeypatch.setattr(queue, "length", length)
+    monkeypatch.setattr(queue, "cut", cut)
+    monkeypatch.setattr(queue, "firsts", lambda items, count=None: [])  # none ahead of time
+    client.post("/api/queue/pause")
+    job = add(client, files="a,b", look_up=True)
+    client.post(f"/api/jobs/{job['id']}/pause")
+    wait_listed(client, job["id"])
+    clip = f"/api/jobs/{job['id']}/items/{{}}/preview/{{}}"
+    assert client.get(clip.format(0, 1)).status_code == 503  # its site didn't answer
+    assert [client.get(clip.format(0, n)).status_code for n in range(4)] == [200] * 4
+    assert [client.get(clip.format(1, n)).status_code for n in range(2)] == [200, 404]
+
+
+@contextlib.asynccontextmanager
+async def _serving(self, media, ctx):
+    """The relay's URL of a video: here, the video's own."""
+    yield media.url
 
 
 def test_cancel_queued_and_running(client):

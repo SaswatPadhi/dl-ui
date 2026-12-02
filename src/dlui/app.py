@@ -41,9 +41,13 @@ SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 # need a session cookie or an API token.
 PUBLIC_API = {"/api/health", "/api/auth/status", "/api/auth/login", "/api/auth/logout"}
 PROTECTED_PREFIXES = ("/api/", "/docs", "/openapi.json")
-# Pages load only what dl-ui serves (and what they make themselves): no other site is
-# asked for anything, whatever a script might try. Styles inline, for set widths.
-CSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'"
+# Pages load only what dl-ui serves (and what they make themselves: pictures, and clips
+# fetched first): no other site is asked for anything, whatever a script might try. Styles
+# inline, for set widths.
+CSP = (
+    "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:;"
+    " style-src 'self' 'unsafe-inline'"
+)
 
 
 def host_allowed(host_header: str, allowed: list[str]) -> bool:

@@ -74,6 +74,11 @@ class JobError(UserError):
     status = 409
 
 
+class ClipLater(Exception):
+    """A clip couldn't be cut just now (its site didn't answer, say): it's tried again when
+    it's next asked for."""
+
+
 @dataclass
 class _Active:
     job: Job
@@ -453,7 +458,11 @@ class JobManager:
         if not (item and tool and tool.previews(item)):
             raise JobError("No preview of this file", 404)
         _, ctx = await self._context(job)
-        if not (path := await self._clip(job, tool, ctx, item, n, self._clip_slots)):
+        try:
+            path = await self._clip(job, tool, ctx, item, n, self._clip_slots)
+        except ClipLater as exc:  # not none: the file picker plays the others meanwhile
+            raise JobError("Couldn't cut this preview just now", 503) from exc
+        if not path:
             raise JobError("No preview of this file", 404)
         return path
 
@@ -467,7 +476,8 @@ class JobManager:
         slots: asyncio.Semaphore | None = None,
     ) -> Path | None:
         """A video's clip ``n``, kept with the downloads, cut holding one of ``slots``; None if
-        there is none (no video, or no such clip), for now (its site didn't answer) or for good."""
+        there is none (no video, or no such clip). Raises ClipLater if it couldn't be cut just
+        now (its site didn't answer, say)."""
         folder = self._previews_dir(job.id) / "previews"
         path, none = folder / f"{preview_id(item)}-{n}.mp4", folder / f"{preview_id(item)}.none"
         if path.exists() or none.exists():
@@ -502,13 +512,13 @@ class JobManager:
                     (folder / f"{preview_id(item)}.none").touch()
                     return None
                 async with self.relay.serving(video, ctx) as url:
-                    if video.duration is None:  # 0: not known (one clip, from its start)
+                    if video.duration is None:  # 0: it doesn't say (one clip, from its start)
                         video.duration = await length(url) or 0.0
                     at = starts(video.duration)
                     return path if n < len(at) and await cut(url, at[n], path) else None
             except Exception as exc:  # the site refused, no download folder, no FFmpeg: next time
-                log.info("no clip of job %s's file %s for now: %s", job.id, item.idx, exc)
-                return None
+                log.info("no clip %s of job %s's file %s for now: %s", n, job.id, item.idx, exc)
+                raise ClipLater(str(exc)) from exc
 
     async def _source(
         self, job: Job, tool: Downloader, ctx: RunContext, item: Item
@@ -1113,7 +1123,8 @@ class JobManager:
             async with self._ahead_clips:
                 for item in videos:  # one at a time: stopped, it stops
                     await self._listed.wait()
-                    await self._clip(job, downloader, ctx, item, 0)
+                    with contextlib.suppress(ClipLater):  # when it's asked for, then
+                        await self._clip(job, downloader, ctx, item, 0)
             log.info(
                 "job %s: pictures and previews of the files shown first fetched ahead in %.0f s",
                 job_id,

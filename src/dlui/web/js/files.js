@@ -164,13 +164,19 @@ modalEl.addEventListener("shown.bs.modal", pump);
 // A video's clips, cut from across it, play one after another over its picture while the
 // mouse rests on it, or on a touch screen once it's swiped across; the next one loads as one
 // plays. The server cuts each as it's first asked for (the first files' first ones ahead).
+// One it couldn't cut just now (503: its site didn't answer, say) is skipped this time, and
+// isn't taken for the last (404): so they're fetched here, to see which, rather than by the
+// video itself.
+const CLIPS = 4; // the most a video has (previews.AT); a short one, or one of unknown length, has one
 let clips = null; // {tile, timer, stop}
 
 function playClips(tile) {
   const it = items[tile.dataset.idx];
   const pic = tile.querySelector(".pic");
-  let count = Infinity; // how many it has: known once one past the last isn't there
+  let count = CLIPS; // how many it has: fewer once the server says one past the last isn't there
+  const skipped = new Set(); // those it couldn't cut just now
   let playing = null; // the clip shown; ended, it holds its last picture until the next plays
+  let stopped = false;
   let next = load(0);
   tile.classList.add("clipping"); // until the first one plays
 
@@ -179,36 +185,57 @@ function playClips(tile) {
     video.dataset.n = n;
     video.addEventListener("canplay", () => video === next && (!playing || playing.ended) && swap(), { once: true });
     video.addEventListener("ended", () => video === playing && next?.readyState >= 3 && swap());
-    video.addEventListener("error", () => video === next && missing(n), { once: true });
-    video.src = `api/jobs/${jobId}/items/${it.idx}/preview/${n}?v=${it.preview}`;
+    video.fetching = new AbortController();
+    fetch(`api/jobs/${jobId}/items/${it.idx}/preview/${n}?v=${it.preview}`, { signal: video.fetching.signal })
+      .then((res) => (res.ok ? res.blob() : Promise.reject(res.status)))
+      .then((blob) => { video.src = URL.createObjectURL(blob); })
+      .catch((status) => video === next && !stopped && missing(n, status)); // (or the network's error)
     return video;
+  }
+  /** The clip to play after ``n``: the next that may be had, else ``n`` again; -1 if none. */
+  function after(n) {
+    for (let k = 1; k <= count; k++) {
+      const m = (n + k) % count;
+      if (!skipped.has(m)) return m;
+    }
+    return -1;
   }
   function swap() {
     const old = playing;
     playing = next;
     pic.append(playing);
     playing.play().catch(() => {});
-    old?.remove();
+    drop(old);
     tile.classList.remove("clipping");
-    next = load((Number(playing.dataset.n) + 1) % count);
+    next = load(after(Number(playing.dataset.n)));
   }
-  function missing(n) {
-    if (n > 0) { // one past the last: from the first again
-      count = n;
-      next = load(0);
-    } else if (!playing) { // none at all: not a video after all
+  function missing(n, status) {
+    if (status === 404 && n === 0 && !playing) { // none at all: not a video after all
       tile.removeAttribute("data-preview");
-      stopClips();
+      return stopClips();
     }
+    if (status === 404 && n > 0) count = Math.min(count, n); // one past the last
+    else skipped.add(n); // not now: the others meanwhile
+    const m = after(playing ? Number(playing.dataset.n) : n);
+    if (m >= 0) next = load(m);
+    else tile.classList.remove("clipping"); // none to be had just now
   }
   return () => {
+    stopped = true;
     tile.classList.remove("clipping");
-    for (const video of [playing, next]) {
-      video?.removeAttribute("src"); // and stop loading it
-      video?.load();
-      video?.remove();
-    }
+    drop(playing);
+    drop(next);
   };
+}
+
+/** Put a clip's video away: its fetch stopped, its picture let go. */
+function drop(video) {
+  if (!video) return;
+  video.fetching.abort();
+  if (video.src.startsWith("blob:")) URL.revokeObjectURL(video.src);
+  video.removeAttribute("src"); // and stop loading it
+  video.load();
+  video.remove();
 }
 
 function stopClips() {
