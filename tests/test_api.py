@@ -401,7 +401,7 @@ def test_pictures_of_listed_files(client, file_server):
     res = client.get(f"/api/jobs/{pic['id']}/items/0/thumb?v={items[0]['thumb']}")
     assert res.status_code == 200 and res.headers["content-type"] == "image/webp"
     with Image.open(io.BytesIO(res.content)) as image:
-        assert image.size == (360, 270) and image.convert("RGB").getpixel((5, 5))[0] > 200
+        assert image.size == (720, 540) and image.convert("RGB").getpixel((5, 5))[0] > 200
     assert client.get(f"/api/jobs/{pic['id']}/items/1/thumb").status_code == 200
     assert client.get(f"/api/jobs/{none['id']}/items/0/thumb").status_code == 404  # no picture
     assert client.get(f"/api/jobs/{none['id']}/items/0/thumb").status_code == 404

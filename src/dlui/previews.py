@@ -32,7 +32,7 @@ log = logging.getLogger(__name__)
 CLIP = 2  # seconds of each clip
 AT = (0.1, 0.35, 0.6, 0.85)  # where the clips start, through the video
 SHORT = 12  # seconds: a shorter video (or one of unknown length) has one clip, from its start
-HEIGHT = 240  # pixels, at most
+HEIGHT = 480  # pixels, at most: sharp in the file picker's big pictures
 FIRST = 24  # the files shown first in each order get their pictures and first clips early
 _TIMEOUT = 90  # seconds for a clip
 # FFmpeg speaks only HTTP (to the relay), and reads only plain video files: nothing that
@@ -44,8 +44,9 @@ _TOTAL = re.compile(r"^content-range:\s*bytes\s+\d+-\d+/(\d+)", re.I | re.M)
 
 
 def preview_id(item: Item) -> str:
-    """The name a file's clips are kept under; it changes with the file."""
-    return hashlib.sha256(item.key.encode()).hexdigest()[:16]
+    """The name a file's clips are kept under; it changes with the file, and with the size
+    clips are cut at (those cut smaller are cut again)."""
+    return hashlib.sha256(f"{HEIGHT} {item.key}".encode()).hexdigest()[:16]
 
 
 def starts(duration: float | None) -> list[float]:

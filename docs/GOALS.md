@@ -136,15 +136,16 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] The file picker shows how far a file is with a ring where ⚡ would be, so that its name stays in line with the others
 - [x] The log shows a command's speed limit in color, as its tool, proxy and link
 
-### M14 · A stage at a time (1.4.1)
+### M14 · A stage at a time (1.5)
 - [x] A job's files, then their sizes, then pictures, then previews: each stage after the last, each shown as it comes; the later stages wait while any files are being listed
 - [x] What the file picker asks for (pictures as you scroll, previews you hover) comes first, never behind what's fetched ahead of time; three pictures at a time, so the page always has connections to spare
 - [x] The server log (`docker compose logs`) says what each job is doing: listing its files, finding their sizes, fetching pictures and previews ahead of time
 
-### M15 · The file picker on a phone (1.4.1)
+### M15 · The file picker on a phone (1.5)
 - [x] Swiping sideways across a video plays its previews, as hovering does with a mouse; a swipe doesn't choose the file
 - [x] Big pictures: a grid of fewer, larger tiles (one to a row on a phone, two on a desktop)
 - [x] Select all and none as icons, leaving the name filter more room
+- [x] Pictures kept at 720 px and clips at 480 lines, from the sites' bigger previews where they have them, so that big pictures are sharp; those kept smaller are fetched again
 
 ## Ideas
 
@@ -206,4 +207,5 @@ Nothing here is committed to yet.
 - **2026-12-01 · Previews through a relay.** FFmpeg, which cuts a video's clips, can't go through SOCKS or `https://` proxies, so it reads the video from a relay on 127.0.0.1 that fetches each part it asks for with curl, through the job's profile. FFmpeg may only speak HTTP to it and read plain video files, so nothing it reads can send it elsewhere. Clips are cut on the server, small and in H.264, rather than the browser playing the site's video: they play everywhere, cost a few parts of the video, and can be had ahead of time.
 - **2026-12-01 · Pictures and clips with the downloads.** They can take room (a channel's pictures, its videos' clips), so they're kept on the downloads' disk rather than in `/config`, which holds the database and is best kept small and local. A hidden folder, `.dl-ui`, keeps them out of sight of media servers, and each job's folder goes with it. It is made below the download folder only: never the download folder itself, which would hide a volume that isn't mounted.
 - **2026-12-01 · A stage at a time.** 1.4 fetched pictures and previews ahead of time right after listing, before the sizes. For a playlist, each video is extracted to find its preview, so its sizes waited many minutes; and the file picker's own pictures queued behind hundreds fetched ahead of time, holding the browser's connections, so nothing else came through. Now the stages go in order (files, sizes, pictures, previews), the last ones gently, and what the picker asks for comes first.
+- **2026-12-01 · Bigger pictures and clips.** Kept at 720 px and 480 lines (from 360 and 240), and taken from the sites' bigger previews, so that the file picker's big pictures are sharp on a phone. They take about three times the room, but they go with their job.
 - **2026-12-01 · Progress of listed jobs.** A tool only knows its own run (the files it was given, gallery-dl not even how far it is with one), so a job with a listing takes its progress from the listing instead: the downloaded files' sizes on disk and the bytes of the one under way, of all the chosen files. It holds across pauses, re-opened jobs and restarts, and it is the same for every tool.

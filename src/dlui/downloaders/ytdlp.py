@@ -48,10 +48,12 @@ _PROGRESS = (
 _POSTPROCESS = "postprocess:[dlui-pp] %(progress.{status,postprocessor})j"
 # Before a video downloads: the size expected of all of its formats (a video's and its audio's).
 _EXPECTED = "before_dl:[dlui-size] %(id)s %(filesize,filesize_approx)s"
-# A preview's video: the smallest of 180 lines or more, else any, as one file over HTTP(S)
-# (which dl-ui's relay hands FFmpeg part by part), not a playlist of parts.
+# A preview's video: the smallest of 480 lines or more (as many as clips are cut at:
+# previews.HEIGHT), else the biggest below that, else (its lines unknown) the smallest, as one
+# file over HTTP(S) (which dl-ui's relay hands FFmpeg part by part), not a playlist of parts.
 _PLAIN = "[protocol^=http][protocol!*=dash]"
-_PREVIEW = f"wv*[height>=180]{_PLAIN}/wv*{_PLAIN}"
+_PREVIEW = f"wv*[height>=480]{_PLAIN}/bv*[height<480]{_PLAIN}/wv*{_PLAIN}"
+_FIT = 720  # pixels on the longer side: a picture as big as pictures are kept (thumbs.SIZE)
 _SOURCE = "%(url)s\t%(duration)s\t%(http_headers)j"
 
 _PP_STAGES = {
@@ -508,10 +510,15 @@ def _playlist_of(items: list[Item], ctx: RunContext, name: str) -> list[str]:
 
 
 def _thumb(info: dict[str, Any]) -> str | None:
-    """A picture of the video: the smallest that still fills a grid tile."""
+    """A picture of the video: the smallest as big as pictures are kept, else the biggest
+    of known size (yt-dlp makes up others, which may not be there), else the best."""
     thumbs = [t for t in info.get("thumbnails") or () if t.get("url")]
-    if big := [t for t in thumbs if (t.get("width") or 0) >= 320]:
-        return min(big, key=lambda t: t["width"])["url"]
+    sized = [(max(t.get("width") or 0, t.get("height") or 0), t["url"]) for t in thumbs]
+    sized = [size for size in sized if size[0]]
+    if big := [size for size in sized if size[0] >= _FIT]:
+        return min(big)[1]
+    if sized:
+        return max(sized)[1]
     return thumbs[-1]["url"] if thumbs else info.get("thumbnail")  # best last
 
 

@@ -28,7 +28,7 @@ from dlui.proxies import scrubbed_env
 
 log = logging.getLogger(__name__)
 
-SIZE = 360  # pixels, the longer side
+SIZE = 720  # pixels, the longer side: sharp in the file picker's big pictures
 MAX_PIXELS = 50_000_000  # bigger pictures aren't decoded
 MAX_DOWNLOAD = "25M"
 
@@ -37,8 +37,9 @@ _fetching: dict[Path, asyncio.Task[bool]] = {}  # each picture once, however oft
 
 
 def thumb_id(url: str) -> str:
-    """The name a picture is kept under; it changes with the picture's URL."""
-    return hashlib.sha256(url.encode()).hexdigest()[:16]
+    """The name a picture is kept under; it changes with the picture's URL, and with the
+    size pictures are kept at (those kept smaller are fetched again)."""
+    return hashlib.sha256(f"{SIZE} {url}".encode()).hexdigest()[:16]
 
 
 def makedirs(folder: Path, root: Path) -> None:

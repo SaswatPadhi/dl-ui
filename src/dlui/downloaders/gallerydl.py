@@ -65,20 +65,21 @@ _LISTING = (
     f" 'meta': {{k: d[k] for k in {_PREVIEW_KEYS!r} if k in d}}}},"
     r" default=str) + chr(10))(locals(), _path)"
 )
-# Smaller sizes of a file at its own URL, on sites that serve them.
+# Smaller sizes of a file at its own URL, on sites that serve them: about as big as pictures
+# are kept (thumbs.SIZE) or the next size up, but 4chan's (250 px at most, all it has).
 _SMALLER = (
     (r"^(https://pbs\.twimg\.com/media/[^?]+\?format=\w+&name=)\w+$", r"\1small"),
     (
         r"^https://i\.pximg\.net/img-original/(img/.+)\.\w+$",
-        r"https://i.pximg.net/c/540x540_70/img-master/\1_master1200.jpg",
+        r"https://i.pximg.net/img-master/\1_master1200.jpg",
     ),
-    (r"^(https://\d+\.media\.tumblr\.com/.+/)s\d+x\d+(/[^/]+)$", r"\1s400x600\2"),
-    (r"^https://i\.imgur\.com/(\w{5,7})\.\w+$", r"https://i.imgur.com/\1m.jpg"),
+    (r"^(https://\d+\.media\.tumblr\.com/.+/)s\d+x\d+(/[^/]+)$", r"\1s640x960\2"),
+    (r"^https://i\.imgur\.com/(\w{5,7})\.\w+$", r"https://i.imgur.com/\1l.jpg"),
     (r"^https://i\.4cdn\.org/(\w+)/(\d+)\.\w+$", r"https://i.4cdn.org/\1/\2s.jpg"),
 )
 _SMALLER = tuple((re.compile(pattern), size) for pattern, size in _SMALLER)
 _BLOB = re.compile(r"/xrpc/com\.atproto\.sync\.getBlob\?did=([^&]+)&cid=(\w+)$")  # Bluesky
-_FIT = 300  # pixels: previews at least this big on their longer side are sharp enough
+_FIT = 720  # pixels on the longer side: as big as pictures are kept (thumbs.SIZE)
 _DONE = "done.txt"  # in the job directory: the key of each file downloaded or found
 _VIDEOS = frozenset("mp4 m4v mov webm mkv ogv flv avi wmv".split())  # gallery-dl's exts_video
 
@@ -451,7 +452,7 @@ def _preview(info: dict[str, Any], page: str) -> str | None:
             return f"https://video.bsky.app/watch/{quote(did, safe='')}/{cid}/thumbnail.jpg"
         return f"https://cdn.bsky.app/img/feed_thumbnail/plain/{did}/{cid}@jpeg"
     if {"farm", "server", "secret", "id"} <= meta.keys():  # Flickr
-        return f"https://live.staticflickr.com/{meta['server']}/{meta['id']}_{meta['secret']}_n.jpg"
+        return f"https://live.staticflickr.com/{meta['server']}/{meta['id']}_{meta['secret']}_z.jpg"
     if meta.get("thumbnail") is True and str(meta.get("path")).startswith("/"):  # Kemono
         host = (urlsplit(page).hostname or "").removeprefix("www.")
         return f"https://img.{host}/thumbnail/data{meta['path']}"

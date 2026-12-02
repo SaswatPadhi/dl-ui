@@ -15,7 +15,7 @@ from PIL import Image
 from dlui import previews, thumbs
 from dlui.agents import user_agent
 from dlui.config import Settings
-from dlui.downloaders import Item, Media, RunContext, default_registry, gallerydl
+from dlui.downloaders import Item, Media, RunContext, default_registry, gallerydl, ytdlp
 from dlui.downloaders.base import JobState, fetch_args, fit_name, limit_rate
 from dlui.downloaders.matchers import site_label
 from dlui.ffmpeg import around
@@ -631,10 +631,22 @@ async def test_where_videos_are_for_previews(tmp_path):
     run, calls = runner({c.url: 'https://v/a.mp4\t212.0\t{"User-Agent": "UA"}'})
     found = await YT.preview_source(Item("a", "A"), YT.validate({}), c, run)
     assert found == Media("https://v/a.mp4", {"User-Agent": "UA"}, 212)
-    assert flag(calls[0], "-f").startswith("wv*[height>=180][protocol^=http]")
+    assert flag(calls[0], "-f").startswith("wv*[height>=480][protocol^=http]")
     assert "-S" not in calls[0]  # not the job's quality
     run, _ = runner({c.url: "NA\tNA\tNA"})  # an audio file, say
     assert await YT.preview_source(Item("a", "A"), YT.validate({}), c, run) is None
+
+
+def test_ytdlp_pictures_as_big_as_pictures_are_kept():
+    """A video's picture: the smallest as big as pictures are kept, else the biggest of known
+    size, rather than one that yt-dlp made up (which may not be there)."""
+    small = {"url": "https://i/s.jpg", "width": 336, "height": 188}
+    fits = {"url": "https://i/f.jpg", "width": 1280, "height": 720}
+    huge = {"url": "https://i/h.jpg", "width": 1920, "height": 1080}
+    made_up = {"url": "https://i/maxres.jpg"}
+    assert ytdlp._thumb({"thumbnails": [small, huge, fits, made_up]}) == "https://i/f.jpg"
+    assert ytdlp._thumb({"thumbnails": [small, made_up]}) == "https://i/s.jpg"
+    assert ytdlp._thumb({"thumbnails": [{"url": "https://i/a.jpg"}, made_up]}) == made_up["url"]
 
 
 async def test_ytdlp_lists_a_channel(tmp_path):
@@ -689,7 +701,7 @@ async def test_ytdlp_lists_a_channel(tmp_path):
     )
     items = await YT.list_items("https://www.youtube.com/@c", YT.validate({}), c, run)
     assert [(i.key, i.name, i.duration, i.date, i.thumb) for i in items] == [
-        ("v1", "A", 61.0, "2026-11-09T10:00:00+00:00", "https://i/v1/m.jpg"),  # big enough
+        ("v1", "A", 61.0, "2026-11-09T10:00:00+00:00", "https://i/v1/l.jpg"),  # the biggest
         ("v2", "B", None, "2026-11-02", None),
         ("v3", "C", None, None, "https://i/v3/b.jpg"),  # the best, without sizes
     ]
@@ -793,12 +805,12 @@ def test_gallerydl_previews():
         "https://pbs.twimg.com/media/Ab1?format=jpg&name=small"
     )
     assert preview("https://i.pximg.net/img-original/img/2026/01/02/03/04/05/7_p1.png") == (
-        "https://i.pximg.net/c/540x540_70/img-master/img/2026/01/02/03/04/05/7_p1_master1200.jpg"
+        "https://i.pximg.net/img-master/img/2026/01/02/03/04/05/7_p1_master1200.jpg"
     )
     assert preview("https://64.media.tumblr.com/a/b-c/s2048x3072/d.jpg") == (
-        "https://64.media.tumblr.com/a/b-c/s400x600/d.jpg"
+        "https://64.media.tumblr.com/a/b-c/s640x960/d.jpg"
     )
-    assert preview("https://i.imgur.com/AbCdE12.mp4", False) == "https://i.imgur.com/AbCdE12m.jpg"
+    assert preview("https://i.imgur.com/AbCdE12.mp4", False) == "https://i.imgur.com/AbCdE12l.jpg"
     assert preview("https://i.4cdn.org/g/1712.webm", False) == "https://i.4cdn.org/g/1712s.jpg"
     blob = "https://pds.test/xrpc/com.atproto.sync.getBlob?did=did:plc:ab&cid=bafy1"
     assert preview(blob) == "https://cdn.bsky.app/img/feed_thumbnail/plain/did:plc:ab/bafy1@jpeg"
@@ -807,16 +819,19 @@ def test_gallerydl_previews():
     )
     flickr = {"farm": 66, "server": "65535", "secret": "s3", "id": 42}
     assert preview("https://live.staticflickr.com/65535/42_o9_o.jpg", **flickr) == (
-        "https://live.staticflickr.com/65535/42_s3_n.jpg"
+        "https://live.staticflickr.com/65535/42_s3_z.jpg"
     )
     kemono = {"thumbnail": True, "path": "/ab/cd/f.png"}
     assert preview(
         "https://n1.kemono.cr/data/ab/cd/f.png", page="https://kemono.cr/u", **kemono
     ) == ("https://img.kemono.cr/thumbnail/data/ab/cd/f.png")
-    # The smallest preview that is big enough: Reddit's 320 px, Danbooru's 360 px, a sample.
-    sizes = [{"url": f"https://p.test/{w}.jpg", "width": w, "height": w} for w in (108, 320, 640)]
+    # The smallest preview as big as pictures are kept (Reddit's 960 px, a sample), else the
+    # biggest (Danbooru's 360 px).
+    sizes = [
+        {"url": f"https://p.test/{w}.jpg", "width": w, "height": w} for w in (108, 320, 640, 960)
+    ]
     reddit = {"preview": {"images": [{"resolutions": sizes}]}, "thumbnail": "nsfw"}
-    assert preview("https://i.redd.it/a.jpg", **reddit) == "https://p.test/320.jpg"
+    assert preview("https://i.redd.it/a.jpg", **reddit) == "https://p.test/960.jpg"
     variants = [
         {"type": t, "url": f"https://d.test/{t}", "width": w, "height": w}
         for t, w in (("180x180", 180), ("360x360", 360), ("original", 4000))
@@ -1017,13 +1032,13 @@ def test_pictures_that_cant_be_made(tmp_path, monkeypatch):
     broken.write_bytes(b"\xff\xd8\xff\xe0 not a picture")
     assert not thumbs._shrink(broken, tmp_path / "a.webp")
     big = tmp_path / "big.png"
-    Image.new("RGB", (400, 300), "red").save(big)
-    monkeypatch.setattr(thumbs, "MAX_PIXELS", 100_000)  # 400 x 300 is more
+    Image.new("RGB", (1000, 750), "red").save(big)
+    monkeypatch.setattr(thumbs, "MAX_PIXELS", 100_000)  # 1000 x 750 is more
     assert not thumbs._shrink(big, tmp_path / "b.webp")
     monkeypatch.setattr(thumbs, "MAX_PIXELS", 1_000_000)
     assert thumbs._shrink(big, tmp_path / "c.webp")
     with Image.open(tmp_path / "c.webp") as image:
-        assert image.size == (360, 270)
+        assert image.size == (720, 540)
 
 
 def test_pictures_never_make_the_download_folder(tmp_path):
