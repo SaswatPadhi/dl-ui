@@ -67,7 +67,7 @@ HISTORY = [
         "https://www.youtube.com/watch?v=eRsGyueVLvQ",
         "ytdlp",
         title="Sintel (2010) · Open Movie",
-        stats={"bytes_total": 1_311_528_000},
+        stats={"bytes_total": 1_311_528_000, "saved": 1_311_528_000},
         files=["youtube/Blender Studio/Sintel (2010) · Open Movie [eRsGyueVLvQ].mp4"],
     ),
     finished(
@@ -86,7 +86,7 @@ HISTORY = [
         "gallerydl",
         proxy_id="vps-frankfurt",
         title="NASA Johnson",
-        stats={"files_done": 48},
+        stats={"files_done": 48, "saved": 247_463_936},
         files=["flickr/NASA Johnson/53642315011_1f0c0b2d4a_o.jpg"],
         file_count=48,
     ),
@@ -95,7 +95,7 @@ HISTORY = [
         "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-13.2.0-amd64-netinst.iso",
         "curl",
         title="debian-13.2.0-amd64-netinst.iso",
-        stats={"bytes_total": 790_626_304},
+        stats={"bytes_total": 790_626_304, "saved": 790_626_304},
         files=["cdimage.debian.org/debian-13.2.0-amd64-netinst.iso"],
     ),
 ]

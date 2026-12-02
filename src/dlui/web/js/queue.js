@@ -24,15 +24,19 @@ const count = (n, word) => tight(`${n} ${word}${n === 1 ? "" : "s"}`);
 function statsText(job) {
   const s = job.stats || {};
   const parts = [];
+  // A listed job: its chosen files downloaded, of all of them, over all its runs (its bytes and bar too).
+  const l = job.listing?.state === "ready" ? job.listing : null;
+  const files = l && tight(`${l.done} / ${l.selected} file${l.selected === 1 ? "" : "s"}`);
   if (job.status === "running") {
     if (s.stage && s.stage !== "downloading" && s.stage !== "downloaded") parts.push(s.stage);
-    if (s.items) parts.push(tight(`item ${s.item}/${s.items}`) + (s.current ? `: ${s.current}` : ""));
+    const current = s.items && s.current ? `: ${s.current}` : ""; // the video, in a playlist
+    if (files || s.items) parts.push((files || tight(`item ${s.item}/${s.items}`)) + current);
     if (job.progress != null) parts.push(`${Math.floor(job.progress)}%`);
     if (s.bytes_total) parts.push(`${bytes(s.bytes_done)} / ${bytes(s.bytes_total)}`);
     else if (s.bytes_done) parts.push(bytes(s.bytes_done));
     if (s.speed) parts.push(`${bytes(s.speed)}/s`);
-    if (s.eta != null && s.stage === "downloading") parts.push(tight(`ETA ${duration(s.eta)}`));
-    if (s.files_done != null) {
+    if (s.eta != null && (l || s.stage === "downloading")) parts.push(tight(`ETA ${duration(s.eta)}`));
+    if (!l && s.files_done != null) {
       parts.push(count(s.files_done, "file") + (s.files_skipped ? `, ${tight(`${s.files_skipped} skipped`)}` : ""));
     }
     if (!parts.length) parts.push("starting…");
@@ -42,9 +46,12 @@ function statsText(job) {
     parts.push(listingText(job.listing));
   } else {
     if (job.status === "completed") {
-      if (job.file_count > 1) parts.push(count(job.file_count, "file"));
-      else if (s.bytes_total || s.bytes_done) parts.push(bytes(s.bytes_total || s.bytes_done));
-      if (s.files_skipped) parts.push(tight(`${s.files_skipped} skipped`));
+      if (files) parts.push(files);
+      else if (job.file_count > 1) parts.push(count(job.file_count, "file"));
+      // How much its files take, over all its runs (of jobs done before dl-ui kept that: the last run's)
+      const size = s.saved ?? (job.file_count > 1 ? null : s.bytes_total || s.bytes_done);
+      if (size) parts.push(bytes(size));
+      if (!l && s.files_skipped) parts.push(tight(`${s.files_skipped} skipped`));
     }
     if (s.files_gone) parts.push(tight(`${s.files_gone} unavailable`));
     if (job.status === "failed" && job.attempts > 1) parts.push(count(job.attempts, "attempt"));
@@ -108,47 +115,77 @@ function actions(job) {
     ${group(files, button("remove", "bi-trash3", "Remove from list (files stay)", id))}${log}`;
 }
 
+// A card, made once: render() changes only what changed in it, so that its bar slides on (and its
+// stripes keep moving) rather than starting over with each update, and buttons stay under the finger.
+const CARD = `<i class="bi status-icon"></i>
+  <i class="bi bi-exclamation-triangle-fill text-warning restarts" title="Can't resume: pausing starts this download over"></i>
+  <div class="head d-flex align-items-center gap-2"></div>
+  <div class="body text-body-secondary">
+    <div class="chips"></div><div class="stats"></div><div class="actions"></div>
+    <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="progress-bar"></div></div>
+    <div class="err"></div>
+  </div>`;
+const drawn = new WeakMap(); // element -> the markup in it
+
+/** Set an element's markup, unless it has it already. */
+function put(el, html) {
+  if (drawn.get(el) === html) return;
+  drawn.set(el, html);
+  el.innerHTML = html;
+}
+
+/** A running job's bar: how far it is, or stripes while that isn't known. */
+function drawBar(el, job) {
+  el.hidden = job.status !== "running";
+  const bar = el.firstElementChild;
+  const known = job.progress != null;
+  const width = known ? `${job.progress}%` : "100%";
+  if (bar.classList.contains("progress-bar-striped") === known) { // stripes to a bar, or back: at once
+    bar.classList.toggle("progress-bar-striped", !known);
+    bar.classList.toggle("progress-bar-animated", !known);
+    bar.style.transition = "none";
+    bar.style.width = width;
+    void bar.offsetWidth; // (that width, before sliding again)
+    bar.style.transition = "";
+  } else bar.style.width = width;
+  if (known) el.setAttribute("aria-valuenow", job.progress);
+  else el.removeAttribute("aria-valuenow");
+}
+
 function render(job) {
   let el = nodes.get(job.id);
   if (!el) {
     el = document.createElement("div");
+    el.innerHTML = CARD;
     nodes.set(job.id, el);
   }
   const [icon, color, label] = STATUS[job.status] || STATUS.queued;
   el.className = `list-group-item job status-${job.status}`;
   el.dataset.id = job.id;
-  let progress = "";
-  if (job.status === "running") {
-    progress = job.progress == null
-      ? `<div class="progress"><div class="progress-bar progress-bar-striped progress-bar-animated w-100"></div></div>`
-      : `<div class="progress" role="progressbar" aria-valuenow="${job.progress}" aria-valuemin="0" aria-valuemax="100">
-           <div class="progress-bar" style="width:${job.progress}%"></div></div>`;
-  }
+  const status = el.querySelector(".status-icon");
+  status.className = `bi ${icon} ${color} status-icon`;
+  status.title = label;
+  // Under the status icon: a download that pausing would start over, as it can't resume.
+  el.querySelector(".restarts").hidden = !(job.resumable === false && (ACTIVE.has(job.status) || job.status === "paused"));
+  put(el.querySelector(".head"), `<span class="title text-truncate min-w-0 flex-grow-1" title="${esc(job.url)}">${esc(jobTitle(job))}</span>
+    ${toolBadge(job.tool)}`);
   const via = job.proxy !== "direct" ? proxyBadge(profile(job.proxy)) : "";
   const own = parseSpeed(job.options?.rate_limit); // its own speed limit
   const limit = own ? `<span class="badge rounded-pill site" title="This download's speed limit">
     <i class="bi bi-speedometer2"></i> ${speed(own)}</span>` : "";
+  put(el.querySelector(".chips"), `${job.site ? `<span class="badge rounded-pill site">${esc(job.site)}</span>` : ""}${via}${limit}`);
+  const stats = el.querySelector(".stats");
+  const text = statsText(job);
+  if (stats.textContent !== text) stats.textContent = text;
+  put(el.querySelector(".actions"), actions(job));
+  drawBar(el.querySelector(".progress"), job);
   // Failed jobs show why; queued ones why the last attempt failed; any why listing failed.
   const shown = job.status === "failed" || job.status === "queued" ? job.error : null;
-  const problem = shown || (job.listing?.state === "error" ? job.listing.error : null);
-  const error = problem
-    ? `<div class="err ${job.status === "failed" ? "text-danger-emphasis" : "text-warning-emphasis"}"
-        title="${esc(problem)}">${esc(problem)}</div>` : "";
-  // Under the status icon: a download that pausing would start over, as it can't resume.
-  const restarts = job.resumable === false && (ACTIVE.has(job.status) || job.status === "paused")
-    ? '<i class="bi bi-exclamation-triangle-fill text-warning restarts" title="Can\'t resume: pausing starts this download over"></i>'
-    : "";
-  el.innerHTML = `<i class="bi ${icon} ${color} status-icon" title="${label}"></i>${restarts}
-    <div class="head d-flex align-items-center gap-2">
-      <span class="title text-truncate min-w-0 flex-grow-1" title="${esc(job.url)}">${esc(jobTitle(job))}</span>
-      ${toolBadge(job.tool)}
-    </div>
-    <div class="body text-body-secondary">
-      <div class="chips">${job.site ? `<span class="badge rounded-pill site">${esc(job.site)}</span>` : ""}${via}${limit}</div>
-      <div class="stats">${esc(statsText(job))}</div>
-      <div class="actions">${actions(job)}</div>
-      ${progress}${error}
-    </div>`;
+  const problem = shown || (job.listing?.state === "error" ? job.listing.error : null) || "";
+  const err = el.querySelector(".err");
+  err.hidden = !problem;
+  err.className = `err ${job.status === "failed" ? "text-danger-emphasis" : "text-warning-emphasis"}`;
+  if (err.textContent !== problem) err.title = err.textContent = problem;
   return el;
 }
 

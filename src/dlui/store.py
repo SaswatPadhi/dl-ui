@@ -20,6 +20,7 @@ COMPLETED, FAILED, CANCELLED = "completed", "failed", "cancelled"
 _JSON_FIELDS = ("options", "stats", "files", "listing")
 _PROXY_COLUMNS = "id, name, url, color, icon"
 _ITEM_COLUMNS = "idx, key, name, size, duration, date, url, thumb, data, selected, done, gone"
+_SELECT_ITEMS = f"SELECT {_ITEM_COLUMNS} FROM items"
 
 
 def now(later: float = 0) -> str:
@@ -53,7 +54,8 @@ class Job:
     attempts: int = 0  # runs since the job was queued by hand
     retry_at: str | None = None  # when a queued job is due again after a failure
     # The job's files, listed so that some can be skipped: {"state": "listing" |
-    # "ready" | "error", "error", "total", "selected", "done", "size"}, or None.
+    # "ready" | "error", "error", "total", "selected", "done", "size", "done_size",
+    # "unsized"} (see Store.item_counts), or None.
     listing: dict[str, Any] | None = None
     created_at: str = field(default_factory=now)
     started_at: str | None = None
@@ -199,10 +201,11 @@ class Store:
         """A job's listed items; ``pending``: only those chosen, not downloaded yet, and
         not gone."""
         where = " AND selected AND NOT done AND gone IS NULL" if pending else ""
-        return await self._items(f"WHERE job_id = ?{where} ORDER BY idx", (job_id,))
+        return await self._items(f"{_SELECT_ITEMS} WHERE job_id = ?{where} ORDER BY idx", (job_id,))
 
-    async def _items(self, where: str, params: tuple) -> list[Item]:
-        rows = await self.db.fetchall(f"SELECT {_ITEM_COLUMNS} FROM items {where}", params)
+    async def _items(self, sql: str, params: tuple) -> list[Item]:
+        """The items that ``sql`` returns, with all of their columns."""
+        rows = await self.db.fetchall(sql, params)
         return [
             Item(
                 **{
@@ -216,7 +219,7 @@ class Store:
         ]
 
     async def get_item(self, job_id: str, idx: int) -> Item | None:
-        items = await self._items("WHERE job_id = ? AND idx = ?", (job_id, idx))
+        items = await self._items(f"{_SELECT_ITEMS} WHERE job_id = ? AND idx = ?", (job_id, idx))
         return items[0] if items else None
 
     async def update_items(self, job_id: str, details: dict[int, dict[str, Any]]) -> None:
@@ -241,10 +244,12 @@ class Store:
             (*sorted(selected), job_id),
         )
 
-    async def mark_done(self, job_id: str, keys: set[str]) -> None:
+    async def mark_done(self, job_id: str, keys: set[str]) -> list[Item]:
+        """Mark the items of ``keys`` downloaded; return those that weren't yet."""
         marks = ", ".join("?" * len(keys))  # SQLite takes an empty list too
-        await self.db.execute(
-            f"UPDATE items SET done = 1 WHERE job_id = ? AND key IN ({marks})",
+        return await self._items(
+            f"UPDATE items SET done = 1 WHERE job_id = ? AND key IN ({marks}) AND NOT done"
+            f" RETURNING {_ITEM_COLUMNS}",
             (job_id, *keys),
         )
 
@@ -260,14 +265,15 @@ class Store:
 
     async def item_counts(self, job_id: str) -> dict[str, int]:
         """Totals for the job's listing: items, those chosen (and still there), done and
-        gone, and the size of those chosen."""
+        gone; the size of those chosen and of those done, and how many chosen have none."""
+        chosen = "selected AND gone IS NULL"
         row = await self.db.fetchone(
-            "SELECT COUNT(*), TOTAL(selected AND gone IS NULL), TOTAL(done),"
-            " TOTAL(gone IS NOT NULL), TOTAL(CASE WHEN selected AND gone IS NULL THEN size END)"
-            " FROM items WHERE job_id = ?",
+            f"SELECT COUNT(*), TOTAL({chosen}), TOTAL(done), TOTAL(gone IS NOT NULL),"
+            f" TOTAL(CASE WHEN {chosen} THEN size END), TOTAL(CASE WHEN done THEN size END),"
+            f" TOTAL({chosen} AND size IS NULL) FROM items WHERE job_id = ?",
             (job_id,),
         )
-        keys = ("total", "selected", "done", "gone", "size")
+        keys = ("total", "selected", "done", "gone", "size", "done_size", "unsized")
         return dict(zip(keys, map(int, row), strict=True))
 
     # --- proxy profiles -----------------------------------------------------

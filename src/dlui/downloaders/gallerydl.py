@@ -270,6 +270,18 @@ class GalleryDl(Downloader):
         lines = path.read_text("utf-8", "replace").split("\n") if path.is_file() else []
         return set(lines) - {""}
 
+    def sizes(self, ctx: RunContext, items: list[Item]) -> dict[str, int]:
+        found = {}
+        for item in items:
+            stem = str(ctx.download_dir / item.key)
+            path = f"{stem}{os.path.splitext(item.name)[1]}"  # its name has the extension
+            if not os.path.isfile(path):  # saved with another, as its content showed
+                saved = glob.glob(f"{glob.escape(stem)}.*")
+                path = next((p for p in saved if not p.endswith(".part")), "")
+            with contextlib.suppress(OSError):
+                found[item.key] = os.path.getsize(path)
+        return found
+
     def parse_line(
         self, line: str, stream: str, state: JobState, ctx: RunContext
     ) -> bool | str | None:
@@ -294,11 +306,10 @@ class GalleryDl(Downloader):
                 files_skipped=state.stats.get("files_skipped", 0) + (1 if skipped else 0),
                 current=os.path.basename(path),
             )
-            if not skipped:  # its bytes, and the average speed so far
+            if not skipped:  # its bytes (see poll for the speed)
                 with contextlib.suppress(OSError):
-                    done = state.stats.get("bytes_done", 0) + os.path.getsize(path)
-                    elapsed = max(time.monotonic() - state.started, 1.0)
-                    state.update(bytes_done=done, speed=round(done / elapsed))
+                    size = os.path.getsize(path)
+                    state.update(bytes_done=state.stats.get("bytes_done", 0) + size)
             if ctx.selection:  # the number of files is known
                 handled = state.stats["files_done"] + state.stats["files_skipped"]
                 state.set_progress(100 * handled / len(ctx.selection))
@@ -334,19 +345,30 @@ class GalleryDl(Downloader):
         return None
 
     def poll(self, state: JobState, ctx: RunContext) -> None:
-        """How far it is with the file it is on. gallery-dl prints nothing until a file is
-        done, but writes it to "<file>.part" meanwhile; its size is the listed one."""
-        key = next(iter(state.stats.get("downloading") or ()), None)
-        if not key:
+        """How far it is with the file it is on, and how fast it goes. gallery-dl prints
+        nothing until a file is done, but writes it to "<file>.part" meanwhile; its size is
+        the listed one."""
+        growing = 0  # bytes of the file it is on, so far
+        if key := next(iter(state.stats.get("downloading") or ()), None):
+            part = state.notes.get("part")
+            if not part or part[0] != key:
+                state.update(file_bytes=0, file_size=None)
+            if not part or part[0] != key or part[1] is None:  # unlisted: until it shows up
+                part = state.notes["part"] = (key, *_part_file(key, ctx))
+            if part[1]:
+                with contextlib.suppress(OSError):  # not begun, or done
+                    growing = os.path.getsize(part[1])
+                    state.update(file_bytes=growing, file_size=part[2])
+        # The speed: of the bytes done and coming, smoothed. A file done whose bytes don't
+        # count yet (its line not read) counts from where it was, next time.
+        now, moved = time.monotonic(), state.stats.get("bytes_done", 0) + growing
+        last = state.notes.get("moved")
+        if last and moved < last[1]:
             return
-        part = state.notes.get("part")
-        if not part or part[0] != key:
-            state.update(file_bytes=0, file_size=None)
-        if not part or part[0] != key or part[1] is None:  # unlisted: until it shows up
-            part = state.notes["part"] = (key, *_part_file(key, ctx))
-        if part[1]:
-            with contextlib.suppress(OSError):  # not begun, or done
-                state.update(file_bytes=os.path.getsize(part[1]), file_size=part[2])
+        state.notes["moved"] = now, moved
+        if last and now > last[0]:
+            rate, speed = (moved - last[1]) / (now - last[0]), state.stats.get("speed")
+            state.update(speed=round(rate if speed is None else 0.7 * speed + 0.3 * rate))
 
     def _pair(self, state: JobState, ctx: RunContext) -> None:
         """Pair the files that failed (their keys, printed at the error event) with why (from

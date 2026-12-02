@@ -31,7 +31,9 @@ from dlui.proxies import (
     scrubbed_env,
     submitted_url,
 )
+from dlui.queue import _overall
 from dlui.rates import format_rate, parse_rate
+from dlui.store import Job
 
 REG = default_registry()
 YT, GDL, CURL = REG.get("ytdlp"), REG.get("gallerydl"), REG.get("curl")
@@ -487,6 +489,15 @@ def test_the_file_each_tool_is_on(tmp_path):
     assert progress("finished", 1000, 1000) == (1000, 1000)
     assert progress("downloading", 50, 200) == (1050, 1200)  # then its audio
     assert progress("downloading", 10, 500, video="w") == (10, 500)  # the next one
+    # Expected in full before it downloads, it goes on from its video to its audio.
+    assert YT.parse_line("[dlui-size] x 1200", "out", state, c) is True
+    steps = [("downloading", 300, 1000), ("finished", 1000, 1000), ("downloading", 50, 200)]
+    bars = [progress(*step, video="x") for step in steps]
+    assert bars == [(300, 1200), (1000, 1200), (1050, 1200)]
+    stats = state.stats
+    assert (state.progress, stats["bytes_done"], stats["bytes_total"]) == (87.5, 1050, 1200)
+    YT.parse_line("[dlui-size] y NA", "out", state, c)  # not known
+    assert progress("downloading", 10, 500, video="y") == (10, 500)
 
     folder = c.download_dir / "site" / "u"
     folder.mkdir(parents=True)
@@ -504,6 +515,35 @@ def test_the_file_each_tool_is_on(tmp_path):
     assert (gallery.stats["file_bytes"], gallery.stats["file_size"]) == (30, None)
 
 
+def test_how_fast_gallerydl_goes(tmp_path, monkeypatch):
+    """From how its files grow (it doesn't say), smoothed; a file done between two looks
+    counts once, from where it was."""
+    c, state, clock = ctx(tmp_path), JobState(), [100.0]
+    monkeypatch.setattr(gallerydl.time, "monotonic", lambda: clock[0])
+    part = c.download_dir / "a.jpg.part"
+    part.parent.mkdir(parents=True)
+    c.selection = [Item("a", "a.jpg", size=10_000)]
+    GDL.parse_line("[dlui] a", "out", state, c)
+
+    def look(size: int | None, later: float = 1.0) -> int | None:
+        clock[0] += later
+        if size is None:
+            part.unlink(missing_ok=True)
+        else:
+            part.write_bytes(b"x" * size)
+        GDL.poll(state, c)
+        return state.stats.get("speed")
+
+    assert look(1000) is None  # where it starts from
+    assert look(3000) == 2000
+    assert look(5000) == 2000
+    assert look(None) == 2000  # done, but its line not read yet: no change
+    (c.download_dir / "a.jpg").write_bytes(b"x" * 8000)
+    GDL.parse_line(str(c.download_dir / "a.jpg"), "out", state, c)
+    assert look(None) == 1850  # 3000 bytes more in 2 seconds: 1500/s, smoothed
+    assert look(None) == 1295  # nothing more: slower
+
+
 def test_ytdlp_finish_reads_files(tmp_path):
     c, state = ctx(tmp_path), JobState()
     lines = ["a\thttps://v/a\t/dl/a.mp4", "b\thttps://v/b\t/dl/b.mp4", "a\thttps://v/a\t/dl/a.mp4"]
@@ -513,7 +553,43 @@ def test_ytdlp_finish_reads_files(tmp_path):
     assert YT.done_keys(c) == {"a", "b", "https://v/a", "https://v/b"}
 
 
+def test_sizes_of_downloaded_files(tmp_path):
+    """As big as they are on disk, not as listed."""
+    c = ctx(tmp_path)
+    (c.download_dir / "v").mkdir(parents=True)
+    (c.download_dir / "v" / "a.mp4").write_bytes(b"x" * 1234)
+    (c.job_dir / "files.tsv").write_text(f"a\thttps://v/a\t{c.download_dir / 'v' / 'a.mp4'}\n")
+    assert YT.sizes(c, [Item("a", "A"), Item("https://v/a", "A"), Item("b", "B")]) == {
+        "a": 1234,
+        "https://v/a": 1234,
+    }
+    (c.download_dir / "g").mkdir()
+    (c.download_dir / "g" / "1.jpg").write_bytes(b"x" * 10)
+    (c.download_dir / "g" / "2.png").write_bytes(b"x" * 20)  # listed as a .jpg
+    (c.download_dir / "g" / "3.jpg.part").write_bytes(b"x" * 30)  # not done
+    items = [Item(f"g/{n}", f"{n}.jpg", size=99) for n in (1, 2, 3)]
+    assert GDL.sizes(c, items) == {"g/1": 10, "g/2": 20}
+
+
 # --- listing files, and downloading the chosen ones ----------------------------------------
+
+
+def test_how_far_a_listed_job_is():
+    """Over all of its runs: by the sizes of its chosen files when all are known, else by
+    their number; the file it is on counts once, among the downloaded once it's done."""
+    job = Job("j", "https://a.b/g", "auto", "dummy")
+    job.listing = {"state": "ready", "selected": 4, "done": 2, "size": 1000, "done_size": 400}
+    on = {"downloading": ["c"], "file_bytes": 100, "file_size": 200, "speed": 50}
+
+    def overall(keys: set[str], **listing) -> tuple:
+        job.listing |= listing
+        job.stats = dict(on)
+        _overall(job, keys)
+        return job.progress, job.stats["bytes_done"], job.stats["bytes_total"], job.stats["eta"]
+
+    assert overall({"a", "b"}, unsized=0) == (50, 500, 1000, 10)  # 500 more at 50/s
+    assert overall({"a", "b", "c"}, done=3, done_size=600) == (60, 600, 1000, 8)
+    assert overall({"a", "b"}, done=2, done_size=400, unsized=1) == (62.5, 500, None, None)
 
 
 def runner(outputs: dict[str, object]):
@@ -793,7 +869,7 @@ def test_gallerydl_parsing(tmp_path):
     (tmp_path / "dl" / "twitter" / "someone").mkdir(parents=True)
     (tmp_path / "dl" / "twitter" / "someone" / "1.jpg").write_bytes(b"x" * 5000)
     GDL.parse_line(f"{root}/twitter/someone/1.jpg", "out", state, c)
-    assert state.stats["bytes_done"] == 5000 and state.stats["speed"] > 0  # files, not progress
+    assert state.stats["bytes_done"] == 5000  # files, not progress
     GDL.parse_line(f"# {root}/twitter/someone/2.jpg", "out", state, c)
     assert GDL.parse_line("[dlui] twitter/someone/3", "out", state, c) is True
     assert state.stats["downloading"] == ["twitter/someone/3"]  # the file it is on
@@ -921,7 +997,7 @@ def test_curl_parsing(tmp_path):
     c, state = ctx(tmp_path, url="https://ex.com/f"), JobState()
     meter = " 65  585k   65  384k    0     0   287k      0  0:00:02  0:00:01  0:00:01  287k"
     assert CURL.parse_line(meter, "err", state, c) is True
-    assert state.progress == 65.0
+    assert state.progress == 65.6  # 384k of 585k
     assert state.stats["bytes_total"] == 585 * 1024
     assert state.stats["eta"] == 1
     result = '[dlui-result] {"http_code": 200, "filename_effective": "served.pdf", "exitcode": 0}'
@@ -932,6 +1008,17 @@ def test_curl_parsing(tmp_path):
     glued = "  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0"
     CURL.parse_line(glued + "curl: (6) Could not resolve host: x.invalid", "err", state, c)
     assert CURL.finish(6, state, c).error == "Could not resolve host: x.invalid"
+
+
+def test_curl_counts_what_a_resumed_file_had(tmp_path):
+    """The meter is of the part sent; the bar and bytes are of the whole file."""
+    c, state = ctx(tmp_path, url="https://ex.com/f.zip"), JobState()
+    for line in ("HTTP/1.1 206 Partial Content", "Content-Range: bytes 600-999/1000"):
+        CURL.parse_line(line, "out", state, c)
+    meter = " 25   400   25   100    0     0    100      0  0:00:04  0:00:01  0:00:03    100"
+    CURL.parse_line(meter, "err", state, c)
+    stats = state.stats
+    assert (state.progress, stats["bytes_done"], stats["bytes_total"]) == (70, 700, 1000)
 
 
 @pytest.mark.parametrize(

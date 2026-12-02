@@ -232,6 +232,9 @@ def test_restart_resumes_download(settings, registry, file_server):
         done = wait_job(c, job["id"], timeout=60)
         assert done["status"] == "completed"
         assert done["attempts"] == 2
+        # Of the whole file, not of the rest (curl's meter is in rounded kilobytes)
+        assert done["stats"]["bytes_total"] > 2_990_000
+        assert done["stats"]["saved"] == 3_000_000
     saved = Path(settings.download_dir, "127.0.0.1", "resume.bin")
     assert saved.read_bytes() == make_payload("resume.bin", 3_000_000)
     ranges = [h.get("Range") for (_, p, h) in file_server.requests if "resume.bin" in p]
@@ -399,14 +402,18 @@ def test_how_far_a_gallery_file_is(client, settings, file_server):
         assert sizes == [1_000_000, 1_000_000], client.get(f"/api/jobs/{job['id']}/log").text
         client.post(f"/api/jobs/{job['id']}/resume")
 
-        def stats() -> dict:
-            return client.get(f"/api/jobs/{job['id']}").json()["stats"]
+        def now() -> dict:
+            return client.get(f"/api/jobs/{job['id']}").json()
 
         deadline = time.monotonic() + 20
-        while not 0 < stats().get("file_bytes", 0) < 1_000_000:  # under way
-            assert time.monotonic() < deadline, stats()
+        while not 0 < (running := now())["stats"].get("file_bytes", 0) < 1_000_000:  # under way
+            assert time.monotonic() < deadline, running
             time.sleep(0.2)
-        assert stats()["file_size"] == 1_000_000  # as listed
+        stats = running["stats"]
+        assert stats["file_size"] == 1_000_000  # as listed
+        # And so the job, of both files, though gallery-dl says nothing until one is done
+        assert (stats["bytes_done"], stats["bytes_total"]) == (stats["file_bytes"], 2_000_000)
+        assert running["progress"] == round(100 * stats["file_bytes"] / 2_000_000, 1)
         client.post(f"/api/jobs/{job['id']}/cancel")
         wait_job(client, job["id"])
 

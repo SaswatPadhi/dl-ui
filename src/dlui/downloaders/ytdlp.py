@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import re
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -42,6 +44,8 @@ _PROGRESS = (
     "n_entries,playlist_count})j"
 )
 _POSTPROCESS = "postprocess:[dlui-pp] %(progress.{status,postprocessor})j"
+# Before a video downloads: the size expected of all of its formats (a video's and its audio's).
+_EXPECTED = "before_dl:[dlui-size] %(id)s %(filesize,filesize_approx)s"
 
 _PP_STAGES = {
     "Merger": "merging",
@@ -220,6 +224,7 @@ class YtDlp(Downloader):
         argv = self._shared(options, ctx)
         argv += ["--newline", "--progress-delta", "0.5"]
         argv += ["--progress-template", _PROGRESS, "--progress-template", _POSTPROCESS]
+        argv += ["--print", _EXPECTED, "--no-quiet"]  # (--print alone would quiet it)
         files = str(ctx.job_dir / _FILES)
         argv += ["--print-to-file", "after_move:%(id)s\t%(webpage_url)s\t%(filepath)s", files]
 
@@ -327,6 +332,14 @@ class YtDlp(Downloader):
     def done_keys(self, ctx: RunContext) -> set[str]:
         return {key for line in _lines(ctx) for key in line[:2]}
 
+    def sizes(self, ctx: RunContext, items: list[Item]) -> dict[str, int]:
+        keys, found = {item.key for item in items}, {}
+        for *ids, path in _lines(ctx):
+            if ours := keys.intersection(ids):
+                with contextlib.suppress(OSError):
+                    found |= dict.fromkeys(ours, os.path.getsize(path))
+        return found
+
     def parse_line(
         self, line: str, stream: str, state: JobState, ctx: RunContext
     ) -> bool | str | None:
@@ -343,6 +356,11 @@ class YtDlp(Downloader):
             name = pp.get("postprocessor") or ""
             if pp.get("status") == "started":
                 state.update(stage=_PP_STAGES.get(name, "post-processing"))
+            return True
+        if line.startswith("[dlui-size] "):
+            video, _, size = line[len("[dlui-size] ") :].rpartition(" ")
+            if size.isdigit():  # else "NA"
+                state.notes.setdefault("expected", {})[video] = int(size)
             return True
         if match := _STEP.match(line):
             state.update(stage=match[1][0].lower() + match[1][1:])
@@ -374,13 +392,19 @@ class YtDlp(Downloader):
         done = progress.get("downloaded_bytes")
         total = progress.get("total_bytes") or progress.get("total_bytes_estimate")
         frag_i, frag_n = progress.get("fragment_index"), progress.get("fragment_count")
+        # The file it is on: its formats add up (a video's, then its audio's), to the size
+        # expected of them all if known; else its bar would start over at its audio.
+        video, finished = info.get("id"), progress.get("status") == "finished"
+        before = state.notes.get("formats", {}).get(video, 0)
+        expected = state.notes.get("expected", {}).get(video)
+        size = expected or (before + total if total else None)
 
         fraction = None
-        if done is not None and total:
-            fraction = min(done / total, 1.0)
+        if done is not None and size:
+            fraction = min((before + done) / size, 1.0)
         elif frag_i and frag_n:
             fraction = min(frag_i / frag_n, 1.0)
-        if progress.get("status") == "finished":
+        if finished and not expected:
             fraction = 1.0
 
         item = info.get("playlist_autonumber") or info.get("playlist_index")
@@ -397,18 +421,16 @@ class YtDlp(Downloader):
             # The file it is on, as a listing knows it: by id, or else by URL.
             downloading=[str(key) for key in (info.get("id"), info.get("original_url")) if key],
             stage="downloading" if progress.get("status") == "downloading" else "downloaded",
-            bytes_done=done,
-            bytes_total=total,
+            bytes_done=None if done is None else before + done,
+            bytes_total=size,
             speed=round(progress["speed"]) if progress.get("speed") else None,
             eta=progress.get("eta"),
             item=item if playlist else None,
             items=count if playlist else None,
             current=info.get("title") if playlist else None,  # the video, in a playlist
+            file_bytes=before + (done or 0),
+            file_size=size,
         )
-        # The file it is on: its formats add up (a video's, then its audio's).
-        video, finished = info.get("id"), progress.get("status") == "finished"
-        before = state.notes.get("formats", {}).get(video, 0)
-        state.update(file_bytes=before + (done or 0), file_size=before + total if total else None)
         if finished:
             state.notes["formats"] = {video: before + int(total or done or 0)}
             return int(total or done or 0)

@@ -116,6 +116,12 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Nothing calls home: Deno's update check off, as Swagger UI's validator already was
 - [x] "on" before the proxy picker (and on a phone, "on" and "with" beside the pickers); free space beside the counts on tablets; a smaller links box without a paste button; one filled triangle per sort button; eyes that show or hide completed and unavailable files; a log whose runs fold away, with the tool, proxy and link in color
 
+### M11 · Progress over every run
+- [x] A job's card shows how far it is with all of its chosen files, over all of its runs (*3 / 8 files*, their bytes, an ETA), from the moment it starts: no "starting…" while gallery-dl downloads a file, and no old 100% when a job re-opens for more files
+- [x] A finished job says how many of its chosen files it has and how much they take, over all of its runs (*8 / 8 files · 1.9 GB*); downloaded files count as big as they are on disk
+- [x] A smooth bar: cards change in place instead of being rebuilt twice a second; yt-dlp's goes on from a video to its audio; a resumed curl download counts what its file had
+- [x] gallery-dl's speed, from how fast its files grow
+
 ## Ideas
 
 Nothing here is committed to yet.
@@ -173,3 +179,4 @@ Nothing here is committed to yet.
 - **2026-12-01 · Fully local pages.** The API docs use dl-ui's own copy of Swagger UI, not FastAPI's default from a CDN, so they work offline and tell no other site about dl-ui. A Content-Security-Policy (`default-src 'self'`) has browsers refuse anything else, whatever a script tries; pages have no inline scripts, so it needs no exceptions for them.
 - **2026-11-30 · Releases.** Versions start at 1.0. As for the other padhi-homelab images, `main` publishes `testing` and a tag `vX.Y` publishes `X.Y` and `latest`, on GHCR and Docker Hub. Releases are rebuilt daily when yt-dlp or gallery-dl change, so `latest` never falls behind the sites.
 - **2026-12-01 · Speed limits, kept by the tools.** The relay made every request of a limited download wait its turn, pages and API requests too, so downloads crawled to start, or failed. Now each tool keeps the limit itself (`--limit-rate`), for each download rather than all together, and only for files. A running download takes a new limit by starting over, if it can resume.
+- **2026-12-01 · Progress of listed jobs.** A tool only knows its own run (the files it was given, gallery-dl not even how far it is with one), so a job with a listing takes its progress from the listing instead: the downloaded files' sizes on disk and the bytes of the one under way, of all the chosen files. It holds across pauses, re-opened jobs and restarts, and it is the same for every tool.

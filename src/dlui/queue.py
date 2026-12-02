@@ -83,10 +83,43 @@ class _Active:
     batch: set[int] | None = None  # the listed files the tool is getting; None: all
     first: int | None = None  # a listed file to download before the others
     limit: int | None = None  # the speed limit the tool's current run keeps, bytes/s
+    done: set[str] = field(default_factory=set)  # keys of the listed files downloaded
 
 
 def _kept(stats: dict[str, Any]) -> dict[str, Any]:
     return {key: stats[key] for key in KEPT_STATS if key in stats}
+
+
+def _overall(job: Job, done: set[str]) -> None:
+    """How far a listed job is with all of its chosen files, over all of its runs: those
+    downloaded, and how far it is with the one it is on (unless that one is downloaded).
+    By their sizes when all are known, else by their number."""
+    listing, stats = job.listing, job.stats
+    if not listing.get("selected"):
+        return
+    on = 0 if done.intersection(stats.get("downloading") or ()) else stats.get("file_bytes") or 0
+    have, total = listing.get("done_size", 0) + on, listing["size"]
+    if listing.get("unsized") == 0 and total:
+        job.progress = round(min(100 * have / total, 100), 1)
+        speed = stats.get("speed")
+        eta = round((total - have) / speed) if speed and total > have else None
+        stats.update(bytes_done=have, bytes_total=total, eta=eta)
+    else:
+        size = stats.get("file_size")
+        part = min(on / size, 1) if size else 0
+        job.progress = round(min(100 * (listing["done"] + part) / listing["selected"], 100), 1)
+        stats.update(bytes_done=have or None, bytes_total=None, eta=None)
+
+
+def _saved(job: Job) -> int:
+    """How much a job's files take on disk: its chosen files', if listed, over all of its runs."""
+    if job.listing and job.listing["state"] == "ready":
+        return job.listing.get("done_size", 0)
+    total = 0
+    for path in job.files:
+        with contextlib.suppress(OSError):
+            total += os.path.getsize(path)
+    return total
 
 
 def _track(tasks: dict[str, asyncio.Task], job_id: str, work: Coroutine[Any, Any, None]) -> None:
@@ -357,7 +390,7 @@ class JobManager:
         job = await self.get_job(job_id)
         if job.status in FINISHED:
             await self._check_unfinished(job)
-        job.status, job.retry_at, job.finished_at = PAUSED, None, None
+        job.status, job.progress, job.retry_at, job.finished_at = PAUSED, None, None, None
         self._list(job)
         await self._save(job)
         return job
@@ -410,7 +443,7 @@ class JobManager:
             await self._check_unfinished(job)
         await self.store.select_items(job_id, selected)
         if reopen:
-            job.status, job.retry_at, job.finished_at = PAUSED, None, None
+            job.status, job.progress, job.retry_at, job.finished_at = PAUSED, None, None, None
             await self._save(job)
         active = self.active.get(job_id)
         if active and (undone if active.batch is None else active.batch & undone) - selected:
@@ -606,8 +639,9 @@ class JobManager:
                 await asyncio.sleep(min(2**failures, 60))
 
     def _start(self, job: Job) -> None:
-        """Run a claimed job in the background."""
-        self.active[job.id] = _Active(job, JobState(title=job.title, stats=_kept(job.stats)))
+        """Run a claimed job in the background: from how far it was, until its tool says."""
+        state = JobState(title=job.title, progress=job.progress, stats=_kept(job.stats))
+        self.active[job.id] = _Active(job, state)
         task = asyncio.create_task(self._run(job), name=f"dlui-job-{job.id}")
         self._running.add(task)
         task.add_done_callback(self._ended)
@@ -706,6 +740,7 @@ class JobManager:
         active = self.active[job.id]
         self._stop_lookup(job.id)  # not while downloading
         self._stop_naming(job.id)  # the tool reports the title
+        self._apply_state(job, active)  # how far it is already, e.g. with its chosen files
         self.bus.publish("job", self.job_api(job))
         self.bus.publish("queue", self.queue_state())
         returncode = None
@@ -722,7 +757,7 @@ class JobManager:
         finally:
             del self.active[job.id]
 
-        self._apply_state(job, active.state)
+        self._apply_state(job, active)
         job.exit_code, job.error = returncode, None
         if active.paused:
             job.status = PAUSED
@@ -735,6 +770,7 @@ class JobManager:
                 job.attempts -= 1  # not a failed try
         elif outcome.ok:
             job.status, job.progress = COMPLETED, 100.0
+            job.stats["saved"] = await asyncio.to_thread(_saved, job)
         elif not outcome.permanent and job.attempts <= len(RETRY_DELAYS):
             job.status, job.error = QUEUED, outcome.error
             job.retry_at = now(RETRY_DELAYS[job.attempts - 1])
@@ -763,7 +799,7 @@ class JobManager:
             try:
                 outcome, returncode = await self._execute(job, active, downloader, ctx)
             finally:
-                await self._mark(job, downloader, ctx)
+                active.done = await self._mark(job, downloader, ctx)
                 if gone := downloader.gone_keys(ctx):
                     active.state.update(files_gone=len(gone))
             stopped = active.paused or active.held or active.user_cancelled or self._stopping
@@ -795,12 +831,20 @@ class JobManager:
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 60)
 
-    async def _mark(self, job: Job, downloader: Downloader, ctx: RunContext) -> None:
-        """Mark the listed files that are downloaded, and those that are gone."""
-        if job.listing and job.listing["state"] == "ready":
-            await self.store.mark_done(job.id, downloader.done_keys(ctx))
-            await self.store.mark_gone(job.id, downloader.gone_keys(ctx))
-            job.listing |= await self.store.item_counts(job.id)
+    async def _mark(self, job: Job, downloader: Downloader, ctx: RunContext) -> set[str]:
+        """Mark the listed files that are downloaded, with their sizes on disk, and those
+        that are gone. Return the keys of the downloaded ones."""
+        if not (job.listing and job.listing["state"] == "ready"):
+            return set()
+        done = downloader.done_keys(ctx)
+        if new := await self.store.mark_done(job.id, done):
+            sizes = downloader.sizes(ctx, new)
+            await self.store.update_items(
+                job.id, {item.idx: {"size": sizes[item.key]} for item in new if item.key in sizes}
+            )
+        await self.store.mark_gone(job.id, downloader.gone_keys(ctx))
+        job.listing |= await self.store.item_counts(job.id)
+        return done
 
     def _list(self, job: Job) -> None:
         """List a job's files in the background, then look up what the listing lacked
@@ -887,6 +931,9 @@ class JobManager:
             for item in items:
                 item.done = item.done or item.key in done
                 item.gone = None if item.done else gone.get(item.key)
+            sizes = await asyncio.to_thread(downloader.sizes, ctx, [i for i in items if i.done])
+            for item in items:
+                item.size = sizes.get(item.key, item.size)  # downloaded: as big as it is
             await self.store.save_items(job_id, items)
             if title := downloader.listing_title(items, ctx):  # e.g. the playlist's
                 await self.store.set_title(job_id, title)
@@ -1022,13 +1069,14 @@ class JobManager:
                 if not state.dirty:
                     continue
                 state.dirty = False
-                self._apply_state(job, state)
                 try:
                     if job.listing and job.listing["state"] == "ready":  # listed files, live
-                        marks = len(downloader.done_keys(ctx)), len(state.gone)
+                        active.done = downloader.done_keys(ctx)
+                        marks = len(active.done), len(state.gone)
                         if marks != marked:
                             marked = marks
-                            await self._mark(job, downloader, ctx)
+                            active.done = await self._mark(job, downloader, ctx)
+                    self._apply_state(job, active)
                     if time.monotonic() - last_save >= SAVE_INTERVAL:
                         last_save = time.monotonic()
                         await self._save(job)
@@ -1070,9 +1118,13 @@ class JobManager:
         return outcome, returncode
 
     @staticmethod
-    def _apply_state(job: Job, state: JobState) -> None:
+    def _apply_state(job: Job, active: _Active) -> None:
+        """Show what the tool says; of a listed job, how far it is with all its files."""
+        state = active.state
         job.title = state.title or job.title
         job.progress = state.progress
         job.stats = dict(state.stats)
         job.files = list(state.files) or job.files
         job.file_count = state.file_count or job.file_count
+        if job.listing and job.listing["state"] == "ready":
+            _overall(job, active.done)

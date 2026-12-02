@@ -38,6 +38,7 @@ _CURL_ERROR = re.compile(r"curl: \((\d+)\) (.*)$")
 # The response headers (-D -): a status line, then "Name: value" lines.
 _STATUS = re.compile(r"HTTP/[\d.]+ (\d{3})")
 _RANGES = re.compile(r"accept-ranges:\s*bytes\b", re.I)
+_PART = re.compile(r"content-range:\s*bytes\s+(\d+)-", re.I)  # where the part sent starts
 # The name a server gives a file, as curl -J takes it: filename= (not filename*=), its last part
 _DISPOSITION = re.compile(
     r"content-disposition:.*?;\s*filename=(?:\"([^\"]*)|'([^']*)|([^;]*))", re.I
@@ -203,25 +204,29 @@ class Curl(Downloader):
         if stream == "out":  # the response headers (-D -)
             if match := _STATUS.match(line):  # each response's: a redirect's, then the file's
                 state.notes["ranges"] = match[1] == "206"  # a part, as asked: it resumes
+                state.notes["offset"] = 0
             elif _RANGES.match(line):
                 state.notes["ranges"] = True
+            elif match := _PART.match(line):  # resumed: the file has what comes before
+                state.notes["offset"] = int(match[1])
             elif match := _DISPOSITION.match(line):  # the first names it
                 served = re.split(r"[/\\]", next(filter(None, match.groups()), ""))[-1]
                 state.notes.setdefault("served", served.strip())
             return True
         if match := _METER.match(line):
-            total = _size(match["total"])
-            done = _size(match["recv"])
+            # Of this transfer, which a resumed download's file adds to: of all of the file.
+            total, done = _size(match["total"]), _size(match["recv"])
+            offset = state.notes.get("offset", 0)
             # The file is coming: its response said whether the server sends a part.
             told = done and "ranges" in state.notes
             if told:
                 state.update(ranges=state.notes.pop("ranges"), partial=self._writing(state, ctx))
             if total:
-                state.set_progress(float(match["pct_recv"]))
+                state.set_progress(100 * (offset + done) / (offset + total))
             state.update(
                 stage="downloading",
-                bytes_done=done,
-                bytes_total=total or None,
+                bytes_done=offset + done,
+                bytes_total=offset + total if total else None,
                 speed=_size(match["speed"]),
                 eta=_seconds(match["t_left"]),
             )

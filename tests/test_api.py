@@ -164,6 +164,8 @@ def test_add_paused_choose_files_and_resume(client, settings):
         "done": 0,
         "gone": 0,
         "size": 600,
+        "done_size": 0,
+        "unsized": 0,
         "looked_up": True,
     }
     items = client.get(f"/api/jobs/{job['id']}/items").json()
@@ -181,11 +183,12 @@ def test_add_paused_choose_files_and_resume(client, settings):
     assert done["status"] == "completed"
     assert done["listing"] | {"state": "ready"} == done["listing"]
     assert (done["listing"]["done"], done["listing"]["selected"]) == (2, 2)
+    assert (done["listing"]["done_size"], done["stats"]["saved"]) == (400, 400)  # a and c
     assert (settings.jobs_dir / job["id"] / "done.txt").read_text().split() == ["a", "c"]
 
     # Downloaded files can't be deselected; choosing the other one re-opens the job.
     res = client.put(f"/api/jobs/{job['id']}/items", json={"selected": [1]})
-    assert res.json()["status"] == "paused"
+    assert (res.json()["status"], res.json()["progress"]) == ("paused", None)  # not done now
     items = client.get(f"/api/jobs/{job['id']}/items").json()
     assert [(i["selected"], i["done"]) for i in items] == [
         (True, True),
@@ -193,7 +196,29 @@ def test_add_paused_choose_files_and_resume(client, settings):
         (True, True),
     ]
     client.post(f"/api/jobs/{job['id']}/resume")
-    assert wait_job(client, job["id"])["listing"]["done"] == 3
+    done = wait_job(client, job["id"])
+    assert (done["listing"]["done"], done["stats"]["saved"]) == (3, 600)  # of all its runs
+
+
+def test_a_job_goes_on_from_what_it_has(client):
+    """Re-opened for another file, a job shows how far it is with all of its chosen files,
+    from the start: not 100% (as it was), nor nothing (as its new run is)."""
+    options = {"files": "a,b,c", "delay": "0.5"}  # 100, 200 and 300 bytes
+    body = {"url": "https://a.b/g", "tool": "dummy", "paused": True, "options": options}
+    job = wait_listed(client, client.post("/api/jobs", json=body).json()[0]["id"])
+    client.put(f"/api/jobs/{job['id']}/items", json={"selected": [0, 2]})
+    client.post(f"/api/jobs/{job['id']}/resume")
+    assert wait_job(client, job["id"], timeout=10)["stats"]["saved"] == 400
+    client.put(f"/api/jobs/{job['id']}/items", json={"selected": [1]})
+    client.post(f"/api/jobs/{job['id']}/resume")
+    for _ in range(100):
+        running = client.get(f"/api/jobs/{job['id']}").json()
+        if running["status"] == "running" and running["progress"] is not None:
+            break
+        time.sleep(0.02)
+    stats = running["stats"]
+    assert (running["progress"], stats["bytes_done"], stats["bytes_total"]) == (66.7, 400, 600)
+    assert wait_job(client, job["id"], timeout=10)["stats"]["saved"] == 600
 
 
 def test_pause_a_running_job(client):

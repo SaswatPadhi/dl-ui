@@ -216,6 +216,11 @@ class Downloader:
         """Keys of the items this job has downloaded (or found on disk) so far."""
         return set()
 
+    def sizes(self, ctx: RunContext, items: list[Item]) -> dict[str, int]:
+        """The sizes on disk of downloaded ``items``, by key (of those found): a listing
+        has only what the site said, if that."""
+        return {}
+
     def gone_keys(self, ctx: RunContext) -> dict[str, str]:
         """Keys of the items whose site no longer has them, with why: they aren't
         downloaded again (until the job is retried by hand)."""
