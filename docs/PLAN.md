@@ -384,6 +384,7 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 - **Settings:** proxy profiles, API tokens, tool versions (folded away), then the theme (auto, light or dark) and signing out. Choices apply as they are made.
   - Each profile: a star (filled for the default; tapping another's makes it the default), in a column of its own, and its badge, then the same tools in every row, so that they line up: downloads at once, test (an arrow that turns while it runs), edit and delete. Its URL (in a fixed-width font) and a test's result follow; on a phone the tools take a line of their own, under the URL.
   - Below them, a form to add or edit one: its name and URL, then its color and icon, with **Test** and **Save** at the end of their line.
+- **Back:** an open dialog has a history entry of its own, so the back button (Android's, or its gesture; iOS's swipe; a browser's) closes it, as its ✕ does, rather than leave dl-ui. Closed otherwise (✕, Save, Esc), it takes its entry away, so back then leaves as ever. Pressed while a dialog opens, it closes once open.
 - **Phones:** iOS zooms into a field with text under 16 px when it's tapped. There, fields use 16 px text, all but the links box (12 px), and the page sets `maximum-scale=1` so that it doesn't zoom (pinching still does).
 - **Sign-in screen:** shown whenever the API answers 401; the event stream reconnects after signing in.
 

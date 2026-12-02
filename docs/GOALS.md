@@ -146,6 +146,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Swiping sideways across a video plays its previews, as hovering does with a mouse; a swipe doesn't choose the file
 - [x] Big pictures: a grid of fewer, larger tiles (one to a row on a phone, two on a desktop)
 - [x] Select all and none as icons, leaving the name filter more room
+- [x] The back button (Android's, or its gesture) closes an open dialog, as its ✕ does, rather than leave dl-ui
 - [x] A clip that couldn't be cut just now (its site didn't answer) is asked for again, less often each time and after the clips asked for before it, while those there loop; before, the first one looped as if it were the only one
 - [x] Pictures kept at 720 px and clips at 480 lines, so that big pictures are sharp: from the previews the tools tell of (the smallest of 720 px or more, else the biggest), with no site's sizes built in; those kept smaller are fetched again
 

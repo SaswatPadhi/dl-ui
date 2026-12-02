@@ -1,4 +1,4 @@
-// Entry point: sign-in, live state over Server-Sent Events, and the theme.
+// Entry point: sign-in, live state over Server-Sent Events, the theme, and the back button.
 
 import "./form.js";
 import "./navbar.js";
@@ -8,6 +8,38 @@ import { emit, state } from "./state.js";
 import { $, api, storage } from "./util.js";
 
 let source = null; // the EventSource, while signed in
+
+// The back button (Android's, or its gesture; a browser's) closes an open dialog, as its ✕
+// does, rather than leave dl-ui: an open dialog has a history entry of its own, which back
+// takes away, and which closing it otherwise (✕, Save, Esc) takes away too.
+const dialogs = new Map(); // those open (true) or opening (false)
+let unwinding = false; // a step back of dl-ui's own, after a dialog closed otherwise
+if (history.state?.dialog) history.replaceState(null, ""); // reloaded with one open
+document.addEventListener("show.bs.modal", (ev) => {
+  if (ev.defaultPrevented) return;
+  dialogs.set(ev.target, false);
+  if (!history.state?.dialog) history.pushState({ dialog: true }, "");
+});
+document.addEventListener("shown.bs.modal", (ev) => dialogs.set(ev.target, true));
+document.addEventListener("hidden.bs.modal", (ev) => {
+  dialogs.delete(ev.target);
+  if (!dialogs.size && history.state?.dialog) {
+    unwinding = true;
+    history.back();
+  }
+});
+window.addEventListener("popstate", () => {
+  if (unwinding) {
+    unwinding = false;
+    if (dialogs.size) history.pushState({ dialog: true }, ""); // one opened meanwhile
+    return;
+  }
+  for (const [el, open] of dialogs) {
+    const hide = () => bootstrap.Modal.getInstance(el)?.hide();
+    if (open) hide();
+    else el.addEventListener("shown.bs.modal", hide, { once: true }); // once it's open
+  }
+});
 
 function setConnected(ok) {
   const dot = $("#conn");
