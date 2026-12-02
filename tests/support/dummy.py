@@ -48,7 +48,7 @@ class Dummy(Downloader):
         OptionSpec("files", "Files", "text", default=""),  # comma-separated names
         OptionSpec("gone", "Gone", "text", default=""),  # files the "site" no longer has
         OptionSpec("look_up", "Look up sizes", "bool", default=False),  # 1000 bytes per letter
-        OptionSpec("thumb", "Picture", "text", default=""),  # the URL of every file's picture
+        OptionSpec("thumb", "Picture", "text", default=""),  # each file's picture: {name} in it
         OptionSpec("list_delay", "Listing takes", "text", default="0", pattern=r"\d+(\.\d+)?"),
     )
 
@@ -92,7 +92,7 @@ class Dummy(Downloader):
                 name,
                 f"{name}.bin",
                 size=None if options["look_up"] else 100 * i,
-                thumb=options["thumb"] or None,
+                thumb=options["thumb"].replace("{name}", name) or None,
             )
             for i, name in enumerate(names, 1)
         ]

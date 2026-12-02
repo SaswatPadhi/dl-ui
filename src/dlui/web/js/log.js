@@ -1,6 +1,6 @@
 // Log viewer modal; refreshes every 2 s while the job is active. Each run of a tool (an attempt,
-// a listing, a lookup) folds away, all but the latest; command lines show their tool, proxy and
-// link in color.
+// a listing, a lookup) folds away, all but the latest; command lines show their tool, proxy,
+// speed limit and link in color.
 
 import { ACTIVE, jobTitle, state } from "./state.js";
 import { $, api, copyText, esc, toast } from "./util.js";
@@ -34,17 +34,18 @@ function when(iso) {
   return day + time;
 }
 
-/** A command line, its tool, proxy and link in color. */
+/** A command line, its tool, proxy, speed limit (every tool's --limit-rate) and link in color. */
 function command(line) {
   const words = line.slice(2).match(/(?:'[^']*'|"[^"]*"|[^\s'"]+)+/g) || [];
-  let after = null; // the flag whose value comes next
+  let after = ""; // the kind of the flag whose value comes next
   return "$ " + words.map((word, i) => {
     const text = esc(word);
+    const flag = /^--(?:geo-verification-|no)?proxy$/.test(word) ? "proxy" : word === "--limit-rate" ? "limit" : "";
     const kind = i === 0 ? "tool"
       : words[i - 1] === "--" ? "url"
-      : /^--(?:geo-verification-|no)?proxy$/.test(word) || word === "proxy=null" ? "proxy"
-      : after === "proxy" ? "proxy" : "";
-    after = /^--(?:geo-verification-|no)?proxy$/.test(word) ? "proxy" : null;
+      : word === "proxy=null" ? "proxy"
+      : flag || after;
+    after = flag;
     if (kind === "tool") { // its name, not where it lives
       const cut = text.lastIndexOf("/") + 1;
       return `${text.slice(0, cut)}<span class="log-tool">${text.slice(cut)}</span>`;

@@ -42,7 +42,7 @@ from dlui.store import (
     new_job_id,
     now,
 )
-from dlui.thumbs import makedirs, thumbnail
+from dlui.thumbs import fetching, makedirs, stop_fetching, thumbnail
 
 log = logging.getLogger(__name__)
 
@@ -101,7 +101,7 @@ def _overall(job: Job, done: set[str]) -> None:
     if not listing.get("selected"):
         return
     on = 0 if done.intersection(stats.get("downloading") or ()) else stats.get("file_bytes") or 0
-    have, total = listing.get("done_size", 0) + on, listing["size"]
+    have, total = listing.get("done_size", 0) + on, listing.get("size", 0)
     if listing.get("unsized") == 0 and total:
         job.progress = round(min(100 * have / total, 100), 1)
         speed = stats.get("speed")
@@ -110,7 +110,8 @@ def _overall(job: Job, done: set[str]) -> None:
     else:
         size = stats.get("file_size")
         part = min(on / size, 1) if size else 0
-        job.progress = round(min(100 * (listing["done"] + part) / listing["selected"], 100), 1)
+        done_part = listing.get("done", 0) + part
+        job.progress = round(min(100 * done_part / listing["selected"], 100), 1)
         stats.update(bytes_done=have or None, bytes_total=None, eta=None)
 
 
@@ -204,6 +205,8 @@ class JobManager:
             side.append(self._space)
         for task in side:
             task.cancel()
+        for kept in fetching():  # pictures, of any job
+            stop_fetching(kept)
         await asyncio.gather(*side, return_exceptions=True)
         self.relay.stop()
         if tasks := [*self._running, *filter(None, [self._dispatcher])]:
@@ -475,17 +478,17 @@ class JobManager:
             try:
                 video = await self._source(job, tool, ctx, item)
                 makedirs(folder, ctx.download_dir)
-            except Exception as exc:  # e.g. the site refused, or no download folder: next time
-                log.info("no video of job %s's file %s for now: %s", job.id, item.idx, exc)
+                if video is None:  # not one, for good
+                    (folder / f"{preview_id(item)}.none").touch()
+                    return None
+                async with self.relay.serving(video, ctx) as url:
+                    if video.duration is None:  # 0: not known (one clip, from its start)
+                        video.duration = await length(url) or 0.0
+                    at = starts(video.duration)
+                    return path if n < len(at) and await cut(url, at[n], path) else None
+            except Exception as exc:  # the site refused, no download folder, no FFmpeg: next time
+                log.info("no clip of job %s's file %s for now: %s", job.id, item.idx, exc)
                 return None
-            if video is None:  # not one, for good
-                (folder / f"{preview_id(item)}.none").touch()
-                return None
-            async with self.relay.serving(video, ctx) as url:
-                if video.duration is None:  # 0: not known (one clip, from its start)
-                    video.duration = await length(url) or 0.0
-                at = starts(video.duration)
-                return path if n < len(at) and await cut(url, at[n], path) else None
 
     async def _source(
         self, job: Job, tool: Downloader, ctx: RunContext, item: Item
@@ -613,7 +616,8 @@ class JobManager:
         for active in self.active.values():
             if active.job.proxy_id == old.id:
                 self._restart(active)
-        for job_id in {*self._listings, *self._naming, *(key[0] for key in self._clips)}:
+        pictures = {folder.parent.name for folder in fetching()}  # e.g. for the file picker
+        for job_id in {*self._listings, *self._naming, *(key[0] for key in self._clips), *pictures}:
             job = await self.store.get_job(job_id)
             if job and job.proxy_id == old.id:
                 listing, naming = job_id in self._listings, job_id in self._naming
@@ -680,9 +684,10 @@ class JobManager:
                 log.warning("couldn't move %s to %s: %s", old, new, exc)
 
     async def _forget(self, job_id: str) -> None:
-        """Delete a removed job's log, scratch directory, and its files' pictures and clips
-        (never its files)."""
-        self._stop_clips(job_id)
+        """Stop what a removed job had under way, and delete its log, scratch directory, and
+        its files' pictures and clips (never its files)."""
+        self._stop_listing(job_id)  # its listing, lookup, pictures and clips
+        self._stop_naming(job_id)
         self.positions.pop(job_id, None)
         self.bus.publish("job_removed", {"id": job_id})
         await asyncio.to_thread(self._delete, job_id)  # (thousands of pictures, on a NAS)
@@ -1014,7 +1019,9 @@ class JobManager:
         self._stop_clips(job_id)
 
     def _stop_clips(self, job_id: str) -> None:
-        """Stop cutting a job's clips, and forget where its videos are (found its old way)."""
+        """Stop fetching a job's pictures and cutting its clips, and forget where its videos
+        are (found its old way): its route changed, say, or it's gone."""
+        stop_fetching(self._previews_dir(job_id) / "thumbs")
         for key in [key for key in self._clips if key[0] == job_id]:
             self._clips[key].cancel()
         for key in [key for key in self._sources if key[0] == job_id]:
@@ -1059,6 +1066,8 @@ class JobManager:
                     await self._clip(job, downloader, ctx, item, 0)
         except JobError:  # the job is gone, or its proxy: when it's paused again
             pass
+        except Exception:  # the sizes are still looked up
+            log.exception("fetching pictures and clips of job %s failed", job_id)
         finally:
             self._prefetching.discard(job_id)
 

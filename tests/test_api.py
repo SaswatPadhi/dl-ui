@@ -223,6 +223,19 @@ def test_a_job_goes_on_from_what_it_has(client):
     assert wait_job(client, job["id"], timeout=10)["stats"]["saved"] == 600
 
 
+def test_files_downloaded_by_an_older_dl_ui_count_as_big_as_they_are(client, monkeypatch):
+    """dl-ui 1.3 didn't keep the sizes of the files it downloaded: re-opened, a job measures
+    them on disk, so that it says how much all of its files take."""
+    monkeypatch.setattr(Dummy, "sizes", lambda self, ctx, items: {i.key: 1000 for i in items})
+    body = {"url": "https://a.b/o", "tool": "dummy", "paused": True, "options": {"files": "a,b"}}
+    job = wait_listed(client, client.post("/api/jobs", json=body).json()[0]["id"])
+    db = client.app.state.services.store.db
+    sql = "UPDATE items SET done = 1, size = NULL WHERE job_id = ? AND key = 'a'"  # as 1.3 left it
+    client.portal.call(db.execute, sql, (job["id"],))
+    client.post(f"/api/jobs/{job['id']}/resume")
+    assert wait_job(client, job["id"], timeout=10)["stats"]["saved"] == 2000
+
+
 def test_pause_a_running_job(client):
     options = {"files": "a,b,c,d,e,f,g,h", "delay": "0.3"}
     job = client.post(
@@ -467,6 +480,55 @@ def test_pictures_only_ever_come_from_the_web_and_whole(client, file_server, tmp
     settings = client.app.state.services.settings
     assert not (settings.jobs_dir / slow["id"]).exists()
     assert not (settings.previews_dir / slow["id"]).exists()
+
+
+def test_a_jobs_pictures_stop_with_it(client, file_server):
+    """Fetched ahead of time, a job's pictures wait their turn: removed, or cleared with
+    others, the job fetches no more of them, and leaves nothing behind."""
+    client.post("/api/queue/pause")  # the jobs are paused before they could run and finish
+    names = ",".join(f"f{n}" for n in range(12))
+    slow = file_server.url("/pics/red/{name}.png?delay=0.5")  # each file's own
+    jobs = [add(client, f"https://a.b/{n}", files=names, thumb=slow) for n in range(2)]
+    for job in jobs:
+        client.post(f"/api/jobs/{job['id']}/pause")
+    for job in jobs:
+        wait_listed(client, job["id"], looked_up=False)
+    time.sleep(0.2)  # four on the way, the others waiting
+    client.post(f"/api/jobs/{jobs[1]['id']}/cancel")
+    assert client.delete(f"/api/jobs/{jobs[0]['id']}").status_code == 204
+    assert client.post("/api/jobs/clear").json()["removed"] == [jobs[1]["id"]]
+    time.sleep(3.5)  # time enough for all 24, four at a time
+    fetched = [path for _, path, _ in file_server.requests if path.startswith("/pics/")]
+    assert len(fetched) <= 2 * queue.MAX_THUMBNAILS, fetched  # those on the way, at most
+    settings = client.app.state.services.settings
+    for job in jobs:
+        assert not (settings.previews_dir / job["id"]).exists()
+    assert not settings.previews_dir.exists()
+
+
+def test_clips_that_cant_be_cut_keep_out_of_the_way(client, monkeypatch):
+    """A clip that can't be cut (here, there's no FFmpeg) is none, for now: its file has no
+    preview, and the job's sizes are looked up all the same."""
+
+    async def source(self, item, options, ctx, run):
+        return previews.Media("http://127.0.0.1:9/v.mp4", duration=30.0)
+
+    async def no_ffmpeg(*_: object) -> bool:
+        raise FileNotFoundError(2, "No such file or directory", "ffmpeg")
+
+    monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
+    monkeypatch.setattr(Dummy, "preview_source", source)
+    monkeypatch.setattr(queue, "cut", no_ffmpeg)
+    client.post("/api/queue/pause")
+    job = add(client, files="a,b", look_up=True)
+    client.post(f"/api/jobs/{job['id']}/pause")
+    for _ in range(100):  # listed, then sizes found, after the clips were tried
+        if (client.get(f"/api/jobs/{job['id']}").json()["listing"] or {}).get("looked_up"):
+            break
+        time.sleep(0.05)
+    sizes = [i["size"] for i in client.get(f"/api/jobs/{job['id']}/items").json()]
+    assert sizes == [1000, 1000]
+    assert client.get(f"/api/jobs/{job['id']}/items/0/preview/0").status_code == 404
 
 
 def test_cancel_queued_and_running(client):

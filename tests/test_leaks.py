@@ -26,6 +26,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from dlui import previews
+from dlui.queue import MAX_THUMBNAILS
 from tests.conftest import wait_job, wait_listed
 from tests.support.dummy import routes
 from tests.support.servers import HttpProxy, LiveServer, Socks5Proxy
@@ -225,6 +226,27 @@ def test_profile_ids_never_stand_for_something_else(client):
 def site(file_server: Any, host: str) -> str:
     """The file server: reached directly, or as ``host`` through a proxy."""
     return f"http://{host}:{file_server.port}" if host == "127.0.0.1" else f"http://{host}"
+
+
+@pytest.mark.integration
+def test_pictures_waiting_their_turn_move_with_their_profile(client, file_server, proxies):
+    """Fetched ahead of time, pictures wait their turn. When their profile moves, none of
+    them goes the old way any more (but those already on it): they come the new way."""
+    a, b = proxies
+    alpha = add_proxy(client, "Alpha", a.url())
+    client.post("/api/queue/pause")
+    names = ",".join(f"f{n}" for n in range(12))
+    slow = f"{site(file_server, 'a.test')}/pics/red/{{name}}.png?delay=0.5"
+    job = dummy(client, "pics", alpha, True, files=names, thumb=slow)
+    wait_listed(client, job["id"], looked_up=False)
+    time.sleep(0.2)  # four on the way, the others waiting
+    before = len(a.connections)
+    res = client.put(f"/api/proxies/{alpha}", json={"name": "Alpha", "url": b.url()})
+    assert res.status_code == 200
+    eventually(lambda: len(b.connections) >= 12 - MAX_THUMBNAILS)  # the rest, the new way
+    time.sleep(1)
+    assert len(a.connections) - before <= MAX_THUMBNAILS  # (any just setting out)
+    assert through(b) == {("domain", "a.test")}
 
 
 @pytest.mark.integration

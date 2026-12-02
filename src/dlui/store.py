@@ -245,10 +245,12 @@ class Store:
         )
 
     async def mark_done(self, job_id: str, keys: set[str]) -> list[Item]:
-        """Mark the items of ``keys`` downloaded; return those that weren't yet."""
+        """Mark the items of ``keys`` downloaded; return those that weren't yet, and those
+        downloaded without a size known (by dl-ui 1.3 or older), to be measured."""
         marks = ", ".join("?" * len(keys))  # SQLite takes an empty list too
         return await self._items(
-            f"UPDATE items SET done = 1 WHERE job_id = ? AND key IN ({marks}) AND NOT done"
+            f"UPDATE items SET done = 1 WHERE job_id = ?"
+            f" AND (key IN ({marks}) AND NOT done OR done AND size IS NULL)"
             f" RETURNING {_ITEM_COLUMNS}",
             (job_id, *keys),
         )

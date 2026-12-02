@@ -128,11 +128,13 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Resting the mouse on a video plays short clips from across it, one after another; the first files' first clips are cut as they're listed
 - [x] Previews keep to the job's profile: FFmpeg only reads from a local relay that fetches through it
 - [x] Pictures and clips kept with the downloads, in a hidden `.dl-ui` folder (those kept in `/config` move there), and deleted with their job
+- [x] Pictures waiting their turn stop with their job, and follow a profile that moves; clips that can't be cut never hold up the size lookup
 
 ### M13 · Quieter cards
 - [x] No "waiting" on a card: its icon says so, as a paused job's does
 - [x] A listing that failed grays out the files button, which says why (hovered, or tapped on a phone), instead of a warning on the card
 - [x] The file picker shows how far a file is with a ring where ⚡ would be, so that its name stays in line with the others
+- [x] The log shows a command's speed limit in color, as its tool, proxy and link
 
 ## Ideas
 

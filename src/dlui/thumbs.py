@@ -63,7 +63,25 @@ async def thumbnail(
     if not (task := _fetching.get(path)):
         task = _fetching[path] = asyncio.create_task(_keep(url, ctx, path, slots))
         task.add_done_callback(lambda _: _fetching.pop(path, None))
-    return path if await asyncio.shield(task) else None  # kept on for later, if this goes
+    try:
+        return path if await asyncio.shield(task) else None  # kept on for later, if this goes
+    except asyncio.CancelledError:
+        if (me := asyncio.current_task()) and me.cancelling():
+            raise
+        return None  # stopped: its job is gone, say, or goes another way now
+
+
+def fetching() -> set[Path]:
+    """The folders that pictures are being fetched for (or wait their turn)."""
+    return {path.parent for path in _fetching}
+
+
+def stop_fetching(folder: Path) -> None:
+    """Stop fetching the pictures to be kept in ``folder``: those under way, and those
+    waiting their turn (fetched ahead of time, there may be hundreds)."""
+    for path, task in list(_fetching.items()):
+        if path.parent == folder:
+            task.cancel()
 
 
 async def _keep(url: str, ctx: RunContext, path: Path, slots: asyncio.Semaphore | None) -> bool:
@@ -103,8 +121,9 @@ async def _fetch(url: str, ctx: RunContext, path: Path) -> bool:
             raise OSError(f"got {kind or 'something'} instead of a picture")
         return False
     finally:
-        if proc.returncode is None:
+        if proc.returncode is None:  # stopped
             proc.kill()
+            await proc.wait()
         download.unlink(missing_ok=True)
 
 
