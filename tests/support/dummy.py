@@ -50,6 +50,7 @@ class Dummy(Downloader):
         OptionSpec("look_up", "Look up sizes", "bool", default=False),  # 1000 bytes per letter
         OptionSpec("thumb", "Picture", "text", default=""),  # each file's picture: {name} in it
         OptionSpec("list_delay", "Listing takes", "text", default="0", pattern=r"\d+(\.\d+)?"),
+        OptionSpec("look_delay", "Lookup takes", "text", default=""),  # a file; empty: Delay
     )
 
     def build_command(self, url: str, options: dict[str, Any], ctx: RunContext) -> list[str]:
@@ -105,7 +106,8 @@ class Dummy(Downloader):
         note_route(ctx, "look up")
         script = "import sys, time\nfor i, key in enumerate(sys.argv[2:]):\n"
         script += "    time.sleep(float(sys.argv[1]))\n    print(i, 1000 * len(key), flush=True)"
-        argv = [sys.executable, "-c", script, options["delay"], *(item.key for item in items)]
+        delay = options["look_delay"] or options["delay"]
+        argv = [sys.executable, "-c", script, delay, *(item.key for item in items)]
 
         def read(line: str) -> tuple[Item, dict[str, Any]]:
             i, size = map(int, line.split())

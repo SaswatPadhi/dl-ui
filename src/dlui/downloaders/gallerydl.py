@@ -257,7 +257,7 @@ class GalleryDl(Downloader):
         lines = path.read_text("utf-8", "replace").split("\n") if path.is_file() else []
         return set(lines) - {""}
 
-    def sizes(self, ctx: RunContext, items: list[Item]) -> dict[str, int]:
+    def paths(self, ctx: RunContext, items: list[Item]) -> dict[str, str]:
         found = {}
         for item in items:
             stem = str(ctx.download_dir / item.key)
@@ -265,8 +265,8 @@ class GalleryDl(Downloader):
             if not os.path.isfile(path):  # saved with another, as its content showed
                 saved = glob.glob(f"{glob.escape(stem)}.*")
                 path = next((p for p in saved if not p.endswith(".part")), "")
-            with contextlib.suppress(OSError):
-                found[item.key] = os.path.getsize(path)
+            if path:
+                found[item.key] = path
         return found
 
     def previews(self, item: Item) -> bool:

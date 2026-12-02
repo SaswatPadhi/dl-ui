@@ -226,10 +226,20 @@ class Downloader:
         """Keys of the items this job has downloaded (or found on disk) so far."""
         return set()
 
+    def paths(self, ctx: RunContext, items: list[Item]) -> dict[str, str]:
+        """Where downloaded ``items`` are on disk, by key (of those found)."""
+        return {}
+
     def sizes(self, ctx: RunContext, items: list[Item]) -> dict[str, int]:
         """The sizes on disk of downloaded ``items``, by key (of those found): a listing
         has only what the site said, if that."""
-        return {}
+        found = {}
+        for key, path in self.paths(ctx, items).items():
+            try:
+                found[key] = os.path.getsize(path)
+            except OSError:
+                continue
+        return found
 
     def previews(self, item: Item) -> bool:
         """Whether a listed file may be a video, which clips of can preview."""

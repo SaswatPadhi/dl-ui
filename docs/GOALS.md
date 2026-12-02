@@ -155,6 +155,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] The ▾ close beside the grid's icon, in the same box; the menu just numbers, with no heading
 - [x] The queue's counts and free space on one line wherever they fit, phones too; on two only where they don't, without jumping between downloads
 - [x] A running job's files and sizes are found before a paused job's, and its sizes go on being looked up as it runs
+- [x] A downloaded video's previews are cut from the file itself, with nothing fetched
 
 ## Ideas
 

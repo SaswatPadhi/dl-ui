@@ -472,6 +472,31 @@ def test_previews_of_a_gallerys_video(client, settings, file_server, tmp_path):
         assert ("domain", FAKE_HOST, 80) in proxy.connections
 
 
+@pytest.mark.parametrize("tool", ["gallerydl", "ytdlp"])
+def test_a_downloaded_videos_clips_are_cut_from_the_file(client, settings, file_server, tool):
+    """Once a video is downloaded, its clips are cut from the file: nothing is fetched."""
+    config = settings.config_dir / "gallery-dl" / "config.json"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(json.dumps({"extractor": {"generic": {"enabled": True}}}))
+    with Socks5Proxy(ports={80: file_server.port}) as proxy:
+        page = "gallery.html?video=1" if tool == "gallerydl" else "feed.xml?video=1"
+        url, proxy_id = f"http://{FAKE_HOST}/{page}", add_proxy(client, proxy)
+        job = wait_listed(client, queue(client, url, tool, proxy=proxy_id, paused=True)["id"])
+        items = f"/api/jobs/{job['id']}/items"
+        video = next(item for item in client.get(items).json() if item["preview"])
+        client.put(items, json={"selected": [video["idx"]]})
+        client.post(f"/api/jobs/{job['id']}/resume")
+        assert wait_job(client, job["id"], timeout=60)["status"] == "completed"
+        for clip in (settings.previews_dir / job["id"]).glob("previews/*"):
+            clip.unlink()  # any cut ahead of time: cut again now
+        sent = len(file_server.requests)
+        clips = [client.get(f"{items}/{video['idx']}/preview/{n}") for n in range(4)]
+        log = client.get(f"/api/jobs/{job['id']}/log").text
+        assert [res.status_code for res in clips] == [200] * 4, log
+        assert len({res.content for res in clips}) == 4  # from across it
+        assert file_server.requests[sent:] == []
+
+
 async def test_a_clip_from_past_a_videos_end_is_none(file_server, tmp_path):
     """A video can be shorter than its site says: past its end, there's no clip."""
     url = file_server.url("/videos/short.mp4?seconds=4")

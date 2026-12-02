@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import re
@@ -341,12 +340,11 @@ class YtDlp(Downloader):
     def done_keys(self, ctx: RunContext) -> set[str]:
         return {key for line in _lines(ctx) for key in line[:2]}
 
-    def sizes(self, ctx: RunContext, items: list[Item]) -> dict[str, int]:
+    def paths(self, ctx: RunContext, items: list[Item]) -> dict[str, str]:
         keys, found = {item.key for item in items}, {}
         for *ids, path in _lines(ctx):
-            if ours := keys.intersection(ids):
-                with contextlib.suppress(OSError):
-                    found |= dict.fromkeys(ours, os.path.getsize(path))
+            if (ours := keys.intersection(ids)) and os.path.isfile(path):
+                found |= dict.fromkeys(ours, path)
         return found
 
     def previews(self, item: Item) -> bool:

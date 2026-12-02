@@ -1,11 +1,12 @@
 """Previews of listed videos: short clips from across each, which the file picker plays
 one after another while the pointer rests on the video's picture.
 
-FFmpeg cuts them, small, from the video as the job's tool finds it. FFmpeg goes through
-``http://`` proxies only, so it fetches nothing itself: it reads the video from a relay on
-127.0.0.1, which fetches each part FFmpeg asks for with curl, through the job's proxy
-profile. FFmpeg may only speak HTTP (to the relay) and read plain video files, not
-playlists or anything else that points elsewhere.
+FFmpeg cuts them, small, from the video as the job's tool finds it, or from the file itself
+once it's downloaded. FFmpeg goes through ``http://`` proxies only, so it fetches nothing
+itself: it reads the video from a relay on 127.0.0.1, which fetches each part FFmpeg asks
+for with curl, through the job's proxy profile. FFmpeg may only speak HTTP (to the relay),
+or read the downloaded file, and only plain video files, not playlists or anything else
+that points elsewhere.
 """
 
 from __future__ import annotations
@@ -35,10 +36,11 @@ SHORT = 12  # seconds: a shorter video (or one of unknown length) has one clip, 
 HEIGHT = 480  # pixels, at most: sharp in the file picker's big pictures
 FIRST = 24  # the files shown first in each order get their pictures and first clips early
 _TIMEOUT = 90  # seconds for a clip
-# FFmpeg speaks only HTTP (to the relay), and reads only plain video files: nothing that
-# points elsewhere, such as a playlist.
-_ONLY = ["-protocol_whitelist", "http,tcp"]
-_ONLY += ["-format_whitelist", "mov,matroska,webm,avi,flv,mpegts,asf,ogg"]
+# FFmpeg speaks only HTTP (to the relay), or reads a downloaded file (file:…), and reads only
+# plain video files: nothing that points elsewhere, such as a playlist.
+_FORMATS = ["-format_whitelist", "mov,matroska,webm,avi,flv,mpegts,asf,ogg"]
+_ONLY = ["-protocol_whitelist", "http,tcp", *_FORMATS]
+_HERE = ["-protocol_whitelist", "file", *_FORMATS]
 _RANGE = re.compile(r"^range:\s*bytes=(\d+)-(\d*)\s*$", re.I | re.M)
 _TOTAL = re.compile(r"^content-range:\s*bytes\s+\d+-\d+/(\d+)", re.I | re.M)
 
@@ -203,11 +205,16 @@ async def _run(name: str, *args: str) -> tuple[int | None, str]:
     return proc.returncode, (err if proc.returncode else out).decode(errors="replace").strip()
 
 
+def _only(url: str) -> list[str]:
+    """What FFmpeg may read: a downloaded file (``file:…``), or else the relay."""
+    return _HERE if url.startswith("file:") else _ONLY
+
+
 async def length(url: str) -> float | None:
-    """How long the video at ``url`` (the relay's) is; None if it doesn't say (a webm
-    streamed out, say). Raises OSError if ffprobe couldn't read it (its site refused, say),
-    which may be for now only."""
-    args = ["-v", "error", *_ONLY, "-show_entries", "format=duration", "-of", "csv=p=0", url]
+    """How long the video at ``url`` (the relay's, or a downloaded file's) is; None if it
+    doesn't say (a webm streamed out, say). Raises OSError if ffprobe couldn't read it (its
+    site refused, say), which may be for now only."""
+    args = ["-v", "error", *_only(url), "-show_entries", "format=duration", "-of", "csv=p=0", url]
     code, out = await _run("ffprobe", *args)
     if code != 0:
         raise OSError(f"ffprobe couldn't read the video: {out}")
@@ -218,12 +225,12 @@ async def length(url: str) -> float | None:
 
 
 async def cut(url: str, start: float, path: Path) -> bool:
-    """Cut a clip of the video at ``url`` (the relay's) from ``start`` seconds into
-    ``path``: its picture only, at most HEIGHT high, in H.264, which every browser plays.
-    False if there's none (from past its end). Raises OSError if FFmpeg couldn't (its site
-    refused, say), which may be for now only."""
+    """Cut a clip of the video at ``url`` (the relay's, or a downloaded file's) from ``start``
+    seconds into ``path``: its picture only, at most HEIGHT high, in H.264, which every
+    browser plays. False if there's none (from past its end). Raises OSError if FFmpeg
+    couldn't (its site refused, say), which may be for now only."""
     part = path.with_name(f"{path.stem}-{secrets.token_hex(4)}.part")
-    args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", *_ONLY]
+    args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", *_only(url)]
     args += ["-ss", f"{start:.2f}", "-i", url, "-t", str(CLIP), "-map", "0:v:0", "-an", "-sn"]
     args += ["-vf", f"scale=-2:min({HEIGHT}\\,ih)", "-c:v", "libx264", "-preset", "veryfast"]
     args += ["-crf", "30", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4"]

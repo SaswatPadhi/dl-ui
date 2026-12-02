@@ -175,6 +175,14 @@ def _saved(job: Job) -> int:
     return total
 
 
+def _downloaded(tool: Downloader, ctx: RunContext, item: Item) -> Path | None:
+    """Where a downloaded file is, if it's still there, in the download folder."""
+    found = tool.paths(ctx, [item]).get(item.key)
+    path = Path(found).resolve() if found else None
+    inside = path and path.is_relative_to(ctx.download_dir.resolve())
+    return path if inside and path.is_file() else None
+
+
 def _track(tasks: dict[str, asyncio.Task], job_id: str, work: Coroutine[Any, Any, None]) -> None:
     """Run ``work`` in the background as ``tasks[job_id]``, until it ends."""
     task = tasks[job_id] = asyncio.create_task(work)
@@ -554,6 +562,10 @@ class JobManager:
         path = folder / f"{preview_id(item)}-{n}.mp4"
         async with slots or contextlib.nullcontext():
             try:
+                if here := item.done and await asyncio.to_thread(_downloaded, tool, ctx, item):
+                    makedirs(folder, ctx.download_dir)  # downloaded: cut from the file, not fetched
+                    at = starts(item.duration or await length(f"file:{here}") or 0.0)
+                    return path if n < len(at) and await cut(f"file:{here}", at[n], path) else None
                 video = await self._source(job, tool, ctx, item)
                 makedirs(folder, ctx.download_dir)
                 if video is None:  # not one, for good

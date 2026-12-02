@@ -371,27 +371,22 @@ def test_sizes_are_looked_up_after_listing(client):
 
 def test_a_running_jobs_sizes_are_still_looked_up(client):
     """A job resumed while its sizes are looked up goes on looking them up as it runs (its
-    sizes, as its files, come before paused jobs'), until all its files are there."""
-    body = {"files": "a,b,c,d,e,f", "look_up": True, "delay": "0.4"}
+    sizes, as its files, come before paused jobs')."""
+    body = {"files": "a,b,c,d", "look_up": True, "delay": "1", "look_delay": "0.1"}
     job = client.post(
         "/api/jobs", json={"url": "https://a.b/r", "tool": "dummy", "paused": True, "options": body}
     ).json()[0]
-    for _ in range(100):  # listed; sizes still being looked up
-        listing = client.get(f"/api/jobs/{job['id']}").json()["listing"]
-        if listing["state"] == "ready":
-            break
-        time.sleep(0.05)
+    wait_listed(client, job["id"], looked_up=False)  # sizes still being looked up
     client.post(f"/api/jobs/{job['id']}/resume")
-    seen = set()
     for _ in range(200):
         now = client.get(f"/api/jobs/{job['id']}").json()
-        seen.add((now["status"], bool(now["listing"].get("looking_up"))))
-        if now["status"] == "completed":
-            break
+        if now["status"] == "running" and now["listing"].get("looked_up"):
+            break  # all found as it runs
         time.sleep(0.02)
-    assert ("running", True) in seen  # not stopped as it started
+    else:
+        raise AssertionError(f"its sizes weren't all found as it ran: {now}")
     sizes = [i["size"] for i in client.get(f"/api/jobs/{job['id']}/items").json()]
-    assert sizes[0] == 1000  # found as it ran
+    assert sizes[1:] == [1000] * 3  # (the first may be downloaded already: its size on disk)
 
 
 def test_a_finished_jobs_lookup_stops(client):
