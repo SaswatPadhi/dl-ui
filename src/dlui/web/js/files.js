@@ -1,8 +1,8 @@
 // Choosing which files of a job to download: its listed files as a list or as a grid
 // of pictures, in any order. Files already downloaded, the one a running job is on (with
-// a bar of how far it is), and those the site no longer has can't be changed, and the
-// downloaded and unavailable ones can be hidden; a running job can get a file next. The
-// title copies the job's link.
+// a ring of how far it is), and those the site no longer has can't be changed, and the
+// downloaded and unavailable ones can be hidden; a running job can get a file next (⚡,
+// where the ring would be). The title copies the job's link.
 
 import { jobTitle, on, state } from "./state.js";
 import { $, api, bytes, copyText, day, duration, esc, storage, toast } from "./util.js";
@@ -248,25 +248,30 @@ function progressOf(it) {
   return size && s.file_bytes != null ? Math.min(s.file_bytes / size, 1) : null;
 }
 
-/** The bar of a file being downloaded: how far it is, or stripes while that isn't known. */
-function bar(it) {
+const ROUND = 2 * Math.PI * 8; // the ring's length (its radius: 8 of 20)
+/** How much of the ring is left out: none of it, of a file downloaded; three quarters while spinning. */
+const gap = (p) => (ROUND * (1 - (p ?? 0.25))).toFixed(2);
+const percent = (p) => (p == null ? "Downloading" : `${Math.floor(100 * p)}%`);
+
+/** How far a file being downloaded is, as a ring where its ⚡ would be: spinning while that isn't known. */
+function ring(it) {
   const p = progressOf(it);
-  return p == null
-    ? '<span class="progress file-progress"><span class="progress-bar progress-bar-striped progress-bar-animated w-100"></span></span>'
-    : `<span class="progress file-progress" title="${Math.floor(100 * p)}%"><span class="progress-bar" style="width:${(100 * p).toFixed(1)}%"></span></span>`;
+  return `<span class="now ring${p == null ? " spinning" : ""}" role="img" title="${percent(p)}" aria-label="${percent(p)}">
+    <svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8"/><circle cx="10" cy="10" r="8" style="stroke-dashoffset: ${gap(p)}"/></svg></span>`;
 }
 
-/** Move the bars of the files being downloaded along, in place. */
+/** Move the rings of the files being downloaded along, in place (sliding, as a bar would). */
 function tick() {
   for (const it of items.filter(busy)) {
-    const el = list.querySelector(`[data-idx="${it.idx}"] .file-progress`);
+    const el = list.querySelector(`[data-idx="${it.idx}"] .ring`);
     if (!el) continue;
     const p = progressOf(it);
-    if ((p == null) !== el.firstElementChild.classList.contains("progress-bar-striped")) {
-      el.outerHTML = bar(it); // known now, or no longer
+    if ((p == null) !== el.classList.contains("spinning")) {
+      el.outerHTML = ring(it); // known now, or no longer
     } else if (p != null) {
-      el.firstElementChild.style.width = `${(100 * p).toFixed(1)}%`;
-      el.title = `${Math.floor(100 * p)}%`;
+      el.querySelector("circle:last-child").style.strokeDashoffset = gap(p);
+      el.title = percent(p);
+      el.setAttribute("aria-label", percent(p));
     }
   }
 }
@@ -286,7 +291,7 @@ function draw(it) {
       <span class="pic">${src
         ? `<img ${loaded.has(src) ? "src" : "data-src"}="${src}" alt="">`
         : `<i class="bi ${it.duration || it.preview ? "bi-film" : "bi-file-earmark"}"></i>`}</span>
-      ${box()}${next}${now ? bar(it) : ""}
+      ${box()}${now ? ring(it) : next}
       <span class="name text-truncate">${esc(it.name)}</span>
       <span class="meta text-body-secondary text-truncate">${meta(it)}</span>
     </label>`;
@@ -295,13 +300,12 @@ function draw(it) {
       ${box("mt-1 flex-shrink-0")}
       <span class="min-w-0 flex-grow-1">
         <span class="d-block text-truncate" title="${esc(it.name)}">${esc(it.name)}</span>
-        <span class="d-flex align-items-center gap-2 meta text-body-secondary"><span>${meta(it)}</span>${now ? bar(it) : ""}</span>
-      </span>${next}
+        <span class="d-block meta text-body-secondary">${meta(it)}</span>
+      </span>${now ? ring(it) : next}
     </label>`;
 }
 
-/** "4:12 · 12.3 MB · Nov 2, 2026 · downloaded"; tiles leave out the date. A file being
- * downloaded has a bar after it instead. */
+/** "4:12 · 12.3 MB · Nov 2, 2026 · downloaded"; tiles leave out the date. */
 function meta(it) {
   const grid = view === "grid";
   const parts = [duration(it.duration), bytes(it.size), grid ? "" : day(it.date)].filter(Boolean).map(esc);

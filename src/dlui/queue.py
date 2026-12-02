@@ -42,7 +42,7 @@ from dlui.store import (
     new_job_id,
     now,
 )
-from dlui.thumbs import thumbnail
+from dlui.thumbs import makedirs, thumbnail
 
 log = logging.getLogger(__name__)
 
@@ -169,6 +169,7 @@ class JobManager:
     async def start(self) -> None:
         self.positions = {job.id: job.position for job in await self.store.list_jobs()}
         await self._remove_orphans()
+        await asyncio.to_thread(self._move_kept)
         if requeued := await self.store.requeue_interrupted():
             log.info("re-queued %d interrupted job(s)", requeued)
         for job in await self.store.list_jobs():  # added before sites were kept
@@ -427,7 +428,8 @@ class JobManager:
         if not item or not item.thumb:
             raise JobError("No picture of this file", 404)
         _, ctx = await self._context(job)
-        if not (path := await thumbnail(item.thumb, ctx, self._thumb_slots)):
+        folder = self._previews_dir(job_id) / "thumbs"
+        if not (path := await thumbnail(item.thumb, ctx, folder, self._thumb_slots)):
             raise JobError("Couldn't get a picture of this file", 404)
         return path
 
@@ -447,9 +449,9 @@ class JobManager:
     async def _clip(
         self, job: Job, tool: Downloader, ctx: RunContext, item: Item, n: int
     ) -> Path | None:
-        """A video's clip ``n``, kept in the job's directory; None if there is none (no
-        video, or no such clip), for now (its site didn't answer) or for good."""
-        folder = ctx.job_dir / "previews"
+        """A video's clip ``n``, kept with the downloads; None if there is none (no video, or
+        no such clip), for now (its site didn't answer) or for good."""
+        folder = self._previews_dir(job.id) / "previews"
         path, none = folder / f"{preview_id(item)}-{n}.mp4", folder / f"{preview_id(item)}.none"
         if path.exists() or none.exists():
             return path if path.exists() else None
@@ -467,15 +469,15 @@ class JobManager:
     async def _cut(
         self, job: Job, tool: Downloader, ctx: RunContext, item: Item, n: int
     ) -> Path | None:
-        folder = ctx.job_dir / "previews"
+        folder = self._previews_dir(job.id) / "previews"
         path = folder / f"{preview_id(item)}-{n}.mp4"
         async with self._clip_slots:
             try:
                 video = await self._source(job, tool, ctx, item)
-            except Exception as exc:  # e.g. the site refused: maybe next time
+                makedirs(folder, ctx.download_dir)
+            except Exception as exc:  # e.g. the site refused, or no download folder: next time
                 log.info("no video of job %s's file %s for now: %s", job.id, item.idx, exc)
                 return None
-            folder.mkdir(exist_ok=True)
             if video is None:  # not one, for good
                 (folder / f"{preview_id(item)}.none").touch()
                 return None
@@ -633,12 +635,12 @@ class JobManager:
         self._stop_listing(job_id)
         if not await self.store.delete_job(job_id):
             raise JobError("No such job", 404)
-        self._forget(job_id)
+        await self._forget(job_id)
 
     async def clear(self) -> list[str]:
         removed = await self.store.delete_finished()
         for job_id in removed:
-            self._forget(job_id)
+            await self._forget(job_id)
         return removed
 
     async def sort(self) -> dict[str, int]:
@@ -652,21 +654,46 @@ class JobManager:
         return order
 
     async def _remove_orphans(self) -> None:
-        """Delete logs and scratch dirs left behind by jobs that no longer exist."""
+        """Delete logs, scratch dirs, pictures and clips left behind by jobs that no longer
+        exist."""
         known = {job.id for job in await self.store.list_jobs()}
         found = {f.stem for f in self.settings.logs_dir.glob("*.log")}
         found |= {d.name for d in self.settings.jobs_dir.iterdir() if d.is_dir()}
+        with contextlib.suppress(OSError):  # none kept yet, or no download folder
+            found |= {d.name for d in self.settings.previews_dir.iterdir() if d.is_dir()}
         for job_id in found - known:
-            self._forget(job_id)
+            await self._forget(job_id)
 
-    def _forget(self, job_id: str) -> None:
-        """Delete a removed job's log and scratch directory (never its files)."""
+    def _move_kept(self) -> None:
+        """Move the pictures and clips that an older dl-ui kept in /config to the downloads,
+        where they're kept now, rather than fetch them again; if it can't, it tries next time."""
+        jobs = self.settings.jobs_dir
+        for old in (*jobs.glob("*/thumbs"), *jobs.glob("*/previews")):
+            new = self._previews_dir(old.parent.name) / old.name
+            try:
+                makedirs(new, self.settings.download_dir)
+                for file in old.iterdir():
+                    if file.suffix in (".webp", ".mp4", ".none") and not (new / file.name).exists():
+                        shutil.move(file, new / file.name)
+                shutil.rmtree(old)  # and what's left of any cut short
+            except OSError as exc:  # e.g. the download folder is missing
+                log.warning("couldn't move %s to %s: %s", old, new, exc)
+
+    async def _forget(self, job_id: str) -> None:
+        """Delete a removed job's log, scratch directory, and its files' pictures and clips
+        (never its files)."""
         self._stop_clips(job_id)
+        self.positions.pop(job_id, None)
+        self.bus.publish("job_removed", {"id": job_id})
+        await asyncio.to_thread(self._delete, job_id)  # (thousands of pictures, on a NAS)
+
+    def _delete(self, job_id: str) -> None:
         with contextlib.suppress(OSError):
             (self.settings.logs_dir / f"{job_id}.log").unlink()
         shutil.rmtree(self.settings.jobs_dir / job_id, ignore_errors=True)
-        self.positions.pop(job_id, None)
-        self.bus.publish("job_removed", {"id": job_id})
+        shutil.rmtree(self._previews_dir(job_id), ignore_errors=True)
+        with contextlib.suppress(OSError):  # the last job's: no trace of them in the downloads
+            self.settings.previews_dir.rmdir()
 
     # --- workers ---------------------------------------------------------------
 
@@ -784,6 +811,10 @@ class JobManager:
             shutil.copyfile(source, copy)
             seen.write_text(version)
         return copy
+
+    def _previews_dir(self, job_id: str) -> Path:
+        """Where a job's files' pictures (``thumbs``) and clips (``previews``) are kept."""
+        return self.settings.previews_dir / job_id
 
     async def _context(self, job: Job) -> tuple[Downloader, RunContext]:
         if job.tool not in self.registry:
@@ -1018,8 +1049,9 @@ class JobManager:
             job = await self.get_job(job_id)
             _, ctx = await self._context(job)
             files = await asyncio.to_thread(firsts, await self.store.list_items(job_id))
+            kept = self._previews_dir(job_id) / "thumbs"
             pictures = (
-                thumbnail(item.thumb, ctx, self._thumb_slots) for item in files if item.thumb
+                thumbnail(item.thumb, ctx, kept, self._thumb_slots) for item in files if item.thumb
             )
             await asyncio.gather(*pictures)
             for item in files:  # one at a time: stopped, it stops

@@ -85,6 +85,7 @@ How many downloads run at once (2 to begin with) and the speed limit are set at 
   - yt-dlp saves to `<site>/<uploader>/<title> [<id>].<ext>`.
   - curl saves to `<host>/<file>`.
   - yt-dlp and curl shorten names that are too long for the file system.
+  - A hidden `.dl-ui` folder holds the pictures and previews of listed files, which can take room; a job's are deleted with it. Media servers that skip hidden folders (Jellyfin, Plex) don't see them.
 - `/config` holds the database, logs and caches, for one dl-ui at a time: a second one using it refuses to start. You can also add:
   - `cookies/*.txt` cookie files (Netscape format), selectable per download;
   - `yt-dlp/config`, `gallery-dl/config.json` and `curl/curlrc` for tool options the UI doesn't expose.
@@ -155,7 +156,7 @@ A download never goes another way than its profile's:
 
 ## Choosing files
 
-**Choose files** (on any job of yt-dlp or gallery-dl) lists the job's files, all chosen at first, and looks up their sizes while the job waits. **Add paused** queues links without starting them, and their files are listed right away; **Pause** (⏸ on a job) stops a running download, keeping what it has downloaded so far. **Resume** downloads the chosen files.
+**Choose files** (on any job of yt-dlp or gallery-dl) lists the job's files, all chosen at first, and looks up their sizes while the job waits. If they can't be listed, the button is grayed out and says why (hover over it, or tap it on a phone), and the job downloads everything. **Add paused** queues links without starting them, and their files are listed right away; **Pause** (⏸ on a job) stops a running download, keeping what it has downloaded so far. **Resume** downloads the chosen files.
 
 <p align="center">
   <img src="docs/screenshots/files-grid.png" alt="Choosing the pictures of a gallery, as a grid" width="527">
@@ -165,7 +166,7 @@ A download never goes another way than its profile's:
 
 - **A list or a grid**, in any order, either way round: as listed, or by name, size, date or length. The grid shows a picture of each file, whole and centered: the small one the site offers where there is one (Twitter, Instagram, Pixiv, Flickr, Bluesky, Tumblr, Reddit, boorus and more, videos included), else the picture itself. Pictures are fetched once through the job's proxy, kept small, and fetched again if they failed. Tapping the title copies the page's link.
 - **Previews.** Resting the mouse on a video in the grid plays a few short clips from across it, one after another. dl-ui cuts them small, through the job's proxy, as they're first wanted. As soon as a job's files are listed, the files shown first in every order get their pictures and their videos' first clips, so they're there when you open the list. The rest of the pictures load ahead of your scrolling.
-- **While a job runs**, the files it has downloaded are marked as it goes, and the one it is on shows how far it is. Neither can be changed. A new choice applies at once: the tool starts over with it, and an interrupted file resumes. ⚡ (or a double-click) downloads a file next, then the others in their original order.
+- **While a job runs**, the files it has downloaded are marked as it goes, and the one it is on has a ring of how far it is, where ⚡ would be. Neither can be changed. A new choice applies at once: the tool starts over with it, and an interrupted file resumes. ⚡ (or a double-click) downloads a file next, then the others in their original order.
 - **yt-dlp** lists the videos of a playlist or a channel (all of its tabs) quickly, then extracts each video for its size in the chosen quality: a few seconds per video, in the background.
 - **gallery-dl** lists every file under the name it will be saved as, so same-named files of different posts are told apart. Sizes come from the files' servers.
 - **Downloaded files** are marked and can't be deselected; the eye beside **Completed** hides or shows them, for every job. gallery-dl also recognizes files that are in the downloads folder already.

@@ -219,7 +219,7 @@ async def seed(settings: Settings, proxy_port: int) -> None:
             Item(name[:-4], name, size, None, date, None, thumb, None, n, chosen, done, gone)
         )
         # The pictures are kept as if fetched already.
-        kept = settings.jobs_dir / ALBUM.id / "thumbs" / f"{thumb_id(thumb)}.webp"
+        kept = settings.previews_dir / ALBUM.id / "thumbs" / f"{thumb_id(thumb)}.webp"
         kept.parent.mkdir(parents=True, exist_ok=True)
         night_sky(n).save(kept, "WEBP", quality=85)
     for job, items in ((CHANNEL, videos), (ALBUM, photos)):
@@ -372,7 +372,7 @@ def main() -> None:
             page.wait_for_selector("#files-list input")
             page.click("#files-modal [data-view='grid']")
             downloading(page, ALBUM.id, "IMG_4033", 4_100_000, 6_848_000)
-            page.wait_for_selector("#files-list .file-progress")
+            page.wait_for_selector("#files-list .ring")
             page.wait_for_function(
                 "[...document.querySelectorAll('#files-list img')].every((i) => i.complete)"
             )
@@ -391,7 +391,7 @@ def main() -> None:
             page.wait_for_selector("#files-list input")
             size = VIDEOS[5][1] * 537_000  # Cosmos Laundromat, under way
             downloading(page, CHANNEL.id, "v5", size * 43 // 100, size)
-            page.wait_for_selector("#files-list .file-progress")
+            page.wait_for_selector("#files-list .ring")
             page.wait_for_timeout(400)
             page.screenshot(path=OUT / "files.png")
 

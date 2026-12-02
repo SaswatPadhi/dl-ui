@@ -72,6 +72,12 @@ class Settings(BaseSettings):
         return self.config_dir / "jobs"
 
     @property
+    def previews_dir(self) -> Path:
+        """Pictures and clips of listed files, a folder for each job: with the downloads, as
+        they take room, and hidden, so that media servers skip them. Made as it's needed."""
+        return self.download_dir / ".dl-ui"
+
+    @property
     def cookies_dir(self) -> Path:
         return self.config_dir / "cookies"
 

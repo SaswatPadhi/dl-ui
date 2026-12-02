@@ -1026,6 +1026,19 @@ def test_pictures_that_cant_be_made(tmp_path, monkeypatch):
         assert image.size == (360, 270)
 
 
+def test_pictures_never_make_the_download_folder(tmp_path):
+    """Kept with the downloads, pictures and clips don't make the download folder in place of
+    a volume that isn't mounted: the queue waits for it to be back."""
+    downloads = tmp_path / "nas" / "downloads"
+    folder = downloads / ".dl-ui" / "job" / "thumbs"
+    with pytest.raises(FileNotFoundError):
+        thumbs.makedirs(folder, downloads)
+    assert not downloads.exists()
+    downloads.mkdir(parents=True)
+    thumbs.makedirs(folder, downloads)
+    assert folder.is_dir()
+
+
 def test_curl_parsing(tmp_path):
     c, state = ctx(tmp_path, url="https://ex.com/f"), JobState()
     meter = " 65  585k   65  384k    0     0   287k      0  0:00:02  0:00:01  0:00:01  287k"

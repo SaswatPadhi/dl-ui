@@ -179,7 +179,7 @@ def test_a_missing_profile_never_means_direct(client, settings, monkeypatch):
     assert client.delete(f"/api/proxies/{alpha}").status_code == 204
     res = client.get(f"/api/jobs/{listed['id']}/items/0/thumb")
     assert res.status_code >= 400 and "no longer exists" in res.text
-    assert not (settings.jobs_dir / listed["id"] / "thumbs").exists()
+    assert not (settings.previews_dir / listed["id"]).exists()
     client.post(f"/api/jobs/{listed['id']}/retry")
     failed = wait_job(client, listed["id"])
     assert failed["status"] == "failed" and "no longer exists" in failed["error"]

@@ -464,7 +464,9 @@ def test_pictures_only_ever_come_from_the_web_and_whole(client, file_server, tmp
         time.sleep(0.3)
         assert client.delete(f"/api/jobs/{slow['id']}").status_code == 204
         assert picture_of.result().status_code == 404
-    assert not (client.app.state.services.settings.jobs_dir / slow["id"]).exists()
+    settings = client.app.state.services.settings
+    assert not (settings.jobs_dir / slow["id"]).exists()
+    assert not (settings.previews_dir / slow["id"]).exists()
 
 
 def test_cancel_queued_and_running(client):
@@ -898,15 +900,43 @@ def test_unwritable_downloads_pause_the_queue(settings, registry):
         settings.download_dir.chmod(0o700)
 
 
+def test_pictures_kept_by_an_older_dl_ui_move_to_the_downloads(settings, registry):
+    """Pictures and clips kept in /config, with a job's scratch files, as before, move to the
+    downloads, rather than be fetched again."""
+    settings.ensure_dirs()
+    with TestClient(create_app(settings, registry)) as c:
+        job = add(c)
+        wait_job(c, job["id"])
+    old, new = settings.jobs_dir / job["id"], settings.previews_dir / job["id"]
+    kept = ["previews/0123456789abcdef-0.mp4", "thumbs/0123456789abcdef.webp", "thumbs/f0.none"]
+    for name in [*kept, "thumbs/0123456789abcdef-1a2b3c4d.part", "playlist.json"]:
+        (old / name).parent.mkdir(exist_ok=True)  # (a picture cut short, and the tool's own)
+        (old / name).write_text(name)
+    with TestClient(create_app(settings, registry)):
+        pass
+    assert sorted(str(p.relative_to(new)) for p in new.rglob("*") if p.is_file()) == kept
+    assert all((new / name).read_text() == name for name in kept)
+    assert not (old / "thumbs").exists() and not (old / "previews").exists()
+    assert (old / "playlist.json").exists()  # what the tool keeps stays
+
+
 def test_orphaned_logs_are_cleaned_up(settings, registry):
     settings.ensure_dirs()
     (settings.logs_dir / "deadbeef00.log").write_text("old")
     (settings.jobs_dir / "deadbeef00").mkdir()
+    (settings.previews_dir / "deadbeef00" / "thumbs").mkdir(parents=True)
+    (settings.previews_dir / "deadbeef00" / "thumbs" / "0123456789abcdef.webp").write_text("")
     with TestClient(create_app(settings, registry)) as c:
         job = add(c)
         wait_job(c, job["id"])
+        (settings.previews_dir / job["id"] / "thumbs").mkdir(parents=True)
     assert not (settings.logs_dir / "deadbeef00.log").exists()
     assert not (settings.jobs_dir / "deadbeef00").exists()
-    with TestClient(create_app(settings, registry)):
-        pass  # restart: the real job's log survives
-    assert (settings.logs_dir / f"{job['id']}.log").exists()
+    assert not (settings.previews_dir / "deadbeef00").exists()
+    with TestClient(create_app(settings, registry)) as c:
+        # restart: the real job's log and pictures survive; removed, nothing of it is left
+        assert (settings.logs_dir / f"{job['id']}.log").exists()
+        assert (settings.previews_dir / job["id"] / "thumbs").is_dir()
+        assert c.delete(f"/api/jobs/{job['id']}").status_code == 204
+    assert not (settings.logs_dir / f"{job['id']}.log").exists()
+    assert not settings.previews_dir.exists()  # nor the folder of them, in the downloads

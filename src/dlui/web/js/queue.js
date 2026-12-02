@@ -41,7 +41,7 @@ function statsText(job) {
     }
     if (!parts.length) parts.push("starting…");
   } else if (job.status === "queued" || job.status === "paused") {
-    if (job.status === "queued") parts.push(job.retry_at ? tight(`retrying at ${clock(job.retry_at)}`) : "waiting");
+    if (job.retry_at) parts.push(tight(`retrying at ${clock(job.retry_at)}`)); // (waiting: its icon says so)
     if (!job.listing && job.progress) parts.push(tight(`${Math.floor(job.progress)}% done`)); // e.g. held by Pause All
     parts.push(listingText(job.listing));
   } else {
@@ -76,6 +76,10 @@ function button(action, icon, title, id, cls = "btn-outline-secondary") {
   return `<button type="button" class="btn ${cls}" data-action="${action}" data-id="${id}" title="${title}" aria-label="${title}"><i class="bi ${icon}"></i></button>`;
 }
 
+/** The files button of a job whose files couldn't be listed: disabled, saying why (tapped, too). */
+const unlisted = (error, id) => `<button type="button" class="btn btn-outline-secondary disabled unlisted" data-action="unlisted"
+  data-id="${id}" title="${esc(error)}" aria-label="Choose files" aria-disabled="true"><i class="bi bi-list-check"></i></button>`;
+
 const group = (...buttons) => `<div class="btn-group btn-group-sm">${buttons.join("")}</div>`;
 
 function actions(job) {
@@ -83,8 +87,9 @@ function actions(job) {
   const log = group(button("log", "bi-journal-text", "Log", id)); // last on every card
   // Any job: running ones carry on with the new choice; finished ones re-open if it adds files.
   const unfinished = ACTIVE.has(job.status) || job.status === "paused";
-  const files = state.tools.find((t) => t.id === job.tool)?.can_list
-    ? button("files", "bi-list-check", unfinished ? "Choose files" : "Files: see them, or choose more", id) : "";
+  const files = !state.tools.find((t) => t.id === job.tool)?.can_list ? ""
+    : job.listing?.state === "error" ? unlisted(job.listing.error, id)
+    : button("files", "bi-list-check", unfinished ? "Choose files" : "Files: see them, or choose more", id);
   const cancel = button("cancel", "bi-x-lg", "Cancel", id);
   if (ACTIVE.has(job.status)) {
     const pause = button("pause", "bi-pause-fill", "Pause (choose files, resume later)", id);
@@ -179,9 +184,8 @@ function render(job) {
   if (stats.textContent !== text) stats.textContent = text;
   put(el.querySelector(".actions"), actions(job));
   drawBar(el.querySelector(".progress"), job);
-  // Failed jobs show why; queued ones why the last attempt failed; any why listing failed.
-  const shown = job.status === "failed" || job.status === "queued" ? job.error : null;
-  const problem = shown || (job.listing?.state === "error" ? job.listing.error : null) || "";
+  // Failed jobs show why; queued ones why the last attempt failed. (Why listing failed: on its button.)
+  const problem = (job.status === "failed" || job.status === "queued" ? job.error : null) || "";
   const err = el.querySelector(".err");
   err.hidden = !problem;
   err.className = `err ${job.status === "failed" ? "text-danger-emphasis" : "text-warning-emphasis"}`;
@@ -259,6 +263,7 @@ list.addEventListener("click", async (ev) => {
   try {
     if (["cancel", "pause", "resume"].includes(action)) await api(`/jobs/${id}/${action}`, { method: "POST" });
     else if (action === "files") openFiles(id);
+    else if (action === "unlisted") toast(btn.title); // why it can't be used: on a phone, no tooltip
     else if (action === "retry") {
       await api(`/jobs/${id}/retry`, { method: "POST", body: { tool: tool || null, proxy: proxy || null } });
     } else if (action === "remove") await api(`/jobs/${id}`, { method: "DELETE" });

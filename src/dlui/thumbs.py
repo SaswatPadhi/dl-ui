@@ -1,17 +1,19 @@
 """Small pictures of listed files, to choose them from a grid.
 
 Each picture is fetched once, the way the job fetches its files (through its
-proxy), shrunk, and kept in the job's directory. A file is given up on only when
-it's too big, or when the server calls it a picture that Pillow can't read (such
-as HEIC); anything else (the network, the server, the disk, or an error page in
-place of the picture) is tried again next time. Only pictures that Pillow decodes
-are served, re-encoded, so a fetched file never reaches the browser as is.
+proxy), shrunk, and kept with the downloads (``Settings.previews_dir``). A file is
+given up on only when it's too big, or when the server calls it a picture that
+Pillow can't read (such as HEIC); anything else (the network, the server, the disk,
+or an error page in place of the picture) is tried again next time. Only pictures
+that Pillow decodes are served, re-encoded, so a fetched file never reaches the
+browser as is.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import hashlib
 import logging
 import os
@@ -39,12 +41,20 @@ def thumb_id(url: str) -> str:
     return hashlib.sha256(url.encode()).hexdigest()[:16]
 
 
+def makedirs(folder: Path, root: Path) -> None:
+    """Make ``folder`` and the folders above it, up to ``root``, which isn't made: the
+    download folder, which may be a volume that isn't mounted (the queue waits for that)."""
+    if not root.is_dir():
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(root))
+    folder.mkdir(parents=True, exist_ok=True)
+
+
 async def thumbnail(
-    url: str, ctx: RunContext, slots: asyncio.Semaphore | None = None
+    url: str, ctx: RunContext, folder: Path, slots: asyncio.Semaphore | None = None
 ) -> Path | None:
-    """The kept picture of ``url``, fetched first if need be (holding one of ``slots``
-    meanwhile); None if there is none."""
-    path = ctx.job_dir / "thumbs" / f"{thumb_id(url)}.webp"
+    """The picture of ``url`` kept in ``folder``, fetched first if need be (holding one of
+    ``slots`` meanwhile); None if there is none."""
+    path = folder / f"{thumb_id(url)}.webp"
     failed = path.with_suffix(".none")  # tried before: no picture
     if path.exists() or failed.exists():
         return path if path.exists() else None
@@ -58,7 +68,7 @@ async def thumbnail(
 
 async def _keep(url: str, ctx: RunContext, path: Path, slots: asyncio.Semaphore | None) -> bool:
     try:
-        path.parent.mkdir(exist_ok=True)
+        makedirs(path.parent, ctx.download_dir)
         async with slots or contextlib.nullcontext():
             if await _fetch(url, ctx, path):
                 return True

@@ -97,6 +97,7 @@
 @media (max-width: 575.98px) {
   .job .chips { grid-column: 1 / 3; }
   .job .stats { grid-area: 2 / 1 / 3 / -1; }
+  .job .stats:empty { display: none; } /* (a waiting or paused job's): no gap for it under the buttons */
 }
 /* Beside the chips (not on a phone), the stats' digits on the chips' middle: in a line no taller
    than the text (in a taller one, browsers set it up to a pixel above its middle), and a pixel
@@ -105,10 +106,11 @@
 .job .badge { font-size: .7rem; }
 /* A border like the site chip's, so as tall as it: stretched to it, its text sat above its middle. */
 .job .proxy { border: 1px solid var(--proxy); }
-.job .progress, .file-progress { --bs-progress-bar-transition: width 1s linear; } /* sliding on between updates */
-.job .progress { height: 4px; }
+.job .progress { height: 4px; --bs-progress-bar-transition: width 1s linear; } /* sliding on between updates */
 .job .err { font-size: .78rem; word-break: break-word; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 @media (min-width: 576px) { .job .actions .btn { padding: .1rem .4rem; } } /* full size for fingers */
+/* A files button that can't be used, as the files couldn't be listed: it still says why, hovered or tapped. */
+.job .actions .btn.unlisted { pointer-events: auto; cursor: default; }
 .job.status-failed { box-shadow: inset 3px 0 0 var(--bs-danger); }
 .min-w-0 { min-width: 0; }
 
@@ -127,10 +129,14 @@
 .file-row .meta { font-size: .75rem; }
 .file-row.done { opacity: .75; }
 .file-row.gone, .file-tile.gone { opacity: .5; cursor: default; }
-.file-progress { height: 4px; }
-.file-row .file-progress { flex: 1 1 auto; min-width: 3rem; }
-.file-tile .file-progress { margin-top: .3rem; }
 .file-row .now { padding: 0 .35rem; color: var(--bs-warning-text-emphasis); }
+/* How far a file being downloaded is: a ring in the place of its ⚡ and as big as it (a small
+   button), sliding on between updates as bars do; spinning while that isn't known. */
+.ring { display: inline-block; font-size: .875rem; line-height: 1.5; border: var(--bs-border-width) solid transparent; }
+.ring svg { width: 1em; height: 1em; vertical-align: -.125em; transform: rotate(-90deg); fill: none; stroke-width: 2.5; }
+.ring circle { stroke: rgba(var(--bs-primary-rgb), .25); }
+.ring circle + circle { stroke: var(--bs-primary); stroke-dasharray: 50.27; transition: stroke-dashoffset 1s linear; }
+.ring.spinning svg { transform: none; animation: spin .8s linear infinite; }
 .files-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: .5rem; padding: .75rem; }
 .file-tile { position: relative; display: flex; flex-direction: column; min-width: 0; padding: .25rem; border: 2px solid transparent; border-radius: .5rem; cursor: pointer; }
 .file-tile:has(input:checked:not(:disabled)) { border-color: var(--bs-primary); background: var(--bs-primary-bg-subtle); }

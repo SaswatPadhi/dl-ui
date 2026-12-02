@@ -127,6 +127,12 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] The files shown first in every order get their pictures as soon as they're listed; the rest load ahead of the scrolling, each fetched once
 - [x] Resting the mouse on a video plays short clips from across it, one after another; the first files' first clips are cut as they're listed
 - [x] Previews keep to the job's profile: FFmpeg only reads from a local relay that fetches through it
+- [x] Pictures and clips kept with the downloads, in a hidden `.dl-ui` folder (those kept in `/config` move there), and deleted with their job
+
+### M13 · Quieter cards
+- [x] No "waiting" on a card: its icon says so, as a paused job's does
+- [x] A listing that failed grays out the files button, which says why (hovered, or tapped on a phone), instead of a warning on the card
+- [x] The file picker shows how far a file is with a ring where ⚡ would be, so that its name stays in line with the others
 
 ## Ideas
 
@@ -186,4 +192,5 @@ Nothing here is committed to yet.
 - **2026-11-30 · Releases.** Versions start at 1.0. As for the other padhi-homelab images, `main` publishes `testing` and a tag `vX.Y` publishes `X.Y` and `latest`, on GHCR and Docker Hub. Releases are rebuilt daily when yt-dlp or gallery-dl change, so `latest` never falls behind the sites.
 - **2026-12-01 · Speed limits, kept by the tools.** The relay made every request of a limited download wait its turn, pages and API requests too, so downloads crawled to start, or failed. Now each tool keeps the limit itself (`--limit-rate`), for each download rather than all together, and only for files. A running download takes a new limit by starting over, if it can resume.
 - **2026-12-01 · Previews through a relay.** FFmpeg, which cuts a video's clips, can't go through SOCKS or `https://` proxies, so it reads the video from a relay on 127.0.0.1 that fetches each part it asks for with curl, through the job's profile. FFmpeg may only speak HTTP to it and read plain video files, so nothing it reads can send it elsewhere. Clips are cut on the server, small and in H.264, rather than the browser playing the site's video: they play everywhere, cost a few parts of the video, and can be had ahead of time.
+- **2026-12-01 · Pictures and clips with the downloads.** They can take room (a channel's pictures, its videos' clips), so they're kept on the downloads' disk rather than in `/config`, which holds the database and is best kept small and local. A hidden folder, `.dl-ui`, keeps them out of sight of media servers, and each job's folder goes with it. It is made below the download folder only: never the download folder itself, which would hide a volume that isn't mounted.
 - **2026-12-01 · Progress of listed jobs.** A tool only knows its own run (the files it was given, gallery-dl not even how far it is with one), so a job with a listing takes its progress from the listing instead: the downloaded files' sizes on disk and the bytes of the one under way, of all the chosen files. It holds across pauses, re-opened jobs and restarts, and it is the same for every tool.

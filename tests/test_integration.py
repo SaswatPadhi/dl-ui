@@ -452,7 +452,7 @@ def test_previews_of_a_gallerys_video(client, settings, file_server, tmp_path):
         files = client.get(f"/api/jobs/{job['id']}/items").json()
         video = next(item for item in files if item["name"].endswith(".mp4"))
         assert video["preview"] and not any(i["preview"] for i in files if i is not video)
-        folder = settings.jobs_dir / job["id"]
+        folder = settings.previews_dir / job["id"]  # with the downloads, hidden
         for _ in range(300):  # fetched as it was listed
             if (folder / "previews" / f"{video['preview']}-0.mp4").exists():
                 break
