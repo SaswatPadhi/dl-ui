@@ -121,6 +121,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] A finished job says how many of its chosen files it has and how much they take, over all of its runs (*8 / 8 files · 1.9 GB*); downloaded files count as big as they are on disk
 - [x] A smooth bar: cards change in place instead of being rebuilt twice a second; yt-dlp's goes on from a video to its audio; a resumed curl download counts what its file had
 - [x] gallery-dl's speed, from how fast its files grow
+- [x] ⚡ right after a new choice: the file comes first, not last
 
 ## Ideas
 
