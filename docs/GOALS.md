@@ -158,7 +158,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] A downloaded video's previews are cut from the file itself, with nothing fetched
 
 ### M16 · New files on the same link (1.5)
-- [x] Listed jobs' files listed again every few hours (`DLUI_REFRESH_HOURS`), after everything else; ↻ in the file picker does it at once
+- [x] Listed jobs' files listed again every few hours (`DLUI_REFRESH_HOURS`), after everything else; a button in the file picker does it at once
 - [x] New files at the end of the listing, marked new, their sizes looked up; chosen as the job has them, and a finished job's card says how many (*3 new*)
 - [x] Sizes looked up a part of the files at a time, two parts of a job at once and four in all, other jobs' between a big job's; gallery-dl's sixteen HEAD requests at once; four listings at a time; a channel's tabs listed at the same time
 - [x] What the file picker waits for (a listing, sizes) goes first
@@ -170,6 +170,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] The free space (*… free*) and overall speed in the queue's header after icons rather than words
 - [x] A video hovered or swiped across has all of its clips fetched at once, before anything else: the server cuts its clips first (four at a time), and the pictures and the clips fetched ahead of time wait until they're in
 - [x] The README's grid shows a gallery's videos too, with their clips' dots
+- [x] The button that lists files again first in the file picker's header; its arrows finish the half turn they're on and rest as they began, rather than jump back when it's done
 
 ## Ideas
 

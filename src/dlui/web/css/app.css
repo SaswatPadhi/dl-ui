@@ -119,13 +119,13 @@
 /* The title copies the job's link: a button that looks like the title, its icon a little apart */
 .files-copy { display: flex; align-items: baseline; gap: .5rem; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
 .files-eye { padding: 0; border: 0; background: none; color: inherit; white-space: nowrap; }
-/* Looking for new files, beside ✕ and made as it is (Bootstrap's close button: its size, color, hover,
-   focus and dark theme): two arrows chasing round (not retry's one), as bold as ✕ and centered. They
-   alone turn while the files are listed again; the button stays put. */
-#files-refresh { position: relative; --bs-btn-close-bg: none; --bs-btn-close-disabled-opacity: .5; margin-right: 0; }
-#files-refresh::before { content: ""; position: absolute; inset: 0; background: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round'%3e%3cpath d='M2.2 5.3A6.4 6.4 0 0 1 13.8 5.3M13.8 10.7A6.4 6.4 0 0 1 2.2 10.7'/%3e%3cpath d='M15.79 4.37 15.03 7.92 11.81 6.23zM.21 11.63 .97 8.08 4.19 9.77z' fill='%23000' stroke-width='.6' stroke-linejoin='round'/%3e%3c/svg%3e") center / 1em auto no-repeat; }
-#files-refresh:disabled::before { animation: spin .8s linear infinite; }
-#files-refresh + .btn-close { margin-left: 0; }
+/* Looking for new files: first in the header, made as ✕ is (Bootstrap's close button: its size, color,
+   hover, focus and dark theme), its icon two arrows chasing round (not retry's one), as bold as ✕'s and
+   centered. While the files are listed again, the arrows alone turn, half a turn at a time, and come to
+   rest as they began (they look the same turned half round): files.js. */
+#files-refresh { --bs-btn-close-bg: none; --bs-btn-close-disabled-opacity: .5; margin: calc(-.5 * var(--bs-modal-header-padding-y)) 0 calc(-.5 * var(--bs-modal-header-padding-y)) calc(-.5 * var(--bs-modal-header-padding-x)); }
+#files-refresh svg { display: block; width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+#files-refresh path + path { fill: currentColor; stroke-width: .6; stroke-linejoin: round; }
 .files-eye[aria-pressed="false"] { color: var(--bs-secondary-color); } /* those files hidden */
 /* The eyes beside Save: two by two, or the four in a row where the footer is wide enough */
 #files-modal .modal-footer { container-type: inline-size; }

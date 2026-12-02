@@ -714,10 +714,27 @@ sortEl.addEventListener("click", (ev) => {
 });
 $("#files-save").addEventListener("click", save);
 let asking = false; // looking for new files, until the server answers: then as the job says
+let turn = null; // the arrows turning meanwhile
+
+/** Turn the arrows while the files are listed again, half a turn at a time; done, they stop at the
+ * end of the half turn they're on, at rest as they began (they look the same turned half round),
+ * rather than jump back. */
+function turning(on) {
+  const button = $("#files-refresh");
+  button.disabled = on;
+  if (on && turn?.playState !== "running") {
+    const half = [{ transform: "rotate(0)" }, { transform: "rotate(180deg)" }];
+    turn = button.firstElementChild.animate(half, { duration: 400, iterations: Infinity });
+  } else if (turn?.playState === "running") { // on again, or done at the end of this half turn
+    const { currentIteration } = turn.effect.getComputedTiming();
+    turn.effect.updateTiming({ iterations: on ? Infinity : currentIteration + 1 });
+  }
+}
+
 $("#files-refresh").addEventListener("click", async () => {
   const id = jobId;
   asking = true;
-  $("#files-refresh").disabled = true; // turning until the job's files are listed again
+  turning(true); // until the job's files are listed again
   let answer = null;
   try {
     answer = await api(`/jobs/${id}/refresh`, { method: "POST" });
@@ -742,7 +759,7 @@ showView();
 function heading(job) {
   $("#files-title span").textContent = jobTitle(job);
   $("#files-site").textContent = job.site || "";
-  $("#files-refresh").disabled = asking || Boolean(job.listing?.refreshing); // turning meanwhile
+  turning(asking || Boolean(job.listing?.refreshing));
 }
 
 // Follow the job: its files once listed, sizes as they are found, and while it runs,
