@@ -116,6 +116,11 @@
 /* The title copies the job's link: a button that looks like the title, its icon a little apart */
 .files-copy { display: flex; align-items: baseline; gap: .5rem; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
 .files-eye { padding: 0; border: 0; background: none; color: inherit; white-space: nowrap; }
+/* Refresh, beside ✕ and like it: turning while the files are listed again */
+.files-refresh { padding: .25rem; border: 0; background: none; color: var(--bs-body-color); opacity: .5; line-height: 1; }
+.files-refresh:hover { opacity: .75; }
+.files-refresh:disabled { opacity: .5; }
+.files-refresh:disabled i { animation: spin .8s linear infinite; }
 .files-eye[aria-pressed="false"] { color: var(--bs-secondary-color); } /* those files hidden */
 /* The eyes beside Save: two by two, or the four in a row where the footer is wide enough */
 #files-modal .modal-footer { container-type: inline-size; }

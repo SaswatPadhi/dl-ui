@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     allowed_hosts: str = ""
 
     min_free_gb: float = Field(default=2.0, ge=0)
+    # Listed jobs' files are listed again this often, after everything else (their links
+    # may have more by now); 0: never.
+    refresh_hours: float = Field(default=6.0, ge=0)
     proxy_test_url: str = GEO_URL
     log_level: str = "info"
 

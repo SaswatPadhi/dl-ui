@@ -56,7 +56,7 @@ export async function openFiles(id) {
   modal.show();
   let { listing } = target;
   try {
-    if (!["ready", "listing"].includes(listing?.state)) {
+    if (listing?.state !== "ready" || !listing.looked_up) { // listed (or its sizes found) first
       ({ listing } = await api(`/jobs/${id}/list`, { method: "POST" }));
     }
   } catch (e) {
@@ -65,19 +65,21 @@ export async function openFiles(id) {
   load(listing);
 }
 
+let loads = 0; // the files asked for last: an answer to an earlier ask that comes later is old
 async function load(listing = job()?.listing) {
   if (listing?.state !== "ready") {
     items = [];
     list.className = "";
     list.innerHTML = `<div class="p-3 small ${listing?.state === "error" ? "text-danger-emphasis" : "text-body-secondary"}">${
       listing?.state === "error" ? esc(listing.error)
-      : listing ? `<span class="spinner-border spinner-border-sm"></span> ${listing.in_line ? "In line to list files (two jobs' at a time)…" : "Listing files…"}`
+      : listing ? `<span class="spinner-border spinner-border-sm"></span> ${listing.in_line ? "In line to list files…" : "Listing files…"}`
       : "This job's files can't be listed."}</div>`;
     filter();
     summarize();
     return;
   }
   const id = jobId;
+  const ask = ++loads;
   let fresh;
   try {
     fresh = await api(`/jobs/${id}/items`);
@@ -85,13 +87,21 @@ async function load(listing = job()?.listing) {
     toast(e.message);
     return;
   }
-  if (id !== jobId) return; // the dialog moved on to another job meanwhile
-  const listed = fresh.length !== items.length; // a new listing: start from its choice
+  if (id !== jobId || ask !== loads) return; // the dialog moved on meanwhile, or asked again
+  // A new listing starts from its choice (a finished job's from what it has: choosing more
+  // re-opens it). Listed again, new files come at its end, as the job has them; the rest keep
+  // what's chosen here.
+  const finished = FINISHED.has(job()?.status);
+  const choice = (it) => it.done || (it.selected && !finished && !it.gone);
+  const again = items.length && items.every((it, i) => fresh[i]?.key === it.key);
+  const listed = fresh.length !== items.length;
+  if (listed && again) {
+    for (const it of fresh.slice(items.length).filter(choice)) chosen.add(it.idx);
+  } else if (listed) {
+    chosen = new Set(fresh.filter(choice).map((it) => it.idx));
+  }
   items = fresh;
   if (listed) {
-    // A finished job starts from what it has: choosing more re-opens it.
-    const finished = FINISHED.has(job()?.status);
-    chosen = new Set(items.filter((it) => it.done || (it.selected && !finished && !it.gone)).map((it) => it.idx));
     render();
   } else {
     update(); // sizes found, files downloaded: in place, keeping what is chosen
@@ -484,7 +494,8 @@ function meta(it) {
   const parts = [duration(it.duration), bytes(it.size)].filter(Boolean).map(esc);
   const date = esc(day(it.date));
   const [mark, label, tone] = it.done ? ['<i class="bi bi-check-circle-fill text-success"></i>', "downloaded", "text-success"]
-    : it.gone ? ['<i class="bi bi-slash-circle"></i>', `unavailable: ${esc(it.gone)}`, ""] : [];
+    : it.gone ? ['<i class="bi bi-slash-circle"></i>', `unavailable: ${esc(it.gone)}`, ""]
+    : it.new ? ['<i class="bi bi-stars text-info"></i>', "new", "text-info-emphasis"] : [];
   if (view === "list") return [...parts, date, mark && `<span class="${tone}">${mark} ${label}</span>`].filter(Boolean).join(" · ");
   const more = [date, mark && `<span class="${tone}">${label}</span>`].filter(Boolean);
   const roomy = more.length ? `<span class="roomy">${parts.length ? " · " : ""}${more.join(" · ")}</span>` : "";
@@ -650,6 +661,15 @@ sortEl.addEventListener("click", (ev) => {
   else setOrder(drawn.startsWith("-") ? key : `-${key}`); // the other way round
 });
 $("#files-save").addEventListener("click", save);
+$("#files-refresh").addEventListener("click", async (ev) => {
+  ev.currentTarget.disabled = true; // turning until the job says its files are listed again
+  try {
+    await api(`/jobs/${jobId}/refresh`, { method: "POST" });
+  } catch (e) {
+    $("#files-refresh").disabled = false;
+    toast(e.message);
+  }
+});
 $("#files-title button").addEventListener("click", async () => {
   const url = job()?.url;
   if (!url) return;
@@ -665,6 +685,7 @@ showView();
 function heading(job) {
   $("#files-title span").textContent = jobTitle(job);
   $("#files-site").textContent = job.site || "";
+  $("#files-refresh").disabled = Boolean(job.listing?.refreshing); // turning meanwhile
 }
 
 // Follow the job: its files once listed, sizes as they are found, and while it runs,

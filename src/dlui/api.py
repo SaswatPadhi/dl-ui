@@ -359,6 +359,13 @@ async def list_files(job_id: str, svc: Svc) -> dict[str, Any]:
     return svc.manager.job_api(await svc.manager.list_files(job_id))
 
 
+@router.post("/jobs/{job_id}/refresh")
+async def refresh_files(job_id: str, svc: Svc) -> dict[str, Any]:
+    """List a job's files again, first in line, adding new ones (its link may have more by
+    now), and look up their sizes."""
+    return svc.manager.job_api(await svc.manager.refresh(job_id))
+
+
 @router.get("/jobs/{job_id}/items")
 async def get_items(job_id: str, svc: Svc) -> list[dict[str, Any]]:
     """The job's listed files, to choose which to download. ``thumb`` names the

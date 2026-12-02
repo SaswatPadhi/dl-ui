@@ -157,6 +157,12 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] A running job's files and sizes are found before a paused job's, and its sizes go on being looked up as it runs
 - [x] A downloaded video's previews are cut from the file itself, with nothing fetched
 
+### M16 · New files on the same link (1.6)
+- [x] Listed jobs' files listed again every few hours (`DLUI_REFRESH_HOURS`), after everything else; ↻ in the file picker does it at once
+- [x] New files at the end of the listing, marked new, their sizes looked up; chosen as the job has them, and a finished job's card says how many (*3 new*)
+- [x] Sizes looked up a part of the files at a time, two parts of a job at once and four in all, other jobs' between a big job's; gallery-dl's sixteen HEAD requests at once; four listings at a time; a channel's tabs listed at the same time
+- [x] What the file picker waits for (a listing, sizes) goes first
+
 ## Ideas
 
 Nothing here is committed to yet.
@@ -223,3 +229,5 @@ Nothing here is committed to yet.
 - **2026-12-01 · Progress of listed jobs.** A tool only knows its own run (the files it was given, gallery-dl not even how far it is with one), so a job with a listing takes its progress from the listing instead: the downloaded files' sizes on disk and the bytes of the one under way, of all the chosen files. It holds across pauses, re-opened jobs and restarts, and it is the same for every tool.
 - **2026-12-02 · Running jobs first.** Listings and size lookups wait their turn (two of each at a time); a running job's go first, also one that started running as it waited, then paused jobs'. A job's lookup no longer stops when it starts downloading (its sizes are what the file picker shows while it runs), only when it finishes: the rest are looked up once its files are shown.
 - **2026-12-02 · The queue's header, fitted.** A breakpoint (32rem) put the free space on a line of its own on every phone, however short the counts. Now it goes beside the counts wherever both fit, and under them only where they don't; it goes back beside them once they've fit for 2 s with nothing downloading, so that the queue doesn't jump as one download ends and the next starts.
+- **2026-12-02 · Listing again.** Channels and galleries get new files on the same link, so listed jobs are listed again now and then, after everything else, and new files are marked rather than downloaded unasked: a waiting job that gets all of its files gets the new ones too, but a finished job stays finished, saying how many are new.
+- **2026-12-02 · Lookups in parts.** A big job's lookup (a channel's videos, extracted one by one) held its turn for many minutes, and other jobs' sizes waited behind it. Lookups now go a part of the files at a time, two parts of a job at once, each part waiting its turn, and there are four turns, as for listings.

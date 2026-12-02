@@ -327,7 +327,7 @@ def test_every_command_goes_only_through_its_profile(tmp_path, proxy):
                 at = argv.index("--proxy")
                 assert argv[at : at + 4] == ["--proxy", url, "--noproxy", ""]
                 assert "--preproxy" not in argv  # curl turns down an empty one
-                assert at > last_config or argv[last_config + 1].endswith("sizes.curlrc")
+                assert at > last_config or argv[last_config + 1].endswith(".curlrc")
             else:
                 assert flag(argv, "--noproxy") == "*" and "--proxy" not in argv
 
@@ -761,10 +761,10 @@ async def test_ytdlp_lists_a_channel(tmp_path):
     assert argv[-3:] == [
         "--no-clean-info-json",
         "--load-info-json",
-        str(c.job_dir / "details.json"),
+        str(c.job_dir / f"details-{items[1].idx}.json"),  # (a part's: others run too)
     ]
     assert flag(argv, "--print").startswith("%(.{playlist_index,")
-    looked_up = json.loads((c.job_dir / "details.json").read_text())
+    looked_up = json.loads((c.job_dir / f"details-{items[1].idx}.json").read_text())
     assert [e["id"] for e in looked_up["entries"]] == ["v2", "v3"]
     line = {
         "playlist_index": 2,
@@ -918,13 +918,13 @@ def test_gallerydl_looks_up_sizes(tmp_path):
         Item("q", 'q".jpg', url='https://k/q".jpg', idx=2),
     ]
     argv, read = GDL.details_command(GDL.validate({}), c, items)
-    assert (c.job_dir / "sizes.curlrc").read_text() == (
+    assert (c.job_dir / "sizes-0.curlrc").read_text() == (  # (a part's: others run too)
         'url = "https://k/a b.jpg"\noutput = "/dev/null"\n'
         'url = "https://k/q\\".jpg"\noutput = "/dev/null"\n'
     )
     assert argv[1] == "-q" and "--head" in argv and "--globoff" in argv
     assert (flag(argv, "--proxy"), flag(argv, "--cookie")) == (SOCKS.url, str(c.cookies))
-    assert flag(argv, "-K") == str(c.job_dir / "sizes.curlrc")
+    assert flag(argv, "-K") == str(c.job_dir / "sizes-0.curlrc")
     assert read("1\t200\t5120") == (items[2], {"size": 5120})
     for noise in ("0\t404\t12", "0\t200\t", "2\t200\t1", "curl: (6) Could not resolve host"):
         assert read(noise) is None

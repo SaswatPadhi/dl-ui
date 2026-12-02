@@ -125,6 +125,10 @@ MIGRATIONS: list[str] = [
             FROM jobs) AS shown
         WHERE shown.id = jobs.id);
     """,
+    """
+    -- Files that listing a job again found, not seen yet in its file picker.
+    ALTER TABLE items ADD COLUMN new INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 

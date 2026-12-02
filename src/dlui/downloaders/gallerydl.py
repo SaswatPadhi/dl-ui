@@ -75,6 +75,7 @@ class GalleryDl(Downloader):
     homepage = "https://github.com/mikf/gallery-dl"
     description = "Image galleries and collections from X, Instagram, Reddit, Pixiv and more."
     can_list = True
+    details_chunk = 100  # files whose sizes a lookup asks for at once
     permanent_errors = re.compile(
         r"NotFoundError|Authentication|Authorization|AuthRequired|Unsupported URL"
         r"|FormatError|FilterError|File name too long"
@@ -211,7 +212,7 @@ class GalleryDl(Downloader):
     def details_command(
         self, options: dict[str, Any], ctx: RunContext, items: list[Item]
     ) -> Details:
-        """HEAD requests for the sizes, a few at a time."""
+        """HEAD requests for the sizes, sixteen at a time."""
         files = [item for item in items if (item.url or "").startswith(("http://", "https://"))]
         if not files:
             return None
@@ -219,8 +220,9 @@ class GalleryDl(Downloader):
         urls = "".join(
             f'url = {json.dumps(f.url, ensure_ascii=False)}\noutput = "/dev/null"\n' for f in files
         )
-        (ctx.job_dir / "sizes.curlrc").write_text(urls, "utf-8")
-        argv = [*fetch_args(ctx), "--head", "--parallel", "--parallel-max", "4"]
+        config = ctx.job_dir / f"sizes-{files[0].idx}.curlrc"  # (a part's: others run too)
+        config.write_text(urls, "utf-8")
+        argv = [*fetch_args(ctx), "--head", "--parallel", "--parallel-max", "16"]
         argv += ["--write-out", "%{urlnum}\t%{http_code}\t%header{content-length}\n"]
 
         def read(line: str) -> tuple[Item, dict[str, Any]] | None:
@@ -229,7 +231,7 @@ class GalleryDl(Downloader):
                 return files[int(num)], {"size": int(length)}
             return None
 
-        return [*argv, "-K", str(ctx.job_dir / "sizes.curlrc")], read
+        return [*argv, "-K", str(config)], read
 
     async def find_title(
         self,

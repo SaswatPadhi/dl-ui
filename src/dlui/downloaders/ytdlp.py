@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -99,6 +100,7 @@ class YtDlp(Downloader):
     homepage = "https://github.com/yt-dlp/yt-dlp"
     description = "Video and audio from YouTube and ~1800 other sites."
     can_list = True
+    details_chunk = 10  # videos (a few seconds each) a lookup extracts at once
     permanent_errors = re.compile(
         r"Unsupported URL|not a valid URL|video unavailable|video is (?:private|unavailable)"
         r"|private video|has been removed|members[- ]only|copyright|terminated"
@@ -281,16 +283,19 @@ class YtDlp(Downloader):
         info = await flat(url)
         if "entries" not in info:
             return [_item(info)]
-        entries = []
-        for entry in filter(None, info["entries"] or ()):
+
+        async def expand(entry: dict[str, Any]) -> list[dict[str, Any]]:
             ie_key = entry.get("ie_key")
             nested = ie_key and (
                 ie_key == info.get("extractor_key") or ytdlp_returns_playlist(ie_key)
             )
             if nested and entry.get("_type") in ("url", "url_transparent"):
-                entries += filter(None, (await flat(entry["url"])).get("entries") or ())
-            else:
-                entries.append(entry)
+                return list(filter(None, (await flat(entry["url"])).get("entries") or ()))
+            return [entry]
+
+        # A channel's tabs (videos, shorts, live), all at once, in their order
+        parts = await asyncio.gather(*map(expand, filter(None, info["entries"] or ())))
+        entries = [entry for part in parts for entry in part]
         skip = ("entries", "requested_entries", "webpage_url", "original_url")
         # Without webpage_url, a failure can't make yt-dlp fall back to the whole playlist.
         header = {key: value for key, value in info.items() if key not in skip}
@@ -317,7 +322,7 @@ class YtDlp(Downloader):
             found = _item(info)
             return item, {"size": found.size, "duration": found.duration, "date": found.date}
 
-        return [*argv, *_playlist_of(videos, ctx, "details.json")], read
+        return [*argv, *_playlist_of(videos, ctx, f"details-{videos[0].idx}.json")], read
 
     async def find_title(
         self,

@@ -24,6 +24,7 @@ from PIL import Image
 from dlui import previews, queue, thumbs
 from dlui.app import create_app, host_allowed
 from dlui.downloaders import JobState
+from dlui.store import now
 from tests.conftest import wait_job, wait_listed
 from tests.support.dummy import Dummy
 from tests.support.servers import picture, serve_app
@@ -42,6 +43,7 @@ def test_jobs_name_their_site(settings, registry):
     db = sqlite3.connect(settings.db_path)
     db.executescript(  # as before schema 6, with a gallery-dl job titled by its folder's path
         """
+        ALTER TABLE items DROP COLUMN new;
         ALTER TABLE items DROP COLUMN gone;
         ALTER TABLE jobs DROP COLUMN position;
         ALTER TABLE jobs DROP COLUMN agent;
@@ -160,6 +162,7 @@ def test_add_paused_choose_files_and_resume(client, settings):
     job = client.post("/api/jobs", json=body).json()[0]
     assert job["status"] == "paused"
     job = wait_listed(client, job["id"])
+    assert job["listing"].pop("listed_at") <= now()  # (when to list them again)
     assert job["listing"] == {
         "state": "ready",
         "total": 3,
@@ -169,6 +172,7 @@ def test_add_paused_choose_files_and_resume(client, settings):
         "size": 600,
         "done_size": 0,
         "unsized": 0,
+        "new": 0,
         "looked_up": True,
     }
     items = client.get(f"/api/jobs/{job['id']}/items").json()
@@ -553,17 +557,17 @@ def test_a_jobs_files_then_their_sizes_then_pictures(client, file_server):
 def test_a_jobs_sizes_dont_wait_for_other_jobs_files(client, file_server):
     """A job's sizes are found once its files are listed, as other jobs' files are listed
     (as in 1.2); pictures ahead of time wait until no job's files or sizes are being found.
-    A job whose files wait their turn (two jobs' at a time) says so."""
+    A job whose files wait their turn (four jobs' at a time) says so."""
     client.post("/api/queue/pause")  # the jobs are paused before they could run and finish
     pic = file_server.url("/pics/red/{name}.png")
     quick = add(client, "https://a.b/quick", files="a,b", look_up=True, thumb=pic)
-    slow = [add(client, f"https://a.b/slow{n}", files="c,d", list_delay="3") for n in range(3)]
+    slow = [add(client, f"https://a.b/slow{n}", files="c,d", list_delay="3") for n in range(5)]
     for job in [quick, *slow]:
         client.post(f"/api/jobs/{job['id']}/pause")
     assert wait_listed(client, quick["id"])["listing"]["looked_up"]  # its sizes too
     listings = [client.get(f"/api/jobs/{job['id']}").json()["listing"] for job in slow]
-    assert [listing["state"] for listing in listings] == ["listing"] * 3  # still
-    assert sum(bool(listing.get("in_line")) for listing in listings) >= 1  # two at a time
+    assert [listing["state"] for listing in listings] == ["listing"] * 5  # still
+    assert sum(bool(listing.get("in_line")) for listing in listings) >= 1  # four at a time
     assert not [path for _, path, _ in file_server.requests if path.startswith("/pics/")]
     for job in slow:
         wait_listed(client, job["id"])
@@ -573,6 +577,107 @@ def test_a_jobs_sizes_dont_wait_for_other_jobs_files(client, file_server):
         time.sleep(0.05)
     else:
         raise AssertionError(file_server.requests)
+
+
+def test_sizes_are_looked_up_a_part_at_a_time(client, monkeypatch):
+    """A lookup goes a part of a job's files at a time (two parts at once), each part waiting
+    its turn: another job's sizes go between a big job's parts, not after all of them."""
+    monkeypatch.setattr(Dummy, "details_chunk", 2)
+    client.post("/api/queue/pause")  # the jobs are paused before they could run and finish
+    many = ",".join(f"f{n:02}" for n in range(20))
+    big = [
+        add(client, f"https://a.b/{n}", files=many, look_up=True, look_delay="0.2") for n in "xyz"
+    ]
+    for job in big:
+        client.post(f"/api/jobs/{job['id']}/pause")
+    for _ in range(100):  # all of the lookups' turns are taken
+        listings = [client.get(f"/api/jobs/{job['id']}").json()["listing"] or {} for job in big]
+        if all(listing.get("looking_up") for listing in listings):
+            break
+        time.sleep(0.05)
+    small = add(client, "https://a.b/small", files="a,b", look_up=True, look_delay="0.05")
+    client.post(f"/api/jobs/{small['id']}/pause")
+    assert wait_listed(client, small["id"])["listing"]["looked_up"]
+    listings = [client.get(f"/api/jobs/{job['id']}").json()["listing"] for job in big]
+    assert not any(listing.get("looked_up") for listing in listings)  # still going
+    for job in big:
+        assert wait_listed(client, job["id"])["listing"]["size"] == 20 * 3000
+
+
+def test_refresh_adds_new_files(client, tmp_path):
+    """Listed again, a job keeps its files as they were and adds new ones at the end, marked
+    new: chosen if all of a waiting job's are, and their sizes looked up. Saving a choice
+    marks them seen. A finished job's new files aren't chosen: it stays finished."""
+    site = tmp_path / "site.txt"
+    site.write_text("a,b")
+    body = {"url": "https://a.b/r", "tool": "dummy", "paused": True}
+    body["options"] = {"files": f"@{site}", "look_up": True}
+    job = wait_listed(client, client.post("/api/jobs", json=body).json()[0]["id"])
+    items = f"/api/jobs/{job['id']}/items"
+    client.put(items, json={"selected": [0, 1]})
+    site.write_text("a,b,c,d")
+    assert client.post(f"/api/jobs/{job['id']}/refresh").json()["listing"]["refreshing"]
+    for _ in range(200):
+        job = client.get(f"/api/jobs/{job['id']}").json()
+        if job["listing"]["total"] == 4 and job["listing"].get("looked_up"):
+            break
+        time.sleep(0.05)
+    assert "refreshing" not in job["listing"] and job["listing"]["new"] == 2
+    found = [
+        (i["idx"], i["key"], i["selected"], i["new"], i["size"]) for i in client.get(items).json()
+    ]
+    assert found == [
+        (0, "a", True, False, 1000),
+        (1, "b", True, False, 1000),
+        (2, "c", True, True, 1000),  # all of a waiting job's files are chosen: these too
+        (3, "d", True, True, 1000),
+    ]
+    assert client.put(items, json={"selected": [0, 1, 2]}).json()["listing"]["new"] == 0  # seen
+    assert not any(i["new"] for i in client.get(items).json())
+
+    client.post(f"/api/jobs/{job['id']}/resume")
+    assert wait_job(client, job["id"])["status"] == "completed"
+    site.write_text("a,b,c,d,e")
+    client.post(f"/api/jobs/{job['id']}/refresh")
+    for _ in range(200):
+        job = client.get(f"/api/jobs/{job['id']}").json()
+        if job["listing"]["total"] == 5 and "refreshing" not in job["listing"]:
+            break
+        time.sleep(0.05)
+    assert job["status"] == "completed" and job["listing"]["new"] == 1
+    assert [(i["key"], i["selected"], i["new"]) for i in client.get(items).json()][3:] == [
+        ("d", False, False),  # left out before
+        ("e", False, True),  # a finished job's: not chosen, so that it stays finished
+    ]
+
+    site.unlink()  # listed again, it can't be: its listing stays as it was
+    client.post(f"/api/jobs/{job['id']}/refresh")
+    for _ in range(100):
+        if "refreshing" not in (job := client.get(f"/api/jobs/{job['id']}").json())["listing"]:
+            break
+        time.sleep(0.05)
+    assert job["listing"]["state"] == "ready" and job["listing"]["total"] == 5
+
+
+def test_listed_jobs_are_listed_again_now_and_then(settings, registry, monkeypatch, tmp_path):
+    """Jobs listed long enough ago are listed again in the background."""
+    monkeypatch.setattr(queue, "REFRESH_CHECK", 0.1)
+    settings.refresh_hours = 0.5 / 3600  # half a second
+    site = tmp_path / "site.txt"
+    site.write_text("a")
+    with TestClient(create_app(settings, registry)) as c:
+        c.post("/api/queue/pause")
+        job = add(c, files=f"@{site}", look_up=True)
+        c.post(f"/api/jobs/{job['id']}/pause")
+        wait_listed(c, job["id"])
+        site.write_text("a,b")
+        for _ in range(100):
+            if c.get(f"/api/jobs/{job['id']}").json()["listing"]["total"] == 2:
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("not listed again")
+        assert [i["new"] for i in c.get(f"/api/jobs/{job['id']}/items").json()] == [False, True]
 
 
 def test_pictures_asked_for_come_first(client, file_server):
@@ -738,6 +843,7 @@ def test_queue_order_survives_restarts_and_upgrades(settings, registry):
     db = sqlite3.connect(settings.db_path)  # as before positions: jobs are shown as they were
     db.executescript(
         """
+        ALTER TABLE items DROP COLUMN new;
         ALTER TABLE jobs DROP COLUMN position;
         UPDATE jobs SET finished_at = '2026-11-30T00:00:0' || (instr('abd', substr(url, -1)))
          WHERE status = 'completed';

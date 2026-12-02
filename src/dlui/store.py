@@ -19,7 +19,7 @@ QUEUED, PAUSED = "queued", "paused"
 COMPLETED, FAILED, CANCELLED = "completed", "failed", "cancelled"
 _JSON_FIELDS = ("options", "stats", "files", "listing")
 _PROXY_COLUMNS = "id, name, url, color, icon"
-_ITEM_COLUMNS = "idx, key, name, size, duration, date, url, thumb, data, selected, done, gone"
+_ITEM_COLUMNS = "idx, key, name, size, duration, date, url, thumb, data, selected, done, gone, new"
 _SELECT_ITEMS = f"SELECT {_ITEM_COLUMNS} FROM items"
 
 
@@ -186,16 +186,59 @@ class Store:
         """Replace a job's listing."""
         await self.db.execute("DELETE FROM items WHERE job_id = ?", (job_id,))
         await self.db.conn.executemany(
-            f"INSERT INTO items (job_id, {_ITEM_COLUMNS}) VALUES ({', '.join('?' * 13)})",
+            f"INSERT INTO items (job_id, {_ITEM_COLUMNS}) VALUES ({', '.join('?' * 14)})",
             [
                 (
                     *(job_id, i, it.key, it.name, it.size, it.duration, it.date, it.url, it.thumb),
                     json.dumps(it.data) if it.data is not None else None,
-                    *(it.selected, it.done, it.gone),
+                    *(it.selected, it.done, it.gone, it.new),
                 )
                 for i, it in enumerate(items)
             ],
         )
+
+    async def merge_items(self, job_id: str, items: list[Item], chosen: bool) -> int:
+        """Add the files of a new listing that a job's lacks, at its end, ``chosen`` or not
+        (those downloaded already, chosen), and marked new; and take the others' names, links,
+        pictures and such from it (sites' links expire). Return how many were new."""
+        rows = await self.db.fetchall("SELECT key, idx FROM items WHERE job_id = ?", (job_id,))
+        known = {row["key"]: row["idx"] for row in rows}
+        start = max(known.values(), default=-1) + 1
+        data = [json.dumps(it.data) if it.data is not None else None for it in items]
+        await self.db.conn.executemany(
+            "UPDATE items SET name = ?, url = ?, thumb = ?, data = ?, duration = coalesce(?,"
+            " duration), date = coalesce(?, date), size = CASE WHEN done THEN size ELSE"
+            " coalesce(?, size) END WHERE job_id = ? AND key = ?",
+            [
+                (it.name, it.url, it.thumb, data[i], it.duration, it.date, it.size, job_id, it.key)
+                for i, it in enumerate(items)
+                if it.key in known
+            ],
+        )
+        added = [(i, it) for i, it in enumerate(items) if it.key not in known]
+        await self.db.conn.executemany(
+            f"INSERT INTO items (job_id, {_ITEM_COLUMNS}) VALUES ({', '.join('?' * 14)})",
+            [
+                (
+                    *(job_id, start + n, it.key, it.name, it.size, it.duration, it.date, it.url),
+                    *(it.thumb, data[i], chosen or it.done, it.done, it.gone, True),
+                )
+                for n, (i, it) in enumerate(added)
+            ],
+        )
+        return len(added)
+
+    async def all_chosen(self, job_id: str) -> bool:
+        """Whether a job gets all of its files: none left out (but those gone)."""
+        row = await self.db.fetchone(
+            "SELECT 1 FROM items WHERE job_id = ? AND NOT selected AND gone IS NULL LIMIT 1",
+            (job_id,),
+        )
+        return row is None
+
+    async def clear_new(self, job_id: str) -> None:
+        """A job's files are all seen."""
+        await self.db.execute("UPDATE items SET new = 0 WHERE job_id = ? AND new", (job_id,))
 
     async def list_items(self, job_id: str, pending: bool = False) -> list[Item]:
         """A job's listed items; ``pending``: only those chosen, not downloaded yet, and
@@ -213,6 +256,7 @@ class Store:
                     "data": json.loads(row["data"]) if row["data"] else None,
                     "selected": bool(row["selected"]),
                     "done": bool(row["done"]),
+                    "new": bool(row["new"]),
                 }
             )
             for row in rows
@@ -270,15 +314,16 @@ class Store:
 
     async def item_counts(self, job_id: str) -> dict[str, int]:
         """Totals for the job's listing: items, those chosen (and still there), done and
-        gone; the size of those chosen and of those done, and how many chosen have none."""
+        gone; the size of those chosen and of those done, how many chosen have none, and how
+        many are new."""
         chosen = "selected AND gone IS NULL"
         row = await self.db.fetchone(
             f"SELECT COUNT(*), TOTAL({chosen}), TOTAL(done), TOTAL(gone IS NOT NULL),"
             f" TOTAL(CASE WHEN {chosen} THEN size END), TOTAL(CASE WHEN done THEN size END),"
-            f" TOTAL({chosen} AND size IS NULL) FROM items WHERE job_id = ?",
+            f" TOTAL({chosen} AND size IS NULL), TOTAL(new) FROM items WHERE job_id = ?",
             (job_id,),
         )
-        keys = ("total", "selected", "done", "gone", "size", "done_size", "unsized")
+        keys = ("total", "selected", "done", "gone", "size", "done_size", "unsized", "new")
         return dict(zip(keys, map(int, row), strict=True))
 
     # --- proxy profiles -----------------------------------------------------

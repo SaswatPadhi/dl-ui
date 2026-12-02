@@ -173,7 +173,11 @@ function render(job) {
   status.title = label;
   // Under the status icon: a download that pausing would start over, as it can't resume.
   el.querySelector(".restarts").hidden = !(job.resumable === false && (ACTIVE.has(job.status) || job.status === "paused"));
-  put(el.querySelector(".head"), `<span class="title text-truncate min-w-0 flex-grow-1" title="${esc(job.url)}">${esc(jobTitle(job))}</span>
+  // A completed job whose link has new files (found by listing it again): how many, by its title.
+  const added = job.status === "completed" && job.listing?.new
+    ? `<span class="badge rounded-pill text-bg-info" title="New files: choose them in the file picker">${job.listing.new}&nbsp;new</span>` : "";
+  put(el.querySelector(".head"), `<span class="d-flex align-items-center gap-2 min-w-0 flex-grow-1">
+    <span class="title text-truncate min-w-0" title="${esc(job.url)}">${esc(jobTitle(job))}</span>${added}</span>
     ${toolBadge(job.tool)}`);
   const via = job.proxy !== "direct" ? proxyBadge(profile(job.proxy)) : "";
   const own = parseSpeed(job.options?.rate_limit); // its own speed limit

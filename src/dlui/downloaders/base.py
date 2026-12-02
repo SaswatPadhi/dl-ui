@@ -53,6 +53,7 @@ class Item:
     selected: bool = True
     done: bool = False
     gone: str | None = None  # why the site no longer has it (removed, unavailable)
+    new: bool = False  # found by listing the job again, not seen yet
 
 
 @dataclass
@@ -163,6 +164,8 @@ class Downloader:
     # Errors (besides HTTP statuses) that retrying can't fix, e.g. removed videos.
     permanent_errors: re.Pattern[str] | None = None
     can_list = False  # implements list_items()
+    # Files a lookup (details_command) gets at once: other jobs' take turns between them.
+    details_chunk = 50
 
     def validate(self, raw: dict[str, Any] | None) -> dict[str, Any]:
         """Complete, checked options for this tool (see ``validate_options``)."""

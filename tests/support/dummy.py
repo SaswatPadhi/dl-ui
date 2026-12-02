@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import sys
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any
 
 from dlui.downloaders import Downloader, Item, JobState, RunContext
@@ -45,7 +46,7 @@ class Dummy(Downloader):
         OptionSpec("delay", "Delay", "text", default="0.01", pattern=r"\d+(\.\d+)?"),
         # The error to fail with, e.g. "HTTP Error 404: Not Found"; empty: succeed.
         OptionSpec("fail", "Fail", "text", default=""),
-        OptionSpec("files", "Files", "text", default=""),  # comma-separated names
+        OptionSpec("files", "Files", "text", default=""),  # comma-separated names; @path: in a file
         OptionSpec("gone", "Gone", "text", default=""),  # files the "site" no longer has
         OptionSpec("look_up", "Look up sizes", "bool", default=False),  # 1000 bytes per letter
         OptionSpec("thumb", "Picture", "text", default=""),  # each file's picture: {name} in it
@@ -55,7 +56,7 @@ class Dummy(Downloader):
 
     def build_command(self, url: str, options: dict[str, Any], ctx: RunContext) -> list[str]:
         note_route(ctx, "run")
-        files = options["files"].split(",") if options["files"] else []
+        files = _names(options)
         if ctx.selection is not None:
             files = [item.key for item in ctx.selection]
         done = str(ctx.job_dir / "done.txt")
@@ -84,9 +85,7 @@ class Dummy(Downloader):
         script = "import json, sys, time\ntime.sleep(float(sys.argv[1]))\n"
         script += "print(json.dumps(sys.argv[2:]))"
         names = json.loads(
-            await run(
-                [sys.executable, "-c", script, options["list_delay"], *options["files"].split(",")]
-            )
+            await run([sys.executable, "-c", script, options["list_delay"], *_names(options)])
         )
         return [
             Item(
@@ -148,3 +147,12 @@ def routes(job_dir: Any) -> list[tuple[str, str, str]]:
     path = job_dir / "routes.txt"
     lines = path.read_text().splitlines() if path.is_file() else []
     return [tuple(line.split("\t")) for line in lines]
+
+
+def _names(options: dict[str, Any]) -> list[str]:
+    """The files' names: given, or as a file named after an @ says now (the "site" may have
+    more by now)."""
+    files = options["files"]
+    if files.startswith("@"):
+        files = Path(files[1:]).read_text().strip()
+    return files.split(",") if files else []
