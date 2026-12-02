@@ -723,7 +723,7 @@ def test_clips_that_cant_be_cut_keep_out_of_the_way(client, monkeypatch):
 def test_a_clip_that_couldnt_be_cut_just_now_isnt_taken_for_none(client, monkeypatch):
     """The file picker takes a 404 for one past a video's last clip, so a clip that couldn't
     be cut just now is 503; nor is a length that couldn't be read taken for unknown (one
-    clip, from the start): once the site answers, the video has its four clips."""
+    clip, from the start): once the site answers, the video has its five clips."""
     lengths = {"a": [OSError("ffprobe couldn't read the video: Connection refused"), 30.0]}
     lengths["b"] = [5.0]  # short: one clip
 
@@ -752,7 +752,7 @@ def test_a_clip_that_couldnt_be_cut_just_now_isnt_taken_for_none(client, monkeyp
     wait_listed(client, job["id"])
     clip = f"/api/jobs/{job['id']}/items/{{}}/preview/{{}}"
     assert client.get(clip.format(0, 1)).status_code == 503  # its site didn't answer
-    assert [client.get(clip.format(0, n)).status_code for n in range(4)] == [200] * 4
+    assert [client.get(clip.format(0, n)).status_code for n in range(5)] == [200] * 5
     assert [client.get(clip.format(1, n)).status_code for n in range(2)] == [200, 404]
 
 

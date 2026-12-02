@@ -116,11 +116,11 @@
 /* The title copies the job's link: a button that looks like the title, its icon a little apart */
 .files-copy { display: flex; align-items: baseline; gap: .5rem; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
 .files-eye { padding: 0; border: 0; background: none; color: inherit; white-space: nowrap; }
-/* Refresh, beside ✕ and like it: turning while the files are listed again */
-.files-refresh { padding: .25rem; border: 0; background: none; color: var(--bs-body-color); opacity: .5; line-height: 1; }
-.files-refresh:hover { opacity: .75; }
-.files-refresh:disabled { opacity: .5; }
-.files-refresh:disabled i { animation: spin .8s linear infinite; }
+/* ↻ beside ✕, made as ✕ is (Bootstrap's close button: its size, weight, color, hover, focus and dark
+   theme), its arrow drawn as boldly and centered; turning while the files are listed again */
+#files-refresh { --bs-btn-close-bg: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000'%3e%3cpath d='M13.63 5.35A6.5 6.5 0 1 1 8 2.1' stroke-width='1.7' stroke-linecap='round'/%3e%3cpath d='M8 .35 11 2.1 8 3.85z' fill='%23000' stroke-width='.6' stroke-linejoin='round'/%3e%3c/svg%3e"); --bs-btn-close-disabled-opacity: .5; margin-right: 0; }
+#files-refresh + .btn-close { margin-left: 0; }
+#files-refresh:disabled { animation: spin .8s linear infinite; }
 .files-eye[aria-pressed="false"] { color: var(--bs-secondary-color); } /* those files hidden */
 /* The eyes beside Save: two by two, or the four in a row where the footer is wide enough */
 #files-modal .modal-footer { container-type: inline-size; }
@@ -150,11 +150,14 @@
 .file-tile { position: relative; display: flex; flex-direction: column; min-width: 0; padding: .25rem; border: 2px solid transparent; border-radius: .5rem; cursor: pointer; container-type: inline-size; }
 .file-tile:has(input:checked:not(:disabled)) { border-color: var(--bs-primary); background: var(--bs-primary-bg-subtle); }
 .file-tile.done { opacity: .75; }
-.file-tile .pic { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 3; overflow: hidden; border-radius: .375rem; background: var(--bs-tertiary-bg); color: var(--bs-secondary-color); font-size: 1.75rem; }
+.file-tile .pic { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 3; overflow: hidden; border-radius: .375rem; background: var(--bs-secondary-bg); color: var(--bs-secondary-color); font-size: 1.75rem; }
 .file-tile .pic > * { grid-area: 1 / 1; } /* a video's clips play over its picture */
-.file-tile .pic img, .file-tile .pic video { width: 100%; height: 100%; object-fit: contain; } /* whole, centered */
+/* A picture or clip whole, scaled to fit the tile and centered, gray bars beside or above it: out
+   of the grid (which grew to a tall picture's height, cutting it off) and filling the tile's 4:3 */
+.file-tile .pic img, .file-tile .pic video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.file-tile .pic video { background: inherit; } /* its own bars: no picture of another shape round it */
 /* Over the bottom of a video's picture, a dot for each of its clips that's here (the playing one's lit) */
-.clip-dots { position: absolute; inset: auto 0 .25rem; display: flex; justify-content: center; }
+.clip-dots { position: absolute; inset: auto 0 .25rem; z-index: 1; display: flex; justify-content: center; } /* over the clips */
 .clip-dot { display: grid; place-items: center; flex: 0 1 1.75rem; min-width: 0; height: 1.75rem; padding: 0; border: 0; background: none; }
 .clip-dot::before { content: ""; width: .875rem; height: .875rem; border-radius: 50%; background: rgba(255, 255, 255, .5); box-shadow: 0 0 3px rgba(0, 0, 0, .8); }
 .clip-dot.on::before { background: #fff; }

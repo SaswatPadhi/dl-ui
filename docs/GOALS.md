@@ -162,6 +162,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] New files at the end of the listing, marked new, their sizes looked up; chosen as the job has them, and a finished job's card says how many (*3 new*)
 - [x] Sizes looked up a part of the files at a time, two parts of a job at once and four in all, other jobs' between a big job's; gallery-dl's sixteen HEAD requests at once; four listings at a time; a channel's tabs listed at the same time
 - [x] What the file picker waits for (a listing, sizes) goes first
+- [x] Grid pictures and clips whole, scaled to fit on gray bars, never cut off; five clips a video; ↻ made as ✕ is
 
 ## Ideas
 

@@ -618,7 +618,7 @@ def test_the_files_shown_first_in_each_order():
     assert sorted(i.idx for i in shown) == [0, 1, 3, 4]
     assert [i.idx for i in previews.firsts(items, 0)] == []
     assert previews.starts(None) == previews.starts(11) == [0.0]  # short: from its start
-    assert previews.starts(100) == [10.0, 35.0, 60.0, 85.0]
+    assert previews.starts(100) == [10.0, 30.0, 50.0, 70.0, 90.0]
 
 
 async def test_where_videos_are_for_previews(tmp_path):

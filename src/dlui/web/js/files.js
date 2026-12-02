@@ -187,7 +187,7 @@ modalEl.addEventListener("shown.bs.modal", pump);
 // than by the video itself: those there are play in turn, and the others are asked for again,
 // one at a time and less often while they still can't be cut. The server cuts clips in the
 // order asked for: those of other previews asked for before, first.
-const CLIPS = 4; // the most a video has (previews.AT); a short one, or one of unknown length, has one
+const CLIPS = 5; // the most a video has (previews.AT); a short one, or one of unknown length, has one
 const RETRY = 3000; // ms before a clip is asked for again; twice as long each time, up to a minute
 let clips = null; // {tile, timer, stop}
 

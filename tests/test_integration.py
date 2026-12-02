@@ -462,11 +462,11 @@ def test_previews_of_a_gallerys_video(client, settings, file_server, tmp_path):
         assert (folder / "previews" / f"{video['preview']}-0.mp4").exists(), log
 
         items = f"/api/jobs/{job['id']}/items"
-        clips = [client.get(f"{items}/{video['idx']}/preview/{n}") for n in range(4)]
-        assert [res.headers["content-type"] for res in clips] == ["video/mp4"] * 4
-        assert len({res.content for res in clips}) == 4  # from four places in it
+        clips = [client.get(f"{items}/{video['idx']}/preview/{n}") for n in range(5)]
+        assert [res.headers["content-type"] for res in clips] == ["video/mp4"] * 5
+        assert len({res.content for res in clips}) == 5  # from five places in it
         assert probe(clips[1].content, tmp_path) == {"codec": "h264", "height": 240, "seconds": 2}
-        assert client.get(f"{items}/{video['idx']}/preview/4").status_code == 422  # four
+        assert client.get(f"{items}/{video['idx']}/preview/5").status_code == 422  # five
         picture = next(i for i in files if i is not video)
         assert client.get(f"{items}/{picture['idx']}/preview/0").status_code == 404
         assert ("domain", FAKE_HOST, 80) in proxy.connections
@@ -490,10 +490,10 @@ def test_a_downloaded_videos_clips_are_cut_from_the_file(client, settings, file_
         for clip in (settings.previews_dir / job["id"]).glob("previews/*"):
             clip.unlink()  # any cut ahead of time: cut again now
         sent = len(file_server.requests)
-        clips = [client.get(f"{items}/{video['idx']}/preview/{n}") for n in range(4)]
+        clips = [client.get(f"{items}/{video['idx']}/preview/{n}") for n in range(5)]
         log = client.get(f"/api/jobs/{job['id']}/log").text
-        assert [res.status_code for res in clips] == [200] * 4, log
-        assert len({res.content for res in clips}) == 4  # from across it
+        assert [res.status_code for res in clips] == [200] * 5, log
+        assert len({res.content for res in clips}) == 5  # from across it
         assert file_server.requests[sent:] == []
 
 
