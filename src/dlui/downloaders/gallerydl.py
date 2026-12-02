@@ -13,7 +13,6 @@ from collections.abc import Awaitable, Callable, Iterable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlsplit
 
 from dlui.downloaders.base import (
     Details,
@@ -48,12 +47,11 @@ _KEY = (
     "std.os.path.splitext(_path.directory + _path.build_filename(locals()))[0]"
     "[len(_path.basedirectory):]"
 )
-# Metadata in which sites give a file a small picture of its own (see _preview).
+# Metadata in which gallery-dl tells of a file's previews, whatever its site (see _preview).
 _PREVIEW_KEYS = (
     *("display_url", "media_asset", "preview", "sample", "thumbs", "preview_url"),
     *("preview_width", "preview_height", "sample_url", "sample_width", "sample_height"),
     *("preview_file_url", "thumbnail_url", "thumbnail", "thumb", "poster"),
-    *("farm", "server", "secret", "id", "path"),
 )
 # A listing prints one JSON line per file instead of downloading it.
 _LISTING = (
@@ -65,20 +63,6 @@ _LISTING = (
     f" 'meta': {{k: d[k] for k in {_PREVIEW_KEYS!r} if k in d}}}},"
     r" default=str) + chr(10))(locals(), _path)"
 )
-# Smaller sizes of a file at its own URL, on sites that serve them: about as big as pictures
-# are kept (thumbs.SIZE) or the next size up, but 4chan's (250 px at most, all it has).
-_SMALLER = (
-    (r"^(https://pbs\.twimg\.com/media/[^?]+\?format=\w+&name=)\w+$", r"\1small"),
-    (
-        r"^https://i\.pximg\.net/img-original/(img/.+)\.\w+$",
-        r"https://i.pximg.net/img-master/\1_master1200.jpg",
-    ),
-    (r"^(https://\d+\.media\.tumblr\.com/.+/)s\d+x\d+(/[^/]+)$", r"\1s640x960\2"),
-    (r"^https://i\.imgur\.com/(\w{5,7})\.\w+$", r"https://i.imgur.com/\1l.jpg"),
-    (r"^https://i\.4cdn\.org/(\w+)/(\d+)\.\w+$", r"https://i.4cdn.org/\1/\2s.jpg"),
-)
-_SMALLER = tuple((re.compile(pattern), size) for pattern, size in _SMALLER)
-_BLOB = re.compile(r"/xrpc/com\.atproto\.sync\.getBlob\?did=([^&]+)&cid=(\w+)$")  # Bluesky
 _FIT = 720  # pixels on the longer side: as big as pictures are kept (thumbs.SIZE)
 _DONE = "done.txt"  # in the job directory: the key of each file downloaded or found
 _VIDEOS = frozenset("mp4 m4v mov webm mkv ogv flv avi wmv".split())  # gallery-dl's exts_video
@@ -205,7 +189,7 @@ class GalleryDl(Downloader):
         common = os.path.commonpath(folders) if all(folders) else ""
         start = len(common) + 1 if common else 0
         saved = await asyncio.to_thread(_saved, ctx.download_dir, files)
-        previews = {key: _preview(info, url) for key, info in files.items()}
+        previews = {key: _preview(info) for key, info in files.items()}
         owners: dict[str | None, set[str]] = {}
         for key, preview in previews.items():
             owners.setdefault(preview, set()).add(files[key]["url"])
@@ -227,7 +211,8 @@ class GalleryDl(Downloader):
     def details_command(
         self, options: dict[str, Any], ctx: RunContext, items: list[Item]
     ) -> Details:
-        """HEAD requests for the sizes, a few at a time."""
+        """HEAD requests for the sizes, one at a time: a tool does one thing at a time, and
+        dl-ui decides how many tools run at once."""
         files = [item for item in items if (item.url or "").startswith(("http://", "https://"))]
         if not files:
             return None
@@ -236,7 +221,7 @@ class GalleryDl(Downloader):
             f'url = {json.dumps(f.url, ensure_ascii=False)}\noutput = "/dev/null"\n' for f in files
         )
         (ctx.job_dir / "sizes.curlrc").write_text(urls, "utf-8")
-        argv = [*fetch_args(ctx), "--head", "--parallel", "--parallel-max", "4"]
+        argv = [*fetch_args(ctx), "--head"]
         argv += ["--write-out", "%{urlnum}\t%{http_code}\t%header{content-length}\n"]
 
         def read(line: str) -> tuple[Item, dict[str, Any]] | None:
@@ -439,23 +424,12 @@ def _saved(download_dir: Path, keys: Iterable[str]) -> dict[str, int]:
     return found
 
 
-def _preview(info: dict[str, Any], page: str) -> str | None:
-    """A small picture of a listed file, where its site offers one (a smaller size at its
-    own URL, or a preview in its metadata); else the file itself, if it is a picture."""
-    url, meta = info["url"] or "", info.get("meta") or {}
-    for pattern, size in _SMALLER:
-        if pattern.match(url):
-            return pattern.sub(size, url)
-    if match := _BLOB.search(url):  # Bluesky
-        did, cid = match.groups()
-        if info.get("video"):
-            return f"https://video.bsky.app/watch/{quote(did, safe='')}/{cid}/thumbnail.jpg"
-        return f"https://cdn.bsky.app/img/feed_thumbnail/plain/{did}/{cid}@jpeg"
-    if {"farm", "server", "secret", "id"} <= meta.keys():  # Flickr
-        return f"https://live.staticflickr.com/{meta['server']}/{meta['id']}_{meta['secret']}_z.jpg"
-    if meta.get("thumbnail") is True and str(meta.get("path")).startswith("/"):  # Kemono
-        host = (urlsplit(page).hostname or "").removeprefix("www.")
-        return f"https://img.{host}/thumbnail/data{meta['path']}"
+def _preview(info: dict[str, Any]) -> str | None:
+    """A picture of a listed file, from the previews gallery-dl tells of in its metadata,
+    whatever its site: the smallest as big as pictures are kept, else the biggest (of those
+    whose sizes are known), else one of unknown size; else the file itself, if it is a
+    picture. No site's sizes or URLs are built in: sites change them, and gallery-dl keeps up."""
+    meta = info.get("meta") or {}
     if fitting := _fitting(_sizes(meta)):
         return fitting
     for key in ("display_url", "thumbnail_url", "thumbnail", "thumb", "poster", "preview_file_url"):

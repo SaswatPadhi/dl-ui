@@ -795,36 +795,19 @@ async def test_gallerydl_lists_and_chooses(tmp_path):
 
 
 def test_gallerydl_previews():
-    """Small pictures where sites offer them, rather than the files themselves."""
+    """Pictures from the previews gallery-dl tells of, whatever the site, else the files
+    themselves: no site's sizes or URLs are built in."""
 
-    def preview(url, image=True, page="https://site.test/u", **meta):
+    def preview(url, image=True, **meta):
         info = {"url": url, "image": image, "video": not image, "meta": meta}
-        return gallerydl._preview(info, page)
+        return gallerydl._preview(info)
 
-    assert preview("https://pbs.twimg.com/media/Ab1?format=jpg&name=orig") == (
-        "https://pbs.twimg.com/media/Ab1?format=jpg&name=small"
-    )
-    assert preview("https://i.pximg.net/img-original/img/2026/01/02/03/04/05/7_p1.png") == (
-        "https://i.pximg.net/img-master/img/2026/01/02/03/04/05/7_p1_master1200.jpg"
-    )
-    assert preview("https://64.media.tumblr.com/a/b-c/s2048x3072/d.jpg") == (
-        "https://64.media.tumblr.com/a/b-c/s640x960/d.jpg"
-    )
-    assert preview("https://i.imgur.com/AbCdE12.mp4", False) == "https://i.imgur.com/AbCdE12l.jpg"
-    assert preview("https://i.4cdn.org/g/1712.webm", False) == "https://i.4cdn.org/g/1712s.jpg"
-    blob = "https://pds.test/xrpc/com.atproto.sync.getBlob?did=did:plc:ab&cid=bafy1"
-    assert preview(blob) == "https://cdn.bsky.app/img/feed_thumbnail/plain/did:plc:ab/bafy1@jpeg"
-    assert preview(blob, False) == (
-        "https://video.bsky.app/watch/did%3Aplc%3Aab/bafy1/thumbnail.jpg"
-    )
-    flickr = {"farm": 66, "server": "65535", "secret": "s3", "id": 42}
-    assert preview("https://live.staticflickr.com/65535/42_o9_o.jpg", **flickr) == (
-        "https://live.staticflickr.com/65535/42_s3_z.jpg"
-    )
-    kemono = {"thumbnail": True, "path": "/ab/cd/f.png"}
-    assert preview(
-        "https://n1.kemono.cr/data/ab/cd/f.png", page="https://kemono.cr/u", **kemono
-    ) == ("https://img.kemono.cr/thumbnail/data/ab/cd/f.png")
+    # Metadata that tells of no preview: the picture itself, and none for a video.
+    twitter = "https://pbs.twimg.com/media/Ab1?format=jpg&name=orig"
+    assert preview(twitter) == twitter
+    assert preview("https://i.4cdn.org/g/1712.webm", False) is None
+    kemono = "https://n1.kemono.cr/data/ab/cd/f.png"
+    assert preview(kemono, thumbnail=True, path="/ab/cd/f.png") == kemono  # a flag, no picture
     # The smallest preview as big as pictures are kept (Reddit's 960 px, a sample), else the
     # biggest (Danbooru's 360 px).
     sizes = [
