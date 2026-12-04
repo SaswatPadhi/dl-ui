@@ -6,7 +6,7 @@
 # when they are empty, the versions pinned in uv.lock are used. Base images are
 # written out in full, so that Dependabot can update them.
 
-FROM ghcr.io/astral-sh/uv:0.13.12 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.13 AS uv
 
 
 # ---- Build: dl-ui and its Python dependencies in /opt/dl-ui ----------------------
