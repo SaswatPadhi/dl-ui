@@ -456,6 +456,7 @@ dl-ui/
 │   ├── queue.py         queue and dispatcher
 │   ├── runner.py        subprocesses
 │   ├── events.py        SSE publish/subscribe
+│   ├── serverlog.py     its own log, for Settings
 │   ├── options.py       option specs
 │   ├── proxies.py       proxy profiles
 │   ├── ffmpeg.py        FFmpeg that keeps to them
