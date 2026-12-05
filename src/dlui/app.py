@@ -29,6 +29,7 @@ from dlui.downloaders.matchers import warm_up
 from dlui.errors import UserError
 from dlui.events import EventBus
 from dlui.queue import JobManager
+from dlui.serverlog import ServerLog
 from dlui.services import Services
 from dlui.store import Store
 
@@ -129,6 +130,15 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        server_log.attach()  # (what starting up and stopping log too)
+        try:
+            async with running(app):
+                yield
+        finally:
+            server_log.detach()
+
+    @asynccontextmanager
+    async def running(app: FastAPI) -> AsyncIterator[None]:
         settings.ensure_dirs()
         with contextlib.suppress(OSError):
             settings.config_dir.chmod(0o700)
@@ -148,7 +158,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         bus = EventBus()
         manager = JobManager(settings, store, registry, bus)
         auth.db = db
-        app.state.services = Services(settings, store, registry, bus, manager, auth)
+        app.state.services = Services(settings, store, registry, bus, manager, auth, server_log)
         await manager.start()
         for coro in (registry.detect_versions(), asyncio.to_thread(warm_up)):
             task = asyncio.create_task(coro)
@@ -170,6 +180,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
     app.state.settings = settings
     # Created here so a missing password stops startup before anything runs.
     auth = Authenticator(settings)
+    server_log = ServerLog()  # for the server log window
     allowed_hosts = settings.allowed_host_list()
 
     @app.exception_handler(UserError)

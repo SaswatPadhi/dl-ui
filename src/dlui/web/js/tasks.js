@@ -1,0 +1,222 @@
+// Running tasks: what dl-ui does in the background, as a tree: each proxy profile it goes through,
+// each job, each kind of work (its file list, file sizes, thumbnails, previews, title), then each
+// task (how long it has run, or that it waits its turn), and how many more wait to start. Any of
+// it stops, at any level: what's stopped is done again when it's needed. Live while open (every
+// second); what's folded, and what has focus, stays so as it changes.
+
+import { jobTitle, profile, proxyBadge, state } from "./state.js";
+import { $, api, duration, esc, toast } from "./util.js";
+
+const modalEl = $("#tasks-modal");
+const modal = new bootstrap.Modal(modalEl);
+const tree = $("#tasks-tree");
+const KINDS = {
+  files: ["File list", "list-ul"],
+  sizes: ["File sizes", "rulers"],
+  pictures: ["Thumbnails", "image"],
+  clips: ["Previews", "film"],
+  title: ["Title", "type"],
+};
+const EVERY = 1000; // ms between looks
+const STATUS = { queued: "waiting", running: "downloading" };
+let timer = null;
+let looks = 0; // the last look's number: an earlier one's answer, come late, is dropped
+let open = false;
+
+/** Open the running tasks (its element, for what's to happen once it's closed). */
+export function openTasks() {
+  modal.show();
+  return modalEl;
+}
+
+/** How many tasks are under way or wait to start (beside "Running tasks" in Settings). */
+export async function taskCount() {
+  const { running, waiting } = counts((await api("/tasks")).flatMap((p) => p.jobs).flatMap((j) => j.groups));
+  return running + waiting;
+}
+
+const plural = (n, one) => `${n.toLocaleString()} ${one}${n === 1 ? "" : "s"}`;
+
+/** Under way, and waiting: "2 running · 64 waiting". */
+function counts(groups) {
+  let running = 0;
+  let waiting = 0;
+  for (const g of groups) {
+    for (const t of g.tasks) t.began ? running++ : waiting++;
+    waiting += g.waiting;
+  }
+  return { running, waiting, text: [running && `${running.toLocaleString()} running`, waiting && `${waiting.toLocaleString()} waiting`].filter(Boolean).join(" · ") };
+}
+
+const stopButton = (label) => `<button type="button" class="btn btn-sm task-stop" title="${esc(label)}"
+  aria-label="${esc(label)}"><i class="bi bi-stop-fill"></i></button>`;
+
+/** Set ``el``'s text, if it changed (so that nothing is redrawn for nothing). */
+function put(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
+
+/** Make ``parent``'s children those of ``items``, in their order, by key: kept (folded or not, and
+ * with their focus), made, or taken away. */
+function reconcile(parent, items, key, make, update) {
+  const had = new Map([...parent.children].map((el) => [el.dataset.key, el]));
+  items.forEach((item, i) => {
+    let el = had.get(key(item));
+    if (el) had.delete(key(item));
+    else el = make(item);
+    update(el, item);
+    if (parent.children[i] !== el) parent.insertBefore(el, parent.children[i] || null);
+  });
+  had.forEach((el) => el.remove());
+}
+
+function node(tag, cls, data, html) {
+  const el = document.createElement(tag);
+  el.className = `task-node ${cls}`;
+  Object.assign(el.dataset, data);
+  el.innerHTML = html;
+  return el;
+}
+
+/** Set a stop button's label, if it changed (a job's title, found meanwhile, say). */
+function label(el, text) {
+  const stop = el.querySelector(":scope > .task-stop");
+  if (stop.title !== text) {
+    stop.title = text;
+    stop.setAttribute("aria-label", text);
+  }
+}
+
+function makeProfile(group) {
+  return node("section", "task-profile", { key: group.profile, profile: group.profile }, `<details open>
+      <summary class="task-row"><i class="bi bi-chevron-right chev" aria-hidden="true"></i>
+        <span class="task-name"></span><span class="task-meta"></span></summary>
+      <div class="task-jobs"></div>
+    </details>${stopButton("")}`);
+}
+
+function updateProfile(el, group) {
+  const p = profile(group.profile);
+  const name = el.querySelector(".task-name");
+  if (name.dataset.badge !== proxyBadge(p)) {
+    name.dataset.badge = proxyBadge(p);
+    name.innerHTML = proxyBadge(p);
+  }
+  label(el, `Stop all via “${p.name}”`);
+  const { text } = counts(group.jobs.flatMap((j) => j.groups));
+  put(el.querySelector(".task-meta"), [plural(group.jobs.length, "job"), text].join(" · "));
+  reconcile(el.querySelector(".task-jobs"), group.jobs, (j) => j.id, makeJob, updateJob);
+}
+
+function makeJob(job) {
+  return node("div", "task-job", { key: job.id, job: job.id }, `<details open>
+      <summary class="task-row"><i class="bi bi-chevron-right chev" aria-hidden="true"></i>
+        <span class="badge rounded-pill site"></span><span class="task-name fw-medium"></span>
+        <span class="task-meta"></span></summary>
+      <div class="task-groups"></div>
+    </details>${stopButton("")}`);
+}
+
+function updateJob(el, job) {
+  const known = state.jobs.get(job.id);
+  const site = el.querySelector(".site");
+  put(site, known?.site || "");
+  site.classList.toggle("d-none", !known?.site);
+  const title = known ? jobTitle(known) : job.id;
+  put(el.querySelector(".task-name"), title);
+  label(el, `Stop all of “${title}”`);
+  const status = known ? STATUS[known.status] || known.status : "";
+  put(el.querySelector(".task-meta"), [status, counts(job.groups).text].filter(Boolean).join(" · "));
+  reconcile(el.querySelector(".task-groups"), job.groups, (g) => `${job.id}:${g.kind}`,
+    (g) => makeGroup(job, g), updateGroup);
+}
+
+function makeGroup(job, group) {
+  const [name, icon] = KINDS[group.kind] || [group.kind, "gear"];
+  return node("div", "task-group", { key: `${job.id}:${group.kind}`, job: job.id, kind: group.kind }, `<details open>
+      <summary class="task-row"><i class="bi bi-chevron-right chev" aria-hidden="true"></i>
+        <i class="bi bi-${icon} kind" aria-hidden="true"></i><span class="task-name">${esc(name)}</span>
+        <span class="task-meta"></span></summary>
+      <ul class="task-list"></ul>
+    </details>${stopButton(`Stop all of its ${name.toLowerCase()}`)}`);
+}
+
+function updateGroup(el, group) {
+  const { text } = counts([group]);
+  put(el.querySelector(".task-meta"), text);
+  const { job, kind } = el.dataset;
+  reconcile(el.querySelector(".task-list"), group.tasks, (t) => t.id, (t) => makeTask(job, kind, t), updateTask);
+}
+
+function makeTask(job, kind, task) {
+  return node("li", "task-item", { key: task.id, job, kind, task: task.id }, `<div class="task-row">
+      <span class="task-state"></span><span class="task-name"></span><span class="task-meta"></span>
+    </div>${stopButton(`Stop “${task.what}”`)}`);
+}
+
+function updateTask(el, task) {
+  const running = Boolean(task.began);
+  const state_ = el.querySelector(".task-state");
+  if (state_.dataset.running !== String(running)) { // (a spinner, made again, would start over)
+    state_.dataset.running = running;
+    state_.innerHTML = running ? `<span class="spinner-border text-primary" aria-hidden="true"></span>`
+      : `<i class="bi bi-hourglass-split" aria-hidden="true"></i>`;
+  }
+  put(el.querySelector(".task-name"), task.what);
+  el.querySelector(".task-name").title = task.what;
+  put(el.querySelector(".task-meta"), running ? duration((Date.now() - Date.parse(task.began)) / 1000) : "waiting");
+}
+
+function render(profiles) {
+  reconcile(tree, profiles, (p) => p.profile, makeProfile, updateProfile);
+  $("#tasks-empty").classList.toggle("d-none", profiles.length > 0);
+  const jobs = profiles.flatMap((p) => p.jobs);
+  const all = counts(jobs.flatMap((j) => j.groups));
+  $("#tasks-summary").textContent = jobs.length ? [plural(jobs.length, "job"), all.text].join(" · ") : "";
+}
+
+async function look() {
+  clearTimeout(timer);
+  const mine = ++looks;
+  try {
+    const profiles = await api("/tasks");
+    if (!open || mine !== looks) return;
+    render(profiles);
+  } catch (e) {
+    if (!open || mine !== looks) return;
+    $("#tasks-summary").textContent = e.message;
+  }
+  timer = setTimeout(look, EVERY);
+}
+
+tree.addEventListener("click", async (ev) => {
+  const button = ev.target.closest(".task-stop");
+  if (!button) return;
+  const el = button.closest(".task-node");
+  el.classList.add("stopping");
+  button.disabled = true;
+  setTimeout(() => { // (one that goes on, or starts again: that can be stopped again)
+    el.classList.remove("stopping");
+    button.disabled = false;
+  }, 4000);
+  const { profile = null, job = null, kind = null, task = null } = el.dataset;
+  try {
+    await api("/tasks/stop", { method: "POST", body: { profile, job, kind, task } });
+    if (open) look(); // (at once)
+  } catch (e) {
+    toast(e.message);
+  }
+});
+
+modalEl.addEventListener("show.bs.modal", () => {
+  open = true;
+  tree.textContent = "";
+  $("#tasks-empty").classList.add("d-none");
+  $("#tasks-summary").textContent = "";
+  look();
+});
+
+modalEl.addEventListener("hidden.bs.modal", () => {
+  open = false;
+  clearTimeout(timer);
+});

@@ -241,3 +241,77 @@
 summary { cursor: pointer; }
 
 .token-value { font-size: .8rem; }
+
+/* Settings: the server log and running tasks, side by side above the profiles */
+.settings-windows { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+.settings-windows .badge { position: absolute; top: 0; right: 0; transform: translate(35%, -40%); }
+/* Adding a profile: folded under its heading (opened to edit one) */
+#proxy-add > summary { padding: .5rem; }
+#proxy-add > form { padding: 0 .5rem .5rem; }
+
+/* Live (the server log, running tasks): Bootstrap's growing spinner, small */
+.live { display: inline-flex; align-items: center; gap: .4rem; font-size: .75rem; color: var(--bs-secondary-color); }
+.live .spinner-grow { --bs-spinner-width: .5rem; --bs-spinner-height: .5rem; }
+
+/* The server log: a line's time, level, source and message, in columns (on a phone, the message
+   under the rest); warnings and errors stand out. */
+#server-log-modal .modal-body { background: var(--bs-tertiary-bg); }
+/* The server log and running tasks: as tall as they get, so that nothing moves as lines and tasks come and go */
+:is(#server-log-modal, #tasks-modal) .modal-content { height: 100%; }
+.server-log { font-size: .75rem; padding: .5rem 0; }
+.server-log .ln { display: grid; grid-template-columns: auto 3rem 5rem minmax(0, 1fr); column-gap: .75rem; padding: .125rem 1rem .125rem calc(1rem - 3px); border-left: 3px solid transparent; }
+.server-log .ln:hover { background: rgba(var(--bs-emphasis-color-rgb), .04); }
+.server-log time, .server-log .src { color: var(--bs-secondary-color); white-space: nowrap; }
+.server-log .src { overflow: hidden; text-overflow: ellipsis; }
+.server-log .lvl { font-weight: 600; color: var(--bs-secondary-color); }
+.server-log .msg { white-space: pre-wrap; overflow-wrap: anywhere; }
+.server-log .ln-INFO .lvl { color: var(--bs-info-text-emphasis); }
+.server-log .ln-WARNING { border-left-color: var(--bs-warning); background: rgba(var(--bs-warning-rgb), .08); }
+.server-log .ln-WARNING .lvl { color: var(--bs-warning-text-emphasis); }
+.server-log :is(.ln-ERROR, .ln-CRITICAL) { border-left-color: var(--bs-danger); background: rgba(var(--bs-danger-rgb), .08); }
+.server-log :is(.ln-ERROR, .ln-CRITICAL) .lvl { color: var(--bs-danger-text-emphasis); }
+.server-log mark { padding: 0; border-radius: 2px; }
+@media (max-width: 575.98px) {
+  .server-log .ln { grid-template-columns: auto auto minmax(0, 1fr); }
+  .server-log .msg { grid-column: 1 / -1; }
+}
+.log-empty { display: grid; justify-items: center; gap: .5rem; padding: 4rem 1rem; color: var(--bs-secondary-color); font-family: var(--bs-body-font-family); font-size: .875rem; }
+.log-empty .bi { font-size: 2rem; }
+#server-log-levels .badge { margin-left: .35rem; font-size: .65rem; }
+.log-filter { width: 12rem; flex: 1 1 8rem; max-width: 16rem; }
+/* New lines, while scrolled up: a button over the end of the log that goes there */
+.new-lines { position: sticky; bottom: .75rem; display: block; margin: -2.5rem auto .75rem; }
+
+/* Running tasks: a proxy profile (a heading), its jobs (cards), their kinds of work, their tasks,
+   each folding away (a chevron that turns), each with its stop button in a column at the right. */
+.task-tree { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+.task-jobs { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; padding-top: .25rem; }
+.task-profile > details > summary .badge { font-size: .8125rem; }
+.task-node { position: relative; animation: task-in .2s ease-out; }
+@keyframes task-in { from { opacity: 0; transform: translateY(-.25rem); } }
+@media (prefers-reduced-motion: reduce) { .task-node { animation: none; } }
+.task-job { border: var(--bs-border-width) solid var(--bs-border-color); border-radius: var(--bs-border-radius-lg); background: var(--bs-body-bg); }
+.task-row { display: flex; flex-wrap: wrap; align-items: center; column-gap: .5rem; min-height: 2.5rem; padding: .25rem 3rem .25rem .5rem; }
+summary.task-row { list-style: none; border-radius: var(--bs-border-radius); }
+summary.task-row::-webkit-details-marker { display: none; }
+summary.task-row:hover { background: var(--bs-tertiary-bg); }
+.task-row .chev { flex-shrink: 0; font-size: .75rem; color: var(--bs-secondary-color); transition: transform .15s; }
+details[open] > summary .chev { transform: rotate(90deg); }
+.task-row .kind { color: var(--bs-secondary-color); }
+/* Its name takes the room there is; how far it is, the rest of the line (on a phone, the next) */
+.task-name { flex: 1 1 6rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-meta { margin-left: auto; font-size: .8rem; color: var(--bs-secondary-color); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.task-groups { padding: 0 0 .25rem 1.25rem; }
+.task-group { font-size: .875rem; }
+.task-list { list-style: none; margin: 0; padding: 0 0 .25rem 1.5rem; }
+.task-item .task-row { min-height: 2.25rem; }
+.task-state { display: inline-grid; place-items: center; flex-shrink: 0; width: 1rem; color: var(--bs-secondary-color); }
+.task-state .spinner-border { --bs-spinner-width: .875rem; --bs-spinner-height: .875rem; --bs-spinner-border-width: .125rem; }
+/* Stop: quiet until hovered (or focused), then red */
+.task-stop { position: absolute; top: .3125rem; right: .5rem; --bs-btn-padding-y: .125rem; --bs-btn-padding-x: .375rem;
+  --bs-btn-color: var(--bs-secondary-color); --bs-btn-border-color: transparent;
+  --bs-btn-hover-color: var(--bs-danger-text-emphasis); --bs-btn-hover-bg: var(--bs-danger-bg-subtle); --bs-btn-hover-border-color: var(--bs-danger-border-subtle);
+  --bs-btn-active-color: var(--bs-danger-text-emphasis); --bs-btn-active-bg: var(--bs-danger-bg-subtle); --bs-btn-active-border-color: var(--bs-danger);
+  --bs-btn-focus-shadow-rgb: var(--bs-danger-rgb); --bs-btn-disabled-color: var(--bs-secondary-color); --bs-btn-disabled-border-color: transparent; }
+.task-item > .task-stop { top: .1875rem; }
+.task-node.stopping > details, .task-node.stopping > .task-row { opacity: .45; }

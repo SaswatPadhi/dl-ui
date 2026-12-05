@@ -1,8 +1,12 @@
-// Settings modal: proxy profiles (add, edit, delete, default, downloads at once, test),
-// API tokens and installed tool versions.
+// Settings modal: the server log and running tasks (windows of their own), proxy profiles (add,
+// edit, delete, default, downloads at once, test), API tokens and installed tool versions.
 
+import { openServerLog } from "./serverlog.js";
 import { atOnce, on, proxyBadge, state } from "./state.js";
+import { openTasks, taskCount } from "./tasks.js";
 import { $, api, clock, esc, toast } from "./util.js";
+
+const settingsEl = $("#settings-modal");
 
 let editing = null; // id of the profile being edited, or null when adding
 
@@ -91,8 +95,10 @@ function renderTools() {
   $("#app-version").textContent = state.version;
 }
 
-function resetForm() {
+/** Adding a profile again, rather than editing one; folded away with ``fold``. */
+function resetForm(fold = false) {
   editing = null;
+  if (fold) $("#proxy-add").open = false;
   $("#proxy-form").reset();
   $("#proxy-form-title").textContent = "Add a profile";
   $("#proxy-save").textContent = "Save";
@@ -131,12 +137,13 @@ $("#proxy-list").addEventListener("click", async (ev) => {
     $("#proxy-save").textContent = "Save changes";
     $("#proxy-cancel-edit").classList.remove("d-none");
     $("#proxy-form-result").innerHTML = "";
+    $("#proxy-add").open = true;
     $("#proxy-name").focus();
   } else if (btn.dataset.act === "delete") {
     if (!confirm(`Delete the proxy profile “${profile.name}”?`)) return;
     try {
       await api(`/proxies/${id}`, { method: "DELETE" });
-      if (editing === id) resetForm();
+      if (editing === id) resetForm(true);
     } catch (e) {
       toast(e.message);
     }
@@ -159,7 +166,7 @@ $("#proxy-form").addEventListener("submit", async (ev) => {
     if (editing) await api(`/proxies/${editing}`, { method: "PUT", body });
     else await api("/proxies", { method: "POST", body });
     toast(editing ? "Profile updated" : "Profile added", "success");
-    resetForm();
+    resetForm(true);
   } catch (e) {
     $("#proxy-form-result").innerHTML = `<span class="text-danger">${esc(e.message)}</span>`;
   }
@@ -175,7 +182,11 @@ $("#proxy-form-test").addEventListener("click", async () => {
   await runTest($("#proxy-form-test"), out, { url, id: editing });
 });
 
-$("#proxy-cancel-edit").addEventListener("click", resetForm);
+$("#proxy-cancel-edit").addEventListener("click", () => resetForm(true));
+// Folded while editing a profile: that's cancelled too.
+$("#proxy-add").addEventListener("toggle", () => {
+  if (!$("#proxy-add").open && editing) resetForm();
+});
 
 // --- API tokens ------------------------------------------------------------------
 
@@ -258,7 +269,31 @@ $("#token-list").addEventListener("click", async (ev) => {
   }
 });
 
-$("#settings-modal").addEventListener("show.bs.modal", async () => {
+// --- the server log and running tasks: each opens in Settings' place, and Settings again as it
+// closes (so does the back button: one step at a time) ---------------------------------------
+
+function openOver(open) {
+  settingsEl.addEventListener("hidden.bs.modal", () => {
+    const back = () => {
+      if (!$("#app-view").classList.contains("d-none")) bootstrap.Modal.getOrCreateInstance(settingsEl).show();
+    };
+    open().addEventListener("hidden.bs.modal", back, { once: true });
+  }, { once: true });
+  bootstrap.Modal.getOrCreateInstance(settingsEl).hide();
+}
+
+$("#open-server-log").addEventListener("click", () => openOver(openServerLog));
+$("#open-tasks").addEventListener("click", () => openOver(openTasks));
+
+/** How many tasks are under way or waiting, beside "Running tasks". */
+async function countTasks() {
+  const count = await taskCount().catch(() => 0);
+  $("#tasks-count").textContent = count;
+  $("#tasks-count").classList.toggle("d-none", !count);
+}
+
+settingsEl.addEventListener("show.bs.modal", async () => {
+  countTasks();
   renderProxies();
   if (!editing) renderPickers();
   renderTools();

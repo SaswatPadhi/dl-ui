@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 import os
 import random
@@ -11,7 +12,7 @@ from dataclasses import asdict
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi import Path as PathParam
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
@@ -33,6 +34,7 @@ from dlui.proxies import (
     submitted_url,
 )
 from dlui.rates import parse_rate
+from dlui.serverlog import SIZE
 from dlui.services import Services
 from dlui.thumbs import thumb_id
 
@@ -96,6 +98,13 @@ class SelectionIn(BaseModel):
 class ProxyTestRequest(BaseModel):
     id: str | None = None  # test a saved profile (or "direct")
     url: str | None = None  # or an unsaved URL from the editor
+
+
+class TasksStop(BaseModel):
+    profile: str | None = None  # all of its jobs' (or:)
+    job: str | None = None
+    kind: Literal["files", "sizes", "pictures", "clips", "title"] | None = None  # None: all
+    task: str | None = None  # one of them
 
 
 class SettingsIn(BaseModel):
@@ -336,6 +345,46 @@ async def get_log(job_id: str, svc: Svc, tail: int = 500) -> str:
         return ""
     lines = (await asyncio.to_thread(path.read_text, "utf-8", "replace")).splitlines()
     return "\n".join(lines[-max(1, min(tail, 20000)) :]) + "\n"
+
+
+@router.get("/logs")
+async def get_logs(
+    svc: Svc,
+    level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO",
+    limit: Annotated[int, Query(ge=1, le=SIZE)] = 500,
+    after: int = 0,
+    text: str = "",
+) -> dict[str, Any]:
+    """dl-ui's own log (the server's, but its line for each request): the last ``limit`` lines at
+    ``level`` or above, after line ``after``, with ``text`` in them; how many lines of each level
+    are kept; and the level dl-ui logs from (``DLUI_LOG_LEVEL``)."""
+    logged = logging.getLevelName(logging.getLogger("dlui").getEffectiveLevel())
+    return svc.log.lines(level, limit, after, text) | {"logged": logged}
+
+
+@router.get("/tasks")
+async def get_tasks(svc: Svc) -> list[dict[str, Any]]:
+    """Jobs' background work (the running tasks window): by the proxy profile it goes through,
+    by job, then by kind (``files``, ``sizes``, ``pictures``, ``clips``, ``title``), each task
+    (when it began; null while it waits its turn), and how many more wait to start."""
+    return await svc.manager.running_tasks()
+
+
+@router.post("/tasks/stop")
+async def stop_tasks(body: TasksStop, svc: Svc) -> list[dict[str, Any]]:
+    """Stop background work: all that goes through a ``profile``; or a ``job``'s, all of it, all
+    of a ``kind``, or one ``task``. It's done again when it's needed (a job's files, when its
+    file picker asks for them, say)."""
+    if body.job:
+        await svc.manager.stop_tasks(body.job, body.kind, body.task)
+    elif body.profile:
+        for group in await svc.manager.running_tasks():
+            if group["profile"] == body.profile:
+                for job in group["jobs"]:
+                    await svc.manager.stop_tasks(job["id"])
+    else:
+        raise HTTPException(422, "Say what to stop: a job, or a proxy profile")
+    return await svc.manager.running_tasks()
 
 
 @router.post("/jobs/{job_id}/cancel")

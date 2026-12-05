@@ -181,6 +181,11 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 ### M18 · Links to copy (1.6)
 - [x] A job's title in the queue copies its link, its icon after it, as the file picker's title does
 
+### M19 · The server log and running tasks (1.6)
+- [x] Settings opens two windows of its own, the server log and running tasks; its proxy tips are in the README alone (folded), and adding a profile is folded until it's opened (or a profile is edited)
+- [x] The server log: what dl-ui logs, live (the last 5,000 lines, kept in memory; never a request's line), from a level up, as many lines as asked for, filtered; warnings and errors stand out, and are counted. A picture or clip that couldn't be had is a warning, naming its file
+- [x] Running tasks: jobs' background work as a tree, by profile, job, kind (file list, file sizes, thumbnails, previews, title) and task, each with how long it has run or how many more wait; any of it stops at any level, and what's stopped is done again when it's needed
+
 ## Ideas
 
 Nothing here is committed to yet.
@@ -252,3 +257,4 @@ Nothing here is committed to yet.
 - **2026-12-02 · Listing again, quickly.** Listing a job's files again went on until the sizes it then looked up were found (the new files', and every one not found before), a few seconds a video for yt-dlp: a 700-file job took about ten minutes. Now it's done once the new files are shown, and only theirs are looked up; files whose sizes couldn't be found aren't tried again each time.
 - **2026-12-02 · Side runs written whole.** A listing's and a lookup's lines went into the job's log as they came, between other runs' (two lookup parts at once, a download), so an exit code could be read as another run's. Each is now written whole as it ends, with when it began and ended.
 - **2026-12-02 · Bootstrap's spinners.** Hand-made ones (icons turned with CSS or the Web Animations API, an SVG ring turned while a file's progress wasn't known) wobbled, and the clips' dots moved over as others came and went in a centered row. Bootstrap's `spinner-border` now stands in for whatever is busy, and each clip has a place of its own.
+- **2026-12-05 · Seeing and stopping background work.** What went wrong in the background (FFmpeg's errors, pictures that couldn't be fetched) was only in the container's output, and a job's listing, lookup, pictures and clips couldn't be stopped short of removing it. dl-ui now keeps its own log in memory for a window in Settings, and lists its background work by profile, job and kind, each stage running as a task of its own: one task stopped, the next goes on; a kind stopped, the job's later stages go on; and what's stopped is done again when it's needed, rather than lost.

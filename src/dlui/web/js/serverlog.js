@@ -1,0 +1,178 @@
+// The server log: dl-ui's own log (but uvicorn's line for each request), live while open. The
+// last lines at a level or above (with how many warnings and errors there are), as many as chosen,
+// with a filter that marks what it found. New lines come in every 2 s: followed at the end of the
+// log, else counted on a button that goes there.
+
+import { $, api, copyText, debounce, esc, storage, toast } from "./util.js";
+
+const modalEl = $("#server-log-modal");
+const modal = new bootstrap.Modal(modalEl);
+const box = $("#server-log-lines");
+const scroller = box.parentElement;
+const more = $("#server-log-new");
+const NAMES = { DEBUG: "Debug", INFO: "Info", WARNING: "Warning", ERROR: "Error" };
+const SHORT = { WARNING: "WARN", CRITICAL: "CRIT" };
+const EVERY = 2000; // ms between looks for new lines
+
+let level = storage.get("dlui.logLevel", "INFO");
+let limit = storage.get("dlui.logLines", 500);
+let text = ""; // the filter
+let last = 0; // the number of the last line logged, as of the last look
+let shown = []; // the lines shown
+let unseen = 0; // lines that came while scrolled up
+let timer = null;
+let looks = 0; // the last look's number: an earlier one's answer, come late, is dropped
+let open = false;
+
+/** Open the server log (its element, for what's to happen once it's closed). */
+export function openServerLog() {
+  modal.show();
+  return modalEl;
+}
+
+/** "14:01:31", or "Dec 4, 14:01:31" on another day. */
+function when(iso) {
+  const d = new Date(iso);
+  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+  if (d.toDateString() === new Date().toDateString()) return time;
+  return `${d.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
+}
+
+/** ``message``, with what the filter found in it marked. */
+function marked(message) {
+  if (!text) return esc(message);
+  const lower = message.toLowerCase();
+  const find = text.toLowerCase();
+  let out = "";
+  let at = 0;
+  for (let i = lower.indexOf(find); i !== -1; i = lower.indexOf(find, at)) {
+    out += `${esc(message.slice(at, i))}<mark>${esc(message.slice(i, i + find.length))}</mark>`;
+    at = i + find.length;
+  }
+  return out + esc(message.slice(at));
+}
+
+const source = (name) => (name === "uvicorn.error" ? "uvicorn" : name.replace(/^dlui\./, ""));
+
+function line(l) {
+  return `<div class="ln ln-${esc(l.level)}"><time datetime="${esc(l.time)}" title="${esc(new Date(l.time).toLocaleString())}">${esc(when(l.time))}</time>`
+    + `<span class="lvl">${esc(SHORT[l.level] || l.level)}</span><span class="src" title="${esc(l.source)}">${esc(source(l.source))}</span>`
+    + `<span class="msg">${marked(l.message)}</span></div>`;
+}
+
+const atEnd = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+
+/** The button that goes to the end of the log, with how many lines came meanwhile. */
+function showMore() {
+  more.classList.toggle("d-none", !unseen);
+  more.querySelector("span").textContent = `${unseen.toLocaleString()} new line${unseen === 1 ? "" : "s"}`;
+}
+
+/** The levels' buttons: as many warnings and errors as are kept; those dl-ui doesn't log, off. */
+function levels(counts, logged) {
+  for (const badge of modalEl.querySelectorAll("[data-count]")) {
+    const n = (counts[badge.dataset.count] || 0) + (badge.dataset.count === "ERROR" ? counts.CRITICAL || 0 : 0);
+    badge.textContent = n ? n.toLocaleString() : "";
+  }
+  const from = Object.keys(NAMES).indexOf(logged);
+  Object.keys(NAMES).forEach((name, i) => {
+    const off = i < from;
+    $(`#log-level-${name.toLowerCase()}`).disabled = off;
+    $(`label[for="log-level-${name.toLowerCase()}"]`).title = off
+      ? `dl-ui logs from ${NAMES[logged]} up (DLUI_LOG_LEVEL)` : "";
+  });
+}
+
+function status() {
+  const n = shown.length;
+  $("#server-log-status").textContent = n ? `${n.toLocaleString()} line${n === 1 ? "" : "s"}` : "";
+  if (n) return;
+  const why = text ? `No lines with “${esc(text)}”`
+    : { WARNING: "No warnings or errors yet", ERROR: "No errors yet" }[level] || "No lines yet";
+  box.innerHTML = `<div class="log-empty"><i class="bi bi-journal-check"></i><div>${why}</div></div>`;
+}
+
+/** The lines logged since the last look (``again``: all of them, as now chosen). */
+async function look(again = false) {
+  clearTimeout(timer);
+  const mine = ++looks;
+  const query = new URLSearchParams({ level, limit, text, after: again ? 0 : last });
+  try {
+    const data = await api(`/logs?${query}`);
+    if (!open || mine !== looks) return;
+    const end = again || atEnd();
+    if (again || !shown.length) box.textContent = "";
+    if (again) [shown, unseen] = [[], 0];
+    last = data.last;
+    levels(data.counts, data.logged);
+    if (data.lines.length) {
+      box.insertAdjacentHTML("beforeend", data.lines.map(line).join(""));
+      shown.push(...data.lines);
+      const over = shown.length - limit; // the oldest go, the view staying put if scrolled up
+      if (over > 0) {
+        const height = scroller.scrollHeight;
+        shown.splice(0, over);
+        for (let i = 0; i < over; i++) box.firstElementChild.remove();
+        if (!end) scroller.scrollTop -= height - scroller.scrollHeight;
+      }
+      if (!end) unseen += data.lines.length;
+    }
+    status();
+    if (end) scroller.scrollTop = scroller.scrollHeight;
+    showMore();
+  } catch (e) {
+    if (!open || mine !== looks) return;
+    if (again || !shown.length) box.innerHTML = `<div class="log-empty text-danger"><i class="bi bi-exclamation-circle"></i><div>${esc(e.message)}</div></div>`;
+  }
+  timer = setTimeout(look, EVERY);
+}
+
+modalEl.addEventListener("show.bs.modal", () => {
+  open = true;
+  $(`#log-level-${level.toLowerCase()}`).checked = true;
+  $("#server-log-limit").value = String(limit);
+  box.innerHTML = `<div class="log-empty"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span><div>Loading…</div></div>`;
+  shown = [];
+  look(true);
+});
+
+modalEl.addEventListener("hidden.bs.modal", () => {
+  open = false;
+  clearTimeout(timer);
+});
+
+$("#server-log-levels").addEventListener("change", (ev) => {
+  level = ev.target.value;
+  storage.set("dlui.logLevel", level);
+  look(true);
+});
+
+$("#server-log-limit").addEventListener("change", (ev) => {
+  limit = Number(ev.target.value);
+  storage.set("dlui.logLines", limit);
+  look(true);
+});
+
+$("#server-log-filter").addEventListener("input", debounce((ev) => {
+  text = ev.target.value.trim();
+  look(true);
+}, 300));
+
+scroller.addEventListener("scroll", () => {
+  if (unseen && atEnd()) {
+    unseen = 0;
+    showMore();
+  }
+});
+
+more.addEventListener("click", () => {
+  scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
+  unseen = 0;
+  showMore();
+});
+
+$("#server-log-copy").addEventListener("click", async () => {
+  const lines = shown.map((l) => `${when(l.time)}  ${(SHORT[l.level] || l.level).padEnd(5)}  ${source(l.source)}  ${l.message}`);
+  if (await copyText(lines.join("\n"), modalEl)) toast(`${lines.length.toLocaleString()} lines copied`, "success");
+  else toast("Couldn't copy the log", "secondary");
+});

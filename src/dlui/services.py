@@ -9,6 +9,7 @@ from dlui.config import Settings
 from dlui.downloaders import Registry
 from dlui.events import EventBus
 from dlui.queue import JobManager
+from dlui.serverlog import ServerLog
 from dlui.store import Store
 
 
@@ -20,3 +21,4 @@ class Services:
     bus: EventBus
     manager: JobManager
     auth: Authenticator
+    log: ServerLog

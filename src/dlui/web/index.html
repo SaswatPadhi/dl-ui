@@ -225,43 +225,39 @@
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
         </div>
         <div class="modal-body vstack gap-3">
+          <section class="settings-windows">
+            <button id="open-server-log" type="button" class="btn btn-outline-secondary"><i class="bi bi-terminal"></i> Server log</button>
+            <button id="open-tasks" type="button" class="btn btn-outline-secondary position-relative"><i class="bi bi-diagram-3"></i> Running tasks
+              <span id="tasks-count" class="badge rounded-pill text-bg-primary d-none"></span></button>
+          </section>
+
           <section>
             <h3 class="h6">Proxy profiles</h3>
-            <p class="small text-body-secondary mb-2">New downloads go through the default profile (<i class="bi bi-star-fill text-warning"></i>) unless you pick another. <i class="bi bi-arrow-clockwise"></i> tests a profile: its exit IP and location.</p>
-            <div id="proxy-list" class="list-group mb-3"></div>
+            <div id="proxy-list" class="list-group mb-2"></div>
 
-            <form id="proxy-form" class="card card-body p-2 vstack gap-2" autocomplete="off" novalidate>
-              <div class="d-flex align-items-center">
-                <span id="proxy-form-title" class="small fw-semibold">Add a profile</span>
-                <button id="proxy-cancel-edit" type="button" class="btn btn-sm btn-link ms-auto d-none">Cancel edit</button>
-              </div>
-              <div class="row g-2">
-                <div class="col-sm-4">
-                  <input id="proxy-name" class="form-control form-control-sm" placeholder="Name, e.g. Home SSH" maxlength="60" aria-label="Profile name">
+            <details id="proxy-add" class="card">
+              <summary id="proxy-form-title" class="small fw-semibold">Add a profile</summary>
+              <form id="proxy-form" class="vstack gap-2" autocomplete="off" novalidate>
+                <div class="row g-2">
+                  <div class="col-sm-4">
+                    <input id="proxy-name" class="form-control form-control-sm" placeholder="Name, e.g. Home SSH" maxlength="60" aria-label="Profile name">
+                  </div>
+                  <div class="col-sm-8">
+                    <input id="proxy-url" class="form-control form-control-sm" placeholder="socks5h://host.docker.internal:1080" aria-label="Proxy URL">
+                  </div>
                 </div>
-                <div class="col-sm-8">
-                  <input id="proxy-url" class="form-control form-control-sm" placeholder="socks5h://host.docker.internal:1080" aria-label="Proxy URL">
+                <div class="d-flex flex-wrap gap-3 align-items-center">
+                  <div id="proxy-colors" class="d-flex flex-wrap gap-1" role="radiogroup" aria-label="Color"></div>
+                  <div id="proxy-icons" class="btn-group btn-group-sm flex-wrap" role="radiogroup" aria-label="Icon"></div>
+                  <div class="d-flex gap-2 ms-auto">
+                    <button id="proxy-cancel-edit" type="button" class="btn btn-sm btn-outline-secondary d-none">Cancel</button>
+                    <button id="proxy-form-test" type="button" class="btn btn-sm btn-outline-secondary text-nowrap"><i class="bi bi-arrow-clockwise"></i> Test</button>
+                    <button type="submit" class="btn btn-sm btn-primary text-nowrap" id="proxy-save">Save</button>
+                  </div>
                 </div>
-              </div>
-              <div class="d-flex flex-wrap gap-3 align-items-center">
-                <div id="proxy-colors" class="d-flex flex-wrap gap-1" role="radiogroup" aria-label="Color"></div>
-                <div id="proxy-icons" class="btn-group btn-group-sm flex-wrap" role="radiogroup" aria-label="Icon"></div>
-                <div class="d-flex gap-2 ms-auto">
-                  <button id="proxy-form-test" type="button" class="btn btn-sm btn-outline-secondary text-nowrap"><i class="bi bi-arrow-clockwise"></i> Test</button>
-                  <button type="submit" class="btn btn-sm btn-primary text-nowrap" id="proxy-save">Save</button>
-                </div>
-              </div>
-              <span id="proxy-form-result" class="proxy-test"></span>
-              <details class="small text-body-secondary">
-                <summary>Tips: socks5h, proxies on the Docker host</summary>
-                <ul class="mb-0 mt-1 ps-3">
-                  <li><code>socks5h://</code> lets the proxy resolve hostnames, so DNS doesn't leak. <code>socks5://</code> resolves locally first. HTTP(S) proxies work too.</li>
-                  <li>Credentials go in the URL: <code>socks5h://user:pass@host:1080</code>. Passwords are never shown again.</li>
-                  <li>A proxy on the Docker host: <code>socks5h://host.docker.internal:1080</code>. It must listen on the Docker bridge (e.g. <code>ssh -D 172.17.0.1:1080 …</code>), not only on 127.0.0.1.</li>
-                  <li>Or run the container with <code>network_mode: host</code> and use <code>127.0.0.1</code>.</li>
-                </ul>
-              </details>
-            </form>
+                <span id="proxy-form-result" class="proxy-test"></span>
+              </form>
+            </details>
           </section>
 
           <section id="tokens-section" class="d-none">
@@ -296,6 +292,74 @@
             dl-ui <span id="app-version"></span> · <a href="docs" target="_blank" rel="noopener">API docs</a> ·
             <a href="https://github.com/SaswatPadhi/dl-ui" target="_blank" rel="noopener">GitHub</a>
           </section>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- dl-ui's own log, live: from Settings -->
+  <div class="modal fade" id="server-log-modal" tabindex="-1" aria-labelledby="server-log-title" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-fullscreen-md-down modal-dialog-scrollable">
+      <div class="modal-content">
+        <div class="modal-header py-2">
+          <h2 class="modal-title h6" id="server-log-title"><i class="bi bi-terminal"></i> Server log</h2>
+          <span class="live ms-3"><span class="spinner-grow text-success" aria-hidden="true"></span>Live</span>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="d-flex flex-wrap gap-2 align-items-center px-3 py-2 border-bottom">
+          <div id="server-log-levels" class="btn-group btn-group-sm" role="radiogroup" aria-label="Lowest level shown">
+            <input type="radio" class="btn-check" name="log-level" id="log-level-debug" value="DEBUG">
+            <label class="btn btn-outline-secondary" for="log-level-debug">Debug</label>
+            <input type="radio" class="btn-check" name="log-level" id="log-level-info" value="INFO">
+            <label class="btn btn-outline-secondary" for="log-level-info">Info</label>
+            <input type="radio" class="btn-check" name="log-level" id="log-level-warning" value="WARNING">
+            <label class="btn btn-outline-secondary" for="log-level-warning">Warning<span class="badge rounded-pill text-bg-warning" data-count="WARNING"></span></label>
+            <input type="radio" class="btn-check" name="log-level" id="log-level-error" value="ERROR">
+            <label class="btn btn-outline-secondary" for="log-level-error">Error<span class="badge rounded-pill text-bg-danger" data-count="ERROR"></span></label>
+          </div>
+          <select id="server-log-limit" class="form-select form-select-sm w-auto" aria-label="Lines shown">
+            <option value="100">Last 100</option>
+            <option value="500">Last 500</option>
+            <option value="1000">Last 1,000</option>
+            <option value="5000">Last 5,000</option>
+          </select>
+          <input id="server-log-filter" class="form-control form-control-sm log-filter" type="search"
+            placeholder="Filter" aria-label="Show only lines with">
+        </div>
+        <div class="modal-body p-0">
+          <div id="server-log-lines" class="server-log font-monospace"></div>
+          <button id="server-log-new" type="button" class="btn btn-sm btn-primary rounded-pill shadow new-lines d-none">
+            <i class="bi bi-arrow-down"></i> <span></span></button>
+        </div>
+        <div class="modal-footer py-2">
+          <span id="server-log-status" class="small text-body-secondary me-auto"></span>
+          <button id="server-log-copy" type="button" class="btn btn-sm btn-outline-secondary"><i class="bi bi-clipboard"></i> Copy</button>
+          <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- What dl-ui does in the background, by job and kind; any of it stops: from Settings -->
+  <div class="modal fade" id="tasks-modal" tabindex="-1" aria-labelledby="tasks-title" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-fullscreen-md-down modal-dialog-scrollable">
+      <div class="modal-content">
+        <div class="modal-header py-2">
+          <h2 class="modal-title h6" id="tasks-title"><i class="bi bi-diagram-3"></i> Running tasks</h2>
+          <span class="live ms-3"><span class="spinner-grow text-success" aria-hidden="true"></span>Live</span>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <div id="tasks-tree" class="task-tree"></div>
+          <div id="tasks-empty" class="text-center text-body-secondary py-5 d-none">
+            <i class="bi bi-cup-hot fs-1 d-block mb-2"></i>
+            <div class="fw-medium text-body">Nothing running</div>
+            <div class="small">Files being listed, sizes looked up, thumbnails fetched and previews cut show up here.</div>
+          </div>
+        </div>
+        <div class="modal-footer py-2">
+          <span id="tasks-summary" class="small text-body-secondary me-auto"></span>
+          <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button>
         </div>
       </div>
     </div>

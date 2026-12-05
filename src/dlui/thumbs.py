@@ -18,6 +18,8 @@ import hashlib
 import logging
 import os
 import secrets
+import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -33,7 +35,16 @@ MAX_PIXELS = 50_000_000  # bigger pictures aren't decoded
 MAX_DOWNLOAD = "25M"
 
 
-_fetching: dict[Path, asyncio.Task[bool]] = {}  # each picture once, however often it's asked for
+@dataclass
+class Fetch:
+    """A picture being fetched (each once, however often it's asked for)."""
+
+    task: asyncio.Task[bool]
+    name: str  # of the file it's a picture of
+    began: float | None = None  # when it began (time.time()); None while it waits its turn
+
+
+_fetching: dict[Path, Fetch] = {}  # by where it's kept
 
 
 def thumb_id(url: str) -> str:
@@ -51,49 +62,52 @@ def makedirs(folder: Path, root: Path) -> None:
 
 
 async def thumbnail(
-    url: str, ctx: RunContext, folder: Path, slots: asyncio.Semaphore | None = None
+    url: str, ctx: RunContext, folder: Path, slots: asyncio.Semaphore | None = None, name: str = ""
 ) -> Path | None:
-    """The picture of ``url`` kept in ``folder``, fetched first if need be (holding one of
-    ``slots`` meanwhile); None if there is none."""
+    """The picture of ``url`` (of the file ``name``) kept in ``folder``, fetched first if need be
+    (holding one of ``slots`` meanwhile); None if there is none."""
     path = folder / f"{thumb_id(url)}.webp"
     failed = path.with_suffix(".none")  # tried before: no picture
     if path.exists() or failed.exists():
         return path if path.exists() else None
     if not url.startswith(("http://", "https://")):  # never a local file, say
         return None
-    if not (task := _fetching.get(path)):
-        task = _fetching[path] = asyncio.create_task(_keep(url, ctx, path, slots))
-        task.add_done_callback(lambda _: _fetching.pop(path, None))
+    if not (fetch := _fetching.get(path)):
+        fetch = _fetching[path] = Fetch(asyncio.create_task(_keep(url, ctx, path, slots)), name)
+        fetch.task.add_done_callback(lambda _: _fetching.pop(path, None))
     try:
-        return path if await asyncio.shield(task) else None  # kept on for later, if this goes
+        return path if await asyncio.shield(fetch.task) else None  # kept on, if this goes
     except asyncio.CancelledError:
         if (me := asyncio.current_task()) and me.cancelling():
             raise
         return None  # stopped: its job is gone, say, or goes another way now
 
 
-def fetching() -> set[Path]:
-    """The folders that pictures are being fetched for (or wait their turn)."""
-    return {path.parent for path in _fetching}
+def fetching() -> dict[Path, Fetch]:
+    """The pictures being fetched (or waiting their turn), by where each is to be kept."""
+    return dict(_fetching)
 
 
-def stop_fetching(folder: Path) -> None:
-    """Stop fetching the pictures to be kept in ``folder``: those under way, and those
-    waiting their turn (fetched ahead of time, there may be hundreds)."""
-    for path, task in list(_fetching.items()):
-        if path.parent == folder:
-            task.cancel()
+def stop_fetching(folder: Path, path: Path | None = None) -> None:
+    """Stop fetching the pictures to be kept in ``folder`` (or the one at ``path`` alone): those
+    under way, and those waiting their turn (fetched ahead of time, there may be hundreds)."""
+    for kept, fetch in list(_fetching.items()):
+        if kept.parent == folder and path in (None, kept):
+            fetch.task.cancel()
 
 
 async def _keep(url: str, ctx: RunContext, path: Path, slots: asyncio.Semaphore | None) -> bool:
     try:
         makedirs(path.parent, ctx.download_dir)
         async with slots or contextlib.nullcontext():
+            if fetch := _fetching.get(path):
+                fetch.began = time.time()
             if await _fetch(url, ctx, path):
                 return True
         path.with_suffix(".none").touch()
     except OSError as exc:  # the network, the server or the disk: maybe next time
-        log.info("no picture in %s for now: %s", path.parent, exc)
+        name = fetch.name if (fetch := _fetching.get(path)) else path.name
+        log.warning("no picture of job %s's %s for now: %s", path.parent.parent.name, name, exc)
     return False
 
 

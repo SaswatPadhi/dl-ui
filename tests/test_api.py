@@ -7,6 +7,7 @@ import concurrent.futures
 import contextlib
 import io
 import json
+import logging
 import os
 import re
 import shutil
@@ -638,6 +639,140 @@ def test_sizes_are_looked_up_a_part_at_a_time(client, monkeypatch):
     assert not any(listing.get("looked_up") for listing in listings)  # still going
     for job in big:
         assert wait_listed(client, job["id"])["listing"]["size"] == 20 * 3000
+
+
+def test_the_server_log_shows_what_dl_ui_says_but_no_requests(client, caplog):
+    """The server log window: the last lines at a level or above, after a line, or with some
+    text in them (whatever its case), and how many of each level are kept; never a line for a
+    request made to dl-ui."""
+    caplog.set_level(logging.DEBUG, logger="dlui")
+    said = logging.getLogger("dlui.test")
+    said.debug("probing v001.mp4")
+    said.info("job x: 3 files listed")
+    said.warning("no clip 1 of job x's v001.mp4 for now: ffmpeg: Invalid data found")
+    logging.getLogger("uvicorn.access").warning('127.0.0.1:5 - "GET /api/jobs HTTP/1.1" 200')
+    try:
+        raise OSError("No space left on device")
+    except OSError:
+        said.exception("looking up sizes for job x failed")
+
+    def lines(**query):
+        res = client.get("/api/logs", params=query)
+        assert res.status_code == 200, res.text
+        found = res.json()
+        return found, [line for line in found["lines"] if line["source"] == "dlui.test"]
+
+    found, mine = lines(level="DEBUG")
+    assert [line["message"].splitlines()[0] for line in mine] == [
+        "probing v001.mp4",
+        "job x: 3 files listed",
+        "no clip 1 of job x's v001.mp4 for now: ffmpeg: Invalid data found",
+        "looking up sizes for job x failed",
+    ]
+    assert [line["level"] for line in mine] == ["DEBUG", "INFO", "WARNING", "ERROR"]
+    assert "OSError: No space left on device" in mine[-1]["message"]  # (its traceback)
+    assert not [line for line in found["lines"] if "GET /api/jobs" in line["message"]]
+    assert found["logged"] == "DEBUG" and found["counts"]["ERROR"] >= 1
+    assert found["last"] == found["lines"][-1]["n"]
+    assert [line["level"] for line in lines(level="WARNING")[1]] == ["WARNING", "ERROR"]
+    assert lines(level="DEBUG", after=mine[1]["n"])[1] == mine[2:]
+    assert lines(level="DEBUG", text="FFMPEG")[1] == [mine[2]]
+    assert lines(level="DEBUG", limit=1)[0]["lines"] == found["lines"][-1:]
+    assert client.get("/api/logs", params={"level": "LOUD"}).status_code == 422
+    assert client.get("/api/logs", params={"limit": 0}).status_code == 422
+
+
+def test_running_tasks_by_profile_job_and_kind_each_stopped_alone(client, monkeypatch):
+    """The running tasks window: jobs' background work by the proxy profile it goes through,
+    by job (in the queue's order), then by kind, each task (when it began), and how many more
+    wait to start. Any of it stops: one task (the next goes on), all of a kind (the rest of
+    the job's work goes on), all of a job's, all that goes through a profile; and what's
+    stopped is done again when it's needed."""
+    monkeypatch.setattr(Dummy, "details_chunk", 2)
+    client.post("/api/queue/pause")  # (nothing downloads)
+    far = client.post("/api/proxies", json={"name": "Far", "url": "socks5h://127.0.0.1:9"})
+    assert far.status_code == 201
+
+    def paused(url: str, proxy: str | None = None, **options) -> str:
+        body = {"url": url, "tool": "dummy", "paused": True, "proxy": proxy, "options": options}
+        res = client.post("/api/jobs", json=body)
+        assert res.status_code == 201, res.text
+        return res.json()[0]["id"]
+
+    sizes = paused("https://a.b/sizes", files="a,b,c,d,e,f,g,h,i,j", look_up=True, look_delay="1")
+    slow = [paused(f"https://a.b/slow{n}", "far", files="a", list_delay="30") for n in range(2)]
+
+    def jobs() -> dict[str, list[dict]]:
+        tree = client.get("/api/tasks").json()
+        return {job["id"]: job["groups"] for profile in tree for job in profile["jobs"]}
+
+    def begun() -> dict[tuple[str, str], int]:  # each kind's tasks under way, by job
+        return {
+            (job, group["kind"]): sum(bool(task["began"]) for task in group["tasks"])
+            for job, groups in jobs().items()
+            for group in groups
+        }
+
+    under_way = {(sizes, "sizes"): 2, (slow[0], "files"): 1, (slow[1], "files"): 1}
+    wait_until(lambda: begun() == under_way)
+    tree = client.get("/api/tasks").json()
+    order = [job["id"] for job in client.get("/api/jobs").json()]  # the queue's, top first
+    assert [(profile["profile"], [job["id"] for job in profile["jobs"]]) for profile in tree] == [
+        ("direct", [sizes]),
+        ("far", [job for job in order if job in slow]),
+    ]
+    [looking] = tree[0]["jobs"][0]["groups"]
+    assert looking["kind"] == "sizes" and looking["waiting"] == 3  # parts
+    assert [task["what"] for task in looking["tasks"]] == ["Files 1–2 of 10", "Files 3–4 of 10"]
+    [listing] = tree[1]["jobs"][0]["groups"]
+    assert listing["kind"] == "files" and listing["tasks"][0]["what"] == "Listing with dummy"
+
+    stop = client.post("/api/tasks/stop", json={"job": sizes, "task": looking["tasks"][0]["id"]})
+    assert stop.status_code == 200
+    wait_until(lambda: [t["what"] for t in jobs()[sizes][0]["tasks"]][-1] == "Files 5–6 of 10")
+    assert begun()[sizes, "sizes"] == 2 and jobs()[sizes][0]["waiting"] == 2  # the next went on
+    client.post("/api/tasks/stop", json={"job": sizes, "kind": "sizes"})
+    wait_until(lambda: sizes not in jobs())
+    listing = client.get(f"/api/jobs/{sizes}").json()["listing"]
+    assert listing["state"] == "ready" and not {"looked_up", "looking_up"} & listing.keys()
+    assert None in [item["size"] for item in client.get(f"/api/jobs/{sizes}/items").json()]
+
+    client.post("/api/tasks/stop", json={"job": slow[0]})  # all of a job's
+    wait_until(lambda: list(jobs()) == [slow[1]])
+    assert client.get(f"/api/jobs/{slow[0]}").json()["listing"] is None  # listed when needed
+    assert client.post("/api/tasks/stop", json={"profile": "far"}).status_code == 200
+    wait_until(lambda: client.get("/api/tasks").json() == [])
+    assert client.get(f"/api/jobs/{slow[1]}").json()["listing"] is None
+    client.post(f"/api/jobs/{slow[1]}/list")  # its files asked for: listed again
+    wait_until(lambda: list(jobs()) == [slow[1]])
+    assert client.post("/api/tasks/stop", json={}).status_code == 422
+
+
+def test_running_tasks_pictures_stop_one_or_all(client, file_server):
+    """Pictures fetched ahead of time are running tasks too, each named for its file: one
+    stopped, the next is fetched; all stopped, no more are."""
+    client.post("/api/queue/pause")  # the job is paused before it could run and finish
+    job = add(client, files="a,b,c,d,e", thumb=file_server.url("/pics/red/{name}.png?delay=3"))
+    client.post(f"/api/jobs/{job['id']}/pause")
+
+    def pictures() -> dict | None:
+        tree = client.get("/api/tasks").json()
+        kinds = {group["kind"]: group for p in tree for j in p["jobs"] for group in j["groups"]}
+        return kinds.get("pictures")
+
+    wait_until(lambda: (now := pictures()) is not None and len(now["tasks"]) == 2)
+    group = pictures()
+    assert group["waiting"] == 3 and all(task["began"] for task in group["tasks"])
+    assert {task["what"] for task in group["tasks"]} < {f"{name}.bin" for name in "abcde"}
+    one = group["tasks"][0]
+    client.post("/api/tasks/stop", json={"job": job["id"], "task": one["id"]})
+    wait_until(lambda: (now := pictures()) is not None and now["waiting"] == 2)
+    assert one["id"] not in [task["id"] for task in pictures()["tasks"]]  # the next one instead
+    assert len(pictures()["tasks"]) == 2
+    client.post("/api/tasks/stop", json={"job": job["id"], "kind": "pictures"})
+    wait_until(lambda: pictures() is None)
+    time.sleep(0.5)
+    assert pictures() is None  # (none started again)
 
 
 def test_refresh_adds_new_files(client, tmp_path):

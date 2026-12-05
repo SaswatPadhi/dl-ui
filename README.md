@@ -46,6 +46,7 @@ Start it with `docker compose up -d`, open `http://<host>:8080`, and sign in as 
 - **Automatic retries.** Dropped or stalled downloads retry by themselves and resume where they stopped.
 - **Removed files.** Files a site no longer has are skipped, not fatal.
 - **Few taps.** Sensible defaults, advanced options a tap away, last choices remembered.
+- **Server log and running tasks.** Under Settings, what dl-ui logs, live (warnings and errors, such as FFmpeg's, stand out), and what it does in the background, by profile, job and kind of work: any of it stops with a tap.
 - **Live queue.** Progress, speed and ETA as they happen, of all of a job's files over all of its runs, and what a download does as it starts; pause, cancel, retry or read logs in place: each run of a tool, when it started and ended, and its exit code. Tapping a job's title copies its link.
 - **Durable.** Survives restarts and crashes, and pauses itself when the disk runs low.
 - **Secure by default.** Sign-in, revocable API tokens, CSRF protection, fully local pages, no root.
@@ -55,7 +56,7 @@ Start it with `docker compose up -d`, open `http://<host>:8080`, and sign in as 
 <p align="center">
   <img src="docs/screenshots/mobile.png" alt="The queue on a phone, in dark mode" width="280">
   &nbsp;&nbsp;
-  <img src="docs/screenshots/settings.png" alt="Settings: proxy profiles with a successful test, and API tokens" width="480">
+  <img src="docs/screenshots/settings.png" alt="Settings: the server log and running tasks, proxy profiles with a successful test, and API tokens" width="480">
 </p>
 
 ## Configuration
@@ -140,7 +141,7 @@ No `StripPrefix` middleware is needed, though dl-ui works with one too.
 
 ## Proxy profiles
 
-Add profiles under **Settings** (the gear icon), each with a color and an icon, then choose one per download in the form's proxy picker. The default profile (★) is pre-selected, and tapping another's ☆ makes it the default; **Direct** means no proxy. Beside each profile: how many downloads may go through it at once, a test that fetches its exit IP and location from [GeoJS], and edit and delete.
+Add profiles under **Settings** (the gear icon, then **Add a profile**), each with a color and an icon, then choose one per download in the form's proxy picker. The default profile (★) is pre-selected, and tapping another's ☆ makes it the default; **Direct** means no proxy. Beside each profile: how many downloads may go through it at once, a test that fetches its exit IP and location from [GeoJS], and edit and delete.
 
 A download never goes another way than its profile's:
 
@@ -150,11 +151,16 @@ A download never goes another way than its profile's:
 - **Nothing that ties profiles together.** The tools keep what sites hand out, such as guest tokens and the cookies they set: each profile keeps its own, under `/config/cache/profiles`, starting over when its address changes. Your cookies files stay as they are; replace one, and every profile starts over from it. (A login set up with gallery-dl's `oauth:` commands would stay in one cache: put its token in `/config/gallery-dl/config.json` instead.)
 - **Passwords stay with their proxy.** Editing a profile, the saved password is kept as long as the host, port and user stay the same; for another proxy, type it again.
 
+<details>
+<summary><b>Tips:</b> <code>socks5h</code>, a proxy on the Docker host, live streams</summary>
+
 - **Use `socks5h://host:port`** so that the proxy also resolves host names, and DNS lookups don't leak. `socks5://`, `http://` and `https://` proxies work too, with optional `user:password@` credentials.
 - **A proxy on the Docker host.** Add `extra_hosts: ["host.docker.internal:host-gateway"]` to the service and use `socks5h://host.docker.internal:1080`.
   - The proxy must listen on the Docker bridge, e.g. `ssh -N -D 172.17.0.1:1080 user@server`.
   - A proxy that listens only on `127.0.0.1` isn't reachable from the container. In that case, run the container with `network_mode: host` and use `socks5h://127.0.0.1:1080`.
 - **Live streams need an `http://` profile, or Direct.** yt-dlp hands them (and RTMP streams) to FFmpeg, which can't use SOCKS or `https://` proxies and would connect directly. Through any other profile, dl-ui stops FFmpeg: the download fails rather than leak. Other HLS and DASH downloads stay on yt-dlp's own downloader, which keeps to the profile.
+
+</details>
 
 ## Choosing files
 
@@ -191,7 +197,7 @@ curl -H "Authorization: Bearer $DLUI_TOKEN" \
      https://example.com/dl-ui/api/jobs
 ```
 
-`tool` defaults to `auto`, and `proxy` to the default profile; `round-robin` (or `round-robin-proxied`, without Direct) spreads the links over the profiles. `agent` presents downloads as a browser (`GET /api/state` lists them), or as one `random`ly. `PUT /api/settings` takes `speed_limit` (`"5M"` for each download; moving it moves the downloads' own limits in proportion), `max_active` (downloads at once) and `profile_max_active` (`{"direct": 1}`). `options` are keyed by tool (`ytdlp`, `gallerydl`, `curl`), and `GET /api/tools` lists every option. New jobs go on top of the queue, and `POST /api/jobs/sort` sorts it. Add `"paused": true` to add jobs paused; `POST /api/jobs/{id}/pause` and `/resume` pause (or re-open) and resume them. `POST /api/jobs/{id}/list` lists a job's files, `GET` or `PUT /api/jobs/{id}/items` reads or sets which ones to download (a finished job re-opens if that adds files), and `POST /api/jobs/{id}/items/{index}/now` has a running job get one next.
+`tool` defaults to `auto`, and `proxy` to the default profile; `round-robin` (or `round-robin-proxied`, without Direct) spreads the links over the profiles. `agent` presents downloads as a browser (`GET /api/state` lists them), or as one `random`ly. `PUT /api/settings` takes `speed_limit` (`"5M"` for each download; moving it moves the downloads' own limits in proportion), `max_active` (downloads at once) and `profile_max_active` (`{"direct": 1}`). `options` are keyed by tool (`ytdlp`, `gallerydl`, `curl`), and `GET /api/tools` lists every option. New jobs go on top of the queue, and `POST /api/jobs/sort` sorts it. Add `"paused": true` to add jobs paused; `POST /api/jobs/{id}/pause` and `/resume` pause (or re-open) and resume them. `POST /api/jobs/{id}/list` lists a job's files, `GET` or `PUT /api/jobs/{id}/items` reads or sets which ones to download (a finished job re-opens if that adds files), and `POST /api/jobs/{id}/items/{index}/now` has a running job get one next. `GET /api/logs` tails dl-ui's own log (`level`, `limit`, `after`, `text`), `GET /api/tasks` lists its background work by profile, job and kind, and `POST /api/tasks/stop` stops any of it: `{"profile": "home-ssh"}`, or `{"job": …}` with a `kind` or a `task`.
 
 ## Development
 
