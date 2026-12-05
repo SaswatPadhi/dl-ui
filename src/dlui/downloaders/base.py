@@ -89,7 +89,9 @@ class RunContext:
 
 
 # A command line, and what each of its output lines says about which item.
-Details = tuple[list[str], Callable[[str], tuple[Item, dict[str, Any]] | None]] | None
+# A lookup's command, and a reader of its lines: (item, what it found); (item, None) if it
+# couldn't be asked about just now (a busy server), to ask about again; None for other lines.
+Details = tuple[list[str], Callable[[str], tuple[Item, dict[str, Any] | None] | None]] | None
 
 
 @dataclass
@@ -277,7 +279,9 @@ class Downloader:
         self, options: dict[str, Any], ctx: RunContext, items: list[Item]
     ) -> Details:
         """A command that finds what the listing lacked for ``items``, such as sizes,
-        and a reader for its output lines that returns ``(item, {"size": ...})``.
+        and a reader for its output lines that returns ``(item, {"size": ...})``, or
+        ``(item, None)`` for one that couldn't be asked about just now (its server was busy):
+        it's asked about again, after a pause.
 
         Runs in the background after listing, for the files without a size.
         """

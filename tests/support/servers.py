@@ -103,10 +103,6 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
         self.server.requests.append((self.command, self.path, dict(self.headers)))
         if delay := float(query.get("delay", ["0"])[0]):  # a slow server
             time.sleep(delay)
-        if "hangup" in query and self.path not in self.server.dropped:  # a busy one: the first
-            self.server.dropped.add(self.path)  # time, the connection closes with no answer
-            self.close_connection = True
-            return
         if status := int(query.get("status", ["0"])[0]):  # a failing one
             self.send_error(status)
             return

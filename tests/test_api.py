@@ -375,6 +375,23 @@ def test_sizes_are_looked_up_after_listing(client):
     assert "looking up sizes" in client.get(f"/api/jobs/{job['id']}/log").text
 
 
+def test_sizes_a_busy_server_didnt_give_are_asked_for_again(client, monkeypatch):
+    """Files whose server was busy (it didn't answer, or said so) are asked about again, in a
+    run of their own after a pause, rather than left without sizes."""
+    monkeypatch.setattr(queue, "LOOKUP_AGAIN", (0.1, 0.1))
+    body = {"files": "a,bb,ccc", "look_up": True, "busy": "bb,ccc", "delay": "0.01"}
+    job = client.post(
+        "/api/jobs",
+        json={"url": "https://a.b/busy", "tool": "dummy", "paused": True, "options": body},
+    ).json()[0]
+    job = wait_listed(client, job["id"])
+    sizes = [item["size"] for item in client.get(f"/api/jobs/{job['id']}/items").json()]
+    assert sizes == [1000, 2000, 3000]
+    log = client.get(f"/api/jobs/{job['id']}/log").text
+    assert log.count("=== looking up sizes · ") == 1  # all three, then the busy ones again
+    assert re.search(r" bb,ccc bb ccc\n=== exit code 0", log.split("=== looking up sizes again")[1])
+
+
 def test_a_running_jobs_sizes_are_still_looked_up(client):
     """A job resumed while its sizes are looked up goes on looking them up as it runs (its
     sizes, as its files, come before paused jobs')."""
@@ -853,7 +870,7 @@ def test_listed_again_files_are_shown_then_new_ones_sizes_found(client, tmp_path
     sizes = {item["key"]: item["size"] for item in client.get(f"/api/jobs/{job_id}/items").json()}
     assert sizes == {"a": 1000, "b": None, "c": 1000}
     lookup = client.get(f"/api/jobs/{job_id}/log").text.split("=== looking up sizes")[-1]
-    assert "flush=True)' 0.5 c\n=== exit code 0 · " in lookup  # c's alone
+    assert "' 0.5 '' c\n=== exit code 0 · " in lookup  # c's alone
 
 
 def test_listed_again_while_its_sizes_are_looked_up(client, tmp_path):
@@ -874,7 +891,7 @@ def test_listed_again_while_its_sizes_are_looked_up(client, tmp_path):
     assert (listing["total"], listing["size"]) == (7, 7000)
     log = client.get(f"/api/jobs/{job_id}/log").text
     assert re.search(r"\n=== ended · \S+ · stopped by dl-ui\n", log)
-    assert re.search(r"flush=True\)' 0\.3 g ", log.split("=== looking up sizes")[-1])  # g first
+    assert re.search(r"' 0\.3 '' g ", log.split("=== looking up sizes")[-1])  # g first
 
 
 def test_each_run_in_the_log_says_when_it_began_and_ended(client, monkeypatch):

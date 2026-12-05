@@ -58,6 +58,9 @@ LOOKUPS_PER_JOB = 2  # parts of a job's files whose sizes are looked up at the s
 REFRESHES = 2  # jobs whose files are listed again in the background at the same time
 REFRESH_CHECK = 60.0  # seconds between looks for jobs whose files are due to be listed again
 LOOKUP_SAVE_INTERVAL = 2.0  # seconds between saves of the sizes found
+# Seconds before the files of a lookup's part that couldn't be asked about just now (their
+# server was busy) are asked about again; after the last, they're left without sizes.
+LOOKUP_AGAIN = (2.0, 8.0)
 MAX_THUMBNAILS = 4  # pictures fetched at the same time
 MAX_CLIPS = 4  # previews' clips cut at the same time
 SOURCE_TTL = 3600.0  # seconds a video's source is used for its clips (sites' links expire)
@@ -1556,19 +1559,37 @@ class JobManager:
             await self._set_listing(job_id, listing)
 
         async def part(job: Job, ctx: RunContext, files: list[Item]) -> None:
+            """A part's files; those that couldn't be asked about just now (their server was
+            busy), again after a pause, then a longer one."""
+            again = await ask(job, ctx, files)
+            for pause in LOOKUP_AGAIN:
+                if not again:
+                    return
+                await asyncio.sleep(pause)
+                again = await ask(job, ctx, again, "looking up sizes again")
+
+        async def ask(
+            job: Job, ctx: RunContext, files: list[Item], what: str = "looking up sizes"
+        ) -> list[Item]:
+            """Look up ``files``; return those to ask about again."""
             nonlocal sized, saved
+            again: list[Item] = []
             command = downloader.details_command(job.options, ctx, files)
             if not command:
-                return
+                return again
             argv, read = command
-            with self._job_log(job_id, "looking up sizes", argv) as logged:
+            with self._job_log(job_id, what, argv) as logged:
 
                 async def on_line(line: str, stream: str) -> None:
                     nonlocal saved, sized
                     if stream == "err":
                         logged.append(redact(line))
                     elif result := read(line):
-                        found[result[0].idx] = result[1]
+                        item, details = result
+                        if details is None:
+                            again.append(item)
+                            return
+                        found[item.idx] = details
                         sized += 1
                         if time.monotonic() - saved >= LOOKUP_SAVE_INTERVAL:
                             saved = time.monotonic()
@@ -1582,6 +1603,7 @@ class JobManager:
                     cancel=asyncio.Event(),  # cancelling the task stops it
                 )
                 logged.append(f"=== exit code {code} · {now()}")
+            return again
 
         try:
             job = await self.get_job(job_id)

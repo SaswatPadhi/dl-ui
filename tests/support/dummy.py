@@ -36,6 +36,21 @@ print("DONE", flush=True)
 """
 
 
+# A lookup: 1000 bytes per letter of each file's key, after the delay; a busy file's server is
+# busy the first time (as noted in the job's folder, where lookups run).
+_LOOK_UP = """
+import os, sys, time
+delay, busy, *keys = sys.argv[1:]
+for i, key in enumerate(keys):
+    time.sleep(float(delay))
+    if key in busy.split(",") and not os.path.exists(f"busy-{key}"):
+        open(f"busy-{key}", "w").close()
+        print(i, "busy", flush=True)
+    else:
+        print(i, 1000 * len(key), flush=True)
+"""
+
+
 class Dummy(Downloader):
     id = "dummy"
     name = "dummy"
@@ -52,6 +67,7 @@ class Dummy(Downloader):
         OptionSpec("thumb", "Picture", "text", default=""),  # each file's picture: {name} in it
         OptionSpec("list_delay", "Listing takes", "text", default="0", pattern=r"\d+(\.\d+)?"),
         OptionSpec("look_delay", "Lookup takes", "text", default=""),  # a file; empty: Delay
+        OptionSpec("busy", "Busy", "text", default=""),  # files the first lookup gets no size of
     )
 
     def build_command(self, url: str, options: dict[str, Any], ctx: RunContext) -> list[str]:
@@ -103,14 +119,12 @@ class Dummy(Downloader):
         if not options["look_up"]:
             return None
         note_route(ctx, "look up")
-        script = "import sys, time\nfor i, key in enumerate(sys.argv[2:]):\n"
-        script += "    time.sleep(float(sys.argv[1]))\n    print(i, 1000 * len(key), flush=True)"
         delay = options["look_delay"] or options["delay"]
-        argv = [sys.executable, "-c", script, delay, *(item.key for item in items)]
+        argv = [sys.executable, "-c", _LOOK_UP, delay, options["busy"], *(i.key for i in items)]
 
-        def read(line: str) -> tuple[Item, dict[str, Any]]:
-            i, size = map(int, line.split())
-            return items[i], {"size": size}
+        def read(line: str) -> tuple[Item, dict[str, Any] | None]:
+            i, size = line.split()
+            return items[int(i)], None if size == "busy" else {"size": int(size)}
 
         return argv, read
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import socket
 import subprocess
 from collections import Counter
 from dataclasses import replace
@@ -926,28 +927,33 @@ def test_gallerydl_looks_up_sizes(tmp_path):
     assert argv[1] == "-q" and "--head" in argv and "--globoff" in argv
     assert (flag(argv, "--proxy"), flag(argv, "--cookie")) == (SOCKS.url, str(c.cookies))
     assert flag(argv, "-K") == str(c.job_dir / "sizes-0.curlrc")
-    assert flag(argv, "--parallel-max") == "3" and "--retry-all-errors" in argv
+    assert flag(argv, "--parallel-max") == "3" and "--retry" not in argv  # (it can hang curl)
     assert read("1\t200\t5120") == (items[2], {"size": 5120})
+    assert read("1\t000\t") == read("1\t503\t") == (items[2], None)  # to ask again
     for noise in ("0\t404\t12", "0\t200\t", "2\t200\t1", "curl: (6) Could not resolve host"):
         assert read(noise) is None
     assert GDL.details_command(GDL.validate({}), c, items[1:2]) is None
 
 
-def test_gallerydl_lookups_try_again(tmp_path, file_server):
-    """A server (or a proxy) that drops a lookup's connection, as a busy one does, isn't taken
-    for one without the file: its size is asked for again, a second later."""
-    files = {"a": "?size=5120", "b": "?size=300&hangup=1", "c": "?size=7&hangup=1"}
+def test_gallerydl_lookups_say_which_to_ask_again(tmp_path, file_server):
+    """With the real curl: a file whose server didn't answer (a refused connection: a busy
+    server, or proxy) or said it's busy is to be asked about again; one it said is gone isn't."""
+    with socket.socket() as closed:  # (nothing listens on its port once it's closed)
+        closed.bind(("127.0.0.1", 0))
+        port = closed.getsockname()[1]
+    urls = {
+        "a": file_server.url("/files/a.bin?size=5120"),
+        "b": file_server.url("/files/b.bin?status=503"),
+        "c": f"http://127.0.0.1:{port}/c.bin",
+        "d": file_server.url("/files/d.bin?status=404"),
+    }
     items = [
-        Item(name, f"{name}.bin", url=file_server.url(f"/files/{name}.bin{query}"), idx=idx)
-        for idx, (name, query) in enumerate(files.items())
+        Item(key, f"{key}.bin", url=url, idx=idx) for idx, (key, url) in enumerate(urls.items())
     ]
     argv, read = GDL.details_command(GDL.validate({}), ctx(tmp_path), items)
     done = subprocess.run(argv, capture_output=True, text=True, timeout=60)
-    assert done.returncode == 0, done.stderr
     found = [found for line in done.stdout.splitlines() if (found := read(line))]
-    assert {item.key: info["size"] for item, info in found} == {"a": 5120, "b": 300, "c": 7}
-    asked = Counter(path.split("?")[0] for _, path, _ in file_server.requests)
-    assert asked == {"/files/a.bin": 1, "/files/b.bin": 2, "/files/c.bin": 2}
+    assert {item.key: info for item, info in found} == {"a": {"size": 5120}, "b": None, "c": None}
 
 
 def test_gallerydl_parsing(tmp_path):

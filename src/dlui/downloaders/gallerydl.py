@@ -68,6 +68,10 @@ _DONE = "done.txt"  # in the job directory: the key of each file downloaded or f
 _VIDEOS = frozenset("mp4 m4v mov webm mkv ogv flv avi wmv".split())  # gallery-dl's exts_video
 
 
+# A server's answers to a lookup that mean "ask again later": none (000), or that it's busy
+_BUSY = frozenset({"000", "408", "429", "500", "502", "503", "504"})
+
+
 class GalleryDl(Downloader):
     id = "gallerydl"
     name = "gallery-dl"
@@ -213,9 +217,9 @@ class GalleryDl(Downloader):
         self, options: dict[str, Any], ctx: RunContext, items: list[Item]
     ) -> Details:
         """HEAD requests for the sizes: three at a time (six with the job's other part, as many as
-        a browser opens to a site), each tried again after a failure (a connection refused or
-        dropped, by a busy server or proxy; a timeout; 429 or 5xx), 1, 2 and 4 s later, or when
-        the server says."""
+        a browser opens to a site). A file whose server didn't answer (a connection refused or
+        dropped, by a busy server or proxy; a timeout) or said it's busy (408, 429, 5xx) is to
+        be asked about again. (Not by curl itself: --retry with --parallel can hang it.)"""
         files = [item for item in items if (item.url or "").startswith(("http://", "https://"))]
         if not files:
             return None
@@ -226,12 +230,15 @@ class GalleryDl(Downloader):
         config = ctx.job_dir / f"sizes-{files[0].idx}.curlrc"  # (a part's: others run too)
         config.write_text(urls, "utf-8")
         argv = [*fetch_args(ctx), "--head", "--parallel", "--parallel-max", "3"]
-        argv += ["--retry", "3", "--retry-all-errors", "--retry-max-time", "60"]  # (HEAD: no body)
         argv += ["--write-out", "%{urlnum}\t%{http_code}\t%header{content-length}\n"]
 
-        def read(line: str) -> tuple[Item, dict[str, Any]] | None:
+        def read(line: str) -> tuple[Item, dict[str, Any] | None] | None:
             num, status, length = [*line.split("\t"), "", ""][:3]
-            if num.isdigit() and int(num) < len(files) and status[:1] == "2" and length.isdigit():
+            if not num.isdigit() or int(num) >= len(files):
+                return None
+            if status in _BUSY:  # (000: no answer)
+                return files[int(num)], None
+            if status[:1] == "2" and length.isdigit():
                 return files[int(num)], {"size": int(length)}
             return None
 
