@@ -25,6 +25,7 @@ from PIL import Image
 
 from dlui import previews, proxies
 from dlui.app import create_app
+from dlui.downloaders import RunContext
 from tests.conftest import wait_job, wait_listed
 from tests.support.servers import (
     FAKE_HOST,
@@ -32,6 +33,7 @@ from tests.support.servers import (
     Socks5Proxy,
     make_payload,
     picture,
+    video,
 )
 
 pytestmark = pytest.mark.integration
@@ -471,6 +473,8 @@ def test_previews_of_a_gallerys_video(client, settings, file_server, tmp_path):
         assert [res.headers["content-type"] for res in clips] == ["video/mp4"] * 5
         assert len({res.content for res in clips}) == 5  # from five places in it
         assert cut() == [[0, 1, 2, 3, 4] if item is video else [] for item in files]
+        sized = [r for r in file_server.requests if r[2].get("Range") == "bytes=0-0"]
+        assert len(sized) == 1  # how big it is: asked once, for all of its clips
         assert probe(clips[1].content, tmp_path) == {"codec": "h264", "height": 240, "seconds": 2}
         assert client.get(f"{items}/{video['idx']}/preview/5").status_code == 422  # five
         picture = next(i for i in files if i is not video)
@@ -509,6 +513,35 @@ async def test_a_clip_from_past_a_videos_end_is_none(file_server, tmp_path):
     assert await previews.cut(url, 1, tmp_path / "in.mp4")
     assert not await previews.cut(url, 9, tmp_path / "past.mp4")
     assert not (tmp_path / "past.mp4").exists()
+
+
+async def test_the_relay_says_what_the_videos_server_answered(file_server, tmp_path):
+    """When a video's server turns the relay down, the error says what it answered, not what
+    FFmpeg made of the relay's answer (a "5XX"): asked how big the video is, or later, for a
+    part FFmpeg seeks to (which isn't taken for a clip from past its end, for none). One
+    that sends all of a video when asked for a part isn't downloaded to find out."""
+    relay = previews.Relay()
+    ctx = RunContext("https://a.b/c", tmp_path, tmp_path, tmp_path, proxy=None)
+    await relay.start()
+    try:
+        refused = previews.Media(file_server.url("/videos/v.mp4?status=429"))
+        with pytest.raises(OSError, match=r"^the video's server answered 429 Too Many Requests$"):
+            async with relay.serving(refused, ctx):
+                pass
+        quarter = len(video(20)) // 4  # the index is before it, 10 s past it
+        seeking = previews.Media(file_server.url(f"/videos/v.mp4?seconds=20&refuse={quarter}"))
+        with pytest.raises(OSError, match=r"^the video's server answered 429 Too Many Requests$"):
+            async with relay.serving(seeking, ctx) as url:
+                await previews.cut(url, 10, tmp_path / "clip.mp4")
+        assert seeking.size == len(video(20))  # (it said how big the video is)
+        big = "/files/v.mp4?noranges=1&size=50000000&rate=2000000"
+        whole, began = previews.Media(file_server.url(big)), time.monotonic()
+        with pytest.raises(OSError, match="sends all of it, not a part"):
+            async with relay.serving(whole, ctx):
+                pass
+        assert time.monotonic() - began < 5  # (all of it would take 25 s)
+    finally:
+        relay.stop()
 
 
 def test_previews_of_a_feeds_videos(client, file_server, tmp_path):

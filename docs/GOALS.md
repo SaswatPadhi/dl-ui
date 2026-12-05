@@ -173,6 +173,11 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] The button that lists files again first in the file picker's header
 - [x] Bootstrap's spinners for everything busy (listing files again, a clip being cut, a proxy test, a file whose progress isn't known), as big as what they stand in for; and each clip's dot in a place of its own, so that dots don't move as others come and go
 
+### M17 · Previews that say why (1.6)
+- [x] A clip whose video's server turns it down says in the server log what that server answered (*the video's server answered 429 Too Many Requests*), not what FFmpeg made of dl-ui's relay (*Server returned 5XX*)
+- [x] A part turned down as FFmpeg seeks gets the clip tried again, as other failures do, rather than taken for one from past the video's end (which the file picker took for one past the last)
+- [x] A video's size is asked for once, not for each of its clips, reading the answer's headers alone: a server that sends all of a video when asked for a part isn't downloaded each time (for up to 30 s)
+
 ## Ideas
 
 Nothing here is committed to yet.

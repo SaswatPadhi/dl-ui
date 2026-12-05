@@ -21,6 +21,7 @@ import re
 import secrets
 import shutil
 from collections.abc import AsyncIterator
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,8 @@ _ONLY = ["-protocol_whitelist", "http,tcp", *_FORMATS]
 _HERE = ["-protocol_whitelist", "file", *_FORMATS]
 _RANGE = re.compile(r"^range:\s*bytes=(\d+)-(\d*)\s*$", re.I | re.M)
 _TOTAL = re.compile(r"^content-range:\s*bytes\s+\d+-\d+/(\d+)", re.I | re.M)
+_REFUSED = re.compile(r"returned error: (\d{3})")  # curl's, with --fail
+_WHOLE = "the video's server sends all of it, not a part: FFmpeg couldn't seek in it"
 
 
 def preview_id(item: Item) -> str:
@@ -94,7 +97,7 @@ class Relay:
 
     def __init__(self) -> None:
         self._files: dict[str, tuple[Media, RunContext]] = {}
-        self._sizes: dict[str, int | None] = {}
+        self._failed: dict[str, str] = {}  # why a part FFmpeg asked for didn't come, by token
         self._server: asyncio.Server | None = None
         self.port = 0
 
@@ -108,14 +111,23 @@ class Relay:
 
     @contextlib.asynccontextmanager
     async def serving(self, media: Media, ctx: RunContext) -> AsyncIterator[str]:
-        """A local URL of ``media`` for FFmpeg, while in the block."""
+        """A local URL of ``media`` for FFmpeg, while in the block; its server is asked how
+        big it is first (once: ``media.size``). Raises OSError saying what that server
+        answered if it turned the relay down, asked that or for a part FFmpeg needed (rather
+        than what FFmpeg made of the relay's answer)."""
+        if media.size is None:
+            media.size = await _size(media, ctx)
         token = secrets.token_urlsafe(16)
         self._files[token] = media, ctx
         try:
             yield f"http://127.0.0.1:{self.port}/{token}"
+        except OSError as exc:
+            if why := self._failed.get(token):
+                raise OSError(why) from exc
+            raise
         finally:
             self._files.pop(token, None)
-            self._sizes.pop(token, None)
+            self._failed.pop(token, None)
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         proc = None
@@ -125,10 +137,8 @@ class Relay:
             token = target.lstrip("/")
             if method not in ("GET", "HEAD") or token not in self._files:
                 return _reply(writer, "404 Not Found")
-            if token not in self._sizes:
-                self._sizes[token] = await _size(*self._files[token])
-            if not (size := self._sizes[token]):  # not there, or no parts: FFmpeg gives up
-                return _reply(writer, "502 Bad Gateway")
+            media, ctx = self._files[token]
+            size = media.size or 0
             wanted = _RANGE.search(head)
             start = int(wanted[1]) if wanted else 0
             end = min(int(wanted[2]), size - 1) if wanted and wanted[2] else size - 1
@@ -137,10 +147,12 @@ class Relay:
             part = f"Content-Range: bytes {start}-{end}/{size}\r\nContent-Length: {end - start + 1}"
             _reply(writer, "206 Partial Content", part)
             if method == "GET":
-                proc = await _curl(*self._files[token], "-r", f"{start}-{end}")
+                proc = await _curl(media, ctx, "-r", f"{start}-{end}")
                 while proc.stdout and (chunk := await proc.stdout.read(1 << 16)):
                     writer.write(chunk)
                     await writer.drain()
+                if (code := await proc.wait()) and proc.stderr and token in self._files:
+                    self._failed[token] = _why(code, await proc.stderr.read())  # cut short
         except (OSError, ValueError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
             pass  # FFmpeg has what it wanted, or went away (or never said what it wanted)
         finally:
@@ -169,22 +181,40 @@ async def _curl(media: Media, ctx: RunContext, *args: str) -> asyncio.subprocess
         env=scrubbed_env(dict(os.environ)),
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE,
         start_new_session=True,
     )
 
 
-async def _size(media: Media, ctx: RunContext) -> int | None:
-    """How big the video is, as its server says when asked for a part; None if it can't
-    send parts (FFmpeg couldn't seek in it), or isn't there."""
-    proc = await _curl(media, ctx, "-r", "0-0", "-D", "-", "-o", os.devnull)
-    out, _ = await proc.communicate()
-    totals = _TOTAL.findall(out.decode("latin-1"))  # the last response's: after redirects
-    return int(totals[-1]) if not proc.returncode and totals else None
+async def _size(media: Media, ctx: RunContext) -> int:
+    """How big the video is, as its server says when asked for a part: its answer's headers
+    alone are read, so that a server that sends all of it instead isn't downloaded. Raises
+    OSError saying what it answered if it turned that down, or that it sends all of it
+    (FFmpeg couldn't seek in it)."""
+    proc = await _curl(media, ctx, "-r", "0-0", "-I", "-X", "GET")  # (-I: no body)
+    out, err = await proc.communicate()
+    if proc.returncode:
+        raise OSError(_why(proc.returncode, err))
+    last = re.split(r"\r?\n\r?\n", out.decode("latin-1").strip())[-1]  # after redirects
+    if total := _TOTAL.search(last):
+        return int(total[1])
+    raise OSError(_WHOLE)
 
 
-async def _run(name: str, *args: str) -> tuple[int | None, str]:
-    """FFmpeg or ffprobe, on the relay's URL: what it printed (its errors, if it failed)."""
+def _why(code: int, err: bytes) -> str:
+    """Why curl didn't fetch (a part of) a video: what its server answered, if it did."""
+    error = err.decode(errors="replace").strip().removeprefix("curl: ")
+    if refused := _REFUSED.search(error):
+        status = int(refused[1])
+        with contextlib.suppress(ValueError):  # (one of its own: no name)
+            return f"the video's server answered {status} {HTTPStatus(status).phrase}"
+        return f"the video's server answered {status}"
+    return f"couldn't fetch the video: {error or f'curl failed ({code})'}"
+
+
+async def _run(name: str, *args: str) -> tuple[int | None, str, str]:
+    """FFmpeg or ffprobe, on the relay's URL: its exit code (None: it timed out), what it
+    printed, and its errors."""
     proc = await asyncio.create_subprocess_exec(
         shutil.which(name) or name,
         *args,
@@ -197,12 +227,16 @@ async def _run(name: str, *args: str) -> tuple[int | None, str]:
     try:
         out, err = await asyncio.wait_for(proc.communicate(), _TIMEOUT)
     except TimeoutError:
-        return None, "timed out"
+        return None, "", "timed out"
     finally:
         if proc.returncode is None:
             proc.kill()
             await proc.wait()
-    return proc.returncode, (err if proc.returncode else out).decode(errors="replace").strip()
+    return (
+        proc.returncode,
+        out.decode(errors="replace").strip(),
+        err.decode(errors="replace").strip(),
+    )
 
 
 def _only(url: str) -> list[str]:
@@ -215,13 +249,13 @@ async def length(url: str) -> float | None:
     doesn't say (a webm streamed out, say). Raises OSError if ffprobe couldn't read it (its
     site refused, say), which may be for now only."""
     args = ["-v", "error", *_only(url), "-show_entries", "format=duration", "-of", "csv=p=0", url]
-    code, out = await _run("ffprobe", *args)
-    if code != 0:
-        raise OSError(f"ffprobe couldn't read the video: {out}")
-    try:
-        return float(out)
-    except ValueError:  # "N/A"
-        return None
+    code, out, err = await _run("ffprobe", *args)
+    if code == 0:
+        with contextlib.suppress(ValueError):
+            return float(out)
+        if not err:  # "N/A", and nothing went wrong
+            return None
+    raise OSError(f"ffprobe couldn't read the video: {err}")
 
 
 async def cut(url: str, start: float, path: Path) -> bool:
@@ -239,13 +273,13 @@ async def cut(url: str, start: float, path: Path) -> bool:
         "pipe:1",
         "-nostats",
     ]  # how many pictures it wrote: from past its end, none
-    code, out = await _run("ffmpeg", *args, str(part))
+    code, out, err = await _run("ffmpeg", *args, str(part))
     try:
-        if code == 0:  # with no pictures: from past its end
-            if max(map(int, re.findall(r"^frame=(\d+)", out, re.M)), default=0):
-                part.replace(path)
-                return True
+        if code == 0 and max(map(int, re.findall(r"^frame=(\d+)", out, re.M)), default=0):
+            part.replace(path)
+            return True
+        if code == 0 and not err:  # no pictures, and nothing went wrong: from past its end
             return False
     finally:
         part.unlink(missing_ok=True)
-    raise OSError(f"FFmpeg couldn't cut a clip from {start}s: {out}")
+    raise OSError(f"FFmpeg couldn't cut a clip from {start}s: {err}")

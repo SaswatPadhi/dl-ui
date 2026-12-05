@@ -599,6 +599,7 @@ def test_the_file_asked_for_last_has_its_clips_cut_first(settings, registry, mon
     monkeypatch.setattr(queue, "cut", cutting)
     monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
     monkeypatch.setattr(Dummy, "preview_source", source)
+    monkeypatch.setattr(previews.Relay, "serving", _serving)
     with TestClient(create_app(settings, registry)) as client:
         body = {"url": "https://a.b/v", "tool": "dummy", "paused": True}
         body["options"] = {"files": "a,b"}
@@ -814,6 +815,7 @@ def test_clips_that_cant_be_cut_keep_out_of_the_way(client, monkeypatch):
 
     monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
     monkeypatch.setattr(Dummy, "preview_source", source)
+    monkeypatch.setattr(previews.Relay, "serving", _serving)
     monkeypatch.setattr(queue, "cut", no_ffmpeg)
     client.post("/api/queue/pause")
     job = add(client, files="a,b", look_up=True)

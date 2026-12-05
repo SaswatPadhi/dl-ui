@@ -64,6 +64,7 @@ class Media:
     url: str
     headers: dict[str, str] = field(default_factory=dict)
     duration: float | None = None
+    size: int | None = None  # as its server says when asked for a part (dl-ui's relay asks)
 
 
 @dataclass

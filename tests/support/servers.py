@@ -167,6 +167,9 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
                 self.end_headers()
                 return
             status = 206
+        if (refuse := int(query.get("refuse", ["0"])[0])) and start >= refuse:  # refuse=N:
+            self.send_error(429)  # parts from byte N on turned down, by a site limiting requests
+            return
 
         self.send_response(status)
         self.send_header(
