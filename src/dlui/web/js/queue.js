@@ -3,7 +3,7 @@
 import { openFiles } from "./files.js";
 import { openLog } from "./log.js";
 import { ACTIVE, jobTitle, on, profile, proxyBadge, sortedJobs, state, toolBadge } from "./state.js";
-import { $, api, bytes, clock, duration, esc, parseSpeed, speed, toast } from "./util.js";
+import { $, api, bytes, clock, copyLink, duration, esc, parseSpeed, speed, toast } from "./util.js";
 
 const list = $("#jobs");
 const nodes = new Map(); // job id -> element
@@ -177,7 +177,9 @@ function render(job) {
   const added = job.status === "completed" && job.listing?.new
     ? `<span class="badge rounded-pill text-bg-info" title="New files: choose them in the file picker">${job.listing.new}&nbsp;new</span>` : "";
   put(el.querySelector(".head"), `<span class="d-flex align-items-center gap-2 min-w-0 flex-grow-1">
-    <span class="title text-truncate min-w-0" title="${esc(job.url)}">${esc(jobTitle(job))}</span>${added}</span>
+    <button type="button" class="copy-link min-w-0" data-action="copy" data-id="${job.id}" title="Copy the link"><span
+      class="title text-truncate" title="${esc(job.url)}">${esc(jobTitle(job))}</span><i class="bi bi-copy small"
+      aria-hidden="true"></i></button>${added}</span>
     ${toolBadge(job.tool)}`);
   const via = job.proxy !== "direct" ? proxyBadge(profile(job.proxy)) : "";
   const own = parseSpeed(job.options?.rate_limit); // its own speed limit
@@ -301,6 +303,7 @@ list.addEventListener("click", async (ev) => {
   try {
     if (["cancel", "pause", "resume"].includes(action)) await api(`/jobs/${id}/${action}`, { method: "POST" });
     else if (action === "files") openFiles(id);
+    else if (action === "copy") await copyLink(state.jobs.get(id)?.url);
     else if (action === "unlisted") toast(btn.title); // why it can't be used: on a phone, no tooltip
     else if (action === "retry") {
       await api(`/jobs/${id}/retry`, { method: "POST", body: { tool: tool || null, proxy: proxy || null } });

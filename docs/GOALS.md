@@ -178,6 +178,9 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] A part turned down as FFmpeg seeks gets the clip tried again, as other failures do, rather than taken for one from past the video's end (which the file picker took for one past the last)
 - [x] A video's size is asked for once, not for each of its clips, reading the answer's headers alone: a server that sends all of a video when asked for a part isn't downloaded each time (for up to 30 s)
 
+### M18 · Links to copy (1.6)
+- [x] A job's title in the queue copies its link, its icon after it, as the file picker's title does
+
 ## Ideas
 
 Nothing here is committed to yet.

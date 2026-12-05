@@ -70,6 +70,13 @@ export async function copyText(text, place = document.body) {
   }
 }
 
+/** Copy a job's link (its title's button, in the queue and the file picker), saying so. */
+export async function copyLink(url, place) {
+  if (!url) return;
+  if (await copyText(url, place)) toast("Link copied", "success");
+  else toast("Couldn't copy the link", "secondary");
+}
+
 export const storage = {
   get(key, fallback) {
     try {

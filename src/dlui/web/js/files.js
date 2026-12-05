@@ -5,7 +5,7 @@
 // (⚡, where the ring would be). The title copies the job's link.
 
 import { jobTitle, on, state } from "./state.js";
-import { $, api, bytes, copyText, day, duration, esc, storage, toast } from "./util.js";
+import { $, api, bytes, copyLink, day, duration, esc, storage, toast } from "./util.js";
 
 const FINISHED = new Set(["completed", "failed", "cancelled"]);
 const modalEl = $("#files-modal");
@@ -737,12 +737,7 @@ $("#files-refresh").addEventListener("click", async () => {
   asking = false;
   if (id === jobId) heading(answer || job()); // (its updates may come after it)
 });
-$("#files-title button").addEventListener("click", async () => {
-  const url = job()?.url;
-  if (!url) return;
-  if (await copyText(url, modalEl)) toast("Link copied", "success");
-  else toast("Couldn't copy the link", "secondary");
-});
+$("#files-title button").addEventListener("click", () => copyLink(job()?.url, modalEl));
 modalEl.addEventListener("hidden.bs.modal", () => {
   stopClips();
   jobId = null;
