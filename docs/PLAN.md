@@ -335,7 +335,7 @@ A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `htt
 
 ## 11. HTTP API
 
-Everything is under `/api`, JSON in and out. Interactive documentation is at `/docs` (signed in): Swagger UI, from dl-ui's own copy (§12).
+Everything is under `/api`, JSON in and out. Interactive documentation is at `/docs` (signed in): Swagger UI, from dl-ui's own copy (§12). [API.md](API.md) documents it for scripts.
 
 | Endpoint | Purpose |
 |---|---|
@@ -472,7 +472,7 @@ dl-ui/
 │                        resilience, leaks
 ├── scripts/             screenshots.py
 ├── docker/              dl-ui.sh, entrypoint-scripts/
-├── docs/                PLAN.md, GOALS.md,
+├── docs/                PLAN.md, GOALS.md, API.md,
 │                        screenshots/
 ├── Dockerfile
 └── pyproject.toml, uv.lock

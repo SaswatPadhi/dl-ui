@@ -1,0 +1,163 @@
+# dl-ui API
+
+Everything the web UI does goes through a JSON API under `/api`, which scripts and shortcuts can use too. A running dl-ui also serves interactive documentation at `/docs`, once you're signed in.
+
+- [Authentication](#authentication)
+- [Adding downloads](#adding-downloads)
+- [Jobs](#jobs)
+- [Choosing files](#choosing-files)
+- [Queue and settings](#queue-and-settings)
+- [Proxy profiles](#proxy-profiles)
+- [Server log and running tasks](#server-log-and-running-tasks)
+- [Live updates](#live-updates)
+- [Errors](#errors)
+
+## Authentication
+
+Create a token under **Settings → API tokens** (it's shown once) and send it with each request:
+
+```sh
+curl -H "Authorization: Bearer $DLUI_TOKEN" https://example.com/dl-ui/api/jobs
+```
+
+- **Paths** are under dl-ui's base path, if it has one (`DLUI_BASE_PATH`): `https://example.com/dl-ui/api/…`.
+- **Tokens** can do anything but manage tokens, which takes signing in to the web UI, so a leaked token can't make more. Revoke one in Settings.
+- **With `DLUI_AUTH=none`**, no token is needed.
+- **Other sites** can't use your session: a request a browser sends from another site is refused.
+
+| Endpoint | What it does |
+|---|---|
+| `GET /api/health` | `{"ok": true, "version": "1.5"}`, signed in or not |
+| `GET /api/auth/status` | whether sign-in is on, and who's asking (`via`: `session` or `token`) |
+| `POST /api/auth/login`, `POST /api/auth/logout` | sign in (`{"username", "password"}`: a session cookie) and out |
+| `GET /api/auth/tokens`, `POST /api/auth/tokens`, `DELETE /api/auth/tokens/{id}` | list, create (`{"name": "iOS Shortcut"}`: the answer has the token, once) and revoke tokens; signed in only |
+
+## Adding downloads
+
+`POST /api/jobs` adds one or more links, and answers `201` with the new jobs. New jobs go on top of the queue.
+
+```sh
+curl -H "Authorization: Bearer $DLUI_TOKEN" -H 'Content-Type: application/json' \
+     -d '{"url": "https://www.youtube.com/watch?v=…", "proxy": "home-ssh"}' \
+     https://example.com/dl-ui/api/jobs
+```
+
+| Field | Default | What it is |
+|---|---|---|
+| `url` or `urls` | | a link, or a list of up to 500 |
+| `tool` | `auto` | `ytdlp`, `gallerydl` or `curl`; `auto` picks one for each link |
+| `options` | | each tool's, by its id: `{"ytdlp": {"quality": "720"}}`; with a `tool` given, its own alone: `{"quality": "720"}` |
+| `proxy` | the default profile | a profile's id, `direct`, `round-robin` (every profile in turn, Direct first) or `round-robin-proxied` (all but Direct) |
+| `cookies` | none | the name of a cookies file in `/config/cookies` |
+| `agent` | the tool's own | a browser to present as (`GET /api/state` lists them), or `random` |
+| `paused` | `false` | add them paused: their files are listed, to choose from, and they start once resumed |
+
+Each tool's options, as `GET /api/tools` lists them:
+
+| Tool | Options |
+|---|---|
+| `ytdlp` | `quality` (`best`, `2160`, `1440`, `1080`, `720`, `480` or `audio`), `container` (`mp4`, `mkv`, `webm`), `audio_format` (`m4a`, `mp3`, `opus`, `flac`), `playlist`, `subtitles`, `sub_langs` (`en.*,de`), `embed`, `sponsorblock`, `archive`, `rate_limit` |
+| `gallerydl` | `range` (`1-50`, `5,10-20`), `images_only`, `archive`, `rate_limit` |
+| `curl` | `filename`, `referer`, `user_agent`, `rate_limit` |
+
+`rate_limit` is a download's own speed limit, such as `"5M"`.
+
+## Jobs
+
+| Endpoint | What it does |
+|---|---|
+| `GET /api/jobs` | all jobs, top of the queue first |
+| `GET /api/jobs/{id}` | one job, with all of its downloaded files |
+| `GET /api/jobs/{id}/log?tail=500` | its log, as text: each run of its tool, with when it began and ended |
+| `POST /api/jobs/{id}/pause` | pause it: a running one stops, keeping what it has; a finished one re-opens |
+| `POST /api/jobs/{id}/resume` | queue it again |
+| `POST /api/jobs/{id}/cancel` | cancel a queued, running or paused job |
+| `POST /api/jobs/{id}/retry` | retry a finished job, or one waiting to be retried; with `{"tool", "proxy", "options"}`, another way |
+| `DELETE /api/jobs/{id}` | remove it: its log, pictures and clips go, its downloaded files stay |
+| `POST /api/jobs/clear` | remove the completed and cancelled jobs |
+| `POST /api/jobs/sort` | sort the queue: downloading, waiting, paused, failed, cancelled, then completed jobs |
+
+A job:
+
+| Field | What it is |
+|---|---|
+| `id`, `url`, `site`, `title` | `site` is the link's (*YouTube*); `title`, once known |
+| `status` | `queued`, `running`, `paused`, `completed`, `failed` or `cancelled` |
+| `tool`, `requested_tool` | the tool it runs with, and the one asked for (`auto`, say) |
+| `proxy`, `cookies`, `agent`, `options` | how it downloads |
+| `progress`, `stats` | how far it is (0 to 100), and its bytes, speed, ETA and file counts |
+| `files` | its downloaded files, under `/downloads` (the first 20, but in `GET /api/jobs/{id}`) |
+| `error`, `exit_code`, `attempts`, `retry_at` | why it failed, and when it's tried again |
+| `listing` | its files, once listed: `state` (`listing`, `ready` or `error`), how many there are, are chosen and are done, and their sizes |
+| `position`, `resumable` | its place in the queue (smallest on top); `false` if pausing starts its download over |
+| `created_at`, `started_at`, `finished_at` | when it was added, last started and finished |
+
+## Choosing files
+
+| Endpoint | What it does |
+|---|---|
+| `POST /api/jobs/{id}/list` | list its files (a paused job's are listed by themselves), then look up their sizes |
+| `POST /api/jobs/{id}/refresh` | list them again, adding new ones |
+| `GET /api/jobs/{id}/items` | its files: `idx`, `key`, `name`, `size`, `duration`, `date`, `selected`, `done`, `gone` (why), `new` |
+| `PUT /api/jobs/{id}/items` | `{"selected": [0, 2, 5]}`: which to download, by `idx` (a finished job re-opens if that adds files) |
+| `POST /api/jobs/{id}/items/{idx}/now` | a running job downloads this file next |
+| `GET /api/jobs/{id}/items/{idx}/thumb` | its picture (WebP) |
+| `GET /api/jobs/{id}/items/{idx}/preview/{n}` | its video's clip `n` (0 to 4, MP4); `404`: no such clip, `503`: not just now |
+
+## Queue and settings
+
+| Endpoint | What it does |
+|---|---|
+| `POST /api/queue/pause`, `POST /api/queue/resume` | Pause All (running downloads go back in line, to carry on) and Resume All |
+| `PUT /api/settings` | any of `default_proxy`, `speed_limit` (each download's: `"5M"`; `""` for none), `max_active` (downloads at once, 1 to 32) and `profile_max_active` (`{"direct": 1}`; `null` for as many as overall) |
+| `GET /api/state` | everything at once: jobs, the queue, profiles, tools, cookies files and browsers |
+| `GET /api/tools` | the tools, their versions and their options |
+| `POST /api/resolve` | `{"urls": [...]}`: the tool `auto` would pick for each |
+
+## Proxy profiles
+
+| Endpoint | What it does |
+|---|---|
+| `GET /api/proxies` | the profiles (Direct first, passwords masked), the default one, and the colors and icons to choose from |
+| `POST /api/proxies` | add one: `{"name": "Home SSH", "url": "socks5h://host:1080", "color": "teal", "icon": "house-door", "make_default": false}` |
+| `PUT /api/proxies/{id}` | change one; a masked password stands for the saved one, for the same host, port and user |
+| `DELETE /api/proxies/{id}` | delete one: not the default, nor one that queued or running jobs use |
+| `POST /api/proxies/test` | `{"id": "home-ssh"}`, or `{"url": "socks5h://…"}` before saving: status, latency, exit IP and location |
+
+## Server log and running tasks
+
+| Endpoint | What it does |
+|---|---|
+| `GET /api/logs` | dl-ui's own log, never a line for a request made to it: from `level` up (`DEBUG`, `INFO`, `WARNING` or `ERROR`; `INFO` by default), the last `limit` lines (up to 5,000; 500 by default), after line `after`, with `text` in them |
+| `GET /api/tasks` | its background work, by profile, job and kind (`files`, `sizes`, `pictures`, `clips`, `title`) |
+| `POST /api/tasks/stop` | stop all that goes through a profile, `{"profile": "home-ssh"}`; or a job's, `{"job": "…"}`, all of a `kind`, or one `task` |
+
+What's stopped is done again when it's needed: a job's files when they're asked for, say. `GET /api/tasks` answers:
+
+```json
+[{"profile": "direct", "jobs": [{"id": "1ed71aa5fb", "groups": [
+  {"kind": "sizes", "waiting": 6, "tasks": [
+    {"id": "4", "what": "Files 1–10 of 80", "began": "2026-12-05T20:12:18+00:00"}
+  ]}
+]}]}]
+```
+
+A task's `began` is `null` while it waits its turn, and `waiting` counts those yet to start.
+
+## Live updates
+
+`GET /api/events` is a stream of Server-Sent Events: `state` first (as `GET /api/state` answers), then `job` (a job, changed), `job_removed` (`{"id"}`), `order` (`{"positions"}`, after sorting), `queue` (paused or not, downloads running, free space) and `proxies` (as `GET /api/proxies` answers).
+
+## Errors
+
+Errors answer JSON, such as `{"detail": "No such job"}`:
+
+| Status | Why |
+|---|---|
+| `401` | not signed in, or the token was revoked |
+| `403` | a token managing tokens, or a request from another site |
+| `404` | no such job, file or profile |
+| `409` | it can't be done now: the link is queued already, the profile is in use |
+| `422` | something in the request is wrong; `detail` says what (a list, for a field of the wrong type) |
+| `429` | too many failed sign-ins: try again later |
+| `503` | dl-ui can't use its database just now (a full disk, say) |

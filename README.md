@@ -51,6 +51,7 @@ Start it with `docker compose up -d`, open `http://<host>:8080`, and sign in as 
 - **Durable.** Survives restarts and crashes, and pauses itself when the disk runs low.
 - **Secure by default.** Sign-in, revocable API tokens, CSRF protection, fully local pages, no root.
 - **Nothing calls home.** No telemetry or analytics, in dl-ui or the tools; Deno's update check and Swagger UI's online validator are off.
+- **Scriptable.** Everything the UI does, a JSON API does too, for scripts and shortcuts ([details](docs/API.md)).
 - **Extensible.** A downloader is a single Python class.
 
 <p align="center">
@@ -185,19 +186,6 @@ A download never goes another way than its profile's:
 - **More files later.** A finished job shows its files as it is; choosing files it doesn't have re-opens it, paused, to resume when you like.
 - **New files on the same link.** A listed job's files are listed again every few hours (`DLUI_REFRESH_HOURS`), after everything else, or at once with the two arrows at the left of the file picker's header, which turn until the new ones are shown. They come at the end, marked *new*, and then their sizes are looked up (theirs alone: the others' aren't looked up again): chosen if all of a waiting or running job's are, and not for a finished job, whose card says how many (*3 new*) until a choice is saved.
 - **curl** downloads are single files: they can be paused and resumed, but have nothing to choose. A ⚠ under the status icon marks one that can't resume (its server can't send part of a file, or names it): paused, it starts over, and a file the server names keeps what it had as `<name>.partial.<time>`.
-
-## API
-
-Everything the UI does goes through a JSON API. Interactive documentation is served at `/docs` once you are signed in. Scripts authenticate with an API token, created under **Settings → API tokens**:
-
-```sh
-curl -H "Authorization: Bearer $DLUI_TOKEN" \
-     -H 'Content-Type: application/json' \
-     -d '{"url": "https://www.youtube.com/watch?v=…", "proxy": "home-ssh"}' \
-     https://example.com/dl-ui/api/jobs
-```
-
-`tool` defaults to `auto`, and `proxy` to the default profile; `round-robin` (or `round-robin-proxied`, without Direct) spreads the links over the profiles. `agent` presents downloads as a browser (`GET /api/state` lists them), or as one `random`ly. `PUT /api/settings` takes `speed_limit` (`"5M"` for each download; moving it moves the downloads' own limits in proportion), `max_active` (downloads at once) and `profile_max_active` (`{"direct": 1}`). `options` are keyed by tool (`ytdlp`, `gallerydl`, `curl`), and `GET /api/tools` lists every option. New jobs go on top of the queue, and `POST /api/jobs/sort` sorts it. Add `"paused": true` to add jobs paused; `POST /api/jobs/{id}/pause` and `/resume` pause (or re-open) and resume them. `POST /api/jobs/{id}/list` lists a job's files, `GET` or `PUT /api/jobs/{id}/items` reads or sets which ones to download (a finished job re-opens if that adds files), and `POST /api/jobs/{id}/items/{index}/now` has a running job get one next. `GET /api/logs` tails dl-ui's own log (`level`, `limit`, `after`, `text`), `GET /api/tasks` lists its background work by profile, job and kind, and `POST /api/tasks/stop` stops any of it: `{"profile": "home-ssh"}`, or `{"job": …}` with a `kind` or a `task`.
 
 ## Development
 
