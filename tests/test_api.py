@@ -378,7 +378,7 @@ def test_sizes_are_looked_up_after_listing(client):
 def test_sizes_a_busy_server_didnt_give_are_asked_for_again(client, monkeypatch):
     """Files whose server was busy (it didn't answer, or said so) are asked about again, in a
     run of their own after a pause, rather than left without sizes."""
-    monkeypatch.setattr(queue, "LOOKUP_AGAIN", (0.1, 0.1))
+    monkeypatch.setattr(queue, "LOOKUP_PAUSE", (0.1, 0.2))
     body = {"files": "a,bb,ccc", "look_up": True, "busy": "bb,ccc", "delay": "0.01"}
     job = client.post(
         "/api/jobs",
@@ -390,6 +390,34 @@ def test_sizes_a_busy_server_didnt_give_are_asked_for_again(client, monkeypatch)
     log = client.get(f"/api/jobs/{job['id']}/log").text
     assert log.count("=== looking up sizes · ") == 1  # all three, then the busy ones again
     assert re.search(r" bb,ccc bb ccc\n=== exit code 0", log.split("=== looking up sizes again")[1])
+
+
+def test_sizes_a_server_never_gives_are_left_after_a_few_tries(client, monkeypatch, caplog):
+    """A server that stops answering stops the run (the rest of its files are asked about
+    later), and its job's lookup pauses; files it never answers about are left without sizes
+    after a few tries, which the server log says."""
+    caplog.set_level(logging.INFO, logger="dlui")
+    monkeypatch.setattr(queue, "LOOKUP_PAUSE", (0.1, 0.2))
+    monkeypatch.setattr(queue, "LOOKUP_STREAK", 2)
+    body = {"files": "a,bb,ccc,dddd,eeeee", "look_up": True, "delay": "0.05"}
+    body["busy"] = "!bb,!ccc,!dddd,!eeeee"
+    job = client.post(
+        "/api/jobs",
+        json={"url": "https://a.b/never", "tool": "dummy", "paused": True, "options": body},
+    ).json()[0]
+    job = wait_listed(client, job["id"])
+    sizes = [item["size"] for item in client.get(f"/api/jobs/{job['id']}/items").json()]
+    assert sizes == [1000, None, None, None, None]
+    log = client.get(f"/api/jobs/{job['id']}/log").text
+    assert log.count("=== looking up sizes again") == queue.LOOKUP_TRIES - 1
+    assert log.count("· no answer for 2 files in a row: the rest later") == queue.LOOKUP_TRIES
+    assert re.search(r" bb ccc dddd eeeee\n=== ended", log.split("=== looking up sizes again")[1])
+    said = client.get("/api/logs", params={"level": "INFO", "text": job["id"]}).json()["lines"]
+    assert [line["message"].split(": ", 1)[1] for line in said if "answer" in line["message"]] == [
+        "no answer about 4 of 5 files: asking again in 0 s (its lookup pauses for 0 s)",
+        "no answer about 4 of 4 files: asking again in 0 s (its lookup pauses for 0 s)",
+        "no answer about 4 files, asked 3 times: left without sizes",
+    ]
 
 
 def test_a_running_jobs_sizes_are_still_looked_up(client):

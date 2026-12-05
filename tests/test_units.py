@@ -10,6 +10,7 @@ import subprocess
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
@@ -927,7 +928,7 @@ def test_gallerydl_looks_up_sizes(tmp_path):
     assert argv[1] == "-q" and "--head" in argv and "--globoff" in argv
     assert (flag(argv, "--proxy"), flag(argv, "--cookie")) == (SOCKS.url, str(c.cookies))
     assert flag(argv, "-K") == str(c.job_dir / "sizes-0.curlrc")
-    assert flag(argv, "--parallel-max") == "3" and "--retry" not in argv  # (it can hang curl)
+    assert flag(argv, "--rate") == "2/s" and "--parallel" not in argv and "--retry" not in argv
     assert read("1\t200\t5120") == (items[2], {"size": 5120})
     assert read("1\t000\t") == read("1\t503\t") == (items[2], None)  # to ask again
     for noise in ("0\t404\t12", "0\t200\t", "2\t200\t1", "curl: (6) Could not resolve host"):
@@ -954,6 +955,26 @@ def test_gallerydl_lookups_say_which_to_ask_again(tmp_path, file_server):
     done = subprocess.run(argv, capture_output=True, text=True, timeout=60)
     found = [found for line in done.stdout.splitlines() if (found := read(line))]
     assert {item.key: info for item, info in found} == {"a": {"size": 5120}, "b": None, "c": None}
+
+
+def test_gallerydl_listing_takes_each_files_own_size():
+    """A gallery's total size (ExHentai's filesize, which comes with its filecount) isn't a
+    file's: its image's own is."""
+    expr = gallerydl._LISTING.removeprefix(r"\fE ")
+    show = eval(  # (as gallery-dl's formatter runs it)
+        expr[: expr.rindex("(locals(), _path)")],
+        {"std": SimpleNamespace(json=json), "exts_image": {"jpg"}, "exts_video": set()},
+    )
+    path = SimpleNamespace(directory="/d/x/", basedirectory="/d/", build_filename=lambda d: "a.jpg")
+
+    def size(**d):
+        return json.loads(show({"extension": "jpg", **d}, path))["size"]
+
+    assert size(filesize=123_000_000, filecount="40", size=389_632) == 389_632  # ExHentai
+    assert size(filesize=5_000) == 5_000  # DeviantArt
+    assert size(file_size=7_000) == 7_000  # boorus
+    assert size(size=9) is None  # (a size of anything else: not taken)
+    assert size() is None
 
 
 def test_gallerydl_parsing(tmp_path):

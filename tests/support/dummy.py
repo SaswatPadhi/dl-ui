@@ -37,14 +37,14 @@ print("DONE", flush=True)
 
 
 # A lookup: 1000 bytes per letter of each file's key, after the delay; a busy file's server is
-# busy the first time (as noted in the job's folder, where lookups run).
+# busy the first time (as noted in the job's folder, where lookups run), or always ("!key").
 _LOOK_UP = """
 import os, sys, time
 delay, busy, *keys = sys.argv[1:]
 for i, key in enumerate(keys):
     time.sleep(float(delay))
-    if key in busy.split(",") and not os.path.exists(f"busy-{key}"):
-        open(f"busy-{key}", "w").close()
+    if "!" + key in busy.split(",") or key in busy.split(",") and not os.path.exists("busy-" + key):
+        open("busy-" + key, "w").close()
         print(i, "busy", flush=True)
     else:
         print(i, 1000 * len(key), flush=True)
@@ -67,7 +67,8 @@ class Dummy(Downloader):
         OptionSpec("thumb", "Picture", "text", default=""),  # each file's picture: {name} in it
         OptionSpec("list_delay", "Listing takes", "text", default="0", pattern=r"\d+(\.\d+)?"),
         OptionSpec("look_delay", "Lookup takes", "text", default=""),  # a file; empty: Delay
-        OptionSpec("busy", "Busy", "text", default=""),  # files the first lookup gets no size of
+        OptionSpec("busy", "Busy", "text", default=""),  # files the first lookup gets no size
+        # of; "!name": none ever does
     )
 
     def build_command(self, url: str, options: dict[str, Any], ctx: RunContext) -> list[str]:

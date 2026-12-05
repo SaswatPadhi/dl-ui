@@ -58,9 +58,14 @@ LOOKUPS_PER_JOB = 2  # parts of a job's files whose sizes are looked up at the s
 REFRESHES = 2  # jobs whose files are listed again in the background at the same time
 REFRESH_CHECK = 60.0  # seconds between looks for jobs whose files are due to be listed again
 LOOKUP_SAVE_INTERVAL = 2.0  # seconds between saves of the sizes found
-# Seconds before the files of a lookup's part that couldn't be asked about just now (their
-# server was busy) are asked about again; after the last, they're left without sizes.
-LOOKUP_AGAIN = (2.0, 8.0)
+# A server that doesn't answer a lookup (or says it's busy): a run stops once this many files
+# in a row go unanswered; those files go back in line, after the rest, to be asked about again
+# LOOKUP_PAUSE[0] later at the earliest, LOOKUP_TRIES times in all (then they're left without
+# sizes); and while it doesn't answer most of a part, the job's whole lookup pauses, without
+# holding a turn: LOOKUP_PAUSE[0] at first, twice as long each time, up to LOOKUP_PAUSE[1].
+LOOKUP_STREAK = 10
+LOOKUP_TRIES = 3
+LOOKUP_PAUSE = (30.0, 300.0)
 MAX_THUMBNAILS = 4  # pictures fetched at the same time
 MAX_CLIPS = 4  # previews' clips cut at the same time
 SOURCE_TTL = 3600.0  # seconds a video's source is used for its clips (sites' links expire)
@@ -1558,22 +1563,13 @@ class JobManager:
             listing = {**(job.listing or {}), "state": "ready", **counts, **extra}
             await self._set_listing(job_id, listing)
 
-        async def part(job: Job, ctx: RunContext, files: list[Item]) -> None:
-            """A part's files; those that couldn't be asked about just now (their server was
-            busy), again after a pause, then a longer one."""
-            again = await ask(job, ctx, files)
-            for pause in LOOKUP_AGAIN:
-                if not again:
-                    return
-                await asyncio.sleep(pause)
-                again = await ask(job, ctx, again, "looking up sizes again")
-
-        async def ask(
-            job: Job, ctx: RunContext, files: list[Item], what: str = "looking up sizes"
-        ) -> list[Item]:
-            """Look up ``files``; return those to ask about again."""
+        async def ask(job: Job, ctx: RunContext, files: list[Item], what: str) -> list[Item]:
+            """Look up ``files``; return those whose server didn't answer (or said it's busy),
+            and all the rest if it stopped answering (``LOOKUP_STREAK`` files in a row)."""
             nonlocal sized, saved
             again: list[Item] = []
+            answered: set[int] = set()
+            streak, stop = 0, asyncio.Event()  # (cancelling the task stops it too)
             command = downloader.details_command(job.options, ctx, files)
             if not command:
                 return again
@@ -1581,14 +1577,19 @@ class JobManager:
             with self._job_log(job_id, what, argv) as logged:
 
                 async def on_line(line: str, stream: str) -> None:
-                    nonlocal saved, sized
+                    nonlocal saved, sized, streak
                     if stream == "err":
                         logged.append(redact(line))
                     elif result := read(line):
                         item, details = result
+                        answered.add(item.idx)
                         if details is None:
                             again.append(item)
+                            streak += 1
+                            if streak >= LOOKUP_STREAK:
+                                stop.set()
                             return
+                        streak = 0
                         found[item.idx] = details
                         sized += 1
                         if time.monotonic() - saved >= LOOKUP_SAVE_INTERVAL:
@@ -1596,13 +1597,14 @@ class JobManager:
                             await save()
 
                 code = await run_process(
-                    argv,
-                    cwd=ctx.job_dir,
-                    env=self._env(ctx),
-                    on_line=on_line,
-                    cancel=asyncio.Event(),  # cancelling the task stops it
+                    argv, cwd=ctx.job_dir, env=self._env(ctx), on_line=on_line, cancel=stop
                 )
-                logged.append(f"=== exit code {code} · {now()}")
+                if stop.is_set():  # it stopped answering: the rest of them too, later
+                    again += [item for item in files if item.idx not in answered]
+                    why = f"no answer for {streak} files in a row: the rest later"
+                    logged.append(f"=== ended · {now()} · {why}")
+                else:
+                    logged.append(f"=== exit code {code} · {now()}")
             return again
 
         try:
@@ -1617,28 +1619,68 @@ class JobManager:
             self._looking_up.add(job_id)
             self.bus.publish("job", self.job_api(job))
             size = max(1, downloader.details_chunk)
-            parts = [(at, items[at : at + size]) for at in range(0, len(items), size)]
+            # Each part: where it starts, its files, how often they were asked about, and when
+            # they may be (again)
+            parts = deque((at, items[at : at + size], 0, 0.0) for at in range(0, len(items), size))
             self._backlog[job_id, SIZES] = lambda: len(parts)
+            pause, calm = 0.0, 0.0  # (while its server doesn't answer: how long it pauses, until)
 
             async def turns() -> None:
+                nonlocal pause, calm
                 while parts:
+                    if (wait := max(calm, parts[0][3]) - time.monotonic()) > 0:
+                        await asyncio.sleep(wait)  # (its server didn't answer: let it be)
+                        continue
                     async with self._lookup_slots(rank):
                         if not parts:
                             return
-                        at, files = parts.pop(0)
-                        one = asyncio.create_task(part(job, ctx, files))
-                        what = f"Files {at + 1}–{at + len(files)} of {len(items)}"
+                        at, files, asked, _ = parts.popleft()
+                        span = f"{at + 1}–{min(at + size, len(items))}"
+                        again = " again" if asked else ""
+                        what = f"{len(files)} of files {span}{again}" if asked else ""
+                        what = what or f"Files {span} of {len(items)}"
+                        one = asyncio.create_task(ask(job, ctx, files, f"looking up sizes{again}"))
                         with self._doing(job_id, SIZES, what, one.cancel) as task:
                             task.began = time.time()
                             try:
-                                await one
+                                unanswered = await one
                             except asyncio.CancelledError:  # stopped alone: on to the next part
                                 if (me := asyncio.current_task()) and me.cancelling():
                                     raise
+                                continue
+                    if 2 * len(unanswered) > len(files):  # most of them: let its server be a while
+                        pause = min(max(2 * pause, LOOKUP_PAUSE[0]), LOOKUP_PAUSE[1])
+                        calm = time.monotonic() + pause
+                    else:
+                        pause = 0.0
+                    if not unanswered:
+                        continue
+                    if asked + 1 >= LOOKUP_TRIES:
+                        log.warning(
+                            "job %s: no answer about %d files, asked %d times: left without sizes",
+                            job_id,
+                            len(unanswered),
+                            LOOKUP_TRIES,
+                        )
+                        continue
+                    later = max(calm, time.monotonic() + LOOKUP_PAUSE[0])
+                    parts.append((at, unanswered, asked + 1, later))
+                    log.info(
+                        "job %s: no answer about %d of %d files: asking again in %.0f s%s",
+                        job_id,
+                        len(unanswered),
+                        len(files),
+                        later - time.monotonic(),
+                        f" (its lookup pauses for {pause:.0f} s)"
+                        if calm > time.monotonic()
+                        else "",
+                    )
 
             if parts:
                 log.info("job %s: looking up the sizes of %d files", job_id, len(items))
-                workers = [asyncio.create_task(turns()) for _ in parts[:LOOKUPS_PER_JOB]]
+                workers = [
+                    asyncio.create_task(turns()) for _ in range(min(len(parts), LOOKUPS_PER_JOB))
+                ]
                 try:
                     await asyncio.gather(*workers)
                 finally:

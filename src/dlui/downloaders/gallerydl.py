@@ -53,11 +53,13 @@ _PREVIEW_KEYS = (
     *("preview_width", "preview_height", "sample_url", "sample_width", "sample_height"),
     *("preview_file_url", "thumbnail_url", "thumbnail", "thumb", "poster"),
 )
-# A listing prints one JSON line per file instead of downloading it.
+# A listing prints one JSON line per file instead of downloading it. (A file's size: a filesize
+# with a filecount is the gallery's, ExHentai's, whose images have their own size.)
 _LISTING = (
     r"\fE (lambda d, _path: std.json.dumps({'path': (_path.directory + _path.build_filename(d))"
-    r"[len(_path.basedirectory):], 'url': d.get('_url'), 'size': d.get('filesize') or"
-    r" d.get('file_size'), 'date': d.get('date'), 'duration': d.get('duration'),"
+    r"[len(_path.basedirectory):], 'url': d.get('_url'), 'size': (d.get('size') if"
+    r" 'filecount' in d else d.get('filesize')) or d.get('file_size'),"
+    r" 'date': d.get('date'), 'duration': d.get('duration'),"
     r" 'image': d['extension'].lower() in exts_image,"
     r" 'video': d['extension'].lower() in exts_video,"
     f" 'meta': {{k: d[k] for k in {_PREVIEW_KEYS!r} if k in d}}}},"
@@ -216,10 +218,11 @@ class GalleryDl(Downloader):
     def details_command(
         self, options: dict[str, Any], ctx: RunContext, items: list[Item]
     ) -> Details:
-        """HEAD requests for the sizes: three at a time (six with the job's other part, as many as
-        a browser opens to a site). A file whose server didn't answer (a connection refused or
-        dropped, by a busy server or proxy; a timeout) or said it's busy (408, 429, 5xx) is to
-        be asked about again. (Not by curl itself: --retry with --parallel can hang it.)"""
+        """HEAD requests for the sizes: one at a time, at most two a second (four with the job's
+        other part), over a connection kept alive: few requests and connections for a server to
+        count. A file whose server didn't answer (a connection refused or dropped, by a busy
+        server or proxy; a timeout) or said it's busy (408, 429, 5xx) is to be asked about
+        again. (Not by curl itself: its --retry can hang it in --parallel mode.)"""
         files = [item for item in items if (item.url or "").startswith(("http://", "https://"))]
         if not files:
             return None
@@ -229,7 +232,7 @@ class GalleryDl(Downloader):
         )
         config = ctx.job_dir / f"sizes-{files[0].idx}.curlrc"  # (a part's: others run too)
         config.write_text(urls, "utf-8")
-        argv = [*fetch_args(ctx), "--head", "--parallel", "--parallel-max", "3"]
+        argv = [*fetch_args(ctx), "--head", "--rate", "2/s", "--connect-timeout", "10"]
         argv += ["--write-out", "%{urlnum}\t%{http_code}\t%header{content-length}\n"]
 
         def read(line: str) -> tuple[Item, dict[str, Any] | None] | None:
