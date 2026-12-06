@@ -585,7 +585,7 @@ function meta(it) {
 
 /** "Save 4.2 GB": how big the chosen files are, downloaded ones included ("4.2 GB+" while some
  * sizes aren't known); and how many files are downloaded, unavailable, chosen and not, and have
- * no picture or no clips, beside the eyes that show them. */
+ * no picture or no clips, on the eyes that show them. */
 function summarize() {
   const count = (test) => items.filter(test).length;
   const picked = items.filter((it) => chosen.has(it.idx));
@@ -597,7 +597,7 @@ function summarize() {
     done: count((it) => it.done), gone: count((it) => it.gone), selected: picked.length,
     unselected: items.length - picked.length, nothumb: count(noThumb), nopreview: count(noPreview),
   };
-  for (const [kind, n] of Object.entries(counts)) $(`#files-${kind}-count`).textContent = items.length ? `(${n})` : "";
+  for (const [kind, n] of Object.entries(counts)) $(`#files-${kind}-count`).textContent = items.length ? n.toLocaleString() : "";
 }
 
 function filter() {
@@ -612,6 +612,7 @@ function filter() {
     visible += !hidden;
   }
   $("#files-none").classList.toggle("d-none", !items.length || visible > 0);
+  showShown(visible);
   pump(); // the pictures of the files shown
 }
 
@@ -708,6 +709,17 @@ function recount() {
   });
 }
 $("#files-filter").addEventListener("input", filter);
+/** What's shown, on the button that opens the eyes: "All 120 files", or "25 of 120 shown" (and its eye
+ * shut) while a kind of file is hidden, or the name filter hides some. */
+function showShown(visible) {
+  const btn = $("#files-shown");
+  const hiding = Object.values(show).includes(false);
+  const all = items.length.toLocaleString();
+  btn.firstElementChild.className = `bi bi-eye${hiding ? "-slash" : ""}`;
+  btn.lastElementChild.textContent = !items.length ? "All files"
+    : hiding || visible < items.length ? `${visible.toLocaleString()} of ${all} shown`
+    : items.length === 1 ? "1 file" : `All ${all} files`;
+}
 /** Each eye: open while its files are shown, shut while they're hidden. */
 function showEyes() {
   for (const [kind, shown] of Object.entries(show)) {
