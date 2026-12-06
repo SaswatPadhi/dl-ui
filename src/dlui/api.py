@@ -103,7 +103,7 @@ class ProxyTestRequest(BaseModel):
 class TasksStop(BaseModel):
     profile: str | None = None  # all of its jobs' (or:)
     job: str | None = None
-    kind: Literal["files", "sizes", "pictures", "clips", "title"] | None = None  # None: all
+    kind: Literal["download", "files", "sizes", "pictures", "clips", "title"] | None = None  # all
     task: str | None = None  # one of them
 
 
@@ -364,24 +364,22 @@ async def get_logs(
 
 @router.get("/tasks")
 async def get_tasks(svc: Svc) -> list[dict[str, Any]]:
-    """Jobs' background work (the running tasks window): by the proxy profile it goes through,
-    by job, then by kind (``files``, ``sizes``, ``pictures``, ``clips``, ``title``), each task
-    (when it began; null while it waits its turn), and how many more wait to start."""
+    """Jobs' downloads and background work (the running tasks window): by the proxy profile it
+    goes through, by job, then by kind (``download``, under way or in line; ``files``,
+    ``sizes``, ``pictures``, ``clips``, ``title``), each task (when it began; null while it
+    waits its turn), and how many more wait to start."""
     return await svc.manager.running_tasks()
 
 
 @router.post("/tasks/stop")
 async def stop_tasks(body: TasksStop, svc: Svc) -> list[dict[str, Any]]:
-    """Stop background work: all that goes through a ``profile``; or a ``job``'s, all of it, all
-    of a ``kind``, or one ``task``. It's done again when it's needed (a job's files, when its
-    file picker asks for them, say)."""
+    """Stop downloads (they pause, keeping what they have) and background work: all that goes
+    through a ``profile``; or a ``job``'s, all of it, all of a ``kind``, or one ``task``. It's
+    done again when it's needed (a job's files, when its file picker asks for them, say)."""
     if body.job:
         await svc.manager.stop_tasks(body.job, body.kind, body.task)
     elif body.profile:
-        for group in await svc.manager.running_tasks():
-            if group["profile"] == body.profile:
-                for job in group["jobs"]:
-                    await svc.manager.stop_tasks(job["id"])
+        await svc.manager.stop_profile(body.profile)
     else:
         raise HTTPException(422, "Say what to stop: a job, or a proxy profile")
     return await svc.manager.running_tasks()

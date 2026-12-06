@@ -1,8 +1,9 @@
-// Running tasks: what dl-ui does in the background, as a tree: each proxy profile it goes through,
-// each job, each kind of work (its file list, file sizes, thumbnails, previews, title), then each
-// task (how long it has run, or that it waits its turn), and how many more wait to start. Any of
-// it stops, at any level: what's stopped is done again when it's needed. Live while open (every
-// second); what's folded, and what has focus, stays so as it changes.
+// Running tasks: downloads, and what dl-ui does in the background, as a tree: each proxy profile it
+// goes through, each job, each kind of work (its download, file list, file sizes, thumbnails,
+// previews, title), then each task (how long it has run, or that it waits its turn), and how many
+// more wait to start. Any of it stops, at any level (a download pauses, keeping what it has):
+// what's stopped is done again when it's needed. Live while open (every second); what's folded,
+// and what has focus, stays so as it changes.
 
 import { jobTitle, profile, proxyBadge, state } from "./state.js";
 import { $, api, duration, esc, toast } from "./util.js";
@@ -11,6 +12,7 @@ const modalEl = $("#tasks-modal");
 const modal = new bootstrap.Modal(modalEl);
 const tree = $("#tasks-tree");
 const KINDS = {
+  download: ["Download", "download"],
   files: ["File list", "list-ul"],
   sizes: ["File sizes", "rulers"],
   pictures: ["Thumbnails", "image"],
@@ -18,7 +20,6 @@ const KINDS = {
   title: ["Title", "type"],
 };
 const EVERY = 1000; // ms between looks
-const STATUS = { queued: "waiting", running: "downloading" };
 let timer = null;
 let looks = 0; // the last look's number: an earlier one's answer, come late, is dropped
 let open = false;
@@ -48,8 +49,10 @@ function counts(groups) {
   return { running, waiting, text: [running && `${running.toLocaleString()} running`, waiting && `${waiting.toLocaleString()} waiting`].filter(Boolean).join(" · ") };
 }
 
-const stopButton = (label) => `<button type="button" class="btn btn-sm task-stop" title="${esc(label)}"
-  aria-label="${esc(label)}"><i class="bi bi-stop-fill"></i></button>`;
+const stopButton = (label, icon = "stop-fill") => `<button type="button" class="btn btn-sm task-stop"
+  title="${esc(label)}" aria-label="${esc(label)}"><i class="bi bi-${icon}"></i></button>`;
+/** A download's: stopped, it pauses (keeping what it has). */
+const pauseButton = () => stopButton("Pause the download", "pause-fill");
 
 /** Set ``el``'s text, if it changed (so that nothing is redrawn for nothing). */
 function put(el, text) {
@@ -125,7 +128,7 @@ function updateJob(el, job) {
   const title = known ? jobTitle(known) : job.id;
   put(el.querySelector(".task-name"), title);
   label(el, `Stop all of “${title}”`);
-  const status = known ? STATUS[known.status] || known.status : "";
+  const status = known && !["queued", "running"].includes(known.status) ? known.status : ""; // (its download says)
   put(el.querySelector(".task-meta"), [status, counts(job.groups).text].filter(Boolean).join(" · "));
   reconcile(el.querySelector(".task-groups"), job.groups, (g) => `${job.id}:${g.kind}`,
     (g) => makeGroup(job, g), updateGroup);
@@ -138,7 +141,7 @@ function makeGroup(job, group) {
         <i class="bi bi-${icon} kind" aria-hidden="true"></i><span class="task-name">${esc(name)}</span>
         <span class="task-meta"></span></summary>
       <ul class="task-list"></ul>
-    </details>${stopButton(`Stop all of its ${name.toLowerCase()}`)}`);
+    </details>${group.kind === "download" ? pauseButton() : stopButton(`Stop all of its ${name.toLowerCase()}`)}`);
 }
 
 function updateGroup(el, group) {
@@ -151,7 +154,7 @@ function updateGroup(el, group) {
 function makeTask(job, kind, task) {
   return node("li", "task-item", { key: task.id, job, kind, task: task.id }, `<div class="task-row">
       <span class="task-state"></span><span class="task-name"></span><span class="task-meta"></span>
-    </div>${stopButton(`Stop “${task.what}”`)}`);
+    </div>${kind === "download" ? pauseButton() : stopButton(`Stop “${task.what}”`)}`);
 }
 
 function updateTask(el, task) {

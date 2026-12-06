@@ -186,6 +186,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] The server log: what dl-ui logs, live (the last 5,000 lines, kept in memory; never a request's line), from a level up, as many lines as asked for, filtered; warnings and errors stand out, and are counted. A picture or clip that couldn't be had is a warning, naming its file
 - [x] The server log shows the newest lines first; scrolled down, the line being read stays put, and a button in its title bar counts the new ones
 - [x] Running tasks: jobs' background work as a tree, by profile, job, kind (file list, file sizes, thumbnails, previews, title) and task, each with how long it has run or how many more wait; any of it stops at any level, and what's stopped is done again when it's needed
+- [x] Downloads among the running tasks, under way or in line: stopped, alone or with all that goes through their profile, they pause (those in line first, so that none starts as the others stop), with nothing a pause sets off going through the profile
 
 ### M20 · Gentler lookups (1.6)
 - [x] A gallery's sizes are looked up a file at a time, at most two a second per part (four for a job), over a connection kept alive, not sixteen at once

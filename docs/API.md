@@ -129,10 +129,10 @@ A job:
 | Endpoint | What it does |
 |---|---|
 | `GET /api/logs` | dl-ui's own log, never a line for a request made to it: from `level` up (`DEBUG`, `INFO`, `WARNING` or `ERROR`; `INFO` by default), the last `limit` lines (up to 5,000; 500 by default), after line `after`, with `text` in them |
-| `GET /api/tasks` | its background work, by profile, job and kind (`files`, `sizes`, `pictures`, `clips`, `title`) |
+| `GET /api/tasks` | jobs' downloads (under way or in line) and background work, by profile, job and kind (`download`, `files`, `sizes`, `pictures`, `clips`, `title`) |
 | `POST /api/tasks/stop` | stop all that goes through a profile, `{"profile": "home-ssh"}`; or a job's, `{"job": "…"}`, all of a `kind`, or one `task` |
 
-What's stopped is done again when it's needed: a job's files when they're asked for, say. `GET /api/tasks` answers:
+A download stopped pauses, keeping what it has, with nothing a pause sets off going through its profile (resume it with `POST /api/jobs/{id}/resume`); stopped with a profile, those in line pause first. Other work stopped is done again when it's needed: a job's files when they're asked for, say. `GET /api/tasks` answers:
 
 ```json
 [{"profile": "direct", "jobs": [{"id": "1ed71aa5fb", "groups": [

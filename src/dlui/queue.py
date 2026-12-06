@@ -79,7 +79,8 @@ SORT_ORDER = ("running", QUEUED, PAUSED, FAILED, CANCELLED, COMPLETED)
 # so that a download that can't resume starts over at once, and the file it left unfinished.
 KEPT_STATS = ("ranges", "partial")
 SPACE_INTERVAL = 5.0  # seconds between checks of the free space shown
-# A job's background work, by kind, as the running tasks window shows it
+# A job's download, and its background work, by kind, as the running tasks window shows them
+DOWNLOAD = "download"
 FILES, SIZES, PICTURES, CLIPS, TITLE = "files", "sizes", "pictures", "clips", "title"
 
 
@@ -140,7 +141,7 @@ class Task:
 
     id: str
     job_id: str
-    kind: str  # FILES, SIZES, PICTURES, CLIPS or TITLE
+    kind: str  # FILES, SIZES, PICTURES, CLIPS or TITLE (DOWNLOAD: running_tasks() adds those)
     what: str
     stop: Callable[[], object]
     began: float | None = None  # time.time()
@@ -158,8 +159,10 @@ class _Active:
     cancel: asyncio.Event = field(default_factory=asyncio.Event)
     user_cancelled: bool = False
     paused: bool = False  # stopped by a pause, not a cancel
+    quiet: bool = False  # paused from the running tasks: nothing set off through its profile
     held: bool = False  # stopped by Pause All: back in line, to carry on with the queue
     restart: bool = False  # stopped to carry on with a new choice of files
+    began: float = field(default_factory=time.time)  # this run's start
     batch: set[int] | None = None  # the listed files the tool is getting; None: all
     first: int | None = None  # a listed file to download before the others
     limit: int | None = None  # the speed limit the tool's current run keeps, bytes/s
@@ -209,6 +212,18 @@ def _downloaded(tool: Downloader, ctx: RunContext, item: Item) -> Path | None:
     path = Path(found).resolve() if found else None
     inside = path and path.is_relative_to(ctx.download_dir.resolve())
     return path if inside and path.is_file() else None
+
+
+def _downloading(job: Job) -> str:
+    """What a download is on, for the running tasks: its step before files come (yt-dlp's),
+    else the video it's on in a playlist, and how far it is; or, in line, that it is."""
+    if job.status == QUEUED:
+        return "Retrying later" if job.retry_at else "In line"
+    stats = job.stats or {}
+    stage = stats.get("stage")
+    what = stage if stage not in (None, "downloading", "downloaded") else None
+    what = what or (stats.get("items") and stats.get("current")) or "Downloading"
+    return f"{what} · {int(job.progress)}%" if job.progress is not None else what
 
 
 def _track(tasks: dict[str, asyncio.Task], job_id: str, work: Coroutine[Any, Any, None]) -> None:
@@ -509,18 +524,20 @@ class JobManager:
         if (job.url, job.tool) in await self._unfinished(but=job.id):
             raise JobError("This link is in the queue already, with the same tool")
 
-    async def pause_job(self, job_id: str) -> Job:
-        """Hold a job until it is resumed, listing its files: a running job stops (keeping
+    async def pause_job(self, job_id: str, quiet: bool = False) -> Job:
+        """Hold a job until it is resumed, listing its files (``quiet``, from the running tasks:
+        not, so that nothing more goes through its profile): a running job stops (keeping
         partial files), and a finished one re-opens, to download more of its files."""
         if active := self.active.get(job_id):
-            active.paused = True
+            active.paused, active.quiet = True, quiet
             active.cancel.set()  # _run() marks the job paused once the tool has stopped
             return active.job
         job = await self.get_job(job_id)
         if job.status in FINISHED:
             await self._check_unfinished(job)
         job.status, job.progress, job.retry_at, job.finished_at = PAUSED, None, None, None
-        self._list(job)
+        if not quiet:
+            self._list(job)
         await self._save(job)
         return job
 
@@ -1073,7 +1090,8 @@ class JobManager:
         job.exit_code, job.error = returncode, None
         if active.paused:
             job.status = PAUSED
-            self._list(job)
+            if not active.quiet:
+                self._list(job)
         elif active.user_cancelled or active.held or self._stopping:
             # Jobs held by Pause All run again once the queue resumes, and jobs
             # interrupted by a shutdown on the next start.
@@ -1308,9 +1326,10 @@ class JobManager:
             self._backlog.pop((job_id, kind), None)
 
     async def running_tasks(self) -> list[dict[str, Any]]:
-        """Jobs' background work, by the proxy profile it goes through (in their order), by job
-        (in the queue's), then by kind: each task (what it's on, and when it began; None while it
-        waits its turn), and how many more wait to start (a lookup's parts, say)."""
+        """Jobs' downloads (under way, or in line) and background work, by the proxy profile
+        it goes through (in their order), by job (in the queue's), then by kind: each task
+        (what it's on, and when it began; None while it waits its turn), and how many more
+        wait to start (a lookup's parts, say)."""
         jobs: dict[str, dict[str, dict[str, Any]]] = {}
 
         def add(job_id: str, kind: str, task_id: str, what: str, began: float | None) -> None:
@@ -1318,6 +1337,11 @@ class JobManager:
             began_at = began and datetime.fromtimestamp(began, UTC).isoformat()
             group["tasks"].append({"id": task_id, "what": what, "began": began_at})
 
+        for job in await self.list_jobs():  # downloads
+            if active := self.active.get(job.id):
+                add(job.id, DOWNLOAD, f"{DOWNLOAD}:{job.id}", _downloading(job), active.began)
+            elif job.status == QUEUED:
+                add(job.id, DOWNLOAD, f"{DOWNLOAD}:{job.id}", _downloading(job), None)
         for task in self.tasks.values():
             add(task.job_id, task.kind, task.id, task.what, task.began)
         for path, fetch in fetching().items():  # pictures, kept by thumbs
@@ -1327,7 +1351,7 @@ class JobManager:
             if count := waiting():
                 jobs.setdefault(job_id, {}).setdefault(kind, {"tasks": [], "waiting": 0})
                 jobs[job_id][kind]["waiting"] += count
-        order = (FILES, SIZES, PICTURES, CLIPS, TITLE)
+        order = (DOWNLOAD, FILES, SIZES, PICTURES, CLIPS, TITLE)
         profiles: dict[str, list[dict[str, Any]]] = {}
         for job_id, kinds in sorted(jobs.items(), key=lambda j: self.positions.get(j[0], 0)):
             try:
@@ -1354,10 +1378,13 @@ class JobManager:
     async def stop_tasks(
         self, job_id: str, kind: str | None = None, task_id: str | None = None
     ) -> None:
-        """Stop a job's background work (from the running tasks window): all of it, all of a
-        ``kind``, or one task. What's stopped is done again when it's needed: its files, say,
-        when the file picker asks for them, or when the job is paused again or dl-ui restarts."""
+        """Stop a job's download (it pauses) and background work (from the running tasks
+        window): all of it, all of a ``kind``, or one task. What's stopped is done again when
+        it's needed: its files, say, when the file picker asks for them, or when the job is
+        paused again or dl-ui restarts; a download, when it's resumed."""
         thumbs = self._previews_dir(job_id) / "thumbs"
+        if task_id == f"{DOWNLOAD}:{job_id}" or kind == DOWNLOAD or not (task_id or kind):
+            await self._pause_quietly(job_id)
         if task_id:
             if (task := self.tasks.get(task_id)) and task.job_id == job_id:
                 task.stop()
@@ -1378,6 +1405,22 @@ class JobManager:
             if job.listing and job.listing["state"] == "listing" and job_id not in self._listings:
                 job.listing = None  # listed when it's paused again, or its files are asked for
             await self._set_listing(job_id, job.listing)
+
+    async def _pause_quietly(self, job_id: str) -> None:
+        """Pause a job's download, under way or in line, from the running tasks: nothing the
+        pause would set off (its files listed, say) goes through its profile meanwhile."""
+        with contextlib.suppress(JobError):  # (the job is gone)
+            if job_id in self.active or (await self.get_job(job_id)).status == QUEUED:
+                await self.pause_job(job_id, quiet=True)
+
+    async def stop_profile(self, profile: str) -> None:
+        """Stop all that goes through a proxy profile (from the running tasks window): its jobs'
+        downloads pause, those in line first (so that none starts as the others stop), and
+        their background work stops."""
+        groups = [group for group in await self.running_tasks() if group["profile"] == profile]
+        jobs = [job["id"] for group in groups for job in group["jobs"]]
+        for job_id in sorted(jobs, key=lambda job_id: job_id in self.active):
+            await self.stop_tasks(job_id)
 
     async def _listing(
         self,

@@ -829,6 +829,59 @@ def test_running_tasks_by_profile_job_and_kind_each_stopped_alone(client, monkey
     assert client.post("/api/tasks/stop", json={}).status_code == 422
 
 
+def test_running_tasks_downloads_pause_alone_or_by_profile(client):
+    """Downloads are running tasks too: one under way (how far it is, and when it began), and
+    those in line, waiting their turn. Stopped, a download pauses, keeping what it has, and
+    nothing the pause would set off goes through its profile (its files aren't listed);
+    stopped with its profile, those in line pause first, so that none starts as the others
+    stop."""
+    far = client.post("/api/proxies", json={"name": "Far", "url": "socks5h://127.0.0.1:9"})
+    assert far.status_code == 201
+    client.put("/api/settings", json={"max_active": 1})
+
+    def queued(url: str, proxy: str | None = None) -> str:  # ten seconds long
+        options = {"steps": "200", "delay": "0.05"}
+        res = client.post(
+            "/api/jobs", json={"url": url, "tool": "dummy", "proxy": proxy, "options": options}
+        )
+        assert res.status_code == 201, res.text
+        return res.json()[0]["id"]
+
+    first = queued("https://a.b/first")
+    wait_until(lambda: client.get(f"/api/jobs/{first}").json()["status"] == "running")
+    second, far = queued("https://a.b/second"), queued("https://a.b/far", "far")
+
+    def downloads() -> dict[str, tuple[str, dict]]:  # each job's, and its profile
+        return {
+            job["id"]: (profile["profile"], group["tasks"][0])
+            for profile in client.get("/api/tasks").json()
+            for job in profile["jobs"]
+            for group in job["groups"]
+            if group["kind"] == "download"
+        }
+
+    wait_until(lambda: "%" in downloads()[first][1]["what"])
+    tasks = downloads()
+    assert {job: (profile, bool(task["began"])) for job, (profile, task) in tasks.items()} == {
+        first: ("direct", True),
+        second: ("direct", False),
+        far: ("far", False),
+    }
+    assert tasks[second][1]["what"] == "In line"
+    stop = client.post("/api/tasks/stop", json={"job": far, "task": tasks[far][1]["id"]})
+    assert stop.status_code == 200
+    assert client.get(f"/api/jobs/{far}").json()["status"] == "paused"
+    assert client.post("/api/tasks/stop", json={"profile": "direct"}).status_code == 200
+    wait_job(client, first, until=("paused",))
+    assert client.get("/api/tasks").json() == []
+    for job_id in (first, second, far):
+        job = client.get(f"/api/jobs/{job_id}").json()
+        assert job["status"] == "paused" and job["listing"] is None  # nothing set off
+        assert job["attempts"] == (job_id == first)  # the others never started
+    client.post(f"/api/jobs/{first}/resume")
+    wait_until(lambda: first in downloads())  # done again when it's resumed
+
+
 def test_running_tasks_pictures_stop_one_or_all(client, file_server):
     """Pictures fetched ahead of time are running tasks too, each named for its file: one
     stopped, the next is fetched; all stopped, no more are."""
