@@ -168,9 +168,9 @@ A download never goes another way than its profile's:
 **Choose files** (on any job of yt-dlp or gallery-dl) lists the job's files, all chosen at first, and looks up their sizes, a running job's first. If they can't be listed, the button is grayed out and says why (hover over it, or tap it on a phone), and the job downloads everything. **Add paused** queues links without starting them, and their files are listed right away; **Pause** (⏸ on a job) stops a running download, keeping what it has downloaded so far. **Resume** downloads the chosen files.
 
 <p align="center">
-  <img src="docs/screenshots/files-grid.png" alt="Choosing the pictures and videos of a gallery, as a grid" width="499">
+  <img src="docs/screenshots/files-grid.png" alt="Choosing the pictures and videos of a gallery, as a grid" width="497">
   &nbsp;&nbsp;
-  <img src="docs/screenshots/files.png" alt="Choosing the videos of a channel, as a list, on a phone" width="290">
+  <img src="docs/screenshots/files.png" alt="Choosing the videos of a channel, as a list, on a phone" width="292">
 </p>
 
 - **A list, or a grid of pictures**, one to six per row (the ▾ beside the grid's icon), in any order, either way round: as listed, or by name, size, date or length. The grid shows a picture of each file, whole and centered (on gray bars, never cut off): a preview the tools tell of, where there is one (Instagram, Reddit, boorus, YouTube and more, videos included), else the picture itself. Pictures are fetched once through the job's proxy, kept at 720 px (clips at 480 lines), and fetched again if they failed. Tapping the title copies the page's link.
@@ -182,6 +182,7 @@ A download never goes another way than its profile's:
 - **Downloaded files** are marked and can't be deselected; the eye beside **Completed** hides or shows them, for every job. gallery-dl also recognizes files that are in the downloads folder already.
 - **Unavailable files**, which the site no longer has, are grayed out with why (*404 Not Found*, *Video unavailable*) and can't be chosen; the eye beside **Unavailable** hides or shows them.
 - **Chosen or not:** the eyes beside **Selected** and **Unselected** hide or show the files chosen and those not, and **Save** says how big the chosen ones are (*Save 4.2 GB*; *4.2 GB+* while some sizes aren't known).
+- **No picture, no clips:** the eyes beside **No Thumbnail** and **No Preview** hide or show the files with no picture (none known, or none to be had) and those with no clips (pictures and other files, and videos found to have none). With **No Preview** hidden, a gallery shows its videos alone.
 - **Back closes it.** On a phone, the back button (or gesture) closes the file picker, as it does the log and Settings, rather than leave dl-ui.
 - **More files later.** A finished job shows its files as it is; choosing files it doesn't have re-opens it, paused, to resume when you like.
 - **New files on the same link.** A listed job's files are listed again every few hours (`DLUI_REFRESH_HOURS`), after everything else, or at once with the two arrows at the left of the file picker's header, which turn until the new ones are shown. They come at the end, marked *new*, and then their sizes are looked up (theirs alone: the others' aren't looked up again): chosen if all of a waiting or running job's are, and not for a finished job, whose card says how many (*3 new*) until a choice is saved.

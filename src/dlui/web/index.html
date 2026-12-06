@@ -203,12 +203,15 @@
           <div id="files-none" class="p-3 small text-body-secondary d-none">No files to show.</div>
         </div>
         <div class="modal-footer py-2">
-          <!-- Shown or hidden, as the eye says, for every job's files; two by two where four don't fit -->
+          <!-- Shown or hidden, as the eye says, for every job's files; in pairs, a pair to a row, or to a
+               column where they fit -->
           <div class="files-show me-auto small">
             <button id="files-show-done" type="button" class="files-eye"><i class="bi"></i> Completed <span id="files-done-count"></span></button>
             <button id="files-show-gone" type="button" class="files-eye"><i class="bi"></i> Unavailable <span id="files-gone-count"></span></button>
             <button id="files-show-selected" type="button" class="files-eye"><i class="bi"></i> Selected <span id="files-selected-count"></span></button>
             <button id="files-show-unselected" type="button" class="files-eye"><i class="bi"></i> Unselected <span id="files-unselected-count"></span></button>
+            <button id="files-show-nothumb" type="button" class="files-eye"><i class="bi"></i> No Thumbnail <span id="files-nothumb-count"></span></button>
+            <button id="files-show-nopreview" type="button" class="files-eye"><i class="bi"></i> No Preview <span id="files-nopreview-count"></span></button>
           </div>
           <button id="files-save" type="button" class="btn btn-sm btn-primary">Save</button>
         </div>

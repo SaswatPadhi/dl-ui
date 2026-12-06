@@ -514,6 +514,35 @@ def test_pictures_that_fail_for_now(client, file_server, monkeypatch):
     assert client.get(f"/api/jobs/{full['id']}/items/0/thumb").status_code == 200
 
 
+def test_files_with_no_picture_or_clips_are_listed_without(client, file_server, monkeypatch):
+    """A picture given up on, and a file its tool finds no video in, are listed without one
+    (``thumb``, ``preview``: null), so that the file picker counts them before it asks; a
+    picture that couldn't be had for now is listed with it."""
+
+    async def source(self, item, options, ctx, run):
+        return None  # no video in it after all
+
+    monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
+    monkeypatch.setattr(Dummy, "preview_source", source)
+    monkeypatch.setattr(queue, "firsts", lambda items, count=None: [])  # none ahead of time
+    client.post("/api/queue/pause")
+    # c.jpg: a picture, the server says, but not one that can be read
+    none = add(client, files="a,b", thumb=file_server.url("/files/c.jpg"))
+    down = file_server.url("/pics/red/a.png?status=503")
+    down = add(client, "https://a.b/d", files="a", thumb=down)
+    for job in (none, down):
+        client.post(f"/api/jobs/{job['id']}/pause")
+        wait_listed(client, job["id"])
+    items = f"/api/jobs/{none['id']}/items"
+    assert all(i["thumb"] and i["preview"] for i in client.get(items).json())
+    assert client.get(f"{items}/0/thumb").status_code == 404  # given up on (a and b share it)
+    assert client.get(f"{items}/1/preview/0").status_code == 404  # no video in it
+    listed = client.get(items).json()
+    assert [(i["thumb"], bool(i["preview"])) for i in listed] == [(None, True), (None, False)]
+    assert client.get(f"/api/jobs/{down['id']}/items/0/thumb").status_code == 404  # for now
+    assert client.get(f"/api/jobs/{down['id']}/items").json()[0]["thumb"]
+
+
 def test_pictures_only_ever_come_from_the_web_and_whole(client, file_server, tmp_path, monkeypatch):
     """Whatever a site says a file's picture is, it's only fetched over http(s); pictures too
     big, or too big once decoded, are given up on, unread."""

@@ -129,10 +129,11 @@
 #files-refresh .spinner-border, #files-refresh:disabled svg { display: none; }
 #files-refresh:disabled .spinner-border { display: block; }
 .files-eye[aria-pressed="false"] { color: var(--bs-secondary-color); } /* those files hidden */
-/* The eyes beside Save: two by two, or the four in a row where the footer is wide enough */
+/* The eyes beside Save, in pairs (downloaded and unavailable, chosen and not, no picture and no
+   clips): a pair to a row, or to a column where the footer is wide enough */
 #files-modal .modal-footer { container-type: inline-size; }
 .files-show { display: grid; grid-template-columns: repeat(2, auto); justify-content: start; justify-items: start; column-gap: 1rem; }
-@container (min-width: 44rem) { .files-show { grid-template-columns: repeat(4, auto); } }
+@container (min-width: 34rem) { .files-show { grid: repeat(2, auto) / auto-flow auto; } }
 #files-sort > :not(:has(~ :not([hidden]))) { /* keys no file has are hidden: the last one shown ends the group */
   border-top-right-radius: var(--bs-btn-border-radius); border-bottom-right-radius: var(--bs-btn-border-radius); }
 @media (max-width: 991.98px) { #files-sort { flex-basis: 100%; } #files-sort .btn { padding-inline: .25rem; } } /* filling a row */

@@ -549,6 +549,18 @@ class JobManager:
                     cut.setdefault(video, []).append(int(clip[:-4]))
         return {video: sorted(clips) for video, clips in cut.items()}
 
+    def found_none(self, job_id: str) -> tuple[set[str], set[str]]:
+        """The pictures (by thumb_id) and videos (by preview_id) of a job's files that there are
+        none of, as dl-ui found: a picture given up on, a file its tool finds no video in."""
+
+        def names(kind: str) -> set[str]:
+            with contextlib.suppress(OSError):  # none yet
+                folder = os.scandir(self._previews_dir(job_id) / kind)
+                return {e.name.removesuffix(".none") for e in folder if e.name.endswith(".none")}
+            return set()
+
+        return names("thumbs"), names("previews")
+
     async def thumbnail(self, job_id: str, idx: int) -> Path:
         """A small picture of a listed file, fetched through the job's proxy once."""
         job = await self.get_job(job_id)

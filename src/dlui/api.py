@@ -419,17 +419,23 @@ async def refresh_files(job_id: str, svc: Svc) -> dict[str, Any]:
 async def get_items(job_id: str, svc: Svc) -> list[dict[str, Any]]:
     """The job's listed files, to choose which to download. ``thumb`` names the
     file's picture, if it has one, ``preview`` its clips, if it may be a video (see
-    below), and ``clips`` which of them are cut already; a running job's
-    ``stats.downloading`` holds the ``key`` of the file it is on."""
+    below), and ``clips`` which of them are cut already; ``thumb`` and ``preview`` are
+    null once dl-ui has found there's none (a picture it gave up on, a file its tool
+    finds no video in). A running job's ``stats.downloading`` holds the ``key`` of the
+    file it is on."""
     job = await svc.manager.get_job(job_id)
     tool = svc.registry.get(job.tool) if job.tool in svc.registry else None
     cut = await asyncio.to_thread(svc.manager.clips_cut, job_id)
+    no_pictures, no_videos = await asyncio.to_thread(svc.manager.found_none, job_id)
     items = []
     for item in await svc.manager.items(job_id):
+        thumb = item.thumb and thumb_id(item.thumb)
         preview = preview_id(item) if tool and tool.previews(item) else None
+        thumb = None if thumb in no_pictures else thumb
+        preview = None if preview in no_videos else preview
         items.append(
             {k: v for k, v in asdict(item).items() if k not in ("url", "data")}
-            | {"thumb": item.thumb and thumb_id(item.thumb), "preview": preview}
+            | {"thumb": thumb, "preview": preview}
             | {"clips": cut.get(preview, []) if preview else []}
         )
     return items

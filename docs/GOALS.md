@@ -192,6 +192,9 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Files whose server didn't answer (refused, dropped, timed out) or said it's busy (408, 429, 5xx) go back in line and are asked about again 30 s later at the earliest, three times in all; a server that stops answering stops the run, and pauses the job's lookup (30 s, doubling up to 5 min) without holding a turn; the server log says so, and warns of files left without sizes
 - [x] ExHentai's images get their own sizes, not the gallery's total
 
+### M21 · Files with no thumbnail or preview (1.6)
+- [x] Eyes for **No Thumbnail** and **No Preview** files, beside the others, in pairs (a pair to a column where they fit, else to a row): files with no picture (none known, given up on, or one that couldn't be loaded just now), and files with no clips (not videos, or videos found to have none); the files dl-ui found none of are listed without them, so that they're counted from the start
+
 ## Ideas
 
 Nothing here is committed to yet.

@@ -1,8 +1,9 @@
 // Choosing which files of a job to download: its listed files as a list or as a grid
 // of pictures (one to six per row), in any order. Files already downloaded, the one a running job
-// is on (with a ring of how far it is), and those the site no longer has can't be changed,
-// and the downloaded and unavailable ones can be hidden; a running job can get a file next
-// (⚡, where the ring would be). The title copies the job's link.
+// is on (with a ring of how far it is), and those the site no longer has can't be changed;
+// each kind can be hidden (downloaded, unavailable, chosen, not chosen, with no picture, with no
+// clips); a running job can get a file next (⚡, where the ring would be). The title copies the
+// job's link.
 
 import { jobTitle, on, state } from "./state.js";
 import { $, api, bytes, copyLink, day, duration, esc, storage, toast } from "./util.js";
@@ -27,21 +28,37 @@ const TITLES = {
   size: "Smallest first", "-size": "Largest first", date: "Oldest first", "-date": "Newest first",
   duration: "Shortest first", "-duration": "Longest first",
 };
-// Whether downloaded files, those the site no longer has, and chosen and unchosen ones are shown:
-// for every job's files.
+// Whether downloaded files, those the site no longer has, chosen and unchosen ones, and those
+// with no picture or no clips are shown: for every job's files.
 const show = {
   done: storage.get("dlui.files.show-done", true),
   gone: storage.get("dlui.files.show-gone", true),
   selected: storage.get("dlui.files.show-selected", true),
   unselected: storage.get("dlui.files.show-unselected", true),
+  nothumb: storage.get("dlui.files.show-nothumb", true),
+  nopreview: storage.get("dlui.files.show-nopreview", true),
 };
-const SHOWN = { done: "downloaded", gone: "unavailable", selected: "selected", unselected: "unselected" };
+const SHOWN = {
+  done: "downloaded files", gone: "unavailable files", selected: "selected files", unselected: "unselected files",
+  nothumb: "files with no thumbnail", nopreview: "files with no preview",
+};
 
 const job = () => state.jobs.get(jobId);
 /** Whether some file has a key: the files can be sorted by those only. */
 const has = (key) => key === "listed" || key === "name" || items.some((it) => it[key] != null);
 /** Whether the running job is on this file now. */
 const busy = (it) => job()?.status === "running" && (job().stats?.downloading || []).includes(it.key);
+// Pictures that couldn't be had here (by URL), and videos found here to have no clips: their
+// files count as having none, as those the server found none of do (null), until a picture
+// loads after all.
+const failedPictures = new Set();
+const clipless = new Set();
+/** A file's picture, if it has one (loaded by pump()). */
+const picture = (it) => it.thumb && `api/jobs/${jobId}/items/${it.idx}/thumb?v=${it.thumb}`;
+/** Whether a file has no picture to show: none, or none to be had just now. */
+const noThumb = (it) => !it.thumb || failedPictures.has(picture(it));
+/** Whether a file has no clips to play: not a video, or one found to have none. */
+const noPreview = (it) => !it.preview || clipless.has(`${jobId} ${it.preview}`);
 
 /** Open the dialog. A job's files are listed if they aren't yet; the job carries on
  * meanwhile, and a finished one stays finished until files it lacks are chosen. */
@@ -206,6 +223,7 @@ const slots = (it) => (it.duration && it.duration < SHORT ? 1 : CLIPS);
 /** Play a video tile's clips one after another, or clip ``first`` over and over. */
 function playClips(tile, first = -1) {
   const it = items[tile.dataset.idx];
+  const key = `${jobId} ${it.preview}`; // (as noPreview() names it)
   const pic = tile.querySelector(".pic");
   let count = CLIPS; // how many it has: fewer once the server says one past the last isn't there
   const had = new Set(it.clips); // those cut
@@ -332,15 +350,19 @@ function playClips(tile, first = -1) {
     paint();
   }
   function missing(n, status) {
-    if (status === 404 && n === 0 && !playing) { // none at all: not a video after all
-      tile.removeAttribute("data-preview");
-      return stopClips();
-    }
+    if (status === 404 && n === 0 && !playing) return none();
     if (n === only) only = -1; // not to be had just now: each in turn again
     if (status === 404 && n > 0) last(n);
     else { failed.add(n); tryAgain(); } // the others meanwhile
     const m = after(playing ? Number(playing.dataset.n) : n);
     next = m >= 0 ? load(m) : null;
+  }
+  /** None at all: not a video after all, so its file has no preview. */
+  function none() {
+    tile.removeAttribute("data-preview");
+    clipless.add(key);
+    recount();
+    stopClips();
   }
   /** None from ``n`` on (a short video's). */
   function last(n) {
@@ -363,10 +385,7 @@ function playClips(tile, first = -1) {
       .catch((status) => {
         if (stopped) return;
         if (status === 404 && n > 0) return last(n);
-        if (status === 404 && !playing) { // none at all: not a video after all
-          tile.removeAttribute("data-preview");
-          return stopClips();
-        }
+        if (status === 404 && !playing) return none();
         failed.delete(n); // to the back, and later
         failed.add(n);
         wait = Math.min(wait * 2, 60000);
@@ -527,11 +546,11 @@ function draw(it) {
     : "";
   const cls = it.done ? " done" : now ? " busy" : it.gone ? " gone" : "";
   if (view !== "list") {
-    const src = it.thumb && `api/jobs/${jobId}/items/${it.idx}/thumb?v=${it.thumb}`; // loaded by pump()
+    const src = picture(it);
     const dots = it.preview && it.clips.length
       ? `<span class="clip-dots" style="--slots: ${slots(it)}">${it.clips.map(dot).join("")}</span>` : "";
     // (for: its checkbox, not the clips' dots before it, though they're buttons too)
-    return `<label class="file-tile${cls}" for="file-${it.idx}" data-idx="${it.idx}"${it.preview ? " data-preview" : ""}
+    return `<label class="file-tile${cls}" for="file-${it.idx}" data-idx="${it.idx}"${noPreview(it) ? "" : " data-preview"}
       title="${esc(it.gone ? `${it.name}: ${it.gone}` : it.name)}">
       <span class="pic">${src
         ? `<img ${loaded.has(src) ? "src" : "data-src"}="${src}" alt="">`
@@ -565,8 +584,8 @@ function meta(it) {
 }
 
 /** "Save 4.2 GB": how big the chosen files are, downloaded ones included ("4.2 GB+" while some
- * sizes aren't known); and how many files are downloaded, unavailable, chosen and not, beside
- * the eyes that show them. */
+ * sizes aren't known); and how many files are downloaded, unavailable, chosen and not, and have
+ * no picture or no clips, beside the eyes that show them. */
 function summarize() {
   const count = (test) => items.filter(test).length;
   const picked = items.filter((it) => chosen.has(it.idx));
@@ -574,7 +593,10 @@ function summarize() {
   const save = $("#files-save");
   save.textContent = size ? `Save ${bytes(size)}${picked.some((it) => it.size == null) ? "+" : ""}` : "Save";
   save.disabled = !items.length;
-  const counts = { done: count((it) => it.done), gone: count((it) => it.gone), selected: picked.length, unselected: items.length - picked.length };
+  const counts = {
+    done: count((it) => it.done), gone: count((it) => it.gone), selected: picked.length,
+    unselected: items.length - picked.length, nothumb: count(noThumb), nopreview: count(noPreview),
+  };
   for (const [kind, n] of Object.entries(counts)) $(`#files-${kind}-count`).textContent = items.length ? `(${n})` : "";
 }
 
@@ -584,7 +606,8 @@ function filter() {
   for (const el of list.querySelectorAll("[data-idx]")) {
     const it = items[el.dataset.idx];
     const hidden = (query && !it.name.toLowerCase().includes(query))
-      || (it.done && !show.done) || (it.gone && !show.gone) || !show[chosen.has(it.idx) ? "selected" : "unselected"];
+      || (it.done && !show.done) || (it.gone && !show.gone) || !show[chosen.has(it.idx) ? "selected" : "unselected"]
+      || (noThumb(it) && !show.nothumb) || (noPreview(it) && !show.nopreview);
     el.classList.toggle("d-none", hidden);
     visible += !hidden;
   }
@@ -663,10 +686,27 @@ list.addEventListener("dblclick", (ev) => {
   const el = ev.target.closest("[data-idx]");
   if (el?.querySelector("[data-now]")) downloadNow(Number(el.dataset.idx));
 });
-// A picture that can't be had: a plain icon instead.
+// A picture that can't be had: a plain icon instead, and its file has none (until it loads after
+// all, drawn again).
 list.addEventListener("error", (ev) => {
-  if (ev.target.tagName === "IMG") ev.target.outerHTML = '<i class="bi bi-image"></i>';
+  if (ev.target.tagName !== "IMG") return;
+  const src = ev.target.getAttribute("src");
+  if (!failedPictures.has(src)) recount();
+  failedPictures.add(src);
+  ev.target.outerHTML = '<i class="bi bi-image"></i>';
 }, true);
+list.addEventListener("load", (ev) => {
+  if (ev.target.tagName === "IMG" && failedPictures.delete(ev.target.getAttribute("src"))) recount();
+}, true);
+let recounting = 0;
+/** Count the files and show or hide them again, once for all those that changed at once. */
+function recount() {
+  recounting ||= requestAnimationFrame(() => {
+    recounting = 0;
+    summarize();
+    filter();
+  });
+}
 $("#files-filter").addEventListener("input", filter);
 /** Each eye: open while its files are shown, shut while they're hidden. */
 function showEyes() {
@@ -674,7 +714,7 @@ function showEyes() {
     const eye = $(`#files-show-${kind}`);
     eye.setAttribute("aria-pressed", shown);
     eye.firstElementChild.className = `bi bi-eye${shown ? "" : "-slash"}`;
-    eye.title = `${shown ? "Hide" : "Show"} ${SHOWN[kind]} files`;
+    eye.title = `${shown ? "Hide" : "Show"} ${SHOWN[kind]}`;
   }
 }
 for (const kind of Object.keys(show)) {
