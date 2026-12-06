@@ -201,6 +201,8 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 ### M22 · Files as they're found (1.6)
 - [x] While a job's files are being listed, how many are found so far: on its card, in the file picker, and on its task
 - [x] gallery-dl's files come into the file picker as they're found, to choose from and save at once; nothing drawn moves as more come, and files found after a choice that leaves some out come unchosen
+- [x] Their sizes are looked up as they're found, those found close together in a part; the card says how big the chosen files are so far (*1.2 GB+ and counting*) rather than *finding sizes…*
+- [x] A video's clip dots stay in their row, whatever the order its clips come in
 
 ## Ideas
 
@@ -279,3 +281,4 @@ Nothing here is committed to yet.
 - **2026-12-05 · Eyes in a menu.** Six eyes beside Save, each with its count, took two rows on a desktop and three on a phone, where Save went under them: a busy footer, for what's set once in a while. One button now says what's shown and opens them as a menu, in pairs, with their counts.
 - **2026-12-05 · No Thumbnail: not fetched yet.** Counting the pictures that couldn't be loaded made the count climb as the file picker went through a gallery whose server refused them. It now counts the files whose picture isn't fetched yet, which goes down as pictures come; hidden, they're fetched all the same, and each shows up as its picture does.
 - **2026-12-06 · Files as they're found.** Some sites' gallery pages don't link the files, so gallery-dl fetches a page for each: a second or so apiece, and eight minutes for a 500-file folder, with nothing shown but *Listing files…*. gallery-dl prints each file as it comes to it, so the file picker now shows them as they come, to choose from at once. Files found after a choice that leaves some out come unchosen, as new files of a job listed again do: a choice made from the first files mustn't download the rest unasked.
+- **2026-12-06 · Sizes as files are found.** A slow listing's sizes waited for it to end. Now the files it finds are looked up meanwhile, in parts of those found within 10 s of each other: one lookup run (and connection) per file would have followed a site that has a page fetched for each file. Saved counts are merged into the listing in one statement, so that a lookup saving as the listing ends can't put it back as under way.

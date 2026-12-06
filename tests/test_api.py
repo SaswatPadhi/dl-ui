@@ -368,6 +368,26 @@ def test_files_are_shown_and_chosen_as_they_are_found(client, monkeypatch, pick)
     assert keys == (["b"] if pick == "one" else list("abcdef"))
 
 
+def test_sizes_are_looked_up_as_files_are_found(client, monkeypatch):
+    """A listing that comes a file at a time has its files' sizes looked up meanwhile, those
+    found close together in a part, and shown with them; the rest once it's done."""
+    monkeypatch.setattr(queue, "LISTING_SHOW_INTERVAL", 0.1)
+    monkeypatch.setattr(queue, "LOOKUP_GATHER", 0.3)
+    job = add_paused(client, files="a,b,c,d,e,f,g,h", list_each="0.4", look_up=True)
+    for _ in range(200):
+        listing = client.get(f"/api/jobs/{job['id']}").json()["listing"]
+        if listing.get("state") == "listing" and listing.get("size"):
+            break
+        time.sleep(0.05)
+    assert listing["state"] == "listing" and listing["size"] >= 1000, listing  # (counting)
+    items = client.get(f"/api/jobs/{job['id']}/items").json()
+    assert len(items) < 8 and any(i["size"] for i in items)
+    listing = wait_listed(client, job["id"])["listing"]
+    assert (listing["total"], listing["size"], listing["unsized"]) == (8, 8000, 0)
+    log = client.get(f"/api/jobs/{job['id']}/log").text
+    assert log.count("looking up sizes") >= 2  # a part at a time, as they came
+
+
 def test_a_job_resumed_while_its_files_are_found_gets_those_chosen(client, settings, monkeypatch):
     monkeypatch.setattr(queue, "LISTING_SHOW_INTERVAL", 0.1)
     job = add_paused(client, files="a,b,c,d,e,f", list_each="0.4")

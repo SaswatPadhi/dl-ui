@@ -164,7 +164,8 @@
 /* Over the bottom of a video's picture, a dot for each of its clips that's here (the playing one's lit) */
 /* Over the clips, a place for each clip the video has, so that no dot moves as others come and go */
 .clip-dots { position: absolute; inset: auto 0 .25rem; z-index: 1; display: grid; grid-template-columns: repeat(var(--slots), minmax(0, 1.75rem)); justify-content: center; }
-.clip-dot { display: grid; place-items: center; min-width: 0; height: 1.75rem; padding: 0; border: 0; background: none; }
+/* (grid-row: in its place whatever the order they come in: placed after a later one, a dot went to a second row) */
+.clip-dot { grid-row: 1; display: grid; place-items: center; min-width: 0; height: 1.75rem; padding: 0; border: 0; background: none; }
 .clip-dot::before { content: ""; width: .875rem; height: .875rem; border-radius: 50%; background: rgba(255, 255, 255, .5); box-shadow: 0 0 3px rgba(0, 0, 0, .8); }
 .clip-dot.on::before { background: #fff; }
 .clip-dot.wait::before { display: none; } /* being cut: Bootstrap's spinner in its place, as big */

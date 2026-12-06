@@ -202,7 +202,8 @@ class Store:
     ) -> list[int]:
         """Add the files of a new listing that a job's lacks, at its end, ``chosen`` or not
         (those downloaded already, chosen), and marked ``new``; and take the others' names,
-        links, pictures and such from it (sites' links expire). Return the new ones' idx."""
+        links, pictures and such from it (sites' links expire). Return the new ones' idx (set
+        on them too)."""
         rows = await self.db.fetchall("SELECT key, idx FROM items WHERE job_id = ?", (job_id,))
         known = {row["key"]: row["idx"] for row in rows}
         start = max(known.values(), default=-1) + 1
@@ -218,6 +219,8 @@ class Store:
             ],
         )
         added = [(i, it) for i, it in enumerate(items) if it.key not in known]
+        for n, (_, it) in enumerate(added):
+            it.idx = start + n
         await self.db.conn.executemany(
             f"INSERT INTO items (job_id, {_ITEM_COLUMNS}) VALUES ({', '.join('?' * 14)})",
             [
@@ -229,6 +232,15 @@ class Store:
             ],
         )
         return [start + n for n in range(len(added))]
+
+    async def patch_listing(self, job_id: str, changes: dict[str, Any]) -> None:
+        """Add ``changes`` to a job's listing as it is, in one statement: whatever else changed
+        it meanwhile (its state) stays; a job without one stays without."""
+        await self.db.execute(
+            "UPDATE jobs SET listing = json_patch(listing, ?)"
+            " WHERE id = ? AND json_type(listing) = 'object'",
+            (json.dumps(changes), job_id),
+        )
 
     async def all_chosen(self, job_id: str) -> bool:
         """Whether a job gets all of its files: none left out (but those gone)."""
