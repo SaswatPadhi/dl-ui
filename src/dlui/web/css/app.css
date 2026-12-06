@@ -279,9 +279,14 @@ summary { cursor: pointer; }
 .log-empty .bi { font-size: 2rem; }
 #server-log-levels .badge { margin-left: .35rem; font-size: .65rem; }
 .log-filter { width: 12rem; flex: 1 1 8rem; max-width: 16rem; }
-/* New lines, while scrolled down: a button in the title bar that goes to them (hidden, not gone,
-   while there are none, and no taller than the bar's line, so that nothing moves) */
+/* New lines, while scrolled down: a button at the right of the title bar that goes to them (hidden,
+   not gone, while there are none, and no taller than the bar's line, so that nothing moves). On the
+   narrowest phones, "5 new", closer to the rest, so that the bar stays one line. */
 .new-lines { --bs-btn-padding-y: .125rem; --bs-btn-padding-x: .625rem; --bs-btn-font-size: .75rem; --bs-btn-line-height: 1.25; }
+@media (max-width: 359.98px) {
+  .new-lines .lines { display: none; }
+  #server-log-modal .live, #server-log-modal .btn-close { margin-left: .5rem !important; }
+}
 
 /* Running tasks: a proxy profile (a heading), its jobs (cards), their kinds of work, their tasks,
    each folding away (a chevron that turns), each with its stop button in a column at the right. */

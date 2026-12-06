@@ -65,7 +65,9 @@ const atTop = () => scroller.scrollTop < 40;
 /** The button that goes to the top of the log, with how many lines came meanwhile. */
 function showMore() {
   more.classList.toggle("invisible", !unseen);
-  more.querySelector("span").textContent = `${unseen.toLocaleString()} new line${unseen === 1 ? "" : "s"}`;
+  const [count, lines] = more.querySelectorAll("span");
+  count.textContent = `${unseen.toLocaleString()} new`;
+  lines.textContent = unseen === 1 ? " line" : " lines";
 }
 
 /** The levels' buttons: as many warnings and errors as are kept; those dl-ui doesn't log, off. */
