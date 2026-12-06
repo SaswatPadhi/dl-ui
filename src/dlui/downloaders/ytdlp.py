@@ -270,10 +270,12 @@ class YtDlp(Downloader):
         url: str,
         options: dict[str, Any],
         ctx: RunContext,
-        run: Callable[[list[str]], Awaitable[str]],
+        run: Callable[..., Awaitable[str]],
+        found: Callable[[list[Item]], Awaitable[None]] | None = None,
     ) -> list[Item]:
         """Videos of a playlist or channel from a flat listing (fast; few details), or
-        the single video. Nested playlists, such as a channel's tabs, are expanded once."""
+        the single video. Nested playlists, such as a channel's tabs, are expanded once.
+        (Its one JSON document tells of none before it ends.)"""
 
         async def flat(target: str) -> dict[str, Any]:
             return json.loads(

@@ -198,6 +198,10 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] A downloaded file's picture made from the file itself (the picture, or a frame of a video), with nothing fetched, unless one was fetched before; a downloaded video's clips already were
 - [x] The eyes in a menu, opened from a button beside **Save** that says what's shown (*All 120 files*, *25 of 120 shown*): in pairs, each with how many files are of its kind; the footer is one row on every screen
 
+### M22 · Files as they're found (1.6)
+- [x] While a job's files are being listed, how many are found so far: on its card, in the file picker, and on its task
+- [x] gallery-dl's files come into the file picker as they're found, to choose from and save at once; nothing drawn moves as more come, and files found after a choice that leaves some out come unchosen
+
 ## Ideas
 
 Nothing here is committed to yet.
@@ -274,3 +278,4 @@ Nothing here is committed to yet.
 - **2026-12-05 · Lookups paced by rate, not only by how many at once.** Three HEAD requests at a time still came as fast as a server answered: dozens a second, each perhaps on a new connection, for a 4,000-file gallery; servers kept refusing them (on Direct most of all), and asking again 2 s and 8 s later couldn't outlast that. Now a file at a time, two a second per part, on one connection kept alive; a server that doesn't answer stops the run and is let be, up to 5 min, before its files are asked about again.
 - **2026-12-05 · Eyes in a menu.** Six eyes beside Save, each with its count, took two rows on a desktop and three on a phone, where Save went under them: a busy footer, for what's set once in a while. One button now says what's shown and opens them as a menu, in pairs, with their counts.
 - **2026-12-05 · No Thumbnail: not fetched yet.** Counting the pictures that couldn't be loaded made the count climb as the file picker went through a gallery whose server refused them. It now counts the files whose picture isn't fetched yet, which goes down as pictures come; hidden, they're fetched all the same, and each shows up as its picture does.
+- **2026-12-06 · Files as they're found.** Some sites' gallery pages don't link the files, so gallery-dl fetches a page for each: a second or so apiece, and eight minutes for a 500-file folder, with nothing shown but *Listing files…*. gallery-dl prints each file as it comes to it, so the file picker now shows them as they come, to choose from at once. Files found after a choice that leaves some out come unchosen, as new files of a job listed again do: a choice made from the first files mustn't download the rest unasked.

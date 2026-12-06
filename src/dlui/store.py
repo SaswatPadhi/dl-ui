@@ -197,10 +197,12 @@ class Store:
             ],
         )
 
-    async def merge_items(self, job_id: str, items: list[Item], chosen: bool) -> list[int]:
+    async def merge_items(
+        self, job_id: str, items: list[Item], chosen: bool, new: bool = True
+    ) -> list[int]:
         """Add the files of a new listing that a job's lacks, at its end, ``chosen`` or not
-        (those downloaded already, chosen), and marked new; and take the others' names, links,
-        pictures and such from it (sites' links expire). Return the new ones' idx."""
+        (those downloaded already, chosen), and marked ``new``; and take the others' names,
+        links, pictures and such from it (sites' links expire). Return the new ones' idx."""
         rows = await self.db.fetchall("SELECT key, idx FROM items WHERE job_id = ?", (job_id,))
         known = {row["key"]: row["idx"] for row in rows}
         start = max(known.values(), default=-1) + 1
@@ -221,7 +223,7 @@ class Store:
             [
                 (
                     *(job_id, start + n, it.key, it.name, it.size, it.duration, it.date, it.url),
-                    *(it.thumb, data[i], chosen or it.done, it.done, it.gone, True),
+                    *(it.thumb, data[i], chosen or it.done, it.done, it.gone, new),
                 )
                 for n, (i, it) in enumerate(added)
             ],
@@ -292,11 +294,12 @@ class Store:
         )
 
     async def mark_done(self, job_id: str, keys: set[str]) -> list[Item]:
-        """Mark the items of ``keys`` downloaded; return those that weren't yet, and those
-        downloaded without a size known (by dl-ui 1.3 or older), to be measured."""
+        """Mark the items of ``keys`` downloaded (and chosen, as downloaded ones are); return
+        those that weren't yet, and those downloaded without a size known (by dl-ui 1.3 or
+        older), to be measured."""
         marks = ", ".join("?" * len(keys))  # SQLite takes an empty list too
         return await self._items(
-            f"UPDATE items SET done = 1 WHERE job_id = ?"
+            f"UPDATE items SET done = 1, selected = 1 WHERE job_id = ?"
             f" AND (key IN ({marks}) AND NOT done OR done AND size IS NULL)"
             f" RETURNING {_ITEM_COLUMNS}",
             (job_id, *keys),

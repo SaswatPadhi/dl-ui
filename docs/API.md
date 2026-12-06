@@ -88,7 +88,7 @@ A job:
 | `progress`, `stats` | how far it is (0 to 100), and its bytes, speed, ETA and file counts |
 | `files` | its downloaded files, under `/downloads` (the first 20, but in `GET /api/jobs/{id}`) |
 | `error`, `exit_code`, `attempts`, `retry_at` | why it failed, and when it's tried again |
-| `listing` | its files, once listed: `state` (`listing`, `ready` or `error`), how many there are, are chosen and are done, and their sizes |
+| `listing` | its files, once listed: `state` (`listing`, `ready` or `error`), how many there are, are chosen and are done, and their sizes; while they're being listed, how many are `found` so far (those are listed already) |
 | `position`, `resumable` | its place in the queue (smallest on top); `false` if pausing starts its download over |
 | `created_at`, `started_at`, `finished_at` | when it was added, last started and finished |
 
@@ -99,7 +99,7 @@ A job:
 | `POST /api/jobs/{id}/list` | list its files (a paused job's are listed by themselves), then look up their sizes |
 | `POST /api/jobs/{id}/refresh` | list them again, adding new ones |
 | `GET /api/jobs/{id}/items` | its files: `idx`, `key`, `name`, `size`, `duration`, `date`, `selected`, `done`, `gone` (why), `new`; `thumb` and `preview` (null: no picture, no clips), `pictured` (its picture there already: a downloaded file's is made from it) and `clips` (those cut already) |
-| `PUT /api/jobs/{id}/items` | `{"selected": [0, 2, 5]}`: which to download, by `idx` (a finished job re-opens if that adds files) |
+| `PUT /api/jobs/{id}/items` | `{"selected": [0, 2, 5]}`: which to download, by `idx` (a finished job re-opens if that adds files). While its files are being listed, of those found so far; add `"seen": 6`, how many files the choice was made from, and those found after them are chosen if all of those are (as files found later will be) |
 | `POST /api/jobs/{id}/items/{idx}/now` | a running job downloads this file next |
 | `GET /api/jobs/{id}/items/{idx}/thumb` | its picture (WebP) |
 | `GET /api/jobs/{id}/items/{idx}/preview/{n}` | its video's clip `n` (0 to 4, MP4); `404`: no such clip, `503`: not just now |

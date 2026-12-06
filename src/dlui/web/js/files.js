@@ -21,6 +21,9 @@ let view = storage.get("dlui.files.view", "list").replace("big", "grid"); // ("b
 let cols = storage.get("dlui.files.cols", matchMedia("(max-width: 575.98px)").matches ? 2 : 4); // pictures per row
 let order = storage.get("dlui.files.order", "listed"); // e.g. "name", or "-size": largest first
 let drawn = order; // the order the files are in: the chosen one, or as listed while no file has its key
+// Files found while the dialog is open come at the end: they're drawn as listed meanwhile (and
+// after, until an order is chosen), so that nothing drawn moves as they come.
+let asListed = false;
 // A key chosen anew starts the way most wanted: names A to Z, the largest, newest, longest first.
 const START = { listed: "listed", name: "name", size: "-size", date: "-date", duration: "-duration" };
 const TITLES = {
@@ -65,7 +68,12 @@ export async function openFiles(id) {
   if (!target) return;
   jobId = id;
   items = [];
+  asListed = false;
   render(); // no files of the last job meanwhile
+  more(target.listing);
+  // As tall as it gets while its files are being listed (and until it's closed): nothing moves
+  // as they come.
+  modalEl.classList.toggle("listing", target.listing?.state !== "ready");
   heading(target);
   $("#files-filter").value = "";
   modal.show();
@@ -82,8 +90,11 @@ export async function openFiles(id) {
 
 let loads = 0; // the files asked for last: an answer to an earlier ask that comes later is old
 async function load(listing = job()?.listing) {
-  if (listing?.state !== "ready") {
+  const finding = listing?.state === "listing" && listing.found > 0; // shown as they're found
+  if (listing?.state === "listing") modalEl.classList.add("listing");
+  if (listing?.state !== "ready" && !finding) {
     items = [];
+    more(listing);
     list.className = "";
     list.innerHTML = `<div class="p-3 small ${listing?.state === "error" ? "text-danger-emphasis" : "text-body-secondary"}">${
       listing?.state === "error" ? esc(listing.error)
@@ -104,29 +115,46 @@ async function load(listing = job()?.listing) {
   }
   if (id !== jobId || ask !== loads) return; // the dialog moved on meanwhile, or asked again
   // A new listing starts from its choice (a finished job's from what it has: choosing more
-  // re-opens it). Listed again, new files come at its end, as the job has them; the rest keep
-  // what's chosen here.
+  // re-opens it). Files found meanwhile, or new ones of a job listed again, come at its end, as
+  // the job has them if all those here are chosen (else not, as the job takes them once the
+  // choice is saved); the rest keep what's chosen here.
   const finished = FINISHED.has(job()?.status);
   const choice = (it) => it.done || (it.selected && !finished && !it.gone);
   const again = items.length && items.every((it, i) => fresh[i]?.key === it.key);
   const listed = fresh.length !== items.length;
+  const added = fresh.slice(items.length);
   if (listed && again) {
-    for (const it of fresh.slice(items.length).filter(choice)) chosen.add(it.idx);
+    const all = items.every((it) => it.gone || chosen.has(it.idx));
+    for (const it of added.filter(choice)) if (all || it.done) chosen.add(it.idx);
   } else if (listed) {
     chosen = new Set(fresh.filter(choice).map((it) => it.idx));
   }
   items = fresh;
-  if (listed) {
-    render();
-  } else {
-    update(); // sizes found, files downloaded: in place, keeping what is chosen
-  }
+  asListed ||= finding;
+  more(listing);
+  if (!listed) return update(); // sizes found, files downloaded: in place, keeping what is chosen
+  if (!again || drawn !== "listed") return render();
+  append(added);
+  update();
+}
+
+/** Draw the files found meanwhile at the end, after those drawn, which stay put. */
+function append(added) {
+  for (const it of added) shown.set(it.idx, draw(it));
+  list.insertAdjacentHTML("beforeend", added.map((it) => shown.get(it.idx)).join(""));
+}
+
+/** Under the files, while more are being found: how many there are so far. */
+function more(listing) {
+  const finding = listing?.state === "listing" && listing.found > 0;
+  $("#files-more").classList.toggle("d-none", !finding);
+  if (finding) $("#files-more-count").textContent = listing.found.toLocaleString();
 }
 
 /** Draw every file, in the chosen order. */
 function render() {
   stopClips();
-  drawn = has(order.replace("-", "")) ? order : "listed";
+  drawn = !asListed && has(order.replace("-", "")) ? order : "listed";
   list.className = view === "list" ? "list-group list-group-flush" : "files-grid";
   list.style.setProperty("--cols", cols);
   shown = new Map(sorted().map((it) => [it.idx, draw(it)]));
@@ -637,6 +665,7 @@ function showOrder() {
     const key = btn.dataset.sort;
     const value = key === drawn.replace("-", "") ? drawn : START[key];
     btn.hidden = !has(key);
+    btn.disabled = job()?.listing?.state === "listing"; // (until all are found: see asListed)
     btn.classList.toggle("active", value === drawn);
     btn.setAttribute("aria-pressed", value === drawn);
     btn.lastElementChild.className = `bi bi-caret-${value.startsWith("-") ? "down" : "up"}-fill`;
@@ -645,6 +674,7 @@ function showOrder() {
 }
 
 function setOrder(value) {
+  asListed = false;
   order = drawn = value;
   storage.set("dlui.files.order", order);
   if (items.length) render();
@@ -654,7 +684,8 @@ function setOrder(value) {
 async function save() {
   try {
     const selected = [...chosen].filter((idx) => !items[idx].done);
-    await api(`/jobs/${jobId}/items`, { method: "PUT", body: { selected } });
+    // (those found after these: chosen if all these are, as the job takes them)
+    await api(`/jobs/${jobId}/items`, { method: "PUT", body: { selected, seen: items.length } });
     modal.hide();
   } catch (e) {
     toast(e.message);
@@ -794,6 +825,7 @@ $("#files-refresh").addEventListener("click", async () => {
 $("#files-title button").addEventListener("click", () => copyLink(job()?.url, modalEl));
 modalEl.addEventListener("hidden.bs.modal", () => {
   stopClips();
+  modalEl.classList.remove("listing");
   jobId = null;
 });
 showView();
@@ -801,7 +833,8 @@ showView();
 function heading(job) {
   $("#files-title span").textContent = jobTitle(job);
   $("#files-site").textContent = job.site || "";
-  $("#files-refresh").disabled = asking || Boolean(job.listing?.refreshing); // (its spinner meanwhile)
+  // (its spinner meanwhile, as while they're listed)
+  $("#files-refresh").disabled = asking || Boolean(job.listing?.refreshing) || job.listing?.state === "listing";
 }
 
 // Follow the job: its files once listed, sizes as they are found, and while it runs,

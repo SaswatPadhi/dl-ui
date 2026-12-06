@@ -203,12 +203,16 @@ class Downloader:
         url: str,
         options: dict[str, Any],
         ctx: RunContext,
-        run: Callable[[list[str]], Awaitable[str]],
+        run: Callable[..., Awaitable[str]],
+        found: Callable[[list[Item]], Awaitable[None]] | None = None,
     ) -> list[Item] | None:
         """The files a job would download, so that some can be skipped.
 
-        ``run(argv)`` runs a command and returns its output. None: this tool
-        can't list (the job then always downloads everything).
+        ``run(argv)`` runs a command and returns its output; ``run(argv, lines=...)`` also
+        gives each line of it to ``lines`` as it comes. ``found``, if given, takes the files
+        new to the listing as they're found, in order, to be shown meanwhile (a tool that
+        can't tell them before its listing ends needn't). None: this tool can't list (the
+        job then always downloads everything).
         """
         return None
 

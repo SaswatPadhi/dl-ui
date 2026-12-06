@@ -81,7 +81,7 @@ class Listless(Dummy):
 
     id = name = "listless"
 
-    async def list_items(self, url, options, ctx, run):  # type: ignore[no-untyped-def]
+    async def list_items(self, url, options, ctx, run, found=None):  # type: ignore[no-untyped-def]
         if options["files"] == "fail":
             script = "import sys; print('null'); sys.exit('ERROR: Unable to list it')"  # as yt-dlp
             await run([sys.executable, "-c", script])
@@ -93,7 +93,7 @@ class Large(Dummy):
 
     id = name = "large"
 
-    async def list_items(self, url, options, ctx, run):  # type: ignore[no-untyped-def]
+    async def list_items(self, url, options, ctx, run, found=None):  # type: ignore[no-untyped-def]
         return [Item(f"f{i}", f"file {i}.bin") for i in range(3000)]
 
     def details_command(self, options, ctx, items):  # type: ignore[no-untyped-def]

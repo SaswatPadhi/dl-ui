@@ -330,6 +330,60 @@ def test_choose_files_while_running(client, settings):
     assert sorted(saved) == list("abcdef")  # each once: an interrupted file resumes
 
 
+def add_paused(client: TestClient, **options) -> dict:
+    body = {"url": "https://a.b/g", "tool": "dummy", "paused": True, "options": options}
+    return client.post("/api/jobs", json=body).json()[0]
+
+
+def found(client: TestClient, job_id: str, at_least: int) -> list[dict]:
+    """A job's files found so far, once there are ``at_least`` that many, while it's listed."""
+    for _ in range(200):
+        listing = client.get(f"/api/jobs/{job_id}").json()["listing"]
+        if listing.get("found", 0) >= at_least:
+            break
+        time.sleep(0.05)
+    assert listing["state"] == "listing", listing
+    return client.get(f"/api/jobs/{job_id}/items").json()
+
+
+@pytest.mark.parametrize("pick", ["one", "all"])
+def test_files_are_shown_and_chosen_as_they_are_found(client, monkeypatch, pick):
+    """A listing that comes a file at a time is shown as it comes, with how many files there
+    are so far (its task too). Chosen meanwhile, the files found after the choice, and those
+    the file picker hadn't, come chosen if all those it had are; else unchosen."""
+    monkeypatch.setattr(queue, "LISTING_SHOW_INTERVAL", 0.1)
+    job = add_paused(client, files="a,b,c,d,e,f", list_each="0.3")
+    items = found(client, job["id"], 2)
+    assert 2 <= len(items) < 6 and all(i["selected"] for i in items)
+    assert [i["key"] for i in items] == list("abcdef")[: len(items)]
+    tasks = json.dumps(client.get("/api/tasks").json(), ensure_ascii=False)
+    assert re.search(r"Listing with dummy · \d found", tasks)
+    seen = len(items) - 1  # (one more came, after the file picker last looked)
+    chosen = [1] if pick == "one" else list(range(seen))
+    res = client.put(f"/api/jobs/{job['id']}/items", json={"selected": chosen, "seen": seen})
+    assert res.json()["listing"]["state"] == "listing"
+    listed = wait_listed(client, job["id"])
+    assert listed["listing"]["total"] == 6
+    keys = [i["key"] for i in client.get(f"/api/jobs/{job['id']}/items").json() if i["selected"]]
+    assert keys == (["b"] if pick == "one" else list("abcdef"))
+
+
+def test_a_job_resumed_while_its_files_are_found_gets_those_chosen(client, settings, monkeypatch):
+    monkeypatch.setattr(queue, "LISTING_SHOW_INTERVAL", 0.1)
+    job = add_paused(client, files="a,b,c,d,e,f", list_each="0.4")
+    found(client, job["id"], 2)
+    client.put(f"/api/jobs/{job['id']}/items", json={"selected": [1], "seen": 2})
+    client.post(f"/api/jobs/{job['id']}/resume")
+    done = wait_job(client, job["id"])
+    assert done["status"] == "completed"
+    assert (settings.jobs_dir / job["id"] / "done.txt").read_text().split() == ["b"]
+    wait_listed(client, job["id"])  # (on, after it)
+    items = client.get(f"/api/jobs/{job['id']}/items").json()
+    assert [(i["key"], i["selected"], i["done"]) for i in items] == [
+        (k, k == "b", k == "b") for k in "abcdef"
+    ]
+
+
 def test_download_a_file_now(client, settings):
     job = add(client, files="a,b,c,d,e,f,g,h", delay="0.8")  # (time to list it, on slow runners)
     wait_job(client, job["id"], until=("running",))

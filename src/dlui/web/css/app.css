@@ -254,8 +254,9 @@ summary { cursor: pointer; }
 /* The server log: a line's time, level, source and message, in columns (on a phone, the message
    under the rest); warnings and errors stand out. */
 #server-log-modal .modal-body { background: var(--bs-tertiary-bg); overflow-anchor: none; } /* (it keeps what's read in place itself, in every browser) */
-/* The server log and running tasks: as tall as they get, so that nothing moves as lines and tasks come and go */
-:is(#server-log-modal, #tasks-modal) .modal-content { height: 100%; }
+/* The server log and running tasks: as tall as they get, so that nothing moves as lines and tasks come and go;
+   so too the file picker while its files are being listed (and until it's closed) */
+:is(#server-log-modal, #tasks-modal, #files-modal.listing) .modal-content { height: 100%; }
 .server-log { font-size: .75rem; padding: .5rem 0; }
 .server-log .ln { display: grid; grid-template-columns: auto 3rem 5rem minmax(0, 1fr); column-gap: .75rem; padding: .125rem 1rem .125rem calc(1rem - 3px); border-left: 3px solid transparent; }
 .server-log .ln:hover { background: rgba(var(--bs-emphasis-color-rgb), .04); }

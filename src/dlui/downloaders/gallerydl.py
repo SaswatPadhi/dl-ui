@@ -178,42 +178,43 @@ class GalleryDl(Downloader):
         url: str,
         options: dict[str, Any],
         ctx: RunContext,
-        run: Callable[[list[str]], Awaitable[str]],
+        run: Callable[..., Awaitable[str]],
+        found: Callable[[list[Item]], Awaitable[None]] | None = None,
     ) -> list[Item]:
+        """A line of JSON for each file, as gallery-dl comes to it: those it has to fetch a
+        page of each for (FurAffinity's, ExHentai's) come a request apart, so they're
+        ``found`` one at a time."""
         argv = self._shared(options, ctx)
         if options["images_only"]:
             argv += ["--filter", "extension not in exts_video"]
+        argv += ["--print", _LISTING, "--", url]
         files: dict[str, dict[str, Any]] = {}  # by key: the first of the files saved alike
-        for line in (await run([*argv, "--print", _LISTING, "--", url])).splitlines():
+
+        def add(line: str) -> str | None:
+            """The key of the file a line of the listing tells of, if it's new to it."""
             try:
                 info = json.loads(line)
             except ValueError:
-                continue
-            files.setdefault(os.path.splitext(info["path"])[0], info)
-        # Names are shown from the folder that all files share, so that "001.jpg"
-        # of one chapter can be told from "001.jpg" of another.
-        folders = [os.path.dirname(info["path"]) for info in files.values()]
-        common = os.path.commonpath(folders) if all(folders) else ""
-        start = len(common) + 1 if common else 0
-        saved = await asyncio.to_thread(_saved, ctx.download_dir, files)
-        previews = {key: _preview(info) for key, info in files.items()}
-        owners: dict[str | None, set[str]] = {}
-        for key, preview in previews.items():
-            owners.setdefault(preview, set()).add(files[key]["url"])
-        return [
-            Item(
-                key,
-                info["path"][start:],
-                size=info["size"] if isinstance(info["size"], int) else saved.get(key),
-                duration=info["duration"],
-                date=_iso(info["date"]),
-                url=info["url"],
-                # A preview of several files is their post's: the picture itself, then.
-                thumb=previews[key] if len(owners[previews[key]]) == 1 else _itself(info),
-                done=key in saved,
-            )
-            for key, info in files.items()
-        ]
+                return None
+            key = os.path.splitext(info["path"])[0]
+            if key in files:
+                return None
+            files[key] = info
+            return key
+
+        if found:
+            so_far = _SoFar(ctx.download_dir)
+
+            async def each(line: str) -> None:
+                if key := add(line):
+                    await found([await asyncio.to_thread(so_far.item, key, files[key])])
+
+            output = await run(argv, lines=each)
+        else:
+            output = await run(argv)
+        for line in output.splitlines():
+            add(line)
+        return await asyncio.to_thread(_items, files, ctx.download_dir)
 
     def details_command(
         self, options: dict[str, Any], ctx: RunContext, items: list[Item]
@@ -419,9 +420,70 @@ def _folder_title(folder: str) -> str | None:
     return _ID_PREFIX.sub("", parts[-1]) if len(parts) >= 2 and parts[0] != ".." else None
 
 
-def _saved(download_dir: Path, keys: Iterable[str]) -> dict[str, int]:
-    """The files that are in the downloads folder already: their sizes by key."""
-    folders: dict[str, dict[str, int]] = {}  # each one's files: sizes by name sans extension
+def _items(files: dict[str, dict[str, Any]], download_dir: Path) -> list[Item]:
+    """The listed files (``files``: by key), named from the folder they all share, so that
+    "001.jpg" of one chapter can be told from "001.jpg" of another."""
+    folders = [os.path.dirname(info["path"]) for info in files.values()]
+    common = os.path.commonpath(folders) if all(folders) else ""
+    start = len(common) + 1 if common else 0
+    saved = _saved(download_dir, files)
+    previews = {key: _preview(info) for key, info in files.items()}
+    owners: dict[str | None, set[str]] = {}
+    for key, preview in previews.items():
+        owners.setdefault(preview, set()).add(files[key]["url"])
+    return [
+        _item(key, info, info["path"][start:], previews[key], len(owners[previews[key]]), saved)
+        for key, info in files.items()
+    ]
+
+
+class _SoFar:
+    """Files as the listing comes to them, before it ends, as _items would have them from those
+    so far: named from the folder they share, each with its preview while no other has it, and
+    the download folder's folders looked in once. Once it ends, _items says how they are."""
+
+    def __init__(self, download_dir: Path) -> None:
+        self.download_dir = download_dir
+        self.common: str | None = None  # the folder the files so far share
+        self.owners: dict[str | None, set[str]] = {}  # each preview's files' URLs
+        self.folders: dict[str, dict[str, int]] = {}  # (_saved's)
+
+    def item(self, key: str, info: dict[str, Any]) -> Item:
+        folder = os.path.dirname(info["path"])
+        common = self.common
+        self.common = (
+            folder if common is None else common and folder and os.path.commonpath([common, folder])
+        )
+        start = len(self.common) + 1 if self.common else 0
+        owners = self.owners.setdefault(preview := _preview(info), set())
+        owners.add(info["url"])
+        saved = _saved(self.download_dir, [key], self.folders)
+        return _item(key, info, info["path"][start:], preview, len(owners), saved)
+
+
+def _item(
+    key: str, info: dict[str, Any], name: str, preview: str | None, sharing: int, saved: dict
+) -> Item:
+    """A listed file; its picture is its preview, unless ``sharing`` it with other files: a
+    preview of several files is their post's, so the picture itself, then."""
+    return Item(
+        key,
+        name,
+        size=info["size"] if isinstance(info["size"], int) else saved.get(key),
+        duration=info["duration"],
+        date=_iso(info["date"]),
+        url=info["url"],
+        thumb=preview if sharing == 1 else _itself(info),
+        done=key in saved,
+    )
+
+
+def _saved(
+    download_dir: Path, keys: Iterable[str], folders: dict[str, dict[str, int]] | None = None
+) -> dict[str, int]:
+    """The files that are in the downloads folder already: their sizes by key. ``folders``:
+    those looked in before (each one's files: sizes by name sans extension), added to."""
+    folders = {} if folders is None else folders
     found = {}
     for key in keys:
         folder, name = os.path.split(key)

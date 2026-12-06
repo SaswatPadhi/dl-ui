@@ -66,6 +66,9 @@ class Dummy(Downloader):
         OptionSpec("look_up", "Look up sizes", "bool", default=False),  # 1000 bytes per letter
         OptionSpec("thumb", "Picture", "text", default=""),  # each file's picture: {name} in it
         OptionSpec("list_delay", "Listing takes", "text", default="0", pattern=r"\d+(\.\d+)?"),
+        # A file a line, this long apart (as gallery-dl's that fetch a page of each): found
+        # one at a time; empty: all at once, once the listing ends.
+        OptionSpec("list_each", "A file each", "text", default="", pattern=r"\d+(\.\d+)?"),
         OptionSpec("look_delay", "Lookup takes", "text", default=""),  # a file; empty: Delay
         OptionSpec("busy", "Busy", "text", default=""),  # files the first lookup gets no size
         # of; "!name": none ever does
@@ -94,25 +97,40 @@ class Dummy(Downloader):
         url: str,
         options: dict[str, Any],
         ctx: RunContext,
-        run: Callable[[list[str]], Awaitable[str]],
+        run: Callable[..., Awaitable[str]],
+        found: Callable[[list[Item]], Awaitable[None]] | None = None,
     ) -> list[Item] | None:
         if not options["files"]:
             return None
         note_route(ctx, "list")
-        script = "import json, sys, time\ntime.sleep(float(sys.argv[1]))\n"
-        script += "print(json.dumps(sys.argv[2:]))"
-        names = json.loads(
-            await run([sys.executable, "-c", script, options["list_delay"], *_names(options)])
-        )
-        return [
-            Item(
+
+        def item(i: int, name: str) -> Item:
+            return Item(
                 name,
                 f"{name}.bin",
                 size=None if options["look_up"] else 100 * i,
                 thumb=options["thumb"].replace("{name}", name) or None,
             )
-            for i, name in enumerate(names, 1)
-        ]
+
+        if options["list_each"]:
+            script = "import sys, time\nfor name in sys.argv[2:]:\n"
+            script += "    time.sleep(float(sys.argv[1]))\n    print(name, flush=True)"
+            argv = [sys.executable, "-c", script, options["list_each"], *_names(options)]
+            count = 0
+
+            async def each(line: str) -> None:
+                nonlocal count
+                count += 1
+                await found([item(count, line)])  # type: ignore[misc]
+
+            output = await (run(argv, lines=each) if found else run(argv))
+            return [item(i, name) for i, name in enumerate(output.split(), 1)]
+        script = "import json, sys, time\ntime.sleep(float(sys.argv[1]))\n"
+        script += "print(json.dumps(sys.argv[2:]))"
+        names = json.loads(
+            await run([sys.executable, "-c", script, options["list_delay"], *_names(options)])
+        )
+        return [item(i, name) for i, name in enumerate(names, 1)]
 
     def details_command(
         self, options: dict[str, Any], ctx: RunContext, items: list[Item]

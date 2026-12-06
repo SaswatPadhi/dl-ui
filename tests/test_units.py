@@ -835,6 +835,47 @@ async def test_gallerydl_lists_and_chooses(tmp_path):
     assert GDL.done_keys(c) == {"kemono/u/2/01", "it's"}
 
 
+async def test_gallerydl_files_are_found_as_they_come(tmp_path):
+    """Each file as gallery-dl comes to it, as far as the files so far tell: named from the
+    folder they share, with its own picture once another has its preview, and downloaded if
+    it's there. Once the listing ends, it tells how they all are."""
+
+    def line(path, preview=None):
+        url = f"https://k.party/data/{path}"
+        meta = {"thumbnail_url": preview} if preview else {}
+        info = {"path": path, "url": url, "size": None, "date": None, "duration": None}
+        return json.dumps(info | {"image": True, "video": False, "meta": meta})
+
+    post = "https://k.party/thumbnail/post.jpg"  # a preview of two files: their post's
+    printed = [line("kemono/u/1/a.jpg", post), line("kemono/u/1/b.jpg", post)]
+    printed += [line("kemono/u/1/a.png"), line("kemono/u/2/c.jpg")]  # (a.png: saved as a.jpg)
+    c = ctx(tmp_path)
+    (c.download_dir / "kemono/u/2").mkdir(parents=True)
+    (c.download_dir / "kemono/u/2/c.jpg").write_bytes(b"x" * 9)
+    found = []
+
+    async def run(argv, lines):
+        for text in printed:  # as gallery-dl comes to them
+            await lines(text)
+        return "\n".join(printed)
+
+    async def collect(items):
+        found.extend((i.key, i.name, i.thumb, i.size, i.done) for i in items)
+
+    items = await GDL.list_items("https://k.party/u", GDL.validate({}), c, run, collect)
+    data = "https://k.party/data/kemono/u"
+    assert found == [
+        ("kemono/u/1/a", "a.jpg", post, None, False),
+        ("kemono/u/1/b", "b.jpg", f"{data}/1/b.jpg", None, False),
+        ("kemono/u/2/c", "2/c.jpg", f"{data}/2/c.jpg", 9, True),
+    ]
+    assert [(i.key, i.name, i.thumb, i.size, i.done) for i in items] == [
+        ("kemono/u/1/a", "1/a.jpg", f"{data}/1/a.jpg", None, False),
+        ("kemono/u/1/b", "1/b.jpg", f"{data}/1/b.jpg", None, False),
+        ("kemono/u/2/c", "2/c.jpg", f"{data}/2/c.jpg", 9, True),
+    ]
+
+
 def test_gallerydl_previews():
     """Pictures from the previews gallery-dl tells of, whatever the site, else the files
     themselves: no site's sizes or URLs are built in."""

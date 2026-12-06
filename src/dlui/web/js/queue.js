@@ -60,10 +60,13 @@ function statsText(job) {
   return parts.filter(Boolean).join(" · ");
 }
 
-/** "listing files…" (or in line to: two jobs' at a time), or "37 of 120 chosen · 5 downloaded ·
- * 2 unavailable · 1.2 GB". */
+/** "listing files…" (with how many are found so far: "listing files… 132 found"; or in line to:
+ * two jobs' at a time), or "37 of 120 chosen · 5 downloaded · 2 unavailable · 1.2 GB". */
 function listingText(listing) {
-  if (listing?.state === "listing") return listing.in_line ? "in line to list files…" : "listing files…";
+  if (listing?.state === "listing") {
+    if (listing.in_line) return "in line to list files…";
+    return listing.found ? `listing files… ${tight(`${listing.found.toLocaleString()} found`)}` : "listing files…";
+  }
   if (listing?.state !== "ready") return "";
   const parts = [tight(`${listing.selected} of ${listing.total} chosen`)];
   if (listing.done) parts.push(tight(`${listing.done} downloaded`));

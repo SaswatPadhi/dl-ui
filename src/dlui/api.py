@@ -93,6 +93,9 @@ class ProxyIn(BaseModel):
 
 class SelectionIn(BaseModel):
     selected: list[int] = Field(max_length=1_000_000)  # indexes of the items to download
+    # How many files the choice was made from: those after them (found meanwhile, while the
+    # files are being listed) are chosen if all of those are.
+    seen: int | None = Field(default=None, ge=0)
 
 
 class ProxyTestRequest(BaseModel):
@@ -477,7 +480,7 @@ async def get_preview(
 
 @router.put("/jobs/{job_id}/items")
 async def select_items(job_id: str, body: SelectionIn, svc: Svc) -> dict[str, Any]:
-    return svc.manager.job_api(await svc.manager.select(job_id, set(body.selected)))
+    return svc.manager.job_api(await svc.manager.select(job_id, set(body.selected), body.seen))
 
 
 @router.post("/jobs/{job_id}/retry")
