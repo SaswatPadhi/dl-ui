@@ -517,7 +517,8 @@ def test_pictures_that_fail_for_now(client, file_server, monkeypatch):
 def test_files_with_no_picture_or_clips_are_listed_without(client, file_server, monkeypatch):
     """A picture given up on, and a file its tool finds no video in, are listed without one
     (``thumb``, ``preview``: null), so that the file picker counts them before it asks; a
-    picture that couldn't be had for now is listed with it."""
+    picture that couldn't be had for now is listed with it, not fetched yet (``pictured``), as
+    one is until it's fetched."""
 
     async def source(self, item, options, ctx, run):
         return None  # no video in it after all
@@ -530,17 +531,23 @@ def test_files_with_no_picture_or_clips_are_listed_without(client, file_server, 
     none = add(client, files="a,b", thumb=file_server.url("/files/c.jpg"))
     down = file_server.url("/pics/red/a.png?status=503")
     down = add(client, "https://a.b/d", files="a", thumb=down)
-    for job in (none, down):
+    pic = add(client, "https://a.b/e", files="a", thumb=file_server.url("/pics/red/a.png"))
+    for job in (none, down, pic):
         client.post(f"/api/jobs/{job['id']}/pause")
         wait_listed(client, job["id"])
     items = f"/api/jobs/{none['id']}/items"
     assert all(i["thumb"] and i["preview"] for i in client.get(items).json())
+    assert not any(i["pictured"] for i in client.get(items).json())
     assert client.get(f"{items}/0/thumb").status_code == 404  # given up on (a and b share it)
     assert client.get(f"{items}/1/preview/0").status_code == 404  # no video in it
     listed = client.get(items).json()
     assert [(i["thumb"], bool(i["preview"])) for i in listed] == [(None, True), (None, False)]
     assert client.get(f"/api/jobs/{down['id']}/items/0/thumb").status_code == 404  # for now
-    assert client.get(f"/api/jobs/{down['id']}/items").json()[0]["thumb"]
+    down = client.get(f"/api/jobs/{down['id']}/items").json()[0]
+    assert down["thumb"] and not down["pictured"]
+    assert not client.get(f"/api/jobs/{pic['id']}/items").json()[0]["pictured"]
+    assert client.get(f"/api/jobs/{pic['id']}/items/0/thumb").status_code == 200
+    assert client.get(f"/api/jobs/{pic['id']}/items").json()[0]["pictured"]
 
 
 def test_pictures_only_ever_come_from_the_web_and_whole(client, file_server, tmp_path, monkeypatch):

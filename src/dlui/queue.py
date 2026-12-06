@@ -539,27 +539,13 @@ class JobManager:
         await self.get_job(job_id)
         return await self.store.list_items(job_id)
 
-    def clips_cut(self, job_id: str) -> dict[str, list[int]]:
-        """Which clips of a job's videos are cut already, by the videos' preview_id."""
-        cut: dict[str, list[int]] = {}
+    def kept(self, job_id: str, kind: str) -> set[str]:
+        """The names of what's kept of a job's files' pictures or clips (``kind``: thumbs,
+        previews): ``<thumb_id>.webp``, ``<preview_id>-<n>.mp4``, and ``.none`` for those
+        there are none of (a picture given up on, a file its tool finds no video in)."""
         with contextlib.suppress(OSError):  # none yet
-            for entry in os.scandir(self._previews_dir(job_id) / "previews"):
-                video, _, clip = entry.name.rpartition("-")  # "<preview_id>-<n>.mp4"
-                if clip.endswith(".mp4") and clip[:-4].isdigit():
-                    cut.setdefault(video, []).append(int(clip[:-4]))
-        return {video: sorted(clips) for video, clips in cut.items()}
-
-    def found_none(self, job_id: str) -> tuple[set[str], set[str]]:
-        """The pictures (by thumb_id) and videos (by preview_id) of a job's files that there are
-        none of, as dl-ui found: a picture given up on, a file its tool finds no video in."""
-
-        def names(kind: str) -> set[str]:
-            with contextlib.suppress(OSError):  # none yet
-                folder = os.scandir(self._previews_dir(job_id) / kind)
-                return {e.name.removesuffix(".none") for e in folder if e.name.endswith(".none")}
-            return set()
-
-        return names("thumbs"), names("previews")
+            return {entry.name for entry in os.scandir(self._previews_dir(job_id) / kind)}
+        return set()
 
     async def thumbnail(self, job_id: str, idx: int) -> Path:
         """A small picture of a listed file, fetched through the job's proxy once."""

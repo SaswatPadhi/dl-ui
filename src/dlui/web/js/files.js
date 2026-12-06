@@ -48,15 +48,13 @@ const job = () => state.jobs.get(jobId);
 const has = (key) => key === "listed" || key === "name" || items.some((it) => it[key] != null);
 /** Whether the running job is on this file now. */
 const busy = (it) => job()?.status === "running" && (job().stats?.downloading || []).includes(it.key);
-// Pictures that couldn't be had here (by URL), and videos found here to have no clips: their
-// files count as having none, as those the server found none of do (null), until a picture
-// loads after all.
-const failedPictures = new Set();
+// Videos found here to have no clips: their files count as having none, as those the server found
+// none of do (null).
 const clipless = new Set();
 /** A file's picture, if it has one (loaded by pump()). */
 const picture = (it) => it.thumb && `api/jobs/${jobId}/items/${it.idx}/thumb?v=${it.thumb}`;
-/** Whether a file has no picture to show: none, or none to be had just now. */
-const noThumb = (it) => !it.thumb || failedPictures.has(picture(it));
+/** Whether a file has no picture yet: none, or one not fetched yet (it has once it loads here). */
+const noThumb = (it) => !it.pictured;
 /** Whether a file has no clips to play: not a video, or one found to have none. */
 const noPreview = (it) => !it.preview || clipless.has(`${jobId} ${it.preview}`);
 
@@ -157,7 +155,9 @@ function update() {
 }
 
 // Pictures load ahead of the scrolling, a few at a time: from the first one in view on down,
-// then those above it, while the dialog is open (the server may have them already). Three:
+// then those above it, while the dialog is open (the server may have them already); and those of
+// the files hidden for having no picture yet (No Thumbnail), from there on down only, each file
+// shown as its picture comes (none above, which would move what's in view). Three:
 // browsers open six connections to a server, and the page needs some for everything else. They
 // wait while the clips of a video hovered or swiped across are on their way: those come first.
 const LOADING = 3;
@@ -167,12 +167,12 @@ let loading = 0;
 let clipping = 0; // clips on their way
 
 function pump() {
-  if (clipping) return; // (then the pictures)
-  const waiting = [...list.querySelectorAll("img[data-src]")].filter((img) => img.offsetParent);
-  if (loading >= LOADING || !waiting.length) return; // (none while the dialog is shut)
+  if (clipping || loading >= LOADING || !list.offsetParent) return; // (then the pictures; none while shut)
+  const waiting = [...list.querySelectorAll("img[data-src]")].filter((img) => img.offsetParent || img.closest(".awaiting"));
   const top = body.getBoundingClientRect().top;
-  const first = Math.max(0, waiting.findIndex((img) => img.getBoundingClientRect().bottom >= top));
-  for (const img of [...waiting.slice(first), ...waiting.slice(0, first)].slice(0, LOADING - loading)) {
+  const first = Math.max(0, waiting.findIndex((img) => img.offsetParent && img.getBoundingClientRect().bottom >= top));
+  const above = waiting.slice(0, first).filter((img) => img.offsetParent);
+  for (const img of [...waiting.slice(first), ...above].slice(0, LOADING - loading)) {
     const src = img.dataset.src;
     const settle = () => {
       loading -= 1;
@@ -605,10 +605,12 @@ function filter() {
   let visible = 0;
   for (const el of list.querySelectorAll("[data-idx]")) {
     const it = items[el.dataset.idx];
-    const hidden = (query && !it.name.toLowerCase().includes(query))
+    const other = (query && !it.name.toLowerCase().includes(query))
       || (it.done && !show.done) || (it.gone && !show.gone) || !show[chosen.has(it.idx) ? "selected" : "unselected"]
-      || (noThumb(it) && !show.nothumb) || (noPreview(it) && !show.nopreview);
+      || (noPreview(it) && !show.nopreview);
+    const hidden = other || (noThumb(it) && !show.nothumb);
     el.classList.toggle("d-none", hidden);
+    el.classList.toggle("awaiting", !other && hidden && !!it.thumb); // its picture's fetched all the same
     visible += !hidden;
   }
   $("#files-none").classList.toggle("d-none", !items.length || visible > 0);
@@ -687,17 +689,17 @@ list.addEventListener("dblclick", (ev) => {
   const el = ev.target.closest("[data-idx]");
   if (el?.querySelector("[data-now]")) downloadNow(Number(el.dataset.idx));
 });
-// A picture that can't be had: a plain icon instead, and its file has none (until it loads after
-// all, drawn again).
+// A picture that can't be had: a plain icon instead.
 list.addEventListener("error", (ev) => {
-  if (ev.target.tagName !== "IMG") return;
-  const src = ev.target.getAttribute("src");
-  if (!failedPictures.has(src)) recount();
-  failedPictures.add(src);
-  ev.target.outerHTML = '<i class="bi bi-image"></i>';
+  if (ev.target.tagName === "IMG") ev.target.outerHTML = '<i class="bi bi-image"></i>';
 }, true);
+// A picture fetched: its file has one now (and shows, if it was hidden for having none).
 list.addEventListener("load", (ev) => {
-  if (ev.target.tagName === "IMG" && failedPictures.delete(ev.target.getAttribute("src"))) recount();
+  const it = ev.target.tagName === "IMG" && items[ev.target.closest("[data-idx]")?.dataset.idx];
+  if (it && !it.pictured) {
+    it.pictured = true;
+    recount();
+  }
 }, true);
 let recounting = 0;
 /** Count the files and show or hide them again, once for all those that changed at once. */

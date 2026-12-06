@@ -98,7 +98,7 @@ A job:
 |---|---|
 | `POST /api/jobs/{id}/list` | list its files (a paused job's are listed by themselves), then look up their sizes |
 | `POST /api/jobs/{id}/refresh` | list them again, adding new ones |
-| `GET /api/jobs/{id}/items` | its files: `idx`, `key`, `name`, `size`, `duration`, `date`, `selected`, `done`, `gone` (why), `new`; `thumb` and `preview` (null: no picture, no clips) |
+| `GET /api/jobs/{id}/items` | its files: `idx`, `key`, `name`, `size`, `duration`, `date`, `selected`, `done`, `gone` (why), `new`; `thumb` and `preview` (null: no picture, no clips), `pictured` (its picture fetched already) and `clips` (those cut already) |
 | `PUT /api/jobs/{id}/items` | `{"selected": [0, 2, 5]}`: which to download, by `idx` (a finished job re-opens if that adds files) |
 | `POST /api/jobs/{id}/items/{idx}/now` | a running job downloads this file next |
 | `GET /api/jobs/{id}/items/{idx}/thumb` | its picture (WebP) |
