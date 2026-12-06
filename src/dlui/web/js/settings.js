@@ -1,6 +1,7 @@
 // Settings modal: the server log and running tasks (windows of their own), proxy profiles (add,
 // edit, delete, default, downloads at once, test), API tokens and installed tool versions.
 
+import { openOver } from "./back.js";
 import { openServerLog } from "./serverlog.js";
 import { atOnce, on, proxyBadge, state } from "./state.js";
 import { openTasks, taskCount } from "./tasks.js";
@@ -272,18 +273,8 @@ $("#token-list").addEventListener("click", async (ev) => {
 // --- the server log and running tasks: each opens in Settings' place, and Settings again as it
 // closes (so does the back button: one step at a time) ---------------------------------------
 
-function openOver(open) {
-  settingsEl.addEventListener("hidden.bs.modal", () => {
-    const back = () => {
-      if (!$("#app-view").classList.contains("d-none")) bootstrap.Modal.getOrCreateInstance(settingsEl).show();
-    };
-    open().addEventListener("hidden.bs.modal", back, { once: true });
-  }, { once: true });
-  bootstrap.Modal.getOrCreateInstance(settingsEl).hide();
-}
-
-$("#open-server-log").addEventListener("click", () => openOver(openServerLog));
-$("#open-tasks").addEventListener("click", () => openOver(openTasks));
+$("#open-server-log").addEventListener("click", () => openOver(settingsEl, openServerLog));
+$("#open-tasks").addEventListener("click", () => openOver(settingsEl, openTasks));
 
 /** How many tasks are under way or waiting, beside "Running tasks". */
 async function countTasks() {

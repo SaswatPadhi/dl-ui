@@ -1,0 +1,66 @@
+// The back button (Android's, or its gesture; a browser's) closes an open dialog, as its ✕ does,
+// rather than leave dl-ui: an open dialog has a history entry of its own, which back takes away,
+// and which closing it otherwise (✕, Save, Esc) takes away too. A window opened in another's
+// place (Settings' server log and running tasks) has one more, so that back closes one at a time:
+// the window, then the other, as it comes back. Entries are made only as a dialog is tapped open:
+// should dl-ui make one after a back, with no tap since (as Settings comes back, say), Chrome's
+// back button would skip past dl-ui, and leave it.
+
+import { $ } from "./util.js";
+
+const dialogs = new Map(); // those open (true) or opening (false)
+const over = new Set(); // windows open in another's place
+let unwinding = false; // a step back of dl-ui's own, after a dialog closed otherwise
+const depth = () => history.state?.dialog || 0; // dl-ui's entries, up to this one
+const needed = () => (dialogs.size ? 1 : 0) + (over.size ? 1 : 0); // for the dialogs open
+
+/** Back to the entries the dialogs open need (one step of dl-ui's own at a time). */
+function unwind() {
+  if (unwinding || depth() <= needed()) return;
+  unwinding = true;
+  history.go(needed() - depth());
+}
+
+if (depth()) history.replaceState(null, ""); // reloaded with one open
+document.addEventListener("show.bs.modal", (ev) => {
+  if (ev.defaultPrevented) return;
+  dialogs.set(ev.target, false);
+  if (!depth()) history.pushState({ dialog: 1 }, "");
+});
+document.addEventListener("shown.bs.modal", (ev) => dialogs.set(ev.target, true));
+document.addEventListener("hidden.bs.modal", (ev) => {
+  dialogs.delete(ev.target);
+  unwind();
+});
+window.addEventListener("popstate", () => {
+  if (unwinding) {
+    unwinding = false;
+    if (dialogs.size && !depth()) history.pushState({ dialog: 1 }, ""); // one opened meanwhile
+    return unwind(); // (one closed meanwhile)
+  }
+  for (const [el, open] of dialogs) {
+    const hide = () => bootstrap.Modal.getInstance(el)?.hide();
+    if (open) hide();
+    else el.addEventListener("shown.bs.modal", hide, { once: true }); // once it's open
+  }
+});
+
+/** Open a window in the place of the dialog ``under``: ``open()`` shows it, and returns its
+ * element. Its entry is made now, as it's tapped open; as it closes, by back too, ``under`` comes
+ * back. */
+export function openOver(under, open) {
+  if (!dialogs.get(under) || !under.classList.contains("show")) return; // on its way in or out
+  const at = depth() + 1;
+  history.pushState({ dialog: at }, "");
+  const instance = bootstrap.Modal.getOrCreateInstance(under);
+  under.addEventListener("hidden.bs.modal", () => {
+    if (depth() < at) return; // back already: neither comes back
+    const el = open();
+    over.add(el);
+    el.addEventListener("hidden.bs.modal", () => {
+      over.delete(el);
+      if (!$("#app-view").classList.contains("d-none")) instance.show();
+    }, { once: true });
+  }, { once: true });
+  instance.hide();
+}
