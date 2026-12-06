@@ -255,7 +255,7 @@ summary { cursor: pointer; }
 
 /* The server log: a line's time, level, source and message, in columns (on a phone, the message
    under the rest); warnings and errors stand out. */
-#server-log-modal .modal-body { background: var(--bs-tertiary-bg); }
+#server-log-modal .modal-body { background: var(--bs-tertiary-bg); overflow-anchor: none; } /* (it keeps what's read in place itself, in every browser) */
 /* The server log and running tasks: as tall as they get, so that nothing moves as lines and tasks come and go */
 :is(#server-log-modal, #tasks-modal) .modal-content { height: 100%; }
 .server-log { font-size: .75rem; padding: .5rem 0; }
@@ -279,8 +279,10 @@ summary { cursor: pointer; }
 .log-empty .bi { font-size: 2rem; }
 #server-log-levels .badge { margin-left: .35rem; font-size: .65rem; }
 .log-filter { width: 12rem; flex: 1 1 8rem; max-width: 16rem; }
-/* New lines, while scrolled up: a button over the end of the log that goes there */
-.new-lines { position: sticky; bottom: .75rem; display: block; margin: -2.5rem auto .75rem; }
+/* New lines, while scrolled down: a button at the top of the log that goes there, in a bar of no
+   height, so that nothing moves as it comes and goes */
+.new-lines { position: sticky; top: 0; z-index: 1; height: 0; display: flex; justify-content: center; align-items: flex-start; }
+.new-lines .btn { margin-top: .75rem; }
 
 /* Running tasks: a proxy profile (a heading), its jobs (cards), their kinds of work, their tasks,
    each folding away (a chevron that turns), each with its stop button in a column at the right. */

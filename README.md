@@ -46,7 +46,7 @@ Start it with `docker compose up -d`, open `http://<host>:8080`, and sign in as 
 - **Automatic retries.** Dropped or stalled downloads retry by themselves and resume where they stopped.
 - **Removed files.** Files a site no longer has are skipped, not fatal.
 - **Few taps.** Sensible defaults, advanced options a tap away, last choices remembered.
-- **Server log and running tasks.** Under Settings, what dl-ui logs, live (warnings and errors, such as FFmpeg's, stand out), and what it does in the background, by profile, job and kind of work: any of it stops with a tap.
+- **Server log and running tasks.** Under Settings, what dl-ui logs, live and newest first (warnings and errors, such as FFmpeg's, stand out), and what it does in the background, by profile, job and kind of work: any of it stops with a tap.
 - **Live queue.** Progress, speed and ETA as they happen, of all of a job's files over all of its runs, and what a download does as it starts; pause, cancel, retry or read logs in place: each run of a tool, when it started and ended, and its exit code. Tapping a job's title copies its link.
 - **Durable.** Survives restarts and crashes, and pauses itself when the disk runs low.
 - **Secure by default.** Sign-in, revocable API tokens, CSRF protection, fully local pages, no root.

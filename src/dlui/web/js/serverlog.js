@@ -1,7 +1,7 @@
-// The server log: dl-ui's own log (but uvicorn's line for each request), live while open. The
-// last lines at a level or above (with how many warnings and errors there are), as many as chosen,
-// with a filter that marks what it found. New lines come in every 2 s: followed at the end of the
-// log, else counted on a button that goes there.
+// The server log: dl-ui's own log (but uvicorn's line for each request), live while open, newest
+// first. The last lines at a level or above (with how many warnings and errors there are), as many
+// as chosen, with a filter that marks what it found. New lines come in at the top every 2 s; scrolled
+// down, what's being read stays put, and a button at the top counts them and goes there.
 
 import { $, api, copyText, debounce, esc, storage, toast } from "./util.js";
 
@@ -19,7 +19,7 @@ let limit = storage.get("dlui.logLines", 500);
 let text = ""; // the filter
 let last = 0; // the number of the last line logged, as of the last look
 let shown = []; // the lines shown
-let unseen = 0; // lines that came while scrolled up
+let unseen = 0; // lines that came while scrolled down
 let timer = null;
 let looks = 0; // the last look's number: an earlier one's answer, come late, is dropped
 let open = false;
@@ -60,9 +60,9 @@ function line(l) {
     + `<span class="msg">${marked(l.message)}</span></div>`;
 }
 
-const atEnd = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+const atTop = () => scroller.scrollTop < 40;
 
-/** The button that goes to the end of the log, with how many lines came meanwhile. */
+/** The button that goes to the top of the log, with how many lines came meanwhile. */
 function showMore() {
   more.classList.toggle("d-none", !unseen);
   more.querySelector("span").textContent = `${unseen.toLocaleString()} new line${unseen === 1 ? "" : "s"}`;
@@ -83,6 +83,15 @@ function levels(counts, logged) {
   });
 }
 
+/** Let the oldest lines go, past as many as chosen: at the top only, so that what's being read
+ *  further down stays until then. */
+function trim() {
+  const over = shown.length - limit;
+  if (over <= 0) return;
+  shown.splice(0, over);
+  for (let i = 0; i < over; i++) box.lastElementChild.remove();
+}
+
 function status() {
   const n = shown.length;
   $("#server-log-status").textContent = n ? `${n.toLocaleString()} line${n === 1 ? "" : "s"}` : "";
@@ -100,25 +109,23 @@ async function look(again = false) {
   try {
     const data = await api(`/logs?${query}`);
     if (!open || mine !== looks) return;
-    const end = again || atEnd();
+    const top = again || atTop();
     if (again || !shown.length) box.textContent = "";
     if (again) [shown, unseen] = [[], 0];
     last = data.last;
     levels(data.counts, data.logged);
     if (data.lines.length) {
-      box.insertAdjacentHTML("beforeend", data.lines.map(line).join(""));
+      const height = scroller.scrollHeight;
+      box.insertAdjacentHTML("afterbegin", data.lines.map(line).reverse().join(""));
       shown.push(...data.lines);
-      const over = shown.length - limit; // the oldest go, the view staying put if scrolled up
-      if (over > 0) {
-        const height = scroller.scrollHeight;
-        shown.splice(0, over);
-        for (let i = 0; i < over; i++) box.firstElementChild.remove();
-        if (!end) scroller.scrollTop -= height - scroller.scrollHeight;
+      if (top) trim();
+      else {
+        scroller.scrollTop += scroller.scrollHeight - height; // (what's being read stays put)
+        unseen += data.lines.length;
       }
-      if (!end) unseen += data.lines.length;
     }
     status();
-    if (end) scroller.scrollTop = scroller.scrollHeight;
+    if (top) scroller.scrollTop = 0;
     showMore();
   } catch (e) {
     if (!open || mine !== looks) return;
@@ -159,19 +166,22 @@ $("#server-log-filter").addEventListener("input", debounce((ev) => {
 }, 300));
 
 scroller.addEventListener("scroll", () => {
-  if (unseen && atEnd()) {
+  if (!atTop()) return;
+  trim();
+  if (unseen) {
     unseen = 0;
     showMore();
   }
 });
 
 more.addEventListener("click", () => {
-  scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
+  scroller.scrollTo({ top: 0, behavior: "smooth" });
   unseen = 0;
   showMore();
 });
 
 $("#server-log-copy").addEventListener("click", async () => {
+  // (oldest first, as logs read)
   const lines = shown.map((l) => `${when(l.time)}  ${(SHORT[l.level] || l.level).padEnd(5)}  ${source(l.source)}  ${l.message}`);
   if (await copyText(lines.join("\n"), modalEl)) toast(`${lines.length.toLocaleString()} lines copied`, "success");
   else toast("Couldn't copy the log", "secondary");
