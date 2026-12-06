@@ -1,7 +1,7 @@
 // The server log: dl-ui's own log (but uvicorn's line for each request), live while open, newest
 // first. The last lines at a level or above (with how many warnings and errors there are), as many
 // as chosen, with a filter that marks what it found. New lines come in at the top every 2 s; scrolled
-// down, what's being read stays put, and a button at the top counts them and goes there.
+// down, what's being read stays put, and a button in the title bar counts them and goes there.
 
 import { $, api, copyText, debounce, esc, storage, toast } from "./util.js";
 
@@ -64,7 +64,7 @@ const atTop = () => scroller.scrollTop < 40;
 
 /** The button that goes to the top of the log, with how many lines came meanwhile. */
 function showMore() {
-  more.classList.toggle("d-none", !unseen);
+  more.classList.toggle("invisible", !unseen);
   more.querySelector("span").textContent = `${unseen.toLocaleString()} new line${unseen === 1 ? "" : "s"}`;
 }
 
