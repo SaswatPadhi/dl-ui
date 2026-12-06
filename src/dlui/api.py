@@ -418,7 +418,8 @@ async def refresh_files(job_id: str, svc: Svc) -> dict[str, Any]:
 @router.get("/jobs/{job_id}/items")
 async def get_items(job_id: str, svc: Svc) -> list[dict[str, Any]]:
     """The job's listed files, to choose which to download. ``thumb`` names the
-    file's picture, if it has one, and ``pictured`` says whether it's fetched already;
+    file's picture, if it has one (one fetched before, else a downloaded file's own, made
+    from the file, else its site's), and ``pictured`` says whether it's there already;
     ``preview`` names its clips, if it may be a video (see below), and ``clips`` which
     of them are cut already. ``thumb`` and ``preview`` are null once dl-ui has found
     there's none (a picture it gave up on, a file its tool finds no video in). A running
@@ -429,9 +430,15 @@ async def get_items(job_id: str, svc: Svc) -> list[dict[str, Any]]:
     clips = await asyncio.to_thread(svc.manager.kept, job_id, "previews")
     items = []
     for item in await svc.manager.items(job_id):
-        thumb = item.thumb and thumb_id(item.thumb)
+        remote = item.thumb and thumb_id(item.thumb)
+        local = item.done and thumb_id(f"file:{item.key}")  # made from the file itself
+        if remote and f"{remote}.webp" in pictures:  # fetched before: as it is
+            thumb = remote
+        elif local and f"{local}.none" not in pictures:
+            thumb = local
+        else:
+            thumb = remote if f"{remote}.none" not in pictures else None
         preview = preview_id(item) if tool and tool.previews(item) else None
-        thumb = None if f"{thumb}.none" in pictures else thumb
         preview = None if f"{preview}.none" in clips else preview
         cut = [n for n in range(len(AT)) if f"{preview}-{n}.mp4" in clips] if preview else []
         items.append(

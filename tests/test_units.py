@@ -38,6 +38,7 @@ from dlui.proxies import (
 from dlui.queue import _overall
 from dlui.rates import format_rate, parse_rate
 from dlui.store import Job, Store
+from tests.support.servers import video
 
 REG = default_registry()
 YT, GDL, CURL = REG.get("ytdlp"), REG.get("gallerydl"), REG.get("curl")
@@ -1105,6 +1106,33 @@ def test_pictures_that_cant_be_made(tmp_path, monkeypatch):
     assert thumbs._shrink(big, tmp_path / "c.webp")
     with Image.open(tmp_path / "c.webp") as image:
         assert image.size == (720, 540)
+
+
+async def test_a_downloaded_files_picture_is_made_from_it(tmp_path):
+    """A downloaded picture's own picture is the file itself, shrunk; a video's, a frame of it
+    (from its start, if its site said it was longer than it is); anything else has none."""
+    shot = tmp_path / "shot.png"
+    Image.new("RGB", (1600, 1200), "blue").save(shot)
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(video(4))
+    notes = tmp_path / "notes.zip"
+    notes.write_bytes(b"PK\x03\x04 not a picture")
+    assert await thumbs._make(shot, tmp_path / "a.webp", None)
+    assert await thumbs._make(clip, tmp_path / "b.webp", 4.0)
+    assert await thumbs._make(clip, tmp_path / "c.webp", 600.0)  # past its end: its start
+    assert not await thumbs._make(notes, tmp_path / "d.webp", None)
+    with Image.open(tmp_path / "a.webp") as image:
+        assert image.size == (720, 540) and image.convert("RGB").getpixel((5, 5))[2] > 200
+    with Image.open(tmp_path / "b.webp") as image:
+        assert image.size == (320, 240)  # (not made bigger)
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "a.webp",
+        "b.webp",
+        "c.webp",
+        "clip.mp4",
+        "notes.zip",
+        "shot.png",
+    ]  # (no frames left behind)
 
 
 def test_pictures_never_make_the_download_folder(tmp_path):

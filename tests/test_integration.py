@@ -507,6 +507,32 @@ def test_a_downloaded_videos_clips_are_cut_from_the_file(client, settings, file_
         assert file_server.requests[sent:] == []
 
 
+@pytest.mark.parametrize("tool", ["gallerydl", "ytdlp"])
+def test_a_downloaded_files_picture_is_made_from_the_file(client, settings, file_server, tool):
+    """Once a file is downloaded, its picture is made from the file itself (a picture's from
+    it, a video's from a frame of it): nothing is fetched, whatever its site has."""
+    config = settings.config_dir / "gallery-dl" / "config.json"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(json.dumps({"extractor": {"generic": {"enabled": True}}}))
+    with Socks5Proxy(ports={80: file_server.port}) as proxy:
+        page = "gallery.html?video=1" if tool == "gallerydl" else "feed.xml?video=1"
+        url, proxy_id = f"http://{FAKE_HOST}/{page}", add_proxy(client, proxy)
+        job = wait_listed(client, queue(client, url, tool, proxy=proxy_id, paused=True)["id"])
+        items = f"/api/jobs/{job['id']}/items"
+        client.post(f"/api/jobs/{job['id']}/resume")
+        assert wait_job(client, job["id"], timeout=60)["status"] == "completed"
+        for kept in (settings.previews_dir / job["id"]).glob("thumbs/*"):
+            kept.unlink()  # any fetched ahead of time: made now
+        files = client.get(items).json()
+        assert files and all(f["done"] and f["thumb"] and not f["pictured"] for f in files)
+        sent = len(file_server.requests)
+        pictures = [client.get(f"{items}/{f['idx']}/thumb?v={f['thumb']}") for f in files]
+        log = client.get(f"/api/jobs/{job['id']}/log").text
+        assert [res.status_code for res in pictures] == [200] * len(files), log
+        assert file_server.requests[sent:] == []
+        assert all(f["pictured"] for f in client.get(items).json())
+
+
 async def test_a_clip_from_past_a_videos_end_is_none(file_server, tmp_path):
     """A video can be shorter than its site says: past its end, there's no clip."""
     url = file_server.url("/videos/short.mp4?seconds=4")

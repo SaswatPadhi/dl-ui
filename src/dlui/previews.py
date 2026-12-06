@@ -258,6 +258,18 @@ async def length(url: str) -> float | None:
     raise OSError(f"ffprobe couldn't read the video: {err}")
 
 
+async def frame(url: str, at: float, path: Path, size: int) -> bool:
+    """Write a picture from ``at`` seconds into the video at ``url`` (a downloaded file's) to
+    ``path``, as PNG, its sides at most ``size``; False if there's none (not a video, or
+    nothing there)."""
+    fit = f"scale=min({size}\\,iw):min({size}\\,ih):force_original_aspect_ratio=decrease"
+    args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", *_only(url)]
+    args += ["-ss", f"{at:.2f}", "-i", url, "-map", "0:v:0", "-frames:v", "1", "-an", "-sn"]
+    args += ["-vf", fit, "-f", "image2", "-c:v", "png", "-progress", "pipe:1", "-nostats"]
+    code, out, _ = await _run("ffmpeg", *args, str(path))  # (how many pictures it wrote)
+    return code == 0 and max(map(int, re.findall(r"^frame=(\d+)", out, re.M)), default=0) > 0
+
+
 async def cut(url: str, start: float, path: Path) -> bool:
     """Cut a clip of the video at ``url`` (the relay's, or a downloaded file's) from ``start``
     seconds into ``path``: its picture only, at most HEIGHT high, in H.264, which every

@@ -44,7 +44,7 @@ from dlui.store import (
     new_job_id,
     now,
 )
-from dlui.thumbs import fetching, makedirs, stop_fetching, thumbnail
+from dlui.thumbs import fetching, makedirs, stop_fetching, thumb_id, thumbnail
 
 log = logging.getLogger(__name__)
 
@@ -548,16 +548,36 @@ class JobManager:
         return set()
 
     async def thumbnail(self, job_id: str, idx: int) -> Path:
-        """A small picture of a listed file, fetched through the job's proxy once."""
+        """A small picture of a listed file (see _picture), fetched or made once."""
         job = await self.get_job(job_id)
         item = await self.store.get_item(job_id, idx)
-        if not item or not item.thumb:
+        if not item or not (item.thumb or item.done):
             raise JobError("No picture of this file", 404)
         _, ctx = await self._context(job)
-        folder = self._previews_dir(job_id) / "thumbs"
-        if not (path := await thumbnail(item.thumb, ctx, folder, self._thumb_slots, item.name)):
+        tool = self.registry.get(job.tool) if job.tool in self.registry else None
+        if not (path := await self._picture(job, tool, ctx, item, self._thumb_slots)):
             raise JobError("Couldn't get a picture of this file", 404)
         return path
+
+    async def _picture(
+        self,
+        job: Job,
+        tool: Downloader | None,
+        ctx: RunContext,
+        item: Item,
+        slots: asyncio.Semaphore | None = None,
+    ) -> Path | None:
+        """A small picture of a listed file, kept with the downloads: one fetched before, as it
+        is; else a downloaded file's, made from the file itself, with nothing fetched; else
+        fetched from its site, through the job's proxy. None if it has none."""
+        folder = self._previews_dir(job.id) / "thumbs"
+        if item.thumb and (kept := folder / f"{thumb_id(item.thumb)}.webp").exists():
+            return kept
+        if item.done and tool and (here := await asyncio.to_thread(_downloaded, tool, ctx, item)):
+            mine = f"file:{item.key}"  # (the items' thumb names it so too)
+            if path := await thumbnail(mine, ctx, folder, slots, item.name, here, item.duration):
+                return path
+        return await thumbnail(item.thumb, ctx, folder, slots, item.name) if item.thumb else None
 
     async def preview(self, job_id: str, idx: int, n: int) -> Path:
         """Clip ``n`` of a listed video, from across it (cut first if need be, through the
@@ -1443,8 +1463,7 @@ class JobManager:
             job = await self.get_job(job_id)
             _, ctx = await self._context(job)
             files = await asyncio.to_thread(firsts, await self.store.list_items(job_id))
-            kept = self._previews_dir(job_id) / "thumbs"
-            pictures = deque(item for item in files if item.thumb)
+            pictures = deque(item for item in files if item.thumb or item.done)
             videos = deque(item for item in files if downloader.previews(item))
             began = time.monotonic()
 
@@ -1453,7 +1472,7 @@ class JobManager:
                     await self._found.wait()
                     if pictures:  # (unless the other took the last)
                         item = pictures.popleft()
-                        await thumbnail(item.thumb, ctx, kept, name=item.name)
+                        await self._picture(job, downloader, ctx, item)
 
             async def fetch_all() -> None:  # two at a time
                 self._backlog[job_id, PICTURES] = lambda: len(pictures)

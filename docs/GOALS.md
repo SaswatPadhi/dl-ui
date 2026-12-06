@@ -193,7 +193,8 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] ExHentai's images get their own sizes, not the gallery's total
 
 ### M21 · Files with no thumbnail or preview (1.6)
-- [x] Eyes for **No Thumbnail** and **No Preview** files: files with no picture yet (none known, given up on, or not fetched yet: fewer as pictures come, and hidden ones show up as theirs do), and files with no clips (not videos, or videos found to have none); files are listed with whether their picture is fetched already, and those dl-ui found none of without them, so that they're counted from the start
+- [x] Eyes for **No Thumbnail** and **No Preview** files: files with no picture yet (none known, given up on, or not fetched yet: fewer as pictures come, and hidden ones show up as theirs do), and files with no clips (not videos, or videos found to have none); files are listed with whether their picture is there already, and those dl-ui found none of without them, so that they're counted from the start
+- [x] A downloaded file's picture made from the file itself (the picture, or a frame of a video), with nothing fetched, unless one was fetched before; a downloaded video's clips already were
 - [x] The eyes in a menu, opened from a button beside **Save** that says what's shown (*All 120 files*, *25 of 120 shown*): in pairs, each with how many files are of its kind; the footer is one row on every screen
 
 ## Ideas

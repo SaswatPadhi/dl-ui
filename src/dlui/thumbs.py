@@ -1,7 +1,8 @@
 """Small pictures of listed files, to choose them from a grid.
 
 Each picture is fetched once, the way the job fetches its files (through its
-proxy), shrunk, and kept with the downloads (``Settings.previews_dir``). A file is
+proxy), or made from a downloaded file itself (a picture, or a frame of a video),
+shrunk, and kept with the downloads (``Settings.previews_dir``). A file is
 given up on only when it's too big, or when the server calls it a picture that
 Pillow can't read (such as HEIC); anything else (the network, the server, the disk,
 or an error page in place of the picture) is tried again next time. Only pictures
@@ -26,6 +27,7 @@ from PIL import Image, ImageOps
 
 from dlui.downloaders import RunContext
 from dlui.downloaders.base import fetch_args
+from dlui.previews import AT, frame
 from dlui.proxies import scrubbed_env
 
 log = logging.getLogger(__name__)
@@ -62,18 +64,27 @@ def makedirs(folder: Path, root: Path) -> None:
 
 
 async def thumbnail(
-    url: str, ctx: RunContext, folder: Path, slots: asyncio.Semaphore | None = None, name: str = ""
+    url: str,
+    ctx: RunContext,
+    folder: Path,
+    slots: asyncio.Semaphore | None = None,
+    name: str = "",
+    file: Path | None = None,
+    duration: float | None = None,
 ) -> Path | None:
     """The picture of ``url`` (of the file ``name``) kept in ``folder``, fetched first if need be
-    (holding one of ``slots`` meanwhile); None if there is none."""
+    (holding one of ``slots`` meanwhile), or made from ``file``, the file itself, downloaded
+    (``url``: ``file:<key>``; a video's ``duration`` says where its frame is); None if there
+    is none."""
     path = folder / f"{thumb_id(url)}.webp"
     failed = path.with_suffix(".none")  # tried before: no picture
     if path.exists() or failed.exists():
         return path if path.exists() else None
-    if not url.startswith(("http://", "https://")):  # never a local file, say
+    if not file and not url.startswith(("http://", "https://")):  # never a local file, say
         return None
     if not (fetch := _fetching.get(path)):
-        fetch = _fetching[path] = Fetch(asyncio.create_task(_keep(url, ctx, path, slots)), name)
+        work = _keep(url, ctx, path, slots, file, duration)
+        fetch = _fetching[path] = Fetch(asyncio.create_task(work), name)
         fetch.task.add_done_callback(lambda _: _fetching.pop(path, None))
     try:
         return path if await asyncio.shield(fetch.task) else None  # kept on, if this goes
@@ -96,19 +107,42 @@ def stop_fetching(folder: Path, path: Path | None = None) -> None:
             fetch.task.cancel()
 
 
-async def _keep(url: str, ctx: RunContext, path: Path, slots: asyncio.Semaphore | None) -> bool:
+async def _keep(
+    url: str,
+    ctx: RunContext,
+    path: Path,
+    slots: asyncio.Semaphore | None,
+    file: Path | None = None,
+    duration: float | None = None,
+) -> bool:
     try:
         makedirs(path.parent, ctx.download_dir)
         async with slots or contextlib.nullcontext():
             if fetch := _fetching.get(path):
                 fetch.began = time.time()
-            if await _fetch(url, ctx, path):
+            if await (_make(file, path, duration) if file else _fetch(url, ctx, path)):
                 return True
         path.with_suffix(".none").touch()
     except OSError as exc:  # the network, the server or the disk: maybe next time
         name = fetch.name if (fetch := _fetching.get(path)) else path.name
         log.warning("no picture of job %s's %s for now: %s", path.parent.parent.name, name, exc)
     return False
+
+
+async def _make(file: Path, path: Path, duration: float | None) -> bool:
+    """Keep a small copy of a downloaded file's picture in ``path``: the file itself, if it's a
+    picture, or a frame a tenth of the way into it (its first clip's), else from its start, if
+    it's a video; False if it's neither. Nothing is fetched."""
+    if await asyncio.to_thread(_shrink, file, path):
+        return True
+    shot = path.with_name(f"{path.stem}-{secrets.token_hex(4)}.png")
+    try:
+        for at in [AT[0] * duration, 0.0] if duration else [0.0]:
+            if await frame(f"file:{file}", at, shot, SIZE):
+                return await asyncio.to_thread(_shrink, shot, path)
+        return False
+    finally:
+        shot.unlink(missing_ok=True)
 
 
 async def _fetch(url: str, ctx: RunContext, path: Path) -> bool:
