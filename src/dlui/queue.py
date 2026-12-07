@@ -62,7 +62,7 @@ LISTING_SHOW_INTERVAL = 2.0  # seconds between showings of the files a listing h
 # Files found while a listing goes on have their sizes looked up meanwhile, in parts of those
 # found within this many seconds of each other (or details_chunk of them): a site that has a
 # page fetched for each file doesn't get a lookup run, and a connection, for each.
-LOOKUP_GATHER = 10.0
+LOOKUP_GATHER = 5.0
 LINE_LIMIT = 1 << 24  # bytes in a line of a listing's output, at most
 # A server that doesn't answer a lookup (or says it's busy): a run stops once this many files
 # in a row go unanswered; those files go back in line, after the rest, to be asked about again
