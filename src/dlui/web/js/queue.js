@@ -1,4 +1,7 @@
-// The job list: one card per job, kept in sync with SSE events. No pagination.
+// The job list: one card per job, kept in sync with SSE events. No pagination. Waiting jobs say
+// where they are in line (they start oldest first), and any of them can go first. A tap on a card's
+// buttons soon after one on them, which changed them, is a double tap's second: it doesn't land on
+// the button that took the first one's place (Remove, where Cancel was).
 
 import { ask } from "./ask.js";
 import { openFiles } from "./files.js";
@@ -190,12 +193,22 @@ const CARD = `<i class="bi status-icon"></i>
     <div class="err"></div>
   </div>`;
 const drawn = new WeakMap(); // element -> the markup in it
+const changed = new WeakMap(); // a card's buttons -> when they last changed
+const tapped = new WeakMap(); // a card's buttons -> when they were last tapped, and which
+const SETTLE = 600; // ms: a tap this soon after one on them is a double tap's second, if they changed since or it's the same
 
-/** Set an element's markup, unless it has it already. */
+/** Set an element's markup, unless it has it already. The focus, if it was in there, goes to what's
+ * in its place (the button for the same action, else the first), not lost (keys would start over). */
 function put(el, html) {
   if (drawn.get(el) === html) return;
+  const before = drawn.has(el); // (a card's first buttons: no taps to take for a double tap's)
+  const focused = el.contains(document.activeElement) ? document.activeElement.dataset.action || "" : null;
   drawn.set(el, html);
   el.innerHTML = html;
+  if (focused !== null && !el.contains(document.activeElement)) {
+    (el.querySelector(`[data-action="${CSS.escape(focused)}"]`) || el.querySelector("button"))?.focus({ preventScroll: true });
+  }
+  if (before && el.classList.contains("actions")) changed.set(el, performance.now()); // (the clock of events' timeStamp)
 }
 
 /** A running job's bar: how far it is, or stripes while that isn't known. */
@@ -380,6 +393,17 @@ function redraw() {
 list.addEventListener("click", async (ev) => {
   const btn = ev.target.closest("[data-action]");
   if (!btn) return;
+  const actions = btn.closest(".actions");
+  if (actions && ev.detail > 0) { // (a key's "click" is no tap)
+    const last = tapped.get(actions);
+    tapped.set(actions, { at: ev.timeStamp, action: btn.dataset.action });
+    if (last && ev.timeStamp - last.at < SETTLE
+      && ((changed.get(actions) ?? -Infinity) > last.at || last.action === btn.dataset.action)) {
+      ev.preventDefault(); // (a menu doesn't open either)
+      ev.stopPropagation();
+      return;
+    }
+  }
   const { action, id, tool, proxy } = btn.dataset;
   try {
     if (["cancel", "pause", "resume", "next"].includes(action)) await api(`/jobs/${id}/${action}`, { method: "POST" });
