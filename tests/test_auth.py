@@ -79,6 +79,60 @@ def test_session_is_revoked_server_side(anon):
     assert anon.get("/api/state").status_code == 401
 
 
+def test_sign_ins_are_listed_and_can_be_ended(anon):
+    """Settings lists where dl-ui is signed in, this browser marked; any can be signed out,
+    or all but this one. Tokens can't see or end them."""
+
+    def browser(name: str) -> str:
+        anon.cookies.clear()
+        anon.headers["User-Agent"] = name
+        sign_in(anon)
+        return anon.cookies.get(SESSION_COOKIE)
+
+    def be(session: str) -> TestClient:
+        anon.cookies.clear()
+        anon.cookies.set(SESSION_COOKIE, session)
+        return anon
+
+    phone, laptop = browser("Phone"), browser("Laptop")
+    listed = be(laptop).get("/api/auth/sessions").json()
+    assert sorted((s["user_agent"], s["current"]) for s in listed) == [
+        ("Laptop", True),
+        ("Phone", False),
+    ]
+    assert all(len(s["id"]) == 16 and s["last_seen_at"] for s in listed)
+    theirs = next(s["id"] for s in listed if not s["current"])
+    assert be(laptop).delete(f"/api/auth/sessions/{theirs}").status_code == 204
+    assert be(phone).get("/api/state").status_code == 401
+    assert be(laptop).get("/api/state").status_code == 200
+    assert be(laptop).delete(f"/api/auth/sessions/{theirs}").status_code == 404
+
+    phone = browser("Phone")
+    assert be(laptop).delete("/api/auth/sessions").json() == {"ended": 1}
+    assert be(phone).get("/api/state").status_code == 401
+    assert [s["current"] for s in be(laptop).get("/api/auth/sessions").json()] == [True]
+
+    token = be(laptop).post("/api/auth/tokens", json={"name": "script"}).json()["token"]
+    anon.cookies.clear()
+    bearer = {"Authorization": f"Bearer {token}"}
+    assert anon.get("/api/auth/sessions", headers=bearer).status_code == 403
+    assert anon.delete("/api/auth/sessions", headers=bearer).status_code == 403
+
+
+def test_a_changed_password_signs_everyone_out(secured, registry):
+    with TestClient(create_app(secured, registry)) as client:
+        sign_in(client)
+        assert client.get("/api/state").status_code == 200
+    with TestClient(create_app(secured, registry), cookies=client.cookies) as client:
+        assert client.get("/api/state").status_code == 200  # the same password: kept
+    secured.password = "a new one"
+    with TestClient(create_app(secured, registry), cookies=client.cookies) as client:
+        assert client.get("/api/state").status_code == 401
+        assert sign_in(client, "a new one").status_code == 200
+    kept = secured.db_path.parent.joinpath  # (the database keeps no password)
+    assert b"a new one" not in kept(secured.db_path.name).read_bytes()
+
+
 def test_api_tokens(anon):
     sign_in(anon)
     created = anon.post("/api/auth/tokens", json={"name": "iOS Shortcut"})

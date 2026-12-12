@@ -21,9 +21,10 @@ curl -H "Authorization: Bearer $DLUI_TOKEN" https://example.com/dl-ui/api/jobs
 ```
 
 - **Paths** are under dl-ui's base path, if it has one (`DLUI_BASE_PATH`): `https://example.com/dl-ui/api/…`.
-- **Tokens** can do anything but manage tokens, which takes signing in to the web UI, so a leaked token can't make more. Revoke one in Settings.
+- **Tokens** can do anything but manage tokens and sign-ins, which takes signing in to the web UI, so a leaked token can't make more, or sign you out. Revoke one in Settings.
 - **With `DLUI_AUTH=none`**, no token is needed.
 - **Other sites** can't use your session: a request a browser sends from another site is refused.
+- **A new password** signs everyone out as dl-ui starts.
 
 | Endpoint | What it does |
 |---|---|
@@ -31,6 +32,7 @@ curl -H "Authorization: Bearer $DLUI_TOKEN" https://example.com/dl-ui/api/jobs
 | `GET /api/auth/status` | whether sign-in is on, and who's asking (`via`: `session` or `token`) |
 | `POST /api/auth/login`, `POST /api/auth/logout` | sign in (`{"username", "password"}`: a session cookie) and out |
 | `GET /api/auth/tokens`, `POST /api/auth/tokens`, `DELETE /api/auth/tokens/{id}` | list, create (`{"name": "iOS Shortcut"}`: the answer has the token, once) and revoke tokens; signed in only |
+| `GET /api/auth/sessions`, `DELETE /api/auth/sessions/{id}`, `DELETE /api/auth/sessions` | where dl-ui is signed in (`id`, `user_agent`, `created_at`, `last_seen_at`, `current`: this browser), signing one out, or all but this one (`{"ended": 2}`); signed in only |
 
 ## Adding downloads
 
@@ -160,7 +162,7 @@ Errors answer JSON, such as `{"detail": "No such job"}`:
 | Status | Why |
 |---|---|
 | `401` | not signed in, or the token was revoked |
-| `403` | a token managing tokens, or a request from another site |
+| `403` | a token managing tokens or sign-ins, or a request from another site |
 | `404` | no such job, file or profile |
 | `409` | it can't be done now: the link is queued already, the profile is in use, the job isn't waiting |
 | `422` | something in the request is wrong; `detail` says what (a list, for a field of the wrong type) |

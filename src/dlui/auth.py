@@ -21,6 +21,7 @@ from dlui.db import Database
 
 SESSION_COOKIE = "dlui_session"
 TOKEN_PREFIX = "dlui_"
+SEEN_EVERY = timedelta(minutes=5)  # how often a session's or token's last use is saved
 
 
 def _now() -> datetime:
@@ -91,6 +92,32 @@ class Authenticator:
         pass_ok = secrets.compare_digest(password.encode(), self._password.encode())
         return self.enabled and user_ok and pass_ok
 
+    def _fingerprint(self, salt: bytes) -> str:
+        """The username and password, as a slow salted hash (scrypt): what the database
+        keeps to tell whether they've changed, never the password."""
+        secret = f"{self.username}\0{self._password}".encode()
+        return hashlib.scrypt(secret, salt=salt, n=2**14, r=8, p=1).hex()
+
+    async def sign_out_if_changed(self) -> int:
+        """Sign everyone out if the username or password changed since the last start (a
+        leaked password, changed, leaves no one signed in with it); how many sessions ended.
+        On the first start that keeps them (1.6), they're kept."""
+        if not self.enabled:
+            return 0
+        row = await self.db.fetchone("SELECT value FROM settings WHERE key = 'credentials'")
+        if row and "$" in row["value"]:
+            salt, kept = row["value"].split("$", 1)
+            if secrets.compare_digest(self._fingerprint(bytes.fromhex(salt)), kept):
+                return 0
+        ended = await self.db.execute("DELETE FROM sessions") if row else 0
+        salt = secrets.token_bytes(16)
+        await self.db.execute(
+            "INSERT INTO settings (key, value) VALUES ('credentials', ?)"
+            " ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            (f"{salt.hex()}${self._fingerprint(salt)}",),
+        )
+        return ended
+
     # --- sessions -------------------------------------------------------------
 
     @property
@@ -101,9 +128,15 @@ class Authenticator:
         session_id = secrets.token_urlsafe(32)
         now = _now()
         await self.db.execute(
-            "INSERT INTO sessions (token_hash, created_at, expires_at, user_agent) "
-            "VALUES (?, ?, ?, ?)",
-            (digest(session_id), _iso(now), _iso(now + self.session_ttl), (user_agent or "")[:300]),
+            "INSERT INTO sessions (token_hash, created_at, expires_at, user_agent, last_seen_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (
+                digest(session_id),
+                _iso(now),
+                _iso(now + self.session_ttl),
+                (user_agent or "")[:300],
+                _iso(now),
+            ),
         )
         await self.db.execute("DELETE FROM sessions WHERE expires_at < ?", (_iso(now),))
         return session_id
@@ -112,7 +145,8 @@ class Authenticator:
         if not session_id:
             return None
         row = await self.db.fetchone(
-            "SELECT expires_at FROM sessions WHERE token_hash = ?", (digest(session_id),)
+            "SELECT expires_at, last_seen_at FROM sessions WHERE token_hash = ?",
+            (digest(session_id),),
         )
         if row is None:
             return None
@@ -127,10 +161,47 @@ class Authenticator:
                 "UPDATE sessions SET expires_at = ? WHERE token_hash = ?",
                 (_iso(now + self.session_ttl), digest(session_id)),
             )
+        seen = row["last_seen_at"]
+        if seen is None or now - datetime.fromisoformat(seen) > SEEN_EVERY:
+            await self.db.execute(
+                "UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?",
+                (_iso(now), digest(session_id)),
+            )
         return Principal("session", self.username)
 
     async def delete_session(self, session_id: str) -> None:
         await self.db.execute("DELETE FROM sessions WHERE token_hash = ?", (digest(session_id),))
+
+    async def list_sessions(self, current: str | None) -> list[dict[str, Any]]:
+        """Where dl-ui is signed in: each sign-in's id (a part of its hash, never the
+        session), browser, and when it began and was last used; ``current`` is this one's."""
+        rows = await self.db.fetchall(
+            "SELECT token_hash, user_agent, created_at, last_seen_at FROM sessions"
+            " WHERE expires_at >= ? ORDER BY last_seen_at DESC",
+            (_iso(_now()),),
+        )
+        mine = digest(current) if current else None
+        return [
+            {
+                "id": row["token_hash"][:16],
+                "user_agent": row["user_agent"] or "",
+                "created_at": row["created_at"],
+                "last_seen_at": row["last_seen_at"] or row["created_at"],
+                "current": row["token_hash"] == mine,
+            }
+            for row in rows
+        ]
+
+    async def end_sessions(self, session_id: str | None = None, but: str | None = None) -> int:
+        """End one sign-in (``session_id``: its id, as listed), or all of them but ``but``
+        (a session): how many ended."""
+        if session_id:
+            return await self.db.execute(
+                "DELETE FROM sessions WHERE substr(token_hash, 1, 16) = ?", (session_id,)
+            )
+        return await self.db.execute(
+            "DELETE FROM sessions WHERE token_hash != ?", (digest(but) if but else "",)
+        )
 
     # --- API tokens --------------------------------------------------------------
 
@@ -169,7 +240,7 @@ class Authenticator:
             return None
         now = _now()
         last = row["last_used_at"]
-        if last is None or now - datetime.fromisoformat(last) > timedelta(minutes=5):
+        if last is None or now - datetime.fromisoformat(last) > SEEN_EVERY:
             await self.db.execute(
                 "UPDATE api_tokens SET last_used_at = ? WHERE id = ?", (_iso(now), row["id"])
             )

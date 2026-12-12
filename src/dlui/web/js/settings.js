@@ -1,5 +1,6 @@
 // Settings modal: the server log and running tasks (windows of their own), proxy profiles (add,
-// edit, delete, default, downloads at once, test), API tokens and installed tool versions.
+// edit, delete, default, downloads at once, test), where dl-ui is signed in, API tokens and
+// installed tool versions.
 
 import { ask } from "./ask.js";
 import { openOver } from "./back.js";
@@ -53,6 +54,14 @@ const tool = (act, icon, title, tone = "secondary") => `<button type="button" cl
 
 /** Each profile: a star, the default's filled (tap another to make it the default), its badge, then
  * the same tools in every row: downloads at once, test, edit, delete. Under it, its URL. */
+/** The focus, lost with what had it (a list drawn again: a token revoked, a profile made the
+ * default): back on Settings, so that keys work there still (Esc, Tab). */
+function refocus() {
+  if (settingsEl.classList.contains("show") && (!document.activeElement || document.activeElement === document.body)) {
+    settingsEl.focus({ preventScroll: true });
+  }
+}
+
 function renderProxies() {
   $("#proxy-list").innerHTML = state.proxies.profiles.map((p) => {
     const star = p.id === state.proxies.default;
@@ -271,6 +280,83 @@ $("#token-list").addEventListener("click", async (ev) => {
   }
 });
 
+// --- where dl-ui is signed in ----------------------------------------------------------
+
+/** "Chrome on Android", from a browser's User-Agent. */
+function device(agent) {
+  const browser = [["SamsungBrowser", "Samsung Internet"], ["Edg", "Edge"], ["Firefox", "Firefox"], ["FxiOS", "Firefox"],
+    ["CriOS", "Chrome"], ["Chrome", "Chrome"], ["Safari", "Safari"]].find(([key]) => agent.includes(key))?.[1];
+  const system = [["Android", "Android"], ["iPhone", "iPhone"], ["iPad", "iPad"], ["Mac OS X", "macOS"],
+    ["Windows", "Windows"], ["CrOS", "ChromeOS"], ["Linux", "Linux"]].find(([key]) => agent.includes(key))?.[1];
+  if (browser && system) return `${browser} on ${system}`;
+  return browser || system || (agent ? agent.slice(0, 60) : "Unknown browser");
+}
+
+const deviceIcon = (agent) => (/iPhone|Android.*Mobile/.test(agent) ? "phone" : /iPad|Android/.test(agent) ? "tablet" : "laptop");
+
+// Where dl-ui is signed in: this browser first, then the others, last seen first; those beyond the
+// first few, folded (a private window's sign-in stays until it's unused for DLUI_SESSION_DAYS).
+const SESSIONS_SHOWN = 4;
+let allSessions = false; // the folded ones shown too
+
+function renderSessions(sessions) {
+  sessions = [...sessions.filter((s) => s.current), ...sessions.filter((s) => !s.current)];
+  const folded = allSessions ? [] : sessions.splice(sessions.length > SESSIONS_SHOWN + 1 ? SESSIONS_SHOWN : Infinity);
+  const more = folded.length ? `<button type="button" class="list-group-item list-group-item-action small text-body-secondary"
+    data-more>Show ${folded.length} more, last seen ${esc(clock(folded[0].last_seen_at))} or before</button>` : "";
+  $("#session-list").innerHTML = sessions.map((s) => `<div class="list-group-item d-flex align-items-center gap-2" data-session="${esc(s.id)}">
+      <i class="bi bi-${deviceIcon(s.user_agent)} text-body-secondary"></i>
+      <div class="flex-grow-1 min-w-0">
+        <div class="fw-medium text-truncate" title="${esc(s.user_agent)}">${esc(device(s.user_agent))}${s.current
+          ? ' <span class="badge rounded-pill text-bg-success">This device</span>' : ""}</div>
+        <div class="small text-body-secondary">signed in ${esc(clock(s.created_at))} · last seen ${esc(clock(s.last_seen_at))}</div>
+      </div>
+      ${s.current ? "" : `<button type="button" class="btn btn-sm btn-outline-danger" data-end title="Sign out"
+        aria-label="Sign out ${esc(device(s.user_agent))}"><i class="bi bi-box-arrow-right"></i></button>`}
+    </div>`).join("") + more;
+  $("#sessions-end").classList.toggle("d-none", !sessions.some((s) => !s.current));
+  refocus();
+}
+
+async function loadSessions() {
+  const show = state.auth.enabled && state.auth.via === "session";
+  $("#sessions-section").classList.toggle("d-none", !show);
+  if (!show) return;
+  try {
+    renderSessions(await api("/auth/sessions"));
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+$("#session-list").addEventListener("click", async (ev) => {
+  if (ev.target.closest("[data-more]")) {
+    allSessions = true;
+    return loadSessions();
+  }
+  const row = ev.target.closest("[data-end]")?.closest("[data-session]");
+  if (!row) return;
+  const name = row.querySelector(".fw-medium").textContent.trim();
+  if (!await ask(`Sign out “${name}”? It has to sign in again.`, { ok: "Sign out", danger: true })) return;
+  try {
+    await api(`/auth/sessions/${row.dataset.session}`, { method: "DELETE" });
+  } catch (e) {
+    toast(e.message);
+  }
+  loadSessions();
+});
+
+$("#sessions-end").addEventListener("click", async () => {
+  if (!await ask("Sign out everywhere but here? Each has to sign in again.", { ok: "Sign out", danger: true })) return;
+  try {
+    const { ended } = await api("/auth/sessions", { method: "DELETE" });
+    toast(`Signed out ${ended === 1 ? "1 other browser" : `${ended} other browsers`}`, "success");
+  } catch (e) {
+    toast(e.message);
+  }
+  loadSessions();
+});
+
 // --- the server log and running tasks: each opens in Settings' place, and Settings again as it
 // closes (so does the back button: one step at a time) ---------------------------------------
 
@@ -290,6 +376,8 @@ settingsEl.addEventListener("show.bs.modal", async () => {
   if (!editing) renderPickers();
   renderTools();
   $("#token-created").classList.add("d-none");
+  allSessions = false; // (folded again)
+  loadSessions();
   loadTokens();
   try {
     state.tools = await api("/tools"); // versions are detected after startup

@@ -129,6 +129,11 @@ MIGRATIONS: list[str] = [
     -- Files that listing a job again found, not seen yet in its file picker.
     ALTER TABLE items ADD COLUMN new INTEGER NOT NULL DEFAULT 0;
     """,
+    """
+    -- When a sign-in was last used, as for tokens: Settings lists them, to sign them out.
+    ALTER TABLE sessions ADD COLUMN last_seen_at TEXT;
+    UPDATE sessions SET last_seen_at = created_at;
+    """,
 ]
 
 

@@ -158,6 +158,8 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         bus = EventBus()
         manager = JobManager(settings, store, registry, bus)
         auth.db = db
+        if ended := await auth.sign_out_if_changed():
+            log.warning("The username or password changed: signed out %d session(s)", ended)
         app.state.services = Services(settings, store, registry, bus, manager, auth, server_log)
         await manager.start()
         for coro in (registry.detect_versions(), asyncio.to_thread(warm_up)):

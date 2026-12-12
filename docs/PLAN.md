@@ -253,8 +253,9 @@ A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `htt
 
 - **Credentials:** `DLUI_USERNAME` (default `admin`) and `DLUI_PASSWORD` or `DLUI_PASSWORD_FILE`. dl-ui refuses to start without a password unless `DLUI_AUTH=none`, which is meant for deployments behind an authenticating proxy.
 - **Web UI:** the sign-in page posts to `/api/auth/login` and receives a session cookie (`HttpOnly`, `SameSite=Lax`, `Secure` over HTTPS, scoped to the base path).
-  - Sessions are stored server-side (hashed) and last `DLUI_SESSION_DAYS`, renewed while in use.
-  - Signing out deletes the session.
+  - Sessions are stored server-side (hashed) and last `DLUI_SESSION_DAYS`, renewed while in use. Each keeps its browser and when it was last used (saved at most every 5 minutes, as tokens' are).
+  - Signing out deletes the session. Settings lists the sessions, this browser's marked, to sign out one or all others (`/api/auth/sessions`: an id is a part of the session's hash, never the session); tokens can't.
+  - A new username or password signs everyone out as dl-ui starts: the `settings` table keeps a salted scrypt hash of both (`credentials`), never either, and sessions go when it no longer matches. The first start that keeps one (1.6) keeps the sessions there are.
 - **Scripts:** API tokens (`Authorization: Bearer dlui_…`) are created and revoked in Settings, shown once, and stored as SHA-256 hashes. A token cannot create or list tokens, so a leaked token cannot mint new ones.
 - **Throttling:** ten failed sign-ins from one client within fifteen minutes block further attempts from that client until the oldest of them is fifteen minutes old. Behind a trusted proxy, the client address comes from `X-Forwarded-For`.
 - **Public paths:** the static UI files, `/api/health`, and the sign-in endpoints. Everything else under `/api`, and the API documentation, requires a session or a token.
@@ -279,8 +280,8 @@ A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `htt
 | `jobs` | URL, site, requested and resolved tool, options (JSON), proxy profile, cookies file, browser (`agent`), status, place in the queue (`position`), title, progress, stats (JSON: bytes, speed, ETA, files, playlist item, stage; once done, how much its files take, `saved`), files (JSON), error, exit code, attempts, `retry_at`, listing (JSON: state, counts and sizes), timestamps |
 | `proxies` | id, unique name, URL, color, icon, timestamps |
 | `items` | a job's listed files: index, key, name, size, duration, date, file and picture URLs, tool data (JSON), chosen, done, gone (why), new (found by listing it again, not seen yet) |
-| `settings` | key/value: `default_proxy`, `speed_limit` (bytes/s), `max_active`, `profile_max_active` (JSON: per profile), `paused` |
-| `sessions` | SHA-256 of the session id, created and expiry times, user agent |
+| `settings` | key/value: `default_proxy`, `speed_limit` (bytes/s), `max_active`, `profile_max_active` (JSON: per profile), `paused`, `credentials` (§7) |
+| `sessions` | SHA-256 of the session id, created, last-seen and expiry times, user agent |
 | `api_tokens` | id, name, SHA-256 of the token, display hint, created and last-used times |
 
 - Logs are files (`/config/logs/<id>.log`), deleted with their job; orphans are removed at startup.
@@ -350,6 +351,7 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 | `GET /health` | health check (public) |
 | `GET /auth/status`, `POST /auth/login`, `POST /auth/logout` | sign-in (public) |
 | `GET/POST /auth/tokens`, `DELETE /auth/tokens/{id}` | API tokens (session only) |
+| `GET/DELETE /auth/sessions`, `DELETE /auth/sessions/{id}` | where dl-ui is signed in; sign one out, or all but this one (session only) |
 | `GET /cookies` | the cookies files there are now (the form looks again as the page is shown) |
 | `GET /state` | everything the UI needs, in one response |
 | `GET /tools` | tools, versions and option specs |

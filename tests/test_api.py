@@ -45,6 +45,7 @@ def test_jobs_name_their_site(settings, registry):
     db = sqlite3.connect(settings.db_path)
     db.executescript(  # as before schema 6, with a gallery-dl job titled by its folder's path
         """
+        ALTER TABLE sessions DROP COLUMN last_seen_at;
         ALTER TABLE items DROP COLUMN new;
         ALTER TABLE items DROP COLUMN gone;
         ALTER TABLE jobs DROP COLUMN position;
@@ -1303,6 +1304,7 @@ def test_queue_order_survives_restarts_and_upgrades(settings, registry):
     db = sqlite3.connect(settings.db_path)  # as before positions: jobs are shown as they were
     db.executescript(
         """
+        ALTER TABLE sessions DROP COLUMN last_seen_at;
         ALTER TABLE items DROP COLUMN new;
         ALTER TABLE jobs DROP COLUMN position;
         UPDATE jobs SET finished_at = '2026-11-30T00:00:0' || (instr('abd', substr(url, -1)))

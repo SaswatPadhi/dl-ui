@@ -687,10 +687,11 @@ async def logout(request: Request, response: Response, svc: Svc) -> None:
 
 
 def require_session(request: Request, svc: Svc) -> None:
-    """API tokens can't manage tokens: a leaked token must not mint new ones."""
+    """API tokens can't manage tokens or sign-ins: a leaked token must not mint new ones,
+    nor sign its owner out."""
     principal = getattr(request.state, "principal", None)
     if svc.auth.enabled and (principal is None or principal.kind != "session"):
-        raise HTTPException(403, "Sign in to the web UI to manage API tokens")
+        raise HTTPException(403, "Sign in to the web UI to manage API tokens and sign-ins")
 
 
 SessionOnly = Depends(require_session)
@@ -713,3 +714,26 @@ async def create_token(body: TokenCreate, svc: Svc) -> dict[str, Any]:
 async def revoke_token(token_id: str, svc: Svc) -> None:
     if not await svc.auth.revoke_token(token_id):
         raise HTTPException(404, "No such token")
+
+
+@router.get("/auth/sessions", dependencies=[SessionOnly])
+async def list_sessions(request: Request, svc: Svc) -> list[dict[str, Any]]:
+    """Where dl-ui is signed in, last used first; ``current`` is this browser."""
+    if not svc.auth.enabled:
+        return []
+    return await svc.auth.list_sessions(request.cookies.get(SESSION_COOKIE))
+
+
+@router.delete("/auth/sessions/{session_id}", status_code=204, dependencies=[SessionOnly])
+async def end_session(session_id: str, svc: Svc) -> None:
+    """Sign a browser out (this one too, if it's this one's id)."""
+    if not await svc.auth.end_sessions(session_id):
+        raise HTTPException(404, "No such sign-in")
+
+
+@router.delete("/auth/sessions", dependencies=[SessionOnly])
+async def end_other_sessions(request: Request, svc: Svc) -> dict[str, int]:
+    """Sign out everywhere but here; how many sign-ins ended."""
+    if not svc.auth.enabled:
+        return {"ended": 0}
+    return {"ended": await svc.auth.end_sessions(but=request.cookies.get(SESSION_COOKIE))}
