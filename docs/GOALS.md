@@ -204,6 +204,8 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Their sizes are looked up as they're found, those found close together in a part; the card says how big the chosen files are so far (*1.2 GB+ and counting*) rather than *finding sizes…*
 - [x] A video's clip dots stay in their row, whatever the order its clips come in
 
+### M23 · Rough edges (1.6)
+
 ## Ideas
 
 Nothing here is committed to yet.
@@ -282,3 +284,5 @@ Nothing here is committed to yet.
 - **2026-12-05 · No Thumbnail: not fetched yet.** Counting the pictures that couldn't be loaded made the count climb as the file picker went through a gallery whose server refused them. It now counts the files whose picture isn't fetched yet, which goes down as pictures come; hidden, they're fetched all the same, and each shows up as its picture does.
 - **2026-12-06 · Files as they're found.** Some sites' gallery pages don't link the files, so gallery-dl fetches a page for each: a second or so apiece, and eight minutes for a 500-file folder, with nothing shown but *Listing files…*. gallery-dl prints each file as it comes to it, so the file picker now shows them as they come, to choose from at once. Files found after a choice that leaves some out come unchosen, as new files of a job listed again do: a choice made from the first files mustn't download the rest unasked.
 - **2026-12-06 · Sizes as files are found.** A slow listing's sizes waited for it to end. Now the files it finds are looked up meanwhile, in parts of those found within 5 s of each other (10 s at first, which showed sizes too late): one lookup run (and connection) per file would have followed a site that has a page fetched for each file. Saved counts are merged into the listing in one statement, so that a lookup saving as the listing ends can't put it back as under way.
+- **2026-12-12 · One file per curl job.** curl wrote to `<host>/<name>` and resumed with `-C -`, so two links of the same name made one file of both (or the second was taken for done with nothing downloaded), and a link's name could point outside the folder. A job now claims a free name as it first starts (`name (1).ext` if that's taken; creating it, so that two can't claim one) and keeps it for its later runs, as its resume point. Names from links are their last part, decoded, never a path.
+- **2026-12-12 · Which file curl writes.** A file the server names (`-J`) was found as the one written to last, which another job's of the same name could be. curl's process has it open: `/proc/<pid>/fd` says which, where there is one.

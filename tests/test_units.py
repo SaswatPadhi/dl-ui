@@ -20,7 +20,7 @@ from dlui.agents import user_agent
 from dlui.config import Settings
 from dlui.db import Database
 from dlui.downloaders import Item, Media, RunContext, default_registry, gallerydl, ytdlp
-from dlui.downloaders.base import JobState, fetch_args, fit_name, limit_rate
+from dlui.downloaders.base import JobState, fetch_args, fit_name, limit_rate, url_basename
 from dlui.downloaders.matchers import site_label
 from dlui.ffmpeg import around
 from dlui.options import OptionError, OptionSpec, validate_options
@@ -49,6 +49,7 @@ HTTP = ProxyProfile("corp", "Corp", "http://proxy.lan:3128")
 def ctx(tmp_path: Path, proxy=None, url="https://example.com/x", cookies=None) -> RunContext:
     job_dir = tmp_path / "job"
     job_dir.mkdir(exist_ok=True)
+    (tmp_path / "dl").mkdir(exist_ok=True)  # as the queue makes sure, before a download
     return RunContext(
         url=url,
         download_dir=tmp_path / "dl",
@@ -260,14 +261,118 @@ def test_curl_command_names_and_resume(tmp_path):
     assert CURL.resumable("https://ex.com/download?id=3", opts, {"ranges": True}) is False
     # Starting over, what the last run left keeps its own name: the file gets the server's.
     left = tmp_path / "dl" / "ex.com" / "served.zip"
-    left.parent.mkdir(parents=True)
+    left.parent.mkdir(parents=True, exist_ok=True)
     left.write_bytes(b"part")
     CURL.build_command(
         "https://ex.com/download?id=3", opts, replace(ctx(tmp_path), last={"partial": str(left)})
     )
     assert not left.exists()
-    assert [p.name.rsplit(".", 1)[0] for p in left.parent.iterdir()] == ["served.zip.partial"]
+    kept = [p.name.rsplit(".", 1)[0] for p in left.parent.glob("served*")]
+    assert kept == ["served.zip.partial"]
     assert CURL.resumable("https://ex.com/a/file.zip", opts, {}) is None  # not known yet
+
+
+def test_curl_writes_only_its_own_file(tmp_path):
+    """A job's file is one no other file had when it first ran: another job's, or one
+    already there, is never resumed as if it were its own."""
+    opts = validate_options(CURL.options, {})
+    folder = tmp_path / "dl" / "ex.com"
+    first = ctx(tmp_path)
+    argv = CURL.build_command("https://ex.com/v1/setup.exe", opts, first)
+    assert flag(argv, "-o") == "setup.exe"
+    assert first.last["output"] == "setup.exe"  # kept for its next runs (stats.output)
+    assert (folder / "setup.exe").read_bytes() == b""  # claimed: nothing else takes it
+    (folder / "setup.exe").write_bytes(b"first job's")
+    # Another link with the same name, and a third: names of their own
+    second = ctx(tmp_path)
+    assert flag(CURL.build_command("https://ex.com/v2/setup.exe", opts, second), "-o") == (
+        "setup (1).exe"
+    )
+    assert flag(CURL.build_command("https://ex.com/v3/setup.exe", opts, ctx(tmp_path)), "-o") == (
+        "setup (2).exe"
+    )
+    # The first job's next run resumes its own file
+    again = replace(ctx(tmp_path), last={"output": "setup.exe", "ranges": True})
+    argv = CURL.build_command("https://ex.com/v1/setup.exe", opts, again)
+    assert (flag(argv, "-o"), flag(argv, "-C")) == ("setup.exe", "-")
+    assert (folder / "setup.exe").read_bytes() == b"first job's"
+    # One that wrote its file before dl-ui kept names (it knows whether its server resumes)
+    old = replace(ctx(tmp_path), last={"ranges": True})
+    assert flag(CURL.build_command("https://ex.com/v1/setup.exe", opts, old), "-o") == "setup.exe"
+    # Numbered names keep their extension, a double one too
+    for name, numbered in [
+        ("a.tar.gz", "a (1).tar.gz"),
+        ("notes", "notes (1)"),
+        (".bashrc", ".bashrc (1)"),
+        ("x.y.zip", "x.y (1).zip"),
+    ]:
+        (folder / name).write_bytes(b"there")
+        argv = CURL.build_command(
+            "https://ex.com/f", validate_options(CURL.options, {"filename": name}), ctx(tmp_path)
+        )
+        assert flag(argv, "-o") == numbered
+    # Retried with another name: that one, claimed; the old one goes if none of it came
+    (folder / "setup (2).exe").write_bytes(b"")
+    renamed = replace(ctx(tmp_path), last={"output": "setup (2).exe", "ranges": True})
+    opts = validate_options(CURL.options, {"filename": "tool.exe"})
+    assert flag(CURL.build_command("https://ex.com/v3/setup.exe", opts, renamed), "-o") == (
+        "tool.exe"
+    )
+    assert renamed.last["output"] == "tool.exe" and not (folder / "setup (2).exe").exists()
+    # The same name again (numbered, as claimed): kept
+    kept = replace(ctx(tmp_path), last={"output": "tool (1).exe", "ranges": True})
+    assert flag(CURL.build_command("https://ex.com/x", opts, kept), "-o") == "tool (1).exe"
+
+
+def test_curl_gives_up_an_empty_file_it_claimed(tmp_path):
+    """A download that fails for good before any of the file came, or a job removed before
+    it did, leaves no empty file behind; one with some of the file keeps it."""
+    opts = validate_options(CURL.options, {})
+    c, state = ctx(tmp_path, url="https://ex.com/gone.zip"), JobState()
+    CURL.build_command(c.url, opts, c)
+    state.update(**c.last)  # as the queue keeps it
+    claimed = tmp_path / "dl" / "ex.com" / "gone.zip"
+    assert claimed.exists()
+    CURL.parse_line("curl: (22) The requested URL returned error: 503", "err", state, c)
+    assert not CURL.finish(22, state, c).permanent  # retried: the name stays its own
+    assert claimed.exists()
+    CURL.parse_line("curl: (22) The requested URL returned error: 404", "err", state, c)
+    assert CURL.finish(22, state, c).permanent
+    assert not claimed.exists()
+    assert state.stats["output"] is None  # a retry by hand claims a name again
+    # Removed from the list
+    c = ctx(tmp_path, url="https://ex.com/later.zip")
+    CURL.build_command(c.url, opts, c)
+    claimed = tmp_path / "dl" / "ex.com" / "later.zip"
+    CURL.removed(c.url, {"output": "later.zip"}, tmp_path / "dl")
+    assert not claimed.exists()
+    c = ctx(tmp_path, url="https://ex.com/half.zip")
+    CURL.build_command(c.url, opts, c)
+    (tmp_path / "dl" / "ex.com" / "half.zip").write_bytes(b"half")
+    CURL.removed(c.url, {"output": "half.zip"}, tmp_path / "dl")
+    assert (tmp_path / "dl" / "ex.com" / "half.zip").read_bytes() == b"half"  # never a download
+
+
+@pytest.mark.parametrize(
+    ("url", "name"),
+    [
+        ("https://ex.com/..%2F..%2Fescaped.txt", "escaped.txt"),
+        ("https://ex.com/a%5C..%5Cb.zip", "b.zip"),
+        ("https://ex.com/..%2F..%2Fconfig%2Fgallery-dl%2Fconfig.json", "config.json"),
+        ("https://ex.com/%2e%2e", ""),
+        ("https://ex.com/nul%00l.zip", "null.zip"),
+        ("https://ex.com/dir/", ""),
+    ],
+)
+def test_curl_names_never_leave_the_folder(tmp_path, url, name):
+    """A name a link decodes to is a name, not a path: a download never lands outside its
+    folder."""
+    assert url_basename(url) == name
+    argv = CURL.build_command(url, validate_options(CURL.options, {}), ctx(tmp_path, url=url))
+    out = flag(argv, "-o")
+    assert out is None or ("/" not in out and "\\" not in out and out not in (".", ".."))
+    with pytest.raises(OptionError):
+        validate_options(CURL.options, {"filename": "-"})  # curl's standard output
 
 
 # Every command a tool runs for a job: its listing, title lookup and size lookup too.
@@ -526,7 +631,7 @@ def test_how_fast_gallerydl_goes(tmp_path, monkeypatch):
     c, state, clock = ctx(tmp_path), JobState(), [100.0]
     monkeypatch.setattr(gallerydl.time, "monotonic", lambda: clock[0])
     part = c.download_dir / "a.jpg.part"
-    part.parent.mkdir(parents=True)
+    part.parent.mkdir(parents=True, exist_ok=True)
     c.selection = [Item("a", "a.jpg", size=10_000)]
     GDL.parse_line("[dlui] a", "out", state, c)
 

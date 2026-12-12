@@ -111,9 +111,10 @@ class JobState:
     failed: int = 0
     gone: dict[str, str] = field(default_factory=dict)
     notes: dict[str, Any] = field(default_factory=dict)
+    pid: int | None = None  # the tool's process, as it runs (its open files: /proc/<pid>/fd)
 
     def new_run(self) -> None:
-        self.failed, self.gone, self.notes = 0, {}, {}
+        self.failed, self.gone, self.notes, self.pid = 0, {}, {}, None
 
     def update(self, **stats: Any) -> None:
         for key, value in stats.items():
@@ -301,6 +302,10 @@ class Downloader:
         on their own a file whose server can't."""
         return True
 
+    def removed(self, url: str, stats: dict[str, Any], download_dir: Path) -> None:
+        """The job is gone from the list: tidy up what was only ever its own and holds
+        nothing (curl's empty file, which kept its name). Never its downloads."""
+
     def finish(self, returncode: int, state: JobState, ctx: RunContext) -> Outcome:
         if returncode == 0:
             return Outcome(ok=True)
@@ -382,6 +387,7 @@ def fetch_args(ctx: RunContext) -> list[str]:
 
 
 _SAFE_SEGMENT = re.compile(r"[^A-Za-z0-9._\-]+")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 DIRECT_EXTENSIONS = frozenset(
     """
@@ -396,9 +402,13 @@ DIRECT_EXTENSIONS = frozenset(
 
 
 def url_basename(url: str) -> str:
-    """Last path segment of a URL, percent-decoded ('' if none)."""
+    """Last path segment of a URL, percent-decoded ('' if none), as a file name: a slash or
+    backslash it decodes to (``%2F``) can't make it a path, so only what follows the last
+    one is kept, without control characters; '.' and '..' are none."""
     path = urlsplit(url).path
-    return unquote(path.rsplit("/", 1)[-1]) if path else ""
+    name = unquote(path.rsplit("/", 1)[-1]) if path else ""
+    name = _CONTROL.sub("", re.split(r"[/\\]", name)[-1]).strip()
+    return "" if name in (".", "..") else name
 
 
 def url_extension(url: str) -> str:

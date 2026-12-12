@@ -87,7 +87,7 @@ How many downloads run at once (2 to begin with) and the speed limit are set at 
 - `/downloads` is one shared tree:
   - gallery-dl keeps its own layout, e.g. `twitter/<user>/…`.
   - yt-dlp saves to `<site>/<uploader>/<title> [<id>].<ext>`.
-  - curl saves to `<host>/<file>`.
+  - curl saves to `<host>/<file>`, or `<file> (1)` and so on if that's taken (a file of the same name from another link); never outside it.
   - yt-dlp and curl shorten names that are too long for the file system.
   - A hidden `.dl-ui` folder holds the pictures and previews of listed files, which can take room; a job's are deleted with it. Media servers that skip hidden folders (Jellyfin, Plex) don't see them.
 - `/config` holds the database, logs and caches, for one dl-ui at a time: a second one using it refuses to start. You can also add:

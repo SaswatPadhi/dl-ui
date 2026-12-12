@@ -269,6 +269,31 @@ def test_a_download_that_cant_resume_starts_over(client, file_server, settings):
     assert named["resumable"] is False
 
 
+def test_files_with_the_same_name_keep_apart(client, file_server, settings):
+    """Two links to different files of the same name, and a link added again once its file
+    is there: each gets a file of its own, whole, rather than resume another's."""
+    small = file_server.url("/videos/clip.mp4?seconds=3")
+    first = wait_job(client, queue(client, small, "curl")["id"], timeout=60)
+    big = wait_job(client, queue(client, small.replace("=3", "=12"), "curl")["id"], timeout=60)
+    again = wait_job(client, queue(client, small, "curl")["id"], timeout=60)
+    assert [job["status"] for job in (first, big, again)] == ["completed"] * 3
+    folder = settings.download_dir / "127.0.0.1"
+    assert (folder / "clip.mp4").read_bytes() == video(3)
+    assert (folder / "clip (1).mp4").read_bytes() == video(12)
+    assert (folder / "clip (2).mp4").read_bytes() == video(3)
+    assert [job["files"] for job in (first, big, again)] == [
+        ["127.0.0.1/clip.mp4"],
+        ["127.0.0.1/clip (1).mp4"],
+        ["127.0.0.1/clip (2).mp4"],
+    ]
+    assert big["title"] == "clip (1).mp4"
+    # Retried, a job finds its own file whole, and keeps it
+    client.post(f"/api/jobs/{first['id']}/retry")
+    assert wait_job(client, first["id"], timeout=60)["status"] == "completed"
+    assert (folder / "clip.mp4").read_bytes() == video(3)
+    assert len(list(folder.iterdir())) == 3
+
+
 def test_a_file_the_server_names_starts_over_under_its_name(client, file_server, settings):
     """curl can't resume a file that the server names (-J): paused, it starts over under the
     same name, and what it had keeps one of its own, name.partial.<time>."""
@@ -286,6 +311,45 @@ def test_a_file_the_server_names_starts_over_under_its_name(client, file_server,
     assert len(names) == 2 and names[0] == "served-big", names
     assert names[1].startswith("served-big.partial.")
     assert (folder / "served-big").read_bytes() == make_payload("big", 2_000_000)
+
+
+def test_files_the_server_names_alike_are_kept_apart(client, file_server, settings):
+    """Two downloads at once that the server names alike (curl numbers the second one's):
+    each knows its own file, as its process has it open, so that one starting over keeps
+    what it had under a name of its own, leaving the other's alone."""
+    # (the first written to more often: as the second starts, the file last written to is
+    # the first's)
+    sizes = {1: (8_000_000, 1_000_000), 2: (600_000, 60_000)}
+    urls = [
+        file_server.url(f"/cd/big?size={size}&rate={rate}&n={n}")
+        for n, (size, rate) in sizes.items()
+    ]
+    first, second = jobs = [queue(client, url, "curl") for url in urls]
+    partials: dict[str, str] = {}
+    for _ in range(300):
+        for job in jobs:
+            if partial := client.get(f"/api/jobs/{job['id']}").json()["stats"].get("partial"):
+                partials[job["id"]] = partial
+        if len(partials) == 2:
+            break
+        time.sleep(0.05)
+    assert len(set(partials.values())) == 2, partials
+    client.post(f"/api/jobs/{first['id']}/pause")
+    wait_job(client, first["id"], until=("paused",))
+    done = wait_job(client, second["id"], timeout=60)
+    assert done["status"] == "completed"
+    assert done["files"] == [f"127.0.0.1/{os.path.basename(partials[second['id']])}"]
+    assert (settings.download_dir / done["files"][0]).read_bytes() == make_payload("big", 600_000)
+    client.post(f"/api/jobs/{first['id']}/resume")
+    done = wait_job(client, first["id"], timeout=60)
+    assert done["status"] == "completed"
+    assert (settings.download_dir / done["files"][0]).read_bytes() == make_payload("big", 8_000_000)
+    kept = [
+        p.name for p in (settings.download_dir / "127.0.0.1").iterdir() if ".partial." in p.name
+    ]
+    assert len(kept) == 1 and kept[0].startswith(
+        os.path.basename(partials[first["id"]]) + ".partial."
+    )
 
 
 def test_waiting_jobs_find_their_titles(client, file_server):

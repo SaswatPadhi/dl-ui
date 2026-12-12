@@ -83,7 +83,9 @@ STORAGE_CHECK_INTERVAL = 30.0  # seconds between checks of a queue paused for st
 SORT_ORDER = ("running", QUEUED, PAUSED, FAILED, CANCELLED, COMPLETED)
 # What a run finds out, kept for the next (curl's): whether the server sends part of a file,
 # so that a download that can't resume starts over at once, and the file it left unfinished.
-KEPT_STATS = ("ranges", "partial")
+# What a run finds out that the next ones need: whether the server sends parts of the file,
+# the file -J left unfinished, and the name curl claimed for the job's own file.
+KEPT_STATS = ("ranges", "partial", "output")
 SPACE_INTERVAL = 5.0  # seconds between checks of the free space shown
 # A job's download, and its background work, by kind, as the running tasks window shows them
 DOWNLOAD = "download"
@@ -920,16 +922,28 @@ class JobManager:
     async def remove(self, job_id: str) -> None:
         if job_id in self.active:
             raise JobError("Cancel the job before removing it")
+        job = await self.get_job(job_id)
         self._stop_listing(job_id)
         if not await self.store.delete_job(job_id):
             raise JobError("No such job", 404)
+        await asyncio.to_thread(self._tidy, job)
         await self._forget(job_id)
 
     async def clear(self) -> list[str]:
+        jobs = {job.id: job for job in await self.list_jobs()}
         removed = await self.store.delete_finished()
         for job_id in removed:
+            if job := jobs.get(job_id):
+                await asyncio.to_thread(self._tidy, job)
             await self._forget(job_id)
         return removed
+
+    def _tidy(self, job: Job) -> None:
+        """What only a removed job's tool kept for it, and holds nothing (curl's empty file)."""
+        try:
+            self.registry.get(job.tool).removed(job.url, job.stats, self.settings.download_dir)
+        except Exception:  # a tool that's gone, a disk that isn't there: nothing to tidy
+            log.debug("tidying up after job %s failed", job.id, exc_info=True)
 
     async def sort(self) -> dict[str, int]:
         """Order the queue by SORT_ORDER, keeping the order jobs of a kind were in. Nothing
@@ -2028,6 +2042,12 @@ class JobManager:
         active.limit = self._limit(job)
         options = {**job.options, "rate_limit": format_rate(active.limit) if active.limit else ""}
         argv = downloader.build_command(job.url, options, ctx)
+        # What the plugin noted for the job's next runs (curl's own file): saved before the
+        # tool starts, so that a restart can't lose it.
+        if noted := {k: v for k, v in _kept(ctx.last).items() if state.stats.get(k) != v}:
+            state.update(**noted)
+            self._apply_state(job, active)
+            await self._save(job)
 
         async def publish() -> None:
             """Live updates, at most twice a second (saved every few seconds), also of
@@ -2084,6 +2104,7 @@ class JobManager:
                     env=self._env(ctx),
                     on_line=on_line,
                     cancel=active.cancel,
+                    started=lambda pid: setattr(state, "pid", pid),
                 )
             finally:
                 updates.cancel()

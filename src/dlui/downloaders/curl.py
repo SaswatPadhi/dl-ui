@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import time
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 from dlui.downloaders.base import (
     Downloader,
     JobState,
+    Outcome,
     RunContext,
     find_binary,
     fit_name,
@@ -62,6 +65,65 @@ def _seconds(text: str) -> int | None:
     return total
 
 
+def _open_in(pid: int, folder: Path) -> str | None:
+    """The file that process ``pid`` has open in ``folder``: "" if none, None if its open
+    files can't be seen (not Linux, or it has ended)."""
+    try:
+        fds = os.listdir(f"/proc/{pid}/fd")
+        real = os.path.realpath(folder)
+    except OSError:
+        return None
+    for fd in fds:
+        with contextlib.suppress(OSError):
+            target = os.readlink(f"/proc/{pid}/fd/{fd}")
+            if os.path.dirname(target) == real and os.path.isfile(target):
+                return os.path.join(folder, os.path.basename(target))
+    return ""
+
+
+# Extensions of two parts, kept whole when a name is numbered: "a (1).tar.gz".
+_DOUBLE = re.compile(r"\.tar\.[a-z0-9]{1,5}$", re.I)
+
+
+def _numbered(name: str, n: int) -> str:
+    """``name`` with `` (n)`` before its extension, as browsers number a name that's taken."""
+    match = _DOUBLE.search(name) or re.search(r"(?<=.)\.[^.]{1,10}$", name)
+    stem, ext = (name[: match.start()], match[0]) if match else (name, "")
+    return f"{stem} ({n}){ext}"
+
+
+def _named(own: str, name: str) -> bool:
+    """Whether ``own`` is ``name``, or ``name`` numbered (``a (2).zip`` for ``a.zip``)."""
+    return own == name or any(
+        _numbered(name, int(n[1])) == own for n in re.finditer(r" \((\d{1,3})\)", own)
+    )
+
+
+def _unlink_empty(path: Path) -> bool:
+    """Delete ``path`` if it's an empty file; whether it's gone (or wasn't there)."""
+    with contextlib.suppress(OSError):
+        if path.stat().st_size:
+            return False
+        path.unlink()
+    return not path.exists()
+
+
+def _claim(folder: Path, name: str) -> str:
+    """A name in ``folder`` that no file has yet: ``name``, else ``name (1)``, ``(2)``...
+    It's created there, empty, so that the job's file is its own from the start: another
+    job takes the next name rather than write to the same file. ``folder`` is made in the
+    download folder, which isn't (a volume that may not be mounted)."""
+    folder.mkdir(exist_ok=True)
+    for n in range(1000):
+        candidate = name if n == 0 else _numbered(name, n)
+        try:
+            with open(folder / candidate, "x"):
+                return candidate
+        except FileExistsError:
+            continue
+    raise OSError(f"no free name for {name} in {folder}")
+
+
 class Curl(Downloader):
     id = "curl"
     name = "curl"
@@ -76,7 +138,8 @@ class Curl(Downloader):
             "text",
             "",
             placeholder="auto",
-            pattern=r"(?!\.{1,2}$)[^/\\]+",
+            # Not a path, and not "-" (curl's standard output)
+            pattern=r"(?!\.{1,2}$|-$)[^/\\]+",
             help="Save as this name (lets interrupted downloads resume)",
             max_length=255,
         ),
@@ -146,8 +209,20 @@ class Curl(Downloader):
         argv += ["-D", "-", "--suppress-connect-headers"]  # whether the server can resume
         name = self.output_name(url, options)
         if name:
+            # The job's own file: a name no other file had when it first ran, kept (stats.output),
+            # so that it never writes to another's (or a file already there) as if its own.
+            # A job that wrote its file before names were kept (it knows whether its server
+            # resumes) has the name as it was.
+            own = ctx.last.get("output")
+            if not (own and _named(own, name)):  # (none yet, or another name given on a retry)
+                folder = ctx.download_dir / host_folder(url)
+                if own:
+                    _unlink_empty(folder / own)  # the old name's, if none of it came
+                legacy = "ranges" in ctx.last and not own
+                own = name if legacy else _claim(folder, name)
+                ctx.last["output"] = own  # kept for its next runs
             # Resume what's there, unless the server can't: then start over.
-            argv += ["-o", name, *(["-C", "-"] if ctx.last.get("ranges") is not False else [])]
+            argv += ["-o", own, *(["-C", "-"] if ctx.last.get("ranges") is not False else [])]
         else:
             # Starting over: what the last run left keeps its own name, so that the file gets
             # the server's again (--no-clobber would add ".1").
@@ -168,9 +243,13 @@ class Curl(Downloader):
     @staticmethod
     def _writing(state: JobState, ctx: RunContext) -> str | None:
         """The file curl is writing as -J names it (the server's name, else the link's, as
-        it is), with --no-clobber's number if any: of those, the one written to just now."""
+        it is), with --no-clobber's number if any: the one its process has open in the folder
+        (another job's of the same name may be written to at the same time); where that can't
+        be seen (no /proc), of those, the one written to just now."""
         name = state.notes.get("served") or urlsplit(ctx.url).path.rsplit("/", 1)[-1]
         folder = ctx.download_dir / host_folder(ctx.url)
+        if state.pid and (open_ := _open_in(state.pid, folder)) is not None:
+            return open_ or None
         paths = [folder / name, *(folder / f"{name}.{n}" for n in range(1, 101))] if name else []
         fresh = [(path.stat().st_mtime, path) for path in paths if path.is_file()]
         fresh = [(when, path) for when, path in fresh if time.time() - when < 5]
@@ -179,6 +258,20 @@ class Curl(Downloader):
     def resumable(self, url: str, options: dict[str, Any], stats: dict[str, Any]) -> bool | None:
         # A name the server gives can't resume (-J); one known up front, if the server can.
         return stats.get("ranges") if self.output_name(url, options) else False
+
+    def finish(self, returncode: int, state: JobState, ctx: RunContext) -> Outcome:
+        outcome = super().finish(returncode, state, ctx)
+        # The run's own file (ctx.last's, as it began): kept for its next runs, empty or
+        # not, but a download that fails for good with none of the file gives it up.
+        own = ctx.last.get("output")
+        folder = ctx.download_dir / host_folder(ctx.url)
+        if not outcome.ok and outcome.permanent and own and _unlink_empty(folder / own):
+            state.update(output=None)
+        return outcome
+
+    def removed(self, url: str, stats: dict[str, Any], download_dir: Path) -> None:
+        if own := stats.get("output"):  # the name it claimed, if none of the file came
+            _unlink_empty(download_dir / host_folder(url) / own)
 
     def parse_line(
         self, line: str, stream: str, state: JobState, ctx: RunContext
