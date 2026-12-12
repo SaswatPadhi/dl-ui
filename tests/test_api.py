@@ -1607,6 +1607,14 @@ def test_pages_load_only_dl_uis_own_files(settings, registry, prefix):
                             assert c.get(urljoin(url, ref)).status_code == 200, ref
 
 
+def test_cookie_files_added_since_are_listed(client, settings):
+    assert client.get("/api/cookies").json() == []
+    (settings.cookies_dir / "site.txt").write_text("# Netscape HTTP Cookie File\n")
+    (settings.cookies_dir / ".hidden.txt").write_text("")
+    (settings.cookies_dir / "notes.md").write_text("")
+    assert client.get("/api/cookies").json() == ["site.txt"]
+
+
 def test_request_guards(client):
     assert client.get("/api/state", headers={"host": "rebind.attacker.com"}).status_code == 421
     evil = {"origin": "http://attacker.com", "host": "nas:8080"}

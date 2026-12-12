@@ -1,6 +1,8 @@
 // The add form: URLs, tool, proxy profile, cookies and per-tool options.
 // Essentials are always visible with defaults; advanced options sit behind one
-// "More" tap. Choices are remembered in localStorage.
+// "More" tap (which says how many of them are changed). Choices are remembered in
+// localStorage, but the links' own: a tool chosen for them, a file name, a range. The next
+// links start from Auto, and those options' defaults.
 
 import { on, profile, state } from "./state.js";
 import { $, api, debounce, esc, storage, toast } from "./util.js";
@@ -9,8 +11,10 @@ const KEY = "dlui.form.v1";
 const saved = storage.get(KEY, {});
 const values = {}; // tool id -> { option key -> value }
 const expanded = new Set(saved.expanded || []);
-let selectedTool = saved.tool || "auto";
+let selectedTool = "auto"; // the links' own
 let proxyChosen = saved.proxy || null; // explicit pick; null = follow the default
+let cookiesChosen = saved.cookies || ""; // as picked, whether the list has it or not (yet)
+let agentChosen = saved.agent || "";
 // Proxy choices that spread the links over the profiles in turn.
 const TURNS = {
   "round-robin": { name: "Round robin", color: "slate", icon: "arrow-repeat" },
@@ -26,25 +30,36 @@ const isUrl = (s) => /^https?:\/\/[^\s/]+/i.test(s);
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 function remember() {
+  const options = Object.fromEntries(state.tools.map((tool) => [tool.id, Object.fromEntries(
+    tool.options.filter((spec) => !spec.per_link).map((spec) => [spec.key, values[tool.id]?.[spec.key]]))]));
   storage.set(KEY, {
-    tool: selectedTool,
     proxy: proxyChosen,
-    cookies: $("#cookies-select").value || null,
-    agent: $("#agent-select").value,
-    options: values,
+    cookies: cookiesChosen || null,
+    agent: agentChosen,
+    options: state.tools.length ? options : saved.options,
     expanded: [...expanded],
   });
 }
 
 function initValues() {
   for (const tool of state.tools) {
-    const current = values[tool.id] || saved.options?.[tool.id] || {};
+    const current = values[tool.id]; // as shown (the tools again, as the page reconnects)
+    const stored = saved.options?.[tool.id] || {}; // or as left before (the links' own: not)
     values[tool.id] = Object.fromEntries(tool.options.map((spec) => {
-      const v = current[spec.key];
+      const v = current ? current[spec.key] : spec.per_link ? undefined : stored[spec.key];
       const valid = v !== undefined && (spec.type !== "select" || spec.choices.some((c) => c.value === v));
       return [spec.key, valid ? v : spec.default];
     }));
   }
+}
+
+/** The links' own options back to their defaults, and Auto: for the next links. */
+function startOver() {
+  for (const tool of state.tools) {
+    for (const spec of tool.options) if (spec.per_link) values[tool.id][spec.key] = spec.default;
+  }
+  selectedTool = "auto";
+  renderToolPicker();
 }
 
 // --- rendering ------------------------------------------------------------------
@@ -84,17 +99,26 @@ function renderProxyBadge() {
 
 /** The tool's own user agent, the browsers, then one of them at random for each link. */
 function renderAgents() {
-  const current = $("#agent-select").value || saved.agent || "";
   const agents = [{ id: "", name: "Default user agent" }, ...state.agents];
-  $("#agent-select").innerHTML = optionGroups([agents, [{ id: "random", name: "Random user agent" }]], current);
+  $("#agent-select").innerHTML = optionGroups([agents, [{ id: "random", name: "Random user agent" }]], agentChosen);
 }
 
 function renderCookies() {
-  const current = $("#cookies-select").value || saved.cookies || "";
   $("#cookies-wrap").classList.toggle("d-none", state.cookies.length === 0);
   $("#cookies-select").innerHTML = `<option value="">No cookies</option>` + state.cookies
-    .map((c) => `<option value="${esc(c)}" ${c === current ? "selected" : ""}>${esc(c)}</option>`)
+    .map((c) => `<option value="${esc(c)}" ${c === cookiesChosen ? "selected" : ""}>${esc(c)}</option>`)
     .join("");
+}
+
+/** The cookie files there are now (added since the page loaded, say). */
+async function lookForCookies() {
+  if ($("#app-view").classList.contains("d-none")) return; // (signing in)
+  try {
+    const files = await api("/cookies");
+    if (JSON.stringify(files) === JSON.stringify(state.cookies)) return;
+    state.cookies = files;
+    renderCookies();
+  } catch { /* as they were */ }
 }
 
 const visible = (tool, spec) =>
@@ -135,9 +159,12 @@ function renderOptions() {
     const [essentials, advanced] = [false, true].map((adv) =>
       t.options.filter((o) => o.advanced === adv && visible(t, o)).map((o) => control(t, o)).join(""));
     const open = expanded.has(t.id);
+    // Folded, it says how many of them aren't as they'd be by default
+    const changed = t.options.filter((o) => o.advanced && visible(t, o) && values[t.id][o.key] !== o.default).length;
+    const marked = !open && changed ? ` <span class="badge rounded-pill text-bg-secondary" title="${plural(changed, "option")} changed">${changed}</span>` : "";
     const more = t.options.some((o) => o.advanced)
-      ? `<button type="button" class="btn btn-link btn-sm p-0 ms-auto small text-decoration-none" data-more="${esc(t.id)}">
-           ${open ? "Less" : "More"} <i class="bi bi-chevron-${open ? "up" : "down"}"></i></button>`
+      ? `<button type="button" class="btn btn-link btn-sm p-0 ms-auto small text-decoration-none" data-more="${esc(t.id)}"
+           aria-expanded="${open}">${open ? "Less" : "More"}${marked} <i class="bi bi-chevron-${open ? "up" : "down"}"></i></button>`
       : "";
     return `<div class="tool-group tool-${esc(t.id)}" data-tool="${esc(t.id)}">
       <div class="d-flex align-items-center gap-2 mb-1">
@@ -218,6 +245,7 @@ async function submit(ev, paused = false) {
     $("#urls").value = "";
     counts = {};
     invalid = 0;
+    startOver();
     renderOptions();
     remember();
   } catch (e) {
@@ -249,8 +277,17 @@ $("#proxy-select").addEventListener("change", (ev) => {
   renderProxyBadge();
   remember();
 });
-$("#cookies-select").addEventListener("change", remember);
-$("#agent-select").addEventListener("change", remember);
+$("#cookies-select").addEventListener("change", (ev) => {
+  cookiesChosen = ev.target.value;
+  remember();
+});
+$("#agent-select").addEventListener("change", (ev) => {
+  agentChosen = ev.target.value;
+  remember();
+});
+// Cookie files added since: there as the page is shown again, or the list is opened
+document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && lookForCookies());
+$("#cookies-select").addEventListener("focus", lookForCookies);
 
 $("#tool-options").addEventListener("click", (ev) => {
   const id = ev.target.closest("[data-more]")?.dataset.more;

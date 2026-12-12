@@ -96,6 +96,7 @@ class GalleryDl(Downloader):
             pattern=r"[\d\s,:\-]+",
             help="Which files to get, e.g. 1-50 or 5,10-20",
             max_length=60,
+            per_link=True,
         ),
         OptionSpec("images_only", "Skip videos", "bool", False, advanced=True),
         OptionSpec(

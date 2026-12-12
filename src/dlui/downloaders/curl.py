@@ -144,6 +144,7 @@ class Curl(Downloader):
             pattern=r"(?!\.{1,2}$|-$)[^/\\]+",
             help="Save as this name (lets interrupted downloads resume)",
             max_length=255,
+            per_link=True,
         ),
         OptionSpec(
             "rate_limit",
@@ -163,8 +164,18 @@ class Curl(Downloader):
             placeholder="https://…",
             pattern=r"https?://\S+",
             max_length=2000,
+            per_link=True,
         ),
-        OptionSpec("user_agent", "User-Agent", "text", "", advanced=True, max_length=300),
+        OptionSpec(
+            "user_agent",
+            "Custom User-Agent",
+            "text",
+            "",
+            advanced=True,
+            placeholder="instead of the browser above",
+            help="Sent instead of the browser chosen beside the proxy",
+            max_length=300,
+        ),
     )
 
     def score(self, url: str) -> int:
@@ -232,9 +243,9 @@ class Curl(Downloader):
                 os.replace(left, f"{left}.partial.{time.strftime('%Y%m%d-%H%M%S')}")
             argv += ["-O", "-J", "--no-clobber", "--remove-on-error"]
         argv += limit_rate(options["rate_limit"])
-        if options["referer"]:
+        if options.get("referer"):
             argv += ["--referer", options["referer"]]
-        if agent := options["user_agent"] or ctx.user_agent:  # the option is more specific
+        if agent := options.get("user_agent") or ctx.user_agent:  # the option is more specific
             argv += ["--user-agent", agent]
         if ctx.cookies:
             argv += ["--cookie", str(ctx.cookies)]

@@ -155,8 +155,9 @@ class Downloader:
 
 An `Item` has a key (how the tool's output and filters name it), a name, size, duration, date, the file's URL and a picture's URL where known, and the data the plugin needs to download just that item. When a job has a listing, `ctx.selection` holds the chosen items that aren't downloaded yet, and `build_command` downloads only those.
 
-`OptionSpec` is declarative: key, label, type (`bool`, `select`, `text`, `int`), default, choices, help, `advanced` and `show_if`.
-- The UI renders the option controls from `GET /api/tools`. Essential options are inline; advanced ones are behind **More**.
+`OptionSpec` is declarative: key, label, type (`bool`, `select`, `text`, `int`), default, choices, help, `advanced`, `show_if` and `per_link`.
+- The UI renders the option controls from `GET /api/tools`. Essential options are inline; advanced ones are behind **More**, which says how many of them aren't their defaults.
+- `per_link` options are the links' own (curl's file name and Referer, gallery-dl's range): the form starts them over after queueing, and doesn't remember them, as it does the others.
 - The server validates submitted options against the same specs (`Downloader.validate`).
 - A new tool is one class registered in `registry.py`, or a separate package exposing it under the `dlui.downloaders` entry-point group.
 
@@ -349,6 +350,7 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 | `GET /health` | health check (public) |
 | `GET /auth/status`, `POST /auth/login`, `POST /auth/logout` | sign-in (public) |
 | `GET/POST /auth/tokens`, `DELETE /auth/tokens/{id}` | API tokens (session only) |
+| `GET /cookies` | the cookies files there are now (the form looks again as the page is shown) |
 | `GET /state` | everything the UI needs, in one response |
 | `GET /tools` | tools, versions and option specs |
 | `POST /resolve` | `{urls}` → the tool that automatic selection would use |
@@ -386,6 +388,7 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
   - "on", the proxy picker (with the profile's colored icon: Direct, the profiles, then the round-robin choices, with lines between them), "with" and the browser picker (*Default user agent*, nine browsers, then *Random user agent*) on one line. On a phone, the pickers take a line each, "on" and "with" beside them, so that they line up.
   - A cookies picker (*No cookies*, or a file) when cookie files exist.
   - Once links are pasted, the options of the tools they go to, each with its link count and its label inside the box (*Quality* 1080p); **More** shows advanced ones. Lines that aren't links are pointed out.
+  - The proxy, cookies, browser and options are remembered per browser, as picked (a reconnect keeps them); the links' own options and a tool chosen for them start over after queueing (§5).
   - **Queue**, and **Add paused** next to it (yellow).
 - **Queue:** one list. New jobs go on top, paused ones too (several links in the order given), and jobs stay where they are, whatever happens to them, until **Sort** orders them: downloading, waiting, paused, failed, cancelled, then completed jobs, each kind in the order it was in. The server keeps the order (`position`, smallest on top), so every device shows the same.
   - The header: the title with **Sort**, **Pause All** and **Clear done** (*Pause* and *Clear* on a phone, to fit), then the counts by status, and the free space in `/downloads` with, while jobs run, their overall speed, each after an icon (a drive, ↓) rather than words, to save room (*9.6 GB (4%) free · 16.0 MB/s*): on one line, the free space on the right, wherever they fit side by side (on a phone too, when the counts are short); on two lines where they don't, as on a phone while jobs run. Back on one line only once they've fit for 2 s with no download running (at once as the queue is resized), so that nothing below jumps as one download ends and the next starts. They never wrap.

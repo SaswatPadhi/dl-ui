@@ -248,6 +248,13 @@ async def get_tools(svc: Svc) -> list[dict[str, Any]]:
     return tools_payload(svc)
 
 
+@router.get("/cookies")
+async def get_cookies(svc: Svc) -> list[str]:
+    """The cookie files to choose from (``/config/cookies/*.txt``), as they are now: the page
+    looks again as it's shown, so that files added since are there without a reload."""
+    return await asyncio.to_thread(list_cookies, svc)
+
+
 @router.post("/resolve")
 async def resolve(body: ResolveRequest, svc: Svc) -> list[dict[str, Any]]:
     """The tool that automatic selection picks for each URL (offline, no network)."""

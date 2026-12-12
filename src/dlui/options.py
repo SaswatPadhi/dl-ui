@@ -36,6 +36,9 @@ class OptionSpec:
     # Shown (and applied) only while other options have these values,
     # e.g. {"quality": ("audio",)}.
     show_if: dict[str, tuple[Any, ...]] = field(default_factory=dict)
+    # The links' own (a file name, a range): the form starts it over for the next links
+    # rather than keep it, as it keeps the other choices.
+    per_link: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         choices = [{"value": value, "label": label} for value, label in self.choices]
