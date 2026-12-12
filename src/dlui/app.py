@@ -8,6 +8,7 @@ import fcntl
 import html
 import ipaddress
 import logging
+import re
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -17,6 +18,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from dlui import __version__
@@ -105,11 +107,15 @@ class BasePath:
         await self.app(scope, receive, send)
 
 
+_PORT = re.compile(r":\d+$")  # a host's port, if it says one
+
+
 def same_origin(request: Request) -> bool:
     """True unless a browser sent an Origin from another site (CSRF guard).
 
     Behind a reverse proxy the Host header may name the upstream, so the
-    original host in X-Forwarded-Host is accepted as well.
+    original host in X-Forwarded-Host is accepted as well, and a proxy that passes the
+    host without its port (nginx's ``$host``) may say the port in X-Forwarded-Port.
     """
     origin = request.headers.get("origin")
     if origin is None:
@@ -119,7 +125,20 @@ def same_origin(request: Request) -> bool:
     forwarded = request.headers.get("x-forwarded-host")
     if forwarded:
         hosts.add(forwarded.split(",")[0].strip().lower())
+    if port := request.headers.get("x-forwarded-port", "").split(",")[0].strip():
+        hosts |= {_PORT.sub("", host) + f":{port}" for host in hosts if host}
     return origin_host in hosts
+
+
+def origin_mismatch(request: Request) -> str:
+    """What a blocked request's Origin and Host were, and how to set a reverse proxy right."""
+    origin = request.headers.get("origin", "")
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host", "")
+    return (
+        f"Cross-origin request blocked: the page is at {origin}, but the request names "
+        f"{host or 'no host'}. Behind a reverse proxy, pass on the Host header with its port "
+        "(nginx: proxy_set_header Host $http_host)."
+    )
 
 
 def create_app(settings: Settings | None = None, registry: Registry | None = None) -> FastAPI:
@@ -127,6 +146,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
     registry = registry or default_registry()
     background: set[asyncio.Task] = set()
     pages = {name: (WEB_DIR / f"{name}.html").read_text("utf-8") for name in ("index", "docs")}
+    warned: set[str] = set()  # blocked cross-origin requests, as logged
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -196,6 +216,11 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         detail = f"Couldn't use the database in {settings.config_dir}: {exc}"
         return JSONResponse({"detail": detail}, status_code=503)
 
+    # Lists of files (a channel's thousands), logs and the page's scripts, smaller: not
+    # pictures, clips, or the live updates (Starlette leaves those as they are). Inside the
+    # guard, which streams what it passes on: it sees how long an answer is.
+    app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
+
     @app.middleware("http")
     async def guard(request: Request, call_next):  # type: ignore[no-untyped-def]
         if not settings.auth_enabled and not host_allowed(
@@ -205,7 +230,11 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
                 {"detail": "Host not allowed. Add it to DLUI_ALLOWED_HOSTS."}, status_code=421
             )
         if request.method not in SAFE_METHODS and not same_origin(request):
-            return JSONResponse({"detail": "Cross-origin request blocked"}, status_code=403)
+            why = origin_mismatch(request)
+            if why not in warned:  # (once each: a page would send it again and again)
+                warned.add(why)
+                log.warning("%s", why)
+            return JSONResponse({"detail": why}, status_code=403)
 
         path = request.scope["path"].removeprefix(settings.base_path)
         if settings.auth_enabled and path.startswith(PROTECTED_PREFIXES) and path not in PUBLIC_API:

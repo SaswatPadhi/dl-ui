@@ -182,6 +182,21 @@ def test_cross_site_requests_are_blocked(anon):
     assert anon.post("/api/queue/pause", headers=proxied).status_code == 200
 
 
+def test_a_proxy_that_drops_the_port_says_why(anon):
+    """nginx's $host drops the port: the page's Origin has it. Turned down, the answer says
+    what didn't match and how to set the proxy right; a proxy that says the port is fine."""
+    sign_in(anon)
+    dropped = {"Origin": "https://nas.lan:8443", "Host": "nas.lan"}
+    res = anon.post("/api/queue/pause", headers=dropped)
+    assert res.status_code == 403
+    why = res.json()["detail"]
+    assert "https://nas.lan:8443" in why and "nas.lan." in why and "$http_host" in why
+    told = {**dropped, "X-Forwarded-Port": "8443"}
+    assert anon.post("/api/queue/pause", headers=told).status_code == 200
+    evil = {"Origin": "https://evil.example:8443", "Host": "nas.lan", "X-Forwarded-Port": "8443"}
+    assert anon.post("/api/queue/pause", headers=evil).status_code == 403
+
+
 def test_auth_none_keeps_everything_open(settings, registry):
     with TestClient(create_app(settings, registry)) as client:
         assert client.get("/api/state").status_code == 200

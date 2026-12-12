@@ -23,7 +23,7 @@ curl -H "Authorization: Bearer $DLUI_TOKEN" https://example.com/dl-ui/api/jobs
 - **Paths** are under dl-ui's base path, if it has one (`DLUI_BASE_PATH`): `https://example.com/dl-ui/api/…`.
 - **Tokens** can do anything but manage tokens and sign-ins, which takes signing in to the web UI, so a leaked token can't make more, or sign you out. Revoke one in Settings.
 - **With `DLUI_AUTH=none`**, no token is needed.
-- **Other sites** can't use your session: a request a browser sends from another site is refused.
+- **Other sites** can't use your session: a request a browser sends from another site is refused, and the answer says which host it named (behind a reverse proxy that drops the port, see the README).
 - **A new password** signs everyone out as dl-ui starts.
 
 | Endpoint | What it does |

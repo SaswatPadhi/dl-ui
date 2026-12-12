@@ -116,11 +116,13 @@ example.com {
 ```nginx
 location /dl-ui/ {
     proxy_pass http://dl-ui:8080;
-    proxy_set_header Host $host;
+    proxy_set_header Host $http_host;   # with its port: $host drops it
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
 }
 ```
+
+On a port of its own (`https://example.com:8443`), the Host header must keep the port, or the browser's requests look like another site's, and sign-in is refused (the answer says which host it saw). `X-Forwarded-Host`, or `X-Forwarded-Port`, does as well.
 
 **Traefik**
 

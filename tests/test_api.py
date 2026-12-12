@@ -1661,6 +1661,17 @@ def test_cookie_files_added_since_are_listed(client, settings):
     assert client.get("/api/cookies").json() == ["site.txt"]
 
 
+def test_long_answers_are_compressed(client):
+    """Long lists (a channel's files), logs and the page's scripts go compressed; short
+    answers don't bother."""
+    gzip = {"Accept-Encoding": "gzip"}
+    assert client.get("/js/files.js", headers=gzip).headers["content-encoding"] == "gzip"
+    urls = [f"https://a.b/{n}" for n in range(20)]
+    client.post("/api/jobs", json={"urls": urls, "tool": "dummy", "paused": True})
+    assert client.get("/api/jobs", headers=gzip).headers["content-encoding"] == "gzip"
+    assert "content-encoding" not in client.get("/api/health", headers=gzip).headers
+
+
 def test_request_guards(client):
     assert client.get("/api/state", headers={"host": "rebind.attacker.com"}).status_code == 421
     evil = {"origin": "http://attacker.com", "host": "nas:8080"}
