@@ -153,7 +153,7 @@ A task's `began` is `null` while it waits its turn, and `waiting` counts those y
 
 ## Live updates
 
-`GET /api/events` is a stream of Server-Sent Events: `state` first (as `GET /api/state` answers), then `job` (a job, changed), `job_removed` (`{"id"}`), `order` (`{"positions"}`, after sorting), `queue` (paused or not, downloads running, free space) and `proxies` (as `GET /api/proxies` answers).
+`GET /api/events` is a stream of Server-Sent Events: `state` first (as `GET /api/state` answers), then `job` (a job, changed), `job_removed` (`{"id"}`), `order` (`{"positions"}`, after sorting), `queue` (paused or not and why, downloads running, free space, and `anonymous_volumes`: dl-ui's folders that Docker made as nothing was mounted there) and `proxies` (as `GET /api/proxies` answers). It ends as dl-ui stops; browsers connect again by themselves.
 
 ## Errors
 

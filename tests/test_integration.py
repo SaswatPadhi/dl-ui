@@ -857,6 +857,51 @@ def test_crash_mid_download_resumes(settings, file_server):
     assert any(r and r != "bytes=0-" for r in ranges), "the second run should resume"
 
 
+def test_the_server_stops_at_once_with_pages_open(settings):
+    """A page's live updates don't hold up stopping (as `docker stop` does): the stream
+    ends as stopping begins, with nothing cut off. Reading requests that went well stay out
+    of the access log; the others are in it."""
+    port = free_port()
+    env = {k: v for k, v in os.environ.items() if k.lower() not in proxies.PROXY_ENV_VARS}
+    env |= {
+        "DLUI_CONFIG_DIR": str(settings.config_dir),
+        "DLUI_DOWNLOAD_DIR": str(settings.download_dir),
+        "DLUI_AUTH": "none",
+        "DLUI_HOST": "127.0.0.1",
+        "DLUI_PORT": str(port),
+    }
+    base = f"http://127.0.0.1:{port}/api"
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "dlui"],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,  # (the access log is on stdout)
+        text=True,
+    )
+    try:
+        for _ in range(150):
+            with contextlib.suppress(httpx2.TransportError):
+                if httpx2.get(f"{base}/health").status_code == 200:
+                    break
+            time.sleep(0.1)
+        httpx2.post(f"{base}/queue/pause")
+        with httpx2.stream("GET", f"{base}/events", timeout=10) as stream:
+            lines = stream.iter_lines()
+            assert next(lines) == "event: state"
+            proc.send_signal(signal.SIGTERM)
+            began = time.monotonic()
+            rest = list(lines)  # until the stream ends
+        assert time.monotonic() - began < 2, rest
+        proc.wait(10)
+        assert time.monotonic() - began < 4
+    finally:
+        proc.kill()
+        out = proc.stdout.read()
+    assert "Traceback" not in out and "timeout graceful shutdown" not in out, out
+    assert '"POST /api/queue/pause' in out
+    assert "GET /api/health" not in out and "GET /api/events" not in out, out
+
+
 def free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))

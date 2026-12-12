@@ -23,6 +23,7 @@ from dlui import __version__
 from dlui.agents import AGENTS
 from dlui.auth import SESSION_COOKIE
 from dlui.downloaders import AUTO, Downloader
+from dlui.events import CLOSED
 from dlui.previews import AT, preview_id
 from dlui.proxies import (
     COLORS,
@@ -286,9 +287,13 @@ async def events(svc: Svc) -> AsyncIterable[ServerSentEvent]:
     """Live updates. The first event is a full snapshot ("state")."""
     queue = svc.bus.subscribe()
     try:
+        if svc.bus.closed:  # shutting down
+            return
         yield ServerSentEvent(event="state", data=await state_payload(svc), retry=3000)
         while True:
             name, data = await queue.get()
+            if name == CLOSED:
+                return
             if name == "resync":  # this client fell behind
                 name, data = "state", await state_payload(svc)
             yield ServerSentEvent(event=name, data=data)

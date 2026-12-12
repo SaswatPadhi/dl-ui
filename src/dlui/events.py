@@ -6,12 +6,14 @@ import asyncio
 from typing import Any
 
 Event = tuple[str, Any]
+CLOSED = "closed"  # the last event a subscriber gets: dl-ui is shutting down
 
 
 class EventBus:
     def __init__(self, queue_size: int = 1000) -> None:
         self._subscribers: set[asyncio.Queue[Event]] = set()
         self._queue_size = queue_size
+        self.closed = False
 
     def subscribe(self) -> asyncio.Queue[Event]:
         queue: asyncio.Queue[Event] = asyncio.Queue(maxsize=self._queue_size)
@@ -20,6 +22,12 @@ class EventBus:
 
     def unsubscribe(self, queue: asyncio.Queue[Event]) -> None:
         self._subscribers.discard(queue)
+
+    def close(self) -> None:
+        """End every subscriber's stream, and any later one's at once: open streams would
+        keep the server from shutting down until its timeout."""
+        self.closed = True
+        self.publish(CLOSED, {})
 
     def publish(self, event: str, data: Any) -> None:
         for queue in list(self._subscribers):

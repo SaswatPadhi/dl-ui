@@ -19,6 +19,7 @@ services:
   dl-ui:
     image: ghcr.io/saswatpadhi/dl-ui:latest
     restart: unless-stopped
+    stop_grace_period: 30s      # downloads stop cleanly, to resume
     ports:
       - "8080:8080"
     environment:
@@ -76,7 +77,7 @@ Start it with `docker compose up -d`, open `http://<host>:8080`, and sign in as 
 | `DLUI_REFRESH_HOURS` | `6` | How often a listed job's files are listed again, after everything else: its link may have more by now (a channel, a gallery). A finished job that has nothing new is listed again half as often each time, down to once a week. `0` turns it off. |
 | `DLUI_MIN_FREE_GB` | `2` | Pause the queue when free space in `/downloads` drops below this (or below 50 MB in `/config`). It resumes by itself once there's room. |
 | `DLUI_PROXY_TEST_URL` | [GeoJS] | Fetched through a profile by **Test**. Any URL works; the exit IP and location are then looked up with GeoJS. |
-| `DLUI_LOG_LEVEL` | `info` | How much the server's log (`docker compose logs`) says. At `info` it says what each job is doing in the background: listing its files, finding their sizes, and fetching pictures and previews. A job's own log (on its card) has the tools' output. |
+| `DLUI_LOG_LEVEL` | `info` | How much the server's log (`docker compose logs`) says. At `info` it says what each job is doing in the background: listing its files, finding their sizes, and fetching pictures and previews, and each request that changes something; at `debug`, every request. A job's own log (on its card) has the tools' output. |
 | `DOCKER_UID` / `DOCKER_GID` | `12345` / `23456` | User and group that run dl-ui and own its files (see [padhihomelab/alpine-base]). |
 | `UMASK` | `022` | Permissions of new files. |
 | `TZ` | `UTC` | Time zone. |

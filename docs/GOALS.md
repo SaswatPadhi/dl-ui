@@ -217,6 +217,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Videos whose server can't send a part have no clips, for good, rather than being tried at each hover
 - [x] Waiting jobs say where they are in line; any can start next (**Retry now** too, rather than going to the back)
 - [x] Restarts and crashes aren't failed tries; podcast feeds (`.xml`) go to yt-dlp; subtitles take a site's automatic ones where there are no others; yt-dlp's speed limit takes `5m`
+- [x] Stopping (`docker stop`) with pages open is quick and quiet: their live updates end as stopping begins; requests that only read and went well stay out of the access log
 - [x] An unmounted `/downloads` isn't made in the container: the queue waits for it, saying so; one Docker made as an anonymous volume (as `/config`) is warned about, in a banner and the server log
 - [x] Finished jobs with nothing new are listed again less often (each time half as often, down to once a week)
 - [x] Hundreds of links added to a long queue show at once (the queue is drawn once a frame, not once a job), and downloads' bars slide without laying out every card again; a file picker of thousands of files lays out only those in view, and finds downloaded ones by listing their folders (where many are in one)
