@@ -321,3 +321,11 @@ details[open] > summary .chev { transform: rotate(90deg); }
   --bs-btn-focus-shadow-rgb: var(--bs-danger-rgb); --bs-btn-disabled-color: var(--bs-secondary-color); --bs-btn-disabled-border-color: transparent; }
 .task-item > .task-stop { top: .1875rem; }
 .task-node.stopping > details, .task-node.stopping > .task-row { opacity: .45; }
+
+/* A question (ask.js), over everything: as a dialog's own card, its buttons at its end. */
+dialog.ask { width: min(26rem, calc(100vw - 2rem)); padding: 0; border: 0; border-radius: var(--bs-border-radius-lg); color: var(--bs-body-color); background: var(--bs-body-bg); box-shadow: var(--bs-box-shadow-lg); }
+dialog.ask::backdrop { background: rgba(0, 0, 0, .5); }
+dialog.ask form { padding: 1.25rem; }
+dialog.ask p { margin: 0 0 1.25rem; overflow-wrap: anywhere; }
+dialog.ask .buttons { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; }
+[data-bs-theme="dark"] dialog.ask { background: var(--bs-tertiary-bg); }

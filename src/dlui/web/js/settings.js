@@ -1,6 +1,7 @@
 // Settings modal: the server log and running tasks (windows of their own), proxy profiles (add,
 // edit, delete, default, downloads at once, test), API tokens and installed tool versions.
 
+import { ask } from "./ask.js";
 import { openOver } from "./back.js";
 import { openServerLog } from "./serverlog.js";
 import { atOnce, on, proxyBadge, state } from "./state.js";
@@ -141,7 +142,7 @@ $("#proxy-list").addEventListener("click", async (ev) => {
     $("#proxy-add").open = true;
     $("#proxy-name").focus();
   } else if (btn.dataset.act === "delete") {
-    if (!confirm(`Delete the proxy profile “${profile.name}”?`)) return;
+    if (!await ask(`Delete the proxy profile “${profile.name}”?`, { ok: "Delete", danger: true })) return;
     try {
       await api(`/proxies/${id}`, { method: "DELETE" });
       if (editing === id) resetForm(true);
@@ -261,7 +262,7 @@ $("#token-list").addEventListener("click", async (ev) => {
   if (!btn) return;
   const row = btn.closest("[data-token]");
   const name = row.querySelector(".fw-medium").textContent;
-  if (!confirm(`Revoke the API token “${name}”? Scripts using it will stop working.`)) return;
+  if (!await ask(`Revoke the API token “${name}”? Scripts using it will stop working.`, { ok: "Revoke", danger: true })) return;
   try {
     await api(`/auth/tokens/${row.dataset.token}`, { method: "DELETE" });
     await loadTokens();

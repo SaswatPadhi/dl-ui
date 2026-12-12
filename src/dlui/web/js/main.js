@@ -1,5 +1,6 @@
 // Entry point: sign-in, live state over Server-Sent Events, and the theme.
 
+import { dismissAll } from "./ask.js";
 import "./back.js";
 import "./form.js";
 import "./navbar.js";
@@ -82,8 +83,9 @@ function showApp() {
 
 function showLogin(message = "") {
   disconnect();
+  $("#app-view").classList.add("d-none"); // first: dialogs closing see it's gone (nothing to ask)
+  dismissAll();
   document.querySelectorAll(".modal.show").forEach((el) => bootstrap.Modal.getInstance(el)?.hide());
-  $("#app-view").classList.add("d-none");
   $("#login-view").classList.remove("d-none");
   const error = $("#login-error");
   error.textContent = message;

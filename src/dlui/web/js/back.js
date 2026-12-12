@@ -4,15 +4,17 @@
 // place (Settings' server log and running tasks) has one more, so that back closes one at a time:
 // the window, then the other, as it comes back. Entries are made only as a dialog is tapped open:
 // should dl-ui make one after a back, with no tap since (as Settings comes back, say), Chrome's
-// back button would skip past dl-ui, and leave it.
+// back button would skip past dl-ui, and leave it. A question (ask.js) has one too when it's tapped
+// open: back answers it, no, and closes nothing else.
 
 import { $ } from "./util.js";
 
 const dialogs = new Map(); // those open (true) or opening (false)
 const over = new Set(); // windows open in another's place
+const asks = new Set(); // questions open (ask.js)
 let unwinding = false; // a step back of dl-ui's own, after a dialog closed otherwise
 const depth = () => history.state?.dialog || 0; // dl-ui's entries, up to this one
-const needed = () => (dialogs.size ? 1 : 0) + (over.size ? 1 : 0); // for the dialogs open
+const needed = () => (dialogs.size ? 1 : 0) + (over.size ? 1 : 0) + (asks.size ? 1 : 0); // for those open
 
 /** Back to the entries the dialogs open need (one step of dl-ui's own at a time). */
 function unwind() {
@@ -38,12 +40,29 @@ window.addEventListener("popstate", () => {
     if (dialogs.size && !depth()) history.pushState({ dialog: 1 }, ""); // one opened meanwhile
     return unwind(); // (one closed meanwhile)
   }
+  if (asks.size) { // a question: back answers it, no
+    for (const el of asks) el.close();
+    asks.clear();
+    if (depth() < needed()) history.pushState({ dialog: depth() + 1 }, ""); // (it had none: the dialog under it keeps its own)
+    return;
+  }
   for (const [el, open] of dialogs) {
     const hide = () => bootstrap.Modal.getInstance(el)?.hide();
     if (open) hide();
     else el.addEventListener("shown.bs.modal", hide, { once: true }); // once it's open
   }
 });
+
+/** A question opens: an entry of its own if it was tapped open (else back would leave dl-ui); as it's
+ * answered otherwise, the entry goes. */
+export function asking(el) {
+  asks.add(el);
+  if (depth() < needed() && navigator.userActivation?.isActive) history.pushState({ dialog: depth() + 1 }, "");
+  el.addEventListener("close", () => {
+    asks.delete(el);
+    unwind();
+  }, { once: true });
+}
 
 /** Open a window in the place of the dialog ``under``: ``open()`` shows it, and returns its
  * element. Its entry is made now, as it's tapped open; as it closes, by back too, ``under`` comes

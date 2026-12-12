@@ -1,5 +1,6 @@
 // The job list: one card per job, kept in sync with SSE events. No pagination.
 
+import { ask } from "./ask.js";
 import { openFiles } from "./files.js";
 import { openLog } from "./log.js";
 import { ACTIVE, jobTitle, on, profile, proxyBadge, sortedJobs, state, toolBadge } from "./state.js";
@@ -331,7 +332,13 @@ $("#pause-btn").addEventListener("click", () => {
   api(state.queue.paused ? "/queue/resume" : "/queue/pause", { method: "POST" }).catch((e) => toast(e.message));
 });
 
-$("#clear-btn").addEventListener("click", () => {
+$("#clear-btn").addEventListener("click", async () => {
+  const n = { completed: 0, cancelled: 0 };
+  for (const job of state.jobs.values()) if (job.status in n) n[job.status] += 1;
+  const all = n.completed + n.cancelled;
+  const which = Object.entries(n).filter(([, k]) => k).map(([status, k]) => `${k} ${status}`).join(" and ");
+  if (!all || !await ask(`Remove ${which} job${all === 1 ? "" : "s"} from the list? ${all === 1 ? "Its files stay" : "Their files stay"}.`,
+    { ok: "Remove", danger: true })) return;
   api("/jobs/clear", { method: "POST" }).catch((e) => toast(e.message));
 });
 
