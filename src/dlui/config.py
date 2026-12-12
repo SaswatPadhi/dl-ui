@@ -13,6 +13,7 @@ from dlui.proxies import GEO_URL
 
 # Reverse proxies on these networks may set X-Forwarded-For/-Proto.
 PRIVATE_NETWORKS = "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
+MOUNTED_DOWNLOADS = Path("/downloads")  # the container's: a volume, never made by dl-ui
 
 
 class ConfigError(RuntimeError):
@@ -27,7 +28,7 @@ class Settings(BaseSettings):
     # URL prefix when served under a subpath by a reverse proxy, e.g. "/dl-ui".
     base_path: str = ""
     config_dir: Path = Path("/config")
-    download_dir: Path = Path("/downloads")
+    download_dir: Path = MOUNTED_DOWNLOADS
 
     # Authentication. "password" (default) requires signing in to the UI, and
     # a session cookie or an API token for the API. "none" disables it, e.g.
@@ -109,15 +110,19 @@ class Settings(BaseSettings):
         )
 
     def ensure_dirs(self) -> None:
+        """dl-ui's folders, and the download folder unless it's the container's /downloads:
+        a volume to mount, so that a missing one shows (the queue waits for it) rather than
+        downloads filling the container, to be lost with it."""
         for path in (
             self.config_dir,
             self.logs_dir,
             self.jobs_dir,
             self.cookies_dir,
             self.archive_dir,
-            self.download_dir,
         ):
             path.mkdir(parents=True, exist_ok=True)
+        if self.download_dir != MOUNTED_DOWNLOADS:
+            self.download_dir.mkdir(parents=True, exist_ok=True)
 
 
 @lru_cache

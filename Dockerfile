@@ -89,6 +89,8 @@ LABEL org.opencontainers.image.title="dl-ui" \
 
 
 EXPOSE 8080
+# Both are folders of yours to mount. Without one, Docker makes an anonymous volume there,
+# which dl-ui warns about (it's easily lost).
 VOLUME [ "/config", "/downloads" ]
 
 

@@ -37,7 +37,7 @@ from dlui.proxies import (
     scrubbed_env,
     submitted_url,
 )
-from dlui.queue import _overall, refresh_every
+from dlui.queue import _overall, anonymous_volume, refresh_every
 from dlui.rates import format_rate, parse_rate
 from dlui.store import Job, Store
 from tests.support.servers import video
@@ -1503,6 +1503,33 @@ def test_listing_titles(tmp_path):
 )
 def test_permanent_errors(downloader, error, permanent):
     assert downloader.is_permanent(error) is permanent
+
+
+def test_anonymous_volumes_told_apart(tmp_path, monkeypatch):
+    """Docker's (or Podman's) anonymous volumes, by their source: 64 hex digits, not a name."""
+    hexid = "3f" * 32
+    info = tmp_path / "mountinfo"
+    monkeypatch.setattr(queue, "MOUNTINFO", info)
+    info.write_text(
+        "22 1 0:21 / / rw,relatime - overlay overlay rw\n"
+        f"40 22 8:1 /var/lib/docker/volumes/{hexid}/_data /downloads rw - ext4 /dev/sda1 rw\n"
+        "41 22 8:1 /var/lib/docker/volumes/dlui_config/_data /dlui-test-config rw - ext4 x rw\n"
+        "42 22 8:1 /home/me/My\\040Files /dlui-test-media rw - ext4 /dev/sda1 rw\n"
+        f"43 42 8:17 /volumes/{hexid}/_data /dlui-test-media/a\\040b rw - ext4 /dev/sdb1 rw\n"
+    )
+    anonymous = f"/var/lib/docker/volumes/{hexid}/_data"
+    assert anonymous_volume(Path("/downloads")) == ("/downloads", anonymous)
+    assert anonymous_volume(Path("/downloads/youtube/x")) == ("/downloads", anonymous)
+    assert anonymous_volume(Path("/dlui-test-config")) is None  # a named volume
+    assert anonymous_volume(Path("/dlui-test-media/c")) is None  # a folder of yours
+    deeper = anonymous_volume(Path("/dlui-test-media/a b/c"))  # a mount in a mount
+    assert deeper == ("/dlui-test-media/a b", f"/volumes/{hexid}/_data")
+    assert anonymous_volume(Path("/dlui-test-elsewhere")) is None  # the container's own
+    with info.open("a") as f:  # a folder mounted over it: the last at one place is on top
+        f.write("44 22 8:1 /srv/dl /downloads rw - ext4 /dev/sda1 rw\n")
+    assert anonymous_volume(Path("/downloads")) is None
+    monkeypatch.setattr(queue, "MOUNTINFO", tmp_path / "none")  # not Linux
+    assert anonymous_volume(Path("/downloads")) is None
 
 
 def test_files_found_a_folder_at_a_time(tmp_path, monkeypatch):

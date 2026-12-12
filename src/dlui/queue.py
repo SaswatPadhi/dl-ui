@@ -9,6 +9,7 @@ import itertools
 import json
 import logging
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -78,6 +79,10 @@ SOURCE_TTL = 3600.0  # seconds a video's source is used for its clips (sites' li
 FINISHED = (COMPLETED, FAILED, CANCELLED)
 MIN_CONFIG_FREE = 50 * 1024**2  # bytes free in /config (database, logs) to start jobs
 MAX_ACTIVE = 2  # downloads at once, unless set otherwise
+# Where Docker (or Podman) keeps an anonymous volume: one it made for the image's VOLUME, as
+# nothing was mounted there. The name is 64 hex digits; a named volume's is its name.
+ANONYMOUS_VOLUME = re.compile(r"/volumes/[0-9a-f]{64}/_data$")
+MOUNTINFO = Path("/proc/self/mountinfo")
 STORAGE_CHECK_INTERVAL = 30.0  # seconds between checks of a queue paused for storage
 # Sorting the queue: downloading jobs first, then waiting, paused, failed, cancelled, completed
 SORT_ORDER = ("running", QUEUED, PAUSED, FAILED, CANCELLED, COMPLETED)
@@ -217,6 +222,34 @@ def _command(argv: list[str]) -> str:
     return redact(shlex.join(arg.replace("\n", "\\n") for arg in argv))
 
 
+def _unescaped(field: str) -> str:
+    """A path from /proc/self/mountinfo, whose spaces and such are octal escapes (``\\040``)."""
+    return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), field)
+
+
+def anonymous_volume(path: Path) -> tuple[str, str] | None:
+    """Where ``path``'s mount is, and its source, if it's an anonymous volume (Docker's or
+    Podman's); else None, also where that can't be told (not Linux, say)."""
+    try:
+        lines = MOUNTINFO.read_text(errors="replace").splitlines()
+        target = path.resolve()
+    except (OSError, RuntimeError):
+        return None
+    found = None  # the deepest mount that holds it; of those at one place, the last (on top)
+    for line in lines:
+        fields = line.split()
+        if len(fields) < 5:
+            continue
+        point = Path(_unescaped(fields[4]))
+        if (point == target or point in target.parents) and (
+            found is None or len(point.parts) >= len(found[0].parts)
+        ):
+            found = point, _unescaped(fields[3])
+    if found and ANONYMOUS_VOLUME.search(found[1]):
+        return str(found[0]), found[1]
+    return None
+
+
 def _empty(folder: Path) -> bool:
     """Whether a folder has nothing in it, or isn't there."""
     try:
@@ -331,6 +364,7 @@ class JobManager:
         self.active: dict[str, _Active] = {}
         self.paused = False
         self.pause_reason: str | None = None
+        self.anonymous_volumes: list[str] = []  # where Docker made them: /downloads, say
         self.max_active = MAX_ACTIVE  # downloads at once
         self.profile_max_active: dict[str, int] = {}  # and per proxy profile, where set
         self.speed_limit: int | None = None  # bytes/s for downloads without a limit of their own
@@ -400,6 +434,7 @@ class JobManager:
             await self.store.get_setting("profile_max_active") or "{}"
         )
         self.speed_limit = parse_rate(await self.store.get_setting("speed_limit"))
+        self.anonymous_volumes = await asyncio.to_thread(self._anonymous_volumes)
         await self.relay.start()
         self._dispatcher = asyncio.create_task(self._dispatch(), name="dlui-dispatcher")
         self._space = asyncio.create_task(self._report_space())
@@ -447,16 +482,31 @@ class JobManager:
             "free": free,  # bytes free in /downloads
             "total": total,
             "speed_limit": self.speed_limit,  # bytes/s, each download without a limit of its own
+            "anonymous_volumes": self.anonymous_volumes,  # e.g. ["/downloads"]: nothing mounted
         }
 
     async def _report_space(self) -> None:
-        """Publish the queue's state when the free space changes, as downloads fill it."""
+        """Publish the queue's state when the free space changes, as downloads fill it; and
+        pause the queue, downloads under way too, as soon as there's too little."""
         free = None
         while True:
             if (state := self.queue_state())["free"] != free:
                 free = state["free"]
                 self.bus.publish("queue", state)
+            if not self.paused and (problem := await asyncio.to_thread(self._storage_problem)):
+                await self._hold_for_storage(problem)
             await asyncio.sleep(SPACE_INTERVAL)
+
+    async def _hold_for_storage(self, problem: str) -> None:
+        """Pause the queue for a storage problem: downloads under way go back in line with
+        what they have, as with Pause All, to carry on once it's solved (the queue then
+        resumes by itself)."""
+        if self.active:
+            log.warning("paused %d download(s): %s", len(self.active), problem)
+        await self.pause_queue(problem)
+        for active in self.active.values():
+            active.held = True
+            active.cancel.set()
 
     async def set_speed_limit(self, rate: int | None) -> None:
         """Set the speed limit of each download without a limit of its own. Moved from one
@@ -1107,6 +1157,23 @@ class JobManager:
 
     # --- workers ---------------------------------------------------------------
 
+    def _anonymous_volumes(self) -> list[str]:
+        """The folders of dl-ui's (/config, /downloads) that are on anonymous volumes, by
+        where they're mounted: Docker made them as nothing was mounted there, so they're
+        hard to find and easy to lose (``docker volume prune`` deletes them once the
+        container is gone, and ``docker run`` gives a new container new ones)."""
+        found = {}
+        for path in (self.settings.config_dir, self.settings.download_dir):
+            if (mount := anonymous_volume(path)) and mount[0] not in found:
+                found[mount[0]] = mount[1]
+                log.warning(
+                    "%s is on an anonymous volume (%s), as nothing is mounted there: mount "
+                    "a folder of yours (or a named volume) there to keep what's in it",
+                    mount[0],
+                    mount[1],
+                )
+        return sorted(found)
+
     def _storage_problem(self) -> str | None:
         """Why downloads can't start right now (or None if they can). The queue
         pauses for it, and resumes by itself once it's solved."""
@@ -1139,7 +1206,7 @@ class JobManager:
                 elif self.paused:
                     await self._resumed.wait()
                 elif problem := self._storage_problem():
-                    await self.pause_queue(problem)
+                    await self._hold_for_storage(problem)
                 elif job := await self._next_job():
                     if self._stopping:  # shutdown began while claiming: put it back
                         job.status, job.started_at = QUEUED, None
@@ -1286,8 +1353,8 @@ class JobManager:
             if not active.quiet:
                 self._list(job)
         elif active.user_cancelled or active.held or self._stopping:
-            # Jobs held by Pause All run again once the queue resumes, and jobs
-            # interrupted by a shutdown on the next start.
+            # Jobs held by Pause All (or for storage) run again once the queue resumes, and
+            # jobs interrupted by a shutdown on the next start.
             job.status = CANCELLED if active.user_cancelled else QUEUED
             if job.status == QUEUED:
                 job.attempts = max(job.attempts - 1, 0)  # not a failed try

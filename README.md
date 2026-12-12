@@ -85,7 +85,7 @@ How many downloads run at once (2 to begin with) and the speed limit are set at 
 
 **Volumes**
 
-- `/downloads` is one shared tree:
+- `/downloads` is one shared tree, a folder of yours to mount. Without one, Docker makes a hidden (anonymous) volume there, which `docker volume prune` deletes once the container is gone: dl-ui shows a warning over the queue until you mount one (as for `/config`).
   - gallery-dl keeps its own layout, e.g. `twitter/<user>/…`.
   - yt-dlp saves to `<site>/<uploader>/<title> [<id>].<ext>`.
   - curl saves to `<host>/<file>`, or `<file> (1)` and so on if that's taken (a file of the same name from another link); never outside it.

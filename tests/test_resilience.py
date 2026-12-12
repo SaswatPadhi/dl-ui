@@ -317,6 +317,23 @@ def test_storage_trouble_pauses_and_resumes_the_queue(settings, registry, monkey
         assert client.get(f"/api/jobs/{later['id']}").json()["status"] == "queued"
 
 
+def test_storage_trouble_holds_downloads_under_way(settings, registry, monkeypatch):
+    """Running out of room mid-download, the queue pauses with what they have, as Pause All
+    does (not a failed try), and they carry on once there's room again."""
+    monkeypatch.setattr(queue, "STORAGE_CHECK_INTERVAL", 0.2)
+    monkeypatch.setattr(queue, "SPACE_INTERVAL", 0.1)
+    with TestClient(create_app(settings, registry)) as client:
+        job = add(client, "dummy", options={"steps": "100", "delay": "0.05"})
+        wait_job(client, job["id"], until=("running",))
+        monkeypatch.setattr(queue, "MIN_CONFIG_FREE", 2**62)  # no disk has that much
+        assert "Less than 50 MB free" in paused(client)["reason"]
+        held = wait_job(client, job["id"], until=("queued",))
+        assert (held["attempts"], held["error"]) == (0, None)
+        monkeypatch.setattr(queue, "MIN_CONFIG_FREE", 0)
+        assert wait_job(client, job["id"], timeout=20)["status"] == "completed"
+        assert client.get("/api/state").json()["queue"]["paused"] is False
+
+
 def test_missing_downloads_folder(settings, registry):
     settings.ensure_dirs()
     with TestClient(create_app(settings, registry)) as c:
@@ -325,6 +342,39 @@ def test_missing_downloads_folder(settings, registry):
         assert (
             paused(c)["reason"] == f"{settings.download_dir} doesn't exist. Is its volume mounted?"
         )
+
+
+def test_an_unmounted_downloads_volume_is_never_made(settings, registry, monkeypatch):
+    """The container's /downloads isn't made when it's missing (a volume not mounted): the
+    queue waits for it, saying so, rather than download into the container."""
+    monkeypatch.setattr("dlui.config.MOUNTED_DOWNLOADS", settings.download_dir)
+    monkeypatch.setattr(queue, "STORAGE_CHECK_INTERVAL", 0.2)
+    with TestClient(create_app(settings, registry)) as c:
+        job = add(c, "dummy")
+        assert paused(c)["reason"].endswith("doesn't exist. Is its volume mounted?")
+        assert not settings.download_dir.exists()
+        settings.download_dir.mkdir()  # mounted
+        assert wait_job(c, job["id"])["status"] == "completed"
+
+
+def test_a_hidden_volume_is_warned_about(settings, registry, monkeypatch, tmp_path):
+    """A folder of dl-ui's on an anonymous volume (Docker made it for the image's VOLUME, as
+    nothing was mounted there) is easily lost: the queue's state says so, as does the log."""
+    volume = "/var/lib/docker/volumes/" + "3f" * 32 + "/_data"
+    info = tmp_path / "mountinfo"
+    info.write_text(
+        "22 1 0:21 / / rw - overlay overlay rw\n"
+        f"40 22 8:1 {volume} {settings.download_dir} rw - ext4 /dev/sda1 rw\n"
+    )
+    monkeypatch.setattr(queue, "MOUNTINFO", info)
+    with TestClient(create_app(settings, registry)) as c:
+        state = c.get("/api/state").json()["queue"]
+        assert state["anonymous_volumes"] == [str(settings.download_dir)]
+        lines = c.get("/api/logs", params={"level": "WARNING", "text": "anonymous"}).json()
+        assert volume in lines["lines"][0]["message"]
+    info.write_text("22 1 0:21 / / rw - overlay overlay rw\n")  # mounted since
+    with TestClient(create_app(settings, registry)) as c:
+        assert c.get("/api/state").json()["queue"]["anonymous_volumes"] == []
 
 
 def test_one_job_per_link_and_tool_at_a_time(client):

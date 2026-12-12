@@ -10,6 +10,7 @@
 
 /* Dialogs' header buttons keep their size and place beside a long title, which is cut short instead */
 .modal-header .btn-close { flex-shrink: 0; }
+#volume-banner .btn-close { padding: .75rem 1rem; } /* on its first line, as the alert is py-2 */
 
 .login-view { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 1rem; }
 .login-card { width: 100%; max-width: 22rem; }

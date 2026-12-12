@@ -7,7 +7,7 @@ import { ask } from "./ask.js";
 import { openFiles } from "./files.js";
 import { openLog } from "./log.js";
 import { ACTIVE, jobTitle, on, profile, proxyBadge, sortedJobs, state, toolBadge } from "./state.js";
-import { $, api, bytes, clock, copyLink, duration, esc, parseSpeed, speed, toast } from "./util.js";
+import { $, api, bytes, clock, copyLink, duration, esc, parseSpeed, speed, storage, toast } from "./util.js";
 
 const list = $("#jobs");
 const nodes = new Map(); // job id -> element
@@ -345,7 +345,28 @@ function renderQueueState() {
   banner.innerHTML = q.paused
     ? `<i class="bi bi-pause-circle"></i> ${q.reason ? `Queue paused: ${esc(q.reason)}` : "Queue paused. Downloads carry on when you resume."}`
     : "";
+  volumeWarning(q.anonymous_volumes || []);
 }
+
+/** dl-ui's folders on volumes Docker made as nothing was mounted there: easily lost. Shown until
+ * dismissed in this browser (again if another folder is). */
+function volumeWarning(folders) {
+  const banner = $("#volume-banner");
+  const key = folders.join(" ");
+  banner.classList.toggle("d-none", !key || storage.get("dlui.volumeWarning", "") === key);
+  if (!key) return;
+  const many = folders.length > 1;
+  banner.dataset.key = key;
+  banner.querySelector(".text").innerHTML = `<i class="bi bi-exclamation-triangle"></i> Nothing is mounted at
+    ${folders.map((f) => `<code>${esc(f)}</code>`).join(" or ")}, so Docker made ${many ? "volumes" : "a volume"} there that
+    ${many ? "are" : "is"} easily lost: <code>docker volume prune</code> deletes ${many ? "them" : "it"} once the container is gone.
+    Mount ${many ? "folders" : "a folder"} of yours there to keep what's in ${many ? "them" : "it"}.`;
+}
+$("#volume-banner .btn-close").addEventListener("click", () => {
+  const banner = $("#volume-banner");
+  storage.set("dlui.volumeWarning", banner.dataset.key || "");
+  banner.classList.add("d-none");
+});
 
 /** Redraw the waiting cards whose place in line changed. */
 function relined() {
