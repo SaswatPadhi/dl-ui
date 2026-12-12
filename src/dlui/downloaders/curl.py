@@ -40,6 +40,8 @@ _UNITS = {"": 1, "k": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4, "P": 1024*
 _CURL_ERROR = re.compile(r"curl: \((\d+)\) (.*)$")
 # The response headers (-D -): a status line, then "Name: value" lines.
 _STATUS = re.compile(r"HTTP/[\d.]+ (\d{3})")
+# curl --retry, about to try again: "Warning: Problem : HTTP error. Will retry in 1 seconds."
+_RETRYING = re.compile(r"Will retry in (\d+) seconds?", re.I)
 _RANGES = re.compile(r"accept-ranges:\s*bytes\b", re.I)
 _PART = re.compile(r"content-range:\s*bytes\s+(\d+)-", re.I)  # where the part sent starts
 # The name a server gives a file, as curl -J takes it: filename= (not filename*=), its last part
@@ -298,6 +300,7 @@ class Curl(Downloader):
             if match := _STATUS.match(line):  # each response's: a redirect's, then the file's
                 state.notes["ranges"] = match[1] == "206"  # a part, as asked: it resumes
                 state.notes["offset"] = 0
+                state.notes["status"] = int(match[1])
             elif _RANGES.match(line):
                 state.notes["ranges"] = True
             elif match := _PART.match(line):  # resumed: the file has what comes before
@@ -307,6 +310,8 @@ class Curl(Downloader):
                 state.notes.setdefault("served", served.strip())
             return True
         if match := _METER.match(line):
+            if state.notes.get("status", 200) >= 400:  # an error's page, not the file
+                return True
             # Of this transfer, which a resumed download's file adds to: of all of the file.
             total, done = _size(match["total"]), _size(match["recv"])
             offset = state.notes.get("offset", 0)
@@ -328,6 +333,11 @@ class Curl(Downloader):
             return True
         if "% Total" in line or line.lstrip().startswith("Dload"):
             return True  # meter header
+        if match := _RETRYING.search(line):  # its server is busy, say: curl tries again
+            status = state.notes.get("status")
+            why = f"the server answered {status}" if status and status >= 400 else "no answer"
+            state.update(stage=f"{why}: trying again in {match[1]} s")
+            return None
         if match := _CURL_ERROR.search(line):
             state.add_error(match[2])
             if match[1] == "33":  # it can't resume after all: the next try starts over

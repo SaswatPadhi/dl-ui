@@ -375,6 +375,23 @@ def test_curl_names_never_leave_the_folder(tmp_path, url, name):
         validate_options(CURL.options, {"filename": "-"})  # curl's standard output
 
 
+def test_curl_shows_no_error_page_as_the_file(tmp_path):
+    """While curl tries again (a busy server), the card says so, not the size of the
+    server's error page."""
+    c, state = ctx(tmp_path, url="https://ex.com/busy.zip"), JobState()
+    CURL.parse_line("HTTP/1.1 503 Service Unavailable", "out", state, c)
+    meter = "100   367  100   367    0     0   1000      0 --:--:-- --:--:-- --:--:--  1000"
+    assert CURL.parse_line(meter, "err", state, c) is True
+    assert "bytes_total" not in state.stats and state.progress is None
+    retry = "Warning: Problem : HTTP error. Will retry in 2 seconds. 3 retries left."
+    assert CURL.parse_line(retry, "err", state, c) is None  # logged
+    assert state.stats["stage"] == "the server answered 503: trying again in 2 s"
+    CURL.parse_line("HTTP/1.1 200 OK", "out", state, c)
+    meter = " 10  1000   10   100    0     0   287k      0  0:00:02  0:00:01  0:00:01  287k"
+    CURL.parse_line(meter, "err", state, c)
+    assert (state.stats["stage"], state.stats["bytes_total"]) == ("downloading", 1000)
+
+
 # Every command a tool runs for a job: its listing, title lookup and size lookup too.
 async def _commands(tool, url: str, c: RunContext) -> list[list[str]]:
     seen: list[list[str]] = []
