@@ -34,6 +34,11 @@ document.addEventListener("hidden.bs.modal", (ev) => {
   dialogs.delete(ev.target);
   unwind();
 });
+// A dialog that stays open when asked to close (it asks first: unsaved choices, say), as back
+// took its entry away: the entry again, for back to close it later.
+document.addEventListener("hide.bs.modal", (ev) => {
+  if (ev.defaultPrevented && dialogs.get(ev.target) && depth() < needed()) history.pushState({ dialog: depth() + 1 }, "");
+});
 window.addEventListener("popstate", () => {
   if (unwinding) {
     unwinding = false;

@@ -3,8 +3,10 @@
 // is on (with a ring of how far it is), and those the site no longer has can't be changed;
 // each kind can be hidden (downloaded, unavailable, chosen, not chosen, with no picture, with no
 // clips); a running job can get a file next (⚡, where the ring would be). The title copies the
-// job's link.
+// job's link. Opened, files deleted from disk since they were downloaded can be chosen again; closed
+// with changes not saved, it asks first. A finished job's new choice downloads at once.
 
+import { ask } from "./ask.js";
 import { jobTitle, on, state } from "./state.js";
 import { $, api, bytes, copyLink, day, duration, esc, storage, toast } from "./util.js";
 
@@ -24,6 +26,11 @@ let drawn = order; // the order the files are in: the chosen one, or as listed w
 // Files found while the dialog is open come at the end: they're drawn as listed meanwhile (and
 // after, until an order is chosen), so that nothing drawn moves as they come.
 let asListed = false;
+let dirty = false; // files chosen or not by hand, since it opened or was saved
+let saving = false;
+const RELOAD = 4000; // ms: the files fetched again at most so often as the job finds sizes, say
+let lastLoad = 0;
+let later = null; // a fetch of the files, due once RELOAD has passed
 // A key chosen anew starts the way most wanted: names A to Z, the largest, newest, longest first.
 const START = { listed: "listed", name: "name", size: "-size", date: "-date", duration: "-duration" };
 const TITLES = {
@@ -76,6 +83,7 @@ export async function openFiles(id) {
   modalEl.classList.toggle("listing", target.listing?.state !== "ready");
   heading(target);
   $("#files-filter").value = "";
+  dirty = false;
   modal.show();
   let { listing } = target;
   try {
@@ -86,6 +94,14 @@ export async function openFiles(id) {
     toast(e.message);
   }
   load(listing, true);
+}
+
+/** The files again, soon: at most every RELOAD ms. */
+function reload() {
+  clearTimeout(later);
+  const wait = lastLoad + RELOAD - performance.now();
+  if (wait <= 0) return load();
+  later = setTimeout(() => { later = null; load(); }, wait);
 }
 
 let loads = 0; // the files asked for last: an answer to an earlier ask that comes later is old
@@ -107,6 +123,9 @@ async function load(listing = job()?.listing, check = false) {
   }
   const id = jobId;
   const ask = ++loads;
+  clearTimeout(later);
+  later = null;
+  lastLoad = performance.now();
   let fresh;
   try {
     fresh = await api(`/jobs/${id}/items${check ? "?check=true" : ""}`);
@@ -243,9 +262,12 @@ const RETRY = 3000; // ms before a clip is asked for again; twice as long each t
 const AT_ONCE = 4; // clips fetched at once (as many as the server cuts at once)
 let clips = null; // {tile, timer, player: {loop, stop}}
 
-/** Clip ``n``'s dot: tapped, that clip plays over and over. */
-const dot = (n) => `<button type="button" class="clip-dot" data-n="${n}" style="grid-column: ${n + 1}"
+/** Clip ``n``'s dot (faint, ``ghost``, while it isn't cut): tapped, that clip plays over and over. */
+const dot = (n, ghost = false) => `<button type="button" class="clip-dot${ghost ? " ghost" : ""}" data-n="${n}" style="grid-column: ${n + 1}"
   title="Play clip ${n + 1} over and over" aria-label="Play clip ${n + 1} over and over"></button>`;
+/** A video's dots, once a clip of it is cut: one for each, the others faint in their places. */
+const dotsOf = (it) => `<span class="clip-dots" style="--slots: ${slots(it)}">${
+  Array.from({ length: slots(it) }, (_, n) => dot(n, !it.clips.includes(n))).join("")}</span>`;
 /** The places for a video's dots: one for each clip it may have (a length unknown here may be found). */
 const slots = (it) => (it.duration && it.duration < SHORT ? 1 : CLIPS);
 
@@ -320,11 +342,15 @@ function playClips(tile, first = -1) {
       .catch((status) => video === next && !stopped && missing(n, status)); // (or the network's error)
     return video;
   }
-  /** A dot for each clip that's cut, the playing one's lit, and a spinning one for each being cut. */
+  /** A dot for each clip that's cut, the playing one's lit, a spinning one for each being cut,
+   * and while any is either, a faint one in the place of each other one it may have. */
   function paint() {
+    const places = Math.min(count, Number(dots.style.getPropertyValue("--slots")) || CLIPS);
+    const any = had.size > 0 || asked.size > 0;
     for (let n = 0; n < CLIPS; n++) {
       let el = dots.querySelector(`[data-n="${n}"]`);
-      if (!had.has(n) && !asked.has(n)) {
+      const ghost = !had.has(n) && !asked.has(n);
+      if (n >= places || (ghost && !any)) {
         el?.remove();
         continue;
       }
@@ -332,7 +358,8 @@ function playClips(tile, first = -1) {
         dots.insertAdjacentHTML("beforeend", dot(n)); // (in its own place)
         el = dots.lastElementChild;
       }
-      const waiting = !had.has(n);
+      const waiting = !had.has(n) && asked.has(n);
+      el.classList.toggle("ghost", ghost);
       el.classList.toggle("wait", waiting);
       if (waiting && !el.firstElementChild) el.innerHTML = '<span class="spinner-border" aria-hidden="true"></span>';
       else if (!waiting) el.replaceChildren();
@@ -576,8 +603,7 @@ function draw(it) {
   const cls = it.done ? " done" : now ? " busy" : it.gone ? " gone" : "";
   if (view !== "list") {
     const src = picture(it);
-    const dots = it.preview && it.clips.length
-      ? `<span class="clip-dots" style="--slots: ${slots(it)}">${it.clips.map(dot).join("")}</span>` : "";
+    const dots = it.preview && it.clips.length ? dotsOf(it) : "";
     // (for: its checkbox, not the clips' dots before it, though they're buttons too)
     return `<label class="file-tile${cls}" for="file-${it.idx}" data-idx="${it.idx}"${noPreview(it) ? "" : " data-preview"}
       title="${esc(it.gone ? `${it.name}: ${it.gone}` : it.name)}">
@@ -592,7 +618,7 @@ function draw(it) {
   return `<label class="list-group-item d-flex gap-2 align-items-start file-row${cls}" data-idx="${it.idx}">
       ${box("mt-1 flex-shrink-0")}
       <span class="min-w-0 flex-grow-1">
-        <span class="d-block text-truncate" title="${esc(it.name)}">${esc(it.name)}</span>
+        <span class="name-clamp" title="${esc(it.name)}">${esc(it.name)}</span>
         <span class="d-block meta text-body-secondary">${meta(it)}</span>
       </span>${now ? ring(it) : next}
     </label>`;
@@ -612,15 +638,23 @@ function meta(it) {
   return `${mark ? `${mark} ` : ""}${parts.join(" · ")}${roomy}`;
 }
 
-/** "Save 4.2 GB": how big the chosen files are, downloaded ones included ("4.2 GB+" while some
- * sizes aren't known); and how many files are downloaded, unavailable, chosen and not, and have
- * no picture or no clips, on the eyes that show them. */
+/** "4.2 GB" ("4.2 GB+" while some sizes aren't known). */
+const sizeOf = (files) => {
+  const size = files.reduce((sum, it) => sum + (it.size || 0), 0);
+  return size ? `${bytes(size)}${files.some((it) => it.size == null) ? "+" : ""}` : "";
+};
+
+/** "Save 37 files · 4.2 GB": how many are chosen and how big they are, downloaded ones included;
+ * a finished job's new choice, "Download 3 more · 1.2 GB". And how many files are downloaded,
+ * unavailable, chosen and not, and have no picture or no clips, on the eyes that show them. */
 function summarize() {
   const count = (test) => items.filter(test).length;
   const picked = items.filter((it) => chosen.has(it.idx));
-  const size = picked.reduce((sum, it) => sum + (it.size || 0), 0);
+  const adding = FINISHED.has(job()?.status) ? picked.filter((it) => !it.done) : [];
   const save = $("#files-save");
-  save.textContent = size ? `Save ${bytes(size)}${picked.some((it) => it.size == null) ? "+" : ""}` : "Save";
+  const [label, files] = adding.length ? [`Download ${adding.length.toLocaleString()} more`, adding]
+    : [picked.length ? `Save ${picked.length.toLocaleString()} file${picked.length === 1 ? "" : "s"}` : "Save", picked];
+  save.textContent = [label, sizeOf(files)].filter(Boolean).join(" · ");
   save.disabled = !items.length;
   const counts = {
     done: count((it) => it.done), gone: count((it) => it.gone), selected: picked.length,
@@ -665,8 +699,11 @@ function showOrder() {
   for (const btn of sortEl.children) {
     const key = btn.dataset.sort;
     const value = key === drawn.replace("-", "") ? drawn : START[key];
-    btn.hidden = !has(key);
-    btn.disabled = job()?.listing?.state === "listing"; // (until all are found: see asListed)
+    const listing = job()?.listing;
+    // Sizes on their way: their button there already, so that nothing moves as it comes
+    const coming = key === "size" && !has(key) && Boolean(listing?.looking_up || listing?.state === "listing");
+    btn.hidden = !has(key) && !coming;
+    btn.disabled = listing?.state === "listing" || coming; // (until all are found: see asListed)
     btn.classList.toggle("active", value === drawn);
     btn.setAttribute("aria-pressed", value === drawn);
     btn.lastElementChild.className = `bi bi-caret-${value.startsWith("-") ? "down" : "up"}-fill`;
@@ -683,13 +720,24 @@ function setOrder(value) {
 }
 
 async function save() {
+  if (saving) return; // (asking first, or saving)
+  const id = jobId;
+  const finished = FINISHED.has(job()?.status);
+  const selected = [...chosen].filter((idx) => !items[idx].done);
+  saving = true;
   try {
-    const selected = [...chosen].filter((idx) => !items[idx].done);
+    if (!finished && !items.some((it) => chosen.has(it.idx)) && !await ask(
+      "No files are chosen: the job will finish without downloading any. Save anyway?", { ok: "Save" })) return;
     // (those found after these: chosen if all these are, as the job takes them)
-    await api(`/jobs/${jobId}/items`, { method: "PUT", body: { selected, seen: items.length } });
+    const saved = await api(`/jobs/${id}/items`, { method: "PUT", body: { selected, seen: items.length } });
+    dirty = false; // (saved, whatever comes next)
+    // A finished job re-opens (paused) for the files it lacks: they're downloaded now, as the button said
+    if (finished && selected.length && saved?.status === "paused") await api(`/jobs/${id}/resume`, { method: "POST" });
     modal.hide();
   } catch (e) {
     toast(e.message);
+  } finally {
+    saving = false;
   }
 }
 
@@ -708,6 +756,7 @@ list.addEventListener("change", (ev) => {
   const idx = Number(ev.target.closest("[data-idx]").dataset.idx);
   if (ev.target.checked) chosen.add(idx);
   else chosen.delete(idx);
+  dirty = true;
   summarize();
   filter(); // e.g. chosen, while chosen files are hidden
 });
@@ -782,6 +831,7 @@ modalEl.querySelector('[aria-label="Select"]').addEventListener("click", (ev) =>
     if (all) chosen.add(Number(el.dataset.idx));
     else chosen.delete(Number(el.dataset.idx));
     box.checked = all;
+    dirty = true;
   }
   summarize();
   filter();
@@ -824,8 +874,24 @@ $("#files-refresh").addEventListener("click", async () => {
   if (id === jobId) heading(answer || job()); // (its updates may come after it)
 });
 $("#files-title button").addEventListener("click", () => copyLink(job()?.url, modalEl));
+// Closed (✕, Esc, a tap beside it, back) with changes not saved: it asks first.
+let closing = false; // asking
+modalEl.addEventListener("hide.bs.modal", (ev) => {
+  if (!dirty || saving || $("#app-view").classList.contains("d-none")) return; // (signed out: no)
+  ev.preventDefault();
+  if (closing) return;
+  closing = true;
+  ask("Close without saving which files to download?", { ok: "Close", cancel: "Keep choosing", danger: true }).then((yes) => {
+    closing = false;
+    if (!yes) return;
+    dirty = false;
+    modal.hide();
+  });
+});
 modalEl.addEventListener("hidden.bs.modal", () => {
   stopClips();
+  clearTimeout(later);
+  later = null;
   modalEl.classList.remove("listing");
   jobId = null;
 });
@@ -844,7 +910,10 @@ on("job", ({ job: changed, prev }) => {
   if (changed.id !== jobId) return;
   heading(changed); // e.g. titled by its listing
   const [now, before] = [changed.stats || {}, prev?.stats || {}];
-  if (JSON.stringify(changed.listing) !== JSON.stringify(prev?.listing)) load();
+  if (JSON.stringify(changed.listing) !== JSON.stringify(prev?.listing)) {
+    if (changed.listing?.state === prev?.listing?.state) reload(); // (sizes found, files downloaded)
+    else load();
+  }
   else if (changed.status !== prev?.status
     || JSON.stringify(now.downloading) !== JSON.stringify(before.downloading)) update();
   else if (now.file_bytes !== before.file_bytes || now.file_size !== before.file_size) tick();

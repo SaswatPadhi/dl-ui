@@ -141,6 +141,8 @@
   .files-filter { flex-basis: 100%; } .files-filter ~ .btn-group { flex-grow: 1; } #files-sort .btn { font-size: .75rem; line-height: 1.75; } }
 .file-row { padding: .4rem .75rem; }
 .file-row .meta { font-size: .75rem; }
+/* A long name: two lines, then cut short */
+.name-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .file-row.done { opacity: .75; }
 .file-row.gone, .file-tile.gone { opacity: .5; cursor: default; }
 .file-row .now { padding: 0 .35rem; color: var(--bs-warning-text-emphasis); }
@@ -171,12 +173,15 @@
 .clip-dot { grid-row: 1; display: grid; place-items: center; min-width: 0; height: 1.75rem; padding: 0; border: 0; background: none; }
 .clip-dot::before { content: ""; width: .875rem; height: .875rem; border-radius: 50%; background: rgba(255, 255, 255, .5); box-shadow: 0 0 3px rgba(0, 0, 0, .8); }
 .clip-dot.on::before { background: #fff; }
+/* Not cut yet: its place, a smaller ring */
+.clip-dot.ghost::before { background: none; box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .6), 0 0 2px rgba(0, 0, 0, .45); transform: scale(.7); }
 .clip-dot.wait::before { display: none; } /* being cut: Bootstrap's spinner in its place, as big */
 .clip-dot .spinner-border { --bs-spinner-width: .875rem; --bs-spinner-height: .875rem; --bs-spinner-border-width: .15rem; color: #fff; box-shadow: 0 0 3px rgba(0, 0, 0, .8); }
 .file-tile input { position: absolute; top: .55rem; left: .55rem; margin: 0; }
 .file-tile .now { position: absolute; top: .4rem; right: .4rem; padding: 0 .3rem; border-radius: 50%; background: rgba(var(--bs-body-bg-rgb), .85); color: var(--bs-warning-text-emphasis); }
 .file-tile.busy { border-color: var(--bs-primary-border-subtle); }
-.file-tile .name { margin-top: .25rem; font-size: .8rem; }
+/* Its name: two lines, then cut short (a phone can't show the whole one as a tooltip) */
+.file-tile .name { margin-top: .25rem; font-size: .8rem; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 .file-tile .meta { font-size: .7rem; min-height: 1.1em; }
 /* A tile wide enough (few per row) has bigger words, its date, and its mark's word */
 .file-tile .roomy { display: none; }
