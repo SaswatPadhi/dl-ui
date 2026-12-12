@@ -338,7 +338,7 @@ A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `htt
 
 - **The tools keep them:** each download gets its tool's own option (`--limit-rate`, in bytes per second): its own **Max speed**, else the speed limit set in the navbar, which applies to each download, not to them together. Only files are limited, not the pages and API requests a tool makes before them.
 - **Moving together:** moved from one speed to another, the speed limit moves every download's own limit in proportion (100K at 1M becomes 200K at 2M). Through no limit and back, they stay as they are.
-- **A new limit:** a tool only takes one as it starts, so a running download whose limit changed starts over at once, if it can resume (yt-dlp and gallery-dl carry on their partial files, curl where its server sends parts of files: §5.4). One that can't keeps its speed until it next starts.
+- **A new limit:** a tool only takes one as it starts, so a running download whose limit changed starts over at once, if it can resume (yt-dlp and gallery-dl carry on their partial files, curl where its server sends parts of files: §5.4). One that can't keeps its speed until it next starts. `PUT /settings` answers how many start over (`restarting`), and the page says so. The slider saves keys' changes once they stop (700 ms), so that a few presses restart downloads once; on a touch screen a tap leaves it, and only a slide moves it.
 
 ---
 
@@ -372,7 +372,7 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 | `POST /queue/pause`, `POST /queue/resume` | Pause All (running jobs go back in line, to carry on) and Resume All |
 | `GET/POST /proxies`, `PUT/DELETE /proxies/{id}` | proxy profiles (passwords masked), with their `max_active`; neither the default nor one in use can be deleted |
 | `POST /proxies/test` | status, latency, exit IP and location through a saved or unsaved profile |
-| `PUT /settings` | `default_proxy`, `speed_limit` (each download's, e.g. `"5M"`; `""`: none), `max_active`, `profile_max_active` (`{"direct": 1}`; `null`: none) |
+| `PUT /settings` | `default_proxy`, `speed_limit` (each download's, e.g. `"5M"`; `""`: none), `max_active`, `profile_max_active` (`{"direct": 1}`; `null`: none); answers `restarting`, the running downloads starting over for a new limit |
 | `GET /logs` | dl-ui's own log (but its line for each request): the last `limit` lines (up to 5,000) at `level` (`DEBUG`, `INFO`, `WARNING`, `ERROR`) or above, after line `after`, with `text` in them (whatever its case), or naming a job whose title has it; how many lines of each level are kept (`counts`), the last line's number, and the level dl-ui logs from (`logged`) |
 | `GET /tasks`, `POST /tasks/stop` | jobs' downloads (under way or in line; stopped, they pause) and background work, by profile, job and kind: each task (when it began; null while it waits its turn), and how many more wait; stop all that goes through a `profile`, or a `job`'s, all of a `kind` or one `task` (§10) |
 | `GET /events` | Server-Sent Events: a `state` snapshot first, then `job`, `job_removed`, `order` (after sorting), `queue` and `proxies` |
@@ -385,7 +385,7 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 - **Layout:** two columns on desktop (form and queue), stacked on a phone.
 - **Spinners** are Bootstrap's (`spinner-border`), as big as what they stand in for: an icon in a button, a clip's dot, a file's ring; nothing made to turn by hand (turned icons and rings wobbled).
 - **Icons beside text** have their middle on the middle of its capitals and digits (.35em above the baseline in the system fonts of Apple, Windows and Android), and so do dropdown arrows. They are lowered by whole pixels, as browsers place text on whole pixels: otherwise they sat a pixel off wherever a line fell between pixels.
-- **Navbar:** the speed limit of each download as a slider (100 KB/s to no limit, in steps of 1, 2, 3 and 5, applied when let go) and downloads at once as a dropdown, right before the settings button, on a phone too (with a shorter slider).
+- **Navbar:** the speed limit of each download as a slider (100 KB/s to no limit, in steps of 1, 2, 3 and 5, applied when let go; keys, once they stop; on a touch screen, only as it's slid, not tapped, and scrolling over it scrolls) and downloads at once as a dropdown (1 to 10, then 12, 16, 20, 24 and 32), right before the settings button, on a phone too (with a shorter slider).
 - **Add form:** no labels on lines of their own; the controls say what they are.
   - A URL box in a 12 px fixed-width font, as tall as the tool picker stacked in a column beside it, that scrolls rather than grows.
   - "on", the proxy picker (with the profile's colored icon: Direct, the profiles, then the round-robin choices, with lines between them), "with" and the browser picker (*Default user agent*, nine browsers, then *Random user agent*) on one line. On a phone, the pickers take a line each, "on" and "with" beside them, so that they line up.

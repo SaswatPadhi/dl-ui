@@ -209,6 +209,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] The same link written another way (`youtu.be/ID`, `?si=` share links, `m.` sites) is the same link, in a batch and in the queue; what's left out is said, not dropped quietly
 - [x] Links are found in what's pasted: several on a line, or amid words; lines without one stay in the box. The form shows which links go to which tool
 - [x] The links' own choices (a tool, a file name, a range) aren't kept for the next links; **More** says how many advanced options are changed; the cookies and browser pickers keep what was picked when the page reconnects
+- [x] A tap on the phone's speed slider doesn't change it (it's slid), keys are saved once they stop, and the page says how many running downloads start over for a new limit
 - [x] Unsaved choices in the file picker ask before they're lost (✕, Esc, a tap beside it, back); saving none asks first; **Save 37 files · 4.2 GB**; a finished job's new choice is **Download 3 more**, at once
 - [x] A file deleted from disk since it was downloaded can be chosen again; files are marked downloaded only when they're on disk
 - [x] A changed password signs everyone out; Settings lists signed-in browsers to sign out

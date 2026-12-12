@@ -473,6 +473,18 @@ class JobManager:
                     self.bus.publish("job", self.job_api(job))
         self.bus.publish("queue", self.queue_state())
 
+    def taking_new_limit(self) -> int:
+        """How many running downloads start over to take their new speed limit (those that
+        can resume: the others keep the old one until they next start)."""
+        count = 0
+        for active in self.active.values():
+            job, tool = active.job, self.registry.get(active.job.tool)
+            if self._limit(job) != active.limit and tool.resumable(
+                job.url, job.options, active.state.stats
+            ):
+                count += 1
+        return count
+
     async def set_max_active(self, count: int) -> None:
         """Set how many downloads run at once. Running ones carry on either way."""
         self.max_active = count

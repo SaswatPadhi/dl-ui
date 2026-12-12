@@ -176,8 +176,9 @@ def test_speed_limits(client, file_server, socks_proxy):
     job = queue(client, url("faster", 1_000_000), "curl", proxy_id, options=slow)
     started = time.monotonic()
     wait_job(client, job["id"], until=("running",))
-    time.sleep(1.5)  # its server is found to send parts of files
-    client.put("/api/settings", json={"speed_limit": "100M"})  # from 1M: 100K becomes 10M
+    receiving(client, job["id"])  # its server is found to send parts of files
+    res = client.put("/api/settings", json={"speed_limit": "100M"})  # from 1M: 100K becomes 10M
+    assert res.json()["restarting"] == 1  # (the page says so)
     assert wait_job(client, job["id"])["status"] == "completed"
     assert time.monotonic() - started < 5
     log = client.get(f"/api/jobs/{job['id']}/log").text
@@ -186,10 +187,20 @@ def test_speed_limits(client, file_server, socks_proxy):
     # One that can't resume keeps its speed, rather than start over
     job = queue(client, url("whole", 400_000, "&noranges=1"), "curl", proxy_id, options=slow)
     wait_job(client, job["id"], until=("running",))
-    time.sleep(1.5)
-    client.put("/api/settings", json={"speed_limit": "1M"})
+    receiving(client, job["id"])
+    assert client.put("/api/settings", json={"speed_limit": "1M"}).json()["restarting"] == 0
     assert wait_job(client, job["id"])["status"] == "completed"
     assert client.get(f"/api/jobs/{job['id']}/log").text.count("$ ") == 1
+
+
+def receiving(client, job_id: str) -> None:
+    """Wait until a running download's file is coming (its server has said whether it sends
+    parts of files)."""
+    for _ in range(100):
+        if client.get(f"/api/jobs/{job_id}").json()["stats"].get("bytes_done"):
+            return
+        time.sleep(0.1)
+    raise AssertionError("no bytes came")
 
 
 def test_each_tool_keeps_its_speed_limit(client, file_server):

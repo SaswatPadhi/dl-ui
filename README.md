@@ -40,7 +40,7 @@ Start it with `docker compose up -d`, open `http://<host>:8080`, and sign in as 
 - **Paste anything.** Links are found in what you paste, a few on a line or amid other words; lines without one stay in the box. The same link twice (`youtu.be/…` and `youtube.com/watch?v=…`, say) or one already in the queue is left out, saying so.
 - **Proxy profiles.** Send each download through a saved SOCKS or HTTP proxy, see where it exits, or spread links over them all.
 - **No leaks between profiles.** Everything a download sends goes through its own profile, and profiles share no cookies or caches ([details](#proxy-profiles)).
-- **Speed limit.** One slider, for each download: the tools keep it, and a running download takes a new one at once if it can resume.
+- **Speed limit.** One slider, for each download: the tools keep it, and a running download takes a new one at once if it can resume (the page says how many do). On a phone it moves only as it's slid, not with a stray tap.
 - **Downloads at once.** Set how many run together, overall and per profile.
 - **Browsers.** Downloads can pass as Chrome, Edge, Firefox or Samsung Browser.
 - **Choose files.** Pick the videos of a playlist or the pictures of a gallery, even mid-download ([details](#choosing-files)).

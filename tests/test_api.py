@@ -1575,6 +1575,7 @@ def test_settings_default_proxy(client):
         "speed_limit": None,
         "max_active": 2,
         "profile_max_active": {},
+        "restarting": 0,  # (no new speed limit)
     }
 
 

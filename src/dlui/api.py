@@ -636,13 +636,16 @@ async def test_proxy(body: ProxyTestRequest, svc: Svc) -> dict[str, Any]:
 @router.put("/settings")
 async def update_settings(body: SettingsIn, svc: Svc) -> dict[str, Any]:
     """Change the settings given: the default profile, the speed limit of each download,
-    and how many downloads run at once (overall and per profile)."""
+    and how many downloads run at once (overall and per profile). ``restarting``: how many
+    running downloads start over (where they stopped) to take a new speed limit."""
     manager = svc.manager
+    restarting = 0
     if body.default_proxy is not None:
         proxy_id = await resolve_proxy_id(svc, body.default_proxy)
         await svc.store.set_setting("default_proxy", proxy_id)
     if "speed_limit" in body.model_fields_set:
         await manager.set_speed_limit(speed(body.speed_limit))
+        restarting = manager.taking_new_limit()
     if body.max_active is not None:
         await manager.set_max_active(body.max_active)
     if body.profile_max_active:
@@ -656,6 +659,7 @@ async def update_settings(body: SettingsIn, svc: Svc) -> dict[str, Any]:
         "speed_limit": manager.speed_limit,
         "max_active": manager.max_active,
         "profile_max_active": manager.profile_max_active,
+        "restarting": restarting,  # running downloads starting over to take the new limit
     }
 
 

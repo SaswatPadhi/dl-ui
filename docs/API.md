@@ -115,7 +115,7 @@ A job:
 | Endpoint | What it does |
 |---|---|
 | `POST /api/queue/pause`, `POST /api/queue/resume` | Pause All (running downloads go back in line, to carry on) and Resume All |
-| `PUT /api/settings` | any of `default_proxy`, `speed_limit` (each download's: `"5M"`; `""` for none), `max_active` (downloads at once, 1 to 32) and `profile_max_active` (`{"direct": 1}`; `null` for as many as overall) |
+| `PUT /api/settings` | any of `default_proxy`, `speed_limit` (each download's: `"5M"`; `""` for none), `max_active` (downloads at once, 1 to 32) and `profile_max_active` (`{"direct": 1}`; `null` for as many as overall); `restarting` in the answer: running downloads starting over where they stopped, to take a new speed limit |
 | `GET /api/state` | everything at once: jobs, the queue, profiles, tools, cookies files and browsers |
 | `GET /api/cookies` | the cookies files in `/config/cookies`, as they are now |
 | `GET /api/tools` | the tools, their versions and their options |
