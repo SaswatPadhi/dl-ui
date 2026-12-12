@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import re
 import socket
 import subprocess
 from collections import Counter
@@ -192,9 +193,41 @@ def test_ytdlp_command_defaults(tmp_path):
     assert "--no-playlist" in argv
     assert flag(argv, "-S") == "res:1080,ext:mp4:m4a"
     assert flag(argv, "--merge-output-format") == "mp4"
+    # Best: the biggest video there is, its format only between those alike
+    best = YT.build_command(url, validate_options(YT.options, {"quality": "best"}), ctx(tmp_path))
+    assert flag(best, "-S") == "res,ext:mp4:m4a"
+    mkv = validate_options(YT.options, {"quality": "best", "container": "mkv"})
+    assert "-S" not in YT.build_command(url, mkv, ctx(tmp_path))  # (yt-dlp's own: by size)
     assert flag(argv, "--proxy") == ""  # Direct is explicit
     assert flag(argv, "-o").startswith("youtube/")
     assert argv[-2:] == ["--", url]
+
+
+def test_ytdlp_subtitles_take_automatic_ones_too(tmp_path):
+    """A video with none in the languages asked for gets its site's automatic ones, unless
+    they're turned off; a job from before that choice gets them too."""
+    url = "https://www.youtube.com/watch?v=abc"
+
+    def command(**options) -> list[str]:
+        opts = validate_options(YT.options, {"subtitles": True, **options})
+        return YT.build_command(url, opts, ctx(tmp_path))
+
+    assert flag(command(), "--sub-langs") == "en.*"
+    assert "--write-subs" in command() and "--write-auto-subs" in command()
+    assert "--write-auto-subs" not in command(auto_subs=False)
+    older = validate_options(YT.options, {"subtitles": True})
+    del older["auto_subs"]
+    assert "--write-auto-subs" in YT.build_command(url, older, ctx(tmp_path))
+    no_subs = YT.build_command(url, validate_options(YT.options, {}), ctx(tmp_path))
+    assert "--write-subs" not in no_subs and "--write-auto-subs" not in no_subs
+
+
+def test_speed_limits_in_either_case(tmp_path):
+    for tool in (YT, GDL, CURL):
+        spec = next(o for o in tool.options if o.key == "rate_limit")
+        assert re.fullmatch(spec.pattern, "5m") and re.fullmatch(spec.pattern, "1.5G")
+        opts = validate_options(tool.options, {"rate_limit": "5m"})
+        assert opts["rate_limit"] == "5m"
 
 
 def test_ytdlp_command_audio_and_socks(tmp_path):
@@ -1378,6 +1411,7 @@ def test_curl_finds_whether_the_server_can_resume(tmp_path, headers, ranges):
         ("https://example.com/files/archive.zip", "curl"),
         ("https://i.imgur.com/abc.jpg", "curl"),
         ("https://example.com/some/page", "ytdlp"),
+        ("https://example.com/podcast/feed.xml", "ytdlp"),  # its episodes, not the feed
     ],
 )
 def test_auto_resolution(url, tool):

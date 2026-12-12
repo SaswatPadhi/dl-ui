@@ -162,7 +162,7 @@ An `Item` has a key (how the tool's output and filters name it), a name, size, d
 
 ### 5.1 Automatic tool selection
 The tool is resolved when a job is queued, stored with it, shown as a badge, and can be changed on retry. The form also shows the detected tools while you paste.
-1. **Direct file links** (`.zip`, `.iso`, `.pdf`, `.jpg`, `.mp4`, …) go to **curl**.
+1. **Direct file links** (`.zip`, `.iso`, `.pdf`, `.jpg`, `.mp4`, …) go to **curl**; not `.xml`, which is likely a podcast's or a video site's feed, for yt-dlp.
 2. **Video and audio platforms** (YouTube, Vimeo, Twitch, TikTok, SoundCloud, …) go to **yt-dlp**.
 3. **Sites with a gallery-dl extractor** (X, Instagram, Reddit, Pixiv, Bluesky, Flickr, boorus, …) go to **gallery-dl**.
 4. **Sites with a yt-dlp extractor** go to **yt-dlp**.
@@ -176,7 +176,8 @@ The tool is resolved when a job is queued, stored with it, shown as a badge, and
 - **Progress:** `--newline --progress-template "download:[dlui] %(progress.{…})j %(info.{…})j"` prints one JSON line per update, rate-limited with `--progress-delta`. Before a file comes, its steps (`[youtube] …: Downloading player …`, `Solving JS challenges using deno`) are the job's stage, so the card says what it's doing.
 - **Layout:** `-P /downloads -o "<site>/%(uploader,channel|Unknown).100B/%(title).150B [%(id).40B].%(ext)s"`. `<site>` is the extractor name in lower case, matching gallery-dl's folders. Fields are cut to bytes, so names fit file systems' 255 bytes with room for suffixes such as `.f137.mp4.part`.
 - **Essential options:** quality (Best, 2160p, 1440p, 1080p, 720p, 480p or audio only), format, full playlist, subtitles.
-- **Advanced options:** subtitle languages, embedded metadata and thumbnail, SponsorBlock, download archive, speed limit.
+- **Quality and format:** the best video stream there is (up to the size chosen) and the best audio stream, merged by FFmpeg into the format chosen; a site with only single files gets the best of those (`bv*+ba/b`, yt-dlp's own). The size comes first (`-S res,ext:mp4:m4a`; `res:1080,…` for 1080p), the format only between streams of a size: an mp4 takes a video's 2160p VP9 rather than its 1080p H.264, and mp4's own AAC audio over Opus. Best in mkv sorts as yt-dlp does, by size.
+- **Advanced options:** subtitle languages, automatic subtitles (`--write-auto-subs`: a site's own, YouTube's, for languages a video has no others in; on by default), embedded metadata and thumbnail, SponsorBlock, download archive, speed limit.
 - **Listing:** `--flat-playlist -J` lists a playlist's entries without visiting each (titles, durations, dates, pictures; no sizes). Entries that are playlists themselves, such as a channel's tabs, are listed once more, all at the same time. A single video is extracted fully, with an estimated size. The picture is the smallest thumbnail at least 720 px on its longer side, as pictures are kept (§10.1), else the biggest of known size (yt-dlp makes up others, which may not be there).
 - **Sizes:** each listed video is then extracted in full, ten videos a run, in a cut-down playlist like the chosen entries below, with `--print` of its size in the chosen quality (`filesize`, or `filesize_approx`), date and duration. Lines map back to items by `playlist_index`.
 - **Chosen entries:** the listed playlist, cut down to the chosen entries, is passed with `--load-info-json` (and `--no-clean-info-json`, which keeps the entries). It has no `webpage_url`, so a failure can't fall back to downloading the whole playlist.

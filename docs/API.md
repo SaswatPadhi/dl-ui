@@ -56,11 +56,11 @@ Each tool's options, as `GET /api/tools` lists them:
 
 | Tool | Options |
 |---|---|
-| `ytdlp` | `quality` (`best`, `2160`, `1440`, `1080`, `720`, `480` or `audio`), `container` (`mp4`, `mkv`, `webm`), `audio_format` (`m4a`, `mp3`, `opus`, `flac`), `playlist`, `subtitles`, `sub_langs` (`en.*,de`), `embed`, `sponsorblock`, `archive`, `rate_limit` |
+| `ytdlp` | `quality` (`best`, `2160`, `1440`, `1080`, `720`, `480` or `audio`), `container` (`mp4`, `mkv`, `webm`), `audio_format` (`m4a`, `mp3`, `opus`, `flac`), `playlist`, `subtitles`, `sub_langs` (`en.*,de`), `auto_subs` (the site's automatic ones too, for languages with no others; `true`), `embed`, `sponsorblock`, `archive`, `rate_limit` |
 | `gallerydl` | `range` (`1-50`, `5,10-20`), `images_only`, `archive`, `rate_limit` |
 | `curl` | `filename`, `referer`, `user_agent`, `rate_limit` |
 
-`rate_limit` is a download's own speed limit, such as `"5M"`.
+`rate_limit` is a download's own speed limit, such as `"5M"` or `"500k"`. curl saves to `<host>/<file>`; a name taken already is `<file> (1)`, and so on, never another job's file.
 
 ## Jobs
 

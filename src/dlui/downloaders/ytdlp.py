@@ -161,6 +161,15 @@ class YtDlp(Downloader):
             pattern=r"[\w.*,\-]+",
             show_if={"subtitles": (True,)},
         ),
+        OptionSpec(
+            "auto_subs",
+            "Automatic subtitles",
+            "bool",
+            True,
+            advanced=True,
+            help="The site's own (YouTube's), for languages a video has no others in",
+            show_if={"subtitles": (True,)},
+        ),
         OptionSpec("embed", "Embed metadata & thumbnail", "bool", True, advanced=True),
         OptionSpec(
             "sponsorblock",
@@ -185,7 +194,7 @@ class YtDlp(Downloader):
             "",
             advanced=True,
             placeholder="e.g. 5M",
-            pattern=r"\d+(\.\d+)?[KMG]?",
+            pattern=r"\d+(\.\d+)?[KMGkmg]?",
         ),
     )
 
@@ -207,11 +216,15 @@ class YtDlp(Downloader):
         if quality and options["quality"] == "audio":
             argv += ["-f", "ba/b"]
         elif quality:
-            sort = [] if options["quality"] == "best" else [f"res:{options['quality']}"]
+            # The size first: Best is the biggest there is (as 2160p is up to it), the format
+            # only between those alike. Format first, Best in mp4 took a 1080p H.264 over a
+            # video's 2160p VP9, which 2160p takes (and mp4 holds).
+            best = options["quality"] == "best"
+            sort = ["res" if best else f"res:{options['quality']}"]
             sort += {"mp4": ["ext:mp4:m4a"], "webm": ["ext:webm:webm"]}.get(
                 options["container"], []
             )
-            if sort:
+            if sort != ["res"]:  # (Best in mkv: yt-dlp's own order, which is by size)
                 argv += ["-S", ",".join(sort)]
         if ctx.cookies:
             argv += ["--cookies", str(ctx.cookies)]
@@ -246,6 +259,8 @@ class YtDlp(Downloader):
             if options["subtitles"]:
                 langs = options["sub_langs"] or "en.*"
                 argv += ["--write-subs", "--sub-langs", langs, "--embed-subs"]
+                if options.get("auto_subs", True):  # (jobs from before it: as its default)
+                    argv.append("--write-auto-subs")
         if options["embed"]:
             argv.append("--embed-metadata")
             # webm can't hold an embedded thumbnail

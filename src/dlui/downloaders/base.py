@@ -389,11 +389,13 @@ def fetch_args(ctx: RunContext) -> list[str]:
 _SAFE_SEGMENT = re.compile(r"[^A-Za-z0-9._\-]+")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
+# Links to these go to curl (Auto). Not XML: podcast and video feeds (.xml, .rss) are
+# yt-dlp's, which downloads their episodes rather than the feed.
 DIRECT_EXTENSIONS = frozenset(
     """
     zip 7z rar tar gz tgz bz2 tbz2 xz txz zst lz lzma cab
     iso img dmg exe msi deb rpm apk appimage pkg jar whl bin
-    pdf epub mobi azw3 cbz cbr djvu doc docx xls xlsx ppt pptx odt ods odp csv txt json xml
+    pdf epub mobi azw3 cbz cbr djvu doc docx xls xlsx ppt pptx odt ods odp csv txt json
     mp4 mkv webm mov avi m4v wmv flv mp3 m4a flac wav ogg oga opus aac wma
     jpg jpeg png gif webp avif bmp tif tiff svg heic heif jxl
     torrent srt vtt ass
