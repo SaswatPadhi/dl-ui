@@ -839,6 +839,37 @@ def test_the_server_log_shows_what_dl_ui_says_but_no_requests(client, caplog):
     assert client.get("/api/logs", params={"limit": 0}).status_code == 422
 
 
+def test_the_server_log_finds_jobs_by_their_titles(client, caplog):
+    """The log window shows a job's title after its id: its filter finds a job's lines by its
+    title too (or by its link, until it has one)."""
+    caplog.set_level(logging.INFO, logger="dlui")
+    named = client.post(
+        "/api/jobs", json={"url": "https://a.b/one", "tool": "dummy", "paused": True}
+    ).json()[0]
+    unnamed = client.post(
+        "/api/jobs", json={"url": "https://www.a.b/two", "tool": "dummy", "paused": True}
+    ).json()[0]
+    db = sqlite3.connect(client.app.state.services.settings.db_path)  # (as its tool would)
+    db.execute("UPDATE jobs SET title = 'Holiday Videos' WHERE id = ?", (named["id"],))
+    db.commit()
+    db.close()
+    said = logging.getLogger("dlui.test")
+    said.info("job %s: 3 files listed", named["id"])
+    said.info("job %s: 4 files listed", unnamed["id"])
+    said.info("nothing about a job here, holiday or not")
+
+    def found(text):
+        res = client.get("/api/logs", params={"text": text})
+        return [line["message"] for line in res.json()["lines"] if line["source"] == "dlui.test"]
+
+    assert found("holiday videos") == [f"job {named['id']}: 3 files listed"]
+    assert found("a.b/two") == [f"job {unnamed['id']}: 4 files listed"]
+    assert found("holiday") == [
+        f"job {named['id']}: 3 files listed",
+        "nothing about a job here, holiday or not",
+    ]
+
+
 def test_running_tasks_by_profile_job_and_kind_each_stopped_alone(client, monkeypatch):
     """The running tasks window: jobs' background work by the proxy profile it goes through,
     by job (in the queue's order), then by kind, each task (when it began), and how many more

@@ -3,6 +3,7 @@
 // as chosen, with a filter that marks what it found. New lines come in at the top every 2 s; scrolled
 // down, what's being read stays put, and a button in the title bar counts them and goes there.
 
+import { jobTitle, state } from "./state.js";
 import { $, api, copyText, debounce, esc, storage, toast } from "./util.js";
 
 const modalEl = $("#server-log-modal");
@@ -33,10 +34,18 @@ export function openServerLog() {
 /** "14:01:31", or "Dec 4, 14:01:31" on another day. */
 function when(iso) {
   const d = new Date(iso);
-  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }); // (as the device tells time)
   if (d.toDateString() === new Date().toDateString()) return time;
   return `${d.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
 }
+
+const JOB = /\bjob ([0-9a-f]{8,16})\b/g;
+
+/** A message as shown: each job it names (by id) with its title after it, if it's in the queue. */
+const titled = (message) => message.replace(JOB, (match, id) => {
+  const job = state.jobs.get(id);
+  return job ? `${match} (“${jobTitle(job)}”)` : match;
+});
 
 /** ``message``, with what the filter found in it marked. */
 function marked(message) {
@@ -57,7 +66,7 @@ const source = (name) => (name === "uvicorn.error" ? "uvicorn" : name.replace(/^
 function line(l) {
   return `<div class="ln ln-${esc(l.level)}"><time datetime="${esc(l.time)}" title="${esc(new Date(l.time).toLocaleString())}">${esc(when(l.time))}</time>`
     + `<span class="lvl">${esc(SHORT[l.level] || l.level)}</span><span class="src" title="${esc(l.source)}">${esc(source(l.source))}</span>`
-    + `<span class="msg">${marked(l.message)}</span></div>`;
+    + `<span class="msg">${marked(titled(l.message))}</span></div>`;
 }
 
 const atTop = () => scroller.scrollTop < 40;

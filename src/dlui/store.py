@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 from collections.abc import Collection
 from dataclasses import asdict, dataclass, field, replace
@@ -115,6 +116,14 @@ class Store:
     async def get_job(self, job_id: str) -> Job | None:
         row = await self.db.fetchone("SELECT * FROM jobs WHERE id = ?", (job_id,))
         return Job.from_row(row) if row else None
+
+    async def titled(self, text: str) -> list[str]:
+        """The jobs whose titles have ``text`` in them, whatever its case: as shown, their
+        links (but the scheme and www.) until they have one."""
+        rows = await self.db.fetchall("SELECT id, title, url FROM jobs")
+        text = text.casefold()
+        bare = re.compile(r"^https?://(www\.)?", re.I)
+        return [r["id"] for r in rows if text in (r["title"] or bare.sub("", r["url"])).casefold()]
 
     async def list_jobs(self) -> list[Job]:
         """In the queue's order, top first."""

@@ -5,10 +5,13 @@ from __future__ import annotations
 
 import collections
 import logging
+import re
+from collections.abc import Collection
 from datetime import UTC, datetime
 from typing import Any
 
 SIZE = 5000  # lines kept
+_JOB = re.compile(r"\bjob ([0-9a-f]{8,16})\b")  # a job named in a line, by its id
 
 
 class ServerLog(logging.Handler):
@@ -54,21 +57,33 @@ class ServerLog(logging.Handler):
         except Exception:
             self.handleError(record)
 
-    def lines(self, level: str = "INFO", limit: int = 500, after: int = 0, text: str = "") -> dict:
+    def lines(
+        self,
+        level: str = "INFO",
+        limit: int = 500,
+        after: int = 0,
+        text: str = "",
+        jobs: Collection[str] = (),
+    ) -> dict:
         """The last ``limit`` lines at ``level`` or above, after line number ``after``, that
-        have ``text`` in them (or their source), whatever its case; how many lines of each
-        level are kept; and the number of the last line."""
-        least, text = logging.getLevelName(level), text.casefold()
+        have ``text`` in them (or their source), whatever its case, or name one of ``jobs``
+        (those whose titles have it, as the log window shows them after their ids); how many
+        lines of each level are kept; and the number of the last line."""
+        least, text, jobs = logging.getLevelName(level), text.casefold(), set(jobs)
         self.acquire()  # (lines come from other threads too)
         try:
             kept = list(self._lines)
         finally:
             self.release()
-        found = [
-            line
-            for line in kept
-            if line[0] > after and line[2] >= least and text in f"{line[4]} {line[5]}".casefold()
-        ][-limit:]
+
+        def has(line: tuple[int, float, int, str, str, str]) -> bool:
+            if text in f"{line[4]} {line[5]}".casefold():
+                return True
+            return bool(jobs) and not jobs.isdisjoint(_JOB.findall(line[5]))
+
+        found = [line for line in kept if line[0] > after and line[2] >= least and has(line)][
+            -limit:
+        ]
         return {
             "lines": [_shown(line) for line in found],
             "counts": collections.Counter(line[3] for line in kept),

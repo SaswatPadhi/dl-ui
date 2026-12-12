@@ -135,7 +135,7 @@ A job:
 
 | Endpoint | What it does |
 |---|---|
-| `GET /api/logs` | dl-ui's own log, never a line for a request made to it: from `level` up (`DEBUG`, `INFO`, `WARNING` or `ERROR`; `INFO` by default), the last `limit` lines (up to 5,000; 500 by default), after line `after`, with `text` in them |
+| `GET /api/logs` | dl-ui's own log, never a line for a request made to it: from `level` up (`DEBUG`, `INFO`, `WARNING` or `ERROR`; `INFO` by default), the last `limit` lines (up to 5,000; 500 by default), after line `after`, with `text` in them (or naming a job whose title has it) |
 | `GET /api/tasks` | jobs' downloads (under way or in line) and background work, by profile, job and kind (`download`, `files`, `sizes`, `pictures`, `clips`, `title`) |
 | `POST /api/tasks/stop` | stop all that goes through a profile, `{"profile": "home-ssh"}`; or a job's, `{"job": "…"}`, all of a `kind`, or one `task` |
 

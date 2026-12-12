@@ -402,10 +402,12 @@ async def get_logs(
     text: str = "",
 ) -> dict[str, Any]:
     """dl-ui's own log (the server's, but its line for each request): the last ``limit`` lines at
-    ``level`` or above, after line ``after``, with ``text`` in them; how many lines of each level
-    are kept; and the level dl-ui logs from (``DLUI_LOG_LEVEL``)."""
+    ``level`` or above, after line ``after``, with ``text`` in them (or naming a job whose title
+    has it); how many lines of each level are kept; and the level dl-ui logs from
+    (``DLUI_LOG_LEVEL``)."""
     logged = logging.getLevelName(logging.getLogger("dlui").getEffectiveLevel())
-    return svc.log.lines(level, limit, after, text) | {"logged": logged}
+    titled = await svc.store.titled(text) if text else []  # (shown after their ids)
+    return svc.log.lines(level, limit, after, text, titled) | {"logged": logged}
 
 
 @router.get("/tasks")
