@@ -36,6 +36,9 @@ curl -H "Authorization: Bearer $DLUI_TOKEN" https://example.com/dl-ui/api/jobs
 
 `POST /api/jobs` adds one or more links, and answers `201` with the new jobs. New jobs go on top of the queue.
 
+- **A line with several links** separated by spaces is that many links; any other line is one link.
+- **The same link twice** is added once, and a link already in the queue with the same tool is left out, written either way: `youtu.be/ID` is `youtube.com/watch?v=ID`, and share links' `?si=` and `utm_…` don't count (two videos of one playlist are two links). `409` if that leaves none.
+
 ```sh
 curl -H "Authorization: Bearer $DLUI_TOKEN" -H 'Content-Type: application/json' \
      -d '{"url": "https://www.youtube.com/watch?v=…", "proxy": "home-ssh"}' \
@@ -44,7 +47,7 @@ curl -H "Authorization: Bearer $DLUI_TOKEN" -H 'Content-Type: application/json' 
 
 | Field | Default | What it is |
 |---|---|---|
-| `url` or `urls` | | a link, or a list of up to 500 |
+| `url` or `urls` | | a link, or a list of up to 500; links on one line with spaces between them are each one, and a link with spaces in it has them as `%20` |
 | `tool` | `auto` | `ytdlp`, `gallerydl` or `curl`; `auto` picks one for each link |
 | `options` | | each tool's, by its id: `{"ytdlp": {"quality": "720"}}`; with a `tool` given, its own alone: `{"quality": "720"}` |
 | `proxy` | the default profile | a profile's id, `direct`, `round-robin` (every profile in turn, Direct first) or `round-robin-proxied` (all but Direct) |

@@ -18,7 +18,7 @@
 @media (min-width: 992px) { .add-card { top: 1rem; z-index: 10; } }
 
 .urls { resize: vertical; font-size: .75rem; } /* as tall as the tool column (flex); scrolls */
-#detected:empty, #tool-options:empty { display: none; }
+#detected:empty, #tool-options:empty, .tool-links:empty { display: none; }
 /* "on" a proxy "with" a browser: one line, or on a phone a line each, each word beside its list */
 .route { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: .5rem; }
 .route > span { justify-self: end; }

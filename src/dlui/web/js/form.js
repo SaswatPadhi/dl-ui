@@ -3,6 +3,8 @@
 // "More" tap (which says how many of them are changed). Choices are remembered in
 // localStorage, but the links' own: a tool chosen for them, a file name, a range. The next
 // links start from Auto, and those options' defaults.
+// Links are found in what's pasted: one or more on a line, or amid words ("Watch this:
+// https://…!"); lines without one stay in the box as the links are queued.
 
 import { on, profile, state } from "./state.js";
 import { $, api, debounce, esc, storage, toast } from "./util.js";
@@ -20,14 +22,68 @@ const TURNS = {
   "round-robin": { name: "Round robin", color: "slate", icon: "arrow-repeat" },
   "round-robin-proxied": { name: "Round robin without Direct", color: "slate", icon: "arrow-repeat" },
 };
-let counts = {}; // tool id -> number of URLs that will use it
-let invalid = 0;
+let links = {}; // tool id -> the links that will use it
+let invalid = 0; // lines without a link
 let resolveSeq = 0;
 let shownKey = "";
 
-const urlLines = () => $("#urls").value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-const isUrl = (s) => /^https?:\/\/[^\s/]+/i.test(s);
+const LINK = /https?:\/\/[^\s<>"'`]+/gi;
+const AT_ONCE = 500; // links a request takes at most (the API's): more go in parts
+const CLOSING = { ")": "(", "]": "[", "}": "{" };
+const tally = (text, char) => text.split(char).length - 1;
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** A link found in text, without what follows it there ("…/abc)." is "…/abc"); but a bracket
+ * that closes one of its own stays ("…/Foo_(bar)"). */
+function trimLink(url) {
+  let end = url.length;
+  for (;;) {
+    const c = url[end - 1];
+    const open = CLOSING[c];
+    if (/[.,;:!?'"»”’]/.test(c) || (open && tally(url.slice(0, end), open) < tally(url.slice(0, end), c))) end--;
+    else return url.slice(0, end);
+  }
+}
+
+// A link whose file's name has spaces, as a file server's listing shows it ("https://host/My
+// Video.mp4"): the rest of its line is its own when that ends with a file's extension, and the
+// link, cut at the space, has a last part without one (no query, no other link after it).
+const CUT = /^https?:\/\/[^\s/?#]+\/(?:[^?#\s]*\/)?[^/?#.\s]+$/i;
+const NAMED = /^(?: +[^\s<>"'`]+)+?\.[a-z0-9]{2,5}[.,;:!?)\]"'»”’]*$/i;
+
+/** The links in a line of text: each without what follows it there, but its spaces. */
+function linksIn(text) {
+  const found = [];
+  for (const match of text.matchAll(LINK)) {
+    const rest = text.slice(match.index + match[0].length).trimEnd();
+    const spaced = CUT.test(match[0]) && NAMED.test(rest) && !/https?:\/\//i.test(rest);
+    found.push(trimLink(spaced ? match[0] + rest : match[0]).replaceAll(" ", "%20"));
+    if (spaced) break; // (the rest of the line was its own)
+  }
+  return found.filter((url) => /^https?:\/\/[^\s/?#]+/i.test(url));
+}
+
+/** The links in the box, as they come (repeats too), and its lines that have none. */
+function parse() {
+  const urls = [];
+  const other = [];
+  for (const line of $("#urls").value.split(/\r?\n/)) {
+    const text = line.trim();
+    const found = linksIn(text);
+    if (found.length) urls.push(...found);
+    else if (text) other.push(text);
+  }
+  return { urls, other };
+}
+
+/** A link, short: "youtube.com/watch?v=dQw4w…", its spaces and such as they read ("My Video.mp4"). */
+const short = (url) => {
+  let bare = url.replace(/^https?:\/\/(www\.)?/i, "");
+  try {
+    bare = decodeURI(bare);
+  } catch { /* not encoded as it should be: as it is */ }
+  return bare.length > 28 ? `${bare.slice(0, 27)}…` : bare;
+};
 
 function remember() {
   const options = Object.fromEntries(state.tools.map((tool) => [tool.id, Object.fromEntries(
@@ -149,7 +205,7 @@ function control(tool, spec) {
 /** Tools whose options are shown: the chosen one, or (Auto) the detected ones. */
 function shownTools() {
   return state.tools.filter((t) => t.options.length
-    && (selectedTool === "auto" ? counts[t.id] > 0 : t.id === selectedTool));
+    && (selectedTool === "auto" ? links[t.id]?.length > 0 : t.id === selectedTool));
 }
 
 function renderOptions() {
@@ -171,6 +227,7 @@ function renderOptions() {
         <span class="small fw-semibold">${esc(t.name)}</span>
         <span class="badge rounded-pill tool tool-${esc(t.id)} d-none" data-count></span>${more}
       </div>
+      <div class="tool-links small text-body-secondary text-truncate mb-1" data-links></div>
       <div class="d-flex flex-wrap gap-2 align-items-center">${essentials}</div>
       ${advanced ? `<div class="d-flex flex-wrap gap-2 align-items-center mt-2 ${open ? "" : "d-none"}">${advanced}</div>` : ""}
     </div>`;
@@ -180,38 +237,47 @@ function renderOptions() {
 
 function applyCounts() {
   for (const group of document.querySelectorAll(".tool-group")) {
-    const n = counts[group.dataset.tool] || 0;
+    const mine = links[group.dataset.tool] || [];
     const badge = group.querySelector("[data-count]");
-    badge.textContent = plural(n, "link");
-    badge.classList.toggle("d-none", !n);
+    badge.textContent = plural(mine.length, "link");
+    badge.classList.toggle("d-none", !mine.length);
+    // Which links go to it: the first few, then how many more
+    const listed = group.querySelector("[data-links]");
+    listed.textContent = mine.slice(0, 3).map(short).join(" · ") + (mine.length > 3 ? ` · +${mine.length - 3} more` : "");
+    listed.title = mine.slice(0, 20).join("\n") + (mine.length > 20 ? `\n… and ${mine.length - 20} more` : "");
   }
   // A file name only makes sense for a single curl download.
   const filename = document.querySelector('[data-tool="curl"][data-key="filename"]');
   if (filename) {
-    filename.disabled = counts.curl > 1;
-    filename.placeholder = counts.curl > 1 ? "auto (several links)" : "auto";
+    filename.disabled = links.curl?.length > 1;
+    filename.placeholder = links.curl?.length > 1 ? "auto (several links)" : "auto";
   }
   $("#detected").innerHTML = invalid
-    ? `<i class="bi bi-exclamation-triangle"></i> ${invalid} line${invalid > 1 ? "s aren't links" : " isn't a link"}` : "";
+    ? `<i class="bi bi-exclamation-triangle"></i> ${plural(invalid, "line")} without a link: left in the box` : "";
 }
 
 // --- detection ---------------------------------------------------------------------
 
 const detect = debounce(async () => {
-  const lines = urlLines();
+  const { urls, other } = parse();
+  const unique = [...new Set(urls)];
   const seq = ++resolveSeq;
   let tools = [];
   if (selectedTool !== "auto") {
-    tools = lines.map((line) => (isUrl(line) ? selectedTool : null));
-  } else if (lines.length) {
+    tools = unique.map(() => selectedTool);
+  } else if (unique.length) {
     try {
-      tools = (await api("/resolve", { method: "POST", body: { urls: lines.slice(0, 500) } })).map((r) => r.tool);
+      for (let i = 0; i < unique.length; i += AT_ONCE) {
+        const part = await api("/resolve", { method: "POST", body: { urls: unique.slice(i, i + AT_ONCE) } });
+        if (seq !== resolveSeq) return; // a newer edit superseded this one
+        tools.push(...part.map((r) => r.tool));
+      }
     } catch { /* detection is only a hint */ }
   }
   if (seq !== resolveSeq) return; // a newer edit superseded this one
-  counts = {};
-  for (const tool of tools.filter(Boolean)) counts[tool] = (counts[tool] || 0) + 1;
-  invalid = tools.filter((t) => !t).length;
+  links = {};
+  tools.forEach((tool, i) => tool && (links[tool] ||= []).push(unique[i]));
+  invalid = other.length;
   if (shownTools().map((t) => t.id).join(",") !== shownKey) renderOptions();
   else applyCounts();
 }, 250);
@@ -220,31 +286,46 @@ const detect = debounce(async () => {
 
 async function submit(ev, paused = false) {
   ev?.preventDefault();
-  const urls = urlLines();
+  const { urls: found, other } = parse();
+  const urls = [...new Set(found)];
   if (!urls.length) {
+    if (other.length) toast("No links to queue: they start with http:// or https://", "secondary");
     $("#urls").focus();
     return;
   }
   const options = structuredClone(values);
-  if (options.curl && counts.curl > 1) options.curl.filename = "";
+  const toCurl = selectedTool === "curl" ? urls.length : links.curl?.length || 0;
+  if (options.curl && toCurl > 1) options.curl.filename = ""; // (a file name is one link's)
   $("#queue-btn").disabled = $("#paused-btn").disabled = true;
   try {
-    const jobs = await api("/jobs", {
-      method: "POST",
-      body: {
-        urls,
-        tool: selectedTool,
-        proxy: $("#proxy-select").value || null,
-        cookies: $("#cookies-select").value || null,
-        agent: $("#agent-select").value,
-        options,
-        paused,
-      },
-    });
-    toast(`${paused ? "Added" : "Queued"} ${plural(jobs.length, "download")}${paused ? ", paused" : ""}`, "success");
-    $("#urls").value = "";
-    counts = {};
-    invalid = 0;
+    const jobs = [];
+    for (let i = 0; i < urls.length; i += AT_ONCE) { // (in parts, as the API takes them)
+      try {
+        jobs.push(...await api("/jobs", {
+          method: "POST",
+          body: {
+            urls: urls.slice(i, i + AT_ONCE),
+            tool: selectedTool,
+            proxy: $("#proxy-select").value || null,
+            cookies: $("#cookies-select").value || null,
+            agent: $("#agent-select").value,
+            options,
+            paused,
+          },
+        }));
+      } catch (e) {
+        if (e.status !== 409 || urls.length <= AT_ONCE) throw e; // (a part all in the queue: on)
+      }
+    }
+    if (!jobs.length) throw new Error("Already in the queue");
+    const left = found.length - jobs.length; // given twice, or in the queue already
+    const notes = [left && `${left} left out: already in the queue, or given twice`,
+      other.length && `${plural(other.length, "line")} without a link left in the box`].filter(Boolean);
+    toast([`${paused ? "Added" : "Queued"} ${plural(jobs.length, "download")}${paused ? ", paused" : ""}`, ...notes].join(" · "),
+      notes.length ? "secondary" : "success");
+    $("#urls").value = other.join("\n");
+    links = {};
+    invalid = other.length;
     startOver();
     renderOptions();
     remember();

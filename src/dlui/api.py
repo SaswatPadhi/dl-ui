@@ -7,10 +7,11 @@ import logging
 import math
 import os
 import random
+import re
 from collections.abc import AsyncIterable
 from dataclasses import asdict
 from typing import Annotated, Any, Literal
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi import Path as PathParam
@@ -141,13 +142,27 @@ def speed(value: str | int | None) -> int | None:
 
 
 def is_http_url(url: str) -> bool:
-    parts = urlsplit(url)
-    return parts.scheme.lower() in ("http", "https") and bool(parts.hostname)
+    try:
+        parts = urlsplit(url)
+        return parts.scheme.lower() in ("http", "https") and bool(parts.hostname)
+    except ValueError:  # e.g. "https://[x": not one
+        return False
 
 
 def clean_urls(values: list[str]) -> list[str]:
-    """Split, trim, check and de-duplicate submitted URLs."""
-    urls = dict.fromkeys(line.strip() for value in values for line in value.splitlines())
+    """Split, trim, check and de-duplicate submitted URLs: one a line, or several on a line
+    with spaces between them (as text shared from a chat has them). A line that's one URL
+    with spaces has them as %20, as browsers send them (a file's name: "My Video.mp4")."""
+    found: list[str] = []
+    for line in (line.strip() for value in values for line in value.splitlines()):
+        words = line.split()
+        if len(words) > 1 and all(map(is_http_url, words)):
+            found += words
+        elif is_http_url(line):
+            found.append(re.sub(r"\s", lambda space: quote(space[0], safe=""), line))
+        else:
+            found.append(line)  # (turned down, as it was given)
+    urls = dict.fromkeys(found)
     urls.pop("", None)
     for url in urls:
         if len(url) > MAX_URL_LENGTH or not is_http_url(url):

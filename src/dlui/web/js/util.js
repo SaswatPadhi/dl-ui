@@ -10,7 +10,7 @@ export function esc(value) {
 export const $ = (sel, root = document) => root.querySelector(sel);
 
 /**
- * JSON API call. Throws Error(message) on HTTP errors. A 401 also dispatches
+ * JSON API call. Throws Error(message) on HTTP errors (its `status` too). A 401 also dispatches
  * "dlui:unauthorized" so the app can return to the sign-in screen.
  */
 export async function api(path, { method = "GET", body } = {}) {
@@ -30,7 +30,7 @@ export async function api(path, { method = "GET", body } = {}) {
       if (typeof data.detail === "string") message = data.detail;
       else if (Array.isArray(data.detail)) message = data.detail.map((d) => d.msg).join("; ");
     } catch { /* not JSON */ }
-    throw new Error(message);
+    throw Object.assign(new Error(message), { status: res.status });
   }
   if (res.status === 204) return null;
   const type = res.headers.get("content-type") || "";

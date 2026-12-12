@@ -25,7 +25,7 @@ from dlui.agents import user_agent
 from dlui.config import Settings
 from dlui.downloaders import AUTO, Downloader, Item, JobState, Media, Outcome, Registry, RunContext
 from dlui.downloaders.base import forget_gone
-from dlui.downloaders.matchers import site_label
+from dlui.downloaders.matchers import same_key, site_label
 from dlui.errors import UserError
 from dlui.events import EventBus
 from dlui.ffmpeg import folder
@@ -563,12 +563,23 @@ class JobManager:
         return picks
 
     async def add_jobs(self, jobs: list[Job]) -> list[Job]:
-        """Add jobs, leaving out links already in the queue with the same tool."""
-        sites = await asyncio.to_thread(lambda: [site_label(job.url) for job in jobs])
-        for job, site in zip(jobs, sites, strict=True):
+        """Add jobs, leaving out links already in the queue with the same tool, also written
+        another way (``youtu.be/ID`` for ``youtube.com/watch?v=ID``), and repeats."""
+        unfinished = await self._unfinished_jobs()
+
+        def look() -> tuple[list[str], list[str], set[tuple[str, str]]]:
+            sites = [site_label(job.url) for job in jobs]
+            keys = [same_key(job.url) for job in jobs]
+            return sites, keys, {(same_key(j.url), j.tool) for j in unfinished}
+
+        sites, keys, busy = await asyncio.to_thread(look)
+        kept = []
+        for job, site, key in zip(jobs, sites, keys, strict=True):
             job.site = site
-        busy = await self._unfinished()
-        jobs = [job for job in jobs if (job.url, job.tool) not in busy]
+            if (key, job.tool) not in busy:
+                busy.add((key, job.tool))
+                kept.append(job)
+        jobs = kept
         if not jobs:
             raise JobError("Already in the queue")
         top = min(self.positions.values(), default=1)
@@ -583,14 +594,18 @@ class JobManager:
         self._wakeup.set()
         return jobs
 
-    async def _unfinished(self, but: str = "") -> set[tuple[str, str]]:
-        """Links and tools of the jobs that aren't finished: no two jobs may get the same
-        link with the same tool at once, since they would write the same files."""
-        jobs = await self.list_jobs()
-        return {(j.url, j.tool) for j in jobs if j.id != but and j.status not in FINISHED}
+    async def _unfinished_jobs(self, but: str = "") -> list[Job]:
+        """The jobs that aren't finished: no two jobs may get the same link with the same
+        tool at once, since they would write the same files."""
+        return [j for j in await self.list_jobs() if j.id != but and j.status not in FINISHED]
 
     async def _check_unfinished(self, job: Job) -> None:
-        if (job.url, job.tool) in await self._unfinished(but=job.id):
+        others = await self._unfinished_jobs(but=job.id)
+        key = await asyncio.to_thread(same_key, job.url)
+        clash = await asyncio.to_thread(
+            lambda: any(j.tool == job.tool and same_key(j.url) == key for j in others)
+        )
+        if clash:
             raise JobError("This link is in the queue already, with the same tool")
 
     async def pause_job(self, job_id: str, quiet: bool = False) -> Job:

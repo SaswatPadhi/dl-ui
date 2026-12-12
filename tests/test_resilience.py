@@ -349,6 +349,75 @@ def test_one_job_per_link_and_tool_at_a_time(client):
     assert client.post(f"/api/jobs/{first['id']}/retry").status_code == 200
 
 
+def test_the_same_link_written_another_way(client):
+    """A link is the same however it's written: a video's other forms, a share link's
+    tracking, www., the host's case or a fragment don't make it another."""
+    first = add(client, "dummy", "https://www.youtube.com/watch?v=dQw4w9WgXcQ", paused=True)
+    for same in (
+        "https://youtu.be/dQw4w9WgXcQ?si=Xy1",
+        "https://m.youtube.com/watch?v=dQw4w9WgXcQ",
+    ):
+        res = client.post("/api/jobs", json={"url": same, "tool": "dummy"})
+        assert (res.status_code, res.json()["detail"]) == (409, "Already in the queue"), same
+    add(client, "dummy", "https://Example.com/a/file.zip?utm_source=chat#top", paused=True)
+    res = client.post(
+        "/api/jobs",
+        json={
+            "urls": [
+                "https://example.com/a/file.zip",  # the one above
+                "https://example.com/b.zip",
+                "https://www.example.com/b.zip?fbclid=1",  # the one before it
+            ],
+            "tool": "dummy",
+            "paused": True,
+        },
+    )
+    assert [j["url"] for j in res.json()] == ["https://example.com/b.zip"]
+    client.post(f"/api/jobs/{first['id']}/cancel")
+    assert add(client, "dummy", "https://youtu.be/dQw4w9WgXcQ", paused=True)  # finished: fine
+    # Not the same: two videos of one playlist (each its own, but with Full playlist), a
+    # channel and one of its tabs, a post and one of its pictures
+    res = client.post(
+        "/api/jobs",
+        json={
+            "urls": [
+                "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PLxyz&index=1",
+                "https://www.youtube.com/watch?v=9bZkp7q19f0&list=PLxyz&index=2",
+                "https://www.youtube.com/@someone",
+                "https://www.youtube.com/@someone/shorts",
+                "https://x.com/someone/status/123",
+                "https://x.com/someone/status/123/photo/2",
+            ],
+            "tool": "dummy",
+            "paused": True,
+        },
+    )
+    assert len(res.json()) == 6, res.text
+
+
+def test_links_on_one_line(client):
+    """Links shared on one line, with spaces between them, are each a link; a line of a
+    link and other words is one link, as it was given (and turned down if it isn't one)."""
+    res = client.post(
+        "/api/jobs",
+        json={"url": "https://a.b/1 https://a.b/2\thttps://a.b/3", "tool": "dummy", "paused": True},
+    )
+    assert [j["url"] for j in res.json()] == ["https://a.b/1", "https://a.b/2", "https://a.b/3"]
+    res = client.post("/api/jobs", json={"url": "look https://a.b/4", "tool": "dummy"})
+    assert (res.status_code, res.json()["detail"]) == (
+        422,
+        "Not an http(s) URL: look https://a.b/4",
+    )
+    res = client.post("/api/jobs", json={"url": "https://[nope", "tool": "dummy"})
+    assert res.status_code == 422  # not a crash
+    # One link with spaces (a file's name, as a listing shows it): as browsers send them
+    res = client.post(
+        "/api/jobs",
+        json={"url": "https://a.b/My Video\u00a01.mp4", "tool": "dummy", "paused": True},
+    )
+    assert [j["url"] for j in res.json()] == ["https://a.b/My%20Video%C2%A01.mp4"]
+
+
 def test_retry_now_a_job_waiting_to_be_retried(client):
     job = add(client, "dummy", options={"fail": "HTTP Error 503: Service Unavailable"})
     for _ in range(100):

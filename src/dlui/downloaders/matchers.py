@@ -6,9 +6,10 @@ extractors (about a second), so ``warm_up`` runs at startup in a thread.
 
 from __future__ import annotations
 
+import re
 import threading
 from functools import lru_cache
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 # gallery-dl categories that match almost anything or need a URL prefix. These
 # cases are handled by dl-ui's own rules instead (direct links go to curl).
@@ -44,16 +45,75 @@ def _ytdlp_extractors() -> tuple:
 
 
 @lru_cache(maxsize=4096)
-def ytdlp_extractor(url: str) -> str | None:
-    """yt-dlp extractor name (e.g. ``youtube:tab``) for ``url``, or None."""
+def _ytdlp_ie(url: str) -> type | None:
+    """yt-dlp's extractor for ``url``, or None."""
     with _lock:
         try:
             for ie in _ytdlp_extractors():
                 if ie.suitable(url):
-                    return ie.IE_NAME
+                    return ie
         except Exception:  # an odd extractor must never break Auto mode
             return None
     return None
+
+
+def ytdlp_extractor(url: str) -> str | None:
+    """yt-dlp extractor name (e.g. ``youtube:tab``) for ``url``, or None."""
+    ie = _ytdlp_ie(url)
+    return ie.IE_NAME if ie else None
+
+
+# Query parameters that say where a link was shared from, not what it points to.
+_TRACKING = re.compile(r"utm_\w+|fbclid|gclid|dclid|msclkid|igshid|igsh|mc_cid|mc_eid|si", re.I)
+
+
+@lru_cache(maxsize=4096)
+def _ytdlp_ids(url: str) -> tuple[str, ...]:
+    """What yt-dlp's extractors take ``url`` for, if one of them takes it: each one's name
+    for it and its id in it (``Youtube:ID``), of every extractor whose pattern matches it,
+    not only the one that takes it. ``watch?v=ID&list=PL`` is taken for a playlist
+    (YoutubeTab), but it's one video of it (Youtube) too, which is all that's downloaded
+    unless the job gets the whole playlist: two of its videos are two links, not one."""
+    if not _ytdlp_ie(url):
+        return ()
+    found = []
+    with _lock:
+        try:
+            for ie in _ytdlp_extractors():
+                match = ie._match_valid_url(url)
+                if match and (id_ := match.groupdict().get("id")):
+                    found.append(f"{ie.ie_key()}:{id_}")
+        except Exception:  # an odd extractor must never break adding links
+            return ()
+    return tuple(found)
+
+
+@lru_cache(maxsize=4096)
+def same_key(url: str) -> str:
+    """What links to the same thing have in common, however they're written: the site's own
+    ids for it where yt-dlp's extractors name them (``youtu.be/ID``, ``youtube.com/watch?v=ID``
+    and a share link's ``?si=`` are one video; two videos of one playlist aren't), else the
+    link without what doesn't change where it points: its scheme, the host's case and
+    ``www.``, a default port, the fragment, and parameters that only track where it was
+    shared from."""
+    parts = urlsplit(url.strip())
+    if ids := _ytdlp_ids(url):
+        # What the link's path has after its ids (a channel's tab, a post's photo), if
+        # anything: another part of the same thing may be another download
+        values = [i.split(":", 1)[1] for i in ids]
+        ends = [at + len(v) for v in values if (at := parts.path.rfind(v)) >= 0]
+        rest = parts.path[max(ends) :].strip("/") if ends else ""
+        return " ".join([*ids, *([f"/{rest}"] if rest else [])])
+    host = (parts.hostname or "").lower().removeprefix("www.")
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    if port and port != {"http": 80, "https": 443}.get(parts.scheme.lower()):
+        host = f"{host}:{port}"
+    pairs = parse_qsl(parts.query, keep_blank_values=True)
+    query = urlencode([(k, v) for k, v in pairs if not _TRACKING.fullmatch(k)])
+    return f"{host}{parts.path or '/'}" + (f"?{query}" if query else "")
 
 
 @lru_cache(maxsize=4096)
