@@ -1522,6 +1522,10 @@ def test_proxy_profiles_crud(client):
         client.post("/api/proxies", json={**second, "name": "Y", "color": "beige"}).status_code
         == 422
     )
+    blank = client.post("/api/proxies", json={"name": "   ", "url": "socks5h://h:1"})
+    assert blank.status_code == 422  # spaces alone are no name
+    padded = client.post("/api/proxies", json={"name": "  Padded ", "url": "socks5h://h:2"})
+    assert padded.json()["name"] == "Padded"
 
     # editing with the masked URL keeps the stored password, for the same proxy and user
     edit = {"name": "Home", "url": "socks5h://me:••••@host:1080", "color": "teal"}
@@ -1550,11 +1554,15 @@ def test_proxy_profiles_crud(client):
     client.post("/api/queue/pause")
     job = add(client)
     assert job["proxy"] == "home-ssh"
-    assert client.delete("/api/proxies/home-ssh").status_code == 409
-    client.post(f"/api/jobs/{job['id']}/cancel")
     res = client.delete("/api/proxies/home-ssh")
     assert res.status_code == 409 and "default" in res.text  # new jobs would go Direct
     client.put("/api/settings", json={"default_proxy": "direct"})
+    res = client.delete("/api/proxies/home-ssh")
+    assert (res.status_code, res.json()["detail"]) == (
+        409,
+        "1 unfinished job uses this profile: cancel or remove it first",
+    )
+    client.post(f"/api/jobs/{job['id']}/cancel")
     assert client.delete("/api/proxies/home-ssh").status_code == 204
     assert client.get("/api/proxies").json()["default"] == "direct"
 

@@ -83,7 +83,9 @@ export function openOver(under, open) {
     over.add(el);
     el.addEventListener("hidden.bs.modal", () => {
       over.delete(el);
-      if (!$("#app-view").classList.contains("d-none")) instance.show();
+      if ($("#app-view").classList.contains("d-none")) return; // (signed out meanwhile)
+      under.dataset.back = "1"; // (coming back, not opened anew)
+      instance.show();
     }, { once: true });
   }, { once: true });
   instance.hide();

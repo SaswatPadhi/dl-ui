@@ -250,11 +250,13 @@
 /* Downloads at once: a number that reads like the speed limit's. */
 .btn:not(:hover, .show) > .count { color: var(--bs-body-color); }
 .at-once-menu .dropdown-item { padding-block: .2rem; }
+.at-once-menu { max-height: min(24rem, 70vh); overflow-y: auto; } /* (scrolls on a short screen) */
 /* Bootstrap's spinner in a button stands in for its icon, as big (a test under way) */
 .btn .spinner-border-sm { --bs-spinner-width: 1em; --bs-spinner-height: 1em; }
 summary { cursor: pointer; }
 
 .token-value { font-size: .8rem; }
+.token-example { white-space: pre-wrap; overflow-wrap: anywhere; } /* the token: wrapped, on a phone too */
 
 /* Settings: the server log and running tasks, side by side above the profiles */
 .settings-windows { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }

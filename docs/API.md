@@ -128,7 +128,7 @@ A job:
 | `GET /api/proxies` | the profiles (Direct first, passwords masked), the default one, and the colors and icons to choose from |
 | `POST /api/proxies` | add one: `{"name": "Home SSH", "url": "socks5h://host:1080", "color": "teal", "icon": "house-door", "make_default": false}` |
 | `PUT /api/proxies/{id}` | change one; a masked password stands for the saved one, for the same host, port and user |
-| `DELETE /api/proxies/{id}` | delete one: not the default, nor one that queued or running jobs use |
+| `DELETE /api/proxies/{id}` | delete one: not the default, nor one that unfinished jobs (waiting, running or paused) use |
 | `POST /api/proxies/test` | `{"id": "home-ssh"}`, or `{"url": "socks5h://…"}` before saving: status, latency, exit IP and location |
 
 ## Server log and running tasks

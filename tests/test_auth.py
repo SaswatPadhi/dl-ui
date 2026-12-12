@@ -142,6 +142,7 @@ def test_api_tokens(anon):
     listed = anon.get("/api/auth/tokens").json()
     assert [t["name"] for t in listed] == ["iOS Shortcut"]
     assert "token" not in listed[0]  # shown once, never again
+    assert anon.post("/api/auth/tokens", json={"name": "  "}).status_code == 422  # no name
     anon.post("/api/auth/logout")
 
     bearer = {"Authorization": f"Bearer {token}"}

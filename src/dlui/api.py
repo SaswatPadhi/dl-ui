@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi import Path as PathParam
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from dlui import __version__
 from dlui.agents import AGENTS
@@ -85,7 +85,8 @@ class RetryRequest(BaseModel):
 
 
 class ProxyIn(BaseModel):
-    name: str = Field(min_length=1, max_length=60)
+    # (spaces alone are no name: one shown as an empty badge)
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
     url: str = Field(min_length=1, max_length=500)
     color: Literal[COLORS] | None = None  # None: the first color not in use
     icon: Literal[ICONS] = ICONS[0]
@@ -127,7 +128,7 @@ class LoginRequest(BaseModel):
 
 
 class TokenCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=60)
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
 
 
 # --- helpers ---------------------------------------------------------------------
@@ -612,7 +613,9 @@ async def delete_proxy(proxy_id: str, svc: Svc) -> None:
     if await default_proxy_id(svc) == proxy_id:  # new downloads would go Direct instead
         raise HTTPException(409, "It's the default profile: make another one the default first")
     if in_use := await svc.store.jobs_using_proxy(proxy_id):
-        raise HTTPException(409, f"{in_use} queued or running job(s) use this profile")
+        jobs = "1 unfinished job uses" if in_use == 1 else f"{in_use} unfinished jobs use"
+        them = "it" if in_use == 1 else "them"
+        raise HTTPException(409, f"{jobs} this profile: cancel or remove {them} first")
     await svc.store.delete_proxy(proxy_id)
     await svc.manager.set_profile_max_active({proxy_id: None})
     svc.manager.forget_cache(profile)

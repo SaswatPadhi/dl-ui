@@ -7,11 +7,14 @@ import { openOver } from "./back.js";
 import { openServerLog } from "./serverlog.js";
 import { atOnce, on, proxyBadge, state } from "./state.js";
 import { openTasks, taskCount } from "./tasks.js";
-import { $, api, clock, esc, toast } from "./util.js";
+import { $, api, clock, copyText, esc, toast } from "./util.js";
 
 const settingsEl = $("#settings-modal");
 
 let editing = null; // id of the profile being edited, or null when adding
+let picked = false; // a color or icon picked for the profile being added
+const tested = new Map(); // profile id -> its last test's result, shown again as the list is redrawn
+let counting = null; // while Settings is open: the running tasks counted every few seconds
 
 /** Emoji flag for a two-letter country code, e.g. "DE". */
 const flag = (code) => (/^[A-Z]{2}$/i.test(code || "")
@@ -30,23 +33,30 @@ function testResult(r) {
   return `<span class="text-success"><i class="bi bi-check-circle"></i> Works · ${where.filter(Boolean).join(" · ")}</span>`;
 }
 
-/** Bootstrap's spinner stands in for the arrow while testing, and the result then takes the last one's place. */
-async function runTest(btn, out, body) {
-  const arrow = btn.querySelector("i");
+/** Bootstrap's spinner stands in for the icon while testing, and the result then takes the last
+ * one's place (a saved profile's: kept, as the list is redrawn meanwhile or later). */
+async function runTest(btn, out, body, id = null) {
+  const icon = btn.querySelector("i");
   const spinner = Object.assign(document.createElement("span"), { className: "spinner-border spinner-border-sm" });
   spinner.setAttribute("aria-hidden", "true");
   btn.disabled = true;
-  arrow.replaceWith(spinner);
+  icon.replaceWith(spinner);
   out.classList.add("opacity-50");
+  let result;
   try {
-    out.innerHTML = testResult(await api("/proxies/test", { method: "POST", body }));
+    result = testResult(await api("/proxies/test", { method: "POST", body }));
   } catch (e) {
-    out.innerHTML = testResult({ ok: false, error: e.message });
+    result = testResult({ ok: false, error: e.message });
   } finally {
     btn.disabled = false;
-    spinner.replaceWith(arrow);
+    spinner.replaceWith(icon);
     out.classList.remove("opacity-50");
   }
+  if (id) {
+    tested.set(id, result);
+    out = $(`#proxy-list [data-id="${CSS.escape(id)}"] [data-result]`) || out; // (its row, drawn anew)
+  }
+  out.innerHTML = result;
 }
 
 const tool = (act, icon, title, tone = "secondary") => `<button type="button" class="btn btn-sm btn-outline-${tone}"
@@ -72,13 +82,14 @@ function renderProxies() {
       <div class="name">${proxyBadge(p)}</div>
       <div class="tools">
         <div class="dropdown">${atOnce(p.max_active, `Downloads at once via ${p.name}`, true)}</div>
-        ${tool("test", "arrow-clockwise", "Test: exit IP and location")}
+        ${tool("test", "activity", "Test: exit IP and location")}
         ${p.id === "direct" ? "" : tool("edit", "pencil", "Edit") + tool("delete", "trash3", "Delete", "danger")}
       </div>
       <div class="url text-body-secondary">${p.id === "direct" ? "No proxy" : `<span class="font-monospace">${breakable(p.url)}</span>`}</div>
-      <div class="proxy-test" data-result></div>
+      <div class="proxy-test" data-result>${tested.get(p.id) || ""}</div>
     </div>`;
   }).join("");
+  refocus();
 }
 
 /** Color and icon choices in the profile form; new profiles start with an unused color. */
@@ -109,6 +120,7 @@ function renderTools() {
 /** Adding a profile again, rather than editing one; folded away with ``fold``. */
 function resetForm(fold = false) {
   editing = null;
+  picked = false;
   if (fold) $("#proxy-add").open = false;
   $("#proxy-form").reset();
   $("#proxy-form-title").textContent = "Add a profile";
@@ -138,7 +150,7 @@ $("#proxy-list").addEventListener("click", async (ev) => {
   } else if (btn.dataset.act === "default") {
     if (id !== state.proxies.default) await saveSettings({ default_proxy: id });
   } else if (btn.dataset.act === "test") {
-    await runTest(btn, row.querySelector("[data-result]"), { id });
+    await runTest(btn, row.querySelector("[data-result]"), { id }, id);
   } else if (btn.dataset.act === "edit") {
     editing = id;
     $("#proxy-name").value = profile.name;
@@ -174,8 +186,10 @@ $("#proxy-form").addEventListener("submit", async (ev) => {
     return;
   }
   try {
-    if (editing) await api(`/proxies/${editing}`, { method: "PUT", body });
-    else await api("/proxies", { method: "POST", body });
+    if (editing) {
+      await api(`/proxies/${editing}`, { method: "PUT", body });
+      tested.delete(editing); // (a test of what it was)
+    } else await api("/proxies", { method: "POST", body });
     toast(editing ? "Profile updated" : "Profile added", "success");
     resetForm(true);
   } catch (e) {
@@ -194,6 +208,9 @@ $("#proxy-form-test").addEventListener("click", async () => {
 });
 
 $("#proxy-cancel-edit").addEventListener("click", () => resetForm(true));
+// A color or icon picked for a profile being added: kept, as its name and link are, as Settings
+// closes and comes back.
+for (const id of ["#proxy-colors", "#proxy-icons"]) $(id).addEventListener("change", () => { picked = true; });
 // Folded while editing a profile: that's cancelled too.
 $("#proxy-add").addEventListener("toggle", () => {
   if (!$("#proxy-add").open && editing) resetForm();
@@ -213,6 +230,7 @@ function renderTokens(tokens) {
           <i class="bi bi-trash3"></i></button>
       </div>`).join("")
     : `<div class="list-group-item small text-body-secondary">No tokens yet.</div>`;
+  refocus();
 }
 
 async function loadTokens() {
@@ -244,9 +262,10 @@ $("#token-form").addEventListener("submit", async (ev) => {
         <button class="btn btn-outline-secondary" type="button" data-copy title="Copy"><i class="bi bi-clipboard"></i></button>
       </div>
       <div class="text-body-secondary">Example:</div>
-      <pre class="mb-0 small"><code>curl -H 'Authorization: Bearer ${esc(created.token)}' \
+      <pre class="mb-0 small token-example"><code>curl -H 'Authorization: Bearer ${esc(created.token)}' \
   -H 'Content-Type: application/json' \
-  -d '{"url": "https://…"}' ${esc(apiBase)}</code></pre>`;
+  -d '{"url": "https://…"}' \
+  ${esc(apiBase)}</code></pre>`;
     box.classList.remove("d-none");
     await loadTokens();
   } catch (e) {
@@ -257,13 +276,10 @@ $("#token-form").addEventListener("submit", async (ev) => {
 $("#token-created").addEventListener("click", async (ev) => {
   if (!ev.target.closest("[data-copy]")) return;
   const input = $("#token-created input");
-  try {
-    await navigator.clipboard.writeText(input.value);
-    toast("Token copied", "success");
-  } catch {
-    input.select();
-    toast("Token selected; copy it with Ctrl+C", "secondary");
-  }
+  if (await copyText(input.value, settingsEl)) return toast("Token copied", "success");
+  input.focus();
+  input.select();
+  toast("Couldn't copy the token: it's selected in its box, to copy from there", "secondary");
 });
 
 $("#token-list").addEventListener("click", async (ev) => {
@@ -372,11 +388,18 @@ async function countTasks() {
 
 settingsEl.addEventListener("show.bs.modal", async () => {
   countTasks();
+  clearInterval(counting);
+  counting = setInterval(countTasks, 3000); // (live, as tasks come and go)
   renderProxies();
-  if (!editing) renderPickers();
+  if (!editing && !picked) renderPickers(); // (a profile's next color; not one being added's, as picked)
   renderTools();
-  $("#token-created").classList.add("d-none");
-  allSessions = false; // (folded again)
+  // A new token stays while Settings comes back from the server log or running tasks: else it
+  // goes, as it's shown once
+  if (!settingsEl.dataset.back) {
+    $("#token-created").classList.add("d-none");
+    allSessions = false; // (folded again)
+  }
+  delete settingsEl.dataset.back;
   loadSessions();
   loadTokens();
   try {
@@ -384,6 +407,8 @@ settingsEl.addEventListener("show.bs.modal", async () => {
     renderTools();
   } catch { /* keep what we have */ }
 });
+
+settingsEl.addEventListener("hidden.bs.modal", () => clearInterval(counting));
 
 on("proxies", renderProxies);
 on("tools", renderTools);
