@@ -19,6 +19,7 @@ function setConnected(ok, now = false) {
   const dot = $("#conn");
   dot.className = `conn-dot ${ok ? "ok" : "bad"}`;
   dot.title = ok ? "Live" : "Reconnecting…";
+  dot.setAttribute("aria-label", dot.title);
   const banner = $("#offline-banner");
   if (ok) {
     clearTimeout(cutOff);

@@ -222,12 +222,14 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Behind nginx's `$host` (no port), a refused request says which host it saw, and `X-Forwarded-Port` is taken; the README uses `$http_host`
 - [x] Lists of files, logs and scripts go compressed; the file picker fetches its files at most every 4 s as sizes come
 - [x] Finished jobs with nothing new are listed again less often (each time half as often, down to once a week)
+- [x] A double tap doesn't land on the button that took the first tap's place; **Clear done** asks first; toasts stay off dialogs' buttons; a job's log keeps selected text, lists where its files went and shows its id, which the server log follows with the job's title
 - [x] A banner when dl-ui can't be reached (and a clear error rather than *Failed to fetch*); a web app manifest, for a home screen icon
 - [x] Hundreds of links added to a long queue show at once (the queue is drawn once a frame, not once a job), and downloads' bars slide without laying out every card again; a file picker of thousands of files lays out only those in view, and finds downloaded ones by listing their folders (where many are in one)
 - [x] A job's log says when it shows only its last 2,000 lines, with the whole of it to download
 - [x] Two curl downloads that their server names alike each know their own file; a link whose file's name has spaces (as a listing shows it) keeps them
 - [x] Places in line count profiles held to fewer downloads at once (*next for Home SSH*); files moved away by a tool's own post-processing (`--exec`) stay downloaded; a double tap's second is ignored, never a first tap
 - [x] Best is the biggest video there is, merged with the best audio, its format (mp4, webm) chosen only between streams of a size
+- [x] Smaller things: cancelled jobs counted; the server log's clock as the device's; the sign-in card doesn't jump; the Size button there while sizes come; clips not cut yet as rings; no *0 B/s*; downloads at once up to 32; status icons named for screen readers; one card removed, not all redrawn; the tasks count live; gallery-dl's dates as UTC; one User-Agent field labeled as such; new cookie files without a reload; the token example wrapped; proxy tests kept as the list is redrawn, a pulse icon rather than ↻
 
 ## Ideas
 

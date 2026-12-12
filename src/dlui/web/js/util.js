@@ -47,7 +47,17 @@ export async function api(path, { method = "GET", body, withHeaders = false } = 
   return withHeaders ? { body: data, headers: res.headers } : data;
 }
 
+/** Toasts above an open dialog's buttons (its footer), not over them: where they'd meet, in the
+ * bottom right corner (a phone's dialog fills the screen). */
+function placeToasts() {
+  const at = [...document.querySelectorAll(".modal.show .modal-footer")].at(-1)?.getBoundingClientRect();
+  const meet = at && at.top > 0 && at.top < innerHeight && at.right > innerWidth - 400;
+  document.getElementById("toasts").style.bottom = meet ? `${innerHeight - at.top}px` : "";
+}
+for (const type of ["shown.bs.modal", "hidden.bs.modal"]) document.addEventListener(type, placeToasts);
+
 export function toast(message, kind = "danger") {
+  placeToasts();
   const el = document.createElement("div");
   el.className = `toast align-items-center text-bg-${kind} border-0`;
   el.setAttribute("role", kind === "danger" ? "alert" : "status");

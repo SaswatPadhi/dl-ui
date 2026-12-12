@@ -184,7 +184,7 @@ function actions(job) {
 
 // A card, made once: render() changes only what changed in it, so that its bar slides on (and its
 // stripes keep moving) rather than starting over with each update, and buttons stay under the finger.
-const CARD = `<i class="bi status-icon"></i>
+const CARD = `<i class="bi status-icon" role="img"></i>
   <i class="bi bi-exclamation-triangle-fill text-warning restarts" title="Can't resume: pausing starts this download over"></i>
   <div class="head d-flex align-items-center gap-2"></div>
   <div class="body text-body-secondary">
@@ -242,6 +242,7 @@ function render(job) {
   const status = el.querySelector(".status-icon");
   status.className = `bi ${icon} ${color} status-icon`;
   status.title = label;
+  status.setAttribute("aria-label", label);
   // Under the status icon: a download that pausing would start over, as it can't resume.
   el.querySelector(".restarts").hidden = !(job.resumable === false && (ACTIVE.has(job.status) || job.status === "paused"));
   // A completed job whose link has new files (found by listing it again): how many, by its title.
@@ -280,6 +281,7 @@ function renderHeader() {
   if (c.paused) parts.push(`<span class="text-warning-emphasis">${c.paused} paused</span>`);
   if (c.completed) parts.push(`${c.completed} done`);
   if (c.failed) parts.push(`<span class="text-danger-emphasis">${c.failed} failed</span>`);
+  if (c.cancelled) parts.push(`${c.cancelled} cancelled`);
   $("#queue-counts").innerHTML = parts.join(" · ");
   $("#clear-btn").disabled = !(c.completed || c.cancelled);
   $("#empty").classList.toggle("d-none", state.jobs.size > 0);
@@ -295,10 +297,8 @@ function renderTotals() {
     parts.push(shown("bi-hdd", "Free space", `${bytes(free)} (${Math.round((100 * free) / total)}%) free`));
   }
   const running = [...state.jobs.values()].filter((job) => job.status === "running");
-  if (running.length) {
-    const rate = running.reduce((sum, job) => sum + (job.stats?.speed || 0), 0);
-    parts.push(shown("bi-arrow-down", "Overall speed", `${bytes(rate)}/s`));
-  }
+  const rate = running.reduce((sum, job) => sum + (job.stats?.speed || 0), 0);
+  if (rate > 0) parts.push(shown("bi-arrow-down", "Overall speed", `${bytes(rate)}/s`)); // (none while they start)
   $("#queue-totals").innerHTML = parts.join(" · ");
   fitInfo();
 }
