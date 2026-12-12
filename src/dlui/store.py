@@ -154,8 +154,12 @@ class Store:
         return row[0] if row else None
 
     async def requeue_interrupted(self) -> int:
-        """Jobs left 'running' by a crash or restart go back in the queue."""
-        return await self.db.execute("UPDATE jobs SET status = 'queued' WHERE status = 'running'")
+        """Jobs left 'running' by a crash or restart go back in the queue: an interrupted
+        run isn't a failed try (one of its automatic retries)."""
+        return await self.db.execute(
+            "UPDATE jobs SET status = 'queued', attempts = MAX(attempts - 1, 0)"
+            " WHERE status = 'running'"
+        )
 
     async def delete_job(self, job_id: str) -> bool:
         return await self.db.execute("DELETE FROM jobs WHERE id = ?", (job_id,)) > 0

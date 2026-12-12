@@ -234,7 +234,7 @@ def test_restart_resumes_download(settings, registry, file_server):
     with TestClient(create_app(settings, registry)) as c:
         done = wait_job(c, job["id"], timeout=60)
         assert done["status"] == "completed"
-        assert done["attempts"] == 2
+        assert done["attempts"] == 1  # interrupted: not a failed try
         # Of the whole file, not of the rest (curl's meter is in rounded kilobytes)
         assert done["stats"]["bytes_total"] > 2_990_000
         assert done["stats"]["saved"] == 3_000_000
@@ -753,7 +753,7 @@ def test_crash_mid_download_resumes(settings, file_server):
             if done["status"] in ("completed", "failed"):
                 break
             time.sleep(0.1)
-        assert (done["status"], done["attempts"]) == ("completed", 2)
+        assert (done["status"], done["attempts"]) == ("completed", 1)  # not a failed try
     finally:
         server.terminate()
         server.wait(30)

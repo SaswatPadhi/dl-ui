@@ -88,7 +88,7 @@ dl-ui is a small self-hosted web app that queues downloads for **yt-dlp**, **gal
 
 **Job lifecycle:** `queued → running → completed | failed | cancelled`, and `paused` (§10.1)
 - **Retry** re-queues a finished job, optionally with another tool or proxy profile.
-- **Restart recovery:** jobs still marked `running` at startup return to `queued`.
+- **Restart recovery:** jobs still marked `running` at startup return to `queued`, and so do those stopped by Pause All or shutting down; an interrupted run isn't counted as a try (`attempts`), so it costs no automatic retry.
   - yt-dlp continues `.part` files.
   - gallery-dl skips files it already has.
   - curl resumes when the file name is known.
@@ -301,6 +301,7 @@ A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `htt
 - **Automatic retries:** a failed job goes back in the queue after 1, 5 and 30 minutes (`retry_at`), then fails for good.
   - Permanent errors fail at once: HTTP 400, 401, 404, 405, 410 and 451, plus each tool's own (`permanent_errors`), such as removed or private videos and unsupported URLs. HTTP 403 is retried, because sites also use it for rate limits and expired links.
   - The dispatcher sleeps until the next retry is due; a manual retry resets the count, and **Retry now** skips the wait.
+  - An interrupted run (a restart, a crash, Pause All) isn't a try.
   - Database errors (e.g. a full disk) are temporary. A finished job's state is saved with retries until it succeeds, so it can't stay `running`; API requests answer 503 with the reason meanwhile. A dispatcher that hits an unexpected error waits longer each time, up to a minute.
 - **One job per link and tool:** adding a link that an unfinished job has with the same tool is refused, as is retrying or re-opening a finished one meanwhile. Two runs would write the same files at once (yt-dlp's would end up broken).
 - **A job's route:** retried through another profile (or with another tool), its listing, lookups, title lookup, pictures and clips (those waiting their turn too) stop at once, rather than go on the old way. A profile that goes elsewhere (its URL edited) restarts the runs and lookups going through it, which resume the new way.

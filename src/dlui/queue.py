@@ -1182,8 +1182,8 @@ class JobManager:
             # Jobs held by Pause All run again once the queue resumes, and jobs
             # interrupted by a shutdown on the next start.
             job.status = CANCELLED if active.user_cancelled else QUEUED
-            if active.held and not active.user_cancelled:
-                job.attempts -= 1  # not a failed try
+            if job.status == QUEUED:
+                job.attempts = max(job.attempts - 1, 0)  # not a failed try
         elif outcome.ok:
             job.status, job.progress = COMPLETED, 100.0
             job.stats["saved"] = await asyncio.to_thread(_saved, job)
