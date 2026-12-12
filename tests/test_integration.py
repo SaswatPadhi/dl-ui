@@ -644,6 +644,23 @@ def test_previews_of_a_feeds_videos(client, file_server, tmp_path):
     assert probe(res.content, tmp_path)["seconds"] == 2
 
 
+def test_a_video_whose_server_cant_send_a_part_has_no_clips(client, file_server):
+    """FFmpeg can't seek in it: it has no clips, for good (not tried again and again)."""
+    body = {"url": file_server.url("/feed.xml?video=1&noranges=1"), "tool": "ytdlp"}
+    job = wait_listed(
+        client, client.post("/api/jobs", json={**body, "paused": True}).json()[0]["id"]
+    )
+    items = f"/api/jobs/{job['id']}/items"
+    episode = client.get(items).json()[1]
+    assert episode["preview"]
+    res = client.get(f"{items}/{episode['idx']}/preview/0")
+    assert res.status_code == 404, client.get(f"/api/jobs/{job['id']}/log").text
+    sent = len(file_server.requests)
+    assert client.get(f"{items}/{episode['idx']}/preview/1").status_code == 404
+    assert file_server.requests[sent:] == []  # not asked again
+    assert client.get(items).json()[1]["preview"] is None
+
+
 def test_a_feed_with_a_missing_episode(client, file_server):
     body = {
         "url": file_server.url("/feed.xml?gone=2"),

@@ -48,6 +48,11 @@ _REFUSED = re.compile(r"returned error: (\d{3})")  # curl's, with --fail
 _WHOLE = "the video's server sends all of it, not a part: FFmpeg couldn't seek in it"
 
 
+class Unseekable(OSError):
+    """The video's server sends all of it when asked for a part: it has no clips, for good
+    (FFmpeg couldn't seek in it, and it isn't downloaded to find out)."""
+
+
 def preview_id(item: Item) -> str:
     """The name a file's clips are kept under; it changes with the file, and with the size
     and the places clips are cut at (those cut smaller, or fewer, are cut again)."""
@@ -189,8 +194,8 @@ async def _curl(media: Media, ctx: RunContext, *args: str) -> asyncio.subprocess
 async def _size(media: Media, ctx: RunContext) -> int:
     """How big the video is, as its server says when asked for a part: its answer's headers
     alone are read, so that a server that sends all of it instead isn't downloaded. Raises
-    OSError saying what it answered if it turned that down, or that it sends all of it
-    (FFmpeg couldn't seek in it)."""
+    OSError saying what it answered if it turned that down, or Unseekable if it sends all
+    of it (FFmpeg couldn't seek in it)."""
     proc = await _curl(media, ctx, "-r", "0-0", "-I", "-X", "GET")  # (-I: no body)
     out, err = await proc.communicate()
     if proc.returncode:
@@ -198,7 +203,7 @@ async def _size(media: Media, ctx: RunContext) -> int:
     last = re.split(r"\r?\n\r?\n", out.decode("latin-1").strip())[-1]  # after redirects
     if total := _TOTAL.search(last):
         return int(total[1])
-    raise OSError(_WHOLE)
+    raise Unseekable(_WHOLE)
 
 
 def _why(code: int, err: bytes) -> str:

@@ -29,7 +29,7 @@ from dlui.downloaders.matchers import site_label
 from dlui.errors import UserError
 from dlui.events import EventBus
 from dlui.ffmpeg import folder
-from dlui.previews import Relay, cut, firsts, length, preview_id, starts
+from dlui.previews import Relay, Unseekable, cut, firsts, length, preview_id, starts
 from dlui.proxies import DIRECT_ID, ProxyProfile, cache_key, redact, scrubbed_env
 from dlui.rates import format_rate, parse_rate
 from dlui.runner import run_process
@@ -741,6 +741,10 @@ class JobManager:
                             video.duration = await length(url) or 0.0
                         at = starts(video.duration)
                         return path if n < len(at) and await cut(url, at[n], path) else None
+                except Unseekable as exc:  # none, for good: not asked for again and again
+                    log.info("no clips of job %s's %s: %s", job.id, item.name, exc)
+                    (folder / f"{preview_id(item)}.none").touch()
+                    return None
                 except Exception as exc:  # the site refused, no download folder, no FFmpeg
                     log.warning(
                         "no clip %s of job %s's %s for now: %s", n + 1, job.id, item.name, exc

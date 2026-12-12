@@ -206,6 +206,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 
 ### M23 · Rough edges (1.6)
 - [x] curl saves only inside its host's folder, whatever a link's name says (`..%2F`), and a name taken already gets `(1)`, `(2)`…: a job claims its file as it first starts and keeps it, so that two links of the same name never write (or resume into) one file; one that fails for good with none of its file gives the name up. An error page while curl tries again is never shown as the file
+- [x] Videos whose server can't send a part have no clips, for good, rather than being tried at each hover
 
 ## Ideas
 

@@ -272,14 +272,16 @@ def picture(color: str, size: tuple[int, int] = (800, 600)) -> bytes:
 
 def _feed(host: str, query: dict[str, list[str]]) -> str:
     """The feed. ``slow``: seconds the server takes to answer for each episode; ``gone``:
-    episodes that are no longer there; ``size`` and ``rate`` (bytes per second) of each."""
+    episodes that are no longer there; ``size`` and ``rate`` (bytes per second) of each;
+    ``noranges``: their server can't send a part of one."""
     slow, size, rate = (query.get(key, [default])[0] for key, default in _FEED)
     kind = "videos" if "video" in query else "files"  # real videos, or bytes
     items = "".join(
         f"<item><title>Episode {n}</title><pubDate>Mon, 0{n} Nov 2026 10:00:00 GMT</pubDate>"
         f"<itunes:duration>{'0:20' if kind == 'videos' else f'{n}:00'}</itunes:duration>"
         f'<enclosure url="http://{host}/{kind}/ep{n}.mp4?size={size}&amp;rate={rate}&amp;delay={slow}'
-        f'{"&amp;status=404" if str(n) in query.get("gone", ()) else ""}" type="video/mp4"/></item>'
+        f"{'&amp;status=404' if str(n) in query.get('gone', ()) else ''}"
+        f'{"&amp;noranges=1" if "noranges" in query else ""}" type="video/mp4"/></item>'
         for n in (1, 2, 3)
     )
     return (
