@@ -222,6 +222,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Behind nginx's `$host` (no port), a refused request says which host it saw, and `X-Forwarded-Port` is taken; the README uses `$http_host`
 - [x] Lists of files, logs and scripts go compressed; the file picker fetches its files at most every 4 s as sizes come
 - [x] Finished jobs with nothing new are listed again less often (each time half as often, down to once a week)
+- [x] A banner when dl-ui can't be reached (and a clear error rather than *Failed to fetch*); a web app manifest, for a home screen icon
 - [x] Hundreds of links added to a long queue show at once (the queue is drawn once a frame, not once a job), and downloads' bars slide without laying out every card again; a file picker of thousands of files lays out only those in view, and finds downloaded ones by listing their folders (where many are in one)
 - [x] A job's log says when it shows only its last 2,000 lines, with the whole of it to download
 - [x] Two curl downloads that their server names alike each know their own file; a link whose file's name has spaces (as a listing shows it) keeps them

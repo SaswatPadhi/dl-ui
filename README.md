@@ -31,7 +31,7 @@ services:
       - /path/to/downloads:/downloads
 ```
 
-Start it with `docker compose up -d`, open `http://<host>:8080`, and sign in as `admin`.
+Start it with `docker compose up -d`, open `http://<host>:8080`, and sign in as `admin`. On a phone, add it to the home screen: it opens as an app of its own.
 
 `latest` is the newest release (also on Docker Hub as `padhi/dl-ui`), rebuilt whenever yt-dlp or gallery-dl release: update with `docker compose pull && docker compose up -d`.
 
