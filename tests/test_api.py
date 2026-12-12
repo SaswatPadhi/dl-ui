@@ -1024,10 +1024,18 @@ def test_refresh_adds_new_files(client, tmp_path):
             break
         time.sleep(0.05)
     assert job["status"] == "completed" and job["listing"]["new"] == 1
+    assert job["listing"]["quiet"] == 0  # something new: listed again as often as ever
     assert [(i["key"], i["selected"], i["new"]) for i in client.get(items).json()][3:] == [
         ("d", False, False),  # left out before
         ("e", False, True),  # a finished job's: not chosen, so that it stays finished
     ]
+
+    client.post(f"/api/jobs/{job['id']}/refresh")  # nothing new: next time, later
+    for _ in range(100):
+        if "refreshing" not in (job := client.get(f"/api/jobs/{job['id']}").json())["listing"]:
+            break
+        time.sleep(0.05)
+    assert job["listing"]["quiet"] == 1
 
     site.unlink()  # listed again, it can't be: its listing stays as it was
     client.post(f"/api/jobs/{job['id']}/refresh")

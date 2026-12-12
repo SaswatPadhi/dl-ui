@@ -72,7 +72,7 @@ Start it with `docker compose up -d`, open `http://<host>:8080`, and sign in as 
 | `DLUI_BASE_PATH` | — | URL prefix when served under a subpath, e.g. `/dl-ui`. |
 | `DLUI_TRUSTED_PROXIES` | private networks | Reverse proxies whose `X-Forwarded-For` and `X-Forwarded-Proto` headers are trusted (comma-separated IPs or CIDRs). |
 | `DLUI_ALLOWED_HOSTS` | — | With `DLUI_AUTH=none` only: host names to accept besides IPs and local names (comma-separated, `*.example.com` allowed). |
-| `DLUI_REFRESH_HOURS` | `6` | How often a listed job's files are listed again, after everything else: its link may have more by now (a channel, a gallery). `0` turns it off. |
+| `DLUI_REFRESH_HOURS` | `6` | How often a listed job's files are listed again, after everything else: its link may have more by now (a channel, a gallery). A finished job that has nothing new is listed again half as often each time, down to once a week. `0` turns it off. |
 | `DLUI_MIN_FREE_GB` | `2` | Pause the queue when free space in `/downloads` drops below this (or below 50 MB in `/config`). It resumes by itself once there's room. |
 | `DLUI_PROXY_TEST_URL` | [GeoJS] | Fetched through a profile by **Test**. Any URL works; the exit IP and location are then looked up with GeoJS. |
 | `DLUI_LOG_LEVEL` | `info` | How much the server's log (`docker compose logs`) says. At `info` it says what each job is doing in the background: listing its files, finding their sizes, and fetching pictures and previews. A job's own log (on its card) has the tools' output. |

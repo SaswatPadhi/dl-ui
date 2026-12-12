@@ -208,6 +208,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] curl saves only inside its host's folder, whatever a link's name says (`..%2F`), and a name taken already gets `(1)`, `(2)`…: a job claims its file as it first starts and keeps it, so that two links of the same name never write (or resume into) one file; one that fails for good with none of its file gives the name up. An error page while curl tries again is never shown as the file
 - [x] Videos whose server can't send a part have no clips, for good, rather than being tried at each hover
 - [x] Restarts and crashes aren't failed tries; podcast feeds (`.xml`) go to yt-dlp; subtitles take a site's automatic ones where there are no others; yt-dlp's speed limit takes `5m`
+- [x] Finished jobs with nothing new are listed again less often (each time half as often, down to once a week)
 - [x] Best is the biggest video there is, merged with the best audio, its format (mp4, webm) chosen only between streams of a size
 
 ## Ideas

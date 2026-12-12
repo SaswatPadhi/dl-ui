@@ -87,6 +87,7 @@ SORT_ORDER = ("running", QUEUED, PAUSED, FAILED, CANCELLED, COMPLETED)
 # the file -J left unfinished, and the name curl claimed for the job's own file.
 KEPT_STATS = ("ranges", "partial", "output")
 SPACE_INTERVAL = 5.0  # seconds between checks of the free space shown
+REFRESH_MOST_HOURS = 7 * 24  # a finished job that found nothing new: listed again weekly
 # A job's download, and its background work, by kind, as the running tasks window shows them
 DOWNLOAD = "download"
 FILES, SIZES, PICTURES, CLIPS, TITLE = "files", "sizes", "pictures", "clips", "title"
@@ -207,6 +208,14 @@ class _Active:
     first: int | None = None  # a listed file to download before the others
     limit: int | None = None  # the speed limit the tool's current run keeps, bytes/s
     done: set[str] = field(default_factory=set)  # keys of the listed files downloaded
+
+
+def refresh_every(job: Job, hours: float) -> float:
+    """How many hours apart a job's files are listed again: ``hours`` (DLUI_REFRESH_HOURS),
+    and for a finished job, twice as long each time in a row that found nothing new, up to a
+    week: a gallery that's done growing isn't asked about every few hours for good."""
+    quiet = min((job.listing or {}).get("quiet", 0), 10) if job.status in FINISHED else 0
+    return min(hours * 2**quiet, max(hours, REFRESH_MOST_HOURS))
 
 
 def _kept(stats: dict[str, Any]) -> dict[str, Any]:
@@ -1313,7 +1322,7 @@ class JobManager:
                     if job.status != CANCELLED
                     and job.listing
                     and job.listing["state"] == "ready"
-                    and job.listing.get("listed_at", "") < now(-hours * 3600)
+                    and job.listing.get("listed_at", "") < now(-refresh_every(job, hours) * 3600)
                     and job.id not in self._listings
                 ]
             except Exception:  # e.g. the database, for now
@@ -1729,6 +1738,8 @@ class JobManager:
             if refresh:  # new files: chosen if all of an unfinished job's are, and marked new
                 chosen = job.status not in FINISHED and await self.store.all_chosen(job_id)
                 added = await self.store.merge_items(job_id, items, chosen)
+                # Listed again in a row with nothing new: a finished one waits longer next time
+                listing["quiet"] = 0 if added else (job.listing or {}).get("quiet", 0) + 1
                 if (job.listing or {}).get("looked_up"):  # (else the rest are looked up too)
                     only = set(added)
                     listing["looked_up"] = not added  # nothing new: nothing to look up

@@ -36,7 +36,7 @@ from dlui.proxies import (
     scrubbed_env,
     submitted_url,
 )
-from dlui.queue import _overall
+from dlui.queue import _overall, refresh_every
 from dlui.rates import format_rate, parse_rate
 from dlui.store import Job, Store
 from tests.support.servers import video
@@ -1392,6 +1392,20 @@ def test_curl_finds_whether_the_server_can_resume(tmp_path, headers, ranges):
     # One that said it could, yet sent the whole file when asked for the rest
     CURL.parse_line("curl: (33) HTTP server doesn't seem to support byte ranges", "err", state, c)
     assert state.stats["ranges"] is False
+
+
+def test_finished_jobs_that_find_nothing_new_are_listed_again_less_often():
+    def job(status: str, quiet: int | None) -> Job:
+        listing = {"state": "ready"} | ({"quiet": quiet} if quiet is not None else {})
+        return Job("j", "u", "t", "t", listing=listing, status=status)
+
+    assert refresh_every(job("completed", None), 6) == 6
+    assert refresh_every(job("completed", 1), 6) == 12
+    assert refresh_every(job("failed", 3), 6) == 48
+    assert refresh_every(job("completed", 9), 6) == 7 * 24  # a week at most
+    assert refresh_every(job("paused", 5), 6) == 6  # it will download what's new: as ever
+    assert refresh_every(job("queued", 5), 6) == 6
+    assert refresh_every(job("completed", 9), 200) == 200  # never more often than set
 
 
 # --- Auto mode ---------------------------------------------------------------------------------
