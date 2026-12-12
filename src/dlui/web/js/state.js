@@ -15,7 +15,7 @@ export const state = {
 
 const listeners = new Map(); // topic -> Set(fn)
 
-/** Subscribe to "jobs" | "job" | "order" | "queue" | "proxies" | "tools" | "auth". */
+/** Subscribe to "jobs" | "job" | "job_removed" | "order" | "queue" | "proxies" | "tools" | "auth". */
 export function on(topic, fn) {
   if (!listeners.has(topic)) listeners.set(topic, new Set());
   listeners.get(topic).add(fn);

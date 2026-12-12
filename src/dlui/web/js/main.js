@@ -30,7 +30,7 @@ const HANDLERS = {
   },
   job_removed({ id }) {
     state.jobs.delete(id);
-    emit("jobs");
+    emit("job_removed", id);
   },
   order({ positions }) {
     for (const [id, position] of Object.entries(positions)) {

@@ -107,7 +107,10 @@
 .job .badge { font-size: .7rem; }
 /* A border like the site chip's, so as tall as it: stretched to it, its text sat above its middle. */
 .job .proxy { border: 1px solid var(--proxy); }
-.job .progress { height: 4px; --bs-progress-bar-transition: width 1s linear; } /* sliding on between updates */
+.job .progress { height: 4px; --bs-progress-bar-transition: transform 1s linear; } /* sliding on between updates */
+/* How far, as a scale: sliding, it lays nothing out again (by its width, each frame laid out every
+   card of a long queue). */
+.job .progress-bar { width: 100%; transform-origin: left; }
 .job .err { font-size: .78rem; word-break: break-word; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 @media (min-width: 576px) { .job .actions .btn { padding: .1rem .4rem; } } /* full size for fingers */
 /* A files button that can't be used, as the files couldn't be listed: it still says why, hovered or tapped. */

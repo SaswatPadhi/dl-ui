@@ -203,15 +203,15 @@ function drawBar(el, job) {
   el.hidden = job.status !== "running";
   const bar = el.firstElementChild;
   const known = job.progress != null;
-  const width = known ? `${job.progress}%` : "100%";
+  const scale = `scaleX(${known ? Math.min(Math.max(job.progress, 0), 100) / 100 : 1})`;
   if (bar.classList.contains("progress-bar-striped") === known) { // stripes to a bar, or back: at once
     bar.classList.toggle("progress-bar-striped", !known);
     bar.classList.toggle("progress-bar-animated", !known);
     bar.style.transition = "none";
-    bar.style.width = width;
-    void bar.offsetWidth; // (that width, before sliding again)
+    bar.style.transform = scale;
+    void getComputedStyle(bar).transform; // (that scale, before sliding again)
     bar.style.transition = "";
-  } else bar.style.width = width;
+  } else bar.style.transform = scale;
   if (known) el.setAttribute("aria-valuenow", job.progress);
   else el.removeAttribute("aria-valuenow");
 }
@@ -360,6 +360,23 @@ function renderAll() {
   reorder();
 }
 
+// What can wait for the next frame, so that a burst of events (hundreds of links added at once,
+// many downloads' progress) costs one each: the cards' order, the header's counts and the totals,
+// whose fitting on one line reads the layout (which, after each event, laid out all the cards).
+const ORDER = 1, HEADER = 2, TOTALS = 4;
+let due = 0;
+function soon(what) {
+  if (!due) requestAnimationFrame(redraw);
+  due |= what;
+}
+function redraw() {
+  const what = due;
+  due = 0;
+  if (what & ORDER) reorder(); // (the header too)
+  else if (what & HEADER) renderHeader(); // (the totals too)
+  else if (what & TOTALS) renderTotals();
+}
+
 list.addEventListener("click", async (ev) => {
   const btn = ev.target.closest("[data-action]");
   if (!btn) return;
@@ -406,17 +423,23 @@ on("job", ({ job, prev }) => {
   const moved = !prev || prev.status !== job.status || prev.retry_at !== job.retry_at || prev.created_at !== job.created_at;
   if (moved) relined(); // (others' places in line, and its own)
   render(job);
-  if (!prev) reorder(); // a new job: on top
-  else if (prev.status !== job.status) renderHeader(); // it stays where it is
-  else renderTotals(); // its speed
+  if (!prev) soon(ORDER); // a new job: on top
+  else if (prev.status !== job.status) soon(HEADER); // it stays where it is
+  else soon(TOTALS); // its speed
+});
+on("job_removed", (id) => { // that card alone: the others stay as they are (a menu open in one, say)
+  nodes.get(id)?.remove();
+  nodes.delete(id);
+  relined();
+  soon(HEADER);
 });
 on("order", () => {
   relined(); // (jobs added in the same second: in line as shown)
-  reorder();
+  soon(ORDER);
 });
 on("queue", () => {
   renderQueueState();
-  renderTotals(); // the free space
+  soon(TOTALS); // the free space
 });
 on("proxies", renderAll); // names and retry menus
 on("tools", renderAll);
