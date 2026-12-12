@@ -209,12 +209,14 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] The same link written another way (`youtu.be/ID`, `?si=` share links, `m.` sites) is the same link, in a batch and in the queue; what's left out is said, not dropped quietly
 - [x] Links are found in what's pasted: several on a line, or amid words; lines without one stay in the box. The form shows which links go to which tool
 - [x] The links' own choices (a tool, a file name, a range) aren't kept for the next links; **More** says how many advanced options are changed; the cookies and browser pickers keep what was picked when the page reconnects
+- [x] A file deleted from disk since it was downloaded can be chosen again; files are marked downloaded only when they're on disk
 - [x] A changed password signs everyone out; Settings lists signed-in browsers to sign out
 - [x] Videos whose server can't send a part have no clips, for good, rather than being tried at each hover
 - [x] Waiting jobs say where they are in line; any can start next (**Retry now** too, rather than going to the back)
 - [x] Restarts and crashes aren't failed tries; podcast feeds (`.xml`) go to yt-dlp; subtitles take a site's automatic ones where there are no others; yt-dlp's speed limit takes `5m`
 - [x] Finished jobs with nothing new are listed again less often (each time half as often, down to once a week)
 - [x] Two curl downloads that their server names alike each know their own file; a link whose file's name has spaces (as a listing shows it) keeps them
+- [x] Places in line count profiles held to fewer downloads at once (*next for Home SSH*); files moved away by a tool's own post-processing (`--exec`) stay downloaded; a double tap's second is ignored, never a first tap
 - [x] Best is the biggest video there is, merged with the best audio, its format (mp4, webm) chosen only between streams of a size
 
 ## Ideas
@@ -301,5 +303,6 @@ Nothing here is committed to yet.
 - **2026-12-12 · Signing everyone out.** Sessions lasted 30 days whatever happened to the password. dl-ui keeps a slow salted hash of the username and password (never either), and signs everyone out as it starts with others. Settings lists the browsers signed in, to sign out one or all others.
 - **2026-12-12 · Best is the biggest.** yt-dlp merges the best video and audio streams either way, but with the format first in its sort, Best in mp4 took a 1080p H.264 over a 2160p VP9, which 2160p itself took (into an mp4, which holds VP9). The size comes first now; the format only chooses between streams of a size.
 - **2026-12-12 · Questions of the page's own.** The browser's `confirm()` named the site and looked out of place on a phone. A `<dialog>` opened modally is over everything (other dialogs too) and keeps keys and taps to itself; it's shown after the event that asked has ended, as Esc, which asks first in the file picker, would close it as it ended. It has a history entry of its own when it's tapped open, so back answers it (no) rather than leave dl-ui.
+- **2026-12-12 · Saved, then moved.** Files are marked downloaded only when their tool's record is borne out on disk, so that a deleted one can be had again; but a file a tool's own post-processing moves (`--exec`) isn't where it said. The keys a run records are trusted (marked `moved` when not found, and never looked for again); those recorded before it, or skipped for a download archive, need their files.
 - **2026-12-12 · Which file curl writes.** A file the server names (`-J`) was found as the one written to last, which another job's of the same name could be. curl's process has it open: `/proc/<pid>/fd` says which, where there is one.
 - **2026-12-12 · Interrupted isn't failed.** A run cut short by a restart, a crash or Pause All went back in line counted as a try, so jobs ran out of automatic retries for nothing.

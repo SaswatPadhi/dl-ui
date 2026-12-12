@@ -134,6 +134,11 @@ MIGRATIONS: list[str] = [
     ALTER TABLE sessions ADD COLUMN last_seen_at TEXT;
     UPDATE sessions SET last_seen_at = created_at;
     """,
+    """
+    -- Files that their tool saved in a run, as it said, that weren't where it said (moved
+    -- by its own post-processing, such as --exec): downloaded, never looked for on disk.
+    ALTER TABLE items ADD COLUMN moved INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 

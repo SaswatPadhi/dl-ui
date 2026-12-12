@@ -85,11 +85,12 @@ export async function openFiles(id) {
   } catch (e) {
     toast(e.message);
   }
-  load(listing);
+  load(listing, true);
 }
 
 let loads = 0; // the files asked for last: an answer to an earlier ask that comes later is old
-async function load(listing = job()?.listing) {
+/** The job's files, drawn; ``check``: first, those downloaded that were deleted since aren't. */
+async function load(listing = job()?.listing, check = false) {
   const finding = listing?.state === "listing" && listing.found > 0; // shown as they're found
   if (listing?.state === "listing") modalEl.classList.add("listing");
   if (listing?.state !== "ready" && !finding) {
@@ -108,7 +109,7 @@ async function load(listing = job()?.listing) {
   const ask = ++loads;
   let fresh;
   try {
-    fresh = await api(`/jobs/${id}/items`);
+    fresh = await api(`/jobs/${id}/items${check ? "?check=true" : ""}`);
   } catch (e) {
     toast(e.message);
     return;

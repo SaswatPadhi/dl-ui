@@ -17,6 +17,7 @@ from typing import Any
 from dlui.downloaders.base import (
     Details,
     Downloader,
+    Folders,
     Item,
     JobState,
     Media,
@@ -276,13 +277,15 @@ class GalleryDl(Downloader):
         return set(lines) - {""}
 
     def paths(self, ctx: RunContext, items: list[Item]) -> dict[str, str]:
-        found = {}
-        for item in items:
+        # (its name has the extension)
+        paths = [f"{ctx.download_dir / item.key}{os.path.splitext(item.name)[1]}" for item in items]
+        found, folders = {}, Folders(paths)
+        for item, path in zip(items, paths, strict=True):
             stem = str(ctx.download_dir / item.key)
-            path = f"{stem}{os.path.splitext(item.name)[1]}"  # its name has the extension
-            if not os.path.isfile(path):  # saved with another, as its content showed
-                saved = glob.glob(f"{glob.escape(stem)}.*")
-                path = next((p for p in saved if not p.endswith(".part")), "")
+            if not folders.is_file(path):  # saved with another, as its content showed
+                folder, name = os.path.split(stem)
+                saved = folders.starting(folder, f"{name}.")
+                path = next((os.path.join(folder, n) for n in saved if not n.endswith(".part")), "")
             if path:
                 found[item.key] = path
         return found

@@ -445,14 +445,17 @@ async def refresh_files(job_id: str, svc: Svc) -> dict[str, Any]:
 
 
 @router.get("/jobs/{job_id}/items")
-async def get_items(job_id: str, svc: Svc) -> list[dict[str, Any]]:
+async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str, Any]]:
     """The job's listed files, to choose which to download. ``thumb`` names the
     file's picture, if it has one (one fetched before, else a downloaded file's own, made
     from the file, else its site's), and ``pictured`` says whether it's there already;
     ``preview`` names its clips, if it may be a video (see below), and ``clips`` which
     of them are cut already. ``thumb`` and ``preview`` are null once dl-ui has found
     there's none (a picture it gave up on, a file its tool finds no video in). A running
-    job's ``stats.downloading`` holds the ``key`` of the file it is on."""
+    job's ``stats.downloading`` holds the ``key`` of the file it is on. ``check``: first,
+    files marked downloaded that are no longer on disk aren't (nor chosen)."""
+    if check:
+        await svc.manager.check_downloaded(job_id)
     job = await svc.manager.get_job(job_id)
     tool = svc.registry.get(job.tool) if job.tool in svc.registry else None
     pictures = await asyncio.to_thread(svc.manager.kept, job_id, "thumbs")

@@ -433,6 +433,72 @@ def test_choose_gallery_files_with_the_same_name(client, settings, file_server):
         assert ("domain", FAKE_HOST, 80) in proxy.connections
 
 
+def test_a_downloaded_file_deleted_from_disk_can_be_had_again(client, settings, file_server):
+    """A file deleted (or moved away) since it was downloaded isn't downloaded anymore once
+    the file picker looks: it can be chosen, and comes again; others stay as they were."""
+    config = settings.config_dir / "gallery-dl" / "config.json"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    generic = {"enabled": True, "filename": "{num}_{filename}.{extension}"}
+    config.write_text(json.dumps({"extractor": {"generic": generic}}))
+    with Socks5Proxy(ports={80: file_server.port}) as proxy:
+        page = f"http://{FAKE_HOST}/gallery.html"
+        job = queue(client, page, "gallerydl", proxy=add_proxy(client, proxy), paused=True)
+        wait_listed(client, job["id"])
+        client.post(f"/api/jobs/{job['id']}/resume")
+        done = wait_job(client, job["id"], timeout=60)
+        assert done["listing"]["done"] == 2, client.get(f"/api/jobs/{job['id']}/log").text
+        first = next(settings.download_dir.rglob("1_pic.png"))
+        first.unlink()
+        items = client.get(f"/api/jobs/{job['id']}/items?check=true").json()
+        assert [(i["done"], i["selected"]) for i in items] == [(False, False), (True, True)]
+        assert client.get(f"/api/jobs/{job['id']}").json()["listing"]["done"] == 1
+        res = client.put(f"/api/jobs/{job['id']}/items", json={"selected": [0]})
+        assert res.json()["status"] == "paused"  # re-opened for it
+        client.post(f"/api/jobs/{job['id']}/resume")
+        done = wait_job(client, job["id"], timeout=60)
+        assert first.read_bytes() == picture("red")
+        assert done["listing"]["done"] == 2
+        # A share that isn't mounted (an empty folder) has every file seem gone: none is taken so
+        away = settings.download_dir.with_name("away")
+        settings.download_dir.rename(away)
+        settings.download_dir.mkdir()
+        items = client.get(f"/api/jobs/{job['id']}/items?check=true").json()
+        assert [i["done"] for i in items] == [True, True]
+
+
+def test_files_moved_by_post_processing_stay_downloaded(client, settings, file_server, tmp_path):
+    """Files a tool's own post-processing moves away (--exec in its config) are downloaded,
+    as it said, though not where it said: never downloaded again, nor taken for deleted."""
+    elsewhere = tmp_path / "library"
+    elsewhere.mkdir()
+    config = settings.config_dir / "yt-dlp" / "config"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(f'--exec "mv -t {elsewhere}"\n')
+    body = {"url": file_server.url("/feed.xml"), "tool": "ytdlp", "paused": True}
+    job = wait_listed(
+        client, client.post("/api/jobs", json={**body, "options": NO_EMBED}).json()[0]["id"]
+    )
+    client.put(f"/api/jobs/{job['id']}/items", json={"selected": [0, 1]})
+    client.post(f"/api/jobs/{job['id']}/resume")
+    done = wait_job(client, job["id"], timeout=60)
+    assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
+    assert sorted(p.name for p in elsewhere.iterdir()) == [
+        "Episode 1 [ep1].mp4",
+        "Episode 2 [ep2].mp4",
+    ]
+    assert not list(settings.download_dir.rglob("*.mp4"))
+    assert done["listing"]["done"] == 2
+    items = client.get(f"/api/jobs/{job['id']}/items?check=true").json()
+    assert [i["done"] for i in items] == [True, True, False]  # (not taken for deleted)
+    # Chosen as well, the third comes alone: the others aren't downloaded again
+    client.put(f"/api/jobs/{job['id']}/items", json={"selected": [0, 1, 2]})
+    client.post(f"/api/jobs/{job['id']}/resume")
+    done = wait_job(client, job["id"], timeout=60)
+    assert done["listing"]["done"] == 3
+    log = client.get(f"/api/jobs/{job['id']}/log").text
+    assert log.count("[download] Destination:") == 3, log
+
+
 def test_a_gallery_with_a_removed_picture(client, settings, file_server):
     """The other picture is downloaded and the job done; listed, the removed one shows as
     gone, and isn't tried again."""

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import re
 import socket
 import subprocess
@@ -1502,3 +1503,70 @@ def test_listing_titles(tmp_path):
 )
 def test_permanent_errors(downloader, error, permanent):
     assert downloader.is_permanent(error) is permanent
+
+
+def test_files_found_a_folder_at_a_time(tmp_path, monkeypatch):
+    """Downloaded files are found by listing each folder once (a share answers one listing
+    faster than thousands of questions), as os.path.isfile would find them."""
+    from dlui.downloaders.base import Folders
+
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "one.jpg").write_bytes(b"x")
+    (tmp_path / "a" / "two.webp").write_bytes(b"x")
+    (tmp_path / "a" / "two.webp.part").write_bytes(b"x")
+    (tmp_path / "a" / "dir.jpg").mkdir()
+    (tmp_path / "a" / "link.jpg").symlink_to(tmp_path / "a" / "one.jpg")
+    (tmp_path / "a" / "dangling.jpg").symlink_to(tmp_path / "nowhere")
+    listed = []
+    scandir = os.scandir
+    monkeypatch.setattr(os, "scandir", lambda p: listed.append(p) or scandir(p))
+    few = Folders([str(tmp_path / "a" / "one.jpg")])  # a few files: each asked about alone
+    assert few.is_file(str(tmp_path / "a" / "one.jpg")) and not listed
+    monkeypatch.setattr(Folders, "LISTED", 1)  # (many)
+    names = ["one.jpg", "two.webp", "missing.jpg", "dir.jpg", "link.jpg", "dangling.jpg"]
+    folders = Folders([str(tmp_path / d / n) for d in ("a", "gone") for n in names])
+    for name, expected in [
+        ("one.jpg", True),
+        ("two.webp", True),
+        ("missing.jpg", False),
+        ("dir.jpg", False),
+        ("link.jpg", True),
+        ("dangling.jpg", False),
+    ]:
+        path = str(tmp_path / "a" / name)
+        assert folders.is_file(path) is expected is os.path.isfile(path), name
+    assert folders.is_file(str(tmp_path / "gone" / "x.jpg")) is False  # a folder that's gone
+    assert folders.is_file(str(tmp_path / "gone" / "y.jpg")) is False
+    assert listed == [str(tmp_path / "a"), str(tmp_path / "gone")]  # each once
+    assert sorted(folders.starting(str(tmp_path / "a"), "two.")) == ["two.webp", "two.webp.part"]
+    assert folders.starting(str(tmp_path / "gone"), "x") == []
+
+    def refused(path):  # a folder that can be gone into but not listed
+        raise PermissionError(path)
+
+    monkeypatch.setattr(os, "scandir", refused)
+    one = str(tmp_path / "a" / "one.jpg")
+    assert Folders([one]).is_file(one)  # asked about alone
+    assert Folders([one]).starting(str(tmp_path / "a"), "one") == []
+
+
+def test_gallerydl_paths_found_by_listing(tmp_path):
+    """gallery-dl's files by key: with the listed extension, else another (as the content
+    showed), never a partial file."""
+    downloader = gallerydl.GalleryDl()
+    ctx = RunContext(
+        url="https://x.example/g",
+        download_dir=tmp_path,
+        config_dir=tmp_path,
+        job_dir=tmp_path,
+        proxy=None,
+    )
+    (tmp_path / "site" / "user").mkdir(parents=True)
+    (tmp_path / "site" / "user" / "1.jpg").write_bytes(b"x")
+    (tmp_path / "site" / "user" / "2.png").write_bytes(b"x")  # listed as .jpg
+    (tmp_path / "site" / "user" / "3.jpg.part").write_bytes(b"x")
+    items = [Item(f"site/user/{n}", f"{n}.jpg") for n in (1, 2, 3)] + [Item("other/9", "9.jpg")]
+    assert downloader.paths(ctx, items) == {
+        "site/user/1": str(tmp_path / "site" / "user" / "1.jpg"),
+        "site/user/2": str(tmp_path / "site" / "user" / "2.png"),
+    }

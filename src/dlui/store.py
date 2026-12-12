@@ -309,16 +309,45 @@ class Store:
             (*sorted(selected), job_id),
         )
 
-    async def mark_done(self, job_id: str, keys: set[str]) -> list[Item]:
-        """Mark the items of ``keys`` downloaded (and chosen, as downloaded ones are); return
+    async def mark_done(
+        self, job_id: str, keys: set[str], moved: Collection[str] = ()
+    ) -> list[Item]:
+        """Mark the items of ``keys`` downloaded (and chosen, as downloaded ones are), those
+        of ``moved`` as not where their tool saved them (never looked for on disk); return
         those that weren't yet, and those downloaded without a size known (by dl-ui 1.3 or
         older), to be measured."""
         marks = ", ".join("?" * len(keys))  # SQLite takes an empty list too
+        moves = ", ".join("?" * len(moved))
         return await self._items(
-            f"UPDATE items SET done = 1, selected = 1 WHERE job_id = ?"
+            f"UPDATE items SET done = 1, selected = 1,"
+            f" moved = CASE WHEN done THEN moved ELSE key IN ({moves}) END WHERE job_id = ?"
             f" AND (key IN ({marks}) AND NOT done OR done AND size IS NULL)"
             f" RETURNING {_ITEM_COLUMNS}",
+            (*moved, job_id, *keys),
+        )
+
+    async def done_on_disk(self, job_id: str) -> list[Item]:
+        """The items marked downloaded that were where their tool saved them (not those its
+        own post-processing moved away)."""
+        return await self._items(
+            f"{_SELECT_ITEMS} WHERE job_id = ? AND done AND NOT moved ORDER BY idx", (job_id,)
+        )
+
+    async def not_done(self, job_id: str, keys: set[str]) -> list[Item]:
+        """The items of ``keys`` that aren't marked downloaded yet."""
+        marks = ", ".join("?" * len(keys))
+        return await self._items(
+            f"{_SELECT_ITEMS} WHERE job_id = ? AND key IN ({marks}) AND NOT done",
             (job_id, *keys),
+        )
+
+    async def unmark_done(self, job_id: str, idxs: list[int]) -> None:
+        """Items no longer on disk: not downloaded, nor chosen, to be chosen again."""
+        marks = ", ".join("?" * len(idxs))
+        await self.db.execute(
+            "UPDATE items SET done = 0, selected = 0, moved = 0"
+            f" WHERE job_id = ? AND idx IN ({marks})",
+            (job_id, *idxs),
         )
 
     async def mark_gone(self, job_id: str, gone: dict[str, str]) -> None:

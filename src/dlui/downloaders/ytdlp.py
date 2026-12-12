@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import re
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -13,6 +12,7 @@ from typing import Any
 from dlui.downloaders.base import (
     Details,
     Downloader,
+    Folders,
     Item,
     JobState,
     Media,
@@ -364,8 +364,10 @@ class YtDlp(Downloader):
 
     def paths(self, ctx: RunContext, items: list[Item]) -> dict[str, str]:
         keys, found = {item.key for item in items}, {}
-        for *ids, path in _lines(ctx):
-            if (ours := keys.intersection(ids)) and os.path.isfile(path):
+        saved = [(ours, path) for *ids, path in _lines(ctx) if (ours := keys.intersection(ids))]
+        folders = Folders(path for _, path in saved)
+        for ours, path in saved:
+            if folders.is_file(path):
                 found |= dict.fromkeys(ours, path)
         return found
 

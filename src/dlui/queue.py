@@ -208,6 +208,21 @@ class _Active:
     first: int | None = None  # a listed file to download before the others
     limit: int | None = None  # the speed limit the tool's current run keeps, bytes/s
     done: set[str] = field(default_factory=set)  # keys of the listed files downloaded
+    recorded: set[str] = field(default_factory=set)  # those its tool said so before this run
+
+
+def _empty(folder: Path) -> bool:
+    """Whether a folder has nothing in it, or isn't there."""
+    try:
+        with os.scandir(folder) as entries:
+            return next(entries, None) is None
+    except OSError:
+        return True
+
+
+def _finds_files(downloader: Downloader) -> bool:
+    """Whether a plugin says where its downloaded files are (``paths``)."""
+    return type(downloader).paths is not Downloader.paths
 
 
 def refresh_every(job: Job, hours: float) -> float:
@@ -635,6 +650,35 @@ class JobManager:
         await self._save(job)
         self._wakeup.set()
         return job
+
+    async def check_downloaded(self, job_id: str) -> None:
+        """Files marked downloaded that are no longer on disk (deleted, or moved away) aren't:
+        nor chosen, so that they can be chosen again. Not while the job runs (its tool may be
+        moving them), nor while the download folder looks away (missing or empty: a share
+        that isn't mounted, whose files would all seem gone)."""
+        job = await self.get_job(job_id)
+        listed = job.listing and job.listing["state"] == "ready"
+        downloader = self.registry.get(job.tool) if job.tool in self.registry else None
+        if not (listed and downloader and _finds_files(downloader)) or job_id in self.active:
+            return
+        if await asyncio.to_thread(_empty, self.settings.download_dir):
+            return
+        if not (done := await self.store.done_on_disk(job_id)):  # (not those moved away)
+            return
+        ctx = RunContext(
+            url=job.url,
+            download_dir=self.settings.download_dir,
+            config_dir=self.settings.config_dir,
+            job_dir=self.settings.jobs_dir / job.id,
+            proxy=None,  # (nothing is fetched: where the files are, on disk)
+        )
+        on_disk = await asyncio.to_thread(downloader.paths, ctx, done)
+        missing = [item.idx for item in done if item.key not in on_disk]
+        if not missing or job_id in self.active:  # (started meanwhile: its run marks them)
+            return
+        log.info("job %s: %d downloaded file(s) no longer on disk", job_id, len(missing))
+        await self.store.unmark_done(job_id, missing)
+        await self._counted(job_id)  # (its listing alone: the job may have changed meanwhile)
 
     async def start_next(self, job_id: str) -> Job:
         """A waiting job goes first in line (one waiting to be retried, now): the next to
@@ -1262,7 +1306,7 @@ class JobManager:
             try:
                 outcome, returncode = await self._execute(job, active, downloader, ctx)
             finally:
-                active.done = await self._mark(job, downloader, ctx)
+                active.done = await self._mark(job, downloader, ctx, active.recorded)
                 if gone := downloader.gone_keys(ctx):
                     active.state.update(files_gone=len(gone))
             stopped = active.paused or active.held or active.user_cancelled or self._stopping
@@ -1299,13 +1343,25 @@ class JobManager:
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 60)
 
-    async def _mark(self, job: Job, downloader: Downloader, ctx: RunContext) -> set[str]:
+    async def _mark(
+        self, job: Job, downloader: Downloader, ctx: RunContext, recorded: set[str]
+    ) -> set[str]:
         """Mark the listed files that are downloaded, with their sizes on disk, and those
-        that are gone. Return the keys of the downloaded ones."""
+        that are gone. Return the keys of the downloaded ones. ``recorded``: those its tool
+        said were before this run."""
         if not (job.listing and job.listing["state"] == "ready"):
             return set()
-        done = downloader.done_keys(ctx)
-        if new := await self.store.mark_done(job.id, done):
+        done, moved = downloader.done_keys(ctx), set()
+        # Of those not marked yet, those on disk: a file deleted (or moved) since its tool
+        # got it isn't downloaded anymore, so that it can be chosen again (and one that a
+        # download archive skipped isn't either). But one this run saved is, wherever it is
+        # now: moved by the tool's own post-processing (--exec), and never looked for again.
+        if _finds_files(downloader) and (fresh := await self.store.not_done(job.id, done)):
+            on_disk = await asyncio.to_thread(downloader.paths, ctx, fresh)
+            missing = {item.key for item in fresh if item.key not in on_disk}
+            moved = missing - recorded
+            done -= missing - moved
+        if new := await self.store.mark_done(job.id, done, moved):
             sizes = downloader.sizes(ctx, new)
             await self.store.update_items(
                 job.id, {item.idx: {"size": sizes[item.key]} for item in new if item.key in sizes}
@@ -2085,6 +2141,7 @@ class JobManager:
     ) -> tuple[Outcome, int]:
         state = active.state
         state.new_run()
+        active.recorded = downloader.done_keys(ctx)  # (what this run saves: new to them)
         # The tool keeps the speed limit, as it starts: the job's own, else the overall one.
         active.limit = self._limit(job)
         options = {**job.options, "rate_limit": format_rate(active.limit) if active.limit else ""}
@@ -2119,7 +2176,7 @@ class JobManager:
                         marks = len(active.done), len(state.gone)
                         if marks != marked:
                             marked = marks
-                            active.done = await self._mark(job, downloader, ctx)
+                            active.done = await self._mark(job, downloader, ctx, active.recorded)
                     self._apply_state(job, active)
                     if time.monotonic() - last_save >= SAVE_INTERVAL:
                         last_save = time.monotonic()

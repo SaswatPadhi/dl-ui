@@ -8,12 +8,13 @@ API and UI only ever talk to this interface.
 from __future__ import annotations
 
 import asyncio
+import collections
 import os
 import re
 import shutil
 import sys
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -401,6 +402,57 @@ DIRECT_EXTENSIONS = frozenset(
     torrent srt vtt ass
     """.split()
 )
+
+
+class Folders:
+    """Which of ``paths`` are files: a folder that many are in (``LISTED``) is listed once, as
+    it's first asked about, as a network share answers one listing much faster than a
+    question for each of thousands of files; the others are asked about alone, as is a name
+    a listing hasn't (a share that ignores case has it by another) and any in a folder that
+    can't be listed (one that can only be gone into)."""
+
+    LISTED = 64  # files asked about in a folder, from which it's listed
+
+    def __init__(self, paths: Iterable[str] = ()) -> None:
+        self._asked = collections.Counter(os.path.dirname(path) for path in paths)
+        self._listed: dict[str, dict[str, os.DirEntry[str]] | None] = {}
+        self._gone: set[str] = set()
+
+    def _names(self, folder: str) -> dict[str, os.DirEntry[str]] | None:
+        """The folder's entries by name (none if it's gone); None if it can't be listed."""
+        if folder not in self._listed:
+            try:
+                with os.scandir(folder or ".") as entries:
+                    self._listed[folder] = {entry.name: entry for entry in entries}
+            except (FileNotFoundError, NotADirectoryError):
+                self._listed[folder] = {}
+                self._gone.add(folder)
+            except OSError:
+                self._listed[folder] = None
+        return self._listed[folder]
+
+    def is_file(self, path: str) -> bool:
+        """As ``os.path.isfile``."""
+        folder, name = os.path.split(path)
+        if self._asked[folder] < self.LISTED:
+            return os.path.isfile(path)
+        names = self._names(folder)
+        if folder in self._gone:
+            return False  # (and so are its files)
+        if names is not None and (entry := names.get(name)) is not None:
+            try:
+                return entry.is_file()
+            except OSError:
+                return False
+        return os.path.isfile(path)
+
+    def starting(self, folder: str, prefix: str) -> list[str]:
+        """The names in ``folder`` that start with ``prefix``, as listed (as ``glob`` has
+        them, of a pattern that does)."""
+        names = self._names(folder)
+        if names is None:
+            return []
+        return [name for name in names if name.startswith(prefix)]
 
 
 def url_basename(url: str) -> str:
