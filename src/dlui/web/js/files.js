@@ -31,6 +31,7 @@ let saving = false;
 const RELOAD = 4000; // ms: the files fetched again at most so often as the job finds sizes, say
 let lastLoad = 0;
 let later = null; // a fetch of the files, due once RELOAD has passed
+let measured = ""; // the view and number per row whose files' height is known (--file-h)
 // A key chosen anew starts the way most wanted: names A to Z, the largest, newest, longest first.
 const START = { listed: "listed", name: "name", size: "-size", date: "-date", duration: "-duration" };
 const TITLES = {
@@ -177,6 +178,7 @@ function render() {
   drawn = !asListed && has(order.replace("-", "")) ? order : "listed";
   list.className = view === "list" ? "list-group list-group-flush" : "files-grid";
   list.style.setProperty("--cols", cols);
+  if (measured !== `${view} ${cols}`) list.style.removeProperty("--file-h"); // (another view's)
   shown = new Map(sorted().map((it) => [it.idx, draw(it)]));
   list.innerHTML = [...shown.values()].join("");
   showOrder();
@@ -186,6 +188,7 @@ function render() {
 
 /** Redraw the files that changed, where they are. */
 function update() {
+  let els = null; // idx -> its element, looked up once (a job's thousands of files)
   for (const it of items) {
     if (it.done || busy(it)) chosen.add(it.idx);
     else if (it.gone) chosen.delete(it.idx);
@@ -194,7 +197,11 @@ function update() {
     shown.set(it.idx, html);
     const tmp = document.createElement("template");
     tmp.innerHTML = html;
-    list.querySelector(`[data-idx="${it.idx}"]`)?.replaceWith(tmp.content);
+    els ??= new Map([...list.querySelectorAll("[data-idx]")].map((el) => [Number(el.dataset.idx), el]));
+    const el = els.get(it.idx);
+    const focused = el?.contains(document.activeElement); // (its checkbox, chosen with a key: still)
+    el?.replaceWith(tmp.content);
+    if (focused) document.getElementById(`file-${it.idx}`)?.focus({ preventScroll: true });
   }
   if (clips && !clips.tile.isConnected) stopClips(); // its tile was drawn anew
   showOrder(); // e.g. sizes found: Size offered
@@ -216,10 +223,15 @@ let clipping = 0; // clips on their way
 
 function pump() {
   if (clipping || loading >= LOADING || !list.offsetParent) return; // (then the pictures; none while shut)
-  const waiting = [...list.querySelectorAll("img[data-src]")].filter((img) => img.offsetParent || img.closest(".awaiting"));
+  measure();
+  // By their tiles (hidden: d-none), which are laid out even while what's in them isn't (out of
+  // view: content-visibility), so that asking where they are lays out none of them.
+  const tileOf = (img) => img.closest("[data-idx]");
+  const seen = (img) => !tileOf(img).classList.contains("d-none");
+  const waiting = [...list.querySelectorAll("img[data-src]")].filter((img) => seen(img) || tileOf(img).classList.contains("awaiting"));
   const top = body.getBoundingClientRect().top;
-  const first = Math.max(0, waiting.findIndex((img) => img.offsetParent && img.getBoundingClientRect().bottom >= top));
-  const above = waiting.slice(0, first).filter((img) => img.offsetParent);
+  const first = Math.max(0, waiting.findIndex((img) => seen(img) && tileOf(img).getBoundingClientRect().bottom >= top));
+  const above = waiting.slice(0, first).filter(seen);
   for (const img of [...waiting.slice(first), ...above].slice(0, LOADING - loading)) {
     const src = img.dataset.src;
     const settle = () => {
@@ -235,6 +247,19 @@ function pump() {
     img.addEventListener("error", settle, { once: true });
     img.src = src;
   }
+}
+
+// Files out of view aren't laid out (content-visibility), taking the height of one that is until
+// they're drawn: one in view, measured once the dialog shows them, for each view and number per row.
+function measure() {
+  const as = `${view} ${cols}`;
+  if (measured === as) return;
+  const box = body.getBoundingClientRect();
+  const el = document.elementFromPoint(box.left + 24, box.top + 24)?.closest("#files-list [data-idx]");
+  const height = el?.getBoundingClientRect().height;
+  if (!height) return; // (none there: a gap, say; next time)
+  measured = as;
+  list.style.setProperty("--file-h", `${height}px`);
 }
 
 let scrolled = false;

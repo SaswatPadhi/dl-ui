@@ -140,6 +140,10 @@
 @media (max-width: 359.98px) { /* the narrowest phones: the filter on a row of its own, each row filled, smaller labels */
   .files-filter { flex-basis: 100%; } .files-filter ~ .btn-group { flex-grow: 1; } #files-sort .btn { font-size: .75rem; line-height: 1.75; } }
 .file-row { padding: .4rem .75rem; }
+/* Thousands of files: those out of view aren't laid out or painted, standing in at a file's height
+   (--file-h: measured once shown) until they're drawn, then at their own. */
+.file-row, .file-tile { content-visibility: auto; contain-intrinsic-height: auto var(--file-h, 3.5rem); }
+.files-grid .file-tile { contain-intrinsic-height: auto var(--file-h, 12rem); }
 .file-row .meta { font-size: .75rem; }
 /* A long name: two lines, then cut short */
 .name-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
