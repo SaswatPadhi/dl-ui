@@ -93,6 +93,8 @@
 .job .restarts { position: relative; top: round(1.1rem, 1px); font-size: .7rem; } /* under it, not moving it */
 .job .head, .job .body { grid-column: 2; }
 .job .title { font-weight: 500; }
+/* A job without a title yet (links are shown in logs only) */
+.untitled, .job .title.untitled { font-style: italic; font-weight: 400; color: var(--bs-secondary-color); }
 .job .head .tool { position: relative; top: -1px; } /* a little room above the actions */
 /* Under the title: the chips, the stats and the actions on one line, then the progress or the error
    across the card. On a phone the stats take a line of their own instead of wrapping beside the
@@ -129,6 +131,18 @@
 /* A job's title copies its link (in the queue, and the file picker's): a button that looks like the
    title, its icon a little apart */
 .copy-link { display: flex; align-items: baseline; gap: .5rem; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
+/* Beside it, the link itself, opened in a new tab */
+.open-link { flex-shrink: 0; color: var(--bs-secondary-color); text-decoration: none; }
+.open-link:hover { color: var(--bs-link-hover-color); }
+/* On a phone, a card's long title takes two lines before it's cut short, its icon after its last
+   word (the title and icon flow as one text), not at the end of the lines. Elsewhere, as if the
+   wrapper weren't there. */
+.copy-text { display: contents; }
+@media (max-width: 575.98px) {
+  .job .copy-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; min-width: 0; overflow: hidden; overflow-wrap: anywhere; }
+  .job .copy-text .title.text-truncate { display: inline; white-space: normal; overflow: visible; }
+  .job .copy-text .bi-copy { margin-left: .5rem; }
+}
 /* Looking for new files: first in the header, made as ✕ is (Bootstrap's close button: its size, color,
    hover, focus and dark theme), its icon two arrows chasing round (not retry's one), as bold as ✕'s and
    centered. While the files are listed again, Bootstrap's small spinner stands in for them. */

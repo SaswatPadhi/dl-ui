@@ -6,7 +6,7 @@
 import { ask } from "./ask.js";
 import { openFiles } from "./files.js";
 import { openLog } from "./log.js";
-import { ACTIVE, jobTitle, on, profile, proxyBadge, sortedJobs, state, toolBadge } from "./state.js";
+import { ACTIVE, on, profile, proxyBadge, sortedJobs, state, toolBadge, UNTITLED } from "./state.js";
 import { $, api, bytes, clock, copyLink, duration, esc, parseSpeed, speed, storage, toast } from "./util.js";
 
 const list = $("#jobs");
@@ -248,10 +248,13 @@ function render(job) {
   // A completed job whose link has new files (found by listing it again): how many, by its title.
   const added = job.status === "completed" && job.listing?.new
     ? `<span class="badge rounded-pill text-bg-info" title="New files: choose them in the file picker">${job.listing.new}&nbsp;new</span>` : "";
+  const title = job.title; // (no link: those are for logs)
+  const open = /^https?:\/\//i.test(job.url) ? `<a class="open-link" href="${esc(job.url)}" target="_blank"
+    rel="noopener noreferrer" title="Open the link" aria-label="Open the link"><i class="bi bi-box-arrow-up-right small"></i></a>` : "";
   put(el.querySelector(".head"), `<span class="d-flex align-items-center gap-2 min-w-0 flex-grow-1">
     <button type="button" class="copy-link min-w-0" data-action="copy" data-id="${job.id}" title="Copy the link"><span
-      class="title text-truncate" title="${esc(job.url)}">${esc(jobTitle(job))}</span><i class="bi bi-copy small"
-      aria-hidden="true"></i></button>${added}</span>
+      class="copy-text"><span class="title text-truncate${title ? "" : " untitled"}"${title ? ` title="${esc(title)}"` : ""}>${esc(title || UNTITLED)}</span><i
+      class="bi bi-copy small" aria-hidden="true"></i></span></button>${open}${added}</span>
     ${toolBadge(job.tool)}`);
   const via = job.proxy !== "direct" ? proxyBadge(profile(job.proxy)) : "";
   const own = parseSpeed(job.options?.rate_limit); // its own speed limit

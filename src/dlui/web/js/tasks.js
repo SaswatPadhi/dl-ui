@@ -5,7 +5,7 @@
 // what's stopped is done again when it's needed. Live while open (every second); what's folded,
 // and what has focus, stays so as it changes.
 
-import { jobTitle, profile, proxyBadge, state } from "./state.js";
+import { profile, proxyBadge, state, UNTITLED } from "./state.js";
 import { $, api, duration, esc, toast } from "./util.js";
 
 const modalEl = $("#tasks-modal");
@@ -125,9 +125,10 @@ function updateJob(el, job) {
   const site = el.querySelector(".site");
   put(site, known?.site || "");
   site.classList.toggle("d-none", !known?.site);
-  const title = known ? jobTitle(known) : job.id;
+  const title = known ? known.title || UNTITLED : job.id;
   put(el.querySelector(".task-name"), title);
-  label(el, `Stop all of “${title}”`);
+  el.querySelector(".task-name").classList.toggle("untitled", Boolean(known && !known.title));
+  label(el, known?.title ? `Stop all of “${known.title}”` : "Stop all of this job's work");
   const status = known && !["queued", "running"].includes(known.status) ? known.status : ""; // (its download says)
   put(el.querySelector(".task-meta"), [status, counts(job.groups).text].filter(Boolean).join(" · "));
   reconcile(el.querySelector(".task-groups"), job.groups, (g) => `${job.id}:${g.kind}`,

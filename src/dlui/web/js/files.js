@@ -7,7 +7,7 @@
 // with changes not saved, it asks first. A finished job's new choice downloads at once.
 
 import { ask } from "./ask.js";
-import { jobTitle, on, state } from "./state.js";
+import { on, state, UNTITLED } from "./state.js";
 import { $, api, bytes, copyLink, day, duration, esc, storage, toast } from "./util.js";
 
 const FINISHED = new Set(["completed", "failed", "cancelled"]);
@@ -923,8 +923,12 @@ modalEl.addEventListener("hidden.bs.modal", () => {
 showView();
 
 function heading(job) {
-  $("#files-title span").textContent = jobTitle(job);
+  $("#files-title span").textContent = job.title || UNTITLED;
+  $("#files-title span").classList.toggle("untitled", !job.title);
   $("#files-site").textContent = job.site || "";
+  const open = $("#files-open");
+  open.hidden = !/^https?:\/\//i.test(job.url);
+  if (!open.hidden) open.href = job.url;
   // (its spinner meanwhile, as while they're listed)
   $("#files-refresh").disabled = asking || Boolean(job.listing?.refreshing) || job.listing?.state === "listing";
 }
