@@ -434,6 +434,34 @@ def test_retry_now_a_job_waiting_to_be_retried(client):
     assert job["attempts"] == 1 and "503" in job["error"]
 
 
+def test_start_a_waiting_job_next(client):
+    """Waiting jobs start in the order they came; one can go first in line instead, also
+    one that waits to be retried (at once, then)."""
+    client.put("/api/settings", json={"max_active": 1})
+    slow = {"steps": "20", "delay": "0.05"}
+    first = add(client, "dummy", "https://a.b/1", options=slow)
+    wait_job(client, first["id"], until=("running",))
+    second = add(client, "dummy", "https://a.b/2", options=slow)
+    third = add(client, "dummy", "https://a.b/3", options=slow)
+    res = client.post(f"/api/jobs/{third['id']}/next")
+    assert res.status_code == 200 and res.json()["created_at"] < second["created_at"]
+    wait_job(client, third["id"], until=("running",))
+    assert client.get(f"/api/jobs/{second['id']}").json()["status"] == "queued"
+    assert client.post(f"/api/jobs/{third['id']}/next").status_code == 409  # it runs
+    retried = add(client, "dummy", "https://a.b/4", options={"fail": "HTTP Error 503"})
+    client.put("/api/settings", json={"max_active": 2})
+    for _ in range(100):
+        if (retried := client.get(f"/api/jobs/{retried['id']}").json())["retry_at"]:
+            break
+        time.sleep(0.05)
+    assert client.post(f"/api/jobs/{retried['id']}/next").json()["retry_at"] is None
+    for _ in range(100):  # it ran again at once, and failed again
+        if (retried := client.get(f"/api/jobs/{retried['id']}").json())["retry_at"]:
+            break
+        time.sleep(0.05)
+    assert retried["attempts"] == 2
+
+
 # --- restarts ------------------------------------------------------------------------------
 
 

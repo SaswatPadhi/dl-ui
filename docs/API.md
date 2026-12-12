@@ -34,7 +34,7 @@ curl -H "Authorization: Bearer $DLUI_TOKEN" https://example.com/dl-ui/api/jobs
 
 ## Adding downloads
 
-`POST /api/jobs` adds one or more links, and answers `201` with the new jobs. New jobs go on top of the queue.
+`POST /api/jobs` adds one or more links, and answers `201` with the new jobs. New jobs go on top of the queue; they start oldest first.
 
 - **A line with several links** separated by spaces is that many links; any other line is one link.
 - **The same link twice** is added once, and a link already in the queue with the same tool is left out, written either way: `youtu.be/ID` is `youtube.com/watch?v=ID`, and share links' `?si=` and `utm_…` don't count (two videos of one playlist are two links). `409` if that leaves none.
@@ -74,6 +74,7 @@ Each tool's options, as `GET /api/tools` lists them:
 | `GET /api/jobs/{id}/log?tail=500` | its log, as text: each run of its tool, with when it began and ended |
 | `POST /api/jobs/{id}/pause` | pause it: a running one stops, keeping what it has; a finished one re-opens |
 | `POST /api/jobs/{id}/resume` | queue it again |
+| `POST /api/jobs/{id}/next` | a waiting job starts next (one waiting to be retried, now); `409` for others |
 | `POST /api/jobs/{id}/cancel` | cancel a queued, running or paused job |
 | `POST /api/jobs/{id}/retry` | retry a finished job, or one waiting to be retried; with `{"tool", "proxy", "options"}`, another way |
 | `DELETE /api/jobs/{id}` | remove it: its log, pictures and clips go, its downloaded files stay |
@@ -161,7 +162,7 @@ Errors answer JSON, such as `{"detail": "No such job"}`:
 | `401` | not signed in, or the token was revoked |
 | `403` | a token managing tokens, or a request from another site |
 | `404` | no such job, file or profile |
-| `409` | it can't be done now: the link is queued already, the profile is in use |
+| `409` | it can't be done now: the link is queued already, the profile is in use, the job isn't waiting |
 | `422` | something in the request is wrong; `detail` says what (a list, for a field of the wrong type) |
 | `429` | too many failed sign-ins: try again later |
 | `503` | dl-ui can't use its database just now (a full disk, say) |

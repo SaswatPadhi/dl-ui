@@ -425,6 +425,12 @@ async def resume_job(job_id: str, svc: Svc) -> dict[str, Any]:
     return svc.manager.job_api(await svc.manager.resume_job(job_id))
 
 
+@router.post("/jobs/{job_id}/next")
+async def start_next(job_id: str, svc: Svc) -> dict[str, Any]:
+    """A waiting job goes first in line; one waiting to be retried, now."""
+    return svc.manager.job_api(await svc.manager.start_next(job_id))
+
+
 @router.post("/jobs/{job_id}/list")
 async def list_files(job_id: str, svc: Svc) -> dict[str, Any]:
     """List the files of a queued, paused or running job, to choose which to download."""

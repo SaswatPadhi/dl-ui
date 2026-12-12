@@ -17,7 +17,7 @@ import time
 from collections import Counter, deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -632,6 +632,23 @@ class JobManager:
         if job.listing and job.listing["state"] == "error":
             job.listing = None  # the job downloads everything
         job.status, job.error, job.attempts = QUEUED, None, 0
+        await self._save(job)
+        self._wakeup.set()
+        return job
+
+    async def start_next(self, job_id: str) -> Job:
+        """A waiting job goes first in line (one waiting to be retried, now): the next to
+        start once a download ends, or at once if one may start."""
+        job = await self.get_job(job_id)
+        if job.status != QUEUED or job_id in self.active:
+            raise JobError("Only waiting jobs can start next")
+        jobs = await self.list_jobs()
+        others = [j.created_at for j in jobs if j.status == QUEUED and j.id != job_id]
+        first = min(others, default="")
+        if first and first <= job.created_at:  # in line by when they came: one goes before it
+            before = datetime.fromisoformat(first) - timedelta(seconds=1)
+            job.created_at = before.isoformat(timespec="seconds")
+        job.retry_at = None
         await self._save(job)
         self._wakeup.set()
         return job

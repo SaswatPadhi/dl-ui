@@ -43,6 +43,7 @@ function statsText(job) {
     if (!parts.length) parts.push("starting…");
   } else if (job.status === "queued" || job.status === "paused") {
     if (job.retry_at) parts.push(tight(`retrying at ${clock(job.retry_at)}`)); // (waiting: its icon says so)
+    else if (inLine.has(job.id)) parts.push(placeText(job.id));
     if (!job.listing && job.progress) parts.push(tight(`${Math.floor(job.progress)}% done`)); // e.g. held by Pause All
     parts.push(listingText(job.listing));
   } else {
@@ -87,6 +88,48 @@ function sizeText(listing) {
   return tight(`${bytes(listing.size)}${more}${counting ? " and counting" : ""}`);
 }
 
+// Where each waiting job is in line: they start oldest first, as downloads end, but a profile
+// held to fewer at once has its jobs wait for its own (those before them in line, and running).
+let inLine = new Map(); // id -> [place, profile] (profile: the full one it waits for, else null)
+/** Each waiting job's place (those waiting to be retried later aside), as the server takes them;
+ * the ids of those whose place changed. */
+function lineUp() {
+  const waiting = [...state.jobs.values()].filter((job) => job.status === "queued" && !job.retry_at)
+    .sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : a.position - b.position));
+  const going = new Map(); // profile -> its downloads running, and those before in line to
+  for (const job of state.jobs.values()) if (job.status === "running") going.set(job.proxy, (going.get(job.proxy) || 0) + 1);
+  const behind = new Map(); // profile -> how many wait for it
+  let place = 0;
+  const before = inLine;
+  inLine = new Map(waiting.map((job) => {
+    const limit = profile(job.proxy).max_active;
+    if (limit != null && (going.get(job.proxy) || 0) >= limit) {
+      behind.set(job.proxy, (behind.get(job.proxy) || 0) + 1);
+      return [job.id, [behind.get(job.proxy), job.proxy]];
+    }
+    going.set(job.proxy, (going.get(job.proxy) || 0) + 1);
+    return [job.id, [++place, null]];
+  }));
+  const key = (id) => String(before.get(id) ?? "");
+  return [...new Set([...before.keys(), ...inLine.keys()])].filter((id) => key(id) !== String(inLine.get(id) ?? ""));
+}
+
+/** First in line, a job whose profile is full still waits for one of its downloads to end: say so. */
+function waitsForProfile(job) {
+  const p = job && profile(job.proxy);
+  let running = 0;
+  for (const other of state.jobs.values()) running += other.status === "running" && other.proxy === job?.proxy;
+  if (p?.max_active != null && running >= p.max_active) {
+    toast(`Next through ${p.name}, once one of its downloads ends (${p.max_active} at a time)`, "secondary");
+  }
+}
+
+/** "next in line", "#3 in line"; or for a full profile's, "next for Home SSH". */
+function placeText(id) {
+  const [n, waits] = inLine.get(id);
+  return tight(`${n === 1 ? "next" : `#${n}`} ${waits ? `for ${profile(waits).name}` : "in line"}`);
+}
+
 function button(action, icon, title, id, cls = "btn-outline-secondary") {
   return `<button type="button" class="btn ${cls}" data-action="${action}" data-id="${id}" title="${title}" aria-label="${title}"><i class="bi ${icon}"></i></button>`;
 }
@@ -108,7 +151,8 @@ function actions(job) {
   const cancel = button("cancel", "bi-x-lg", "Cancel", id);
   if (ACTIVE.has(job.status)) {
     const pause = button("pause", "bi-pause-fill", "Pause (choose files, resume later)", id);
-    const now = job.retry_at ? button("retry", "bi-arrow-clockwise", "Retry now", id) : "";
+    const now = job.retry_at ? button("next", "bi-arrow-clockwise", "Retry now", id)
+      : inLine.get(job.id)?.[0] > 1 ? button("next", "bi-chevron-double-up", "Start next", id) : "";
     return group(now, pause, files, cancel) + log;
   }
   if (job.status === "paused") {
@@ -290,6 +334,11 @@ function renderQueueState() {
     : "";
 }
 
+/** Redraw the waiting cards whose place in line changed. */
+function relined() {
+  for (const id of lineUp()) if (state.jobs.has(id)) render(state.jobs.get(id));
+}
+
 /** Put cards in display order; drop cards of removed jobs. */
 function reorder() {
   sortedJobs().forEach((job, i) => {
@@ -306,6 +355,7 @@ function reorder() {
 }
 
 function renderAll() {
+  lineUp();
   for (const job of state.jobs.values()) render(job);
   reorder();
 }
@@ -315,7 +365,8 @@ list.addEventListener("click", async (ev) => {
   if (!btn) return;
   const { action, id, tool, proxy } = btn.dataset;
   try {
-    if (["cancel", "pause", "resume"].includes(action)) await api(`/jobs/${id}/${action}`, { method: "POST" });
+    if (["cancel", "pause", "resume", "next"].includes(action)) await api(`/jobs/${id}/${action}`, { method: "POST" });
+    if (action === "next") waitsForProfile(state.jobs.get(id));
     else if (action === "files") openFiles(id);
     else if (action === "copy") await copyLink(state.jobs.get(id)?.url);
     else if (action === "unlisted") toast(btn.title); // why it can't be used: on a phone, no tooltip
@@ -352,12 +403,17 @@ on("jobs", () => {
   renderAll();
 });
 on("job", ({ job, prev }) => {
+  const moved = !prev || prev.status !== job.status || prev.retry_at !== job.retry_at || prev.created_at !== job.created_at;
+  if (moved) relined(); // (others' places in line, and its own)
   render(job);
   if (!prev) reorder(); // a new job: on top
   else if (prev.status !== job.status) renderHeader(); // it stays where it is
   else renderTotals(); // its speed
 });
-on("order", reorder);
+on("order", () => {
+  relined(); // (jobs added in the same second: in line as shown)
+  reorder();
+});
 on("queue", () => {
   renderQueueState();
   renderTotals(); // the free space

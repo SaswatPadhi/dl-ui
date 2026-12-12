@@ -210,6 +210,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Links are found in what's pasted: several on a line, or amid words; lines without one stay in the box. The form shows which links go to which tool
 - [x] The links' own choices (a tool, a file name, a range) aren't kept for the next links; **More** says how many advanced options are changed; the cookies and browser pickers keep what was picked when the page reconnects
 - [x] Videos whose server can't send a part have no clips, for good, rather than being tried at each hover
+- [x] Waiting jobs say where they are in line; any can start next (**Retry now** too, rather than going to the back)
 - [x] Restarts and crashes aren't failed tries; podcast feeds (`.xml`) go to yt-dlp; subtitles take a site's automatic ones where there are no others; yt-dlp's speed limit takes `5m`
 - [x] Finished jobs with nothing new are listed again less often (each time half as often, down to once a week)
 - [x] Two curl downloads that their server names alike each know their own file; a link whose file's name has spaces (as a listing shows it) keeps them
