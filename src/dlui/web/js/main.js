@@ -10,11 +10,22 @@ import { emit, state } from "./state.js";
 import { $, api, storage } from "./util.js";
 
 let source = null; // the EventSource, while signed in
+let cutOff = null; // live updates lost a moment ago: the banner that says so, soon
 
-function setConnected(ok) {
+/** Show whether the live updates come: the dot, and, once they've been cut off for 4 s (``now``:
+ * at once), a banner saying so; what's shown may be out of date meanwhile. (Not sooner: the
+ * stream tries again 3 s after a blip, which needs no banner.) */
+function setConnected(ok, now = false) {
   const dot = $("#conn");
   dot.className = `conn-dot ${ok ? "ok" : "bad"}`;
   dot.title = ok ? "Live" : "Reconnecting…";
+  const banner = $("#offline-banner");
+  if (ok) {
+    clearTimeout(cutOff);
+    cutOff = null;
+    banner.classList.add("d-none");
+  } else if (now) banner.classList.remove("d-none");
+  else cutOff ??= setTimeout(() => banner.classList.remove("d-none"), 4000);
 }
 
 const HANDLERS = {
@@ -71,9 +82,16 @@ function disconnect() {
   source = null;
 }
 
+// Back on a page whose stream was cut off meanwhile (a phone that slept): again at once, rather
+// than after the stream's own wait.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && source && source.readyState !== EventSource.OPEN) connect();
+});
+
 // --- sign-in ---------------------------------------------------------------------
 
 function showApp() {
+  setConnected(true); // (until the stream says otherwise)
   $("#login-view").classList.add("d-none");
   $("#app-view").classList.remove("d-none");
   $("#logout-btn").classList.toggle("d-none", !state.auth.enabled);
@@ -83,13 +101,12 @@ function showApp() {
 
 function showLogin(message = "") {
   disconnect();
+  setConnected(true); // (no banner: it's reachable)
   $("#app-view").classList.add("d-none"); // first: dialogs closing see it's gone (nothing to ask)
   dismissAll();
   document.querySelectorAll(".modal.show").forEach((el) => bootstrap.Modal.getInstance(el)?.hide());
   $("#login-view").classList.remove("d-none");
-  const error = $("#login-error");
-  error.textContent = message;
-  error.classList.toggle("d-none", !message);
+  $("#login-error").textContent = message; // (its line kept, empty: the card doesn't move)
   ($("#login-user").value ? $("#login-pass") : $("#login-user")).focus();
 }
 
@@ -98,6 +115,7 @@ async function resume() {
   try {
     state.auth = await api("/auth/status");
   } catch {
+    setConnected(false, true); // (else a blank page)
     setTimeout(resume, 5000); // server unreachable: keep trying
     return;
   }

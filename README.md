@@ -50,7 +50,7 @@ Start it with `docker compose up -d`, open `http://<host>:8080`, and sign in as 
 - **Few taps.** Sensible defaults, advanced options a tap away (**More** says how many are changed), last choices remembered: not the links' own, such as a file name or a range, nor a tool chosen for them.
 - **Server log and running tasks.** Under Settings, what dl-ui logs, live and newest first (warnings and errors, such as FFmpeg's, stand out), and what it does, downloads and work in the background, by profile, job and kind: any of it stops with a tap (downloads pause), all that goes through a profile too.
 - **Live queue.** Progress, speed and ETA as they happen, of all of a job's files over all of its runs, and what a download does as it starts; pause, cancel, retry or read logs in place: each run of a tool, when it started and ended, and its exit code. Tapping a job's title copies its link.
-- **Durable.** Survives restarts and crashes, and pauses itself when the disk runs low.
+- **Durable.** Survives restarts and crashes (an interrupted run isn't a failed try), and pauses itself, downloads under way too, when the disk runs low. A banner says when dl-ui can't be reached.
 - **Secure by default.** Sign-in, revocable API tokens, a list of signed-in browsers to sign out (a new password signs everyone out), CSRF protection, fully local pages, no root.
 - **Nothing calls home.** No telemetry or analytics, in dl-ui or the tools; Deno's update check and Swagger UI's online validator are off.
 - **Scriptable.** Everything the UI does, a JSON API does too, for scripts and shortcuts ([details](docs/API.md)).

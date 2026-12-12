@@ -20,12 +20,21 @@ export async function api(path, { method = "GET", body, withHeaders = false } = 
     init.headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(body);
   }
-  const res = await fetch("api" + path, init);
+  let res;
+  try {
+    res = await fetch("api" + path, init);
+  } catch (e) {
+    if (e.name === "AbortError") throw e;
+    throw new Error("Can't reach dl-ui: check the connection (or whether dl-ui is running), then try again");
+  }
   if (res.status === 401 && !path.startsWith("/auth/")) {
     document.dispatchEvent(new CustomEvent("dlui:unauthorized"));
   }
   if (!res.ok) {
-    let message = `${res.status} ${res.statusText}`;
+    // (HTTP/2 answers have no reason phrase; a reverse proxy's, when dl-ui is down, says so)
+    let message = [502, 503, 504].includes(res.status) && !res.headers.get("content-type")?.includes("json")
+      ? `dl-ui isn't answering (HTTP ${res.status}): is it running?`
+      : `HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ""}`;
     try {
       const data = await res.json();
       if (typeof data.detail === "string") message = data.detail;
