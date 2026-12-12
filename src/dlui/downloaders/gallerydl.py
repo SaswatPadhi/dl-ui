@@ -10,7 +10,7 @@ import os
 import re
 import time
 from collections.abc import Awaitable, Callable, Iterable
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -564,8 +564,12 @@ def _itself(info: dict[str, Any]) -> str | None:
 
 
 def _iso(text: str | None) -> str | None:
-    """gallery-dl's dates ("2026-11-02 10:00:00", UTC) in ISO 8601."""
+    """gallery-dl's dates ("2026-11-02 10:00:00", UTC) in ISO 8601, saying they're UTC: a
+    browser would take them for its own time."""
     try:
-        return datetime.fromisoformat(text).isoformat() if text else None
+        moment = datetime.fromisoformat(text) if text else None
     except ValueError:
         return None
+    if moment and moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment and moment.isoformat(timespec="seconds")

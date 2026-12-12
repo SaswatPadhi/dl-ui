@@ -120,7 +120,9 @@ export function duration(seconds) {
 export function day(iso) {
   if (!iso) return "";
   const [y, m, d] = iso.split(/\D/).map(Number);
-  const date = iso.length === 10 ? new Date(y, m - 1, d) : new Date(iso);
+  // A day alone is that day anywhere; a time without its zone is UTC (as listed before 1.6)
+  const zoned = /(?:Z|[+-]\d\d:?\d\d)$/i.test(iso) ? iso : `${iso}Z`;
+  const date = iso.length === 10 ? new Date(y, m - 1, d) : new Date(zoned);
   return date.toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
 }
 

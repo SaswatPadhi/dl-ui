@@ -966,7 +966,7 @@ async def test_gallerydl_lists_and_chooses(tmp_path):
     (c.download_dir / "kemono/u/2/01.jpeg").write_bytes(b"x" * 77)  # downloaded before
     items = await GDL.list_items("https://k.party/u", options, c, run)
     assert [(i.key, i.name, i.size, i.date, i.duration, i.done) for i in items] == [
-        ("kemono/u/1/01", "1/01.jpg", 2048, "2026-11-02T10:00:00", None, False),
+        ("kemono/u/1/01", "1/01.jpg", 2048, "2026-11-02T10:00:00+00:00", None, False),
         ("kemono/u/2/01", "2/01.jpg", 77, None, None, True),
         ("kemono/u/2/c", "2/c.mp4", None, None, 9.5, False),
     ]
