@@ -217,6 +217,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Restarts and crashes aren't failed tries; podcast feeds (`.xml`) go to yt-dlp; subtitles take a site's automatic ones where there are no others; yt-dlp's speed limit takes `5m`
 - [x] Finished jobs with nothing new are listed again less often (each time half as often, down to once a week)
 - [x] Hundreds of links added to a long queue show at once (the queue is drawn once a frame, not once a job), and downloads' bars slide without laying out every card again; a file picker of thousands of files lays out only those in view, and finds downloaded ones by listing their folders (where many are in one)
+- [x] A job's log says when it shows only its last 2,000 lines, with the whole of it to download
 - [x] Two curl downloads that their server names alike each know their own file; a link whose file's name has spaces (as a listing shows it) keeps them
 - [x] Places in line count profiles held to fewer downloads at once (*next for Home SSH*); files moved away by a tool's own post-processing (`--exec`) stay downloaded; a double tap's second is ignored, never a first tap
 - [x] Best is the biggest video there is, merged with the best audio, its format (mp4, webm) chosen only between streams of a size

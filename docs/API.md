@@ -73,7 +73,7 @@ Each tool's options, as `GET /api/tools` lists them:
 |---|---|
 | `GET /api/jobs` | all jobs, top of the queue first |
 | `GET /api/jobs/{id}` | one job, with all of its downloaded files |
-| `GET /api/jobs/{id}/log?tail=500` | its log, as text: each run of its tool, with when it began and ended |
+| `GET /api/jobs/{id}/log?tail=500` | its log's last lines (up to 20,000), as text: each run of its tool, with when it began and ended; `X-Log-Cut: 1` when there are more. `?whole=true`: all of it, as a file to save |
 | `POST /api/jobs/{id}/pause` | pause it: a running one stops, keeping what it has; a finished one re-opens |
 | `POST /api/jobs/{id}/resume` | queue it again |
 | `POST /api/jobs/{id}/next` | a waiting job starts next (one waiting to be retried, now); `409` for others |

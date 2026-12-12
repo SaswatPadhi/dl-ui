@@ -11,9 +11,10 @@ export const $ = (sel, root = document) => root.querySelector(sel);
 
 /**
  * JSON API call. Throws Error(message) on HTTP errors (its `status` too). A 401 also dispatches
- * "dlui:unauthorized" so the app can return to the sign-in screen.
+ * "dlui:unauthorized" so the app can return to the sign-in screen. `withHeaders`: the answer is
+ * {body, headers}.
  */
-export async function api(path, { method = "GET", body } = {}) {
+export async function api(path, { method = "GET", body, withHeaders = false } = {}) {
   const init = { method, headers: {} };
   if (body !== undefined) {
     init.headers["Content-Type"] = "application/json";
@@ -32,9 +33,9 @@ export async function api(path, { method = "GET", body } = {}) {
     } catch { /* not JSON */ }
     throw Object.assign(new Error(message), { status: res.status });
   }
-  if (res.status === 204) return null;
   const type = res.headers.get("content-type") || "";
-  return type.includes("json") ? res.json() : res.text();
+  const data = res.status === 204 ? null : type.includes("json") ? await res.json() : await res.text();
+  return withHeaders ? { body: data, headers: res.headers } : data;
 }
 
 export function toast(message, kind = "danger") {

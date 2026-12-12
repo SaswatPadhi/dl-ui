@@ -1106,7 +1106,9 @@ def test_each_run_in_the_log_says_when_it_began_and_ended(client, monkeypatch):
     client.post(f"/api/jobs/{job_id}/resume")
     wait_job(client, job_id)
     runs = []
-    for line in client.get(f"/api/jobs/{job_id}/log").text.splitlines():
+    text = client.get(f"/api/jobs/{job_id}/log").text
+    assert not re.search(r"^(time\.sleep|print\(|delay, busy)", text, re.M)  # (one line each)
+    for line in text.splitlines():
         if line.startswith("=== ") and not re.match("=== (exit code|ended) ", line):
             runs.append([line])
         elif line.strip():
@@ -1706,3 +1708,30 @@ def test_orphaned_logs_are_cleaned_up(settings, registry):
         assert c.delete(f"/api/jobs/{job['id']}").status_code == 204
     assert not (settings.logs_dir / f"{job['id']}.log").exists()
     assert not settings.previews_dir.exists()  # nor the folder of them, in the downloads
+
+
+def test_a_long_log_says_its_lines_are_cut(client, settings):
+    """A log's last lines, read from its end (a long one isn't read whole each time), saying
+    when there are more; and the whole of it, as a file to save."""
+    job = add_paused(client)
+    path = settings.logs_dir / f"{job['id']}.log"
+    path.write_text("".join(f"line {n} {'é' * (n % 50)}\n" for n in range(1, 30001)))
+    res = client.get(f"/api/jobs/{job['id']}/log", params={"tail": 2000})
+    lines = res.text.splitlines()
+    assert (len(lines), lines[0].split()[1], lines[-1].split()[1]) == (2000, "28001", "30000")
+    assert res.headers["X-Log-Cut"] == "1"
+    res = client.get(f"/api/jobs/{job['id']}/log", params={"tail": 20000})
+    assert len(res.text.splitlines()) == 20000 and res.headers["X-Log-Cut"] == "1"
+    whole = client.get(f"/api/jobs/{job['id']}/log", params={"whole": True})
+    assert whole.text == path.read_text()
+    assert whole.headers["content-disposition"].startswith("attachment")
+    path.write_text("one\ntwo\n")  # all of it: not cut
+    res = client.get(f"/api/jobs/{job['id']}/log", params={"tail": 2})
+    assert (res.text, "X-Log-Cut" in res.headers) == ("one\ntwo\n", False)
+    res = client.get(f"/api/jobs/{job['id']}/log", params={"tail": 1})
+    assert (res.text, res.headers["X-Log-Cut"]) == ("two\n", "1")
+    path.write_text("a" * 200_000 + "\nlast")  # a long first line, no newline at the end
+    res = client.get(f"/api/jobs/{job['id']}/log", params={"tail": 1})
+    assert (res.text, res.headers["X-Log-Cut"]) == ("last\n", "1")
+    res = client.get(f"/api/jobs/{job['id']}/log", params={"tail": 5})
+    assert (len(res.text), "X-Log-Cut" in res.headers) == (200_006, False)

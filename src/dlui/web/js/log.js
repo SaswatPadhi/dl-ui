@@ -1,7 +1,8 @@
 // Log viewer modal; refreshes every 2 s while the job runs, or its files are listed or their sizes
 // looked up. Each run of a tool (an attempt, a listing, a lookup) folds away, all but the latest,
 // under what it was, then when it started and ended and its exit code; command lines show their
-// tool, proxy, speed limit and link in color.
+// tool, proxy, speed limit and link in color. First, folded, where its files were saved. Text
+// selected in it stays: new lines wait until it's let go of (how long runs have run goes on).
 
 import { ACTIVE, jobTitle, state } from "./state.js";
 import { $, api, copyText, esc, toast } from "./util.js";
@@ -12,15 +13,21 @@ const box = $("#log-text");
 let current = null;
 let timer = null;
 let raw = ""; // the log as shown
+let cut = false; // only its last lines are shown (TAIL)
+const TAIL = 2000;
 let folds = new Map(); // a run's heading -> open, as the user left it
+let drawnFiles = "[]"; // the files shown with it
 
 export function openLog(id) {
   current = id;
   raw = "";
+  cut = false;
+  drawnFiles = "[]";
   folds = new Map();
   const job = state.jobs.get(id);
   $("#log-title").textContent = job ? jobTitle(job) : id;
   $("#log-site").textContent = job?.site || "";
+  $("#log-id").textContent = `job ${id}`;
   box.textContent = "Loading…";
   modal.show();
   refresh(true);
@@ -80,7 +87,8 @@ function ending(run, live) {
   const value = (text, cls = "") => `<span class="${cls || "log-value"}">${esc(text)}</span>`;
   const started = `Started ${value(when(run.at))}`;
   if (!run.end) {
-    return live ? `${started} · Running for ${value(took(run.at, new Date()))}` : `${started} · No end recorded`;
+    const since = `<span class="log-value" data-since="${esc(run.at)}">${esc(took(run.at, new Date()))}</span>`;
+    return live ? `${started} · Running for ${since}` : `${started} · No end recorded`;
   }
   const [, code, at, why] = run.end;
   const ended = at ? ` · Ended ${value(when(at, run.at))} (${took(run.at, at)})` : "";
@@ -119,12 +127,38 @@ function draw(text, live) {
     return esc(line.replace(end[2], when(end[2]))); // its time, as in its heading
   }).join("\n").trimEnd();
   const last = runs.length - 1;
-  box.innerHTML = runs.map((run, i) => {
+  // Its earlier lines, left out: the whole log, as a file
+  const earlier = cut ? `<p class="log-cut">Only its last ${TAIL.toLocaleString()} lines are shown.
+    <a href="api/jobs/${encodeURIComponent(current)}/log?whole=true" download>Download the whole log</a></p>` : "";
+  box.innerHTML = files() + earlier + runs.map((run, i) => {
     if (!run.head) return run.lines.length ? `<pre>${body(run.lines)}</pre>` : "";
     const open = folds.get(run.head) ?? i === last;
     return `<details data-head="${esc(run.head)}"${open ? " open" : ""}>
       <summary>${esc(run.what)}<span class="log-when">${ending(run, live && going.includes(run))}</span></summary><pre>${body(run.lines)}</pre></details>`;
   }).join("");
+}
+
+/** Where the job's files were saved (in /downloads), folded first; as many as the queue knows of. */
+function files() {
+  const job = state.jobs.get(current);
+  const paths = job?.files || [];
+  if (!paths.length) return "";
+  const count = Math.max(job.file_count || 0, paths.length);
+  const more = count > paths.length ? `<li class="text-body-secondary">… and ${(count - paths.length).toLocaleString()} more</li>` : "";
+  const open = folds.get("files") ?? false;
+  // A listed job's are its last run's: the file picker has all of them
+  const last = job.listing?.state === "ready" && job.listing.done > count;
+  const what = last ? `Saved by its last run (${count.toLocaleString()} of ${job.listing.done.toLocaleString()})`
+    : count === 1 ? "Its file" : `Its files (${count.toLocaleString()})`;
+  return `<details data-head="files" class="log-files"${open ? " open" : ""}>
+    <summary>${what}<span class="log-when">In /downloads:</span></summary>
+    <ul>${paths.map((path) => `<li>${esc(path)}</li>`).join("")}${more}</ul></details>`;
+}
+
+/** Whether text in the log is selected (to copy, say): it isn't drawn anew meanwhile. */
+function selecting() {
+  const selection = getSelection();
+  return Boolean(selection && !selection.isCollapsed && box.contains(selection.anchorNode));
 }
 
 async function refresh(scrollToEnd) {
@@ -135,22 +169,31 @@ async function refresh(scrollToEnd) {
   // While it runs, or its files are listed or their sizes looked up
   const live = Boolean(job && (ACTIVE.has(job.status) || job.listing?.state === "listing"
     || job.listing?.looking_up || job.listing?.refreshing));
+  let held = false; // new lines, waiting while text is selected
   try {
-    const text = await api(`/jobs/${id}/log?tail=2000`);
+    const { body: text, headers } = await api(`/jobs/${id}/log?tail=${TAIL}`, { withHeaders: true });
     if (id !== current) return;
     const atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
-    if (text !== raw || live) { // (live: how long it has been running)
+    const saved = JSON.stringify(state.jobs.get(id)?.files || []);
+    const changed = text !== raw || saved !== drawnFiles;
+    held = changed && selecting();
+    if (changed && !held) {
       raw = text;
+      cut = headers.get("X-Log-Cut") === "1";
+      drawnFiles = saved;
       if (text.trim()) draw(text, live);
-      else box.textContent = "(no output yet)";
+      else box.innerHTML = `${files()}(no output yet)`;
+    } else if (live) { // how long runs have been running, in place
+      for (const el of box.querySelectorAll("[data-since]")) el.textContent = took(el.dataset.since, new Date());
     }
-    if (scrollToEnd || atEnd) scroller.scrollTop = scroller.scrollHeight;
+    if ((scrollToEnd || atEnd) && !selecting()) scroller.scrollTop = scroller.scrollHeight;
   } catch (e) {
     box.textContent = e.message;
   }
-  $("#log-live").textContent = live ? "Live: refreshing every 2 s" : "";
+  $("#log-live").textContent = held ? "New lines wait while text is selected"
+    : live ? "Live: refreshing every 2 s" : "";
   clearTimeout(timer);
-  if (live) timer = setTimeout(() => refresh(false), 2000);
+  if (live || held) timer = setTimeout(() => refresh(false), 2000); // (held: once it's let go of)
 }
 
 // Folded or opened by hand: kept so, as the log grows.
@@ -165,6 +208,6 @@ modalEl.addEventListener("hidden.bs.modal", () => {
 });
 
 $("#log-copy").addEventListener("click", async () => {
-  if (await copyText(raw.trim(), modalEl)) toast("Log copied", "success");
+  if (await copyText(raw.trim(), modalEl)) toast(cut ? `Its last ${TAIL.toLocaleString()} lines copied` : "Log copied", "success");
   else toast("Couldn't copy the log", "secondary");
 });

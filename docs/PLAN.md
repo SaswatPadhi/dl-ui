@@ -357,7 +357,7 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 | `GET /tools` | tools, versions and option specs |
 | `POST /resolve` | `{urls}` → the tool that automatic selection would use |
 | `POST /jobs` | `{urls or url, tool, options, proxy, cookies, agent, paused}`; `proxy` may be `round-robin` or `round-robin-proxied`, and `agent` `random` |
-| `GET /jobs`, `GET /jobs/{id}`, `GET /jobs/{id}/log` | jobs (`resumable`: false if a paused download starts over; `listing.found`: how many files are found so far, while they're being listed) and logs |
+| `GET /jobs`, `GET /jobs/{id}`, `GET /jobs/{id}/log` | jobs (`resumable`: false if a paused download starts over; `listing.found`: how many files are found so far, while they're being listed) and logs (the last `tail` lines, read from the end, `X-Log-Cut` saying there are more; `whole`: all of it, to save) |
 | `POST /jobs/{id}/cancel`, `POST /jobs/{id}/retry` | retry accepts `tool`, `proxy` and `options` |
 | `POST /jobs/{id}/pause`, `POST /jobs/{id}/resume` | pause (a finished job: re-open) or resume one job |
 | `POST /jobs/{id}/next` | a waiting job starts next (one waiting to be retried, now) |

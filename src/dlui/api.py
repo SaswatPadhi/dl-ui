@@ -362,14 +362,35 @@ async def get_job(job_id: str, svc: Svc) -> dict[str, Any]:
     return svc.manager.job_api(await svc.manager.get_job(job_id), max_files=None)
 
 
+def _tail(path: os.PathLike[str], count: int) -> tuple[str, bool]:
+    """A file's last ``count`` lines, and whether there are more before them: read from its
+    end, a block at a time, so that a long log isn't read whole each time it's shown."""
+    with open(path, "rb") as f:
+        start = f.seek(0, os.SEEK_END)
+        data = b""
+        while start > 0 and data.count(b"\n") <= count:
+            step = min(1 << 16, start)
+            start -= step
+            f.seek(start)
+            data = f.read(step) + data
+    lines = data.decode("utf-8", "replace").splitlines()
+    return "\n".join(lines[-count:]), start > 0 or len(lines) > count
+
+
 @router.get("/jobs/{job_id}/log", response_class=PlainTextResponse)
-async def get_log(job_id: str, svc: Svc, tail: int = 500) -> str:
+async def get_log(job_id: str, svc: Svc, tail: int = 500, whole: bool = False) -> Response:
+    """The last ``tail`` lines (``X-Log-Cut: 1`` when there are more), or with ``whole``,
+    all of it, as a file to save."""
     await svc.manager.get_job(job_id)
     path = svc.settings.logs_dir / f"{job_id}.log"
     if not path.is_file():
-        return ""
-    lines = (await asyncio.to_thread(path.read_text, "utf-8", "replace")).splitlines()
-    return "\n".join(lines[-max(1, min(tail, 20000)) :]) + "\n"
+        return PlainTextResponse("")
+    if whole:
+        return FileResponse(
+            path, media_type="text/plain; charset=utf-8", filename=f"dl-ui-job-{job_id}.log"
+        )
+    text, cut = await asyncio.to_thread(_tail, path, max(1, min(tail, 20000)))
+    return PlainTextResponse(text + "\n", headers={"X-Log-Cut": "1"} if cut else None)
 
 
 @router.get("/logs")

@@ -211,6 +211,12 @@ class _Active:
     recorded: set[str] = field(default_factory=set)  # those its tool said so before this run
 
 
+def _command(argv: list[str]) -> str:
+    """A command as a job's log shows it: one line (a script's, a template's line breaks
+    written as \\n), its secrets hidden."""
+    return redact(shlex.join(arg.replace("\n", "\\n") for arg in argv))
+
+
 def _empty(folder: Path) -> bool:
     """Whether a folder has nothing in it, or isn't there."""
     try:
@@ -2091,7 +2097,7 @@ class JobManager:
             raise
         finally:
             with (self.settings.logs_dir / f"{job_id}.log").open("a", encoding="utf-8") as log:
-                log.write(f"\n=== {what} · {began}\n$ {redact(shlex.join(argv))}\n")
+                log.write(f"\n=== {what} · {began}\n$ {_command(argv)}\n")
                 log.writelines(f"{line}\n" for line in lines)
 
     async def _capture(
@@ -2189,7 +2195,7 @@ class JobManager:
         log_path = self.settings.logs_dir / f"{job.id}.log"
         with log_path.open("a", encoding="utf-8", buffering=1) as log_file:
             via = ctx.proxy.name if ctx.proxy else "Direct"
-            command = redact(shlex.join(arg.replace("\n", "\\n") for arg in argv))
+            command = _command(argv)
             log_file.write(f"\n=== attempt {job.attempts} · {now()} · {downloader.name}")
             limit = f" · at most {format_rate(active.limit)}B/s" if active.limit else ""
             log_file.write(f" · via {via}{limit}\n")
