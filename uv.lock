@@ -475,7 +475,7 @@ wheels = [
 
 [[package]]
 name = "dl-ui"
-version = "1.5"
+version = "1.6"
 source = { editable = "." }
 dependencies = [
     { name = "aiosqlite" },
