@@ -56,6 +56,7 @@ curl -H "Authorization: Bearer $DLUI_TOKEN" -H 'Content-Type: application/json' 
 | `cookies` | none | the name of a cookies file in `/config/cookies` |
 | `agent` | the tool's own | a browser to present as (`GET /api/state` lists them), or `random` |
 | `paused` | `false` | add them paused: their files are listed, to choose from, and they start once resumed |
+| `auto_refresh` | `false` | look for new files: their files are listed again now and then (as `PATCH /api/jobs/{id}` sets) |
 
 Each tool's options, as `GET /api/tools` lists them:
 
@@ -73,6 +74,7 @@ Each tool's options, as `GET /api/tools` lists them:
 |---|---|
 | `GET /api/jobs` | all jobs, top of the queue first |
 | `GET /api/jobs/{id}` | one job, with all of its downloaded files |
+| `PATCH /api/jobs/{id}` | change its own settings: `{"auto_refresh": true}`, its files listed again every `DLUI_REFRESH_HOURS` (6; a finished job's less often while none come), after everything else, for new ones; off at first |
 | `GET /api/jobs/{id}/log?tail=500` | its log's last lines (up to 20,000), as text: each run of its tool, with when it began and ended; `X-Log-Cut: 1` when there are more. `?whole=true`: all of it, as a file to save |
 | `POST /api/jobs/{id}/pause` | pause it: a running one stops, keeping what it has; a finished one re-opens |
 | `POST /api/jobs/{id}/resume` | queue it again |
@@ -96,6 +98,7 @@ A job:
 | `error`, `exit_code`, `attempts`, `retry_at` | why it failed, and when it's tried again |
 | `listing` | its files, once listed: `state` (`listing`, `ready` or `error`), how many there are, are chosen and are done, and their sizes; while they're being listed, how many are `found` so far (those are listed already) |
 | `position`, `resumable` | its place in the queue (smallest on top); `false` if pausing starts its download over |
+| `auto_refresh` | whether it looks for new files: its files listed again now and then |
 | `created_at`, `started_at`, `finished_at` | when it was added, last started and finished |
 
 ## Choosing files
@@ -116,7 +119,7 @@ A job:
 |---|---|
 | `POST /api/queue/pause`, `POST /api/queue/resume` | Pause All (running downloads go back in line, to carry on) and Resume All |
 | `PUT /api/settings` | any of `default_proxy`, `speed_limit` (each download's: `"5M"`; `""` for none), `max_active` (downloads at once, 1 to 32) and `profile_max_active` (`{"direct": 1}`; `null` for as many as overall); `restarting` in the answer: running downloads starting over where they stopped, to take a new speed limit |
-| `GET /api/state` | everything at once: jobs, the queue, profiles, tools, cookies files and browsers |
+| `GET /api/state` | everything at once: jobs, the queue, profiles, tools, cookies files and browsers, and how often jobs that look for new files have them listed again (`refresh_hours`: `DLUI_REFRESH_HOURS`) |
 | `GET /api/cookies` | the cookies files in `/config/cookies`, as they are now |
 | `GET /api/tools` | the tools, their versions and their options |
 | `POST /api/resolve` | `{"urls": [...]}`: the tool `auto` would pick for each |

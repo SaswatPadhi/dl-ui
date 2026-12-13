@@ -73,6 +73,11 @@ class JobCreate(BaseModel):
     # tool's own user agent.
     agent: str = ""
     paused: bool = False  # add without starting; the job's files are listed to choose from
+    auto_refresh: bool = False  # its files listed again now and then, for new ones
+
+
+class JobUpdate(BaseModel):
+    auto_refresh: bool | None = None  # its files listed again now and then, for new ones
 
 
 class ResolveRequest(BaseModel):
@@ -244,6 +249,8 @@ async def state_payload(svc: Services) -> dict[str, Any]:
         "tools": tools_payload(svc),
         "cookies": list_cookies(svc),
         "agents": [{"id": key, "name": name} for key, (name, _) in AGENTS.items()],
+        # How often jobs that look for new files have them listed again (0: never)
+        "refresh_hours": svc.settings.refresh_hours,
     }
 
 
@@ -342,7 +349,15 @@ async def create_jobs(body: JobCreate, svc: Svc) -> list[dict[str, Any]]:
             raise HTTPException(422, f"options.{downloader.id} must be an object")
         jobs.append(
             svc.manager.make_job(
-                url, body.tool, downloader, raw, proxy_id, cookies, body.paused, agent
+                url,
+                body.tool,
+                downloader,
+                raw,
+                proxy_id,
+                cookies,
+                body.paused,
+                agent,
+                body.auto_refresh,
             )
         )
     if sum(1 for j in jobs if j.options.get("filename")) > 1:
@@ -366,6 +381,15 @@ async def sort_jobs(svc: Svc) -> dict[str, Any]:
 @router.get("/jobs/{job_id}")
 async def get_job(job_id: str, svc: Svc) -> dict[str, Any]:
     return svc.manager.job_api(await svc.manager.get_job(job_id), max_files=None)
+
+
+@router.patch("/jobs/{job_id}")
+async def update_job(job_id: str, body: JobUpdate, svc: Svc) -> dict[str, Any]:
+    """Change a job's own settings: those given."""
+    job = await svc.manager.get_job(job_id)
+    if body.auto_refresh is not None:
+        job = await svc.manager.set_auto_refresh(job_id, body.auto_refresh)
+    return svc.manager.job_api(job, max_files=None)
 
 
 def _tail(path: os.PathLike[str], count: int) -> tuple[str, bool]:

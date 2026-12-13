@@ -622,6 +622,7 @@ class JobManager:
         cookies: str | None,
         paused: bool = False,
         agent: str = "",
+        auto_refresh: bool = False,
     ) -> Job:
         options = downloader.validate(raw_options)
         return Job(
@@ -636,6 +637,7 @@ class JobManager:
             title=downloader.initial_title(url, options),
             status=PAUSED if paused else QUEUED,
             listing={"state": "listing"} if paused and downloader.can_list else None,
+            auto_refresh=auto_refresh,
         )
 
     def take_turns(self, choices: list[str], count: int) -> list[str]:
@@ -929,6 +931,15 @@ class JobManager:
         if job_id not in self._listings:  # (nothing to wait for)
             self._asked.discard(job_id)
         return await self._set_listing(job_id, job.listing)
+
+    async def set_auto_refresh(self, job_id: str, on: bool) -> Job:
+        """Have a job's files listed again now and then, for new ones (``on``), or not, as at
+        first: every DLUI_REFRESH_HOURS (see refresh_every), after everything else."""
+        job = await self.get_job(job_id)
+        await self.store.set_auto_refresh(job_id, on)
+        job.auto_refresh = on  # if it's running, the live copy too
+        self.bus.publish("job", self.job_api(job))
+        return job
 
     async def refresh(self, job_id: str) -> Job:
         """List a job's files again now, first in line, then look up the sizes of the new ones:
@@ -1481,8 +1492,9 @@ class JobManager:
         self.bus.publish("job", self.job_api(job))
 
     async def _refresh_due(self) -> None:
-        """Now and then, list again the files of jobs listed long enough ago (but cancelled
-        ones), the longest ago first, a few at a time, after everything else."""
+        """Now and then, list again the files of jobs that look for new files (``auto_refresh``)
+        listed long enough ago (but cancelled ones), the longest ago first, a few at a time,
+        after everything else."""
         while True:
             await asyncio.sleep(REFRESH_CHECK)
             hours = self.settings.refresh_hours
@@ -1492,7 +1504,8 @@ class JobManager:
                 jobs = [
                     job
                     for job in await self.list_jobs()
-                    if job.status != CANCELLED
+                    if job.auto_refresh
+                    and job.status != CANCELLED
                     and job.listing
                     and job.listing["state"] == "ready"
                     and job.listing.get("listed_at", "") < now(-refresh_every(job, hours) * 3600)

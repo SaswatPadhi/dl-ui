@@ -139,6 +139,11 @@ MIGRATIONS: list[str] = [
     -- by its own post-processing, such as --exec): downloaded, never looked for on disk.
     ALTER TABLE items ADD COLUMN moved INTEGER NOT NULL DEFAULT 0;
     """,
+    """
+    -- Whether a job's files are listed again now and then, for new ones: only where that's
+    -- turned on (every listed job's were, before), so off for those there are too.
+    ALTER TABLE jobs ADD COLUMN auto_refresh INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 

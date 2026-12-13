@@ -45,6 +45,7 @@ def test_jobs_name_their_site(settings, registry):
     db = sqlite3.connect(settings.db_path)
     db.executescript(  # as before schema 6, with a gallery-dl job titled by its folder's path
         """
+        ALTER TABLE jobs DROP COLUMN auto_refresh;
         ALTER TABLE items DROP COLUMN moved;
         ALTER TABLE sessions DROP COLUMN last_seen_at;
         ALTER TABLE items DROP COLUMN new;
@@ -61,6 +62,7 @@ def test_jobs_name_their_site(settings, registry):
         jobs = c.get("/api/jobs").json()
         assert {job["site"] for job in jobs} == {"YouTube", "example.org"}
         assert [job["title"] for job in jobs if job["tool"] == "gallerydl"] == ["someone"]
+        assert not any(job["auto_refresh"] for job in jobs)  # (all were listed again, before)
 
 
 class Titled(Dummy):
@@ -1154,7 +1156,8 @@ def test_each_run_in_the_log_says_when_it_began_and_ended(client, monkeypatch):
 
 
 def test_listed_jobs_are_listed_again_now_and_then(settings, registry, monkeypatch, tmp_path):
-    """Jobs listed long enough ago are listed again in the background."""
+    """Jobs that look for new files, listed long enough ago, are listed again in the
+    background; the others never are."""
     monkeypatch.setattr(queue, "REFRESH_CHECK", 0.1)
     settings.refresh_hours = 0.5 / 3600  # half a second
     site = tmp_path / "site.txt"
@@ -1162,8 +1165,12 @@ def test_listed_jobs_are_listed_again_now_and_then(settings, registry, monkeypat
     with TestClient(create_app(settings, registry)) as c:
         c.post("/api/queue/pause")
         job = add(c, files=f"@{site}", look_up=True)
-        c.post(f"/api/jobs/{job['id']}/pause")
-        wait_listed(c, job["id"])
+        other = add(c, "https://a.b/other", files=f"@{site}", look_up=True)
+        for each in (job, other):
+            c.post(f"/api/jobs/{each['id']}/pause")
+            wait_listed(c, each["id"])
+        res = c.patch(f"/api/jobs/{job['id']}", json={"auto_refresh": True})
+        assert res.status_code == 200 and res.json()["auto_refresh"] is True
         site.write_text("a,b")
         for _ in range(100):
             if c.get(f"/api/jobs/{job['id']}").json()["listing"]["total"] == 2:
@@ -1172,6 +1179,32 @@ def test_listed_jobs_are_listed_again_now_and_then(settings, registry, monkeypat
         else:
             raise AssertionError("not listed again")
         assert [i["new"] for i in c.get(f"/api/jobs/{job['id']}/items").json()] == [False, True]
+        time.sleep(0.5)  # (due as long ago: it would have been listed again by now)
+        assert c.get(f"/api/jobs/{other['id']}").json()["listing"]["total"] == 1
+
+
+def test_jobs_look_for_new_files_only_when_told_to(client):
+    """Off at first, a job's own setting, kept as it runs and is retried; any job may be added
+    with it on."""
+    job = add(client, files="a,b")
+    assert job["auto_refresh"] is False
+    seen = client.patch(f"/api/jobs/{job['id']}", json={"auto_refresh": True}).json()
+    assert seen["auto_refresh"] is True
+    wait_job(client, job["id"])  # it ran, saving itself as it went
+    assert client.get(f"/api/jobs/{job['id']}").json()["auto_refresh"] is True
+    client.post(f"/api/jobs/{job['id']}/retry")
+    wait_job(client, job["id"])
+    assert client.get(f"/api/jobs/{job['id']}").json()["auto_refresh"] is True
+    assert client.patch(f"/api/jobs/{job['id']}", json={}).json()["auto_refresh"] is True
+    off = client.patch(f"/api/jobs/{job['id']}", json={"auto_refresh": False}).json()
+    assert off["auto_refresh"] is False
+    assert client.patch("/api/jobs/nope", json={"auto_refresh": True}).status_code == 404
+    assert client.patch(f"/api/jobs/{job['id']}", json={"auto_refresh": "x"}).status_code == 422
+    res = client.post(
+        "/api/jobs", json={"url": "https://a.b/d", "tool": "dummy", "auto_refresh": True}
+    )
+    assert res.status_code == 201 and res.json()[0]["auto_refresh"] is True
+    assert client.get("/api/state").json()["refresh_hours"] == 6
 
 
 def test_pictures_asked_for_come_first(client, file_server):
@@ -1338,6 +1371,7 @@ def test_queue_order_survives_restarts_and_upgrades(settings, registry):
     db = sqlite3.connect(settings.db_path)  # as before positions: jobs are shown as they were
     db.executescript(
         """
+        ALTER TABLE jobs DROP COLUMN auto_refresh;
         ALTER TABLE items DROP COLUMN moved;
         ALTER TABLE sessions DROP COLUMN last_seen_at;
         ALTER TABLE items DROP COLUMN new;

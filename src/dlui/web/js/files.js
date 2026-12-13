@@ -898,6 +898,25 @@ $("#files-refresh").addEventListener("click", async () => {
   asking = false;
   if (id === jobId) heading(answer || job()); // (its updates may come after it)
 });
+// Looking for new files now and then (off at first): pressed, the job's files are listed again every
+// DLUI_REFRESH_HOURS, after everything else (a finished job's less often while none come).
+$("#files-auto").addEventListener("click", async () => {
+  const id = jobId;
+  const on = !job()?.auto_refresh;
+  try {
+    const changed = await api(`/jobs/${id}`, { method: "PATCH", body: { auto_refresh: on } });
+    if (id === jobId) heading(changed); // (its update may come after it)
+    if (on) toast(`Looking for new files ${every()}`, "success");
+    else toast("Not looking for new files on its own", "secondary");
+  } catch (e) {
+    toast(e.message);
+  }
+});
+/** How often jobs that look for new files have them listed again: "every 6 hours". */
+function every(hours = state.refresh_hours) {
+  if (hours < 1) return `every ${Math.round(hours * 60)} minutes`;
+  return hours === 1 ? "every hour" : `every ${hours} hours`;
+}
 $("#files-title button").addEventListener("click", () => copyLink(job()?.url, modalEl));
 // Closed (✕, Esc, a tap beside it, back) with changes not saved: it asks first.
 let closing = false; // asking
@@ -926,6 +945,12 @@ function heading(job) {
   $("#files-title span").textContent = job.title || UNTITLED;
   $("#files-title span").classList.toggle("untitled", !job.title);
   $("#files-site").textContent = job.site || "";
+  const auto = $("#files-auto"); // (none where DLUI_REFRESH_HOURS is 0: nothing is listed again)
+  const label = `Look for new files ${every()}${FINISHED.has(job.status) ? ", less often while none come" : ""}`;
+  auto.hidden = !state.refresh_hours;
+  auto.setAttribute("aria-pressed", String(Boolean(job.auto_refresh)));
+  auto.setAttribute("aria-label", label);
+  auto.title = `${label}: ${job.auto_refresh ? "on" : "off"}`;
   const open = $("#files-open");
   open.hidden = !/^https?:\/\//i.test(job.url);
   if (!open.hidden) open.href = job.url;
