@@ -235,6 +235,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 
 ### M24 · New files by choice (1.7)
 - [x] A job looks for new files (its files listed again every few hours) only once that's turned on for it, with the clock in its file picker's header: off at first, for every job, those there were too
+- [x] Removing jobs (a card's **Remove**, **Clear done**) asks first only if some of them look for new files; the files stay either way
 
 ## Ideas
 
@@ -325,4 +326,4 @@ Nothing here is committed to yet.
 - **2026-12-12 · Saved, then moved.** Files are marked downloaded only when their tool's record is borne out on disk, so that a deleted one can be had again; but a file a tool's own post-processing moves (`--exec`) isn't where it said. The keys a run records are trusted (marked `moved` when not found, and never looked for again); those recorded before it, or skipped for a download archive, need their files.
 - **2026-12-12 · Which file curl writes.** A file the server names (`-J`) was found as the one written to last, which another job's of the same name could be. curl's process has it open: `/proc/<pid>/fd` says which, where there is one.
 - **2026-12-12 · Interrupted isn't failed.** A run cut short by a restart, a crash or Pause All went back in line counted as a try, so jobs ran out of automatic retries for nothing.
-- **2026-12-13 · New files by choice.** Every listed job's link was listed again every 6 hours (less often while nothing new came), for good, whereas only some links get new files (a channel, a gallery that grows). It's a job's own setting now, off at first, turned on in its file picker rather than on its card, so that the queue stays as it is.
+- **2026-12-13 · New files by choice.** Every listed job's link was listed again every 6 hours (less often while nothing new came), for good, whereas only some links get new files (a channel, a gallery that grows). It's a job's own setting now, off at first, turned on in its file picker rather than on its card, so that the queue stays as it is. Removing a job that looks for new files asks first, as that stops; removing others doesn't, as their files stay.

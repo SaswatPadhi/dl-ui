@@ -437,7 +437,9 @@ list.addEventListener("click", async (ev) => {
     else if (action === "unlisted") toast(btn.title); // why it can't be used: on a phone, no tooltip
     else if (action === "retry") {
       await api(`/jobs/${id}/retry`, { method: "POST", body: { tool: tool || null, proxy: proxy || null } });
-    } else if (action === "remove") await api(`/jobs/${id}`, { method: "DELETE" });
+    } else if (action === "remove") {
+      if (await mayRemove([state.jobs.get(id)])) await api(`/jobs/${id}`, { method: "DELETE" });
+    }
     else if (action === "log") openLog(id);
   } catch (e) {
     toast(e.message);
@@ -449,14 +451,26 @@ $("#pause-btn").addEventListener("click", () => {
 });
 
 $("#clear-btn").addEventListener("click", async () => {
-  const n = { completed: 0, cancelled: 0 };
-  for (const job of state.jobs.values()) if (job.status in n) n[job.status] += 1;
-  const all = n.completed + n.cancelled;
-  const which = Object.entries(n).filter(([, k]) => k).map(([status, k]) => `${k} ${status}`).join(" and ");
-  if (!all || !await ask(`Remove ${which} job${all === 1 ? "" : "s"} from the list? ${all === 1 ? "Its files stay" : "Their files stay"}.`,
-    { ok: "Remove", danger: true })) return;
-  api("/jobs/clear", { method: "POST" }).catch((e) => toast(e.message));
+  const done = [...state.jobs.values()].filter((job) => job.status === "completed" || job.status === "cancelled");
+  if (done.length && await mayRemove(done)) api("/jobs/clear", { method: "POST" }).catch((e) => toast(e.message));
 });
+
+/** Removing jobs from the list asks first only if some of them look for new files, which they won't
+ * anymore (the files stay either way): true to remove them. */
+async function mayRemove(jobs) {
+  const watched = jobs.filter((job) => job?.auto_refresh);
+  if (!watched.length) return true;
+  const named = (job) => `“${job.title || UNTITLED}”`;
+  let what = named(jobs[0]);
+  if (jobs.length > 1) {
+    const n = { completed: 0, cancelled: 0 };
+    for (const job of jobs) n[job.status] += 1;
+    what = `${Object.entries(n).filter(([, k]) => k).map(([status, k]) => `${k} ${status}`).join(" and ")} jobs`;
+  }
+  const who = jobs.length === 1 ? "It looks" : watched.length === 1 ? `${named(watched[0])} looks` : `${watched.length} of them look`;
+  return ask(`Remove ${what} from the list? ${who} for new files, and won't anymore. ${jobs.length === 1 ? "Its files stay" : "Their files stay"}.`,
+    { ok: "Remove", danger: true });
+}
 
 $("#sort-btn").addEventListener("click", () => {
   api("/jobs/sort", { method: "POST" }).catch((e) => toast(e.message));
