@@ -131,9 +131,6 @@
 /* A job's title copies its link (in the queue, and the file picker's): a button that looks like the
    title, its icon a little apart */
 .copy-link { display: flex; align-items: baseline; gap: .5rem; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
-/* Beside it, the link itself, opened in a new tab */
-.open-link { flex-shrink: 0; color: var(--bs-secondary-color); text-decoration: none; }
-.open-link:hover { color: var(--bs-link-hover-color); }
 /* On a phone, a card's long title takes two lines before it's cut short, its icon after its last
    word (the title and icon flow as one text), not at the end of the lines. Elsewhere, as if the
    wrapper weren't there. */

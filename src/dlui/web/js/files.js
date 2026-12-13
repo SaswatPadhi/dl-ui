@@ -951,9 +951,6 @@ function heading(job) {
   auto.setAttribute("aria-pressed", String(Boolean(job.auto_refresh)));
   auto.setAttribute("aria-label", label);
   auto.title = `${label}: ${job.auto_refresh ? "on" : "off"}`;
-  const open = $("#files-open");
-  open.hidden = !/^https?:\/\//i.test(job.url);
-  if (!open.hidden) open.href = job.url;
   // (its spinner meanwhile, as while they're listed)
   $("#files-refresh").disabled = asking || Boolean(job.listing?.refreshing) || job.listing?.state === "listing";
 }
