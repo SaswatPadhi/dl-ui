@@ -8,6 +8,7 @@ import os
 import re
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
@@ -73,6 +74,8 @@ _PP_STAGES = {
 # In the job directory: one "id, webpage URL, path" line per file, and the playlist
 # a listing found (without its entries).
 _FILES, _PLAYLIST = "files.tsv", "playlist.json"
+# Fixes to its extractors that dl-ui carries until yt-dlp has them (a plugin of its own)
+_PLUGINS = Path(__file__).resolve().parents[1] / "ytdlp_plugins"
 
 _decoder = json.JSONDecoder()
 # yt-dlp appends bug-report instructions to many errors; they don't help here.
@@ -210,7 +213,7 @@ class YtDlp(Downloader):
 
     def _shared(self, options: dict[str, Any], ctx: RunContext, quality: bool = True) -> list[str]:
         """Options for listing, downloading and previews (which choose a format of their own)."""
-        argv = [find_binary(self.binary), "--ignore-config"]
+        argv = [find_binary(self.binary), "--ignore-config", "--plugin-dirs", str(_PLUGINS)]
         user_config = ctx.config_dir / "yt-dlp" / "config"
         if user_config.is_file():
             argv += ["--config-locations", str(user_config)]

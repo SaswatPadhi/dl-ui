@@ -427,6 +427,65 @@ async def test_ytdlp_videos_listed_without_titles(tmp_path):
     await db.close()
 
 
+def test_ytdlp_plugin_follows_profiles_next_pages(monkeypatch):
+    """dl-ui's yt-dlp plugin: xHamster's profile pages link the next one as rel="next" now,
+    which yt-dlp's extractor doesn't follow (its first page alone: 46 videos); with the plugin,
+    every page's videos are listed (the next page's link relative or not), and a page fetched
+    already isn't fetched again. Pages marked as yt-dlp knows them are left as they are."""
+    import importlib.util
+    from collections import defaultdict
+
+    from yt_dlp.extractor import xhamster
+    from yt_dlp.extractor.common import InfoExtractor
+    from yt_dlp.globals import plugin_ies_overrides
+
+    # (Loading it overrides yt-dlp's extractor in its module: as it was, after the test)
+    original = xhamster.XHamsterUserIE
+    monkeypatch.setattr(xhamster, "XHamsterUserIE", original)
+    overrides = defaultdict(list, {k: list(v) for k, v in plugin_ies_overrides.value.items()})
+    monkeypatch.setattr(plugin_ies_overrides, "value", overrides)
+    path = ytdlp._PLUGINS / "fixes" / "yt_dlp_plugins" / "extractor" / "dlui_fixes.py"
+    spec = importlib.util.spec_from_file_location("dlui_fixes_test", path)
+    plugin = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(plugin)
+    assert ytdlp._PLUGINS.is_dir() and "--plugin-dirs" in YT._shared(YT.validate({}), ctx(Path()))
+
+    base = "https://xhamster.com/users/someone/videos"
+    thumb = (
+        '<a class="video-thumb__image-container role-pop" href="https://xhamster.com/videos/a-{}">'
+    )
+
+    def page(videos: list[str], next_page: str | None = None, mark: str = 'rel="next"') -> str:
+        link = f'<a class="prev-next-list-link" href="{next_page}" {mark}>Next</a>'
+        return "".join(thumb.format(v) for v in videos) + (link if next_page else "")
+
+    def listed(pages: dict[str, str], ie_class: type = plugin._XHamsterUserPagesIE) -> list[str]:
+        fetched.clear()
+
+        def fake(self, url_or_request, *args, **kwargs):
+            fetched.append(url_or_request)
+            return pages[url_or_request]
+
+        monkeypatch.setattr(InfoExtractor, "_download_webpage", fake)
+        found = ie_class()._real_extract(base)
+        return [entry["url"].rsplit("-", 1)[1] for entry in found["entries"]]  # (no ids)
+
+    fetched: list[str] = []
+    pages = {
+        f"{base}/1": page(["xh1", "xh2", "xh3"], f"{base}/2"),
+        f"{base}/2": page(["xh4", "xh5"], "/users/someone/videos/3"),  # (relative)
+        f"{base}/3": page(["xh6"]),
+    }
+    assert listed(pages, original) == ["xh1", "xh2", "xh3"]  # yt-dlp's alone
+    assert listed(pages) == ["xh1", "xh2", "xh3", "xh4", "xh5", "xh6"]
+    assert fetched == [f"{base}/1", f"{base}/2", f"{base}/3"]
+    pages[f"{base}/2"] = page(["xh4", "xh5"], f"{base}/1")  # back to the first: not again
+    assert listed(pages) == ["xh1", "xh2", "xh3", "xh4", "xh5"]
+    assert fetched == [f"{base}/1", f"{base}/2"]
+    pages[f"{base}/1"] = page(["xh1"], f"{base}/3", mark='data-page="next"')  # as yt-dlp knows it
+    assert listed(pages) == ["xh1", "xh6"]
+
+
 def test_ytdlp_lists_what_it_downloaded_from_disk(tmp_path):
     """A finished playlist's videos as yt-dlp's record of them and the disk have them, with
     nothing run: each once, as it was saved last, keyed by its id (as listings mostly have them;
