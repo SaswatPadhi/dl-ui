@@ -29,6 +29,7 @@ from dlui.downloaders.megatools_run import (
     agree,
     certain,
     handling_order,
+    link_id,
     link_kind,
     numbers,
     parse_list,
@@ -1991,6 +1992,9 @@ def test_megatools_reads_its_output():
     assert [size_of(text) for text in sizes] == [512, 1, 1024, 5 << 19, 3 << 29, 3000, None]
     assert link_kind(MEGA_FILE) == ("file", "AbCdEfGh")
     assert link_kind(f"{MEGA_FOLDER}/file/hhhhhhhn") == ("folder", "hhhhhhhz")
+    assert link_id(MEGA_FILE) == "file AbCdEfGh" and link_id(MEGA_FOLDER) == "folder hhhhhhhz"
+    assert link_id(f"{MEGA_FOLDER}/folder/hhhhhhhn") == "folder hhhhhhhz hhhhhhhn"
+    assert link_id("https://example.com/a#b") is None
     assert link_kind(MEGA_FILE.replace("/file/", "/embed/")) is None  # (megatools' links only)
     assert link_kind("https://mega.nz/") is None and link_kind("https://mega.nz.evil.com/x") is None
 

@@ -11,6 +11,8 @@ import threading
 from functools import lru_cache
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
+from dlui.downloaders.megatools_run import link_id
+
 # gallery-dl categories that match almost anything or need a URL prefix. These
 # cases are handled by dl-ui's own rules instead (direct links go to curl).
 _GDL_IGNORED = frozenset({"directlink", "generic", "ytdl", "recursive", "noop", "test", "oauth"})
@@ -101,7 +103,9 @@ def same_key(url: str) -> str:
     and a share link's ``?si=`` are one video; two videos of one playlist aren't), else the
     link without what doesn't change where it points: its scheme, the host's case and
     ``www.``, a default port, the fragment, and parameters that only track where it was
-    shared from."""
+    shared from. MEGA's links say what they're of after "#": the file or folder they name."""
+    if mega := link_id(url):
+        return f"mega {mega}"
     parts = urlsplit(url.strip())
     if ids := _ytdlp_ids(url):
         # What the link's path has after its ids (a channel's tab, a post's photo), if

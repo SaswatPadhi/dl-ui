@@ -93,6 +93,19 @@ class Entry:
 def link_kind(url: str) -> tuple[str, str] | None:
     """Whether megatools takes ``url`` as a link to a "file" or a "folder" (of which it may
     name one file or folder), with its handle; None if it doesn't take it."""
+    parsed = _parse(url)
+    return parsed[:2] if parsed else None
+
+
+def link_id(url: str) -> str | None:
+    """What a link megatools takes is of, however it's written (its host, form, escapes or
+    key): "file <handle>", "folder <handle>", or one file or folder of a folder, "folder
+    <handle> <its handle>"."""
+    parsed = _parse(url)
+    return " ".join(part for part in parsed if part) if parsed else None
+
+
+def _parse(url: str) -> tuple[str, str, str | None] | None:
     url = unquote(url)
     if _CRAWLER in url:
         base, _, fragment = url.partition(_CRAWLER)
@@ -105,7 +118,7 @@ def link_kind(url: str) -> tuple[str, str] | None:
     for kind, patterns in (("file", _FILES), ("folder", _FOLDERS)):
         for pattern in patterns:
             if match := pattern.match(url):
-                return kind, match[1]
+                return kind, match[1], match[3] if kind == "folder" and pattern.groups > 2 else None
     return None
 
 

@@ -445,6 +445,30 @@ def test_the_same_link_written_another_way(client):
     assert len(res.json()) == 6, res.text
 
 
+def test_megas_links_are_the_files_and_folders_they_name(client):
+    """MEGA's links say what they're of after "#": two files' links aren't one link, nor a
+    folder's and one file of it, though their host and path are the same; a file's link in
+    another form (or on another of MEGA's hosts) is the same link."""
+    key, folder_key = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFG", "ms1HLf-D_9R3CoIFHwPJ3g"
+    folder = f"https://mega.nz/#F!hhhhhhhz!{folder_key}"
+    links = [
+        f"https://mega.nz/#!AbCdEfGh!{key}",
+        f"https://mega.nz/#!HgFeDcBa!{key}",
+        folder,
+        f"{folder}!hhhhhhhn",
+        f"{folder}!hhhhhhhx",
+    ]
+    res = client.post("/api/jobs", json={"urls": links, "tool": "dummy", "paused": True})
+    assert [j["url"] for j in res.json()] == links, res.text
+    for same in (
+        f"https://www.mega.co.nz/file/AbCdEfGh#{key}",
+        f"https://mega.app/folder/hhhhhhhz#{folder_key}/file/hhhhhhhn",
+        f"https://mega.nz/?_escaped_fragment_=F!hhhhhhhz!{folder_key}",
+    ):
+        res = client.post("/api/jobs", json={"url": same, "tool": "dummy"})
+        assert (res.status_code, res.json()["detail"]) == (409, "Already in the queue"), same
+
+
 def test_links_on_one_line(client):
     """Links shared on one line, with spaces between them, are each a link; a line of a
     link and other words is one link, as it was given (and turned down if it isn't one)."""
