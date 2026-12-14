@@ -146,10 +146,15 @@
    word (the title and icon flow as one text), not at the end of the lines. Elsewhere, as if the
    wrapper weren't there. */
 .copy-text { display: contents; }
+.copy-link > .past { display: none; }
 @media (max-width: 575.98px) {
   .job .copy-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; min-width: 0; overflow: hidden; overflow-wrap: anywhere; }
   .job .copy-text .title.text-truncate { display: inline; white-space: normal; overflow: visible; }
   .job .copy-text .bi-copy { margin-left: .5rem; }
+  /* Cut short (more than two lines; queue.js tells): the icon past the ellipsis, on the last line.
+     In the text, it was cut off with the rest. (Hidden there, not gone: it lays out as before.) */
+  .job .copy-link.cut .copy-text .bi-copy { visibility: hidden; }
+  .job .copy-link.cut > .past { display: inline-block; align-self: flex-end; }
 }
 /* Looking for new files: first in the header, made as ✕ is (Bootstrap's close button: its size, color,
    hover, focus and dark theme), its icon two arrows chasing round (not retry's one), as bold as ✕'s and

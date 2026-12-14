@@ -194,6 +194,24 @@ function actions(job) {
     ${files && group(files)}${log}`;
 }
 
+// On a phone a long title takes two lines, its copy icon after its last word (they flow as one
+// text); cut short, it has its icon past the ellipsis instead (in the text, the icon was cut off
+// too: app.css). Whether a title is cut short shows once it's laid out: as it's drawn, and as its
+// card's width changes. It settles at once: with the icon past it, a title cut short is narrower,
+// and stays cut short.
+const cuts = new ResizeObserver((entries) => {
+  for (const { target } of entries) {
+    target.parentElement?.classList.toggle("cut", target.scrollHeight > target.clientHeight + 1);
+  }
+});
+
+/** A card gone from the queue (its title no longer watched). */
+function drop(el) {
+  const text = el.querySelector(".copy-text");
+  if (text) cuts.unobserve(text);
+  el.remove();
+}
+
 // A card, made once: render() changes only what changed in it, so that its bar slides on (and its
 // stripes keep moving) rather than starting over with each update, and buttons stay under the finger.
 const CARD = `<i class="bi status-icon" role="img"></i>
@@ -266,11 +284,17 @@ function render(job) {
   const added = job.status === "completed" && job.listing?.new
     ? `<span class="badge rounded-pill text-bg-info" title="New files: choose them in the file picker">${job.listing.new}&nbsp;new</span>` : "";
   const title = job.title; // (no link: those are for logs)
-  put(el.querySelector(".head"), `<span class="d-flex align-items-center gap-2 min-w-0 flex-grow-1">
+  const head = el.querySelector(".head"), was = head.querySelector(".copy-text");
+  put(head, `<span class="d-flex align-items-center gap-2 min-w-0 flex-grow-1">
     <button type="button" class="copy-link min-w-0" data-action="copy" data-id="${job.id}" title="Copy the link"><span
       class="copy-text"><span class="title text-truncate${title ? "" : " untitled"}"${title ? ` title="${esc(title)}"` : ""}>${esc(title || UNTITLED)}</span><i
-      class="bi bi-copy small" aria-hidden="true"></i></span></button>${added}</span>
+      class="bi bi-copy small" aria-hidden="true"></i></span><i class="bi bi-copy small past" aria-hidden="true"></i></button>${added}</span>
     ${toolBadge(job.tool)}`);
+  const shown = head.querySelector(".copy-text");
+  if (shown !== was) {
+    if (was) cuts.unobserve(was);
+    cuts.observe(shown);
+  }
   const via = job.proxy !== "direct" ? proxyBadge(profile(job.proxy)) : "";
   const own = parseSpeed(job.options?.rate_limit); // its own speed limit
   const limit = own ? `<span class="badge rounded-pill site" title="This download's speed limit">
@@ -400,7 +424,7 @@ function reorder() {
   });
   for (const [id, el] of nodes) {
     if (!state.jobs.has(id)) {
-      el.remove();
+      drop(el);
       nodes.delete(id);
     }
   }
@@ -493,7 +517,7 @@ $("#sort-btn").addEventListener("click", () => {
 });
 
 on("jobs", () => {
-  for (const el of nodes.values()) el.remove();
+  for (const el of nodes.values()) drop(el);
   nodes.clear();
   renderAll();
 });
@@ -506,7 +530,7 @@ on("job", ({ job, prev }) => {
   else soon(TOTALS); // its speed
 });
 on("job_removed", (id) => { // that card alone: the others stay as they are (a menu open in one, say)
-  nodes.get(id)?.remove();
+  if (nodes.has(id)) drop(nodes.get(id));
   nodes.delete(id);
   relined();
   soon(HEADER);
