@@ -1,0 +1,306 @@
+"""Puts a process in dl-ui's jail, then becomes the tool: run, by dl-ui alone, as
+
+    python -I jailer.py SPEC -- COMMAND [ARG...]
+
+SPEC is JSON: ``{"read": [paths], "write": [paths], "net": "proxy" | "direct", "fd": N}``.
+The standard library alone (``-I``): it runs before anything of the tool's.
+
+- **Files** (Landlock): ``read`` to read and run, ``write`` to read and write, nothing
+  else. A jailed process can't trace (or read the memory or environment of) a process
+  outside its jail, and from Linux 6.12 can't signal one.
+- **Network** (seccomp): sockets for the Internet only as TCP, and no raw, packet or other
+  kinds of socket. With ``"proxy"``, no UDP either (so no DNS of its own), and every
+  ``connect()`` waits for dl-ui's broker (``sandbox.Broker``), to which the jail's listener
+  goes over fd N: the broker connects a socket of its own to the job's proxy and puts it in
+  place of the tool's, or refuses. So nothing the tool does with its own memory can change
+  where it goes. TCP Fast Open (a connection without ``connect()``) is refused, and from
+  Linux 6.7, Landlock refuses connecting TCP sockets too: the broker alone connects.
+  ``"direct"`` (Direct jobs) leaves where to free.
+- Always: no io_uring (its connections go around seccomp), no ``ptrace`` or
+  ``process_vm_*``, and another architecture's system calls kill the process. Where
+  Landlock can't stop ``truncate()`` (before 6.2), seccomp refuses it.
+
+Anything that can't be put in place: the tool isn't run (exit code 126).
+"""
+
+from __future__ import annotations
+
+import ctypes
+import errno
+import json
+import os
+import platform
+import socket
+import struct
+import sys
+
+# --- system calls ---------------------------------------------------------------------------
+
+# (audit architecture, numbers, the x32 bit where there is one)
+ARCHES = {
+    "x86_64": (
+        0xC000003E,
+        {
+            "socket": 41,
+            "connect": 42,
+            "sendto": 44,
+            "sendmsg": 46,
+            "truncate": 76,
+            "ptrace": 101,
+            "sendmmsg": 307,
+            "process_vm_readv": 310,
+            "process_vm_writev": 311,
+            "seccomp": 317,
+        },
+        0x40000000,
+    ),
+    "aarch64": (
+        0xC00000B7,
+        {
+            "socket": 198,
+            "connect": 203,
+            "sendto": 206,
+            "sendmsg": 211,
+            "truncate": 45,
+            "ptrace": 117,
+            "sendmmsg": 269,
+            "process_vm_readv": 270,
+            "process_vm_writev": 271,
+            "seccomp": 277,
+        },
+        None,
+    ),
+}
+COMMON = {  # the same on every architecture
+    "io_uring_setup": 425,
+    "io_uring_enter": 426,
+    "io_uring_register": 427,
+    "pidfd_getfd": 438,
+    "landlock_create_ruleset": 444,
+    "landlock_add_rule": 445,
+    "landlock_restrict_self": 446,
+}
+
+# seccomp
+RET_KILL_PROCESS, RET_USER_NOTIF, RET_ALLOW = 0x80000000, 0x7FC00000, 0x7FFF0000
+LD_ABS, JEQ, JGE, JSET, AND, RET = 0x20, 0x15, 0x35, 0x45, 0x54, 0x06
+MSG_FASTOPEN = 0x20000000
+SECCOMP_SET_MODE_FILTER, FILTER_FLAG_NEW_LISTENER = 1, 1 << 3
+PR_SET_NO_NEW_PRIVS = 38
+
+# Landlock
+FS_EXECUTE, FS_WRITE_FILE, FS_READ_FILE, FS_READ_DIR = 1 << 0, 1 << 1, 1 << 2, 1 << 3
+FS_REMOVE_DIR, FS_REMOVE_FILE, FS_MAKE_CHAR, FS_MAKE_DIR = 1 << 4, 1 << 5, 1 << 6, 1 << 7
+FS_MAKE_REG, FS_MAKE_SOCK, FS_MAKE_FIFO, FS_MAKE_BLOCK = 1 << 8, 1 << 9, 1 << 10, 1 << 11
+FS_MAKE_SYM, FS_REFER, FS_TRUNCATE, FS_IOCTL_DEV = 1 << 12, 1 << 13, 1 << 14, 1 << 15
+NET_CONNECT_TCP = 1 << 1
+SCOPE_ABSTRACT_UNIX_SOCKET, SCOPE_SIGNAL = 1 << 0, 1 << 1
+RULE_PATH_BENEATH, CREATE_RULESET_VERSION = 1, 1 << 0
+FILE_RIGHTS = FS_EXECUTE | FS_WRITE_FILE | FS_READ_FILE | FS_TRUNCATE | FS_IOCTL_DEV
+MIN_ABI = 2  # (Linux 5.19: renames across folders can be allowed)
+
+
+def _errno(code: int) -> int:
+    return 0x00050000 | code
+
+
+def program(arch: str, net: str, truncate: bool = True) -> list[tuple[int, int, int, int]]:
+    """The seccomp filter, as BPF instructions ``(code, jt, jf, k)``, for ``net`` ("proxy"
+    or "direct"); ``truncate``: whether ``truncate()`` is let be (Landlock stops it)."""
+    audit, nr, x32 = ARCHES[arch]
+    nr = {**nr, **COMMON}
+    proxy = net == "proxy"
+    out: list[list] = []
+    labels: dict[str, int] = {}
+
+    def op(code: int, k: int = 0, jt: int | str = 0, jf: int | str = 0) -> None:
+        out.append([code, jt, jf, k])
+
+    def label(name: str) -> None:
+        labels[name] = len(out)
+
+    def arg(i: int) -> int:  # an argument's low 32 bits (little-endian): the int they are
+        return 16 + 8 * i
+
+    op(LD_ABS, 4)  # the architecture
+    op(JEQ, audit, 0, "kill")
+    op(LD_ABS, 0)  # the system call
+    if x32 is not None:
+        op(JGE, x32, "kill")
+    op(JEQ, nr["socket"], "socket")
+    if proxy:
+        op(JEQ, nr["connect"], "notify")
+        op(JEQ, nr["sendto"], "flags3")
+        op(JEQ, nr["sendmsg"], "flags2")
+        op(JEQ, nr["sendmmsg"], "flags3")
+    for name in ("io_uring_setup", "io_uring_enter", "io_uring_register"):
+        op(JEQ, nr[name], "enosys")
+    for name in ("ptrace", "process_vm_readv", "process_vm_writev", "pidfd_getfd"):
+        op(JEQ, nr[name], "eperm")
+    if not truncate:
+        op(JEQ, nr["truncate"], "eacces")
+    op(RET, RET_ALLOW)
+
+    label("socket")
+    op(LD_ABS, arg(0))  # its family
+    op(JEQ, socket.AF_UNIX, "allow")
+    op(JEQ, socket.AF_NETLINK, "allow")
+    op(JEQ, socket.AF_INET, "inet")
+    op(JEQ, socket.AF_INET6, "inet")
+    op(RET, _errno(errno.EAFNOSUPPORT))
+    label("inet")
+    op(LD_ABS, arg(1))  # its type, with its flags
+    op(AND, 0xF)
+    op(JEQ, socket.SOCK_STREAM, "stream")
+    if not proxy:
+        op(JEQ, socket.SOCK_DGRAM, "dgram")
+    op(RET, _errno(errno.EAFNOSUPPORT))
+    label("stream")
+    op(LD_ABS, arg(2))  # its protocol: TCP's
+    op(JEQ, 0, "allow")
+    op(JEQ, socket.IPPROTO_TCP, "allow")
+    op(RET, _errno(errno.EPROTONOSUPPORT))
+    if not proxy:
+        label("dgram")
+        op(LD_ABS, arg(2))
+        op(JEQ, 0, "allow")
+        op(JEQ, socket.IPPROTO_UDP, "allow")
+        op(RET, _errno(errno.EPROTONOSUPPORT))
+    else:
+        label("flags3")
+        op(LD_ABS, arg(3))
+        op(JSET, MSG_FASTOPEN, "eopnotsupp", "allow")
+        label("flags2")
+        op(LD_ABS, arg(2))
+        op(JSET, MSG_FASTOPEN, "eopnotsupp", "allow")
+        label("notify")
+        op(RET, RET_USER_NOTIF)
+        label("eopnotsupp")
+        op(RET, _errno(errno.EOPNOTSUPP))
+    label("allow")
+    op(RET, RET_ALLOW)
+    label("enosys")
+    op(RET, _errno(errno.ENOSYS))
+    label("eperm")
+    op(RET, _errno(errno.EPERM))
+    if not truncate:
+        label("eacces")
+        op(RET, _errno(errno.EACCES))
+    label("kill")
+    op(RET, RET_KILL_PROCESS)
+
+    for n, ins in enumerate(out):
+        for j in (1, 2):
+            if isinstance(ins[j], str):
+                ins[j] = labels[ins[j]] - n - 1
+                if not 0 <= ins[j] < 256:
+                    raise ValueError("jump out of reach")
+    return [tuple(ins) for ins in out]
+
+
+# --- putting it in place ----------------------------------------------------------------------
+
+_libc = ctypes.CDLL(None, use_errno=True)
+_libc.syscall.restype = ctypes.c_long
+
+
+def _call(name: str, nr: int, *args: object) -> int:
+    result = _libc.syscall(nr, *args)
+    if result < 0:
+        code = ctypes.get_errno()
+        raise OSError(code, f"{name}: {os.strerror(code)}")
+    return result
+
+
+def landlock_abi() -> int:
+    """Landlock's version (ABI) in this kernel; 0 if it has none or it's off."""
+    result = _libc.syscall(COMMON["landlock_create_ruleset"], None, 0, CREATE_RULESET_VERSION)
+    return max(result, 0)
+
+
+def handled(abi: int) -> int:
+    """What Landlock can stop, in this kernel."""
+    rights = (1 << 13) - 1  # (ABI 1)
+    if abi >= 2:
+        rights |= FS_REFER
+    if abi >= 3:
+        rights |= FS_TRUNCATE
+    if abi >= 5:
+        rights |= FS_IOCTL_DEV
+    return rights
+
+
+def landlock(read: list[str], write: list[str], net: str, abi: int) -> None:
+    """Allow ``read`` and ``write`` alone, and (where the kernel can) neither TCP connections
+    of the jail's own (``"proxy"``: the broker connects) nor signals out of it."""
+    fs = handled(abi)
+    net_rights = NET_CONNECT_TCP if abi >= 4 and net == "proxy" else 0
+    scoped = SCOPE_ABSTRACT_UNIX_SOCKET | SCOPE_SIGNAL if abi >= 6 else 0
+    attr = struct.pack("=QQQ", fs, net_rights, scoped)[: 24 if abi >= 6 else 16 if abi >= 4 else 8]
+    ruleset = _call("landlock", COMMON["landlock_create_ruleset"], attr, len(attr), 0)
+    reading = FS_EXECUTE | FS_READ_FILE | FS_READ_DIR
+    writing = fs & ~(FS_MAKE_CHAR | FS_MAKE_BLOCK | FS_IOCTL_DEV)
+    try:
+        for paths, rights in ((read, reading), (write, writing)):
+            for path in paths:
+                try:
+                    fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
+                except FileNotFoundError:
+                    continue
+                try:
+                    allowed = rights if os.path.isdir(path) else rights & FILE_RIGHTS
+                    rule = struct.pack("=Qi", allowed & fs, fd)
+                    _call(
+                        "landlock", COMMON["landlock_add_rule"], ruleset, RULE_PATH_BENEATH, rule, 0
+                    )
+                finally:
+                    os.close(fd)
+        _call("landlock", COMMON["landlock_restrict_self"], ruleset, 0)
+    finally:
+        os.close(ruleset)
+
+
+def seccomp(net: str, truncate: bool) -> int | None:
+    """Install the filter; its listener (``"proxy"``), for the broker."""
+    instructions = program(platform.machine(), net, truncate)
+    code = b"".join(struct.pack("=HBBI", *ins) for ins in instructions)
+    buf = ctypes.create_string_buffer(code, len(code))
+    prog = struct.pack("=HxxxxxxQ", len(instructions), ctypes.addressof(buf))
+    flags = FILTER_FLAG_NEW_LISTENER if net == "proxy" else 0
+    nr = ARCHES[platform.machine()][1]["seccomp"]
+    fd = _call("seccomp", nr, SECCOMP_SET_MODE_FILTER, flags, prog)
+    return fd if net == "proxy" else None
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) < 3 or argv[1] != "--":
+        print("usage: jailer.py SPEC -- COMMAND [ARG...]", file=sys.stderr)
+        return 126
+    command = argv[2:]
+    try:
+        spec = json.loads(argv[0])
+        if platform.machine() not in ARCHES:
+            raise OSError(errno.ENOSYS, f"no jail on {platform.machine()}")
+        if (abi := landlock_abi()) < MIN_ABI:
+            raise OSError(errno.ENOSYS, "Landlock is off, or older than Linux 5.19's")
+        if _libc.prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0):
+            raise OSError(ctypes.get_errno(), "no_new_privs")
+        landlock(spec["read"], spec["write"], spec["net"], abi)
+        listener = seccomp(spec["net"], truncate=abi >= 3)
+        with socket.socket(fileno=spec["fd"]) as broker:
+            socket.send_fds(broker, [b"J"], [listener] if listener is not None else [])
+        if listener is not None:
+            os.close(listener)
+    except Exception as exc:  # never run the tool outside the jail
+        print(f"dl-ui: couldn't jail {command[0]}: {exc}", file=sys.stderr)
+        return 126
+    try:
+        os.execvp(command[0], command)
+    except OSError as exc:
+        print(f"dl-ui: {command[0]}: {exc.strerror}", file=sys.stderr)
+        return 127
+    return 0  # (never)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

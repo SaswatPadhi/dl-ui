@@ -1,0 +1,418 @@
+"""The tools' jail: every process dl-ui starts runs in one (``jailer``), which the kernel
+keeps, whatever the tool does. This is dl-ui's side of it:
+
+- ``Jail``: what a process may read and write, and where it may connect (its proxy;
+  ``None``: anywhere, for Direct).
+- ``spawn``: start a process in its jail.
+- ``Broker``: answers the jails' ``connect()`` calls. To the jail's proxy, it connects a
+  socket of its own (``TCP_NODELAY`` and keepalive, as the tools set them; the tool's
+  socket's non-blocking and close-on-exec flags) and puts it in place of the tool's
+  (``SECCOMP_IOCTL_NOTIF_ADDFD``): so the address the tool passed is read once, and
+  nothing it does with its memory after can change where it goes. Anywhere else: refused
+  (``EPERM``), and said in the job's log. A local (Unix) socket: none there (``ENOENT``,
+  which musl takes for no nscd).
+- ``check``: dl-ui starts only where the jail works.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import ctypes
+import errno
+import fcntl
+import ipaddress
+import json
+import logging
+import os
+import select
+import shutil
+import socket
+import struct
+import sys
+import tempfile
+import threading
+from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from dlui.config import ConfigError
+
+log = logging.getLogger(__name__)
+
+JAILER = Path(__file__).with_name("jailer.py")
+# More for every jail to read, and to write (the tests': their tools, their hooks' logs).
+EXTRA_READ: list[Path] = []
+EXTRA_WRITE: list[Path] = []
+
+# seccomp's listener (linux/seccomp.h)
+_RECV, _SEND, _ID_VALID, _ADDFD = 0xC0502100, 0xC0182101, 0x40082102, 0x40182103
+_ADDFD_FLAG_SETFD = 1
+_KEEPALIVE = 60  # seconds, curl's
+
+
+Address = tuple[str, int]
+
+
+def address(host: str, port: int) -> Address:
+    """An address as the broker compares them: an IPv4-mapped IPv6 one as its IPv4 one."""
+    ip = ipaddress.ip_address(host.strip("[]"))
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return str(ip), port
+
+
+@dataclass(eq=False)
+class Jail:
+    """What a process (and all it starts) may reach. ``to``: where it may connect, by IP
+    address; ``None``: anywhere (Direct)."""
+
+    to: frozenset[Address] | None
+    write: tuple[Path, ...] = ()
+    read: tuple[Path, ...] = ()
+    what: str = "a tool"  # for the server log
+    refused: Callable[[str], None] | None = None  # told of each refusal, in the loop's thread
+    quiet: bool = False  # refusals not logged (expected ones)
+    refusals: list[str] = field(default_factory=list)
+    loop: asyncio.AbstractEventLoop | None = None
+
+    def refuse(self, text: str) -> None:
+        """(In the broker's thread.)"""
+        self.refusals.append(text)
+        if not self.quiet:
+            log.warning("killswitch: refused %s, from %s", text, self.what)
+        if self.refused and self.loop and not self.loop.is_closed():
+            with contextlib.suppress(RuntimeError):  # (a loop shutting down)
+                self.loop.call_soon_threadsafe(self.refused, text)
+
+
+def readable() -> list[Path]:
+    """What every jail may read and run: the system, Python, dl-ui, and the tools (PATH)."""
+    paths = ["/usr", "/lib", "/lib64", "/lib32", "/bin", "/sbin", "/etc", "/proc", "/sys", "/dev"]
+    paths += [sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix]
+    paths += [str(Path(__file__).resolve().parent.parent)]  # dl-ui's own, in any install
+    paths += [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+    return [Path(p) for p in dict.fromkeys(paths)] + EXTRA_READ
+
+
+def writable(paths: Iterable[Path]) -> list[Path]:
+    return [*paths, Path("/dev/null"), *EXTRA_WRITE]
+
+
+# --- the broker -------------------------------------------------------------------------------
+
+
+class Broker:
+    """Answers every jail's ``connect()`` calls, in a thread of its own; blocking ones (the
+    tool's socket is), in a few more. If it stops, every listener closes, and every
+    connection the jails try fails (``ENOSYS``)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._epoll: select.epoll | None = None
+        self._jails: dict[int, Jail] = {}
+        self._broken = False
+        self._workers = ThreadPoolExecutor(8, thread_name_prefix="dl-ui-connect")
+
+    def watch(self, listener: int, jail: Jail) -> None:
+        with self._lock:
+            if self._broken:
+                os.close(listener)
+                raise RuntimeError("the tools' connection broker stopped")
+            if self._epoll is None:
+                self._epoll = select.epoll()
+                threading.Thread(target=self._serve, name="dl-ui-broker", daemon=True).start()
+            self._jails[listener] = jail
+            self._epoll.register(listener, select.EPOLLIN)
+
+    def _forget(self, listener: int) -> None:
+        with self._lock:
+            if self._jails.pop(listener, None) is not None:
+                with contextlib.suppress(OSError):
+                    self._epoll.unregister(listener)
+                os.close(listener)
+
+    def _serve(self) -> None:
+        try:
+            while True:
+                for listener, events in self._epoll.poll():
+                    if events & select.EPOLLIN:
+                        self._answer(listener)
+                    elif events & (select.EPOLLHUP | select.EPOLLERR):  # nothing left in it
+                        self._forget(listener)
+        except BaseException:
+            log.exception("The tools' connection broker stopped: their connections fail")
+            with self._lock:
+                self._broken = True
+            for listener in list(self._jails):
+                self._forget(listener)
+            raise
+
+    def _answer(self, listener: int) -> None:
+        jail = self._jails.get(listener)
+        notif = bytearray(80)  # struct seccomp_notif
+        try:
+            fcntl.ioctl(listener, _RECV, notif)
+        except OSError as exc:
+            if exc.errno not in (errno.ENOENT, errno.EINTR):  # (a call given up meanwhile)
+                self._forget(listener)
+            return
+        nid, pid = struct.unpack_from("=QI", notif)
+        args = struct.unpack_from("=6Q", notif, 32)
+        if jail is None:
+            return self._reply(listener, nid, errno.EPERM)
+        try:
+            self._connect(listener, jail, nid, pid, args)
+        except Exception:
+            log.exception("killswitch: couldn't answer %s", jail.what)
+            self._reply(listener, nid, errno.EPERM)
+
+    def _connect(self, listener: int, jail: Jail, nid: int, pid: int, args: tuple) -> None:
+        tool_fd = ctypes.c_int(args[0] & 0xFFFFFFFF).value
+        raw = _memory(listener, nid, pid, args[1], min(args[2] & 0xFFFFFFFF, 128))
+        if raw is None:  # (gone, or its memory out of reach: refused, as it can't be asked)
+            if _valid(listener, nid):
+                jail.refuse(f"a connection it couldn't be asked about ({_name(pid)})")
+            return self._reply(listener, nid, errno.EPERM)
+        family = struct.unpack_from("=H", raw)[0] if len(raw) >= 2 else -1
+        if family == socket.AF_UNIX:
+            return self._reply(listener, nid, errno.ENOENT)
+        target = _target(raw)
+        if target is None:
+            return self._reply(listener, nid, errno.EAFNOSUPPORT)
+        where, connect_to = target
+        if jail.to is not None and where not in jail.to:
+            jail.refuse(f"a connection to {_text(where)} ({_name(pid)})")
+            return self._reply(listener, nid, errno.EPERM)
+        flags = _flags(pid, tool_fd)
+        if flags is None:
+            return self._reply(listener, nid, errno.ENOTSOCK)
+        sock = socket.socket(family, socket.SOCK_STREAM)
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, _KEEPALIVE)
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, _KEEPALIVE)
+            if family == socket.AF_INET6:
+                sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+            if flags & os.O_NONBLOCK:  # as the kernel would: in progress, for it to wait on
+                sock.setblocking(False)
+                self._place(listener, nid, sock, tool_fd, flags, sock.connect_ex(connect_to))
+            else:  # it waits until connected: not the broker
+                self._workers.submit(
+                    self._blocking, listener, nid, sock, tool_fd, flags, connect_to
+                )
+                sock = None
+        finally:
+            if sock is not None:
+                sock.close()
+
+    def _blocking(self, listener, nid, sock, tool_fd, flags, connect_to) -> None:
+        with sock:
+            try:
+                self._place(listener, nid, sock, tool_fd, flags, sock.connect_ex(connect_to))
+            except Exception:
+                log.exception("killswitch: a blocking connection failed")
+                self._reply(listener, nid, errno.EPERM)
+
+    def _place(self, listener, nid, sock, tool_fd, flags, error: int) -> None:
+        """The connected (or connecting) socket in place of the tool's, then the answer."""
+        if error not in (0, errno.EINPROGRESS):
+            return self._reply(listener, nid, error)
+        cloexec = os.O_CLOEXEC if flags & os.O_CLOEXEC else 0
+        addfd = struct.pack("=QIIII", nid, _ADDFD_FLAG_SETFD, sock.fileno(), tool_fd, cloexec)
+        try:
+            fcntl.ioctl(listener, _ADDFD, addfd)
+        except OSError:  # (the call given up meanwhile)
+            return
+        self._reply(listener, nid, error)
+
+    @staticmethod
+    def _reply(listener: int, nid: int, error: int) -> None:
+        with contextlib.suppress(OSError):  # (the call given up meanwhile)
+            fcntl.ioctl(listener, _SEND, struct.pack("=QqiI", nid, 0, -error, 0))
+
+
+def _valid(listener: int, nid: int) -> bool:
+    try:
+        fcntl.ioctl(listener, _ID_VALID, struct.pack("=Q", nid))
+    except OSError:
+        return False
+    return True
+
+
+def _memory(listener: int, nid: int, pid: int, where: int, size: int) -> bytes | None:
+    """``size`` bytes of a jailed thread's memory, while it's still in its call."""
+    try:
+        fd = os.open(f"/proc/{pid}/mem", os.O_RDONLY | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        if not _valid(listener, nid):  # (its pid is still that thread's)
+            return None
+        data = os.pread(fd, size, where)
+        return data if _valid(listener, nid) else None
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def _flags(pid: int, fd: int) -> int | None:
+    """A jailed process's descriptor's flags, if it's a socket."""
+    try:
+        if not os.readlink(f"/proc/{pid}/fd/{fd}").startswith("socket:"):
+            return None
+        with open(f"/proc/{pid}/fdinfo/{fd}", encoding="ascii") as info:
+            for line in info:
+                if line.startswith("flags:"):
+                    return int(line.split()[1], 8)
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def _target(raw: bytes) -> tuple[Address, tuple] | None:
+    """Where a ``sockaddr`` goes, as the broker compares it, and as Python connects to it."""
+    family = struct.unpack_from("=H", raw)[0]
+    if family == socket.AF_INET and len(raw) >= 8:
+        port = struct.unpack_from("!H", raw, 2)[0]
+        ip = socket.inet_ntop(socket.AF_INET, raw[4:8])
+        return address(ip, port), (ip, port)
+    if family == socket.AF_INET6 and len(raw) >= 24:
+        port, flowinfo = struct.unpack_from("!HI", raw, 2)
+        scope = struct.unpack_from("=I", raw, 24)[0] if len(raw) >= 28 else 0
+        ip = socket.inet_ntop(socket.AF_INET6, raw[8:24])
+        return address(ip, port), (ip, port, flowinfo, scope)
+    return None
+
+
+def _text(where: Address) -> str:
+    ip, port = where
+    return f"[{ip}]:{port}" if ":" in ip else f"{ip}:{port}"
+
+
+def _name(pid: int) -> str:
+    try:
+        with open(f"/proc/{pid}/comm", encoding="utf-8", errors="replace") as comm:
+            return comm.read().strip()
+    except OSError:
+        return f"pid {pid}"
+
+
+broker = Broker()
+
+
+# --- starting a jailed process ----------------------------------------------------------------
+
+
+async def spawn(
+    argv: list[str], jail: Jail, *, env: dict[str, str], **kwargs
+) -> asyncio.subprocess.Process:
+    """``asyncio.create_subprocess_exec(*argv, env=env, **kwargs)``, in ``jail``. A tool
+    that isn't installed raises ``FileNotFoundError``, as it does."""
+    if not shutil.which(argv[0], path=env.get("PATH")):
+        raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), argv[0])
+    jail.loop = asyncio.get_running_loop()
+    ours, theirs = socket.socketpair()
+    spec = {
+        "read": [str(p) for p in [*readable(), *jail.read]],
+        "write": [str(p) for p in writable(jail.write)],
+        "net": "direct" if jail.to is None else "proxy",
+        "fd": theirs.fileno(),
+    }
+    with ours:
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                sys.executable,
+                "-I",
+                str(JAILER),
+                json.dumps(spec),
+                "--",
+                *argv,
+                env=env,
+                pass_fds=(theirs.fileno(),),
+                **kwargs,
+            )
+        finally:
+            theirs.close()
+        ours.settimeout(60)
+        try:  # the jail's listener, once it's in place (none: it failed, and says why)
+            _, fds, _, _ = await asyncio.to_thread(socket.recv_fds, ours, 1, 1)
+        except OSError:
+            fds = []
+        for listener in fds:
+            broker.watch(listener, jail)
+    return proc
+
+
+# --- the check as dl-ui starts ----------------------------------------------------------------
+
+# A process in a jail that lets it reach one address, and write one folder, tries more.
+_PROBE = """
+import json, os, socket, sys
+ok, other, secret, folder = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4]
+found = {}
+def attempt(name, how):
+    try:
+        how()
+        found[name] = 0
+    except OSError as exc:
+        found[name] = exc.errno
+attempt("connect", lambda: socket.create_connection(("127.0.0.1", ok), 10).close())
+attempt("elsewhere", lambda: socket.create_connection(("127.0.0.1", other), 10).close())
+attempt("udp", lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).close())
+attempt("read", lambda: open(secret).read())
+attempt("write", lambda: open(os.path.join(folder, "w"), "w").close())
+print(json.dumps(found))
+"""
+_EXPECTED = {
+    "connect": 0,
+    "elsewhere": errno.EPERM,
+    "udp": errno.EAFNOSUPPORT,
+    "read": errno.EACCES,
+    "write": 0,
+}
+_checked = False
+
+
+async def check() -> None:
+    """dl-ui starts only where the jail works: a process in one connects where it's let
+    (and only there), can't make a UDP socket, and reads and writes only what it's let."""
+    global _checked
+    if _checked:
+        return
+    with contextlib.ExitStack() as stack:
+        folder = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="dl-ui-check-")))
+        (folder / "secret").write_text("x")
+        (folder / "jail").mkdir()
+        listeners = [stack.enter_context(socket.create_server(("127.0.0.1", 0))) for _ in "ab"]
+        ok, other = (s.getsockname()[1] for s in listeners)
+        jail = Jail(
+            to=frozenset({address("127.0.0.1", ok)}),
+            write=(folder / "jail",),
+            what="dl-ui's start-up check",
+            quiet=True,
+        )
+        argv = [sys.executable, "-I", "-c", _PROBE, str(ok), str(other), str(folder / "secret")]
+        argv.append(str(folder / "jail"))
+        env = {"PATH": os.environ.get("PATH", ""), "LANG": "C.UTF-8"}
+        found: dict = {}
+        try:
+            proc = await spawn(
+                argv, jail, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+            )
+            out, err = await asyncio.wait_for(proc.communicate(), 60)
+            found = json.loads(out or b"{}")
+        except (OSError, ValueError, TimeoutError, RuntimeError) as exc:
+            err = str(exc).encode()
+        if found != _EXPECTED:
+            wrong = [name for name in _EXPECTED if found.get(name) != _EXPECTED[name]]
+            why = err.decode("utf-8", "replace").strip() or f"its probe {', '.join(wrong)}"
+            raise ConfigError(
+                f"The tools' jail doesn't work here ({why}). dl-ui needs Linux 6.0 or later, "
+                "with Landlock turned on (it's in most distributions' kernels; else the boot "
+                "option lsm=landlock,…), and seccomp."
+            )
+    _checked = True

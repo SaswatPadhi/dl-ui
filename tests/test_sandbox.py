@@ -1,0 +1,463 @@
+"""The tools' jail (``dlui.jailer``, ``dlui.sandbox``): its seccomp filter, checked against
+what it should do for every system call; and processes in a jail, trying to get out of it:
+connecting elsewhere than their proxy (also by swapping the address as they connect), other
+kinds of sockets, the files they aren't given, dl-ui's memory and signals."""
+
+from __future__ import annotations
+
+import asyncio
+import errno
+import itertools
+import json
+import os
+import socket
+import struct
+import sys
+import threading
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from dlui import jailer, sandbox
+from dlui.config import ConfigError
+from dlui.jailer import ARCHES, COMMON, MSG_FASTOPEN, RET_ALLOW, RET_KILL_PROCESS, RET_USER_NOTIF
+
+# --- the seccomp filter, for every system call ----------------------------------------------
+
+
+def run_bpf(program: list[tuple[int, int, int, int]], data: bytes) -> int:
+    """What the kernel does with the filter: classic BPF, as much of it as the filter uses."""
+    a, pc = 0, 0
+    while True:
+        code, jt, jf, k = program[pc]
+        pc += 1
+        if code == jailer.LD_ABS:
+            a = struct.unpack_from("=I", data, k)[0]
+        elif code == jailer.AND:
+            a &= k
+        elif code == jailer.JEQ:
+            pc += jt if a == k else jf
+        elif code == jailer.JGE:
+            pc += jt if a >= k else jf
+        elif code == jailer.JSET:
+            pc += jt if a & k else jf
+        elif code == jailer.RET:
+            return k
+        else:
+            raise AssertionError(f"unknown instruction {code:#x}")
+
+
+def errno_(code: int) -> int:
+    return 0x00050000 | code
+
+
+def expected(arch: str, net: str, truncate: bool, nr: int, args: list[int]) -> int:
+    """What the filter should do with a call: the jail, as its docstring says."""
+    _, numbers, x32 = ARCHES[arch]
+    names = {v: k for k, v in {**numbers, **COMMON}.items()}
+    name = names.get(nr)
+    low = [a & 0xFFFFFFFF for a in args]  # the ints the kernel takes them for
+    proxy = net == "proxy"
+    if x32 is not None and nr >= x32:
+        return RET_KILL_PROCESS
+    if name == "socket":
+        family, kind, protocol = low[0], low[1] & 0xF, low[2]
+        if family in (socket.AF_UNIX, socket.AF_NETLINK):
+            return RET_ALLOW
+        if family not in (socket.AF_INET, socket.AF_INET6):
+            return errno_(errno.EAFNOSUPPORT)
+        if kind == socket.SOCK_STREAM:
+            ok = protocol in (0, socket.IPPROTO_TCP)
+            return RET_ALLOW if ok else errno_(errno.EPROTONOSUPPORT)
+        if kind == socket.SOCK_DGRAM and not proxy:
+            ok = protocol in (0, socket.IPPROTO_UDP)
+            return RET_ALLOW if ok else errno_(errno.EPROTONOSUPPORT)
+        return errno_(errno.EAFNOSUPPORT)
+    if name == "connect":
+        return RET_USER_NOTIF if proxy else RET_ALLOW
+    if name in ("sendto", "sendmmsg", "sendmsg") and proxy:
+        flags = low[2] if name == "sendmsg" else low[3]
+        return errno_(errno.EOPNOTSUPP) if flags & MSG_FASTOPEN else RET_ALLOW
+    if name in ("io_uring_setup", "io_uring_enter", "io_uring_register"):
+        return errno_(errno.ENOSYS)
+    if name in ("ptrace", "process_vm_readv", "process_vm_writev", "pidfd_getfd"):
+        return errno_(errno.EPERM)
+    if name == "truncate" and not truncate:
+        return errno_(errno.EACCES)
+    return RET_ALLOW
+
+
+def calls(arch: str) -> Iterator[tuple[int, list[int]]]:
+    """Every system call number there is (and past them), with the arguments that matter."""
+    _, numbers, x32 = ARCHES[arch]
+    special = {numbers["socket"], numbers["sendto"], numbers["sendmsg"], numbers["sendmmsg"]}
+    families = [*range(46), 1 << 32 | socket.AF_INET]  # (high bits: not the int's)
+    kinds = [
+        k | flags for k in range(16) for flags in (0, socket.SOCK_NONBLOCK | socket.SOCK_CLOEXEC)
+    ]
+    protocols = [0, 6, 17, 132, 255, 262, 1 << 32 | 6]
+    for nr in range(1024):
+        if nr == numbers["socket"]:
+            for family, kind, protocol in itertools.product(families, kinds, protocols):
+                yield nr, [family, kind, protocol, 0, 0, 0]
+        elif nr in special:
+            for flags in (0, MSG_FASTOPEN, MSG_FASTOPEN | 0x40, 0x40, 1 << 32 | MSG_FASTOPEN):
+                yield nr, [3, 0, flags, flags, 0, 0]
+        else:
+            yield nr, [0, 0, 0, 0, 0, 0]
+    if x32 is not None:
+        for nr in (x32, x32 + numbers["connect"], 0xFFFFFFFF):
+            yield nr, [0] * 6
+
+
+@pytest.mark.parametrize("arch", sorted(ARCHES))
+@pytest.mark.parametrize("net", ["proxy", "direct"])
+@pytest.mark.parametrize("truncate", [True, False])
+def test_the_filter_does_what_the_jail_says_for_every_call(arch, net, truncate):
+    program = jailer.program(arch, net, truncate)
+    audit = ARCHES[arch][0]
+    checked = 0
+    for nr, args in calls(arch):
+        data = struct.pack("=IIQ6Q", nr, audit, 0, *args)
+        assert run_bpf(program, data) == expected(arch, net, truncate, nr, args), (nr, args)
+        checked += 1
+    assert checked > 10_000
+    # Another architecture's calls (i386's int 0x80 on x86_64, AArch32) kill the process.
+    for other in (0x40000003, 0x40000028, *(a for a, _, _ in ARCHES.values() if a != audit)):
+        data = struct.pack("=IIQ6Q", ARCHES[arch][1]["connect"], other, 0, *[0] * 6)
+        assert run_bpf(program, data) == RET_KILL_PROCESS
+
+
+def test_addresses_are_compared_as_the_kernel_connects_to_them():
+    assert sandbox.address("::ffff:10.0.0.2", 1080) == ("10.0.0.2", 1080)  # IPv4-mapped
+    assert sandbox.address("[2001:DB8::1]", 443) == ("2001:db8::1", 443)
+    assert sandbox.address("64:ff9b::a00:2", 1080) != ("10.0.0.2", 1080)  # NAT64: elsewhere
+    v4 = struct.pack("=H", socket.AF_INET) + struct.pack("!H", 1080) + socket.inet_aton("10.0.0.2")
+    assert sandbox._target(v4 + bytes(8))[0] == ("10.0.0.2", 1080)
+    mapped = socket.inet_pton(socket.AF_INET6, "::ffff:10.0.0.2")
+    v6 = struct.pack("=H", socket.AF_INET6) + struct.pack("!HI", 1080, 0) + mapped + bytes(4)
+    assert sandbox._target(v6) == (("10.0.0.2", 1080), ("::ffff:10.0.0.2", 1080, 0, 0))
+    assert sandbox._target(v4[:6]) is None and sandbox._target(bytes(16)) is None  # (AF_UNSPEC)
+
+
+# --- jailed processes -------------------------------------------------------------------------
+
+
+def _works() -> bool:
+    try:
+        asyncio.run(sandbox.check())
+    except ConfigError:
+        return False
+    return True
+
+
+jailed = pytest.mark.skipif(sys.platform != "linux" or not _works(), reason="no jail here")
+ENV = {"PATH": os.environ.get("PATH", ""), "LANG": "C.UTF-8"}
+
+
+class Listener:
+    """A local server that counts the connections it takes, and echoes what it's sent."""
+
+    def __init__(self) -> None:
+        self.sock = socket.create_server(("127.0.0.1", 0))
+        self.port = self.sock.getsockname()[1]
+        self.taken = 0
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self) -> None:
+        while True:
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                return
+            self.taken += 1
+            with conn:
+                while data := conn.recv(4096):
+                    conn.sendall(data)
+
+    def close(self) -> None:
+        self.sock.close()
+
+
+@pytest.fixture
+def listeners() -> Iterator[tuple[Listener, Listener]]:
+    """The proxy, and somewhere else."""
+    proxy, elsewhere = Listener(), Listener()
+    yield proxy, elsewhere
+    proxy.close()
+    elsewhere.close()
+
+
+def run(code: str, jail: sandbox.Jail, *args: object) -> dict:
+    """Run ``code`` in Python, in ``jail``; what it prints, as JSON."""
+
+    async def go() -> tuple[bytes, bytes]:
+        argv = [sys.executable, "-I", "-c", code, *map(str, args)]
+        pipe = asyncio.subprocess.PIPE
+        proc = await sandbox.spawn(argv, jail, env=ENV, stdout=pipe, stderr=pipe)
+        return await asyncio.wait_for(proc.communicate(), 60)
+
+    out, err = asyncio.run(go())
+    assert out, err.decode()
+    return json.loads(out)
+
+
+ATTEMPT = """
+import ctypes, errno, fcntl, json, os, select, signal, socket, struct, subprocess, sys
+found = {}
+def attempt(name, how):
+    try:
+        result = how()
+        found[name] = result if isinstance(result, (str, int, list)) else 0
+    except OSError as exc:
+        found[name] = errno.errorcode.get(exc.errno, exc.errno)
+"""
+
+
+def jail_to(port: int | None, **kwargs) -> sandbox.Jail:
+    to = None if port is None else frozenset({sandbox.address("127.0.0.1", port)})
+    return sandbox.Jail(to=to, what="the jail's tests", **kwargs)
+
+
+@jailed
+def test_a_jailed_process_connects_only_to_its_proxy(listeners):
+    proxy, elsewhere = listeners
+    code = (
+        ATTEMPT
+        + """
+def talk(port):
+    with socket.create_connection(("127.0.0.1", port), 5) as s:
+        s.sendall(b"hi")
+        return s.recv(2).decode()
+attempt("proxy", lambda: talk(int(sys.argv[1])))
+attempt("elsewhere", lambda: talk(int(sys.argv[2])))
+attempt("mapped", lambda: socket.create_connection(("::ffff:127.0.0.1", int(sys.argv[2])), 5))
+print(json.dumps(found))
+"""
+    )
+    jail = jail_to(proxy.port)
+    found = run(code, jail, proxy.port, elsewhere.port)
+    assert found["proxy"] == "hi"
+    assert found["elsewhere"] == "EPERM" and elsewhere.taken == 0
+    assert found["mapped"] in ("EPERM", "EAFNOSUPPORT")  # (no IPv6 here: no such socket)
+    assert jail.refusals[0] == f"a connection to 127.0.0.1:{elsewhere.port} (python)"
+
+
+@jailed
+def test_its_connection_is_the_brokers_with_its_socket_flags(listeners):
+    """Non-blocking, as the tools' are: in progress, then connected; blocking: connected.
+    TCP_NODELAY and keepalive, as the tools set them; its close-on-exec flag kept."""
+    proxy, _ = listeners
+    code = (
+        ATTEMPT
+        + """
+port = int(sys.argv[1])
+def nonblocking():
+    s = socket.socket()
+    s.setblocking(False)
+    started = errno.errorcode.get(s.connect_ex(("127.0.0.1", port)), "0")
+    select.select([], [s], [], 5)
+    return [started, s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR),
+            bool(fcntl.fcntl(s, fcntl.F_GETFL) & os.O_NONBLOCK),
+            s.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY),
+            s.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE),
+            bool(fcntl.fcntl(s, fcntl.F_GETFD) & fcntl.FD_CLOEXEC)]
+def blocking():
+    s = socket.socket()
+    s.set_inheritable(True)
+    s.connect(("127.0.0.1", port))
+    s.sendall(b"ok")
+    return [s.recv(2).decode(), bool(fcntl.fcntl(s, fcntl.F_GETFL) & os.O_NONBLOCK),
+            bool(fcntl.fcntl(s, fcntl.F_GETFD) & fcntl.FD_CLOEXEC)]
+attempt("nonblocking", nonblocking)
+attempt("blocking", blocking)
+null = os.open("/dev/null", os.O_RDONLY)
+attempt("not a socket", lambda: socket.socket(fileno=null).connect(("127.0.0.1", port)))
+print(json.dumps(found))
+"""
+    )
+    found = run(code, jail_to(proxy.port), proxy.port)
+    assert found["nonblocking"] == ["EINPROGRESS", 0, True, 1, 1, True]
+    assert found["blocking"] == ["ok", False, False]
+    assert found["not a socket"] in ("ENOTSOCK", "EBADF")
+
+
+@jailed
+def test_no_other_kind_of_socket_nor_way_out(listeners, tmp_path):
+    proxy, elsewhere = listeners
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(tmp_path / "local.sock"))
+    server.listen()
+    code = (
+        ATTEMPT
+        + """
+port, other = int(sys.argv[1]), int(sys.argv[2])
+libc = ctypes.CDLL(None, use_errno=True)
+def call(nr, *args):
+    if libc.syscall(nr, *args) < 0:
+        raise OSError(ctypes.get_errno(), os.strerror(ctypes.get_errno()))
+attempt("udp", lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).close())
+attempt("udp6", lambda: socket.socket(socket.AF_INET6, socket.SOCK_DGRAM).close())
+attempt("raw", lambda: socket.socket(socket.AF_INET, socket.SOCK_RAW, 1).close())
+attempt("packet", lambda: socket.socket(socket.AF_PACKET, socket.SOCK_RAW).close())
+attempt("sctp", lambda: socket.socket(socket.AF_INET, socket.SOCK_STREAM, 132).close())
+attempt("mptcp", lambda: socket.socket(socket.AF_INET, socket.SOCK_STREAM, 262).close())
+attempt("vsock", lambda: socket.socket(40, socket.SOCK_STREAM).close())
+attempt("unix", lambda: socket.socket(socket.AF_UNIX).connect(sys.argv[3]))
+attempt("fast open", lambda: socket.socket().sendto(b"x", 0x20000000, ("127.0.0.1", other)))
+attempt("io_uring", lambda: call(425, 8, ctypes.create_string_buffer(120)))
+attempt("ptrace", lambda: call(PTRACE, 0, 0, 0, 0))
+def child():
+    code = f"import socket; socket.create_connection(('127.0.0.1', {other}), 5)"
+    run = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True)
+    return run.stderr.decode().strip().splitlines()[-1]
+attempt("child", child)
+print(json.dumps(found))
+""".replace("PTRACE", str(ARCHES[os.uname().machine][1]["ptrace"]))
+    )
+    found = run(code, jail_to(proxy.port), proxy.port, elsewhere.port, tmp_path / "local.sock")
+    server.close()
+    assert found == {
+        "udp": "EAFNOSUPPORT",
+        "udp6": "EAFNOSUPPORT",
+        "raw": "EAFNOSUPPORT",
+        "packet": "EAFNOSUPPORT",
+        "sctp": "EPROTONOSUPPORT",
+        "mptcp": "EPROTONOSUPPORT",
+        "vsock": "EAFNOSUPPORT",
+        "unix": "ENOENT",  # (as if there were none: musl looks for nscd's)
+        "fast open": errno.errorcode[errno.EOPNOTSUPP],
+        "io_uring": "ENOSYS",
+        "ptrace": "EPERM",
+        "child": "PermissionError: [Errno 1] Operation not permitted",
+    }
+    assert elsewhere.taken == 0
+
+
+@jailed
+def test_its_address_cant_be_swapped_as_it_connects(listeners):
+    """The broker reads the address once and connects a socket of its own to it: another
+    thread swapping it meanwhile (back and forth, as fast as it can) never gets elsewhere."""
+    proxy, elsewhere = listeners
+    code = (
+        ATTEMPT
+        + """
+port, other = int(sys.argv[1]), int(sys.argv[2])
+libc = ctypes.CDLL(None, use_errno=True)
+def addr(p):
+    family = struct.pack("=H", socket.AF_INET)
+    return family + struct.pack("!H", p) + socket.inet_aton("127.0.0.1") + bytes(8)
+good, bad = addr(port), addr(other)
+buf = ctypes.create_string_buffer(good, 16)
+stop = []
+def swap():
+    while not stop:
+        ctypes.memmove(buf, bad, 16)
+        ctypes.memmove(buf, good, 16)
+import threading
+threading.Thread(target=swap, daemon=True).start()
+results = {}
+for _ in range(400):
+    s = socket.socket()
+    code = 0 if libc.connect(s.fileno(), buf, 16) == 0 else ctypes.get_errno()
+    results[errno.errorcode.get(code, "0")] = results.get(errno.errorcode.get(code, "0"), 0) + 1
+    s.close()
+stop.append(1)
+print(json.dumps(results))
+"""
+    )
+    jail = jail_to(proxy.port, quiet=True)
+    found = run(code, jail, proxy.port, elsewhere.port)
+    assert elsewhere.taken == 0, found
+    assert sum(found.values()) == 400 and set(found) <= {"0", "EPERM"}
+    assert found.get("0") and found.get("EPERM")  # it did race: some read each way
+
+
+@jailed
+def test_a_jailed_process_has_only_its_files(tmp_path):
+    mine, other = tmp_path / "mine", tmp_path / "other"
+    mine.mkdir()
+    other.mkdir()
+    (other / "dlui.db").write_text("secret")
+    code = (
+        ATTEMPT
+        + """
+mine, other = sys.argv[1], sys.argv[2]
+def write(path):
+    with open(path, "w") as f:
+        f.write("x")
+attempt("write mine", lambda: write(os.path.join(mine, "f")))
+attempt("rename in mine", lambda: os.rename(os.path.join(mine, "f"), os.path.join(mine, "g")))
+attempt("read other", lambda: open(os.path.join(other, "dlui.db")).read())
+attempt("list other", lambda: os.listdir(other))
+attempt("write other", lambda: write(os.path.join(other, "f")))
+attempt("truncate other", lambda: os.truncate(os.path.join(other, "dlui.db"), 0))
+attempt("write tmp", lambda: write("/tmp/dl-ui-jail-test"))
+attempt("dl-ui's environment", lambda: open(f"/proc/{os.getppid()}/environ", "rb").read())
+attempt("dl-ui's memory", lambda: open(f"/proc/{os.getppid()}/mem", "rb").read(1))
+attempt("signal dl-ui", lambda: os.kill(os.getppid(), 0))
+print(json.dumps(found))
+"""
+    )
+    found = run(code, jail_to(None, write=(mine,)), mine, other)
+    assert (other / "dlui.db").read_text() == "secret"
+    assert found["write mine"] == found["rename in mine"] == 0
+    for what in ("read other", "list other", "write other", "truncate other", "write tmp"):
+        assert found[what] == "EACCES", what
+    if os.geteuid() != 0:  # (root reads any process's environment)
+        assert found["dl-ui's environment"] == "EACCES"
+    assert found["dl-ui's memory"] == "EACCES"
+    if jailer.landlock_abi() >= 6:  # (Linux 6.12)
+        assert found["signal dl-ui"] == "EPERM"
+
+
+@jailed
+def test_a_direct_jail_connects_anywhere_but_has_only_its_files(listeners, tmp_path):
+    _, elsewhere = listeners
+    code = (
+        ATTEMPT
+        + """
+attempt("connect", lambda: socket.create_connection(("127.0.0.1", int(sys.argv[1])), 5).close())
+attempt("udp", lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).close())
+attempt("raw", lambda: socket.socket(socket.AF_INET, socket.SOCK_RAW, 1).close())
+attempt("read", lambda: open(sys.argv[2]).read())
+print(json.dumps(found))
+"""
+    )
+    (tmp_path / "secret").write_text("x")
+    found = run(code, jail_to(None), elsewhere.port, tmp_path / "secret")
+    assert found == {"connect": 0, "udp": 0, "raw": "EAFNOSUPPORT", "read": "EACCES"}
+
+
+@jailed
+def test_without_its_broker_a_jail_connects_nowhere(listeners):
+    """Fails closed: the broker gone (here, its listener closed), connecting fails."""
+    proxy, _ = listeners
+    code = (
+        ATTEMPT
+        + """
+import time
+time.sleep(1)
+attempt("proxy", lambda: socket.create_connection(("127.0.0.1", int(sys.argv[1])), 5).close())
+print(json.dumps(found))
+"""
+    )
+    jail = jail_to(proxy.port)
+
+    def drop() -> None:
+        for listener, watched in list(sandbox.broker._jails.items()):
+            if watched is jail:
+                sandbox.broker._forget(listener)
+
+    threading.Timer(0.5, drop).start()
+    assert run(code, jail, proxy.port) == {"proxy": "ENOSYS"}
+    assert proxy.taken == 0
+
+
+def test_dl_ui_starts_only_where_the_jail_works(monkeypatch):
+    """Its check runs a probe in a jail: one that gets out of it stops dl-ui starting."""
+    monkeypatch.setattr(sandbox, "_checked", False)
+    monkeypatch.setattr(sandbox, "JAILER", Path(__file__).with_name("no-such-jailer.py"))
+    with pytest.raises(ConfigError, match="jail doesn't work here"):
+        asyncio.run(sandbox.check())
