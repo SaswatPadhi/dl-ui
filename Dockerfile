@@ -10,7 +10,7 @@ FROM ghcr.io/astral-sh/uv:0.13.14 AS uv
 
 
 # ---- Build: dl-ui and its Python dependencies in /opt/dl-ui ----------------------
-FROM padhihomelab/alpine-base:3.24.4_0.19.0_0.3 AS build
+FROM padhihomelab/alpine-base:3.25.0_0.19.0_0.3 AS build
 
 RUN apk add --no-cache --update python3
 
@@ -48,7 +48,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 
 # ---- Runtime -------------------------------------------------------------------------
-FROM padhihomelab/alpine-base:3.24.4_0.19.0_0.3
+FROM padhihomelab/alpine-base:3.25.0_0.19.0_0.3
 
 ARG YTDLP_VERSION=""
 ARG GALLERYDL_VERSION=""
