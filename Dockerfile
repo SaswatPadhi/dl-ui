@@ -101,7 +101,7 @@ ENV PATH=/opt/dl-ui/bin:$PATH \
     DLUI_PORT=8080
 
 LABEL org.opencontainers.image.title="dl-ui" \
-      org.opencontainers.image.description="A web UI that queues downloads for yt-dlp, gallery-dl and curl, with proxy profiles" \
+      org.opencontainers.image.description="A web UI that queues downloads for yt-dlp, gallery-dl, megatools and curl, with proxy profiles" \
       org.opencontainers.image.source="https://github.com/SaswatPadhi/dl-ui" \
       org.opencontainers.image.licenses="MIT" \
       io.github.dl-ui.yt-dlp="${YTDLP_VERSION}" \

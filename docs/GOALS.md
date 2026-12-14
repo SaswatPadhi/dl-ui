@@ -264,6 +264,13 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Videos listed by their links alone named by their links' ends till their titles are found, with their sizes or from their files; never by whole links
 - [x] The file picker's header on one line, a long title cut short beside its buttons
 
+### M28 · MEGA (after 2.0)
+- [x] megatools, built in the image from its source, checked against its hash and its author's signature; MEGA's file and folder links (all the forms it takes) go to it, named *MEGA*
+- [x] A folder's files listed at once, with their sizes (about, as MEGA's apps show them), chosen and downloaded into its folders; two of the same name kept apart, each on its own item
+- [x] A stopped file carries on; files there already aren't downloaded again; files a folder no longer has, or that MEGA took down, are unavailable; a link that's gone fails at once
+- [x] MEGA's transfer quota on the card while megatools waits to try again
+- [x] Through the job's profile whatever megatools' config file says, never asking for a password; tested with the real megatools against a stand-in for MEGA, which encrypts as MEGA does
+
 ## Ideas
 
 Nothing here is committed to yet.
@@ -286,7 +293,7 @@ Nothing here is committed to yet.
 
 **Tools and settings**
 - Notifications via ntfy, Apprise or a webhook.
-- More tools as plugins: aria2c, spotdl, wget.
+- More tools as plugins: aria2c, spotdl, gdown, wget.
 - Upload cookie files in Settings.
 - Per-domain tool rules for automatic selection.
 
@@ -367,3 +374,4 @@ Nothing here is committed to yet.
 - **2026-12-13 · The icon past the ellipsis.** On a phone, a long title and its copy icon flow as one text, two lines at most, so that the icon follows its last word; cut short, the icon was cut off with the rest. A second icon past the ellipsis stands in for it then: whether a title is cut short shows once it's laid out (a `ResizeObserver`, as it's drawn and as its card's width changes). With the icon past it, the title is narrower: one cut short stays so, and it settles at once.
 - **2026-12-14 · Sites by their domains.** A site's name was gallery-dl's for it, else yt-dlp's extractor's, which is mostly named for what it gets on the site (*RumbleChannel*, *BilibiliSpaceVideo*, *NhkForSchoolBangumi*): *Rumblechannel*. yt-dlp's are named by their domains now (*Rumble*, *Bilibili*, *NHK*), or by their extractors where those are one of the hosts' parts (*ESPN* of `espn.go.com`), and by the domains themselves where their names say nothing (`t.me`, `music.163.com`) or are the extractors' own (`vid.ly`). gallery-dl's categories are sites' names already. Download folders keep yt-dlp's extractor names, as before: a new name would split a site's files in two.
 - **2026-12-14 · Videos without titles.** Some sites' playlists, and feeds without titles, list videos by their links alone: they were named by their whole links, and a playlist without a title took the title of each video as it came to it. Such a video is named by what follows its link's last `/` now, till its title is found with its size, or from its file once downloaded; listed again, it keeps the title found. A job of a playlist keeps its own title, else its channel's, else none; the video it's on is the running tasks window's to say, no longer the card's.
+- **2026-12-14 · megatools for MEGA.** MEGA's files are encrypted, with their keys in their links: none of the tools could get them. megatools can, and it's built in the image from its source rather than taken prebuilt, as the owner asked: its release's tarball, checked against its SHA-256 and its author's signature (by the key of a pinned fingerprint), then compiled; CI builds it the same way, to run its tests. It chooses a folder's files only by numbers typed at its prompt, in a tree it prints first, and says which file it's on by local path alone, which can't tell two files of the same name apart (it numbers them by age, which nothing lists). So a driver of dl-ui's runs it: it lists the folder with each file's handle, checks the tree is of the same files (the folder may change in between), answers with the chosen ones' numbers, and follows its output, in which each file's lines come in a known order (the tree's, but same-named files the other way round, as megatools sorts them), its errors in the same pipe. Files are keyed by their handles, which survive a rename, and recorded with where megatools saved them. Sizes are MEGA's apps' (*48.8 KiB*): megatools prints none exactly.

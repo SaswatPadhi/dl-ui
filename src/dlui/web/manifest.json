@@ -1,7 +1,7 @@
 {
   "name": "dl-ui",
   "short_name": "dl-ui",
-  "description": "Queue downloads for yt-dlp, gallery-dl and curl",
+  "description": "Queue downloads for yt-dlp, gallery-dl, megatools and curl",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

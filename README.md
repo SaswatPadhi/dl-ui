@@ -8,7 +8,7 @@
   <a href="https://github.com/SaswatPadhi/dl-ui/releases/latest"><img src="https://img.shields.io/github/v/release/SaswatPadhi/dl-ui" alt="Release"></a>
 </p>
 
-A small, self-hosted web UI that queues downloads for [yt-dlp], [gallery-dl] and [curl], and can route each download through a saved proxy profile. It runs unattended in Docker, works behind a reverse proxy (including under a subpath), and is comfortable to use from a phone.
+A small, self-hosted web UI that queues downloads for [yt-dlp], [gallery-dl], [megatools] and [curl], and can route each download through a saved proxy profile. It runs unattended in Docker, works behind a reverse proxy (including under a subpath), and is comfortable to use from a phone.
 
 ![The add form with detected tools, next to a live download queue](docs/screenshots/overview.png)
 
@@ -37,14 +37,14 @@ Start it with `docker compose up -d`, open `http://<host>:8080`, and sign in as 
 
 ## Features
 
-- **Automatic tool selection.** Files go to curl, video sites (and podcast feeds) to yt-dlp, galleries to gallery-dl; override it for the links at hand. The form says which links go to which tool.
+- **Automatic tool selection.** Files go to curl, video sites (and podcast feeds) to yt-dlp, galleries to gallery-dl, MEGA's links to megatools; override it for the links at hand. The form says which links go to which tool.
 - **Paste anything.** Links are found in what you paste, a few on a line or amid other words; lines without one stay in the box. The same link twice (`youtu.be/…` and `youtube.com/watch?v=…`, say) or one already in the queue is left out, saying so.
 - **Proxy profiles.** Send each download through a saved SOCKS or HTTP proxy, see where it exits, or spread links over them all.
 - **No leaks between profiles.** Everything a download sends goes through its own profile, and profiles share no cookies or caches ([details](#proxy-profiles)).
 - **Speed limit.** One slider, for each download: the tools keep it, and a running download takes a new one at once if it can resume (the page says how many do). On a phone it moves only as it's slid, not with a stray tap.
 - **Downloads at once.** Set how many run together, overall and per profile.
 - **Browsers.** Downloads can pass as Chrome, Edge, Firefox or Samsung Browser.
-- **Choose files.** Pick the videos of a playlist or the pictures of a gallery, even mid-download ([details](#choosing-files)).
+- **Choose files.** Pick the videos of a playlist, the pictures of a gallery or the files of a MEGA folder, even mid-download ([details](#choosing-files)).
 - **Play what's downloaded.** Tap a downloaded file: a video or music plays in the browser's own player, a picture shows as big as fits; ←/→ or a swipe goes to the next ([details](#choosing-files)).
 - **Automatic retries.** Dropped or stalled downloads retry by themselves and resume where they stopped.
 - **Removed files.** Files a site no longer has are skipped, not fatal.
@@ -90,11 +90,12 @@ How many downloads run at once (2 to begin with) and the speed limit are set at 
   - gallery-dl keeps its own layout, e.g. `twitter/<user>/…`.
   - yt-dlp saves to `<site>/<uploader>/<title> [<id>].<ext>`.
   - curl saves to `<host>/<file>`, or `<file> (1)` and so on if that's taken (a file of the same name from another link); never outside it.
+  - megatools saves a MEGA folder's files to `mega/<folder>/…`, in its folders, and a file link's to `mega/<file>`. A file that's there already isn't downloaded again: it counts as downloaded.
   - yt-dlp and curl shorten names that are too long for the file system.
   - A hidden `.dl-ui` folder holds the pictures and previews of listed files, which can take room; a job's are deleted with it. Media servers that skip hidden folders (Jellyfin, Plex) don't see them.
 - `/config` holds the database, logs and caches, for one dl-ui at a time: a second one using it refuses to start. You can also add:
   - `cookies/*.txt` cookie files (Netscape format), selectable per download;
-  - `yt-dlp/config`, `gallery-dl/config.json` and `curl/curlrc` for tool options the UI doesn't expose.
+  - `yt-dlp/config`, `gallery-dl/config.json`, `curl/curlrc` and `megatools/megarc` for tool options the UI doesn't expose (in megatools' config, a MEGA login, say, for its account's transfer quota).
 
 ## Behind a reverse proxy
 
@@ -151,9 +152,9 @@ Add profiles under **Settings** (the gear icon, then **Add a profile**), each wi
 A download never goes another way than its profile's:
 
 - **Everything it sends.** Listing its files, looking up their sizes and its title, fetching their pictures, cutting its videos' previews and downloading them all go through its profile. With `socks5h`, host names are only ever resolved by the proxy.
-- **Whatever else is set.** Proxy environment variables and proxies in the tools' own config files (`/config/curl/curlrc`, `/config/yt-dlp/config`, `/config/gallery-dl/config.json`) are overridden.
+- **Whatever else is set.** Proxy environment variables and proxies in the tools' own config files (`/config/curl/curlrc`, `/config/yt-dlp/config`, `/config/gallery-dl/config.json`, `/config/megatools/megarc`) are overridden.
 - **Never Direct by mistake.** A profile in use, or the default one, can't be deleted (make another one the default first), and a download whose profile is gone fails rather than go Direct. Retried through another profile, nothing more goes the old way; when a profile's address changes, its downloads move to the new one at once, and resume.
-- **Nothing that ties profiles together.** The tools keep what sites hand out, such as guest tokens and the cookies they set: each profile keeps its own, under `/config/cache/profiles`, starting over when its address changes. Your cookies files stay as they are; replace one, and every profile starts over from it. (A login set up with gallery-dl's `oauth:` commands would stay in one cache: put its token in `/config/gallery-dl/config.json` instead.)
+- **Nothing that ties profiles together.** The tools keep what sites hand out, such as guest tokens and the cookies they set: each profile keeps its own, under `/config/cache/profiles`, starting over when its address changes. Your cookies files stay as they are; replace one, and every profile starts over from it. (A login set up with gallery-dl's `oauth:` commands would stay in one cache: put its token in `/config/gallery-dl/config.json` instead. A MEGA login in megatools' config is the same account through every profile, as any login is.)
 - **Passwords stay with their proxy.** Editing a profile, the saved password is kept as long as the host, port and user stay the same; for another proxy, type it again.
 
 <details>
@@ -169,7 +170,7 @@ A download never goes another way than its profile's:
 
 ## Choosing files
 
-**Choose files** (on any job of yt-dlp or gallery-dl, and on a curl download once its file is saved) lists the job's files, all chosen at first, and looks up their sizes, a running job's first. If they can't be listed, the button is grayed out and says why (hover over it, or tap it on a phone), and the job downloads everything (a completed job's are listed from disk, below). **Add paused** queues links without starting them, and their files are listed right away; **Pause** (⏸ on a job) stops a running download, keeping what it has downloaded so far. **Resume** downloads the chosen files.
+**Choose files** (on any job of yt-dlp, gallery-dl or megatools, and on a curl download once its file is saved) lists the job's files, all chosen at first, and looks up their sizes, a running job's first. If they can't be listed, the button is grayed out and says why (hover over it, or tap it on a phone), and the job downloads everything (a completed job's are listed from disk, below). **Add paused** queues links without starting them, and their files are listed right away; **Pause** (⏸ on a job) stops a running download, keeping what it has downloaded so far. **Resume** downloads the chosen files.
 
 <p align="center">
   <img src="docs/screenshots/files-grid.png" alt="Choosing the pictures and videos of a gallery, as a grid" width="496">
@@ -183,10 +184,11 @@ A download never goes another way than its profile's:
 - **While a job runs**, the files it has downloaded are marked as it goes, and the one it is on has a ring of how far it is, where ⚡ would be. Neither can be changed. A new choice applies at once: the tool starts over with it, and an interrupted file resumes. ⚡ (or a double-click) downloads a file next, then the others in their original order.
 - **yt-dlp** lists the videos of a playlist or a channel (all of its tabs) quickly, then extracts each video for its size in the chosen quality: a few seconds per video, in the background.
 - **gallery-dl** lists every file under the name it will be saved as, so same-named files of different posts are told apart. Sizes come from the files' servers, a few a second, and a server that doesn't answer is let be a while before it's asked again.
+- **megatools** lists a MEGA folder's files at once, in its folders, with their sizes as MEGA's apps show them (*48.8 KiB*: about, till they're downloaded); a file link's one file, without its size. Two files of the same name in one folder are both listed, and saved as megatools numbers them (`name (1).ext`). A file stopped midway carries on where it was. MEGA limits how much it sends without an account (its transfer quota): megatools waits and tries again by itself, as the card says.
 - **A completed job's files** are listed from what it downloaded, at once, with nothing fetched (its profile may be gone): as big as they are on disk, and those its site didn't have. The two arrows look for new ones on its site, as for any job.
-- **Downloaded files** are marked and can't be deselected. gallery-dl also recognizes files that are in the downloads folder already. One deleted (or moved away) since is no longer marked as the file picker opens: choose it to download it again. Files that a tool's own post-processing moves (`--exec` in its config) stay marked.
+- **Downloaded files** are marked and can't be deselected. gallery-dl and megatools also recognize files that are in the downloads folder already. One deleted (or moved away) since is no longer marked as the file picker opens: choose it to download it again. Files that a tool's own post-processing moves (`--exec` in its config) stay marked.
 - **Playing.** A downloaded file, tapped (or Enter on it), plays over the file picker as the browser does it: a video or music in its own player, a picture as big as fits, whatever the browser can play (Chrome plays `.mkv`, say). The others downloaded, as they're shown, come with ←/→, a swipe sideways or the arrows at its sides; ✕, Esc or back close it. A file that's none of these, or that the browser can't play, says so.
-- **Unavailable files**, which the site no longer has, are grayed out with why (*404 Not Found*, *Video unavailable*) and can't be chosen.
+- **Unavailable files**, which the site no longer has, are grayed out with why (*404 Not Found*, *Video unavailable*, *Taken down*) and can't be chosen.
 - **What's shown:** the button beside **Save** says how many files are shown (*All 120 files*, *25 of 120 shown*) and opens an eye for each kind of file, with how many there are, for every job: **Completed** and **Unavailable**, **Selected** and **Unselected**, **No Thumbnail** (no picture downloaded yet: hidden, each shows up as its picture comes) and **No Preview** (no clips to play, as pictures have none). Hide **No Preview**, and a gallery shows its videos alone.
 - **Save** says how many files are chosen and how big they are (*Save 37 files · 4.2 GB*; *4.2 GB+* while some sizes aren't known). Saving none asks first.
 - **Back closes it.** On a phone, the back button (or gesture) closes the player, then the file picker, as it does the log and Settings, rather than leave dl-ui. With a choice not saved, closing it any way asks first.
@@ -196,7 +198,7 @@ A download never goes another way than its profile's:
 
 ## Development
 
-You need [uv] and curl.
+You need [uv] and curl; for MEGA's links, megatools, built as the image builds it: `sh docker/megatools.sh ~/megatools`, then `~/megatools/usr/bin` in your `PATH` (its tests are skipped without it).
 
 ```sh
 uv sync
@@ -208,7 +210,7 @@ uv run ruff check . && uv run ruff format --check .
 uv run --with playwright python scripts/screenshots.py   # regenerate the screenshots (uses Google Chrome)
 ```
 
-**Integration tests.** These run the real yt-dlp, gallery-dl and curl against a local file server, through a local SOCKS5 proxy. The test host name can only be resolved by the proxy, so a download only succeeds when a tool genuinely uses it.
+**Integration tests.** These run the real yt-dlp, gallery-dl, megatools and curl against a local file server (megatools: a stand-in for MEGA, encrypting files as MEGA does), through a local SOCKS5 proxy. The test host name can only be resolved by the proxy, so a download only succeeds when a tool genuinely uses it.
 
 **Releasing.** Set the version in `pyproject.toml` (then run `uv lock`), commit, and push an annotated tag, e.g. `git tag -a v1.1 -m "What changed" && git push origin v1.1`. CI publishes the `1.1` and `latest` images, and a GitHub release with the tag's message as its notes.
 
@@ -223,6 +225,7 @@ The design is described in [docs/PLAN.md](docs/PLAN.md); progress and ideas are 
 [curl]: https://curl.se
 [gallery-dl]: https://github.com/mikf/gallery-dl
 [GeoJS]: https://www.geojs.io
+[megatools]: https://xff.cz/megatools/
 [padhihomelab/alpine-base]: https://github.com/padhi-homelab/docker_alpine-base
 [uv]: https://docs.astral.sh/uv/
 [yt-dlp]: https://github.com/yt-dlp/yt-dlp

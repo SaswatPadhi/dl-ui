@@ -502,8 +502,9 @@ class _ConnectHandler(socketserver.StreamRequestHandler):
             path = target.path + (f"?{target.query}" if target.query else "")
             lines = [f"{head[0]} {path} HTTP/1.0"]
             lines += [f"{k}: {v}" for k, v in headers.items() if not k.startswith("proxy-")]
+            body = self.rfile.read(int(headers.get("content-length") or 0))  # (a POST's)
             with upstream:
-                upstream.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
+                upstream.sendall(("\r\n".join(lines) + "\r\n\r\n").encode() + body)
                 _pipe(upstream, self.request)
             return
         self.wfile.write(b"HTTP/1.1 200 Connection established\r\n\r\n")

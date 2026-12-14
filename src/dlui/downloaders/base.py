@@ -179,6 +179,7 @@ class Downloader:
     one_file = False
     # Files a lookup (details_command) gets at once: other jobs' take turns between them.
     details_chunk = 50
+    version_args: tuple[str, ...] = ("--version",)  # what makes it print its version
 
     def validate(self, raw: dict[str, Any] | None) -> dict[str, Any]:
         """Complete, checked options for this tool (see ``validate_options``)."""
@@ -357,7 +358,7 @@ class Downloader:
         try:
             proc = await asyncio.create_subprocess_exec(
                 find_binary(self.binary),
-                "--version",
+                *self.version_args,
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,

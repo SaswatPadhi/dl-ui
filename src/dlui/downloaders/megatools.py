@@ -1,0 +1,375 @@
+"""megatools: files and folders shared on MEGA (they come encrypted; megatools decrypts them
+as it downloads, and checks them)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import shlex
+import sys
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Any
+
+from dlui.downloaders.base import Downloader, Folders, Item, JobState, RunContext, find_binary
+from dlui.downloaders.megatools_run import link_kind, parse_list, size_of
+from dlui.options import OptionSpec
+from dlui.rates import parse_rate
+
+# Runs megatools for dl-ui (see there), with the standard library only: isolated (-I).
+_RUN = Path(__file__).with_name("megatools_run.py")
+FOLDER = "mega"  # in the downloads folder: a folder link's top folder, or a file link's file
+_DONE = "done.jsonl"  # in the job's folder: the files saved (or there already), a JSON line each
+_NOTE = "[dlui] "  # its own lines
+# "name: 12.34% - 1.0 MiB (1048576 bytes) of 8.0 MiB (512.0 KiB/s)", first "name: 0.00% -
+# 0 bytes of 8.0 MiB", last "name: 100.00% - done 8.0 MiB (avg. 512.0 KiB/s)": of what the run
+# gets of the file (of a file carried on: the rest of it). Sizes in GLib's format, about.
+_PROGRESS = re.compile(
+    r"^(?P<name>.+?): \d{1,3}\.\d\d% - (?:done (?P<all>.+?) \(avg\. .+\)"
+    r"|(?P<got>.+?) of (?P<total>.+?)(?: \((?P<rate>[^()]+)/s\))?)$"
+)
+_EXACT = re.compile(r"(?:^|\()(\d+) bytes?\)?$")  # "512 bytes", "1.0 MiB (1048576 bytes)"
+# megatools tries a part of a file again by itself, sooner or later (for hours)
+_AGAIN = re.compile(r"^WARNING: chunk download failed \((?P<why>.*)\), re-trying after (?P<s>\d+)")
+# MEGA's answers that a file (or folder) is no longer there: why, as the listing says
+_GONE = {"ENOENT": "Removed", "EBLOCKED": "Taken down"}
+_ANSWER = re.compile(r"Server returned error (E[A-Z]+)\b")
+# What MEGA's answers mean, said along with them
+_MEANS = {
+    "ENOENT": "not on MEGA: removed, or the link is wrong",
+    "EBLOCKED": "taken down by MEGA",
+    "EOVERQUOTA": "over MEGA's transfer quota",
+    "ETEMPUNAVAIL": "MEGA can't send it just now",
+    "EKEY": "the link's key is wrong",
+}
+_VIDEOS = frozenset("mp4 m4v mov webm mkv ogv flv avi wmv".split())  # (gallery-dl's)
+
+
+class Megatools(Downloader):
+    id = "megatools"
+    name = "megatools"
+    binary = "megatools"
+    homepage = "https://xff.cz/megatools/"
+    description = "Files and folders shared on MEGA."
+    can_list = True
+    version_args = ("dl", "--version")
+    # Gone (ENOENT, EBLOCKED), or a link that's wrong: no retry fixes those.
+    permanent_errors = re.compile(
+        r"\b(?:ENOENT|EBLOCKED|EKEY|EACCESS|EARGS|EEXPIRED)\b|invalid Mega download link"
+        r"|wrong key in the link|Node not found|: Invalid key$"
+    )
+    options = (
+        OptionSpec(
+            "rate_limit",
+            "Max speed",
+            "text",
+            "",
+            advanced=True,
+            placeholder="e.g. 5M",
+            pattern=r"\d+(\.\d+)?[KMGkmg]?",
+        ),
+    )
+
+    def score(self, url: str) -> int:
+        return 100 if link_kind(url) else 0
+
+    def parse_version(self, first_line: str) -> str:
+        parts = first_line.split()  # "megatools 1.12.3 - command line tools for Mega.nz"
+        return parts[1] if len(parts) > 1 else first_line
+
+    def _megatools(self, options: dict[str, Any], ctx: RunContext) -> list[str]:
+        """megatools dl, with the options it always has."""
+        argv = [find_binary(self.binary), "dl"]
+        user_config = ctx.config_dir / "megatools" / "megarc"
+        if user_config.is_file():
+            argv += ["--config", str(user_config)]
+        else:
+            argv.append("--ignore-config-file")
+        # Its input is the files' numbers: it never asks for a password (a login in the
+        # config file without one goes without).
+        argv.append("--no-ask-password")
+        # The profile's proxy, whatever the config file says; Direct: none ("none" leaves it
+        # to the environment's, which has none then).
+        argv += ["--proxy", ctx.proxy.url if ctx.proxy else "none"]
+        if limit := parse_rate(options.get("rate_limit") or None):
+            argv += ["--limit-speed", str(max(1, round(limit / 1024)))]  # KiB/s
+        return argv
+
+    def _run(self, options: dict[str, Any], ctx: RunContext, spec: dict[str, Any]) -> list[str]:
+        """megatools_run, to do what ``spec`` says (written to the job's folder)."""
+        path = ctx.job_dir / f"megatools-{spec['mode']}.json"
+        path.write_text(json.dumps(spec), "utf-8")
+        python = sys.executable or "python3"
+        return [python, "-I", str(_RUN), str(path), *self._megatools(options, ctx)]
+
+    def build_command(self, url: str, options: dict[str, Any], ctx: RunContext) -> list[str]:
+        folder = ctx.download_dir / FOLDER
+        folder.mkdir(exist_ok=True)  # (not the downloads folder: a volume, maybe not mounted)
+        keys = None if ctx.selection is None else [item.key for item in ctx.selection]
+        done = str(ctx.job_dir / _DONE)
+        spec = {"mode": "get", "link": url, "path": str(folder), "keys": keys, "done": done}
+        return self._run(options, ctx, spec)
+
+    async def list_items(
+        self,
+        url: str,
+        options: dict[str, Any],
+        ctx: RunContext,
+        run: Callable[..., Awaitable[str]],
+        found: Callable[[list[Item]], Awaitable[None]] | None = None,
+    ) -> list[Item]:
+        """The link's files, at once: a folder's with their sizes, about (as MEGA's own apps
+        show them), a file link's without."""
+        spec = {"mode": "list", "link": url, "path": str(ctx.job_dir)}
+        files = []
+        for line in (await run(self._run(options, ctx, spec))).splitlines():
+            try:
+                info = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(info, dict) and info.get("key") and info.get("path"):
+                files.append(info)
+        return await asyncio.to_thread(_items, files, ctx.download_dir / FOLDER)
+
+    async def find_title(
+        self,
+        url: str,
+        options: dict[str, Any],
+        ctx: RunContext,
+        run: Callable[[list[str]], Awaitable[str]],
+    ) -> str | None:
+        """The folder's name, or the file's."""
+        for entry in parse_list(await run([*self._megatools(options, ctx), "--list", url])):
+            return entry.path.split("/", 1)[0]
+        return None
+
+    def listing_title(self, items: list[Item], ctx: RunContext) -> str | None:
+        path = (items[0].data or {}).get("path") if items else None
+        return path.split("/", 1)[0] if path else None
+
+    def done_keys(self, ctx: RunContext) -> set[str]:
+        return set(_record(ctx))
+
+    def downloaded_items(self, ctx: RunContext) -> list[Item] | None:
+        """Those its record has, still there, as big as they are, named as a listing has them."""
+        record, folder = _record(ctx), ctx.download_dir / FOLDER
+        folders = Folders(str(folder / path) for path in record.values())
+        there = {key: path for key, path in record.items() if folders.is_file(str(folder / path))}
+        if not there:
+            return None
+        names = _names(list(there.values()))
+        items = []
+        for key, path in there.items():
+            if (size := _size_on_disk(folder / path)) is not None:
+                data = {"path": path, "local": True}
+                items.append(Item(key, names[path], size=size, done=True, data=data))
+        return items or None
+
+    def paths(self, ctx: RunContext, items: list[Item]) -> dict[str, str]:
+        """Where its record says (a file of the same name as another is numbered as megatools
+        numbered it), else where the listing says it would be, if it can say."""
+        record, folder = _record(ctx), ctx.download_dir / FOLDER
+        wanted = {}
+        for item in items:
+            data = item.data or {}
+            path = record.get(item.key) or (data.get("path") if data.get("local") else None)
+            if path:
+                wanted[item.key] = str(folder / path)
+        folders = Folders(wanted.values())
+        return {key: path for key, path in wanted.items() if folders.is_file(path)}
+
+    def previews(self, item: Item) -> bool:
+        """Of a video, once it's downloaded (cut from the file: MEGA's are encrypted)."""
+        return item.done and os.path.splitext(item.name)[1][1:].lower() in _VIDEOS
+
+    def parse_line(
+        self, line: str, stream: str, state: JobState, ctx: RunContext
+    ) -> bool | str | None:
+        if line.startswith(_NOTE):
+            try:
+                note = json.loads(line[len(_NOTE) :])
+            except ValueError:
+                return None
+            return self._note(note, state, ctx) if isinstance(note, dict) else None
+        if match := _PROGRESS.match(line):
+            self._progress(match, state)
+            return True
+        if match := _AGAIN.match(line):  # it tries again by itself, a while later
+            why = match["why"]
+            over = "509" in why or "quota" in why
+            what = "over MEGA's transfer quota" if over else "the download broke off"
+            state.update(stage=f"{what}: trying again in {match['s']} s")
+            return None
+        if line.startswith("ERROR: "):
+            state.add_error(_explained(line.removeprefix("ERROR: ")))
+            return None
+        if line.startswith("WARNING: Nothing was selected"):
+            return True  # (all chosen files are gone)
+        return None
+
+    def _note(self, note: dict[str, Any], state: JobState, ctx: RunContext) -> bool | str:
+        """One of megatools_run's own lines."""
+        folder = ctx.download_dir / FOLDER
+        if "run" in note:
+            return f"$ {shlex.join(note['run'])}"
+        if "files" in note:
+            state.notes["files"] = note["files"]
+            return True
+        if "file" in note:  # it starts on a file
+            key, path = note["file"], note.get("path")
+            name = os.path.basename(path) if path else _name_of(key, ctx)
+            state.notes |= {"had": note.get("had") or 0, "got": -1}
+            state.update(downloading=[key], current=name, file_bytes=note.get("had") or 0)
+            state.update(file_size=_size_of(key, ctx), stage="downloading")
+            if state.title is None:
+                state.set_title(path.split("/", 1)[0] if path else name)
+            self._how_far(state)
+            return True
+        if "gone" in note:  # chosen, but no longer in the folder
+            key = note["gone"]
+            state.failed += 1
+            self.note_gone(state, ctx, key, "Removed")
+            self._how_far(state)
+            return f"[megatools] {_name_of(key, ctx) or key}: no longer in the folder"
+        if "failed" in note:  # (megatools' error follows)
+            state.failed += 1
+            answer = _ANSWER.search(note.get("why") or "")
+            if answer and answer[1] in _GONE:
+                self.note_gone(state, ctx, note["failed"], _GONE[answer[1]])
+            state.update(downloading=[], file_bytes=None, file_size=None)
+            state.notes |= {"had": 0, "got": -1}
+            self._how_far(state)
+            return True
+        key = note.get("done") or note.get("present")
+        if not key or not note.get("path"):
+            return True
+        path = str(folder / note["path"])
+        state.add_file(path)
+        if state.title is None:  # (a file link's, which no line named before)
+            state.set_title(note["path"].split("/", 1)[0])
+        if "present" in note:
+            state.update(files_skipped=state.stats.get("files_skipped", 0) + 1)
+            text = f"[megatools] {note['path']} is there already"
+        else:
+            try:
+                size = os.path.getsize(path)
+            except OSError:
+                size = 0
+            state.notes["saved"] = state.notes.get("saved", 0) + size
+            state.update(files_done=state.stats.get("files_done", 0) + 1)
+            text = f"[megatools] saved {path}"
+        state.update(downloading=[], file_bytes=None, file_size=None)
+        state.notes |= {"had": 0, "got": -1}
+        self._how_far(state)
+        return text
+
+    def _progress(self, match: re.Match[str], state: JobState) -> None:
+        """How far it is with the file it's on (of all of it: what a run before got, too)."""
+        had = state.notes.get("had", 0)
+        if match["all"] is not None:  # done
+            total = size_of(match["all"])
+            got = total
+        else:
+            exact = _EXACT.search(match["got"])
+            got = int(exact[1]) if exact else size_of(match["got"])
+            total = size_of(match["total"])
+        if got is None:
+            return
+        if state.stats.get("current") is None:  # a file link's file: named as it comes
+            state.update(current=match["name"])
+            if state.title is None:
+                state.set_title(match["name"])
+        if total is not None:
+            state.update(file_size=had + total)
+        state.update(file_bytes=had + got)
+        if got > state.notes.get("got", -1):  # (not each time it tries again)
+            state.update(stage="downloading")
+        state.notes["got"] = got
+        if match["rate"] is not None and (speed := size_of(match["rate"])) is not None:
+            state.update(speed=speed)
+        self._how_far(state)
+
+    @staticmethod
+    def _how_far(state: JobState) -> None:
+        """How far the run is with its files, and its bytes so far (a listed job's: the queue
+        says, by its listing)."""
+        stats = state.stats
+        on = bool(stats.get("downloading"))  # a file, not saved yet
+        size, got = stats.get("file_size"), stats.get("file_bytes") if on else None
+        state.update(bytes_done=state.notes.get("saved", 0) + (got or 0))
+        if not (files := state.notes.get("files")):
+            return
+        handled = stats.get("files_done", 0) + stats.get("files_skipped", 0) + state.failed
+        part = min(got / size, 1) if size and got is not None else 0
+        state.set_progress(100 * min(handled + part, files) / files)
+        speed = stats.get("speed")
+        if files == 1 and size and got is not None and speed:  # (a listed job's: the queue's)
+            state.update(eta=round(max(size - got, 0) / speed))
+
+
+def _items(files: list[dict[str, Any]], folder: Path) -> list[Item]:
+    """The listed files (those already in the downloads folder, as such), named from the
+    folder they all share."""
+    names = _names([info["path"] for info in files])
+    there = Folders(str(folder / info["path"]) for info in files if info.get("local"))
+    items = []
+    for info in files:
+        path, local = info["path"], bool(info.get("local"))
+        there_now = local and there.is_file(str(folder / path))
+        on_disk = _size_on_disk(folder / path) if there_now else None
+        size = info.get("size") if on_disk is None else on_disk  # (as big as it is, if there)
+        data = {"path": path, "local": local}
+        items.append(Item(info["key"], names[path], size=size, done=on_disk is not None, data=data))
+    return items
+
+
+def _size_on_disk(path: Path) -> int | None:
+    try:
+        return os.path.getsize(path)
+    except OSError:  # (deleted meanwhile)
+        return None
+
+
+def _names(paths: list[str]) -> dict[str, str]:
+    """The files' names, from the folder they all share: "photos/1.jpg" of "Trip/photos/1.jpg",
+    "1.jpg" of all of them in "Trip/photos"."""
+    folders = [os.path.dirname(path) for path in paths]
+    common = os.path.commonpath(folders) if folders and all(folders) else ""
+    start = len(common) + 1 if common else 0
+    return {path: path[start:] or path for path in paths}
+
+
+def _record(ctx: RunContext) -> dict[str, str]:
+    """The job's record of its files saved (or there already): where each is, from the
+    downloads' "mega" folder, by key; in the order they came."""
+    path = ctx.job_dir / _DONE
+    found: dict[str, str] = {}
+    lines = path.read_text("utf-8", "surrogateescape").splitlines() if path.is_file() else []
+    for line in lines:
+        try:
+            entry = json.loads(line)
+            found[entry["key"]] = entry["path"]
+        except (ValueError, KeyError, TypeError):
+            continue
+    return found
+
+
+def _name_of(key: str, ctx: RunContext) -> str | None:
+    """A chosen file's name, as listed."""
+    return next((item.name for item in ctx.selection or () if item.key == key), None)
+
+
+def _size_of(key: str, ctx: RunContext) -> int | None:
+    return next((item.size for item in ctx.selection or () if item.key == key), None)
+
+
+def _explained(message: str) -> str:
+    """megatools' error, with what MEGA's answer in it means."""
+    answer = _ANSWER.search(message)
+    if answer and answer[1] in _MEANS:
+        return f"{message} ({_MEANS[answer[1]]})"
+    if "509" in message:  # (its storage servers')
+        return f"{message} ({_MEANS['EOVERQUOTA']})"
+    return message

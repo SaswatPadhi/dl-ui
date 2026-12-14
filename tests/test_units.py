@@ -7,6 +7,7 @@ import contextlib
 import json
 import os
 import re
+import shlex
 import socket
 import subprocess
 from collections import Counter
@@ -21,9 +22,19 @@ from dlui import previews, queue, thumbs
 from dlui.agents import user_agent
 from dlui.config import Settings
 from dlui.db import Database
-from dlui.downloaders import Item, Media, RunContext, default_registry, gallerydl, ytdlp
+from dlui.downloaders import Item, Media, RunContext, default_registry, gallerydl, megatools, ytdlp
 from dlui.downloaders.base import JobState, fetch_args, fit_name, limit_rate, url_basename
 from dlui.downloaders.matchers import site_label
+from dlui.downloaders.megatools_run import (
+    agree,
+    certain,
+    handling_order,
+    link_kind,
+    numbers,
+    parse_list,
+    parse_tree,
+    size_of,
+)
 from dlui.ffmpeg import around
 from dlui.options import OptionError, OptionSpec, validate_options
 from dlui.proxies import (
@@ -44,6 +55,10 @@ from tests.support.servers import video
 
 REG = default_registry()
 YT, GDL, CURL = REG.get("ytdlp"), REG.get("gallerydl"), REG.get("curl")
+MEGA = REG.get("megatools")
+# MEGA's links: a file's (its key: 43 characters), a folder's (22), one of a folder's files
+MEGA_FILE = "https://mega.nz/file/AbCdEfGh#0123456789abcdefghijklmnopqrstuvwxyzABCDEFG"
+MEGA_FOLDER = "https://mega.nz/folder/hhhhhhhz#ms1HLf-D_9R3CoIFHwPJ3g"
 SOCKS = ProxyProfile("home", "Home", "socks5h://user:p%40ss@host.docker.internal:1080")
 HTTP = ProxyProfile("corp", "Corp", "http://proxy.lan:3128")
 
@@ -577,6 +592,12 @@ def test_curl_shows_no_error_page_as_the_file(tmp_path):
     assert (state.stats["stage"], state.stats["bytes_total"]) == ("downloading", 1000)
 
 
+def _tool(argv: list[str]) -> str:
+    """The tool a command runs (megatools, also as megatools_run runs it)."""
+    names = [Path(arg).name for arg in argv[:5]]
+    return "megatools" if "megatools" in names else names[0]
+
+
 # Every command a tool runs for a job: its listing, title lookup and size lookup too.
 async def _commands(tool, url: str, c: RunContext) -> list[list[str]]:
     seen: list[list[str]] = []
@@ -599,20 +620,27 @@ async def _commands(tool, url: str, c: RunContext) -> list[list[str]]:
 def test_every_command_goes_only_through_its_profile(tmp_path, proxy):
     c = ctx(tmp_path, proxy)
     c.ffmpeg = tmp_path / "ffmpeg"  # dl-ui's (dlui.ffmpeg)
-    for name in ("curl/curlrc", "yt-dlp/config", "gallery-dl/config.json"):  # config files
+    configs = ("curl/curlrc", "yt-dlp/config", "gallery-dl/config.json", "megatools/megarc")
+    for name in configs:
         (c.config_dir / name).parent.mkdir(parents=True, exist_ok=True)
         (c.config_dir / name).write_text("{}" if name.endswith("json") else "")
     url = proxy.url if proxy else None
     commands = [*asyncio.run(_commands(YT, "https://vimeo.com/1", c))]
     commands += asyncio.run(_commands(GDL, "https://x.com/u", c))
     commands += asyncio.run(_commands(CURL, "https://ex.com/a.zip", c))
+    commands += asyncio.run(_commands(MEGA, MEGA_FOLDER, c))
+    commands += asyncio.run(_commands(MEGA, MEGA_FILE, c))
     commands.append(fetch_args(c))  # pictures
-    tools = Counter(Path(argv[0]).name for argv in commands)
+    tools = Counter(_tool(argv) for argv in commands)
     assert tools["yt-dlp"] >= 3 and tools["gallery-dl"] >= 3 and tools["curl"] >= 3, tools
+    assert tools["megatools"] >= 6, tools  # (its listing and downloads by megatools_run)
     for argv in commands:
-        tool = Path(argv[0]).name
+        tool = _tool(argv)
         native = proxy is SOCKS  # FFmpeg can't go through it
-        if tool == "yt-dlp":
+        if tool == "megatools":  # the profile's proxy, whatever its config file says
+            assert argv.count("--proxy") == 1 and flag(argv, "--proxy") == (url or "none")
+            assert {"--config", "--no-ask-password"} <= set(argv)
+        elif tool == "yt-dlp":
             assert (flag(argv, "--proxy"), flag(argv, "--geo-verification-proxy")) == (
                 url or "",
             ) * 2
@@ -1621,6 +1649,14 @@ def test_curl_finds_whether_the_server_can_resume(tmp_path, headers, ranges):
         ("https://i.imgur.com/abc.jpg", "curl"),
         ("https://example.com/some/page", "ytdlp"),
         ("https://example.com/podcast/feed.xml", "ytdlp"),  # its episodes, not the feed
+        (MEGA_FILE, "megatools"),
+        (MEGA_FOLDER, "megatools"),
+        (f"{MEGA_FOLDER}/file/hhhhhhhn", "megatools"),  # a folder's file
+        ("https://mega.co.nz/#!AbCdEfGh!0123456789abcdefghijklmnopqrstuvwxyzABCDEFG", "megatools"),
+        ("https://www.mega.nz/#F!hhhhhhhz!ms1HLf-D_9R3CoIFHwPJ3g!hhhhhhhn", "megatools"),
+        ("https://mega.app/folder/hhhhhhhz?ref=x#ms1HLf-D_9R3CoIFHwPJ3g", "megatools"),
+        ("https://mega.nz/?_escaped_fragment_=F!hhhhhhhz!ms1HLf-D_9R3CoIFHwPJ3g", "megatools"),
+        ("https://mega.nz/folder/hhhhhhhz%23ms1HLf-D_9R3CoIFHwPJ3g", "megatools"),  # (%23: #)
     ],
 )
 def test_auto_resolution(url, tool):
@@ -1646,6 +1682,9 @@ def test_site_labels():
     assert site_label("https://cdimage.debian.org/debian-cd/current/a.iso") == "debian.org"
     assert site_label("https://download.example.co.uk/a.zip") == "example.co.uk"
     assert site_label("http://127.0.0.1:8080/a.zip") == "127.0.0.1"
+    # Sites the tools have no name for: MEGA (megatools')
+    assert site_label(MEGA_FILE) == site_label("https://mega.co.nz/#!x!y") == "MEGA"
+    assert site_label("https://www.mega.app/folder/x#y") == "MEGA"
 
 
 def test_quick_titles(tmp_path):
@@ -1716,6 +1755,36 @@ def test_listing_titles(tmp_path):
         (CURL, "The requested URL returned error: 410", True),
         (CURL, "The requested URL returned error: 502", False),
         (CURL, "Could not resolve host: x.invalid", False),
+        (
+            MEGA,
+            "Can't list 'https://mega.nz/folder/x#y': API call 'f' failed: Server "
+            "returned error ENOENT (not on MEGA: removed, or the link is wrong)",
+            True,
+        ),
+        (
+            MEGA,
+            "Download failed for /a/b.jpg: API call 'g' failed: Server returned error "
+            "EBLOCKED (taken down by MEGA)",
+            True,
+        ),
+        (MEGA, "Download failed for '<link>': Invalid key", True),
+        (MEGA, "Can't list '<link>': Node not found: hhhhhhhn", True),
+        (MEGA, "Nothing in the folder '<link>' could be read (wrong key in the link?)", True),
+        (MEGA, "Skipping invalid Mega download link: https://mega.nz/x", True),
+        (
+            MEGA,
+            "Download failed for /a/b.jpg: Data download failed: Server returned 509 "
+            "(over quota) (over MEGA's transfer quota)",
+            False,
+        ),
+        (MEGA, "Can't list '<link>': API call 'f' failed: Server returned error EAGAIN", False),
+        (MEGA, "Download failed for /a/b.jpg: MAC mismatch", False),
+        (
+            MEGA,
+            "Can't list '<link>': API call 'f' failed: HTTP POST failed: CURL error: "
+            "Couldn't connect to server",
+            False,
+        ),
     ],
 )
 def test_permanent_errors(downloader, error, permanent):
@@ -1814,3 +1883,224 @@ def test_gallerydl_paths_found_by_listing(tmp_path):
         "site/user/1": str(tmp_path / "site" / "user" / "1.jpg"),
         "site/user/2": str(tmp_path / "site" / "user" / "2.png"),
     }
+
+
+# --- megatools ---------------------------------------------------------------------------------
+
+
+def _note(**what) -> str:
+    """A line of megatools_run's own."""
+    return f"[dlui] {json.dumps(what)}"
+
+
+def test_megatools_command(tmp_path):
+    """megatools, by megatools_run, which answers its tree of a folder's files with those
+    chosen; through the job's profile whatever its config file says, never asking."""
+    c = ctx(tmp_path, SOCKS, url=MEGA_FOLDER)
+    argv = MEGA.build_command(
+        MEGA_FOLDER, validate_options(MEGA.options, {"rate_limit": "409.6K"}), c
+    )
+    assert argv[1:3] == ["-I", str(Path(megatools.__file__).with_name("megatools_run.py"))]
+    assert json.loads(Path(argv[3]).read_text()) == {
+        "mode": "get",
+        "link": MEGA_FOLDER,
+        "path": str(c.download_dir / "mega"),  # (made)
+        "keys": None,  # all of them
+        "done": str(c.job_dir / "done.jsonl"),
+    }
+    assert (c.download_dir / "mega").is_dir() and argv[5] == "dl"
+    assert {"--ignore-config-file", "--no-ask-password"} <= set(argv)
+    assert flag(argv, "--proxy") == SOCKS.url
+    assert flag(argv, "--limit-speed") == "410"  # KiB/s
+    # The files chosen, by their keys; Direct: no proxy ("none": the environment has none)
+    rc = c.config_dir / "megatools" / "megarc"
+    rc.parent.mkdir(parents=True)
+    rc.write_text("[Network]\nProxy = socks5h://elsewhere:1080\n")
+    chosen = replace(c, proxy=None, selection=[Item("hhhhhhhn", "a.txt"), Item("hhhhhhhx", "b")])
+    argv = MEGA.build_command(MEGA_FOLDER, validate_options(MEGA.options, {}), chosen)
+    assert json.loads(Path(argv[3]).read_text())["keys"] == ["hhhhhhhn", "hhhhhhhx"]
+    assert flag(argv, "--config") == str(rc) and "--ignore-config-file" not in argv
+    assert flag(argv, "--proxy") == "none" and "--limit-speed" not in argv
+    assert MEGA.parse_version("megatools 1.12.3 - command line tools for Mega.nz") == "1.12.3"
+    assert MEGA.version_args == ("dl", "--version")  # (megatools --version: its usage)
+
+
+def test_megatools_reads_its_output():
+    """megatools_run's readers of megatools' listing and tree: the tree's numbers are the
+    listing's when they agree, file by file (by name: its levels can be wrong)."""
+    links = "https://mega.nz/folder/hhhhhhhz#ms1HLf-D_9R3CoIFHwPJ3g"
+    listed = parse_list(
+        f"{links} Trip/\n"
+        f"{links}/file/aaaaaaaa Trip/a (1).txt\n"
+        f"{links}/file/bbbbbbbb Trip/dup.txt\n"
+        f"{links}/file/cccccccc Trip/dup.txt\n"
+        f"{links}/folder/dddddddd Trip/x (1 byte)/\n"
+        f"{links}/file/eeeeeeee Trip/x (1 byte)/b.jpg\n"
+        "WARNING: something else\n"
+    )
+    assert [(e.path, e.folder, e.handle) for e in listed] == [
+        ("Trip", True, None),
+        ("Trip/a (1).txt", False, "aaaaaaaa"),
+        ("Trip/dup.txt", False, "bbbbbbbb"),
+        ("Trip/dup.txt", False, "cccccccc"),
+        ("Trip/x (1 byte)", True, "dddddddd"),
+        ("Trip/x (1 byte)/b.jpg", False, "eeeeeeee"),
+    ]
+    tree = parse_tree(
+        [
+            "1. Trip/",
+            "|--2. a (1).txt (6 bytes)",
+            "|--3. dup.txt (4 bytes)",
+            "|--4. dup.txt (1.5\xa0KiB)",
+            "|--5. x (1 byte)/",
+            "   |--6. b.jpg (8.0\xa0MiB)",
+            "Enter numbers of files or folders to download separated by spaces (or type 'all' …",
+            "|--7. not.this (1 byte)",
+        ]
+    )
+    assert [(e.path, e.folder, e.size) for e in tree] == [
+        ("Trip", True, None),
+        ("a (1).txt", False, 6),
+        ("dup.txt", False, 4),
+        ("dup.txt", False, 1536),  # (about: as MEGA's apps show sizes)
+        ("x (1 byte)", True, None),
+        ("b.jpg", False, 8 << 20),
+    ]
+    assert agree(listed, tree)
+    assert not agree(listed[:-1], tree)  # a file more, or one other than listed: changed
+    assert not agree(listed, [tree[0], tree[2], tree[1], *tree[3:]])
+    # Two folders of the same name: megatools' tree puts their files a level too high
+    twins = parse_list(
+        f"{links} Top/\n{links}/folder/aaaaaaaa Top/x/\n{links}/folder/bbbbbbbb Top/x/\n"
+        f"{links}/file/cccccccc Top/x/a.jpg\n{links}/file/dddddddd Top/x/b.jpg\n"
+    )
+    tree = parse_tree(
+        ["1. Top/", "|--2. x/", "|--3. x/", "   |--4. a.jpg (1 byte)", "|--5. b.jpg (1 byte)"]
+    )
+    assert agree(twins, tree)
+    # Saved where their paths say: not files of the same name, nor those in folders of one
+    assert certain(listed) == [True, True, False, False, True, True]
+    assert certain(twins) == [True, False, False, False, False]
+    # Files of the same path come the other way round, as megatools handles them
+    assert handling_order(listed, [2, 3, 4, 6]) == [2, 4, 3, 6]
+    assert handling_order(twins, [4, 5]) == [4, 5]  # (paths of their own)
+    assert numbers([1, 2, 3, 5, 7, 8]) == "1-3 5 7-8"
+    assert numbers(list(range(1, 12002))) == "1-4999 5000-9998 9999-12001"  # (5000 at most)
+    assert numbers([]) == ""
+    sizes = ("512 bytes", "1 byte", "1.0\xa0KiB", "2.5 MiB", "1,5 GiB", "3 kB", "about 3")
+    assert [size_of(text) for text in sizes] == [512, 1, 1024, 5 << 19, 3 << 29, 3000, None]
+    assert link_kind(MEGA_FILE) == ("file", "AbCdEfGh")
+    assert link_kind(f"{MEGA_FOLDER}/file/hhhhhhhn") == ("folder", "hhhhhhhz")
+    assert link_kind(MEGA_FILE.replace("/file/", "/embed/")) is None  # (megatools' links only)
+    assert link_kind("https://mega.nz/") is None and link_kind("https://mega.nz.evil.com/x") is None
+
+
+def test_megatools_parsing(tmp_path):
+    c = ctx(tmp_path, url=MEGA_FOLDER)
+    c.selection = [Item("aaaaaaaa", "a.bin", size=3 << 20), Item("bbbbbbbb", "sub/b.txt", size=3)]
+    state = JobState()
+    run = ["megatools", "dl", "--list", MEGA_FOLDER]
+    assert MEGA.parse_line(_note(run=run), "out", state, c) == f"$ {shlex.join(run)}"
+    assert MEGA.parse_line(_note(files=2), "out", state, c) is True
+    # The file it's on, which a run before got a third of
+    assert MEGA.parse_line(_note(file="aaaaaaaa", path="Trip/a.bin", had=1 << 20), "out", state, c)
+    assert state.title == "Trip" and state.stats["downloading"] == ["aaaaaaaa"]
+    assert (state.stats["file_bytes"], state.stats["file_size"]) == (1 << 20, 3 << 20)
+    line = "a.bin: 50.00% - 1.0\xa0MiB (1048576 bytes) of 2.0\xa0MiB (512.0\xa0KiB/s)"  # (its rest)
+    assert MEGA.parse_line(line, "out", state, c) is True
+    assert (state.stats["file_bytes"], state.stats["file_size"]) == (2 << 20, 3 << 20)
+    assert state.stats["speed"] == 512 << 10 and state.progress == pytest.approx(33.3)
+    # It tries again by itself, a while later: the card says so until more comes
+    again = "WARNING: chunk download failed (Server returned 509 (over quota)), re-trying after 64"
+    assert MEGA.parse_line(again, "out", state, c) is None  # (logged)
+    stage = "over MEGA's transfer quota: trying again in 64 s"
+    assert state.stats["stage"] == stage
+    line = "a.bin: 50.00% - 1.0\xa0MiB (1048576 bytes) of 2.0\xa0MiB (0 bytes/s)"
+    MEGA.parse_line(line, "out", state, c)
+    assert state.stats["stage"] == stage
+    MEGA.parse_line("a.bin: 100.00% - done 2.0\xa0MiB (avg. 1.0\xa0MiB/s)", "out", state, c)
+    assert (state.stats["stage"], state.stats["file_bytes"]) == ("downloading", 3 << 20)
+    again = "WARNING: chunk download failed (CURL error: Partial file), re-trying after 2 seconds"
+    MEGA.parse_line(again, "out", state, c)
+    assert state.stats["stage"] == "the download broke off: trying again in 2 s"
+    saved = c.download_dir / "mega" / "Trip" / "a.bin"
+    saved.parent.mkdir(parents=True)
+    saved.write_bytes(b"x" * 100)
+    (c.job_dir / "done.jsonl").write_text('{"key": "aaaaaaaa", "path": "Trip/a.bin"}\n')  # (its)
+    assert MEGA.parse_line(_note(done="aaaaaaaa", path="Trip/a.bin"), "out", state, c) == (
+        f"[megatools] saved {saved}"
+    )
+    assert state.files == [str(saved)] and state.stats["files_done"] == 1
+    assert state.stats["downloading"] == [] and state.progress == 50
+    assert state.stats["bytes_done"] == 100  # (as big as it is)
+    # One taken down: noted so (its error follows), and one no longer in the folder
+    why = "API call 'g' failed: Server returned error EBLOCKED"
+    assert MEGA.parse_line(_note(failed="bbbbbbbb", why=why), "out", state, c) is True
+    error = f"ERROR: Download failed for /Trip/sub/b.txt: {why}"
+    assert MEGA.parse_line(error, "out", state, c) is None
+    assert state.errors[-1] == f"Download failed for /Trip/sub/b.txt: {why} (taken down by MEGA)"
+    assert MEGA.parse_line(_note(gone="cccccccc"), "out", state, c) == (
+        "[megatools] cccccccc: no longer in the folder"
+    )
+    assert MEGA.gone_keys(c) == {"bbbbbbbb": "Taken down", "cccccccc": "Removed"}
+    assert (state.failed, state.progress) == (2, 100)
+    assert MEGA.finish(1, state, c).ok  # only files that are gone failed, and it has others
+    # One there already: skipped
+    assert MEGA.parse_line(_note(present="dddddddd", path="Trip/d.txt"), "out", state, c)
+    assert state.stats["files_skipped"] == 1 and state.files[-1] == str(saved.with_name("d.txt"))
+    assert MEGA.parse_line("WARNING: Nothing was selected", "out", state, c) is True
+
+
+def test_megatools_lists_and_finds_its_files(tmp_path):
+    """A folder's files, named from the folder they share, with their sizes (about, but of
+    those downloaded); those that are in the downloads folder already are downloaded, but
+    for files of the same name as another: megatools numbers them (by age, not listed)."""
+    c = ctx(tmp_path, url=MEGA_FOLDER)
+    listed = [
+        {"key": "aaaaaaaa", "path": "Trip/photos/1.jpg", "size": 49971, "local": True},
+        {"key": "bbbbbbbb", "path": "Trip/photos/2.jpg", "size": 60006, "local": True},
+        {"key": "cccccccc", "path": "Trip/dup.txt", "size": 4, "local": False},
+        {"key": "dddddddd", "path": "Trip/dup.txt", "size": 3, "local": False},
+    ]
+    seen = []
+
+    async def run(argv: list[str], lines=None) -> str:
+        seen.append(argv)
+        return "".join(f"{json.dumps(info)}\n" for info in listed)
+
+    folder = c.download_dir / "mega" / "Trip"
+    (folder / "photos").mkdir(parents=True)
+    (folder / "photos" / "2.jpg").write_bytes(b"x" * 60000)
+    (folder / "dup.txt").write_bytes(b"one")
+    options = validate_options(MEGA.options, {})
+    items = asyncio.run(MEGA.list_items(MEGA_FOLDER, options, c, run))
+    assert [(i.key, i.name, i.size, i.done) for i in items] == [
+        ("aaaaaaaa", "photos/1.jpg", 49971, False),
+        ("bbbbbbbb", "photos/2.jpg", 60000, True),
+        ("cccccccc", "dup.txt", 4, False),
+        ("dddddddd", "dup.txt", 3, False),
+    ]
+    spec = {"mode": "list", "link": MEGA_FOLDER, "path": str(c.job_dir)}
+    assert json.loads(Path(seen[0][3]).read_text()) == spec
+    assert MEGA.listing_title(items, c) == "Trip"
+    assert MEGA.paths(c, items) == {"bbbbbbbb": str(folder / "photos" / "2.jpg")}
+    # Its record of the files it saved: where they are, as big as they are
+    (c.job_dir / "done.jsonl").write_text('{"key": "dddddddd", "path": "Trip/dup (1).txt"}\n')
+    (folder / "dup (1).txt").write_bytes(b"two")
+    assert MEGA.done_keys(c) == {"dddddddd"}
+    assert MEGA.paths(c, items)["dddddddd"] == str(folder / "dup (1).txt")
+    found = MEGA.downloaded_items(c)
+    assert [(i.key, i.name, i.size, i.done) for i in found] == [
+        ("dddddddd", "dup (1).txt", 3, True)
+    ]
+    assert MEGA.listing_title(found, c) == "Trip"
+    (folder / "dup (1).txt").unlink()  # (deleted since)
+    assert MEGA.downloaded_items(c) is None and "dddddddd" not in MEGA.paths(c, items)
+
+    # Its title, looked up quickly: the folder's name, or the file's
+    async def listing(argv: list[str]) -> str:
+        seen.append(argv)
+        return f"{MEGA_FOLDER} Trip/\n{MEGA_FOLDER}/file/aaaaaaaa Trip/a.txt\n"
+
+    assert asyncio.run(MEGA.find_title(MEGA_FOLDER, options, c, listing)) == "Trip"
+    assert seen[-1][-2:] == ["--list", MEGA_FOLDER] and Path(seen[-1][0]).name == "megatools"

@@ -230,7 +230,7 @@ jobs:
           username: ${{ env.DOCKER_HUB_USERNAME }}
           password: ${{ env.DOCKER_HUB_PASSWORD }}
           repository: ${{ env.DOCKER_HUB_IMAGE }}
-          short-description: Self-hosted web UI for yt-dlp, gallery-dl and curl, with proxy profiles
+          short-description: Self-hosted web UI for yt-dlp, gallery-dl, megatools and curl, with proxy profiles
           enable-url-completion: true
 
   release:
