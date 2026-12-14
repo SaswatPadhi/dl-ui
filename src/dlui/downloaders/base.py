@@ -243,6 +243,20 @@ class Downloader:
         """Keys of the items this job has downloaded (or found on disk) so far."""
         return set()
 
+    def downloaded_items(self, ctx: RunContext) -> list[Item] | None:
+        """A job's files as it downloaded them, from its tool's record of them and the disk
+        alone, with nothing fetched: those still there, downloaded, each as big as it is and
+        keyed and named as a listing would have it, in the order they came; then those its
+        site no longer had (``gone_keys``), for a retry to try again. None: this tool can't
+        tell (nor if none are there)."""
+        return None
+
+    def aliases(self, ctx: RunContext) -> dict[str, str]:
+        """Other keys a listing may know downloaded files by, each with the key
+        ``downloaded_items`` gave the file: a video by its link, say, where a listing has no
+        id for it."""
+        return {}
+
     def paths(self, ctx: RunContext, items: list[Item]) -> dict[str, str]:
         """Where downloaded ``items`` are on disk, by key (of those found)."""
         return {}

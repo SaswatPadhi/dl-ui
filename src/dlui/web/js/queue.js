@@ -158,8 +158,9 @@ function actions(job) {
   const unfinished = ACTIVE.has(job.status) || job.status === "paused";
   // A single file's (curl's): once it's saved, to play.
   const tool = state.tools.find((t) => t.id === job.tool);
+  // Files that couldn't be listed: the button says why (but a completed job's come from disk).
   const files = !tool?.can_list || (tool.one_file && !job.files?.length) ? ""
-    : job.listing?.state === "error" ? unlisted(job.listing.error, id)
+    : job.listing?.state === "error" && job.status !== "completed" ? unlisted(job.listing.error, id)
     : button("files", "bi-list-check", tool.one_file ? "Its file" : unfinished ? "Choose files" : "Files: see them, or choose more", id);
   if (ACTIVE.has(job.status)) {
     const pause = button("pause", "bi-pause-fill", "Pause (choose files, resume later)", id);

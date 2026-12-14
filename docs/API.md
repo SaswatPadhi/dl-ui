@@ -105,7 +105,7 @@ A job:
 
 | Endpoint | What it does |
 |---|---|
-| `POST /api/jobs/{id}/list` | list its files (a paused job's are listed by themselves), then look up their sizes; a curl download's is its one file, once it's saved |
+| `POST /api/jobs/{id}/list` | list its files (a paused job's are listed by themselves), then look up their sizes; a completed job's are those it downloaded, from disk, at once (nothing fetched; `/refresh` asks its site); a curl download's is its one file, once it's saved |
 | `POST /api/jobs/{id}/refresh` | list them again, adding new ones (a curl download's: `409`) |
 | `GET /api/jobs/{id}/items` | its files: `idx`, `key`, `name`, `size`, `duration`, `date`, `selected`, `done`, `gone` (why), `new`; `thumb` and `preview` (null: no picture, no clips), `pictured` (its picture there already: a downloaded file's is made from it) and `clips` (those cut already). With `?check=true`, files downloaded but no longer on disk (deleted, or moved) aren't `done` first, nor `selected`, to be chosen again |
 | `PUT /api/jobs/{id}/items` | `{"selected": [0, 2, 5]}`: which to download, by `idx` (a finished job re-opens if that adds files). While its files are being listed, of those found so far; add `"seen": 6`, how many files the choice was made from, and those found after them are chosen if all of those are (as files found later will be) |

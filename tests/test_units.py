@@ -328,6 +328,70 @@ async def test_curl_lists_its_one_file_once_saved(tmp_path):
     assert CURL.paths(context, [item]) == {}  # deleted: not there
 
 
+def test_gallerydl_lists_what_it_downloaded_from_disk(tmp_path):
+    """A finished gallery's files as gallery-dl's record of them and the disk have them, with
+    nothing run: those there, each once, in the order they came, found by their names sans
+    extension (a dot in one too), named from the folder they share and as big as they are; not
+    those deleted since (nor one only begun), and those gone, by their keys. Downloaded videos'
+    clips are cut from them."""
+    c = ctx(tmp_path)
+    assert GDL.downloaded_items(c) is None  # no record: its listing is found
+    folder = c.download_dir / "site" / "Some gallery"
+    (folder / "sub").mkdir(parents=True)
+    (folder / "sub" / "a.png").write_bytes(b"x" * 5)
+    (folder / "b.v2.jpg").write_bytes(b"x" * 3)
+    (folder / "c.mp4.part").write_bytes(b"x")
+    (folder / "d.mp4").write_bytes(b"x" * 7)
+    (folder / "not-its.jpg").write_bytes(b"x")
+    keys = ["sub/a", "b.v2", "sub/a", "c", "deleted", "d"]
+    (c.job_dir / "done.txt").write_text("".join(f"site/Some gallery/{key}\n" for key in keys))
+    GDL.note_gone(JobState(), c, "site/Some gallery/gone", "404 Not Found")
+    items = GDL.downloaded_items(c)
+    assert [(i.key[18:], i.name, i.size, i.done, i.gone) for i in items] == [
+        ("sub/a", "sub/a.png", 5, True, None),
+        ("b.v2", "b.v2.jpg", 3, True, None),
+        ("d", "d.mp4", 7, True, None),
+        ("gone", "gone", None, False, "404 Not Found"),
+    ]
+    assert GDL.paths(c, items[:3]) == {
+        i.key: str(c.download_dir / i.key[:5] / "Some gallery" / i.name) for i in items[:3]
+    }
+    assert GDL.listing_title(items, c) == "Some gallery"
+    assert GDL.previews(items[2]) and not GDL.previews(items[0])  # a video, downloaded
+    assert asyncio.run(GDL.preview_source(items[2], {}, c, run=None)) is None  # (not fetched)
+    assert not GDL.previews(replace(items[2], done=False))  # deleted, with no link to it
+
+
+def test_ytdlp_lists_what_it_downloaded_from_disk(tmp_path):
+    """A finished playlist's videos as yt-dlp's record of them and the disk have them, with
+    nothing run: each once, as it was saved last, keyed by its id (as listings mostly have them;
+    else by their links, which say which they are), named from its file and as big as it is, to
+    download again by its link alone; not those deleted since; those gone, by their ids."""
+    c = ctx(tmp_path)
+    assert YT.downloaded_items(c) is None  # no record: its listing is found
+    folder = c.download_dir / "YouTube" / "Someone"
+    folder.mkdir(parents=True)
+    first, again, odd = folder / "First [aaa].mp4", folder / "First [aaa].mkv", folder / "Odd.m4a"
+    for n, path in enumerate((first, again, odd), 2):
+        path.write_bytes(b"x" * n)
+    page = "https://ex.com/w?v={}".format
+    lines = [("aaa", first), ("bbb", folder / "Deleted [bbb].mp4"), ("ccc", odd), ("aaa", again)]
+    (c.job_dir / "files.tsv").write_text("".join(f"{v}\t{page(v)}\t{f}\n" for v, f in lines))
+    YT.note_gone(JobState(), c, "ddd", "Video unavailable")
+    items = YT.downloaded_items(c)
+    assert [(i.key, i.name, i.size, i.done, i.gone) for i in items] == [
+        ("aaa", "First", 3, True, None),
+        ("ccc", "Odd", 4, True, None),
+        ("ddd", "ddd", None, False, "Video unavailable"),
+    ]
+    assert YT.aliases(c) == {page(v): v for v in ("aaa", "bbb", "ccc")}
+    assert items[0].data == {"_type": "url", "url": page("aaa"), "id": "aaa", "title": "First"}
+    assert YT.paths(c, items[:2]) == {"aaa": str(again), "ccc": str(odd)}
+    c.selection = items[:1]
+    argv = YT.build_command(page("list"), validate_options(YT.options, {}), c)
+    assert argv[-2:] == ["--", page("aaa")]  # (no playlist listed: by its link)
+
+
 def test_curl_writes_only_its_own_file(tmp_path):
     """A job's file is one no other file had when it first ran: another job's, or one
     already there, is never resumed as if it were its own."""

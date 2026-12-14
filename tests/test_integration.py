@@ -529,7 +529,7 @@ def test_a_gallery_with_a_removed_picture(client, settings, file_server):
         items = client.get(f"/api/jobs/{job['id']}/items").json()
         assert [(i["name"], i["done"], i["gone"]) for i in items] == [
             ("1_pic.png", True, None),
-            ("2_pic.png", False, "404 Not Found"),
+            ("2_pic", False, "404 Not Found"),  # (listed from disk: by its key alone)
         ]
 
 
@@ -704,6 +704,81 @@ def test_downloaded_files_play_from_disk(client, settings, file_server, tool):
         part = client.get(f"{items}/{video[0]['idx']}/file", headers={"Range": "bytes=0-9"})
         assert (part.status_code, len(part.content)) == (206, 10)
         assert file_server.requests[sent:] == []
+
+
+@pytest.mark.parametrize("tool", ["gallerydl", "ytdlp"])
+def test_a_completed_download_lists_its_files_from_disk(client, settings, file_server, tool):
+    """A completed download's files are listed from disk, at once: nothing is fetched, nor is
+    its profile needed (deleted since). Those downloaded are as big as they are, and the one the
+    site no longer had is unavailable. Listed from the site again (⟳), they're the same files:
+    none new (a feed's episodes, known by their links), those downloaded named as they were."""
+    config = settings.config_dir / "gallery-dl" / "config.json"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    generic = {"enabled": True, "filename": "{num}_{filename}.{extension}"}  # (pics alike)
+    config.write_text(json.dumps({"extractor": {"generic": generic}}))
+    with Socks5Proxy(ports={80: file_server.port}) as proxy:
+        page = "gallery.html?video=1&gone=1" if tool == "gallerydl" else "feed.xml?video=1"
+        url, proxy_id = f"http://{FAKE_HOST}/{page}", add_proxy(client, proxy)
+        job = queue(client, url, tool, proxy=proxy_id)
+        done = wait_job(client, job["id"], timeout=60)
+        log = client.get(f"/api/jobs/{job['id']}/log").text
+        assert done["status"] == "completed" and done["listing"] is None, log
+        assert done["stats"].get("files_gone") == (1 if tool == "gallerydl" else None), log
+        assert client.delete(f"/api/proxies/{proxy_id}").status_code == 204
+        sent, items = len(file_server.requests), f"/api/jobs/{job['id']}/items"
+        client.post(f"/api/jobs/{job['id']}/list")
+        listing = wait_listed(client, job["id"])["listing"]
+        assert file_server.requests[sent:] == []
+        gone = 1 if tool == "gallerydl" else 0
+        assert (listing["total"], listing["done"], listing["gone"]) == (3, 3 - gone, gone), listing
+        files = client.get(items).json()
+        downloaded = {f["key"]: f["name"] for f in files if f["done"]}
+        for f in files:
+            if f["done"]:
+                res = client.get(f"{items}/{f['idx']}/file")
+                assert res.status_code == 200 and len(res.content) == f["size"], f
+            else:
+                assert f["gone"], f
+        assert listing["size"] == listing["done_size"] == sum(f["size"] for f in files if f["done"])
+        add_proxy(client, proxy)  # (the same name: its id again)
+        client.post(f"/api/jobs/{job['id']}/refresh")
+        for _ in range(600):
+            again = client.get(f"/api/jobs/{job['id']}").json()["listing"]
+            if again["listed_at"] != listing["listed_at"] and not again.get("refreshing"):
+                break
+            time.sleep(0.05)
+        log = client.get(f"/api/jobs/{job['id']}/log").text
+        keys = [(f["key"], f["name"], f["done"], f["gone"]) for f in client.get(items).json()]
+        assert (again["total"], again["new"]) == (3, 0), f"{keys}"
+        files = client.get(items).json()
+        assert {f["key"]: f["name"] for f in files if f["done"]} == downloaded
+
+
+@pytest.mark.parametrize("tool", ["gallerydl", "ytdlp"])
+def test_a_job_listed_from_disk_retries_its_unavailable_files(client, settings, file_server, tool):
+    """Listed from disk, a completed job has its unavailable file too: a retry tries it again
+    (still gone, it's unavailable again)."""
+    config = settings.config_dir / "gallery-dl" / "config.json"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    generic = {"enabled": True, "filename": "{num}_{filename}.{extension}"}  # (pics alike)
+    config.write_text(json.dumps({"extractor": {"generic": generic}}))
+    with Socks5Proxy(ports={80: file_server.port}) as proxy:
+        page, gone = ("gallery.html?gone=1", "/pics/blue/pic.png")
+        if tool == "ytdlp":
+            page, gone = ("feed.xml?video=1&gone=2", "/videos/ep2.mp4")
+        url, proxy_id = f"http://{FAKE_HOST}/{page}", add_proxy(client, proxy)
+        job = queue(client, url, tool, proxy=proxy_id)
+        assert wait_job(client, job["id"], timeout=60)["status"] == "completed"
+        client.post(f"/api/jobs/{job['id']}/list")
+        listing = wait_listed(client, job["id"])["listing"]
+        assert (listing["total"] - listing["done"], listing["gone"]) == (1, 1), listing
+        sent = len(file_server.requests)
+        assert client.post(f"/api/jobs/{job['id']}/retry").status_code == 200
+        done = wait_job(client, job["id"], timeout=60)
+        log = client.get(f"/api/jobs/{job['id']}/log").text
+        assert done["status"] == "completed", log
+        assert any(path.startswith(gone) for _, path, _ in file_server.requests[sent:]), log
+        assert (done["listing"]["gone"], done["stats"]["files_gone"]) == (1, 1), log
 
 
 def test_a_curl_download_plays_once_saved(client, settings, file_server):

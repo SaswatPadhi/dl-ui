@@ -169,7 +169,7 @@ A download never goes another way than its profile's:
 
 ## Choosing files
 
-**Choose files** (on any job of yt-dlp or gallery-dl, and on a curl download once its file is saved) lists the job's files, all chosen at first, and looks up their sizes, a running job's first. If they can't be listed, the button is grayed out and says why (hover over it, or tap it on a phone), and the job downloads everything. **Add paused** queues links without starting them, and their files are listed right away; **Pause** (⏸ on a job) stops a running download, keeping what it has downloaded so far. **Resume** downloads the chosen files.
+**Choose files** (on any job of yt-dlp or gallery-dl, and on a curl download once its file is saved) lists the job's files, all chosen at first, and looks up their sizes, a running job's first. If they can't be listed, the button is grayed out and says why (hover over it, or tap it on a phone), and the job downloads everything (a completed job's are listed from disk, below). **Add paused** queues links without starting them, and their files are listed right away; **Pause** (⏸ on a job) stops a running download, keeping what it has downloaded so far. **Resume** downloads the chosen files.
 
 <p align="center">
   <img src="docs/screenshots/files-grid.png" alt="Choosing the pictures and videos of a gallery, as a grid" width="496">
@@ -183,6 +183,7 @@ A download never goes another way than its profile's:
 - **While a job runs**, the files it has downloaded are marked as it goes, and the one it is on has a ring of how far it is, where ⚡ would be. Neither can be changed. A new choice applies at once: the tool starts over with it, and an interrupted file resumes. ⚡ (or a double-click) downloads a file next, then the others in their original order.
 - **yt-dlp** lists the videos of a playlist or a channel (all of its tabs) quickly, then extracts each video for its size in the chosen quality: a few seconds per video, in the background.
 - **gallery-dl** lists every file under the name it will be saved as, so same-named files of different posts are told apart. Sizes come from the files' servers, a few a second, and a server that doesn't answer is let be a while before it's asked again.
+- **A completed job's files** are listed from what it downloaded, at once, with nothing fetched (its profile may be gone): as big as they are on disk, and those its site didn't have. The two arrows look for new ones on its site, as for any job.
 - **Downloaded files** are marked and can't be deselected. gallery-dl also recognizes files that are in the downloads folder already. One deleted (or moved away) since is no longer marked as the file picker opens: choose it to download it again. Files that a tool's own post-processing moves (`--exec` in its config) stay marked.
 - **Playing.** A downloaded file, tapped (or Enter on it), plays over the file picker as the browser does it: a video or music in its own player, a picture as big as fits, whatever the browser can play (Chrome plays `.mkv`, say). The others downloaded, as they're shown, come with ←/→, a swipe sideways or the arrows at its sides; ✕, Esc or back close it. A file that's none of these, or that the browser can't play, says so.
 - **Unavailable files**, which the site no longer has, are grayed out with why (*404 Not Found*, *Video unavailable*) and can't be chosen.

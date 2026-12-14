@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -361,6 +362,34 @@ class YtDlp(Downloader):
 
     def done_keys(self, ctx: RunContext) -> set[str]:
         return {key for line in _lines(ctx) for key in line[:2]}
+
+    def downloaded_items(self, ctx: RunContext) -> list[Item] | None:
+        """Those its record has (files.tsv: the last file of each video, if it's there),
+        keyed by their ids, as listings mostly have them (else by their links: ``aliases``),
+        named from their files' names ("<title> [<id>].<ext>"); each can be downloaded again
+        by its link alone. Those gone, by their ids, the only names they have here: a retry
+        tries them again (the whole link)."""
+        lines = _lines(ctx)
+        last = {video: (page, path) for video, page, path in lines}
+        folders, items = Folders(path for *_, path in lines), []
+        for video, (page, path) in last.items():
+            try:
+                size = os.path.getsize(path) if folders.is_file(path) else None
+            except OSError:
+                size = None
+            if size is None:
+                continue
+            stem = os.path.splitext(os.path.basename(path))[0]
+            title = stem.removesuffix(f" [{video[:40]}]") or stem  # (ids cut to 40 bytes)
+            data = {"_type": "url", "url": page, "id": video, "title": title}
+            items.append(Item(video, title, size=size, done=True, data=data))
+        if not items:
+            return None
+        gone = {key: why for key, why in self.gone_keys(ctx).items() if key not in last}
+        return items + [Item(key, key, gone=why) for key, why in gone.items()]
+
+    def aliases(self, ctx: RunContext) -> dict[str, str]:
+        return {page: video for video, page, _ in _lines(ctx) if page != video}
 
     def paths(self, ctx: RunContext, items: list[Item]) -> dict[str, str]:
         keys, found = {item.key for item in items}, {}

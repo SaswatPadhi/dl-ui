@@ -1764,7 +1764,15 @@ class JobManager:
 
             feed = _Feed(look_up)
         try:
-            if not listed:
+            # A completed job's: its files on disk, at once (as big as they are: nothing to
+            # look up). Asking its site again for them is ⟳'s (refresh).
+            disk = None if listed or refresh else await self._list_downloaded(job_id, downloader)
+            if disk:
+                self._in_line.discard(job_id)
+                feed, looked_up = None, True
+                with contextlib.suppress(JobError):  # unless the job was removed meanwhile
+                    await self._set_listing(job_id, disk)
+            elif not listed:
                 what = f"Listing{' again' * refresh} with {downloader.name}"
                 stop = functools.partial(self._stop_listing, job_id, clips=False)
                 with finding(), self._doing(job_id, FILES, what, stop) as task:
@@ -1877,6 +1885,39 @@ class JobManager:
         finally:
             self._prefetching.discard(job_id)
 
+    async def _list_downloaded(self, job_id: str, downloader: Downloader) -> dict[str, Any] | None:
+        """A completed job's files as its tool's record and the disk have them, with nothing
+        fetched (nor its profile needed, which may be gone): those still there, downloaded, as
+        big as they are. Files listed before (a listing cut short) stay as they were. Listed
+        as of when it ended, its link last asked. None if its tool can't tell, or none are
+        there: listed as before, then."""
+        try:
+            job = await self.get_job(job_id)
+            if job.status != COMPLETED:
+                return None
+            ctx = self._on_disk(job)
+            items = await asyncio.to_thread(downloader.downloaded_items, ctx)
+            if not items:
+                return None
+            known = {item.key: item.idx for item in await self.store.list_items(job_id)}
+            fresh = [item for item in items if item.key not in known]
+            await self.store.merge_items(job_id, fresh, True, new=False)
+            done = {item.key: item.size for item in items if item.done}
+            await self.store.mark_done(job_id, set(done))
+            sizes = {known[key]: {"size": size} for key, size in done.items() if key in known}
+            await self.store.update_items(job_id, sizes)
+            await self.store.mark_gone(job_id, {item.key: item.gone for item in items if item.gone})
+            if not job.title and (title := downloader.listing_title(items, ctx)):
+                await self.store.set_title(job_id, title)
+        except JobError:  # (removed meanwhile)
+            return None
+        except Exception:  # (listed as before, then)
+            log.exception("job %s: its files couldn't be listed from disk", job_id)
+            return None
+        log.info("job %s: %d files listed from disk", job_id, len(items))
+        listing = {"state": "ready", "listed_at": job.finished_at or now(), "looked_up": True}
+        return listing | await self.store.item_counts(job_id)
+
     async def _list_files(
         self,
         job_id: str,
@@ -1902,9 +1943,15 @@ class JobManager:
             )
             self.bus.publish("job", self.job_api(job))  # its turn: no longer in line
             done, gone = downloader.done_keys(ctx), downloader.gone_keys(ctx)
+            # Files listed from disk, which the site may know by other keys: as they are.
+            aliases = downloader.aliases(ctx)
+            known = {item.key for item in await self.store.list_items(job_id)} if aliases else ()
+            aliases = {key: mine for key, mine in aliases.items() if mine in known}
 
             def mark(items: list[Item]) -> None:
                 for item in items:
+                    if item.key not in known and item.key in aliases:
+                        item.key = aliases[item.key]
                     item.done = item.done or item.key in done
                     item.gone = None if item.done else gone.get(item.key)
 

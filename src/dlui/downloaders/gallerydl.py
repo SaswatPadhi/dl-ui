@@ -272,9 +272,23 @@ class GalleryDl(Downloader):
         return _folder_title(common) or (items[0].name if len(items) == 1 else None)
 
     def done_keys(self, ctx: RunContext) -> set[str]:
-        path = ctx.job_dir / _DONE  # one key a line: names can hold other line breaks
-        lines = path.read_text("utf-8", "replace").split("\n") if path.is_file() else []
-        return set(lines) - {""}
+        return set(_done(ctx))
+
+    def downloaded_items(self, ctx: RunContext) -> list[Item] | None:
+        """Those its record has (done.txt), found by their names sans extension in their
+        folders, a folder listed once; named from the folder they share, as a listing does
+        (those gone, by their keys: their extensions aren't known)."""
+        if not (found := _on_disk(ctx.download_dir, _done(ctx))):
+            return None
+        gone = {key: why for key, why in self.gone_keys(ctx).items() if key not in found}
+        folders = [os.path.dirname(path) for path, _ in found.values()]
+        folders += [os.path.dirname(key) for key in gone]
+        common = os.path.commonpath(folders) if all(folders) else ""
+        start = len(common) + 1 if common else 0
+        done = [
+            Item(key, path[start:], size=size, done=True) for key, (path, size) in found.items()
+        ]
+        return done + [Item(key, key[start:], gone=why) for key, why in gone.items()]
 
     def paths(self, ctx: RunContext, items: list[Item]) -> dict[str, str]:
         # (its name has the extension)
@@ -292,7 +306,7 @@ class GalleryDl(Downloader):
 
     def previews(self, item: Item) -> bool:
         video = os.path.splitext(item.name)[1][1:].lower() in _VIDEOS
-        return video and _web(item.url)
+        return video and (_web(item.url) or item.done)  # (downloaded: cut from the file)
 
     async def preview_source(
         self,
@@ -301,8 +315,10 @@ class GalleryDl(Downloader):
         ctx: RunContext,
         run: Callable[[list[str]], Awaitable[str]],
     ) -> Media | None:
-        """The file itself, at its listed URL."""
-        return Media(item.url, duration=item.duration) if self.previews(item) else None
+        """The file itself, at its listed URL (none, of one listed from disk)."""
+        if not (self.previews(item) and _web(item.url)):
+            return None
+        return Media(item.url, duration=item.duration)
 
     def parse_line(
         self, line: str, stream: str, state: JobState, ctx: RunContext
@@ -409,6 +425,34 @@ def _part_file(key: str, ctx: RunContext) -> tuple[str | None, int | None]:
             return f"{ctx.download_dir / key}{os.path.splitext(item.name)[1]}.part", item.size
     found = glob.glob(f"{glob.escape(str(ctx.download_dir / key))}.*.part")
     return (found[0] if found else None), None
+
+
+def _done(ctx: RunContext) -> list[str]:
+    """The keys in the job's record of the files it downloaded or found, in the order they
+    came, each once."""
+    path = ctx.job_dir / _DONE  # one key a line: names can hold other line breaks
+    lines = path.read_text("utf-8", "replace").split("\n") if path.is_file() else []
+    return list(dict.fromkeys(line for line in lines if line))
+
+
+def _on_disk(download_dir: Path, keys: Iterable[str]) -> dict[str, tuple[str, int]]:
+    """The files of ``keys`` in the downloads folder, by key: each one's path there (with
+    its extension, which the key lacks) and its size. Each folder is listed once."""
+    folders: dict[str, dict[str, tuple[str, int]]] = {}
+    found = {}
+    for key in keys:
+        folder, stem = os.path.split(key)
+        if folder not in folders:
+            files = folders[folder] = {}
+            with contextlib.suppress(OSError), os.scandir(download_dir / folder) as entries:
+                for entry in entries:
+                    with contextlib.suppress(OSError):  # (one deleted meanwhile, say)
+                        if entry.is_file() and not entry.name.endswith(".part"):
+                            name = entry.name
+                            files[os.path.splitext(name)[0]] = name, entry.stat().st_size
+        if file := folders[folder].get(stem):
+            found[key] = os.path.join(folder, file[0]), file[1]
+    return found
 
 
 def _literal(keys: Iterable[str]) -> str:
