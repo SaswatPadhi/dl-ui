@@ -251,6 +251,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 
 ### M27 · Rough edges (after 2.0)
 - [x] The player keeps a video's controls on screen, on a phone held sideways too
+- [x] **Retry** is on failed and cancelled jobs, and on completed ones only if their site lacked some files (to try them again)
 
 ## Ideas
 
@@ -348,3 +349,4 @@ Nothing here is committed to yet.
 - **2026-12-13 · Playing, the browser's own.** Downloaded files play in the browser's own players (`<video>`, `<audio>`, `<img>`), over the file picker: no player of dl-ui's own, nor converting; what a browser can't play says so. What a file is comes from the server (a `HEAD` request), from the file on disk, as yt-dlp's names are titles, without an extension. Files are served as they are only if they're pictures, videos or music, sandboxed, so that a downloaded page or SVG can't run as dl-ui. Nothing else for now, as the owner asked: no downloading to the device, no opening in a new tab.
 - **2026-12-13 · curl's one file, once saved.** curl's downloads had no file picker. Its listing is now its one file, once a run has saved it, not before: listed earlier, a download's progress and card would be a listing's (*0 / 1 file*). Retried, its listing goes, to come again once the file is saved anew.
 - **2026-12-13 · Controls on screen.** The player's video took the screen's width, its row growing with it: on a phone held sideways, its controls were below the screen, out of reach. The dialog is pinned to the screen's edges (`inset: 0`, rather than `100dvh`, which some browsers lack), and what plays fits in the room under its bar.
+- **2026-12-13 · Retry where it helps.** Retry was on every finished job, completed ones too, where there's nothing to get again. It's on failed and cancelled jobs, and on completed ones whose site lacked some files: a retry tries those again, as nothing else does.

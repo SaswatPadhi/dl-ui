@@ -84,6 +84,10 @@ function listingText(listing) {
   return parts.filter(Boolean).join(" · ");
 }
 
+/** How many of a job's files its site no longer has, at least: as its listing has them, or as its
+ * last run found them (a feed's episodes, say, which its listing knows by other keys). */
+const unavailable = (job) => Math.max(job.listing?.gone || 0, job.stats?.files_gone || 0);
+
 /** How big the chosen files are: "1.2 GB", "1.2 GB+" while some of theirs aren't known, "1.2 GB+
  * and counting" while they're looked up, or more files found; "finding sizes…" before any is. */
 function sizeText(listing) {
@@ -173,6 +177,8 @@ function actions(job) {
   if (job.status === "paused") {
     return group(button("resume", "bi-play-fill", "Resume", id, "btn-outline-success"), files) + log;
   }
+  // Done, nothing to retry: but files the site didn't have, which a retry tries again.
+  if (job.status === "completed" && !unavailable(job)) return `${files && group(files)}${log}`;
   const toolItems = [{ id: "auto", name: "Auto" }, ...state.tools]
     .map((t) => `<li><button class="dropdown-item" type="button" data-action="retry" data-id="${id}" data-tool="${esc(t.id)}">
         ${esc(t.name)}${t.id === job.tool ? ' <span class="text-body-secondary">(same)</span>' : ""}</button></li>`)
@@ -182,7 +188,7 @@ function actions(job) {
         ${proxyBadge(p)}${p.id === job.proxy ? ' <span class="text-body-secondary">(same)</span>' : ""}</button></li>`)
     .join("");
   return `<div class="btn-group btn-group-sm">
-      ${button("retry", "bi-arrow-clockwise", "Retry", id)}
+      ${button("retry", "bi-arrow-clockwise", job.status === "completed" ? "Retry: try the unavailable files again" : "Retry", id)}
       <button type="button" class="btn btn-outline-secondary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown"
         aria-expanded="false" title="Retry with another tool or proxy"><span class="visually-hidden">Retry with…</span></button>
       <ul class="dropdown-menu dropdown-menu-end small">
