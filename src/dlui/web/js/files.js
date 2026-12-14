@@ -4,12 +4,14 @@
 // each kind can be hidden (downloaded, unavailable, chosen, not chosen, with no picture, with no
 // clips); a running job can get a file next (⚡, where the ring would be). The title copies the
 // job's link. Opened, files deleted from disk since they were downloaded can be chosen again; closed
-// with changes not saved, it asks first. A finished job's new choice downloads at once. A single
-// file's (curl's, once saved) has nothing to choose, order, filter or look for again: those are off.
+// with changes not saved, it asks first. A finished job's new choice downloads at once. A downloaded
+// file, tapped, plays (viewer.js). A single file's (curl's, once saved) has nothing to choose, order,
+// filter or look for again: those are off.
 
 import { ask } from "./ask.js";
 import { on, profile, proxyBadge, state, toolBadge, UNTITLED } from "./state.js";
 import { $, api, bytes, copyLink, day, duration, esc, storage, toast } from "./util.js";
+import { closeViewer, openViewer } from "./viewer.js";
 
 const FINISHED = new Set(["completed", "failed", "cancelled"]);
 const modalEl = $("#files-modal");
@@ -630,11 +632,12 @@ function draw(it) {
     ? '<button type="button" class="btn btn-sm now" data-now title="Download now" aria-label="Download now"><i class="bi bi-lightning-charge-fill"></i></button>'
     : "";
   const cls = it.done ? " done" : now ? " busy" : it.gone ? " gone" : "";
+  const play = it.done ? ' data-play tabindex="0"' : ""; // tapped (or Enter), it plays
   if (view !== "list") {
     const src = picture(it);
     const dots = it.preview && it.clips.length ? dotsOf(it) : "";
     // (for: its checkbox, not the clips' dots before it, though they're buttons too)
-    return `<label class="file-tile${cls}" for="file-${it.idx}" data-idx="${it.idx}"${noPreview(it) ? "" : " data-preview"}
+    return `<label class="file-tile${cls}" for="file-${it.idx}" data-idx="${it.idx}"${play}${noPreview(it) ? "" : " data-preview"}
       title="${esc(it.gone ? `${it.name}: ${it.gone}` : it.name)}">
       <span class="pic">${src
         ? `<img ${loaded.has(src) ? "src" : "data-src"}="${src}" alt="">`
@@ -644,7 +647,7 @@ function draw(it) {
       <span class="meta text-body-secondary text-truncate">${meta(it)}</span>
     </label>`;
   }
-  return `<label class="list-group-item d-flex gap-2 align-items-start file-row${cls}" data-idx="${it.idx}">
+  return `<label class="list-group-item d-flex gap-2 align-items-start file-row${cls}" data-idx="${it.idx}"${play}>
       ${box("mt-1 flex-shrink-0")}
       <span class="min-w-0 flex-grow-1">
         <span class="name-clamp" title="${esc(it.name)}">${esc(it.name)}</span>
@@ -789,6 +792,29 @@ list.addEventListener("change", (ev) => {
   summarize();
   filter(); // e.g. chosen, while chosen files are hidden
 });
+// A downloaded file, tapped (it can't be chosen or not), or Enter or Space on it: it plays, over the
+// picker.
+list.addEventListener("click", (ev) => {
+  const el = ev.target.closest("[data-play]");
+  if (!el || ev.defaultPrevented || ev.target.closest(".clip-dot, [data-now]")) return;
+  ev.preventDefault(); // (its box stays as it is)
+  play(items[el.dataset.idx]);
+});
+list.addEventListener("keydown", (ev) => {
+  if ((ev.key !== "Enter" && ev.key !== " ") || !ev.target.matches("[data-play]")) return;
+  ev.preventDefault();
+  play(items[ev.target.dataset.idx]);
+});
+
+/** Play a downloaded file; the others downloaded, before and after it as shown, come with it. Closed,
+ * the file shown last has the focus here (in view). */
+function play(it) {
+  stopClips();
+  const playable = [...list.querySelectorAll("[data-idx]:not(.d-none)")].map((el) => items[el.dataset.idx]).filter((f) => f?.done);
+  const files = playable.map((f) => ({ idx: f.idx, name: f.name, picture: f.thumb ? picture(f) : null }));
+  openViewer(jobId, files, Math.max(0, playable.indexOf(it)), (last) => list.querySelector(`[data-idx="${last.idx}"]`)?.focus());
+}
+
 list.addEventListener("click", (ev) => {
   if (!ev.target.closest("[data-now]")) return;
   ev.preventDefault();
@@ -950,6 +976,7 @@ modalEl.addEventListener("hide.bs.modal", (ev) => {
   });
 });
 modalEl.addEventListener("hidden.bs.modal", () => {
+  closeViewer(); // (signed out, say)
   stopClips();
   clearTimeout(later);
   later = null;

@@ -247,6 +247,22 @@
     </div>
   </div>
 
+  <!-- Playing a downloaded file, over the file picker: a video or music in the browser's own player, a
+       picture as big as fits; those before and after it, as the picker shows them, with ←/→, a swipe or
+       the arrows at its sides -->
+  <dialog id="viewer" class="viewer" aria-labelledby="viewer-name" data-bs-theme="dark">
+    <div class="viewer-bar">
+      <span class="viewer-at"></span>
+      <span class="viewer-name" id="viewer-name"></span>
+      <button type="button" class="btn-close" aria-label="Close"></button>
+    </div>
+    <div class="viewer-stage" tabindex="-1"></div>
+    <button type="button" class="viewer-go" data-go="-1" title="Previous" aria-label="Previous"><i
+      class="bi bi-chevron-left"></i></button>
+    <button type="button" class="viewer-go" data-go="1" title="Next" aria-label="Next"><i
+      class="bi bi-chevron-right"></i></button>
+  </dialog>
+
   <!-- Settings: proxy profiles, API tokens, tools, theme and signing out -->
   <div class="modal fade" id="settings-modal" tabindex="-1" aria-labelledby="settings-title" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-fullscreen-sm-down modal-dialog-scrollable">

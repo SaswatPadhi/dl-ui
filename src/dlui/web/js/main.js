@@ -8,6 +8,7 @@ import "./queue.js";
 import "./settings.js";
 import { emit, state } from "./state.js";
 import { $, api, storage } from "./util.js";
+import { closeViewer } from "./viewer.js";
 
 let source = null; // the EventSource, while signed in
 let cutOff = null; // live updates lost a moment ago: the banner that says so, soon
@@ -105,6 +106,7 @@ function showLogin(message = "") {
   setConnected(true); // (no banner: it's reachable)
   $("#app-view").classList.add("d-none"); // first: dialogs closing see it's gone (nothing to ask)
   dismissAll();
+  closeViewer();
   document.querySelectorAll(".modal.show").forEach((el) => bootstrap.Modal.getInstance(el)?.hide());
   $("#login-view").classList.remove("d-none");
   $("#login-error").textContent = message; // (its line kept, empty: the card doesn't move)

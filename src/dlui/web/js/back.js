@@ -4,17 +4,18 @@
 // place (Settings' server log and running tasks) has one more, so that back closes one at a time:
 // the window, then the other, as it comes back. Entries are made only as a dialog is tapped open:
 // should dl-ui make one after a back, with no tap since (as Settings comes back, say), Chrome's
-// back button would skip past dl-ui, and leave it. A question (ask.js) has one too when it's tapped
-// open: back answers it, no, and closes nothing else.
+// back button would skip past dl-ui, and leave it. A <dialog> of the page's own (a question, ask.js;
+// the player, viewer.js) has one too when it's tapped open: back closes it (a question's answer: no),
+// and nothing else.
 
 import { $ } from "./util.js";
 
 const dialogs = new Map(); // those open (true) or opening (false)
 const over = new Set(); // windows open in another's place
-const asks = new Set(); // questions open (ask.js)
+const own = new Set(); // <dialog>s of the page's own open (questions, the player)
 let unwinding = false; // a step back of dl-ui's own, after a dialog closed otherwise
 const depth = () => history.state?.dialog || 0; // dl-ui's entries, up to this one
-const needed = () => (dialogs.size ? 1 : 0) + (over.size ? 1 : 0) + (asks.size ? 1 : 0); // for those open
+const needed = () => (dialogs.size ? 1 : 0) + (over.size ? 1 : 0) + (own.size ? 1 : 0); // for those open
 
 /** Back to the entries the dialogs open need (one step of dl-ui's own at a time). */
 function unwind() {
@@ -45,9 +46,9 @@ window.addEventListener("popstate", () => {
     if (dialogs.size && !depth()) history.pushState({ dialog: 1 }, ""); // one opened meanwhile
     return unwind(); // (one closed meanwhile)
   }
-  if (asks.size) { // a question: back answers it, no
-    for (const el of asks) el.close();
-    asks.clear();
+  if (own.size) { // a question (back answers it, no), or the player
+    for (const el of own) el.close();
+    own.clear();
     if (depth() < needed()) history.pushState({ dialog: depth() + 1 }, ""); // (it had none: the dialog under it keeps its own)
     return;
   }
@@ -58,13 +59,13 @@ window.addEventListener("popstate", () => {
   }
 });
 
-/** A question opens: an entry of its own if it was tapped open (else back would leave dl-ui); as it's
- * answered otherwise, the entry goes. */
-export function asking(el) {
-  asks.add(el);
+/** A <dialog> of the page's own opens (a question, the player): an entry of its own if it was tapped
+ * open (else back would leave dl-ui); as it's closed otherwise, the entry goes. */
+export function opened(el) {
+  own.add(el);
   if (depth() < needed() && navigator.userActivation?.isActive) history.pushState({ dialog: depth() + 1 }, "");
   el.addEventListener("close", () => {
-    asks.delete(el);
+    own.delete(el);
     unwind();
   }, { once: true });
 }

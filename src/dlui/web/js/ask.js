@@ -2,7 +2,7 @@
 // place on a phone and names the site. It's a <dialog> opened modally: over everything, other
 // dialogs too, with the page under it out of reach. Esc, Cancel, a tap beside it or back answer no.
 
-import { asking } from "./back.js";
+import { opened } from "./back.js";
 import { esc } from "./util.js";
 
 let asked = 0; // (ids for the questions' text, which names their dialogs)
@@ -35,7 +35,7 @@ export function ask(question, { ok = "OK", cancel = "Cancel", danger = false } =
       if (!dialog.isConnected) return; // (answered already: dismissAll)
       dialog.showModal();
       dialog.querySelector(`[value="${danger ? "" : "ok"}"]`).focus();
-      asking(dialog);
+      opened(dialog);
     });
   });
 }
