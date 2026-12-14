@@ -166,6 +166,10 @@
 #files-auto svg { display: block; width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 #files-auto.on { --bs-btn-close-color: var(--bs-link-color); --bs-btn-close-opacity: 1; --bs-btn-close-hover-opacity: 1; filter: none; }
 #files-auto-menu .dropdown-header { padding-top: .25rem; padding-bottom: .25rem; font-size: .78rem; line-height: 1.35; }
+/* Their focus ring (Bootstrap's close button's, on any focus) for keys alone: none where they were
+   tapped, nor as the clock's menu opens (which focuses it) */
+:is(#files-refresh, #files-auto):focus:not(:focus-visible) { box-shadow: none; opacity: var(--bs-btn-close-opacity); }
+:is(#files-refresh, #files-auto):focus:not(:focus-visible):hover { opacity: var(--bs-btn-close-hover-opacity); }
 /* Under the title, a tag line, as a card's: with which tool, from which site, on which profile (chips,
    as in the queue, gray words between them) */
 .files-tagline { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .3rem;

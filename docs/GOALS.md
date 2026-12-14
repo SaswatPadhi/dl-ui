@@ -241,6 +241,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 
 ### M25 · Rough edges (1.7)
 - [x] A card's **Cancel**, or **Remove** once it's finished, is under its status icon, apart from its other buttons: beside them, a tap meant for the files button stopped downloads. A double tap on Cancel, or its key pressed twice, doesn't remove the job
+- [x] The file picker's arrows and clock show their focus ring for keys alone, not where they're tapped
 
 ## Ideas
 
