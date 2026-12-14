@@ -10,7 +10,6 @@ export const state = {
   tools: [],
   cookies: [],
   agents: [], // browsers that downloads can present themselves as
-  refresh_hours: 6, // DLUI_REFRESH_HOURS: jobs that look for new files have them listed again so often (0: never)
   auth: { enabled: false, authenticated: true, user: null },
 };
 

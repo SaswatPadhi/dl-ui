@@ -148,11 +148,13 @@
 #files-refresh path + path { fill: currentColor; stroke-width: .6; stroke-linejoin: round; }
 #files-refresh .spinner-border, #files-refresh:disabled svg { display: none; }
 #files-refresh:disabled .spinner-border { display: block; }
-/* Then looking for new files now and then: a clock made as the arrows are, blue (not turned white in
-   the dark theme, as ✕ is) while it's on */
-#files-auto { --bs-btn-close-bg: none; margin: calc(-.5 * var(--bs-modal-header-padding-y)) .25rem calc(-.5 * var(--bs-modal-header-padding-y)) 0; }
+/* Then how often the files are listed again by themselves, a menu: a clock made as the arrows are,
+   blue (not turned white in the dark theme, as ✕ is) while they are; the menu says when they last
+   were, small, above its choices */
+#files-auto { --bs-btn-close-bg: none; display: block; margin: calc(-.5 * var(--bs-modal-header-padding-y)) .5rem calc(-.5 * var(--bs-modal-header-padding-y)) 0; }
 #files-auto svg { display: block; width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-#files-auto[aria-pressed="true"] { --bs-btn-close-color: var(--bs-link-color); --bs-btn-close-opacity: 1; --bs-btn-close-hover-opacity: 1; filter: none; }
+#files-auto.on { --bs-btn-close-color: var(--bs-link-color); --bs-btn-close-opacity: 1; --bs-btn-close-hover-opacity: 1; filter: none; }
+#files-auto-menu .dropdown-header { padding-top: .25rem; padding-bottom: .25rem; font-size: .78rem; line-height: 1.35; }
 /* The eyes in the menu of what's shown: how many files are of each kind at its right */
 .files-eye { display: flex; align-items: baseline; gap: .5rem; }
 .files-eye span { margin-left: auto; padding-left: 1.5rem; color: var(--bs-secondary-color); font-variant-numeric: tabular-nums; }

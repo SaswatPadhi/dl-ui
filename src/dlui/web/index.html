@@ -162,15 +162,19 @@
     <div class="modal-dialog modal-lg modal-fullscreen-md-down modal-dialog-scrollable">
       <div class="modal-content">
         <div class="modal-header py-2">
-          <button type="button" class="btn-close" id="files-refresh" title="Look for new files"
-            aria-label="Look for new files"><svg viewBox="0 0 16 16" aria-hidden="true"><path
+          <button type="button" class="btn-close" id="files-refresh" title="Refresh now"
+            aria-label="Refresh now"><svg viewBox="0 0 16 16" aria-hidden="true"><path
             d="M2.2 5.3A6.4 6.4 0 0 1 13.8 5.3M13.8 10.7A6.4 6.4 0 0 1 2.2 10.7"/><path
             d="M15.79 4.37 15.03 7.92 11.81 6.23zM.21 11.63 .97 8.08 4.19 9.77z"/></svg><span
             class="spinner-border spinner-border-sm" aria-hidden="true"></span></button>
-          <!-- Looking for new files now and then: pressed, its files are listed again every few hours -->
-          <button type="button" class="btn-close" id="files-auto" aria-pressed="false"
-            aria-label="Look for new files every few hours"><svg viewBox="0 0 16 16" aria-hidden="true"><circle
-            cx="8" cy="8" r="6.4"/><path d="M8 4.4V8l2.5 1.6"/></svg></button>
+          <!-- How often its files are listed again, by themselves, for new ones: a menu (never, at first),
+               under when they last were; blue while they are -->
+          <div class="dropdown">
+            <button type="button" class="btn-close" id="files-auto" data-bs-toggle="dropdown" aria-expanded="false"
+              data-bs-popper-config='{"strategy": "fixed"}' aria-label="Refresh"><svg viewBox="0 0 16 16"
+              aria-hidden="true"><circle cx="8" cy="8" r="6.4"/><path d="M8 4.4V8l2.5 1.6"/></svg></button>
+            <ul class="dropdown-menu" id="files-auto-menu"></ul>
+          </div>
           <span class="badge rounded-pill site me-2" id="files-site"></span>
           <h2 class="modal-title h6 min-w-0" id="files-title"><button type="button" class="copy-link" title="Copy the link"><span
             class="text-truncate">Files</span><i class="bi bi-copy small" aria-hidden="true"></i></button></h2>

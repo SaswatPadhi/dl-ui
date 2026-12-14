@@ -102,8 +102,8 @@ HISTORY = [
 ]
 
 
-# A channel added paused, with its videos listed and partly chosen, looking for new ones
-# (illustrative).
+# A channel added paused, with its videos listed and partly chosen, looking for new ones every
+# day (illustrative).
 CHANNEL = finished(
     3,
     "https://www.youtube.com/@BlenderStudio/videos",
@@ -112,7 +112,7 @@ CHANNEL = finished(
     title="Blender Studio - Videos",
     finished_at=None,
     proxy_id="vps-frankfurt",
-    auto_refresh=True,
+    refresh_hours=24,
 )
 VIDEOS = [  # title, seconds, date, chosen, downloaded
     ("Charge - Blender Open Movie", 233, "2022-06-21", True, False),

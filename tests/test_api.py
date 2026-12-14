@@ -45,7 +45,7 @@ def test_jobs_name_their_site(settings, registry):
     db = sqlite3.connect(settings.db_path)
     db.executescript(  # as before schema 6, with a gallery-dl job titled by its folder's path
         """
-        ALTER TABLE jobs DROP COLUMN auto_refresh;
+        ALTER TABLE jobs DROP COLUMN refresh_hours;
         ALTER TABLE items DROP COLUMN moved;
         ALTER TABLE sessions DROP COLUMN last_seen_at;
         ALTER TABLE items DROP COLUMN new;
@@ -62,7 +62,7 @@ def test_jobs_name_their_site(settings, registry):
         jobs = c.get("/api/jobs").json()
         assert {job["site"] for job in jobs} == {"YouTube", "example.org"}
         assert [job["title"] for job in jobs if job["tool"] == "gallerydl"] == ["someone"]
-        assert not any(job["auto_refresh"] for job in jobs)  # (all were listed again, before)
+        assert not any(job["refresh_hours"] for job in jobs)  # (all were listed again, before)
 
 
 class Titled(Dummy):
@@ -1059,18 +1059,17 @@ def test_refresh_adds_new_files(client, tmp_path):
             break
         time.sleep(0.05)
     assert job["status"] == "completed" and job["listing"]["new"] == 1
-    assert job["listing"]["quiet"] == 0  # something new: listed again as often as ever
     assert [(i["key"], i["selected"], i["new"]) for i in client.get(items).json()][3:] == [
         ("d", False, False),  # left out before
         ("e", False, True),  # a finished job's: not chosen, so that it stays finished
     ]
 
-    client.post(f"/api/jobs/{job['id']}/refresh")  # nothing new: next time, later
+    client.post(f"/api/jobs/{job['id']}/refresh")  # nothing new: the new one stays new
     for _ in range(100):
         if "refreshing" not in (job := client.get(f"/api/jobs/{job['id']}").json())["listing"]:
             break
         time.sleep(0.05)
-    assert job["listing"]["quiet"] == 1
+    assert job["listing"]["total"] == 5 and job["listing"]["new"] == 1
 
     site.unlink()  # listed again, it can't be: its listing stays as it was
     client.post(f"/api/jobs/{job['id']}/refresh")
@@ -1156,10 +1155,9 @@ def test_each_run_in_the_log_says_when_it_began_and_ended(client, monkeypatch):
 
 
 def test_listed_jobs_are_listed_again_now_and_then(settings, registry, monkeypatch, tmp_path):
-    """Jobs that look for new files, listed long enough ago, are listed again in the
-    background; the others never are."""
+    """Jobs that look for new files, listed longer ago than their own interval, are listed
+    again in the background; the others never are."""
     monkeypatch.setattr(queue, "REFRESH_CHECK", 0.1)
-    settings.refresh_hours = 0.5 / 3600  # half a second
     site = tmp_path / "site.txt"
     site.write_text("a")
     with TestClient(create_app(settings, registry)) as c:
@@ -1169,8 +1167,9 @@ def test_listed_jobs_are_listed_again_now_and_then(settings, registry, monkeypat
         for each in (job, other):
             c.post(f"/api/jobs/{each['id']}/pause")
             wait_listed(c, each["id"])
-        res = c.patch(f"/api/jobs/{job['id']}", json={"auto_refresh": True})
-        assert res.status_code == 200 and res.json()["auto_refresh"] is True
+        half = 0.5 / 3600  # half a second
+        res = c.patch(f"/api/jobs/{job['id']}", json={"refresh_hours": half})
+        assert res.status_code == 200 and res.json()["refresh_hours"] == half
         site.write_text("a,b")
         for _ in range(100):
             if c.get(f"/api/jobs/{job['id']}").json()["listing"]["total"] == 2:
@@ -1184,27 +1183,51 @@ def test_listed_jobs_are_listed_again_now_and_then(settings, registry, monkeypat
 
 
 def test_jobs_look_for_new_files_only_when_told_to(client):
-    """Off at first, a job's own setting, kept as it runs and is retried; any job may be added
-    with it on."""
+    """Never at first; every so many hours as chosen, a job's own setting, kept as it runs and is
+    retried; any job may be added with one."""
     job = add(client, files="a,b")
-    assert job["auto_refresh"] is False
-    seen = client.patch(f"/api/jobs/{job['id']}", json={"auto_refresh": True}).json()
-    assert seen["auto_refresh"] is True
+    assert job["refresh_hours"] == 0
+    seen = client.patch(f"/api/jobs/{job['id']}", json={"refresh_hours": 12}).json()
+    assert seen["refresh_hours"] == 12
     wait_job(client, job["id"])  # it ran, saving itself as it went
-    assert client.get(f"/api/jobs/{job['id']}").json()["auto_refresh"] is True
+    assert client.get(f"/api/jobs/{job['id']}").json()["refresh_hours"] == 12
     client.post(f"/api/jobs/{job['id']}/retry")
     wait_job(client, job["id"])
-    assert client.get(f"/api/jobs/{job['id']}").json()["auto_refresh"] is True
-    assert client.patch(f"/api/jobs/{job['id']}", json={}).json()["auto_refresh"] is True
-    off = client.patch(f"/api/jobs/{job['id']}", json={"auto_refresh": False}).json()
-    assert off["auto_refresh"] is False
-    assert client.patch("/api/jobs/nope", json={"auto_refresh": True}).status_code == 404
-    assert client.patch(f"/api/jobs/{job['id']}", json={"auto_refresh": "x"}).status_code == 422
+    assert client.get(f"/api/jobs/{job['id']}").json()["refresh_hours"] == 12
+    assert client.patch(f"/api/jobs/{job['id']}", json={}).json()["refresh_hours"] == 12
+    weekly = client.patch(f"/api/jobs/{job['id']}", json={"refresh_hours": 168}).json()
+    assert weekly["refresh_hours"] == 168
+    off = client.patch(f"/api/jobs/{job['id']}", json={"refresh_hours": 0}).json()
+    assert off["refresh_hours"] == 0
+    assert client.patch("/api/jobs/nope", json={"refresh_hours": 6}).status_code == 404
+    for bad in (-1, "x", None):
+        res = client.patch(f"/api/jobs/{job['id']}", json={"refresh_hours": bad})
+        assert res.status_code == (200 if bad is None else 422)  # (None: left as it is)
     res = client.post(
-        "/api/jobs", json={"url": "https://a.b/d", "tool": "dummy", "auto_refresh": True}
+        "/api/jobs", json={"url": "https://a.b/d", "tool": "dummy", "refresh_hours": 24}
     )
-    assert res.status_code == 201 and res.json()[0]["auto_refresh"] is True
-    assert client.get("/api/state").json()["refresh_hours"] == 6
+    assert res.status_code == 201 and res.json()[0]["refresh_hours"] == 24
+
+
+def test_jobs_that_looked_for_new_files_do_so_every_6_hours(settings, registry):
+    """Turned on before each job had its own interval (on main, never released): every 6 hours,
+    as DLUI_REFRESH_HOURS said by default."""
+    with TestClient(create_app(settings, registry)) as c:
+        on, off = add(c, "https://a.b/on"), add(c, "https://a.b/off")
+    db = sqlite3.connect(settings.db_path)
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    db.executescript(
+        f"""
+        ALTER TABLE jobs DROP COLUMN refresh_hours;
+        ALTER TABLE jobs ADD COLUMN auto_refresh INTEGER NOT NULL DEFAULT 0;
+        UPDATE jobs SET auto_refresh = 1 WHERE id = '{on["id"]}';
+        PRAGMA user_version = {version - 1};
+        """
+    )
+    db.close()
+    with TestClient(create_app(settings, registry)) as c:
+        assert c.get(f"/api/jobs/{on['id']}").json()["refresh_hours"] == 6
+        assert c.get(f"/api/jobs/{off['id']}").json()["refresh_hours"] == 0
 
 
 def test_pictures_asked_for_come_first(client, file_server):
@@ -1371,7 +1394,7 @@ def test_queue_order_survives_restarts_and_upgrades(settings, registry):
     db = sqlite3.connect(settings.db_path)  # as before positions: jobs are shown as they were
     db.executescript(
         """
-        ALTER TABLE jobs DROP COLUMN auto_refresh;
+        ALTER TABLE jobs DROP COLUMN refresh_hours;
         ALTER TABLE items DROP COLUMN moved;
         ALTER TABLE sessions DROP COLUMN last_seen_at;
         ALTER TABLE items DROP COLUMN new;

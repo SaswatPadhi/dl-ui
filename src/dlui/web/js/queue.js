@@ -456,7 +456,7 @@ $("#clear-btn").addEventListener("click", async () => {
 /** Removing jobs from the list asks first only if some of them look for new files, which they won't
  * anymore (the files stay either way): true to remove them. */
 async function mayRemove(jobs) {
-  const watched = jobs.filter((job) => job?.auto_refresh);
+  const watched = jobs.filter((job) => job?.refresh_hours > 0);
   if (!watched.length) return true;
   const named = (job) => `“${job.title || UNTITLED}”`;
   let what = named(jobs[0]);

@@ -73,11 +73,13 @@ class JobCreate(BaseModel):
     # tool's own user agent.
     agent: str = ""
     paused: bool = False  # add without starting; the job's files are listed to choose from
-    auto_refresh: bool = False  # its files listed again now and then, for new ones
+    # Its files listed again every so many hours, for new ones; 0: never
+    refresh_hours: float = Field(default=0, ge=0)
 
 
 class JobUpdate(BaseModel):
-    auto_refresh: bool | None = None  # its files listed again now and then, for new ones
+    # Its files listed again every so many hours, for new ones; 0: never
+    refresh_hours: float | None = Field(default=None, ge=0)
 
 
 class ResolveRequest(BaseModel):
@@ -249,8 +251,6 @@ async def state_payload(svc: Services) -> dict[str, Any]:
         "tools": tools_payload(svc),
         "cookies": list_cookies(svc),
         "agents": [{"id": key, "name": name} for key, (name, _) in AGENTS.items()],
-        # How often jobs that look for new files have them listed again (0: never)
-        "refresh_hours": svc.settings.refresh_hours,
     }
 
 
@@ -357,7 +357,7 @@ async def create_jobs(body: JobCreate, svc: Svc) -> list[dict[str, Any]]:
                 cookies,
                 body.paused,
                 agent,
-                body.auto_refresh,
+                body.refresh_hours,
             )
         )
     if sum(1 for j in jobs if j.options.get("filename")) > 1:
@@ -387,8 +387,8 @@ async def get_job(job_id: str, svc: Svc) -> dict[str, Any]:
 async def update_job(job_id: str, body: JobUpdate, svc: Svc) -> dict[str, Any]:
     """Change a job's own settings: those given."""
     job = await svc.manager.get_job(job_id)
-    if body.auto_refresh is not None:
-        job = await svc.manager.set_auto_refresh(job_id, body.auto_refresh)
+    if body.refresh_hours is not None:
+        job = await svc.manager.set_refresh(job_id, body.refresh_hours)
     return svc.manager.job_api(job, max_files=None)
 
 

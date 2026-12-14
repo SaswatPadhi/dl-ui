@@ -144,6 +144,13 @@ MIGRATIONS: list[str] = [
     -- turned on (every listed job's were, before), so off for those there are too.
     ALTER TABLE jobs ADD COLUMN auto_refresh INTEGER NOT NULL DEFAULT 0;
     """,
+    """
+    -- How many hours apart a job's files are listed again, for new ones, as chosen for it in
+    -- its file picker (every 6 or 12 hours, every day or every week); 0: never.
+    ALTER TABLE jobs ADD COLUMN refresh_hours REAL NOT NULL DEFAULT 0;
+    UPDATE jobs SET refresh_hours = 6 WHERE auto_refresh;
+    ALTER TABLE jobs DROP COLUMN auto_refresh;
+    """,
 ]
 
 

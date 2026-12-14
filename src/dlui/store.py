@@ -62,15 +62,15 @@ class Job:
     started_at: str | None = None
     finished_at: str | None = None
     position: int = 0  # in the queue, top first; the JobManager keeps it (never save_job)
-    # Its files listed again now and then, for new ones (set_auto_refresh; never save_job)
-    auto_refresh: bool = False
+    # Its files listed again every so many hours, for new ones; 0: never (set_refresh; never
+    # save_job, as a running job's saves would undo it)
+    refresh_hours: float = 0
 
     @classmethod
     def from_row(cls, row: Any) -> Job:
         data = dict(row)
         for key in _JSON_FIELDS:
             data[key] = json.loads(data[key])
-        data["auto_refresh"] = bool(data["auto_refresh"])
         return cls(**data)
 
     def to_api(self, download_dir: Path, max_files: int | None = 20) -> dict[str, Any]:
@@ -102,14 +102,16 @@ class Store:
 
     async def save_job(self, job: Job) -> None:
         data = _encode(job)
-        sets = ", ".join(f"{k} = :{k}" for k in data if k not in ("id", "position", "auto_refresh"))
+        sets = ", ".join(
+            f"{k} = :{k}" for k in data if k not in ("id", "position", "refresh_hours")
+        )
         await self.db.execute(f"UPDATE jobs SET {sets} WHERE id = :id", data)
 
     async def set_title(self, job_id: str, title: str) -> None:
         await self.db.execute("UPDATE jobs SET title = ? WHERE id = ?", (title, job_id))
 
-    async def set_auto_refresh(self, job_id: str, on: bool) -> None:
-        await self.db.execute("UPDATE jobs SET auto_refresh = ? WHERE id = ?", (on, job_id))
+    async def set_refresh(self, job_id: str, hours: float) -> None:
+        await self.db.execute("UPDATE jobs SET refresh_hours = ? WHERE id = ?", (hours, job_id))
 
     async def set_site(self, job_id: str, site: str) -> None:
         await self.db.execute("UPDATE jobs SET site = ? WHERE id = ?", (site, job_id))

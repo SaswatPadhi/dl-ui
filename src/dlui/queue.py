@@ -92,7 +92,6 @@ SORT_ORDER = ("running", QUEUED, PAUSED, FAILED, CANCELLED, COMPLETED)
 # the file -J left unfinished, and the name curl claimed for the job's own file.
 KEPT_STATS = ("ranges", "partial", "output")
 SPACE_INTERVAL = 5.0  # seconds between checks of the free space shown
-REFRESH_MOST_HOURS = 7 * 24  # a finished job that found nothing new: listed again weekly
 # A job's download, and its background work, by kind, as the running tasks window shows them
 DOWNLOAD = "download"
 FILES, SIZES, PICTURES, CLIPS, TITLE = "files", "sizes", "pictures", "clips", "title"
@@ -262,14 +261,6 @@ def _empty(folder: Path) -> bool:
 def _finds_files(downloader: Downloader) -> bool:
     """Whether a plugin says where its downloaded files are (``paths``)."""
     return type(downloader).paths is not Downloader.paths
-
-
-def refresh_every(job: Job, hours: float) -> float:
-    """How many hours apart a job's files are listed again: ``hours`` (DLUI_REFRESH_HOURS),
-    and for a finished job, twice as long each time in a row that found nothing new, up to a
-    week: a gallery that's done growing isn't asked about every few hours for good."""
-    quiet = min((job.listing or {}).get("quiet", 0), 10) if job.status in FINISHED else 0
-    return min(hours * 2**quiet, max(hours, REFRESH_MOST_HOURS))
 
 
 def _kept(stats: dict[str, Any]) -> dict[str, Any]:
@@ -622,7 +613,7 @@ class JobManager:
         cookies: str | None,
         paused: bool = False,
         agent: str = "",
-        auto_refresh: bool = False,
+        refresh_hours: float = 0,
     ) -> Job:
         options = downloader.validate(raw_options)
         return Job(
@@ -637,7 +628,7 @@ class JobManager:
             title=downloader.initial_title(url, options),
             status=PAUSED if paused else QUEUED,
             listing={"state": "listing"} if paused and downloader.can_list else None,
-            auto_refresh=auto_refresh,
+            refresh_hours=refresh_hours,
         )
 
     def take_turns(self, choices: list[str], count: int) -> list[str]:
@@ -932,12 +923,12 @@ class JobManager:
             self._asked.discard(job_id)
         return await self._set_listing(job_id, job.listing)
 
-    async def set_auto_refresh(self, job_id: str, on: bool) -> Job:
-        """Have a job's files listed again now and then, for new ones (``on``), or not, as at
-        first: every DLUI_REFRESH_HOURS (see refresh_every), after everything else."""
+    async def set_refresh(self, job_id: str, hours: float) -> Job:
+        """Have a job's files listed again every ``hours``, after everything else, for new
+        ones; 0: never, as at first."""
         job = await self.get_job(job_id)
-        await self.store.set_auto_refresh(job_id, on)
-        job.auto_refresh = on  # if it's running, the live copy too
+        await self.store.set_refresh(job_id, hours)
+        job.refresh_hours = hours  # if it's running, the live copy too
         self.bus.publish("job", self.job_api(job))
         return job
 
@@ -1492,23 +1483,22 @@ class JobManager:
         self.bus.publish("job", self.job_api(job))
 
     async def _refresh_due(self) -> None:
-        """Now and then, list again the files of jobs that look for new files (``auto_refresh``)
-        listed long enough ago (but cancelled ones), the longest ago first, a few at a time,
-        after everything else."""
+        """Now and then, list again the files of jobs that look for new files, each listed
+        longer ago than its own ``refresh_hours`` (but cancelled ones), the longest ago first, a
+        few at a time, after everything else."""
         while True:
             await asyncio.sleep(REFRESH_CHECK)
-            hours = self.settings.refresh_hours
-            if not hours or len(self._refreshing) >= REFRESHES:
+            if len(self._refreshing) >= REFRESHES:
                 continue
             try:
                 jobs = [
                     job
                     for job in await self.list_jobs()
-                    if job.auto_refresh
+                    if job.refresh_hours > 0
                     and job.status != CANCELLED
                     and job.listing
                     and job.listing["state"] == "ready"
-                    and job.listing.get("listed_at", "") < now(-refresh_every(job, hours) * 3600)
+                    and job.listing.get("listed_at", "") < now(-job.refresh_hours * 3600)
                     and job.id not in self._listings
                 ]
             except Exception:  # e.g. the database, for now
@@ -1924,8 +1914,6 @@ class JobManager:
             if refresh:  # new files: chosen if all of an unfinished job's are, and marked new
                 chosen = job.status not in FINISHED and await self.store.all_chosen(job_id)
                 added = await self.store.merge_items(job_id, items, chosen)
-                # Listed again in a row with nothing new: a finished one waits longer next time
-                listing["quiet"] = 0 if added else (job.listing or {}).get("quiet", 0) + 1
                 if (job.listing or {}).get("looked_up"):  # (else the rest are looked up too)
                     only = set(added)
                     listing["looked_up"] = not added  # nothing new: nothing to look up

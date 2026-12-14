@@ -898,24 +898,37 @@ $("#files-refresh").addEventListener("click", async () => {
   asking = false;
   if (id === jobId) heading(answer || job()); // (its updates may come after it)
 });
-// Looking for new files now and then (off at first): pressed, the job's files are listed again every
-// DLUI_REFRESH_HOURS, after everything else (a finished job's less often while none come).
-$("#files-auto").addEventListener("click", async () => {
+// How often the job's files are listed again by themselves, for new ones (never, at first): so many
+// hours apart, after everything else. The clock's menu, under when they last were; the clock is blue
+// while they are.
+const EVERY = [0, 6, 12, 24, 168]; // hours: never, every 6 or 12 hours, every day, every week
+$("#files-auto-menu").addEventListener("click", async (ev) => {
+  const item = ev.target.closest("[data-hours]");
+  if (!item) return;
   const id = jobId;
-  const on = !job()?.auto_refresh;
+  $("#files-auto").focus(); // (not the item, hidden with its menu: keys go on to the dialog)
   try {
-    const changed = await api(`/jobs/${id}`, { method: "PATCH", body: { auto_refresh: on } });
+    const changed = await api(`/jobs/${id}`, { method: "PATCH", body: { refresh_hours: Number(item.dataset.hours) } });
     if (id === jobId) heading(changed); // (its update may come after it)
-    if (on) toast(`Looking for new files ${every()}`, "success");
-    else toast("Not looking for new files on its own", "secondary");
   } catch (e) {
     toast(e.message);
   }
 });
-/** How often jobs that look for new files have them listed again: "every 6 hours". */
-function every(hours = state.refresh_hours) {
-  if (hours < 1) return `every ${Math.round(hours * 60)} minutes`;
-  return hours === 1 ? "every hour" : `every ${hours} hours`;
+/** How often, in words: "every 6 hours", "every day", "every 2 weeks". */
+function every(hours) {
+  const [n, unit] = hours % 168 === 0 ? [hours / 168, "week"] : hours % 24 === 0 ? [hours / 24, "day"]
+    : hours >= 1 ? [hours, "hour"] : [Math.max(1, Math.round(hours * 60)), "minute"];
+  return n === 1 ? `every ${unit}` : `every ${n} ${unit}s`;
+}
+/** When, as a time if it's today ("4:19 PM"), else with its day ("Dec 12, 4:19 PM"; its year too, if
+ * it isn't this one's). */
+function stamp(iso) {
+  const at = new Date(iso);
+  const today = new Date();
+  const time = at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  if (at.toDateString() === today.toDateString()) return time;
+  const year = at.getFullYear() === today.getFullYear() ? {} : { year: "numeric" };
+  return `${at.toLocaleDateString([], { month: "short", day: "numeric", ...year })}, ${time}`;
 }
 $("#files-title button").addEventListener("click", () => copyLink(job()?.url, modalEl));
 // Closed (✕, Esc, a tap beside it, back) with changes not saved: it asks first.
@@ -941,16 +954,32 @@ modalEl.addEventListener("hidden.bs.modal", () => {
 });
 showView();
 
+/** Set an element's markup, unless it's that already (as each update of the job would). */
+function put(selector, html) {
+  const el = $(selector);
+  if (el.dataset.html !== html) {
+    el.innerHTML = html;
+    el.dataset.html = html;
+  }
+}
+
 function heading(job) {
   $("#files-title span").textContent = job.title || UNTITLED;
   $("#files-title span").classList.toggle("untitled", !job.title);
   $("#files-site").textContent = job.site || "";
-  const auto = $("#files-auto"); // (none where DLUI_REFRESH_HOURS is 0: nothing is listed again)
-  const label = `Look for new files ${every()}${FINISHED.has(job.status) ? ", less often while none come" : ""}`;
-  auto.hidden = !state.refresh_hours;
-  auto.setAttribute("aria-pressed", String(Boolean(job.auto_refresh)));
-  auto.setAttribute("aria-label", label);
-  auto.title = `${label}: ${job.auto_refresh ? "on" : "off"}`;
+  const hours = job.refresh_hours || 0;
+  const auto = $("#files-auto");
+  auto.classList.toggle("on", hours > 0);
+  auto.title = `Refresh: ${hours ? every(hours) : "never"}`;
+  auto.setAttribute("aria-label", auto.title);
+  // The menu: when its files were last listed (or that they're being listed again), then the choices
+  // (and one set otherwise, through the API), the job's checked
+  const listing = job.listing || {};
+  const synced = listing.refreshing ? "Syncing…" : `Synced: ${listing.listed_at ? stamp(listing.listed_at) : "not yet"}`;
+  const menu = [...new Set([...EVERY, hours])].sort((a, b) => a - b).map((n) => `<li><button type="button"
+      class="dropdown-item${n === hours ? " active" : ""}"${n === hours ? ' aria-current="true"' : ""} data-hours="${n}">${
+      n ? every(n).replace(/^e/, "E") : "Never"}</button></li>`).join("");
+  put("#files-auto-menu", `<li><h6 class="dropdown-header">${esc(synced)}<br>Refresh:</h6></li>${menu}`);
   // (its spinner meanwhile, as while they're listed)
   $("#files-refresh").disabled = asking || Boolean(job.listing?.refreshing) || job.listing?.state === "listing";
 }
