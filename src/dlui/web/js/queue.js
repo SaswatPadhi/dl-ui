@@ -47,14 +47,13 @@ function statsText(job) {
   if (job.status === "queued") parts.push(job.retry_at ? tight(`retrying at ${clock(job.retry_at)}`) : inLine.has(job.id) ? placeText(job.id) : "");
   if (more) parts.push(l.in_line ? "in line to list files…" : "listing files…");
   else if (waiting && l?.looking_up) parts.push("finding sizes…");
-  const current = running && s.items && s.current ? `: ${s.current}` : ""; // the video, in a playlist
   // All of its files downloaded, or none yet of one waiting to: just how many and how big they are.
   const whole = l && ((!more && l.done >= l.selected) || (waiting && !l.done));
   if (l?.total > 0) {
     const of = `${l.selected.toLocaleString()}${more ? "+" : ""}`;
     const files = `${whole ? of : `${l.done.toLocaleString()} / ${of}`} file${l.selected === 1 && !more ? "" : "s"}`;
-    parts.push(tight(l.selected ? files : "no files chosen") + current);
-  } else if (running && s.items) parts.push(tight(`item ${s.item}/${s.items}`) + current);
+    parts.push(tight(l.selected ? files : "no files chosen"));
+  } else if (running && s.items) parts.push(tight(`${(s.item - 1).toLocaleString()} / ${s.items.toLocaleString()} files`)); // (those before the one it's on)
   else if (running && s.files_done) parts.push(tight(`${s.files_done.toLocaleString()}+ files`));
   else if (job.status === "completed" && job.file_count > 1) parts.push(count(job.file_count, "file"));
   if (!l && s.files_skipped && (running || job.status === "completed")) parts.push(tight(`${s.files_skipped.toLocaleString()} skipped`));

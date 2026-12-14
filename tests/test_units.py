@@ -710,6 +710,25 @@ def test_ytdlp_progress_parsing(tmp_path):
     assert state.progress == 37.5
     assert (state.stats["item"], state.stats["items"]) == (2, 4)
     assert (state.title, state.stats["current"]) == ("My channel", "t")
+    # One without a title: never named after the video it's on, but after its channel if the
+    # job has no title (else as it is)
+    untitled = (
+        '[dlui] {"status": "downloading", "downloaded_bytes": 50, "total_bytes": 100} '
+        '{"title": "u", "playlist_index": 3, "n_entries": 4, "channel": "Someone"}'
+    )
+    YT.parse_line(untitled, "out", state, c)
+    assert (state.title, state.stats["current"]) == ("My channel", "u")
+    fresh, bare = JobState(), JobState()
+    YT.parse_line(untitled, "out", fresh, c)
+    assert fresh.title == "Someone"
+    YT.parse_line(untitled.replace("Someone", "Someone else"), "out", fresh, c)
+    assert fresh.title == "Someone"
+    YT.parse_line(untitled.replace(', "channel": "Someone"', ""), "out", bare, c)
+    assert bare.title is None
+    # One of its videos, chosen alone: the job is still the playlist
+    alone = JobState(title="My channel")
+    YT.parse_line(untitled.replace('"n_entries": 4', '"n_entries": 1'), "out", alone, c)
+    assert alone.title == "My channel"
     YT.parse_line('[dlui-pp] {"status": "started", "postprocessor": "Merger"}', "out", state, c)
     assert state.stats["stage"] == "merging"
     assert YT.parse_line("ERROR: [youtube] abc: Video unavailable", "err", state, c) is None
@@ -1575,11 +1594,20 @@ def test_quick_titles(tmp_path):
         return run
 
     options = YT.validate({})
-    assert asyncio.run(YT.find_title("https://y/p", options, c, replying("My channel\n"))) == (
-        "My channel"
-    )
+
+    def yt(out: str) -> str | None:  # (--print prints the first entry's fields, as JSON)
+        return asyncio.run(YT.find_title("https://y/p", options, c, replying(out)))
+
+    first = '"playlist_index": 1, "title": "Its first video"'
+    assert yt(f'{{{first}, "playlist_title": "My channel"}}\n') == "My channel"
     assert {"--flat-playlist", "1"} <= set(argvs[-1])  # the first entry only
-    assert asyncio.run(YT.find_title("https://y/p", options, c, replying("NA\n"))) is None
+    # A playlist without a title: its channel's (or uploader's), never its first video's
+    assert yt(f'{{{first}, "playlist_channel": "Someone"}}\n') == "Someone"
+    assert yt(f'{{{first}, "playlist_uploader": "Someone else"}}\n') == "Someone else"
+    assert yt(f"{{{first}}}\n") is None
+    assert yt('{"title": "A video on its own"}\n') == "A video on its own"
+    assert yt("{}\n") is None
+    assert yt("NA\n") is None
     line = '{"path": "flickr/someone/Albums/72157720123456789 My photos/1.jpg"}\n'
     options = validate_options(GDL.options, {})
     assert asyncio.run(GDL.find_title("https://f/a", options, c, replying(line))) == "My photos"
@@ -1591,6 +1619,10 @@ def test_listing_titles(tmp_path):
     assert YT.listing_title([Item("a", "My video")], c) == "My video"
     (c.job_dir / "playlist.json").write_text('{"title": "My channel"}')
     assert YT.listing_title([Item("a", "My video"), Item("b", "Another")], c) == "My channel"
+    (c.job_dir / "playlist.json").write_text('{"id": "x", "uploader": "Someone"}')  # untitled
+    assert YT.listing_title([Item("a", "My video"), Item("b", "Another")], c) == "Someone"
+    (c.job_dir / "playlist.json").write_text('{"id": "x"}')
+    assert YT.listing_title([Item("a", "My video"), Item("b", "Another")], c) is None
     album = [Item(f"flickr/someone/Albums/72157720123456789 My photos/{n}", "") for n in (1, 2)]
     assert GDL.listing_title(album, c) == "My photos"  # without the album's id
     assert GDL.listing_title([Item("deviantart/someone/2024 sketches/1", "")], c) == "2024 sketches"

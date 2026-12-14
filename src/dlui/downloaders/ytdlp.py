@@ -44,7 +44,7 @@ _PROGRESS = (
     "%(progress.{status,downloaded_bytes,total_bytes,total_bytes_estimate,"
     "speed,eta,fragment_index,fragment_count})j "
     "%(info.{id,original_url,title,playlist_title,playlist_index,playlist_autonumber,"
-    "n_entries,playlist_count})j"
+    "n_entries,playlist_count,playlist_channel,playlist_uploader,channel,uploader})j"
 )
 _POSTPROCESS = "postprocess:[dlui-pp] %(progress.{status,postprocessor})j"
 # Before a video downloads: the size expected of all of its formats (a video's and its audio's).
@@ -350,13 +350,20 @@ class YtDlp(Downloader):
         run: Callable[[list[str]], Awaitable[str]],
     ) -> str | None:
         argv = [*self._shared(options, ctx), "--flat-playlist", "-I", "1"]
-        out = await run([*argv, "--print", "%(playlist_title,title)s", "--", url])
-        title = out.strip().split("\n")[0]
-        return title if title and title != "NA" else None
+        fields = "%(.{playlist_index,playlist_title,playlist_channel,playlist_uploader,title})j"
+        out = await run([*argv, "--print", fields, "--", url])
+        try:
+            info = json.loads(out.strip().split("\n")[0])
+        except ValueError:
+            return None
+        if info.get("playlist_index") is None:  # a video on its own: its own
+            return info.get("title") or None
+        return info.get("playlist_title") or _channel(info)  # (not its first video's)
 
     def listing_title(self, items: list[Item], ctx: RunContext) -> str | None:
         try:  # a playlist's or channel's
-            return json.loads((ctx.job_dir / _PLAYLIST).read_text("utf-8")).get("title")
+            playlist = json.loads((ctx.job_dir / _PLAYLIST).read_text("utf-8"))
+            return playlist.get("title") or _channel(playlist)
         except FileNotFoundError:  # a single video's
             return items[0].name if len(items) == 1 else None
 
@@ -514,7 +521,14 @@ class YtDlp(Downloader):
                 state.set_progress(100 * fraction)
 
         playlist = bool(count and count > 1)
-        state.set_title(info.get("playlist_title") or info.get("title"))
+        # The job's title: in a playlist, the playlist's, never one of its videos' (one without
+        # a title: its channel's, unless the job has one); a video on its own, its own.
+        if info.get("playlist_index") is not None or count:
+            state.set_title(info.get("playlist_title"))
+            if not state.title:
+                state.set_title(_channel(info))
+        else:
+            state.set_title(info.get("title"))
         state.update(
             # The file it is on, as a listing knows it: by id, or else by URL.
             downloading=[str(key) for key in (info.get("id"), info.get("original_url")) if key],
@@ -574,6 +588,14 @@ def _thumb(info: dict[str, Any]) -> str | None:
     if sized:
         return max(sized)[1]
     return thumbs[-1]["url"] if thumbs else info.get("thumbnail")  # best last
+
+
+def _channel(info: dict[str, Any]) -> str | None:
+    """A playlist's (or a video's) channel or uploader, as a title where it has none."""
+    for key in ("playlist_channel", "playlist_uploader", "channel", "uploader"):
+        if info.get(key):
+            return str(info[key])
+    return None
 
 
 def _item(info: dict[str, Any], data: dict[str, Any] | None = None) -> Item:

@@ -260,6 +260,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Settings: a profile's tools on its first line, beside its badge, on a phone too
 - [x] The queue's counts in their status icons' colors: running blue, paused yellow, done green, failed red
 - [x] Sites named by their domains rather than yt-dlp's extractors (*Rumble*, not *Rumblechannel*); jobs added before named again
+- [x] A yt-dlp playlist's job keeps its own title (its channel's, if it has none), never the video it's on's; its card no longer names that video (*2 / 10 files*)
 - [x] The file picker's header on one line, a long title cut short beside its buttons
 
 ## Ideas
