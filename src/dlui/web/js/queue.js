@@ -143,6 +143,14 @@ const unlisted = (error, id) => `<button type="button" class="btn btn-outline-se
 
 const group = (...buttons) => `<div class="btn-group btn-group-sm">${buttons.join("")}</div>`;
 
+/** A job's way out, under its status icon, apart from its other buttons (beside them, a tap meant for
+ * the files button stopped downloads): Cancel while it's unfinished, Remove once it's finished. */
+function exit(job) {
+  const id = esc(job.id);
+  return ACTIVE.has(job.status) || job.status === "paused" ? group(button("cancel", "bi-x-lg", "Cancel", id))
+    : group(button("remove", "bi-trash3", "Remove from list (files stay)", id));
+}
+
 function actions(job) {
   const id = esc(job.id);
   const log = group(button("log", "bi-journal-text", "Log", id)); // last on every card
@@ -151,15 +159,14 @@ function actions(job) {
   const files = !state.tools.find((t) => t.id === job.tool)?.can_list ? ""
     : job.listing?.state === "error" ? unlisted(job.listing.error, id)
     : button("files", "bi-list-check", unfinished ? "Choose files" : "Files: see them, or choose more", id);
-  const cancel = button("cancel", "bi-x-lg", "Cancel", id);
   if (ACTIVE.has(job.status)) {
     const pause = button("pause", "bi-pause-fill", "Pause (choose files, resume later)", id);
     const now = job.retry_at ? button("next", "bi-arrow-clockwise", "Retry now", id)
       : inLine.get(job.id)?.[0] > 1 ? button("next", "bi-chevron-double-up", "Start next", id) : "";
-    return group(now, pause, files, cancel) + log;
+    return group(now, pause, files) + log;
   }
   if (job.status === "paused") {
-    return group(button("resume", "bi-play-fill", "Resume", id, "btn-outline-success"), files, cancel) + log;
+    return group(button("resume", "bi-play-fill", "Resume", id, "btn-outline-success"), files) + log;
   }
   const toolItems = [{ id: "auto", name: "Auto" }, ...state.tools]
     .map((t) => `<li><button class="dropdown-item" type="button" data-action="retry" data-id="${id}" data-tool="${esc(t.id)}">
@@ -179,7 +186,7 @@ function actions(job) {
         <li><h6 class="dropdown-header">Retry via</h6></li>${proxyItems}
       </ul>
     </div>
-    ${group(files, button("remove", "bi-trash3", "Remove from list (files stay)", id))}${log}`;
+    ${files && group(files)}${log}`;
 }
 
 // A card, made once: render() changes only what changed in it, so that its bar slides on (and its
@@ -188,17 +195,20 @@ const CARD = `<i class="bi status-icon" role="img"></i>
   <i class="bi bi-exclamation-triangle-fill text-warning restarts" title="Can't resume: pausing starts this download over"></i>
   <div class="head d-flex align-items-center gap-2"></div>
   <div class="body text-body-secondary">
-    <div class="chips"></div><div class="stats"></div><div class="actions"></div>
+    <div class="exit"></div><div class="chips"></div><div class="stats"></div><div class="actions"></div>
     <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="progress-bar"></div></div>
     <div class="err"></div>
   </div>`;
 const drawn = new WeakMap(); // element -> the markup in it
-const changed = new WeakMap(); // a card's buttons -> when they last changed
-const tapped = new WeakMap(); // a card's buttons -> when they were last tapped, and which
+const changed = new WeakMap(); // a card's buttons (its way out, or the others) -> when they last changed
+const tapped = new WeakMap(); // a card's buttons (its way out, or the others) -> when they were last tapped, and which
 const SETTLE = 600; // ms: a tap this soon after one on them is a double tap's second, if they changed since or it's the same
+const BUTTONS = ["exit", "actions"]; // a card's buttons: its way out, under its status icon, and the others
 
 /** Set an element's markup, unless it has it already. The focus, if it was in there, goes to what's
- * in its place (the button for the same action, else the first), not lost (keys would start over). */
+ * in its place (the button for the same action, else the first), not lost (keys would start over);
+ * but not to Remove where Cancel was, whose key pressed again would remove the job it stopped: to the
+ * card's other buttons' first instead. */
 function put(el, html) {
   if (drawn.get(el) === html) return;
   const before = drawn.has(el); // (a card's first buttons: no taps to take for a double tap's)
@@ -206,9 +216,11 @@ function put(el, html) {
   drawn.set(el, html);
   el.innerHTML = html;
   if (focused !== null && !el.contains(document.activeElement)) {
-    (el.querySelector(`[data-action="${CSS.escape(focused)}"]`) || el.querySelector("button"))?.focus({ preventScroll: true });
+    const same = el.querySelector(`[data-action="${CSS.escape(focused)}"]`);
+    const way = el.classList.contains("exit");
+    (same || (way ? el.closest(".job")?.querySelector(".actions button") : el.querySelector("button")))?.focus({ preventScroll: true });
   }
-  if (before && el.classList.contains("actions")) changed.set(el, performance.now()); // (the clock of events' timeStamp)
+  if (before && BUTTONS.some((c) => el.classList.contains(c))) changed.set(el, performance.now()); // (events' timeStamp's clock)
 }
 
 /** A running job's bar: how far it is, or stripes while that isn't known. */
@@ -262,6 +274,7 @@ function render(job) {
   const stats = el.querySelector(".stats");
   const text = statsText(job);
   if (stats.textContent !== text) stats.textContent = text;
+  put(el.querySelector(".exit"), exit(job));
   put(el.querySelector(".actions"), actions(job));
   drawBar(el.querySelector(".progress"), job);
   // Failed jobs show why; queued ones why the last attempt failed. (Why listing failed: on its button.)
@@ -415,12 +428,12 @@ function redraw() {
 list.addEventListener("click", async (ev) => {
   const btn = ev.target.closest("[data-action]");
   if (!btn) return;
-  const actions = btn.closest(".actions");
-  if (actions && ev.detail > 0) { // (a key's "click" is no tap)
-    const last = tapped.get(actions);
-    tapped.set(actions, { at: ev.timeStamp, action: btn.dataset.action });
+  const buttons = btn.closest(BUTTONS.map((c) => `.${c}`).join(", "));
+  if (buttons && ev.detail > 0) { // (a key's "click" is no tap)
+    const last = tapped.get(buttons);
+    tapped.set(buttons, { at: ev.timeStamp, action: btn.dataset.action });
     if (last && ev.timeStamp - last.at < SETTLE
-      && ((changed.get(actions) ?? -Infinity) > last.at || last.action === btn.dataset.action)) {
+      && ((changed.get(buttons) ?? -Infinity) > last.at || last.action === btn.dataset.action)) {
       ev.preventDefault(); // (a menu doesn't open either)
       ev.stopPropagation();
       return;
