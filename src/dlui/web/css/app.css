@@ -181,18 +181,22 @@
 /* Playing a downloaded file: over everything (the page's own <dialog>, as questions are), dark, the
    file as big as fits (a video fills it, its frame within) under a bar with its name and where it is
    among them; arrows at its sides where there's a mouse, a swipe where there's a finger. */
-dialog.viewer { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0;
-  color: #fff; background: #000; overflow: hidden; }
-dialog.viewer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+dialog.viewer { position: fixed; inset: 0; width: auto; height: auto; max-width: none; max-height: none; margin: 0;
+  padding: 0; border: 0; color: #fff; background: #000; overflow: hidden; } /* (the screen's: no vh, nor dvh, to fall short of) */
+dialog.viewer[open] { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
 dialog.viewer::backdrop { background: #000; }
 .viewer-bar { display: flex; align-items: center; gap: .75rem; padding: .5rem .75rem; font-size: .875rem; }
 .viewer-at { flex-shrink: 0; color: rgba(255, 255, 255, .6); font-variant-numeric: tabular-nums; }
 .viewer-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.viewer-stage { display: grid; place-items: center; min-height: 0; overflow: hidden; outline: 0; touch-action: pinch-zoom; }
+/* One cell, as big as the screen leaves it: a video (its controls at its foot) or a picture fits in it
+   whatever its own size. (Sized by them, a 1080p video's row grew past the screen, its controls
+   with it.) */
+.viewer-stage { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; min-height: 0;
+  overflow: hidden; outline: 0; touch-action: pinch-zoom; }
 .viewer-stage > img { max-width: 100%; max-height: 100%; }
 .viewer-stage > video { width: 100%; height: 100%; }
 .viewer-music { display: flex; flex-direction: column; align-items: center; gap: 1.5rem; width: min(30rem, 90%); }
-.viewer-music img { max-width: 100%; max-height: 50dvh; border-radius: var(--bs-border-radius); }
+.viewer-music img { max-width: 100%; max-height: 50vh; max-height: 50dvh; border-radius: var(--bs-border-radius); }
 .viewer-music .bi { font-size: 5rem; line-height: 1; color: rgba(255, 255, 255, .5); }
 .viewer-music audio { width: 100%; }
 .viewer-say { padding: 1rem; text-align: center; color: rgba(255, 255, 255, .75); }

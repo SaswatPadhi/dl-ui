@@ -249,6 +249,9 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Downloaded files are served to play as they are (pictures, videos and music), in parts (seeking), from the download folder only, sandboxed
 - [x] A downloaded file, tapped in the file picker (or Enter), plays over it as the browser does it: a video or music in its own player, a picture as big as fits; the others downloaded, as shown, come with ←/→, a swipe or the arrows at its sides; ✕, Esc and back close it
 
+### M27 · Rough edges (after 2.0)
+- [x] The player keeps a video's controls on screen, on a phone held sideways too
+
 ## Ideas
 
 Nothing here is committed to yet.
@@ -344,3 +347,4 @@ Nothing here is committed to yet.
 - **2026-12-13 · In line to the microsecond.** Jobs came in line to the second: added one by one within a second (a script's, say), they tied, and the server took them in the order they came while their cards, which go by when they came and where they're shown, put the newest first. They come in line to the microsecond now; older jobs keep their seconds, which sort first within them.
 - **2026-12-13 · Playing, the browser's own.** Downloaded files play in the browser's own players (`<video>`, `<audio>`, `<img>`), over the file picker: no player of dl-ui's own, nor converting; what a browser can't play says so. What a file is comes from the server (a `HEAD` request), from the file on disk, as yt-dlp's names are titles, without an extension. Files are served as they are only if they're pictures, videos or music, sandboxed, so that a downloaded page or SVG can't run as dl-ui. Nothing else for now, as the owner asked: no downloading to the device, no opening in a new tab.
 - **2026-12-13 · curl's one file, once saved.** curl's downloads had no file picker. Its listing is now its one file, once a run has saved it, not before: listed earlier, a download's progress and card would be a listing's (*0 / 1 file*). Retried, its listing goes, to come again once the file is saved anew.
+- **2026-12-13 · Controls on screen.** The player's video took the screen's width, its row growing with it: on a phone held sideways, its controls were below the screen, out of reach. The dialog is pinned to the screen's edges (`inset: 0`, rather than `100dvh`, which some browsers lack), and what plays fits in the room under its bar.
