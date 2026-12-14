@@ -484,6 +484,25 @@ def test_retry_now_a_job_waiting_to_be_retried(client):
     assert job["attempts"] == 1 and "503" in job["error"]
 
 
+def test_jobs_added_one_by_one_start_in_the_order_they_came(client):
+    """Jobs added one by one within a second (a script's, say) start in the order they came, as
+    their cards say: when they came is kept to the microsecond. To the second, they came at once,
+    and the cards, which go by it alone, put the newest first, as they're shown."""
+    client.put("/api/settings", json={"max_active": 1})
+    slow = {"steps": "200", "delay": "0.05"}
+    blocker = add(client, "dummy", "https://a.b/0", options=slow)
+    wait_job(client, blocker["id"], until=("running",))
+    came = [add(client, "dummy", f"https://a.b/{n}", options=slow) for n in range(1, 4)]
+    times = [job["created_at"] for job in came]
+    assert times == sorted(set(times))  # each apart, in the order they came
+    client.post(f"/api/jobs/{blocker['id']}/cancel")
+    wait_job(client, came[0]["id"], until=("running",))
+    later = [client.get(f"/api/jobs/{job['id']}").json()["status"] for job in came[1:]]
+    assert later == ["queued", "queued"]
+    for job in client.get("/api/jobs").json():
+        client.post(f"/api/jobs/{job['id']}/cancel")
+
+
 def test_start_a_waiting_job_next(client):
     """Waiting jobs start in the order they came; one can go first in line instead, also
     one that waits to be retried (at once, then)."""

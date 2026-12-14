@@ -29,6 +29,14 @@ def now(later: float = 0) -> str:
     return (datetime.now(UTC) + timedelta(seconds=later)).isoformat(timespec="seconds")
 
 
+def arrived() -> str:
+    """When a job came in line, to the microsecond: waiting jobs start in the order they came, and
+    their cards say where they are in it, from these alone (to the second, jobs added one by one
+    within a second came at once: the server took them in the order they came, the cards newest
+    first, as they're shown). Sorts with ``now()``'s, after its second's."""
+    return datetime.now(UTC).isoformat(timespec="microseconds")
+
+
 def new_job_id() -> str:
     return secrets.token_hex(5)
 
@@ -58,7 +66,7 @@ class Job:
     # "ready" | "error", "error", "total", "selected", "done", "size", "done_size",
     # "unsized"} (see Store.item_counts), or None.
     listing: dict[str, Any] | None = None
-    created_at: str = field(default_factory=now)
+    created_at: str = field(default_factory=arrived)  # when it came in line
     started_at: str | None = None
     finished_at: str | None = None
     position: int = 0  # in the queue, top first; the JobManager keeps it (never save_job)
@@ -154,7 +162,7 @@ class Store:
              WHERE id = (SELECT id FROM jobs
                           WHERE status = 'queued' AND (retry_at IS NULL OR retry_at <= ?)
                             AND proxy_id NOT IN ({", ".join("?" * len(full))})
-                          ORDER BY created_at LIMIT 1)
+                          ORDER BY created_at, rowid LIMIT 1)
             RETURNING *
             """,
             (stamp := now(), stamp, *full),

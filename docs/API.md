@@ -99,7 +99,7 @@ A job:
 | `listing` | its files, once listed: `state` (`listing`, `ready` or `error`), how many there are, are chosen and are done, and their sizes; while they're being listed, how many are `found` so far (those are listed already) |
 | `position`, `resumable` | its place in the queue (smallest on top); `false` if pausing starts its download over |
 | `refresh_hours` | how many hours apart it looks for new files, its files listed again; `0`: never |
-| `created_at`, `started_at`, `finished_at` | when it was added, last started and finished |
+| `created_at`, `started_at`, `finished_at` | when it came in line (added, or retried; to the microsecond: waiting jobs start in that order), last started and finished |
 
 ## Choosing files
 

@@ -242,6 +242,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 ### M25 · Rough edges (1.7)
 - [x] A card's **Cancel**, or **Remove** once it's finished, is under its status icon, apart from its other buttons: beside them, a tap meant for the files button stopped downloads. A double tap on Cancel, or its key pressed twice, doesn't remove the job
 - [x] The file picker's arrows and clock show their focus ring for keys alone, not where they're tapped
+- [x] Jobs added one by one within a second start in the order they came, as their cards say
 
 ## Ideas
 
@@ -335,3 +336,4 @@ Nothing here is committed to yet.
 - **2026-12-13 · New files by choice.** Every listed job's link was listed again every 6 hours (`DLUI_REFRESH_HOURS`; less often while nothing new came), for good, whereas only some links get new files (a channel, a gallery that grows), each at its own pace. It's a job's own interval now, never at first, chosen in its file picker (every 6 or 12 hours, every day or every week) rather than on its card, so that the queue stays as it is; and it's kept to, as one chosen is meant to be, whether anything new came last time or not. Removing a job that looks for new files asks first, as that stops; removing others doesn't, as their files stay.
 - **2026-12-13 · No arrow to open a link.** The arrow after a job's title, on its card and in the file picker, opened its link in a new tab; it's gone, as the owner asked. The title still copies the link.
 - **2026-12-13 · Cancel apart.** Cancel was last among a card's buttons, right after the files button, and a tap meant for that stopped downloads. It's under the status icon now, on the buttons' line but across the card, Remove in its place once the job is finished; the icon went up beside the title, and the ⚠ of a download that can't resume to its corner. Removing stays a step away from cancelling: a double tap's second is ignored, as before, and the keyboard's focus goes to the other buttons, not to Remove.
+- **2026-12-13 · In line to the microsecond.** Jobs came in line to the second: added one by one within a second (a script's, say), they tied, and the server took them in the order they came while their cards, which go by when they came and where they're shown, put the newest first. They come in line to the microsecond now; older jobs keep their seconds, which sort first within them.

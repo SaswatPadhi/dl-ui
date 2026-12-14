@@ -42,6 +42,7 @@ from dlui.store import (
     QUEUED,
     Job,
     Store,
+    arrived,
     new_job_id,
     now,
 )
@@ -1049,7 +1050,7 @@ class JobManager:
         job.status, job.progress, job.error, job.exit_code = QUEUED, None, None, None
         job.stats = _kept(job.stats)
         job.attempts, job.retry_at, job.started_at, job.finished_at = 0, None, None, None
-        job.created_at = now()  # retried jobs go to the back of the queue
+        job.created_at = arrived()  # retried jobs go to the back of the queue
         await self._save(job)
         self._name(job)
         self._wakeup.set()
