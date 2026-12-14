@@ -47,29 +47,49 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     /opt/dl-ui/bin/gallery-dl --version
 
 
+# ---- megatools (MEGA), built from its source, signed by its author ------------------
+FROM padhihomelab/alpine-base:3.25.0_0.19.0_0.3 AS megatools
+
+RUN apk add --no-cache --update \
+            build-base \
+            curl \
+            curl-dev \
+            glib-dev \
+            gnupg \
+            meson \
+            openssl-dev \
+            pkgconf
+
+COPY docker/megatools.sh /tmp/megatools.sh
+RUN sh /tmp/megatools.sh /out
+
+
 # ---- Runtime -------------------------------------------------------------------------
 FROM padhihomelab/alpine-base:3.25.0_0.19.0_0.3
 
 ARG YTDLP_VERSION=""
 ARG GALLERYDL_VERSION=""
 
-# deno: the JavaScript runtime yt-dlp needs for YouTube.
+# deno: the JavaScript runtime yt-dlp needs for YouTube; glib: megatools' (with curl's).
 RUN apk add --no-cache --update \
             ca-certificates \
             curl \
             deno \
             ffmpeg \
+            glib \
             python3 \
             tzdata
 
 COPY --from=build /opt/dl-ui /opt/dl-ui
+COPY --from=megatools /out/usr/bin/megatools /usr/local/bin/megatools
 COPY docker/dl-ui.sh \
      /usr/local/bin/dl-ui
 COPY docker/entrypoint-scripts \
      /etc/docker-entrypoint.d/99-dl-ui
 
 RUN chmod +x /usr/local/bin/dl-ui \
-             /etc/docker-entrypoint.d/99-dl-ui/*.sh
+             /etc/docker-entrypoint.d/99-dl-ui/*.sh \
+ && megatools dl --version
 
 ENV PATH=/opt/dl-ui/bin:$PATH \
     PYTHONUNBUFFERED=1 \

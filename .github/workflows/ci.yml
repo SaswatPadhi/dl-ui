@@ -32,6 +32,25 @@ jobs:
       - name: FFmpeg
         run: command -v ffmpeg || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg; }
 
+      # megatools, built from its signed source as the image builds it (kept until the
+      # script changes), for the tests of MEGA links to come.
+      - name: megatools (cached)
+        uses: actions/cache@v6
+        with:
+          path: ~/megatools
+          key: megatools-${{ runner.os }}-${{ hashFiles('docker/megatools.sh') }}
+
+      - name: megatools
+        run: |
+          if [ ! -x ~/megatools/usr/bin/megatools ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends \
+              meson ninja-build pkg-config libglib2.0-dev libcurl4-openssl-dev libssl-dev
+            sh docker/megatools.sh ~/megatools
+          fi
+          echo ~/megatools/usr/bin >> "$GITHUB_PATH"
+          ~/megatools/usr/bin/megatools dl --version
+
       - name: Lint
         run: |
           uv run ruff check .

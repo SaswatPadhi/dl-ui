@@ -461,7 +461,8 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
   - dl-ui then starts unprivileged through `su-exec`.
 - **Volumes:** `/config` and `/downloads` are the image's volumes, folders of the user's to mount. Without a mount, Docker (or Podman) makes an anonymous volume there: out of the host's sight, gone with `docker volume prune` once the container is, and never given to a container made anew by `docker run`. dl-ui tells them by their source in `/proc/self/mountinfo` (`…/volumes/<64 hex digits>/_data`; a named volume's is its name), warns in the server log and shows a banner over the queue (`anonymous_volumes` in its state), dismissed per browser. Neither dl-ui nor the scripts make `/downloads` where no volume was made: a folder in the container would be lost with it; the scripts warn and the queue waits (§10).
 - **Stopping:** the README's compose file gives dl-ui 30 s (`stop_grace_period`) to stop its downloads, which resume on the next start (Docker's 10 s may cut them off); open pages hold nothing up (§10).
-- **Packages:** `python3`, `deno`, `ffmpeg`, `curl` and `tzdata` from Alpine.
+- **Packages:** `python3`, `deno`, `ffmpeg`, `curl`, `glib` (megatools') and `tzdata` from Alpine.
+- **megatools:** built in a stage of its own by `docker/megatools.sh`, which holds its version: the release's tarball from `xff.cz`, checked against its SHA-256 and its author's signature (`gpg --verify`, a good signature by the key of the pinned fingerprint, as its `VALIDSIG` says), then built with meson (no man pages, no links for its old command names). The image takes the binary alone, and runs `megatools dl --version` as it's built. CI builds it the same way for its tests, kept in its cache till the script changes.
 - **Python environment:** dl-ui and its dependencies are installed with uv into `/opt/dl-ui` from musl wheels, so the image needs no compiler.
 - **Downloader versions:** build arguments resolved from PyPI by CI, recorded as image labels.
 - **Health check:** `wget` on `/api/health`.
@@ -469,7 +470,7 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
   - **CI** (every push and pull request): ruff and pytest, including the integration tests.
   - **Docker** (pull requests, pushes to `main`, `v*` tags, and a daily schedule):
     - Resolves the newest yt-dlp and gallery-dl.
-    - Smoke-tests an amd64 build: sign-in, a subpath, a real download and file ownership.
+    - Smoke-tests an amd64 build: sign-in, a subpath, the tools' versions (megatools' too), a real download and file ownership.
     - Scans it for known vulnerabilities (Anchore), reported in the repository's Security tab.
     - Pushes amd64 and arm64 images to `ghcr.io/saswatpadhi/dl-ui` and, once the `DOCKER_HUB_USERNAME` and `DOCKER_HUB_PASSWORD` secrets are set, to `padhi/dl-ui` on Docker Hub, whose description follows the README.
     - Tags, as for the other padhi-homelab images: `testing` for `main` (and `sha-<commit>` on GHCR); `X.Y` and `latest` for a tag `vX.Y`, which also publishes a GitHub release with the tag's message as its notes. Pre-releases (`v1.1-rc1`) get their own tag only.
@@ -510,7 +511,8 @@ dl-ui/
 ├── tests/               unit, API, integration,
 │                        resilience, leaks
 ├── scripts/             screenshots.py
-├── docker/              dl-ui.sh, entrypoint-scripts/
+├── docker/              dl-ui.sh, entrypoint-scripts/,
+│                        megatools.sh
 ├── docs/                PLAN.md, GOALS.md, API.md,
 │                        screenshots/
 ├── Dockerfile
