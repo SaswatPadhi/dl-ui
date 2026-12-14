@@ -10,6 +10,7 @@ import re
 import shlex
 import socket
 import subprocess
+import sys
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
@@ -176,6 +177,19 @@ def test_scrubbed_env_drops_proxy_variables():
     assert env["PATH"] == "/bin"
     assert env["DENO_NO_UPDATE_CHECK"] == "1"  # nothing calls home
     assert not {"HTTPS_PROXY", "all_proxy", "No_Proxy"} & set(env)
+
+
+def test_dl_ui_keeps_its_memory_from_the_tools():
+    """dl-ui isn't dumpable, so processes of its user can't read its memory or environment
+    (its password), whatever the kernel's ptrace setting; what it starts is, once started."""
+    dumpable = "ctypes.CDLL(None).prctl(3, 0, 0, 0, 0)"  # PR_GET_DUMPABLE
+    child = f"import ctypes; print({dumpable})"
+    code = (
+        "import ctypes, subprocess, sys; from dlui.__main__ import harden; harden(); "
+        f"print({dumpable}, flush=True); subprocess.run([sys.executable, '-c', {child!r}])"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.split() == ["0", "1"]
 
 
 def test_tools_get_only_what_they_need_of_the_environment():

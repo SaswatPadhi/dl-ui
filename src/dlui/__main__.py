@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import logging
 import socket
 import sys
@@ -15,6 +16,7 @@ from dlui.app import create_app
 from dlui.config import ConfigError, get_settings
 
 STARTUP_FAILURE = 3  # (as uvicorn exits)
+PR_SET_DUMPABLE = 4
 
 
 class Server(uvicorn.Server):
@@ -43,7 +45,16 @@ class QuietAccess(logging.Filter):
         return True
 
 
+def harden() -> None:
+    """Keep dl-ui's memory and environment from the processes it starts, which run as its
+    user: a process that isn't dumpable has them to itself (and root), whatever the kernel's
+    ptrace setting (Yama) allows. The tools are dumpable again once started (exec)."""
+    with contextlib.suppress(OSError, AttributeError):  # (Linux's)
+        ctypes.CDLL(None, use_errno=True).prctl(PR_SET_DUMPABLE, 0, 0, 0, 0)
+
+
 def main() -> None:
+    harden()
     settings = get_settings()
     try:
         app = create_app(settings)  # (checks the password is set)
