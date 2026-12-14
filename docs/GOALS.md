@@ -258,6 +258,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] On a phone, a title cut short has its copy icon past its ellipsis
 - [x] Settings: "Sign out everywhere else" beside the sign-ins' title and the line under it
 - [x] Settings: a profile's tools on its first line, beside its badge, on a phone too
+- [x] The queue's counts in their status icons' colors: running blue, paused yellow, done green, failed red
 
 ## Ideas
 

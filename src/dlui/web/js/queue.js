@@ -318,14 +318,10 @@ function render(job) {
 function renderHeader() {
   const c = { running: 0, queued: 0, paused: 0, completed: 0, failed: 0, cancelled: 0 };
   for (const job of state.jobs.values()) c[job.status] = (c[job.status] || 0) + 1;
-  const parts = [];
-  if (c.running) parts.push(`${c.running} running`);
-  if (c.queued) parts.push(`${c.queued} queued`);
-  if (c.paused) parts.push(`<span class="text-warning-emphasis">${c.paused} paused</span>`);
-  if (c.completed) parts.push(`${c.completed} done`);
-  if (c.failed) parts.push(`<span class="text-danger-emphasis">${c.failed} failed</span>`);
-  if (c.cancelled) parts.push(`${c.cancelled} cancelled`);
-  $("#queue-counts").innerHTML = parts.join(" · ");
+  // Each in its status icon's color (queued and cancelled: gray, as the rest of the line)
+  const words = { running: "running", queued: "queued", paused: "paused", completed: "done", failed: "failed", cancelled: "cancelled" };
+  $("#queue-counts").innerHTML = Object.entries(words).filter(([status]) => c[status])
+    .map(([status, word]) => `<span class="${STATUS[status][1]}">${c[status]} ${word}</span>`).join(" · ");
   $("#clear-btn").disabled = !(c.completed || c.cancelled);
   $("#empty").classList.toggle("d-none", state.jobs.size > 0);
   renderTotals();
