@@ -674,6 +674,67 @@ def test_a_downloaded_files_picture_is_made_from_the_file(client, settings, file
         assert all(f["pictured"] for f in client.get(items).json())
 
 
+@pytest.mark.parametrize("tool", ["gallerydl", "ytdlp"])
+def test_downloaded_files_play_from_disk(client, settings, file_server, tool):
+    """Once downloaded, a gallery's pictures and video, and a feed's episodes, play as they are
+    on disk (a video in parts, as they're asked for): nothing is fetched."""
+    config = settings.config_dir / "gallery-dl" / "config.json"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(json.dumps({"extractor": {"generic": {"enabled": True}}}))
+    with Socks5Proxy(ports={80: file_server.port}) as proxy:
+        page = "gallery.html?video=1" if tool == "gallerydl" else "feed.xml?video=1"
+        url, proxy_id = f"http://{FAKE_HOST}/{page}", add_proxy(client, proxy)
+        job = wait_listed(client, queue(client, url, tool, proxy=proxy_id, paused=True)["id"])
+        items = f"/api/jobs/{job['id']}/items"
+        client.post(f"/api/jobs/{job['id']}/resume")
+        assert wait_job(client, job["id"], timeout=60)["status"] == "completed"
+        files = client.get(items).json()
+        sent = len(file_server.requests)
+        played = [client.get(f"{items}/{f['idx']}/file") for f in files]
+        log = client.get(f"/api/jobs/{job['id']}/log").text
+        assert [res.status_code for res in played] == [200] * len(files), log
+        assert [len(res.content) for res in played] == [f["size"] for f in files]
+        kinds = {res.headers["content-type"] for res in played}
+        assert kinds == ({"image/png", "video/mp4"} if tool == "gallerydl" else {"video/mp4"})
+        video = [
+            f
+            for f, res in zip(files, played, strict=True)
+            if "video" in res.headers["content-type"]
+        ]
+        part = client.get(f"{items}/{video[0]['idx']}/file", headers={"Range": "bytes=0-9"})
+        assert (part.status_code, len(part.content)) == (206, 10)
+        assert file_server.requests[sent:] == []
+
+
+def test_a_curl_download_plays_once_saved(client, settings, file_server):
+    """A curl download's one file is listed once it's saved (nothing is run), with its picture
+    and clips made from it, and plays as it is; there's nothing to look for again. Retried, its
+    listing goes, to come again once it's saved anew."""
+    job = queue(client, file_server.url("/videos/clip.mp4?seconds=4"), "curl", paused=True)
+    assert job["listing"] is None  # (not as other tools' are, added paused: nothing saved yet)
+    client.post(f"/api/jobs/{job['id']}/resume")
+    done = wait_job(client, job["id"])
+    assert done["status"] == "completed" and done["listing"] is None, done
+    saved = settings.download_dir / done["files"][0]
+    client.post(f"/api/jobs/{job['id']}/list")
+    assert wait_listed(client, job["id"])["listing"]["total"] == 1
+    items = f"/api/jobs/{job['id']}/items"
+    [item] = client.get(items).json()
+    assert (item["name"], item["done"], item["size"]) == ("clip.mp4", True, saved.stat().st_size)
+    assert item["thumb"] and item["preview"]  # made from the file, a video's
+    assert client.get(f"{items}/{item['idx']}/thumb?v={item['thumb']}").status_code == 200
+    res = client.get(f"{items}/{item['idx']}/file")
+    assert (res.status_code, res.headers["content-type"]) == (200, "video/mp4")
+    assert res.content == saved.read_bytes()
+    assert client.patch(f"/api/jobs/{job['id']}", json={"refresh_hours": 6}).status_code == 409
+    assert client.post(f"/api/jobs/{job['id']}/refresh").status_code == 409
+    retried = client.post(f"/api/jobs/{job['id']}/retry").json()
+    assert retried["listing"] is None and client.get(items).json() == []
+    assert wait_job(client, job["id"])["status"] == "completed"
+    client.post(f"/api/jobs/{job['id']}/list")
+    assert wait_listed(client, job["id"])["listing"]["done"] == 1
+
+
 async def test_a_clip_from_past_a_videos_end_is_none(file_server, tmp_path):
     """A video can be shorter than its site says: past its end, there's no clip."""
     url = file_server.url("/videos/short.mp4?seconds=4")

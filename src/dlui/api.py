@@ -562,6 +562,57 @@ async def get_preview(
     )
 
 
+# What a downloaded file plays as, by its extension: pictures, videos and music, which browsers
+# show as they are (each browser what it can), and nothing else.
+PLAYABLE = {
+    **dict.fromkeys((".mp4", ".m4v"), "video/mp4"),
+    ".mov": "video/quicktime",
+    ".webm": "video/webm",
+    ".mkv": "video/x-matroska",
+    ".ogv": "video/ogg",
+    ".mp3": "audio/mpeg",
+    ".m4a": "audio/mp4",
+    ".aac": "audio/aac",
+    **dict.fromkeys((".opus", ".ogg", ".oga"), "audio/ogg"),
+    ".flac": "audio/flac",
+    ".wav": "audio/wav",
+    **dict.fromkeys((".jpg", ".jpeg", ".jpe"), "image/jpeg"),
+    ".png": "image/png",
+    ".apng": "image/apng",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".avif": "image/avif",
+    ".jxl": "image/jxl",
+    **dict.fromkeys((".heic", ".heif"), "image/heic"),
+    ".bmp": "image/bmp",
+}
+# A file opened by itself (its address in a tab) is a page of no site's: whatever it holds (a
+# page, a script) can't run as dl-ui.
+SANDBOX = "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'"
+
+
+@router.head("/jobs/{job_id}/items/{idx}/file", include_in_schema=False)  # (its type alone)
+@router.get("/jobs/{job_id}/items/{idx}/file")
+async def get_file(job_id: str, idx: int, svc: Svc) -> FileResponse:
+    """A downloaded file, to play or view: a picture, a video or music, as it is (in parts as
+    they're asked for: seeking a video), for the browser to show what it can; 415 for other
+    files. Its ``Content-Type`` says which it is (a ``HEAD`` asks that alone)."""
+    path = await svc.manager.downloaded_file(job_id, idx)
+    if not (kind := PLAYABLE.get(path.suffix.lower())):
+        raise HTTPException(415, "Only pictures, videos and music play here")
+    return FileResponse(
+        path,
+        media_type=kind,
+        filename=path.name,
+        content_disposition_type="inline",
+        headers={
+            "Cache-Control": "private, max-age=600",
+            "Content-Security-Policy": SANDBOX,
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 @router.put("/jobs/{job_id}/items")
 async def select_items(job_id: str, body: SelectionIn, svc: Svc) -> dict[str, Any]:
     return svc.manager.job_api(await svc.manager.select(job_id, set(body.selected), body.seen))

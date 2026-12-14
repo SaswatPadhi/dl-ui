@@ -246,6 +246,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 
 ### M26 · Playing what's downloaded (2.0)
 - [x] A curl download, once saved, has a file picker with its one file; its order, filter, eyes, choice, refresh and clock are off
+- [x] Downloaded files are served to play as they are (pictures, videos and music), in parts (seeking), from the download folder only, sandboxed
 
 ## Ideas
 

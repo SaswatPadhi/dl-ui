@@ -112,6 +112,7 @@ A job:
 | `POST /api/jobs/{id}/items/{idx}/now` | a running job downloads this file next |
 | `GET /api/jobs/{id}/items/{idx}/thumb` | its picture (WebP) |
 | `GET /api/jobs/{id}/items/{idx}/preview/{n}` | its video's clip `n` (0 to 4, MP4); `404`: no such clip, `503`: not just now |
+| `GET /api/jobs/{id}/items/{idx}/file` | a downloaded file, to play or view, as it is: a picture, a video or music, with its `Content-Type` (`HEAD` asks that alone), in parts as asked for (`Range`: seeking); opened by itself, a page of no site's (`Content-Security-Policy: sandbox`). `415`: another kind of file; `404`: not downloaded, or no longer on disk |
 
 ## Queue and settings
 

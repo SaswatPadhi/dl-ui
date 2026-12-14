@@ -339,6 +339,56 @@ def add_paused(client: TestClient, **options) -> dict:
     return client.post("/api/jobs", json=body).json()[0]
 
 
+def test_downloaded_files_play_as_they_are(client, settings, monkeypatch):
+    """A downloaded file plays (or shows) as it is: a picture, a video or music, with its type, in
+    parts as they're asked for (seeking), and opened by itself, a page of no site's (a script in it
+    can't run as dl-ui). Other files don't (415), nor one not downloaded or no longer on disk, nor
+    one its tool says is outside the download folder (404)."""
+    data = bytes(range(256)) * 4
+    folder = settings.download_dir / "site"
+    folder.mkdir(parents=True)
+    names = {"pic": "pic.png", "clip": "clip.mp4", "song": "song.m4a", "notes": "notes.txt"}
+    paths = {key: folder / name for key, name in names.items()}
+    paths["away"] = settings.config_dir / "away.png"  # (outside the download folder)
+    for path in paths.values():
+        path.write_bytes(data)
+
+    def where(self, ctx, items):
+        return {item.key: str(paths[item.key]) for item in items if item.key in paths}
+
+    monkeypatch.setattr(Dummy, "paths", where)
+    job = add_paused(client, files="pic,clip,song,notes,away,later")
+    wait_listed(client, job["id"])
+    idx = {i["key"]: i["idx"] for i in client.get(f"/api/jobs/{job['id']}/items").json()}
+    chosen = [n for key, n in idx.items() if key != "later"]
+    client.put(f"/api/jobs/{job['id']}/items", json={"selected": chosen})
+    client.post(f"/api/jobs/{job['id']}/resume")
+    assert wait_job(client, job["id"])["status"] == "completed"
+
+    def file(key: str) -> str:
+        return f"/api/jobs/{job['id']}/items/{idx[key]}/file"
+
+    res = client.get(file("pic"))
+    assert (res.status_code, res.content, res.headers["content-type"]) == (200, data, "image/png")
+    assert res.headers["content-disposition"] == 'inline; filename="pic.png"'
+    assert res.headers["content-security-policy"].startswith("sandbox;")
+    assert res.headers["x-content-type-options"] == "nosniff"
+    part = client.get(file("clip"), headers={"Range": "bytes=100-199"})
+    assert (part.status_code, part.content) == (206, data[100:200])
+    assert (part.headers["content-range"], part.headers["content-type"]) == (
+        "bytes 100-199/1024",
+        "video/mp4",
+    )
+    head = client.head(file("song"))
+    assert (head.status_code, head.content, head.headers["content-type"]) == (200, b"", "audio/mp4")
+    assert head.headers["content-length"] == "1024"
+    assert client.get(file("notes")).status_code == 415  # not a picture, a video or music
+    assert client.get(file("away")).status_code == 404  # where dl-ui doesn't serve from
+    assert client.get(file("later")).status_code == 404  # not downloaded
+    paths["pic"].unlink()
+    assert client.get(file("pic")).status_code == 404  # no longer on disk
+
+
 def found(client: TestClient, job_id: str, at_least: int) -> list[dict]:
     """A job's files found so far, once there are ``at_least`` that many, while it's listed."""
     for _ in range(200):

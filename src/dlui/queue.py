@@ -774,6 +774,17 @@ class JobManager:
         """Whether a job's listing is the one file it saved (curl's)."""
         return job.tool in self.registry and self.registry.get(job.tool).one_file
 
+    async def downloaded_file(self, job_id: str, idx: int) -> Path:
+        """Where a listed file the job downloaded is, to play or view: in the download folder."""
+        job = await self.get_job(job_id)
+        item = await self.store.get_item(job_id, idx)
+        tool = self.registry.get(job.tool) if job.tool in self.registry else None
+        if not (item and item.done and tool):
+            raise JobError("This file isn't downloaded", 404)
+        if not (path := await asyncio.to_thread(_downloaded, tool, self._on_disk(job), item)):
+            raise JobError("This file isn't there anymore", 404)
+        return path
+
     async def thumbnail(self, job_id: str, idx: int) -> Path:
         """A small picture of a listed file (see _picture), fetched or made once."""
         job = await self.get_job(job_id)
