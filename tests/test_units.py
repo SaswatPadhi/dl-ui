@@ -1683,9 +1683,9 @@ def test_site_labels():
     assert site_label("https://cdimage.debian.org/debian-cd/current/a.iso") == "debian.org"
     assert site_label("https://download.example.co.uk/a.zip") == "example.co.uk"
     assert site_label("http://127.0.0.1:8080/a.zip") == "127.0.0.1"
-    # Sites the tools have no name for: MEGA (megatools')
-    assert site_label(MEGA_FILE) == site_label("https://mega.co.nz/#!x!y") == "MEGA"
-    assert site_label("https://www.mega.app/folder/x#y") == "MEGA"
+    # Sites the tools have no name for: Mega (megatools')
+    assert site_label(MEGA_FILE) == site_label("https://mega.co.nz/#!x!y") == "Mega"
+    assert site_label("https://www.mega.app/folder/x#y") == "Mega"
 
 
 def test_quick_titles(tmp_path):

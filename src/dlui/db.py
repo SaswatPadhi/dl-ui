@@ -165,6 +165,10 @@ MIGRATIONS: list[str] = [
      WHERE name = key AND key LIKE 'http%://%'
        AND job_id IN (SELECT id FROM jobs WHERE tool = 'ytdlp');
     """,
+    """
+    -- MEGA's links were named "MEGA": "Mega" now, named again at start.
+    UPDATE jobs SET site = NULL WHERE site = 'MEGA';
+    """,
 ]
 
 

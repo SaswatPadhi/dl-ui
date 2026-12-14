@@ -73,7 +73,7 @@ def test_a_file_link(client, settings, mega):
     data = os.urandom(300_000)
     link, _ = mega.share_file("Holiday video.mp4", data)
     job = queue(client, link)
-    assert (job["tool"], job["site"]) == ("megatools", "MEGA")  # (Auto)
+    assert (job["tool"], job["site"]) == ("megatools", "Mega")  # (Auto)
     done = wait_job(client, job["id"])
     assert done["status"] == "completed", log(client, job)
     assert done["title"] == "Holiday video.mp4" and done["files"] == ["mega/Holiday video.mp4"]

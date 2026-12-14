@@ -85,6 +85,23 @@ def test_sites_named_by_yt_dlp_are_named_again(settings, registry):
         assert c.get(f"/api/jobs/{job['id']}").json()["site"] == "Rumble"
 
 
+def test_megas_links_are_named_again(settings, registry):
+    """MEGA's links were named "MEGA" at first: "Mega" now. Other sites are as they were."""
+    with TestClient(create_app(settings, registry)) as c:
+        mega = add(c, "https://mega.nz/file/AbCdEfGh#0123456789abcdefghijklmnopqrstuvwxyzABCDEFG")
+        other = add(c, "https://www.example.org/a.zip")
+    db = sqlite3.connect(settings.db_path)
+    db.execute("UPDATE jobs SET site = 'MEGA' WHERE id = ?", (mega["id"],))
+    db.execute("UPDATE jobs SET site = 'Example' WHERE id = ?", (other["id"],))
+    version = before("WHERE site = 'MEGA'")
+    db.execute(f"PRAGMA user_version = {version}")
+    db.commit()
+    db.close()
+    with TestClient(create_app(settings, registry)) as c:
+        sites = {job["id"]: job["site"] for job in c.get("/api/jobs").json()}
+        assert (sites[mega["id"]], sites[other["id"]]) == ("Mega", "Example")
+
+
 def test_videos_named_by_their_links_are_named_again(settings, registry):
     """Before 2.1, yt-dlp's videos listed by their links alone (no titles or ids) were named
     by them: by what follows the links' last "/" now."""
