@@ -58,9 +58,9 @@ Start it with `docker compose up -d`, open `http://<host>:8080`, and sign in as 
 - **Extensible.** A downloader is a single Python class.
 
 <p align="center">
-  <img src="docs/screenshots/mobile.png" alt="The queue on a phone, in dark mode" width="231">
+  <img src="docs/screenshots/mobile.png" alt="The queue on a phone, in dark mode" width="262">
   &nbsp;&nbsp;
-  <img src="docs/screenshots/settings.png" alt="Settings: the server log and running tasks, proxy profiles with a successful test, and API tokens" width="556">
+  <img src="docs/screenshots/settings.png" alt="Settings: the server log and running tasks, proxy profiles with a successful test, and API tokens" width="526">
 </p>
 
 ## Configuration
@@ -172,9 +172,9 @@ A download never goes another way than its profile's:
 **Choose files** (on any job of yt-dlp or gallery-dl, and on a curl download once its file is saved) lists the job's files, all chosen at first, and looks up their sizes, a running job's first. If they can't be listed, the button is grayed out and says why (hover over it, or tap it on a phone), and the job downloads everything. **Add paused** queues links without starting them, and their files are listed right away; **Pause** (⏸ on a job) stops a running download, keeping what it has downloaded so far. **Resume** downloads the chosen files.
 
 <p align="center">
-  <img src="docs/screenshots/files-grid.png" alt="Choosing the pictures and videos of a gallery, as a grid" width="499">
+  <img src="docs/screenshots/files-grid.png" alt="Choosing the pictures and videos of a gallery, as a grid" width="496">
   &nbsp;&nbsp;
-  <img src="docs/screenshots/files.png" alt="Choosing the videos of a channel, as a list, on a phone" width="290">
+  <img src="docs/screenshots/files.png" alt="Choosing the videos of a channel, as a list, on a phone" width="296">
 </p>
 
 - **A list, or a grid of pictures**, one to six per row (the ▾ beside the grid's icon), in any order, either way round: as listed, or by name, size, date or length. The grid shows a picture of each file, whole and centered (on gray bars, never cut off): a preview the tools tell of, where there is one (Instagram, Reddit, boorus, YouTube and more, videos included), else the picture itself. Pictures are fetched once through the job's proxy, kept at 720 px (clips at 480 lines), and fetched again if they failed; a downloaded file's are made from the file itself (a frame of a video), with nothing fetched. Tapping the title copies the page's link; under it, a tag line says with which tool, from which site and on which profile.

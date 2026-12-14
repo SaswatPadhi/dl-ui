@@ -18,6 +18,7 @@ import json
 import math
 import os
 import random
+import re
 import sys
 import tempfile
 import time
@@ -62,15 +63,8 @@ def finished(minutes_ago: float, url: str, tool: str, **fields) -> Job:
     return Job(job_id, url, "auto", tool, **fields)
 
 
+# Finished: as few as leave the queue about as tall as the form beside it, in the overview.
 HISTORY = [
-    finished(
-        6,
-        "https://www.youtube.com/watch?v=eRsGyueVLvQ",
-        "ytdlp",
-        title="Sintel (2010) · Open Movie",
-        stats={"bytes_total": 1_311_528_000, "saved": 1_311_528_000},
-        files=["youtube/Blender Studio/Sintel (2010) · Open Movie [eRsGyueVLvQ].mp4"],
-    ),
     finished(
         13,
         "https://www.instagram.com/skyline.nights/",
@@ -80,16 +74,6 @@ HISTORY = [
         proxy_id="vps-frankfurt",
         attempts=4,
         error="HttpError: '429 Too Many Requests' for 'https://www.instagram.com/api/v1/media/…'",
-    ),
-    finished(
-        27,
-        "https://www.flickr.com/photos/nasa2explore/",
-        "gallerydl",
-        proxy_id="vps-frankfurt",
-        title="NASA Johnson",
-        stats={"files_done": 48, "saved": 247_463_936},
-        files=["flickr/NASA Johnson/53642315011_1f0c0b2d4a_o.jpg"],
-        file_count=48,
     ),
     finished(
         44,
@@ -291,6 +275,29 @@ def touch_icon(browser: Browser) -> None:
     page.screenshot(path=WEB / "icon-180.png", omit_background=True)
 
 
+def balance(readme: Path) -> None:
+    """Make the screenshots side by side in the README as tall as each other, as they are now:
+    each pair's widths, keeping their total."""
+    pair = re.compile(
+        r'(<img src="docs/screenshots/([\w-]+\.png)"[^>]*? width=")(\d+)("[^>]*>\s*&nbsp;&nbsp;\s*'
+        r'<img src="docs/screenshots/([\w-]+\.png)"[^>]*? width=")(\d+)(")'
+    )
+
+    def even(match: re.Match[str]) -> str:
+        a, b = ((lambda w, h: w / h)(*Image.open(OUT / match[n]).size) for n in (2, 5))
+        total = int(match[3]) + int(match[6])
+        near = round(total * a / (a + b))  # (each as tall: width = height * aspect)
+        # Of the whole widths near those, the two most nearly as tall, then the nearest the total.
+        first, second = min(
+            ((w, round(w / a * b)) for w in range(near - 3, near + 4)),
+            key=lambda ws: (round(abs(ws[0] / a - ws[1] / b), 1), abs(sum(ws) - total)),
+        )
+        return f"{match[1]}{first}{match[4]}{second}{match[7]}"
+
+    text = readme.read_text("utf-8")
+    readme.write_text(pair.sub(even, text), "utf-8")
+
+
 def main() -> None:
     for name in [k for k in os.environ if k.lower() in PROXY_ENV_VARS]:
         del os.environ[name]
@@ -367,6 +374,11 @@ def main() -> None:
             page.mouse.move(1, 1)  # no hover effects
             # Crop to the content, so there is no empty band under it.
             height = page.evaluate("document.querySelector('main').getBoundingClientRect().bottom")
+            panes = page.evaluate(
+                "['.add-card', '#jobs'].map((s) => document.querySelector(s)"
+                ".getBoundingClientRect().bottom)"
+            )
+            print(f"overview: the form ends at {panes[0]:.0f} px, the queue at {panes[1]:.0f} px")
             clip = {"x": 0, "y": 0, "width": 1280, "height": height}
             page.screenshot(path=OUT / "overview.png", clip=clip, full_page=True)
 
@@ -419,9 +431,11 @@ def main() -> None:
             mobile.screenshot(path=OUT / "mobile.png")
             browser.close()
 
+    balance(ROOT / "README.md")
     for path in (
         *(OUT / f"{n}.png" for n in ("overview", "settings", "files", "files-grid", "mobile")),
         WEB / "icon-180.png",
+        ROOT / "README.md",
     ):
         print(path)
 
