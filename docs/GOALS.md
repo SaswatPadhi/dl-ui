@@ -252,6 +252,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 ### M27 · Rough edges (after 2.0)
 - [x] The player keeps a video's controls on screen, on a phone held sideways too
 - [x] **Retry** is on failed and cancelled jobs, and on completed ones only if their site lacked some files (to try them again)
+- [x] A card's stats are the same parts, in the same order and words, whatever its state: what it's doing or waiting for, its files (*184 / 615 files*; *13+ files* while there may be more than are known), how far, how big (*300 MB / 1.2 GB*; *+* while there's more than is known), speed and ETA
 
 ## Ideas
 
@@ -350,3 +351,4 @@ Nothing here is committed to yet.
 - **2026-12-13 · curl's one file, once saved.** curl's downloads had no file picker. Its listing is now its one file, once a run has saved it, not before: listed earlier, a download's progress and card would be a listing's (*0 / 1 file*). Retried, its listing goes, to come again once the file is saved anew.
 - **2026-12-13 · Controls on screen.** The player's video took the screen's width, its row growing with it: on a phone held sideways, its controls were below the screen, out of reach. The dialog is pinned to the screen's edges (`inset: 0`, rather than `100dvh`, which some browsers lack), and what plays fits in the room under its bar.
 - **2026-12-13 · Retry where it helps.** Retry was on every finished job, completed ones too, where there's nothing to get again. It's on failed and cancelled jobs, and on completed ones whose site lacked some files: a retry tries those again, as nothing else does.
+- **2026-12-13 · One way to say it.** A card said a running job's size first and its files last (*137 MB · 1.4 MB/s · 13 files*), and a paused one's files first, in other words (*615 of 615 chosen · 184 downloaded · 29.7 MB+ and counting*). Every state has the same parts in the same order and words now: what it's doing or waiting for, its files, how far, how big, its speed and ETA, its attempts and when it ended. *13+ files* while there may be more than are known, as *+* says of sizes; how many of all of a listing's files are chosen is the file picker's to say.

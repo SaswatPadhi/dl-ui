@@ -23,64 +23,56 @@ const STATUS = {
 
 /** A value that never breaks across lines, e.g. "ETA 3:33". */
 const tight = (text) => text.replaceAll(" ", "\u00a0");
-const count = (n, word) => tight(`${n} ${word}${n === 1 ? "" : "s"}`);
+const count = (n, word) => tight(`${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`);
 /** Whether a job's listing is the one file it saved (curl's), to play: its card says nothing of it. */
 const oneFile = (job) => Boolean(state.tools.find((t) => t.id === job.tool)?.one_file);
 
+/** A job's line under its title: the same parts, in the same order, whatever its state (those it
+ * has). What it's doing or waiting for: its step, its place in line, listing its files or finding
+ * their sizes. Its files: "184 / 615 files" (downloaded, of those chosen), "615 files" (all of them
+ * downloaded, or none yet of a job waiting to), "13+ files" (more than are known), and those skipped
+ * and unavailable. How far it is, unfinished: "30%". How big: "300 MB / 1.2 GB", or "1.2 GB" as
+ * its files are; "+" while there's more than is known. Its speed and ETA, running; its attempts and
+ * when it ended, finished. */
 function statsText(job) {
   const s = job.stats || {};
+  const running = job.status === "running", waiting = job.status === "queued" || job.status === "paused";
+  // Listed: its chosen files, over all its runs (a waiting job's as they're found). (A curl job's
+  // listing is its one file, to play: its card says nothing of that.)
+  const listed = job.listing?.state === "ready" || (waiting && job.listing?.state === "listing");
+  const l = listed && !oneFile(job) ? job.listing : null;
+  const more = l?.state === "listing"; // more may be found
   const parts = [];
-  // A listed job: its chosen files downloaded, of all of them, over all its runs (its bytes and bar too).
-  const l = job.listing?.state === "ready" && !oneFile(job) ? job.listing : null;
-  const files = l && tight(`${l.done} / ${l.selected} file${l.selected === 1 ? "" : "s"}`);
-  if (job.status === "running") {
-    if (s.stage && s.stage !== "downloading" && s.stage !== "downloaded") parts.push(s.stage);
-    const current = s.items && s.current ? `: ${s.current}` : ""; // the video, in a playlist
-    if (files || s.items) parts.push((files || tight(`item ${s.item}/${s.items}`)) + current);
-    if (job.progress != null) parts.push(`${Math.floor(job.progress)}%`);
-    if (s.bytes_total) parts.push(`${bytes(s.bytes_done)} / ${bytes(s.bytes_total)}`);
-    else if (s.bytes_done) parts.push(bytes(s.bytes_done));
+  if (running && s.stage && s.stage !== "downloading" && s.stage !== "downloaded") parts.push(s.stage);
+  if (job.status === "queued") parts.push(job.retry_at ? tight(`retrying at ${clock(job.retry_at)}`) : inLine.has(job.id) ? placeText(job.id) : "");
+  if (more) parts.push(l.in_line ? "in line to list files…" : "listing files…");
+  else if (waiting && l?.looking_up) parts.push("finding sizes…");
+  const current = running && s.items && s.current ? `: ${s.current}` : ""; // the video, in a playlist
+  // All of its files downloaded, or none yet of one waiting to: just how many and how big they are.
+  const whole = l && ((!more && l.done >= l.selected) || (waiting && !l.done));
+  if (l?.total > 0) {
+    const of = `${l.selected.toLocaleString()}${more ? "+" : ""}`;
+    const files = `${whole ? of : `${l.done.toLocaleString()} / ${of}`} file${l.selected === 1 && !more ? "" : "s"}`;
+    parts.push(tight(l.selected ? files : "no files chosen") + current);
+  } else if (running && s.items) parts.push(tight(`item ${s.item}/${s.items}`) + current);
+  else if (running && s.files_done) parts.push(tight(`${s.files_done.toLocaleString()}+ files`));
+  else if (job.status === "completed" && job.file_count > 1) parts.push(count(job.file_count, "file"));
+  if (!l && s.files_skipped && (running || job.status === "completed")) parts.push(tight(`${s.files_skipped.toLocaleString()} skipped`));
+  if (unavailable(job)) parts.push(tight(`${unavailable(job).toLocaleString()} unavailable`));
+  const far = running ? job.progress : !waiting ? null : !job.listing ? job.progress
+    : l?.state === "ready" && l.done ? (l.size && !l.unsized ? 100 * l.done_size / l.size : 100 * l.done / l.selected) : null;
+  if (far != null && (running || far > 0)) parts.push(`${Math.floor(far)}%`);
+  if (running) {
+    const total = s.bytes_total || l?.size;
+    parts.push(sizes(s.bytes_done, total, !s.bytes_total && (!l || l.unsized > 0), whole));
     if (s.speed) parts.push(`${bytes(s.speed)}/s`);
     if (s.eta != null && (l || s.stage === "downloading")) parts.push(tight(`ETA ${duration(s.eta)}`));
-    if (!l && s.files_done != null) {
-      parts.push(count(s.files_done, "file") + (s.files_skipped ? `, ${tight(`${s.files_skipped} skipped`)}` : ""));
-    }
-    if (!parts.length) parts.push("starting…");
-  } else if (job.status === "queued" || job.status === "paused") {
-    if (job.retry_at) parts.push(tight(`retrying at ${clock(job.retry_at)}`)); // (waiting: its icon says so)
-    else if (inLine.has(job.id)) parts.push(placeText(job.id));
-    if (!job.listing && job.progress) parts.push(tight(`${Math.floor(job.progress)}% done`)); // e.g. held by Pause All
-    if (!oneFile(job)) parts.push(listingText(job.listing));
-  } else {
-    if (job.status === "completed") {
-      if (files) parts.push(files);
-      else if (job.file_count > 1) parts.push(count(job.file_count, "file"));
-      // How much its files take, over all its runs (of jobs done before dl-ui kept that: the last run's)
-      const size = s.saved ?? (job.file_count > 1 ? null : s.bytes_total || s.bytes_done);
-      if (size) parts.push(bytes(size));
-      if (!l && s.files_skipped) parts.push(tight(`${s.files_skipped} skipped`));
-    }
-    if (s.files_gone) parts.push(tight(`${s.files_gone} unavailable`));
-    if (job.status === "failed" && job.attempts > 1) parts.push(count(job.attempts, "attempt"));
-    parts.push(clock(job.finished_at));
-  }
-  return parts.filter(Boolean).join(" · ");
-}
-
-/** "listing files…" (with how many are found so far, and how big they are: "listing files…
- * 132 found · 1.2 GB+ and counting"; or in line to: two jobs' at a time), or "37 of 120 chosen ·
- * 5 downloaded · 2 unavailable · 1.2 GB". */
-function listingText(listing) {
-  if (listing?.state === "listing") {
-    if (listing.in_line) return "in line to list files…";
-    if (!listing.found) return "listing files…";
-    return [`listing files… ${tight(`${listing.found.toLocaleString()} found`)}`, sizeText(listing)].filter(Boolean).join(" · ");
-  }
-  if (listing?.state !== "ready") return "";
-  const parts = [tight(`${listing.selected} of ${listing.total} chosen`)];
-  if (listing.done) parts.push(tight(`${listing.done} downloaded`));
-  if (listing.gone) parts.push(tight(`${listing.gone} unavailable`));
-  parts.push(sizeText(listing));
+  } else if (l) parts.push(sizes(l.done_size, l.size, more || l.unsized > 0, whole));
+  // How much its files take, over all its runs (of jobs done before dl-ui kept that: the last run's)
+  else if (job.status === "completed") parts.push(sizes(0, s.saved ?? (job.file_count > 1 ? null : s.bytes_total || s.bytes_done), false, true));
+  if (job.status === "failed" && job.attempts > 1) parts.push(count(job.attempts, "attempt"));
+  if (!running && !waiting) parts.push(clock(job.finished_at));
+  if (running && !parts.some(Boolean)) parts.push("starting…");
   return parts.filter(Boolean).join(" · ");
 }
 
@@ -88,13 +80,14 @@ function listingText(listing) {
  * last run found them (a feed's episodes, say, which its listing knows by other keys). */
 const unavailable = (job) => Math.max(job.listing?.gone || 0, job.stats?.files_gone || 0);
 
-/** How big the chosen files are: "1.2 GB", "1.2 GB+" while some of theirs aren't known, "1.2 GB+
- * and counting" while they're looked up, or more files found; "finding sizes…" before any is. */
-function sizeText(listing) {
-  const counting = listing.looking_up || listing.state === "listing";
-  if (!listing.size) return listing.looking_up ? "finding sizes…" : "";
-  const more = listing.unsized || listing.state === "listing" ? "+" : "";
-  return tight(`${bytes(listing.size)}${more}${counting ? " and counting" : ""}`);
+/** How big: "300 MB / 1.2 GB" (downloaded, of all); ``whole`` (or all of it downloaded), just "1.2
+ * GB"; "+" if there's more than ``total`` says (some sizes not known, more files coming); "137 MB+"
+ * with no total known. */
+function sizes(done, total, more, whole) {
+  const plus = more ? "+" : "";
+  if (!total) return done ? tight(`${bytes(done)}${plus}`) : "";
+  const all = whole || (done >= total && !more);
+  return tight(all ? `${bytes(total)}${plus}` : `${bytes(done || 0)} / ${bytes(total)}${plus}`);
 }
 
 // Where each waiting job is in line: they start oldest first, as downloads end, but a profile
