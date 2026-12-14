@@ -74,7 +74,8 @@ dl-ui is a small self-hosted web app that queues downloads for **yt-dlp**, **gal
 │   sessions, API tokens        │
 │ Queue + dispatcher (N slots)  │
 │  └ one subprocess per job:    │
-│    yt-dlp | gallery-dl | curl │
+│    yt-dlp | gallery-dl |      │
+│    megatools | curl           │
 │       └─► proxy profile ─►    │
 └──────────────┬────────────────┘
      /config   │   /downloads
