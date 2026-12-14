@@ -244,6 +244,9 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] The file picker's arrows and clock show their focus ring for keys alone, not where they're tapped
 - [x] Jobs added one by one within a second start in the order they came, as their cards say
 
+### M26 · Playing what's downloaded (2.0)
+- [x] A curl download, once saved, has a file picker with its one file; its order, filter, eyes, choice, refresh and clock are off
+
 ## Ideas
 
 Nothing here is committed to yet.
@@ -337,3 +340,4 @@ Nothing here is committed to yet.
 - **2026-12-13 · No arrow to open a link.** The arrow after a job's title, on its card and in the file picker, opened its link in a new tab; it's gone, as the owner asked. The title still copies the link.
 - **2026-12-13 · Cancel apart.** Cancel was last among a card's buttons, right after the files button, and a tap meant for that stopped downloads. It's under the status icon now, on the buttons' line but across the card, Remove in its place once the job is finished; the icon went up beside the title, and the ⚠ of a download that can't resume to its corner. Removing stays a step away from cancelling: a double tap's second is ignored, as before, and the keyboard's focus goes to the other buttons, not to Remove.
 - **2026-12-13 · In line to the microsecond.** Jobs came in line to the second: added one by one within a second (a script's, say), they tied, and the server took them in the order they came while their cards, which go by when they came and where they're shown, put the newest first. They come in line to the microsecond now; older jobs keep their seconds, which sort first within them.
+- **2026-12-13 · curl's one file, once saved.** curl's downloads had no file picker. Its listing is now its one file, once a run has saved it, not before: listed earlier, a download's progress and card would be a listing's (*0 / 1 file*). Retried, its listing goes, to come again once the file is saved anew.

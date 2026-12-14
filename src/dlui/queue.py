@@ -259,6 +259,11 @@ def _empty(folder: Path) -> bool:
         return True
 
 
+def lists(downloader: Downloader) -> bool:
+    """Whether a plugin lists a job's files before it downloads them (not a single file's)."""
+    return downloader.can_list and not downloader.one_file
+
+
 def _finds_files(downloader: Downloader) -> bool:
     """Whether a plugin says where its downloaded files are (``paths``)."""
     return type(downloader).paths is not Downloader.paths
@@ -628,7 +633,8 @@ class JobManager:
             agent=agent,
             title=downloader.initial_title(url, options),
             status=PAUSED if paused else QUEUED,
-            listing={"state": "listing"} if paused and downloader.can_list else None,
+            # Added paused: listed at once (but a single file, which is once it's saved)
+            listing={"state": "listing"} if paused and lists(downloader) else None,
             refresh_hours=refresh_hours,
         )
 
@@ -727,14 +733,7 @@ class JobManager:
             return
         if not (done := await self.store.done_on_disk(job_id)):  # (not those moved away)
             return
-        ctx = RunContext(
-            url=job.url,
-            download_dir=self.settings.download_dir,
-            config_dir=self.settings.config_dir,
-            job_dir=self.settings.jobs_dir / job.id,
-            proxy=None,  # (nothing is fetched: where the files are, on disk)
-        )
-        on_disk = await asyncio.to_thread(downloader.paths, ctx, done)
+        on_disk = await asyncio.to_thread(downloader.paths, self._on_disk(job), done)
         missing = [item.idx for item in done if item.key not in on_disk]
         if not missing or job_id in self.active:  # (started meanwhile: its run marks them)
             return
@@ -770,6 +769,10 @@ class JobManager:
         with contextlib.suppress(OSError):  # none yet
             return {entry.name for entry in os.scandir(self._previews_dir(job_id) / kind)}
         return set()
+
+    def _one_file(self, job: Job) -> bool:
+        """Whether a job's listing is the one file it saved (curl's)."""
+        return job.tool in self.registry and self.registry.get(job.tool).one_file
 
     async def thumbnail(self, job_id: str, idx: int) -> Path:
         """A small picture of a listed file (see _picture), fetched or made once."""
@@ -928,6 +931,8 @@ class JobManager:
         """Have a job's files listed again every ``hours``, after everything else, for new
         ones; 0: never, as at first."""
         job = await self.get_job(job_id)
+        if hours and self._one_file(job):
+            raise JobError("Its one file has nothing new to look for", 409)
         await self.store.set_refresh(job_id, hours)
         job.refresh_hours = hours  # if it's running, the live copy too
         self.bus.publish("job", self.job_api(job))
@@ -938,6 +943,8 @@ class JobManager:
         its link may have more by now (a channel's, a gallery's). Sizes still being looked up,
         and pictures and clips fetched ahead of time, come after it."""
         job = await self.get_job(job_id)
+        if self._one_file(job):
+            raise JobError("Its one file has nothing new to look for", 409)
         if job.listing and job.listing["state"] == "ready" and job_id not in self._refreshing:
             self._stop_listing(job_id, clips=False)  # (the sizes not found yet: after it)
             self._refresh(job)
@@ -1040,6 +1047,9 @@ class JobManager:
             await self.store.save_items(job.id, [])
         elif options is not None:
             job.options = self.registry.get(job.tool).validate(options)
+        if job.listing and self._one_file(job):  # its file as saved: listed once saved anew
+            job.listing = None
+            await self.store.save_items(job.id, [])
         job.proxy_id = proxy_id or job.proxy_id
         if job.status in FINISHED:
             await self._check_unfinished(job)
@@ -1313,8 +1323,21 @@ class JobManager:
             user_agent=user_agent(job.agent),
             cache_dir=cache,
             ffmpeg=folder(),
+            files=list(job.files),
         )
         return self.registry.get(job.tool), ctx
+
+    def _on_disk(self, job: Job) -> RunContext:
+        """A context to find a job's downloaded files with, on disk: nothing is fetched (no
+        proxy, which may be gone)."""
+        return RunContext(
+            url=job.url,
+            download_dir=self.settings.download_dir,
+            config_dir=self.settings.config_dir,
+            job_dir=self.settings.jobs_dir / job.id,
+            proxy=None,
+            files=list(job.files),
+        )
 
     @staticmethod
     def _env(ctx: RunContext) -> dict[str, str]:
@@ -1465,6 +1488,8 @@ class JobManager:
         tool = self.registry.get(job.tool) if job.tool in self.registry else None
         listed = bool(job.listing and job.listing["state"] == "ready")
         if not tool or not tool.can_list or job.id in self._listings:
+            return
+        if tool.one_file and not job.files:  # (its file, once a run has saved it)
             return
         if not listed:
             job.listing = {"state": "listing"}

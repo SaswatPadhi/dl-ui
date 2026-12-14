@@ -24,12 +24,14 @@ const STATUS = {
 /** A value that never breaks across lines, e.g. "ETA 3:33". */
 const tight = (text) => text.replaceAll(" ", "\u00a0");
 const count = (n, word) => tight(`${n} ${word}${n === 1 ? "" : "s"}`);
+/** Whether a job's listing is the one file it saved (curl's), to play: its card says nothing of it. */
+const oneFile = (job) => Boolean(state.tools.find((t) => t.id === job.tool)?.one_file);
 
 function statsText(job) {
   const s = job.stats || {};
   const parts = [];
   // A listed job: its chosen files downloaded, of all of them, over all its runs (its bytes and bar too).
-  const l = job.listing?.state === "ready" ? job.listing : null;
+  const l = job.listing?.state === "ready" && !oneFile(job) ? job.listing : null;
   const files = l && tight(`${l.done} / ${l.selected} file${l.selected === 1 ? "" : "s"}`);
   if (job.status === "running") {
     if (s.stage && s.stage !== "downloading" && s.stage !== "downloaded") parts.push(s.stage);
@@ -48,7 +50,7 @@ function statsText(job) {
     if (job.retry_at) parts.push(tight(`retrying at ${clock(job.retry_at)}`)); // (waiting: its icon says so)
     else if (inLine.has(job.id)) parts.push(placeText(job.id));
     if (!job.listing && job.progress) parts.push(tight(`${Math.floor(job.progress)}% done`)); // e.g. held by Pause All
-    parts.push(listingText(job.listing));
+    if (!oneFile(job)) parts.push(listingText(job.listing));
   } else {
     if (job.status === "completed") {
       if (files) parts.push(files);
@@ -157,9 +159,11 @@ function actions(job) {
   const log = group(button("log", "bi-journal-text", "Log", id)); // last on every card
   // Any job: running ones carry on with the new choice; finished ones re-open if it adds files.
   const unfinished = ACTIVE.has(job.status) || job.status === "paused";
-  const files = !state.tools.find((t) => t.id === job.tool)?.can_list ? ""
+  // A single file's (curl's): once it's saved, to play.
+  const tool = state.tools.find((t) => t.id === job.tool);
+  const files = !tool?.can_list || (tool.one_file && !job.files?.length) ? ""
     : job.listing?.state === "error" ? unlisted(job.listing.error, id)
-    : button("files", "bi-list-check", unfinished ? "Choose files" : "Files: see them, or choose more", id);
+    : button("files", "bi-list-check", tool.one_file ? "Its file" : unfinished ? "Choose files" : "Files: see them, or choose more", id);
   if (ACTIVE.has(job.status)) {
     const pause = button("pause", "bi-pause-fill", "Pause (choose files, resume later)", id);
     const now = job.retry_at ? button("next", "bi-arrow-clockwise", "Retry now", id)

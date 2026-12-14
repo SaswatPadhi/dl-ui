@@ -4,7 +4,8 @@
 // each kind can be hidden (downloaded, unavailable, chosen, not chosen, with no picture, with no
 // clips); a running job can get a file next (⚡, where the ring would be). The title copies the
 // job's link. Opened, files deleted from disk since they were downloaded can be chosen again; closed
-// with changes not saved, it asks first. A finished job's new choice downloads at once.
+// with changes not saved, it asks first. A finished job's new choice downloads at once. A single
+// file's (curl's, once saved) has nothing to choose, order, filter or look for again: those are off.
 
 import { ask } from "./ask.js";
 import { on, profile, proxyBadge, state, toolBadge, UNTITLED } from "./state.js";
@@ -16,6 +17,7 @@ const modal = new bootstrap.Modal(modalEl);
 const list = $("#files-list");
 const sortEl = $("#files-sort"); // a button for each key
 let jobId = null;
+let one = false; // its listing is the one file it saved (curl's): nothing to choose
 let items = []; // {idx, key, name, size, duration, date, thumb, preview, clips, selected, done, gone}, by idx
 let chosen = new Set(); // idx of the files to download, downloaded ones included
 let shown = new Map(); // idx -> the markup shown for it, to redraw only what changed
@@ -75,6 +77,8 @@ export async function openFiles(id) {
   const target = state.jobs.get(id);
   if (!target) return;
   jobId = id;
+  one = Boolean(state.tools.find((t) => t.id === target.tool)?.one_file);
+  for (const el of [$("#files-filter"), $("#files-shown"), ...modalEl.querySelectorAll("[data-select]")]) el.disabled = one;
   items = [];
   asListed = false;
   render(); // no files of the last job meanwhile
@@ -621,7 +625,7 @@ function tick() {
 function draw(it) {
   const now = busy(it);
   const box = (cls = "") => `<input class="form-check-input ${cls}" type="checkbox" id="file-${it.idx}"
-    ${chosen.has(it.idx) || now ? "checked" : ""} ${it.done || now || it.gone ? "disabled" : ""}>`;
+    ${chosen.has(it.idx) || now ? "checked" : ""} ${it.done || now || it.gone || one ? "disabled" : ""}>`;
   const next = job()?.status === "running" && !it.done && !now && !it.gone
     ? '<button type="button" class="btn btn-sm now" data-now title="Download now" aria-label="Download now"><i class="bi bi-lightning-charge-fill"></i></button>'
     : "";
@@ -680,7 +684,7 @@ function summarize() {
   const [label, files] = adding.length ? [`Download ${adding.length.toLocaleString()} more`, adding]
     : [picked.length ? `Save ${picked.length.toLocaleString()} file${picked.length === 1 ? "" : "s"}` : "Save", picked];
   save.textContent = [label, sizeOf(files)].filter(Boolean).join(" · ");
-  save.disabled = !items.length;
+  save.disabled = one || !items.length;
   const counts = {
     done: count((it) => it.done), gone: count((it) => it.gone), selected: picked.length,
     unselected: items.length - picked.length, nothumb: count(noThumb), nopreview: count(noPreview),
@@ -693,10 +697,10 @@ function filter() {
   let visible = 0;
   for (const el of list.querySelectorAll("[data-idx]")) {
     const it = items[el.dataset.idx];
-    const other = (query && !it.name.toLowerCase().includes(query))
+    const other = !one && ((query && !it.name.toLowerCase().includes(query))
       || (it.done && !show.done) || (it.gone && !show.gone) || !show[chosen.has(it.idx) ? "selected" : "unselected"]
-      || (noPreview(it) && !show.nopreview);
-    const hidden = other || (noThumb(it) && !show.nothumb);
+      || (noPreview(it) && !show.nopreview));
+    const hidden = other || (!one && noThumb(it) && !show.nothumb);
     el.classList.toggle("d-none", hidden);
     el.classList.toggle("awaiting", !other && hidden && !!it.thumb); // its picture's fetched all the same
     visible += !hidden;
@@ -728,7 +732,7 @@ function showOrder() {
     // Sizes on their way: their button there already, so that nothing moves as it comes
     const coming = key === "size" && !has(key) && Boolean(listing?.looking_up || listing?.state === "listing");
     btn.hidden = !has(key) && !coming;
-    btn.disabled = listing?.state === "listing" || coming; // (until all are found: see asListed)
+    btn.disabled = one || listing?.state === "listing" || coming; // (until all are found: see asListed)
     btn.classList.toggle("active", value === drawn);
     btn.setAttribute("aria-pressed", value === drawn);
     btn.lastElementChild.className = `bi bi-caret-${value.startsWith("-") ? "down" : "up"}-fill`;
@@ -984,7 +988,8 @@ function heading(job) {
   const site = job.site ? ` from <span class="badge rounded-pill site">${esc(job.site)}</span>` : "";
   put("#files-via", `with ${toolBadge(job.tool)}${site} on ${proxyBadge(profile(job.proxy))}`);
   // (its spinner meanwhile, as while they're listed)
-  $("#files-refresh").disabled = asking || Boolean(job.listing?.refreshing) || job.listing?.state === "listing";
+  $("#files-refresh").disabled = one || asking || Boolean(job.listing?.refreshing) || job.listing?.state === "listing";
+  $("#files-auto").disabled = one; // (nothing new to look for)
 }
 
 // Follow the job: its files once listed, sizes as they are found, and while it runs,

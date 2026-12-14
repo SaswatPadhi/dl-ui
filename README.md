@@ -168,7 +168,7 @@ A download never goes another way than its profile's:
 
 ## Choosing files
 
-**Choose files** (on any job of yt-dlp or gallery-dl) lists the job's files, all chosen at first, and looks up their sizes, a running job's first. If they can't be listed, the button is grayed out and says why (hover over it, or tap it on a phone), and the job downloads everything. **Add paused** queues links without starting them, and their files are listed right away; **Pause** (⏸ on a job) stops a running download, keeping what it has downloaded so far. **Resume** downloads the chosen files.
+**Choose files** (on any job of yt-dlp or gallery-dl, and on a curl download once its file is saved) lists the job's files, all chosen at first, and looks up their sizes, a running job's first. If they can't be listed, the button is grayed out and says why (hover over it, or tap it on a phone), and the job downloads everything. **Add paused** queues links without starting them, and their files are listed right away; **Pause** (⏸ on a job) stops a running download, keeping what it has downloaded so far. **Resume** downloads the chosen files.
 
 <p align="center">
   <img src="docs/screenshots/files-grid.png" alt="Choosing the pictures and videos of a gallery, as a grid" width="499">
@@ -189,7 +189,7 @@ A download never goes another way than its profile's:
 - **Back closes it.** On a phone, the back button (or gesture) closes the file picker, as it does the log and Settings, rather than leave dl-ui. With a choice not saved, closing it any way asks first.
 - **More files later.** A finished job shows its files as it is; choosing files it doesn't have, **Download 3 more** gets them at once.
 - **New files on the same link.** The two arrows at the left of the file picker's header list a job's files again at once, and turn until the new ones are shown. The clock after them says when they were last listed (*Synced: 4:19 PM*) and sets how often that job's files are listed again by themselves (*Refresh:*), after everything else: never (as every job's are at first), every 6 or 12 hours, every day or every week; it's blue while they are. New files come at the end, marked *new*, and then their sizes are looked up (theirs alone: the others' aren't looked up again): chosen if all of a waiting or running job's are, and not for a finished job, whose card says how many (*3 new*) until a choice is saved. Removing a job that looks for new files (from its card, or with **Clear done**) asks first; removing others doesn't, as their files stay.
-- **curl** downloads are single files: they can be paused and resumed, but have nothing to choose. A ⚠ at the status icon's corner marks one that can't resume (its server can't send part of a file, or names it): paused, it starts over, and a file the server names keeps what it had as `<name>.partial.<time>`.
+- **curl** downloads are single files: they can be paused and resumed, but have nothing to choose. Once one is saved, its file picker has it, to play; its order, filter, eyes and refresh are off. A ⚠ at the status icon's corner marks one that can't resume (its server can't send part of a file, or names it): paused, it starts over, and a file the server names keeps what it had as `<name>.partial.<time>`.
 
 ## Development
 

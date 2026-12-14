@@ -87,6 +87,8 @@ class RunContext:
     # What the job's last run found out (its stats, as kept): whether the server sends part of
     # a file (``ranges``), and the file it left unfinished (``partial``).
     last: dict[str, Any] = field(default_factory=dict)
+    # The files the job's runs saved, as recorded (absolute paths): curl's one, once it's saved.
+    files: list[str] = field(default_factory=list)
 
 
 # A command line, and what each of its output lines says about which item.
@@ -169,6 +171,9 @@ class Downloader:
     # Errors (besides HTTP statuses) that retrying can't fix, e.g. removed videos.
     permanent_errors: re.Pattern[str] | None = None
     can_list = False  # implements list_items()
+    # Its listing is the one file a job of it saved, once saved: to see and play in the file
+    # picker, with nothing to choose (nor to look for again).
+    one_file = False
     # Files a lookup (details_command) gets at once: other jobs' take turns between them.
     details_chunk = 50
 
@@ -350,6 +355,7 @@ class Downloader:
             "homepage": self.homepage,
             "description": self.description,
             "can_list": self.can_list,
+            "one_file": self.one_file,
             "options": [o.to_dict() for o in self.options],
         }
 

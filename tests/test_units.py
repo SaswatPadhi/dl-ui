@@ -306,6 +306,28 @@ def test_curl_command_names_and_resume(tmp_path):
     assert CURL.resumable("https://ex.com/a/file.zip", opts, {}) is None  # not known yet
 
 
+async def test_curl_lists_its_one_file_once_saved(tmp_path):
+    """curl's listing is the one file a job's runs saved, once saved (nothing is run): to see and
+    play, found where it was saved, and a video's clips cut from it."""
+    url, context = "https://ex.com/a/clip.mp4", ctx(tmp_path, url="https://ex.com/a/clip.mp4")
+    options = validate_options(CURL.options, {})
+    assert CURL.can_list and CURL.one_file
+    assert await CURL.list_items(url, options, context, run=None) is None  # nothing saved yet
+    assert CURL.done_keys(context) == set()
+    saved = tmp_path / "dl" / "ex.com" / "clip (1).mp4"  # (its name was taken)
+    saved.parent.mkdir()
+    saved.write_bytes(b"x" * 10)
+    context.files = [str(saved)]
+    [item] = await CURL.list_items(url, options, context, run=None)
+    assert (item.key, item.name, item.url) == (url, "clip (1).mp4", url)
+    assert CURL.done_keys(context) == {url}
+    assert CURL.paths(context, [item]) == {url: str(saved)}
+    assert CURL.sizes(context, [item]) == {url: 10}
+    assert CURL.previews(item) and not CURL.previews(replace(item, name="a.iso"))
+    saved.unlink()
+    assert CURL.paths(context, [item]) == {}  # deleted: not there
+
+
 def test_curl_writes_only_its_own_file(tmp_path):
     """A job's file is one no other file had when it first ran: another job's, or one
     already there, is never resumed as if it were its own."""

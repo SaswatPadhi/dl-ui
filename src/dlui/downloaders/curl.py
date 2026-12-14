@@ -7,12 +7,14 @@ import json
 import os
 import re
 import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 from dlui.downloaders.base import (
     Downloader,
+    Item,
     JobState,
     Outcome,
     RunContext,
@@ -50,6 +52,8 @@ _DISPOSITION = re.compile(
 )
 # A pre-proxy in curl's config file, which a profile's proxy would be reached through.
 _PREPROXY = re.compile(r"^[ \t]*(?:--)?preproxy\b.*\n?", re.M)
+# A file's extensions that say it may be a video, which clips of can preview (gallery-dl's).
+_VIDEOS = frozenset("mp4 m4v mov webm mkv ogv flv avi wmv".split())
 
 
 def _size(text: str) -> int:
@@ -133,6 +137,9 @@ class Curl(Downloader):
     homepage = "https://curl.se"
     description = "Plain file downloads over HTTP(S)."
     permanent_errors = re.compile(r"not supported|URL rejected|illegal format")
+    # Listed once saved: its one file, to see and play in the file picker (keyed by the link).
+    can_list = True
+    one_file = True
     options = (
         OptionSpec(
             "filename",
@@ -267,6 +274,36 @@ class Curl(Downloader):
         fresh = [(path.stat().st_mtime, path) for path in paths if path.is_file()]
         fresh = [(when, path) for when, path in fresh if time.time() - when < 5]
         return str(max(fresh)[1]) if fresh else None
+
+    @staticmethod
+    def _saved(ctx: RunContext) -> str | None:
+        """The file the job's runs saved last, if one did."""
+        return ctx.files[-1] if ctx.files else None
+
+    async def list_items(
+        self,
+        url: str,
+        options: dict[str, Any],
+        ctx: RunContext,
+        run: Callable[..., Awaitable[str]],
+        found: Callable[[list[Item]], Awaitable[None]] | None = None,
+    ) -> list[Item] | None:
+        """Its one file, once a run has saved it (nothing is run): none before."""
+        if not (path := self._saved(ctx)):
+            return None
+        return [Item(key=url, name=os.path.basename(path), url=url)]
+
+    def done_keys(self, ctx: RunContext) -> set[str]:
+        return {ctx.url} if self._saved(ctx) else set()
+
+    def paths(self, ctx: RunContext, items: list[Item]) -> dict[str, str]:
+        path = self._saved(ctx)
+        if not (path and os.path.isfile(path)):
+            return {}
+        return {item.key: path for item in items if item.key == ctx.url}
+
+    def previews(self, item: Item) -> bool:
+        return os.path.splitext(item.name)[1][1:].lower() in _VIDEOS
 
     def resumable(self, url: str, options: dict[str, Any], stats: dict[str, Any]) -> bool | None:
         # A name the server gives can't resume (-J); one known up front, if the server can.
