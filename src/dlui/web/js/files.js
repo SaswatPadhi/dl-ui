@@ -971,14 +971,15 @@ function heading(job) {
   auto.classList.toggle("on", hours > 0);
   auto.title = `Refresh: ${hours ? every(hours) : "never"}`;
   auto.setAttribute("aria-label", auto.title);
-  // The menu: when its files were last listed (or that they're being listed again), then the choices
-  // (and one set otherwise, through the API), the job's checked
+  // The menu: when its files were last listed (or that they're being listed again), on one line with
+  // "Refresh:" (the menu as wide as that needs), then the choices (and one set otherwise, through the
+  // API), the job's checked
   const listing = job.listing || {};
   const synced = listing.refreshing ? "Syncing…" : `Synced: ${listing.listed_at ? stamp(listing.listed_at) : "not yet"}`;
   const menu = [...new Set([...EVERY, hours])].sort((a, b) => a - b).map((n) => `<li><button type="button"
       class="dropdown-item${n === hours ? " active" : ""}"${n === hours ? ' aria-current="true"' : ""} data-hours="${n}">${
       n ? every(n).replace(/^e/, "E") : "Never"}</button></li>`).join("");
-  put("#files-auto-menu", `<li><h6 class="dropdown-header">${esc(synced)}<br>Refresh:</h6></li>${menu}`);
+  put("#files-auto-menu", `<li><h6 class="dropdown-header">${esc(synced)} · Refresh:</h6></li>${menu}`);
   // The tag line: with which tool, from which site, on which profile
   const site = job.site ? ` from <span class="badge rounded-pill site">${esc(job.site)}</span>` : "";
   put("#files-via", `with ${toolBadge(job.tool)}${site} on ${proxyBadge(profile(job.proxy))}`);
