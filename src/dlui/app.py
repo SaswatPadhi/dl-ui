@@ -12,6 +12,7 @@ import re
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -30,6 +31,7 @@ from dlui.downloaders import Registry, default_registry
 from dlui.downloaders.matchers import warm_up
 from dlui.errors import UserError
 from dlui.events import EventBus
+from dlui.proxies import remote_dns
 from dlui.queue import JobManager
 from dlui.serverlog import ServerLog
 from dlui.services import Services
@@ -180,6 +182,14 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         auth.db = db
         if ended := await auth.sign_out_if_changed():
             log.warning("The username or password changed: signed out %d session(s)", ended)
+        for profile in await store.list_proxies():
+            if (url := remote_dns(profile.url)) != profile.url:
+                await store.update_proxy(replace(profile, url=url))
+                log.warning(
+                    "Proxy profile %r is socks5h:// now: socks5:// looked up host names here, "
+                    "around the proxy",
+                    profile.name,
+                )
         app.state.services = Services(settings, store, registry, bus, manager, auth, server_log)
         await manager.start()
         for coro in (registry.detect_versions(), asyncio.to_thread(warm_up)):

@@ -12,7 +12,7 @@ dl-ui is a small self-hosted web app that queues downloads for **yt-dlp**, **gal
 - Paste links, pick a tool (or let dl-ui choose) and a proxy profile, then follow a live queue.
 - A durable queue: it survives restarts, interrupted jobs resume, and failed jobs are retried unless the error is permanent.
 - Choose which files of any job to download (a playlist's or channel's videos, a gallery's images, a MEGA folder's files), also while it runs; pause any job.
-- **Every tool can run through a proxy.** Proxy profiles (SOCKS5h, SOCKS5, HTTP(S), including services on the Docker host) are saved once, with a color and an icon, and chosen per job.
+- **Every tool can run through a proxy.** Proxy profiles (SOCKS5h, HTTP(S), including services on the Docker host) are saved once, with a color and an icon, and chosen per job.
 - Secure by default: sign-in for the UI, revocable tokens for scripts.
 - One Docker image (amd64 and arm64) with every tool bundled.
 - Modular: a downloader is one Python class, and the UI is generated from its option specs.
@@ -253,7 +253,7 @@ MEGA's files are encrypted, with keys in their links (after `#`); megatools fetc
 
 ## 6. Proxy profiles
 
-A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `https://`, with optional credentials), and a **color** and **icon** from fixed sets. The built-in **Direct** profile means no proxy, and any profile can be the default. Profiles are managed in Settings.
+A profile is a **name**, a **URL** (`socks5h://`, `http://` or `https://`, with optional credentials), and a **color** and **icon** from fixed sets. Never `socks5://`, with which the tools would look up host names here, around the proxy: an older dl-ui's are `socks5h://` once dl-ui starts (`proxies.remote_dns`), saying so in the server log. The built-in **Direct** profile means no proxy, and any profile can be the default. Profiles are managed in Settings.
 
 - **Round robin:** the picker also offers *Round robin* (every profile in turn, Direct first, then by name) and *Proxy round robin* (every profile but Direct). Each link gets the next profile, carrying on from the last spread, so links added one at a time take turns too.
 - **Badges:** profiles are shown as white-on-color badges with their icon, on job cards and beside the proxy picker. Tools are black on pastel, so the route stands out more than the tool.
@@ -273,7 +273,7 @@ A profile is a **name**, a **URL** (`socks5h://`, `socks5://`, `http://` or `htt
 - **Passwords stay with their proxy.** In an edited URL, the masked password stands for the saved one only for the same host, port and user; for another proxy it must be typed again.
 - **gallery-dl passes the proxy on** when it hands videos to yt-dlp; dl-ui also sets that yt-dlp's geo-verification proxy and FFmpeg (`-o downloader.ytdl.raw-options.…`).
 - **FFmpeg goes through `http://` proxies only**, and only over http(s); otherwise it connects directly. yt-dlp hands it live HLS whatever `--downloader` says, as well as RTMP and `--download-sections`. So the tools run `dlui-ffmpeg` (`dlui/ffmpeg.py`) as FFmpeg and ffprobe, from a folder first in their PATH and in yt-dlp's `--ffmpeg-location`: in a download through a profile (`ALL_PROXY` set), it refuses any input it would fetch around the profile, and the job fails at once, saying why. For other proxies, HLS and DASH stay on yt-dlp's own downloader (`--downloader dash,m3u8:native`). RTSP and MMS need mpv or MPlayer, which the image doesn't have.
-- **socks5h** lets the proxy resolve host names (no DNS leaks, and names only the proxy knows still work); **socks5** resolves them locally.
+- **socks5h** lets the proxy resolve host names (no DNS leaks, and names only the proxy knows still work); **socks5**, which resolves them locally, is turned down.
 - **Proxies on the Docker host** are reached through `host.docker.internal` (mapped with `extra_hosts: host-gateway`). They must listen on the Docker bridge rather than only on `127.0.0.1`. Alternatively, run the container with `network_mode: host`.
 - **At once:** a profile can be held to fewer downloads at a time than overall (§10), e.g. a VPS with little bandwidth.
 - **Credentials** are stored under `/config` (mode 0700) and are never returned by the API; logs redact them. They are passed on the command line, which is visible to `ps` inside the container; moving them to per-job configuration files is planned (GOALS.md).

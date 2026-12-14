@@ -22,7 +22,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] yt-dlp, gallery-dl and curl plugins
 - [x] Automatic tool selection with the tools' own (offline) URL matchers
 - [x] Proxy profiles:
-  - [x] Direct plus saved SOCKS5h/SOCKS5/HTTP(S) profiles, with a default
+  - [x] Direct plus saved SOCKS5h/HTTP(S) profiles, with a default (SOCKS5 turned down since 2026-12-14: it resolved names locally)
   - [x] Mapped to each tool's own proxy option
   - [x] Proxy environment variables removed from child processes
 - [x] Profile **Test**: exit IP and latency

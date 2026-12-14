@@ -160,7 +160,7 @@ A download never goes another way than its profile's:
 <details>
 <summary><b>Tips:</b> <code>socks5h</code>, a proxy on the Docker host, live streams</summary>
 
-- **Use `socks5h://host:port`** so that the proxy also resolves host names, and DNS lookups don't leak. `socks5://`, `http://` and `https://` proxies work too, with optional `user:password@` credentials.
+- **Use `socks5h://host:port`**, `http://` or `https://`, with optional `user:password@` credentials. The proxy looks up host names, so DNS lookups don't leak. `socks5://`, which would look them up here, is turned down (an older dl-ui's become `socks5h://` as it starts).
 - **A proxy on the Docker host.** Add `extra_hosts: ["host.docker.internal:host-gateway"]` to the service and use `socks5h://host.docker.internal:1080`.
   - The proxy must listen on the Docker bridge, e.g. `ssh -N -D 172.17.0.1:1080 user@server`.
   - A proxy that listens only on `127.0.0.1` isn't reachable from the container. In that case, run the container with `network_mode: host` and use `socks5h://127.0.0.1:1080`.

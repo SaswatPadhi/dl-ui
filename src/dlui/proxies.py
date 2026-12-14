@@ -23,7 +23,7 @@ DIRECT_ID = "direct"
 # Choices that spread downloads over the profiles in turn (with Direct, or without it).
 ROUND_ROBIN = ("round-robin", "round-robin-proxied")
 RESERVED_IDS = frozenset({DIRECT_ID, *ROUND_ROBIN})  # never a profile's id
-SCHEMES = ("socks5h", "socks5", "http", "https")
+SCHEMES = ("socks5h", "http", "https")  # never socks5://, which looks up names here
 MASK = "••••"
 # Badge colors (defined in app.css) and Bootstrap Icons that a profile can use.
 COLORS = ("blue", "violet", "fuchsia", "pink", "orange", "green", "teal", "slate")
@@ -81,6 +81,11 @@ def normalize_proxy_url(url: str) -> str:
         raise ProxyError("Enter a proxy URL with a scheme, e.g. socks5h://host:1080")
     parts = urlsplit(url)
     scheme = parts.scheme.lower()
+    if scheme == "socks5":
+        raise ProxyError(
+            "socks5:// would look up host names here, around the proxy: use socks5h://, "
+            "which leaves them to the proxy"
+        )
     if scheme not in SCHEMES:
         raise ProxyError(f"Unsupported scheme {scheme!r}; use one of: {', '.join(SCHEMES)}")
     if parts.path not in ("", "/") or parts.query or parts.fragment:
@@ -106,6 +111,12 @@ def normalize_proxy_url(url: str) -> str:
             auth += ":" + quote(unquote(parts.password), safe="")
         auth += "@"
     return f"{scheme}://{auth}{host.lower()}:{port}"
+
+
+def remote_dns(url: str) -> str:
+    """A ``socks5://`` URL, which an older dl-ui saved (the tools looked up names here,
+    around the proxy), as ``socks5h://``: the proxy looks them up. Any other as it is."""
+    return f"socks5h{url[len('socks5') :]}" if url.lower().startswith("socks5://") else url
 
 
 def submitted_url(url: str, saved_url: str | None = None) -> str:

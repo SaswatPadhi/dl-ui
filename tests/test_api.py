@@ -71,6 +71,28 @@ def test_jobs_name_their_site(settings, registry):
         assert not any(job["refresh_hours"] for job in jobs)  # (all were listed again, before)
 
 
+def test_socks5_profiles_become_socks5h(settings, registry, caplog):
+    """socks5:// is turned down (the tools would look up names here, around the proxy), and
+    those an older dl-ui saved are socks5h:// once it starts, saying so."""
+    with TestClient(create_app(settings, registry)) as c:
+        body = {"name": "Old", "url": "socks5://u:p@10.0.0.2:9050"}
+        res = c.post("/api/proxies", json=body)
+        assert res.status_code == 422 and "use socks5h://" in res.json()["detail"]
+        assert c.post(
+            "/api/proxies", json={**body, "url": "socks5h://u:p@10.0.0.2:9050"}
+        ).is_success
+        c.post("/api/proxies", json={"name": "Web", "url": "http://10.0.0.3:3128"})
+    db = sqlite3.connect(settings.db_path)
+    db.execute("UPDATE proxies SET url = 'socks5://u:p@10.0.0.2:9050' WHERE name = 'Old'")
+    db.commit()
+    db.close()
+    with TestClient(create_app(settings, registry)) as c:
+        profiles = c.get("/api/proxies").json()["profiles"]
+    urls = {p["name"]: p["url"] for p in profiles if p["id"] != "direct"}
+    assert urls == {"Old": "socks5h://u:••••@10.0.0.2:9050", "Web": "http://10.0.0.3:3128"}
+    assert "'Old' is socks5h:// now" in caplog.text
+
+
 def test_sites_named_by_yt_dlp_are_named_again(settings, registry):
     """Before 2.1, yt-dlp's sites were named after its extractors ("Rumblechannel"): by their
     domains now."""

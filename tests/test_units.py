@@ -47,6 +47,7 @@ from dlui.proxies import (
     exit_info,
     normalize_proxy_url,
     redact,
+    remote_dns,
     scrubbed_env,
     submitted_url,
 )
@@ -115,7 +116,7 @@ def test_every_plugin_default_validates():
     ("raw", "expected"),
     [
         ("socks5h://Host.Docker.Internal:1080", "socks5h://host.docker.internal:1080"),
-        ("SOCKS5://10.0.0.2:9050/", "socks5://10.0.0.2:9050"),
+        ("SOCKS5H://10.0.0.2:9050/", "socks5h://10.0.0.2:9050"),
         ("http://u:p%40ss@proxy.lan:3128", "http://u:p%40ss@proxy.lan:3128"),
         ("socks5h://[::1]:1080", "socks5h://[::1]:1080"),
     ],
@@ -133,11 +134,21 @@ def test_normalize_proxy_url_rejects(raw):
         normalize_proxy_url(raw)
 
 
+def test_socks5_is_turned_down():
+    """socks5:// has the tools look up host names here, around the proxy: socks5h:// leaves
+    them to it. Saved ones (an older dl-ui's) become socks5h:// as dl-ui starts."""
+    with pytest.raises(ProxyError, match="use socks5h://"):
+        normalize_proxy_url("SOCKS5://u:p@10.0.0.2:9050")
+    assert remote_dns("socks5://u:p@10.0.0.2:9050") == "socks5h://u:p@10.0.0.2:9050"
+    for url in ("socks5h://h:1080", "http://socks5://x", "https://h:443"):
+        assert remote_dns(url) == url
+
+
 def test_masking_and_redaction():
     url = "socks5h://user:secret@h:1080"
     assert redact(url) == "socks5h://user:••••@h:1080"
     assert submitted_url("socks5h://user:••••@H:1080", url) == "socks5h://user:secret@h:1080"
-    assert submitted_url("socks5://user:••••@h:1080", url) == "socks5://user:secret@h:1080"
+    assert submitted_url("http://user:••••@h:1080", url) == "http://user:secret@h:1080"
     assert submitted_url("socks5h://h:1080", url) == "socks5h://h:1080"
     with pytest.raises(ProxyError, match="full proxy URL"):
         submitted_url("socks5h://user:••••@h:1081")  # nothing saved to fill in
