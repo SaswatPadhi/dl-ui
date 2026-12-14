@@ -234,11 +234,13 @@ async def seed(settings: Settings, proxy_port: int) -> None:
         clips.mkdir(exist_ok=True)
         for clip in range(cut):
             (clips / f"{preview_id(item)}-{clip}.mp4").touch()
+    listed = (datetime.now(UTC) - timedelta(hours=2)).isoformat(timespec="seconds")
     for job, items in ((CHANNEL, videos), (ALBUM, photos)):
         await store.add_job(job)
         await store.save_items(job.id, items)
         counts = await store.item_counts(job.id)
-        await store.set_listing(job.id, {"state": "ready", **counts, "looked_up": True})
+        listing = {"state": "ready", **counts, "looked_up": True, "listed_at": listed}
+        await store.set_listing(job.id, listing)
     await db.close()
 
 
