@@ -155,6 +155,12 @@
 #files-auto svg { display: block; width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 #files-auto.on { --bs-btn-close-color: var(--bs-link-color); --bs-btn-close-opacity: 1; --bs-btn-close-hover-opacity: 1; filter: none; }
 #files-auto-menu .dropdown-header { padding-top: .25rem; padding-bottom: .25rem; font-size: .78rem; line-height: 1.35; }
+/* Under the title, a tag line, as a card's: with which tool, from which site, on which profile (chips,
+   as in the queue, gray words between them) */
+.files-tagline { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .3rem;
+  margin-top: .25rem; font-size: .78rem; color: var(--bs-secondary-color); }
+.files-tagline .badge { font-size: .7rem; }
+.files-tagline .proxy { border: 1px solid var(--proxy); }
 /* The eyes in the menu of what's shown: how many files are of each kind at its right */
 .files-eye { display: flex; align-items: baseline; gap: .5rem; }
 .files-eye span { margin-left: auto; padding-left: 1.5rem; color: var(--bs-secondary-color); font-variant-numeric: tabular-nums; }

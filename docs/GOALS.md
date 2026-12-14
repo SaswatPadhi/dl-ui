@@ -235,6 +235,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 
 ### M24 · New files by choice (1.7)
 - [x] A job looks for new files (its files listed again) as often as chosen for it, with the clock's menu in its file picker's header: never (at first, for every job, those there were too), every 6 or 12 hours, every day or every week, whether it finds anything or not; `DLUI_REFRESH_HOURS` is gone
+- [x] The file picker's header has a tag line (with which tool, from which site, on which profile), and its clock's menu says when the files were last listed
 - [x] Removing jobs (a card's **Remove**, **Clear done**) asks first only if some of them look for new files; the files stay either way
 - [x] No arrow to open a job's link, on its card or in the file picker: the title copies it
 

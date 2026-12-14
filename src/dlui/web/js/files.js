@@ -7,7 +7,7 @@
 // with changes not saved, it asks first. A finished job's new choice downloads at once.
 
 import { ask } from "./ask.js";
-import { on, state, UNTITLED } from "./state.js";
+import { on, profile, proxyBadge, state, toolBadge, UNTITLED } from "./state.js";
 import { $, api, bytes, copyLink, day, duration, esc, storage, toast } from "./util.js";
 
 const FINISHED = new Set(["completed", "failed", "cancelled"]);
@@ -966,7 +966,6 @@ function put(selector, html) {
 function heading(job) {
   $("#files-title span").textContent = job.title || UNTITLED;
   $("#files-title span").classList.toggle("untitled", !job.title);
-  $("#files-site").textContent = job.site || "";
   const hours = job.refresh_hours || 0;
   const auto = $("#files-auto");
   auto.classList.toggle("on", hours > 0);
@@ -980,6 +979,9 @@ function heading(job) {
       class="dropdown-item${n === hours ? " active" : ""}"${n === hours ? ' aria-current="true"' : ""} data-hours="${n}">${
       n ? every(n).replace(/^e/, "E") : "Never"}</button></li>`).join("");
   put("#files-auto-menu", `<li><h6 class="dropdown-header">${esc(synced)}<br>Refresh:</h6></li>${menu}`);
+  // The tag line: with which tool, from which site, on which profile
+  const site = job.site ? ` from <span class="badge rounded-pill site">${esc(job.site)}</span>` : "";
+  put("#files-via", `with ${toolBadge(job.tool)}${site} on ${proxyBadge(profile(job.proxy))}`);
   // (its spinner meanwhile, as while they're listed)
   $("#files-refresh").disabled = asking || Boolean(job.listing?.refreshing) || job.listing?.state === "listing";
 }
