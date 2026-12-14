@@ -177,6 +177,9 @@
 :is(#files-refresh, #files-auto):focus:not(:focus-visible):hover { opacity: var(--bs-btn-close-hover-opacity); }
 /* Under the title, a tag line, as a card's: with which tool, from which site, on which profile (chips,
    as in the queue, gray words between them) */
+/* The title takes what's left of the first line, beside the buttons, cut short there: sized by its
+   whole text instead, a long one went to a line of its own, and ✕ to another. */
+#files-title { flex: 1 1 0; }
 .files-tagline { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .3rem;
   margin-top: .25rem; font-size: .78rem; color: var(--bs-secondary-color); }
 .files-tagline .badge { font-size: .7rem; }

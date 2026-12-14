@@ -259,6 +259,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Settings: "Sign out everywhere else" beside the sign-ins' title and the line under it
 - [x] Settings: a profile's tools on its first line, beside its badge, on a phone too
 - [x] The queue's counts in their status icons' colors: running blue, paused yellow, done green, failed red
+- [x] The file picker's header on one line, a long title cut short beside its buttons
 
 ## Ideas
 
