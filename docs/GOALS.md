@@ -257,6 +257,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] yt-dlp and gallery-dl downloads warn that they can't resume (⚠) once a file of theirs had to start over
 - [x] On a phone, a title cut short has its copy icon past its ellipsis
 - [x] Settings: "Sign out everywhere else" beside the sign-ins' title and the line under it
+- [x] Settings: a profile's tools on its first line, beside its badge, on a phone too
 
 ## Ideas
 
