@@ -25,6 +25,7 @@ from PIL import Image
 
 from dlui import previews, queue, thumbs
 from dlui.app import create_app, host_allowed
+from dlui.db import MIGRATIONS
 from dlui.downloaders import JobState, Media
 from dlui.store import now
 from tests.conftest import wait_job, wait_listed
@@ -36,6 +37,11 @@ def add(client: TestClient, url: str = "https://a.b/c", tool: str = "dummy", **o
     res = client.post("/api/jobs", json={"url": url, "tool": tool, "options": options})
     assert res.status_code == 201, res.text
     return res.json()[0]
+
+
+def before(migration: str) -> int:
+    """The database's version before the migration that has ``migration`` in it."""
+    return next(n for n, script in enumerate(MIGRATIONS) if migration in script)
 
 
 def test_jobs_name_their_site(settings, registry):
@@ -63,6 +69,20 @@ def test_jobs_name_their_site(settings, registry):
         assert {job["site"] for job in jobs} == {"YouTube", "example.org"}
         assert [job["title"] for job in jobs if job["tool"] == "gallerydl"] == ["someone"]
         assert not any(job["refresh_hours"] for job in jobs)  # (all were listed again, before)
+
+
+def test_sites_named_by_yt_dlp_are_named_again(settings, registry):
+    """Before 2.1, yt-dlp's sites were named after its extractors ("Rumblechannel"): by their
+    domains now."""
+    with TestClient(create_app(settings, registry)) as c:
+        job = add(c, "https://rumble.com/c/Styxhexenhammer666")
+    db = sqlite3.connect(settings.db_path)
+    db.execute("UPDATE jobs SET site = 'Rumblechannel' WHERE id = ?", (job["id"],))
+    db.execute(f"PRAGMA user_version = {before('UPDATE jobs SET site = NULL')}")
+    db.commit()
+    db.close()
+    with TestClient(create_app(settings, registry)) as c:
+        assert c.get(f"/api/jobs/{job['id']}").json()["site"] == "Rumble"
 
 
 class Titled(Dummy):
@@ -1265,13 +1285,12 @@ def test_jobs_that_looked_for_new_files_do_so_every_6_hours(settings, registry):
     with TestClient(create_app(settings, registry)) as c:
         on, off = add(c, "https://a.b/on"), add(c, "https://a.b/off")
     db = sqlite3.connect(settings.db_path)
-    version = db.execute("PRAGMA user_version").fetchone()[0]
     db.executescript(
         f"""
         ALTER TABLE jobs DROP COLUMN refresh_hours;
         ALTER TABLE jobs ADD COLUMN auto_refresh INTEGER NOT NULL DEFAULT 0;
         UPDATE jobs SET auto_refresh = 1 WHERE id = '{on["id"]}';
-        PRAGMA user_version = {version - 1};
+        PRAGMA user_version = {before("ADD COLUMN refresh_hours")};
         """
     )
     db.close()

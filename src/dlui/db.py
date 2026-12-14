@@ -151,6 +151,11 @@ MIGRATIONS: list[str] = [
     UPDATE jobs SET refresh_hours = 6 WHERE auto_refresh;
     ALTER TABLE jobs DROP COLUMN auto_refresh;
     """,
+    """
+    -- Sites that yt-dlp's extractors were named for ("Rumblechannel"): named again at start,
+    -- by their domains ("Rumble"), as jobs added before sites were kept are.
+    UPDATE jobs SET site = NULL;
+    """,
 ]
 
 

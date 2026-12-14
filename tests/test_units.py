@@ -1548,6 +1548,16 @@ def test_site_labels():
     assert site_label("https://www.flickr.com/photos/someone/albums/72157720123456789") == "Flickr"
     assert site_label("https://x.com/user/status/123456789") == "X"
     assert site_label("https://edition.cnn.com/2026/11/30/world/video/x") == "CNN"
+    # yt-dlp's: by their domains, as its extractors are named for what they get there too
+    assert site_label("https://rumble.com/c/Styxhexenhammer666") == "Rumble"
+    assert site_label("https://space.bilibili.com/3985676/video") == "Bilibili"
+    assert site_label("https://tv.nrk.no/serie/groenn-glede") == "NRK"
+    assert site_label("http://espn.go.com/video/clip?id=10365079") == "ESPN"  # (its own host)
+    assert site_label("https://t.me/europa_press/613") == "Telegram"
+    # ... or by their domains themselves, where their names say no more
+    assert site_label("https://vid.ly/2i3o9j/embed") == "vid.ly"  # (VidLy)
+    assert site_label("https://music.163.com/#/song?id=550136151") == "163.com"
+    assert site_label("http://www.bbc.co.uk/iplayer/episodes/b05rcz9v") == "bbc.co.uk"
     # Hosts: the domain they are part of
     assert site_label("https://cdimage.debian.org/debian-cd/current/a.iso") == "debian.org"
     assert site_label("https://download.example.co.uk/a.zip") == "example.co.uk"

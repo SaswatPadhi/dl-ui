@@ -15,16 +15,20 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 # cases are handled by dl-ui's own rules instead (direct links go to curl).
 _GDL_IGNORED = frozenset({"directlink", "generic", "ytdl", "recursive", "noop", "test", "oauth"})
 
-# Sites as they write their names, where capitalizing the tools' names for them falls short.
+# Sites as they write their names, where capitalizing the tools' names for them (or their
+# domains') falls short.
 _SITE_NAMES = {
     "artstation": "ArtStation",
+    "dailymotion": "Dailymotion",  # (dai.ly)
     "deviantart": "DeviantArt",
+    "espn": "ESPN",
     "imdb": "IMDb",
     "lbry": "Odysee",
     "linkedin": "LinkedIn",
     "mangadex": "MangaDex",
     "peertube": "PeerTube",
     "soundcloud": "SoundCloud",
+    "telegram": "Telegram",  # (t.me)
     "tiktok": "TikTok",
     "twitter": "X",
     "youtube": "YouTube",
@@ -149,12 +153,30 @@ def site_name(url: str) -> str | None:
 
 
 def site_label(url: str) -> str:
-    """The site ``url`` is on, as people call it ("YouTube", "Flickr", "CNN"), from the
-    tools' names for it; the host's domain for sites they don't know, such as direct links."""
-    name = gallerydl_category(url) or site_name(url)
+    """The site ``url`` is on, as people call it ("YouTube", "Flickr", "CNN"): gallery-dl's
+    name for it, else its domain's (``_ytdlp_site``); the domain itself for sites the tools
+    don't know, such as direct links, and where its name says no more ("vid.ly")."""
+    host = urlsplit(url).hostname or ""
+    domain = _domain(host) or url
+    name = gallerydl_category(url) or _ytdlp_site(url, host, domain)
     if not name or "." in name:  # unknown, or named by its host
-        return _domain(urlsplit(url).hostname or "") or url
+        return domain
     return _SITE_NAMES.get(name) or (name.upper() if len(name) <= 3 else name.capitalize())
+
+
+def _ytdlp_site(url: str, host: str, domain: str) -> str | None:
+    """The name of the site yt-dlp's extractor for ``url`` is for: its own where it's the
+    site's ("youtube"; "espn" of espn.go.com), else its domain's, as most extractors are
+    named for what they get there too ("rumble" for RumbleChannel, not "Rumblechannel");
+    None (the domain, shown) where the domain's name says nothing ("t.me", "music.163.com")
+    or the extractor is named by the domain ("vid.ly" for VidLy, "bbc.co.uk")."""
+    name = site_name(url)
+    if not (name and host) or name in _SITE_NAMES or name in host.split(".")[:-1]:
+        return name  # (a search's, "ytsearch:…": its extractor's)
+    if "." in name or name.startswith(domain.replace(".", "")):  # named by its domain
+        return None
+    label = domain.split(".")[0]
+    return label if len(label) > 2 and not label.isdigit() else None
 
 
 def _domain(host: str) -> str:
