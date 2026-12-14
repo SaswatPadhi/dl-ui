@@ -256,6 +256,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] A completed job's files are listed from disk, at once, with nothing fetched: as big as they are, and those its site didn't have
 - [x] yt-dlp and gallery-dl downloads warn that they can't resume (⚠) once a file of theirs had to start over
 - [x] On a phone, a title cut short has its copy icon past its ellipsis
+- [x] Settings: "Sign out everywhere else" beside the sign-ins' title and the line under it
 
 ## Ideas
 

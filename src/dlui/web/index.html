@@ -308,10 +308,14 @@
           </section>
 
           <section id="sessions-section" class="d-none">
-            <h3 class="h6">Signed in</h3>
-            <p class="small text-body-secondary mb-2">Where dl-ui is signed in. Changing the password signs everyone out.</p>
-            <div id="session-list" class="list-group mb-2"></div>
-            <button id="sessions-end" type="button" class="btn btn-sm btn-outline-danger d-none"><i class="bi bi-box-arrow-right"></i> Sign out everywhere else</button>
+            <div class="d-flex align-items-center gap-2 mb-2">
+              <div class="flex-grow-1">
+                <h3 class="h6">Signed in</h3>
+                <p class="small text-body-secondary mb-0">Changing the password signs everyone out.</p>
+              </div>
+              <button id="sessions-end" type="button" class="btn btn-sm btn-outline-danger text-nowrap d-none"><i class="bi bi-box-arrow-right"></i> Sign out everywhere else</button>
+            </div>
+            <div id="session-list" class="list-group"></div>
           </section>
 
           <section id="tokens-section" class="d-none">
