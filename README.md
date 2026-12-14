@@ -58,9 +58,9 @@ Start it with `docker compose up -d`, open `http://<host>:8080`, and sign in as 
 - **Extensible.** A downloader is a single Python class.
 
 <p align="center">
-  <img src="docs/screenshots/mobile.png" alt="The queue on a phone, in dark mode" width="262">
+  <img src="docs/screenshots/mobile.png" alt="The queue on a phone, in dark mode" width="258">
   &nbsp;&nbsp;
-  <img src="docs/screenshots/settings.png" alt="Settings: the server log and running tasks, proxy profiles with a successful test, and API tokens" width="526">
+  <img src="docs/screenshots/settings.png" alt="Settings: the server log and running tasks, proxy profiles with a successful test, and API tokens" width="523">
 </p>
 
 ## Configuration
