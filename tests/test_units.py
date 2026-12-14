@@ -362,6 +362,71 @@ def test_gallerydl_lists_what_it_downloaded_from_disk(tmp_path):
     assert not GDL.previews(replace(items[2], done=False))  # deleted, with no link to it
 
 
+async def test_ytdlp_videos_listed_without_titles(tmp_path):
+    """Some sites' playlists list their videos by their links alone: named by what follows the
+    links' last "/" (else by their ids) till their titles are found, with their sizes or from
+    their files once downloaded; listed again, they keep them."""
+    playlist = {
+        "_type": "playlist",
+        "id": "p",
+        "title": "Someone",
+        "extractor_key": "Site",
+        "entries": [
+            {"_type": "url", "url": "https://s.test/videos/first-video/"},
+            {"_type": "url", "url": "https://s.test/view.php?key=a%20b"},
+            {"_type": "url", "id": "v3", "url": "https://s.test/v3"},
+            {"_type": "url", "url": "https://s.test/titled", "title": "Titled"},
+        ],
+    }
+    c = ctx(tmp_path)
+    run, _ = runner({"https://s.test/p": playlist})
+    items = await YT.list_items("https://s.test/p", YT.validate({}), c, run)
+    assert [(i.key, i.name, i.titled) for i in items] == [
+        ("https://s.test/videos/first-video/", "first-video", False),
+        ("https://s.test/view.php?key=a%20b", "view.php?key=a b", False),
+        ("v3", "v3", False),
+        ("https://s.test/titled", "Titled", True),
+    ]
+    for n, item in enumerate(items):
+        item.idx = n
+    # Their titles, found with their sizes (not where there's none, nor for those titled)
+    _, read = YT.details_command(YT.validate({}), c, items)
+    found = read(json.dumps({"playlist_index": 1, "title": "First video", "filesize": 9}))
+    assert found == (items[0], {"size": 9, "duration": None, "date": None, "name": "First video"})
+    assert "name" not in read(json.dumps({"playlist_index": 2, "filesize": 9}))[1]
+    assert "name" not in read(json.dumps({"playlist_index": 4, "title": "Titled again"}))[1]
+    # ... or from their files (not those named since)
+    folder = c.download_dir / "s" / "Someone"
+    rows = [
+        ("x1", items[0].key, folder / "First video [x1].mp4"),
+        ("x2", items[1].key, folder / "a b [x2].mp4"),
+        ("v3", "https://s.test/v3", folder / "Third [v3].mp4"),
+        ("x4", items[3].key, folder / "Titled [x4].mp4"),
+    ]
+    (c.job_dir / "files.tsv").write_text("".join(f"{v}\t{p}\t{f}\n" for v, p, f in rows))
+    assert YT.names(c, items) == {items[0].key: "First video", items[1].key: "a b", "v3": "Third"}
+    items[0].name = "First video, as found"
+    assert set(YT.names(c, items)) == {items[1].key, "v3"}
+    # Named by their links before 2.1, and by a migration since (as is, not decoded)
+    old = [Item(i.key, i.key, data=i.data) for i in items[:3]]
+    old[1].name = "view.php?key=a%20b"
+    assert set(YT.names(c, old)) == {items[0].key, items[1].key, "v3"}
+
+    # Listed again, those named since keep their names; those titled take their new ones
+    db = Database(tmp_path / "db.sqlite")
+    await db.connect()
+    store = Store(db)
+    await store.add_job(Job("j", "https://s.test/p", "ytdlp", "yt-dlp"))
+    await store.save_items("j", items)
+    await store.update_items("j", {0: {"name": "First video"}, 2: {"name": "Third"}})
+    again = await YT.list_items("https://s.test/p", YT.validate({}), c, run)
+    again[3].name = "Titled again"
+    await store.merge_items("j", again, True)
+    names = [item.name for item in await store.list_items("j")]
+    assert names == ["First video", "view.php?key=a b", "Third", "Titled again"]
+    await db.close()
+
+
 def test_ytdlp_lists_what_it_downloaded_from_disk(tmp_path):
     """A finished playlist's videos as yt-dlp's record of them and the disk have them, with
     nothing run: each once, as it was saved last, keyed by its id (as listings mostly have them;

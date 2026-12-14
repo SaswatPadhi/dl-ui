@@ -156,6 +156,15 @@ MIGRATIONS: list[str] = [
     -- by their domains ("Rumble"), as jobs added before sites were kept are.
     UPDATE jobs SET site = NULL;
     """,
+    """
+    -- yt-dlp's videos listed by their links alone (no titles or ids) were named by them: by
+    -- what follows the links' last "/" now (but a trailing one), as they're listed, till
+    -- their titles are found (with their sizes, or by their downloads).
+    UPDATE items SET name = substr(rtrim(key, '/'), length(rtrim(rtrim(key, '/'),
+                                   replace(rtrim(key, '/'), '/', ''))) + 1)
+     WHERE name = key AND key LIKE 'http%://%'
+       AND job_id IN (SELECT id FROM jobs WHERE tool = 'ytdlp');
+    """,
 ]
 
 

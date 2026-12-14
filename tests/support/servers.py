@@ -273,11 +273,14 @@ def picture(color: str, size: tuple[int, int] = (800, 600)) -> bytes:
 def _feed(host: str, query: dict[str, list[str]]) -> str:
     """The feed. ``slow``: seconds the server takes to answer for each episode; ``gone``:
     episodes that are no longer there; ``size`` and ``rate`` (bytes per second) of each;
-    ``noranges``: their server can't send a part of one."""
+    ``noranges``: their server can't send a part of one; ``notitles``: neither it nor its
+    episodes have titles (as some sites' playlists list their videos: by their links)."""
     slow, size, rate = (query.get(key, [default])[0] for key, default in _FEED)
     kind = "videos" if "video" in query else "files"  # real videos, or bytes
+    title = "" if "notitles" in query else "<title>{}</title>".format
     items = "".join(
-        f"<item><title>Episode {n}</title><pubDate>Mon, 0{n} Nov 2026 10:00:00 GMT</pubDate>"
+        f"<item>{title and title(f'Episode {n}')}"
+        f"<pubDate>Mon, 0{n} Nov 2026 10:00:00 GMT</pubDate>"
         f"<itunes:duration>{'0:20' if kind == 'videos' else f'{n}:00'}</itunes:duration>"
         f'<enclosure url="http://{host}/{kind}/ep{n}.mp4?size={size}&amp;rate={rate}&amp;delay={slow}'
         f"{'&amp;status=404' if str(n) in query.get('gone', ()) else ''}"
@@ -286,7 +289,7 @@ def _feed(host: str, query: dict[str, list[str]]) -> str:
     )
     return (
         '<?xml version="1.0"?><rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/'
-        f'podcast-1.0.dtd"><channel><title>Test feed</title>{items}</channel></rss>'
+        f'podcast-1.0.dtd"><channel>{title and title("Test feed")}{items}</channel></rss>'
     )
 
 

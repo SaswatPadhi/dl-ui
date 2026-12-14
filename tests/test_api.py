@@ -85,6 +85,31 @@ def test_sites_named_by_yt_dlp_are_named_again(settings, registry):
         assert c.get(f"/api/jobs/{job['id']}").json()["site"] == "Rumble"
 
 
+def test_videos_named_by_their_links_are_named_again(settings, registry):
+    """Before 2.1, yt-dlp's videos listed by their links alone (no titles or ids) were named
+    by them: by what follows the links' last "/" now."""
+    with TestClient(create_app(settings, registry)) as c:
+        job = add(c, "https://s.test/someone")
+    db = sqlite3.connect(settings.db_path)
+    db.execute("UPDATE jobs SET tool = 'ytdlp' WHERE id = ?", (job["id"],))
+    links = ["https://s.test/videos/first/", "https://s.test/view.php?key=a%20b", "https://s.test"]
+    names = [*links, "v4", "A title"]
+    rows = [*links, "v4", "https://s.test/titled"]
+    db.executemany(
+        "INSERT INTO items (job_id, idx, key, name) VALUES (?, ?, ?, ?)",
+        [(job["id"], n, key, name) for n, (key, name) in enumerate(zip(rows, names, strict=True))],
+    )
+    db.execute(f"PRAGMA user_version = {before('named by them: by')}")
+    db.commit()
+    db.close()
+    with TestClient(create_app(settings, registry)):
+        pass
+    db = sqlite3.connect(settings.db_path)
+    found = db.execute("SELECT name FROM items WHERE job_id = ? ORDER BY idx", (job["id"],))
+    assert [name for (name,) in found] == ["first", "view.php?key=a%20b", "s.test", "v4", "A title"]
+    db.close()
+
+
 class Titled(Dummy):
     """Finds its title with a command, as yt-dlp and gallery-dl do; ``fail`` fails it."""
 

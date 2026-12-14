@@ -9,6 +9,7 @@ import re
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import unquote
 
 from dlui.downloaders.base import (
     Details,
@@ -328,7 +329,9 @@ class YtDlp(Downloader):
         videos = [item for item in items if item.data is not None]
         if not videos or not (ctx.job_dir / _PLAYLIST).is_file():
             return None
-        fields = "%(.{playlist_index,filesize,filesize_approx,duration,timestamp,upload_date})j"
+        fields = (
+            "%(.{playlist_index,filesize,filesize_approx,duration,timestamp,upload_date,title})j"
+        )
         argv = [*self._shared(options, ctx), "--print", fields]
 
         def read(line: str) -> tuple[Item, dict[str, Any]] | None:
@@ -338,7 +341,10 @@ class YtDlp(Downloader):
             except (ValueError, LookupError, TypeError):
                 return None
             found = _item(info)
-            return item, {"size": found.size, "duration": found.duration, "date": found.date}
+            details = {"size": found.size, "duration": found.duration, "date": found.date}
+            if found.titled and _untitled(item):  # (listed without its title)
+                details["name"] = found.name
+            return item, details
 
         return [*argv, *_playlist_of(videos, ctx, f"details-{videos[0].idx}.json")], read
 
@@ -386,8 +392,7 @@ class YtDlp(Downloader):
                 size = None
             if size is None:
                 continue
-            stem = os.path.splitext(os.path.basename(path))[0]
-            title = stem.removesuffix(f" [{video[:40]}]") or stem  # (ids cut to 40 bytes)
+            title = _title_of(video, path)
             data = {"_type": "url", "url": page, "id": video, "title": title}
             items.append(Item(video, title, size=size, done=True, data=data))
         if not items:
@@ -397,6 +402,13 @@ class YtDlp(Downloader):
 
     def aliases(self, ctx: RunContext) -> dict[str, str]:
         return {page: video for video, page, _ in _lines(ctx) if page != video}
+
+    def names(self, ctx: RunContext, items: list[Item]) -> dict[str, str]:
+        keys, found = {item.key for item in items if _untitled(item)}, {}
+        for video, page, path in _lines(ctx) if keys else ():
+            for key in keys.intersection((video, page)):
+                found[key] = _title_of(video, path)
+        return found
 
     def paths(self, ctx: RunContext, items: list[Item]) -> dict[str, str]:
         keys, found = {item.key for item in items}, {}
@@ -598,6 +610,33 @@ def _channel(info: dict[str, Any]) -> str | None:
     return None
 
 
+def _stand_in(info: dict[str, Any], key: str) -> str:
+    """A name for a video listed without its title (some sites' playlists have only links):
+    its id, else what follows its link's last "/" (but a trailing one), decoded, rather than
+    all of it ("some-slug", "view.php?key=5f1b"). Its title comes later: with its size, or
+    from its file (``names``)."""
+    if info.get("id"):
+        return key
+    return unquote(key.rstrip("/").rsplit("/", 1)[-1]) or key
+
+
+def _untitled(item: Item) -> bool:
+    """Whether a video is named as it was listed without its title (by its link, before
+    2.1: still, or as a migration named it since; or by a stand-in)."""
+    data = item.data
+    return (
+        data is not None
+        and not data.get("title")
+        and (item.name == item.key or unquote(item.name) == _stand_in(data, item.key))
+    )
+
+
+def _title_of(video: str, path: str) -> str:
+    """A video's title, as its file's name has it ("<title> [<id>].<ext>")."""
+    stem = os.path.splitext(os.path.basename(path))[0]
+    return stem.removesuffix(f" [{video[:40]}]") or stem  # (ids cut to 40 bytes)
+
+
 def _item(info: dict[str, Any], data: dict[str, Any] | None = None) -> Item:
     """A listing item for a video (flat playlist entries lack most details)."""
     key = str(info.get("id") or info.get("url"))
@@ -609,7 +648,8 @@ def _item(info: dict[str, Any], data: dict[str, Any] | None = None) -> Item:
     size = info.get("filesize") or info.get("filesize_approx")
     return Item(
         key=key,
-        name=info.get("title") or key,
+        name=info.get("title") or _stand_in(info, key),
+        titled=bool(info.get("title")),
         size=int(size) if size else None,
         duration=info.get("duration"),
         date=date,

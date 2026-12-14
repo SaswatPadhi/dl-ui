@@ -55,6 +55,9 @@ class Item:
     done: bool = False
     gone: str | None = None  # why the site no longer has it (removed, unavailable)
     new: bool = False  # found by listing the job again, not seen yet
+    # Its name is its title (not a stand-in for one, from its link, which listing it again
+    # doesn't put back over the title found since)
+    titled: bool = True
 
 
 @dataclass
@@ -271,6 +274,11 @@ class Downloader:
             except OSError:
                 continue
         return found
+
+    def names(self, ctx: RunContext, items: list[Item]) -> dict[str, str]:
+        """Better names for downloaded ``items``, by key, from their files: of those listed
+        without their titles (and not named since)."""
+        return {}
 
     def previews(self, item: Item) -> bool:
         """Whether a listed file may be a video, which clips of can preview."""

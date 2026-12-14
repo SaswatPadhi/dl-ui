@@ -12,6 +12,7 @@ import json
 import os
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
@@ -398,6 +399,36 @@ def test_waiting_jobs_find_their_titles(client, file_server):
             break
         time.sleep(0.1)
     assert (found["status"], found["title"]) == ("queued", "Test feed")
+
+
+def test_a_feed_without_titles(client, settings, file_server):
+    """A playlist without a title, that lists its videos by their links alone (as some sites'
+    do): they're named by what follows their links' last "/" till their titles are found, and
+    by those then (those named by their links before 2.1, by their files); the job is never
+    named after the video it's on."""
+    body = {
+        "url": file_server.url("/feed.xml?video=1&notitles=1"),
+        "tool": "ytdlp",
+        "paused": True,
+        "options": NO_EMBED,
+    }
+    job = client.post("/api/jobs", json=body).json()[0]
+    listed = wait_listed(client, job["id"], looked_up=False)
+    assert listed["listing"]["state"] == "ready", client.get(f"/api/jobs/{job['id']}/log").text
+    items = f"/api/jobs/{job['id']}/items"
+    assert all(i["name"].startswith("ep") for i in client.get(items).json())  # not their links
+    wait_listed(client, job["id"])
+    assert [i["name"] for i in client.get(items).json()] == ["ep1", "ep2", "ep3"]  # as found
+    client.post(f"/api/jobs/{job['id']}/resume")
+    done = wait_job(client, job["id"], timeout=60)
+    assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
+    assert done["title"] is None  # (not "ep3")
+    db = sqlite3.connect(settings.db_path)
+    db.execute("UPDATE items SET name = key WHERE job_id = ?", (job["id"],))  # as by 2.0
+    db.commit()
+    db.close()
+    assert client.get(items).json()[0]["name"].startswith("http")
+    assert [i["name"] for i in client.get(f"{items}?check=true").json()] == ["ep1", "ep2", "ep3"]
 
 
 def test_choose_episodes_of_a_feed(client, settings, file_server):

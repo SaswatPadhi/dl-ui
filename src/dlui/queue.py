@@ -723,10 +723,18 @@ class JobManager:
         """Files marked downloaded that are no longer on disk (deleted, or moved away) aren't:
         nor chosen, so that they can be chosen again. Not while the job runs (its tool may be
         moving them), nor while the download folder looks away (missing or empty: a share
-        that isn't mounted, whose files would all seem gone)."""
+        that isn't mounted, whose files would all seem gone). And those listed without their
+        titles that weren't named by their files as they were downloaded (by dl-ui 2.0 or
+        older) are now."""
         job = await self.get_job(job_id)
         listed = job.listing and job.listing["state"] == "ready"
         downloader = self.registry.get(job.tool) if job.tool in self.registry else None
+        if listed and downloader:
+            done = [item for item in await self.store.list_items(job_id) if item.done]
+            if names := await asyncio.to_thread(downloader.names, self._on_disk(job), done):
+                await self.store.update_items(
+                    job_id, {i.idx: {"name": names[i.key]} for i in done if i.key in names}
+                )
         if not (listed and downloader and _finds_files(downloader)) or job_id in self.active:
             return
         if await asyncio.to_thread(_empty, self.settings.download_dir):
@@ -1484,9 +1492,14 @@ class JobManager:
             moved = missing - recorded
             done -= missing - moved
         if new := await self.store.mark_done(job.id, done, moved):
-            sizes = downloader.sizes(ctx, new)
+            sizes, names = downloader.sizes(ctx, new), downloader.names(ctx, new)
             await self.store.update_items(
-                job.id, {item.idx: {"size": sizes[item.key]} for item in new if item.key in sizes}
+                job.id,
+                {
+                    item.idx: {"size": sizes.get(item.key), "name": names.get(item.key)}
+                    for item in new
+                    if item.key in sizes or item.key in names
+                },
             )
         await self.store.mark_gone(job.id, downloader.gone_keys(ctx))
         job.listing |= await self.store.item_counts(job.id)
@@ -1990,9 +2003,12 @@ class JobManager:
                 raise UserError("No files found")
             done, gone = downloader.done_keys(ctx), downloader.gone_keys(ctx)  # (by now)
             mark(items)
-            sizes = await asyncio.to_thread(downloader.sizes, ctx, [i for i in items if i.done])
+            downloaded = [i for i in items if i.done]
+            sizes = await asyncio.to_thread(downloader.sizes, ctx, downloaded)
+            names = await asyncio.to_thread(downloader.names, ctx, downloaded)
             for item in items:
                 item.size = sizes.get(item.key, item.size)  # downloaded: as big as it is
+                item.name = names.get(item.key, item.name)  # (one listed without its title)
             listing: dict[str, Any] = {"state": "ready", "listed_at": now()}
             only = None
             if refresh:  # new files: chosen if all of an unfinished job's are, and marked new
