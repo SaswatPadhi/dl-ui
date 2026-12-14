@@ -762,6 +762,44 @@ def test_the_file_each_tool_is_on(tmp_path):
     assert (gallery.stats["file_bytes"], gallery.stats["file_size"]) == (30, None)
 
 
+def test_a_file_started_over_means_its_job_cant_resume(tmp_path):
+    """yt-dlp says when a file's server sent all of it again (it starts it over); gallery-dl,
+    only in its debug output, so its file shrinking tells: as its run begins (what a run
+    before left of it), or as it goes. Either way the job can't resume (kept by its runs), as
+    a curl download whose server can't (its own rule)."""
+    c, video = ctx(tmp_path), JobState()
+    assert YT.resumable("u", {}, video.stats) is True  # (unless a file starts over)
+    YT.parse_line("[download] Resuming download at byte 2096128", "err", video, c)
+    assert video.stats.get("ranges") is None
+    assert YT.parse_line("[download] Unable to resume", "err", video, c) is None  # (logged)
+    assert (video.stats["ranges"], YT.resumable("u", {}, video.stats)) == (False, False)
+
+    folder = c.download_dir / "site" / "u"
+    folder.mkdir(parents=True)
+    c.selection = [Item("site/u/1", "u/1.jpg", size=9000), Item("site/u/2", "u/2.jpg", size=9000)]
+    part = folder / "1.jpg.part"
+    for shrinks_before_a_look in (True, False):
+        gallery = JobState()
+        part.write_bytes(b"x" * 4000)  # a run before this one's
+        GDL.parse_line("[dlui] site/u/1", "out", gallery, c)
+        if not shrinks_before_a_look:
+            GDL.poll(gallery, c)
+            assert gallery.stats.get("ranges") is None
+        part.write_bytes(b"x" * 100)  # all of it again: from its start
+        GDL.poll(gallery, c)
+        assert (gallery.stats["ranges"], GDL.resumable("u", {}, gallery.stats)) == (False, False)
+    gallery = JobState()  # carried on, then the next file: nothing started over
+    GDL.parse_line("[dlui] site/u/1", "out", gallery, c)
+    for size in (100, 3000, 9000):
+        part.write_bytes(b"x" * size)
+        GDL.poll(gallery, c)
+    part.unlink()
+    (folder / "2.jpg.part").write_bytes(b"x" * 10)  # (less than the last one had)
+    GDL.parse_line("[dlui] site/u/2", "out", gallery, c)
+    GDL.poll(gallery, c)
+    assert gallery.stats.get("ranges") is None and GDL.resumable("u", {}, gallery.stats)
+
+
 def test_how_fast_gallerydl_goes(tmp_path, monkeypatch):
     """From how its files grow (it doesn't say), smoothed; a file done between two looks
     counts once, from where it was."""

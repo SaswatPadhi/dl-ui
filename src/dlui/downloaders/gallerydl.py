@@ -326,6 +326,10 @@ class GalleryDl(Downloader):
         if stream == "out" and line.startswith("[dlui] "):
             key = line[len("[dlui] ") :]
             state.update(downloading=[key])
+            # What a run before this one left of the file: less of it soon, and it started
+            # over (see poll).
+            with contextlib.suppress(OSError, TypeError):  # (none)
+                state.notes["had"] = key, os.path.getsize(_part_file(key, ctx)[0])
             if state.title is None and (title := _folder_title(os.path.dirname(key))):
                 state.set_title(title)  # as soon as the first file starts
             return True
@@ -397,6 +401,13 @@ class GalleryDl(Downloader):
                 with contextlib.suppress(OSError):  # not begun, or done
                     growing = os.path.getsize(part[1])
                     state.update(file_bytes=growing, file_size=part[2])
+                    # Less of it than it had: it started over, its server sending all of it
+                    # again (gallery-dl says so in its debug output only, not asked for). The
+                    # job can't resume, then (paused, a file starts over: the card says so).
+                    had = state.notes.get("had")
+                    if had and had[0] == key and growing < had[1]:
+                        state.update(ranges=False)
+                    state.notes["had"] = key, growing
         # The speed: of the bytes done and coming, smoothed. A file done whose bytes don't
         # count yet (its line not read) counts from where it was, next time.
         now, moved = time.monotonic(), state.stats.get("bytes_done", 0) + growing

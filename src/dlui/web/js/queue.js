@@ -197,7 +197,7 @@ function actions(job) {
 // A card, made once: render() changes only what changed in it, so that its bar slides on (and its
 // stripes keep moving) rather than starting over with each update, and buttons stay under the finger.
 const CARD = `<i class="bi status-icon" role="img"></i>
-  <i class="bi bi-exclamation-triangle-fill text-warning restarts" title="Can't resume: pausing starts this download over"></i>
+  <i class="bi bi-exclamation-triangle-fill text-warning restarts" title="Can't resume: paused, the file it's on starts over"></i>
   <div class="head d-flex align-items-center gap-2"></div>
   <div class="body text-body-secondary">
     <div class="exit"></div><div class="chips"></div><div class="stats"></div><div class="actions"></div>

@@ -457,6 +457,9 @@ class YtDlp(Downloader):
             if size.isdigit():  # else "NA"
                 state.notes.setdefault("expected", {})[video] = int(size)
             return True
+        if line.startswith("[download] Unable to resume"):  # all of the file sent again
+            state.update(ranges=False)  # (paused, a file starts over: the card says so)
+            return None
         if match := _STEP.match(line):
             state.update(stage=match[1][0].lower() + match[1][1:])
             return None

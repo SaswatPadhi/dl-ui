@@ -317,10 +317,11 @@ class Downloader:
         return None
 
     def resumable(self, url: str, options: dict[str, Any], stats: dict[str, Any]) -> bool | None:
-        """Whether the download, stopped, carries on where it was: False if it starts over,
-        None if not known yet. yt-dlp and gallery-dl carry on what they can, and start over
-        on their own a file whose server can't."""
-        return True
+        """Whether the download, stopped, carries on where it was: False if the file it's on
+        starts over, None if not known yet. yt-dlp and gallery-dl carry on what they can, and
+        start a file over whose server sends all of it again: once one has (``ranges``
+        false, which a run keeps), the job can't resume."""
+        return stats.get("ranges") is not False
 
     def removed(self, url: str, stats: dict[str, Any], download_dir: Path) -> None:
         """The job is gone from the list: tidy up what was only ever its own and holds

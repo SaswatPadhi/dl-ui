@@ -280,6 +280,33 @@ def test_a_download_that_cant_resume_starts_over(client, file_server, settings):
     assert named["resumable"] is False
 
 
+@pytest.mark.parametrize("tool", ["gallerydl", "ytdlp"])
+def test_a_file_started_over_makes_its_job_say_it_cant_resume(client, file_server, tool):
+    """yt-dlp and gallery-dl carry on a paused download's file where its server sends the rest
+    of it: one whose server sends all of it again, they start over, and from then on its job
+    says it can't resume, as a curl download does."""
+    name = "pic.jpg" if tool == "gallerydl" else "clip.mp4"
+    url = file_server.url(f"/files/{name}?size=6000000&rate=600000&noranges=1")
+    job = queue(client, url, tool)
+    for _ in range(100):
+        found = client.get(f"/api/jobs/{job['id']}").json()
+        if (found["stats"].get("file_bytes") or found["stats"].get("bytes_done") or 0) > 500_000:
+            break
+        time.sleep(0.1)
+    assert found["resumable"] is True  # (not known to start over yet)
+    client.post(f"/api/jobs/{job['id']}/pause")
+    wait_job(client, job["id"], until=("paused",))
+    client.post(f"/api/jobs/{job['id']}/resume")
+    for _ in range(150):
+        if (found := client.get(f"/api/jobs/{job['id']}").json())["resumable"] is False:
+            break
+        time.sleep(0.1)
+    log = client.get(f"/api/jobs/{job['id']}/log").text
+    assert found["resumable"] is False, log
+    client.post(f"/api/jobs/{job['id']}/pause")
+    assert wait_job(client, job["id"], until=("paused",))["resumable"] is False  # (kept)
+
+
 def test_files_with_the_same_name_keep_apart(client, file_server, settings):
     """Two links to different files of the same name, and a link added again once its file
     is there: each gets a file of its own, whole, rather than resume another's."""
