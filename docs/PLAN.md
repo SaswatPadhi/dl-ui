@@ -44,7 +44,7 @@ dl-ui is a small self-hosted web app that queues downloads for **yt-dlp**, **gal
 | Reverse proxies | Root or subpath (`DLUI_BASE_PATH`); trusted `X-Forwarded-*` headers |
 | Files | One shared `/downloads` tree; gallery-dl keeps its own layout |
 | MEGA | megatools, built in the image from its source, signed by its author; run by a driver of dl-ui's, which chooses a folder's files (§5.5) |
-| Image | `padhihomelab/alpine-base` (Alpine 3.24, tini, su-exec), multi-arch, on GHCR and Docker Hub |
+| Image | `padhihomelab/alpine-base` (Alpine 3.25, tini, su-exec), multi-arch, on GHCR and Docker Hub |
 | Workflow | Commits go to `main`, releases are tags `vX.Y`; GOALS.md tracks progress |
 
 ---
@@ -474,7 +474,7 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 
 ## 14. Docker
 
-- **Base:** `padhihomelab/alpine-base` (Alpine 3.24 with tini, su-exec and a modular entrypoint).
+- **Base:** `padhihomelab/alpine-base` (Alpine 3.25 with tini, su-exec and a modular entrypoint).
   - The entrypoint creates the `DOCKER_UID`/`DOCKER_GID` user and runs `docker/entrypoint-scripts/` as root.
   - These scripts take ownership of `/config`, and of the top level of `/downloads` only if needed.
   - dl-ui then starts unprivileged through `su-exec`.
