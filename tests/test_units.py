@@ -176,6 +176,29 @@ def test_scrubbed_env_drops_proxy_variables():
     assert env["PATH"] == "/bin"
     assert env["DENO_NO_UPDATE_CHECK"] == "1"  # nothing calls home
     assert not {"HTTPS_PROXY", "all_proxy", "No_Proxy"} & set(env)
+
+
+def test_tools_get_only_what_they_need_of_the_environment():
+    """Never dl-ui's own settings, such as its password, nor anything else it was given."""
+    given = {
+        "DLUI_PASSWORD": "hunter2",
+        "DLUI_CONFIG_DIR": "/config",
+        "AWS_SECRET_ACCESS_KEY": "k",
+        "PATH": "/bin",
+        "HOME": "/home/u",
+        "TZ": "Europe/Paris",
+        "XDG_CACHE_HOME": "/config/cache",
+        "DENO_DIR": "/config/cache/deno",
+        "PYTHONPATH": "/x",
+        "MEGATOOLS_API_URL": "http://m",
+        "SSL_CERT_FILE": "/etc/ca.pem",
+        "LANG": "de_DE.UTF-8",
+    }
+    env = scrubbed_env(given)
+    assert not {"DLUI_PASSWORD", "DLUI_CONFIG_DIR", "AWS_SECRET_ACCESS_KEY"} & set(env)
+    kept = ("PATH", "HOME", "TZ", "XDG_CACHE_HOME", "DENO_DIR", "PYTHONPATH", "SSL_CERT_FILE")
+    assert all(env[name] == given[name] for name in (*kept, "MEGATOOLS_API_URL"))
+    assert env["LANG"] == env["LC_ALL"] == "C.UTF-8"  # the tools' output is read as UTF-8
     # Through a profile, whatever falls back to them keeps to it.
     env = scrubbed_env({"HTTPS_PROXY": "x", "no_proxy": "*"}, SOCKS.url)
     assert {k: v for k, v in env.items() if "proxy" in k.lower()} == {

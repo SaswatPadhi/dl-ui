@@ -45,6 +45,24 @@ GEO_URL = "https://get.geojs.io/v1/ip/geo.json"
 PROXY_ENV_VARS = frozenset(
     {"http_proxy", "https_proxy", "all_proxy", "no_proxy", "ftp_proxy", "socks_proxy"}
 )
+# All that the tools get of dl-ui's environment: never dl-ui's own settings (DLUI_PASSWORD),
+# nor anything else the container was given.
+TOOL_ENV = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "TZ",
+        "TMPDIR",
+        "LD_LIBRARY_PATH",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "REQUESTS_CA_BUNDLE",
+        "CURL_CA_BUNDLE",
+    }
+)
+TOOL_ENV_PREFIXES = ("XDG_", "DENO_", "PYTHON", "MEGATOOLS_")
 _CREDENTIALS = re.compile(r"\b([a-z][a-z0-9+.\-]*://[^\s:@/'\"]*:)[^\s@/'\"]+@", re.I)
 
 
@@ -153,9 +171,10 @@ def cache_key(proxy: ProxyProfile | None) -> str:
 
 
 def scrubbed_env(base: dict[str, str], proxy: str | None = None) -> dict[str, str]:
-    """Copy of ``base`` whose proxy variables are all ``proxy``, or gone, so that profiles
-    are authoritative: whatever falls back to them keeps to the profile too."""
-    env = {k: v for k, v in base.items() if k.lower() not in PROXY_ENV_VARS}
+    """What the tools get of ``base`` (``TOOL_ENV``), with every proxy variable ``proxy``,
+    or none, so that profiles are authoritative: whatever falls back to them keeps to the
+    profile too."""
+    env = {k: v for k, v in base.items() if k in TOOL_ENV or k.startswith(TOOL_ENV_PREFIXES)}
     if proxy:
         for var in ("http_proxy", "https_proxy", "ftp_proxy", "all_proxy"):
             env[var] = env[var.upper()] = proxy

@@ -25,6 +25,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+import dlui.proxies
 from dlui import previews
 from dlui.queue import MAX_THUMBNAILS
 from tests.conftest import wait_job, wait_listed
@@ -90,6 +91,7 @@ def netlog(tmp_path, monkeypatch) -> Callable[[], list[dict]]:
     path = tmp_path / "net.jsonl"
     monkeypatch.setenv("PYTHONPATH", str(HOOK))
     monkeypatch.setenv("DLUI_NETLOG", str(path))
+    monkeypatch.setattr(dlui.proxies, "TOOL_ENV", dlui.proxies.TOOL_ENV | {"DLUI_NETLOG"})
     return lambda: (
         [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
     )
