@@ -13,40 +13,40 @@ _WEBKIT = "AppleWebKit/537.36 (KHTML, like Gecko)"
 
 AGENTS: dict[str, tuple[str, str]] = {  # id: (name, User-Agent)
     "chrome-windows": (
-        "Chrome on Windows",
+        "Chrome (Windows)",
         f"Mozilla/5.0 ({_WINDOWS}) {_WEBKIT} Chrome/{_CHROME} Safari/537.36",
     ),
     "edge-windows": (
-        "Edge on Windows",
+        "Edge (Windows)",
         f"Mozilla/5.0 ({_WINDOWS}) {_WEBKIT} Chrome/{_CHROME} Safari/537.36 Edg/{_CHROME}",
     ),
     "firefox-windows": (
-        "Firefox on Windows",
+        "Firefox (Windows)",
         f"Mozilla/5.0 ({_WINDOWS}; rv:{_FIREFOX}) Gecko/20100101 Firefox/{_FIREFOX}",
     ),
     "chrome-linux": (
-        "Chrome on Linux",
+        "Chrome (Linux)",
         f"Mozilla/5.0 ({_LINUX}) {_WEBKIT} Chrome/{_CHROME} Safari/537.36",
     ),
     "firefox-linux": (
-        "Firefox on Linux",
+        "Firefox (Linux)",
         f"Mozilla/5.0 ({_LINUX}; rv:{_FIREFOX}) Gecko/20100101 Firefox/{_FIREFOX}",
     ),
     "edge-linux": (
-        "Edge on Linux",
+        "Edge (Linux)",
         f"Mozilla/5.0 ({_LINUX}) {_WEBKIT} Chrome/{_CHROME} Safari/537.36 Edg/{_CHROME}",
     ),
     "chrome-android": (
-        "Chrome on Android",
+        "Chrome (Android)",
         f"Mozilla/5.0 ({_ANDROID}) {_WEBKIT} Chrome/{_CHROME} Mobile Safari/537.36",
     ),
     "samsung-android": (
-        "Samsung Browser on Android",
+        "Samsung Browser (Android)",
         f"Mozilla/5.0 ({_ANDROID}) {_WEBKIT} SamsungBrowser/30.0 Chrome/143.0.0.0"
         " Mobile Safari/537.36",
     ),
     "firefox-android": (
-        "Firefox on Android",
+        "Firefox (Android)",
         f"Mozilla/5.0 (Android 16; Mobile; rv:{_FIREFOX}) Gecko/{_FIREFOX} Firefox/{_FIREFOX}",
     ),
 }

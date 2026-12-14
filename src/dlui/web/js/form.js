@@ -20,7 +20,7 @@ let agentChosen = saved.agent || "";
 // Proxy choices that spread the links over the profiles in turn.
 const TURNS = {
   "round-robin": { name: "Round robin", color: "slate", icon: "arrow-repeat" },
-  "round-robin-proxied": { name: "Round robin without Direct", color: "slate", icon: "arrow-repeat" },
+  "round-robin-proxied": { name: "Proxy round robin", color: "slate", icon: "arrow-repeat" },
 };
 let links = {}; // tool id -> the links that will use it
 let invalid = 0; // lines without a link

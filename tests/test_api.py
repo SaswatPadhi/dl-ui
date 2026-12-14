@@ -1518,7 +1518,7 @@ def test_flat_options_for_explicit_tool(client):
 
 def test_browsers_and_round_robin(client):
     agents = {a["id"]: a["name"] for a in client.get("/api/state").json()["agents"]}
-    assert agents["samsung-android"] == "Samsung Browser on Android" and len(agents) == 9
+    assert agents["samsung-android"] == "Samsung Browser (Android)" and len(agents) == 9
     body = {"url": "https://a.b/c", "tool": "dummy", "agent": "edge-linux"}
     assert client.post("/api/jobs", json=body).json()[0]["agent"] == "edge-linux"
     assert client.post("/api/jobs", json={**body, "agent": "netscape"}).status_code == 422

@@ -1,8 +1,8 @@
 // Applied before first paint (classic script in <head>) to avoid a flash.
 // main.js reuses dluiTheme() for the theme picker in Settings.
 
-// iOS zooms into the links box (14px text) when it's tapped, unless the page can't zoom;
-// pinching still zooms.
+// iOS zooms into a field with text under 16px when it's tapped, as the links box and the
+// proxy's and browser's lists (12px), unless the page can't zoom; pinching still zooms.
 if (CSS.supports("-webkit-touch-callout", "none")) {
   document.querySelector("meta[name=viewport]").content += ", maximum-scale=1";
 }
