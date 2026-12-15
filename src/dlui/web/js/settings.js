@@ -1,6 +1,6 @@
 // Settings modal: the server log and running tasks (windows of their own), proxy profiles (add,
 // edit, delete, default, downloads at once, test), where dl-ui is signed in, API tokens and
-// installed tool versions.
+// installed tool versions. (The speed limit and downloads at once, at its top: limits.js.)
 
 import { ask } from "./ask.js";
 import { openOver } from "./back.js";

@@ -49,16 +49,9 @@
   <nav class="navbar border-bottom bg-body-tertiary py-1">
     <div class="container-xxl gap-2 flex-nowrap">
       <span class="navbar-brand fw-semibold d-flex align-items-center gap-2 me-auto">
-        <img src="icon.svg" width="28" height="28" alt="dl-ui"> <span class="d-none d-sm-inline">dl-ui</span>
+        <img src="icon.svg" width="28" height="28" alt=""> <span>dl-ui</span>
         <span id="conn" class="conn-dot" role="img" title="Connecting…" aria-label="Connecting…"></span>
       </span>
-      <!-- The speed limit and downloads at once, beside Settings -->
-      <label class="speed-bar" title="Speed limit of each download">
-        <i class="bi bi-speedometer2" aria-hidden="true"></i>
-        <input id="speed-range" class="form-range" type="range" min="0" step="1" aria-label="Speed limit of each download">
-        <output id="speed-value" for="speed-range"></output>
-      </label>
-      <div id="at-once" class="dropdown"></div>
       <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#explorer-modal" title="Downloads" aria-label="Downloads"><i class="bi bi-folder2-open"></i></button>
       <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#settings-modal" title="Settings" aria-label="Settings"><i class="bi bi-gear"></i></button>
     </div>
@@ -308,6 +301,20 @@
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
         </div>
         <div class="modal-body vstack gap-3">
+          <!-- How fast each download goes (a slider, or any speed typed) and how many run at once -->
+          <section>
+            <h3 class="h6">Downloads</h3>
+            <div class="settings-limits">
+              <label for="speed-text" title="Speed limit of each download"><i class="bi bi-speedometer2" aria-hidden="true"></i><span>Speed limit</span></label>
+              <input id="speed-range" class="form-range" type="range" min="0" step="1" aria-label="Speed limit of each download">
+              <input id="speed-text" class="form-control form-control-sm" type="text" inputmode="decimal" autocomplete="off"
+                spellcheck="false" placeholder="No limit" aria-label="Speed limit of each download"
+                title="Any speed: 5M, 500K (a number alone: MB/s); empty for none">
+              <span id="at-once-label" title="Downloads at once">At once</span>
+              <div id="at-once" class="dropdown" role="group" aria-labelledby="at-once-label"></div>
+            </div>
+          </section>
+
           <section class="settings-windows">
             <button id="open-server-log" type="button" class="btn btn-outline-secondary"><i class="bi bi-terminal"></i> Server log</button>
             <button id="open-tasks" type="button" class="btn btn-outline-secondary position-relative"><i class="bi bi-diagram-3"></i> Running tasks

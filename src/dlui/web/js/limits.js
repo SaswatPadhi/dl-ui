@@ -1,7 +1,8 @@
-// The navbar's controls: the speed limit of each download, as a slider from 100 KB/s to no
-// limit, and how many downloads run at once. On a touch screen the slider moves only as it's
-// slid: a tap (a stray one, reaching for a button) leaves it, and so does scrolling the page
-// over it. Keys moving it are saved once they stop, so that running downloads start over once.
+// At the top of Settings: the speed limit of each download, as a slider from 100 KB/s to no limit
+// and as text (any speed: "5M", "500 KB/s"; a number alone is MB/s), and how many downloads run at
+// once. On a touch screen the slider moves only as it's slid: a tap (a stray one) leaves it, and so
+// does scrolling over it. Keys moving it are saved once they stop, so that running downloads start
+// over once; text is saved as it's left (Enter, or a tap elsewhere), and Esc puts it back.
 
 import { atOnce, on, state } from "./state.js";
 import { $, api, speed, toast } from "./util.js";
@@ -10,7 +11,7 @@ import { $, api, speed, toast } from "./util.js";
 const STOPS = [100, 200, 300, 500, 1024, 2048, 3072, 5120, 10240, 20480, 30720, 51200, 102400]
   .map((k) => k * 1024);
 const range = $("#speed-range");
-const label = $("#speed-value");
+const text = $("#speed-text");
 let held = false; // while the slider is held, or a change waits to be saved, the server's updates wait
 let count = null; // downloads at once, as shown
 let press = null; // a pointer on the slider: where it came down, and the slider's place then
@@ -22,11 +23,22 @@ range.max = STOPS.length;
 const stop = (rate) => (!rate ? STOPS.length : STOPS.reduce((best, at, i) =>
   (Math.abs(Math.log(at / rate)) < Math.abs(Math.log(STOPS[best] / rate)) ? i : best), 0));
 
-/** Show a limit; `moved`: the slider is where it should be already. */
+/** Show a limit; `moved`: the slider is where it should be already. Text being typed stays. */
 function show(rate, moved = false) {
   if (!moved) range.value = stop(rate);
-  label.textContent = rate ? speed(rate) : "No limit";
-  range.setAttribute("aria-valuetext", label.textContent);
+  if (document.activeElement !== text) text.value = rate ? speed(rate).replace("\u00a0", " ") : "";
+  range.setAttribute("aria-valuetext", rate ? speed(rate) : "No limit");
+}
+
+/** Bytes per second from what's typed: "5M", "5 MB/s", "500k", "1.5 G", "300 B/s"; a number alone is
+ * MB/s. "", "0" and "none" are no limit (null); anything else isn't a speed (undefined). */
+function typed(value) {
+  const words = value.trim().toLowerCase().replace(",", ".");
+  if (["", "0", "none", "no limit", "unlimited", "off"].includes(words)) return null;
+  const match = /^(\d+(?:\.\d+)?)\s*(?:([kmg])i?b?|(b))?\s*(?:\/\s*s(?:ec)?|ps)?$/.exec(words);
+  if (!match) return undefined;
+  const [, number, unit, inBytes] = match;
+  return Math.round(number * (inBytes ? 1 : 1024 ** (1 + "kmg".indexOf(unit || "m")))) || null;
 }
 
 async function save(body) {
@@ -38,12 +50,12 @@ async function save(body) {
   }
 }
 
-/** Save the slider's limit, unless it's the one there is already. */
-async function commit() {
+/** Save a limit (the slider's, by default), unless it's the one there is already. */
+async function commit(rate = STOPS[range.value] ?? null) {
   pending = null;
-  const rate = STOPS[range.value] ?? null;
   if (rate === (state.queue.speed_limit ?? null)) {
     held = Boolean(press);
+    show(rate); // (typed as another way of saying it, say)
     return;
   }
   held = true; // until saved
@@ -86,6 +98,29 @@ range.addEventListener("change", () => {
   clearTimeout(pending);
   const pointer = press || performance.now() - lastUp < 100;
   pending = setTimeout(commit, pointer ? 60 : 700); // keys: once they've stopped
+});
+
+text.addEventListener("change", () => {
+  const rate = typed(text.value);
+  if (rate === undefined) {
+    toast(`Not a speed: “${text.value.trim()}” (e.g. 5M, 500K)`);
+    text.blur();
+    show(state.queue.speed_limit);
+    return;
+  }
+  text.blur(); // (shown as saved)
+  commit(rate);
+});
+text.addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter") text.blur(); // (a change: saved)
+  if (ev.key !== "Escape" || text.value === text.defaultValue) return;
+  ev.stopPropagation(); // (not Settings closing: the text put back)
+  text.value = text.defaultValue;
+  text.blur();
+});
+text.addEventListener("focus", () => { text.defaultValue = text.value; });
+text.addEventListener("blur", () => { // (left as it was: as it is now, which may have changed meanwhile)
+  if (text.value === text.defaultValue) show(state.queue.speed_limit);
 });
 
 $("#at-once").addEventListener("click", (ev) => {

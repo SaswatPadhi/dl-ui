@@ -91,14 +91,16 @@
 
 .conn-dot { width: .5rem; height: .5rem; border-radius: 50%; background: var(--bs-secondary); display: inline-block; }
 
-/* The overall speed limit: beside the buttons and as tall as they are; on a phone, with a shorter
-   slider, which gets shorter still if there isn't room. */
-.speed-bar { display: flex; align-items: center; gap: .45rem; min-width: 0; height: calc(1.5em + .5rem + 2px); padding: 0 .6rem;
-  border: var(--bs-border-width) solid var(--bs-border-color); border-radius: var(--bs-border-radius-sm);
-  font-size: .8rem; color: var(--bs-secondary-color); cursor: pointer; }
-.speed-bar .form-range { width: 8rem; height: 1rem; flex: 0 1 auto; min-width: 0; touch-action: pan-y; } /* (scrolling over it doesn't move it) */
-.speed-bar output { min-width: 3.7rem; color: var(--bs-body-color); font-variant-numeric: tabular-nums; white-space: nowrap; }
-@media (max-width: 575.98px) { .speed-bar .form-range { width: 4.5rem; } }
+/* At the top of Settings, on one line as they were in the navbar: each label at its control's left, the
+   speed's slider as wide as there's room for, its text beside it, then downloads at once. On the
+   narrowest phones, the speed's label is its icon alone. */
+.settings-limits { display: flex; align-items: center; gap: .5rem; font-size: .875rem; }
+.settings-limits > label, #at-once-label { flex-shrink: 0; color: var(--bs-secondary-color); white-space: nowrap; }
+.settings-limits > label .bi { display: none; }
+.settings-limits .form-range { flex: 1 1 auto; min-width: 3rem; touch-action: pan-y; } /* (scrolling over it doesn't move it) */
+#speed-text { flex: 0 0 5.5rem; padding-inline: .4rem; font-variant-numeric: tabular-nums; }
+#at-once-label { margin-left: .5rem; }
+@media (max-width: 399.98px) { .settings-limits > label .bi { display: inline; } .settings-limits > label span { display: none; } }
 .conn-dot.ok { background: var(--bs-success); }
 .conn-dot.bad { background: var(--bs-danger); }
 

@@ -4,7 +4,7 @@ import { dismissAll } from "./ask.js";
 import "./back.js";
 import "./explorer.js";
 import "./form.js";
-import "./navbar.js";
+import "./limits.js";
 import "./queue.js";
 import "./settings.js";
 import { emit, state } from "./state.js";
