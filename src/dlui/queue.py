@@ -386,6 +386,7 @@ class JobManager:
         self._listings: dict[str, asyncio.Task] = {}  # by job: listing, then lookup
         self._looking_up: set[str] = set()  # jobs whose sizes are being looked up
         self._refreshing: set[str] = set()  # jobs whose files are being listed again
+        self._refresh_failed: dict[str, float] = {}  # by job: when listing it again last failed
         self._asked: set[str] = set()  # jobs whose file picker waits for their files or sizes
         self._refresher: asyncio.Task | None = None  # lists jobs' files again, now and then
         self._naming: dict[str, asyncio.Task] = {}  # by job: finding its title
@@ -1236,6 +1237,7 @@ class JobManager:
         self._stop_listing(job_id)  # its listing, lookup, pictures and clips
         self._stop_naming(job_id)
         self.positions.pop(job_id, None)
+        self._refresh_failed.pop(job_id, None)
         self.bus.publish("job_removed", {"id": job_id})
         await asyncio.to_thread(self._delete, job_id)  # (thousands of pictures, on a NAS)
 
@@ -1616,7 +1618,8 @@ class JobManager:
     async def _refresh_due(self) -> None:
         """Now and then, list again the files of jobs that look for new files, each listed
         longer ago than its own ``refresh_hours`` (but cancelled ones), the longest ago first, a
-        few at a time, after everything else."""
+        few at a time, after everything else. One whose listing failed waits as long again,
+        from then: its site isn't asked every minute."""
         while True:
             await asyncio.sleep(REFRESH_CHECK)
             if len(self._refreshing) >= REFRESHES:
@@ -1630,6 +1633,7 @@ class JobManager:
                     and job.listing
                     and job.listing["state"] == "ready"
                     and job.listing.get("listed_at", "") < now(-job.refresh_hours * 3600)
+                    and self._refresh_failed.get(job.id, 0) < time.time() - job.refresh_hours * 3600
                     and job.id not in self._listings
                 ]
             except Exception:  # e.g. the database, for now
@@ -1880,6 +1884,10 @@ class JobManager:
                     finally:
                         self._in_line.discard(job_id)
                     self._refreshing.discard(job_id)  # listed again: done (shown just below)
+                    if refresh and not listing:
+                        self._refresh_failed[job_id] = time.time()
+                    else:
+                        self._refresh_failed.pop(job_id, None)
                     with contextlib.suppress(JobError):  # unless the job was removed meanwhile
                         if refresh and not listing:  # that failed: as it was (a running job
                             listing = (await self.get_job(job_id)).listing  # would get all)

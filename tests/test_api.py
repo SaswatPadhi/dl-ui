@@ -30,7 +30,7 @@ from dlui.downloaders import JobState, Media
 from dlui.downloaders.registry import EXCEPTIONS
 from dlui.store import now
 from tests.conftest import wait_job, wait_listed
-from tests.support.dummy import Dummy
+from tests.support.dummy import Dummy, routes
 from tests.support.servers import picture, serve_app
 
 
@@ -1528,6 +1528,25 @@ def test_listed_jobs_are_listed_again_now_and_then(settings, registry, monkeypat
         assert [i["new"] for i in c.get(f"/api/jobs/{job['id']}/items").json()] == [False, True]
         time.sleep(0.5)  # (due as long ago: it would have been listed again by now)
         assert c.get(f"/api/jobs/{other['id']}").json()["listing"]["total"] == 1
+
+
+def test_a_job_listed_again_in_vain_waits_its_time(settings, registry, monkeypatch, tmp_path):
+    """A job whose files can't be listed again (its site is gone, say) is tried again as long
+    after as it would be once listed: its site isn't asked every minute. It keeps its listing."""
+    monkeypatch.setattr(queue, "REFRESH_CHECK", 0.1)
+    site = tmp_path / "site.txt"
+    site.write_text("a")
+    with TestClient(create_app(settings, registry)) as c:
+        c.post("/api/queue/pause")
+        job = add(c, files=f"@{site}")
+        c.post(f"/api/jobs/{job['id']}/pause")
+        wait_listed(c, job["id"])
+        site.unlink()  # gone
+        c.patch(f"/api/jobs/{job['id']}", json={"refresh_hours": 1 / 3600})  # every second
+        time.sleep(2.6)
+        tries = [step for step, _, _ in routes(settings.jobs_dir / job["id"]) if step == "list"]
+        assert 2 <= len(tries) <= 4, tries  # the first listing, then one a second (not ten)
+        assert c.get(f"/api/jobs/{job['id']}").json()["listing"]["total"] == 1
 
 
 def test_jobs_look_for_new_files_only_when_told_to(client):
