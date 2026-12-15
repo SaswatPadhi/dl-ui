@@ -227,7 +227,7 @@ uv run --with playwright python scripts/screenshots.py   # the screenshots, agai
 
 The tests run the real tools against local servers, through a local proxy that alone knows the test host's name, so a download only succeeds if it really goes through the proxy. CI runs them on amd64 and arm64, and again inside the image as it's published.
 
-**Releasing.** Set the version in `pyproject.toml` (then run `uv lock`), commit, and push an annotated tag, e.g. `git tag -a v1.1 -m "What changed" && git push origin v1.1`. CI publishes the `1.1` and `latest` images, and a GitHub release with the tag's message as its notes.
+**Releasing.** Set the version in `pyproject.toml` (then run `uv lock`), commit, and push an annotated tag, e.g. `git tag -a v1.1 -m "What changed" && git push origin v1.1`. CI publishes the `1.1` image (and `latest`, if it's the newest release) and a GitHub release with the tag's message as its notes.
 
 **Adding a downloader.** Subclass `dlui.downloaders.Downloader` (`src/dlui/downloaders/curl.py` is a compact example) and register it in `registry.py`, or ship it as a package of its own under the `dlui.downloaders` entry-point group.
 

@@ -2,7 +2,7 @@ name: Docker
 
 # Images on GHCR and Docker Hub, tagged like the other padhi-homelab images:
 #   main  -> testing
-#   vX.Y  -> X.Y and latest, and a GitHub release with the tag's message as its notes
+#   vX.Y  -> X.Y (and latest, if it's the newest release), and a GitHub release with the tag's message as its notes
 # Daily, the latest release is rebuilt if yt-dlp or gallery-dl released something new.
 on:
   push:
@@ -44,11 +44,12 @@ jobs:
         id: release
         run: |
           set -euo pipefail
+          newest=$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+(\.[0-9]+)*$' | head -1 || true)
           tag=""
           if [[ $GITHUB_REF == refs/tags/v* ]]; then
             tag=${GITHUB_REF#refs/tags/}
           elif [[ $GITHUB_EVENT_NAME == schedule || $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
-            tag=$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+(\.[0-9]+)*$' | head -1 || true)
+            tag=$newest
           fi
           version=testing
           if [[ -n $tag ]]; then
@@ -56,8 +57,11 @@ jobs:
             version=${tag#v}
           fi
           names=("$version")
-          if [[ $version =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
-            names+=(latest) # a release, not a pre-release such as 1.1-rc1
+          # latest is the newest release's alone: not a pre-release such as 1.1-rc1, nor an older
+          # release pushed again or with a newer one (tags pushed together build side by side, and
+          # the last to finish would take latest).
+          if [[ -n $tag && $tag == "$newest" ]]; then
+            names+=(latest)
           fi
           images=("$IMAGE")
           if [[ -n $DOCKER_HUB_USERNAME ]]; then
@@ -313,8 +317,11 @@ jobs:
             echo "$TAG is released already"
             exit 0
           fi
+          newest=$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+(\.[0-9]+)*$' | head -1 || true)
           flags=()
           if [[ ! $TAG =~ ^v[0-9]+(\.[0-9]+)*$ ]]; then
             flags+=(--prerelease)
+          elif [[ $TAG != "$newest" ]]; then
+            flags+=(--latest=false) # an older release: GitHub's Latest stays the newest
           fi
           gh release create "$TAG" --verify-tag --notes-from-tag --title "$TAG" "${flags[@]}"
