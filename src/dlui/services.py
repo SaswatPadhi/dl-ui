@@ -11,6 +11,7 @@ from dlui.events import EventBus
 from dlui.queue import JobManager
 from dlui.serverlog import ServerLog
 from dlui.store import Store
+from dlui.trash import Trash
 
 
 @dataclass
@@ -22,3 +23,4 @@ class Services:
     manager: JobManager
     auth: Authenticator
     log: ServerLog
+    trash: Trash

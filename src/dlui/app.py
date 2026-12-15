@@ -39,6 +39,7 @@ from dlui.queue import JobManager
 from dlui.serverlog import ServerLog
 from dlui.services import Services
 from dlui.store import Store
+from dlui.trash import Trash
 
 log = logging.getLogger("dlui")
 
@@ -203,8 +204,12 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
                     "around the proxy",
                     profile.name,
                 )
-        app.state.services = Services(settings, store, registry, bus, manager, auth, server_log)
+        trash = Trash(manager)
+        app.state.services = Services(
+            settings, store, registry, bus, manager, auth, server_log, trash
+        )
         await manager.start()
+        await trash.start()
         for coro in (registry.detect_versions(), asyncio.to_thread(warm_up)):
             task = asyncio.create_task(coro)
             background.add(task)
@@ -214,6 +219,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         try:
             yield
         finally:
+            await trash.stop()
             await manager.stop()
             await db.close()
             lock.close()

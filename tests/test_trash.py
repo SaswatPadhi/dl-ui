@@ -1,0 +1,336 @@
+"""The trash (``dlui.trash``): files and folders of the downloads deleted into their ``.trash``,
+put back, deleted for good (by hand, or after 30 days); jobs' files in it not downloaded, nor
+chosen, and put back as they're chosen again; nothing an unfinished download saves; never
+anything out of the downloads, hidden in them, through a link, or on another drive."""
+
+from __future__ import annotations
+
+import os
+import time
+from datetime import timedelta
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from dlui import trash
+from dlui.store import now
+from tests.conftest import wait_job, wait_listed
+from tests.support.dummy import Dummy
+
+
+def add_paused(client: TestClient, url: str = "https://a.b/g", **options) -> dict:
+    body = {"url": url, "tool": "dummy", "paused": True, "options": options}
+    return client.post("/api/jobs", json=body).json()[0]
+
+
+def counted(client: TestClient, size: int) -> dict:
+    """The trash, once its entries are counted (in the background) to ``size``."""
+    for _ in range(100):
+        listed = client.get("/api/trash").json()
+        if listed["size"] == size:
+            return listed
+        time.sleep(0.05)
+    raise AssertionError(f"the trash was never {size} bytes: {listed}")
+
+
+def names(client: TestClient, folder: str = "") -> list[str]:
+    return [e["name"] for e in client.get(f"/api/files?path={folder}").json()["entries"]]
+
+
+def test_a_file_goes_to_the_trash_and_back(client, settings):
+    root = settings.download_dir
+    (root / "site").mkdir(parents=True)
+    (root / "site" / "a.jpg").write_bytes(b"0123456789")
+    entry = client.delete("/api/files/site/a.jpg").json()
+    shown = {"name": "a.jpg", "path": "site/a.jpg", "folder": False, "kind": "image"}
+    assert {key: entry[key] for key in shown} == shown
+    assert entry["deleted_at"] <= now() < entry["expires_at"]
+    assert not (root / "site" / "a.jpg").exists()
+    assert (root / ".trash" / entry["id"] / "a.jpg").read_bytes() == b"0123456789"
+    assert names(client, "site") == [] and names(client) == ["site"]  # (.trash: hidden)
+    listed = counted(client, 10)
+    assert (listed["count"], listed["entries"][0]["files"]) == (1, 1)
+    assert client.get("/api/state").json()["trash"] == {"count": 1, "size": 10}
+    assert client.get(f"/api/files/.trash/{entry['id']}/a.jpg").status_code == 404
+
+    back = client.post(f"/api/trash/{entry['id']}/restore")
+    assert back.json() == {"path": "site/a.jpg"}
+    assert (root / "site" / "a.jpg").read_bytes() == b"0123456789"
+    assert client.get("/api/trash").json() == {"entries": [], "count": 0, "size": 0}
+    assert not (root / ".trash" / entry["id"]).exists()
+    assert client.post(f"/api/trash/{entry['id']}/restore").status_code == 404
+    assert client.delete(f"/api/trash/{entry['id']}").status_code == 404
+    assert client.post("/api/trash/not-an-id/restore").status_code == 422
+
+
+def test_a_folder_goes_whole_and_comes_back_beside_whats_there(client, settings):
+    root = settings.download_dir
+    gallery = root / "site" / "gallery"
+    (gallery / "sub").mkdir(parents=True)
+    (gallery / "1.jpg").write_text("one")
+    (gallery / "sub" / "2.jpg").write_text("two")
+    entry = client.delete("/api/files/site/gallery").json()
+    assert (entry["name"], entry["path"], entry["folder"], entry["kind"]) == (
+        "gallery",
+        "site/gallery",
+        True,
+        None,
+    )
+    assert not gallery.exists() and counted(client, 6)["entries"][0]["files"] == 2
+    gallery.mkdir()  # made again meanwhile, with a file of the same name
+    (gallery / "1.jpg").write_text("new")
+    assert client.post(f"/api/trash/{entry['id']}/restore").json() == {"path": "site/gallery"}
+    assert (gallery / "1.jpg").read_text() == "new"
+    assert (gallery / "1 (2).jpg").read_text() == "one"  # beside it
+    assert (gallery / "sub" / "2.jpg").read_text() == "two"
+
+    # A file put back where its folder is gone (in the trash too): its folders made again
+    file = client.delete("/api/files/site/gallery/sub/2.jpg").json()
+    folder = client.delete("/api/files/site/gallery").json()
+    assert [e["id"] for e in client.get("/api/trash").json()["entries"]] == [
+        folder["id"],
+        file["id"],
+    ]  # (the last first)
+    assert client.post(f"/api/trash/{file['id']}/restore").json() == {
+        "path": "site/gallery/sub/2.jpg"
+    }
+    assert os.listdir(gallery) == ["sub"]
+    client.post(f"/api/trash/{folder['id']}/restore")
+    assert sorted(os.listdir(gallery)) == ["1 (2).jpg", "1.jpg", "sub"]
+    assert os.listdir(gallery / "sub") == ["2.jpg"]
+
+    # Deleted for good: one, then all (what dl-ui didn't put there too)
+    one = client.delete("/api/files/site/gallery/sub").json()
+    assert client.delete(f"/api/trash/{one['id']}").status_code == 204
+    assert not (root / ".trash" / one["id"]).exists() and not (gallery / "sub").exists()
+    client.delete("/api/files/site/gallery")
+    (root / ".trash" / "stray").mkdir()
+    assert client.delete("/api/trash").status_code == 204
+    assert os.listdir(root / ".trash") == [] and names(client, "site") == []
+    assert client.get("/api/trash").json()["count"] == 0
+
+
+def test_only_whats_shown_in_the_downloads_goes(client, settings, tmp_path):
+    """Not their top, nor what's hidden in them (dl-ui's own, the trash), nor anything out of
+    them, by ".." or through a link; a link in them goes itself, never what it points to."""
+    root = settings.download_dir
+    (root / "site").mkdir(parents=True)
+    (root / "site" / "a.txt").write_text("a")
+    (root / ".dl-ui").mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("keep")
+    (root / "out").symlink_to(outside)
+    (root / "out-file").symlink_to(outside / "keep.txt")
+    (root / "hidden").symlink_to(root / ".dl-ui")
+    (root / "site" / "link.txt").symlink_to(root / "site" / "a.txt")
+    (root / "site" / "nowhere").symlink_to(root / "site" / "nothing")
+    for path in (
+        "",
+        ".dl-ui",
+        ".trash",
+        "site/%2E%2E/site/a.txt",  # (as sent: a client would take ".." out first)
+        "%2E%2E/config",
+        "out",
+        "out/keep.txt",
+        "out-file",
+        "hidden",
+        "site/nowhere",
+        "nothing",
+        "site/nothing",
+    ):
+        assert client.delete(f"/api/files/{path}").status_code == 404, path
+    assert (outside / "keep.txt").read_text() == "keep"
+    entry = client.delete("/api/files/site/link.txt").json()
+    assert (root / ".trash" / entry["id"] / "link.txt").is_symlink()
+    assert (root / "site" / "a.txt").read_text() == "a"
+    # A link a tool put where the trash is: taken away (the link alone), never gone through
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    client.delete("/api/trash")
+    os.rmdir(root / ".trash")
+    (root / ".trash").symlink_to(elsewhere)
+    entry = client.delete("/api/files/site/a.txt").json()
+    assert not (root / ".trash").is_symlink() and os.listdir(elsewhere) == []
+    assert (root / ".trash" / entry["id"] / "a.txt").read_text() == "a"
+    # and in it: deleted for good, the link alone
+    (elsewhere / "precious").write_text("p")
+    os.rename(root / ".trash" / entry["id"], tmp_path / "moved")
+    (root / ".trash" / entry["id"]).symlink_to(elsewhere)
+    assert client.delete(f"/api/trash/{entry['id']}").status_code == 204
+    assert (elsewhere / "precious").read_text() == "p"
+    assert not os.path.lexists(root / ".trash" / entry["id"])
+
+
+def test_a_drive_mounted_in_the_downloads_stays(client, settings, monkeypatch):
+    root = settings.download_dir
+    (root / "site" / "nas").mkdir(parents=True)
+    (root / "site" / "nas" / "a.txt").write_text("a")
+    monkeypatch.setattr(trash, "mount_points", lambda: [Path("/"), root.resolve() / "site" / "nas"])
+    for path in ("site", "site/nas"):
+        res = client.delete(f"/api/files/{path}")
+        assert (res.status_code, "drive" in res.json()["detail"]) == (409, True), path
+    assert (root / "site" / "nas" / "a.txt").exists()
+    assert os.listdir(root / ".trash") == []  # (nothing left of the try)
+    assert client.delete("/api/files/site/nas/a.txt").status_code == 200  # (on its drive)
+
+
+@pytest.fixture
+def on_disk(settings, monkeypatch) -> Path:
+    """Dummy's downloaded files on disk: site/g/<key>.jpg (made by the tests)."""
+    folder = settings.download_dir / "site" / "g"
+
+    def where(self, ctx, items):
+        found = {item.key: folder / f"{item.key}.jpg" for item in items}
+        return {key: str(path) for key, path in found.items() if path.is_file()}
+
+    monkeypatch.setattr(Dummy, "paths", where)
+    return folder
+
+
+def downloaded(client: TestClient, folder: Path, files: str) -> tuple[dict, dict[str, int]]:
+    """A completed job's files, each there (as its tool saves them: there as it ends, else
+    they'd be taken for moved away, never looked for)."""
+    job = add_paused(client, files=files)
+    wait_listed(client, job["id"])
+    folder.mkdir(parents=True, exist_ok=True)
+    for key in files.split(","):
+        (folder / f"{key}.jpg").write_text(key)
+    client.post(f"/api/jobs/{job['id']}/resume")
+    assert wait_job(client, job["id"])["status"] == "completed"
+    items = client.get(f"/api/jobs/{job['id']}/items").json()
+    return job, {item["key"]: item["idx"] for item in items}
+
+
+def states(client: TestClient, job_id: str) -> dict[str, tuple[bool, bool, bool]]:
+    """Each file's (downloaded, chosen, in the trash)."""
+    items = client.get(f"/api/jobs/{job_id}/items").json()
+    return {i["key"]: (i["done"], i["selected"], i["trashed"]) for i in items}
+
+
+def test_what_an_unfinished_download_saves_stays(client, settings, on_disk):
+    """A download that isn't completed or cancelled (one paused, waiting to be retried) keeps
+    what it has saved and is to save: its folder (and the folders it's in), and what's in it
+    but a finished download's files."""
+    root = settings.download_dir
+    job = add_paused(client, files="a,b")  # (to be saved in dummy/: Dummy.destination)
+    wait_listed(client, job["id"])
+    (root / "dummy").mkdir()
+    (root / "dummy" / "old.txt").write_text("old")
+    (root / "other").mkdir()
+    (root / "other" / "x.txt").write_text("x")
+    for path in ("dummy", "dummy/old.txt"):
+        res = client.delete(f"/api/files/{path}")
+        assert res.status_code == 409, path
+        assert "completed or cancelled" in res.json()["detail"]
+    assert client.delete("/api/files/other/x.txt").status_code == 200
+    assert client.delete("/api/files/other").status_code == 200
+    assert client.post(f"/api/jobs/{job['id']}/cancel").json()["status"] == "cancelled"
+    assert client.delete("/api/files/dummy").status_code == 200
+    # Failed, and waiting to be retried: the same, for the file it has (site/g/c.jpg)
+    job = add_paused(client, "https://a.b/h", files="c", fail="boom")
+    wait_listed(client, job["id"])
+    on_disk.mkdir(parents=True)
+    (on_disk / "c.jpg").write_text("c")
+    (on_disk / "other.txt").write_text("other")
+    client.post(f"/api/jobs/{job['id']}/resume")
+    for _ in range(200):
+        if (retrying := client.get(f"/api/jobs/{job['id']}").json())["retry_at"]:
+            break
+        time.sleep(0.05)
+    assert retrying["status"] == "queued" and retrying["error"]
+    for path in ("site", "site/g", "site/g/c.jpg", "site/g/other.txt"):
+        assert client.delete(f"/api/files/{path}").status_code == 409, path
+    assert client.post(f"/api/jobs/{job['id']}/cancel").json()["status"] == "cancelled"
+    assert client.delete("/api/files/site/g/other.txt").status_code == 200
+    assert client.delete("/api/files/site").status_code == 200
+
+
+def test_a_jobs_files_in_the_trash_and_chosen_again(client, settings, on_disk):
+    job, idx = downloaded(client, on_disk, "a,b,c")
+    jobs = f"/api/jobs/{job['id']}"
+    entry = client.delete(f"{jobs}/items/{idx['a']}/file").json()
+    assert entry["path"] == "site/g/a.jpg" and not (on_disk / "a.jpg").exists()
+    assert states(client, job["id"]) == {
+        "a": (False, False, True),
+        "b": (True, True, False),
+        "c": (True, True, False),
+    }
+    listing = client.get(jobs).json()["listing"]
+    assert (listing["done"], listing["selected"]) == (2, 2)
+    # Chosen again: put back, downloaded as it was (nothing re-opens)
+    chose = client.put(f"{jobs}/items", json={"selected": [idx["a"]]}).json()
+    assert chose["status"] == "completed" and (
+        chose["listing"]["done"],
+        chose["listing"]["selected"],
+    ) == (3, 3)
+    assert (on_disk / "a.jpg").read_text() == "a"
+    assert states(client, job["id"])["a"] == (True, True, False)
+    assert client.get("/api/trash").json()["count"] == 0  # (it held that file alone)
+
+    # The folder, all of them; one chosen again, the others stay in the trash
+    folder = client.delete("/api/files/site/g").json()
+    assert all(s == (False, False, True) for s in states(client, job["id"]).values())
+    client.put(f"{jobs}/items", json={"selected": [idx["b"]]})
+    assert (on_disk / "b.jpg").read_text() == "b" and not (on_disk / "a.jpg").exists()
+    assert states(client, job["id"]) == {
+        "a": (False, False, True),
+        "b": (True, True, False),
+        "c": (False, False, True),
+    }
+    assert counted(client, 2)["count"] == 1  # (a and c: 1 byte each)
+    # The folder put back: they're downloaded again
+    client.post(f"/api/trash/{folder['id']}/restore")
+    assert all(s == (True, True, False) for s in states(client, job["id"]).values())
+    assert sorted(os.listdir(on_disk)) == ["a.jpg", "b.jpg", "c.jpg"]
+
+    # Deleted for good: not downloaded, and downloaded again once chosen
+    entry = client.delete(f"{jobs}/items/{idx['c']}/file").json()
+    client.delete(f"/api/trash/{entry['id']}")
+    assert states(client, job["id"])["c"] == (False, False, False)
+    assert client.put(f"{jobs}/items", json={"selected": [idx["c"]]}).json()["status"] == "paused"
+
+
+def test_an_unfinished_jobs_files_stay(client, settings, on_disk):
+    job, idx = downloaded(client, on_disk, "a,b")
+    jobs = f"/api/jobs/{job['id']}"
+    client.post(f"{jobs}/pause")  # (re-opened: to download more of its files)
+    res = client.delete(f"{jobs}/items/{idx['a']}/file")
+    assert (res.status_code, "completed or cancelled" in res.json()["detail"]) == (409, True)
+    for path in ("site/g", "site", "site/g/a.jpg"):
+        assert client.delete(f"/api/files/{path}").status_code == 409, path
+    assert client.delete(f"{jobs}/items/99/file").status_code == 409  # (finished first)
+    client.post(f"{jobs}/cancel")
+    assert client.delete(f"{jobs}/items/99/file").status_code == 404
+    assert client.delete(f"{jobs}/items/{idx['a']}/file").status_code == 200
+    assert client.delete(f"{jobs}/items/{idx['a']}/file").status_code == 404  # (gone)
+
+
+def test_the_trash_empties_itself_after_30_days(client, settings, on_disk):
+    root = settings.download_dir
+    svc = client.app.state.services
+    job, _ = downloaded(client, on_disk, "a,b")
+    old = client.delete("/api/files/site/g/a.jpg").json()
+    new = client.delete("/api/files/site/g/b.jpg").json()
+    long_ago = (trash.datetime.now(trash.UTC) - timedelta(days=31)).isoformat(timespec="seconds")
+    client.portal.call(
+        svc.store.db.execute, "UPDATE trash SET deleted_at = ? WHERE id = ?", (long_ago, old["id"])
+    )
+    (root / ".trash" / "stray-old").mkdir()
+    os.utime(root / ".trash" / "stray-old", (0, 0))
+    (root / ".trash" / "stray-new").mkdir()
+    client.portal.call(svc.trash.purge)
+    assert sorted(os.listdir(root / ".trash")) == sorted([new["id"], "stray-new"])
+    assert [e["id"] for e in client.get("/api/trash").json()["entries"]] == [new["id"]]
+    assert states(client, job["id"]) == {"a": (False, False, False), "b": (False, False, True)}
+    # Not while the trash isn't there (its drive not mounted, say): nothing's forgotten
+    os.rename(root / ".trash", root.parent / "away")
+    client.portal.call(svc.trash.purge)
+    assert client.get("/api/trash").json()["count"] == 1
+    os.rename(root.parent / "away", root / ".trash")
+    # What was taken out of it by hand: forgotten
+    os.rename(root / ".trash" / new["id"], root.parent / "taken")
+    client.portal.call(svc.trash.purge)
+    assert client.get("/api/trash").json()["count"] == 0
+    assert states(client, job["id"])["b"] == (False, False, False)

@@ -173,6 +173,29 @@ MIGRATIONS: list[str] = [
     -- Jobs hidden from the queue (its eye, top: shown again as asked), on every device.
     ALTER TABLE jobs ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
     """,
+    """
+    -- What's in the trash (the downloads' .trash): each file or folder deleted, kept in a
+    -- folder of its own there (.trash/<id>/<its name>) until it's put back, deleted for good,
+    -- or 30 days have passed; its size and files once they're counted.
+    CREATE TABLE trash (
+        id TEXT PRIMARY KEY,
+        path TEXT NOT NULL,
+        folder INTEGER NOT NULL,
+        size INTEGER,
+        files INTEGER,
+        deleted_at TEXT NOT NULL
+    );
+    -- Jobs' downloaded files in the trash (each where it was): chosen again, each is put back.
+    CREATE TABLE trashed_items (
+        job_id TEXT NOT NULL,
+        idx INTEGER NOT NULL,
+        trash_id TEXT NOT NULL REFERENCES trash (id) ON DELETE CASCADE,
+        path TEXT NOT NULL,
+        PRIMARY KEY (job_id, idx),
+        FOREIGN KEY (job_id, idx) REFERENCES items (job_id, idx) ON DELETE CASCADE
+    );
+    CREATE INDEX trashed_items_trash ON trashed_items (trash_id);
+    """,
 ]
 
 

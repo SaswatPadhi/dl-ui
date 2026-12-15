@@ -231,6 +231,16 @@ def _unescaped(field: str) -> str:
     return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), field)
 
 
+def mount_points() -> list[Path]:
+    """Where file systems are mounted, as /proc/self/mountinfo says; none where it can't be read
+    (not Linux, say)."""
+    try:
+        lines = MOUNTINFO.read_text(errors="replace").splitlines()
+    except OSError:
+        return []
+    return [Path(_unescaped(fields[4])) for line in lines if len(fields := line.split()) >= 5]
+
+
 def anonymous_volume(path: Path) -> tuple[str, str] | None:
     """Where ``path``'s mount is, and its source, if it's an anonymous volume (Docker's or
     Podman's); else None, also where that can't be told (not Linux, say)."""
@@ -810,6 +820,28 @@ class JobManager:
             raise JobError("This file isn't there anymore", 404)
         return path
 
+    async def where(self, job: Job, pending: bool = False) -> dict[str, list[int]]:
+        """Where a job's files are in the downloads, as its tool writes them: its downloaded
+        files', each with the items it is (those its tool's post-processing moved away aside),
+        and those its last run saved (with none: a job not listed); with ``pending``, where
+        its tool will save those it hasn't yet too, where it knows that (gallery-dl's)."""
+        found: dict[str, list[int]] = {path: [] for path in job.files}
+        tool = self.registry.get(job.tool) if job.tool in self.registry else None
+        if not (tool and job.listing):
+            return found
+        ctx = self._on_disk(job)
+        if job.listing["state"] == "ready" and _finds_files(tool):
+            done = await self.store.done_on_disk(job.id)
+            paths = await asyncio.to_thread(tool.paths, ctx, done) if done else {}
+            for item in done:
+                if path := paths.get(item.key):
+                    found.setdefault(path, []).append(item.idx)
+        if pending:
+            for item in await self.store.list_items(job.id, pending=True):
+                if dest := tool.destination(ctx, item):
+                    found.setdefault(str(dest), [])
+        return found
+
     async def thumbnail(self, job_id: str, idx: int) -> Path:
         """A small picture of a listed file (see _picture), fetched or made once."""
         job = await self.get_job(job_id)
@@ -836,6 +868,9 @@ class JobManager:
         folder, root = self._previews_dir(job.id) / "thumbs", ctx.download_dir
         if item.thumb and safefs.exists(kept := folder / f"{thumb_id(item.thumb)}.webp", root):
             return kept
+        made = folder / f"{thumb_id(f'file:{item.key}')}.webp"  # (from the file, downloaded)
+        if not item.done and safefs.exists(made, root):  # (in the trash now, say)
+            return made
         if item.done and tool and (here := await asyncio.to_thread(_downloaded, tool, ctx, item)):
             mine = f"file:{item.key}"  # (the items' thumb names it so too)
             if path := await thumbnail(mine, ctx, folder, slots, item.name, here, item.duration):
@@ -1074,6 +1109,12 @@ class JobManager:
             active.first = idx
             self._restart(active)
         return await self._counted(job_id)
+
+    async def counted(self, job_id: str) -> None:
+        """Show a job with its listing's counts as they are now (its files put in the trash, or
+        back, say), unless it's gone."""
+        with contextlib.suppress(JobError):
+            await self._counted(job_id)
 
     async def _counted(self, job_id: str) -> Job:
         """Show a job with its listing's counts as they are now (a listing under way: as it is,

@@ -126,7 +126,7 @@ def _charset(fd: int) -> str | None:
     return "utf-8"
 
 
-def _hidden(path: Path, base: Path) -> bool:
+def hidden(path: Path, base: Path) -> bool:
     """Whether ``path`` (a real one: no links on its way) is out of ``base``, or hidden in it."""
     if path == base:
         return False
@@ -151,7 +151,7 @@ def _opened(base: Path, rel: str, flags: int) -> Iterator[tuple[int, Path] | Non
         return
     try:
         real = Path(os.readlink(f"/proc/self/fd/{fd}"))
-        yield None if _hidden(real, base) else (fd, real)
+        yield None if hidden(real, base) else (fd, real)
     finally:
         os.close(fd)
 
@@ -206,7 +206,7 @@ def _entry(base: Path, real: Path, name: str) -> os.stat_result | None:
     hidden there; None if it isn't."""
     fd = safefs.opened(real / name, base, os.O_PATH, resolve=safefs.LINKS)
     try:
-        if _hidden(Path(os.readlink(f"/proc/self/fd/{fd}")), base):
+        if hidden(Path(os.readlink(f"/proc/self/fd/{fd}")), base):
             return None
         return os.fstat(fd)
     finally:

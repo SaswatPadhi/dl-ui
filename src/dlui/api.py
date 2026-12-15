@@ -322,6 +322,7 @@ async def state_payload(svc: Services) -> dict[str, Any]:
         "agents": [{"id": key, "name": name} for key, (name, _) in AGENTS.items()],
         "auto": svc.registry.preference.public(),
         "auto_defaults": Preference().public(),
+        "trash": await svc.trash.summary(),
     }
 
 
@@ -581,21 +582,23 @@ async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str
     null too for a file not chosen whose picture is the file itself (fetched, it would be
     downloaded: tools' ``whole``). A running
     job's ``stats.downloading`` holds the ``key`` of the file it is on. ``check``: first,
-    files marked downloaded that are no longer on disk aren't (nor chosen)."""
+    files marked downloaded that are no longer on disk aren't (nor chosen). ``trashed``: its
+    file is in the trash (not downloaded, nor chosen: chosen again, it's put back)."""
     if check:
         await svc.manager.check_downloaded(job_id)
     job = await svc.manager.get_job(job_id)
     tool = svc.registry.get(job.tool) if job.tool in svc.registry else None
     pictures = await asyncio.to_thread(svc.manager.kept, job_id, "thumbs")
     clips = await asyncio.to_thread(svc.manager.kept, job_id, "previews")
+    trashed = await svc.trash.trashed(job_id)
     items = []
     for item in await svc.manager.items(job_id):
         remote = item.thumb and thumb_id(item.thumb)
-        local = item.done and thumb_id(f"file:{item.key}")  # made from the file itself
+        local = thumb_id(f"file:{item.key}")  # made from the file itself, downloaded
         if remote and f"{remote}.webp" in pictures:  # fetched before: as it is
             thumb = remote
-        elif local and f"{local}.none" not in pictures:
-            thumb = local
+        elif f"{local}.none" not in pictures if item.done else f"{local}.webp" in pictures:
+            thumb = local  # (made before, of a file not downloaded now: in the trash, say)
         elif tool and not item.selected and tool.whole(item):  # fetched, it'd be downloaded
             thumb = None
         else:
@@ -606,7 +609,7 @@ async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str
         items.append(
             {k: v for k, v in asdict(item).items() if k not in ("url", "data")}
             | {"thumb": thumb, "pictured": bool(thumb) and f"{thumb}.webp" in pictures}
-            | {"preview": preview, "clips": cut}
+            | {"preview": preview, "clips": cut, "trashed": item.idx in trashed}
         )
     return items
 
@@ -733,6 +736,7 @@ async def list_folder(svc: Svc, path: str = "") -> dict[str, Any]:
     base = svc.settings.download_dir.resolve()
     if (entries := await asyncio.to_thread(browse.folder, base, path)) is None:
         raise HTTPException(404, "No such folder")
+    svc.trash.warm()  # (ahead of a deletion)
     return {"path": "/".join(Path(path).parts), "entries": entries}
 
 
@@ -748,8 +752,63 @@ async def get_download(path: str, request: Request, svc: Svc) -> FileResponse:
     return await shown(*found, PurePosixPath(path).name, "private, no-cache", request)
 
 
+@router.delete("/files/{path:path}")
+async def delete_download(path: str, svc: Svc) -> dict[str, Any]:
+    """Move a file or folder of the download folder (``path`` in it, e.g. "site/gallery") to the
+    trash: an entry of its own there (as ``GET /trash`` lists them), for 30 days, until it's
+    put back (``POST /trash/{id}/restore``) or deleted for good. A link is moved itself, never
+    what it points to. A job's downloaded files in it are no longer downloaded, nor chosen.
+    409 where a download that isn't finished (completed or cancelled) has files, or saves
+    them (a folder it has files in, and what's in it); and for what's on another drive than
+    the trash (a folder mounted in the downloads), or holds one."""
+    return await svc.trash.delete(path)
+
+
+@router.delete("/jobs/{job_id}/items/{idx}/file")
+async def delete_file(job_id: str, idx: IndexParam, svc: Svc) -> dict[str, Any]:
+    """Move a downloaded file of a completed or cancelled job to the trash, as
+    ``DELETE /files/{path}`` does."""
+    return await svc.trash.delete_item(job_id, idx)
+
+
+TrashId = Annotated[str, PathParam(pattern=r"^[0-9a-f]{12}$")]
+
+
+@router.get("/trash")
+async def list_trash(svc: Svc) -> dict[str, Any]:
+    """What's in the trash, the last deleted first: each entry's ``name``, where it was
+    (``path``), whether it's a ``folder`` (else its ``kind``, as ``GET /files`` says), its
+    ``size`` and ``files`` (null until they're counted), when it was deleted, and when it's
+    deleted for good (``expires_at``). And how many entries there are, and their size."""
+    return {"entries": await svc.trash.entries(), **await svc.trash.summary()}
+
+
+@router.post("/trash/{trash_id}/restore")
+async def restore_from_trash(trash_id: TrashId, svc: Svc) -> dict[str, Any]:
+    """Put an entry back where it was: the folders on its way made again, and into a folder
+    of the same name that's there now; beside anything else there, named anew ("a (2).jpg").
+    ``path``: where it went. A job's files in it are downloaded again, and chosen."""
+    return await svc.trash.restore(trash_id)
+
+
+@router.delete("/trash/{trash_id}", status_code=204)
+async def delete_forever(trash_id: TrashId, svc: Svc) -> None:
+    """Delete an entry of the trash for good."""
+    await svc.trash.remove(trash_id)
+
+
+@router.delete("/trash", status_code=204)
+async def empty_trash(svc: Svc) -> None:
+    """Delete everything in the trash for good."""
+    await svc.trash.empty()
+
+
 @router.put("/jobs/{job_id}/items")
 async def select_items(job_id: str, body: SelectionIn, svc: Svc) -> dict[str, Any]:
+    """Choose which listed files to download. Those in the trash that are chosen are put back
+    (downloaded again, as they were); those no longer there, downloaded again."""
+    await svc.manager.get_job(job_id)  # (404 first)
+    await svc.trash.bring_back(job_id, set(body.selected))
     return svc.manager.job_api(await svc.manager.select(job_id, set(body.selected), body.seen))
 
 

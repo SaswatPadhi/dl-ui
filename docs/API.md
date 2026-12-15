@@ -109,12 +109,13 @@ A job:
 |---|---|
 | `POST /api/jobs/{id}/list` | list its files (a paused job's are listed by themselves), then look up their sizes; a completed job's are those it downloaded, from disk, at once (nothing fetched; `/refresh` asks its site); a curl download's is its one file, once it's saved |
 | `POST /api/jobs/{id}/refresh` | list them again, adding new ones (a curl download's: `409`) |
-| `GET /api/jobs/{id}/items` | its files: `idx`, `key`, `name`, `size`, `duration`, `date`, `selected`, `done`, `gone` (why), `new`; `thumb` and `preview` (null: no picture, no clips), `pictured` (its picture there already: a downloaded file's is made from it) and `clips` (those cut already). With `?check=true`, files downloaded but no longer on disk (deleted, or moved) aren't `done` first, nor `selected`, to be chosen again |
-| `PUT /api/jobs/{id}/items` | `{"selected": [0, 2, 5]}`: which to download, by `idx` (a finished job re-opens if that adds files). While its files are being listed, of those found so far; add `"seen": 6`, how many files the choice was made from, and those found after them are chosen if all of those are (as files found later will be) |
+| `GET /api/jobs/{id}/items` | its files: `idx`, `key`, `name`, `size`, `duration`, `date`, `selected`, `done`, `gone` (why), `new`, `trashed` (its file is in the trash: not `done`, nor `selected`); `thumb` and `preview` (null: no picture, no clips), `pictured` (its picture there already: a downloaded file's is made from it) and `clips` (those cut already). With `?check=true`, files downloaded but no longer on disk (deleted, or moved) aren't `done` first, nor `selected`, to be chosen again |
+| `PUT /api/jobs/{id}/items` | `{"selected": [0, 2, 5]}`: which to download, by `idx` (a finished job re-opens if that adds files). While its files are being listed, of those found so far; add `"seen": 6`, how many files the choice was made from, and those found after them are chosen if all of those are (as files found later will be). A file in the trash that's chosen is put back (`done` again), not downloaded; one no longer there is downloaded again |
 | `POST /api/jobs/{id}/items/{idx}/now` | a running job downloads this file next |
 | `GET /api/jobs/{id}/items/{idx}/thumb` | its picture (WebP). One that's the file itself (gallery-dl's, where it knows no smaller one) is its download: fetched only for a chosen file (an unchosen one's `thumb` is null), when it's asked for (never ahead of time), not while Pause All holds downloads, and kept as the file, downloaded |
 | `GET /api/jobs/{id}/items/{idx}/preview/{n}` | its video's clip `n` (0 to 4, MP4); `404`: no such clip, `503`: not just now |
 | `GET /api/jobs/{id}/items/{idx}/file` | a downloaded file, to play or view, as it is: a picture, a video or music, a PDF, or text (by its extension, or by its start reading as text: `text/plain; charset=utf-8`, else `windows-1252`), with its `Content-Type` (`HEAD` asks that alone), in parts as asked for (`Range`: seeking); 415 for files browsers don't show. A page is sent as its text, never as a page (`X-Page: 1`: the viewer shows it as it looks, rebuilt without what would fetch or run anything), and an SVG as a picture only where it's one (`Sec-Fetch-Dest: image`, or `empty`: `fetch()`), else as its text: Chrome fetches what a page's links name to prerender, whatever its policy says. Opened by itself, a page of no site's (`Content-Security-Policy: sandbox`; a PDF's, without `sandbox`, which Safari won't show) |
+| `DELETE /api/jobs/{id}/items/{idx}/file` | move a downloaded file of a completed or cancelled job to the trash (as `DELETE /api/files/{path}` does; `409` for another job's) |
 
 ## The download folder
 
@@ -122,6 +123,18 @@ A job:
 |---|---|
 | `GET /api/files?path=site/gallery` | a folder of the download folder (its top without `path`): `{"path", "entries"}`, its folders, then its files, by name. Each has its `name` and when it was `modified`; a folder, `"folder": true`; a file, its `size` and `kind`, what it is by its name (`image`, `video`, `audio`, `pdf`, `page`, `text`; null: something else, maybe text). Nothing hidden is listed or reached (a name starting with `.`, `.dl-ui` among them), nor anything out of the download folder (`..`, a link out): `404` |
 | `GET /api/files/site/gallery/1.jpg` | a file of the download folder, as `/api/jobs/{id}/items/{idx}/file` serves a job's (`HEAD` too; `Cache-Control: no-cache`: as it is now) |
+| `DELETE /api/files/site/gallery` | move a file or folder to the trash (the downloads' `.trash`, hidden): its entry, as `GET /api/trash` lists them. A link goes itself, never what it points to. Jobs' downloaded files in it aren't `done` anymore, nor `selected` (`trashed`). `409` where a download that isn't completed or cancelled (one waiting to be retried, say) has a file, or is to save one, or for a folder (or a file not a finished download's) in a folder where it does; and for what's on another drive than the trash, or holds one (a folder mounted in the downloads) |
+
+## The trash
+
+What's deleted stays in the trash for 30 days, then it's deleted for good (every hour, dl-ui looks).
+
+| Endpoint | What it does |
+|---|---|
+| `GET /api/trash` | `{"entries", "count", "size"}`, the last deleted first: each entry's `id`, `name`, where it was (`path`), whether it's a `folder` (else its `kind`), its `size` and `files` (null until they're counted), when it was deleted (`deleted_at`) and when it goes for good (`expires_at`) |
+| `POST /api/trash/{id}/restore` | put it back where it was: the folders on its way made again, into a folder of the same name that's there now, beside anything else there, named anew (`a (2).jpg`). `{"path"}`: where it went. Jobs' files in it are `done` again, and `selected` |
+| `DELETE /api/trash/{id}` | delete it for good (jobs' files in it: not downloaded, to be chosen again) |
+| `DELETE /api/trash` | empty the trash: everything in it, for good |
 
 ## Queue and settings
 
@@ -129,7 +142,7 @@ A job:
 |---|---|
 | `POST /api/queue/pause`, `POST /api/queue/resume` | Pause All (running downloads go back in line, to carry on) and Resume All |
 | `PUT /api/settings` | any of `default_proxy`, `speed_limit` (each download's: `"5M"`, up to `"1024G"`; `""` for none), `max_active` (downloads at once, 1 to 32), `profile_max_active` (`{"direct": 1}`; `null` for as many as overall) and `auto`: where yt-dlp and gallery-dl both know a link's site, the one `auto` picks, `{"prefer": "gallerydl", "except": ["tiktok.com", …]}`, but the other on the sites of `except` (domains, each with its subdomains; at most 1000), either one alone, `null` for its default; `restarting` in the answer: running downloads starting over where they stopped, to take a new speed limit |
-| `GET /api/state` | everything at once: jobs, the queue, profiles, tools, cookies files, browsers, and `auto` as it is and as it is to begin with (`auto_defaults`) |
+| `GET /api/state` | everything at once: jobs, the queue, profiles, tools, cookies files, browsers, `auto` as it is and as it is to begin with (`auto_defaults`), and how much is in the trash (`trash`: `{"count", "size"}`) |
 | `GET /api/cookies` | the cookies files in `/config/cookies`, as they are now |
 | `GET /api/tools` | the tools, their versions and their options; `can_list`: its jobs' files can be listed, `one_file`: a job's is the one file it saved, once saved (curl), and `plugins`: the names of the user's plugins it loads, as they're in `/config` now |
 | `POST /api/resolve` | `{"urls": [...]}`: the tool `auto` would pick for each |
@@ -166,7 +179,7 @@ A task's `began` is `null` while it waits its turn, and `waiting` counts those y
 
 ## Live updates
 
-`GET /api/events` is a stream of Server-Sent Events: `state` first (as `GET /api/state` answers), then `job` (a job, changed), `job_removed` (`{"id"}`), `order` (`{"positions"}`, after sorting), `queue` (paused or not and why, downloads running, free space, and `anonymous_volumes`: dl-ui's folders that Docker made as nothing was mounted there) `proxies` (as `GET /api/proxies` answers) and `auto` (`{"prefer", "except"}`, changed). It ends as dl-ui stops; browsers connect again by themselves.
+`GET /api/events` is a stream of Server-Sent Events: `state` first (as `GET /api/state` answers), then `job` (a job, changed), `job_removed` (`{"id"}`), `order` (`{"positions"}`, after sorting), `queue` (paused or not and why, downloads running, free space, and `anonymous_volumes`: dl-ui's folders that Docker made as nothing was mounted there) `proxies` (as `GET /api/proxies` answers), `auto` (`{"prefer", "except"}`, changed) and `trash` (`{"count", "size"}`, as things go in or out, or are counted). It ends as dl-ui stops; browsers connect again by themselves.
 
 ## Errors
 

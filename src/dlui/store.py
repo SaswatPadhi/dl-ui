@@ -416,6 +416,73 @@ class Store:
         keys = ("total", "selected", "done", "gone", "size", "done_size", "unsized", "new")
         return dict(zip(keys, map(int, row), strict=True))
 
+    # --- the trash -------------------------------------------------------------
+
+    async def add_trash(self, trash_id: str, path: str, folder: bool) -> dict[str, Any]:
+        """A file or folder put in the trash (``path``: where it was in the downloads)."""
+        row = await self.db.fetchone(
+            "INSERT INTO trash (id, path, folder, deleted_at) VALUES (?, ?, ?, ?) RETURNING *",
+            (trash_id, path, folder, now()),
+        )
+        return dict(row)
+
+    async def trash_entries(self) -> list[dict[str, Any]]:
+        """What's in the trash, as it was put there, the last first."""
+        rows = await self.db.fetchall("SELECT * FROM trash ORDER BY deleted_at DESC, rowid DESC")
+        return [dict(row) for row in rows]
+
+    async def get_trash(self, trash_id: str) -> dict[str, Any] | None:
+        row = await self.db.fetchone("SELECT * FROM trash WHERE id = ?", (trash_id,))
+        return dict(row) if row else None
+
+    async def set_trash_size(self, trash_id: str, size: int, files: int) -> None:
+        await self.db.execute(
+            "UPDATE trash SET size = ?, files = ? WHERE id = ?", (size, files, trash_id)
+        )
+
+    async def delete_trash(self, trash_id: str) -> None:
+        """An entry gone from the trash (its files, if any, no longer marked as in it)."""
+        await self.db.execute("DELETE FROM trash WHERE id = ?", (trash_id,))
+
+    async def trash_items(self, trash_id: str, items: list[tuple[str, int, str]]) -> None:
+        """Jobs' downloaded files put in the trash, ``(job_id, idx, path)``: no longer
+        downloaded, nor chosen (no job downloads them again), each where it was."""
+        await self.db.conn.executemany(
+            "UPDATE items SET done = 0, selected = 0, moved = 0, new = 0"
+            " WHERE job_id = ? AND idx = ?",
+            [(job_id, idx) for job_id, idx, _ in items],
+        )
+        await self.db.conn.executemany(
+            "INSERT OR REPLACE INTO trashed_items (job_id, idx, trash_id, path)"
+            " VALUES (?, ?, ?, ?)",
+            [(job_id, idx, trash_id, path) for job_id, idx, path in items],
+        )
+
+    async def trashed(self, job_id: str) -> dict[int, tuple[str, str]]:
+        """A job's files in the trash: ``{idx: (trash_id, path)}``."""
+        rows = await self.db.fetchall(
+            "SELECT idx, trash_id, path FROM trashed_items WHERE job_id = ?", (job_id,)
+        )
+        return {row["idx"]: (row["trash_id"], row["path"]) for row in rows}
+
+    async def in_trash(self, trash_id: str) -> list[tuple[str, int, str]]:
+        """The jobs' files in an entry of the trash: ``(job_id, idx, path)``."""
+        rows = await self.db.fetchall(
+            "SELECT job_id, idx, path FROM trashed_items WHERE trash_id = ?", (trash_id,)
+        )
+        return [(row["job_id"], row["idx"], row["path"]) for row in rows]
+
+    async def untrash_items(self, items: Collection[tuple[str, int]], done: bool) -> None:
+        """Jobs' files out of the trash: put back (``done``: downloaded, and chosen), or gone
+        for good (not downloaded, nor chosen, as they are)."""
+        if done:
+            await self.db.conn.executemany(
+                "UPDATE items SET done = 1, selected = 1 WHERE job_id = ? AND idx = ?", items
+            )
+        await self.db.conn.executemany(
+            "DELETE FROM trashed_items WHERE job_id = ? AND idx = ?", items
+        )
+
     # --- proxy profiles -----------------------------------------------------
 
     async def list_proxies(self) -> list[ProxyProfile]:
