@@ -78,9 +78,12 @@
             <!-- "on" a proxy "with" a browser: one line, in small type, on a phone too -->
             <div class="route">
               <span class="text-body-secondary" aria-hidden="true">on</span>
-              <div class="input-group input-group-sm flex-nowrap">
-                <span id="proxy-badge" class="input-group-text proxy"></span>
-                <select id="proxy-select" class="form-select form-select-sm" aria-label="Proxy profile"></select>
+              <!-- The profiles' chips, as everywhere else (a list can't show them) -->
+              <div class="dropdown proxy-picker">
+                <button id="proxy-toggle" class="form-select form-select-sm" type="button" data-bs-toggle="dropdown"
+                  aria-expanded="false" aria-haspopup="menu"><span class="visually-hidden">Proxy profile: </span><span
+                  id="proxy-chosen"></span></button>
+                <ul id="proxy-menu" class="dropdown-menu proxy-menu" role="menu" aria-label="Proxy profile"></ul>
               </div>
               <span class="text-body-secondary" aria-hidden="true">with</span>
               <select id="agent-select" class="form-select form-select-sm" aria-label="Browser to present as"></select>

@@ -27,13 +27,27 @@
 .urls { resize: vertical; font-size: .75rem; } /* as tall as the tool column (flex); scrolls */
 #detected:empty, #tool-options:empty, .tool-links:empty { display: none; }
 /* "on" a proxy "with" a browser: one line, on a phone too, in 12px type (as the links box's), the
-   lists' arrows nearer their ends; the proxy's list a little wider, as its badge takes some of it */
+   lists' arrows nearer their ends; the proxy's a little wider, as its chip's padding takes some of it */
 .route { display: grid; grid-template-columns: auto minmax(0, 1.15fr) auto minmax(0, 1fr); align-items: center;
   gap: .375rem; font-size: .75rem; }
-.route .form-select, .route .input-group-text { font-size: inherit; }
-.route .form-select { padding: .25rem 1.6em .25rem .5em; background-position: right .45em center; background-size: 10px 8px;
-  text-overflow: ellipsis; } /* (a name cut short: … where the browser does it) */
-.route .input-group-text { padding: .25rem .45em; }
+.route .form-select { font-size: inherit; padding: .25rem 1.6em .25rem .5em; background-position: right .45em center;
+  background-size: 10px 8px; text-overflow: ellipsis; } /* (a name cut short: … where the browser does it) */
+/* The proxy's: its chip in a button that looks like the browser's list beside it, and a menu of
+   chips (a list can't show them). A name too long is cut short with "…". */
+.proxy-picker { min-width: 0; }
+.proxy-picker > .form-select { display: flex; align-items: center; white-space: nowrap; overflow: hidden; text-align: start;
+  min-height: calc(1.5em + .5rem + 2px); } /* (as tall as a list of its size, whose line is taller than a chip) */
+.proxy-picker > .form-select > span { display: flex; min-width: 0; }
+.proxy-picker .form-select .badge { font-size: inherit; line-height: 1; padding: .2em .45em; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; }
+.proxy-menu { --bs-dropdown-min-width: 100%; max-width: min(20rem, calc(100vw - 1.5rem)); font-size: .8125rem; }
+.proxy-menu .dropdown-item { display: flex; align-items: center; gap: .4rem; padding: .35rem .75rem .35rem .5rem; }
+.proxy-menu .dropdown-item[aria-checked="true"] { background: var(--bs-tertiary-bg); color: var(--bs-body-color); }
+.proxy-menu .dropdown-item:active { background: var(--bs-secondary-bg); color: var(--bs-body-color); }
+.proxy-menu .check { visibility: hidden; flex: none; }
+.proxy-menu [aria-checked="true"] .check { visibility: visible; }
+.proxy-menu .badge { font-size: .75rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.proxy-menu .star { color: var(--bs-warning); font-size: .75rem; flex: none; }
 
 /* Tool options carry their label inside the box, like the proxy picker. */
 .opt.input-group { width: auto; flex: 0 1 auto; }
@@ -66,6 +80,8 @@
 .proxy-slate { --proxy: #475569; }
 .proxy-gray { --proxy: #6c757d; }
 .proxy-red { --proxy: #dc2626; } /* Direct's alone: no proxy, your own address */
+/* A way of taking turns, in the proxy picker: in outline, as it's no profile (each link gets one) */
+.proxy.turns { background: transparent; color: var(--bs-body-color); border: 1px solid var(--bs-border-color); }
 .swatch { width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--proxy); cursor: pointer; }
 .btn-check:checked + .swatch { outline: 2px solid var(--bs-body-color); outline-offset: 2px; }
 .btn-check:focus-visible + .swatch { box-shadow: 0 0 0 .25rem rgba(var(--bs-primary-rgb), .5); }

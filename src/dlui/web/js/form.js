@@ -6,7 +6,7 @@
 // Links are found in what's pasted: one or more on a line, or amid words ("Watch this:
 // https://…!"); lines without one stay in the box as the links are queued.
 
-import { on, profile, state } from "./state.js";
+import { on, profile, proxyBadge, state } from "./state.js";
 import { $, api, debounce, esc, storage, toast } from "./util.js";
 
 const KEY = "dlui.form.v1";
@@ -15,12 +15,13 @@ const values = {}; // tool id -> { option key -> value }
 const expanded = new Set(saved.expanded || []);
 let selectedTool = "auto"; // the links' own
 let proxyChosen = saved.proxy || null; // explicit pick; null = follow the default
+let proxyShown = null; // as shown: the pick, else the default
 let cookiesChosen = saved.cookies || ""; // as picked, whether the list has it or not (yet)
 let agentChosen = saved.agent || "";
 // Proxy choices that spread the links over the profiles in turn.
 const TURNS = {
-  "round-robin": { name: "Round robin", color: "slate", icon: "arrow-repeat" },
-  "round-robin-proxied": { name: "Proxy round robin", color: "slate", icon: "arrow-repeat" },
+  "round-robin": { name: "Round robin", icon: "arrow-repeat" },
+  "round-robin-proxied": { name: "Proxy round robin", icon: "arrow-repeat" },
 };
 let links = {}; // tool id -> the links that will use it
 let invalid = 0; // lines without a link
@@ -135,22 +136,25 @@ const optionGroups = (groups, current) => groups.filter((group) => group.length)
     `<option value="${esc(id)}" ${id === current ? "selected" : ""}>${esc(name)}</option>`).join(""))
   .join("<hr>");
 
-/** Direct, then the saved profiles, then the ways of taking turns. */
-function renderProxySelect() {
-  const { profiles, default: fallback } = state.proxies;
-  const turns = profiles.length > 1 ? TURNS : {}; // with only Direct, there's nothing to spread
-  const pick = profiles.some((p) => p.id === proxyChosen) || proxyChosen in turns ? proxyChosen : fallback;
-  const [direct, ...others] = profiles.map((p) => ({ id: p.id, name: `${p.name}${p.id === fallback ? " ★" : ""}` }));
-  const spread = Object.entries(turns).map(([id, t]) => ({ id, name: t.name }));
-  $("#proxy-select").innerHTML = optionGroups([[direct], others, spread], pick);
-  renderProxyBadge();
-}
+/** A choice's chip: a profile's, as it's shown everywhere; a way of taking turns, in outline
+ * (it's no profile: each link gets one). */
+const chip = (id) => TURNS[id]
+  ? `<span class="badge proxy turns"><i class="bi bi-${TURNS[id].icon}"></i> ${esc(TURNS[id].name)}</span>`
+  : proxyBadge(profile(id));
 
-/** The profile's colored icon beside the picker, so the route is recognizable at a glance. */
-function renderProxyBadge() {
-  const p = TURNS[$("#proxy-select").value] || profile($("#proxy-select").value);
-  $("#proxy-badge").className = `input-group-text proxy proxy-${p.color}`;
-  $("#proxy-badge").innerHTML = `<i class="bi bi-${esc(p.icon)}"></i>`;
+/** Direct, then the saved profiles (the default starred), then the ways of taking turns, each as
+ * its chip; the one chosen, checked, and in the button. */
+function renderProxyPicker() {
+  const { profiles, default: fallback } = state.proxies;
+  const turns = profiles.length > 1 ? Object.keys(TURNS) : []; // with only Direct, nothing to spread
+  proxyShown = profiles.some((p) => p.id === proxyChosen) || turns.includes(proxyChosen) ? proxyChosen : fallback;
+  const [direct, ...others] = profiles.map((p) => p.id);
+  const item = (id) => `<li role="none"><button type="button" class="dropdown-item" role="menuitemradio"
+      aria-checked="${id === proxyShown}" data-proxy="${esc(id)}"><i class="bi bi-check2 check" aria-hidden="true"></i>${chip(id)}${
+      id === fallback ? '<i class="bi bi-star-fill star" title="The default"></i><span class="visually-hidden"> (default)</span>' : ""}</button></li>`;
+  $("#proxy-menu").innerHTML = [[direct], others, turns].filter((group) => group.length && group[0])
+    .map((group) => group.map(item).join("")).join('<li role="none"><hr class="dropdown-divider"></li>');
+  $("#proxy-chosen").innerHTML = chip(proxyShown);
 }
 
 /** The tool's own user agent, the browsers, then one of them at random for each link. */
@@ -306,7 +310,7 @@ async function submit(ev, paused = false) {
           body: {
             urls: urls.slice(i, i + AT_ONCE),
             tool: selectedTool,
-            proxy: $("#proxy-select").value || null,
+            proxy: proxyShown,
             cookies: $("#cookies-select").value || null,
             agent: $("#agent-select").value,
             options,
@@ -353,10 +357,13 @@ $("#tool-picker").addEventListener("change", (ev) => {
   remember();
 });
 
-$("#proxy-select").addEventListener("change", (ev) => {
-  proxyChosen = ev.target.value;
-  renderProxyBadge();
+$("#proxy-menu").addEventListener("click", (ev) => {
+  const choice = ev.target.closest("[data-proxy]");
+  if (!choice) return;
+  proxyChosen = choice.dataset.proxy;
+  renderProxyPicker();
   remember();
+  $("#proxy-toggle").focus(); // (the item it was on is gone)
 });
 $("#cookies-select").addEventListener("change", (ev) => {
   cookiesChosen = ev.target.value;
@@ -392,4 +399,4 @@ on("tools", () => {
   renderCookies();
   renderAgents();
 });
-on("proxies", renderProxySelect);
+on("proxies", renderProxyPicker);
