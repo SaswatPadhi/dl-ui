@@ -171,6 +171,32 @@ jobs:
           [ "$status" = completed ] || fail "download did not finish (status: $status)"
           [ "$(stat -c %u "$RUNNER_TEMP/dl/127.0.0.1/bootstrap.min.css")" = "1001" ] \
             || fail "the downloaded file has the wrong owner"
+
+          # Through a proxy profile too, with the tools in their jails as the image has them:
+          # a SOCKS5 proxy (the tests' own) in the container's network, with a password, to
+          # which alone the name media.test means anything (dl-ui itself).
+          docker cp tests/support/servers.py dlui:/tmp/servers.py
+          docker exec -d dlui python3 -c 'import sys, time; sys.path.insert(0, "/tmp")
+          from servers import Socks5Proxy
+          with Socks5Proxy("smoke", "s3cret", port=1080, ports={80: 8080}):
+              time.sleep(3600)'
+          proxy=$(curl -fsS -b "$jar" -H 'Content-Type: application/json' \
+            -d '{"name":"Smoke","url":"socks5h://smoke:s3cret@127.0.0.1:1080"}' \
+            "$base/api/proxies" | jq -r .id) || fail "couldn't add a proxy profile"
+          for download in curl:vendor/bootstrap/bootstrap.min.css gallerydl:icon-192.png; do
+            job=$(curl -fsS -b "$jar" -H 'Content-Type: application/json' \
+              -d "{\"url\":\"http://media.test/${download#*:}\",\"tool\":\"${download%%:*}\",\"proxy\":\"$proxy\"}" \
+              "$base/api/jobs" | jq -r '.[0].id')
+            status=queued
+            for _ in $(seq 1 60); do
+              status=$(curl -fsS -b "$jar" "$base/api/jobs/$job" | jq -r .status)
+              [ "$status" = completed ] && break
+              [ "$status" = failed ] && fail "$download through the proxy failed: $(curl -fsS -b "$jar" "$base/api/jobs/$job" | jq -r .error)"
+              sleep 1
+            done
+            [ "$status" = completed ] || fail "$download through the proxy did not finish (status: $status)"
+          done
+          ! docker logs dlui 2>&1 | grep -F "killswitch" || fail "the killswitch refused a connection"
           echo "Smoke test passed"
 
       # Known vulnerabilities, reported in the repository's Security tab (not a failure).

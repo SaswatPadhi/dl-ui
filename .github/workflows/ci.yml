@@ -15,7 +15,13 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Both architectures the image is built for: the tools' jail is the kernel's, with
+    # system calls numbered differently on each.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
 
@@ -38,7 +44,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/megatools
-          key: megatools-${{ runner.os }}-${{ hashFiles('docker/megatools.sh') }}
+          key: megatools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('docker/megatools.sh') }}
 
       - name: megatools
         run: |
