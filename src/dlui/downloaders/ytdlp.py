@@ -109,7 +109,7 @@ class YtDlp(Downloader):
         r"Unsupported URL|not a valid URL|video unavailable|video is (?:private|unavailable)"
         r"|private video|has been removed|members[- ]only|copyright|terminated"
         r"|not available in your country|confirm your age|Requested format is not available"
-        r"|File name too long|around the proxy profile",
+        r"|File ?name too long|around the proxy profile",  # (glibc's words, or musl's)
         re.I,
     )
     options = (

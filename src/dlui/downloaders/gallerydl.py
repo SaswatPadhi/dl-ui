@@ -86,7 +86,7 @@ class GalleryDl(Downloader):
     details_chunk = 100  # files whose sizes a lookup asks for at once
     permanent_errors = re.compile(
         r"NotFoundError|Authentication|Authorization|AuthRequired|Unsupported URL"
-        r"|FormatError|FilterError|File name too long"
+        r"|FormatError|FilterError|File ?name too long"  # (glibc's words, then musl's)
     )
     options = (
         OptionSpec(

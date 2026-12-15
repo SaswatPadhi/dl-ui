@@ -1559,6 +1559,9 @@ def test_gallerydl_failures_name_their_cause(tmp_path):
     )
     GDL.parse_line("[download][error] Failed to download d.jpg", "err", state, c)
     assert GDL.finish(4, state, c).permanent  # retrying won't shorten it
+    for words in ("File name too long", "Filename too long"):  # (glibc's, musl's: the image's)
+        assert GDL.permanent_errors.search(f"OSError: [Errno 36] {words}: 'x'")
+        assert YT.permanent_errors.search(f"ERROR: unable to open for writing: [Errno 36] {words}")
 
 
 def test_gallerydl_files_that_are_gone(tmp_path):

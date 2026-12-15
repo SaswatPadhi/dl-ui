@@ -10,6 +10,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import signal
 import socket
 import sqlite3
@@ -981,7 +982,7 @@ def test_names_too_long_for_the_file_system(client, settings, file_server, tool)
     job = queue(client, file_server.url(f"/files/{quote(stem)}.{ext}?size=1000"), tool)
     done = wait_job(client, job["id"], timeout=60)
     if tool == "gallerydl":  # it can't shorten names: this fails for good, with the cause
-        assert done["status"] == "failed" and "File name too long" in done["error"]
+        assert done["status"] == "failed" and re.search("File ?name too long", done["error"])
         return
     assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
     (saved,) = settings.download_dir.rglob(f"*.{ext}")
