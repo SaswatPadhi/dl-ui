@@ -7,6 +7,6 @@
 data
 docs
 scripts
-tests
 Dockerfile
 .dockerignore
+# (tests/ is there for the test stage alone: the image has none of it)
