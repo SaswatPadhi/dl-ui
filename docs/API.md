@@ -57,7 +57,7 @@ curl -H "Authorization: Bearer $DLUI_TOKEN" -H 'Content-Type: application/json' 
 | `cookies` | none | the name of a cookies file in `/config/cookies` |
 | `agent` | the tool's own | a browser to present as (`GET /api/state` lists them), or `random` |
 | `paused` | `false` | add them paused: their files are listed, to choose from, and they start once resumed |
-| `refresh_hours` | `0` | look for new files: their files are listed again so many hours apart (as `PATCH /api/jobs/{id}` sets); `0`: never |
+| `refresh_hours` | `0` | look for new files: their files are listed again so many hours apart (as `PATCH /api/jobs/{id}` sets), a year (8760) at most; `0`: never |
 
 Each tool's options, as `GET /api/tools` lists them:
 
@@ -75,7 +75,7 @@ Each tool's options, as `GET /api/tools` lists them:
 |---|---|
 | `GET /api/jobs` | all jobs, top of the queue first |
 | `GET /api/jobs/{id}` | one job, with all of its downloaded files |
-| `PATCH /api/jobs/{id}` | change its own settings: `{"refresh_hours": 24}`, its files listed again so many hours apart (the file picker offers 6, 12, 24 and 168), after everything else, for new ones; `0`, as at first: never (curl's single files: `409`, nothing new to find) |
+| `PATCH /api/jobs/{id}` | change its own settings: `{"refresh_hours": 24}`, its files listed again so many hours apart (the file picker offers 6, 12, 24 and 168; a year, 8760, at most), after everything else, for new ones; `0`, as at first: never (curl's single files: `409`, nothing new to find) |
 | `GET /api/jobs/{id}/log?tail=500` | its log's last lines (up to 20,000), as text: each run of its tool, with when it began and ended; `X-Log-Cut: 1` when there are more. `?whole=true`: all of it, as a file to save |
 | `POST /api/jobs/{id}/pause` | pause it: a running one stops, keeping what it has; a finished one re-opens |
 | `POST /api/jobs/{id}/resume` | queue it again |

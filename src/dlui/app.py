@@ -7,6 +7,7 @@ import contextlib
 import fcntl
 import html
 import ipaddress
+import json
 import logging
 import re
 import sqlite3
@@ -17,6 +18,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
@@ -143,6 +146,15 @@ def origin_mismatch(request: Request) -> str:
     )
 
 
+def _json(value: object) -> bool:
+    """Whether JSON can say ``value`` (no Infinity or NaN in it, say)."""
+    try:
+        json.dumps(value, allow_nan=False)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
 def create_app(settings: Settings | None = None, registry: Registry | None = None) -> FastAPI:
     settings = settings or get_settings()
     registry = registry or default_registry()
@@ -219,6 +231,16 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
     @app.exception_handler(UserError)
     async def user_error(_: Request, exc: UserError) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=exc.status)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid(_: Request, exc: RequestValidationError) -> JSONResponse:
+        """422, as FastAPI answers it, but quoting what was sent only where JSON can: Python
+        reads Infinity and NaN, which it can't write (the answer would fail: a 500)."""
+        errors = jsonable_encoder(exc.errors())
+        for error in errors:
+            if not _json(error.get("input")):
+                error.pop("input")
+        return JSONResponse({"detail": errors}, status_code=422)
 
     @app.exception_handler(sqlite3.OperationalError)
     async def database_error(_: Request, exc: sqlite3.OperationalError) -> JSONResponse:

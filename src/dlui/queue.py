@@ -41,6 +41,7 @@ from dlui.store import (
     CANCELLED,
     COMPLETED,
     FAILED,
+    MAX_REFRESH_HOURS,
     PAUSED,
     QUEUED,
     Job,
@@ -1625,17 +1626,7 @@ class JobManager:
             if len(self._refreshing) >= REFRESHES:
                 continue
             try:
-                jobs = [
-                    job
-                    for job in await self.list_jobs()
-                    if job.refresh_hours > 0
-                    and job.status != CANCELLED
-                    and job.listing
-                    and job.listing["state"] == "ready"
-                    and job.listing.get("listed_at", "") < now(-job.refresh_hours * 3600)
-                    and self._refresh_failed.get(job.id, 0) < time.time() - job.refresh_hours * 3600
-                    and job.id not in self._listings
-                ]
+                jobs = [job for job in await self.list_jobs() if self._due(job)]
             except Exception:  # e.g. the database, for now
                 log.exception("looking for jobs to list again failed")
                 continue
@@ -1643,6 +1634,21 @@ class JobManager:
             for job in jobs[: REFRESHES - len(self._refreshing)]:
                 log.info("job %s: listing its files again", job.id)
                 self._refresh(job, background=True)
+
+    def _due(self, job: Job) -> bool:
+        """Whether a job that looks for new files is due to be listed again: listed (or tried, in
+        vain) longer ago than its ``refresh_hours`` (a year at most: an older dl-ui took more),
+        but a cancelled one, or one being listed."""
+        hours = min(job.refresh_hours, MAX_REFRESH_HOURS)
+        return (
+            hours > 0
+            and job.status != CANCELLED
+            and bool(job.listing)
+            and job.listing["state"] == "ready"
+            and job.listing.get("listed_at", "") < now(-hours * 3600)
+            and self._refresh_failed.get(job.id, 0) < time.time() - hours * 3600
+            and job.id not in self._listings
+        )
 
     def _name(self, job: Job) -> None:
         """Find the title of a job that waits in the queue, unless it has one: the tool

@@ -24,6 +24,9 @@ _ITEM_COLUMNS = "idx, key, name, size, duration, date, url, thumb, data, selecte
 _SELECT_ITEMS = f"SELECT {_ITEM_COLUMNS} FROM items"
 
 
+MAX_REFRESH_HOURS = 24 * 365  # a job's files listed again a year apart, at most
+
+
 def now(later: float = 0) -> str:
     """The time (``later`` seconds from now) as a sortable ISO 8601 string."""
     return (datetime.now(UTC) + timedelta(seconds=later)).isoformat(timespec="seconds")

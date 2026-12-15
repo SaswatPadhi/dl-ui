@@ -41,6 +41,7 @@ from dlui.proxies import (
 from dlui.rates import parse_rate
 from dlui.serverlog import SIZE
 from dlui.services import Services
+from dlui.store import MAX_REFRESH_HOURS
 from dlui.thumbs import thumb_id
 
 router = APIRouter(prefix="/api")
@@ -77,12 +78,12 @@ class JobCreate(BaseModel):
     agent: str = ""
     paused: bool = False  # add without starting; the job's files are listed to choose from
     # Its files listed again every so many hours, for new ones; 0: never
-    refresh_hours: float = Field(default=0, ge=0)
+    refresh_hours: float = Field(default=0, ge=0, le=MAX_REFRESH_HOURS)
 
 
 class JobUpdate(BaseModel):
     # Its files listed again every so many hours, for new ones; 0: never
-    refresh_hours: float | None = Field(default=None, ge=0)
+    refresh_hours: float | None = Field(default=None, ge=0, le=MAX_REFRESH_HOURS)
 
 
 class ResolveRequest(BaseModel):

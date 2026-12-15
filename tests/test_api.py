@@ -33,6 +33,8 @@ from tests.conftest import wait_job, wait_listed
 from tests.support.dummy import Dummy, routes
 from tests.support.servers import picture, serve_app
 
+JSON = {"content-type": "application/json"}
+
 
 def add(client: TestClient, url: str = "https://a.b/c", tool: str = "dummy", **options) -> dict:
     res = client.post("/api/jobs", json={"url": url, "tool": tool, "options": options})
@@ -1530,6 +1532,36 @@ def test_listed_jobs_are_listed_again_now_and_then(settings, registry, monkeypat
         assert c.get(f"/api/jobs/{other['id']}").json()["listing"]["total"] == 1
 
 
+def test_a_job_that_looks_for_new_files_ages_apart_holds_up_no_other(
+    settings, registry, monkeypatch, tmp_path
+):
+    """Another job's interval, longer than dl-ui takes (an older one took any), is a year: the
+    jobs due are still listed again."""
+    monkeypatch.setattr(queue, "REFRESH_CHECK", 0.1)
+    site = tmp_path / "site.txt"
+    site.write_text("a")
+    with TestClient(create_app(settings, registry)) as c:
+        c.post("/api/queue/pause")
+        job, other = add(c, files=f"@{site}"), add(c, "https://a.b/other", files=f"@{site}")
+        for each in (job, other):
+            c.post(f"/api/jobs/{each['id']}/pause")
+            wait_listed(c, each["id"])
+    db = sqlite3.connect(settings.db_path)
+    with db:
+        db.execute("UPDATE jobs SET refresh_hours = 1e300 WHERE id = ?", (other["id"],))
+        db.execute("UPDATE jobs SET refresh_hours = ? WHERE id = ?", (0.5 / 3600, job["id"]))
+    db.close()
+    site.write_text("a,b")
+    with TestClient(create_app(settings, registry)) as c:
+        for _ in range(100):
+            if c.get(f"/api/jobs/{job['id']}").json()["listing"]["total"] == 2:
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("not listed again")
+        assert c.get(f"/api/jobs/{other['id']}").json()["listing"]["total"] == 1
+
+
 def test_a_job_listed_again_in_vain_waits_its_time(settings, registry, monkeypatch, tmp_path):
     """A job whose files can't be listed again (its site is gone, say) is tried again as long
     after as it would be once listed: its site isn't asked every minute. It keeps its listing."""
@@ -1567,9 +1599,15 @@ def test_jobs_look_for_new_files_only_when_told_to(client):
     off = client.patch(f"/api/jobs/{job['id']}", json={"refresh_hours": 0}).json()
     assert off["refresh_hours"] == 0
     assert client.patch("/api/jobs/nope", json={"refresh_hours": 6}).status_code == 404
-    for bad in (-1, "x", None):
+    for bad in (-1, "x", None, 24 * 365 + 1):
         res = client.patch(f"/api/jobs/{job['id']}", json={"refresh_hours": bad})
         assert res.status_code == (200 if bad is None else 422)  # (None: left as it is)
+    for bad in (b"Infinity", b"NaN", b"1e300"):  # (as Python's json writes them)
+        body = b'{"refresh_hours": %s}' % bad
+        res = client.patch(f"/api/jobs/{job['id']}", content=body, headers=JSON)
+        assert res.status_code == 422 and res.json()["detail"][0]["msg"]
+        body = b'{"url": "https://a.b/e", "tool": "dummy", "refresh_hours": %s}' % bad
+        assert client.post("/api/jobs", content=body, headers=JSON).status_code == 422
     res = client.post(
         "/api/jobs", json={"url": "https://a.b/d", "tool": "dummy", "refresh_hours": 24}
     )
