@@ -135,6 +135,15 @@ class GalleryDl(Downloader):
             return {"XDG_CONFIG_HOME": str(ctx.config_dir)}
         return {}
 
+    def plugins(self, config_dir: Path) -> list[str]:
+        """The modules in its plugins folder, as gallery-dl finds them there (``-X``): each
+        ``*.py``, by name."""
+        with contextlib.suppress(OSError):  # (none, or not a folder)
+            with os.scandir(config_dir / "gallery-dl" / "plugins") as entries:
+                found = [e.name[:-3] for e in entries if e.name.endswith(".py") and e.is_file()]
+            return sorted(found, key=str.casefold)
+        return []
+
     def _shared(self, options: dict[str, Any], ctx: RunContext) -> list[str]:
         """Options for both listing and downloading."""
         argv = [find_binary(self.binary), "--config-ignore"]

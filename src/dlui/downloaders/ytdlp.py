@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import re
 import shlex
+import zipfile
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
@@ -35,6 +38,7 @@ from dlui.options import OptionSpec
 from dlui.sandbox import Secret
 
 _VIDEO_QUALITIES = ("best", "2160", "1440", "1080", "720", "480")
+_PLUGINS = "yt_dlp_plugins"  # (the namespace a plugin package holds)
 
 _PROGRESS = (
     "download:[dlui] "
@@ -205,6 +209,23 @@ class YtDlp(Downloader):
 
     def knows_site(self, url: str) -> bool:
         return not is_direct_file_url(url) and site_name(url) is not None
+
+    def plugins(self, config_dir: Path) -> list[str]:
+        """The packages in its plugins folder, as yt-dlp finds them there (``--plugin-dirs``):
+        a folder holding ``yt_dlp_plugins``, or a .zip, .egg or .whl that does; by name."""
+        found, folder = [], config_dir / "yt-dlp" / "plugins"
+        with contextlib.suppress(OSError), os.scandir(folder) as entries:  # (none: not there)
+            for entry in entries:
+                with contextlib.suppress(OSError, zipfile.BadZipFile):
+                    name, ext = os.path.splitext(entry.name)
+                    if os.path.isdir(os.path.join(entry.path, _PLUGINS)):
+                        found.append(entry.name)
+                    elif ext in (".zip", ".egg", ".whl") and entry.is_file():
+                        with zipfile.ZipFile(entry.path) as packed:
+                            held = packed.namelist()
+                        if any(n.startswith(f"{_PLUGINS}/") for n in held):
+                            found.append(name)
+        return sorted(found, key=str.casefold)
 
     def _shared(self, options: dict[str, Any], ctx: RunContext, quality: bool = True) -> list[str]:
         """Options for listing, downloading and previews (which choose a format of their own)."""

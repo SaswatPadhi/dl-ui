@@ -300,9 +300,12 @@ async def publish_proxies(svc: Services) -> None:
 
 
 def tools_payload(svc: Services) -> list[dict[str, Any]]:
-    versions = svc.registry.versions
+    """The tools, each with its version, and the user's plugins it loads, as they are now (a
+    look in /config: in a thread)."""
+    versions, config = svc.registry.versions, svc.settings.config_dir
     return [
         {**d.describe(), "version": versions.get(d.id), "checked": d.id in versions}
+        | {"plugins": d.plugins(config)}
         for d in svc.registry.all()
     ]
 
@@ -313,7 +316,7 @@ async def state_payload(svc: Services) -> dict[str, Any]:
         "jobs": [svc.manager.job_api(j) for j in await svc.manager.list_jobs()],
         "queue": svc.manager.queue_state(),
         "proxies": await proxies_payload(svc),
-        "tools": tools_payload(svc),
+        "tools": await asyncio.to_thread(tools_payload, svc),
         "cookies": list_cookies(svc),
         "agents": [{"id": key, "name": name} for key, (name, _) in AGENTS.items()],
         "auto": svc.registry.preference.public(),
@@ -336,7 +339,7 @@ async def get_state(svc: Svc) -> dict[str, Any]:
 
 @router.get("/tools")
 async def get_tools(svc: Svc) -> list[dict[str, Any]]:
-    return tools_payload(svc)
+    return await asyncio.to_thread(tools_payload, svc)
 
 
 @router.get("/cookies")

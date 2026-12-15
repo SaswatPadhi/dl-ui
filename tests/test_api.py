@@ -2155,6 +2155,11 @@ def test_state_and_resolve(client, settings):
     (settings.cookies_dir / "site.txt").write_text("# Netscape HTTP Cookie File\n")
     state = client.get("/api/state").json()
     assert {t["id"] for t in state["tools"]} >= {"ytdlp", "gallerydl", "curl"}
+    assert all(t["plugins"] == [] for t in state["tools"])
+    (settings.config_dir / "gallery-dl" / "plugins").mkdir(parents=True)
+    (settings.config_dir / "gallery-dl" / "plugins" / "mine.py").write_text("")
+    plugins = {t["id"]: t["plugins"] for t in client.get("/api/tools").json()}  # (as they're now)
+    assert plugins["gallerydl"] == ["mine"] and plugins["ytdlp"] == plugins["curl"] == []
     assert state["proxies"]["profiles"][0]["id"] == "direct"
     assert state["cookies"] == ["site.txt"]
     res = client.post("/api/resolve", json={"urls": ["https://example.com/a.zip", "nonsense"]})

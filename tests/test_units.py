@@ -11,6 +11,7 @@ import shlex
 import socket
 import subprocess
 import sys
+import zipfile
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
@@ -889,6 +890,31 @@ def test_tools_load_the_users_plugins(tmp_path):
         assert all(c.config_dir / name / "plugins" in read for name in folders)
     c.tool = "curl"
     assert not [p for p in sandbox.tools_jail(c, "a test").read if p.name == "plugins"]
+
+
+def test_the_users_plugins_are_named_as_the_tools_find_them(tmp_path):
+    """Settings names them under each tool: yt-dlp's packages (a folder holding yt_dlp_plugins,
+    or an archive that does), gallery-dl's modules (each *.py); none where there are none."""
+    config = tmp_path
+    assert YT.plugins(config) == [] and GDL.plugins(config) == [] and CURL.plugins(config) == []
+    ytdlp, gallerydl = config / "yt-dlp" / "plugins", config / "gallery-dl" / "plugins"
+    (ytdlp / "profile-pages" / "yt_dlp_plugins" / "extractor").mkdir(parents=True)
+    (ytdlp / "notes").mkdir()  # (no yt_dlp_plugins in it: yt-dlp finds nothing there)
+    with zipfile.ZipFile(ytdlp / "Packed.zip", "w") as packed:
+        packed.writestr("yt_dlp_plugins/extractor/packed.py", "")
+    with zipfile.ZipFile(ytdlp / "other.zip", "w") as other:
+        other.writestr("elsewhere/x.py", "")
+    (ytdlp / "broken.whl").write_text("not a zip")
+    assert YT.plugins(config) == ["Packed", "profile-pages"]
+    elsewhere = tmp_path / "elsewhere"  # (linked in from elsewhere: found all the same)
+    elsewhere.mkdir()
+    for name in ("zeta.py", "Alpha.py", "README.txt"):
+        (elsewhere / name).write_text("")
+    (elsewhere / "folder.py").mkdir()
+    gallerydl.parent.mkdir()
+    gallerydl.symlink_to(elsewhere)
+    assert GDL.plugins(config) == ["Alpha", "zeta"]
+    assert CURL.plugins(config) == []
 
 
 def test_speed_limits_read_as_the_tools_do():

@@ -108,7 +108,8 @@ function renderTools() {
         <span class="text-body-secondary">${t.version ? esc(t.version)
           : t.checked ? '<span class="text-danger">not installed</span>' : "checking…"}</span>
       </div>
-      <div class="text-body-secondary">${esc(t.description)}</div>
+      <div class="text-body-secondary">${esc(t.description)}</div>${t.plugins?.length
+        ? `<div class="text-body-secondary">Detected plugins: ${t.plugins.map(esc).join(", ")}</div>` : ""}
     </div>`).join("");
   $("#app-version").textContent = state.version;
 }

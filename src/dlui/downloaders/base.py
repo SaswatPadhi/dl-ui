@@ -366,6 +366,11 @@ class Downloader:
         false, which a run keeps), the job can't resume."""
         return stats.get("ranges") is not False
 
+    def plugins(self, config_dir: Path) -> list[str]:
+        """The names of the user's plugins that the tool loads from its folder in ``config_dir``
+        (/config), as they're there now; none for a tool that takes none."""
+        return []
+
     def removed(self, url: str, stats: dict[str, Any], download_dir: Path) -> None:
         """The job is gone from the list: tidy up what was only ever its own and holds
         nothing (curl's empty file, which kept its name). Never its downloads."""

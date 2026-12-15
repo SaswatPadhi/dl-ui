@@ -306,6 +306,9 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Deno's cache is each profile's own (it was every job's): what a job leaves there never runs in a job of another profile
 - [x] Where yt-dlp and gallery-dl both know a site, Settings says which one Auto picks, and the sites where it picks the other (domains, each with its subdomains): gallery-dl, but yt-dlp on video sites, to begin with; TikTok's short links go to yt-dlp, as its others do
 
+### M32 · The trash (2.8)
+- [x] Settings names the plugins it finds under each tool ("Detected plugins: …"), as the tool finds them: yt-dlp's packages, gallery-dl's modules
+
 ## Ideas
 
 Nothing here is committed to yet.

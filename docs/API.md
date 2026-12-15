@@ -130,7 +130,7 @@ A job:
 | `PUT /api/settings` | any of `default_proxy`, `speed_limit` (each download's: `"5M"`, up to `"1024G"`; `""` for none), `max_active` (downloads at once, 1 to 32), `profile_max_active` (`{"direct": 1}`; `null` for as many as overall) and `auto`: where yt-dlp and gallery-dl both know a link's site, the one `auto` picks, `{"prefer": "gallerydl", "except": ["tiktok.com", …]}`, but the other on the sites of `except` (domains, each with its subdomains; at most 1000), either one alone, `null` for its default; `restarting` in the answer: running downloads starting over where they stopped, to take a new speed limit |
 | `GET /api/state` | everything at once: jobs, the queue, profiles, tools, cookies files, browsers, and `auto` as it is and as it is to begin with (`auto_defaults`) |
 | `GET /api/cookies` | the cookies files in `/config/cookies`, as they are now |
-| `GET /api/tools` | the tools, their versions and their options; `can_list`: its jobs' files can be listed, and `one_file`: a job's is the one file it saved, once saved (curl) |
+| `GET /api/tools` | the tools, their versions and their options; `can_list`: its jobs' files can be listed, `one_file`: a job's is the one file it saved, once saved (curl), and `plugins`: the names of the user's plugins it loads, as they're in `/config` now |
 | `POST /api/resolve` | `{"urls": [...]}`: the tool `auto` would pick for each |
 
 ## Proxy profiles
