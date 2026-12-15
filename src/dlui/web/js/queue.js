@@ -294,7 +294,7 @@ function render(job) {
     if (was) cuts.unobserve(was);
     cuts.observe(shown);
   }
-  const via = job.proxy !== "direct" ? proxyBadge(profile(job.proxy)) : "";
+  const via = proxyBadge(profile(job.proxy)); // (Direct's too: red, your own address)
   const own = parseSpeed(job.options?.rate_limit); // its own speed limit
   const limit = own ? `<span class="badge rounded-pill site" title="This download's speed limit">
     <i class="bi bi-speedometer2"></i> ${speed(own)}</span>` : "";
