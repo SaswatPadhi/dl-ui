@@ -667,6 +667,18 @@ def test_a_file_asked_for_first_waits_until_it_is_chosen(client):
     assert ([i.key for i in batch], active.first) == (["c"], None)
 
 
+def test_each_profile_has_its_own_deno_cache(client):
+    """What a job's tools leave in Deno's cache (npm packages it would run, say) never reaches
+    a job of another profile: each has its own, in its profile's cache."""
+    manager = client.app.state.services.manager
+    body = {"url": "https://a.b/f", "tool": "dummy", "paused": True}
+    job = client.portal.call(manager.get_job, client.post("/api/jobs", json=body).json()[0]["id"])
+    _, ctx = client.portal.call(manager._context, job)
+    profiles = client.app.state.services.settings.config_dir / "cache" / "profiles"
+    assert ctx.cache_dir.parent == profiles
+    assert manager._env(ctx)["DENO_DIR"] == str(ctx.cache_dir / "deno")
+
+
 def test_sizes_are_looked_up_after_listing(client):
     body = {"files": "a,bb,ccc", "look_up": True, "delay": "0.01"}
     job = client.post(

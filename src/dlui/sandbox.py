@@ -146,7 +146,8 @@ async def pinned(
 
 def tools_jail(ctx: RunContext, what: str, **kwargs) -> Jail:
     """The jail of a job's tools: they write the downloads, the job's own folder and its
-    profile's cache, read their own config files, and connect only to its proxy."""
+    profile's cache (Deno's too: ``JobManager._env``), read their own config files, and
+    connect only to its proxy."""
     config = {
         "ytdlp": ("yt-dlp",),
         "gallerydl": ("gallery-dl", "yt-dlp"),  # (it can hand videos to yt-dlp)
@@ -157,20 +158,12 @@ def tools_jail(ctx: RunContext, what: str, **kwargs) -> Jail:
     # Their plugins, which may be links to folders elsewhere (see the tools' _shared)
     plugins = [name for name in config.get(ctx.tool, ()) if name in ("yt-dlp", "gallery-dl")]
     read += [ctx.config_dir / name / "plugins" for name in plugins]
-    write = [ctx.download_dir, ctx.job_dir, ctx.config_dir / "archive", _deno_dir()]
+    write = [ctx.download_dir, ctx.job_dir, ctx.config_dir / "archive"]
     if ctx.cache_dir:
         write.append(ctx.cache_dir)
     if ctx.ffmpeg:
         read.append(ctx.ffmpeg)
     return Jail(to=ctx.reach, write=tuple(write), read=tuple(read), what=what, **kwargs)
-
-
-def _deno_dir() -> Path:
-    """Where Deno (yt-dlp's, for YouTube) keeps its caches."""
-    if deno := os.environ.get("DENO_DIR"):
-        return Path(deno)
-    cache = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
-    return Path(cache) / "deno"
 
 
 def readable() -> list[Path]:

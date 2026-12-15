@@ -1436,6 +1436,9 @@ class JobManager:
             env["PATH"] = f"{ctx.ffmpeg}{os.pathsep}{env.get('PATH', '')}"
         (tmp := ctx.job_dir / "tmp").mkdir(exist_ok=True)
         env["TMPDIR"] = str(tmp)  # its own: the only one its jail writes to
+        # Deno's (yt-dlp's, for YouTube), the profile's: what one job leaves there (packages it
+        # would run) never reaches a job of another profile
+        env["DENO_DIR"] = str((ctx.cache_dir or ctx.job_dir) / "deno")
         if ctx.tool in self.registry:
             env.update(self.registry.get(ctx.tool).environment(ctx))
         return env
