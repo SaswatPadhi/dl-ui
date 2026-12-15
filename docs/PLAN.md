@@ -501,10 +501,10 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 - **Health check:** `wget` on `/api/health`.
 - **Kernel:** Linux 6.0 or later with Landlock turned on (Docker's default seccomp and AppArmor profiles allow the jail; no capability is needed). dl-ui checks the jail as it starts, and refuses to start without it.
 - **CI:**
-  - **CI** (every push and pull request): ruff and pytest, including the integration tests.
+  - **CI** (every push and pull request): ruff and pytest, including the integration tests, on amd64 and arm64 runners (the jail's system calls are numbered differently on each).
   - **Docker** (pull requests, pushes to `main`, `v*` tags, and a daily schedule):
     - Resolves the newest yt-dlp and gallery-dl.
-    - Smoke-tests an amd64 build: sign-in, a subpath, the tools' versions (megatools' too), a real download and file ownership.
+    - Smoke-tests an amd64 build: sign-in, a subpath, the tools' versions (megatools' too), a real download and file ownership, and downloads with curl and gallery-dl through a SOCKS5 profile with a password (the tests' proxy, in the container's network), in their jails, with nothing refused.
     - Scans it for known vulnerabilities (Anchore), reported in the repository's Security tab.
     - Pushes amd64 and arm64 images to `ghcr.io/saswatpadhi/dl-ui` and, once the `DOCKER_HUB_USERNAME` and `DOCKER_HUB_PASSWORD` secrets are set, to `padhi/dl-ui` on Docker Hub, whose description follows the README.
     - Tags, as for the other padhi-homelab images: `testing` for `main` (and `sha-<commit>` on GHCR); `X.Y` and `latest` for a tag `vX.Y`, which also publishes a GitHub release with the tag's message as its notes. Pre-releases (`v1.1-rc1`) get their own tag only.
@@ -539,6 +539,7 @@ dl-ui/
 │   ├── rates.py         speeds, as "5M"
 │   ├── agents.py        browsers to present as
 │   ├── thumbs.py        pictures of listed files
+│   ├── shrink.py        decoding them (jailed)
 │   ├── previews.py      their videos' clips, relay
 │   ├── downloaders/     base, registry, matchers,
 │   │                    ytdlp, gallerydl, megatools
