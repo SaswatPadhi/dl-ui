@@ -300,7 +300,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Speed limits up to 1024G: a longer number was taken, and given to the tools, or failed (a 500)
 - [x] Text that isn't Unicode (a lone surrogate) and file numbers past SQLite's are turned down (422), where they failed (a 500), after part of a request was saved
 - [x] Auto's sites in Settings are site chips, each with × to take it away, and a field to add one or several (a box as wide as Settings was, on a desktop), as the owner chose
-- [x] A shorter README: choosing files is a highlight, not a section, and the screenshots are folded away under Highlights (*Screenshots*), smaller, each row as tall (`scripts/screenshots.py`), as the owner asked
+- [x] A shorter README, as the owner asked: choosing files is a highlight, not a section, and the screenshots are folded away under Highlights (*Screenshots*), smaller, each row as tall (`scripts/screenshots.py`); a reverse proxy is the quick start's last paragraph, and security and privacy go with proxy profiles, after their paragraph, before their tips and recipes
 - [x] A downloaded page, viewed, reaches nothing: Chrome fetched what its links name to prerender, from the browser's own address, sandboxed and whatever its policy said; pages and SVG pages are sent as their text, the viewer shows a page rebuilt without them
 - [x] Nothing open crosses into a tool but stdio and its config files in memory: the jailer's Python kept the Python binary open (libffi, in Python 3.14's own builds), and every tool had it
 - [x] Deno's cache is each profile's own (it was every job's): what a job leaves there never runs in a job of another profile

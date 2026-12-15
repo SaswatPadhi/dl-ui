@@ -16,7 +16,7 @@ A self-hosted web app for downloading videos, galleries and files. Paste links, 
 
 - **One place for every download.** Videos and playlists, image galleries, MEGA folders and plain files: dl-ui picks the right tool for each link, and the one you prefer where two would do.
 - **A proxy for each download.** Save your SOCKS and HTTP proxies as profiles, see where each one exits, and pick one per download, or spread links across them all.
-- **Leak-proof.** Downloads reach the internet only through their proxy, enforced by the Linux kernel, not just by settings ([more](#security-and-privacy)).
+- **Leak-proof.** Downloads reach the internet only through their proxy, enforced by the Linux kernel, not just by settings ([more](#proxy-profiles-security-and-privacy)).
 - **Choose what to download.** Pick the videos of a playlist, the pictures of a gallery or the files of a MEGA folder, with their sizes, thumbnails and video previews (hover over a video, or swipe across it on a phone): before it starts (**Add paused**), or even mid-download. A job can look for new files on its link now and then.
 - **Your downloads, at hand.** Look through the downloads folder from any browser: videos and music play, and pictures, PDFs, pages and text open right there.
 - **Hands-off.** Downloads retry and resume by themselves, survive restarts, and wait when the disk runs low.
@@ -44,17 +44,6 @@ A self-hosted web app for downloading videos, galleries and files. Paste links, 
 
 </details>
 
-## Security and privacy
-
-dl-ui is built so that a download can't give you away, even if a tool misbehaves.
-
-- **A killswitch in the kernel.** Every download runs in a jail that Linux enforces. Through a proxy, it can connect to that proxy and nowhere else, and can't look up names on its own: neither your address nor your DNS lookups leak. Anything else is blocked, and the download stops, saying why.
-- **Profiles kept apart.** Each profile keeps its own cookies and site data, and a proxy's password reaches no other download. A download's tools can't read dl-ui's database or other profiles' cookies, and can't change anything outside the downloads folder and their own, nor have dl-ui do it for them by a link put where they write.
-- **Locked down by default.** Sign-in is required, scripts use tokens you can revoke, dl-ui runs as your user rather than root, and its pages load nothing from other sites.
-- **Nothing calls home.** No telemetry or analytics, in dl-ui or the tools.
-
-**Direct**, no proxy at all, is red, so that it isn't picked by mistake. For isolation that doesn't rely on dl-ui, give it a network whose only way out is your VPN or proxies ([recipes](#isolation-by-the-network)).
-
 ## Quick start
 
 ```yaml
@@ -77,6 +66,51 @@ services:
 Start it with `docker compose up -d`, open `http://<host>:8080`, and sign in as `admin`.
 
 It needs Linux 6.0 or later with Landlock, which most distributions turn on (Debian, Ubuntu, Fedora, Alpine, TrueNAS SCALE); without it, dl-ui won't start. `latest` is the newest release (also `padhi/dl-ui` on Docker Hub), rebuilt whenever yt-dlp or gallery-dl release: update with `docker compose pull && docker compose up -d`.
+
+**Behind a reverse proxy**, dl-ui can be served at the root of a host, or under a subpath such as `https://example.com/dl-ui/` with `DLUI_BASE_PATH=/dl-ui`; the reverse proxy may keep or strip the prefix.
+
+<details>
+<summary><b>Examples:</b> Caddy, nginx, Traefik</summary>
+
+**Caddy**
+
+```caddyfile
+example.com {
+	@dlui path /dl-ui /dl-ui/*
+	handle @dlui {
+		reverse_proxy dl-ui:8080
+	}
+}
+```
+
+**nginx**
+
+```nginx
+location /dl-ui/ {
+    proxy_pass http://dl-ui:8080;
+    proxy_set_header Host $http_host;   # with its port: $host drops it
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+**Traefik**
+
+```yaml
+services:
+  dl-ui:
+    # … as above, plus:
+    environment:
+      DLUI_BASE_PATH: /dl-ui
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.dl-ui.rule: Host(`example.com`) && PathPrefix(`/dl-ui`)
+      traefik.http.services.dl-ui.loadbalancer.server.port: "8080"
+```
+
+On a port of its own (`https://example.com:8443`), the `Host` header must keep the port, or sign-in is refused (it says which host it saw).
+
+</details>
 
 ## Configuration
 
@@ -103,9 +137,18 @@ How many downloads run at once, and how fast, is set at the top of **Settings**.
 - `/downloads` holds your downloads in one tree: yt-dlp's by site and uploader, gallery-dl's by site, curl's by host, megatools' under `mega/`; and in a hidden `.dl-ui` folder, the thumbnails and previews of listed files.
 - `/config` holds dl-ui's database, logs and caches. Add `cookies/*.txt` there to pick cookies per download, and `yt-dlp/config`, `gallery-dl/config.json`, `curl/curlrc` or `megatools/megarc` for tool options that the page doesn't have. Plugins go in `yt-dlp/plugins` (yt-dlp's layout: `<package>/yt_dlp_plugins/extractor/*.py`) and `gallery-dl/plugins` (`*.py`); gallery-dl's yt-dlp, for the videos it hands it, loads yt-dlp's too.
 
-## Proxy profiles
+## Proxy profiles, security and privacy
 
 Add profiles in **Settings** (the gear icon): a name, a proxy URL (`socks5h://`, `http://` or `https://`, with an optional `user:password@`), a color and an icon. Pick one for each download in the form; the starred one is the default, and **Test** shows where a profile exits. Everything a download does goes through its profile, whatever the tools' own settings say.
+
+dl-ui is built so that a download can't give you away, even if a tool misbehaves.
+
+- **A killswitch in the kernel.** Every download runs in a jail that Linux enforces. Through a proxy, it can connect to that proxy and nowhere else, and can't look up names on its own: neither your address nor your DNS lookups leak. Anything else is blocked, and the download stops, saying why.
+- **Profiles kept apart.** Each profile keeps its own cookies and site data, and a proxy's password reaches no other download. A download's tools can't read dl-ui's database or other profiles' cookies, and can't change anything outside the downloads folder and their own, nor have dl-ui do it for them by a link put where they write.
+- **Locked down by default.** Sign-in is required, scripts use tokens you can revoke, dl-ui runs as your user rather than root, and its pages load nothing from other sites.
+- **Nothing calls home.** No telemetry or analytics, in dl-ui or the tools.
+
+**Direct**, no proxy at all, is red, so that it isn't picked by mistake. For isolation that doesn't rely on dl-ui, give it a network whose only way out is your VPN or proxies ([recipes](#isolation-by-the-network)).
 
 <details>
 <summary><b>Tips:</b> <code>socks5h</code>, a proxy on the Docker host, live streams</summary>
@@ -167,53 +210,6 @@ networks:
   proxied:
     internal: true
 ```
-
-</details>
-
-## Behind a reverse proxy
-
-dl-ui can be served at the root of a host, or under a subpath such as `https://example.com/dl-ui/` with `DLUI_BASE_PATH=/dl-ui`; the reverse proxy may keep or strip the prefix.
-
-<details>
-<summary><b>Examples:</b> Caddy, nginx, Traefik</summary>
-
-**Caddy**
-
-```caddyfile
-example.com {
-	@dlui path /dl-ui /dl-ui/*
-	handle @dlui {
-		reverse_proxy dl-ui:8080
-	}
-}
-```
-
-**nginx**
-
-```nginx
-location /dl-ui/ {
-    proxy_pass http://dl-ui:8080;
-    proxy_set_header Host $http_host;   # with its port: $host drops it
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto $scheme;
-}
-```
-
-**Traefik**
-
-```yaml
-services:
-  dl-ui:
-    # … as in the quick start, plus:
-    environment:
-      DLUI_BASE_PATH: /dl-ui
-    labels:
-      traefik.enable: "true"
-      traefik.http.routers.dl-ui.rule: Host(`example.com`) && PathPrefix(`/dl-ui`)
-      traefik.http.services.dl-ui.loadbalancer.server.port: "8080"
-```
-
-On a port of its own (`https://example.com:8443`), the `Host` header must keep the port, or sign-in is refused (it says which host it saw).
 
 </details>
 
