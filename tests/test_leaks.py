@@ -155,6 +155,7 @@ def test_a_profile_that_moves_takes_its_jobs_along(client, settings):
     wait_job(client, running["id"], until=("running",))
     paused = dummy(client, "m2", alpha, True, files="x", list_delay="1")
     eventually(lambda: routes(settings.jobs_dir / paused["id"]))  # its listing is under way
+    eventually(lambda: routes(settings.jobs_dir / running["id"]))  # (running: its tool started)
     old_cache = Path(routes(settings.jobs_dir / running["id"])[0][2])
     res = client.put(f"/api/proxies/{alpha}", json={"name": "Alpha", "url": MOVED})
     assert res.status_code == 200

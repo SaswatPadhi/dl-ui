@@ -928,6 +928,11 @@ def test_a_video_whose_server_cant_send_a_part_has_no_clips(client, file_server)
     assert episode["preview"]
     res = client.get(f"{items}/{episode['idx']}/preview/0")
     assert res.status_code == 404, client.get(f"/api/jobs/{job['id']}/log").text
+    # Its first clip, cut ahead of time, may have asked how big the video is meanwhile: once
+    # that's done too, nothing more is asked.
+    deadline = time.monotonic() + 30
+    while client.get("/api/tasks").json() and time.monotonic() < deadline:
+        time.sleep(0.1)
     sent = len(file_server.requests)
     assert client.get(f"{items}/{episode['idx']}/preview/1").status_code == 404
     assert file_server.requests[sent:] == []  # not asked again
