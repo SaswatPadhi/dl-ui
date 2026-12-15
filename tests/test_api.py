@@ -630,12 +630,16 @@ def test_a_job_resumed_while_its_files_are_found_gets_those_chosen(client, setti
 
 
 def test_download_a_file_now(client, settings):
-    job = add(client, files="a,b,c,d,e,f,g,h", delay="0.8")  # (time to list it, on slow runners)
+    job = add(client, files="a,b,c,d,e,f,g,h", delay="0.8")
     wait_job(client, job["id"], until=("running",))
     assert client.post(f"/api/jobs/{job['id']}/items/7/now").status_code == 404  # not listed
-    client.post(f"/api/jobs/{job['id']}/list")
+    # Listed and chosen while it's paused, so that it's on its first files as one is asked for
+    # (listed as it ran, it was past them all on a slow runner).
+    client.post(f"/api/jobs/{job['id']}/pause")
     wait_listed(client, job["id"], looked_up=False)
     client.put(f"/api/jobs/{job['id']}/items", json={"selected": [0, 1, 2, 3, 4, 5, 6]})
+    client.post(f"/api/jobs/{job['id']}/resume")
+    wait_job(client, job["id"], until=("running",))
     res = client.post(f"/api/jobs/{job['id']}/items/7/now")  # also chooses it again
     assert res.json()["listing"]["selected"] == 8
     done = wait_job(client, job["id"])
