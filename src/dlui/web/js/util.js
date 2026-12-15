@@ -159,6 +159,14 @@ export function duration(seconds) {
   return `${h ? h + ":" : ""}${mm}:${String(s).padStart(2, "0")}`;
 }
 
+/** An ETA: "3:33", "1:02:03"; a day or more, "2d 4h"; none past 99 days (no telling, then). */
+export function eta(seconds) {
+  if (seconds == null || !isFinite(seconds)) return "";
+  if (seconds < 86400) return duration(seconds);
+  const days = Math.floor(seconds / 86400), hours = Math.floor((seconds % 86400) / 3600);
+  return days > 99 ? "" : `${days}d${hours ? ` ${hours}h` : ""}`;
+}
+
 /** A calendar date, e.g. "Nov 2, 2026" (date-only values aren't shifted by time zones). */
 export function day(iso) {
   if (!iso) return "";

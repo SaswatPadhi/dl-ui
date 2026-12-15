@@ -8,6 +8,7 @@ import functools
 import itertools
 import json
 import logging
+import math
 import os
 import re
 import shlex
@@ -97,6 +98,7 @@ SORT_ORDER = ("running", QUEUED, PAUSED, FAILED, CANCELLED, COMPLETED)
 # the file -J left unfinished, and the name curl claimed for the job's own file.
 KEPT_STATS = ("ranges", "partial", "output")
 SPACE_INTERVAL = 5.0  # seconds between checks of the free space shown
+ETA_PACE = 10.0  # seconds: a running download's ETA is of its speed over about this long
 # A job's download, and its background work, by kind, as the running tasks window shows them
 DOWNLOAD = "download"
 FILES, SIZES, PICTURES, CLIPS, TITLE = "files", "sizes", "pictures", "clips", "title"
@@ -218,6 +220,7 @@ class _Active:
     limit: int | None = None  # the speed limit the tool's current run keeps, bytes/s
     done: set[str] = field(default_factory=set)  # keys of the listed files downloaded
     recorded: set[str] = field(default_factory=set)  # those its tool said so before this run
+    pace: tuple[float, float] | None = None  # its speed, steadied (_steady_eta), and when
 
 
 def _command(argv: list[str]) -> str:
@@ -319,6 +322,25 @@ def _overall(job: Job, done: set[str]) -> None:
         done_part = listing.get("done", 0) + part
         job.progress = round(min(100 * done_part / listing["selected"], 100), 1)
         stats.update(bytes_done=have or None, bytes_total=None, eta=None)
+
+
+def _steady_eta(stats: dict[str, Any], active: _Active) -> None:
+    """A running download's ETA by its speed over the last ETA_PACE seconds or so (an average
+    that weighs the latest most), not the moment's: a stall or a slow patch takes that to
+    nothing for a moment, and the ETA to years ("435633:08:37"). The tools' ETAs (and dl-ui's, a
+    listed job's: what's left, over the speed) are of the moment's speed: scaled to the
+    steadier one."""
+    speed, eta = stats.get("speed"), stats.get("eta")
+    if not speed:
+        return
+    now = time.monotonic()
+    steady = speed
+    if active.pace is not None:
+        before, then = active.pace
+        steady = before + (speed - before) * (1 - math.exp(-max(now - then, 0) / ETA_PACE))
+    active.pace = steady, now
+    if eta is not None and steady > 0:
+        stats["eta"] = round(eta * speed / steady)
 
 
 def _saved(job: Job, downloads: Path) -> int:
@@ -2581,3 +2603,4 @@ class JobManager:
         job.file_count = state.file_count or job.file_count
         if job.listing and job.listing["state"] == "ready":
             _overall(job, active.done)
+        _steady_eta(job.stats, active)

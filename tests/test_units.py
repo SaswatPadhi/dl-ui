@@ -917,6 +917,29 @@ def test_the_users_plugins_are_named_as_the_tools_find_them(tmp_path):
     assert CURL.plugins(config) == []
 
 
+def test_an_eta_is_of_a_steady_speed(monkeypatch):
+    """A download's ETA goes by its speed over the last 10 s or so, not the moment's: a stall
+    for a moment took it to years ("435633:08:37")."""
+    clock = iter([0.0, 1.0, 2.0, 60.0])
+    monkeypatch.setattr(queue.time, "monotonic", lambda: next(clock))
+    active = SimpleNamespace(pace=None)
+    steady = {"speed": 1_000_000, "eta": 100}  # 100 MB left
+    queue._steady_eta(steady, active)
+    assert steady["eta"] == 100
+    stall = {"speed": 10, "eta": 10_000_000}  # (as a tool says: at 10 bytes/s)
+    queue._steady_eta(stall, active)
+    assert 100 < stall["eta"] < 120  # (the speed, steadied: 90% of what it was)
+    again = {"speed": 1_000_000, "eta": 99}
+    queue._steady_eta(again, active)
+    assert 95 < again["eta"] < 120
+    slow = {"speed": 10_000, "eta": 9_900}  # slow for a minute: near the slow speed's ETA
+    queue._steady_eta(slow, active)
+    assert 7_000 < slow["eta"] <= 9_900
+    unknown = {"speed": None, "eta": 50}
+    queue._steady_eta(unknown, active)
+    assert unknown["eta"] == 50
+
+
 def test_speed_limits_read_as_the_tools_do():
     assert [parse_rate(v) for v in ("5M", "500k", "1.5G", "2048", 4096, "", None, "0")] == [
         5 << 20,

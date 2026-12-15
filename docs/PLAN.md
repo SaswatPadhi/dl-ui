@@ -390,6 +390,8 @@ Flags and the environment ask the tools to keep to their profile; the kernel mak
 - **Moving together:** moved from one speed to another, the speed limit moves every download's own limit in proportion (100K at 1M becomes 200K at 2M). Through no limit and back, they stay as they are.
 - **A new limit:** a tool only takes one as it starts, so a running download whose limit changed starts over at once, if it can resume (yt-dlp and gallery-dl carry on their partial files, curl where its server sends parts of files: §5.4; not once one of its files had to start over, §4). One that can't keeps its speed until it next starts. `PUT /settings` answers how many start over (`restarting`), and the page says so. The slider saves keys' changes once they stop (700 ms), so that a few presses restart downloads once; on a touch screen a tap leaves it, and only a slide moves it. Text beside it is saved as it's left (Enter, or a tap elsewhere): any speed (`5M`, `500 KB/s`, `1.5G`; a number alone is MB/s; empty for none), Esc putting it back.
 
+- **ETAs:** a running download's ETA goes by its speed over the last 10 s or so (an average that weighs the latest most), not the moment's, which a stall takes to nothing for a moment, and the ETA to years (*435633:08:37*): the tools' ETAs, and dl-ui's (a listed job's: what's left, over the speed), are scaled from the moment's speed to the steadier one (`_steady_eta`). Cards show an ETA of a day or more in days (*2d 4h*), and none past 99 days.
+
 ### 10.3 The trash
 
 Files and folders deleted from the downloads go to their trash, `.trash` (hidden, as `.dl-ui` is: never listed or served), for 30 days (`trash.py`).

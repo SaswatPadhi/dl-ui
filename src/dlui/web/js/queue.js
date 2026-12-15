@@ -10,7 +10,7 @@ import { ask } from "./ask.js";
 import { openFiles } from "./files.js";
 import { openLog } from "./log.js";
 import { ACTIVE, emit, on, profile, proxyBadge, sortedJobs, state, toolBadge, UNTITLED } from "./state.js";
-import { $, api, bytes, clock, copyLink, duration, esc, parseSpeed, speed, storage, toast } from "./util.js";
+import { $, api, bytes, clock, copyLink, esc, eta, parseSpeed, speed, storage, toast } from "./util.js";
 
 const list = $("#jobs");
 const nodes = new Map(); // job id -> element
@@ -71,7 +71,8 @@ function statsText(job) {
     const total = s.bytes_total || l?.size;
     parts.push(sizes(s.bytes_done, total, !s.bytes_total && (!l || l.unsized > 0), whole));
     if (s.speed) parts.push(`${bytes(s.speed)}/s`);
-    if (s.eta != null && (l || s.stage === "downloading")) parts.push(tight(`ETA ${duration(s.eta)}`));
+    const left = eta(s.eta); // (none past 99 days)
+    if (left && (l || s.stage === "downloading")) parts.push(tight(`ETA ${left}`));
   } else if (l) parts.push(sizes(l.done_size, l.size, more || l.unsized > 0, whole));
   // How much its files take, over all its runs (of jobs done before dl-ui kept that: the last run's)
   else if (job.status === "completed") parts.push(sizes(0, s.saved ?? (job.file_count > 1 ? null : s.bytes_total || s.bytes_done), false, true));

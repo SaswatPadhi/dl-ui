@@ -316,6 +316,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] A trash in the downloads (`.trash`, hidden), as the owner asked: files and folders moved there from the viewer (🗑 in its bar, and Delete), the file picker and the downloads folder, at once, Undo putting them back; a Trash view to put back or delete for good, and to empty; emptied of what's been there 30 days, every hour
 - [x] Only a completed or cancelled download's files and folders (not one waiting to be retried), and others where no unfinished download has files; never what's on another drive, nor a link's target, nor anything out of or hidden in the downloads
 - [x] A downloaded file in the trash isn't downloaded, nor chosen: chosen again, it's put back, not downloaded again
+- [x] ETAs by a steadied speed: a stall for a moment took them to years ("435633:08:37"); a day or more, in days
 - [x] Toasts above a dialog's buttons on a phone, as they were meant to be (Bootstrap's `!important` kept them at the bottom, over Save)
 
 ## Ideas
