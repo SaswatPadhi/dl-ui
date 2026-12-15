@@ -456,6 +456,7 @@ def main() -> None:
             sign_in(page, base)
             page.click("[data-bs-target='#explorer-modal']")
             page.wait_for_selector("#explorer-list .explorer-row:has-text('IMG_4033.jpg')")
+            page.mouse.move(1, 1)  # (off the header's buttons, where the navbar's was)
             page.wait_for_timeout(400)
             page.screenshot(path=OUT / "explorer.png")
             page.click("#explorer-list .explorer-row:has-text('IMG_4033.jpg')")
