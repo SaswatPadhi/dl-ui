@@ -42,6 +42,7 @@ from dlui.thumbs import thumb_id  # noqa: E402
 from tests.support.servers import FileServer, Socks5Proxy, serve_app  # noqa: E402
 
 OUT = ROOT / "docs" / "screenshots"
+SHOTS = ("overview", "settings", "files", "files-grid", "mobile", "explorer", "viewer")
 WEB = ROOT / "src" / "dlui" / "web"
 PASSWORD = "demo-password"
 HOSTS = ("media.example.net", "releases.example.org", "ip.example.org")
@@ -127,6 +128,7 @@ ALBUM = finished(
     finished_at=None,
 )
 PHOTOS = 15
+ON_DISK = 9  # the first ones, in the downloads folder
 CLIPS_OF = {5: (24, 5), 10: (72, 3), 14: (48, 1)}  # timelapse videos: seconds, clips cut so far
 
 
@@ -197,6 +199,11 @@ async def seed(settings: Settings, proxy_port: int) -> None:
         for n, (title, length, date, chosen, done) in enumerate(VIDEOS)
     ]
     photos = []
+    # The album's first files on disk too, where gallery-dl saved them, for the downloads folder:
+    # its pictures bigger, and each file as big as it is (zeros past a picture's end, which
+    # browsers read past, and a video's).
+    album = settings.download_dir / "flickr" / "skyline-nights" / "Northern Lights"
+    album.mkdir(parents=True, exist_ok=True)
     for n in range(PHOTOS):
         thumb = f"https://live.staticflickr.com/65535/541990{n:02d}_b.jpg"
         name, size = f"IMG_{4021 + n * 3}.jpg", 3_100_000 + (n * 937_000) % 5_000_000
@@ -210,6 +217,14 @@ async def seed(settings: Settings, proxy_port: int) -> None:
         gone = "404 Not Found" if n == 9 else None  # deleted from the album
         item = Item(name[:-4], name, size, seconds, date, url, thumb, None, n, chosen, done, gone)
         photos.append(item)
+        if n < ON_DISK:
+            path = album / name
+            if not seconds:
+                night_sky(n).resize((1080, 720), Image.Resampling.LANCZOS).save(path, quality=90)
+            path.touch()
+            os.truncate(path, size)
+            stamp = datetime.fromisoformat(f"{date}+00:00").timestamp()
+            os.utime(path, (stamp, stamp))
         # The pictures are kept as if fetched already, and so are the clips cut so far.
         kept = settings.previews_dir / ALBUM.id / "thumbs" / f"{thumb_id(thumb)}.webp"
         kept.parent.mkdir(parents=True, exist_ok=True)
@@ -429,11 +444,31 @@ def main() -> None:
             sign_in(mobile, base)
             mobile.wait_for_timeout(1500)
             mobile.screenshot(path=OUT / "mobile.png")
+
+            # The downloads folder on a phone, at the album's, and one of its pictures shown
+            pocket = browser.new_context(
+                viewport={"width": 390, "height": 844},
+                device_scale_factor=3,
+                is_mobile=True,
+                has_touch=True,  # (no arrows beside the picture: a swipe)
+            )
+            where = json.dumps(json.dumps("flickr/skyline-nights/Northern Lights"))
+            pocket.add_init_script(f"localStorage.setItem('dlui.explorer.path', {where})")
+            page = pocket.new_page()
+            sign_in(page, base)
+            page.click("[data-bs-target='#explorer-modal']")
+            page.wait_for_selector("#explorer-list .explorer-row:has-text('IMG_4033.jpg')")
+            page.wait_for_timeout(400)
+            page.screenshot(path=OUT / "explorer.png")
+            page.click("#explorer-list .explorer-row:has-text('IMG_4033.jpg')")
+            page.wait_for_selector("#viewer .viewer-stage > img")  # (put there once it's in)
+            page.wait_for_timeout(400)
+            page.screenshot(path=OUT / "viewer.png")
             browser.close()
 
     balance(ROOT / "README.md")
     for path in (
-        *(OUT / f"{n}.png" for n in ("overview", "settings", "files", "files-grid", "mobile")),
+        *(OUT / f"{n}.png" for n in SHOTS),
         WEB / "icon-180.png",
         ROOT / "README.md",
     ):

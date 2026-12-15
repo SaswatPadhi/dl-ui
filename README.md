@@ -24,9 +24,15 @@ A self-hosted web app for downloading videos, galleries and files. Paste links, 
 - **Scriptable.** Everything the page does, a JSON [API](docs/API.md) does too.
 
 <p align="center">
-  <img src="docs/screenshots/mobile.png" alt="The queue on a phone, in dark mode" width="268">
+  <img src="docs/screenshots/mobile.png" alt="The queue on a phone, in dark mode" width="260">
   &nbsp;&nbsp;
-  <img src="docs/screenshots/settings.png" alt="Settings: the speed limit and downloads at once, the server log and running tasks, proxy profiles with a successful test, and API tokens" width="500">
+  <img src="docs/screenshots/settings.png" alt="Settings: the speed limit and downloads at once, proxy profiles with a successful test, and API tokens" width="515">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/explorer.png" alt="The downloads folder on a phone: a gallery's pictures and a video, with their sizes and dates" width="258">
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/viewer.png" alt="One of its pictures, in the viewer" width="258">
 </p>
 
 ## Security and privacy
