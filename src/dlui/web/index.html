@@ -55,6 +55,9 @@
       <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#server-log-modal" title="Server log" aria-label="Server log"><i class="bi bi-terminal"></i></button>
       <button class="btn btn-sm btn-outline-secondary position-relative" type="button" data-bs-toggle="modal" data-bs-target="#tasks-modal" title="Running tasks" aria-label="Running tasks"><i class="bi bi-diagram-3"></i><span
         id="tasks-count" class="badge rounded-pill text-bg-primary d-none"></span></button>
+      <button class="btn btn-sm btn-outline-secondary position-relative" type="button" id="hidden-btn" aria-pressed="false"
+        title="Show hidden downloads" aria-label="Show hidden downloads"><i class="bi bi-eye-slash"></i><span
+        id="hidden-count" class="badge rounded-pill text-bg-secondary d-none"></span></button>
       <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#explorer-modal" title="Downloads" aria-label="Downloads"><i class="bi bi-folder2-open"></i></button>
       <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#settings-modal" title="Settings" aria-label="Settings"><i class="bi bi-gear"></i></button>
     </div>
@@ -128,7 +131,7 @@
         </div>
         <div id="jobs" class="list-group shadow-sm"></div>
         <div id="empty" class="text-center text-body-secondary small py-5 d-none">
-          <i class="bi bi-inbox fs-3 d-block mb-1"></i>Nothing here yet. Paste a link to get started.
+          <i class="bi bi-inbox fs-3 d-block mb-1"></i><span id="empty-text">Nothing here yet. Paste a link to get started.</span>
         </div>
       </section>
     </div>

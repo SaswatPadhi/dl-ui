@@ -1,16 +1,22 @@
 // The job list: one card per job, kept in sync with SSE events. No pagination. Waiting jobs say
 // where they are in line (they start oldest first), and any of them can go first. A tap on a card's
 // buttons soon after one on them, which changed them, is a double tap's second: it doesn't land on
-// the button that took the first one's place (Remove, where Cancel was).
+// the button that took the first one's place (Remove, where Cancel was). A job's title opens its file
+// picker; the icon after it copies its link. A card's eye hides the job from the queue (it goes on as
+// it was), on every device: the eye above (in the navbar, per browser) shows hidden ones again, their
+// eyes shut, as it's open.
 
 import { ask } from "./ask.js";
 import { openFiles } from "./files.js";
 import { openLog } from "./log.js";
-import { ACTIVE, on, profile, proxyBadge, sortedJobs, state, toolBadge, UNTITLED } from "./state.js";
+import { ACTIVE, emit, on, profile, proxyBadge, sortedJobs, state, toolBadge, UNTITLED } from "./state.js";
 import { $, api, bytes, clock, copyLink, duration, esc, parseSpeed, speed, storage, toast } from "./util.js";
 
 const list = $("#jobs");
 const nodes = new Map(); // job id -> element
+let showHidden = storage.get("dlui.queue.showHidden", false); // hidden jobs shown too (the eye above, open)
+/** Whether a job's card is in the queue. */
+const inQueue = (job) => showHidden || !job.hidden;
 
 const STATUS = {
   queued: ["bi-hourglass-split", "text-body-secondary", "Queued"],
@@ -136,9 +142,14 @@ function button(action, icon, title, id, cls = "btn-outline-secondary") {
   return `<button type="button" class="btn ${cls}" data-action="${action}" data-id="${id}" title="${title}" aria-label="${title}"><i class="bi ${icon}"></i></button>`;
 }
 
-/** The files button of a job whose files couldn't be listed: disabled, saying why (tapped, too). */
-const unlisted = (error, id) => `<button type="button" class="btn btn-outline-secondary disabled unlisted" data-action="unlisted"
-  data-id="${id}" title="${esc(error)}" aria-label="Choose files" aria-disabled="true"><i class="bi bi-list-check"></i></button>`;
+/** What tapping a job's title does: open its file picker ("files"), or say why it has none ("why": its
+ * files couldn't be listed; not a completed job's, whose files come from disk); null where it has none
+ * (a tool that lists nothing; a curl download's, until its file is saved). */
+function pick(job) {
+  const tool = state.tools.find((t) => t.id === job.tool);
+  if (!tool?.can_list || (tool.one_file && !job.files?.length)) return null;
+  return job.listing?.state === "error" && job.status !== "completed" ? "why" : "files";
+}
 
 const group = (...buttons) => `<div class="btn-group btn-group-sm">${buttons.join("")}</div>`;
 
@@ -153,25 +164,21 @@ function exit(job) {
 function actions(job) {
   const id = esc(job.id);
   const log = group(button("log", "bi-journal-text", "Log", id)); // last on every card
-  // Any job: running ones carry on with the new choice; finished ones re-open if it adds files.
-  const unfinished = ACTIVE.has(job.status) || job.status === "paused";
-  // A single file's (curl's): once it's saved, to play.
-  const tool = state.tools.find((t) => t.id === job.tool);
-  // Files that couldn't be listed: the button says why (but a completed job's come from disk).
-  const files = !tool?.can_list || (tool.one_file && !job.files?.length) ? ""
-    : job.listing?.state === "error" && job.status !== "completed" ? unlisted(job.listing.error, id)
-    : button("files", "bi-list-check", tool.one_file ? "Its file" : unfinished ? "Choose files" : "Files: see them, or choose more", id);
+  // Its eye: open, it hides the job from the queue; shut (a hidden job, shown as the eye above is open),
+  // it shows it again.
+  const eye = job.hidden ? button("hide", "bi-eye-slash", "Hidden: show it in the queue again", id)
+    : button("hide", "bi-eye", "Hide from the queue", id);
   if (ACTIVE.has(job.status)) {
     const pause = button("pause", "bi-pause-fill", "Pause (choose files, resume later)", id);
     const now = job.retry_at ? button("next", "bi-arrow-clockwise", "Retry now", id)
       : inLine.get(job.id)?.[0] > 1 ? button("next", "bi-chevron-double-up", "Start next", id) : "";
-    return group(now, pause, files) + log;
+    return group(now, pause, eye) + log;
   }
   if (job.status === "paused") {
-    return group(button("resume", "bi-play-fill", "Resume", id, "btn-outline-success"), files) + log;
+    return group(button("resume", "bi-play-fill", "Resume", id, "btn-outline-success"), eye) + log;
   }
   // Done, nothing to retry: but files the site didn't have, which a retry tries again.
-  if (job.status === "completed" && !unavailable(job)) return `${files && group(files)}${log}`;
+  if (job.status === "completed" && !unavailable(job)) return `${group(eye)}${log}`;
   const toolItems = [{ id: "auto", name: "Auto" }, ...state.tools]
     .map((t) => `<li><button class="dropdown-item" type="button" data-action="retry" data-id="${id}" data-tool="${esc(t.id)}">
         ${esc(t.name)}${t.id === job.tool ? ' <span class="text-body-secondary">(same)</span>' : ""}</button></li>`)
@@ -190,14 +197,14 @@ function actions(job) {
         <li><h6 class="dropdown-header">Retry via</h6></li>${proxyItems}
       </ul>
     </div>
-    ${files && group(files)}${log}`;
+    ${group(eye)}${log}`;
 }
 
 // On a phone a long title takes two lines, its copy icon after its last word (they flow as one
-// text); cut short, it has its icon past the ellipsis instead (in the text, the icon was cut off
-// too: app.css). Whether a title is cut short shows once it's laid out: as it's drawn, and as its
-// card's width changes. It settles at once: with the icon past it, a title cut short is narrower,
-// and stays cut short.
+// text: the title's an inline element, as a button can't be); cut short, the icon is past the
+// ellipsis instead (in the text, the icon was cut off too: app.css). Whether a title is cut short
+// shows once it's laid out: as it's drawn, and as its card's width changes. It settles at once: with
+// the icon past it, a title cut short is narrower, and stays cut short.
 const cuts = new ResizeObserver((entries) => {
   for (const { target } of entries) {
     target.parentElement?.classList.toggle("cut", target.scrollHeight > target.clientHeight + 1);
@@ -206,7 +213,7 @@ const cuts = new ResizeObserver((entries) => {
 
 /** A card gone from the queue (its title no longer watched). */
 function drop(el) {
-  const text = el.querySelector(".copy-text");
+  const text = el.querySelector(".job-text");
   if (text) cuts.unobserve(text);
   el.remove();
 }
@@ -283,13 +290,18 @@ function render(job) {
   const added = job.status === "completed" && job.listing?.new
     ? `<span class="badge rounded-pill text-bg-info" title="New files: choose them in the file picker">${job.listing.new}&nbsp;new</span>` : "";
   const title = job.title; // (no link: those are for logs)
-  const head = el.querySelector(".head"), was = head.querySelector(".copy-text");
-  put(head, `<span class="d-flex align-items-center gap-2 min-w-0 flex-grow-1">
-    <button type="button" class="copy-link min-w-0" data-action="copy" data-id="${job.id}" title="Copy the link"><span
-      class="copy-text"><span class="title text-truncate${title ? "" : " untitled"}"${title ? ` title="${esc(title)}"` : ""}>${esc(title || UNTITLED)}</span><i
-      class="bi bi-copy small" aria-hidden="true"></i></span><i class="bi bi-copy small past" aria-hidden="true"></i></button>${added}</span>
+  // Its title opens its file picker (or says why it has none); the icon after it copies its link.
+  const name = `<span class="title${title ? "" : " untitled"}"${title ? ` title="${esc(title)}"` : ""}>${esc(title || UNTITLED)}</span>`;
+  const how = pick(job);
+  const opens = !how ? `<span class="job-open">${name}</span>`
+    : `<a href="#" role="button" class="job-open" data-action="${how}" data-id="${job.id}"${how === "why"
+      ? ` data-why="${esc(job.listing.error)}"` : ""}>${name}</a>`;
+  const copy = (past) => `<button type="button" class="copy-link job-copy${past ? " past" : ""}" data-action="copy"
+    data-id="${job.id}" title="Copy the link" aria-label="Copy the link"><i class="bi bi-copy small"></i></button>`;
+  const head = el.querySelector(".head"), was = head.querySelector(".job-text");
+  put(head, `<span class="job-name"><span class="job-text">${opens}${copy(false)}</span>${copy(true)}${added}</span>
     ${toolBadge(job.tool)}`);
-  const shown = head.querySelector(".copy-text");
+  const shown = head.querySelector(".job-text");
   if (shown !== was) {
     if (was) cuts.unobserve(was);
     cuts.observe(shown);
@@ -314,16 +326,38 @@ function render(job) {
   return el;
 }
 
+/** Whether Clear removes a job: a completed or cancelled one, not hidden (kept, out of sight). */
+const clears = (job) => (job.status === "completed" || job.status === "cancelled") && !job.hidden;
+
 function renderHeader() {
   const c = { running: 0, queued: 0, paused: 0, completed: 0, failed: 0, cancelled: 0 };
-  for (const job of state.jobs.values()) c[job.status] = (c[job.status] || 0) + 1;
+  const jobs = [...state.jobs.values()];
+  const shown = jobs.filter(inQueue);
+  for (const job of shown) c[job.status] = (c[job.status] || 0) + 1;
   // Each in its status icon's color (queued and cancelled: gray, as the rest of the line)
   const words = { running: "running", queued: "queued", paused: "paused", completed: "done", failed: "failed", cancelled: "cancelled" };
   $("#queue-counts").innerHTML = Object.entries(words).filter(([status]) => c[status])
     .map(([status, word]) => `<span class="${STATUS[status][1]}">${c[status]} ${word}</span>`).join(" · ");
-  $("#clear-btn").disabled = !(c.completed || c.cancelled);
-  $("#empty").classList.toggle("d-none", state.jobs.size > 0);
+  $("#clear-btn").disabled = !jobs.some(clears);
+  const hidden = jobs.length - jobs.filter((job) => !job.hidden).length;
+  $("#empty").classList.toggle("d-none", shown.length > 0);
+  $("#empty-text").textContent = jobs.length ? `${hidden === 1 ? "The one download is" : `All ${hidden} downloads are`} hidden: the eye above shows ${hidden === 1 ? "it" : "them"}.`
+    : "Nothing here yet. Paste a link to get started.";
+  renderEye(hidden);
   renderTotals();
+}
+
+/** The eye above: open while hidden jobs are shown too, shut while they aren't; how many there are. */
+function renderEye(hidden) {
+  const eye = $("#hidden-btn");
+  eye.querySelector(".bi").className = `bi bi-eye${showHidden ? "" : "-slash"}`;
+  eye.setAttribute("aria-pressed", showHidden);
+  eye.classList.toggle("active", showHidden);
+  eye.title = `${showHidden ? "Hide" : "Show"} hidden downloads (${hidden.toLocaleString()})`;
+  eye.setAttribute("aria-label", eye.title);
+  const badge = $("#hidden-count");
+  badge.textContent = hidden ? hidden.toLocaleString() : "";
+  badge.classList.toggle("d-none", !hidden);
 }
 
 /** Free space in /downloads, and while downloads run, their speed together: each after its icon. */
@@ -411,18 +445,20 @@ function relined() {
   for (const id of lineUp()) if (state.jobs.has(id)) render(state.jobs.get(id));
 }
 
-/** Put cards in display order; drop cards of removed jobs. */
+/** Put cards in display order; drop cards of removed jobs, and take hidden ones' out of the list (kept,
+ * to come back as they are; out of it, not hidden in it, so that the list's first and last cards are
+ * those shown). */
 function reorder() {
-  sortedJobs().forEach((job, i) => {
-    const el = nodes.get(job.id) || render(job);
-    if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null);
-  });
-  for (const [id, el] of nodes) {
+  for (const [id, el] of nodes) { // (first: those after them needn't move, which loses the focus)
     if (!state.jobs.has(id)) {
       drop(el);
       nodes.delete(id);
-    }
+    } else if (!inQueue(state.jobs.get(id))) el.remove();
   }
+  sortedJobs().filter(inQueue).forEach((job, i) => {
+    const el = nodes.get(job.id) || render(job);
+    if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null);
+  });
   renderHeader();
 }
 
@@ -452,6 +488,7 @@ function redraw() {
 list.addEventListener("click", async (ev) => {
   const btn = ev.target.closest("[data-action]");
   if (!btn) return;
+  if (btn.tagName === "A") ev.preventDefault(); // (a title: no link, a button)
   const buttons = btn.closest(BUTTONS.map((c) => `.${c}`).join(", "));
   if (buttons && ev.detail > 0) { // (a key's "click" is no tap)
     const last = tapped.get(buttons);
@@ -469,7 +506,8 @@ list.addEventListener("click", async (ev) => {
     if (action === "next") waitsForProfile(state.jobs.get(id));
     else if (action === "files") openFiles(id);
     else if (action === "copy") await copyLink(state.jobs.get(id)?.url);
-    else if (action === "unlisted") toast(btn.title); // why it can't be used: on a phone, no tooltip
+    else if (action === "why") toast(btn.dataset.why); // why its files couldn't be listed
+    else if (action === "hide") await hide(state.jobs.get(id), ev.detail === 0);
     else if (action === "retry") {
       await api(`/jobs/${id}/retry`, { method: "POST", body: { tool: tool || null, proxy: proxy || null } });
     } else if (action === "remove") {
@@ -481,12 +519,40 @@ list.addEventListener("click", async (ev) => {
   }
 });
 
+// A title is a button to keys too: Space, as Enter (a link's own), opens its file picker.
+list.addEventListener("keydown", (ev) => {
+  if (ev.key !== " " || !ev.target.matches?.("a.job-open")) return;
+  ev.preventDefault(); // (not scrolling the page)
+  ev.target.click();
+});
+
+/** Hide a job from the queue, or show it there again. Its card goes at once, as the eye above is shut;
+ * from keys (``keyed``), the next card's eye has the focus (else the one before it). */
+async function hide(job, keyed) {
+  if (!job) return;
+  const card = nodes.get(job.id);
+  const next = card?.nextElementSibling || card?.previousElementSibling;
+  const changed = await api(`/jobs/${job.id}`, { method: "PATCH", body: { hidden: !job.hidden } });
+  if (state.jobs.get(job.id) === job) { // (its event, which may come first, hasn't yet)
+    state.jobs.set(job.id, changed);
+    emit("job", { job: changed, prev: job });
+  }
+  if (keyed && !inQueue(state.jobs.get(job.id) || changed)) next?.querySelector('[data-action="hide"]')?.focus();
+}
+
+$("#hidden-btn").addEventListener("click", () => {
+  showHidden = !showHidden;
+  storage.set("dlui.queue.showHidden", showHidden);
+  for (const job of state.jobs.values()) if (job.hidden) render(job); // (their eyes: shut)
+  reorder();
+});
+
 $("#pause-btn").addEventListener("click", () => {
   api(state.queue.paused ? "/queue/resume" : "/queue/pause", { method: "POST" }).catch((e) => toast(e.message));
 });
 
 $("#clear-btn").addEventListener("click", async () => {
-  const done = [...state.jobs.values()].filter((job) => job.status === "completed" || job.status === "cancelled");
+  const done = [...state.jobs.values()].filter(clears);
   if (done.length && await mayRemove(done)) api("/jobs/clear", { method: "POST" }).catch((e) => toast(e.message));
 });
 
@@ -520,7 +586,7 @@ on("job", ({ job, prev }) => {
   const moved = !prev || prev.status !== job.status || prev.retry_at !== job.retry_at || prev.created_at !== job.created_at;
   if (moved) relined(); // (others' places in line, and its own)
   render(job);
-  if (!prev) soon(ORDER); // a new job: on top
+  if (!prev || prev.hidden !== job.hidden) soon(ORDER); // a new job: on top; one hidden: out of the list
   else if (prev.status !== job.status) soon(HEADER); // it stays where it is
   else soon(TOTALS); // its speed
 });

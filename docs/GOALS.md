@@ -306,8 +306,14 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Deno's cache is each profile's own (it was every job's): what a job leaves there never runs in a job of another profile
 - [x] Where yt-dlp and gallery-dl both know a site, Settings says which one Auto picks, and the sites where it picks the other (domains, each with its subdomains): gallery-dl, but yt-dlp on video sites, to begin with; TikTok's short links go to yt-dlp, as its others do
 
-### M32 · The trash (2.8)
+### M32 · The queue your way (2.8)
 - [x] Settings names the plugins it finds under each tool ("Detected plugins: …"), as the tool finds them: yt-dlp's packages, gallery-dl's modules
+- [x] A job's title opens its file picker, as the owner asked (it copied the link); a copy icon after it copies the link
+- [x] A card's eye hides its job from the queue, on every device, where its files button was; the navbar's eye shows hidden jobs again (their eyes shut, to show them in the queue again), with how many there are; Clear leaves them
+- [x] Direct's red chip on job cards, as everywhere else (cards had none for Direct)
+
+### M33 · The trash (2.9)
+- [ ] A trash in the downloads (`.trash`, hidden): files and folders of finished downloads moved there from the viewer (🗑, Delete), the file picker and the downloads folder, Undo putting them back; a Trash view to put back or delete for good; emptied after 30 days
 
 ## Ideas
 
