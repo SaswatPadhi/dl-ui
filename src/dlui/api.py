@@ -667,25 +667,28 @@ async def get_preview(
 
 @router.head("/jobs/{job_id}/items/{idx}/file", include_in_schema=False)  # (its type alone)
 @router.get("/jobs/{job_id}/items/{idx}/file")
-async def get_file(job_id: str, idx: IndexParam, svc: Svc) -> FileResponse:
+async def get_file(job_id: str, idx: IndexParam, request: Request, svc: Svc) -> FileResponse:
     """A downloaded file, to play or view as the browser shows it: a picture, a video or music,
-    a PDF, a page (its scripts off) or text, as it is (in parts as they're asked for: seeking
-    a video), each browser showing what it can; 415 for other files. Its ``Content-Type`` says
+    a PDF, or text (a page's, as its text), as it is (in parts as they're asked for: seeking a
+    video), each browser showing what it can; 415 for other files. Its ``Content-Type`` says
     which it is (a ``HEAD`` asks that alone)."""
     path = await svc.manager.downloaded_file(job_id, idx)
     try:  # (in the downloads alone, whatever a link on its way points to by now)
         fd, info, _ = await asyncio.to_thread(safefs.served, path, svc.settings.download_dir)
     except FileNotFoundError:
         raise HTTPException(404, "This file isn't there anymore") from None
-    return await shown(fd, info, path.name, "private, max-age=600")
+    return await shown(fd, info, path.name, "private, max-age=600", request)
 
 
-async def shown(fd: int, info: os.stat_result, name: str, cache: str) -> FileResponse:
+async def shown(
+    fd: int, info: os.stat_result, name: str, cache: str, request: Request
+) -> FileResponse:
     """A file opened already (``fd``, which this closes, sent or not), as the browser is to show
-    it (see browse.media_type), or 415. Opened by itself (its address in a tab), it's a page
-    of no site's (see browse.policy)."""
+    it (see browse.media_type: an SVG as a picture only where it's one), or 415. Opened by
+    itself (its address in a tab), it's a page of no site's (see browse.policy)."""
+    dest = request.headers.get("sec-fetch-dest")
     try:
-        kind = await asyncio.to_thread(browse.media_type, name, fd)
+        kind = await asyncio.to_thread(browse.media_type, name, fd, dest)
     except BaseException:
         os.close(fd)
         raise
@@ -699,10 +702,13 @@ async def shown(fd: int, info: os.stat_result, name: str, cache: str) -> FileRes
         filename=name,
         content_disposition_type="inline",
         headers={
-            "Content-Type": kind,  # (as it is: no charset of Starlette's added to a page's)
+            "Content-Type": kind,  # (as it is: no charset of Starlette's added)
             "Cache-Control": cache,
             "Content-Security-Policy": browse.policy(kind),
             "X-Content-Type-Options": "nosniff",
+            "Vary": "Sec-Fetch-Dest",  # (an SVG: a picture only as one)
+            # A page, sent as its text: the viewer shows it as it looks (viewer.js: page())
+            **({"X-Page": "1"} if browse.kind(name) == "page" else {}),
         },
     )
 
@@ -726,14 +732,14 @@ async def list_folder(svc: Svc, path: str = "") -> dict[str, Any]:
 
 @router.head("/files/{path:path}", include_in_schema=False)  # (its type alone)
 @router.get("/files/{path:path}")
-async def get_download(path: str, svc: Svc) -> FileResponse:
+async def get_download(path: str, request: Request, svc: Svc) -> FileResponse:
     """A file of the download folder (``path`` in it, e.g. "site/gallery/1.jpg"), as the
     browser is to show it: as ``/jobs/{id}/items/{idx}/file`` serves a job's (415 for a file
     browsers don't show), but never kept (a file that changes is seen as it is now)."""
     base = svc.settings.download_dir.resolve()
     if (found := await asyncio.to_thread(browse.opened, base, path)) is None:
         raise HTTPException(404, "No such file")
-    return await shown(*found, PurePosixPath(path).name, "private, no-cache")
+    return await shown(*found, PurePosixPath(path).name, "private, no-cache", request)
 
 
 @router.put("/jobs/{job_id}/items")

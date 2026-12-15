@@ -44,16 +44,21 @@ SHOWN = {
     ".jxl": "image/jxl",
     **dict.fromkeys((".heic", ".heif"), "image/heic"),
     ".bmp": "image/bmp",
-    ".svg": "image/svg+xml",
     ".pdf": "application/pdf",
-    **dict.fromkeys((".html", ".htm"), "text/html"),
 }
-# Text by its extension, whatever's in it (a page's source, a script: as text, never run).
+# Text by its extension, whatever's in it (a script: as text, never run).
 TEXT = frozenset(
     ".txt .text .log .md .markdown .rst .json .jsonl .ndjson .csv .tsv .xml .yaml .yml .toml"
     " .ini .cfg .conf .nfo .srt .vtt .ass .ssa .lrc .description .m3u .m3u8 .cue .url .css .js"
     " .mjs .sh .py .diff .patch .sfv .md5 .sha1 .sha256".split()
 )
+# Pages, and SVG pictures opened as pages (in a tab), are shown as their text, never as pages:
+# Chrome fetches what a page's links name to prerender, whatever its policy says, sandboxed
+# or not (as Chrome 158 was seen to do: from an SVG's too), from the browser's own address,
+# around every proxy. An SVG is a picture where it's one alone (an <img>'s: Sec-Fetch-Dest).
+PAGES = frozenset({".html", ".htm"})
+SVG = ".svg"
+PICTURES = frozenset({"image", "empty"})  # (empty: fetch(), the viewer's HEAD asking its type)
 TEXT_HEAD = 8192  # read of a file of another extension, to tell whether it's text
 # Control characters in text: none but these (a log's colors, say), and those only now and then.
 CONTROLS = bytes(sorted(set(range(32)) - set(b"\t\n\v\f\r\x1b")))
@@ -73,27 +78,34 @@ def policy(media_type: str) -> str:
 
 
 def kind(name: str) -> str | None:
-    """What a file is, by its name alone: "image", "video", "audio", "pdf", "page" or "text";
-    None for others (some of them text all the same: see media_type)."""
+    """What a file is, by its name alone: "image", "video", "audio", "pdf", "page" (shown as
+    its text) or "text"; None for others (some of them text all the same: see media_type)."""
     ext = os.path.splitext(name)[1].lower()
     if ext in TEXT:
         return "text"
+    if ext in PAGES:
+        return "page"
+    if ext == SVG:
+        return "image"
     if not (shown := SHOWN.get(ext)):
         return None
-    return {"application/pdf": "pdf", "text/html": "page"}.get(shown) or shown.split("/")[0]
+    return "pdf" if shown == "application/pdf" else shown.split("/")[0]
 
 
-def media_type(name: str, fd: int) -> str | None:
-    """What a file is shown as (its ``Content-Type``), or None if it isn't: a picture, a video
-    or music, a PDF or a page (in the charset it says) by its extension (its ``name``'s); else
-    text, by its extension or if its start reads as text (no NULs, hardly a control
-    character): UTF-8 if it reads as that, else as the web reads old text (Windows-1252). Its
-    start is read from ``fd``."""
+def media_type(name: str, fd: int, dest: str | None = None) -> str | None:
+    """What a file is shown as (its ``Content-Type``), or None if it isn't: a picture, a video,
+    music or a PDF by its extension (its ``name``'s), an SVG picture where it's one alone
+    (``dest``: the request's ``Sec-Fetch-Dest``, PICTURES); else text, by its extension (a
+    page's too) or if its start reads as text (no NULs, hardly a control character): UTF-8 if
+    it reads as that, else as the web reads old text (Windows-1252). Its start is read from
+    ``fd``."""
     ext = os.path.splitext(name)[1].lower()
+    if ext == SVG and dest in PICTURES:
+        return "image/svg+xml"
     if shown := SHOWN.get(ext):
         return shown
     charset = _charset(fd)
-    if charset is None and ext not in TEXT:
+    if charset is None and not (ext in TEXT or ext in PAGES or ext == SVG):
         return None
     return f"text/plain; charset={charset or 'windows-1252'}"
 

@@ -496,6 +496,7 @@ def test_the_download_folder_looked_through(client, settings):
     (site / "old.srt").write_bytes("caf\u00e9\n".encode("cp1252"))
     (site / "blob").write_bytes(bytes(range(256)))
     (site / "page.html").write_text("<script>alert(1)</script><p>Hi")
+    (site / "pic.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
     (site / "doc.pdf").write_bytes(b"%PDF-1.7\n%%EOF\n")
     (site / ".hidden.txt").write_text("hidden")
     (root / ".dl-ui").mkdir(exist_ok=True)
@@ -514,11 +515,11 @@ def test_the_download_folder_looked_through(client, settings):
     assert listing["path"] == "site"
     entries = {entry["name"]: entry for entry in listing["entries"]}
     assert list(entries) == [
-        "gallery", "blob", "doc.pdf", "notes", "old.srt", "page.html", "same.txt"
+        "gallery", "blob", "doc.pdf", "notes", "old.srt", "page.html", "pic.svg", "same.txt"
     ]  # fmt: skip
     assert {name: entry.get("kind") for name, entry in entries.items()} == {
         "gallery": None, "blob": None, "doc.pdf": "pdf", "notes": None, "old.srt": "text",
-        "page.html": "page", "same.txt": "text",
+        "page.html": "page", "pic.svg": "image", "same.txt": "text",
     }  # fmt: skip
     assert entries["notes"]["size"] == 7 and "size" not in entries["gallery"]
     assert entries["notes"]["modified"].endswith("+00:00")
@@ -549,9 +550,20 @@ def test_the_download_folder_looked_through(client, settings):
     assert shown("site/notes").headers["content-type"] == "text/plain; charset=utf-8"
     assert shown("site/same.txt").text == "h\u00e9llo\n"
     assert shown("site/old.srt").headers["content-type"] == "text/plain; charset=windows-1252"
-    page = shown("site/page.html")
-    assert page.headers["content-type"] == "text/html"  # (its own charset, if it says one)
+    # A page, as its text: never a page (Chrome would fetch what its links name to prerender,
+    # whatever its policy says); nor is an SVG, but where it's a picture alone (an <img>'s)
+    page = shown("site/page.html", headers={"Sec-Fetch-Dest": "document"})
+    assert page.headers["content-type"] == "text/plain; charset=utf-8"
     assert page.headers["content-security-policy"].startswith("sandbox;")  # (no scripts)
+    assert page.headers["x-page"] == "1" and "x-page" not in shown("site/notes").headers
+    for dest, svg in (("image", "image/svg+xml"), ("empty", "image/svg+xml"), ("iframe", None)):
+        res = shown("site/pic.svg", headers={"Sec-Fetch-Dest": dest})
+        assert res.headers["content-type"] == (svg or "text/plain; charset=utf-8"), dest
+        assert res.headers["vary"] == "Sec-Fetch-Dest"
+    for opened in ({"Sec-Fetch-Dest": "document"}, {}):  # (in a tab; a browser that doesn't say)
+        assert shown("site/pic.svg", headers=opened).headers["content-type"].startswith("text/")
+    head = client.head("/api/files/site/pic.svg", headers={"Sec-Fetch-Dest": "empty"})
+    assert head.headers["content-type"] == "image/svg+xml"  # (the viewer, asking: an <img>)
     pdf = shown("site/doc.pdf")  # (Safari shows no PDF that's sandboxed)
     assert pdf.headers["content-type"] == "application/pdf"
     assert pdf.headers["content-security-policy"] == browse.INERT
