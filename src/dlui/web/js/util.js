@@ -61,18 +61,36 @@ for (const type of ["shown.bs.modal", "hidden.bs.modal"]) document.addEventListe
 const footers = new ResizeObserver(() => placeToasts());
 for (const footer of document.querySelectorAll(".modal .modal-footer")) footers.observe(footer);
 
-export function toast(message, kind = "danger") {
+/** A toast: ``kind`` its color; ``action``: a button on it, {label, run} (Undo, say), tapped once.
+ * Over an open <dialog> that has room for toasts (the viewer: over everything), in it. */
+export function toast(message, kind = "danger", action = null) {
   placeToasts();
   const el = document.createElement("div");
   el.className = `toast align-items-center text-bg-${kind} border-0`;
   el.setAttribute("role", kind === "danger" ? "alert" : "status");
-  el.innerHTML = `<div class="d-flex"><div class="toast-body">${esc(message)}</div>
+  el.innerHTML = `<div class="d-flex"><div class="toast-body">${esc(message)}</div>${action
+    ? `<button type="button" class="btn btn-sm toast-action">${esc(action.label)}</button>` : ""}
     <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Close"></button></div>`;
-  document.getElementById("toasts").append(el);
-  const t = new bootstrap.Toast(el, { delay: kind === "danger" ? 8000 : 3000 });
+  const host = [...document.querySelectorAll("dialog[open] .toasts")].at(-1) || document.getElementById("toasts");
+  host.append(el);
+  const t = new bootstrap.Toast(el, { delay: action || kind === "danger" ? 8000 : 3000 });
+  el.querySelector(".toast-action")?.addEventListener("click", () => {
+    t.hide();
+    action.run();
+  }, { once: true });
   el.addEventListener("hidden.bs.toast", () => el.remove());
   t.show();
 }
+
+/** Toasts in a <dialog> that closes: on the page, as they were (an Undo still a tap away). */
+export function keepToasts(dialog) {
+  const toasts = dialog.querySelectorAll(".toasts > .toast");
+  if (toasts.length) document.getElementById("toasts").append(...toasts);
+}
+
+/** Whether a key moves what's chosen to the trash: Delete, or ⌘⌫ (a Mac's, as its Finder has it). */
+export const deletes = (ev) => !ev.altKey && !ev.ctrlKey && !ev.shiftKey
+  && ((ev.key === "Delete" && !ev.metaKey) || (ev.key === "Backspace" && ev.metaKey));
 
 /** Copy text: with the Clipboard API where the page may use it (over HTTPS, or on localhost),
  * else the old way, from a hidden box put in `place` (in an open dialog, which keeps the focus

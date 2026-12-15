@@ -6,21 +6,24 @@
 // job's link. Opened, files deleted from disk since they were downloaded can be chosen again; closed
 // with changes not saved, it asks first. A finished job's new choice downloads at once. A downloaded
 // file, tapped, plays (viewer.js). A single file's (curl's, once saved) has nothing to choose, order,
-// filter or look for again: those are off.
+// filter or look for again: those are off. A completed or cancelled job's downloaded files can go to
+// the trash (🗑 on each, Delete, or the viewer's 🗑), and Undo puts one back; one in the trash, chosen
+// again, is put back as it's saved (not downloaded again).
 
 import { ask } from "./ask.js";
 import { on, profile, proxyBadge, state, toolBadge, UNTITLED } from "./state.js";
-import { $, api, bytes, copyLink, day, duration, esc, storage, toast } from "./util.js";
+import { $, api, bytes, copyLink, day, deletes, duration, esc, storage, toast } from "./util.js";
 import { closeViewer, openViewer } from "./viewer.js";
 
 const FINISHED = new Set(["completed", "failed", "cancelled"]);
+const DELETABLE = new Set(["completed", "cancelled"]); // whose files can go to the trash (not a failed one's: retried)
 const modalEl = $("#files-modal");
 const modal = new bootstrap.Modal(modalEl);
 const list = $("#files-list");
 const sortEl = $("#files-sort"); // a button for each key
 let jobId = null;
 let one = false; // its listing is the one file it saved (curl's): nothing to choose
-let items = []; // {idx, key, name, size, duration, date, thumb, preview, clips, selected, done, gone}, by idx
+let items = []; // {idx, key, name, size, duration, date, thumb, preview, clips, selected, done, gone, trashed}, by idx
 let chosen = new Set(); // idx of the files to download, downloaded ones included
 let shown = new Map(); // idx -> the markup shown for it, to redraw only what changed
 let view = storage.get("dlui.files.view", "list").replace("big", "grid"); // ("big": 1.5's first builds)
@@ -59,6 +62,8 @@ const SHOWN = {
 };
 
 const job = () => state.jobs.get(jobId);
+/** Whether the job's downloaded files can go to the trash: it's completed or cancelled. */
+const binnable = () => DELETABLE.has(job()?.status);
 /** Whether some file has a key: the files can be sorted by those only. */
 const has = (key) => key === "listed" || key === "name" || items.some((it) => it[key] != null);
 /** Whether the running job is on this file now. */
@@ -156,6 +161,8 @@ async function load(listing = job()?.listing, check = false) {
   } else if (listed) {
     chosen = new Set(fresh.filter(choice).map((it) => it.idx));
   }
+  const was = new Set(items.filter((it) => it.trashed).map((it) => it.idx));
+  for (const it of fresh) if (it.trashed && !was.has(it.idx)) chosen.delete(it.idx); // (to the trash meanwhile)
   items = fresh;
   asListed ||= finding;
   more(listing);
@@ -630,8 +637,10 @@ function draw(it) {
     ${chosen.has(it.idx) || now ? "checked" : ""} ${it.done || now || it.gone || one ? "disabled" : ""}>`;
   const next = job()?.status === "running" && !it.done && !now && !it.gone
     ? '<button type="button" class="btn btn-sm now" data-now title="Download now" aria-label="Download now"><i class="bi bi-lightning-charge-fill"></i></button>'
-    : "";
-  const cls = it.done ? " done" : now ? " busy" : it.gone ? " gone" : "";
+    : it.done && binnable()
+      ? '<button type="button" class="btn btn-sm now bin" data-bin title="Move to the trash" aria-label="Move to the trash"><i class="bi bi-trash3"></i></button>'
+      : "";
+  const cls = it.done ? " done" : now ? " busy" : it.gone ? " gone" : it.trashed ? " trashed" : "";
   const play = it.done ? ' data-play tabindex="0"' : ""; // tapped (or Enter), it plays
   if (view !== "list") {
     const src = picture(it);
@@ -663,6 +672,7 @@ function meta(it) {
   const date = esc(day(it.date));
   const [mark, label, tone] = it.done ? ['<i class="bi bi-check-circle-fill text-success"></i>', "downloaded", "text-success"]
     : it.gone ? ['<i class="bi bi-slash-circle"></i>', `unavailable: ${esc(it.gone)}`, ""]
+    : it.trashed ? ['<i class="bi bi-trash3"></i>', "in the trash", ""]
     : it.new ? ['<i class="bi bi-stars text-info"></i>', "new", "text-info-emphasis"] : [];
   if (view === "list") return [...parts, date, mark && `<span class="${tone}">${mark} ${label}</span>`].filter(Boolean).join(" · ");
   const more = [date, mark && `<span class="${tone}">${label}</span>`].filter(Boolean);
@@ -682,9 +692,13 @@ const sizeOf = (files) => {
 function summarize() {
   const count = (test) => items.filter(test).length;
   const picked = items.filter((it) => chosen.has(it.idx));
-  const adding = FINISHED.has(job()?.status) ? picked.filter((it) => !it.done) : [];
+  const finished = FINISHED.has(job()?.status);
+  const adding = finished ? picked.filter((it) => !it.done && !it.trashed) : [];
+  const back = finished ? picked.filter((it) => it.trashed) : []; // put back as it's saved, not downloaded
   const save = $("#files-save");
-  const [label, files] = adding.length ? [`Download ${adding.length.toLocaleString()} more`, adding]
+  const more = [adding.length && `Download ${adding.length.toLocaleString()} more`, back.length && `put back ${back.length.toLocaleString()}`]
+    .filter(Boolean).join(", ");
+  const [label, files] = more ? [more.charAt(0).toUpperCase() + more.slice(1), [...adding, ...back]]
     : [picked.length ? `Save ${picked.length.toLocaleString()} file${picked.length === 1 ? "" : "s"}` : "Save", picked];
   save.textContent = [label, sizeOf(files)].filter(Boolean).join(" · ");
   save.disabled = one || !items.length;
@@ -796,12 +810,18 @@ list.addEventListener("change", (ev) => {
 // picker.
 list.addEventListener("click", (ev) => {
   const el = ev.target.closest("[data-play]");
-  if (!el || ev.defaultPrevented || ev.target.closest(".clip-dot, [data-now]")) return;
+  if (!el || ev.defaultPrevented || ev.target.closest(".clip-dot, [data-now], [data-bin]")) return;
   ev.preventDefault(); // (its box stays as it is)
   play(items[el.dataset.idx]);
 });
 list.addEventListener("keydown", (ev) => {
-  if ((ev.key !== "Enter" && ev.key !== " ") || !ev.target.matches("[data-play]")) return;
+  if (!ev.target.matches("[data-play]")) return;
+  if (deletes(ev) && binnable()) { // (Delete: to the trash)
+    ev.preventDefault();
+    if (!ev.repeat) bin(items[ev.target.dataset.idx]);
+    return;
+  }
+  if (ev.key !== "Enter" && ev.key !== " ") return;
   ev.preventDefault();
   play(items[ev.target.dataset.idx]);
 });
@@ -814,8 +834,41 @@ function play(it) {
   const files = playable.map((f) => ({
     idx: f.idx, name: f.name, src: `/jobs/${jobId}/items/${f.idx}/file`, picture: f.thumb ? picture(f) : null,
   }));
-  openViewer(files, Math.max(0, playable.indexOf(it)), (last) => list.querySelector(`[data-idx="${last.idx}"]`)?.focus());
+  openViewer(files, Math.max(0, playable.indexOf(it)), (last) => list.querySelector(`[data-idx="${last.idx}"]`)?.focus(),
+    binnable() ? () => load() : null);
 }
+
+/** A downloaded file to the trash: not downloaded, nor chosen; Undo puts it back. */
+async function bin(it) {
+  const id = jobId;
+  let entry;
+  try {
+    entry = await api(`/jobs/${id}/items/${it.idx}/file`, { method: "DELETE" });
+  } catch (e) {
+    toast(e.message);
+    return;
+  }
+  if (id === jobId && items[it.idx]?.key === it.key) {
+    chosen.delete(it.idx);
+    items[it.idx] = { ...items[it.idx], done: false, selected: false, trashed: true }; // (as the server has it now)
+    update();
+  }
+  toast(`${it.name}: moved to the trash`, "dark", { label: "Undo", run: async () => {
+    try {
+      await api(`/trash/${entry.id}/restore`, { method: "POST" });
+    } catch (e) {
+      toast(e.message);
+    }
+    if (id === jobId) load();
+  } });
+}
+
+list.addEventListener("click", (ev) => {
+  const btn = ev.target.closest("[data-bin]");
+  if (!btn) return;
+  ev.preventDefault(); // (it doesn't play)
+  bin(items[btn.closest("[data-idx]").dataset.idx]);
+});
 
 list.addEventListener("click", (ev) => {
   if (!ev.target.closest("[data-now]")) return;

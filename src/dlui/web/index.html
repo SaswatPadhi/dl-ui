@@ -259,6 +259,8 @@
           <h2 class="modal-title h6" id="explorer-title"><i class="bi bi-folder2-open"></i> Downloads</h2>
           <button type="button" class="btn btn-sm btn-link explorer-refresh ms-auto" id="explorer-refresh" title="Refresh"
             aria-label="Refresh"><i class="bi bi-arrow-clockwise"></i></button>
+          <button type="button" class="btn btn-sm btn-link explorer-refresh explorer-bin" id="explorer-trash" title="Trash"
+            aria-label="Trash"><i class="bi bi-trash3"></i><span class="explorer-bin-count"></span></button>
           <button type="button" class="btn-close ms-1" data-bs-dismiss="modal" aria-label="Close"></button>
         </div>
         <div class="px-3 pt-2 border-bottom">
@@ -277,18 +279,23 @@
           <div id="explorer-list" class="list-group list-group-flush"></div>
           <div id="explorer-none" class="p-3 small text-body-secondary d-none"></div>
         </div>
-        <div class="modal-footer py-1 small text-body-secondary justify-content-start" id="explorer-sum"></div>
+        <div class="modal-footer py-1 small text-body-secondary justify-content-start explorer-foot">
+          <span id="explorer-sum"></span>
+          <button type="button" class="btn btn-sm btn-outline-danger ms-auto d-none" id="explorer-empty">Empty trash</button>
+        </div>
       </div>
     </div>
   </div>
 
   <!-- Playing a downloaded file, over the file picker: a video or music in the browser's own player, a
        picture as big as fits; those before and after it, as the picker shows them, with ←/→, a swipe or
-       the arrows at its sides -->
+       the arrows at its sides; 🗑 (or Delete) moves it to the trash -->
   <dialog id="viewer" class="viewer" aria-labelledby="viewer-name" data-bs-theme="dark">
     <div class="viewer-bar">
       <span class="viewer-at"></span>
       <span class="viewer-name" id="viewer-name"></span>
+      <button type="button" class="viewer-delete" title="Move to the trash (Delete)" aria-label="Move to the trash"
+        hidden><i class="bi bi-trash3" aria-hidden="true"></i></button>
       <a class="viewer-open" target="_blank" rel="noopener" title="Open in a new tab" aria-label="Open in a new tab"
         hidden><i class="bi bi-box-arrow-up-right" aria-hidden="true"></i></a>
       <button type="button" class="btn-close" aria-label="Close"></button>
@@ -298,6 +305,7 @@
       class="bi bi-chevron-left"></i></button>
     <button type="button" class="viewer-go" data-go="1" title="Next" aria-label="Next"><i
       class="bi bi-chevron-right"></i></button>
+    <div class="toast-container toasts viewer-toasts p-3"></div>
   </dialog>
 
   <!-- Settings: proxy profiles, API tokens, tools, theme and signing out -->

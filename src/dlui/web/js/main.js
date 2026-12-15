@@ -37,7 +37,7 @@ function setConnected(ok, now = false) {
 const HANDLERS = {
   state(s) {
     Object.assign(state, s, { jobs: new Map(s.jobs.map((j) => [j.id, j])) });
-    ["tools", "proxies", "queue", "jobs", "auto"].forEach((topic) => emit(topic));
+    ["tools", "proxies", "queue", "jobs", "auto", "trash"].forEach((topic) => emit(topic));
     setConnected(true);
   },
   job(job) {
@@ -67,6 +67,10 @@ const HANDLERS = {
   auto(auto) {
     state.auto = auto;
     emit("auto");
+  },
+  trash(trash) {
+    state.trash = trash;
+    emit("trash");
   },
 };
 

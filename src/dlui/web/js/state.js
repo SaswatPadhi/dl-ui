@@ -13,11 +13,12 @@ export const state = {
   auto: null, // where yt-dlp and gallery-dl both know a site: {prefer, except} (auto.js)
   auto_defaults: null, // and as it is unless changed
   auth: { enabled: false, authenticated: true, user: null },
+  trash: { count: 0, size: 0 }, // what's in the trash: how many things, how big
 };
 
 const listeners = new Map(); // topic -> Set(fn)
 
-/** Subscribe to "jobs" | "job" | "job_removed" | "order" | "queue" | "proxies" | "tools" | "auth" | "auto". */
+/** Subscribe to "jobs" | "job" | "job_removed" | "order" | "queue" | "proxies" | "tools" | "auth" | "auto" | "trash". */
 export function on(topic, fn) {
   if (!listeners.has(topic)) listeners.set(topic, new Set());
   listeners.get(topic).add(fn);

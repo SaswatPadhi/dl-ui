@@ -235,14 +235,27 @@ a.job-open:hover .title { text-decoration: underline; text-decoration-color: var
 .explorer-path .btn-link:hover { text-decoration: underline; }
 .explorer-path .active { overflow-wrap: anywhere; }
 .explorer-refresh { color: var(--bs-secondary-color); }
-.explorer-row { display: flex; align-items: center; gap: .75rem; padding-block: .4rem; }
-.explorer-row > .bi:first-child { flex-shrink: 0; font-size: 1.25rem; color: var(--bs-secondary-color); }
-.explorer-row > .explorer-folder:first-child { color: #e0a526; }
-.explorer-row > .bi-chevron-right { margin-left: auto; flex-shrink: 0; color: var(--bs-secondary-color); }
+.explorer-bin { position: relative; }
+.explorer-bin.active { color: var(--bs-link-color); }
+.explorer-bin-count { position: absolute; top: 0; right: -.1rem; min-width: 1rem; padding: 0 .2rem; border-radius: .5rem;
+  font-size: .6rem; line-height: 1rem; color: #fff; background: var(--bs-secondary); }
+.explorer-bin-count:empty { display: none; }
+/* A row: what's tapped to open it, then its buttons (to the trash; in it, put back or delete for good) */
+.explorer-row { display: flex; align-items: stretch; padding: 0; }
+.explorer-open { display: flex; flex: 1 1 auto; align-items: center; gap: .75rem; min-width: 0; padding: .4rem 0 .4rem var(--bs-list-group-item-padding-x);
+  border: 0; color: inherit; background: none; text-align: start; }
+.explorer-open > .bi:first-child { flex-shrink: 0; font-size: 1.25rem; color: var(--bs-secondary-color); }
+.explorer-open > .explorer-folder:first-child { color: #e0a526; }
+.explorer-open > .bi-chevron-right { margin-left: auto; flex-shrink: 0; color: var(--bs-secondary-color); }
+.explorer-act { flex-shrink: 0; padding-inline: .7rem; border: 0; border-radius: 0; color: var(--bs-secondary-color); }
+.explorer-act:hover, .explorer-act:focus-visible { color: var(--bs-link-color); }
+.explorer-act-delete:hover, .explorer-act-delete:focus-visible { color: var(--bs-danger-text-emphasis); }
 .explorer-text { display: flex; flex-direction: column; min-width: 0; }
 .explorer-name { overflow-wrap: anywhere; }
 .explorer-about { font-size: .75rem; color: var(--bs-secondary-color); }
-#explorer-sum:empty { display: none; }
+.explorer-foot:has(#explorer-sum:empty):has(#explorer-empty.d-none) { display: none; }
+/* A toast's button (Undo): as its text */
+.toast-action { flex-shrink: 0; align-self: center; padding-inline: .5rem; font-weight: 600; color: inherit; border: 0; text-decoration: underline; }
 /* A downloaded file plays when it's tapped (or reached with keys, and Enter or Space pressed) */
 #files-list [data-play] { cursor: pointer; }
 /* Playing a downloaded file: over everything (the page's own <dialog>, as questions are), dark, the
@@ -255,8 +268,10 @@ dialog.viewer::backdrop { background: #000; }
 .viewer-bar { display: flex; align-items: center; gap: .75rem; padding: .5rem .75rem; font-size: .875rem; }
 .viewer-at { flex-shrink: 0; color: rgba(255, 255, 255, .6); font-variant-numeric: tabular-nums; }
 .viewer-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.viewer-open { flex-shrink: 0; padding: .25rem; line-height: 1; color: rgba(255, 255, 255, .75); }
-.viewer-open:hover, .viewer-open:focus-visible { color: #fff; }
+.viewer-open, .viewer-delete { flex-shrink: 0; padding: .25rem; border: 0; line-height: 1; color: rgba(255, 255, 255, .75); background: none; }
+.viewer-open:hover, .viewer-open:focus-visible, .viewer-delete:hover, .viewer-delete:focus-visible { color: #fff; }
+.viewer-delete:disabled { opacity: .5; }
+.viewer-toasts { position: absolute; bottom: 0; left: 50%; translate: -50% 0; width: max-content; max-width: 100%; }
 /* One cell, as big as the screen leaves it: a video (its controls at its foot) or a picture fits in it
    whatever its own size. (Sized by them, a 1080p video's row grew past the screen, its controls
    with it.) */
@@ -305,6 +320,10 @@ dialog.viewer::backdrop { background: #000; }
 .file-row.done { opacity: .75; }
 .file-row.gone, .file-tile.gone { opacity: .5; cursor: default; }
 .file-row .now { padding: 0 .35rem; color: var(--bs-warning-text-emphasis); }
+.file-row .now.bin, .file-tile .now.bin { color: var(--bs-secondary-color); }
+.file-row .now.bin:hover, .file-tile .now.bin:hover, .now.bin:focus-visible { color: var(--bs-danger-text-emphasis); }
+.file-row.trashed, .file-tile.trashed { opacity: .6; } /* not here: in the trash, to be put back */
+.file-row.trashed:has(input:checked), .file-tile.trashed:has(input:checked) { opacity: 1; }
 /* How far a file being downloaded is: a ring in the place of its ⚡ and as big as it (a small
    button), sliding on between updates as bars do; Bootstrap's spinner, as big, while that isn't known. */
 .ring { display: inline-block; font-size: .875rem; line-height: 1.5; border: var(--bs-border-width) solid transparent; }

@@ -5,14 +5,16 @@
 // or the arrows at its sides (where there's a mouse). ✕, Esc and back close it, to where it was
 // opened. What each file is, its server says (a HEAD request): one that's none of these says so, as
 // does one this browser can't play or show. ↗ opens one it can show in a tab of its own (to zoom into
-// a picture, say; a page, as its text).
+// a picture, say; a page, as its text). 🗑 (or Delete) moves it to the trash, where it can be: the
+// next one is shown, and Undo puts it back, where it was.
 
 import { opened } from "./back.js";
-import { $, api, bytes } from "./util.js";
+import { $, api, bytes, deletes, keepToasts, toast } from "./util.js";
 
 const dialog = $("#viewer");
 const stage = dialog.querySelector(".viewer-stage");
 const tab = dialog.querySelector(".viewer-open"); // ↗
+const bin = dialog.querySelector(".viewer-delete"); // 🗑
 const CANT = "This file can't be shown here.";
 const TEXT_MAX = 1 << 20; // of a text file: its first MiB
 const PAGE_MAX = 4 << 20; // of a page: its first 4 MiB
@@ -24,17 +26,64 @@ let at = 0; // the one shown
 let asked = 0; // the file asked for last: an answer to an earlier one that comes later is old
 let closed = null; // called with the file shown last, as it closes
 let reading = null; // a text file's fetch, under way
+let changed = null; // called as a file is moved to the trash, or put back: null, where none can be
+let deleting = false;
 
 /** Show ``list[start]`` and go through ``list`` in its order; ``onClose(file)`` once it's closed,
- * with the file shown last. */
-export function openViewer(list, start, onClose) {
+ * with the file shown last. ``onChange``: the files can be moved to the trash (each by its address,
+ * DELETE), and it's called as one is (or is put back). */
+export function openViewer(list, start, onClose, onChange = null) {
   files = list;
   closed = onClose;
+  changed = onChange;
+  bin.hidden = !changed;
   if (!dialog.open) {
     dialog.showModal();
     opened(dialog);
   }
   show(start);
+}
+
+/** The file shown, moved to the trash: the one after it shown (or before it, if it was the last),
+ * else the viewer closes; Undo puts it back, and shows it again, where it was, if it's still open
+ * over the same files. */
+async function remove() {
+  const it = files[at];
+  if (!changed || deleting || !it) return;
+  const [list, where, told] = [files, at, changed];
+  deleting = bin.disabled = true;
+  let entry;
+  try {
+    entry = await api(it.src, { method: "DELETE" });
+  } catch (e) {
+    toast(e.message);
+    return;
+  } finally {
+    deleting = bin.disabled = false;
+  }
+  const shown = files[at]; // (gone on to another meanwhile: it stays)
+  list.splice(list.indexOf(it), 1);
+  told();
+  if (files === list) { // (still shown)
+    if (!list.length) dialog.close();
+    else if (shown === it) show(Math.min(where, list.length - 1));
+    else {
+      at = list.indexOf(shown);
+      place();
+    }
+  }
+  toast(`${it.name}: moved to the trash`, "dark", { label: "Undo", run: async () => {
+    try {
+      await api(`/trash/${entry.id}/restore`, { method: "POST" });
+    } catch (e) {
+      toast(e.message);
+      return;
+    }
+    told();
+    if (files !== list || !dialog.open) return;
+    list.splice(Math.min(where, list.length), 0, it);
+    show(list.indexOf(it));
+  } });
 }
 
 /** Close it, if it's open (its picker closes, say). */
@@ -65,14 +114,19 @@ function say(text) {
   stage.replaceChildren(el);
 }
 
+/** Where the file shown is among them ("3 / 12"), and the arrows to those before and after it. */
+function place() {
+  dialog.querySelector(".viewer-at").textContent = files.length > 1 ? `${at + 1} / ${files.length}` : "";
+  for (const btn of dialog.querySelectorAll("[data-go]")) btn.disabled = !files[at + Number(btn.dataset.go)];
+}
+
 async function show(n) {
   at = n;
   const it = files[at];
   const ask = ++asked;
   stop();
   $("#viewer-name").textContent = it.name;
-  dialog.querySelector(".viewer-at").textContent = files.length > 1 ? `${at + 1} / ${files.length}` : "";
-  for (const btn of dialog.querySelectorAll("[data-go]")) btn.disabled = !files[at + Number(btn.dataset.go)];
+  place();
   stage.innerHTML = '<span class="spinner-border" role="status" aria-label="Loading"></span>';
   tab.hidden = true; // (until it's known to be one the browser shows)
   let type, isPage;
@@ -251,12 +305,18 @@ async function text(src, ask) {
 }
 
 dialog.querySelector(".btn-close").addEventListener("click", () => dialog.close());
+bin.addEventListener("click", remove);
 dialog.addEventListener("click", (ev) => {
   const btn = ev.target.closest("[data-go]");
   if (btn) go(Number(btn.dataset.go));
 });
 dialog.addEventListener("keydown", (ev) => {
   ev.stopPropagation(); // (its keys: not the picker's under it)
+  if (deletes(ev) && changed) {
+    ev.preventDefault();
+    if (!ev.repeat) remove(); // (one a press: held down, it doesn't empty the folder)
+    return;
+  }
   if (ev.altKey || ev.ctrlKey || ev.metaKey || !["ArrowLeft", "ArrowRight"].includes(ev.key)) return;
   ev.preventDefault(); // (not a video's own seeking)
   go(ev.key === "ArrowLeft" ? -1 : 1);
@@ -285,8 +345,9 @@ dialog.addEventListener("close", () => {
   asked++; // (what's on its way is no longer wanted)
   stop();
   stage.replaceChildren();
+  keepToasts(dialog); // (an Undo, still a tap away)
   const [last, done] = [files[at], closed];
   files = [];
-  closed = null;
+  closed = changed = null;
   if (last) done?.(last);
 });
