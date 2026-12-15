@@ -17,23 +17,32 @@ A self-hosted web app for downloading videos, galleries and files. Paste links, 
 - **One place for every download.** Videos and playlists, image galleries, MEGA folders and plain files: dl-ui picks the right tool for each link, and the one you prefer where two would do.
 - **A proxy for each download.** Save your SOCKS and HTTP proxies as profiles, see where each one exits, and pick one per download, or spread links across them all.
 - **Leak-proof.** Downloads reach the internet only through their proxy, enforced by the Linux kernel, not just by settings ([more](#security-and-privacy)).
-- **Choose what to download.** Pick the videos of a playlist, the pictures of a gallery or the files of a MEGA folder, with thumbnails and video previews, even mid-download.
+- **Choose what to download.** Pick the videos of a playlist, the pictures of a gallery or the files of a MEGA folder, with their sizes, thumbnails and video previews (hover over a video, or swipe across it on a phone): before it starts (**Add paused**), or even mid-download. A job can look for new files on its link now and then.
 - **Your downloads, at hand.** Look through the downloads folder from any browser: videos and music play, and pictures, PDFs, pages and text open right there.
 - **Hands-off.** Downloads retry and resume by themselves, survive restarts, and wait when the disk runs low.
 - **Made for phones too.** Add it to your home screen and it opens like an app, in light or dark.
 - **Scriptable.** Everything the page does, a JSON [API](docs/API.md) does too.
 
+<details>
+<summary><b>Screenshots</b></summary>
+
 <p align="center">
-  <img src="docs/screenshots/mobile.png" alt="The queue on a phone, in dark mode" width="290">
+  <img src="docs/screenshots/mobile.png" alt="The queue on a phone, in dark mode" width="139">
   &nbsp;&nbsp;
-  <img src="docs/screenshots/settings.png" alt="Settings: the speed limit and downloads at once, the tool Auto prefers, proxy profiles with a successful test, and API tokens" width="481">
+  <img src="docs/screenshots/files.png" alt="Choosing the videos of a channel, as a list, on a phone" width="150">
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/files-grid.png" alt="Choosing the pictures and videos of a gallery, as a grid" width="251">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/explorer.png" alt="The downloads folder on a phone: a gallery's pictures and a video, with their sizes and dates" width="258">
+  <img src="docs/screenshots/explorer.png" alt="The downloads folder on a phone: a gallery's pictures and a video, with their sizes and dates" width="139">
   &nbsp;&nbsp;
-  <img src="docs/screenshots/viewer.png" alt="One of its pictures, in the viewer" width="258">
+  <img src="docs/screenshots/viewer.png" alt="One of its pictures, in the viewer" width="139">
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/settings.png" alt="Settings: the speed limit and downloads at once, the tool Auto prefers, proxy profiles with a successful test, and API tokens" width="230">
 </p>
+
+</details>
 
 ## Security and privacy
 
@@ -160,16 +169,6 @@ networks:
 ```
 
 </details>
-
-## Choosing files
-
-**Choose files** on a job lists what it would download (a playlist's videos, a gallery's pictures, a MEGA folder's files) with their sizes, thumbnails and short video previews: hover over a video, or swipe across it on a phone. Choose what you want, even while it downloads, or **Add paused** to choose before it starts. Downloaded files play right there, and a job can look for new files on its link now and then.
-
-<p align="center">
-  <img src="docs/screenshots/files-grid.png" alt="Choosing the pictures and videos of a gallery, as a grid" width="496">
-  &nbsp;&nbsp;
-  <img src="docs/screenshots/files.png" alt="Choosing the videos of a channel, as a list, on a phone" width="296">
-</p>
 
 ## Behind a reverse proxy
 

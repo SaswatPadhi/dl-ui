@@ -520,7 +520,7 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
     - Tags, as for the other padhi-homelab images: `testing` for `main` (and `sha-<commit>` on GHCR); `X.Y` for a tag `vX.Y`, which also publishes a GitHub release with the tag's message as its notes, and `latest` (and GitHub's *Latest*) if it's the newest release: tags pushed together build side by side, and an older release pushed again, or with a newer one, mustn't take `latest` by finishing last. Pre-releases (`v1.1-rc1`) get their own tag only.
     - The daily run rebuilds the latest release, only when a downloader version changed; a manual run rebuilds it regardless.
   - **Dependabot:** base images and GitHub Actions daily; Python packages weekly, in one pull request.
-- **Versions:** `pyproject.toml` holds the version, which `dlui.__version__` reads. A release is an annotated tag `vX.Y` on the commit that sets its version, on `main` (2.1's and 2.2's are off it, as they were released once `main` had moved on; 2.6's is on the last of the commits after it, which came before it was tagged).
+- **Versions:** `pyproject.toml` holds the version, which `dlui.__version__` reads. A release is an annotated tag `vX.Y` on the commit that sets its version, on `main` (2.1's and 2.2's are off it, as they were released once `main` had moved on; 2.6's and 2.7's are on the last of the commits after it, which came before they were tagged).
 
 ---
 

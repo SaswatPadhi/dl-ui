@@ -291,26 +291,24 @@ def touch_icon(browser: Browser) -> None:
 
 
 def balance(readme: Path) -> None:
-    """Make the screenshots side by side in the README as tall as each other, as they are now:
-    each pair's widths, keeping their total."""
-    pair = re.compile(
-        r'(<img src="docs/screenshots/([\w-]+\.png)"[^>]*? width=")(\d+)("[^>]*>\s*&nbsp;&nbsp;\s*'
-        r'<img src="docs/screenshots/([\w-]+\.png)"[^>]*? width=")(\d+)(")'
+    """Make the screenshots side by side in the README (a paragraph of them) as tall as each
+    other, as they are now: each row's widths, keeping about their total."""
+    row = re.compile(
+        r'<p align="center">(?:\s*<img src="docs/screenshots/[^>]+>\s*(?:&nbsp;)*)+\s*</p>'
     )
+    shot = re.compile(r'(<img src="docs/screenshots/([\w-]+\.png)"[^>]*? width=")(\d+)(")')
 
     def even(match: re.Match[str]) -> str:
-        a, b = ((lambda w, h: w / h)(*Image.open(OUT / match[n]).size) for n in (2, 5))
-        total = int(match[3]) + int(match[6])
-        near = round(total * a / (a + b))  # (each as tall: width = height * aspect)
-        # Of the whole widths near those, the two most nearly as tall, then the nearest the total.
-        first, second = min(
-            ((w, round(w / a * b)) for w in range(near - 3, near + 4)),
-            key=lambda ws: (round(abs(ws[0] / a - ws[1] / b), 1), abs(sum(ws) - total)),
-        )
-        return f"{match[1]}{first}{match[4]}{second}{match[7]}"
+        shots = shot.findall(match[0])
+        if len(shots) < 2:
+            return match[0]
+        aspects = [(lambda w, h: w / h)(*Image.open(OUT / name).size) for _, name, _, _ in shots]
+        height = sum(int(width) for _, _, width, _ in shots) / sum(aspects)
+        widths = iter(round(height * aspect) for aspect in aspects)  # (each as tall)
+        return shot.sub(lambda m: f"{m[1]}{next(widths)}{m[4]}", match[0])
 
     text = readme.read_text("utf-8")
-    readme.write_text(pair.sub(even, text), "utf-8")
+    readme.write_text(row.sub(even, text), "utf-8")
 
 
 def main() -> None:
