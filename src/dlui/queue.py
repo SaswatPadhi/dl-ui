@@ -221,6 +221,10 @@ class _Active:
     done: set[str] = field(default_factory=set)  # keys of the listed files downloaded
     recorded: set[str] = field(default_factory=set)  # those its tool said so before this run
     pace: tuple[float, float] | None = None  # its speed, steadied (_steady_eta), and when
+    # Of the chosen files it has been on and isn't done with, by their keys: how much it has,
+    # of how much (the one it is on, and one it left for a file asked for first: there, to go
+    # on with)
+    partly: dict[tuple[str, ...], tuple[int, int | None]] = field(default_factory=dict)
 
 
 def _command(argv: list[str]) -> str:
@@ -302,23 +306,29 @@ def _kept(stats: dict[str, Any]) -> dict[str, Any]:
     return {key: stats[key] for key in KEPT_STATS if key in stats}
 
 
-def _overall(job: Job, done: set[str]) -> None:
+def _overall(
+    job: Job, done: set[str], partly: dict[tuple[str, ...], tuple[int, int | None]]
+) -> None:
     """How far a listed job is with all of its chosen files, over all of its runs: those
-    downloaded, and how far it is with the one it is on (unless that one is downloaded).
-    By their sizes when all are known, else by their number."""
+    downloaded, and as far as it got with each one it has been on and isn't done with
+    (``partly``, by the file's keys: its bytes and size, kept up here): the one it is on, and
+    one it left for a file asked for first, whose partial file waits for it. By their sizes
+    when all are known, else by their number."""
     listing, stats = job.listing, job.stats
     if not listing.get("selected"):
         return
-    on = 0 if done.intersection(stats.get("downloading") or ()) else stats.get("file_bytes") or 0
-    have, total = listing.get("done_size", 0) + on, listing.get("size", 0)
+    if keys := tuple(stats.get("downloading") or ()):
+        partly[keys] = stats.get("file_bytes") or 0, stats.get("file_size")
+    begun = [got for of, got in partly.items() if not done.intersection(of)]
+    have = listing.get("done_size", 0) + sum(size for size, _ in begun)
+    total = listing.get("size", 0)
     if listing.get("unsized") == 0 and total:
         job.progress = round(min(100 * have / total, 100), 1)
         speed = stats.get("speed")
         eta = round((total - have) / speed) if speed and total > have else None
         stats.update(bytes_done=have, bytes_total=total, eta=eta)
     else:
-        size = stats.get("file_size")
-        part = min(on / size, 1) if size else 0
+        part = sum(min(got / size, 1) for got, size in begun if size)
         done_part = listing.get("done", 0) + part
         job.progress = round(min(100 * done_part / listing["selected"], 100), 1)
         stats.update(bytes_done=have or None, bytes_total=None, eta=None)
@@ -1624,6 +1634,8 @@ class JobManager:
         if not listed and await self.store.all_chosen(job.id):
             return None
         pending = await self.store.list_items(job.id, pending=True)
+        keys = {item.key for item in pending}  # (a file no longer chosen doesn't count: _overall)
+        active.partly = {of: size for of, size in active.partly.items() if keys.intersection(of)}
         # A file asked for first, once it's among them: asked for as they were read, it waits.
         if first := [i for i in pending if i.idx == active.first]:
             active.first = None
@@ -2617,5 +2629,5 @@ class JobManager:
         job.files = list(state.files) or job.files
         job.file_count = state.file_count or job.file_count
         if job.listing and job.listing["state"] == "ready":
-            _overall(job, active.done)
+            _overall(job, active.done, active.partly)
         _steady_eta(job.stats, active)

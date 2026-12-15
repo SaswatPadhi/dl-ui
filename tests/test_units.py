@@ -1225,20 +1225,30 @@ def test_sizes_of_downloaded_files(tmp_path):
 
 def test_how_far_a_listed_job_is():
     """Over all of its runs: by the sizes of its chosen files when all are known, else by
-    their number; the file it is on counts once, among the downloaded once it's done."""
+    their number; the file it is on counts once, among the downloaded once it's done. One it
+    left for a file asked for first (Download now) still counts, as far as it got: 226 MB of
+    1.5 GB went to 34 MB as another file was asked for."""
     job = Job("j", "https://a.b/g", "auto", "dummy")
     job.listing = {"state": "ready", "selected": 4, "done": 2, "size": 1000, "done_size": 400}
     on = {"downloading": ["c"], "file_bytes": 100, "file_size": 200, "speed": 50}
 
-    def overall(keys: set[str], **listing) -> tuple:
+    def overall(keys: set[str], partly: dict | None = None, **listing) -> tuple:
         job.listing |= listing
         job.stats = dict(on)
-        _overall(job, keys)
+        _overall(job, keys, {} if partly is None else partly)
         return job.progress, job.stats["bytes_done"], job.stats["bytes_total"], job.stats["eta"]
 
     assert overall({"a", "b"}, unsized=0) == (50, 500, 1000, 10)  # 500 more at 50/s
     assert overall({"a", "b", "c"}, done=3, done_size=600) == (60, 600, 1000, 8)
     assert overall({"a", "b"}, done=2, done_size=400, unsized=1) == (62.5, 500, None, None)
+    partly: dict = {}
+    assert overall({"a", "b"}, partly, unsized=0)[1] == 500  # on c: 100
+    on.update(downloading=["d"], file_bytes=20)  # d asked for first: c waits, with its 100
+    assert overall({"a", "b"}, partly)[:2] == (52, 520)
+    assert overall({"a", "b"}, partly, unsized=1)[:2] == (65, 520)  # (half of c, a tenth of d)
+    on.update(downloading=["c"], file_bytes=150)  # back on c, d downloaded meanwhile
+    assert overall({"a", "b", "d"}, partly, done=3, done_size=500, unsized=0)[:2] == (65, 650)
+    assert overall({"a", "b", "c", "d"}, partly, done=4, done_size=1000)[:2] == (100, 1000)
 
 
 def runner(outputs: dict[str, object]):
