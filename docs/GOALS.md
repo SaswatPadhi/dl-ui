@@ -314,6 +314,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 
 ### M33 · The trash (2.9)
 - [ ] A trash in the downloads (`.trash`, hidden): files and folders of finished downloads moved there from the viewer (🗑, Delete), the file picker and the downloads folder, Undo putting them back; a Trash view to put back or delete for good; emptied after 30 days
+- [x] Toasts above a dialog's buttons on a phone, as they were meant to be (Bootstrap's `!important` kept them at the bottom, over Save)
 
 ## Ideas
 

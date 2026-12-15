@@ -48,13 +48,18 @@ export async function api(path, { method = "GET", body, withHeaders = false } = 
 }
 
 /** Toasts above an open dialog's buttons (its footer), not over them: where they'd meet, in the
- * bottom right corner (a phone's dialog fills the screen). */
+ * bottom right corner (a phone's dialog fills the screen); again as a footer's height changes. (Over
+ * Bootstrap's bottom-0, which is !important, as only an !important style is.) */
 function placeToasts() {
   const at = [...document.querySelectorAll(".modal.show .modal-footer")].at(-1)?.getBoundingClientRect();
   const meet = at && at.top > 0 && at.top < innerHeight && at.right > innerWidth - 400;
-  document.getElementById("toasts").style.bottom = meet ? `${innerHeight - at.top}px` : "";
+  const box = document.getElementById("toasts");
+  if (meet) box.style.setProperty("bottom", `${innerHeight - at.top}px`, "important");
+  else box.style.removeProperty("bottom");
 }
 for (const type of ["shown.bs.modal", "hidden.bs.modal"]) document.addEventListener(type, placeToasts);
+const footers = new ResizeObserver(() => placeToasts());
+for (const footer of document.querySelectorAll(".modal .modal-footer")) footers.observe(footer);
 
 export function toast(message, kind = "danger") {
   placeToasts();
