@@ -249,7 +249,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Downloaded files are served to play as they are (pictures, videos and music), in parts (seeking), from the download folder only, sandboxed
 - [x] A downloaded file, tapped in the file picker (or Enter), plays over it as the browser does it: a video or music in its own player, a picture as big as fits; the others downloaded, as shown, come with ←/→, a swipe or the arrows at its sides; ✕, Esc and back close it
 
-### M27 · Rough edges (after 2.0)
+### M27 · Rough edges (2.1)
 - [x] The player keeps a video's controls on screen, on a phone held sideways too
 - [x] **Retry** is on failed and cancelled jobs, and on completed ones only if their site lacked some files (to try them again)
 - [x] A card's stats are the same parts, in the same order and words, whatever its state: what it's doing or waiting for, its files (*184 / 615 files*; *13+ files* while there may be more than are known), how far, how big (*300 MB / 1.2 GB*; *+* while there's more than is known), speed and ETA
@@ -263,16 +263,15 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] A yt-dlp playlist's job keeps its own title (its channel's, if it has none), never the video it's on's; its card no longer names that video (*2 / 10 files*)
 - [x] Videos listed by their links alone named by their links' ends till their titles are found, with their sizes or from their files; never by whole links
 - [x] The file picker's header on one line, a long title cut short beside its buttons
-- [x] The proxy picker a menu of the profiles' chips, as they're shown everywhere else, not a list of names
 
-### M28 · MEGA (after 2.0)
+### M28 · MEGA (2.2)
 - [x] megatools, built in the image from its source, checked against its hash and its author's signature; MEGA's file and folder links (all the forms it takes) go to it, named *Mega*
 - [x] A folder's files listed at once, with their sizes (about, as MEGA's apps show them), chosen and downloaded into its folders; two of the same name kept apart, each on its own item
 - [x] A stopped file carries on; files there already aren't downloaded again; files a folder no longer has, or that MEGA took down, are unavailable; a link that's gone fails at once
 - [x] MEGA's transfer quota on the card while megatools waits to try again
 - [x] Through the job's profile whatever megatools' config file says, never asking for a password; tested with the real megatools against a stand-in for MEGA, which encrypts as MEGA does
 
-### M29 · The killswitch (after 2.0)
+### M29 · The killswitch (2.5)
 - [x] The tools get only what they need of dl-ui's environment (not its password), and dl-ui's memory is its own (not dumpable)
 - [x] `socks5://` profiles turned down (the tools looked up names around the proxy); saved ones become `socks5h://`
 - [x] Every process dl-ui starts runs in a jail the kernel keeps: connections to its job's proxy alone, made by dl-ui's broker (nothing a tool does with the address after can change where it goes), no UDP, raw or other sockets, no DNS of its own; only its own files; no reaching dl-ui. A download that goes around its proxy fails for good, saying so
@@ -280,6 +279,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Proxy credentials off the tools' command lines, which every process in the container can read: in config files in memory alone, which no other jail can read
 - [x] Pictures decoded, and FFmpeg run, in the jail: nothing from the web decoded in dl-ui
 - [x] Direct's chip red, a color no profile can have: no proxy, your own address
+- [x] The proxy picker a menu of the profiles' chips, as they're shown everywhere else, not a list of names
 - [x] The whole suite run in the image too, as it's published (CI, before publishing it), and on arm64
 - [x] The README for everyone: what dl-ui is, its highlights, its security and privacy, setting it up; the details in the plan
 
@@ -388,3 +388,4 @@ Nothing here is committed to yet.
 - **2026-12-14 · Videos without titles.** Some sites' playlists, and feeds without titles, list videos by their links alone: they were named by their whole links, and a playlist without a title took the title of each video as it came to it. Such a video is named by what follows its link's last `/` now, till its title is found with its size, or from its file once downloaded; listed again, it keeps the title found. A job of a playlist keeps its own title, else its channel's, else none; the video it's on is the running tasks window's to say, no longer the card's.
 - **2026-12-14 · megatools for MEGA.** MEGA's files are encrypted, with their keys in their links: none of the tools could get them. megatools can, and it's built in the image from its source rather than taken prebuilt, as the owner asked: its release's tarball, checked against its SHA-256 and its author's signature (by the key of a pinned fingerprint), then compiled; CI builds it the same way, to run its tests. It chooses a folder's files only by numbers typed at its prompt, in a tree it prints first, and says which file it's on by local path alone, which can't tell two files of the same name apart (it numbers them by age, which nothing lists). So a driver of dl-ui's runs it: it lists the folder with each file's handle, checks the tree is of the same files (the folder may change in between), answers with the chosen ones' numbers, and follows its output, in which each file's lines come in a known order (the tree's, but same-named files the other way round, as megatools sorts them), its errors in the same pipe. Files are keyed by their handles, which survive a rename, and recorded with where megatools saved them. Sizes are MEGA's apps' (*48.8 KiB*): megatools prints none exactly.
 - **2026-12-14 · A killswitch the kernel keeps.** The tools kept to their profile by their flags and environment, as the leak tests showed for what they tried: nothing kept a tool from going around its proxy, by a bug, a new version, a child process or a site's odd path. The owner asked for more than that, with no switches and secure by default: every process dl-ui starts runs in a jail of the kernel's (Landlock for its files and for reaching other processes, seccomp for its sockets), on Linux 6.0 or later, which dl-ui checks as it starts, refusing to start without it. Its connections are made by dl-ui itself (seccomp's user notification, then `SECCOMP_IOCTL_NOTIF_ADDFD`): letting the kernel go on with the tool's own call after checking its address left a race (another thread swapping the address in between, which malicious code could win), and taking the tool's socket to connect it (`pidfd_getfd`) needs `CAP_SYS_PTRACE` under Docker's defaults. The tools set almost nothing on their sockets before connecting (`TCP_NODELAY`, keepalive), which the broker sets itself. Landlock rather than a separate user for the tools: no privileged helper, the downloads stay the user's, and each job is jailed apart, not all of them as one user. `socks5://` went with it: its lookups are the DNS leak the jail refuses.
+- **2026-12-14 · Three releases at once.** What came since 2.0 is released as it was done, each up to where it ends: the rough edges as 2.1 (up to `c3ec080`), MEGA as 2.2 (up to `da86f3b`), the killswitch as 2.5. `main` had moved past the first two, so their versions' commits, and their tags, are on commits of their own off it. Tags pushed together build side by side, and the last to finish took `latest`: pushed again together, v1.6, v1.7 and v2.0 had left it on 1.6. `latest`, and GitHub's *Latest*, are the newest release's alone now; 2.1's and 2.2's runs, from before that, still take them, so 2.5 is pushed once theirs are done.
