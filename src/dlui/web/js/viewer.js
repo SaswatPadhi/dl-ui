@@ -4,13 +4,14 @@
 // before and after it, as shown there, come with ←/→, a swipe sideways, or the arrows at its sides
 // (where there's a mouse). ✕, Esc and back close it, to where it was opened. What each file is, its
 // server says (a HEAD request): one that's none of these says so, as does one this browser can't
-// play or show.
+// play or show. ↗ opens one it can show in a tab of its own (to zoom into a picture, say).
 
 import { opened } from "./back.js";
 import { $, api, bytes } from "./util.js";
 
 const dialog = $("#viewer");
 const stage = dialog.querySelector(".viewer-stage");
+const tab = dialog.querySelector(".viewer-open"); // ↗
 const CANT = "This file can't be shown here.";
 const TEXT_MAX = 1 << 20; // of a text file: its first MiB
 let files = []; // the files to go through, as shown: {name, src (its address in the API), picture}
@@ -68,6 +69,7 @@ async function show(n) {
   dialog.querySelector(".viewer-at").textContent = files.length > 1 ? `${at + 1} / ${files.length}` : "";
   for (const btn of dialog.querySelectorAll("[data-go]")) btn.disabled = !files[at + Number(btn.dataset.go)];
   stage.innerHTML = '<span class="spinner-border" role="status" aria-label="Loading"></span>';
+  tab.hidden = true; // (until it's known to be one the browser shows)
   let type;
   try {
     const { headers } = await api(it.src, { method: "HEAD", withHeaders: true });
@@ -78,6 +80,8 @@ async function show(n) {
   }
   if (ask !== asked || !dialog.open) return; // (moved on, or closed, meanwhile)
   const src = `api${it.src}`;
+  tab.href = src;
+  tab.hidden = false;
   const kind = type.split("/")[0];
   if (type === "application/pdf") return pdf(src, it.name);
   if (type === "text/html") return frame(src, it.name, true);
@@ -121,10 +125,10 @@ async function show(n) {
 }
 
 /** A PDF, in the browser's own viewer, where it has one that shows PDFs in a page: Chrome on Android
- * shows one only as a tab of its own (and might save it to the device), as nothing here opens. */
+ * shows one only as a tab of its own (↗; in a page, it might save it to the device). */
 function pdf(src, name) {
   if (navigator.pdfViewerEnabled && !/Android/i.test(navigator.userAgent)) return frame(src, name, false);
-  say("This browser can't show a PDF here.");
+  say("This browser shows a PDF in a tab of its own: ↗, above.");
 }
 
 /** A PDF or a page, as it looks: a page's scripts off (sandboxed, as it's served too), and on white,

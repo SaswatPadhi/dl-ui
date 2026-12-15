@@ -237,6 +237,8 @@ dialog.viewer::backdrop { background: #000; }
 .viewer-bar { display: flex; align-items: center; gap: .75rem; padding: .5rem .75rem; font-size: .875rem; }
 .viewer-at { flex-shrink: 0; color: rgba(255, 255, 255, .6); font-variant-numeric: tabular-nums; }
 .viewer-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.viewer-open { flex-shrink: 0; padding: .25rem; line-height: 1; color: rgba(255, 255, 255, .75); }
+.viewer-open:hover, .viewer-open:focus-visible { color: #fff; }
 /* One cell, as big as the screen leaves it: a video (its controls at its foot) or a picture fits in it
    whatever its own size. (Sized by them, a 1080p video's row grew past the screen, its controls
    with it.) */
