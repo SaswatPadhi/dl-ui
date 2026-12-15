@@ -6,6 +6,7 @@ Everything the web UI does goes through a JSON API under `/api`, which scripts a
 - [Adding downloads](#adding-downloads)
 - [Jobs](#jobs)
 - [Choosing files](#choosing-files)
+- [The download folder](#the-download-folder)
 - [Queue and settings](#queue-and-settings)
 - [Proxy profiles](#proxy-profiles)
 - [Server log and running tasks](#server-log-and-running-tasks)
@@ -110,9 +111,16 @@ A job:
 | `GET /api/jobs/{id}/items` | its files: `idx`, `key`, `name`, `size`, `duration`, `date`, `selected`, `done`, `gone` (why), `new`; `thumb` and `preview` (null: no picture, no clips), `pictured` (its picture there already: a downloaded file's is made from it) and `clips` (those cut already). With `?check=true`, files downloaded but no longer on disk (deleted, or moved) aren't `done` first, nor `selected`, to be chosen again |
 | `PUT /api/jobs/{id}/items` | `{"selected": [0, 2, 5]}`: which to download, by `idx` (a finished job re-opens if that adds files). While its files are being listed, of those found so far; add `"seen": 6`, how many files the choice was made from, and those found after them are chosen if all of those are (as files found later will be) |
 | `POST /api/jobs/{id}/items/{idx}/now` | a running job downloads this file next |
-| `GET /api/jobs/{id}/items/{idx}/thumb` | its picture (WebP) |
+| `GET /api/jobs/{id}/items/{idx}/thumb` | its picture (WebP). One that's the file itself (gallery-dl's, where it knows no smaller one) is its download: fetched only for a chosen file (an unchosen one's `thumb` is null), not while Pause All holds downloads, and kept as the file, downloaded |
 | `GET /api/jobs/{id}/items/{idx}/preview/{n}` | its video's clip `n` (0 to 4, MP4); `404`: no such clip, `503`: not just now |
-| `GET /api/jobs/{id}/items/{idx}/file` | a downloaded file, to play or view, as it is: a picture, a video or music, with its `Content-Type` (`HEAD` asks that alone), in parts as asked for (`Range`: seeking); opened by itself, a page of no site's (`Content-Security-Policy: sandbox`). `415`: another kind of file; `404`: not downloaded, or no longer on disk |
+| `GET /api/jobs/{id}/items/{idx}/file` | a downloaded file, to play or view, as it is: a picture, a video or music, a PDF, a page or text (by its extension, or by its start reading as text: `text/plain; charset=utf-8`, else `windows-1252`), with its `Content-Type` (`HEAD` asks that alone), in parts as asked for (`Range`: seeking); 415 for files browsers don't show. Opened by itself, a page of no site's (`Content-Security-Policy: sandbox`; a PDF's, without `sandbox`, which Safari won't show) |
+
+## The download folder
+
+| Endpoint | What it does |
+|---|---|
+| `GET /api/files?path=site/gallery` | a folder of the download folder (its top without `path`): `{"path", "entries"}`, its folders, then its files, by name. Each has its `name` and when it was `modified`; a folder, `"folder": true`; a file, its `size` and `kind`, what it is by its name (`image`, `video`, `audio`, `pdf`, `page`, `text`; null: something else, maybe text). Nothing hidden is listed or reached (a name starting with `.`, `.dl-ui` among them), nor anything out of the download folder (`..`, a link out): `404` |
+| `GET /api/files/site/gallery/1.jpg` | a file of the download folder, as `/api/jobs/{id}/items/{idx}/file` serves a job's (`HEAD` too; `Cache-Control: no-cache`: as it is now) |
 
 ## Queue and settings
 

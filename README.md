@@ -18,14 +18,15 @@ A self-hosted web app for downloading videos, galleries and files. Paste links, 
 - **A proxy for each download.** Save your SOCKS and HTTP proxies as profiles, see where each one exits, and pick one per download, or spread links across them all.
 - **Leak-proof.** Downloads reach the internet only through their proxy, enforced by the Linux kernel, not just by settings ([more](#security-and-privacy)).
 - **Choose what to download.** Pick the videos of a playlist, the pictures of a gallery or the files of a MEGA folder, with thumbnails and video previews, even mid-download.
+- **Your downloads, at hand.** Look through the downloads folder from any browser: videos and music play, and pictures, PDFs, pages and text open right there.
 - **Hands-off.** Downloads retry and resume by themselves, survive restarts, and wait when the disk runs low.
 - **Made for phones too.** Add it to your home screen and it opens like an app, in light or dark.
 - **Scriptable.** Everything the page does, a JSON [API](docs/API.md) does too.
 
 <p align="center">
-  <img src="docs/screenshots/mobile.png" alt="The queue on a phone, in dark mode" width="258">
+  <img src="docs/screenshots/mobile.png" alt="The queue on a phone, in dark mode" width="268">
   &nbsp;&nbsp;
-  <img src="docs/screenshots/settings.png" alt="Settings: the server log and running tasks, proxy profiles with a successful test, and API tokens" width="523">
+  <img src="docs/screenshots/settings.png" alt="Settings: the speed limit and downloads at once, the server log and running tasks, proxy profiles with a successful test, and API tokens" width="500">
 </p>
 
 ## Security and privacy
@@ -81,7 +82,7 @@ It needs Linux 6.0 or later with Landlock, which most distributions turn on (Deb
 | `UMASK` | `022` | Permissions of new files. |
 | `TZ` | `UTC` | Time zone. |
 
-How many downloads run at once, and how fast, is set at the top of the page.
+How many downloads run at once, and how fast, is set at the top of **Settings**.
 
 **Folders.** Mount both: without a folder of yours, Docker keeps them in a hidden volume that's easily lost (dl-ui warns about it).
 - `/downloads` holds your downloads in one tree: yt-dlp's by site and uploader, gallery-dl's by site, curl's by host, megatools' under `mega/`; and in a hidden `.dl-ui` folder, the thumbnails and previews of listed files.
