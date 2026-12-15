@@ -180,6 +180,12 @@ jobs:
           from servers import Socks5Proxy
           with Socks5Proxy("smoke", "s3cret", port=1080, ports={80: 8080}):
               time.sleep(3600)'
+          listening='import socket; socket.create_connection(("127.0.0.1", 1080), 1).close()'
+          for _ in $(seq 1 30); do
+            docker exec dlui python3 -c "$listening" 2>/dev/null && break
+            sleep 1
+          done
+          docker exec dlui python3 -c "$listening" || fail "the test proxy did not start"
           proxy=$(curl -fsS -b "$jar" -H 'Content-Type: application/json' \
             -d '{"name":"Smoke","url":"socks5h://smoke:s3cret@127.0.0.1:1080"}' \
             "$base/api/proxies" | jq -r .id) || fail "couldn't add a proxy profile"
@@ -194,7 +200,7 @@ jobs:
               [ "$status" = failed ] && fail "$download through the proxy failed: $(curl -fsS -b "$jar" "$base/api/jobs/$job" | jq -r .error)"
               sleep 1
             done
-            [ "$status" = completed ] || fail "$download through the proxy did not finish (status: $status)"
+            [ "$status" = completed ] || fail "$download through the proxy did not finish (status: $status; $(curl -fsS -b "$jar" "$base/api/jobs/$job" | jq -r .error))"
           done
           ! docker logs dlui 2>&1 | grep -F "killswitch" || fail "the killswitch refused a connection"
           echo "Smoke test passed"
