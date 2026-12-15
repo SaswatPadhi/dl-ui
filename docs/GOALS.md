@@ -249,7 +249,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Downloaded files are served to play as they are (pictures, videos and music), in parts (seeking), from the download folder only, sandboxed
 - [x] A downloaded file, tapped in the file picker (or Enter), plays over it as the browser does it: a video or music in its own player, a picture as big as fits; the others downloaded, as shown, come with ←/→, a swipe or the arrows at its sides; ✕, Esc and back close it
 
-### M27 · Rough edges (after 2.0)
+### M27 · Rough edges (2.1)
 - [x] The player keeps a video's controls on screen, on a phone held sideways too
 - [x] **Retry** is on failed and cancelled jobs, and on completed ones only if their site lacked some files (to try them again)
 - [x] A card's stats are the same parts, in the same order and words, whatever its state: what it's doing or waiting for, its files (*184 / 615 files*; *13+ files* while there may be more than are known), how far, how big (*300 MB / 1.2 GB*; *+* while there's more than is known), speed and ETA
@@ -264,7 +264,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Videos listed by their links alone named by their links' ends till their titles are found, with their sizes or from their files; never by whole links
 - [x] The file picker's header on one line, a long title cut short beside its buttons
 
-### M28 · MEGA (after 2.0)
+### M28 · MEGA (2.2)
 - [x] megatools, built in the image from its source, checked against its hash and its author's signature; MEGA's file and folder links (all the forms it takes) go to it, named *Mega*
 - [x] A folder's files listed at once, with their sizes (about, as MEGA's apps show them), chosen and downloaded into its folders; two of the same name kept apart, each on its own item
 - [x] A stopped file carries on; files there already aren't downloaded again; files a folder no longer has, or that MEGA took down, are unavailable; a link that's gone fails at once
