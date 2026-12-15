@@ -193,6 +193,10 @@ class Downloader:
         """How well this tool fits ``url``: 0 = can't, higher = better (Auto)."""
         return 0
 
+    def environment(self, ctx: RunContext) -> dict[str, str]:
+        """What the tool's runs get in their environment, besides what every tool gets."""
+        return {}
+
     def build_command(self, url: str, options: dict[str, Any], ctx: RunContext) -> list[str]:
         """argv for one attempt. Always a list (no shell)."""
         raise NotImplementedError

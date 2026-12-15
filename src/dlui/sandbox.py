@@ -138,6 +138,9 @@ def tools_jail(ctx: RunContext, what: str, **kwargs) -> Jail:
         "megatools": ("megatools",),
     }
     read = [ctx.config_dir / name for name in config.get(ctx.tool, ())]
+    # Their plugins, which may be links to folders elsewhere (see the tools' _shared)
+    plugins = [name for name in config.get(ctx.tool, ()) if name in ("yt-dlp", "gallery-dl")]
+    read += [ctx.config_dir / name / "plugins" for name in plugins]
     write = [ctx.download_dir, ctx.job_dir, ctx.config_dir / "archive", _deno_dir()]
     if ctx.cache_dir:
         write.append(ctx.cache_dir)

@@ -123,12 +123,23 @@ class GalleryDl(Downloader):
     def score(self, url: str) -> int:
         return 80 if gallerydl_category(url) else 0
 
+    def environment(self, ctx: RunContext) -> dict[str, str]:
+        """yt-dlp's plugins for the yt-dlp that gallery-dl runs itself (it hands it videos), as
+        yt-dlp's own runs have them: its default folder, ``$XDG_CONFIG_HOME/yt-dlp/plugins``."""
+        if (ctx.config_dir / "yt-dlp" / "plugins").is_dir():
+            return {"XDG_CONFIG_HOME": str(ctx.config_dir)}
+        return {}
+
     def _shared(self, options: dict[str, Any], ctx: RunContext) -> list[str]:
         """Options for both listing and downloading."""
         argv = [find_binary(self.binary), "--config-ignore"]
         user_config = ctx.config_dir / "gallery-dl" / "config.json"
         if user_config.is_file():
             argv += ["-c", str(user_config)]
+        # The user's extractors (each *.py there), tried before gallery-dl's own
+        plugins = ctx.config_dir / "gallery-dl" / "plugins"
+        if plugins.is_dir():
+            argv += ["-X", str(plugins)]
         # gallery-dl keeps its own folder layout under /downloads
         argv += ["--no-colors", "-d", str(ctx.download_dir)]
         # gallery-dl's defaults, which the keys and the listing rely on
@@ -144,12 +155,15 @@ class GalleryDl(Downloader):
         # The profile's proxy (null: Direct), in a config file of its own (a command line
         # is anyone's to read), after the user's: its top-level key beats any extractor's.
         # Some sites' videos go to yt-dlp, which gallery-dl gives its proxy; its geo checks
-        # and its FFmpeg keep to it too, whatever the config file says.
+        # and its FFmpeg keep to it too, whatever the config file says, and it presents
+        # itself as the job's browser (gallery-dl gives it cookies alone).
         proxy = ctx.proxy.url if ctx.proxy else None
         raw = {"geo_verification_proxy": proxy or ""}
         settings = {"proxy": proxy, "downloader": {"ytdl": {"raw-options": raw}}}
         argv += ["-c", Secret("proxy.json", json.dumps(settings))]
         ytdl = {}
+        if ctx.user_agent:
+            ytdl["http_headers"] = json.dumps({"User-Agent": ctx.user_agent})
         if ctx.ffmpeg:
             ytdl["ffmpeg_location"] = str(ctx.ffmpeg)
         if ctx.proxy and not ctx.proxy.ffmpeg_can_use:

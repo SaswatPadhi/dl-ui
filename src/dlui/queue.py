@@ -1396,16 +1396,18 @@ class JobManager:
             files=list(job.files),
         )
 
-    @staticmethod
-    def _env(ctx: RunContext) -> dict[str, str]:
+    def _env(self, ctx: RunContext) -> dict[str, str]:
         """The tools' environment: their proxy in every proxy variable, for whatever falls
-        back to them (none for Direct), and dl-ui's FFmpeg first."""
+        back to them (none for Direct), dl-ui's FFmpeg first, and what the tool's own runs
+        get (``Downloader.environment``)."""
         proxied = ctx.proxy and ctx.proxy.id != DIRECT_ID
         env = scrubbed_env(dict(os.environ), ctx.proxy.url if proxied else None)
         if ctx.ffmpeg:
             env["PATH"] = f"{ctx.ffmpeg}{os.pathsep}{env.get('PATH', '')}"
         (tmp := ctx.job_dir / "tmp").mkdir(exist_ok=True)
         env["TMPDIR"] = str(tmp)  # its own: the only one its jail writes to
+        if ctx.tool in self.registry:
+            env.update(self.registry.get(ctx.tool).environment(ctx))
         return env
 
     async def _run(self, job: Job) -> None:

@@ -92,7 +92,7 @@ How many downloads run at once, and how fast, is set at the top of **Settings**.
 
 **Folders.** Mount both: without a folder of yours, Docker keeps them in a hidden volume that's easily lost (dl-ui warns about it).
 - `/downloads` holds your downloads in one tree: yt-dlp's by site and uploader, gallery-dl's by site, curl's by host, megatools' under `mega/`; and in a hidden `.dl-ui` folder, the thumbnails and previews of listed files.
-- `/config` holds dl-ui's database, logs and caches. Add `cookies/*.txt` there to pick cookies per download, and `yt-dlp/config`, `gallery-dl/config.json`, `curl/curlrc` or `megatools/megarc` for tool options that the page doesn't have.
+- `/config` holds dl-ui's database, logs and caches. Add `cookies/*.txt` there to pick cookies per download, and `yt-dlp/config`, `gallery-dl/config.json`, `curl/curlrc` or `megatools/megarc` for tool options that the page doesn't have. Plugins go in `yt-dlp/plugins` (yt-dlp's layout: `<package>/yt_dlp_plugins/extractor/*.py`) and `gallery-dl/plugins` (`*.py`); gallery-dl's yt-dlp, for the videos it hands it, loads yt-dlp's too.
 
 ## Proxy profiles
 

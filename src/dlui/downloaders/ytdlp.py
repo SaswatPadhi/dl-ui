@@ -213,6 +213,11 @@ class YtDlp(Downloader):
     def _shared(self, options: dict[str, Any], ctx: RunContext, quality: bool = True) -> list[str]:
         """Options for listing, downloading and previews (which choose a format of their own)."""
         argv = [find_binary(self.binary), "--ignore-config"]
+        # The user's plugins (yt-dlp's layout: <folder>/yt_dlp_plugins/extractor/…), beside
+        # those of its default folders. A folder that isn't there is an error to yt-dlp.
+        plugins = ctx.config_dir / "yt-dlp" / "plugins"
+        if plugins.is_dir():
+            argv += ["--plugin-dirs", str(plugins)]
         # The profile's proxy ("": Direct), in a config file of its own (a command line is
         # anyone's to read). yt-dlp takes its config files' options last to first, then
         # the command line's: listed first, it beats the user's config file. Some sites

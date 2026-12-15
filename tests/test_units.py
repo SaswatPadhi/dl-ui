@@ -110,6 +110,14 @@ def gallerydl_proxy(argv: list[str]) -> Any:
     return json.loads(secret(argv, "-c"))["proxy"]
 
 
+def ytdl_option(argv: list[str], key: str) -> Any:
+    """An option gallery-dl gives the yt-dlp it hands videos to, on its command line."""
+    prefix = f"downloader.ytdl.raw-options.{key}="
+    found = [v.removeprefix(prefix) for v in values(argv, "-o") if v.startswith(prefix)]
+    assert len(found) <= 1, found
+    return json.loads(found[0]) if found else None
+
+
 # --- options ----------------------------------------------------------------
 
 
@@ -814,11 +822,58 @@ def test_tools_present_the_chosen_browser(tmp_path):
     assert flag(argv, "--add-headers") == f"User-Agent:{c.user_agent}"
     argv = GDL.build_command("https://x.com/u", validate_options(GDL.options, {}), c)
     assert flag(argv, "--user-agent") == c.user_agent
+    # and the yt-dlp it hands videos to, as it does its proxy and cookies
+    assert ytdl_option(argv, "http_headers") == {"User-Agent": c.user_agent}
     argv = CURL.build_command("https://ex.com/a.zip", validate_options(CURL.options, {}), c)
     assert flag(argv, "--user-agent") == c.user_agent
     custom = validate_options(CURL.options, {"user_agent": "Mine/1.0"})  # more specific
     assert flag(CURL.build_command("https://ex.com/a.zip", custom, c), "--user-agent") == "Mine/1.0"
     assert user_agent("") is None and user_agent("netscape") is None  # the tools' own
+    c.user_agent = None
+    argv = GDL.build_command("https://x.com/u", validate_options(GDL.options, {}), c)
+    assert "--user-agent" not in argv and ytdl_option(argv, "http_headers") is None
+
+
+def test_tools_load_the_users_plugins(tmp_path):
+    """yt-dlp's from /config/yt-dlp/plugins (its layout: <folder>/yt_dlp_plugins/extractor/),
+    gallery-dl's from /config/gallery-dl/plugins (each *.py), once those folders are there: a
+    folder that isn't, yt-dlp takes for an error. gallery-dl's yt-dlp loads yt-dlp's too, from
+    its default folder there."""
+    c = ctx(tmp_path)
+    url, gallery = "https://vimeo.com/1", "https://x.com/u"
+
+    def ytdlp_runs() -> list[list[str]]:
+        opts = validate_options(YT.options, {})
+        return [YT.build_command(url, opts, c), YT._shared(opts, c), YT._shared(opts, c, False)]
+
+    def gallerydl_runs() -> list[list[str]]:
+        return [
+            GDL.build_command(gallery, validate_options(GDL.options, {}), c),
+            GDL._shared(validate_options(GDL.options, {}), c),
+        ]
+
+    assert not any("--plugin-dirs" in argv for argv in ytdlp_runs())
+    assert not any("-X" in argv for argv in gallerydl_runs()) and GDL.environment(c) == {}
+    (c.config_dir / "yt-dlp" / "plugins").mkdir(parents=True)
+    plugins = str(c.config_dir / "yt-dlp" / "plugins")
+    assert all(values(argv, "--plugin-dirs") == [plugins] for argv in ytdlp_runs())
+    assert GDL.environment(c) == {"XDG_CONFIG_HOME": str(c.config_dir)}  # (its yt-dlp's)
+    assert YT.environment(c) == {} and CURL.environment(c) == {}
+    assert not any("-X" in argv for argv in gallerydl_runs())
+    (c.config_dir / "gallery-dl" / "plugins").mkdir(parents=True)
+    extractors = str(c.config_dir / "gallery-dl" / "plugins")
+    assert all(values(argv, "-X") == [extractors] for argv in gallerydl_runs())
+    # Their jails read them, wherever they link to
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (c.config_dir / "gallery-dl" / "plugins").rmdir()
+    (c.config_dir / "gallery-dl" / "plugins").symlink_to(elsewhere)
+    for tool, folders in (("ytdlp", ["yt-dlp"]), ("gallerydl", ["gallery-dl", "yt-dlp"])):
+        c.tool = tool
+        read = sandbox.tools_jail(c, "a test").read
+        assert all(c.config_dir / name / "plugins" in read for name in folders)
+    c.tool = "curl"
+    assert not [p for p in sandbox.tools_jail(c, "a test").read if p.name == "plugins"]
 
 
 def test_speed_limits_read_as_the_tools_do():

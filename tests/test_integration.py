@@ -26,6 +26,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from dlui import previews, proxies
+from dlui.agents import user_agent
 from dlui.app import create_app
 from dlui.downloaders import RunContext
 from tests.conftest import wait_job, wait_listed
@@ -455,6 +456,80 @@ def test_choose_episodes_of_a_feed(client, settings, file_server):
     assert (done["title"], done["stats"]["current"]) == ("Test feed", "Episode 3")
     saved = sorted(p.name for p in settings.download_dir.rglob("*.mp4"))
     assert saved == ["Episode 1 [ep1].mp4", "Episode 3 [ep3].mp4"]
+
+
+# A site only a plugin of each tool knows: yt-dlp's, a video (the file server's file)...
+YTDLP_PLUGIN = """
+from yt_dlp.extractor.common import InfoExtractor
+
+
+class PluggedVideoIE(InfoExtractor):
+    _VALID_URL = r"(?P<root>https?://[^/]+)/plugged-video/(?P<id>\\w+)"
+
+    def _real_extract(self, url):
+        root, video_id = self._match_valid_url(url).group("root", "id")
+        url = f"{root}/files/{video_id}.mp4?size=6000"
+        return {"id": video_id, "title": "Plugged in", "url": url, "ext": "mp4"}
+"""
+# ... and gallery-dl's, a gallery of a picture, and a video of that site, which it hands yt-dlp
+GALLERYDL_PLUGIN = """
+from gallery_dl.extractor.common import Extractor, Message
+
+
+class PluggedGalleryExtractor(Extractor):
+    category = "plugged"
+    subcategory = "gallery"
+    pattern = r"(https?://[^/]+)/plugged-gallery/(\\w+)"
+    directory_fmt = ("{category}",)
+    filename_fmt = "{name}.{extension}"
+    archive_fmt = "{name}"
+
+    def items(self):
+        root, name = self.groups
+        yield Message.Directory, "", {"name": name}
+        yield Message.Url, f"{root}/files/{name}.jpg?size=3000", {"name": name, "extension": "jpg"}
+        video = f"ytdl:{root}/plugged-video/{name}v"
+        yield Message.Url, video, {"name": f"{name}v", "extension": "mp4"}
+"""
+
+
+def test_the_users_plugins(client, settings, file_server):
+    """yt-dlp's plugins in /config/yt-dlp/plugins, gallery-dl's in /config/gallery-dl/plugins,
+    each tool in its jail: a site only a plugin knows, downloaded by its tool. gallery-dl hands
+    yt-dlp the gallery's video, which yt-dlp gets with its plugins too, as the job's browser
+    (as gallery-dl gets the picture)."""
+    found = settings.config_dir / "yt-dlp" / "plugins" / "mine" / "yt_dlp_plugins" / "extractor"
+    found.mkdir(parents=True)
+    (found / "plugged_video.py").write_text(YTDLP_PLUGIN)
+    (settings.config_dir / "gallery-dl" / "plugins").mkdir(parents=True)
+    (settings.config_dir / "gallery-dl" / "plugins" / "plugged_gallery.py").write_text(
+        GALLERYDL_PLUGIN
+    )
+
+    job = queue(client, file_server.url("/plugged-video/solo"), "ytdlp")
+    done = wait_job(client, job["id"], timeout=60)
+    assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
+    saved = settings.download_dir / done["files"][0]
+    assert saved.name == "Plugged in [solo].mp4" and saved.read_bytes() == make_payload(
+        "solo.mp4", 6000
+    )
+
+    job = queue(
+        client, file_server.url("/plugged-gallery/pics"), "gallerydl", agent="firefox-linux"
+    )
+    done = wait_job(client, job["id"], timeout=90)
+    log = client.get(f"/api/jobs/{job['id']}/log").text
+    assert done["status"] == "completed", log
+    assert sorted(done["files"]) == ["plugged/pics.jpg", "plugged/picsv.mp4"], log
+    for name, size in (("pics.jpg", 3000), ("picsv.mp4", 6000)):
+        assert (settings.download_dir / "plugged" / name).read_bytes() == make_payload(name, size)
+    browser = user_agent("firefox-linux")
+    asked = [(path, headers.get("User-Agent")) for _, path, headers in file_server.requests]
+    assert {path.split("?")[0] for path, _ in asked if "/pics" in path} == {
+        "/files/pics.jpg",
+        "/files/picsv.mp4",
+    }
+    assert all(agent == browser for path, agent in asked if "/pics" in path), asked
 
 
 def test_choose_gallery_files_with_the_same_name(client, settings, file_server, monkeypatch):
