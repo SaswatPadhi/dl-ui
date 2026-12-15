@@ -27,6 +27,7 @@ from dlui import browse, previews, queue, thumbs
 from dlui.app import create_app, host_allowed
 from dlui.db import MIGRATIONS
 from dlui.downloaders import JobState, Media
+from dlui.downloaders.registry import EXCEPTIONS
 from dlui.store import now
 from tests.conftest import wait_job, wait_listed
 from tests.support.dummy import Dummy
@@ -1933,8 +1934,62 @@ def test_settings_default_proxy(client):
         "speed_limit": None,
         "max_active": 2,
         "profile_max_active": {},
+        "auto": {"prefer": "gallerydl", "except": list(EXCEPTIONS)},
         "restarting": 0,  # (no new speed limit)
     }
+
+
+def test_auto_picks_as_set(settings, registry):
+    """Where yt-dlp and gallery-dl both know a site: the tool Auto picks, and the sites where it
+    picks the other one, as set (either alone; null: its default), told to every page, kept."""
+    x, tiktok = "https://x.com/u/status/1", "https://www.tiktok.com/@u/video/1"
+
+    def picks(client: TestClient) -> list[str]:
+        res = client.post("/api/resolve", json={"urls": [x, tiktok]})
+        return [found["tool"] for found in res.json()]
+
+    def auto(client: TestClient, **body) -> httpx2.Response:
+        return client.put("/api/settings", json={"auto": body})
+
+    defaults = {"prefer": "gallerydl", "except": list(EXCEPTIONS)}
+    with TestClient(create_app(settings, registry)) as client:
+        state = client.get("/api/state").json()
+        assert state["auto"] == state["auto_defaults"] == defaults
+        assert picks(client) == ["gallerydl", "ytdlp"]
+        bus = client.app.state.services.bus
+        events = bus.subscribe()
+        assert auto(client, prefer="ytdlp").json()["auto"] == {**defaults, "prefer": "ytdlp"}
+        assert picks(client) == ["ytdlp", "gallerydl"]
+        res = auto(client, **{"except": [" https://www.X.com/someone ", "", "x.com"]})
+        assert res.json()["auto"] == {"prefer": "ytdlp", "except": ["x.com"]}
+        assert picks(client) == ["gallerydl", "ytdlp"]
+        sent = [events.get_nowait() for _ in range(events.qsize())]
+        bus.unsubscribe(events)
+        assert [data for name, data in sent if name == "auto"] == [
+            {**defaults, "prefer": "ytdlp"},
+            {"prefer": "ytdlp", "except": ["x.com"]},
+        ]
+        client.post("/api/queue/pause")  # (as queued: Auto's pick, for each)
+        jobs = client.post("/api/jobs", json={"url": f"{x}\n{tiktok}", "tool": "auto"}).json()
+        assert [job["tool"] for job in jobs] == ["gallerydl", "ytdlp"]
+        for body, why in (
+            ({"prefer": "curl"}, "Input should be"),
+            ({"prefer": "auto"}, "Input should be"),
+            ({"except": ["x.com", "not a domain"]}, "Not a site's domain: 'not a domain'"),
+            ({"except": ["x.com"] * 1001}, "at most 1000"),
+            ({"except": "x.com"}, "valid list"),
+            ({"except": ["x" * 301]}, "at most 300"),
+        ):
+            res = auto(client, **body)
+            assert res.status_code == 422 and why in res.text, (body, res.text)
+        assert client.get("/api/state").json()["auto"] == {"prefer": "ytdlp", "except": ["x.com"]}
+    with TestClient(create_app(settings, registry)) as client:  # kept
+        assert client.get("/api/state").json()["auto"] == {"prefer": "ytdlp", "except": ["x.com"]}
+        assert auto(client, **{"except": []}).json()["auto"] == {"prefer": "ytdlp", "except": []}
+        assert picks(client) == ["ytdlp", "ytdlp"]
+        assert auto(client, prefer=None, **{"except": None}).json()["auto"] == defaults
+    with TestClient(create_app(settings, registry)) as client:
+        assert client.get("/api/state").json()["auto"] == defaults
 
 
 def test_state_and_resolve(client, settings):

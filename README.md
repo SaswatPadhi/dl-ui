@@ -14,7 +14,7 @@ A self-hosted web app for downloading videos, galleries and files. Paste links, 
 
 ## Highlights
 
-- **One place for every download.** Videos and playlists, image galleries, MEGA folders and plain files: dl-ui picks the right tool for each link.
+- **One place for every download.** Videos and playlists, image galleries, MEGA folders and plain files: dl-ui picks the right tool for each link, and the one you prefer where two would do.
 - **A proxy for each download.** Save your SOCKS and HTTP proxies as profiles, see where each one exits, and pick one per download, or spread links across them all.
 - **Leak-proof.** Downloads reach the internet only through their proxy, enforced by the Linux kernel, not just by settings ([more](#security-and-privacy)).
 - **Choose what to download.** Pick the videos of a playlist, the pictures of a gallery or the files of a MEGA folder, with thumbnails and video previews, even mid-download.
@@ -24,9 +24,9 @@ A self-hosted web app for downloading videos, galleries and files. Paste links, 
 - **Scriptable.** Everything the page does, a JSON [API](docs/API.md) does too.
 
 <p align="center">
-  <img src="docs/screenshots/mobile.png" alt="The queue on a phone, in dark mode" width="260">
+  <img src="docs/screenshots/mobile.png" alt="The queue on a phone, in dark mode" width="290">
   &nbsp;&nbsp;
-  <img src="docs/screenshots/settings.png" alt="Settings: the speed limit and downloads at once, proxy profiles with a successful test, and API tokens" width="515">
+  <img src="docs/screenshots/settings.png" alt="Settings: the speed limit and downloads at once, the tool Auto prefers, proxy profiles with a successful test, and API tokens" width="481">
 </p>
 
 <p align="center">

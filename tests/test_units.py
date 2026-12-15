@@ -25,7 +25,14 @@ from dlui.agents import user_agent
 from dlui.config import Settings
 from dlui.db import Database
 from dlui.downloaders import Item, Media, RunContext, default_registry, gallerydl, megatools, ytdlp
-from dlui.downloaders.base import JobState, fetch_args, fit_name, limit_rate, url_basename
+from dlui.downloaders.base import (
+    Downloader,
+    JobState,
+    fetch_args,
+    fit_name,
+    limit_rate,
+    url_basename,
+)
 from dlui.downloaders.matchers import site_label
 from dlui.downloaders.megatools_run import (
     agree,
@@ -38,6 +45,7 @@ from dlui.downloaders.megatools_run import (
     parse_tree,
     size_of,
 )
+from dlui.downloaders.registry import EXCEPTIONS, Preference, domain
 from dlui.ffmpeg import around
 from dlui.options import OptionError, OptionSpec, validate_options
 from dlui.proxies import (
@@ -1839,6 +1847,118 @@ def test_curl_finds_whether_the_server_can_resume(tmp_path, headers, ranges):
 )
 def test_auto_resolution(url, tool):
     assert REG.resolve(url).id == tool
+
+
+def test_auto_prefers_as_the_settings_say():
+    """Where yt-dlp and gallery-dl both know a link's site, Auto picks the one preferred, but the
+    other on the sites excepted, with their subdomains; any other link, the tool that fits it
+    best, whatever the preference."""
+    reg = default_registry()
+    x, reddit = (
+        "https://x.com/user/status/123456789",
+        "https://www.reddit.com/r/pics/comments/ab1/t/",
+    )
+    tiktok, short = "https://www.tiktok.com/@user/video/123", "https://vm.tiktok.com/ZTR45GpSF/"
+    for url in (x, reddit, tiktok, short):
+        assert YT.knows_site(url) and GDL.knows_site(url), url
+    assert not YT.knows_site("https://example.com/a.mp4") and not GDL.knows_site("https://a.b/")
+    picks = lambda: [reg.resolve(url).id for url in (x, reddit, tiktok, short)]  # noqa: E731
+    # By default gallery-dl, but yt-dlp on video sites: TikTok's short links too, as its own
+    assert reg.preference == Preference() and picks() == [
+        "gallerydl",
+        "gallerydl",
+        "ytdlp",
+        "ytdlp",
+    ]
+    reg.preference = Preference.made("ytdlp", ["x.com"])
+    assert picks() == ["gallerydl", "ytdlp", "ytdlp", "ytdlp"]
+    reg.preference = Preference.made("gallerydl", [])
+    assert picks() == ["gallerydl"] * 4
+    reg.preference = Preference.made("ytdlp", ["tiktok.com"])  # (its subdomains too)
+    assert picks() == ["ytdlp", "ytdlp", "gallerydl", "gallerydl"]
+    others = {
+        "https://www.youtube.com/watch?v=dQw4w9WgXcQ": "ytdlp",
+        "https://www.pixiv.net/en/artworks/12345": "gallerydl",
+        "https://example.com/files/archive.zip": "curl",
+        "https://example.com/some/page": "ytdlp",
+        MEGA_FILE: "megatools",
+    }
+    for preference in (Preference.made("gallerydl", []), Preference.made("ytdlp", ["x.com"])):
+        reg.preference = preference
+        assert {url: reg.resolve(url).id for url in others} == others
+
+    class Better(Downloader):
+        id = "better"
+
+        def score(self, url: str) -> int:
+            return 95 if "x.com" in url else 0
+
+    reg.add(Better())  # a tool that knows a link better than both: its
+    assert reg.resolve(x).id == "better" and reg.resolve(reddit).id == "ytdlp"
+
+
+@pytest.mark.parametrize(
+    ("text", "written"),
+    [
+        ("tiktok.com", "tiktok.com"),
+        ("  TikTok.COM ", "tiktok.com"),
+        ("https://www.TikTok.com/@someone?lang=en", "tiktok.com"),
+        ("www.x.com", "x.com"),
+        ("*.reddit.com", "reddit.com"),
+        (".reddit.com.", "reddit.com"),
+        ("vm.tiktok.com:443", "vm.tiktok.com"),
+        ("x.com/someone", "x.com"),
+        ("bbc.co.uk", "bbc.co.uk"),
+        ("bücher.de", "xn--bcher-kva.de"),
+        ("xn--bcher-kva.de", "xn--bcher-kva.de"),
+    ],
+)
+def test_sites_as_auto_keeps_them(text, written):
+    assert domain(text) == written
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "   ",
+        "localhost",
+        "not a domain",
+        "1.2.3.4",
+        "http://[::1]/",
+        "a..b",
+        "-x.com",
+        f"{'x' * 64}.com",
+        "x.com:port:",
+        "https://",
+        "*",
+        "tiktok,com",
+    ],
+)
+def test_lines_that_arent_sites(text):
+    with pytest.raises(ValueError, match="Not a site's domain"):
+        domain(text)
+
+
+def test_auto_preference_made_and_kept():
+    """Lines as domains, each once, in their order; blank ones left out; nothing: no exceptions;
+    None: the defaults. A preference kept wrong is the default (and says so)."""
+    made = Preference.made("ytdlp", ["  ", "https://www.X.com/a", "x.com", "reddit.com", ""])
+    assert made == Preference("ytdlp", ("x.com", "reddit.com"))
+    assert Preference.made(None, None) == Preference("gallerydl", EXCEPTIONS)
+    assert Preference.made("ytdlp", []).exceptions == ()
+    with pytest.raises(ValueError):
+        Preference.made("curl", None)
+    with pytest.raises(ValueError, match="At most 1000"):
+        Preference.made(None, ["x.com"] * 1001)
+    assert Preference.loaded("ytdlp", '["x.com"]') == Preference("ytdlp", ("x.com",))
+    assert Preference.loaded(None, None) == Preference()
+    for tool, sites in (("nope", None), (None, "{bad json"), (None, "[1, 2]"), (None, '"x.com"')):
+        assert Preference.loaded(tool, sites) == Preference()
+    # A link's host as its domains are written: its case, IDNA, a dot at its end
+    bucher = Preference.made("ytdlp", ["bücher.de"])
+    assert bucher.pick("https://WWW.Bücher.de./x") == bucher.pick("http://bücher.de") == "gallerydl"
+    assert bucher.pick("https://notbücher.de/x") == "ytdlp" and bucher.pick("nonsense") == "ytdlp"
 
 
 def test_site_labels():

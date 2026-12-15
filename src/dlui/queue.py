@@ -28,6 +28,7 @@ from dlui.config import Settings
 from dlui.downloaders import AUTO, Downloader, Item, JobState, Media, Outcome, Registry, RunContext
 from dlui.downloaders.base import forget_gone
 from dlui.downloaders.matchers import same_key, site_label
+from dlui.downloaders.registry import Preference
 from dlui.errors import UserError
 from dlui.events import EventBus
 from dlui.ffmpeg import folder
@@ -437,6 +438,9 @@ class JobManager:
             await self.store.get_setting("profile_max_active") or "{}"
         )
         self.speed_limit = parse_rate(await self.store.get_setting("speed_limit"))
+        self.registry.preference = Preference.loaded(
+            await self.store.get_setting("auto_prefer"), await self.store.get_setting("auto_except")
+        )
         self.anonymous_volumes = await asyncio.to_thread(self._anonymous_volumes)
         await self.relay.start()
         self._dispatcher = asyncio.create_task(self._dispatch(), name="dlui-dispatcher")

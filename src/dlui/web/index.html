@@ -320,6 +320,25 @@
             </div>
           </section>
 
+          <!-- Where yt-dlp and gallery-dl both know a site, the one Auto picks, but the other on
+               the sites listed (auto.js) -->
+          <section>
+            <h3 class="h6">Auto</h3>
+            <div class="settings-auto">
+              <label for="auto-prefer" title="Where yt-dlp and gallery-dl both know a site, Auto picks this one">Prefer</label>
+              <div class="d-flex align-items-center">
+                <select id="auto-prefer" class="form-select form-select-sm">
+                  <option value="gallerydl">gallery-dl</option>
+                  <option value="ytdlp">yt-dlp</option>
+                </select>
+                <button id="auto-defaults" type="button" class="btn btn-link btn-sm p-0 ms-auto" disabled>Defaults</button>
+              </div>
+              <label for="auto-except" title="Sites where Auto picks the other one: a domain a line, with its subdomains">Except on</label>
+              <textarea id="auto-except" class="form-control form-control-sm font-monospace" rows="4" spellcheck="false"
+                autocomplete="off" autocapitalize="off" placeholder="A domain a line"></textarea>
+            </div>
+          </section>
+
           <section>
             <h3 class="h6">Proxy profiles</h3>
             <div id="proxy-list" class="list-group mb-2"></div>

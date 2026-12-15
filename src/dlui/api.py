@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
 import os
@@ -18,12 +19,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi import Path as PathParam
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from dlui import __version__, browse
 from dlui.agents import AGENTS
 from dlui.auth import SESSION_COOKIE
 from dlui.downloaders import AUTO, Downloader
+from dlui.downloaders.registry import BOTH, MAX_EXCEPTIONS, Preference
 from dlui.events import CLOSED
 from dlui.previews import AT, preview_id
 from dlui.proxies import (
@@ -121,6 +123,18 @@ class TasksStop(BaseModel):
     task: str | None = None  # one of them
 
 
+class AutoIn(BaseModel):
+    """Where yt-dlp and gallery-dl both know a link's site: the one Auto picks, but the other
+    on the sites ``except`` names (domains, each with its subdomains). Either one alone
+    changes; null: its default."""
+
+    model_config = ConfigDict(populate_by_name=True)
+    prefer: Literal[BOTH] | None = None
+    exceptions: list[Annotated[str, StringConstraints(max_length=300)]] | None = Field(
+        default=None, alias="except", max_length=MAX_EXCEPTIONS
+    )
+
+
 class SettingsIn(BaseModel):
     default_proxy: str | None = None
     # Each download's, unless it has a limit of its own: "5M"; "" or null: none. Moved from
@@ -129,6 +143,7 @@ class SettingsIn(BaseModel):
     max_active: AtOnce | None = None  # downloads at once
     # And per proxy profile, e.g. {"direct": 1}; null: as many as overall.
     profile_max_active: dict[str, AtOnce | None] | None = None
+    auto: AutoIn | None = None
 
 
 class LoginRequest(BaseModel):
@@ -252,6 +267,8 @@ async def state_payload(svc: Services) -> dict[str, Any]:
         "tools": tools_payload(svc),
         "cookies": list_cookies(svc),
         "agents": [{"id": key, "name": name} for key, (name, _) in AGENTS.items()],
+        "auto": svc.registry.preference.public(),
+        "auto_defaults": Preference().public(),
     }
 
 
@@ -746,13 +763,34 @@ async def update_settings(body: SettingsIn, svc: Svc) -> dict[str, Any]:
         await manager.set_profile_max_active(body.profile_max_active)
     if body.default_proxy is not None or body.profile_max_active:
         await publish_proxies(svc)
+    if body.auto is not None:
+        await set_auto(svc, body.auto)
     return {
         "default_proxy": await default_proxy_id(svc),
         "speed_limit": manager.speed_limit,
         "max_active": manager.max_active,
         "profile_max_active": manager.profile_max_active,
+        "auto": svc.registry.preference.public(),
         "restarting": restarting,  # running downloads starting over to take the new limit
     }
+
+
+async def set_auto(svc: Services, body: AutoIn) -> None:
+    """Auto's preference changed as ``body`` says (what it leaves out, as it was), saved, and
+    told to every page."""
+    now = svc.registry.preference
+    given = body.model_fields_set
+    try:
+        preference = Preference.made(
+            body.prefer if "prefer" in given else now.tool,
+            body.exceptions if "exceptions" in given else list(now.exceptions),
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    svc.registry.preference = preference
+    await svc.store.set_setting("auto_prefer", preference.tool)
+    await svc.store.set_setting("auto_except", json.dumps(preference.exceptions))
+    svc.bus.publish("auto", preference.public())
 
 
 # --- authentication -----------------------------------------------------------------------

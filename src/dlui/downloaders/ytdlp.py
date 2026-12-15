@@ -32,14 +32,6 @@ from dlui.errors import UserError
 from dlui.options import OptionSpec
 from dlui.sandbox import Secret
 
-# Sites where yt-dlp beats gallery-dl even when both have an extractor.
-VIDEO_SITES = frozenset(
-    """
-    youtube vimeo twitch tiktok dailymotion soundcloud bandcamp bilibili niconico
-    rumble odysee lbry streamable kick mixcloud peertube bitchute vk ted
-    """.split()
-)
-
 _VIDEO_QUALITIES = ("best", "2160", "1440", "1080", "720", "480")
 
 _PROGRESS = (
@@ -205,10 +197,12 @@ class YtDlp(Downloader):
     def score(self, url: str) -> int:
         if is_direct_file_url(url):
             return 5
-        site = site_name(url)
-        if site is None:
+        if site_name(url) is None:
             return 10  # the generic extractor still finds embedded media
-        return 90 if site in VIDEO_SITES else 70
+        return 70  # (below gallery-dl's: where both know a site, the settings say which)
+
+    def knows_site(self, url: str) -> bool:
+        return not is_direct_file_url(url) and site_name(url) is not None
 
     def _shared(self, options: dict[str, Any], ctx: RunContext, quality: bool = True) -> list[str]:
         """Options for listing, downloading and previews (which choose a format of their own)."""

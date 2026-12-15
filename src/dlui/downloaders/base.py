@@ -193,6 +193,12 @@ class Downloader:
         """How well this tool fits ``url``: 0 = can't, higher = better (Auto)."""
         return 0
 
+    def knows_site(self, url: str) -> bool:
+        """Whether the tool has an extractor of its own for ``url``'s site (not a generic one,
+        nor a link to a file): where yt-dlp and gallery-dl both do, Auto picks the one the
+        settings prefer (``registry.Preference``)."""
+        return False
+
     def environment(self, ctx: RunContext) -> dict[str, str]:
         """What the tool's runs get in their environment, besides what every tool gets."""
         return {}

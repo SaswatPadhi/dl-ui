@@ -1,6 +1,7 @@
 // Entry point: sign-in, live state over Server-Sent Events, and the theme.
 
 import { dismissAll } from "./ask.js";
+import "./auto.js";
 import "./back.js";
 import "./explorer.js";
 import "./form.js";
@@ -36,7 +37,7 @@ function setConnected(ok, now = false) {
 const HANDLERS = {
   state(s) {
     Object.assign(state, s, { jobs: new Map(s.jobs.map((j) => [j.id, j])) });
-    ["tools", "proxies", "queue", "jobs"].forEach((topic) => emit(topic));
+    ["tools", "proxies", "queue", "jobs", "auto"].forEach((topic) => emit(topic));
     setConnected(true);
   },
   job(job) {
@@ -62,6 +63,10 @@ const HANDLERS = {
   proxies(proxies) {
     state.proxies = proxies;
     emit("proxies");
+  },
+  auto(auto) {
+    state.auto = auto;
+    emit("auto");
   },
 };
 

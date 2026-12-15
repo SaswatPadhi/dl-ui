@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import re
+from dataclasses import dataclass
 from importlib.metadata import entry_points
+from urllib.parse import urlsplit
 
 from dlui.downloaders.base import Downloader
 from dlui.downloaders.curl import Curl
@@ -16,11 +20,96 @@ log = logging.getLogger(__name__)
 AUTO = "auto"
 ENTRY_POINT_GROUP = "dlui.downloaders"
 
+# The two tools that both know many sites (X, Reddit, TikTok, …), each by an extractor of its
+# own: Auto picks the one the settings prefer, but the other on the sites they name.
+BOTH = ("gallerydl", "ytdlp")
+PREFERRED = "gallerydl"  # (galleries' pictures as well as their videos, which it hands yt-dlp)
+# yt-dlp's on video sites, by default (where gallery-dl knows one only by its posts, say)
+EXCEPTIONS = (
+    *("youtube.com", "youtu.be", "vimeo.com", "twitch.tv", "tiktok.com", "tiktokv.com"),
+    *("dailymotion.com", "dai.ly", "soundcloud.com", "bandcamp.com", "nicovideo.jp", "nico.ms"),
+    *("rumble.com", "odysee.com", "lbry.tv", "streamable.com", "kick.com", "mixcloud.com"),
+    *("bitchute.com", "vk.com", "vk.ru", "vkvideo.ru", "ted.com"),
+)
+MAX_EXCEPTIONS = 1000
+_DOMAIN = re.compile(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}")
+
+
+def domain(text: str) -> str:
+    """A site's domain, as a line of the exceptions has it: in lower case and ASCII (IDNA),
+    without a scheme, a path, a port, ``www.`` or ``*.``: "tiktok.com" of
+    "https://www.TikTok.com/@someone". ValueError if it isn't one."""
+    found = text.strip().lower()
+    if "://" in found:
+        try:
+            found = urlsplit(found).hostname or ""
+        except ValueError:
+            found = ""
+    found = found.split("/", 1)[0].rsplit(":", 1)[0] if found.count(":") <= 1 else ""
+    found = found.strip(".").removeprefix("*.").removeprefix("www.")
+    try:
+        found = found.encode("idna").decode("ascii")
+    except UnicodeError:
+        found = ""
+    if not _DOMAIN.fullmatch(found):
+        raise ValueError(f"Not a site's domain: {text.strip()!r}")
+    return found
+
+
+def host(url: str) -> str:
+    """The host of ``url`` as ``domain`` writes domains, or ""."""
+    try:
+        name = (urlsplit(url.strip()).hostname or "").rstrip(".")
+        return name.encode("idna").decode("ascii")
+    except (ValueError, UnicodeError):
+        return ""
+
+
+@dataclass(frozen=True)
+class Preference:
+    """Where yt-dlp and gallery-dl both know a link's site: Auto picks ``tool``, but the other
+    on the sites of ``exceptions`` (domains, each with its subdomains)."""
+
+    tool: str = PREFERRED
+    exceptions: tuple[str, ...] = EXCEPTIONS
+
+    def pick(self, url: str) -> str:
+        at = host(url)
+        excepted = any(at == d or at.endswith(f".{d}") for d in self.exceptions)
+        return next(t for t in BOTH if t != self.tool) if excepted else self.tool
+
+    @classmethod
+    def made(cls, tool: str | None, exceptions: list[str] | None) -> Preference:
+        """One as given, its domains written as ``domain`` writes them (each once, in their
+        order); None for either: the default. ValueError for a tool or a line that isn't one."""
+        if tool is not None and tool not in BOTH:
+            raise ValueError(f"Auto prefers one of {', '.join(BOTH)}, not {tool!r}")
+        if exceptions is not None and len(exceptions) > MAX_EXCEPTIONS:
+            raise ValueError(f"At most {MAX_EXCEPTIONS} sites")
+        lines = [] if exceptions is None else [e for e in exceptions if e.strip()]
+        return cls(
+            tool or PREFERRED,
+            EXCEPTIONS if exceptions is None else tuple(dict.fromkeys(map(domain, lines))),
+        )
+
+    @classmethod
+    def loaded(cls, tool: str | None, exceptions: str | None) -> Preference:
+        """One as the settings keep it; the default where they don't (or keep it wrong)."""
+        try:
+            return cls.made(tool, None if exceptions is None else json.loads(exceptions))
+        except (ValueError, TypeError, AttributeError):
+            log.warning("Auto's preference in the settings isn't one: the default instead")
+            return cls()
+
+    def public(self) -> dict[str, object]:
+        return {"prefer": self.tool, "except": list(self.exceptions)}
+
 
 class Registry:
     def __init__(self, downloaders: list[Downloader]) -> None:
         self._tools: dict[str, Downloader] = {}
         self.versions: dict[str, str | None] = {}
+        self.preference = Preference()
         for downloader in downloaders:
             self.add(downloader)
 
@@ -39,8 +128,14 @@ class Registry:
         return list(self._tools.values())
 
     def resolve(self, url: str) -> Downloader:
-        """The best tool for ``url``. Ties go to the earlier-registered tool."""
-        return max(self._tools.values(), key=lambda downloader: downloader.score(url))
+        """The best tool for ``url``: the one that scores it highest (ties: the earlier
+        registered), but where that's yt-dlp or gallery-dl and both know its site, the one
+        the preference picks."""
+        best = max(self._tools.values(), key=lambda downloader: downloader.score(url))
+        pair = [self._tools.get(tool) for tool in BOTH]
+        if best.id in BOTH and all(t is not None and t.knows_site(url) for t in pair):
+            return self._tools[self.preference.pick(url)]
+        return best
 
     async def detect_versions(self) -> None:
         for downloader in self._tools.values():

@@ -10,12 +10,14 @@ export const state = {
   tools: [],
   cookies: [],
   agents: [], // browsers that downloads can present themselves as
+  auto: null, // where yt-dlp and gallery-dl both know a site: {prefer, except} (auto.js)
+  auto_defaults: null, // and as it is unless changed
   auth: { enabled: false, authenticated: true, user: null },
 };
 
 const listeners = new Map(); // topic -> Set(fn)
 
-/** Subscribe to "jobs" | "job" | "job_removed" | "order" | "queue" | "proxies" | "tools" | "auth". */
+/** Subscribe to "jobs" | "job" | "job_removed" | "order" | "queue" | "proxies" | "tools" | "auth" | "auto". */
 export function on(topic, fn) {
   if (!listeners.has(topic)) listeners.set(topic, new Set());
   listeners.get(topic).add(fn);
