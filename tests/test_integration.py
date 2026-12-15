@@ -457,9 +457,11 @@ def test_choose_episodes_of_a_feed(client, settings, file_server):
     assert saved == ["Episode 1 [ep1].mp4", "Episode 3 [ep3].mp4"]
 
 
-def test_choose_gallery_files_with_the_same_name(client, settings, file_server):
+def test_choose_gallery_files_with_the_same_name(client, settings, file_server, monkeypatch):
     # Both pictures on the page are "pic.png"; saved as 1_pic.png and 2_pic.png, they
-    # are two files to choose from, each with its size and picture, via the proxy.
+    # are two files to choose from, each with its size and picture, via the proxy. Each
+    # picture is the whole file: the chosen one's, fetched, is its download.
+    monkeypatch.setattr(previews, "FIRST", 0)  # (pictures as they're asked for: not ahead)
     config = settings.config_dir / "gallery-dl" / "config.json"
     config.parent.mkdir(parents=True, exist_ok=True)
     generic = {"enabled": True, "filename": "{num}_{filename}.{extension}"}
@@ -481,25 +483,22 @@ def test_choose_gallery_files_with_the_same_name(client, settings, file_server):
         assert res.status_code == 200, log
         with Image.open(io.BytesIO(res.content)) as image:
             assert image.convert("RGB").getpixel((5, 5))[2] > 200  # blue
+        assert sorted(p.name for p in settings.download_dir.rglob("*.png")) == ["2_pic.png"]
+        assert client.get(f"/api/jobs/{job['id']}").json()["listing"]["done"] == 1
+        blue = [m for m, path, _ in file_server.requests if path == "/pics/blue/pic.png"]
 
-        client.put(f"/api/jobs/{job['id']}/items", json={"selected": [1]})
+        # The other one, chosen, is gallery-dl's to download; the first isn't fetched again.
+        client.put(f"/api/jobs/{job['id']}/items", json={"selected": [0, 1]})
         client.post(f"/api/jobs/{job['id']}/resume")
         done = wait_job(client, job["id"], timeout=60)
         assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
-        assert sorted(p.name for p in settings.download_dir.rglob("*.png")) == ["2_pic.png"]
-        assert done["listing"]["done"] == 1
-        assert done["stats"]["downloading"] == [items[1]["key"]]  # the file it was on
-
-        # Re-opened, the job downloads the other one as well.
-        assert client.post(f"/api/jobs/{job['id']}/pause").json()["status"] == "paused"
-        client.put(f"/api/jobs/{job['id']}/items", json={"selected": [0]})
-        client.post(f"/api/jobs/{job['id']}/resume")
-        done = wait_job(client, job["id"], timeout=60)
         assert sorted(p.name for p in settings.download_dir.rglob("*.png")) == [
             "1_pic.png",
             "2_pic.png",
         ]
         assert done["listing"]["done"] == 2
+        assert done["stats"]["downloading"] == [items[0]["key"]]  # the file it was on
+        assert [m for m, path, _ in file_server.requests if path == "/pics/blue/pic.png"] == blue
         assert ("domain", FAKE_HOST, 80) in proxy.connections
 
 

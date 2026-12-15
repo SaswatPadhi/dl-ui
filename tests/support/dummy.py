@@ -68,6 +68,7 @@ class Dummy(Downloader):
         OptionSpec("gone", "Gone", "text", default=""),  # files the "site" no longer has
         OptionSpec("look_up", "Look up sizes", "bool", default=False),  # 1000 bytes per letter
         OptionSpec("thumb", "Picture", "text", default=""),  # each file's picture: {name} in it
+        OptionSpec("whole", "Pictures whole", "bool", default=False),  # each its picture: whole
         OptionSpec("list_delay", "Listing takes", "text", default="0", pattern=r"\d+(\.\d+)?"),
         # A file a line, this long apart (as gallery-dl's that fetch a page of each): found
         # one at a time; empty: all at once, once the listing ends.
@@ -114,7 +115,8 @@ class Dummy(Downloader):
                 name,
                 f"{name}.bin",
                 size=None if options["look_up"] else 100 * i,
-                thumb=options["thumb"].replace("{name}", name) or None,
+                thumb=(picture := options["thumb"].replace("{name}", name) or None),
+                url=picture if options["whole"] else None,  # the file itself: its picture
             )
 
         if options["list_each"]:
@@ -155,6 +157,16 @@ class Dummy(Downloader):
     def done_keys(self, ctx: RunContext) -> set[str]:
         path = ctx.job_dir / "done.txt"
         return set(path.read_text().split()) if path.is_file() else set()
+
+    def whole(self, item: Item) -> bool:
+        return item.thumb is not None and item.thumb == item.url
+
+    def destination(self, ctx: RunContext, item: Item) -> Path:
+        return ctx.download_dir / "dummy" / item.name
+
+    def note_done(self, ctx: RunContext, keys: list[str]) -> None:
+        with (ctx.job_dir / "done.txt").open("a") as record:
+            record.write("".join(f"{key}\n" for key in keys))
 
     def parse_line(
         self, line: str, stream: str, state: JobState, ctx: RunContext

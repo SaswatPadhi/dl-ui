@@ -504,7 +504,9 @@ async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str
     from the file, else its site's), and ``pictured`` says whether it's there already;
     ``preview`` names its clips, if it may be a video (see below), and ``clips`` which
     of them are cut already. ``thumb`` and ``preview`` are null once dl-ui has found
-    there's none (a picture it gave up on, a file its tool finds no video in). A running
+    there's none (a picture it gave up on, a file its tool finds no video in); ``thumb`` is
+    null too for a file not chosen whose picture is the file itself (fetched, it would be
+    downloaded: tools' ``whole``). A running
     job's ``stats.downloading`` holds the ``key`` of the file it is on. ``check``: first,
     files marked downloaded that are no longer on disk aren't (nor chosen)."""
     if check:
@@ -521,6 +523,8 @@ async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str
             thumb = remote
         elif local and f"{local}.none" not in pictures:
             thumb = local
+        elif tool and not item.selected and tool.whole(item):  # fetched, it'd be downloaded
+            thumb = None
         else:
             thumb = remote if f"{remote}.none" not in pictures else None
         preview = preview_id(item) if tool and tool.previews(item) else None

@@ -699,6 +699,58 @@ def test_pictures_of_listed_files(client, file_server):
     assert fetched == {"/pics/red/a.png": 1, "/files/c.jpg": 1}
 
 
+def test_a_picture_thats_the_whole_file_is_its_download(client, file_server, settings, monkeypatch):
+    """Where a file's picture is the file itself (no smaller one known), fetching it is
+    downloading it: it's kept as the download, never fetched again. Only a chosen file's, at
+    the speed limit, and not while the queue holds downloads; a file there already stays."""
+    monkeypatch.setattr(previews, "FIRST", 0)  # as they're asked for only
+    argvs: list[list[str]] = []
+    spawn = thumbs.sandbox.spawn
+
+    async def spawned(argv, *args, **kwargs):
+        argvs.append(argv)
+        return await spawn(argv, *args, **kwargs)
+
+    monkeypatch.setattr(thumbs.sandbox, "spawn", spawned)
+    options = {"files": "a,b,c", "thumb": file_server.url("/pics/red/{name}.png"), "whole": True}
+    body = {"url": "https://a.b/w", "tool": "dummy", "paused": True, "options": options}
+    job = client.post("/api/jobs", json=body).json()[0]
+    wait_listed(client, job["id"])
+    url = f"/api/jobs/{job['id']}"
+    idx = {item["key"]: item["idx"] for item in client.get(f"{url}/items").json()}
+    client.put(f"{url}/items", json={"selected": [idx["a"], idx["c"]]})
+    saved = settings.download_dir / "dummy"
+    saved.mkdir(parents=True)
+    (saved / "c.bin").write_bytes(b"mine")  # there already: it stays
+    client.put("/api/settings", json={"speed_limit": "1M"})
+
+    items = {item["key"]: item for item in client.get(f"{url}/items").json()}
+    assert items["a"]["thumb"] and items["b"]["thumb"] is None  # not chosen: none
+    assert client.get(f"{url}/items/{idx['a']}/thumb").status_code == 200
+    assert (saved / "a.bin").read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+    fetch = next(argv for argv in argvs if "--output" in argv and "--limit-rate" in argv)
+    assert "--remote-time" in fetch and fetch[fetch.index("--limit-rate") + 1] == "1048576"
+    assert client.get(f"{url}/items/{idx['b']}/thumb").status_code == 404
+    assert client.get(f"{url}/items/{idx['c']}/thumb").status_code == 200
+    assert (saved / "c.bin").read_bytes() == b"mine"
+    items = {item["key"]: item for item in client.get(f"{url}/items").json()}
+    assert (items["a"]["done"], items["b"]["done"], items["c"]["done"]) == (True, False, True)
+    assert items["a"]["size"] == (saved / "a.bin").stat().st_size
+    assert client.get(url).json()["listing"]["done"] == 2
+    assert (settings.jobs_dir / job["id"] / "done.txt").read_text().split() == ["a", "c"]
+
+    client.put(f"{url}/items", json={"selected": list(idx.values())})
+    client.post("/api/queue/pause")
+    assert client.get(f"{url}/items/{idx['b']}/thumb").status_code == 404  # held for now
+    assert "/pics/red/b.png" not in [path for _, path, _ in file_server.requests]
+    client.post("/api/queue/resume")
+    assert client.get(f"{url}/items/{idx['b']}/thumb").status_code == 200
+    assert (saved / "b.bin").is_file() and client.get(url).json()["listing"]["done"] == 3
+    fetched = Counter(path for _, path, _ in file_server.requests)
+    assert fetched == {"/pics/red/a.png": 1, "/pics/red/b.png": 1, "/pics/red/c.png": 1}
+    assert not list(saved.glob(".dlui-*"))  # nothing left of the fetches
+
+
 def test_pictures_that_fail_for_now(client, file_server, monkeypatch):
     """A failing server, an error page or a full disk isn't the picture's fault: it's
     tried again."""

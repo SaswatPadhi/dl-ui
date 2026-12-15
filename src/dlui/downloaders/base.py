@@ -285,6 +285,20 @@ class Downloader:
         without their titles (and not named since)."""
         return {}
 
+    def whole(self, item: Item) -> bool:
+        """Whether a listed file's picture is the file itself, fetched whole (no smaller one is
+        known). Fetching it is downloading it, so it's kept as the download (``destination``),
+        and only a chosen file's is fetched."""
+        return False
+
+    def destination(self, ctx: RunContext, item: Item) -> Path | None:
+        """Where the tool would save a listed file whose picture is ``whole``."""
+        return None
+
+    def note_done(self, ctx: RunContext, keys: list[str]) -> None:
+        """Record files dl-ui saved for the tool (whole pictures) as it records those it
+        downloads, for ``done_keys`` and ``downloaded_items``."""
+
     def previews(self, item: Item) -> bool:
         """Whether a listed file may be a video, which clips of can preview."""
         return False

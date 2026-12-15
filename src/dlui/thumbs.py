@@ -72,11 +72,14 @@ async def thumbnail(
     name: str = "",
     file: Path | None = None,
     duration: float | None = None,
+    whole: Path | None = None,
+    rate: int | None = None,
 ) -> Path | None:
     """The picture of ``url`` (of the file ``name``) kept in ``folder``, fetched first if need be
     (holding one of ``slots`` meanwhile), or made from ``file``, the file itself, downloaded
     (``url``: ``file:<key>``; a video's ``duration`` says where its frame is); None if there
-    is none."""
+    is none. A picture that's the file itself is kept at ``whole`` too, as its download, at
+    most ``rate`` bytes a second."""
     path = folder / f"{thumb_id(url)}.webp"
     failed = path.with_suffix(".none")  # tried before: no picture
     if path.exists() or failed.exists():
@@ -84,7 +87,7 @@ async def thumbnail(
     if not file and not url.startswith(("http://", "https://")):  # never a local file, say
         return None
     if not (fetch := _fetching.get(path)):
-        work = _keep(url, ctx, path, slots, file, duration)
+        work = _keep(url, ctx, path, slots, file, duration, whole, rate)
         fetch = _fetching[path] = Fetch(asyncio.create_task(work), name)
         fetch.task.add_done_callback(lambda _: _fetching.pop(path, None))
     try:
@@ -115,13 +118,15 @@ async def _keep(
     slots: asyncio.Semaphore | None,
     file: Path | None = None,
     duration: float | None = None,
+    whole: Path | None = None,
+    rate: int | None = None,
 ) -> bool:
     try:
         makedirs(path.parent, ctx.download_dir)
         async with slots or contextlib.nullcontext():
             if fetch := _fetching.get(path):
                 fetch.began = time.time()
-            if await (_make(file, path, duration) if file else _fetch(url, ctx, path)):
+            if await (_make(file, path, duration) if file else _fetch(url, ctx, path, whole, rate)):
                 return True
         path.with_suffix(".none").touch()
     except OSError as exc:  # the network, the server or the disk: maybe next time
@@ -146,18 +151,31 @@ async def _make(file: Path, path: Path, duration: float | None) -> bool:
         shot.unlink(missing_ok=True)
 
 
-async def _fetch(url: str, ctx: RunContext, path: Path) -> bool:
-    """Keep a small copy of the picture at ``url`` in ``path``; False if it isn't one."""
-    download = path.with_name(f"{path.stem}-{secrets.token_hex(4)}.part")
+async def _fetch(
+    url: str, ctx: RunContext, path: Path, whole: Path | None = None, rate: int | None = None
+) -> bool:
+    """Keep a small copy of the picture at ``url`` in ``path``; False if it isn't one. A picture
+    that's the file itself is its download: kept at ``whole`` too (unless a file is there
+    already, which stays), fetched as a download is (``rate``: its speed limit; the file's
+    time, the server's)."""
+    if whole:
+        makedirs(whole.parent, ctx.download_dir)
+        download = whole.with_name(f".dlui-{secrets.token_hex(4)}.part")  # (any name: short)
+    else:
+        download = path.with_name(f"{path.stem}-{secrets.token_hex(4)}.part")
     jail = sandbox.Jail(
         to=ctx.reach,
-        write=(path.parent,),
+        write=(path.parent, download.parent) if whole else (path.parent,),
         read=(ctx.cookies,) if ctx.cookies else (),
         what=f"a picture's fetch for {ctx.url}",
     )
+    downloading = ["--remote-time", "--max-time", "900"] if whole else []  # (the last time wins)
+    if whole and rate:
+        downloading += ["--limit-rate", str(rate)]
     proc = await sandbox.spawn(
         [
             *fetch_args(ctx),
+            *downloading,
             *("--fail", "--max-filesize", MAX_DOWNLOAD, "--output", str(download)),
             *("--write-out", "%{content_type}", "--", url),
         ],
@@ -174,6 +192,8 @@ async def _fetch(url: str, ctx: RunContext, path: Path) -> bool:
         if proc.returncode:
             raise OSError(err.decode(errors="replace").strip() or f"curl: {proc.returncode}")
         if await _shrink(download, path):
+            if whole:
+                await asyncio.to_thread(_place, download, whole)
             return True
         kind = out.decode(errors="replace").strip()
         if not kind.startswith("image/"):  # e.g. an error page: maybe next time
@@ -184,6 +204,18 @@ async def _fetch(url: str, ctx: RunContext, path: Path) -> bool:
             proc.kill()
             await proc.wait()
         download.unlink(missing_ok=True)
+
+
+def _place(part: Path, whole: Path) -> None:
+    """Put a picture that's a whole file where its download goes, unless a file is there
+    already (its tool's, say: that one stays)."""
+    try:
+        os.link(part, whole)
+    except FileExistsError:
+        pass
+    except OSError:  # a file system without hard links (exFAT, some shares): checked, then put
+        if not whole.exists():
+            os.rename(part, whole)
 
 
 async def _shrink(source: Path, dest: Path) -> bool:

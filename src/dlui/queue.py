@@ -265,6 +265,11 @@ def lists(downloader: Downloader) -> bool:
     return downloader.can_list and not downloader.one_file
 
 
+def _inside(path: Path, root: Path) -> bool:
+    """Whether ``path`` is in ``root``, its links followed (a file a tool would save)."""
+    return path.resolve().is_relative_to(root.resolve())
+
+
 def _finds_files(downloader: Downloader) -> bool:
     """Whether a plugin says where its downloaded files are (``paths``)."""
     return type(downloader).paths is not Downloader.paths
@@ -824,7 +829,33 @@ class JobManager:
             mine = f"file:{item.key}"  # (the items' thumb names it so too)
             if path := await thumbnail(mine, ctx, folder, slots, item.name, here, item.duration):
                 return path
-        return await thumbnail(item.thumb, ctx, folder, slots, item.name) if item.thumb else None
+        if not item.thumb:
+            return None
+        if not (tool and not item.done and tool.whole(item)):
+            return await thumbnail(item.thumb, ctx, folder, slots, item.name)
+        # The picture is the file itself: fetching it is downloading it, so it's kept as the
+        # download (never fetched again), only a chosen file's, and not while the queue holds
+        # downloads (Pause All, low disk space).
+        whole = tool.destination(ctx, item)
+        if not (item.selected and whole and not self.paused and _inside(whole, ctx.download_dir)):
+            return None
+        rate = self._limit(job)
+        path = await thumbnail(item.thumb, ctx, folder, slots, item.name, whole=whole, rate=rate)
+        if path and await asyncio.to_thread(whole.is_file):
+            await self._kept_whole(job.id, tool, ctx, item, whole)
+        return path
+
+    async def _kept_whole(
+        self, job_id: str, tool: Downloader, ctx: RunContext, item: Item, whole: Path
+    ) -> None:
+        """A whole picture kept as its file's download: downloaded, as its tool would record
+        it, and as big as it is."""
+        if await self.store.mark_done(job_id, {item.key}):
+            size = (await asyncio.to_thread(whole.stat)).st_size
+            await self.store.update_items(job_id, {item.idx: {"size": size}})
+            await asyncio.to_thread(tool.note_done, ctx, [item.key])
+            with contextlib.suppress(JobError):  # (removed meanwhile)
+                await self._counted(job_id)
 
     async def preview(self, job_id: str, idx: int, n: int) -> Path:
         """Clip ``n`` of a listed video, from across it (cut first if need be, through the

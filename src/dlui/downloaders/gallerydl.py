@@ -307,6 +307,18 @@ class GalleryDl(Downloader):
                 found[item.key] = path
         return found
 
+    def whole(self, item: Item) -> bool:
+        """Its picture is the file itself where gallery-dl tells of no smaller one (Twitter's,
+        Pixiv's, Kemono's, as of 1.32)."""
+        return item.thumb is not None and item.thumb == item.url and _web(item.url)
+
+    def destination(self, ctx: RunContext, item: Item) -> Path:
+        return Path(f"{ctx.download_dir / item.key}{os.path.splitext(item.name)[1]}")
+
+    def note_done(self, ctx: RunContext, keys: list[str]) -> None:
+        with (ctx.job_dir / _DONE).open("a", encoding="utf-8") as record:
+            record.write("".join(f"{key}\n" for key in keys))
+
     def previews(self, item: Item) -> bool:
         video = os.path.splitext(item.name)[1][1:].lower() in _VIDEOS
         return video and (_web(item.url) or item.done)  # (downloaded: cut from the file)

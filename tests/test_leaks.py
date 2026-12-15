@@ -262,8 +262,8 @@ def test_every_request_goes_through_its_own_profile(client, settings, file_serve
     config = settings.config_dir / "gallery-dl" / "config.json"  # galleries of any site
     config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text(json.dumps({"extractor": {"generic": {"enabled": True}}}))
-    client.post("/api/queue/pause")
-    # Listed, with sizes, pictures and their videos' clips, then downloaded:
+    # Listed, with sizes, pictures and their videos' clips (each picture the file itself, its
+    # download, but for Pause All), then downloaded:
     listed = [
         queue(
             client,
@@ -283,13 +283,6 @@ def test_every_request_goes_through_its_own_profile(client, settings, file_serve
             paused=True,
         ),
     ]
-    # Waiting in line, so they look up their titles first:
-    waiting = [
-        queue(client, f"{site(file_server, 'a.test')}/files/clip.mp4?size=3000", "ytdlp", alpha),
-        queue(client, f"{site(file_server, 'b.test')}/files/pic.jpg?size=3000", "gallerydl", bravo),
-        queue(client, f"{site(file_server, 'b.test')}/files/b.bin?size=3000", "curl", bravo),
-        queue(client, f"{site(file_server, '127.0.0.1')}/files/d.bin?size=3000", "curl", "direct"),
-    ]
     pictures = clips = 0
     for job in listed:
         assert wait_listed(client, job["id"])["listing"]["state"] == "ready", log(client, job)
@@ -302,9 +295,18 @@ def test_every_request_goes_through_its_own_profile(client, settings, file_serve
                 res = client.get(f"/api/jobs/{job['id']}/items/{item['idx']}/preview/1")
                 assert res.status_code == 200, log(client, job)
                 clips += 1
-        client.post(f"/api/jobs/{job['id']}/resume")
     assert pictures == 2  # the gallery's (its pictures share a name: one file), and the picture
     assert clips == 4  # the gallery's video, and the feed's three
+    client.post("/api/queue/pause")
+    # Waiting in line, so they look up their titles first:
+    waiting = [
+        queue(client, f"{site(file_server, 'a.test')}/files/clip.mp4?size=3000", "ytdlp", alpha),
+        queue(client, f"{site(file_server, 'b.test')}/files/pic.jpg?size=3000", "gallerydl", bravo),
+        queue(client, f"{site(file_server, 'b.test')}/files/b.bin?size=3000", "curl", bravo),
+        queue(client, f"{site(file_server, '127.0.0.1')}/files/d.bin?size=3000", "curl", "direct"),
+    ]
+    for job in listed:
+        client.post(f"/api/jobs/{job['id']}/resume")
     for job in waiting[:2]:  # curl's titles come from their links
         eventually(lambda job=job: client.get(f"/api/jobs/{job['id']}").json()["title"])
     client.post("/api/queue/resume")
