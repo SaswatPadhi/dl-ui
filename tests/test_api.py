@@ -424,14 +424,16 @@ def add_paused(client: TestClient, **options) -> dict:
 
 
 def test_downloaded_files_play_as_they_are(client, settings, monkeypatch):
-    """A downloaded file plays (or shows) as it is: a picture, a video or music, with its type, in
-    parts as they're asked for (seeking), and opened by itself, a page of no site's (a script in it
-    can't run as dl-ui). Other files don't (415), nor one not downloaded or no longer on disk, nor
-    one its tool says is outside the download folder (404)."""
+    """A downloaded file plays (or shows) as it is: a picture, a video or music, text, with its
+    type, in parts as they're asked for (seeking), and opened by itself, a page of no site's (a
+    script in it can't run as dl-ui). Files browsers don't show aren't (415), nor one not
+    downloaded or no longer on disk, nor one its tool says is outside the download folder
+    (404)."""
     data = bytes(range(256)) * 4
     folder = settings.download_dir / "site"
     folder.mkdir(parents=True)
     names = {"pic": "pic.png", "clip": "clip.mp4", "song": "song.m4a", "notes": "notes.txt"}
+    names["blob"] = "blob.bin"
     paths = {key: folder / name for key, name in names.items()}
     paths["away"] = settings.config_dir / "away.png"  # (outside the download folder)
     for path in paths.values():
@@ -441,7 +443,7 @@ def test_downloaded_files_play_as_they_are(client, settings, monkeypatch):
         return {item.key: str(paths[item.key]) for item in items if item.key in paths}
 
     monkeypatch.setattr(Dummy, "paths", where)
-    job = add_paused(client, files="pic,clip,song,notes,away,later")
+    job = add_paused(client, files="pic,clip,song,notes,blob,away,later")
     wait_listed(client, job["id"])
     idx = {i["key"]: i["idx"] for i in client.get(f"/api/jobs/{job['id']}/items").json()}
     chosen = [n for key, n in idx.items() if key != "later"]
@@ -466,7 +468,9 @@ def test_downloaded_files_play_as_they_are(client, settings, monkeypatch):
     head = client.head(file("song"))
     assert (head.status_code, head.content, head.headers["content-type"]) == (200, b"", "audio/mp4")
     assert head.headers["content-length"] == "1024"
-    assert client.get(file("notes")).status_code == 415  # not a picture, a video or music
+    notes = client.get(file("notes"))  # text by its name (its bytes aren't UTF-8)
+    assert notes.headers["content-type"] == "text/plain; charset=windows-1252"
+    assert client.get(file("blob")).status_code == 415  # nothing browsers show
     assert client.get(file("away")).status_code == 404  # where dl-ui doesn't serve from
     assert client.get(file("later")).status_code == 404  # not downloaded
     paths["pic"].unlink()

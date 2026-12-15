@@ -10,6 +10,7 @@ import random
 import re
 from collections.abc import AsyncIterable
 from dataclasses import asdict
+from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import quote, urlsplit
 
@@ -19,7 +20,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, Field, StringConstraints
 
-from dlui import __version__
+from dlui import __version__, browse
 from dlui.agents import AGENTS
 from dlui.auth import SESSION_COOKIE
 from dlui.downloaders import AUTO, Downloader
@@ -566,52 +567,30 @@ async def get_preview(
     )
 
 
-# What a downloaded file plays as, by its extension: pictures, videos and music, which browsers
-# show as they are (each browser what it can), and nothing else.
-PLAYABLE = {
-    **dict.fromkeys((".mp4", ".m4v"), "video/mp4"),
-    ".mov": "video/quicktime",
-    ".webm": "video/webm",
-    ".mkv": "video/x-matroska",
-    ".ogv": "video/ogg",
-    ".mp3": "audio/mpeg",
-    ".m4a": "audio/mp4",
-    ".aac": "audio/aac",
-    **dict.fromkeys((".opus", ".ogg", ".oga"), "audio/ogg"),
-    ".flac": "audio/flac",
-    ".wav": "audio/wav",
-    **dict.fromkeys((".jpg", ".jpeg", ".jpe"), "image/jpeg"),
-    ".png": "image/png",
-    ".apng": "image/apng",
-    ".gif": "image/gif",
-    ".webp": "image/webp",
-    ".avif": "image/avif",
-    ".jxl": "image/jxl",
-    **dict.fromkeys((".heic", ".heif"), "image/heic"),
-    ".bmp": "image/bmp",
-}
-# A file opened by itself (its address in a tab) is a page of no site's: whatever it holds (a
-# page, a script) can't run as dl-ui.
-SANDBOX = "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'"
-
-
 @router.head("/jobs/{job_id}/items/{idx}/file", include_in_schema=False)  # (its type alone)
 @router.get("/jobs/{job_id}/items/{idx}/file")
 async def get_file(job_id: str, idx: int, svc: Svc) -> FileResponse:
-    """A downloaded file, to play or view: a picture, a video or music, as it is (in parts as
-    they're asked for: seeking a video), for the browser to show what it can; 415 for other
-    files. Its ``Content-Type`` says which it is (a ``HEAD`` asks that alone)."""
-    path = await svc.manager.downloaded_file(job_id, idx)
-    if not (kind := PLAYABLE.get(path.suffix.lower())):
-        raise HTTPException(415, "Only pictures, videos and music play here")
+    """A downloaded file, to play or view as the browser shows it: a picture, a video or music,
+    a PDF, a page (its scripts off) or text, as it is (in parts as they're asked for: seeking
+    a video), each browser showing what it can; 415 for other files. Its ``Content-Type`` says
+    which it is (a ``HEAD`` asks that alone)."""
+    return await shown(await svc.manager.downloaded_file(job_id, idx), "private, max-age=600")
+
+
+async def shown(path: Path, cache: str) -> FileResponse:
+    """A file, as the browser is to show it (see browse.media_type), or 415. Opened by itself
+    (its address in a tab), it's a page of no site's (see browse.policy)."""
+    if not (kind := await asyncio.to_thread(browse.media_type, path)):
+        raise HTTPException(415, "This file can't be shown here")
     return FileResponse(
         path,
         media_type=kind,
         filename=path.name,
         content_disposition_type="inline",
         headers={
-            "Cache-Control": "private, max-age=600",
-            "Content-Security-Policy": SANDBOX,
+            "Content-Type": kind,  # (as it is: no charset of Starlette's added to a page's)
+            "Cache-Control": cache,
+            "Content-Security-Policy": browse.policy(kind),
             "X-Content-Type-Options": "nosniff",
         },
     )

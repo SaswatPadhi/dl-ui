@@ -811,8 +811,10 @@ list.addEventListener("keydown", (ev) => {
 function play(it) {
   stopClips();
   const playable = [...list.querySelectorAll("[data-idx]:not(.d-none)")].map((el) => items[el.dataset.idx]).filter((f) => f?.done);
-  const files = playable.map((f) => ({ idx: f.idx, name: f.name, picture: f.thumb ? picture(f) : null }));
-  openViewer(jobId, files, Math.max(0, playable.indexOf(it)), (last) => list.querySelector(`[data-idx="${last.idx}"]`)?.focus());
+  const files = playable.map((f) => ({
+    idx: f.idx, name: f.name, src: `/jobs/${jobId}/items/${f.idx}/file`, picture: f.thumb ? picture(f) : null,
+  }));
+  openViewer(files, Math.max(0, playable.indexOf(it)), (last) => list.querySelector(`[data-idx="${last.idx}"]`)?.focus());
 }
 
 list.addEventListener("click", (ev) => {
