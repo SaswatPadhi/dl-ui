@@ -395,8 +395,8 @@ summary { cursor: pointer; }
 .token-example { white-space: pre-wrap; overflow-wrap: anywhere; } /* the token: wrapped, on a phone too */
 
 /* Settings: the server log and running tasks, side by side above the profiles */
-.settings-windows { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
-.settings-windows .badge { position: absolute; top: 0; right: 0; transform: translate(35%, -40%); }
+/* How many tasks are under way or wait, on the corner of the navbar's button for them */
+#tasks-count { position: absolute; top: 0; right: 0; transform: translate(40%, -35%); font-size: .625rem; }
 /* Adding a profile: folded under its heading (opened to edit one) */
 #proxy-add > summary { padding: .5rem; }
 #proxy-add > form { padding: 0 .5rem .5rem; }

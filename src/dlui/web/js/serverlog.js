@@ -7,7 +7,6 @@ import { jobTitle, state } from "./state.js";
 import { $, api, copyText, debounce, esc, storage, toast } from "./util.js";
 
 const modalEl = $("#server-log-modal");
-const modal = new bootstrap.Modal(modalEl);
 const box = $("#server-log-lines");
 const scroller = box.parentElement;
 const more = $("#server-log-new");
@@ -24,12 +23,6 @@ let unseen = 0; // lines that came while scrolled down
 let timer = null;
 let looks = 0; // the last look's number: an earlier one's answer, come late, is dropped
 let open = false;
-
-/** Open the server log (its element, for what's to happen once it's closed). */
-export function openServerLog() {
-  modal.show();
-  return modalEl;
-}
 
 /** "14:01:31", or "Dec 4, 14:01:31" on another day. */
 function when(iso) {

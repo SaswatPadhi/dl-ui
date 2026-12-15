@@ -5,11 +5,10 @@
 // what's stopped is done again when it's needed. Live while open (every second); what's folded,
 // and what has focus, stays so as it changes.
 
-import { profile, proxyBadge, state, UNTITLED } from "./state.js";
+import { on, profile, proxyBadge, state, UNTITLED } from "./state.js";
 import { $, api, duration, esc, toast } from "./util.js";
 
 const modalEl = $("#tasks-modal");
-const modal = new bootstrap.Modal(modalEl);
 const tree = $("#tasks-tree");
 const KINDS = {
   download: ["Download", "download"],
@@ -24,17 +23,23 @@ let timer = null;
 let looks = 0; // the last look's number: an earlier one's answer, come late, is dropped
 let open = false;
 
-/** Open the running tasks (its element, for what's to happen once it's closed). */
-export function openTasks() {
-  modal.show();
-  return modalEl;
+/** How many tasks are under way or wait to start, on the navbar's button for them: counted every
+ * 5 s while the page is shown, signed in (as tasks come and go). */
+async function countTasks() {
+  if (document.hidden || $("#app-view").classList.contains("d-none")) return;
+  let count;
+  try {
+    const { running, waiting } = counts((await api("/tasks")).flatMap((p) => p.jobs).flatMap((j) => j.groups));
+    count = running + waiting;
+  } catch {
+    return; // (as it was: the next look may get through)
+  }
+  $("#tasks-count").textContent = count;
+  $("#tasks-count").classList.toggle("d-none", !count);
 }
-
-/** How many tasks are under way or wait to start (beside "Running tasks" in Settings). */
-export async function taskCount() {
-  const { running, waiting } = counts((await api("/tasks")).flatMap((p) => p.jobs).flatMap((j) => j.groups));
-  return running + waiting;
-}
+setInterval(countTasks, 5000);
+document.addEventListener("visibilitychange", countTasks);
+on("auth", countTasks);
 
 const plural = (n, one) => `${n.toLocaleString()} ${one}${n === 1 ? "" : "s"}`;
 

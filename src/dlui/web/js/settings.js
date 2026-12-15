@@ -1,12 +1,9 @@
-// Settings modal: the server log and running tasks (windows of their own), proxy profiles (add,
-// edit, delete, default, downloads at once, test), where dl-ui is signed in, API tokens and
-// installed tool versions. (The speed limit and downloads at once, at its top: limits.js.)
+// Settings modal: proxy profiles (add, edit, delete, default, downloads at once, test), where dl-ui
+// is signed in, API tokens and installed tool versions. (The speed limit and downloads at once, at
+// its top: limits.js. The server log and running tasks are the navbar's: serverlog.js, tasks.js.)
 
 import { ask } from "./ask.js";
-import { openOver } from "./back.js";
-import { openServerLog } from "./serverlog.js";
 import { atOnce, on, proxyBadge, state } from "./state.js";
-import { openTasks, taskCount } from "./tasks.js";
 import { $, api, clock, copyText, esc, toast } from "./util.js";
 
 const settingsEl = $("#settings-modal");
@@ -14,7 +11,6 @@ const settingsEl = $("#settings-modal");
 let editing = null; // id of the profile being edited, or null when adding
 let picked = false; // a color or icon picked for the profile being added
 const tested = new Map(); // profile id -> its last test's result, shown again as the list is redrawn
-let counting = null; // while Settings is open: the running tasks counted every few seconds
 
 /** Emoji flag for a two-letter country code, e.g. "DE". */
 const flag = (code) => (/^[A-Z]{2}$/i.test(code || "")
@@ -373,33 +369,12 @@ $("#sessions-end").addEventListener("click", async () => {
   loadSessions();
 });
 
-// --- the server log and running tasks: each opens in Settings' place, and Settings again as it
-// closes (so does the back button: one step at a time) ---------------------------------------
-
-$("#open-server-log").addEventListener("click", () => openOver(settingsEl, openServerLog));
-$("#open-tasks").addEventListener("click", () => openOver(settingsEl, openTasks));
-
-/** How many tasks are under way or waiting, beside "Running tasks". */
-async function countTasks() {
-  const count = await taskCount().catch(() => 0);
-  $("#tasks-count").textContent = count;
-  $("#tasks-count").classList.toggle("d-none", !count);
-}
-
 settingsEl.addEventListener("show.bs.modal", async () => {
-  countTasks();
-  clearInterval(counting);
-  counting = setInterval(countTasks, 3000); // (live, as tasks come and go)
   renderProxies();
   if (!editing && !picked) renderPickers(); // (a profile's next color; not one being added's, as picked)
   renderTools();
-  // A new token stays while Settings comes back from the server log or running tasks: else it
-  // goes, as it's shown once
-  if (!settingsEl.dataset.back) {
-    $("#token-created").classList.add("d-none");
-    allSessions = false; // (folded again)
-  }
-  delete settingsEl.dataset.back;
+  $("#token-created").classList.add("d-none"); // (a new token is shown once)
+  allSessions = false; // (folded again)
   loadSessions();
   loadTokens();
   try {
@@ -408,7 +383,6 @@ settingsEl.addEventListener("show.bs.modal", async () => {
   } catch { /* keep what we have */ }
 });
 
-settingsEl.addEventListener("hidden.bs.modal", () => clearInterval(counting));
 
 on("proxies", renderProxies);
 on("tools", renderTools);
