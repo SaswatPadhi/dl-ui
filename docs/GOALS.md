@@ -263,6 +263,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] A yt-dlp playlist's job keeps its own title (its channel's, if it has none), never the video it's on's; its card no longer names that video (*2 / 10 files*)
 - [x] Videos listed by their links alone named by their links' ends till their titles are found, with their sizes or from their files; never by whole links
 - [x] The file picker's header on one line, a long title cut short beside its buttons
+- [x] The proxy picker a menu of the profiles' chips, as they're shown everywhere else, not a list of names
 
 ### M28 · MEGA (after 2.0)
 - [x] megatools, built in the image from its source, checked against its hash and its author's signature; MEGA's file and folder links (all the forms it takes) go to it, named *Mega*
@@ -278,6 +279,9 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] dl-ui starts only where the jail works (Linux 6.0+, Landlock on), with no switch; tested against every system call, and by processes trying to get out
 - [x] Proxy credentials off the tools' command lines, which every process in the container can read: in config files in memory alone, which no other jail can read
 - [x] Pictures decoded, and FFmpeg run, in the jail: nothing from the web decoded in dl-ui
+- [x] Direct's chip red, a color no profile can have: no proxy, your own address
+- [x] The whole suite run in the image too, as it's published (CI, before publishing it), and on arm64
+- [x] The README for everyone: what dl-ui is, its highlights, its security and privacy, setting it up; the details in the plan
 
 ## Ideas
 
