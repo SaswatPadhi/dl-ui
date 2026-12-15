@@ -11,6 +11,7 @@ import errno
 import itertools
 import json
 import os
+import re
 import socket
 import struct
 import sys
@@ -520,6 +521,30 @@ def test_dl_ui_starts_only_where_the_jail_works(monkeypatch):
     monkeypatch.setattr(sandbox, "JAILER", Path(__file__).with_name("no-such-jailer.py"))
     with pytest.raises(ConfigError, match="jail doesn't work here"):
         asyncio.run(sandbox.check())
+
+
+# Every way Python has to start a process, as dl-ui's code would write it
+STARTS = re.compile(
+    r"subprocess_(?:exec|shell)|\b(?:subprocess\.\w+\(|os\.(?:system|popen|exec\w*|spawn\w*"
+    r"|posix_spawn\w*|fork\w*)\b|pty\.(?:spawn|fork)|multiprocessing|ProcessPoolExecutor)"
+)
+
+
+def test_dl_ui_starts_nothing_outside_the_jail():
+    """Every process dl-ui starts, it starts through ``sandbox.spawn``: its code has no other
+    way to start one but in what runs in a jail already (the jailer becoming the tool,
+    megatools' driver, dl-ui's FFmpeg)."""
+    src = Path(sandbox.__file__).parent
+    found = {
+        str(path.relative_to(src)): sorted({m.group(0) for m in STARTS.finditer(path.read_text())})
+        for path in src.rglob("*.py")
+    }
+    assert {name: starts for name, starts in found.items() if starts} == {
+        "sandbox.py": ["subprocess_exec"],  # (asyncio.create_subprocess_exec: spawn's)
+        "jailer.py": ["os.execvp"],
+        "ffmpeg.py": ["os.execv"],
+        "downloaders/megatools_run.py": ["subprocess.Popen(", "subprocess.run("],
+    }
 
 
 # --- the jail, as dl-ui runs the tools -------------------------------------------------------
