@@ -1899,7 +1899,11 @@ class JobManager:
             job = await self.get_job(job_id)
             _, ctx = await self._context(job)
             files = await asyncio.to_thread(firsts, await self.store.list_items(job_id))
-            pictures = deque(item for item in files if item.thumb or item.done)
+            # (not a picture that's the file itself, of one not downloaded: fetching it would
+            # download the file, which only the file picker asks for, or a run)
+            pictures = deque(
+                item for item in files if item.done or (item.thumb and not downloader.whole(item))
+            )
             videos = deque(item for item in files if downloader.previews(item))
             began = time.monotonic()
 

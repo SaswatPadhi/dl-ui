@@ -992,6 +992,31 @@ def test_a_jobs_files_then_their_sizes_then_pictures(client, file_server):
         raise AssertionError(file_server.requests)
 
 
+def test_pictures_ahead_of_time_arent_whole_files(client, file_server, settings, caplog):
+    """Pictures fetched ahead of time leave out those that are the files themselves (whole):
+    fetching one would download its file, a paused job's too. The file picker asks for those
+    (a chosen file's); others' come ahead of time, as ever."""
+    caplog.set_level(logging.INFO, logger="dlui")  # (that says when they're done)
+    ids = {}
+    for name, color, whole in (("whole", "red", True), ("previews", "blue", False)):
+        options = {"files": "a,b", "thumb": file_server.url(f"/pics/{color}/{{name}}.png")}
+        body = {"url": f"https://a.b/{name}", "tool": "dummy", "paused": True}
+        body["options"] = {**options, "whole": whole}
+        ids[name] = client.post("/api/jobs", json=body).json()[0]["id"]
+    for _ in range(200):
+        if all(f"job {id}: pictures and previews" in caplog.text for id in ids.values()):
+            break
+        time.sleep(0.05)
+    else:
+        raise AssertionError(caplog.text)
+    fetched = [path for _, path, _ in file_server.requests if path.startswith("/pics/")]
+    assert sorted(fetched) == ["/pics/blue/a.png", "/pics/blue/b.png"]
+    assert not (settings.download_dir / "dummy").exists()
+    url = f"/api/jobs/{ids['whole']}"
+    assert client.get(f"{url}/items/0/thumb").status_code == 200  # (asked for: the download)
+    assert (settings.download_dir / "dummy" / "a.bin").is_file()
+
+
 def test_a_jobs_sizes_dont_wait_for_other_jobs_files(client, file_server):
     """A job's sizes are found once its files are listed, as other jobs' files are listed
     (as in 1.2); pictures ahead of time wait until no job's files or sizes are being found.
