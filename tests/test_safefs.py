@@ -4,6 +4,7 @@ never more of a tool's file than so much."""
 
 from __future__ import annotations
 
+import ctypes
 import errno
 import os
 import stat
@@ -175,6 +176,37 @@ def test_linked_in_place_unless_something_is_there(tree, monkeypatch):
     (root / "a" / "p6").write_text("six")
     assert not safefs.link(root / "a" / "p6", root / "a" / "b" / "moved.jpg", root)
     assert (root / "a" / "b" / "moved.jpg").read_text() == "five"
+
+
+@pytest.mark.parametrize("way", ["renameat2", "no renameat2", "not on this file system"])
+def test_moved_never_over_anything(tree, monkeypatch, way):
+    """A move never replaces what's there (a link counts, and stays a link): asked of the file
+    system where it can be (renameat2), else looked for first."""
+    root, db = tree
+    if way == "no renameat2":
+        monkeypatch.setattr(safefs, "_renameat2", None)
+    elif way == "not on this file system":
+
+        def unsupported(*args):
+            ctypes.set_errno(errno.EINVAL)
+            return -1
+
+        monkeypatch.setattr(safefs, "_renameat2", unsupported)
+    (root / "a" / "f").write_text("f")
+    (root / "a" / "b" / "g").write_text("g")
+    (root / "a" / "b" / "db").symlink_to(db)
+    with safefs.folder(root / "a", root) as a, safefs.folder(root / "a" / "b", root) as b:
+        for there in ("g", "db"):
+            with pytest.raises(FileExistsError):
+                safefs.rename_new(a, "f", b, there)
+        assert (root / "a" / "b" / "g").read_text() == "g" and db.read_bytes() == b"secret"
+        assert (root / "a" / "b" / "db").is_symlink() and (root / "a" / "f").exists()
+        safefs.rename_new(a, "f", b, "f")
+        assert (root / "a" / "b" / "f").read_text() == "f" and not (root / "a" / "f").exists()
+        safefs.rename_new(b, "db", a, "db")  # (a link: itself)
+        assert (root / "a" / "db").is_symlink() and db.read_bytes() == b"secret"
+        with pytest.raises(FileNotFoundError):
+            safefs.rename_new(a, "nothing", b, "nothing")
 
 
 def test_a_file_served_as_it_is_where_it_really_is(tree):

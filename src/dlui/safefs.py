@@ -283,6 +283,36 @@ def rename(source: Path, dest: Path, root: Path, resolve: int = STRICT) -> None:
         os.rename(source.name, dest.name, src_dir_fd=src, dst_dir_fd=dst)
 
 
+RENAME_NOREPLACE = 1
+_renameat2 = getattr(_libc, "renameat2", None)  # (glibc 2.28 on)
+_NO_RENAMEAT2 = frozenset({errno.EINVAL, errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP})
+
+
+def rename_new(src_dir: int, src: str, dst_dir: int, dst: str) -> None:
+    """``src`` (a name in the folder ``src_dir``, a link itself) moved to ``dst`` (in ``dst_dir``),
+    never over anything there (a link counts): FileExistsError if anything is. Where the file
+    system can't be asked for that (``renameat2``'s RENAME_NOREPLACE), it's looked for first."""
+    if _renameat2 is not None:
+        done = _renameat2(
+            ctypes.c_int(src_dir),
+            ctypes.c_char_p(os.fsencode(src)),
+            ctypes.c_int(dst_dir),
+            ctypes.c_char_p(os.fsencode(dst)),
+            ctypes.c_uint(RENAME_NOREPLACE),
+        )
+        if done == 0:
+            return
+        code = ctypes.get_errno()
+        if code not in _NO_RENAMEAT2:
+            raise OSError(code, os.strerror(code), dst)
+    try:
+        os.stat(dst, dir_fd=dst_dir, follow_symlinks=False)
+    except FileNotFoundError:
+        os.rename(src, dst, src_dir_fd=src_dir, dst_dir_fd=dst_dir)
+        return
+    raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), dst)
+
+
 def link(source: Path, dest: Path, root: Path, resolve: int = STRICT) -> bool:
     """``source`` put at ``dest`` as well (a hard link), unless something is there already (a
     link counts), which stays; whether it was. Where the file system has no hard links (exFAT,
