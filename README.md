@@ -35,11 +35,11 @@ A self-hosted web app for downloading videos, galleries and files. Paste links, 
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/explorer.png" alt="The downloads folder on a phone: a gallery's pictures and a video, with their sizes and dates" width="139">
+  <img src="docs/screenshots/explorer.png" alt="The downloads folder on a phone: a gallery's pictures and a video, with their sizes and dates" width="140">
   &nbsp;&nbsp;
-  <img src="docs/screenshots/viewer.png" alt="One of its pictures, in the viewer" width="139">
+  <img src="docs/screenshots/viewer.png" alt="One of its pictures, in the viewer" width="140">
   &nbsp;&nbsp;
-  <img src="docs/screenshots/settings.png" alt="Settings: the speed limit and downloads at once, the tool Auto prefers, proxy profiles with a successful test, and API tokens" width="230">
+  <img src="docs/screenshots/settings.png" alt="Settings: the speed limit and downloads at once, the tool Auto prefers, proxy profiles with a successful test, and API tokens" width="228">
 </p>
 
 </details>

@@ -333,9 +333,11 @@
                 </select>
                 <button id="auto-defaults" type="button" class="btn btn-link btn-sm p-0 ms-auto" disabled>Defaults</button>
               </div>
-              <label for="auto-except" title="Sites where Auto picks the other one: a domain a line, with its subdomains">Except on</label>
-              <textarea id="auto-except" class="form-control form-control-sm font-monospace" rows="4" spellcheck="false"
-                autocomplete="off" autocapitalize="off" placeholder="A domain a line"></textarea>
+              <label for="auto-add" title="Sites where Auto picks the other one, each with its subdomains">Except on</label>
+              <div id="auto-except" class="auto-sites">
+                <input id="auto-add" class="form-control form-control-sm" type="text" placeholder="Add a site"
+                  spellcheck="false" autocomplete="off" autocapitalize="off" enterkeyhint="done">
+              </div>
             </div>
           </section>
 
