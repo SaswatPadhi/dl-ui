@@ -38,7 +38,8 @@ ICONS = (
     "geo-alt",
     "airplane",
 )
-DIRECT = {"id": DIRECT_ID, "name": "Direct", "url": None, "color": "gray", "icon": "globe2"}
+# Direct's chip is red, a color no profile can have: no proxy, your own address.
+DIRECT = {"id": DIRECT_ID, "name": "Direct", "url": None, "color": "red", "icon": "globe2"}
 # Looked up through a proxy for its exit IP and location (no API key needed).
 GEO_URL = "https://get.geojs.io/v1/ip/geo.json"
 
