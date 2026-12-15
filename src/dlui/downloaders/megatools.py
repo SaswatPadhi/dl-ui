@@ -217,6 +217,13 @@ class Megatools(Downloader):
         folders = Folders(wanted.values())
         return {key: path for key, path in wanted.items() if folders.is_file(path)}
 
+    def partial(self, ctx: RunContext, item: Item, state: JobState) -> str | None:
+        """``.megatmp.<handle>``, in the folder the file goes in (as megatools writes it)."""
+        if not (path := (item.data or {}).get("path")):
+            return None
+        part = ctx.download_dir / FOLDER / os.path.dirname(path) / f".megatmp.{item.key}"
+        return str(part) if part.is_file() else None
+
     def previews(self, item: Item) -> bool:
         """Of a video, once it's downloaded (cut from the file: MEGA's are encrypted)."""
         return item.done and os.path.splitext(item.name)[1][1:].lower() in _VIDEOS

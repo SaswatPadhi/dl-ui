@@ -483,6 +483,37 @@ def test_downloaded_files_play_as_they_are(client, settings, monkeypatch):
     assert client.get(file("pic")).status_code == 404  # no longer on disk
 
 
+def test_the_file_being_downloaded_plays_as_far_as_it_has_it(client, settings, monkeypatch):
+    """The file a running job is on plays from its file picker: its tool's partial file, as far
+    as it has it, as what it's to be (its name says), never kept; no other file not downloaded.
+    In the download folder too, a partial file is what the name before ``.part`` says."""
+    part = settings.download_dir / "dummy" / "a.bin.part"
+    monkeypatch.setattr(Dummy, "partial", lambda self, ctx, item, state: str(part))
+    job = add_paused(client, files="a,b", delay="3")  # (on each for 3 s)
+    wait_listed(client, job["id"])
+    client.post(f"/api/jobs/{job['id']}/resume")
+    for _ in range(200):
+        on = client.get(f"/api/jobs/{job['id']}").json()
+        if on["status"] == "running" and on["stats"].get("downloading") == ["a"]:
+            break
+        time.sleep(0.05)
+
+    def file(idx: int) -> httpx2.Response:
+        return client.get(f"/api/jobs/{job['id']}/items/{idx}/file")
+
+    assert file(0).status_code == 404  # (nothing of it yet)
+    part.parent.mkdir(parents=True)
+    part.write_text("half of a")
+    res = file(0)
+    assert (res.status_code, res.text) == (200, "half of a")
+    assert res.headers["cache-control"] == "no-store"  # (it grows)
+    assert res.headers["content-type"] == "text/plain; charset=utf-8"  # (by its start: a.bin's)
+    assert file(1).status_code == 404  # not the one it's on
+    client.post(f"/api/jobs/{job['id']}/cancel")
+    assert browse.kind("A video [a].f137.mp4.part") == "video" and browse.kind("x.part") is None
+    assert browse.media_type("1.jpg.part", -1) == "image/jpeg"
+
+
 def test_the_download_folder_looked_through(client, settings):
     """The download folder is listed a folder at a time: its folders, then its files, by name,
     each file with its size, when it changed and what it is; and each file is shown as browsers

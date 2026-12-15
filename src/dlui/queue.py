@@ -842,6 +842,21 @@ class JobManager:
             raise JobError("This file isn't there anymore", 404)
         return path
 
+    async def downloading_file(self, job_id: str, idx: int) -> tuple[Path, str] | None:
+        """The listed file a running job is downloading now, as far as it has it (its tool's
+        partial file, where it can say), and the name it's to have (which says what it is); None
+        if the job isn't on this file, or nothing of it is there yet (or it's out of the
+        download folder, as its tool writes it)."""
+        active = self.active.get(job_id)
+        item = await self.store.get_item(job_id, idx)
+        if not (active and item and not item.done):
+            return None
+        if item.key not in (active.state.stats.get("downloading") or ()):
+            return None
+        tool, ctx = self.registry.get(active.job.tool), self._on_disk(active.job)
+        found = await asyncio.to_thread(tool.partial, ctx, item, active.state)
+        return (Path(found), item.name) if found and _in(found, ctx.download_dir) else None
+
     async def where(self, job: Job, pending: bool = False) -> dict[str, list[int]]:
         """Where a job's files are in the downloads, as its tool writes them: its downloaded
         files', each with the items it is (those its tool's post-processing moved away aside),

@@ -366,6 +366,11 @@ class Downloader:
         false, which a run keeps), the job can't resume."""
         return stats.get("ranges") is not False
 
+    def partial(self, ctx: RunContext, item: Item, state: JobState) -> str | None:
+        """Where the tool is writing a listed file that it's downloading now (``state``: its
+        run's), as far as it has it: its partial file. None where it can't say."""
+        return None
+
     def plugins(self, config_dir: Path) -> list[str]:
         """The names of the user's plugins that the tool loads from its folder in ``config_dir``
         (/config), as they're there now; none for a tool that takes none."""

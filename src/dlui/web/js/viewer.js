@@ -21,7 +21,7 @@ const PAGE_MAX = 4 << 20; // of a page: its first 4 MiB
 // What a page holds that would fetch or run anything but pictures, media and styles (which dl-ui's
 // own policy keeps to dl-ui): left out of it as it's shown.
 const UNSAFE = "link, meta, base, script, iframe, frame, frameset, object, embed, applet, portal, fencedframe";
-let files = []; // the files to go through, as shown: {name, src (its address in the API), picture}
+let files = []; // the files to go through, as shown: {name, src (its address in the API), picture, partial}
 let at = 0; // the one shown
 let asked = 0; // the file asked for last: an answer to an earlier one that comes later is old
 let closed = null; // called with the file shown last, as it closes
@@ -125,7 +125,7 @@ async function show(n) {
   const it = files[at];
   const ask = ++asked;
   stop();
-  $("#viewer-name").textContent = it.name;
+  $("#viewer-name").textContent = it.partial ? `${it.name} · downloading` : it.name; // (as far as it's there)
   place();
   stage.innerHTML = '<span class="spinner-border" role="status" aria-label="Loading"></span>';
   tab.hidden = true; // (until it's known to be one the browser shows)
@@ -135,7 +135,8 @@ async function show(n) {
     type = (headers.get("content-type") || "").split(";")[0].trim();
     isPage = headers.get("x-page") === "1"; // (sent as its text: see page())
   } catch (e) {
-    if (ask === asked) say(e.status === 415 ? CANT : e.status === 404 ? "This file isn't on disk anymore." : e.message);
+    const gone = it.partial ? "Nothing of it is downloaded yet." : "This file isn't on disk anymore.";
+    if (ask === asked) say(e.status === 415 ? CANT : e.status === 404 ? gone : e.message);
     return;
   }
   if (ask !== asked || !dialog.open) return; // (moved on, or closed, meanwhile)

@@ -641,7 +641,8 @@ function draw(it) {
       ? '<button type="button" class="btn btn-sm now bin" data-bin title="Move to the trash" aria-label="Move to the trash"><i class="bi bi-trash3"></i></button>'
       : "";
   const cls = it.done ? " done" : now ? " busy" : it.gone ? " gone" : it.trashed ? " trashed" : "";
-  const play = it.done ? ' data-play tabindex="0"' : ""; // tapped (or Enter), it plays
+  // Tapped (or Enter), it plays: a downloaded file, or the one being downloaded, as far as it's there
+  const play = it.done || now ? ' data-play tabindex="0"' : "";
   if (view !== "list") {
     const src = picture(it);
     const dots = it.preview && it.clips.length ? dotsOf(it) : "";
@@ -826,13 +827,15 @@ list.addEventListener("keydown", (ev) => {
   play(items[ev.target.dataset.idx]);
 });
 
-/** Play a downloaded file; the others downloaded, before and after it as shown, come with it. Closed,
- * the file shown last has the focus here (in view). */
+/** Play a downloaded file (or the one being downloaded, as far as it's there); the others, before and
+ * after it as shown, come with it. Closed, the file shown last has the focus here (in view). */
 function play(it) {
   stopClips();
-  const playable = [...list.querySelectorAll("[data-idx]:not(.d-none)")].map((el) => items[el.dataset.idx]).filter((f) => f?.done);
+  const playable = [...list.querySelectorAll("[data-idx]:not(.d-none)")].map((el) => items[el.dataset.idx])
+    .filter((f) => f?.done || (f && busy(f)));
   const files = playable.map((f) => ({
     idx: f.idx, name: f.name, src: `/jobs/${jobId}/items/${f.idx}/file`, picture: f.thumb ? picture(f) : null,
+    partial: !f.done, // (being downloaded)
   }));
   openViewer(files, Math.max(0, playable.indexOf(it)), (last) => list.querySelector(`[data-idx="${last.idx}"]`)?.focus(),
     binnable() ? () => load() : null);

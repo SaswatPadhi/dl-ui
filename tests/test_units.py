@@ -917,6 +917,46 @@ def test_the_users_plugins_are_named_as_the_tools_find_them(tmp_path):
     assert CURL.plugins(config) == []
 
 
+def test_the_file_a_tool_is_writing_is_found(tmp_path):
+    """Each tool's partial file, as far as it has it (the file picker plays it): yt-dlp's as its
+    progress says, gallery-dl's <file>.part, megatools' .megatmp.<handle>; none where it isn't
+    there (yet, or a file finished: yt-dlp's says the file itself then)."""
+    c, state = ctx(tmp_path), JobState()
+    part = c.download_dir / "site" / "Channel" / "A video [a].f137.mp4.part"
+    part.parent.mkdir(parents=True)
+    line = (
+        '[dlui] {"status": "downloading", "downloaded_bytes": 10, "total_bytes": 40, '
+        f'"tmpfilename": {json.dumps(str(part))}}} {{"id": "a", "original_url": "https://y/a"}}'
+    )
+    YT.parse_line(line, "out", state, c)
+    video, other = Item("a", "A video [a].mp4"), Item("b", "B [b].mp4")
+    assert YT.partial(c, video, state) is None  # (not there yet)
+    part.write_bytes(b"x" * 10)
+    assert YT.partial(c, video, state) == str(part) and YT.partial(c, other, state) is None
+    done = line.replace('"downloading"', '"finished"').replace(".f137.mp4.part", ".mp4")
+    YT.parse_line(done, "out", state, c)
+    assert YT.partial(c, video, state) == str(part)  # (as it said last, till another starts)
+    picture = Item("site/u/1", "1.jpg")
+    assert GDL.partial(c, picture, JobState()) is None
+    (c.download_dir / "site" / "u").mkdir(parents=True)
+    (c.download_dir / "site" / "u" / "1.jpeg.part").write_bytes(b"j")  # (another extension)
+    assert GDL.partial(c, picture, JobState()) == str(c.download_dir / "site" / "u" / "1.jpeg.part")
+    (c.download_dir / "site" / "u" / "1.jpg.part").write_bytes(b"j")
+    assert GDL.partial(c, picture, JobState()) == str(c.download_dir / "site" / "u" / "1.jpg.part")
+    mega = Item("H4ndle", "film.mkv", data={"path": "Folder/film.mkv"})
+    MEGA = REG.get("megatools")
+    assert MEGA.partial(c, mega, JobState()) is None
+    (c.download_dir / "mega" / "Folder").mkdir(parents=True)
+    (c.download_dir / "mega" / "Folder" / ".megatmp.H4ndle").write_bytes(b"m")
+    assert MEGA.partial(c, mega, JobState()) == str(
+        c.download_dir / "mega" / "Folder" / ".megatmp.H4ndle"
+    )
+    assert (
+        MEGA.partial(c, Item("x", "x"), JobState()) is None
+        and CURL.partial(c, video, state) is None
+    )
+
+
 def test_an_eta_is_of_a_steady_speed(monkeypatch):
     """A download's ETA goes by its speed over the last 10 s or so, not the moment's: a stall
     for a moment took it to years ("435633:08:37")."""

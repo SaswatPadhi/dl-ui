@@ -43,7 +43,7 @@ _PLUGINS = "yt_dlp_plugins"  # (the namespace a plugin package holds)
 _PROGRESS = (
     "download:[dlui] "
     "%(progress.{status,downloaded_bytes,total_bytes,total_bytes_estimate,"
-    "speed,eta,fragment_index,fragment_count})j "
+    "speed,eta,fragment_index,fragment_count,tmpfilename})j "
     "%(info.{id,original_url,title,playlist_title,playlist_index,playlist_autonumber,"
     "n_entries,playlist_count,playlist_channel,playlist_uploader,channel,uploader})j"
 )
@@ -441,6 +441,11 @@ class YtDlp(Downloader):
                 found |= dict.fromkeys(ours, path)
         return found
 
+    def partial(self, ctx: RunContext, item: Item, state: JobState) -> str | None:
+        """The file its progress says it's writing (``tmpfilename``: a format's ``.part``, say)."""
+        on, writing = state.notes.get("writing") or ((), None)
+        return writing if writing and item.key in on and os.path.isfile(writing) else None
+
     def previews(self, item: Item) -> bool:
         return True  # a video, or else what its extraction says
 
@@ -563,9 +568,12 @@ class YtDlp(Downloader):
                 state.set_title(_channel(info))
         else:
             state.set_title(info.get("title"))
+        on = [str(key) for key in (info.get("id"), info.get("original_url")) if key]
+        if (writing := progress.get("tmpfilename")) and not finished:
+            state.notes["writing"] = on, writing  # (where, for the file picker: partial)
         state.update(
             # The file it is on, as a listing knows it: by id, or else by URL.
-            downloading=[str(key) for key in (info.get("id"), info.get("original_url")) if key],
+            downloading=on,
             stage="downloading" if progress.get("status") == "downloading" else "downloaded",
             bytes_done=None if done is None else before + done,
             bytes_total=size,

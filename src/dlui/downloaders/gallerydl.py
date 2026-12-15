@@ -337,6 +337,14 @@ class GalleryDl(Downloader):
                 found[item.key] = path
         return found
 
+    def partial(self, ctx: RunContext, item: Item, state: JobState) -> str | None:
+        """``<file>.part``, by its listed name's extension (else by any)."""
+        path = f"{ctx.download_dir / item.key}{os.path.splitext(item.name)[1]}.part"
+        if os.path.isfile(path):
+            return path
+        found = glob.glob(f"{glob.escape(str(ctx.download_dir / item.key))}.*.part")
+        return found[0] if found else None
+
     def whole(self, item: Item) -> bool:
         """Its picture is the file itself where gallery-dl tells of no smaller one (Twitter's,
         Pixiv's, Kemono's, as of 1.32)."""

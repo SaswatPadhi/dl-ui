@@ -39,6 +39,7 @@ from dlui.proxies import (
     check_proxy,
     submitted_url,
 )
+from dlui.queue import JobError
 from dlui.rates import parse_rate
 from dlui.serverlog import SIZE
 from dlui.services import Services
@@ -680,13 +681,21 @@ async def get_file(job_id: str, idx: IndexParam, request: Request, svc: Svc) -> 
     """A downloaded file, to play or view as the browser shows it: a picture, a video or music,
     a PDF, or text (a page's, as its text), as it is (in parts as they're asked for: seeking a
     video), each browser showing what it can; 415 for other files. Its ``Content-Type`` says
-    which it is (a ``HEAD`` asks that alone)."""
-    path = await svc.manager.downloaded_file(job_id, idx)
+    which it is (a ``HEAD`` asks that alone). The file a running job is on now, as far as it
+    has it (its tool's partial file, where it can say: gallery-dl's, yt-dlp's, megatools'), as
+    what it's to be, never kept (it grows)."""
+    try:
+        path = await svc.manager.downloaded_file(job_id, idx)
+        name, cache = path.name, "private, max-age=600"
+    except JobError:
+        if not (partial := await svc.manager.downloading_file(job_id, idx)):
+            raise
+        (path, name), cache = partial, "no-store"
     try:  # (in the downloads alone, whatever a link on its way points to by now)
         fd, info, _ = await asyncio.to_thread(safefs.served, path, svc.settings.download_dir)
     except FileNotFoundError:
         raise HTTPException(404, "This file isn't there anymore") from None
-    return await shown(fd, info, path.name, "private, max-age=600", request)
+    return await shown(fd, info, name, cache, request)
 
 
 async def shown(

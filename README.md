@@ -18,7 +18,7 @@ A self-hosted web app for downloading videos, galleries and files. Paste links, 
 - **A proxy for each download.** Save your SOCKS and HTTP proxies as profiles, see where each one exits, and pick one per download, or spread links across them all.
 - **Leak-proof.** Downloads reach the internet only through their proxy, enforced by the Linux kernel, not just by settings ([more](#proxy-profiles-security-and-privacy)).
 - **Choose what to download.** Pick the videos of a playlist, the pictures of a gallery or the files of a MEGA folder, with their sizes, thumbnails and video previews (hover over a video, or swipe across it on a phone): before it starts (**Add paused**), or even mid-download. A job can look for new files on its link now and then.
-- **Your downloads, at hand.** Look through the downloads folder from any browser: videos and music play, and pictures, PDFs, pages and text open right there. What you delete waits in a trash for 30 days.
+- **Your downloads, at hand.** Look through the downloads folder from any browser: videos and music play (even mid-download), and pictures, PDFs, pages and text open right there. What you delete waits in a trash for 30 days.
 - **Hands-off.** Downloads retry and resume by themselves, survive restarts, and wait when the disk runs low.
 - **Made for phones too.** Add it to your home screen and it opens like an app, in light or dark.
 - **Scriptable.** Everything the page does, a JSON [API](docs/API.md) does too.

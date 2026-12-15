@@ -77,10 +77,17 @@ def policy(media_type: str) -> str:
     return INERT if media_type == "application/pdf" else SANDBOX
 
 
+def _ext(name: str) -> str:
+    """A file's extension, as what it is: a partial file's (``.part``, as yt-dlp and gallery-dl
+    write one as they download it), the one before that."""
+    stem, ext = os.path.splitext(name)
+    return (os.path.splitext(stem)[1] if ext.lower() == ".part" else ext).lower()
+
+
 def kind(name: str) -> str | None:
     """What a file is, by its name alone: "image", "video", "audio", "pdf", "page" (shown as
     its text) or "text"; None for others (some of them text all the same: see media_type)."""
-    ext = os.path.splitext(name)[1].lower()
+    ext = _ext(name)
     if ext in TEXT:
         return "text"
     if ext in PAGES:
@@ -99,7 +106,7 @@ def media_type(name: str, fd: int, dest: str | None = None) -> str | None:
     page's too) or if its start reads as text (no NULs, hardly a control character): UTF-8 if
     it reads as that, else as the web reads old text (Windows-1252). Its start is read from
     ``fd``."""
-    ext = os.path.splitext(name)[1].lower()
+    ext = _ext(name)
     if ext == SVG and dest in PICTURES:
         return "image/svg+xml"
     if shown := SHOWN.get(ext):
