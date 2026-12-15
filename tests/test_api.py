@@ -716,7 +716,7 @@ def test_pictures_that_fail_for_now(client, file_server, monkeypatch):
         assert client.get(f"/api/jobs/{page['id']}/items/0/thumb").status_code == 404
     assert len(file_server.requests) == fetched + 4
 
-    def no_space(*_: object) -> bool:
+    async def no_space(*_: object) -> bool:
         raise OSError(28, "No space left on device")
 
     shrink = thumbs._shrink

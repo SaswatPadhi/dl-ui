@@ -7,7 +7,7 @@ given up on only when it's too big, or when the server calls it a picture that
 Pillow can't read (such as HEIC); anything else (the network, the server, the disk,
 or an error page in place of the picture) is tried again next time. Only pictures
 that Pillow decodes are served, re-encoded, so a fetched file never reaches the
-browser as is.
+browser as is. They're decoded in a jail of their own (``shrink.py``), never in dl-ui.
 """
 
 from __future__ import annotations
@@ -19,11 +19,10 @@ import hashlib
 import logging
 import os
 import secrets
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-
-from PIL import Image, ImageOps
 
 from dlui import sandbox
 from dlui.downloaders import RunContext
@@ -33,6 +32,7 @@ from dlui.proxies import scrubbed_env
 
 log = logging.getLogger(__name__)
 
+_SHRINK = Path(__file__).with_name("shrink.py")
 SIZE = 720  # pixels, the longer side: sharp in the file picker's big pictures
 MAX_PIXELS = 50_000_000  # bigger pictures aren't decoded
 MAX_DOWNLOAD = "25M"
@@ -134,13 +134,13 @@ async def _make(file: Path, path: Path, duration: float | None) -> bool:
     """Keep a small copy of a downloaded file's picture in ``path``: the file itself, if it's a
     picture, or a frame a tenth of the way into it (its first clip's), else from its start, if
     it's a video; False if it's neither. Nothing is fetched."""
-    if await asyncio.to_thread(_shrink, file, path):
+    if await _shrink(file, path):
         return True
     shot = path.with_name(f"{path.stem}-{secrets.token_hex(4)}.png")
     try:
         for at in [AT[0] * duration, 0.0] if duration else [0.0]:
             if await frame(f"file:{file}", at, shot, SIZE):
-                return await asyncio.to_thread(_shrink, shot, path)
+                return await _shrink(shot, path)
         return False
     finally:
         shot.unlink(missing_ok=True)
@@ -173,7 +173,7 @@ async def _fetch(url: str, ctx: RunContext, path: Path) -> bool:
             return False
         if proc.returncode:
             raise OSError(err.decode(errors="replace").strip() or f"curl: {proc.returncode}")
-        if await asyncio.to_thread(_shrink, download, path):
+        if await _shrink(download, path):
             return True
         kind = out.decode(errors="replace").strip()
         if not kind.startswith("image/"):  # e.g. an error page: maybe next time
@@ -186,21 +186,27 @@ async def _fetch(url: str, ctx: RunContext, path: Path) -> bool:
         download.unlink(missing_ok=True)
 
 
-def _shrink(source: Path, dest: Path) -> bool:
-    """Save a small copy of the picture in ``source``; False if it isn't one."""
+async def _shrink(source: Path, dest: Path) -> bool:
+    """Save a small copy of the picture in ``source``; False if it isn't one (or its decoder
+    died of it). Decoded in a jail that reaches nothing (``shrink.py``)."""
+    jail = sandbox.Jail(
+        to=frozenset(), read=(source,), write=(dest.parent,), what="a picture's decoder"
+    )
+    argv = [sys.executable, "-I", str(_SHRINK), str(source), str(dest), str(SIZE), str(MAX_PIXELS)]
+    proc = await sandbox.spawn(
+        argv,
+        jail,
+        env=scrubbed_env(dict(os.environ)),
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE,
+    )
     try:
-        with Image.open(source) as image:
-            if image.width * image.height > MAX_PIXELS:
-                return False
-            image.draft("RGB", (SIZE, SIZE))  # JPEG: decode at a fraction of the size
-            image.thumbnail((SIZE, SIZE))
-            small = ImageOps.exif_transpose(image).convert("RGBA")
-    except Exception:  # anything Pillow can't read
-        return False
-    part = dest.with_name(f"{dest.stem}-{secrets.token_hex(4)}.tmp")
-    try:
-        small.save(part, "WEBP", quality=80)
-        part.replace(dest)  # whole files only, even with two requests at once
+        _, err = await proc.communicate()
     finally:
-        part.unlink(missing_ok=True)  # what's left of it on a full disk
-    return True
+        if proc.returncode is None:  # stopped
+            proc.kill()
+            await proc.wait()
+    if proc.returncode == 2:  # (the disk: maybe next time)
+        raise OSError(err.decode(errors="replace").strip() or "couldn't save a picture")
+    return proc.returncode == 0

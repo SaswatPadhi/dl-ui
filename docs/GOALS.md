@@ -277,7 +277,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Every process dl-ui starts runs in a jail the kernel keeps: connections to its job's proxy alone, made by dl-ui's broker (nothing a tool does with the address after can change where it goes), no UDP, raw or other sockets, no DNS of its own; only its own files; no reaching dl-ui. A download that goes around its proxy fails for good, saying so
 - [x] dl-ui starts only where the jail works (Linux 6.0+, Landlock on), with no switch; tested against every system call, and by processes trying to get out
 - [x] Proxy credentials off the tools' command lines, which every process in the container can read: in config files in memory alone, which no other jail can read
-- [ ] Pictures decoded, and FFmpeg run, in the jail
+- [x] Pictures decoded, and FFmpeg run, in the jail: nothing from the web decoded in dl-ui
 
 ## Ideas
 

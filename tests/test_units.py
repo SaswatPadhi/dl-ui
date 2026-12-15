@@ -1627,15 +1627,38 @@ def test_ytdlp_videos_that_are_gone(tmp_path):
 def test_pictures_that_cant_be_made(tmp_path, monkeypatch):
     broken = tmp_path / "broken.jpg"
     broken.write_bytes(b"\xff\xd8\xff\xe0 not a picture")
-    assert not thumbs._shrink(broken, tmp_path / "a.webp")
+    assert not asyncio.run(thumbs._shrink(broken, tmp_path / "a.webp"))
     big = tmp_path / "big.png"
     Image.new("RGB", (1000, 750), "red").save(big)
     monkeypatch.setattr(thumbs, "MAX_PIXELS", 100_000)  # 1000 x 750 is more
-    assert not thumbs._shrink(big, tmp_path / "b.webp")
+    assert not asyncio.run(thumbs._shrink(big, tmp_path / "b.webp"))
     monkeypatch.setattr(thumbs, "MAX_PIXELS", 1_000_000)
-    assert thumbs._shrink(big, tmp_path / "c.webp")
+    assert asyncio.run(thumbs._shrink(big, tmp_path / "c.webp"))
     with Image.open(tmp_path / "c.webp") as image:
         assert image.size == (720, 540)
+
+
+def test_pictures_are_decoded_in_a_jail_of_their_own(tmp_path, monkeypatch):
+    """Never in dl-ui, which doesn't even load Pillow: in a jail that reaches nothing, reads
+    the picture and writes where its copy goes alone."""
+    code = "import sys, dlui.app; print('PIL' in sys.modules)"
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "False"
+    jails = []
+    spawn = sandbox.spawn
+
+    async def spying(argv, jail, **kwargs):
+        jails.append(jail)
+        return await spawn(argv, jail, **kwargs)
+
+    monkeypatch.setattr(sandbox, "spawn", spying)
+    picture = tmp_path / "in" / "a.png"
+    picture.parent.mkdir()
+    Image.new("RGB", (100, 50), "red").save(picture)
+    (tmp_path / "out").mkdir()
+    assert asyncio.run(thumbs._shrink(picture, tmp_path / "out" / "a.webp"))
+    [jail] = jails
+    assert (jail.to, jail.read, jail.write) == (frozenset(), (picture,), (tmp_path / "out",))
 
 
 async def test_a_downloaded_files_picture_is_made_from_it(tmp_path):
