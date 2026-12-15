@@ -17,8 +17,11 @@ from dlui.downloaders.base import Details
 from dlui.options import OptionSpec
 
 _SCRIPT = """
-import sys, time
-steps, delay, error, done, gone, *files = sys.argv[1:]
+import socket, sys, time
+steps, delay, error, done, gone, connect, *files = sys.argv[1:]
+if connect:  # as a tool that goes around its proxy would
+    host, port = connect.rsplit(":", 1)
+    socket.create_connection((host, int(port)), 5).close()
 for i, name in enumerate(files or [None] * int(steps), 1):
     print(f"PROGRESS {i} {len(files) or steps}", flush=True)
     if name:
@@ -72,6 +75,7 @@ class Dummy(Downloader):
         OptionSpec("look_delay", "Lookup takes", "text", default=""),  # a file; empty: Delay
         OptionSpec("busy", "Busy", "text", default=""),  # files the first lookup gets no size
         # of; "!name": none ever does
+        OptionSpec("connect", "Connects to", "text", default=""),  # host:port, around its proxy
     )
 
     def build_command(self, url: str, options: dict[str, Any], ctx: RunContext) -> list[str]:
@@ -89,6 +93,7 @@ class Dummy(Downloader):
             options["fail"],
             done,
             options["gone"],
+            options["connect"],
             *files,
         ]
 

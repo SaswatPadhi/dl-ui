@@ -84,7 +84,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] The storage guard resumes the queue by itself; **Retry now** for jobs waiting to be retried
 - [ ] Per-tool concurrency limits
 - [ ] Log retention (today, logs are deleted with their job, and orphans at startup)
-- [ ] Pass proxy credentials through per-job config files instead of command-line arguments
+- [ ] Pass proxy credentials through per-job config files instead of command-line arguments (M29)
 - [ ] Remove a job together with its files (with confirmation)
 
 ### M8 · Polish (1.1)
@@ -271,6 +271,14 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] MEGA's transfer quota on the card while megatools waits to try again
 - [x] Through the job's profile whatever megatools' config file says, never asking for a password; tested with the real megatools against a stand-in for MEGA, which encrypts as MEGA does
 
+### M29 · The killswitch (after 2.0)
+- [x] The tools get only what they need of dl-ui's environment (not its password), and dl-ui's memory is its own (not dumpable)
+- [x] `socks5://` profiles turned down (the tools looked up names around the proxy); saved ones become `socks5h://`
+- [x] Every process dl-ui starts runs in a jail the kernel keeps: connections to its job's proxy alone, made by dl-ui's broker (nothing a tool does with the address after can change where it goes), no UDP, raw or other sockets, no DNS of its own; only its own files; no reaching dl-ui. A download that goes around its proxy fails for good, saying so
+- [x] dl-ui starts only where the jail works (Linux 6.0+, Landlock on), with no switch; tested against every system call, and by processes trying to get out
+- [ ] Proxy credentials off the tools' command lines, which every process in the container can read
+- [ ] Pictures decoded, and FFmpeg run, in the jail
+
 ## Ideas
 
 Nothing here is committed to yet.
@@ -375,3 +383,4 @@ Nothing here is committed to yet.
 - **2026-12-14 · Sites by their domains.** A site's name was gallery-dl's for it, else yt-dlp's extractor's, which is mostly named for what it gets on the site (*RumbleChannel*, *BilibiliSpaceVideo*, *NhkForSchoolBangumi*): *Rumblechannel*. yt-dlp's are named by their domains now (*Rumble*, *Bilibili*, *NHK*), or by their extractors where those are one of the hosts' parts (*ESPN* of `espn.go.com`), and by the domains themselves where their names say nothing (`t.me`, `music.163.com`) or are the extractors' own (`vid.ly`). gallery-dl's categories are sites' names already. Download folders keep yt-dlp's extractor names, as before: a new name would split a site's files in two.
 - **2026-12-14 · Videos without titles.** Some sites' playlists, and feeds without titles, list videos by their links alone: they were named by their whole links, and a playlist without a title took the title of each video as it came to it. Such a video is named by what follows its link's last `/` now, till its title is found with its size, or from its file once downloaded; listed again, it keeps the title found. A job of a playlist keeps its own title, else its channel's, else none; the video it's on is the running tasks window's to say, no longer the card's.
 - **2026-12-14 · megatools for MEGA.** MEGA's files are encrypted, with their keys in their links: none of the tools could get them. megatools can, and it's built in the image from its source rather than taken prebuilt, as the owner asked: its release's tarball, checked against its SHA-256 and its author's signature (by the key of a pinned fingerprint), then compiled; CI builds it the same way, to run its tests. It chooses a folder's files only by numbers typed at its prompt, in a tree it prints first, and says which file it's on by local path alone, which can't tell two files of the same name apart (it numbers them by age, which nothing lists). So a driver of dl-ui's runs it: it lists the folder with each file's handle, checks the tree is of the same files (the folder may change in between), answers with the chosen ones' numbers, and follows its output, in which each file's lines come in a known order (the tree's, but same-named files the other way round, as megatools sorts them), its errors in the same pipe. Files are keyed by their handles, which survive a rename, and recorded with where megatools saved them. Sizes are MEGA's apps' (*48.8 KiB*): megatools prints none exactly.
+- **2026-12-14 · A killswitch the kernel keeps.** The tools kept to their profile by their flags and environment, as the leak tests showed for what they tried: nothing kept a tool from going around its proxy, by a bug, a new version, a child process or a site's odd path. The owner asked for more than that, with no switches and secure by default: every process dl-ui starts runs in a jail of the kernel's (Landlock for its files and for reaching other processes, seccomp for its sockets), on Linux 6.0 or later, which dl-ui checks as it starts, refusing to start without it. Its connections are made by dl-ui itself (seccomp's user notification, then `SECCOMP_IOCTL_NOTIF_ADDFD`): letting the kernel go on with the tool's own call after checking its address left a race (another thread swapping the address in between, which malicious code could win), and taking the tool's socket to connect it (`pidfd_getfd`) needs `CAP_SYS_PTRACE` under Docker's defaults. The tools set almost nothing on their sockets before connecting (`TCP_NODELAY`, keepalive), which the broker sets itself. Landlock rather than a separate user for the tools: no privileged helper, the downloads stay the user's, and each job is jailed apart, not all of them as one user. `socks5://` went with it: its lookups are the DNS leak the jail refuses.

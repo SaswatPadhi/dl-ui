@@ -535,10 +535,11 @@ def test_a_downloaded_file_deleted_from_disk_can_be_had_again(client, settings, 
         assert [i["done"] for i in items] == [True, True]
 
 
-def test_files_moved_by_post_processing_stay_downloaded(client, settings, file_server, tmp_path):
+def test_files_moved_by_post_processing_stay_downloaded(client, settings, file_server):
     """Files a tool's own post-processing moves away (--exec in its config) are downloaded,
-    as it said, though not where it said: never downloaded again, nor taken for deleted."""
-    elsewhere = tmp_path / "library"
+    as it said, though not where it said: never downloaded again, nor taken for deleted.
+    (Within the downloads: the tools' jail writes nowhere else.)"""
+    elsewhere = settings.download_dir / "library"
     elsewhere.mkdir()
     config = settings.config_dir / "yt-dlp" / "config"
     config.parent.mkdir(parents=True, exist_ok=True)
@@ -555,7 +556,7 @@ def test_files_moved_by_post_processing_stay_downloaded(client, settings, file_s
         "Episode 1 [ep1].mp4",
         "Episode 2 [ep2].mp4",
     ]
-    assert not list(settings.download_dir.rglob("*.mp4"))
+    assert [p.parent for p in settings.download_dir.rglob("*.mp4")] == [elsewhere] * 2
     assert done["listing"]["done"] == 2
     items = client.get(f"/api/jobs/{job['id']}/items?check=true").json()
     assert [i["done"] for i in items] == [True, True, False]  # (not taken for deleted)
@@ -882,7 +883,7 @@ async def test_the_relay_says_what_the_videos_server_answered(file_server, tmp_p
     part FFmpeg seeks to (which isn't taken for a clip from past its end, for none). One
     that sends all of a video when asked for a part isn't downloaded to find out."""
     relay = previews.Relay()
-    ctx = RunContext("https://a.b/c", tmp_path, tmp_path, tmp_path, proxy=None)
+    ctx = RunContext("https://a.b/c", tmp_path, tmp_path, tmp_path, proxy=None, reach=None)
     await relay.start()
     try:
         refused = previews.Media(file_server.url("/videos/v.mp4?status=429"))

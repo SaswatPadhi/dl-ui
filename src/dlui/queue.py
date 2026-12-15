@@ -22,6 +22,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from dlui import sandbox
 from dlui.agents import user_agent
 from dlui.config import Settings
 from dlui.downloaders import AUTO, Downloader, Item, JobState, Media, Outcome, Registry, RunContext
@@ -1295,14 +1296,18 @@ class JobManager:
             await asyncio.wait_for(self._wakeup.wait(), timeout and max(timeout, 1))
         return None
 
-    async def _profile(self, job: Job) -> tuple[ProxyProfile | None, Path]:
-        """The job's proxy profile (None: Direct), never another, and the tools' cache for it."""
+    async def _profile(
+        self, job: Job
+    ) -> tuple[ProxyProfile | None, Path, frozenset[tuple[str, int]] | None]:
+        """The job's proxy profile (None: Direct), never another, at its proxy's address; the
+        tools' cache for it; and where its tools may connect (``sandbox.pinned``)."""
         proxy = None
         if job.proxy_id != DIRECT_ID and not (proxy := await self.store.get_proxy(job.proxy_id)):
             raise JobError(f"Proxy profile {job.proxy_id!r} no longer exists")
         cache = self.settings.config_dir / "cache" / "profiles" / cache_key(proxy)
         cache.mkdir(parents=True, exist_ok=True)
-        return proxy, cache
+        proxy, reach = await sandbox.pinned(proxy)
+        return proxy, cache, reach
 
     def _cookies(self, job: Job, cache: Path) -> Path | None:
         """The job's cookies file, as its profile's own copy: the tools add the cookies a
@@ -1328,7 +1333,7 @@ class JobManager:
     async def _context(self, job: Job) -> tuple[Downloader, RunContext]:
         if job.tool not in self.registry:
             raise JobError(f"Unknown tool {job.tool!r}")
-        proxy, cache = await self._profile(job)
+        proxy, cache, reach = await self._profile(job)
         cookies = self._cookies(job, cache)
         job_dir = self.settings.jobs_dir / job.id
         job_dir.mkdir(parents=True, exist_ok=True)
@@ -1343,6 +1348,8 @@ class JobManager:
             cache_dir=cache,
             ffmpeg=folder(),
             files=list(job.files),
+            reach=reach,
+            tool=job.tool,
         )
         return self.registry.get(job.tool), ctx
 
@@ -1366,6 +1373,8 @@ class JobManager:
         env = scrubbed_env(dict(os.environ), ctx.proxy.url if proxied else None)
         if ctx.ffmpeg:
             env["PATH"] = f"{ctx.ffmpeg}{os.pathsep}{env.get('PATH', '')}"
+        (tmp := ctx.job_dir / "tmp").mkdir(exist_ok=True)
+        env["TMPDIR"] = str(tmp)  # its own: the only one its jail writes to
         return env
 
     async def _run(self, job: Job) -> None:
@@ -1426,7 +1435,7 @@ class JobManager:
         tried: set[int] = set()  # files of runs that ended by themselves
         returncode = None
         while True:
-            ctx.proxy, ctx.cache_dir = await self._profile(job)  # as it is now, if edited
+            ctx.proxy, ctx.cache_dir, ctx.reach = await self._profile(job)  # as it is now
             ctx.cookies = self._cookies(job, ctx.cache_dir)
             ctx.selection = await self._batch(job, active, tried)
             ctx.last = _kept(active.state.stats)  # what the last run found out
@@ -2096,7 +2105,12 @@ class JobManager:
                             await save()
 
                 code = await run_process(
-                    argv, cwd=ctx.job_dir, env=self._env(ctx), on_line=on_line, cancel=stop
+                    argv,
+                    cwd=ctx.job_dir,
+                    env=self._env(ctx),
+                    on_line=on_line,
+                    cancel=stop,
+                    jail=sandbox.tools_jail(ctx, f"job {job_id}'s lookup"),
                 )
                 if stop.is_set():  # it stopped answering: the rest of them too, later
                     again += [item for item in files if item.idx not in answered]
@@ -2295,8 +2309,9 @@ class JobManager:
         began = now()
         with contextlib.ExitStack() as stack:
             logged = None if quiet else stack.enter_context(self._job_log(job_id, what, argv))
-            proc = await asyncio.create_subprocess_exec(
-                *argv,
+            proc = await sandbox.spawn(
+                argv,
+                sandbox.tools_jail(ctx, f"job {job_id}, {what}"),
                 cwd=ctx.job_dir,
                 env=self._env(ctx),
                 stdin=asyncio.subprocess.DEVNULL,
@@ -2386,6 +2401,11 @@ class JobManager:
                 if verdict is not True:  # True: progress noise, kept out of the log
                     log_file.write(redact(verdict if isinstance(verdict, str) else line) + "\n")
 
+            def refused(text: str) -> None:
+                if not log_file.closed:
+                    log_file.write(f"[killswitch] refused {text}\n")
+
+            jail = sandbox.tools_jail(ctx, f"job {job.id}'s download", refused=refused)
             updates = asyncio.create_task(publish())
             try:
                 returncode = await run_process(
@@ -2394,6 +2414,7 @@ class JobManager:
                     env=self._env(ctx),
                     on_line=on_line,
                     cancel=active.cancel,
+                    jail=jail,
                     started=lambda pid: setattr(state, "pid", pid),
                 )
             finally:
@@ -2401,6 +2422,9 @@ class JobManager:
                 with contextlib.suppress(asyncio.CancelledError):
                     await updates
             outcome = downloader.finish(returncode, state, ctx)
+            if jail.refusals:  # it would only be refused again
+                error = f"The killswitch refused {jail.refusals[0]}"
+                outcome = Outcome(ok=False, error=error, permanent=True)
             stopped = active.cancel.is_set()  # by dl-ui: no failure
             why = "stopped by dl-ui" if stopped else redact(outcome.error or "failed")
             ended = f"=== exit code {returncode} · {now()}"

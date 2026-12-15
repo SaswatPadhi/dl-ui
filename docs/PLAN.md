@@ -36,7 +36,7 @@ dl-ui is a small self-hosted web app that queues downloads for **yt-dlp**, **gal
 |---|---|
 | Backend | Python and FastAPI (uvicorn). The image runs Python 3.14; the code supports 3.11+ |
 | Queue | SQLite (WAL) and an in-process asyncio dispatcher |
-| Running tools | One subprocess per job, never in-process |
+| Running tools | One subprocess per job, never in-process, each in a jail the kernel keeps: its files (Landlock), and connections to its job's proxy alone (seccomp; §6.1) |
 | Live updates | Server-Sent Events (FastAPI's `EventSourceResponse`) |
 | Frontend | Bootstrap 5.3 and plain ES modules, no build step |
 | Proxies | Named profiles, chosen per job, mapped to each tool's own proxy option |
@@ -82,7 +82,7 @@ dl-ui is a small self-hosted web app that queues downloads for **yt-dlp**, **gal
 ```
 
 - **One process, one container.** The web server and the queue share one asyncio event loop; uvicorn runs a single worker process because the queue lives in-process.
-- **One subprocess per job**, in its own process group:
+- **One subprocess per job**, in its own process group and its own jail (§6.1):
   - A hung or crashing tool cannot take the server down.
   - Cancelling stops the whole group, including FFmpeg children.
   - Tools can be upgraded independently; their command line is the contract.
@@ -278,6 +278,15 @@ A profile is a **name**, a **URL** (`socks5h://`, `http://` or `https://`, with 
 - **At once:** a profile can be held to fewer downloads at a time than overall (§10), e.g. a VPS with little bandwidth.
 - **Credentials** are stored under `/config` (mode 0700) and are never returned by the API; logs redact them. They are passed on the command line, which is visible to `ps` inside the container; moving them to per-job configuration files is planned (GOALS.md).
 
+### 6.1 The killswitch: the tools' jail
+
+Flags and the environment ask the tools to keep to their profile; the kernel makes them. Every process dl-ui starts (a download, a listing, a lookup, a title, a picture, a clip, a proxy test, a version) runs in a jail of its own, which all it starts runs in too, and which nothing in it can lift (`jailer.py`, run as `python -I -S` between dl-ui and the tool; dl-ui's side is `sandbox.py`). Anything that can't be put in place: the tool isn't run. dl-ui starts only where it works (`sandbox.check`: a probe in a jail must connect where it's let, and only there, make no UDP socket, and read and write only what it's let), on Linux 6.0 or later with Landlock turned on; there is no switch.
+- **Connections** (seccomp): Internet sockets only as TCP, and no raw, packet or other kinds (Direct: UDP too). Every `connect()` of a proxied jail waits for dl-ui's broker, a thread of its own (`sandbox.Broker`), which reads the address once, and to the job's proxy connects a socket of its own, then puts it in place of the tool's (`SECCOMP_IOCTL_NOTIF_ADDFD`): `TCP_NODELAY` and keepalive (60 s), as curl, libcurl and urllib3 set them, and the tool's socket's non-blocking (the answer: in progress, as the kernel's) and close-on-exec flags. So nothing a tool does with its memory as it connects (another thread swapping the address) changes where it goes, and no capability is needed. Anywhere else: refused (`EPERM`), said in the job's log (`[killswitch] refused a connection to 1.2.3.4:443 (yt-dlp)`), and a download that was refused fails for good, as it would only be refused again. A Unix socket: none there (`ENOENT`, which musl takes for no nscd). TCP Fast Open (a connection without `connect()`) is refused, and from Linux 6.7 Landlock refuses connecting TCP sockets too: the broker alone connects. No io_uring (its connections go around seccomp), `ptrace` or `process_vm_*`; another architecture's system calls kill the process. Without the broker (dl-ui gone), connecting fails.
+- **No DNS of their own:** no UDP, and no connection to a resolver. So a profile's proxy is looked up by dl-ui, and the tools get it at its address (`sandbox.pinned`); one that can't be found is left as it is, for its tools to fail to find too (reaching nothing). An `https://` proxy keeps its name, which its certificate is for: the tools find it in `/etc/hosts` (compose's `extra_hosts`), or not at all. FFmpeg cutting a clip reaches dl-ui's relay alone; cutting a downloaded file, nothing.
+- **Files** (Landlock): the system and dl-ui's own files to read and run, and what its job is given: the downloads, the job's folder (its temp folder too: `TMPDIR`), its profile's cache, the download archives and Deno's cache to write; its tool's own config folder to read (megatools' `megarc` for megatools alone). Nothing else under `/config`: not the database (whose profiles are the killswitch's policy), other jobs, other profiles' caches, the original cookies. A tool's post-processing (`--exec`) moves files within the downloads alone. Where Landlock can't stop `truncate()` (before 6.2), seccomp refuses it.
+- **Other processes:** a jailed one can't trace, or read the memory or environment of, a process outside its jail (dl-ui, other jobs), and from Linux 6.12 can't signal one. dl-ui isn't dumpable either (§13).
+- **Not covered:** what goes through the proxy (a tool can send out what it can read), what the proxy itself does, Direct jobs' connections, and dl-ui's own process (it makes no outbound connections: its relay only listens on 127.0.0.1). Absolute isolation is the network's: a container whose only way out is its proxies (README).
+
 ---
 
 ## 7. Authentication
@@ -326,7 +335,7 @@ A profile is a **name**, a **URL** (`socks5h://`, `http://` or `https://`, with 
 
 - **Concurrency:** a dispatcher starts queued jobs as slots free up: at most `max_active` at once (2 to begin with), and on each profile at most its own number, where set. Waiting jobs start oldest first, by when they came, to the microsecond (to the second, jobs added one by one within a second tied, and their cards, which go by that alone, put the newest first), wherever they are shown (their cards say where they are in line); jobs of a full profile wait while later ones go ahead. `POST /jobs/{id}/next` starts a waiting job next: it takes a time just before the oldest's (and one waiting to be retried, now). Jobs are claimed atomically (`UPDATE … RETURNING`); new and finished jobs and changed settings wake the dispatcher, and there is no polling. The overall number is set in the navbar and each profile's in Settings; changes apply at once, and running jobs carry on either way.
 - **Runner:**
-  - Starts the tool with `asyncio.create_subprocess_exec(..., start_new_session=True)`, in an environment of its own: what it needs of dl-ui's, its profile's proxy in the proxy variables, dl-ui's FFmpeg first in its PATH (§6), and unbuffered UTF-8 output.
+  - Starts the tool in its jail (`sandbox.spawn`, §6.1), with `start_new_session=True`, in an environment of its own: what it needs of dl-ui's, its profile's proxy in the proxy variables, dl-ui's FFmpeg first in its PATH (§6), and unbuffered UTF-8 output.
   - Reads stdout and stderr concurrently, splitting on `\n` and `\r`. Each line goes to the plugin's parser and, unless it is progress noise, to the job log (with credentials redacted).
   - A tool that isn't installed fails the job at once.
 - **Server log:** dl-ui's own messages go to the server's output (`docker compose logs`), formatted like uvicorn's, at `DLUI_LOG_LEVEL`. At `info`: each job's stages (its files being listed, how many and how long; its sizes; pictures and clips ahead of time), failures and warnings; a picture or clip that couldn't be had for now is a warning, naming its file. A job's log has the tools' own output. dl-ui also keeps the last 5,000 lines that it and the libraries it uses log, from when it starts, in memory (`dlui.serverlog`), for the server log window (§12) and `GET /logs`: numbered, with their time, level and source (`dlui.queue`, `uvicorn.error`, `asyncio`, …), a traceback with its line. Never uvicorn's line for each request made to dl-ui (`uvicorn.access`), however logging is set up.
@@ -470,7 +479,8 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 10. **Previews can't go around a profile.** The FFmpeg that cuts them reaches only dl-ui's relay on 127.0.0.1, over HTTP, or reads a downloaded file in the download folder (its clips, or a frame for its picture), and reads only plain video files; the relay fetches with curl through the job's profile, and serves only the video it was given, under a random token, while it's cut.
 11. **Downloaded files, played, stay files.** Served only if they're pictures, videos or music (by extension), from the download folder only (where its tool says the file is, resolved: not through a link out of it), with `X-Content-Type-Options: nosniff` and, opened by themselves, `Content-Security-Policy: sandbox`: a page, an SVG or a script among them never runs as dl-ui.
 12. **Nothing calls home.** dl-ui and the tools send no telemetry or analytics, and update only when the image is rebuilt. Deno, which yt-dlp runs for YouTube, would look for a newer Deno: `DENO_NO_UPDATE_CHECK=1`, in the image and in every tool's environment. Swagger UI's validator would send swagger.io the address of the spec: `validatorUrl: null`. The proxy test asks GeoJS where a profile exits (§6), only when a test is run.
-13. **dl-ui's memory is its own.** It isn't dumpable (`PR_SET_DUMPABLE`, as it starts), so the processes it starts, which run as its user, can't read its memory or environment (its password), whatever the kernel's ptrace setting (Yama) allows. They get only what they need of its environment (§6).
+13. **The tools are jailed** (§6.1): they connect only to their proxy, read and write only what their job is given, and can't reach dl-ui's memory, whatever they do.
+14. **dl-ui's memory is its own.** It isn't dumpable (`PR_SET_DUMPABLE`, as it starts), so the processes it starts, which run as its user, can't read its memory or environment (its password), whatever the kernel's ptrace setting (Yama) allows. They get only what they need of its environment (§6).
 
 ---
 
@@ -487,6 +497,7 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 - **Python environment:** dl-ui and its dependencies are installed with uv into `/opt/dl-ui` from musl wheels, so the image needs no compiler.
 - **Downloader versions:** build arguments resolved from PyPI by CI, recorded as image labels.
 - **Health check:** `wget` on `/api/health`.
+- **Kernel:** Linux 6.0 or later with Landlock turned on (Docker's default seccomp and AppArmor profiles allow the jail; no capability is needed). dl-ui checks the jail as it starts, and refuses to start without it.
 - **CI:**
   - **CI** (every push and pull request): ruff and pytest, including the integration tests.
   - **Docker** (pull requests, pushes to `main`, `v*` tags, and a daily schedule):
@@ -521,6 +532,8 @@ dl-ui/
 │   ├── options.py       option specs
 │   ├── proxies.py       proxy profiles
 │   ├── ffmpeg.py        FFmpeg that keeps to them
+│   ├── jailer.py        the tools' jail (in the child)
+│   ├── sandbox.py       its broker, starting tools in it
 │   ├── rates.py         speeds, as "5M"
 │   ├── agents.py        browsers to present as
 │   ├── thumbs.py        pictures of listed files
@@ -531,7 +544,8 @@ dl-ui/
 │   └── web/             index.html, docs.html, js/,
 │                        css/, vendor/
 ├── tests/               unit, API, integration,
-│                        megatools, resilience, leaks;
+│                        megatools, resilience, leaks,
+│                        sandbox;
 │                        support/: test servers, MEGA
 ├── scripts/             screenshots.py
 ├── docker/              dl-ui.sh, entrypoint-scripts/,
@@ -553,6 +567,7 @@ dl-ui/
 - **megatools** (`test_megatools.py`): the real megatools against a stand-in for MEGA's API and storage (`tests/support/mega.py`), which encrypts files and names as MEGA does (AES-CTR, chunk MACs, keys under the folder's), so that megatools decrypts and checks them for real: a file link (listed from its record, then from MEGA), a folder's files chosen (two of the same name, numbered by megatools, each marked on its own item), more of them chosen once it's done, a stopped download carrying on from its temporary file, files removed or taken down and one gone from the folder since it was listed, a link that's gone failing at once, the transfer quota on the card, files there already (not fetched again, listed or not), through SOCKS5h and HTTP profiles with passwords (to a host only the proxy knows; never in the log), Direct ignoring the environment's proxies, and a config file's proxy never used. Skipped where megatools isn't installed.
 - **Resilience:** tools that are missing, crash, ignore SIGTERM, print binary output or are stopped midway; failing and huge listings and lookups; database errors and full disks; storage pauses across restarts; duplicate links; a second instance. With the real tools: connections that break off, servers that fail, names too long for the file system, and a crash (SIGKILL) mid-download that resumes with a Range request after a restart. Also: the same link written another way, links on one line, low disk space holding downloads under way, a waiting job started next, jobs added one by one within a second starting in the order they came, an unmounted `/downloads` never made, folders on anonymous volumes warned about, a link with spaces sent as `%20`.
 - **Leaks between profiles** (`test_leaks.py`): two proxies that both reach two hosts, one host per profile, so that a request going the wrong way would succeed and show. Every request of a job goes through its own profile (listing, sizes, pictures, previews, titles, downloads, speed-limited runs); retries, edited and deleted profiles (with pictures waiting their turn) and reserved ids don't change that; nor do the tools' config files, the environment, or the cookies a site sets; FFmpeg, which yt-dlp hands live streams, goes through `http://` profiles and stops at any other; passwords only reach their own proxy. A hook loaded into the Python tools shows they never resolve the hosts themselves, and only speak to the proxies.
+- **The jail** (`test_sandbox.py`): its seccomp filter against what it should do for every system call of x86_64 and aarch64 (a BPF interpreter, over every number, family, type, protocol and flag that matters); and jailed processes trying to get out: elsewhere than their proxy (also IPv4-mapped), swapping the address as they connect (400 times, from another thread: never elsewhere), UDP, raw, packet, SCTP, MPTCP, vsock and Unix sockets, Fast Open, io_uring, `ptrace`, a child, other folders (reading, writing, truncating, `/tmp`), dl-ui's memory, environment and signals; the broker's socket (non-blocking: in progress; blocking: connected; `TCP_NODELAY`, keepalive, close-on-exec); without the broker, nowhere; a Direct jail; profiles pinned to their proxy's address; each tool's config folder alone; and a tool that goes around its proxy, through the queue: refused, said in its log, failed for good (Direct: let). The whole suite runs with every tool jailed.
 - **Container:** the smoke test described in §14.
 
 ---
@@ -576,4 +591,5 @@ dl-ui/
 - **Re-checked files.** A downloaded file is found again by its plugin's `paths`; one renamed by hand is taken for deleted, and comes again if it's chosen.
 - **MEGA's transfer quota.** Without an account, MEGA sends a limited amount to an IP address in a while; past it, megatools waits and tries again by itself, for hours (the card says so). Another profile (another IP address), or a login in megatools' config, gets more. Sizes are about, till files are downloaded: megatools prints none exactly. A folder that changes as it's read is read again (three times at most), and its files are matched by their handles, never by number alone.
 - **Long names with gallery-dl.** gallery-dl can't shorten file names, so a file whose name is too long for the file system fails, with that cause. A shorter `filename` format for the site in `/config/gallery-dl/config.json` avoids it.
+- **The jail needs Linux 6.0 or later, with Landlock** (§6.1): older kernels (many Synology models) can't run dl-ui. A tool's post-processing moves files within the downloads alone; an `https://` proxy given by name needs an `/etc/hosts` entry.
 - **SQLite on network storage.** Keep `/config` on a local disk: SQLite and the instance lock need working file locks. `/downloads` may be a network share.

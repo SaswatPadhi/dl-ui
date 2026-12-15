@@ -20,9 +20,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+from dlui import sandbox
 from dlui.agents import user_agent
 from dlui.options import OptionSpec, validate_options
-from dlui.proxies import ProxyProfile, curl_proxy_args
+from dlui.proxies import ProxyProfile, curl_proxy_args, scrubbed_env
 from dlui.rates import parse_rate
 
 MAX_FILES_KEPT = 500  # paths stored per job; the count is always exact
@@ -79,7 +80,7 @@ class RunContext:
     download_dir: Path
     config_dir: Path
     job_dir: Path  # per-job scratch directory (exists, writable)
-    proxy: ProxyProfile | None  # None = Direct
+    proxy: ProxyProfile | None  # None = Direct; at its address (sandbox.pinned)
     cookies: Path | None = None
     user_agent: str | None = None  # None: the tool's own
     # The listed items chosen for download and not downloaded yet; None: everything.
@@ -92,6 +93,9 @@ class RunContext:
     last: dict[str, Any] = field(default_factory=dict)
     # The files the job's runs saved, as recorded (absolute paths): curl's one, once it's saved.
     files: list[str] = field(default_factory=list)
+    # Where its tools may connect (sandbox.Jail): its proxy's address; None, anywhere (Direct).
+    reach: frozenset[tuple[str, int]] | None = frozenset()
+    tool: str = ""  # its tool's id, whose config files its jail can read
 
 
 # A command line, and what each of its output lines says about which item.
@@ -356,9 +360,10 @@ class Downloader:
     async def version(self) -> str | None:
         """The tool's version string, or None if it isn't installed."""
         try:
-            proc = await asyncio.create_subprocess_exec(
-                find_binary(self.binary),
-                *self.version_args,
+            proc = await sandbox.spawn(
+                [find_binary(self.binary), *self.version_args],
+                sandbox.Jail(to=frozenset(), what=f"{self.name}'s version"),
+                env=scrubbed_env(dict(os.environ)),
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,

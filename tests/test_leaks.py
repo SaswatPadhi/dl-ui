@@ -26,7 +26,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import dlui.proxies
-from dlui import previews
+from dlui import previews, sandbox
 from dlui.queue import MAX_THUMBNAILS
 from tests.conftest import wait_job, wait_listed
 from tests.support.dummy import routes
@@ -89,6 +89,9 @@ def proxies(file_server) -> Iterator[tuple[Socks5Proxy, Socks5Proxy]]:
 def netlog(tmp_path, monkeypatch) -> Callable[[], list[dict]]:
     """What the Python tools resolve and connect to, noted by a hook loaded into each."""
     path = tmp_path / "net.jsonl"
+    path.touch()  # (the jail lets the tools write it)
+    monkeypatch.setattr(sandbox, "EXTRA_READ", [*sandbox.EXTRA_READ, HOOK])
+    monkeypatch.setattr(sandbox, "EXTRA_WRITE", [*sandbox.EXTRA_WRITE, path])
     monkeypatch.setenv("PYTHONPATH", str(HOOK))
     monkeypatch.setenv("DLUI_NETLOG", str(path))
     monkeypatch.setattr(dlui.proxies, "TOOL_ENV", dlui.proxies.TOOL_ENV | {"DLUI_NETLOG"})

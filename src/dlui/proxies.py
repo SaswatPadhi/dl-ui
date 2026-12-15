@@ -220,13 +220,19 @@ def exit_info(body: str) -> dict[str, Any] | None:
 
 
 async def _fetch(proxy_url: str | None, url: str, env: dict[str, str]) -> dict[str, Any]:
-    """GET ``url`` with curl, through the proxy (``None``: directly)."""
+    """GET ``url`` with curl, through the proxy (``None``: directly), in a jail that
+    reaches the proxy alone."""
+    from dlui import sandbox  # (which needs dlui.config, which needs this)
+
+    failed = {"ok": False, "http_code": None, "seconds": None, "body": ""}
+    proxy, reach = await sandbox.pinned(proxy_url and ProxyProfile("", "", proxy_url))
     argv = ["curl", "-q", "-sS", "--max-time", "20", "--proto", "=http,https"]
-    argv += curl_proxy_args(proxy_url)
+    argv += curl_proxy_args(proxy and proxy.url)
     argv += ["--write-out", "\n%{json}", "--", url]
     try:
-        proc = await asyncio.create_subprocess_exec(
-            *argv,
+        proc = await sandbox.spawn(
+            argv,
+            sandbox.Jail(to=reach, what="a proxy test"),
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -234,7 +240,7 @@ async def _fetch(proxy_url: str | None, url: str, env: dict[str, str]) -> dict[s
         )
         out, err = await asyncio.wait_for(proc.communicate(), 25)
     except (OSError, TimeoutError) as exc:
-        return {"ok": False, "http_code": None, "seconds": None, "error": str(exc), "body": ""}
+        return {**failed, "error": str(exc)}
     body, _, meta = out.decode("utf-8", "replace").rpartition("\n")
     try:
         info = json.loads(meta)

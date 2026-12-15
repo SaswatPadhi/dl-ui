@@ -22,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from dlui import __version__
+from dlui import __version__, sandbox
 from dlui.api import router
 from dlui.auth import Authenticator
 from dlui.config import ConfigError, Settings, get_settings
@@ -164,6 +164,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         settings.ensure_dirs()
         with contextlib.suppress(OSError):
             settings.config_dir.chmod(0o700)
+        await sandbox.check()  # the tools' jail: dl-ui runs nothing outside it
         # One dl-ui per config folder: a second one (say, a container left running)
         # would take over the first one's jobs and download them twice at once.
         lock = (settings.config_dir / "dlui.lock").open("w")

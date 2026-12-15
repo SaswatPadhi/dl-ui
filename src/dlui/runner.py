@@ -12,6 +12,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from dlui.errors import UserError
+from dlui.sandbox import Jail, spawn
 
 log = logging.getLogger(__name__)
 
@@ -33,10 +34,11 @@ async def run_process(
     env: dict[str, str],
     on_line: LineHandler,
     cancel: asyncio.Event,
+    jail: Jail,
     kill_grace: float = 10.0,
     started: Callable[[int], None] | None = None,
 ) -> int:
-    """Run ``argv`` in its own process group and return its exit code.
+    """Run ``argv`` in its own process group, in ``jail``, and return its exit code.
 
     Every output line is passed to ``on_line(line, stream)`` where stream is
     "out" or "err". Setting ``cancel`` sends SIGTERM to the whole process
@@ -44,8 +46,9 @@ async def run_process(
     ``started(pid)``, if given, is told the process's id as it starts.
     """
     try:
-        proc = await asyncio.create_subprocess_exec(
-            *argv,
+        proc = await spawn(
+            argv,
+            jail,
             cwd=cwd,
             env=env,
             stdin=asyncio.subprocess.DEVNULL,

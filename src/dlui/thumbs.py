@@ -25,6 +25,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
+from dlui import sandbox
 from dlui.downloaders import RunContext
 from dlui.downloaders.base import fetch_args
 from dlui.previews import AT, frame
@@ -148,10 +149,19 @@ async def _make(file: Path, path: Path, duration: float | None) -> bool:
 async def _fetch(url: str, ctx: RunContext, path: Path) -> bool:
     """Keep a small copy of the picture at ``url`` in ``path``; False if it isn't one."""
     download = path.with_name(f"{path.stem}-{secrets.token_hex(4)}.part")
-    proc = await asyncio.create_subprocess_exec(
-        *fetch_args(ctx),
-        *("--fail", "--max-filesize", MAX_DOWNLOAD, "--output", str(download)),
-        *("--write-out", "%{content_type}", "--", url),
+    jail = sandbox.Jail(
+        to=ctx.reach,
+        write=(path.parent,),
+        read=(ctx.cookies,) if ctx.cookies else (),
+        what=f"a picture's fetch for {ctx.url}",
+    )
+    proc = await sandbox.spawn(
+        [
+            *fetch_args(ctx),
+            *("--fail", "--max-filesize", MAX_DOWNLOAD, "--output", str(download)),
+            *("--write-out", "%{content_type}", "--", url),
+        ],
+        jail,
         env=scrubbed_env(dict(os.environ)),
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,

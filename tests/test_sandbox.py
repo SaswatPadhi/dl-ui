@@ -461,3 +461,77 @@ def test_dl_ui_starts_only_where_the_jail_works(monkeypatch):
     monkeypatch.setattr(sandbox, "JAILER", Path(__file__).with_name("no-such-jailer.py"))
     with pytest.raises(ConfigError, match="jail doesn't work here"):
         asyncio.run(sandbox.check())
+
+
+# --- the jail, as dl-ui runs the tools -------------------------------------------------------
+
+
+def test_a_profile_is_pinned_to_its_proxys_address():
+    """The tools get it at its address (they can't look up names), and reach it alone; an
+    https:// proxy keeps its name (its certificate's); one not found, its tools reach nowhere."""
+    from dlui.proxies import ProxyProfile
+
+    def pin(url: str):
+        return asyncio.run(sandbox.pinned(ProxyProfile("p", "P", url)))
+
+    proxy, reach = pin("socks5h://u:p%40ss@localhost:1080")
+    assert proxy.url == "socks5h://u:p%40ss@127.0.0.1:1080" or proxy.url.startswith(
+        "socks5h://u:p%40ss@[::1]"
+    )
+    assert ("127.0.0.1", 1080) in reach or ("::1", 1080) in reach
+    assert pin("http://10.0.0.2:3128") == (
+        ProxyProfile("p", "P", "http://10.0.0.2:3128"),
+        frozenset({("10.0.0.2", 3128)}),
+    )
+    proxy, reach = pin("https://localhost:443")
+    assert proxy.url == "https://localhost:443" and reach
+    proxy, reach = pin("http://no-such-host.invalid:3128")
+    assert proxy.url == "http://no-such-host.invalid:3128" and reach == frozenset()
+    assert asyncio.run(sandbox.pinned(None)) == (None, None)  # Direct: anywhere
+
+
+def test_each_tool_reads_its_own_config_files(tmp_path):
+    from dlui.downloaders import RunContext
+
+    ctx = RunContext(
+        url="https://a.b",
+        download_dir=tmp_path / "downloads",
+        config_dir=tmp_path / "config",
+        job_dir=tmp_path / "config" / "jobs" / "j",
+        proxy=None,
+        cache_dir=tmp_path / "config" / "cache" / "profiles" / "direct",
+        tool="megatools",
+    )
+    jail = sandbox.tools_jail(ctx, "a test")
+    assert tmp_path / "config" / "megatools" in jail.read
+    assert ctx.download_dir in jail.write and ctx.job_dir in jail.write
+    assert ctx.cache_dir in jail.write and jail.to == frozenset()  # (nowhere, by default)
+    ctx.tool = "ytdlp"
+    assert not [p for p in sandbox.tools_jail(ctx, "a test").read if "megatools" in p.name]
+
+
+@jailed
+def test_a_tool_that_goes_around_its_proxy_is_stopped(client):
+    """Refused, said in its log, and failed for good (it would only be refused again).
+    Direct, it goes where it likes."""
+    from tests.conftest import wait_job
+
+    proxy, elsewhere = Listener(), Listener()
+    res = client.post("/api/proxies", json={"name": "A", "url": f"http://127.0.0.1:{proxy.port}"})
+    body = {
+        "url": "https://a.b/x",
+        "tool": "dummy",
+        "options": {"connect": f"127.0.0.1:{elsewhere.port}"},
+    }
+    job = client.post("/api/jobs", json={**body, "proxy": res.json()["id"]}).json()[0]
+    done = wait_job(client, job["id"])
+    assert done["status"] == "failed" and done["attempts"] == 1
+    refusal = f"a connection to 127.0.0.1:{elsewhere.port} (python"
+    assert done["error"].startswith(f"The killswitch refused {refusal}")
+    assert f"[killswitch] refused {refusal}" in client.get(f"/api/jobs/{job['id']}/log").text
+    assert elsewhere.taken == 0
+    direct = client.post("/api/jobs", json={**body, "url": "https://a.b/y", "proxy": "direct"})
+    assert wait_job(client, direct.json()[0]["id"])["status"] == "completed"
+    assert elsewhere.taken == 1
+    proxy.close()
+    elsewhere.close()

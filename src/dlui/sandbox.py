@@ -34,10 +34,16 @@ import tempfile
 import threading
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 from dlui.config import ConfigError
+
+if TYPE_CHECKING:
+    from dlui.downloaders.base import RunContext
+    from dlui.proxies import ProxyProfile
 
 log = logging.getLogger(__name__)
 
@@ -85,6 +91,63 @@ class Jail:
         if self.refused and self.loop and not self.loop.is_closed():
             with contextlib.suppress(RuntimeError):  # (a loop shutting down)
                 self.loop.call_soon_threadsafe(self.refused, text)
+
+
+async def pinned(
+    proxy: ProxyProfile | None,
+) -> tuple[ProxyProfile | None, frozenset[Address] | None]:
+    """A profile as the tools get it, at its proxy's address, and where its tools may
+    connect: there alone (``None`` for Direct: anywhere). Its host name is looked up here:
+    the tools can't look up names. One that can't be found is left as it is, for its tools
+    to fail to find too, saying so (they can't connect anywhere). An ``https://`` proxy
+    keeps its name, which its certificate is for: the tools find it in /etc/hosts
+    (Docker's ``extra_hosts``), or not at all."""
+    if proxy is None:
+        return None, None
+    parts = urlsplit(proxy.url)
+    host, port = parts.hostname or "", parts.port or 0
+    try:
+        found = [str(ipaddress.ip_address(host))]
+    except ValueError:
+        loop = asyncio.get_running_loop()
+        try:
+            infos = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except OSError:
+            return proxy, frozenset()
+        found = list(dict.fromkeys(str(info[4][0]) for info in infos))
+        if parts.scheme != "https":
+            ip = found[0]
+            auth = parts.netloc.rpartition("@")[0]
+            netloc = f"{auth}@" if auth else ""
+            netloc += f"[{ip}]:{port}" if ":" in ip else f"{ip}:{port}"
+            proxy = replace(proxy, url=f"{parts.scheme}://{netloc}")
+    return proxy, frozenset(address(ip, port) for ip in found)
+
+
+def tools_jail(ctx: RunContext, what: str, **kwargs) -> Jail:
+    """The jail of a job's tools: they write the downloads, the job's own folder and its
+    profile's cache, read their own config files, and connect only to its proxy."""
+    config = {
+        "ytdlp": ("yt-dlp",),
+        "gallerydl": ("gallery-dl", "yt-dlp"),  # (it can hand videos to yt-dlp)
+        "curl": ("curl",),
+        "megatools": ("megatools",),
+    }
+    read = [ctx.config_dir / name for name in config.get(ctx.tool, ())]
+    write = [ctx.download_dir, ctx.job_dir, ctx.config_dir / "archive", _deno_dir()]
+    if ctx.cache_dir:
+        write.append(ctx.cache_dir)
+    if ctx.ffmpeg:
+        read.append(ctx.ffmpeg)
+    return Jail(to=ctx.reach, write=tuple(write), read=tuple(read), what=what, **kwargs)
+
+
+def _deno_dir() -> Path:
+    """Where Deno (yt-dlp's, for YouTube) keeps its caches."""
+    if deno := os.environ.get("DENO_DIR"):
+        return Path(deno)
+    cache = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
+    return Path(cache) / "deno"
 
 
 def readable() -> list[Path]:
@@ -327,6 +390,7 @@ async def spawn(
             proc = await asyncio.create_subprocess_exec(
                 sys.executable,
                 "-I",
+                "-S",  # (the standard library alone: no site packages)
                 str(JAILER),
                 json.dumps(spec),
                 "--",
@@ -337,14 +401,26 @@ async def spawn(
             )
         finally:
             theirs.close()
-        ours.settimeout(60)
-        try:  # the jail's listener, once it's in place (none: it failed, and says why)
-            _, fds, _, _ = await asyncio.to_thread(socket.recv_fds, ours, 1, 1)
-        except OSError:
-            fds = []
-        for listener in fds:
+        for listener in await _listener(ours):
             broker.watch(listener, jail)
     return proc
+
+
+async def _listener(sock: socket.socket) -> list[int]:
+    """The jail's listener, once it's in place; none for Direct, or if it failed (it says
+    why). Waited for by the loop: a thread of its own each would hold the others up."""
+    loop = asyncio.get_running_loop()
+    sock.setblocking(False)
+    ready = loop.create_future()
+    loop.add_reader(sock, lambda: ready.done() or ready.set_result(None))
+    try:
+        await asyncio.wait_for(ready, 60)
+        _, fds, _, _ = socket.recv_fds(sock, 1, 1)
+    except (OSError, TimeoutError):
+        return []
+    finally:
+        loop.remove_reader(sock)
+    return fds
 
 
 # --- the check as dl-ui starts ----------------------------------------------------------------

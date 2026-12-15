@@ -24,6 +24,7 @@ from dlui.app import create_app
 from dlui.config import ConfigError
 from dlui.downloaders import Item, RunContext
 from dlui.runner import run_process
+from dlui.sandbox import Jail
 from dlui.store import Store
 from tests.conftest import wait_job, wait_listed
 from tests.support.dummy import Dummy
@@ -191,6 +192,7 @@ def test_a_tool_stopped_midway_leaves_no_errors(tmp_path):
                 env=dict(os.environ),
                 on_line=on_line,
                 cancel=asyncio.Event(),
+                jail=Jail(to=frozenset()),
             )
         )
         await asyncio.wait_for(printed.wait(), 10)

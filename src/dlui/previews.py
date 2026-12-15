@@ -24,7 +24,9 @@ from collections.abc import AsyncIterator
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
+from dlui import sandbox
 from dlui.downloaders import Item, Media, RunContext
 from dlui.downloaders.base import fetch_args
 from dlui.proxies import scrubbed_env
@@ -179,10 +181,12 @@ async def _curl(media: Media, ctx: RunContext, *args: str) -> asyncio.subprocess
     for name, value in media.headers.items():
         if "\r" not in name + value and "\n" not in name + value:
             argv += ["-H", f"{name}: {value}"]
-    return await asyncio.create_subprocess_exec(
-        *argv,
-        "--",
-        media.url,
+    jail = sandbox.Jail(
+        to=ctx.reach, read=(ctx.cookies,) if ctx.cookies else (), what="a video's fetch"
+    )
+    return await sandbox.spawn(
+        [*argv, "--", media.url],
+        jail,
         env=scrubbed_env(dict(os.environ)),
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
@@ -217,12 +221,22 @@ def _why(code: int, err: bytes) -> str:
     return f"couldn't fetch the video: {error or f'curl failed ({code})'}"
 
 
-async def _run(name: str, *args: str) -> tuple[int | None, str, str]:
-    """FFmpeg or ffprobe, on the relay's URL: its exit code (None: it timed out), what it
-    printed, and its errors."""
-    proc = await asyncio.create_subprocess_exec(
-        shutil.which(name) or name,
-        *args,
+async def _run(
+    name: str, *args: str, url: str, output: Path | None = None
+) -> tuple[int | None, str, str]:
+    """FFmpeg or ffprobe, on the relay's URL (which its jail lets it reach alone) or a
+    downloaded file (its jail reaches nothing): its exit code (None: it timed out), what it
+    printed, and its errors. It writes ``output`` alone."""
+    if url.startswith("file:"):
+        reach, read = frozenset[sandbox.Address](), (Path(url.removeprefix("file:")),)
+    else:
+        where = urlsplit(url)
+        reach, read = frozenset({sandbox.address(where.hostname or "", where.port or 0)}), ()
+    write = (output.parent,) if output else ()
+    jail = sandbox.Jail(to=reach, read=read, write=write, what=f"{name}, for a preview")
+    proc = await sandbox.spawn(
+        [shutil.which(name) or name, *args],
+        jail,
         env=scrubbed_env(dict(os.environ)),  # no proxy: it only reaches the relay
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
@@ -254,7 +268,7 @@ async def length(url: str) -> float | None:
     doesn't say (a webm streamed out, say). Raises OSError if ffprobe couldn't read it (its
     site refused, say), which may be for now only."""
     args = ["-v", "error", *_only(url), "-show_entries", "format=duration", "-of", "csv=p=0", url]
-    code, out, err = await _run("ffprobe", *args)
+    code, out, err = await _run("ffprobe", *args, url=url)
     if code == 0:
         with contextlib.suppress(ValueError):
             return float(out)
@@ -271,7 +285,7 @@ async def frame(url: str, at: float, path: Path, size: int) -> bool:
     args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", *_only(url)]
     args += ["-ss", f"{at:.2f}", "-i", url, "-map", "0:v:0", "-frames:v", "1", "-an", "-sn"]
     args += ["-vf", fit, "-f", "image2", "-c:v", "png", "-progress", "pipe:1", "-nostats"]
-    code, out, _ = await _run("ffmpeg", *args, str(path))  # (how many pictures it wrote)
+    code, out, _ = await _run("ffmpeg", *args, str(path), url=url, output=path)  # (pictures)
     return code == 0 and max(map(int, re.findall(r"^frame=(\d+)", out, re.M)), default=0) > 0
 
 
@@ -290,7 +304,7 @@ async def cut(url: str, start: float, path: Path) -> bool:
         "pipe:1",
         "-nostats",
     ]  # how many pictures it wrote: from past its end, none
-    code, out, err = await _run("ffmpeg", *args, str(part))
+    code, out, err = await _run("ffmpeg", *args, str(part), url=url, output=part)
     try:
         if code == 0 and max(map(int, re.findall(r"^frame=(\d+)", out, re.M)), default=0):
             part.replace(path)

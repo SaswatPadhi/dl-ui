@@ -33,6 +33,8 @@ services:
 
 Start it with `docker compose up -d`, open `http://<host>:8080`, and sign in as `admin`. On a phone, add it to the home screen: it opens as an app of its own.
 
+dl-ui needs Linux 6.0 or later, with Landlock turned on, as most distributions' kernels have it (TrueNAS SCALE, Debian, Ubuntu, Fedora, Alpine): it jails the tools it runs ([the killswitch](#the-killswitch)), and doesn't start where it can't.
+
 `latest` is the newest release (also on Docker Hub as `padhi/dl-ui`), rebuilt whenever yt-dlp or gallery-dl release: update with `docker compose pull && docker compose up -d`.
 
 ## Features
@@ -41,6 +43,7 @@ Start it with `docker compose up -d`, open `http://<host>:8080`, and sign in as 
 - **Paste anything.** Links are found in what you paste, a few on a line or amid other words; lines without one stay in the box. The same link twice (`youtu.be/…` and `youtube.com/watch?v=…`, say) or one already in the queue is left out, saying so.
 - **Proxy profiles.** Send each download through a saved SOCKS or HTTP proxy, see where it exits, or spread links over them all.
 - **No leaks between profiles.** Everything a download sends goes through its own profile, and profiles share no cookies or caches ([details](#proxy-profiles)).
+- **A killswitch the kernel keeps.** Every tool runs in a jail: it can connect to its profile's proxy alone, whatever it does, and reads and writes only what its download is given ([details](#the-killswitch)).
 - **Speed limit.** One slider, for each download: the tools keep it, and a running download takes a new one at once if it can resume (the page says how many do). On a phone it moves only as it's slid, not with a stray tap.
 - **Downloads at once.** Set how many run together, overall and per profile.
 - **Browsers.** Downloads can pass as Chrome, Edge, Firefox or Samsung Browser.
@@ -157,6 +160,68 @@ A download never goes another way than its profile's:
 - **Nothing that ties profiles together.** The tools keep what sites hand out, such as guest tokens and the cookies they set: each profile keeps its own, under `/config/cache/profiles`, starting over when its address changes. Your cookies files stay as they are; replace one, and every profile starts over from it. (A login set up with gallery-dl's `oauth:` commands would stay in one cache: put its token in `/config/gallery-dl/config.json` instead. A MEGA login in megatools' config is the same account through every profile, as any login is.)
 - **Passwords stay with their proxy.** Editing a profile, the saved password is kept as long as the host, port and user stay the same; for another proxy, type it again.
 
+### The killswitch
+
+Flags and settings ask the tools to keep to their profile; the kernel makes them. Every process dl-ui starts runs in a jail of its own, and all it starts too:
+- **It connects to its proxy alone.** dl-ui makes every connection for it, to the proxy's address, and refuses any other: a tool that ignores its proxy (or a bug in one, or in dl-ui) gets nowhere, and the download fails, saying so in its log. No DNS of its own either: dl-ui looks up the proxy's address. No UDP, raw sockets or other ways out.
+- **It has only its own files.** It reads and writes the downloads, and its download's own folder and caches: not dl-ui's database, other downloads' files, or other profiles' cookies.
+- **It can't reach dl-ui**: neither its memory nor its environment (its password).
+
+This keeps your address from leaking past the proxy. It doesn't stop what a tool sends through the proxy, nor what the proxy itself does: use a VPN container's own killswitch (gluetun's firewall) for that. For isolation that doesn't rely on dl-ui at all, put the container on a network whose only way out is your proxies (below). Direct downloads go anywhere, as they're meant to; their files are jailed all the same.
+
+The jail is Linux's: Landlock and seccomp, which Docker's default security profiles allow, with no extra capability. A tool's post-processing (yt-dlp's `--exec`) can only move files within `/downloads`. An `https://` proxy given by name needs an `/etc/hosts` entry (`extra_hosts`), as the tools can't look it up.
+
+<details>
+<summary><b>Isolation by the network:</b> one VPN for everything, or only through your proxies</summary>
+
+**One VPN for everything.** dl-ui in a [gluetun] container's network: all it sends goes through the VPN, and gluetun's firewall blocks anything else, even if the tunnel drops. Direct then means "through the VPN".
+
+```yaml
+services:
+  gluetun:
+    image: qmcgaw/gluetun
+    cap_add: [NET_ADMIN]
+    devices: ["/dev/net/tun:/dev/net/tun"]
+    environment:
+      VPN_SERVICE_PROVIDER: mullvad   # and its settings: see gluetun's wiki
+      FIREWALL_INPUT_PORTS: 8080      # dl-ui's page
+    ports:
+      - "8080:8080"
+  dl-ui:
+    image: ghcr.io/saswatpadhi/dl-ui:latest
+    network_mode: service:gluetun
+    # (environment and volumes as above; no ports: gluetun has them)
+```
+
+**Only through your proxies.** dl-ui on an internal network, which has no way out but the containers on it that are on another network too: your proxies (here, gluetun's HTTP proxy, as the profile `http://vpn:8888`). Direct can't work. The page comes through a reverse proxy on both networks, as an internal network's ports can't be published. Use Docker 26.0 or later: before, Docker answered internal networks' lookups of outside names (CVE-2024-29018).
+
+```yaml
+services:
+  dl-ui:
+    image: ghcr.io/saswatpadhi/dl-ui:latest
+    networks: [proxied]
+    # (environment and volumes as above; no ports)
+  vpn:
+    image: qmcgaw/gluetun
+    cap_add: [NET_ADMIN]
+    devices: ["/dev/net/tun:/dev/net/tun"]
+    environment:
+      VPN_SERVICE_PROVIDER: mullvad
+      HTTPPROXY: "on"
+    networks: [proxied, default]
+  caddy:
+    image: caddy
+    command: caddy reverse-proxy --from :8080 --to dl-ui:8080
+    ports:
+      - "8080:8080"
+    networks: [proxied, default]
+networks:
+  proxied:
+    internal: true
+```
+
+</details>
+
 <details>
 <summary><b>Tips:</b> <code>socks5h</code>, a proxy on the Docker host, live streams</summary>
 
@@ -225,6 +290,7 @@ The design is described in [docs/PLAN.md](docs/PLAN.md); progress and ideas are 
 [curl]: https://curl.se
 [gallery-dl]: https://github.com/mikf/gallery-dl
 [GeoJS]: https://www.geojs.io
+[gluetun]: https://github.com/qdm12/gluetun
 [megatools]: https://xff.cz/megatools/
 [padhihomelab/alpine-base]: https://github.com/padhi-homelab/docker_alpine-base
 [uv]: https://docs.astral.sh/uv/
