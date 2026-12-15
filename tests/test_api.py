@@ -47,25 +47,32 @@ def before(migration: str) -> int:
     return next(n for n, script in enumerate(MIGRATIONS) if migration in script)
 
 
+def rewind(db: sqlite3.Connection, version: int) -> None:
+    """The database as at ``version``, as far as the migrations after it go: what they add
+    (columns, tables, indexes) taken away where it's there, and its version; its data as it is.
+    Then dl-ui migrates it again as it starts."""
+    for script in reversed(MIGRATIONS[version:]):
+        for table, column in re.findall(r"ALTER TABLE (\w+) ADD COLUMN (\w+)", script):
+            if column in {row[1] for row in db.execute(f"PRAGMA table_info({table})")}:
+                db.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+        for index in re.findall(r"CREATE INDEX (\w+)", script):
+            db.execute(f"DROP INDEX IF EXISTS {index}")
+        for table in reversed(re.findall(r"CREATE TABLE (\w+)", script)):
+            db.execute(f"DROP TABLE IF EXISTS {table}")
+    db.execute(f"PRAGMA user_version = {version}")
+    db.commit()
+
+
 def test_jobs_name_their_site(settings, registry):
     with TestClient(create_app(settings, registry)) as c:
         assert add(c, "https://youtu.be/dQw4w9WgXcQ")["site"] == "YouTube"
         assert add(c, "https://www.example.org/a.zip")["site"] == "example.org"
     db = sqlite3.connect(settings.db_path)
-    db.executescript(  # as before schema 6, with a gallery-dl job titled by its folder's path
-        """
-        ALTER TABLE jobs DROP COLUMN refresh_hours;
-        ALTER TABLE items DROP COLUMN moved;
-        ALTER TABLE sessions DROP COLUMN last_seen_at;
-        ALTER TABLE items DROP COLUMN new;
-        ALTER TABLE items DROP COLUMN gone;
-        ALTER TABLE jobs DROP COLUMN position;
-        ALTER TABLE jobs DROP COLUMN agent;
-        ALTER TABLE jobs DROP COLUMN site;
-        UPDATE jobs SET tool = 'gallerydl', title = 'flickr/someone' WHERE url LIKE '%.org%';
-        PRAGMA user_version = 5;
-        """
+    rewind(db, 5)  # as before schema 6, with a gallery-dl job titled by its folder's path
+    db.execute(
+        "UPDATE jobs SET tool = 'gallerydl', title = 'flickr/someone' WHERE url LIKE '%.org%'"
     )
+    db.commit()
     db.close()
     with TestClient(create_app(settings, registry)) as c:
         jobs = c.get("/api/jobs").json()
@@ -103,8 +110,7 @@ def test_sites_named_by_yt_dlp_are_named_again(settings, registry):
         job = add(c, "https://rumble.com/c/Styxhexenhammer666")
     db = sqlite3.connect(settings.db_path)
     db.execute("UPDATE jobs SET site = 'Rumblechannel' WHERE id = ?", (job["id"],))
-    db.execute(f"PRAGMA user_version = {before('UPDATE jobs SET site = NULL')}")
-    db.commit()
+    rewind(db, before("UPDATE jobs SET site = NULL"))
     db.close()
     with TestClient(create_app(settings, registry)) as c:
         assert c.get(f"/api/jobs/{job['id']}").json()["site"] == "Rumble"
@@ -118,9 +124,7 @@ def test_megas_links_are_named_again(settings, registry):
     db = sqlite3.connect(settings.db_path)
     db.execute("UPDATE jobs SET site = 'MEGA' WHERE id = ?", (mega["id"],))
     db.execute("UPDATE jobs SET site = 'Example' WHERE id = ?", (other["id"],))
-    version = before("WHERE site = 'MEGA'")
-    db.execute(f"PRAGMA user_version = {version}")
-    db.commit()
+    rewind(db, before("WHERE site = 'MEGA'"))
     db.close()
     with TestClient(create_app(settings, registry)) as c:
         sites = {job["id"]: job["site"] for job in c.get("/api/jobs").json()}
@@ -141,8 +145,7 @@ def test_videos_named_by_their_links_are_named_again(settings, registry):
         "INSERT INTO items (job_id, idx, key, name) VALUES (?, ?, ?, ?)",
         [(job["id"], n, key, name) for n, (key, name) in enumerate(zip(rows, names, strict=True))],
     )
-    db.execute(f"PRAGMA user_version = {before('named by them: by')}")
-    db.commit()
+    rewind(db, before("named by them: by"))
     db.close()
     with TestClient(create_app(settings, registry)):
         pass
@@ -1008,6 +1011,24 @@ def test_pictures_only_ever_come_from_the_web_and_whole(client, file_server, tmp
     assert not (settings.previews_dir / slow["id"]).exists()
 
 
+def test_hidden_jobs(client):
+    """A job hidden from the queue goes on as it was, and stays hidden as it runs (its own saves
+    don't undo that); Clear leaves it, kept out of sight. Shown again, it's cleared as others."""
+    slow = add(client, "https://a.b/1", steps="4", delay="0.2")
+    quick = add(client, "https://a.b/2")
+    assert slow["hidden"] is False
+    assert client.patch(f"/api/jobs/{slow['id']}", json={"hidden": True}).json()["hidden"] is True
+    done = wait_job(client, slow["id"])
+    assert (done["status"], done["hidden"]) == ("completed", True)
+    wait_job(client, quick["id"])
+    assert client.post("/api/jobs/clear").json()["removed"] == [quick["id"]]
+    assert [(j["id"], j["hidden"]) for j in client.get("/api/jobs").json()] == [(slow["id"], True)]
+    assert client.patch(f"/api/jobs/{slow['id']}", json={"hidden": False}).json()["hidden"] is False
+    assert client.post("/api/jobs/clear").json()["removed"] == [slow["id"]]
+    assert client.patch("/api/jobs/nope", json={"hidden": True}).status_code == 404
+    assert client.patch(f"/api/jobs/{quick['id']}", json={"hidden": "maybe"}).status_code == 422
+
+
 def test_a_jobs_pictures_stop_with_it(client, file_server):
     """Fetched ahead of time, a job's pictures wait their turn: removed, or cleared with
     others, the job fetches no more of them, and leaves nothing behind."""
@@ -1632,12 +1653,11 @@ def test_jobs_that_looked_for_new_files_do_so_every_6_hours(settings, registry):
     with TestClient(create_app(settings, registry)) as c:
         on, off = add(c, "https://a.b/on"), add(c, "https://a.b/off")
     db = sqlite3.connect(settings.db_path)
+    rewind(db, before("ADD COLUMN refresh_hours"))
     db.executescript(
         f"""
-        ALTER TABLE jobs DROP COLUMN refresh_hours;
         ALTER TABLE jobs ADD COLUMN auto_refresh INTEGER NOT NULL DEFAULT 0;
         UPDATE jobs SET auto_refresh = 1 WHERE id = '{on["id"]}';
-        PRAGMA user_version = {before("ADD COLUMN refresh_hours")};
         """
     )
     db.close()
@@ -1808,18 +1828,12 @@ def test_queue_order_survives_restarts_and_upgrades(settings, registry):
     with TestClient(create_app(settings, registry)) as c:
         assert names(c) == ["d", "c", "b", "a"]
     db = sqlite3.connect(settings.db_path)  # as before positions: jobs are shown as they were
-    db.executescript(
-        """
-        ALTER TABLE jobs DROP COLUMN refresh_hours;
-        ALTER TABLE items DROP COLUMN moved;
-        ALTER TABLE sessions DROP COLUMN last_seen_at;
-        ALTER TABLE items DROP COLUMN new;
-        ALTER TABLE jobs DROP COLUMN position;
-        UPDATE jobs SET finished_at = '2026-11-30T00:00:0' || (instr('abd', substr(url, -1)))
-         WHERE status = 'completed';
-        PRAGMA user_version = 8;
-        """
+    rewind(db, 8)
+    db.execute(
+        "UPDATE jobs SET finished_at = '2026-11-30T00:00:0' || (instr('abd', substr(url, -1)))"
+        " WHERE status = 'completed'"
     )
+    db.commit()
     db.close()
     with TestClient(create_app(settings, registry)) as c:
         assert names(c) == ["c", "d", "b", "a"]  # paused, then finished (newest first)

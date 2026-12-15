@@ -169,6 +169,10 @@ MIGRATIONS: list[str] = [
     -- MEGA's links were named "MEGA": "Mega" now, named again at start.
     UPDATE jobs SET site = NULL WHERE site = 'MEGA';
     """,
+    """
+    -- Jobs hidden from the queue (its eye, top: shown again as asked), on every device.
+    ALTER TABLE jobs ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 

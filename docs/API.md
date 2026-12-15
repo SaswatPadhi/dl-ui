@@ -75,7 +75,7 @@ Each tool's options, as `GET /api/tools` lists them:
 |---|---|
 | `GET /api/jobs` | all jobs, top of the queue first |
 | `GET /api/jobs/{id}` | one job, with all of its downloaded files |
-| `PATCH /api/jobs/{id}` | change its own settings: `{"refresh_hours": 24}`, its files listed again so many hours apart (the file picker offers 6, 12, 24 and 168; a year, 8760, at most), after everything else, for new ones; `0`, as at first: never (curl's single files: `409`, nothing new to find) |
+| `PATCH /api/jobs/{id}` | change its own settings: `{"refresh_hours": 24}`, its files listed again so many hours apart (the file picker offers 6, 12, 24 and 168; a year, 8760, at most), after everything else, for new ones; `0`, as at first: never (curl's single files: `409`, nothing new to find). `{"hidden": true}`: hidden from the queue (it goes on as it was), `false`: shown again |
 | `GET /api/jobs/{id}/log?tail=500` | its log's last lines (up to 20,000), as text: each run of its tool, with when it began and ended; `X-Log-Cut: 1` when there are more. `?whole=true`: all of it, as a file to save |
 | `POST /api/jobs/{id}/pause` | pause it: a running one stops, keeping what it has; a finished one re-opens |
 | `POST /api/jobs/{id}/resume` | queue it again |
@@ -83,7 +83,7 @@ Each tool's options, as `GET /api/tools` lists them:
 | `POST /api/jobs/{id}/cancel` | cancel a queued, running or paused job |
 | `POST /api/jobs/{id}/retry` | retry a finished job, or one waiting to be retried; with `{"tool", "proxy", "options"}`, another way |
 | `DELETE /api/jobs/{id}` | remove it: its log, pictures and clips go, its downloaded files stay |
-| `POST /api/jobs/clear` | remove the completed and cancelled jobs |
+| `POST /api/jobs/clear` | remove the completed and cancelled jobs (but hidden ones) |
 | `POST /api/jobs/sort` | sort the queue: downloading, waiting, paused, failed, cancelled, then completed jobs |
 
 A job:
@@ -100,6 +100,7 @@ A job:
 | `listing` | its files, once listed: `state` (`listing`, `ready` or `error`), how many there are, are chosen and are done, and their sizes; while they're being listed, how many are `found` so far (those are listed already) |
 | `position`, `resumable` | its place in the queue (smallest on top); `false` if pausing starts its download over |
 | `refresh_hours` | how many hours apart it looks for new files, its files listed again; `0`: never |
+| `hidden` | hidden from the queue (the page shows it again as asked); on every device |
 | `created_at`, `started_at`, `finished_at` | when it came in line (added, or retried; to the microsecond: waiting jobs start in that order), last started and finished |
 
 ## Choosing files

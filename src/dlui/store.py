@@ -76,12 +76,14 @@ class Job:
     # Its files listed again every so many hours, for new ones; 0: never (set_refresh; never
     # save_job, as a running job's saves would undo it)
     refresh_hours: float = 0
+    hidden: bool = False  # from the queue, until it's shown again (set_hidden; never save_job)
 
     @classmethod
     def from_row(cls, row: Any) -> Job:
         data = dict(row)
         for key in _JSON_FIELDS:
             data[key] = json.loads(data[key])
+        data["hidden"] = bool(data["hidden"])
         return cls(**data)
 
     def to_api(self, download_dir: Path, max_files: int | None = 20) -> dict[str, Any]:
@@ -114,7 +116,7 @@ class Store:
     async def save_job(self, job: Job) -> None:
         data = _encode(job)
         sets = ", ".join(
-            f"{k} = :{k}" for k in data if k not in ("id", "position", "refresh_hours")
+            f"{k} = :{k}" for k in data if k not in ("id", "position", "refresh_hours", "hidden")
         )
         await self.db.execute(f"UPDATE jobs SET {sets} WHERE id = :id", data)
 
@@ -123,6 +125,9 @@ class Store:
 
     async def set_refresh(self, job_id: str, hours: float) -> None:
         await self.db.execute("UPDATE jobs SET refresh_hours = ? WHERE id = ?", (hours, job_id))
+
+    async def set_hidden(self, job_id: str, hidden: bool) -> None:
+        await self.db.execute("UPDATE jobs SET hidden = ? WHERE id = ?", (hidden, job_id))
 
     async def set_site(self, job_id: str, site: str) -> None:
         await self.db.execute("UPDATE jobs SET site = ? WHERE id = ?", (site, job_id))
@@ -193,9 +198,11 @@ class Store:
         return await self.db.execute("DELETE FROM jobs WHERE id = ?", (job_id,)) > 0
 
     async def delete_finished(self) -> list[str]:
-        """Remove completed and cancelled jobs; failed ones stay."""
+        """Remove completed and cancelled jobs; failed ones stay, and hidden ones (kept, out of
+        sight)."""
         rows = await self.db.fetchall(
-            "DELETE FROM jobs WHERE status IN ('completed', 'cancelled') RETURNING id"
+            "DELETE FROM jobs WHERE status IN ('completed', 'cancelled') AND NOT hidden"
+            " RETURNING id"
         )
         return [r[0] for r in rows]
 

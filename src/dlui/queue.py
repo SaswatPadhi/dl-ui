@@ -1007,6 +1007,14 @@ class JobManager:
         self.bus.publish("job", self.job_api(job))
         return job
 
+    async def set_hidden(self, job_id: str, hidden: bool) -> Job:
+        """Hide a job from the queue (it goes on as it was), or show it there again."""
+        job = await self.get_job(job_id)
+        await self.store.set_hidden(job_id, hidden)
+        job.hidden = hidden  # (if it's running, the live copy too)
+        self.bus.publish("job", self.job_api(job))
+        return job
+
     async def refresh(self, job_id: str) -> Job:
         """List a job's files again now, first in line, then look up the sizes of the new ones:
         its link may have more by now (a channel's, a gallery's). Sizes still being looked up,
