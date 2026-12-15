@@ -166,6 +166,7 @@ Flags and settings ask the tools to keep to their profile; the kernel makes them
 - **It connects to its proxy alone.** dl-ui makes every connection for it, to the proxy's address, and refuses any other: a tool that ignores its proxy (or a bug in one, or in dl-ui) gets nowhere, and the download fails, saying so in its log. No DNS of its own either: dl-ui looks up the proxy's address. No UDP, raw sockets or other ways out.
 - **It has only its own files.** It reads and writes the downloads, and its download's own folder and caches: not dl-ui's database, other downloads' files, or other profiles' cookies.
 - **It can't reach dl-ui**: neither its memory nor its environment (its password).
+- **Its proxy's password is its own.** The tools get it in config files in memory, never on a command line, which any process can read: no other download's tools can.
 
 This keeps your address from leaking past the proxy. It doesn't stop what a tool sends through the proxy, nor what the proxy itself does: use a VPN container's own killswitch (gluetun's firewall) for that. For isolation that doesn't rely on dl-ui at all, put the container on a network whose only way out is your proxies (below). Direct downloads go anywhere, as they're meant to; their files are jailed all the same.
 

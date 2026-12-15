@@ -4,6 +4,8 @@ keeps, whatever the tool does. This is dl-ui's side of it:
 - ``Jail``: what a process may read and write, and where it may connect (its proxy;
   ``None``: anywhere, for Direct).
 - ``spawn``: start a process in its jail.
+- ``Secret``: an argument that names a file in memory, for what a command line mustn't say
+  (any process can read one).
 - ``Broker``: answers the jails' ``connect()`` calls. To the jail's proxy, it connects a
   socket of its own (``TCP_NODELAY`` and keepalive, as the tools set them; the tool's
   socket's non-blocking and close-on-exec flags) and puts it in place of the tool's
@@ -39,8 +41,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from dlui.config import ConfigError
-
 if TYPE_CHECKING:
     from dlui.downloaders.base import RunContext
     from dlui.proxies import ProxyProfile
@@ -51,6 +51,10 @@ JAILER = Path(__file__).with_name("jailer.py")
 # More for every jail to read, and to write (the tests': their tools, their hooks' logs).
 EXTRA_READ: list[Path] = []
 EXTRA_WRITE: list[Path] = []
+
+# memfd's seals (linux/fcntl.h): its size and contents as they are
+_F_ADD_SEALS = 1033
+_SEALED = 0x1 | 0x2 | 0x4 | 0x8  # F_SEAL_SEAL, _SHRINK, _GROW, _WRITE
 
 # seccomp's listener (linux/seccomp.h)
 _RECV, _SEND, _ID_VALID, _ADDFD = 0xC0502100, 0xC0182101, 0x40082102, 0x40182103
@@ -370,22 +374,62 @@ broker = Broker()
 # --- starting a jailed process ----------------------------------------------------------------
 
 
+class Secret(str):
+    """An argument that names a file of its own, for what a command line mustn't say (a
+    proxy's password: any process can read a command line, /proc/PID/cmdline): ``spawn``
+    puts ``text`` in a file in memory alone (memfd), sealed and the process's own to read,
+    and names it as /proc/self/fd/N, which the processes it starts can read too, while
+    they have it open (megatools_run passes it on). Till then, and in logs, it reads
+    ``<name>``."""
+
+    text: str
+
+    def __new__(cls, name: str, text: str) -> Secret:
+        secret = super().__new__(cls, f"<{name}>")
+        secret.text = text
+        return secret
+
+
+def _memfd(secret: Secret) -> int:
+    fd = os.memfd_create(f"dl-ui-{secret[1:-1]}", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+    try:
+        data = memoryview(secret.text.encode())
+        while data:
+            data = data[os.write(fd, data) :]
+        os.fchmod(fd, 0o600)  # (megatools warns of a password others could read)
+        fcntl.fcntl(fd, _F_ADD_SEALS, _SEALED)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
 async def spawn(
     argv: list[str], jail: Jail, *, env: dict[str, str], **kwargs
 ) -> asyncio.subprocess.Process:
     """``asyncio.create_subprocess_exec(*argv, env=env, **kwargs)``, in ``jail``. A tool
-    that isn't installed raises ``FileNotFoundError``, as it does."""
+    that isn't installed raises ``FileNotFoundError``, as it does. Each ``Secret`` in
+    ``argv`` becomes a file of the process's own."""
     if not shutil.which(argv[0], path=env.get("PATH")):
         raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), argv[0])
     jail.loop = asyncio.get_running_loop()
-    ours, theirs = socket.socketpair()
-    spec = {
-        "read": [str(p) for p in [*readable(), *jail.read]],
-        "write": [str(p) for p in writable(jail.write)],
-        "net": "direct" if jail.to is None else "proxy",
-        "fd": theirs.fileno(),
-    }
-    with ours:
+    with contextlib.ExitStack() as stack:
+        secrets: list[int] = []
+        named = []
+        for arg in argv:
+            if isinstance(arg, Secret):
+                secrets.append(fd := _memfd(arg))
+                stack.callback(os.close, fd)
+                arg = f"/proc/self/fd/{fd}"
+            named.append(arg)
+        ours, theirs = socket.socketpair()
+        stack.enter_context(ours)
+        spec = {
+            "read": [str(p) for p in [*readable(), *jail.read]],
+            "write": [str(p) for p in writable(jail.write)],
+            "net": "direct" if jail.to is None else "proxy",
+            "fd": theirs.fileno(),
+        }
         try:
             proc = await asyncio.create_subprocess_exec(
                 sys.executable,
@@ -394,9 +438,9 @@ async def spawn(
                 str(JAILER),
                 json.dumps(spec),
                 "--",
-                *argv,
+                *named,
                 env=env,
-                pass_fds=(theirs.fileno(),),
+                pass_fds=(theirs.fileno(), *secrets),
                 **kwargs,
             )
         finally:
@@ -456,6 +500,8 @@ _checked = False
 async def check() -> None:
     """dl-ui starts only where the jail works: a process in one connects where it's let
     (and only there), can't make a UDP socket, and reads and writes only what it's let."""
+    from dlui.config import ConfigError  # (which needs dlui.proxies, which needs this)
+
     global _checked
     if _checked:
         return

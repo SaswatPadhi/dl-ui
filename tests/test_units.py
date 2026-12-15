@@ -15,11 +15,12 @@ from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from PIL import Image
 
-from dlui import previews, queue, thumbs
+from dlui import previews, queue, sandbox, thumbs
 from dlui.agents import user_agent
 from dlui.config import Settings
 from dlui.db import Database
@@ -53,6 +54,7 @@ from dlui.proxies import (
 )
 from dlui.queue import _overall, anonymous_volume
 from dlui.rates import format_rate, parse_rate
+from dlui.sandbox import Secret
 from dlui.store import Job, Store
 from tests.support.servers import video
 
@@ -84,6 +86,28 @@ def flag(argv: list[str], name: str) -> str | None:
     """Value following the last occurrence of ``name`` in argv."""
     idx = [i for i, a in enumerate(argv) if a == name]
     return argv[idx[-1] + 1] if idx else None
+
+
+def values(argv: list[str], name: str) -> list[str]:
+    """The values following each occurrence of ``name`` in argv."""
+    return [argv[i + 1] for i, a in enumerate(argv[:-1]) if a == name]
+
+
+def secret(argv: list[str], name: str) -> str:
+    """What the one file that dl-ui gives a command in memory after ``name`` says."""
+    found = [value for value in values(argv, name) if isinstance(value, Secret)]
+    assert len(found) == 1, argv
+    return found[0].text
+
+
+def ytdlp_proxy(argv: list[str]) -> list[str]:
+    """yt-dlp's proxy settings, from its config file of the profile's."""
+    return shlex.split(secret(argv, "--config-locations"))
+
+
+def gallerydl_proxy(argv: list[str]) -> Any:
+    """gallery-dl's proxy, from its config file of the profile's."""
+    return json.loads(secret(argv, "-c"))["proxy"]
 
 
 # --- options ----------------------------------------------------------------
@@ -263,7 +287,7 @@ def test_ytdlp_command_defaults(tmp_path):
     assert flag(best, "-S") == "res,ext:mp4:m4a"
     mkv = validate_options(YT.options, {"quality": "best", "container": "mkv"})
     assert "-S" not in YT.build_command(url, mkv, ctx(tmp_path))  # (yt-dlp's own: by size)
-    assert flag(argv, "--proxy") == ""  # Direct is explicit
+    assert ytdlp_proxy(argv) == ["--proxy", "", "--geo-verification-proxy", ""]  # Direct
     assert flag(argv, "-o").startswith("youtube/")
     assert argv[-2:] == ["--", url]
 
@@ -300,7 +324,7 @@ def test_ytdlp_command_audio_and_socks(tmp_path):
     argv = YT.build_command("https://vimeo.com/1", opts, ctx(tmp_path, SOCKS))
     assert flag(argv, "--audio-format") == "mp3"
     assert "-x" in argv
-    assert flag(argv, "--proxy") == SOCKS.url
+    assert ytdlp_proxy(argv)[:2] == ["--proxy", SOCKS.url]
     assert flag(argv, "--downloader") == "dash,m3u8:native"
 
 
@@ -308,7 +332,7 @@ def test_ytdlp_http_proxy_keeps_ffmpeg(tmp_path):
     argv = YT.build_command(
         "https://vimeo.com/1", validate_options(YT.options, {}), ctx(tmp_path, HTTP)
     )
-    assert flag(argv, "--proxy") == HTTP.url
+    assert ytdlp_proxy(argv)[:2] == ["--proxy", HTTP.url]
     assert "--downloader" not in argv
 
 
@@ -317,7 +341,10 @@ def test_ytdlp_user_config(tmp_path):
     (c.config_dir / "yt-dlp").mkdir(parents=True)
     (c.config_dir / "yt-dlp" / "config").write_text("--no-mtime\n")
     argv = YT.build_command("https://x.y/v", validate_options(YT.options, {}), c)
-    assert flag(argv, "--config-locations") == str(c.config_dir / "yt-dlp" / "config")
+    # After the profile's: yt-dlp takes it first, then the profile's, which wins.
+    locations = values(argv, "--config-locations")
+    assert isinstance(locations[0], Secret)
+    assert locations[1:] == [str(c.config_dir / "yt-dlp" / "config")]
 
 
 def test_gallerydl_command(tmp_path):
@@ -329,10 +356,10 @@ def test_gallerydl_command(tmp_path):
     assert flag(argv, "-c") == str(tmp_path / "job" / "selection.json")
     filters = json.loads((tmp_path / "job" / "selection.json").read_text())
     assert filters == {"image-filter": "extension not in exts_video"}
-    assert "proxy=null" in argv  # Direct overrides config files
+    assert gallerydl_proxy(argv) is None  # Direct overrides config files
     assert "metadata-path=_path" in argv  # the files' keys need it
     argv = GDL.build_command("https://x.com/u", opts, ctx(tmp_path, SOCKS))
-    assert flag(argv, "--proxy") == SOCKS.url
+    assert gallerydl_proxy(argv) == SOCKS.url
 
 
 def test_curl_command_names_and_resume(tmp_path):
@@ -342,7 +369,7 @@ def test_curl_command_names_and_resume(tmp_path):
     assert flag(argv, "-o") == "file.zip"
     assert flag(argv, "-C") == "-"
     assert flag(argv, "--output-dir") == str(tmp_path / "dl" / "ex.com")
-    assert flag(argv, "--noproxy") == "*"
+    assert secret(argv, "-K") == 'noproxy = "*"\n'
     assert flag(argv, "--proto") == "=http,https"
     assert (flag(argv, "--speed-limit"), flag(argv, "--speed-time")) == ("1", "60")  # stalls
     assert flag(argv, "-D") == "-"  # the response headers: whether the server can resume
@@ -355,7 +382,7 @@ def test_curl_command_names_and_resume(tmp_path):
     argv = CURL.build_command("https://ex.com/download?id=3", opts, ctx(tmp_path, SOCKS))
     assert "-J" in argv
     assert "-C" not in argv
-    assert flag(argv, "--proxy") == SOCKS.url
+    assert secret(argv, "-K") == f'proxy = "{SOCKS.url}"\nnoproxy = ""\n'
     assert CURL.resumable("https://ex.com/download?id=3", opts, {"ranges": True}) is False
     # Starting over, what the last run left keeps its own name: the file gets the server's.
     left = tmp_path / "dl" / "ex.com" / "served.zip"
@@ -686,38 +713,51 @@ def test_every_command_goes_only_through_its_profile(tmp_path, proxy):
     for argv in commands:
         tool = _tool(argv)
         native = proxy is SOCKS  # FFmpeg can't go through it
+        # In a file of the command's own, not on its command line, which any process reads
+        assert not url or not any(url in arg for arg in argv), argv
+        assert not {"--proxy", "--geo-verification-proxy", "--noproxy"} & set(argv), argv
         if tool == "megatools":  # the profile's proxy, whatever its config file says
-            assert argv.count("--proxy") == 1 and flag(argv, "--proxy") == (url or "none")
-            assert {"--config", "--no-ask-password"} <= set(argv)
+            rc = secret(argv, "--config").splitlines()
+            assert [line for line in rc if "Proxy" in line] == ([f"Proxy={url}"] if url else [])
+            assert "--no-ask-password" in argv
         elif tool == "yt-dlp":
-            assert (flag(argv, "--proxy"), flag(argv, "--geo-verification-proxy")) == (
+            assert ytdlp_proxy(argv) == [
+                "--proxy",
                 url or "",
-            ) * 2
+                "--geo-verification-proxy",
+                url or "",
+            ]
+            # (the first config file: yt-dlp takes it last, after the user's)
+            assert isinstance(argv[argv.index("--config-locations") + 1], Secret)
             assert flag(argv, "--ffmpeg-location") == str(c.ffmpeg)
             assert (flag(argv, "--downloader") == "dash,m3u8:native") is native
         elif tool == "gallery-dl":
-            assert flag(argv, "--proxy") == url if url else "proxy=null" in argv
-            ytdl = {  # the yt-dlp it hands some sites' videos to
+            ytdl = {"geo_verification_proxy": url or ""}  # the yt-dlp it hands videos to
+            settings = {"proxy": url, "downloader": {"ytdl": {"raw-options": ytdl}}}
+            assert json.loads(secret(argv, "-c")) == settings
+            configs = values(argv, "-c")
+            assert configs[:2] == [str(c.config_dir / "gallery-dl" / "config.json"), "<proxy.json>"]
+            ytdl = {
                 a.removeprefix("downloader.ytdl.raw-options.")
                 for a in argv
                 if a.startswith("downloader.ytdl.raw-options.")
             }
-            assert f"geo_verification_proxy={url or ''}" in ytdl
             assert f"ffmpeg_location={c.ffmpeg}" in ytdl
             native_hls = 'external_downloader={"dash": "native", "m3u8": "native"}'
             assert (native_hls in ytdl) is native
         else:  # curl: after any config file, clearing its no-proxy list
             assert argv[1] == "-q"
             blank = {argv[i - 1] for i, arg in enumerate(argv) if arg == ""}
-            assert blank <= {"--noproxy"}, blank  # curl turns down most empty values
-            last_config = max((i for i, a in enumerate(argv) if a == "-K"), default=0)
+            assert not blank, blank  # curl turns down most empty values
+            configs = values(argv, "-K")
+            at = next(i for i, config in enumerate(configs) if isinstance(config, Secret))
+            assert configs[:at] in ([], [str(c.config_dir / "curl" / "curlrc")]), configs
+            assert all(re.search(r"/sizes-\d+\.curlrc$", f) for f in configs[at + 1 :]), configs
             if url:
-                at = argv.index("--proxy")
-                assert argv[at : at + 4] == ["--proxy", url, "--noproxy", ""]
+                assert secret(argv, "-K") == f'proxy = "{url}"\nnoproxy = ""\n'
                 assert "--preproxy" not in argv  # curl turns down an empty one
-                assert at > last_config or argv[last_config + 1].endswith(".curlrc")
             else:
-                assert flag(argv, "--noproxy") == "*" and "--proxy" not in argv
+                assert secret(argv, "-K") == 'noproxy = "*"\n'
 
 
 def test_curl_leaves_out_a_config_files_pre_proxy(tmp_path):
@@ -728,9 +768,9 @@ def test_curl_leaves_out_a_config_files_pre_proxy(tmp_path):
     rc.write_text("retry = 5\npreproxy = socks5h://elsewhere:1080\n  --preproxy x:1\n")
     opts = validate_options(CURL.options, {})
     argv = CURL.build_command("https://ex.com/a.zip", opts, ctx(tmp_path, SOCKS))
-    assert Path(flag(argv, "-K")).read_text() == "retry = 5\n"
+    assert Path(values(argv, "-K")[0]).read_text() == "retry = 5\n"  # (then the profile's)
     argv = CURL.build_command("https://ex.com/a.zip", opts, ctx(tmp_path))  # no proxy at all
-    assert flag(argv, "-K") == str(rc)
+    assert values(argv, "-K") == [str(rc), "<proxy.curlrc>"]
 
 
 def test_tools_keep_a_cache_per_profile(tmp_path):
@@ -1409,8 +1449,9 @@ def test_gallerydl_looks_up_sizes(tmp_path):
         'url = "https://k/q\\".jpg"\noutput = "/dev/null"\n'
     )
     assert argv[1] == "-q" and "--head" in argv and "--globoff" in argv
-    assert (flag(argv, "--proxy"), flag(argv, "--cookie")) == (SOCKS.url, str(c.cookies))
-    assert flag(argv, "-K") == str(c.job_dir / "sizes-0.curlrc")
+    assert secret(argv, "-K") == f'proxy = "{SOCKS.url}"\nnoproxy = ""\n'
+    assert flag(argv, "--cookie") == str(c.cookies)
+    assert flag(argv, "-K") == str(c.job_dir / "sizes-0.curlrc")  # (its URLs alone)
     assert flag(argv, "--rate") == "2/s" and "--parallel" not in argv and "--retry" not in argv
     assert read("1\t200\t5120") == (items[2], {"size": 5120})
     assert read("1\t000\t") == read("1\t503\t") == (items[2], None)  # to ask again
@@ -1435,8 +1476,15 @@ def test_gallerydl_lookups_say_which_to_ask_again(tmp_path, file_server):
         Item(key, f"{key}.bin", url=url, idx=idx) for idx, (key, url) in enumerate(urls.items())
     ]
     argv, read = GDL.details_command(GDL.validate({}), ctx(tmp_path), items)
-    done = subprocess.run(argv, capture_output=True, text=True, timeout=60)
-    found = [found for line in done.stdout.splitlines() if (found := read(line))]
+
+    async def run() -> str:  # (its proxy settings are in memory: dl-ui's to start it)
+        jail = sandbox.Jail(to=None, read=(tmp_path,))
+        env = scrubbed_env(dict(os.environ))
+        proc = await sandbox.spawn(argv, jail, env=env, stdout=asyncio.subprocess.PIPE)
+        out, _ = await asyncio.wait_for(proc.communicate(), 60)
+        return out.decode()
+
+    found = [found for line in asyncio.run(run()).splitlines() if (found := read(line))]
     assert {item.key: info for item, info in found} == {"a": {"size": 5120}, "b": None, "c": None}
 
 
@@ -1958,20 +2006,42 @@ def test_megatools_command(tmp_path):
         "done": str(c.job_dir / "done.jsonl"),
     }
     assert (c.download_dir / "mega").is_dir() and argv[5] == "dl"
-    assert {"--ignore-config-file", "--no-ask-password"} <= set(argv)
-    assert flag(argv, "--proxy") == SOCKS.url
+    assert "--no-ask-password" in argv and "--proxy" not in argv
+    assert secret(argv, "--config") == f"[Network]\nProxy={SOCKS.url}\n"  # (no file of the user's)
     assert flag(argv, "--limit-speed") == "410"  # KiB/s
-    # The files chosen, by their keys; Direct: no proxy ("none": the environment has none)
+    # The files chosen, by their keys; Direct: no proxy (the environment has none)
     rc = c.config_dir / "megatools" / "megarc"
     rc.parent.mkdir(parents=True)
-    rc.write_text("[Network]\nProxy = socks5h://elsewhere:1080\n")
+    rc.write_text("[Login]\nUsername = me\n[Network]\nProxy = socks5h://elsewhere:1080\n")
     chosen = replace(c, proxy=None, selection=[Item("hhhhhhhn", "a.txt"), Item("hhhhhhhx", "b")])
     argv = MEGA.build_command(MEGA_FOLDER, validate_options(MEGA.options, {}), chosen)
     assert json.loads(Path(argv[3]).read_text())["keys"] == ["hhhhhhhn", "hhhhhhhx"]
-    assert flag(argv, "--config") == str(rc) and "--ignore-config-file" not in argv
-    assert flag(argv, "--proxy") == "none" and "--limit-speed" not in argv
+    assert secret(argv, "--config") == "[Login]\nUsername = me\n[Network]\n\n"
+    assert "--proxy" not in argv and "--limit-speed" not in argv
     assert MEGA.parse_version("megatools 1.12.3 - command line tools for Mega.nz") == "1.12.3"
     assert MEGA.version_args == ("dl", "--version")  # (megatools --version: its usage)
+
+
+def test_megatools_config_file_gets_the_profiles_proxy(tmp_path):
+    """megatools reads one config file: the user's, with the profile's proxy in place of
+    any it names in [Network] (as GLib reads it: other groups', comments and translations
+    are no proxy of megatools'), and none for Direct."""
+    rc = tmp_path / "megarc"
+    assert megatools.megarc(rc, None) == "\n"  # (none of the user's)
+    assert megatools.megarc(rc, "http://u:p@h:1") == "[Network]\nProxy=http://u:p@h:1\n"
+    rc.write_text(
+        "# mine\n[Login]\nUsername = me\nProxy = kept\n"
+        "  [Network]  \r\n  Proxy\t= a\r\nProxy[de]=kept\n#Proxy=kept\nSpeedLimit=5\n"
+        "[network]\nProxy=kept\n[Network]\nProxy=b\nProxyX=kept\n"
+    )
+    kept = (
+        "# mine\n[Login]\nUsername = me\nProxy = kept\n"
+        "  [Network]  \r\n{}Proxy[de]=kept\n#Proxy=kept\nSpeedLimit=5\n"
+        "[network]\nProxy=kept\n[Network]\nProxyX=kept\n\n"
+    )
+    assert megatools.megarc(rc, None) == kept.format("")
+    proxied = megatools.megarc(rc, "socks5h://u:p\\q@h:1")
+    assert proxied == kept.format("Proxy=socks5h://u:p\\\\q@h:1\n")  # (GLib's escapes)
 
 
 def test_megatools_reads_its_output():

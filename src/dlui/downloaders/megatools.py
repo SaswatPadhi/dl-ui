@@ -17,6 +17,7 @@ from dlui.downloaders.base import Downloader, Folders, Item, JobState, RunContex
 from dlui.downloaders.megatools_run import link_kind, parse_list, size_of
 from dlui.options import OptionSpec
 from dlui.rates import parse_rate
+from dlui.sandbox import Secret
 
 # Runs megatools for dl-ui (see there), with the standard library only: isolated (-I).
 _RUN = Path(__file__).with_name("megatools_run.py")
@@ -44,6 +45,39 @@ _MEANS = {
     "ETEMPUNAVAIL": "MEGA can't send it just now",
     "EKEY": "the link's key is wrong",
 }
+# A line of a config file (GLib's key file) that starts a group: its name
+_GROUP = re.compile(r"[ \t\n\v\f\r]*\[([^\]]*)\][ \t]*\r?")
+_SPACE = " \t\n\v\f\r"  # (GLib's)
+
+
+def megarc(user: Path, proxy: str | None) -> str:
+    """megatools' config file for a job: the user's (if any), with the profile's proxy in
+    place of any it names (none for Direct: then the environment's, which has none). It
+    reads one alone, which ``--proxy`` beats, but a command line is anyone's to read."""
+    lines: list[str] = []
+    if user.is_file():
+        group = None
+        for line in user.read_bytes().decode("utf-8", "replace").split("\n"):  # (as GLib)
+            if head := _GROUP.fullmatch(line):
+                group = head[1]
+            elif (
+                group == "Network"
+                and "=" in line
+                and line.lstrip(_SPACE).split("=", 1)[0].rstrip(_SPACE) == "Proxy"
+            ):
+                continue  # (the profile's instead)
+            lines.append(line)
+    if proxy:
+        value = proxy.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
+        heads = [(i, head[1]) for i, line in enumerate(lines) if (head := _GROUP.fullmatch(line))]
+        network = next((i for i, name in heads if name == "Network"), None)
+        if network is None:
+            lines += ["[Network]", f"Proxy={value}"]
+        else:
+            lines.insert(network + 1, f"Proxy={value}")
+    return "\n".join(lines) + "\n"
+
+
 _VIDEOS = frozenset("mp4 m4v mov webm mkv ogv flv avi wmv".split())  # (gallery-dl's)
 
 
@@ -83,16 +117,10 @@ class Megatools(Downloader):
         """megatools dl, with the options it always has."""
         argv = [find_binary(self.binary), "dl"]
         user_config = ctx.config_dir / "megatools" / "megarc"
-        if user_config.is_file():
-            argv += ["--config", str(user_config)]
-        else:
-            argv.append("--ignore-config-file")
+        argv += ["--config", Secret("megarc", megarc(user_config, ctx.proxy and ctx.proxy.url))]
         # Its input is the files' numbers: it never asks for a password (a login in the
         # config file without one goes without).
         argv.append("--no-ask-password")
-        # The profile's proxy, whatever the config file says; Direct: none ("none" leaves it
-        # to the environment's, which has none then).
-        argv += ["--proxy", ctx.proxy.url if ctx.proxy else "none"]
         if limit := parse_rate(options.get("rate_limit") or None):
             argv += ["--limit-speed", str(max(1, round(limit / 1024)))]  # KiB/s
         return argv

@@ -6,6 +6,7 @@ kinds of sockets, the files they aren't given, dl-ui's memory and signals."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import errno
 import itertools
 import json
@@ -453,6 +454,64 @@ print(json.dumps(found))
     threading.Timer(0.5, drop).start()
     assert run(code, jail, proxy.port) == {"proxy": "ENOSYS"}
     assert proxy.taken == 0
+
+
+@jailed
+def test_a_secret_is_its_process_own_to_read():
+    """A ``Secret`` (a proxy's password, in a tool's config file) is a file in memory, which
+    its process reads as often as it likes, and those it starts if it passes them it: off
+    its command line, which any process reads; sealed; and no other jail's to read. dl-ui
+    keeps none open."""
+    holder = (
+        ATTEMPT
+        + """
+path = sys.argv[1]
+fd = int(path.rsplit("/", 1)[1])
+child = [sys.executable, "-I", "-c", "import sys; print(open(sys.argv[1]).read(), end='')", path]
+attempt("path", lambda: path)
+attempt("read", lambda: [open(path).read(), open(path).read()])
+attempt("mode", lambda: oct(os.stat(path).st_mode & 0o777))
+attempt("write", lambda: open(path, "w").close())
+attempt("cmdline", lambda: open("/proc/self/cmdline", "rb").read().decode().split("\\0")[-2:])
+attempt("child", lambda: subprocess.run(child, capture_output=True, pass_fds=[fd]).stdout.decode())
+print(json.dumps(found), flush=True)
+sys.stdin.read()  # (till the other jail has tried)
+"""
+    )
+    other = ATTEMPT + "attempt('read', lambda: open(sys.argv[1]).read())\nprint(json.dumps(found))"
+
+    async def go() -> tuple[dict, dict, list[str]]:
+        pipe = asyncio.subprocess.PIPE
+        argv = [sys.executable, "-I", "-c", holder, sandbox.Secret("test", "s3cret\n")]
+        jail = sandbox.Jail(to=frozenset(), what="the jail's tests")
+        proc = await sandbox.spawn(argv, jail, env=ENV, stdin=pipe, stdout=pipe)
+        kept = []
+        for fd in os.listdir("/proc/self/fd"):
+            with contextlib.suppress(OSError):  # (listdir's own, closed)
+                kept.append(os.readlink(f"/proc/self/fd/{fd}"))
+        try:
+            found = json.loads(await asyncio.wait_for(proc.stdout.readline(), 60))
+            theirs = f"/proc/{proc.pid}/fd/{found['path'].rsplit('/', 1)[1]}"
+            argv = [sys.executable, "-I", "-c", other, theirs]
+            peer = await sandbox.spawn(argv, sandbox.Jail(to=frozenset()), env=ENV, stdout=pipe)
+            tried = json.loads((await asyncio.wait_for(peer.communicate(), 60))[0])
+        finally:
+            proc.stdin.close()
+            await proc.wait()
+        return found, tried, kept
+
+    found, tried, kept = asyncio.run(go())
+    assert found.pop("path").startswith("/proc/self/fd/")
+    assert found == {
+        "read": ["s3cret\n", "s3cret\n"],
+        "mode": "0o600",
+        "write": "EPERM",  # (sealed)
+        "cmdline": [found["cmdline"][0], ""],
+        "child": "s3cret\n",
+    }
+    assert found["cmdline"][0].startswith("/proc/self/fd/")
+    assert tried == {"read": "EACCES"}
+    assert not any("dl-ui-test" in link for link in kept)
 
 
 def test_dl_ui_starts_only_where_the_jail_works(monkeypatch):

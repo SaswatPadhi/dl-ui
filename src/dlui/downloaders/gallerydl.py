@@ -28,6 +28,7 @@ from dlui.downloaders.base import (
 )
 from dlui.downloaders.matchers import gallerydl_category
 from dlui.options import OptionSpec
+from dlui.sandbox import Secret
 
 _LOG_LINE = re.compile(r"^\[(?P<source>[^\]]+)\]\[(?P<level>\w+)\] (?P<message>.*)$")
 # The downloader warns why a file fails, try by try ("… (2/5)"); the error that
@@ -140,13 +141,15 @@ class GalleryDl(Downloader):
             argv += ["--user-agent", ctx.user_agent]
         if ctx.cache_dir:
             argv += ["-o", f"cache.file={ctx.cache_dir / 'gallery-dl.sqlite3'}"]
-        if ctx.proxy is None:
-            argv += ["-o", "proxy=null"]  # explicit Direct beats any config file
-        else:
-            argv += ["--proxy", ctx.proxy.url]
+        # The profile's proxy (null: Direct), in a config file of its own (a command line
+        # is anyone's to read), after the user's: its top-level key beats any extractor's.
         # Some sites' videos go to yt-dlp, which gallery-dl gives its proxy; its geo checks
         # and its FFmpeg keep to it too, whatever the config file says.
-        ytdl = {"geo_verification_proxy": ctx.proxy.url if ctx.proxy else ""}
+        proxy = ctx.proxy.url if ctx.proxy else None
+        raw = {"geo_verification_proxy": proxy or ""}
+        settings = {"proxy": proxy, "downloader": {"ytdl": {"raw-options": raw}}}
+        argv += ["-c", Secret("proxy.json", json.dumps(settings))]
+        ytdl = {}
         if ctx.ffmpeg:
             ytdl["ffmpeg_location"] = str(ctx.ffmpeg)
         if ctx.proxy and not ctx.proxy.ffmpeg_can_use:

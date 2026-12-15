@@ -261,13 +261,22 @@ def test_direct_ignores_proxy_environment(client, mega, monkeypatch):
     assert done["status"] == "completed", done
 
 
-def test_a_config_files_proxy_is_not_used(client, settings, mega):
-    """megatools' config file (a login, say) can't send it another way than its profile's."""
+def test_a_config_files_proxy_is_not_used(client, settings, mega, monkeypatch):
+    """megatools' config file (a login, say) can't send it another way than its profile's,
+    nor Direct a way at all. It reads a copy, in memory, with the profile's proxy: whose
+    password isn't on its command line."""
     rc = settings.config_dir / "megatools" / "megarc"
     rc.parent.mkdir(parents=True, exist_ok=True)
     rc.write_text("[Network]\nProxy = socks5h://127.0.0.1:9\n")
     share = mega.share_folder("Own", {"a.txt": b"own"})
     job = queue(client, share.link)
     assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
-    assert f"--config {rc}" in log(client, job)
+    assert "--config '<megarc>'" in log(client, job) and "127.0.0.1:9" not in log(client, job)
     assert Path(settings.download_dir / "mega" / "Own" / "a.txt").read_bytes() == b"own"
+    monkeypatch.setenv("MEGATOOLS_API_URL", mega.api_url(FAKE_HOST))
+    with Socks5Proxy("alice", "s3cret", ports={80: mega.port}) as proxy:
+        res = client.post("/api/proxies", json={"name": "Auth", "url": proxy.url("socks5h")})
+        share = mega.share_folder("Far", {"b.txt": b"far"})
+        job = queue(client, share.link, proxy=res.json()["id"])
+        assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
+        assert {host for _, host, _ in proxy.connections} == {FAKE_HOST}

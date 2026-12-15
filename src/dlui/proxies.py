@@ -17,6 +17,7 @@ from dataclasses import asdict, dataclass
 from typing import Any
 from urllib.parse import quote, unquote, urlsplit
 
+from dlui import sandbox
 from dlui.errors import UserError
 
 DIRECT_ID = "direct"
@@ -139,11 +140,14 @@ def submitted_url(url: str, saved_url: str | None = None) -> str:
 
 
 def curl_proxy_args(url: str | None) -> list[str]:
-    """curl's options for a proxy (None: Direct). They also clear a config file's no-proxy
-    list, which would route around the proxy (curl can't clear a pre-proxy: see curl.py)."""
+    """curl's options for a proxy (None: Direct), in a config file of their own (a command
+    line is anyone's to read), for after any other. They also clear a config file's
+    no-proxy list, which would route around the proxy (curl can't clear a pre-proxy: see
+    curl.py)."""
     if url is None:
-        return ["--noproxy", "*"]
-    return ["--proxy", url, "--noproxy", ""]
+        return ["-K", sandbox.Secret("proxy.curlrc", 'noproxy = "*"\n')]
+    quoted = url.replace("\\", "\\\\").replace('"', '\\"')
+    return ["-K", sandbox.Secret("proxy.curlrc", f'proxy = "{quoted}"\nnoproxy = ""\n')]
 
 
 def redact(text: str) -> str:
@@ -222,8 +226,6 @@ def exit_info(body: str) -> dict[str, Any] | None:
 async def _fetch(proxy_url: str | None, url: str, env: dict[str, str]) -> dict[str, Any]:
     """GET ``url`` with curl, through the proxy (``None``: directly), in a jail that
     reaches the proxy alone."""
-    from dlui import sandbox  # (which needs dlui.config, which needs this)
-
     failed = {"ok": False, "http_code": None, "seconds": None, "body": ""}
     proxy, reach = await sandbox.pinned(proxy_url and ProxyProfile("", "", proxy_url))
     argv = ["curl", "-q", "-sS", "--max-time", "20", "--proto", "=http,https"]

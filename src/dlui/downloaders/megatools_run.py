@@ -230,6 +230,11 @@ class Run:
         self.keys: set[str] | None = None if spec.get("keys") is None else set(spec["keys"])
         self.record: str | None = spec.get("done")
         self.megatools = megatools
+        # Files dl-ui gave it in memory (its config file), as /proc/self/fd/N: megatools
+        # opens them too.
+        self.fds = tuple(
+            int(m[1]) for a in megatools if (m := re.fullmatch(r"/proc/self/fd/(\d+)", a))
+        )
         self.listing = spec["mode"] == "list"  # (its output: the files, alone)
         self.troubles = 0  # files that failed, or are gone
 
@@ -265,14 +270,20 @@ class Run:
         """The folder's listing, and its tree (to choose from: megatools waits for the numbers
         in ``self.chooser``); or megatools' exit code, if it couldn't read the folder."""
         argv = self.command("--list")
-        listing = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True)
+        listing = subprocess.run(
+            argv, stdin=subprocess.DEVNULL, capture_output=True, pass_fds=self.fds
+        )
         if listing.returncode:
             for line in (_text(listing.stderr) or _text(listing.stdout)).splitlines():
                 self.tell(line)
             return listing.returncode
         argv = self.command("--choose-files", "--print-names", "--path", self.path)
         self.chooser = subprocess.Popen(
-            argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+            argv,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            pass_fds=self.fds,
         )
         assert self.chooser.stdout is not None
         self.lines = _lines(self.chooser.stdout)
@@ -297,7 +308,9 @@ class Run:
         kind = link_kind(self.link)
         if kind and kind[0] == "file":
             argv = self.command("--list")
-            listing = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True)
+            listing = subprocess.run(
+                argv, stdin=subprocess.DEVNULL, capture_output=True, pass_fds=self.fds
+            )
             for line in _text(listing.stderr).splitlines():
                 self.tell(line)
             for entry in parse_list(_text(listing.stdout)):
@@ -331,7 +344,11 @@ class Run:
         self.say(files=1)
         self.say(file=key, path=None, had=self.had(self.path, key))
         with subprocess.Popen(
-            argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            pass_fds=self.fds,
         ) as proc:
             assert proc.stdout is not None
             ended = False

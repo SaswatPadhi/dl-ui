@@ -84,7 +84,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] The storage guard resumes the queue by itself; **Retry now** for jobs waiting to be retried
 - [ ] Per-tool concurrency limits
 - [ ] Log retention (today, logs are deleted with their job, and orphans at startup)
-- [ ] Pass proxy credentials through per-job config files instead of command-line arguments (M29)
+- [x] Pass proxy credentials through per-job config files instead of command-line arguments (M29)
 - [ ] Remove a job together with its files (with confirmation)
 
 ### M8 · Polish (1.1)
@@ -276,7 +276,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] `socks5://` profiles turned down (the tools looked up names around the proxy); saved ones become `socks5h://`
 - [x] Every process dl-ui starts runs in a jail the kernel keeps: connections to its job's proxy alone, made by dl-ui's broker (nothing a tool does with the address after can change where it goes), no UDP, raw or other sockets, no DNS of its own; only its own files; no reaching dl-ui. A download that goes around its proxy fails for good, saying so
 - [x] dl-ui starts only where the jail works (Linux 6.0+, Landlock on), with no switch; tested against every system call, and by processes trying to get out
-- [ ] Proxy credentials off the tools' command lines, which every process in the container can read
+- [x] Proxy credentials off the tools' command lines, which every process in the container can read: in config files in memory alone, which no other jail can read
 - [ ] Pictures decoded, and FFmpeg run, in the jail
 
 ## Ideas

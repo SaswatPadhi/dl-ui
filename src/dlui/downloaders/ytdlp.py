@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import re
+import shlex
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -29,6 +30,7 @@ from dlui.downloaders.base import (
 from dlui.downloaders.matchers import site_name, ytdlp_returns_playlist
 from dlui.errors import UserError
 from dlui.options import OptionSpec
+from dlui.sandbox import Secret
 
 # Sites where yt-dlp beats gallery-dl even when both have an extractor.
 VIDEO_SITES = frozenset(
@@ -211,6 +213,13 @@ class YtDlp(Downloader):
     def _shared(self, options: dict[str, Any], ctx: RunContext, quality: bool = True) -> list[str]:
         """Options for listing, downloading and previews (which choose a format of their own)."""
         argv = [find_binary(self.binary), "--ignore-config"]
+        # The profile's proxy ("": Direct), in a config file of its own (a command line is
+        # anyone's to read). yt-dlp takes its config files' options last to first, then
+        # the command line's: listed first, it beats the user's config file. Some sites
+        # check where a download comes from with their own proxy: the same one.
+        proxy = ctx.proxy.url if ctx.proxy else ""
+        settings = shlex.join(["--proxy", proxy, "--geo-verification-proxy", proxy])
+        argv += ["--config-locations", Secret("proxy.conf", f"{settings}\n")]
         user_config = ctx.config_dir / "yt-dlp" / "config"
         if user_config.is_file():
             argv += ["--config-locations", str(user_config)]
@@ -234,10 +243,6 @@ class YtDlp(Downloader):
             argv += ["--add-headers", f"User-Agent:{ctx.user_agent}"]
         if ctx.cache_dir:
             argv += ["--cache-dir", str(ctx.cache_dir / "yt-dlp")]
-        # The command line beats any config file; "": Direct. Some sites check where a
-        # download comes from with their own proxy: the same one.
-        proxy = ctx.proxy.url if ctx.proxy else ""
-        argv += ["--proxy", proxy, "--geo-verification-proxy", proxy]
         if ctx.ffmpeg:
             argv += ["--ffmpeg-location", str(ctx.ffmpeg)]
         if ctx.proxy and not ctx.proxy.ffmpeg_can_use:
