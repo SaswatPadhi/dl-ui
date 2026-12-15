@@ -59,7 +59,8 @@
         <output id="speed-value" for="speed-range"></output>
       </label>
       <div id="at-once" class="dropdown"></div>
-      <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#settings-modal" title="Settings"><i class="bi bi-gear"></i></button>
+      <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#explorer-modal" title="Downloads" aria-label="Downloads"><i class="bi bi-folder2-open"></i></button>
+      <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#settings-modal" title="Settings" aria-label="Settings"><i class="bi bi-gear"></i></button>
     </div>
   </nav>
 
@@ -246,6 +247,38 @@
           </div>
           <button id="files-save" type="button" class="btn btn-sm btn-primary">Save</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- The download folder, looked through: a folder at a time, the way back up above it; a file tapped is
+       shown in the viewer, as the file picker's are -->
+  <div class="modal fade" id="explorer-modal" tabindex="-1" aria-labelledby="explorer-title" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-fullscreen-md-down modal-dialog-scrollable">
+      <div class="modal-content">
+        <div class="modal-header py-2">
+          <h2 class="modal-title h6" id="explorer-title"><i class="bi bi-folder2-open"></i> Downloads</h2>
+          <button type="button" class="btn btn-sm btn-link explorer-refresh ms-auto" id="explorer-refresh" title="Refresh"
+            aria-label="Refresh"><i class="bi bi-arrow-clockwise"></i></button>
+          <button type="button" class="btn-close ms-1" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="px-3 pt-2 border-bottom">
+          <nav aria-label="Folder"><ol class="breadcrumb explorer-path mb-0" id="explorer-path"></ol></nav>
+          <div class="d-flex flex-wrap gap-2 align-items-center py-2">
+            <input id="explorer-filter" class="form-control form-control-sm files-filter" type="search"
+              placeholder="Filter by name" aria-label="Filter by name">
+            <div id="explorer-sort" class="btn-group btn-group-sm" role="group" aria-label="Order">
+              <button type="button" class="btn btn-outline-secondary" data-sort="name">Name <i class="bi"></i></button>
+              <button type="button" class="btn btn-outline-secondary" data-sort="size">Size <i class="bi"></i></button>
+              <button type="button" class="btn btn-outline-secondary" data-sort="modified">Date <i class="bi"></i></button>
+            </div>
+          </div>
+        </div>
+        <div class="modal-body p-0">
+          <div id="explorer-list" class="list-group list-group-flush"></div>
+          <div id="explorer-none" class="p-3 small text-body-secondary d-none"></div>
+        </div>
+        <div class="modal-footer py-1 small text-body-secondary justify-content-start" id="explorer-sum"></div>
       </div>
     </div>
   </div>

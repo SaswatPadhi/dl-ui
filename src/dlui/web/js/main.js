@@ -2,6 +2,7 @@
 
 import { dismissAll } from "./ask.js";
 import "./back.js";
+import "./explorer.js";
 import "./form.js";
 import "./navbar.js";
 import "./queue.js";

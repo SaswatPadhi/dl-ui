@@ -208,6 +208,21 @@
   margin-top: .25rem; font-size: .78rem; color: var(--bs-secondary-color); }
 .files-tagline .badge { font-size: .7rem; }
 .files-tagline .proxy { border: 1px solid var(--proxy); }
+/* The download folder: the way up wraps as it must; a row each, its name as long as it is, what it is
+   and when it changed under it */
+.explorer-path { font-size: .875rem; row-gap: .15rem; }
+.explorer-path .btn-link { padding: 0; border: 0; font-size: inherit; vertical-align: baseline; text-decoration: none; }
+.explorer-path .btn-link:hover { text-decoration: underline; }
+.explorer-path .active { overflow-wrap: anywhere; }
+.explorer-refresh { color: var(--bs-secondary-color); }
+.explorer-row { display: flex; align-items: center; gap: .75rem; padding-block: .4rem; }
+.explorer-row > .bi:first-child { flex-shrink: 0; font-size: 1.25rem; color: var(--bs-secondary-color); }
+.explorer-row > .explorer-folder:first-child { color: #e0a526; }
+.explorer-row > .bi-chevron-right { margin-left: auto; flex-shrink: 0; color: var(--bs-secondary-color); }
+.explorer-text { display: flex; flex-direction: column; min-width: 0; }
+.explorer-name { overflow-wrap: anywhere; }
+.explorer-about { font-size: .75rem; color: var(--bs-secondary-color); }
+#explorer-sum:empty { display: none; }
 /* A downloaded file plays when it's tapped (or reached with keys, and Enter or Space pressed) */
 #files-list [data-play] { cursor: pointer; }
 /* Playing a downloaded file: over everything (the page's own <dialog>, as questions are), dark, the

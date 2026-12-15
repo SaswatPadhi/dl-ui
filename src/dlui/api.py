@@ -596,6 +596,35 @@ async def shown(path: Path, cache: str) -> FileResponse:
     )
 
 
+# --- the download folder, looked through -----------------------------------------------
+
+
+@router.get("/files")
+async def list_folder(svc: Svc, path: str = "") -> dict[str, Any]:
+    """A folder of the download folder (``path`` in it, e.g. "site/gallery"; its top by
+    default): its folders, then its files, by name. Each file with its size, when it last
+    changed, and what it is by its name ("image", "video", "audio", "pdf", "page", "text";
+    null: something else, maybe text). Hidden ones (a name starting with "."), dl-ui's own
+    folder among them, aren't listed, nor reached; nor is anything out of the download
+    folder (a link that points out of it)."""
+    base = svc.settings.download_dir.resolve()
+    if (entries := await asyncio.to_thread(browse.folder, base, path)) is None:
+        raise HTTPException(404, "No such folder")
+    return {"path": "/".join(Path(path).parts), "entries": entries}
+
+
+@router.head("/files/{path:path}", include_in_schema=False)  # (its type alone)
+@router.get("/files/{path:path}")
+async def get_download(path: str, svc: Svc) -> FileResponse:
+    """A file of the download folder (``path`` in it, e.g. "site/gallery/1.jpg"), as the
+    browser is to show it: as ``/jobs/{id}/items/{idx}/file`` serves a job's (415 for a file
+    browsers don't show), but never kept (a file that changes is seen as it is now)."""
+    base = svc.settings.download_dir.resolve()
+    if (file := await asyncio.to_thread(browse.file, base, path)) is None:
+        raise HTTPException(404, "No such file")
+    return await shown(file, "private, no-cache")
+
+
 @router.put("/jobs/{job_id}/items")
 async def select_items(job_id: str, body: SelectionIn, svc: Svc) -> dict[str, Any]:
     return svc.manager.job_api(await svc.manager.select(job_id, set(body.selected), body.seen))

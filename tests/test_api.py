@@ -23,7 +23,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from dlui import previews, queue, thumbs
+from dlui import browse, previews, queue, thumbs
 from dlui.app import create_app, host_allowed
 from dlui.db import MIGRATIONS
 from dlui.downloaders import JobState, Media
@@ -475,6 +475,89 @@ def test_downloaded_files_play_as_they_are(client, settings, monkeypatch):
     assert client.get(file("later")).status_code == 404  # not downloaded
     paths["pic"].unlink()
     assert client.get(file("pic")).status_code == 404  # no longer on disk
+
+
+def test_the_download_folder_looked_through(client, settings):
+    """The download folder is listed a folder at a time: its folders, then its files, by name,
+    each file with its size, when it changed and what it is; and each file is shown as browsers
+    show it (as a job's files are). Nothing hidden (dl-ui's own folder among them) is listed or
+    reached, nor anything out of the download folder, by ".." or by a link."""
+    root = settings.download_dir
+    site, gallery = root / "site", root / "site" / "gallery"
+    gallery.mkdir(parents=True)
+    picture = io.BytesIO()
+    Image.new("RGB", (4, 4), "red").save(picture, "PNG")
+    (gallery / "b.png").write_bytes(picture.getvalue())
+    (gallery / "A.mp4").write_bytes(bytes(range(256)) * 4)
+    (site / "notes").write_text("h\u00e9llo\n", encoding="utf-8")  # text by what's in it
+    (site / "old.srt").write_bytes("caf\u00e9\n".encode("cp1252"))
+    (site / "blob").write_bytes(bytes(range(256)))
+    (site / "page.html").write_text("<script>alert(1)</script><p>Hi")
+    (site / "doc.pdf").write_bytes(b"%PDF-1.7\n%%EOF\n")
+    (site / ".hidden.txt").write_text("hidden")
+    (root / ".dl-ui").mkdir(exist_ok=True)
+    (root / ".dl-ui" / "own.txt").write_text("dl-ui's own")
+    outside = settings.config_dir / "outside.txt"
+    outside.write_text("outside")
+    (site / "out.txt").symlink_to(outside)  # a link out of the download folder
+    (site / "own").symlink_to(root / ".dl-ui")  # into a hidden folder
+    (site / "same.txt").symlink_to(site / "notes")  # within it: as any file
+    os.mkfifo(site / "pipe")
+
+    top = client.get("/api/files").json()
+    assert top == {"path": "", "entries": [top["entries"][0]]}
+    assert (top["entries"][0]["name"], top["entries"][0]["folder"]) == ("site", True)
+    listing = client.get("/api/files", params={"path": "site"}).json()
+    assert listing["path"] == "site"
+    entries = {entry["name"]: entry for entry in listing["entries"]}
+    assert list(entries) == [
+        "gallery", "blob", "doc.pdf", "notes", "old.srt", "page.html", "same.txt"
+    ]  # fmt: skip
+    assert {name: entry.get("kind") for name, entry in entries.items()} == {
+        "gallery": None, "blob": None, "doc.pdf": "pdf", "notes": None, "old.srt": "text",
+        "page.html": "page", "same.txt": "text",
+    }  # fmt: skip
+    assert entries["notes"]["size"] == 7 and "size" not in entries["gallery"]
+    assert entries["notes"]["modified"].endswith("+00:00")
+    inner = client.get("/api/files", params={"path": "site//gallery/"}).json()
+    assert inner["path"] == "site/gallery"
+    kinds = [(entry["name"], entry["kind"]) for entry in inner["entries"]]
+    assert kinds == [("A.mp4", "video"), ("b.png", "image")]
+    for path in (".dl-ui", "site/own", "site/notes", "nope", "site/..", "..", "/etc"):
+        assert client.get("/api/files", params={"path": path}).status_code == 404, path
+    base = root.resolve()
+    assert browse.resolve(base, "site/notes") == base / "site" / "notes"
+    for rel in ("site/../site/notes", "../config/outside.txt", "/etc/hostname", "site/\0"):
+        assert browse.resolve(base, rel) is None, rel
+
+    def shown(path: str, **kwargs) -> httpx2.Response:
+        return client.get(f"/api/files/{path}", **kwargs)
+
+    res = shown("site/gallery/b.png")
+    assert (res.status_code, res.content) == (200, picture.getvalue())
+    assert res.headers["content-type"] == "image/png"
+    assert res.headers["cache-control"] == "private, no-cache"  # (as it is now)
+    assert res.headers["content-security-policy"].startswith("sandbox;")
+    assert res.headers["x-content-type-options"] == "nosniff"
+    part = shown("site/gallery/A.mp4", headers={"Range": "bytes=10-19"})
+    assert (part.status_code, part.content) == (206, bytes(range(10, 20)))
+    head = client.head("/api/files/site/gallery/A.mp4")
+    assert (head.headers["content-type"], head.headers["content-length"]) == ("video/mp4", "1024")
+    assert shown("site/notes").headers["content-type"] == "text/plain; charset=utf-8"
+    assert shown("site/same.txt").text == "h\u00e9llo\n"
+    assert shown("site/old.srt").headers["content-type"] == "text/plain; charset=windows-1252"
+    page = shown("site/page.html")
+    assert page.headers["content-type"] == "text/html"  # (its own charset, if it says one)
+    assert page.headers["content-security-policy"].startswith("sandbox;")  # (no scripts)
+    pdf = shown("site/doc.pdf")  # (Safari shows no PDF that's sandboxed)
+    assert pdf.headers["content-type"] == "application/pdf"
+    assert pdf.headers["content-security-policy"] == browse.INERT
+    assert shown("site/blob").status_code == 415
+    for path in (
+        "site/.hidden.txt", ".dl-ui/own.txt", "site/own/own.txt", "site/out.txt", "site/pipe",
+        "site/gallery", "site/%2e%2e/site/notes", "site/nope.txt", "%2fetc/hostname",
+    ):  # fmt: skip
+        assert shown(path).status_code == 404, path
 
 
 def found(client: TestClient, job_id: str, at_least: int) -> list[dict]:

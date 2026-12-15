@@ -1,9 +1,18 @@
-"""How a downloaded file is shown: as the browser shows it (each browser what it can), and opened
-by itself (its address in a tab), as a page of no site's."""
+"""The download folder, looked through from the page: its folders, and each file shown as the
+browser shows it (each browser what it can).
+
+Nothing outside the download folder is reached this way, nor anything hidden in it (a name that
+starts with "."), dl-ui's own folder (.dl-ui: its logs, pictures and partial files) among them:
+not by "..", nor by a link that points out of it or into a hidden one.
+"""
 
 from __future__ import annotations
 
-from pathlib import Path
+import os
+import stat
+from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath
+from typing import Any
 
 # What a file is shown as, by its extension: pictures, videos, music, PDFs and pages, which
 # browsers show as they are. Other files that read as text are shown as text.
@@ -56,6 +65,17 @@ def policy(media_type: str) -> str:
     return INERT if media_type == "application/pdf" else SANDBOX
 
 
+def kind(name: str) -> str | None:
+    """What a file is, by its name alone: "image", "video", "audio", "pdf", "page" or "text";
+    None for others (some of them text all the same: see media_type)."""
+    ext = os.path.splitext(name)[1].lower()
+    if ext in TEXT:
+        return "text"
+    if not (shown := SHOWN.get(ext)):
+        return None
+    return {"application/pdf": "pdf", "text/html": "page"}.get(shown) or shown.split("/")[0]
+
+
 def media_type(path: Path) -> str | None:
     """What a file is shown as (its ``Content-Type``), or None if it isn't: a picture, a video
     or music, a PDF or a page (in the charset it says) by its extension; else text, by its
@@ -85,3 +105,72 @@ def _charset(path: Path) -> str | None:
         if len(head) < TEXT_HEAD or e.start < len(head) - 3:  # (not a character cut short)
             return "windows-1252"
     return "utf-8"
+
+
+def _hidden(path: Path, base: Path) -> bool:
+    """Whether ``path`` (a real one: no links on its way) is out of ``base``, or hidden in it."""
+    if path == base:
+        return False
+    return not path.is_relative_to(base) or any(
+        part.startswith(".") for part in path.relative_to(base).parts
+    )
+
+
+def resolve(base: Path, rel: str) -> Path | None:
+    """Where ``rel`` ("a/b/c.mp4", as the page names it) is in ``base`` (a real path), if it's
+    there: None if it isn't, or is out of it or hidden in it (or a link on its way points
+    there)."""
+    parts = PurePosixPath(rel).parts
+    if "\0" in rel or rel.startswith("/") or any(part.startswith(".") for part in parts):
+        return None
+    try:
+        path = base.joinpath(*parts).resolve(strict=True)
+    except (OSError, RuntimeError):  # (not there; links in a loop)
+        return None
+    return None if _hidden(path, base) else path
+
+
+def folder(base: Path, rel: str) -> list[dict[str, Any]] | None:
+    """What the folder at ``rel`` in ``base`` (a real path) holds, but what's hidden: its
+    folders, then its files, by name; None if there's no such folder."""
+    path = resolve(base, rel)
+    if path is None or not path.is_dir():
+        return None
+    entries = []
+    with os.scandir(path) as found:
+        for entry in found:
+            name = entry.name
+            if name.startswith(".") or not _named(name):
+                continue
+            try:
+                info = entry.stat()  # (of what a link points to)
+                if entry.is_symlink() and _hidden(Path(entry.path).resolve(strict=True), base):
+                    continue
+            except (OSError, RuntimeError):  # (a link to nothing, or in a loop)
+                continue
+            is_dir = stat.S_ISDIR(info.st_mode)
+            if not is_dir and not stat.S_ISREG(info.st_mode):
+                continue  # (no pipes, sockets or devices)
+            modified = datetime.fromtimestamp(info.st_mtime, UTC).isoformat(timespec="seconds")
+            entries.append(
+                {"name": name, "folder": True, "modified": modified}
+                if is_dir
+                else {"name": name, "size": info.st_size, "modified": modified, "kind": kind(name)}
+            )
+    entries.sort(key=lambda entry: (not entry.get("folder"), entry["name"].casefold()))
+    return entries
+
+
+def file(base: Path, rel: str) -> Path | None:
+    """The file at ``rel`` in ``base`` (a real path), if there's one there."""
+    path = resolve(base, rel)
+    return path if path is not None and path.is_file() else None
+
+
+def _named(name: str) -> bool:
+    """Whether a name is text (UTF-8, as the page names it): not bytes that aren't."""
+    try:
+        name.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
