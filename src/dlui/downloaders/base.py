@@ -24,9 +24,9 @@ from urllib.parse import unquote, urlsplit
 
 from dlui import safefs, sandbox
 from dlui.agents import user_agent
-from dlui.options import OptionSpec, validate_options
+from dlui.options import OptionError, OptionSpec, validate_options
 from dlui.proxies import ProxyProfile, curl_proxy_args, scrubbed_env
-from dlui.rates import parse_rate
+from dlui.rates import kept_rate, parse_rate
 
 MAX_FILES_KEPT = 500  # paths stored per job; the count is always exact
 # HTTP statuses that a retry won't change. 403 is retried: sites also use it for
@@ -188,8 +188,15 @@ class Downloader:
     version_args: tuple[str, ...] = ("--version",)  # what makes it print its version
 
     def validate(self, raw: dict[str, Any] | None) -> dict[str, Any]:
-        """Complete, checked options for this tool (see ``validate_options``)."""
-        return validate_options(self.options, raw, self.name)
+        """Complete, checked options for this tool (see ``validate_options``); a speed limit
+        (``rate_limit``) one the tools can take."""
+        options = validate_options(self.options, raw, self.name)
+        try:
+            parse_rate(options.get("rate_limit"))
+        except ValueError as exc:
+            spec = next(spec for spec in self.options if spec.key == "rate_limit")
+            raise OptionError(f"{self.name}: {spec.label}: {exc}") from None
+        return options
 
     def score(self, url: str) -> int:
         """How well this tool fits ``url``: 0 = can't, higher = better (Auto)."""
@@ -444,7 +451,7 @@ def find_binary(name: str) -> str:
 
 def limit_rate(rate: str) -> list[str]:
     """A tool's own speed limit, in bytes per second (curl can't read "1.5M"); none for 0."""
-    return ["--limit-rate", str(limit)] if (limit := parse_rate(rate)) else []
+    return ["--limit-rate", str(limit)] if (limit := kept_rate(rate)) else []
 
 
 def fetch_args(ctx: RunContext) -> list[str]:

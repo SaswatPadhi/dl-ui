@@ -25,7 +25,7 @@ from dlui.downloaders.base import (
 )
 from dlui.downloaders.megatools_run import link_kind, parse_list, size_of
 from dlui.options import OptionSpec
-from dlui.rates import parse_rate
+from dlui.rates import kept_rate
 from dlui.sandbox import Secret
 
 # Runs megatools for dl-ui (see there), with the standard library only: isolated (-I).
@@ -130,7 +130,7 @@ class Megatools(Downloader):
         # Its input is the files' numbers: it never asks for a password (a login in the
         # config file without one goes without).
         argv.append("--no-ask-password")
-        if limit := parse_rate(options.get("rate_limit") or None):
+        if limit := kept_rate(options.get("rate_limit") or None):
             argv += ["--limit-speed", str(max(1, round(limit / 1024)))]  # KiB/s
         return argv
 

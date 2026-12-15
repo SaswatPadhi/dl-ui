@@ -67,7 +67,7 @@ Each tool's options, as `GET /api/tools` lists them:
 | `gallerydl` | `range` (`1-50`, `5,10-20`), `images_only`, `archive`, `rate_limit` |
 | `curl` | `filename`, `referer`, `user_agent`, `rate_limit` |
 
-`rate_limit` is a download's own speed limit, such as `"5M"` or `"500k"`. curl saves to `<host>/<file>`; a name taken already is `<file> (1)`, and so on, never another job's file.
+`rate_limit` is a download's own speed limit, such as `"5M"` or `"500k"`, up to `"1024G"`. curl saves to `<host>/<file>`; a name taken already is `<file> (1)`, and so on, never another job's file.
 
 ## Jobs
 
@@ -127,7 +127,7 @@ A job:
 | Endpoint | What it does |
 |---|---|
 | `POST /api/queue/pause`, `POST /api/queue/resume` | Pause All (running downloads go back in line, to carry on) and Resume All |
-| `PUT /api/settings` | any of `default_proxy`, `speed_limit` (each download's: `"5M"`; `""` for none), `max_active` (downloads at once, 1 to 32), `profile_max_active` (`{"direct": 1}`; `null` for as many as overall) and `auto`: where yt-dlp and gallery-dl both know a link's site, the one `auto` picks, `{"prefer": "gallerydl", "except": ["tiktok.com", …]}`, but the other on the sites of `except` (domains, each with its subdomains; at most 1000), either one alone, `null` for its default; `restarting` in the answer: running downloads starting over where they stopped, to take a new speed limit |
+| `PUT /api/settings` | any of `default_proxy`, `speed_limit` (each download's: `"5M"`, up to `"1024G"`; `""` for none), `max_active` (downloads at once, 1 to 32), `profile_max_active` (`{"direct": 1}`; `null` for as many as overall) and `auto`: where yt-dlp and gallery-dl both know a link's site, the one `auto` picks, `{"prefer": "gallerydl", "except": ["tiktok.com", …]}`, but the other on the sites of `except` (domains, each with its subdomains; at most 1000), either one alone, `null` for its default; `restarting` in the answer: running downloads starting over where they stopped, to take a new speed limit |
 | `GET /api/state` | everything at once: jobs, the queue, profiles, tools, cookies files, browsers, and `auto` as it is and as it is to begin with (`auto_defaults`) |
 | `GET /api/cookies` | the cookies files in `/config/cookies`, as they are now |
 | `GET /api/tools` | the tools, their versions and their options; `can_list`: its jobs' files can be listed, and `one_file`: a job's is the one file it saved, once saved (curl) |

@@ -2041,6 +2041,30 @@ def test_settings_default_proxy(client):
     }
 
 
+def test_speed_limits_the_tools_take(settings, registry):
+    """A speed limit of 1024G at most, overall or a job's own; one more an older dl-ui took
+    (any) is as good as none: dl-ui starts, its jobs run, and moving the overall limit works."""
+    with TestClient(create_app(settings, registry)) as c:
+        c.post("/api/queue/pause")
+        for limit in ("1025G", 1024**4 + 1, "9" * 400 + "G"):
+            assert c.put("/api/settings", json={"speed_limit": limit}).status_code == 422
+            body = {"url": "https://a.b/c", "tool": "curl", "options": {"rate_limit": "1025G"}}
+            assert c.post("/api/jobs", json=body).status_code == 422
+        job = add(c, files="a")
+    db = sqlite3.connect(settings.db_path)
+    with db:
+        db.execute("INSERT OR REPLACE INTO settings VALUES ('speed_limit', ?)", ("1" * 40,))
+        own = json.dumps({**job["options"], "rate_limit": "99999999999999G"})
+        db.execute("UPDATE jobs SET options = ? WHERE id = ?", (own, job["id"]))
+    db.close()
+    with TestClient(create_app(settings, registry)) as c:
+        assert c.get("/api/state").json()["queue"]["speed_limit"] is None
+        assert c.put("/api/settings", json={"speed_limit": "1M"}).status_code == 200
+        assert c.put("/api/settings", json={"speed_limit": "2M"}).status_code == 200
+        c.post("/api/queue/resume")
+        assert wait_job(c, job["id"])["status"] == "completed"
+
+
 def test_auto_picks_as_set(settings, registry):
     """Where yt-dlp and gallery-dl both know a site: the tool Auto picks, and the sites where it
     picks the other one, as set (either alone; null: its default), told to every page, kept."""

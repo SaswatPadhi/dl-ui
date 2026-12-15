@@ -35,7 +35,7 @@ from dlui.events import EventBus
 from dlui.ffmpeg import folder
 from dlui.previews import Relay, Unseekable, cut, firsts, length, preview_id, starts
 from dlui.proxies import DIRECT_ID, ProxyProfile, cache_key, redact, scrubbed_env
-from dlui.rates import format_rate, parse_rate
+from dlui.rates import MOST, format_rate, kept_rate
 from dlui.runner import run_process
 from dlui.store import (
     CANCELLED,
@@ -443,7 +443,7 @@ class JobManager:
         self.profile_max_active = json.loads(
             await self.store.get_setting("profile_max_active") or "{}"
         )
-        self.speed_limit = parse_rate(await self.store.get_setting("speed_limit"))
+        self.speed_limit = kept_rate(await self.store.get_setting("speed_limit"))
         self.registry.preference = Preference.loaded(
             await self.store.get_setting("auto_prefer"), await self.store.get_setting("auto_except")
         )
@@ -529,8 +529,8 @@ class JobManager:
         await self.store.set_setting("speed_limit", str(rate or ""))
         if old and rate and rate != old:
             for job in await self.list_jobs():  # running ones: their live copies
-                if own := parse_rate(job.options.get("rate_limit")):
-                    scaled = format_rate(max(round(own * rate / old), 1024))
+                if own := kept_rate(job.options.get("rate_limit")):
+                    scaled = format_rate(min(max(round(own * rate / old), 1024), MOST))
                     job.options = {**job.options, "rate_limit": scaled}
                     await self.store.set_options(job.id, job.options)
                     self.bus.publish("job", self.job_api(job))
@@ -565,7 +565,7 @@ class JobManager:
 
     def _limit(self, job: Job) -> int | None:
         """The speed limit a job's tool keeps: the job's own, else the overall one."""
-        return parse_rate(job.options.get("rate_limit")) or self.speed_limit
+        return kept_rate(job.options.get("rate_limit")) or self.speed_limit
 
     async def pause_queue(self, reason: str | None = None) -> None:
         """Pause by hand, or for a storage problem (``reason``). Only the former is

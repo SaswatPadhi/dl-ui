@@ -297,6 +297,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] A picture that's the file itself (its download), under way, stops with Pause All and as its file is no longer chosen
 - [x] A job whose files can't be listed again is tried again as long after, not every minute
 - [x] A job looks for new files a year apart at most: longer (or Infinity, as Python's JSON writes it) is turned down, where it stopped every job's; a request with Infinity or NaN is answered 422, not 500
+- [x] Speed limits up to 1024G: a longer number was taken, and given to the tools, or failed (a 500)
 - [x] Deno's cache is each profile's own (it was every job's): what a job leaves there never runs in a job of another profile
 - [x] Where yt-dlp and gallery-dl both know a site, Settings says which one Auto picks, and the sites where it picks the other (a domain a line, with its subdomains): gallery-dl, but yt-dlp on video sites, to begin with; TikTok's short links go to yt-dlp, as its others do
 

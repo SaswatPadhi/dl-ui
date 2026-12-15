@@ -61,7 +61,7 @@ from dlui.proxies import (
     submitted_url,
 )
 from dlui.queue import _overall, anonymous_volume
-from dlui.rates import format_rate, parse_rate
+from dlui.rates import MOST, format_rate, kept_rate, parse_rate
 from dlui.sandbox import Secret
 from dlui.store import Job, Store
 from tests.support.servers import video
@@ -328,11 +328,18 @@ def test_ytdlp_subtitles_take_automatic_ones_too(tmp_path):
 
 
 def test_speed_limits_in_either_case(tmp_path):
-    for tool in (YT, GDL, CURL):
+    for tool in (YT, GDL, CURL, MEGA):
         spec = next(o for o in tool.options if o.key == "rate_limit")
         assert re.fullmatch(spec.pattern, "5m") and re.fullmatch(spec.pattern, "1.5G")
         opts = validate_options(tool.options, {"rate_limit": "5m"})
         assert opts["rate_limit"] == "5m"
+        assert tool.validate({"rate_limit": "1024G"})["rate_limit"] == "1024G"
+        with pytest.raises(OptionError, match=r"Max speed: .* more than 1024G"):
+            tool.validate({"rate_limit": "99999999999999G"})  # (more than the tools take)
+        # One an older dl-ui took: none
+        url, old = MEGA_FILE if tool is MEGA else "https://a.b/c", "99999999999999G"
+        argv = tool.build_command(url, {**tool.validate({}), "rate_limit": old}, ctx(tmp_path))
+        assert not {"--limit-rate", "--limit-speed"} & set(argv)
 
 
 def test_ytdlp_command_audio_and_socks(tmp_path):
@@ -895,12 +902,16 @@ def test_speed_limits_read_as_the_tools_do():
         None,
         None,
     ]
-    for wrong in ("fast", "5 MB/s", "-1", -1):
+    for wrong in ("fast", "5 MB/s", "-1", -1, "1025G", 1024**4 + 1, "9" * 400 + "G", 10**400):
         with pytest.raises(ValueError):
             parse_rate(wrong)
+    assert parse_rate("1024G") == parse_rate(1024**4) == MOST  # (as much as the tools take)
     rates = (5 << 20, 419_430, 1536, 300)
     assert [format_rate(n) for n in rates] == ["5M", "409.6K", "1.5K", "300"]
     assert parse_rate(format_rate(419_430)) == 419_430  # as the tools and the API read them
+    assert parse_rate(format_rate(MOST)) == MOST
+    # Saved by an older dl-ui, which took any: as good as none
+    assert kept_rate("99999999999999G") is None and kept_rate("5M") == 5 << 20
 
 
 def test_names_fit_file_systems(tmp_path):
