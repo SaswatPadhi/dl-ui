@@ -9,7 +9,7 @@ import math
 import os
 import random
 import re
-from collections.abc import AsyncIterable
+from collections.abc import AsyncIterable, Callable, Coroutine
 from dataclasses import asdict
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal
@@ -18,6 +18,7 @@ from urllib.parse import quote, urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi import Path as PathParam
 from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.routing import APIRoute
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
@@ -44,12 +45,59 @@ from dlui.services import Services
 from dlui.store import MAX_REFRESH_HOURS
 from dlui.thumbs import thumb_id
 
-router = APIRouter(prefix="/api")
+
+def _unicode(value: Any) -> bool:
+    """Whether every text in a JSON value (its keys too) is Unicode: Python's json reads a
+    lone surrogate (``"\\ud800"``), which nothing can write (the database, a log, a page)."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            try:
+                item.encode()
+            except UnicodeEncodeError:
+                return False
+        elif isinstance(item, dict):
+            stack += [*item, *item.values()]
+        elif isinstance(item, list):
+            stack += item
+    return True
+
+
+class _Unicode(Request):
+    """A request whose JSON body must be Unicode text (else it's turned down, 422, as JSON that
+    doesn't parse is), rather than fail wherever it's written (a 500)."""
+
+    async def json(self) -> Any:
+        if not hasattr(self, "_json"):
+            body = await self.body()
+            value = json.loads(body)
+            if not _unicode(value):
+                text = body.decode(errors="replace")
+                raise json.JSONDecodeError("a lone surrogate, which isn't Unicode", text, 0)
+            self._json = value
+        return self._json
+
+
+class _Route(APIRoute):
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handler = super().get_route_handler()
+
+        async def route(request: Request) -> Response:
+            return await handler(_Unicode(request.scope, request.receive))
+
+        return route
+
+
+router = APIRouter(prefix="/api", route_class=_Route)
 
 MAX_URLS = 500
 RANDOM = "random"  # the browser choice that picks one for each link
 MAX_URL_LENGTH = 4000
 AtOnce = Annotated[int, Field(ge=1, le=32)]  # downloads at once
+# A listed file's index: as SQLite can hold it (a bigger one would fail there: a 500)
+Index = Annotated[int, Field(ge=0, lt=2**31)]
+IndexParam = Annotated[int, PathParam(ge=0, lt=2**31)]
 
 
 def services(request: Request) -> Services:
@@ -106,7 +154,7 @@ class ProxyIn(BaseModel):
 
 
 class SelectionIn(BaseModel):
-    selected: list[int] = Field(max_length=1_000_000)  # indexes of the items to download
+    selected: list[Index] = Field(max_length=1_000_000)  # indexes of the items to download
     # How many files the choice was made from: those after them (found meanwhile, while the
     # files are being listed) are chosen if all of those are.
     seen: int | None = Field(default=None, ge=0)
@@ -558,7 +606,7 @@ async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str
 
 
 @router.post("/jobs/{job_id}/items/{idx}/now")
-async def download_now(job_id: str, idx: int, svc: Svc) -> dict[str, Any]:
+async def download_now(job_id: str, idx: IndexParam, svc: Svc) -> dict[str, Any]:
     """A running job downloads this file next, then carries on with the others."""
     return svc.manager.job_api(await svc.manager.download_now(job_id, idx))
 
@@ -602,14 +650,14 @@ async def kept(path: Path, svc: Services, media_type: str) -> Opened:
 
 
 @router.get("/jobs/{job_id}/items/{idx}/thumb")
-async def get_thumb(job_id: str, idx: int, svc: Svc) -> FileResponse:
+async def get_thumb(job_id: str, idx: IndexParam, svc: Svc) -> FileResponse:
     """A listed file's picture. Clients add ``?v=<thumb>``: it changes with the picture."""
     return await kept(await svc.manager.thumbnail(job_id, idx), svc, "image/webp")
 
 
 @router.get("/jobs/{job_id}/items/{idx}/preview/{n}")
 async def get_preview(
-    job_id: str, idx: int, n: Annotated[int, PathParam(ge=0, lt=len(AT))], svc: Svc
+    job_id: str, idx: IndexParam, n: Annotated[int, PathParam(ge=0, lt=len(AT))], svc: Svc
 ) -> FileResponse:
     """A short clip of a listed video, the ``n``th from across it, cut as it's first asked
     for (through the job's proxy): played one after another, they preview the video. A
@@ -619,7 +667,7 @@ async def get_preview(
 
 @router.head("/jobs/{job_id}/items/{idx}/file", include_in_schema=False)  # (its type alone)
 @router.get("/jobs/{job_id}/items/{idx}/file")
-async def get_file(job_id: str, idx: int, svc: Svc) -> FileResponse:
+async def get_file(job_id: str, idx: IndexParam, svc: Svc) -> FileResponse:
     """A downloaded file, to play or view as the browser shows it: a picture, a video or music,
     a PDF, a page (its scripts off) or text, as it is (in parts as they're asked for: seeking
     a video), each browser showing what it can; 415 for other files. Its ``Content-Type`` says

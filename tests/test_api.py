@@ -2041,6 +2041,27 @@ def test_settings_default_proxy(client):
     }
 
 
+def test_text_that_isnt_unicode_is_turned_down(client):
+    """A lone surrogate, which Python's json reads but nothing can write (the database, a log):
+    turned down as JSON that doesn't parse is, wherever it is, with nothing saved; a pair (an
+    emoji) is text as any."""
+    lone, pair = "\\ud800", "\\ud83d\\ude00"
+    for method, url, body in (
+        ("post", "/api/jobs", '{"urls": ["https://a.b/c", "https://a.b/%s"], "tool": "dummy"}'),
+        ("post", "/api/jobs", '{"url": "https://a.b/c", "tool": "dummy", "options": {"%s": 1}}'),
+        ("post", "/api/proxies", '{"name": "a%s", "url": "http://p.lan:3128"}'),
+        ("post", "/api/auth/tokens", '{"name": "a%s"}'),
+        ("put", "/api/settings", '{"auto": {"except": ["a%s.com"]}}'),
+    ):
+        res = client.request(method, url, content=(body % lone).encode(), headers=JSON)
+        assert res.status_code == 422 and res.json()["detail"][0]["type"] == "json_invalid"
+    assert client.get("/api/jobs").json() == []
+    assert len(client.get("/api/proxies").json()["profiles"]) == 1  # (Direct)
+    body = '{"url": "https://a.b/' + pair + '", "tool": "dummy", "paused": true}'
+    res = client.post("/api/jobs", content=body.encode(), headers=JSON)
+    assert res.status_code == 201 and res.json()[0]["url"] == "https://a.b/\U0001f600"
+
+
 def test_speed_limits_the_tools_take(settings, registry):
     """A speed limit of 1024G at most, overall or a job's own; one more an older dl-ui took
     (any) is as good as none: dl-ui starts, its jobs run, and moving the overall limit works."""

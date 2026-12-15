@@ -177,6 +177,6 @@ Errors answer JSON, such as `{"detail": "No such job"}`:
 | `403` | a token managing tokens or sign-ins, or a request from another site |
 | `404` | no such job, file or profile |
 | `409` | it can't be done now: the link is queued already, the profile is in use, the job isn't waiting |
-| `422` | something in the request is wrong; `detail` says what (a list, for a field of the wrong type) |
+| `422` | something in the request is wrong; `detail` says what (a list, for a field of the wrong type, or JSON that doesn't parse or holds text that isn't Unicode: a lone surrogate) |
 | `429` | too many failed sign-ins: try again later |
 | `503` | dl-ui can't use its database just now (a full disk, say) |
