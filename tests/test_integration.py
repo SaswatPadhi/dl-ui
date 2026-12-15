@@ -642,8 +642,9 @@ def probe(clip: bytes, tmp_path: Path) -> dict:
 
 def test_previews_of_a_gallerys_video(client, settings, file_server, tmp_path):
     """A listed video's clips are cut from across it, as its job fetches files: through its
-    proxy (FFmpeg reads the video from dl-ui's relay). The first files' pictures and first
-    clips are there before they're asked for."""
+    proxy (FFmpeg reads the video from dl-ui's relay). The first files' first clips are there
+    before they're asked for (not the gallery's picture, the file itself: that would download
+    it)."""
     config = settings.config_dir / "gallery-dl" / "config.json"
     config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text(json.dumps({"extractor": {"generic": {"enabled": True}}}))
@@ -660,7 +661,7 @@ def test_previews_of_a_gallerys_video(client, settings, file_server, tmp_path):
                 break
             time.sleep(0.1)
         log = client.get(f"/api/jobs/{job['id']}/log").text
-        assert len(list((folder / "thumbs").glob("*.webp"))) == 1, log  # (one, same-named)
+        assert not list((folder / "thumbs").glob("*.webp")), log  # (the picture: the file)
         assert (folder / "previews" / f"{video['preview']}-0.mp4").exists(), log
 
         items = f"/api/jobs/{job['id']}/items"
