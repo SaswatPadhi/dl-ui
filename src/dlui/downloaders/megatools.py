@@ -13,7 +13,16 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from dlui.downloaders.base import Downloader, Folders, Item, JobState, RunContext, find_binary
+from dlui import safefs
+from dlui.downloaders.base import (
+    Downloader,
+    Folders,
+    Item,
+    JobState,
+    RunContext,
+    find_binary,
+    size_in,
+)
 from dlui.downloaders.megatools_run import link_kind, parse_list, size_of
 from dlui.options import OptionSpec
 from dlui.rates import parse_rate
@@ -128,7 +137,7 @@ class Megatools(Downloader):
     def _run(self, options: dict[str, Any], ctx: RunContext, spec: dict[str, Any]) -> list[str]:
         """megatools_run, to do what ``spec`` says (written to the job's folder)."""
         path = ctx.job_dir / f"megatools-{spec['mode']}.json"
-        path.write_text(json.dumps(spec), "utf-8")
+        safefs.write(path, ctx.job_dir, json.dumps(spec))
         python = sys.executable or "python3"
         return [python, "-I", str(_RUN), str(path), *self._megatools(options, ctx)]
 
@@ -190,7 +199,7 @@ class Megatools(Downloader):
         names = _names(list(there.values()))
         items = []
         for key, path in there.items():
-            if (size := _size_on_disk(folder / path)) is not None:
+            if (size := _size_on_disk(path, folder)) is not None:
                 data = {"path": path, "local": True}
                 items.append(Item(key, names[path], size=size, done=True, data=data))
         return items or None
@@ -281,10 +290,7 @@ class Megatools(Downloader):
             state.update(files_skipped=state.stats.get("files_skipped", 0) + 1)
             text = f"[megatools] {note['path']} is there already"
         else:
-            try:
-                size = os.path.getsize(path)
-            except OSError:
-                size = 0
+            size = size_in(path, ctx.download_dir) or 0
             state.notes["saved"] = state.notes.get("saved", 0) + size
             state.update(files_done=state.stats.get("files_done", 0) + 1)
             text = f"[megatools] saved {path}"
@@ -346,18 +352,17 @@ def _items(files: list[dict[str, Any]], folder: Path) -> list[Item]:
     for info in files:
         path, local = info["path"], bool(info.get("local"))
         there_now = local and there.is_file(str(folder / path))
-        on_disk = _size_on_disk(folder / path) if there_now else None
+        on_disk = _size_on_disk(path, folder) if there_now else None
         size = info.get("size") if on_disk is None else on_disk  # (as big as it is, if there)
         data = {"path": path, "local": local}
         items.append(Item(info["key"], names[path], size=size, done=on_disk is not None, data=data))
     return items
 
 
-def _size_on_disk(path: Path) -> int | None:
-    try:
-        return os.path.getsize(path)
-    except OSError:  # (deleted meanwhile)
-        return None
+def _size_on_disk(path: str, folder: Path) -> int | None:
+    """The size of the file at ``path`` in ``folder``; None if it isn't there (deleted meanwhile,
+    say), or isn't in it (a record's word for where it is, a tool's)."""
+    return size_in(path, folder)
 
 
 def _names(paths: list[str]) -> dict[str, str]:
@@ -372,9 +377,9 @@ def _names(paths: list[str]) -> dict[str, str]:
 def _record(ctx: RunContext) -> dict[str, str]:
     """The job's record of its files saved (or there already): where each is, from the
     downloads' "mega" folder, by key; in the order they came."""
-    path = ctx.job_dir / _DONE
     found: dict[str, str] = {}
-    lines = path.read_text("utf-8", "surrogateescape").splitlines() if path.is_file() else []
+    record = safefs.read(ctx.job_dir / _DONE, ctx.job_dir) or b""
+    lines = record.decode("utf-8", "surrogateescape").splitlines()
     for line in lines:
         try:
             entry = json.loads(line)

@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from dlui import safefs
 from dlui.downloaders.base import (
     Details,
     Downloader,
@@ -25,6 +26,7 @@ from dlui.downloaders.base import (
     fetch_args,
     find_binary,
     limit_rate,
+    size_in,
 )
 from dlui.downloaders.matchers import gallerydl_category
 from dlui.options import OptionSpec
@@ -191,7 +193,9 @@ class GalleryDl(Downloader):
             conditions.append(f"{_KEY} not in {_literal(gone)}")
         if conditions:  # in a config file: the keys can be longer than a command line
             chosen = ctx.job_dir / "selection.json"
-            chosen.write_text(json.dumps({"image-filter": " and ".join(conditions)}), "utf-8")
+            safefs.write(
+                chosen, ctx.job_dir, json.dumps({"image-filter": " and ".join(conditions)})
+            )
             argv += ["-c", str(chosen)]
         return [*argv, "--", url]
 
@@ -254,7 +258,7 @@ class GalleryDl(Downloader):
             f'url = {json.dumps(f.url, ensure_ascii=False)}\noutput = "/dev/null"\n' for f in files
         )
         config = ctx.job_dir / f"sizes-{files[0].idx}.curlrc"  # (a part's: others run too)
-        config.write_text(urls, "utf-8")
+        safefs.write(config, ctx.job_dir, urls)
         argv = [*fetch_args(ctx), "--head", "--rate", "2/s", "--connect-timeout", "10"]
         argv += ["--write-out", "%{urlnum}\t%{http_code}\t%header{content-length}\n"]
 
@@ -333,8 +337,7 @@ class GalleryDl(Downloader):
         return Path(f"{ctx.download_dir / item.key}{os.path.splitext(item.name)[1]}")
 
     def note_done(self, ctx: RunContext, keys: list[str]) -> None:
-        with (ctx.job_dir / _DONE).open("a", encoding="utf-8") as record:
-            record.write("".join(f"{key}\n" for key in keys))
+        safefs.append(ctx.job_dir / _DONE, ctx.job_dir, "".join(f"{key}\n" for key in keys))
 
     def previews(self, item: Item) -> bool:
         video = os.path.splitext(item.name)[1][1:].lower() in _VIDEOS
@@ -380,10 +383,8 @@ class GalleryDl(Downloader):
                 files_skipped=state.stats.get("files_skipped", 0) + (1 if skipped else 0),
                 current=os.path.basename(path),
             )
-            if not skipped:  # its bytes (see poll for the speed)
-                with contextlib.suppress(OSError):
-                    size = os.path.getsize(path)
-                    state.update(bytes_done=state.stats.get("bytes_done", 0) + size)
+            if not skipped and (size := size_in(path, ctx.download_dir)) is not None:
+                state.update(bytes_done=state.stats.get("bytes_done", 0) + size)  # (see poll)
             if ctx.selection:  # the number of files is known
                 handled = state.stats["files_done"] + state.stats["files_skipped"]
                 state.set_progress(100 * handled / len(ctx.selection))
@@ -473,9 +474,14 @@ def _part_file(key: str, ctx: RunContext) -> tuple[str | None, int | None]:
 def _done(ctx: RunContext) -> list[str]:
     """The keys in the job's record of the files it downloaded or found, in the order they
     came, each once."""
-    path = ctx.job_dir / _DONE  # one key a line: names can hold other line breaks
-    lines = path.read_text("utf-8", "replace").split("\n") if path.is_file() else []
+    lines = safefs.text(ctx.job_dir / _DONE, ctx.job_dir).split("\n")  # (a key a line)
     return list(dict.fromkeys(line for line in lines if line))
+
+
+def _in_downloads(key: str) -> bool:
+    """Whether a key (where gallery-dl saves a file, from the downloads, as its listing says)
+    stays in the downloads: a listing's keys are a site's to name (and a tool's to print)."""
+    return not os.path.isabs(key) and not os.path.normpath(key).startswith(("..", "/"))
 
 
 def _on_disk(download_dir: Path, keys: Iterable[str]) -> dict[str, tuple[str, int]]:
@@ -485,6 +491,8 @@ def _on_disk(download_dir: Path, keys: Iterable[str]) -> dict[str, tuple[str, in
     found = {}
     for key in keys:
         folder, stem = os.path.split(key)
+        if not _in_downloads(key):
+            continue
         if folder not in folders:
             files = folders[folder] = {}
             with contextlib.suppress(OSError), os.scandir(download_dir / folder) as entries:
@@ -578,6 +586,8 @@ def _saved(
     found = {}
     for key in keys:
         folder, name = os.path.split(key)
+        if not _in_downloads(key):
+            continue
         if folder not in folders:
             try:
                 with os.scandir(download_dir / folder) as files:

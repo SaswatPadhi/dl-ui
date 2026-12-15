@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import unquote
 
+from dlui import safefs
 from dlui.downloaders.base import (
     Details,
     Downloader,
@@ -26,6 +27,7 @@ from dlui.downloaders.base import (
     is_direct_file_url,
     limit_rate,
     safe_segment,
+    size_in,
 )
 from dlui.downloaders.matchers import site_name, ytdlp_returns_playlist
 from dlui.errors import UserError
@@ -322,7 +324,7 @@ class YtDlp(Downloader):
         skip = ("entries", "requested_entries", "webpage_url", "original_url")
         # Without webpage_url, a failure can't make yt-dlp fall back to the whole playlist.
         header = {key: value for key, value in info.items() if key not in skip}
-        (ctx.job_dir / _PLAYLIST).write_text(json.dumps(header), "utf-8")
+        safefs.write(ctx.job_dir / _PLAYLIST, ctx.job_dir, json.dumps(header))
         return [_item(entry, data=entry) for entry in entries]
 
     def details_command(
@@ -371,11 +373,9 @@ class YtDlp(Downloader):
         return info.get("playlist_title") or _channel(info)  # (not its first video's)
 
     def listing_title(self, items: list[Item], ctx: RunContext) -> str | None:
-        try:  # a playlist's or channel's
-            playlist = json.loads((ctx.job_dir / _PLAYLIST).read_text("utf-8"))
+        if (playlist := _playlist(ctx)) is not None:  # a playlist's or channel's
             return playlist.get("title") or _channel(playlist)
-        except FileNotFoundError:  # a single video's
-            return items[0].name if len(items) == 1 else None
+        return items[0].name if len(items) == 1 else None  # a single video's
 
     def done_keys(self, ctx: RunContext) -> set[str]:
         return {key for line in _lines(ctx) for key in line[:2]}
@@ -390,10 +390,7 @@ class YtDlp(Downloader):
         last = {video: (page, path) for video, page, path in lines}
         folders, items = Folders(path for *_, path in lines), []
         for video, (page, path) in last.items():
-            try:
-                size = os.path.getsize(path) if folders.is_file(path) else None
-            except OSError:
-                size = None
+            size = size_in(path, ctx.download_dir) if folders.is_file(path) else None
             if size is None:
                 continue
             title = _title_of(video, path)
@@ -572,23 +569,28 @@ class YtDlp(Downloader):
 
 def _lines(ctx: RunContext) -> list[list[str]]:
     """The (id, webpage URL, path) lines that downloads have written."""
-    path = ctx.job_dir / _FILES
-    if not path.is_file():
-        return []
-    rows = (line.split("\t") for line in path.read_text("utf-8", "replace").split("\n"))
-    return [row for row in rows if len(row) == 3]
+    lines = safefs.text(ctx.job_dir / _FILES, ctx.job_dir).split("\n")
+    return [row for row in (line.split("\t") for line in lines) if len(row) == 3]
+
+
+def _playlist(ctx: RunContext) -> dict[str, Any] | None:
+    """The playlist the job's listing found (without its entries); None if it found none (a
+    single video), or it can't be read."""
+    try:
+        found = json.loads(safefs.read(ctx.job_dir / _PLAYLIST, ctx.job_dir) or "null")
+    except ValueError:
+        return None
+    return found if isinstance(found, dict) else None
 
 
 def _playlist_of(items: list[Item], ctx: RunContext, name: str) -> list[str]:
     """Options that load the listed playlist, cut down to ``items`` (saved as ``name``);
     without the listed playlist (its file deleted), the items' own URLs."""
-    try:
-        playlist = json.loads((ctx.job_dir / _PLAYLIST).read_text("utf-8"))
-    except FileNotFoundError:
+    if (playlist := _playlist(ctx)) is None:
         return ["--", *(item.data.get("url") or item.key for item in items if item.data)]
     playlist["entries"] = [item.data for item in items]
     path = ctx.job_dir / name
-    path.write_text(json.dumps(playlist), "utf-8")
+    safefs.write(path, ctx.job_dir, json.dumps(playlist))
     # Without --no-clean-info-json, yt-dlp would drop the entries it is given.
     return ["--no-clean-info-json", "--load-info-json", str(path)]
 

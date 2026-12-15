@@ -415,6 +415,66 @@ print(json.dumps(found))
 
 
 @jailed
+def test_a_rule_is_on_what_dl_ui_opened(tmp_path):
+    """A path in a folder the tools write too (``Beneath``) is opened by dl-ui as it spawns the
+    jail, never through a link: the rule is on what it opened. A link put in that folder's
+    place after reaches nothing more, and what dl-ui opened is closed as the tool starts. A
+    link there already, or on its way, and no jail is made (a downloaded file's way may have
+    links that stay in the folder)."""
+    root, config = tmp_path / "downloads", tmp_path / "config"
+    thumbs, moved = root / "site" / "thumbs", root / "site" / "moved"
+    thumbs.mkdir(parents=True)
+    config.mkdir()
+    (config / "dlui.db").write_text("secret")
+    code = (
+        ATTEMPT
+        + """
+sys.stdin.readline()  # (once its folder's swapped for a link)
+def write(path):
+    with open(path, "w") as f:
+        f.write("x")
+attempt("through the link", lambda: write(sys.argv[1]))
+attempt("where it went", lambda: write(sys.argv[2]))
+found["fds"] = sorted(int(fd) for fd in os.listdir("/proc/self/fd"))
+print(json.dumps(found))
+"""
+    )
+
+    async def go() -> dict:
+        jail = jail_to(None, write=(sandbox.Beneath(root, thumbs),))
+        argv = [sys.executable, "-I", "-c", code, str(thumbs / "a"), str(moved / "b")]
+        pipe = asyncio.subprocess.PIPE
+        proc = await sandbox.spawn(argv, jail, env=ENV, stdin=pipe, stdout=pipe, stderr=pipe)
+        thumbs.rename(moved)
+        thumbs.symlink_to(config, target_is_directory=True)
+        out, err = await asyncio.wait_for(proc.communicate(b"go\n"), 60)
+        assert out, err.decode()
+        return json.loads(out)
+
+    found = asyncio.run(go())
+    assert found == {"through the link": "EACCES", "where it went": 0, "fds": [0, 1, 2, 3]}
+    assert sorted(os.listdir(config)) == ["dlui.db"] and (moved / "b").read_text() == "x"
+
+    def spawned(*rules: sandbox.Beneath) -> None:
+        async def go() -> None:
+            jail = jail_to(None, read=rules)
+            proc = await sandbox.spawn([sys.executable, "-I", "-c", "pass"], jail, env=ENV)
+            await proc.wait()
+
+        asyncio.run(go())
+
+    (root / "linked").symlink_to(root / "site", target_is_directory=True)  # (in the folder)
+    for rule in (
+        sandbox.Beneath(root, thumbs),  # a link there
+        sandbox.Beneath(root, thumbs / "dlui.db", links=True),  # out of the folder
+        sandbox.Beneath(root, root / "linked" / "moved"),  # one on the way
+    ):
+        with pytest.raises(OSError):
+            spawned(rule)
+    spawned(sandbox.Beneath(root, root / "linked" / "moved", links=True))
+
+
+@jailed
 def test_a_direct_jail_connects_anywhere_but_has_only_its_files(listeners, tmp_path):
     _, elsewhere = listeners
     code = (
@@ -516,10 +576,21 @@ sys.stdin.read()  # (till the other jail has tried)
 
 
 def test_dl_ui_starts_only_where_the_jail_works(monkeypatch):
-    """Its check runs a probe in a jail: one that gets out of it stops dl-ui starting."""
+    """Its check runs a probe in a jail: one that gets out of it stops dl-ui starting; so does
+    a kernel (or a container's seccomp) without openat2, by which dl-ui opens what's in the
+    folders the tools write."""
     monkeypatch.setattr(sandbox, "_checked", False)
     monkeypatch.setattr(sandbox, "JAILER", Path(__file__).with_name("no-such-jailer.py"))
     with pytest.raises(ConfigError, match="jail doesn't work here"):
+        asyncio.run(sandbox.check())
+    monkeypatch.undo()
+    monkeypatch.setattr(sandbox, "_checked", False)
+
+    def no_openat2(*args, **kwargs):
+        raise OSError(errno.ENOSYS, "Function not implemented")
+
+    monkeypatch.setattr(sandbox.safefs, "openat2", no_openat2)
+    with pytest.raises(ConfigError, match="openat2"):
         asyncio.run(sandbox.check())
 
 

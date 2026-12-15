@@ -860,7 +860,7 @@ def test_pictures_that_fail_for_now(client, file_server, monkeypatch):
         assert client.get(f"/api/jobs/{page['id']}/items/0/thumb").status_code == 404
     assert len(file_server.requests) == fetched + 4
 
-    async def no_space(*_: object) -> bool:
+    async def no_space(*_: object, **__: object) -> bool:
         raise OSError(28, "No space left on device")
 
     shrink = thumbs._shrink
@@ -1049,7 +1049,7 @@ def test_the_file_asked_for_last_has_its_clips_cut_first(settings, registry, mon
     monkeypatch.setattr(queue, "MAX_CLIPS", 1)
     cut = []
 
-    async def cutting(url, start, path):  # FFmpeg, slowly
+    async def cutting(url, start, path, root):  # FFmpeg, slowly
         if not path.name.endswith("-0.mp4"):  # (not the first clips, cut ahead of time)
             cut.append(path.name)
         await asyncio.sleep(0.3)
@@ -1583,13 +1583,13 @@ def test_a_clip_that_couldnt_be_cut_just_now_isnt_taken_for_none(client, monkeyp
     async def source(self, item, options, ctx, run):
         return previews.Media(f"http://127.0.0.1:9/{item.key}.mp4")  # its length not given
 
-    async def length(url):
+    async def length(url, root):
         found = lengths[url.rsplit("/", 1)[1].removesuffix(".mp4")].pop(0)
         if isinstance(found, Exception):
             raise found
         return found
 
-    async def cut(url, start, path):
+    async def cut(url, start, path, root):
         path.write_bytes(b"clip")
         return True
 

@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from dlui import sandbox
+from dlui import safefs, sandbox
 from dlui.downloaders import Item, Media, RunContext
 from dlui.downloaders.base import fetch_args
 from dlui.proxies import scrubbed_env
@@ -181,9 +181,8 @@ async def _curl(media: Media, ctx: RunContext, *args: str) -> asyncio.subprocess
     for name, value in media.headers.items():
         if "\r" not in name + value and "\n" not in name + value:
             argv += ["-H", f"{name}: {value}"]
-    jail = sandbox.Jail(
-        to=ctx.reach, read=(ctx.cookies,) if ctx.cookies else (), what="a video's fetch"
-    )
+    cookies = ctx.cookies and ctx.cache_dir and sandbox.Beneath(ctx.cache_dir, ctx.cookies)
+    jail = sandbox.Jail(to=ctx.reach, read=(cookies,) if cookies else (), what="a video's fetch")
     return await sandbox.spawn(
         [*argv, "--", media.url],
         jail,
@@ -222,17 +221,20 @@ def _why(code: int, err: bytes) -> str:
 
 
 async def _run(
-    name: str, *args: str, url: str, output: Path | None = None
+    name: str, *args: str, url: str, root: Path, output: Path | None = None
 ) -> tuple[int | None, str, str]:
     """FFmpeg or ffprobe, on the relay's URL (which its jail lets it reach alone) or a
     downloaded file (its jail reaches nothing): its exit code (None: it timed out), what it
-    printed, and its errors. It writes ``output`` alone."""
+    printed, and its errors. It writes ``output`` alone, in dl-ui's own folder in the
+    downloads (``root``): its jail's rules are on what dl-ui opens of them, never through a
+    link (a downloaded file's, through one that stays in the downloads)."""
     if url.startswith("file:"):
-        reach, read = frozenset[sandbox.Address](), (Path(url.removeprefix("file:")),)
+        file = sandbox.Beneath(root, Path(url.removeprefix("file:")), links=True)
+        reach, read = frozenset[sandbox.Address](), (file,)
     else:
         where = urlsplit(url)
         reach, read = frozenset({sandbox.address(where.hostname or "", where.port or 0)}), ()
-    write = (output.parent,) if output else ()
+    write = (sandbox.Beneath(root, output.parent),) if output else ()
     jail = sandbox.Jail(to=reach, read=read, write=write, what=f"{name}, for a preview")
     proc = await sandbox.spawn(
         [shutil.which(name) or name, *args],
@@ -263,12 +265,12 @@ def _only(url: str) -> list[str]:
     return _HERE if url.startswith("file:") else _ONLY
 
 
-async def length(url: str) -> float | None:
-    """How long the video at ``url`` (the relay's, or a downloaded file's) is; None if it
-    doesn't say (a webm streamed out, say). Raises OSError if ffprobe couldn't read it (its
-    site refused, say), which may be for now only."""
+async def length(url: str, root: Path) -> float | None:
+    """How long the video at ``url`` (the relay's, or a downloaded file's, in the downloads:
+    ``root``) is; None if it doesn't say (a webm streamed out, say). Raises OSError if ffprobe
+    couldn't read it (its site refused, say), which may be for now only."""
     args = ["-v", "error", *_only(url), "-show_entries", "format=duration", "-of", "csv=p=0", url]
-    code, out, err = await _run("ffprobe", *args, url=url)
+    code, out, err = await _run("ffprobe", *args, url=url, root=root)
     if code == 0:
         with contextlib.suppress(ValueError):
             return float(out)
@@ -277,23 +279,24 @@ async def length(url: str) -> float | None:
     raise OSError(f"ffprobe couldn't read the video: {err}")
 
 
-async def frame(url: str, at: float, path: Path, size: int) -> bool:
+async def frame(url: str, at: float, path: Path, size: int, root: Path) -> bool:
     """Write a picture from ``at`` seconds into the video at ``url`` (a downloaded file's) to
-    ``path``, as PNG, its sides at most ``size``; False if there's none (not a video, or
-    nothing there)."""
+    ``path`` (dl-ui's, in the downloads: ``root``), as PNG, its sides at most ``size``; False
+    if there's none (not a video, or nothing there)."""
     fit = f"scale=min({size}\\,iw):min({size}\\,ih):force_original_aspect_ratio=decrease"
     args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", *_only(url)]
     args += ["-ss", f"{at:.2f}", "-i", url, "-map", "0:v:0", "-frames:v", "1", "-an", "-sn"]
     args += ["-vf", fit, "-f", "image2", "-c:v", "png", "-progress", "pipe:1", "-nostats"]
-    code, out, _ = await _run("ffmpeg", *args, str(path), url=url, output=path)  # (pictures)
+    code, out, _ = await _run("ffmpeg", *args, str(path), url=url, root=root, output=path)
     return code == 0 and max(map(int, re.findall(r"^frame=(\d+)", out, re.M)), default=0) > 0
 
 
-async def cut(url: str, start: float, path: Path) -> bool:
+async def cut(url: str, start: float, path: Path, root: Path) -> bool:
     """Cut a clip of the video at ``url`` (the relay's, or a downloaded file's) from ``start``
-    seconds into ``path``: its picture only, at most HEIGHT high, in H.264, which every
-    browser plays. False if there's none (from past its end). Raises OSError if FFmpeg
-    couldn't (its site refused, say), which may be for now only."""
+    seconds into ``path`` (dl-ui's, in the downloads: ``root``): its picture only, at most
+    HEIGHT high, in H.264, which every browser plays. False if there's none (from past its
+    end). Raises OSError if FFmpeg couldn't (its site refused, say), which may be for now
+    only."""
     part = path.with_name(f"{path.stem}-{secrets.token_hex(4)}.part")
     args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", *_only(url)]
     args += ["-ss", f"{start:.2f}", "-i", url, "-t", str(CLIP), "-map", "0:v:0", "-an", "-sn"]
@@ -304,13 +307,13 @@ async def cut(url: str, start: float, path: Path) -> bool:
         "pipe:1",
         "-nostats",
     ]  # how many pictures it wrote: from past its end, none
-    code, out, err = await _run("ffmpeg", *args, str(part), url=url, output=part)
+    code, out, err = await _run("ffmpeg", *args, str(part), url=url, root=root, output=part)
     try:
         if code == 0 and max(map(int, re.findall(r"^frame=(\d+)", out, re.M)), default=0):
-            part.replace(path)
+            safefs.rename(part, path, root)
             return True
         if code == 0 and not err:  # no pictures, and nothing went wrong: from past its end
             return False
     finally:
-        part.unlink(missing_ok=True)
+        safefs.unlink(part, root)
     raise OSError(f"FFmpeg couldn't cut a clip from {start}s: {err}")

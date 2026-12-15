@@ -948,8 +948,8 @@ def test_a_curl_download_plays_once_saved(client, settings, file_server):
 async def test_a_clip_from_past_a_videos_end_is_none(file_server, tmp_path):
     """A video can be shorter than its site says: past its end, there's no clip."""
     url = file_server.url("/videos/short.mp4?seconds=4")
-    assert await previews.cut(url, 1, tmp_path / "in.mp4")
-    assert not await previews.cut(url, 9, tmp_path / "past.mp4")
+    assert await previews.cut(url, 1, tmp_path / "in.mp4", tmp_path)
+    assert not await previews.cut(url, 9, tmp_path / "past.mp4", tmp_path)
     assert not (tmp_path / "past.mp4").exists()
 
 
@@ -970,7 +970,7 @@ async def test_the_relay_says_what_the_videos_server_answered(file_server, tmp_p
         seeking = previews.Media(file_server.url(f"/videos/v.mp4?seconds=20&refuse={quarter}"))
         with pytest.raises(OSError, match=r"^the video's server answered 429 Too Many Requests$"):
             async with relay.serving(seeking, ctx) as url:
-                await previews.cut(url, 10, tmp_path / "clip.mp4")
+                await previews.cut(url, 10, tmp_path / "clip.mp4", tmp_path)
         assert seeking.size == len(video(20))  # (it said how big the video is)
         big = "/files/v.mp4?noranges=1&size=50000000&rate=2000000"
         whole, began = previews.Media(file_server.url(big)), time.monotonic()

@@ -14,6 +14,8 @@ keeps, whatever the tool does. This is dl-ui's side of it:
   (``EPERM``), and said in the job's log. A local (Unix) socket: none there (``ENOENT``,
   which musl takes for no nscd).
 - ``check``: dl-ui starts only where the jail works.
+- ``Beneath``: a path in a folder the tools write too, which dl-ui opens itself, never through
+  a link (``safefs``), for a jail's rule to be on what it opened.
 """
 
 from __future__ import annotations
@@ -40,6 +42,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
+
+from dlui import safefs
 
 if TYPE_CHECKING:
     from dlui.downloaders.base import RunContext
@@ -73,14 +77,26 @@ def address(host: str, port: int) -> Address:
     return str(ip), port
 
 
+@dataclass(frozen=True)
+class Beneath:
+    """A path in a folder the tools write too (the downloads, say: a tool could swap a folder on
+    its way for a link, to dl-ui's database), for a jail's rule: dl-ui opens it from ``root``
+    as it spawns the jail, never through a link (``links``: but those that stay in ``root``, a
+    downloaded file's), and the rule is on what it opened, whatever the path is by then."""
+
+    root: Path
+    path: Path
+    links: bool = False
+
+
 @dataclass(eq=False)
 class Jail:
     """What a process (and all it starts) may reach. ``to``: where it may connect, by IP
     address; ``None``: anywhere (Direct)."""
 
     to: frozenset[Address] | None
-    write: tuple[Path, ...] = ()
-    read: tuple[Path, ...] = ()
+    write: tuple[Path | Beneath, ...] = ()
+    read: tuple[Path | Beneath, ...] = ()
     what: str = "a tool"  # for the server log
     refused: Callable[[str], None] | None = None  # told of each refusal, in the loop's thread
     quiet: bool = False  # refusals not logged (expected ones)
@@ -166,7 +182,7 @@ def readable() -> list[Path]:
     return [Path(p) for p in dict.fromkeys(paths)] + EXTRA_READ
 
 
-def writable(paths: Iterable[Path]) -> list[Path]:
+def writable(paths: Iterable[Path | Beneath]) -> list[Path | Beneath]:
     return [*paths, Path("/dev/null"), *EXTRA_WRITE]
 
 
@@ -425,14 +441,25 @@ async def spawn(
                 stack.callback(os.close, fd)
                 arg = f"/proc/self/fd/{fd}"
             named.append(arg)
+        held: list[int] = []
+
+        def rule(path: Path | Beneath) -> str:
+            """A path as the jailer finds it: one opened here, as ``/proc/self/fd/N``."""
+            if not isinstance(path, Beneath):
+                return str(path)
+            resolve = safefs.LINKS if path.links else safefs.STRICT
+            held.append(fd := safefs.opened(path.path, path.root, os.O_PATH, resolve=resolve))
+            stack.callback(os.close, fd)
+            return f"/proc/self/fd/{fd}"
+
+        spec = {
+            "read": [rule(p) for p in [*readable(), *jail.read]],
+            "write": [rule(p) for p in writable(jail.write)],
+            "net": "direct" if jail.to is None else "proxy",
+        }
         ours, theirs = socket.socketpair()
         stack.enter_context(ours)
-        spec = {
-            "read": [str(p) for p in [*readable(), *jail.read]],
-            "write": [str(p) for p in writable(jail.write)],
-            "net": "direct" if jail.to is None else "proxy",
-            "fd": theirs.fileno(),
-        }
+        spec["fd"] = theirs.fileno()
         try:
             proc = await asyncio.create_subprocess_exec(
                 sys.executable,
@@ -443,7 +470,7 @@ async def spawn(
                 "--",
                 *named,
                 env=env,
-                pass_fds=(theirs.fileno(), *secrets),
+                pass_fds=(theirs.fileno(), *secrets, *held),
                 **kwargs,
             )
         finally:
@@ -502,7 +529,8 @@ _checked = False
 
 async def check() -> None:
     """dl-ui starts only where the jail works: a process in one connects where it's let
-    (and only there), can't make a UDP socket, and reads and writes only what it's let."""
+    (and only there), can't make a UDP socket, and reads and writes only what it's let (a
+    folder it's let write as dl-ui opens those in folders the tools write: ``openat2``)."""
     from dlui.config import ConfigError  # (which needs dlui.proxies, which needs this)
 
     global _checked
@@ -516,7 +544,7 @@ async def check() -> None:
         ok, other = (s.getsockname()[1] for s in listeners)
         jail = Jail(
             to=frozenset({address("127.0.0.1", ok)}),
-            write=(folder / "jail",),
+            write=(Beneath(folder, folder / "jail"),),
             what="dl-ui's start-up check",
             quiet=True,
         )
@@ -538,6 +566,7 @@ async def check() -> None:
             raise ConfigError(
                 f"The tools' jail doesn't work here ({why}). dl-ui needs Linux 6.0 or later, "
                 "with Landlock turned on (it's in most distributions' kernels; else the boot "
-                "option lsm=landlock,…), and seccomp."
+                "option lsm=landlock,…), seccomp, and openat2 (Docker 20.10 or later lets "
+                "containers use it)."
             )
     _checked = True

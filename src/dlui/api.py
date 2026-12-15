@@ -11,7 +11,7 @@ import random
 import re
 from collections.abc import AsyncIterable
 from dataclasses import asdict
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal
 from urllib.parse import quote, urlsplit
 
@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from dlui import __version__, browse
+from dlui import __version__, browse, safefs
 from dlui.agents import AGENTS
 from dlui.auth import SESSION_COOKIE
 from dlui.downloaders import AUTO, Downloader
@@ -562,13 +562,48 @@ async def download_now(job_id: str, idx: int, svc: Svc) -> dict[str, Any]:
     return svc.manager.job_api(await svc.manager.download_now(job_id, idx))
 
 
+class Opened(FileResponse):
+    """A file dl-ui opened already, sent from its descriptor, whatever its path is by then
+    (the tools write the downloads: a folder on its way could be a link by now); closed once
+    it's sent, or not."""
+
+    def __init__(self, fd: int, info: os.stat_result, **kwargs: Any) -> None:
+        self.fd: int | None = fd
+        super().__init__(f"/proc/self/fd/{fd}", stat_result=info, **kwargs)
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self.close()
+
+    def close(self) -> None:
+        if self.fd is not None:
+            fd, self.fd = self.fd, None
+            os.close(fd)
+
+    def __del__(self) -> None:
+        self.close()
+
+
+async def kept(path: Path, svc: Services, media_type: str) -> Opened:
+    """One of dl-ui's own files in the downloads (``.dl-ui``: a picture, a clip), opened never
+    through a link (a tool could have put one there), and sent as it is."""
+    try:
+        fd, info, _ = await asyncio.to_thread(
+            safefs.served, path, svc.settings.download_dir, safefs.STRICT
+        )
+    except FileNotFoundError:
+        raise HTTPException(404, "Not there anymore") from None
+    return Opened(
+        fd, info, media_type=media_type, headers={"Cache-Control": "private, max-age=604800"}
+    )
+
+
 @router.get("/jobs/{job_id}/items/{idx}/thumb")
 async def get_thumb(job_id: str, idx: int, svc: Svc) -> FileResponse:
     """A listed file's picture. Clients add ``?v=<thumb>``: it changes with the picture."""
-    path = await svc.manager.thumbnail(job_id, idx)
-    return FileResponse(
-        path, media_type="image/webp", headers={"Cache-Control": "private, max-age=604800"}
-    )
+    return await kept(await svc.manager.thumbnail(job_id, idx), svc, "image/webp")
 
 
 @router.get("/jobs/{job_id}/items/{idx}/preview/{n}")
@@ -578,10 +613,7 @@ async def get_preview(
     """A short clip of a listed video, the ``n``th from across it, cut as it's first asked
     for (through the job's proxy): played one after another, they preview the video. A
     short video has one; 404 for none. Clients add ``?v=<preview>``: it changes with the file."""
-    path = await svc.manager.preview(job_id, idx, n)
-    return FileResponse(
-        path, media_type="video/mp4", headers={"Cache-Control": "private, max-age=604800"}
-    )
+    return await kept(await svc.manager.preview(job_id, idx, n), svc, "video/mp4")
 
 
 @router.head("/jobs/{job_id}/items/{idx}/file", include_in_schema=False)  # (its type alone)
@@ -591,18 +623,31 @@ async def get_file(job_id: str, idx: int, svc: Svc) -> FileResponse:
     a PDF, a page (its scripts off) or text, as it is (in parts as they're asked for: seeking
     a video), each browser showing what it can; 415 for other files. Its ``Content-Type`` says
     which it is (a ``HEAD`` asks that alone)."""
-    return await shown(await svc.manager.downloaded_file(job_id, idx), "private, max-age=600")
+    path = await svc.manager.downloaded_file(job_id, idx)
+    try:  # (in the downloads alone, whatever a link on its way points to by now)
+        fd, info, _ = await asyncio.to_thread(safefs.served, path, svc.settings.download_dir)
+    except FileNotFoundError:
+        raise HTTPException(404, "This file isn't there anymore") from None
+    return await shown(fd, info, path.name, "private, max-age=600")
 
 
-async def shown(path: Path, cache: str) -> FileResponse:
-    """A file, as the browser is to show it (see browse.media_type), or 415. Opened by itself
-    (its address in a tab), it's a page of no site's (see browse.policy)."""
-    if not (kind := await asyncio.to_thread(browse.media_type, path)):
+async def shown(fd: int, info: os.stat_result, name: str, cache: str) -> FileResponse:
+    """A file opened already (``fd``, which this closes, sent or not), as the browser is to show
+    it (see browse.media_type), or 415. Opened by itself (its address in a tab), it's a page
+    of no site's (see browse.policy)."""
+    try:
+        kind = await asyncio.to_thread(browse.media_type, name, fd)
+    except BaseException:
+        os.close(fd)
+        raise
+    if not kind:
+        os.close(fd)
         raise HTTPException(415, "This file can't be shown here")
-    return FileResponse(
-        path,
+    return Opened(
+        fd,
+        info,
         media_type=kind,
-        filename=path.name,
+        filename=name,
         content_disposition_type="inline",
         headers={
             "Content-Type": kind,  # (as it is: no charset of Starlette's added to a page's)
@@ -637,9 +682,9 @@ async def get_download(path: str, svc: Svc) -> FileResponse:
     browser is to show it: as ``/jobs/{id}/items/{idx}/file`` serves a job's (415 for a file
     browsers don't show), but never kept (a file that changes is seen as it is now)."""
     base = svc.settings.download_dir.resolve()
-    if (file := await asyncio.to_thread(browse.file, base, path)) is None:
+    if (found := await asyncio.to_thread(browse.opened, base, path)) is None:
         raise HTTPException(404, "No such file")
-    return await shown(file, "private, no-cache")
+    return await shown(*found, PurePosixPath(path).name, "private, no-cache")
 
 
 @router.put("/jobs/{job_id}/items")

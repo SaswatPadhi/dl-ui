@@ -1693,13 +1693,13 @@ def test_ytdlp_videos_that_are_gone(tmp_path):
 def test_pictures_that_cant_be_made(tmp_path, monkeypatch):
     broken = tmp_path / "broken.jpg"
     broken.write_bytes(b"\xff\xd8\xff\xe0 not a picture")
-    assert not asyncio.run(thumbs._shrink(broken, tmp_path / "a.webp"))
+    assert not asyncio.run(thumbs._shrink(broken, tmp_path / "a.webp", tmp_path))
     big = tmp_path / "big.png"
     Image.new("RGB", (1000, 750), "red").save(big)
     monkeypatch.setattr(thumbs, "MAX_PIXELS", 100_000)  # 1000 x 750 is more
-    assert not asyncio.run(thumbs._shrink(big, tmp_path / "b.webp"))
+    assert not asyncio.run(thumbs._shrink(big, tmp_path / "b.webp", tmp_path))
     monkeypatch.setattr(thumbs, "MAX_PIXELS", 1_000_000)
-    assert asyncio.run(thumbs._shrink(big, tmp_path / "c.webp"))
+    assert asyncio.run(thumbs._shrink(big, tmp_path / "c.webp", tmp_path))
     with Image.open(tmp_path / "c.webp") as image:
         assert image.size == (720, 540)
 
@@ -1722,9 +1722,10 @@ def test_pictures_are_decoded_in_a_jail_of_their_own(tmp_path, monkeypatch):
     picture.parent.mkdir()
     Image.new("RGB", (100, 50), "red").save(picture)
     (tmp_path / "out").mkdir()
-    assert asyncio.run(thumbs._shrink(picture, tmp_path / "out" / "a.webp"))
-    [jail] = jails
-    assert (jail.to, jail.read, jail.write) == (frozenset(), (picture,), (tmp_path / "out",))
+    assert asyncio.run(thumbs._shrink(picture, tmp_path / "out" / "a.webp", tmp_path))
+    [jail] = jails  # (each opened by dl-ui, in the downloads: never through a link)
+    read, write = sandbox.Beneath(tmp_path, picture), sandbox.Beneath(tmp_path, tmp_path / "out")
+    assert (jail.to, jail.read, jail.write) == (frozenset(), (read,), (write,))
 
 
 async def test_a_downloaded_files_picture_is_made_from_it(tmp_path):
@@ -1736,10 +1737,10 @@ async def test_a_downloaded_files_picture_is_made_from_it(tmp_path):
     clip.write_bytes(video(4))
     notes = tmp_path / "notes.zip"
     notes.write_bytes(b"PK\x03\x04 not a picture")
-    assert await thumbs._make(shot, tmp_path / "a.webp", None)
-    assert await thumbs._make(clip, tmp_path / "b.webp", 4.0)
-    assert await thumbs._make(clip, tmp_path / "c.webp", 600.0)  # past its end: its start
-    assert not await thumbs._make(notes, tmp_path / "d.webp", None)
+    assert await thumbs._make(shot, tmp_path / "a.webp", None, tmp_path)
+    assert await thumbs._make(clip, tmp_path / "b.webp", 4.0, tmp_path)
+    assert await thumbs._make(clip, tmp_path / "c.webp", 600.0, tmp_path)  # past its end: start
+    assert not await thumbs._make(notes, tmp_path / "d.webp", None, tmp_path)
     with Image.open(tmp_path / "a.webp") as image:
         assert image.size == (720, 540) and image.convert("RGB").getpixel((5, 5))[2] > 200
     with Image.open(tmp_path / "b.webp") as image:

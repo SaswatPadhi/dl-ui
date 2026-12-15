@@ -6,12 +6,14 @@ import contextlib
 import json
 import os
 import re
+import stat
 import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from dlui import safefs
 from dlui.downloaders.base import (
     Downloader,
     Item,
@@ -105,28 +107,30 @@ def _named(own: str, name: str) -> bool:
     )
 
 
-def _unlink_empty(path: Path) -> bool:
-    """Delete ``path`` if it's an empty file; whether it's gone (or wasn't there)."""
+def _unlink_empty(path: Path, root: Path) -> bool:
+    """Delete ``path`` (in the downloads, ``root``) if it's an empty file; whether it's gone
+    (or wasn't there)."""
     with contextlib.suppress(OSError):
-        if path.stat().st_size:
+        info = safefs.lstat(path, root, safefs.LINKS)
+        if info is None:
+            return True
+        if not stat.S_ISREG(info.st_mode) or info.st_size:
             return False
-        path.unlink()
-    return not path.exists()
+        safefs.unlink(path, root, safefs.LINKS)
+    return safefs.lstat(path, root, safefs.LINKS) is None
 
 
-def _claim(folder: Path, name: str) -> str:
+def _claim(folder: Path, name: str, root: Path) -> str:
     """A name in ``folder`` that no file has yet: ``name``, else ``name (1)``, ``(2)``...
     It's created there, empty, so that the job's file is its own from the start: another
     job takes the next name rather than write to the same file. ``folder`` is made in the
-    download folder, which isn't (a volume that may not be mounted)."""
-    folder.mkdir(exist_ok=True)
+    download folder (``root``), which isn't (a volume that may not be mounted)."""
+    with contextlib.suppress(FileExistsError):
+        os.mkdir(folder)  # (where it's there, a link to a folder elsewhere in it, say: as it is)
     for n in range(1000):
         candidate = name if n == 0 else _numbered(name, n)
-        try:
-            with open(folder / candidate, "x"):
-                return candidate
-        except FileExistsError:
-            continue
+        if safefs.create(folder / candidate, root, safefs.LINKS):
+            return candidate
     raise OSError(f"no free name for {name} in {folder}")
 
 
@@ -218,7 +222,7 @@ class Curl(Downloader):
             text = user_config.read_text("utf-8", "replace")
             if ctx.proxy and _PREPROXY.search(text):  # curl turns down an empty --preproxy
                 user_config = ctx.job_dir / "curlrc"
-                user_config.write_text(_PREPROXY.sub("", text), "utf-8")
+                safefs.write(user_config, ctx.job_dir, _PREPROXY.sub("", text))
             argv += ["-K", str(user_config)]
         argv += "--fail --location --max-redirs 10 --retry 3 --connect-timeout 30".split()
         # A stalled transfer (no data for a minute) fails rather than hangs, and retries.
@@ -237,17 +241,19 @@ class Curl(Downloader):
             if not (own and _named(own, name)):  # (none yet, or another name given on a retry)
                 folder = ctx.download_dir / host_folder(url)
                 if own:
-                    _unlink_empty(folder / own)  # the old name's, if none of it came
+                    _unlink_empty(folder / own, ctx.download_dir)  # the old name's, if none came
                 legacy = "ranges" in ctx.last and not own
-                own = name if legacy else _claim(folder, name)
+                own = name if legacy else _claim(folder, name, ctx.download_dir)
                 ctx.last["output"] = own  # kept for its next runs
             # Resume what's there, unless the server can't: then start over.
             argv += ["-o", own, *(["-C", "-"] if ctx.last.get("ranges") is not False else [])]
         else:
             # Starting over: what the last run left keeps its own name, so that the file gets
             # the server's again (--no-clobber would add ".1").
-            if (left := ctx.last.get("partial")) and os.path.isfile(left):
-                os.replace(left, f"{left}.partial.{time.strftime('%Y%m%d-%H%M%S')}")
+            left = ctx.last.get("partial")
+            if left and safefs.exists(Path(left), ctx.download_dir, safefs.LINKS):
+                aside = Path(f"{left}.partial.{time.strftime('%Y%m%d-%H%M%S')}")
+                safefs.rename(Path(left), aside, ctx.download_dir, safefs.LINKS)
             argv += ["-O", "-J", "--no-clobber", "--remove-on-error"]
         argv += limit_rate(options["rate_limit"])
         if options.get("referer"):
@@ -315,13 +321,18 @@ class Curl(Downloader):
         # not, but a download that fails for good with none of the file gives it up.
         own = ctx.last.get("output")
         folder = ctx.download_dir / host_folder(ctx.url)
-        if not outcome.ok and outcome.permanent and own and _unlink_empty(folder / own):
+        if (
+            not outcome.ok
+            and outcome.permanent
+            and own
+            and _unlink_empty(folder / own, ctx.download_dir)
+        ):
             state.update(output=None)
         return outcome
 
     def removed(self, url: str, stats: dict[str, Any], download_dir: Path) -> None:
         if own := stats.get("output"):  # the name it claimed, if none of the file came
-            _unlink_empty(download_dir / host_folder(url) / own)
+            _unlink_empty(download_dir / host_folder(url) / own, download_dir)
 
     def parse_line(
         self, line: str, stream: str, state: JobState, ctx: RunContext

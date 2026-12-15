@@ -14,6 +14,7 @@ import shlex
 import shutil
 import signal
 import sqlite3
+import stat
 import time
 from collections import Counter, deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator
@@ -22,11 +23,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from dlui import sandbox
+from dlui import safefs, sandbox
 from dlui.agents import user_agent
 from dlui.config import Settings
 from dlui.downloaders import AUTO, Downloader, Item, JobState, Media, Outcome, Registry, RunContext
-from dlui.downloaders.base import forget_gone
+from dlui.downloaders.base import forget_gone, size_in
 from dlui.downloaders.matchers import same_key, site_label
 from dlui.downloaders.registry import Preference
 from dlui.errors import UserError
@@ -266,6 +267,13 @@ def lists(downloader: Downloader) -> bool:
     return downloader.can_list and not downloader.one_file
 
 
+def _in(path: str, folder: Path) -> bool:
+    """Whether ``path`` (a tool's word for where a file is) is in ``folder``, as it's written."""
+    return os.path.normpath(os.path.join(folder, path)).startswith(
+        os.path.join(os.path.normpath(folder), "")
+    )
+
+
 def _inside(path: Path, root: Path) -> bool:
     """Whether ``path`` is in ``root``, its links followed (a file a tool would save)."""
     return path.resolve().is_relative_to(root.resolve())
@@ -302,15 +310,11 @@ def _overall(job: Job, done: set[str]) -> None:
         stats.update(bytes_done=have or None, bytes_total=None, eta=None)
 
 
-def _saved(job: Job) -> int:
+def _saved(job: Job, downloads: Path) -> int:
     """How much a job's files take on disk: its chosen files', if listed, over all of its runs."""
     if job.listing and job.listing["state"] == "ready":
         return job.listing.get("done_size", 0)
-    total = 0
-    for path in job.files:
-        with contextlib.suppress(OSError):
-            total += os.path.getsize(path)
-    return total
+    return sum(size_in(path, downloads) or 0 for path in job.files)
 
 
 def _downloaded(tool: Downloader, ctx: RunContext, item: Item) -> Path | None:
@@ -784,8 +788,8 @@ class JobManager:
         """The names of what's kept of a job's files' pictures or clips (``kind``: thumbs,
         previews): ``<thumb_id>.webp``, ``<preview_id>-<n>.mp4``, and ``.none`` for those
         there are none of (a picture given up on, a file its tool finds no video in)."""
-        with contextlib.suppress(OSError):  # none yet
-            return {entry.name for entry in os.scandir(self._previews_dir(job_id) / kind)}
+        with contextlib.suppress(OSError):  # none yet (or no download folder)
+            return safefs.names(self._previews_dir(job_id) / kind, self.settings.download_dir)
         return set()
 
     def _one_file(self, job: Job) -> bool:
@@ -826,8 +830,8 @@ class JobManager:
         """A small picture of a listed file, kept with the downloads: one fetched before, as it
         is; else a downloaded file's, made from the file itself, with nothing fetched; else
         fetched from its site, through the job's proxy. None if it has none."""
-        folder = self._previews_dir(job.id) / "thumbs"
-        if item.thumb and (kept := folder / f"{thumb_id(item.thumb)}.webp").exists():
+        folder, root = self._previews_dir(job.id) / "thumbs", ctx.download_dir
+        if item.thumb and safefs.exists(kept := folder / f"{thumb_id(item.thumb)}.webp", root):
             return kept
         if item.done and tool and (here := await asyncio.to_thread(_downloaded, tool, ctx, item)):
             mine = f"file:{item.key}"  # (the items' thumb names it so too)
@@ -845,7 +849,7 @@ class JobManager:
             return None
         rate = self._limit(job)
         path = await thumbnail(item.thumb, ctx, folder, slots, item.name, whole=whole, rate=rate)
-        if path and await asyncio.to_thread(whole.is_file):
+        if path and await asyncio.to_thread(safefs.exists, whole, root, safefs.LINKS):
             await self._kept_whole(job.id, tool, ctx, item, whole)
         return path
 
@@ -855,9 +859,13 @@ class JobManager:
         """A whole picture kept as its file's download: downloaded, as its tool would record
         it, and as big as it is."""
         if await self.store.mark_done(job_id, {item.key}):
-            size = (await asyncio.to_thread(whole.stat)).st_size
-            await self.store.update_items(job_id, {item.idx: {"size": size}})
-            await asyncio.to_thread(tool.note_done, ctx, [item.key])
+            info = await asyncio.to_thread(safefs.lstat, whole, ctx.download_dir, safefs.LINKS)
+            if info is not None:
+                await self.store.update_items(job_id, {item.idx: {"size": info.st_size}})
+            try:
+                await asyncio.to_thread(tool.note_done, ctx, [item.key])
+            except OSError as exc:  # (a link where its record goes: its tool finds the file)
+                log.warning("job %s's %s: not in its tool's record: %s", job_id, item.name, exc)
             with contextlib.suppress(JobError):  # (removed meanwhile)
                 await self._counted(job_id)
 
@@ -897,8 +905,9 @@ class JobManager:
         (its site didn't answer, say)."""
         folder = self._previews_dir(job.id) / "previews"
         path, none = folder / f"{preview_id(item)}-{n}.mp4", folder / f"{preview_id(item)}.none"
-        if path.exists() or none.exists():
-            return path if path.exists() else None
+        root = self.settings.download_dir
+        if safefs.exists(path, root) or safefs.exists(none, root):
+            return path if safefs.exists(path, root) else None
         key = (job.id, preview_id(item), n)
         if not (task := self._clips.get(key)):  # one cut at a time, however often it's asked
             task = self._clips[key] = asyncio.create_task(self._cut(job, tool, ctx, item, n, shown))
@@ -921,6 +930,7 @@ class JobManager:
     ) -> Path | None:
         folder = self._previews_dir(job.id) / "previews"
         path = folder / f"{preview_id(item)}-{n}.mp4"
+        root = ctx.download_dir
 
         def first() -> int:  # (the file the picker asked for last)
             return 0 if self._shown == (job.id, item.idx) else 1
@@ -932,23 +942,24 @@ class JobManager:
                 task.began = time.time()
                 try:
                     if here := item.done and await asyncio.to_thread(_downloaded, tool, ctx, item):
-                        makedirs(folder, ctx.download_dir)  # downloaded: cut from it, not fetched
-                        at = starts(item.duration or await length(f"file:{here}") or 0.0)
-                        cutting = n < len(at) and await cut(f"file:{here}", at[n], path)
+                        makedirs(folder, root)  # downloaded: cut from it, not fetched
+                        file = f"file:{here}"
+                        at = starts(item.duration or await length(file, root) or 0.0)
+                        cutting = n < len(at) and await cut(file, at[n], path, root)
                         return path if cutting else None
                     video = await self._source(job, tool, ctx, item)
-                    makedirs(folder, ctx.download_dir)
+                    makedirs(folder, root)
                     if video is None:  # not one, for good
-                        (folder / f"{preview_id(item)}.none").touch()
+                        safefs.create(folder / f"{preview_id(item)}.none", root)
                         return None
                     async with self.relay.serving(video, ctx) as url:
                         if video.duration is None:  # 0: it doesn't say (one clip, from its start)
-                            video.duration = await length(url) or 0.0
+                            video.duration = await length(url, root) or 0.0
                         at = starts(video.duration)
-                        return path if n < len(at) and await cut(url, at[n], path) else None
+                        return path if n < len(at) and await cut(url, at[n], path, root) else None
                 except Unseekable as exc:  # none, for good: not asked for again and again
                     log.info("no clips of job %s's %s: %s", job.id, item.name, exc)
-                    (folder / f"{preview_id(item)}.none").touch()
+                    safefs.create(folder / f"{preview_id(item)}.none", root)
                     return None
                 except Exception as exc:  # the site refused, no download folder, no FFmpeg
                     log.warning(
@@ -1186,23 +1197,31 @@ class JobManager:
         known = {job.id for job in await self.store.list_jobs()}
         found = {f.stem for f in self.settings.logs_dir.glob("*.log")}
         found |= {d.name for d in self.settings.jobs_dir.iterdir() if d.is_dir()}
+        # (never through a link: a tool could make .dl-ui one, to the user's files, say)
         with contextlib.suppress(OSError):  # none kept yet, or no download folder
-            found |= {d.name for d in self.settings.previews_dir.iterdir() if d.is_dir()}
+            found |= safefs.names(self.settings.previews_dir, self.settings.download_dir)
         for job_id in found - known:
             await self._forget(job_id)
 
     def _move_kept(self) -> None:
-        """Move the pictures and clips that an older dl-ui kept in /config to the downloads,
-        where they're kept now, rather than fetch them again; if it can't, it tries next time."""
-        jobs = self.settings.jobs_dir
+        """Move the pictures and clips that an older dl-ui (before 1.4) kept in /config to the
+        downloads, where they're kept now, rather than fetch them again; if it can't, it tries
+        next time. Both are folders the tools write: never through a link."""
+        jobs, root = self.settings.jobs_dir, self.settings.download_dir
         for old in (*jobs.glob("*/thumbs"), *jobs.glob("*/previews")):
+            info = safefs.lstat(old, jobs)
+            if info is None or not stat.S_ISDIR(info.st_mode):
+                continue
             new = self._previews_dir(old.parent.name) / old.name
             try:
-                makedirs(new, self.settings.download_dir)
-                for file in old.iterdir():
-                    if file.suffix in (".webp", ".mp4", ".none") and not (new / file.name).exists():
-                        shutil.move(file, new / file.name)
-                shutil.rmtree(old)  # and what's left of any cut short
+                makedirs(new, root)
+                for name in safefs.names(old, jobs):
+                    keep = Path(name).suffix in (".webp", ".mp4", ".none")
+                    there = keep and safefs.lstat(new / name, root) is not None
+                    if keep and not there and (data := safefs.read(old / name, jobs)) is not None:
+                        safefs.write(new / name, root, data)
+                with safefs.folder(old.parent, jobs) as job:
+                    shutil.rmtree(old.name, dir_fd=job)  # and what's left of any cut short
             except OSError as exc:  # e.g. the download folder is missing
                 log.warning("couldn't move %s to %s: %s", old, new, exc)
 
@@ -1219,7 +1238,9 @@ class JobManager:
         with contextlib.suppress(OSError):
             (self.settings.logs_dir / f"{job_id}.log").unlink()
         shutil.rmtree(self.settings.jobs_dir / job_id, ignore_errors=True)
-        shutil.rmtree(self._previews_dir(job_id), ignore_errors=True)
+        root = self.settings.download_dir
+        with contextlib.suppress(OSError), safefs.folder(self.settings.previews_dir, root) as kept:
+            shutil.rmtree(job_id, dir_fd=kept)  # (never through a link: .dl-ui is the tools' too)
         with contextlib.suppress(OSError):  # the last job's: no trace of them in the downloads
             self.settings.previews_dir.rmdir()
 
@@ -1355,10 +1376,15 @@ class JobManager:
             raise JobError(f"Cookies file {job.cookies!r} not found")
         copy, seen = cache / "cookies" / job.cookies, cache / "cookies" / f"{job.cookies}.from"
         version = f"{source.stat().st_mtime_ns} {source.stat().st_size}"
-        if not (copy.is_file() and seen.is_file() and seen.read_text() == version):
-            copy.parent.mkdir(exist_ok=True)
-            shutil.copyfile(source, copy)
-            seen.write_text(version)
+        # The cache is the tools' to write: never through a link they could have made there
+        try:
+            copied = safefs.read(seen, cache, 100)
+        except OSError:  # (not the version it was copied from: as if there were none)
+            copied = None
+        if not (safefs.exists(copy, cache) and copied == version.encode()):
+            safefs.makedirs(copy.parent, cache, own=True)
+            safefs.write(copy, cache, source.read_bytes())
+            safefs.write(seen, cache, version)
         return copy
 
     def _previews_dir(self, job_id: str) -> Path:
@@ -1451,7 +1477,7 @@ class JobManager:
                 job.attempts = max(job.attempts - 1, 0)  # not a failed try
         elif outcome.ok:
             job.status, job.progress = COMPLETED, 100.0
-            job.stats["saved"] = await asyncio.to_thread(_saved, job)
+            job.stats["saved"] = await asyncio.to_thread(_saved, job, self.settings.download_dir)
         elif not outcome.permanent and job.attempts <= len(RETRY_DELAYS):
             job.status, job.error = QUEUED, outcome.error
             job.retry_at = now(RETRY_DELAYS[job.attempts - 1])
@@ -1533,7 +1559,8 @@ class JobManager:
         # download archive skipped isn't either). But one this run saved is, wherever it is
         # now: moved by the tool's own post-processing (--exec), and never looked for again.
         if _finds_files(downloader) and (fresh := await self.store.not_done(job.id, done)):
-            on_disk = await asyncio.to_thread(downloader.paths, ctx, fresh)
+            paths = await asyncio.to_thread(downloader.paths, ctx, fresh)
+            on_disk = {key for key, path in paths.items() if _in(path, ctx.download_dir)}
             missing = {item.key for item in fresh if item.key not in on_disk}
             moved = missing - recorded
             done -= missing - moved

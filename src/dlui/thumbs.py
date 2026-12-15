@@ -8,6 +8,9 @@ Pillow can't read (such as HEIC); anything else (the network, the server, the di
 or an error page in place of the picture) is tried again next time. Only pictures
 that Pillow decodes are served, re-encoded, so a fetched file never reaches the
 browser as is. They're decoded in a jail of their own (``shrink.py``), never in dl-ui.
+
+The tools write the downloads, dl-ui's ``.dl-ui`` there too: what dl-ui does there never goes
+through a link (``safefs``), nor does a jail's rule for it (``sandbox.Beneath``).
 """
 
 from __future__ import annotations
@@ -24,7 +27,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from dlui import sandbox
+from dlui import safefs, sandbox
 from dlui.downloaders import RunContext
 from dlui.downloaders.base import fetch_args
 from dlui.previews import AT, frame
@@ -56,12 +59,18 @@ def thumb_id(url: str) -> str:
     return hashlib.sha256(f"{SIZE} {url}".encode()).hexdigest()[:16]
 
 
-def makedirs(folder: Path, root: Path) -> None:
+def makedirs(folder: Path, root: Path, own: bool = True) -> None:
     """Make ``folder`` and the folders above it, up to ``root``, which isn't made: the
-    download folder, which may be a volume that isn't mounted (the queue waits for that)."""
+    download folder, which may be a volume that isn't mounted (the queue waits for that).
+    Never through a link: in dl-ui's own folders (``own``: in ``.dl-ui``), a link on the way is
+    taken away (never what it points to), and made a folder; in the downloads, one that
+    stays in them is gone through (a folder of the user's)."""
     if not root.is_dir():
         raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(root))
-    folder.mkdir(parents=True, exist_ok=True)
+    if own:
+        safefs.makedirs(folder, root, own=True)
+    else:
+        safefs.makedirs(folder, root, safefs.LINKS)
 
 
 async def thumbnail(
@@ -82,8 +91,9 @@ async def thumbnail(
     most ``rate`` bytes a second."""
     path = folder / f"{thumb_id(url)}.webp"
     failed = path.with_suffix(".none")  # tried before: no picture
-    if path.exists() or failed.exists():
-        return path if path.exists() else None
+    root = ctx.download_dir
+    if safefs.exists(path, root) or safefs.exists(failed, root):
+        return path if safefs.exists(path, root) else None
     if not file and not url.startswith(("http://", "https://")):  # never a local file, say
         return None
     if not (fetch := _fetching.get(path)):
@@ -122,33 +132,37 @@ async def _keep(
     rate: int | None = None,
 ) -> bool:
     try:
-        makedirs(path.parent, ctx.download_dir)
+        root = ctx.download_dir
+        makedirs(path.parent, root)
         async with slots or contextlib.nullcontext():
             if fetch := _fetching.get(path):
                 fetch.began = time.time()
-            if await (_make(file, path, duration) if file else _fetch(url, ctx, path, whole, rate)):
+            made = (
+                _make(file, path, duration, root) if file else _fetch(url, ctx, path, whole, rate)
+            )
+            if await made:
                 return True
-        path.with_suffix(".none").touch()
+        safefs.create(path.with_suffix(".none"), root)
     except OSError as exc:  # the network, the server or the disk: maybe next time
         name = fetch.name if (fetch := _fetching.get(path)) else path.name
         log.warning("no picture of job %s's %s for now: %s", path.parent.parent.name, name, exc)
     return False
 
 
-async def _make(file: Path, path: Path, duration: float | None) -> bool:
+async def _make(file: Path, path: Path, duration: float | None, root: Path) -> bool:
     """Keep a small copy of a downloaded file's picture in ``path``: the file itself, if it's a
     picture, or a frame a tenth of the way into it (its first clip's), else from its start, if
     it's a video; False if it's neither. Nothing is fetched."""
-    if await _shrink(file, path):
+    if await _shrink(file, path, root, links=True):
         return True
     shot = path.with_name(f"{path.stem}-{secrets.token_hex(4)}.png")
     try:
         for at in [AT[0] * duration, 0.0] if duration else [0.0]:
-            if await frame(f"file:{file}", at, shot, SIZE):
-                return await _shrink(shot, path)
+            if await frame(f"file:{file}", at, shot, SIZE, root):
+                return await _shrink(shot, path, root)
         return False
     finally:
-        shot.unlink(missing_ok=True)
+        safefs.unlink(shot, root)
 
 
 async def _fetch(
@@ -158,15 +172,21 @@ async def _fetch(
     that's the file itself is its download: kept at ``whole`` too (unless a file is there
     already, which stays), fetched as a download is (``rate``: its speed limit; the file's
     time, the server's)."""
+    root = ctx.download_dir
     if whole:
-        makedirs(whole.parent, ctx.download_dir)
+        makedirs(whole.parent, root, own=False)
         download = whole.with_name(f".dlui-{secrets.token_hex(4)}.part")  # (any name: short)
     else:
         download = path.with_name(f"{path.stem}-{secrets.token_hex(4)}.part")
+    write = (sandbox.Beneath(root, path.parent),)
+    if whole:
+        write += (sandbox.Beneath(root, download.parent, links=True),)
     jail = sandbox.Jail(
         to=ctx.reach,
-        write=(path.parent, download.parent) if whole else (path.parent,),
-        read=(ctx.cookies,) if ctx.cookies else (),
+        write=write,
+        read=(sandbox.Beneath(ctx.cache_dir, ctx.cookies),)
+        if ctx.cookies and ctx.cache_dir
+        else (),
         what=f"a picture's fetch for {ctx.url}",
     )
     downloading = ["--remote-time", "--max-time", "900"] if whole else []  # (the last time wins)
@@ -191,9 +211,9 @@ async def _fetch(
             return False
         if proc.returncode:
             raise OSError(err.decode(errors="replace").strip() or f"curl: {proc.returncode}")
-        if await _shrink(download, path):
-            if whole:
-                await asyncio.to_thread(_place, download, whole)
+        if await _shrink(download, path, root, links=whole is not None):
+            if whole:  # where its download goes, unless a file is there already (which stays)
+                await asyncio.to_thread(safefs.link, download, whole, root, safefs.LINKS)
             return True
         kind = out.decode(errors="replace").strip()
         if not kind.startswith("image/"):  # e.g. an error page: maybe next time
@@ -203,26 +223,19 @@ async def _fetch(
         if proc.returncode is None:  # stopped
             proc.kill()
             await proc.wait()
-        download.unlink(missing_ok=True)
+        safefs.unlink(download, root, safefs.LINKS if whole else safefs.STRICT)
 
 
-def _place(part: Path, whole: Path) -> None:
-    """Put a picture that's a whole file where its download goes, unless a file is there
-    already (its tool's, say: that one stays)."""
-    try:
-        os.link(part, whole)
-    except FileExistsError:
-        pass
-    except OSError:  # a file system without hard links (exFAT, some shares): checked, then put
-        if not whole.exists():
-            os.rename(part, whole)
-
-
-async def _shrink(source: Path, dest: Path) -> bool:
-    """Save a small copy of the picture in ``source``; False if it isn't one (or its decoder
-    died of it). Decoded in a jail that reaches nothing (``shrink.py``)."""
+async def _shrink(source: Path, dest: Path, root: Path, links: bool = False) -> bool:
+    """Save a small copy of the picture in ``source`` (in the downloads, ``root``: a downloaded
+    file's, or one fetched for it), in dl-ui's own ``dest``; False if it isn't one (or its
+    decoder died of it). Decoded in a jail that reaches nothing (``shrink.py``), and reads that
+    file alone (``links``: a downloaded file's way, its links in the downloads too)."""
     jail = sandbox.Jail(
-        to=frozenset(), read=(source,), write=(dest.parent,), what="a picture's decoder"
+        to=frozenset(),
+        read=(sandbox.Beneath(root, source, links),),
+        write=(sandbox.Beneath(root, dest.parent),),
+        what="a picture's decoder",
     )
     argv = [sys.executable, "-I", str(_SHRINK), str(source), str(dest), str(SIZE), str(MAX_PIXELS)]
     proc = await sandbox.spawn(

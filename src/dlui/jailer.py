@@ -7,7 +7,9 @@ The standard library alone (``-I``): it runs before anything of the tool's.
 
 - **Files** (Landlock): ``read`` to read and run, ``write`` to read and write, nothing
   else. A jailed process can't trace (or read the memory or environment of) a process
-  outside its jail, and from Linux 6.12 can't signal one.
+  outside its jail, and from Linux 6.12 can't signal one. A path ``/proc/self/fd/N`` is one
+  dl-ui opened itself (in a folder the tools write too: never through a link), whose rule
+  is for what it opened; it's closed as the tool starts.
 - **Network** (seccomp): sockets for the Internet only as TCP, and no raw, packet or other
   kinds of socket. With ``"proxy"``, no UDP either (so no DNS of its own), and every
   ``connect()`` waits for dl-ui's broker (``sandbox.Broker``), to which the jail's listener
@@ -27,9 +29,11 @@ from __future__ import annotations
 
 import ctypes
 import errno
+import fcntl
 import json
 import os
 import platform
+import re
 import socket
 import struct
 import sys
@@ -286,6 +290,9 @@ def main(argv: list[str]) -> int:
         if _libc.prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0):
             raise OSError(ctypes.get_errno(), "no_new_privs")
         landlock(spec["read"], spec["write"], spec["net"], abi)
+        for path in (*spec["read"], *spec["write"]):  # (dl-ui's, opened for their rules alone)
+            if match := re.fullmatch(r"/proc/self/fd/(\d+)", path):
+                fcntl.fcntl(int(match[1]), fcntl.F_SETFD, fcntl.FD_CLOEXEC)
         listener = seccomp(spec["net"], truncate=abi >= 3)
         with socket.socket(fileno=spec["fd"]) as broker:
             socket.send_fds(broker, [b"J"], [listener] if listener is not None else [])

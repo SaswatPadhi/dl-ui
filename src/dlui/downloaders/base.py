@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import contextlib
 import os
 import re
 import shutil
+import stat
 import sys
 import time
 from collections.abc import Awaitable, Callable, Iterable
@@ -20,7 +22,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-from dlui import sandbox
+from dlui import safefs, sandbox
 from dlui.agents import user_agent
 from dlui.options import OptionSpec, validate_options
 from dlui.proxies import ProxyProfile, curl_proxy_args, scrubbed_env
@@ -284,10 +286,8 @@ class Downloader:
         has only what the site said, if that."""
         found = {}
         for key, path in self.paths(ctx, items).items():
-            try:
-                found[key] = os.path.getsize(path)
-            except OSError:
-                continue
+            if (size := size_in(path, ctx.download_dir)) is not None:
+                found[key] = size
         return found
 
     def names(self, ctx: RunContext, items: list[Item]) -> dict[str, str]:
@@ -327,15 +327,14 @@ class Downloader:
     def gone_keys(self, ctx: RunContext) -> dict[str, str]:
         """Keys of the items whose site no longer has them, with why: they aren't
         downloaded again (until the job is retried by hand)."""
-        path = ctx.job_dir / _GONE
-        lines = path.read_text("utf-8", "replace").split("\n") if path.is_file() else ()
+        lines = safefs.text(ctx.job_dir / _GONE, ctx.job_dir).split("\n")
         return dict(line.rsplit("\t", 1) for line in lines if "\t" in line)
 
     def note_gone(self, state: JobState, ctx: RunContext, key: str, why: str) -> None:
         """Record that a file failed because its site no longer has it (for parse_line)."""
         state.gone[key] = why = " ".join(why.split())
-        with (ctx.job_dir / _GONE).open("a", encoding="utf-8") as file:
-            file.write(f"{key}\t{why}\n")
+        with contextlib.suppress(OSError):  # (a link where the record goes: not kept, then)
+            safefs.append(ctx.job_dir / _GONE, ctx.job_dir, f"{key}\t{why}\n")
 
     def details_command(
         self, options: dict[str, Any], ctx: RunContext, items: list[Item]
@@ -416,9 +415,23 @@ class Downloader:
 # --- helpers shared by plugins -------------------------------------------
 
 
+def size_in(path: str | Path, folder: Path) -> int | None:
+    """The size of the regular file at ``path`` (a tool's word for where it saved one), if it's in
+    ``folder`` (the downloads) as it's written, and not a link: a tool could name any file
+    (dl-ui's database, say), or link to it, whose size would be taken for a download's."""
+    full = os.path.normpath(os.path.join(folder, path))
+    if not full.startswith(os.path.join(os.path.normpath(folder), "")):
+        return None
+    try:
+        info = os.lstat(full)
+    except OSError:
+        return None
+    return info.st_size if stat.S_ISREG(info.st_mode) else None
+
+
 def forget_gone(job_dir: Path) -> None:
     """Forget which files of a job were gone, to try them again."""
-    (job_dir / _GONE).unlink(missing_ok=True)
+    safefs.unlink(job_dir / _GONE, job_dir)
 
 
 def find_binary(name: str) -> str:

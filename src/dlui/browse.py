@@ -3,16 +3,23 @@ browser shows it (each browser what it can).
 
 Nothing outside the download folder is reached this way, nor anything hidden in it (a name that
 starts with "."), dl-ui's own folder (.dl-ui: its logs, pictures and partial files) among them:
-not by "..", nor by a link that points out of it or into a hidden one.
+not by "..", nor by a link that points out of it or into a hidden one. The tools write the
+download folder, and could swap a folder in it for a link at any moment: so a path is opened
+once (``safefs``: links that stay in the folder alone), and what's opened is checked, then used,
+by its file descriptor; never the path again.
 """
 
 from __future__ import annotations
 
+import contextlib
 import os
 import stat
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
+
+from dlui import safefs
 
 # What a file is shown as, by its extension: pictures, videos, music, PDFs and pages, which
 # browsers show as they are. Other files that read as text are shown as text.
@@ -76,25 +83,25 @@ def kind(name: str) -> str | None:
     return {"application/pdf": "pdf", "text/html": "page"}.get(shown) or shown.split("/")[0]
 
 
-def media_type(path: Path) -> str | None:
+def media_type(name: str, fd: int) -> str | None:
     """What a file is shown as (its ``Content-Type``), or None if it isn't: a picture, a video
-    or music, a PDF or a page (in the charset it says) by its extension; else text, by its
-    extension or if its start reads as text (no NULs, hardly a control character): UTF-8 if
-    it reads as that, else as the web reads old text (Windows-1252)."""
-    ext = path.suffix.lower()
+    or music, a PDF or a page (in the charset it says) by its extension (its ``name``'s); else
+    text, by its extension or if its start reads as text (no NULs, hardly a control
+    character): UTF-8 if it reads as that, else as the web reads old text (Windows-1252). Its
+    start is read from ``fd``."""
+    ext = os.path.splitext(name)[1].lower()
     if shown := SHOWN.get(ext):
         return shown
-    charset = _charset(path)
+    charset = _charset(fd)
     if charset is None and ext not in TEXT:
         return None
     return f"text/plain; charset={charset or 'windows-1252'}"
 
 
-def _charset(path: Path) -> str | None:
+def _charset(fd: int) -> str | None:
     """A file's charset if it reads as text, else None."""
     try:
-        with path.open("rb") as file:
-            head = file.read(TEXT_HEAD)
+        head = os.pread(fd, TEXT_HEAD, 0)
     except OSError:
         return None
     if b"\0" in head or 100 * (len(head) - len(head.translate(None, CONTROLS))) > len(head):
@@ -116,55 +123,93 @@ def _hidden(path: Path, base: Path) -> bool:
     )
 
 
-def resolve(base: Path, rel: str) -> Path | None:
-    """Where ``rel`` ("a/b/c.mp4", as the page names it) is in ``base`` (a real path), if it's
-    there: None if it isn't, or is out of it or hidden in it (or a link on its way points
-    there)."""
+@contextlib.contextmanager
+def _opened(base: Path, rel: str, flags: int) -> Iterator[tuple[int, Path] | None]:
+    """``rel`` ("a/b/c.mp4", as the page names it) in ``base`` (a real path), opened once: its
+    descriptor and where it really is (closed after); None if it isn't there, or is out of
+    ``base`` or hidden in it (or a link on its way points there)."""
     parts = PurePosixPath(rel).parts
     if "\0" in rel or rel.startswith("/") or any(part.startswith(".") for part in parts):
-        return None
+        yield None
+        return
     try:
-        path = base.joinpath(*parts).resolve(strict=True)
-    except (OSError, RuntimeError):  # (not there; links in a loop)
-        return None
-    return None if _hidden(path, base) else path
+        fd = safefs.opened(base.joinpath(*parts), base, flags, resolve=safefs.LINKS)
+    except (OSError, ValueError):  # (not there; links in a loop, or out of it)
+        yield None
+        return
+    try:
+        real = Path(os.readlink(f"/proc/self/fd/{fd}"))
+        yield None if _hidden(real, base) else (fd, real)
+    finally:
+        os.close(fd)
+
+
+def resolve(base: Path, rel: str) -> Path | None:
+    """Where ``rel`` ("a/b/c.mp4", as the page names it) in ``base`` (a real path) really is,
+    if it's there: None if it isn't, or is out of it or hidden in it (or a link on its way
+    points there)."""
+    with _opened(base, rel, os.O_PATH) as found:
+        return found and found[1]
 
 
 def folder(base: Path, rel: str) -> list[dict[str, Any]] | None:
     """What the folder at ``rel`` in ``base`` (a real path) holds, but what's hidden: its
     folders, then its files, by name; None if there's no such folder."""
-    path = resolve(base, rel)
-    if path is None or not path.is_dir():
-        return None
-    entries = []
-    with os.scandir(path) as found:
-        for entry in found:
-            name = entry.name
-            if name.startswith(".") or not _named(name):
-                continue
-            try:
-                info = entry.stat()  # (of what a link points to)
-                if entry.is_symlink() and _hidden(Path(entry.path).resolve(strict=True), base):
+    with _opened(base, rel, os.O_RDONLY | os.O_DIRECTORY | os.O_NONBLOCK) as found:
+        if found is None:
+            return None
+        fd, real = found
+        entries = []
+        with os.scandir(fd) as listed:
+            for entry in listed:
+                name = entry.name
+                if name.startswith(".") or not _named(name):
                     continue
-            except (OSError, RuntimeError):  # (a link to nothing, or in a loop)
-                continue
-            is_dir = stat.S_ISDIR(info.st_mode)
-            if not is_dir and not stat.S_ISREG(info.st_mode):
-                continue  # (no pipes, sockets or devices)
-            modified = datetime.fromtimestamp(info.st_mtime, UTC).isoformat(timespec="seconds")
-            entries.append(
-                {"name": name, "folder": True, "modified": modified}
-                if is_dir
-                else {"name": name, "size": info.st_size, "modified": modified, "kind": kind(name)}
-            )
+                try:
+                    info = _entry(base, real, name) if entry.is_symlink() else entry.stat()
+                except OSError:  # (a link to nothing, in a loop, out or hidden; gone meanwhile)
+                    continue
+                if info is None:
+                    continue
+                is_dir = stat.S_ISDIR(info.st_mode)
+                if not is_dir and not stat.S_ISREG(info.st_mode):
+                    continue  # (no pipes, sockets or devices)
+                modified = datetime.fromtimestamp(info.st_mtime, UTC).isoformat(timespec="seconds")
+                entries.append(
+                    {"name": name, "folder": True, "modified": modified}
+                    if is_dir
+                    else {
+                        "name": name,
+                        "size": info.st_size,
+                        "modified": modified,
+                        "kind": kind(name),
+                    }
+                )
     entries.sort(key=lambda entry: (not entry.get("folder"), entry["name"].casefold()))
     return entries
 
 
-def file(base: Path, rel: str) -> Path | None:
-    """The file at ``rel`` in ``base`` (a real path), if there's one there."""
-    path = resolve(base, rel)
-    return path if path is not None and path.is_file() else None
+def _entry(base: Path, real: Path, name: str) -> os.stat_result | None:
+    """What a link in the folder (really at ``real``) is of, if that's in ``base`` and not
+    hidden there; None if it isn't."""
+    fd = safefs.opened(real / name, base, os.O_PATH, resolve=safefs.LINKS)
+    try:
+        if _hidden(Path(os.readlink(f"/proc/self/fd/{fd}")), base):
+            return None
+        return os.fstat(fd)
+    finally:
+        os.close(fd)
+
+
+def opened(base: Path, rel: str) -> tuple[int, os.stat_result] | None:
+    """The regular file at ``rel`` in ``base`` (a real path), opened to be shown: its
+    descriptor (the caller's to close) and what it is; None if there's none there (or out of
+    ``base``, hidden, or a pipe or a device)."""
+    with _opened(base, rel, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY) as found:
+        if found is None:
+            return None
+        info = os.fstat(found[0])
+        return (os.dup(found[0]), info) if stat.S_ISREG(info.st_mode) else None
 
 
 def _named(name: str) -> bool:
