@@ -160,6 +160,17 @@ A download never goes another way than its profile's:
 - **Nothing that ties profiles together.** The tools keep what sites hand out, such as guest tokens and the cookies they set: each profile keeps its own, under `/config/cache/profiles`, starting over when its address changes. Your cookies files stay as they are; replace one, and every profile starts over from it. (A login set up with gallery-dl's `oauth:` commands would stay in one cache: put its token in `/config/gallery-dl/config.json` instead. A MEGA login in megatools' config is the same account through every profile, as any login is.)
 - **Passwords stay with their proxy.** Editing a profile, the saved password is kept as long as the host, port and user stay the same; for another proxy, type it again.
 
+<details>
+<summary><b>Tips:</b> <code>socks5h</code>, a proxy on the Docker host, live streams</summary>
+
+- **Use `socks5h://host:port`**, `http://` or `https://`, with optional `user:password@` credentials. The proxy looks up host names, so DNS lookups don't leak. `socks5://`, which would look them up here, is turned down (an older dl-ui's become `socks5h://` as it starts).
+- **A proxy on the Docker host.** Add `extra_hosts: ["host.docker.internal:host-gateway"]` to the service and use `socks5h://host.docker.internal:1080`.
+  - The proxy must listen on the Docker bridge, e.g. `ssh -N -D 172.17.0.1:1080 user@server`.
+  - A proxy that listens only on `127.0.0.1` isn't reachable from the container. In that case, run the container with `network_mode: host` and use `socks5h://127.0.0.1:1080`.
+- **Live streams need an `http://` profile, or Direct.** yt-dlp hands them (and RTMP streams) to FFmpeg, which can't use SOCKS or `https://` proxies and would connect directly. Through any other profile, dl-ui stops FFmpeg: the download fails rather than leak. Other HLS and DASH downloads stay on yt-dlp's own downloader, which keeps to the profile.
+
+</details>
+
 ### The killswitch
 
 Flags and settings ask the tools to keep to their profile; the kernel makes them. Every process dl-ui starts runs in a jail of its own, and all it starts too:
@@ -220,17 +231,6 @@ networks:
   proxied:
     internal: true
 ```
-
-</details>
-
-<details>
-<summary><b>Tips:</b> <code>socks5h</code>, a proxy on the Docker host, live streams</summary>
-
-- **Use `socks5h://host:port`**, `http://` or `https://`, with optional `user:password@` credentials. The proxy looks up host names, so DNS lookups don't leak. `socks5://`, which would look them up here, is turned down (an older dl-ui's become `socks5h://` as it starts).
-- **A proxy on the Docker host.** Add `extra_hosts: ["host.docker.internal:host-gateway"]` to the service and use `socks5h://host.docker.internal:1080`.
-  - The proxy must listen on the Docker bridge, e.g. `ssh -N -D 172.17.0.1:1080 user@server`.
-  - A proxy that listens only on `127.0.0.1` isn't reachable from the container. In that case, run the container with `network_mode: host` and use `socks5h://127.0.0.1:1080`.
-- **Live streams need an `http://` profile, or Direct.** yt-dlp hands them (and RTMP streams) to FFmpeg, which can't use SOCKS or `https://` proxies and would connect directly. Through any other profile, dl-ui stops FFmpeg: the download fails rather than leak. Other HLS and DASH downloads stay on yt-dlp's own downloader, which keeps to the profile.
 
 </details>
 
