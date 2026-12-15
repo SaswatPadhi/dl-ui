@@ -29,7 +29,7 @@ curl -H "Authorization: Bearer $DLUI_TOKEN" https://example.com/dl-ui/api/jobs
 
 | Endpoint | What it does |
 |---|---|
-| `GET /api/health` | `{"ok": true, "version": "2.5"}`, signed in or not |
+| `GET /api/health` | `{"ok": true, "version": "2.6"}`, signed in or not |
 | `GET /api/auth/status` | whether sign-in is on, and who's asking (`via`: `session` or `token`) |
 | `POST /api/auth/login`, `POST /api/auth/logout` | sign in (`{"username", "password"}`: a session cookie) and out |
 | `GET /api/auth/tokens`, `POST /api/auth/tokens`, `DELETE /api/auth/tokens/{id}` | list, create (`{"name": "iOS Shortcut"}`: the answer has the token, once) and revoke tokens; signed in only |
