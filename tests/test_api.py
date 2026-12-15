@@ -855,6 +855,39 @@ def test_a_picture_thats_the_whole_file_is_its_download(client, file_server, set
     assert not list(saved.glob(".dlui-*"))  # nothing left of the fetches
 
 
+def test_a_picture_thats_the_whole_file_stops_with_its_download(client, file_server, settings):
+    """Being fetched, a picture that's the file itself (its download) stops as the queue holds
+    downloads (Pause All), or as its file is no longer chosen: nothing of it is kept."""
+    slow = file_server.url("/pics/red/{name}.png?delay=2")
+    options = {"files": "a,b", "thumb": slow, "whole": True}
+    body = {"url": "https://a.b/w", "tool": "dummy", "paused": True, "options": options}
+    job = client.post("/api/jobs", json=body).json()[0]
+    wait_listed(client, job["id"])
+    url = f"/api/jobs/{job['id']}"
+    idx = {item["key"]: item["idx"] for item in client.get(f"{url}/items").json()}
+    client.put(f"{url}/items", json={"selected": list(idx.values())})
+    stops = {
+        "a": lambda: client.post("/api/queue/pause"),
+        "b": lambda: client.put(f"{url}/items", json={"selected": [idx["a"]]}),
+    }
+    with concurrent.futures.ThreadPoolExecutor() as pool:
+        for key, stop in stops.items():
+            asked = pool.submit(client.get, f"{url}/items/{idx[key]}/thumb")
+            for _ in range(100):  # its fetch under way
+                if any(
+                    path.startswith(f"/pics/red/{key}.png") for _, path, _ in file_server.requests
+                ):
+                    break
+                time.sleep(0.05)
+            stop()
+            assert asked.result(timeout=10).status_code == 404
+            client.post("/api/queue/resume")
+    time.sleep(2.5)  # (the server's answers, too late)
+    saved = settings.download_dir / "dummy"
+    assert not saved.exists() or not list(saved.iterdir())  # nothing of either fetch
+    assert not [item for item in client.get(f"{url}/items").json() if item["done"]]
+
+
 def test_pictures_that_fail_for_now(client, file_server, monkeypatch):
     """A failing server, an error page or a full disk isn't the picture's fault: it's
     tried again."""

@@ -48,6 +48,7 @@ class Fetch:
     task: asyncio.Task[bool]
     name: str  # of the file it's a picture of
     began: float | None = None  # when it began (time.time()); None while it waits its turn
+    whole: bool = False  # the file itself: its download too
 
 
 _fetching: dict[Path, Fetch] = {}  # by where it's kept
@@ -98,7 +99,7 @@ async def thumbnail(
         return None
     if not (fetch := _fetching.get(path)):
         work = _keep(url, ctx, path, slots, file, duration, whole, rate)
-        fetch = _fetching[path] = Fetch(asyncio.create_task(work), name)
+        fetch = _fetching[path] = Fetch(asyncio.create_task(work), name, whole=whole is not None)
         fetch.task.add_done_callback(lambda _: _fetching.pop(path, None))
     try:
         return path if await asyncio.shield(fetch.task) else None  # kept on, if this goes
@@ -113,11 +114,12 @@ def fetching() -> dict[Path, Fetch]:
     return dict(_fetching)
 
 
-def stop_fetching(folder: Path, path: Path | None = None) -> None:
-    """Stop fetching the pictures to be kept in ``folder`` (or the one at ``path`` alone): those
-    under way, and those waiting their turn (fetched ahead of time, there may be hundreds)."""
+def stop_fetching(folder: Path | None, path: Path | None = None, wholes: bool = False) -> None:
+    """Stop fetching the pictures to be kept in ``folder`` (None: anywhere), or the one at
+    ``path`` alone: those under way, and those waiting their turn (fetched ahead of time, there
+    may be hundreds); ``wholes``: only those that are files themselves (their downloads)."""
     for kept, fetch in list(_fetching.items()):
-        if kept.parent == folder and path in (None, kept):
+        if folder in (None, kept.parent) and path in (None, kept) and (fetch.whole or not wholes):
             fetch.task.cancel()
 
 

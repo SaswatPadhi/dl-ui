@@ -294,6 +294,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] The user's plugins: yt-dlp's from `/config/yt-dlp/plugins`, gallery-dl's from `/config/gallery-dl/plugins`, each in its tool's jail; gallery-dl's yt-dlp (the videos it hands it) loads yt-dlp's too
 - [x] gallery-dl's yt-dlp presents itself as the job's browser, as gallery-dl does (it had yt-dlp's own)
 - [x] Links a tool puts where it writes (the downloads, `.dl-ui`, its job's folder, its profile's cache) never lead dl-ui anywhere: nothing written, read, deleted, served or jailed through one; sizes taken only of files in the downloads
+- [x] A picture that's the file itself (its download), under way, stops with Pause All and as its file is no longer chosen
 - [x] Deno's cache is each profile's own (it was every job's): what a job leaves there never runs in a job of another profile
 - [x] Where yt-dlp and gallery-dl both know a site, Settings says which one Auto picks, and the sites where it picks the other (a domain a line, with its subdomains): gallery-dl, but yt-dlp on video sites, to begin with; TikTok's short links go to yt-dlp, as its others do
 

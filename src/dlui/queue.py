@@ -570,6 +570,7 @@ class JobManager:
         kept across restarts: storage is checked again on start (and the disk may be full)."""
         self.paused, self.pause_reason = True, reason
         self._resumed.clear()
+        stop_fetching(None, wholes=True)  # pictures that are files themselves: their downloads
         if not reason:
             await self.store.set_setting("paused", "1")
         self.bus.publish("queue", self.queue_state())
@@ -1034,6 +1035,10 @@ class JobManager:
             await self._check_unfinished(job)
         await self.store.select_items(job_id, selected)
         await self.store.clear_new(job_id)  # seen, and chosen or not
+        thumbs = self._previews_dir(job_id) / "thumbs"
+        for item in items:  # a picture that's the file itself, fetched as it's chosen: no more
+            if item.thumb and item.selected and item.idx not in selected:
+                stop_fetching(thumbs, thumbs / f"{thumb_id(item.thumb)}.webp", wholes=True)
         if reopen:
             job = await self.get_job(job_id)  # (its listing may have come on meanwhile)
             job.status, job.progress, job.retry_at, job.finished_at = PAUSED, None, None, None
