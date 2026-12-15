@@ -427,15 +427,18 @@ def test_a_rule_is_on_what_dl_ui_opened(tmp_path):
     config.mkdir()
     (config / "dlui.db").write_text("secret")
     code = (
-        ATTEMPT
+        # What it has as it starts, before it opens anything (ctypes, say: libffi's trampolines
+        # keep the Python binary open, in some builds): stdio alone, and the listing's own.
+        'import os\nfds = sorted(int(fd) for fd in os.listdir("/proc/self/fd"))\n'
+        + ATTEMPT
         + """
+found["fds"] = fds
 sys.stdin.readline()  # (once its folder's swapped for a link)
 def write(path):
     with open(path, "w") as f:
         f.write("x")
 attempt("through the link", lambda: write(sys.argv[1]))
 attempt("where it went", lambda: write(sys.argv[2]))
-found["fds"] = sorted(int(fd) for fd in os.listdir("/proc/self/fd"))
 print(json.dumps(found))
 """
     )

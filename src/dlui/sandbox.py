@@ -449,6 +449,7 @@ async def spawn(
             "read": [rule(p) for p in [*readable(), *jail.read]],
             "write": [rule(p) for p in writable(jail.write)],
             "net": "direct" if jail.to is None else "proxy",
+            "keep": secrets,  # (all else the jailer has is closed as the tool starts)
         }
         ours, theirs = socket.socketpair()
         stack.enter_context(ours)

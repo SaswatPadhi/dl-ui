@@ -301,6 +301,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Text that isn't Unicode (a lone surrogate) and file numbers past SQLite's are turned down (422), where they failed (a 500), after part of a request was saved
 - [x] A shorter README: choosing files is a highlight, not a section, and the screenshots are folded away under Highlights (*Screenshots*), smaller, each row as tall (`scripts/screenshots.py`), as the owner asked
 - [x] A downloaded page, viewed, reaches nothing: Chrome fetched what its links name to prerender, from the browser's own address, sandboxed and whatever its policy said; pages and SVG pages are sent as their text, the viewer shows a page rebuilt without them
+- [x] Nothing open crosses into a tool but stdio and its config files in memory: the jailer's Python kept the Python binary open (libffi, in Python 3.14's own builds), and every tool had it
 - [x] Deno's cache is each profile's own (it was every job's): what a job leaves there never runs in a job of another profile
 - [x] Where yt-dlp and gallery-dl both know a site, Settings says which one Auto picks, and the sites where it picks the other (a domain a line, with its subdomains): gallery-dl, but yt-dlp on video sites, to begin with; TikTok's short links go to yt-dlp, as its others do
 
