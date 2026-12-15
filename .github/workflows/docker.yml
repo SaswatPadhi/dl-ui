@@ -199,6 +199,33 @@ jobs:
           ! docker logs dlui 2>&1 | grep -F "killswitch" || fail "the killswitch refused a connection"
           echo "Smoke test passed"
 
+      # The whole test suite in the image as it's published (its musl, its tools' builds, Docker's
+      # seccomp and AppArmor): the Dockerfile's test stage, which only CI builds, on top of the
+      # image. A release from before it had one is rebuilt without.
+      - name: Whether the source has its tests' stage
+        id: stages
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          if grep -qE '^FROM runtime AS test$' Dockerfile; then echo "test=true" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Build the image with its tests
+        if: steps.stages.outputs.test == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: test
+          load: true
+          tags: dl-ui:tests
+          build-args: |
+            YTDLP_VERSION=${{ steps.versions.outputs.ytdlp }}
+            GALLERYDL_VERSION=${{ steps.versions.outputs.gallerydl }}
+          cache-from: type=gha
+
+      - name: Tests in the image
+        if: steps.stages.outputs.test == 'true'
+        timeout-minutes: 30
+        run: docker run --rm dl-ui:tests
+
       # Known vulnerabilities, reported in the repository's Security tab (not a failure).
       - name: Scan for vulnerabilities
         id: scan

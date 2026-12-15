@@ -65,7 +65,7 @@ RUN sh /tmp/megatools.sh /out
 
 
 # ---- Runtime -------------------------------------------------------------------------
-FROM padhihomelab/alpine-base:3.25.0_0.19.0_0.3
+FROM padhihomelab/alpine-base:3.25.0_0.19.0_0.3 AS runtime
 
 ARG YTDLP_VERSION=""
 ARG GALLERYDL_VERSION=""
@@ -119,3 +119,36 @@ CMD [ "dl-ui" ]
 
 HEALTHCHECK --start-period=20s --interval=30s --timeout=5s --retries=3 \
         CMD wget -qO /dev/null "http://127.0.0.1:${DLUI_PORT}/api/health" || exit 1
+
+
+# ---- Tests: the runtime, with pytest and the tests ------------------------------------
+# CI builds it (--target test) to run the whole suite in the image as it's published: its
+# musl, its tools' builds, Docker's seccomp and AppArmor. Never published; the image is the
+# stage after it, the runtime as it is.
+FROM runtime AS test
+
+COPY --from=uv /uv /usr/local/bin/uv
+
+WORKDIR /src
+COPY pyproject.toml uv.lock ./
+# pytest and its plugins, at the lock's versions, beside the image's packages, which stay
+# as they are (yt-dlp and gallery-dl may be newer than the lock's).
+RUN --mount=type=cache,target=/root/.cache/uv \
+    set -eu; \
+    uv export --frozen --only-group dev --no-hashes --no-annotate --no-emit-project \
+      | grep -E '^(pytest|pytest-asyncio|httpx2)==' > /tmp/tests.txt; \
+    uv pip install --python /opt/dl-ui/bin/python -r /tmp/tests.txt
+COPY tests ./tests
+
+# As a user of its own, as dl-ui runs (root could write anywhere), and without the base
+# image's entrypoint, which sets up dl-ui's user.
+RUN adduser -D -u 4242 tester \
+ && chown -R tester /src
+USER tester
+ENV PYTHONDONTWRITEBYTECODE=1
+ENTRYPOINT []
+CMD [ "python", "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider" ]
+
+
+# ---- The image ----------------------------------------------------------------------------
+FROM runtime
