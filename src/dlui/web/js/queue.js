@@ -284,13 +284,13 @@ function grabbed(job) {
 
 /** A job's bar: a running one's, blue, a soft light sweeping along it (striped while how far it is
  * isn't known); a paused one's, yellow, a failed one's, red, and a cancelled one's, gray, still:
- * how much of it is downloaded (none, where none is, or that isn't known). */
+ * how much of it is downloaded (empty where nothing is, or that isn't known). */
 const STILL = { paused: "bg-warning", failed: "bg-danger", cancelled: "bg-secondary" };
 function drawBar(el, job) {
   const still = job.status in STILL;
-  const value = grabbed(job);
-  el.hidden = !(job.status === "running" || (still && value > 0)); // (none yet: no bar, as no %)
+  el.hidden = job.status !== "running" && !still;
   if (el.hidden) return;
+  const value = still ? grabbed(job) ?? 0 : grabbed(job);
   const bar = el.firstElementChild;
   for (const [status, color] of Object.entries(STILL)) bar.classList.toggle(color, job.status === status);
   const known = value != null;
