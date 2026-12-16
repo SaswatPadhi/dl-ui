@@ -194,6 +194,9 @@ class Downloader:
     # Its listing is the one file a job of it saved, once saved: to see and play in the file
     # picker, with nothing to choose (nor to look for again).
     one_file = False
+    # Its listed files are named by their paths from the folder they all share ("photos/1.jpg"):
+    # the file picker draws them under a heading for each folder.
+    folders = False
     # Its site counts what it sends against a transfer quota (MEGA's): its videos' clips aren't
     # cut ahead of time, only as the file picker asks for them (a downloaded one's are, from it).
     quota = False
@@ -490,6 +493,7 @@ class Downloader:
             "description": self.description,
             "can_list": self.can_list,
             "one_file": self.one_file,
+            "folders": self.folders,
             "options": [o.to_dict() for o in self.options],
         }
 

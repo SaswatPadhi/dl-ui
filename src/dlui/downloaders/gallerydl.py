@@ -91,6 +91,7 @@ class GalleryDl(Downloader):
     homepage = "https://github.com/mikf/gallery-dl"
     description = "Image galleries and collections from X, Instagram, Reddit, Pixiv and more."
     can_list = True
+    folders = True  # (by where it saves them: a host's folders, a manga's chapters, say)
     skips = True
     details_chunk = 100  # files whose sizes a lookup asks for at once
     permanent_errors = re.compile(

@@ -2519,6 +2519,15 @@ def test_state_and_resolve(client, settings):
     (settings.config_dir / "gallery-dl" / "plugins" / "mine.py").write_text("")
     plugins = {t["id"]: t["plugins"] for t in client.get("/api/tools").json()}  # (as they're now)
     assert plugins["gallerydl"] == ["mine"] and plugins["ytdlp"] == plugins["curl"] == []
+    # Those whose files are named by their folders (the file picker's headings): not yt-dlp's
+    # titles, which may have slashes
+    folders = {t["id"]: t["folders"] for t in state["tools"]}
+    assert [folders[t] for t in ("ytdlp", "gallerydl", "curl", "megatools")] == [
+        False,
+        True,
+        False,
+        True,
+    ]
     assert state["proxies"]["profiles"][0]["id"] == "direct"
     assert state["cookies"] == ["site.txt"]
     res = client.post("/api/resolve", json={"urls": ["https://example.com/a.zip", "nonsense"]})

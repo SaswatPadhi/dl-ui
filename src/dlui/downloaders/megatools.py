@@ -113,6 +113,7 @@ class Megatools(Downloader):
     description = "Files and folders shared on MEGA."
     can_list = True
     quota = True  # (MEGA's transfer quota: clips only as asked for)
+    folders = True  # (a folder's files, by their paths in it)
     version_args = ("dl", "--version")
     # Gone (ENOENT, EBLOCKED), or a link that's wrong: no retry fixes those.
     permanent_errors = re.compile(
