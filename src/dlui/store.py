@@ -79,6 +79,11 @@ class Job:
     # save_job, as a running job's saves would undo it)
     refresh_hours: float = 0
     hidden: bool = False  # from the queue, until it's shown again (set_hidden; never save_job)
+    added_at: str | None = None  # when it was added (a retry doesn't change it): created_at's
+
+    def __post_init__(self) -> None:
+        if self.added_at is None:
+            self.added_at = self.created_at
 
     @classmethod
     def from_row(cls, row: Any) -> Job:

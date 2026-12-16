@@ -1311,10 +1311,15 @@ class JobManager:
         except Exception:  # a tool that's gone, a disk that isn't there: nothing to tidy
             log.debug("tidying up after job %s failed", job.id, exc_info=True)
 
-    async def sort(self) -> dict[str, int]:
-        """Order the queue by SORT_ORDER, keeping the order jobs of a kind were in. Nothing
-        else moves a job: new ones go on top."""
-        jobs = sorted(await self.list_jobs(), key=lambda job: SORT_ORDER.index(job.status))
+    async def sort(self, by: str = "status", newest: bool = True) -> dict[str, int]:
+        """Order the queue by SORT_ORDER, keeping the order jobs of a kind were in; ``by``
+        "added", by when they were added, the ``newest`` first or last. Nothing else moves a
+        job: new ones go on top."""
+        jobs = await self.list_jobs()
+        if by == "added":
+            jobs.sort(key=lambda job: job.added_at or job.created_at, reverse=newest)
+        else:
+            jobs.sort(key=lambda job: SORT_ORDER.index(job.status))
         order = {job.id: n for n, job in enumerate(jobs, start=1)}
         await self.store.set_positions(order)
         self.positions.update(order)

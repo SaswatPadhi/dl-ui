@@ -84,7 +84,7 @@ Each tool's options, as `GET /api/tools` lists them:
 | `POST /api/jobs/{id}/retry` | retry a finished job, or one waiting to be retried; with `{"tool", "proxy", "options"}`, another way |
 | `DELETE /api/jobs/{id}` | remove it: its log, pictures and clips go, its downloaded files stay |
 | `POST /api/jobs/clear` | remove the completed and cancelled jobs (but hidden ones) |
-| `POST /api/jobs/sort` | sort the queue: downloading, waiting, paused, failed, cancelled, then completed jobs |
+| `POST /api/jobs/sort` | sort the queue: downloading, waiting, paused, failed, cancelled, then completed jobs; `{"by": "added"}`: by when they were added, the newest first (`"order": "asc"`: the oldest) |
 
 A job:
 
@@ -102,6 +102,7 @@ A job:
 | `refresh_hours` | how many hours apart it looks for new files, its files listed again; `0`: never |
 | `hidden` | hidden from the queue (the page shows it again as asked); on every device |
 | `created_at`, `started_at`, `finished_at` | when it came in line (added, or retried; to the microsecond: waiting jobs start in that order), last started and finished |
+| `added_at` | when it was added (a retry doesn't change it) |
 
 ## Choosing files
 

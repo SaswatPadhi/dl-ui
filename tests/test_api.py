@@ -1957,6 +1957,16 @@ def test_queue_order(client):
     client.post(f"/api/jobs/{running['id']}/cancel")
     wait_job(client, running["id"])
     assert names(client) == ["new", *in_order]  # finished, it stays where it was
+    # By when they were added: the newest first, or the oldest; a retry doesn't change that
+    added = ["new", "p2", "p1", "cancelled", "waiting", "running", "failed", "done"]
+    assert client.post("/api/jobs/sort", json={"by": "added"}).status_code == 200
+    assert names(client) == added
+    failed = next(j for j in client.get("/api/jobs").json() if j["url"].endswith("/failed"))
+    client.post(f"/api/jobs/{failed['id']}/retry")  # (in line anew: created_at, not added_at)
+    retried = client.get(f"/api/jobs/{failed['id']}").json()
+    assert retried["created_at"] > retried["added_at"] == failed["added_at"]
+    client.post("/api/jobs/sort", json={"by": "added", "order": "asc"})
+    assert names(client) == added[::-1]
     for job in client.get("/api/jobs").json():
         client.post(f"/api/jobs/{job['id']}/cancel")
 

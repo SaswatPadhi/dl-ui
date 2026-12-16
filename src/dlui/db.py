@@ -201,6 +201,12 @@ MIGRATIONS: list[str] = [
     -- failed.tsv records it, with how often; once downloaded, no longer).
     ALTER TABLE items ADD COLUMN failed TEXT;
     """,
+    """
+    -- When a job was added (shown on its card; the queue sorts by it, as asked): unlike
+    -- created_at, when it came in line, which a retry by hand sets anew.
+    ALTER TABLE jobs ADD COLUMN added_at TEXT;
+    UPDATE jobs SET added_at = created_at;
+    """,
 ]
 
 
