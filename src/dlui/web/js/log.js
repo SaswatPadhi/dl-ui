@@ -168,7 +168,8 @@ function showShown(runs) {
     : all.length === 1 ? "1 run" : `All ${all.length} runs`;
 }
 
-/** Each eye: open while its runs are shown, shut while they're hidden. */
+/** Each eye: open while its runs are shown, shut while they're hidden; the button that opens them
+ * all again, greyed out while they are. */
 function showEyes() {
   const names = { ok: "those that went well", title: "title lookups", files: "file lookups", sizes: "size lookups" };
   for (const [kind, shown] of Object.entries(show)) {
@@ -177,15 +178,25 @@ function showEyes() {
     eye.firstElementChild.className = `bi bi-eye${shown ? "" : "-slash"}`;
     eye.title = `${shown ? "Hide" : "Show"} ${names[kind]}`;
   }
+  $("#log-show-all").disabled = !Object.values(show).includes(false);
+}
+/** Show the runs of a kind (``kind``), or hide them. */
+function setShown(kind, shown) {
+  show[kind] = shown;
+  storage.set(`dlui.log.show-${kind}`, shown);
 }
 for (const kind of Object.keys(show)) {
   $(`#log-show-${kind}`).addEventListener("click", () => {
-    show[kind] = !show[kind];
-    storage.set(`dlui.log.show-${kind}`, show[kind]);
+    setShown(kind, !show[kind]);
     showEyes();
     if (raw.trim()) draw(raw);
   });
 }
+$("#log-show-all").addEventListener("click", () => {
+  for (const kind of Object.keys(show)) setShown(kind, true);
+  showEyes();
+  if (raw.trim()) draw(raw);
+});
 showEyes();
 
 /** Where the job's files were saved (in /downloads), folded first; as many as the queue knows of. */

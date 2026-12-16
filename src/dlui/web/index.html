@@ -169,8 +169,11 @@
         </div>
         <div class="modal-footer py-2">
           <!-- Which runs are shown: an eye for each kind, as the file picker has for files (for every
-               job's log), each with how many runs are of its kind; the menu stays open as they're toggled -->
-          <div class="dropup">
+               job's log), each with how many runs are of its kind; the menu stays open as they're toggled.
+               Before it, joined to it, a button that shows them all again (greyed out while they are) -->
+          <div class="btn-group dropup">
+            <button id="log-show-all" type="button" class="btn btn-sm btn-outline-secondary"
+              title="Reset: show all" aria-label="Reset: show all"><i class="bi bi-eye-fill"></i></button>
             <button id="log-shown" type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle"
               data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false"><i class="bi bi-eye"></i> <span>All runs</span></button>
             <ul class="dropdown-menu small">
@@ -265,8 +268,11 @@
         </div>
         <div class="modal-footer py-2">
           <!-- What's shown: a button that says so opens an eye for each kind of file (for every job's files),
-               in pairs, each with how many files are of its kind; the menu stays open as they're toggled -->
-          <div class="dropup me-auto">
+               in pairs, each with how many files are of its kind; the menu stays open as they're toggled.
+               Before it, joined to it, a button that shows them all again (greyed out while they are) -->
+          <div class="btn-group dropup me-auto">
+            <button id="files-show-all" type="button" class="btn btn-sm btn-outline-secondary"
+              title="Reset: show all" aria-label="Reset: show all"><i class="bi bi-eye-fill"></i></button>
             <button id="files-shown" type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle"
               data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false"><i class="bi bi-eye"></i> <span>All files</span></button>
             <ul class="dropdown-menu small">

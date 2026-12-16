@@ -1352,7 +1352,8 @@ function showShown(visible) {
     : hiding || visible < items.length ? `${visible.toLocaleString()} of ${all} shown`
     : items.length === 1 ? "1 file" : `All ${all} files`;
 }
-/** Each eye: open while its files are shown, shut while they're hidden. */
+/** Each eye: open while its files are shown, shut while they're hidden; the button that opens them
+ * all again, greyed out while they are. */
 function showEyes() {
   for (const [kind, shown] of Object.entries(show)) {
     const eye = $(`#files-show-${kind}`);
@@ -1360,15 +1361,25 @@ function showEyes() {
     eye.firstElementChild.className = `bi bi-eye${shown ? "" : "-slash"}`;
     eye.title = `${shown ? "Hide" : "Show"} ${SHOWN[kind]}`;
   }
+  $("#files-show-all").disabled = !Object.values(show).includes(false);
+}
+/** Show the files of a kind (``kind``), or hide them. */
+function setShown(kind, shown) {
+  show[kind] = shown;
+  storage.set(`dlui.files.show-${kind}`, shown);
 }
 for (const kind of Object.keys(show)) {
   $(`#files-show-${kind}`).addEventListener("click", () => {
-    show[kind] = !show[kind];
-    storage.set(`dlui.files.show-${kind}`, show[kind]);
+    setShown(kind, !show[kind]);
     showEyes();
     filter();
   });
 }
+$("#files-show-all").addEventListener("click", () => {
+  for (const kind of Object.keys(show)) setShown(kind, true);
+  showEyes();
+  filter();
+});
 showEyes();
 modalEl.querySelector('[aria-label="Select"]').addEventListener("click", (ev) => {
   const btn = ev.target.closest("[data-select]");
