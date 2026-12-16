@@ -282,6 +282,8 @@ class Megatools(Downloader):
             answer = _ANSWER.search(note.get("why") or "")
             if answer and answer[1] in _GONE:
                 self.note_gone(state, ctx, note["failed"], _GONE[answer[1]])
+            else:  # this time: tried again
+                self.note_failed(state, ctx, note["failed"], _explained(note.get("why") or ""))
             state.update(downloading=[], file_bytes=None, file_size=None)
             state.notes |= {"had": 0, "got": -1}
             self._how_far(state)

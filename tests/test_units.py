@@ -1883,6 +1883,36 @@ def test_gallerydl_goes_on_from_where_its_site_failed(tmp_path):
     assert "cursor" not in done.stats  # (it went through it all)
 
 
+def test_ytdlp_videos_that_fail_this_time(tmp_path):
+    """A video's error that isn't its being gone: it failed this time, tried again. The one it
+    names, else the one it's on (a download's error names none), as a listing has it; of a job
+    not listed, the one it's on alone (another named may be the playlist's: its site's error)."""
+    c, state = ctx(tmp_path), JobState()
+    on = '{"status": "downloading", "downloaded_bytes": 1, "total_bytes": 9}'
+    YT.parse_line(f'[dlui] {on} {{"id": "v1", "original_url": "https://y/v1"}}', "out", state, c)
+    YT.parse_line(
+        "ERROR: unable to download video data: HTTP Error 403: Forbidden", "err", state, c
+    )
+    YT.parse_line(
+        "ERROR: [youtube:tab] UCabc: Unable to download API page: HTTP Error 429: Too Many "
+        "Requests",
+        "err",
+        state,
+        c,
+    )
+    assert state.failed_files == {"v1": "unable to download video data: HTTP Error 403: Forbidden"}
+    assert state.failed == 2 and not YT.finish(1, state, c).ok  # (its site's error too)
+    listed = JobState()
+    c.selection = [Item("https://y/v2", "v2"), Item("v3", "v3")]  # (keyed by link, or by id)
+    YT.parse_line(f'[dlui] {on} {{"id": "v2", "original_url": "https://y/v2"}}', "out", listed, c)
+    YT.parse_line("ERROR: [generic] v2: Unable to extract the video", "err", listed, c)
+    YT.parse_line("ERROR: [youtube] v3: The page needs to be reloaded", "err", listed, c)
+    assert listed.failed_files == {
+        "https://y/v2": "Unable to extract the video",
+        "v3": "The page needs to be reloaded",
+    }
+
+
 def test_ytdlp_videos_that_are_gone(tmp_path):
     """Removed, deleted, private or not found; not those that another proxy (a country),
     cookies (members, age) or a later try could get."""
@@ -2586,6 +2616,11 @@ def test_megatools_parsing(tmp_path):
     assert MEGA.gone_keys(c) == {"bbbbbbbb": "Taken down", "cccccccc": "Removed"}
     assert (state.failed, state.progress) == (2, 100)
     assert MEGA.finish(1, state, c).ok  # only files that are gone failed, and it has others
+    # One MEGA can't send just now: failed this time, tried again
+    busy = "API call 'g' failed: Server returned error ETEMPUNAVAIL"
+    assert MEGA.parse_line(_note(failed="eeeeeeee", why=busy), "out", state, c) is True
+    assert MEGA.failed_keys(c) == {"eeeeeeee": (1, f"{busy} (MEGA can't send it just now)")}
+    assert MEGA.finish(1, state, c).ok  # (the job has others: done, but that one)
     # One there already: skipped
     assert MEGA.parse_line(_note(present="dddddddd", path="Trip/d.txt"), "out", state, c)
     assert state.stats["files_skipped"] == 1 and state.files[-1] == str(saved.with_name("d.txt"))

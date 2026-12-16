@@ -391,6 +391,39 @@ def test_a_file_too_slow_in_a_run_of_everything(client, settings, monkeypatch):
     client.post(f"/api/jobs/{alone['id']}/cancel")
 
 
+class Passing(Dummy):
+    """Gets none of a run's files but its first (a tool that passes files by, saying nothing)."""
+
+    id = name = "passing"
+
+    def build_command(self, url, options, ctx):  # type: ignore[no-untyped-def]
+        if ctx.selection:
+            ctx.selection = ctx.selection[:1]
+        return super().build_command(url, options, ctx)
+
+
+def test_chosen_files_a_tool_passed_by_count_as_failed(settings, registry):
+    """A completed job's chosen files that its tool passed by, saying nothing of them, aren't
+    left out unsaid: they failed (not downloaded), and are tried again by themselves."""
+    registry.add(Passing())
+    with TestClient(create_app(settings, registry)) as c:
+        job = c.post(
+            "/api/jobs",
+            json={
+                "url": "https://a.b/p",
+                "tool": "passing",
+                "paused": True,
+                "options": {"files": "a,b,c"},
+            },
+        ).json()[0]
+        wait_listed(c, job["id"])
+        c.post(f"/api/jobs/{job['id']}/resume")
+        done = finished(c, job["id"], status="completed")
+        assert (done["listing"]["done"], done["listing"]["failed"]) == (1, 2) and done["retry_at"]
+        items = c.get(f"/api/jobs/{job['id']}/items").json()
+        assert [i["failed"] for i in items] == [None, queue.NOT_DOWNLOADED, queue.NOT_DOWNLOADED]
+
+
 def test_retry_waits_until_due(client, monkeypatch):
     monkeypatch.setattr(queue, "RETRY_DELAYS", (3600,))
     job = add(client, fail="connection reset")

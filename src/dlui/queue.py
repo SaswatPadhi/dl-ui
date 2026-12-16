@@ -108,6 +108,8 @@ ETA_PACE = 10.0  # seconds: a running download's ETA is of its speed over about 
 # for now, tried again once the rest are in; too slow again, it failed (tried again by itself).
 TRICKLE_RATE, TRICKLE_TIME = 10_000, 60.0
 TOO_SLOW = "Too slow: under 10 KB/s for a minute"
+# A listed file chosen that a completed job's tool passed by, saying nothing of it: failed too
+NOT_DOWNLOADED = "Not downloaded"
 # A job's download, and its background work, by kind, as the running tasks window shows them
 DOWNLOAD = "download"
 FILES, SIZES, PICTURES, CLIPS, TITLE = "files", "sizes", "pictures", "clips", "title"
@@ -1806,6 +1808,16 @@ class JobManager:
         """A completed job's files that failed: tried again by themselves after 1, 5 and 30 min
         (by how many runs they failed in, the fewest), then only by hand."""
         job.stats.pop(RETRY_FILES, None)
+        if job.listing and job.listing["state"] == "ready":  # (never left out, unsaid)
+            failed = await asyncio.to_thread(downloader.failed_keys, ctx)
+            pending = await self.store.list_items(job.id, pending=True)
+            if missed := [item for item in pending if item.key not in failed]:
+                state = JobState()
+                for item in missed:
+                    downloader.note_failed(state, ctx, item.key, NOT_DOWNLOADED)
+                failed = downloader.failed_keys(ctx)
+                await self.store.mark_failed(job.id, {key: why for key, (_, why) in failed.items()})
+                job.listing |= await self.store.item_counts(job.id)
         left = await self._failed_left(job, downloader, ctx)
         if left or "files_failed" in job.stats:
             job.stats["files_failed"] = len(left)

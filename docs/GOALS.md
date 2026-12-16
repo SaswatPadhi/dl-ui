@@ -322,12 +322,14 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 
 ### M34 · Files that fail (3.0)
 - [x] A file that fails, not for good, doesn't fail its download: it completes, *N failed* on its card, each marked in the file picker with why; tried again by itself after 1, 5 and 30 min, then by hand (Retry, or the picker's Save: *Retry 1*)
+- [x] yt-dlp's videos and MEGA's files that fail, as gallery-dl's; chosen files a tool passed by, saying nothing, failed too (*Not downloaded*)
 - [x] A file that trickles (under 10 KB/s for a minute) is skipped for now: the others go on, and it's tried again once they're in; too slow again, it failed (tried again by itself)
 - [x] After a site's error, gallery-dl goes on from where it stopped, where it can (its cursor: X/Twitter, Instagram, Pixiv, Patreon)
 - [x] Download now keeps the bytes of the file it left: a gallery's 226 MB of 1.5 GB went back to 34 MB, its bar with it
 - [x] A running job's bar between its chips and buttons, its stats on the line under them
 - [x] Long titles on one line on a phone too, the log with what a title's lookup found
 - [x] A line atop each card: its profile, when it was added, its tool; the queue sorted by when jobs were added, either way (Added, beside Sort)
+- [x] The log says what each listing and lookup found (`[dl-ui] 615 files listed`); a card's copy icon before its title
 
 ## Ideas
 

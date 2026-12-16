@@ -523,6 +523,8 @@ class YtDlp(Downloader):
             video = _VIDEO_ERROR.match(error)
             if video and _GONE.search(video["why"]) and not _NOT_GONE.search(video["why"]):
                 self.note_gone(state, ctx, video["id"], video["why"])
+            elif key := _failed_video(video, state, ctx):  # this time: tried again
+                self.note_failed(state, ctx, key, video["why"] if video else error)
         return None
 
     def _parse_progress(self, payload: str, state: JobState) -> int | None:
@@ -594,6 +596,18 @@ class YtDlp(Downloader):
         for *_, path in _lines(ctx):
             state.add_file(path)
         return super().finish(returncode, state, ctx)
+
+
+def _failed_video(video: re.Match[str] | None, state: JobState, ctx: RunContext) -> str | None:
+    """The key of the video an error is about, as a listing has it (its id, or its link): the
+    one it names, else the one it's on (a download's error names none). Of a job not listed,
+    only the one it's on: another named may be the playlist's (its site's error), as may one
+    no listed video has."""
+    on = [str(key) for key in state.stats.get("downloading") or ()]
+    keys = on if video is None or video["id"] in on else [video["id"]]
+    if ctx.selection is not None:
+        return next((item.key for item in ctx.selection if item.key in keys), None)
+    return keys[0] if keys and keys[0] in on else None
 
 
 def _lines(ctx: RunContext) -> list[list[str]]:
