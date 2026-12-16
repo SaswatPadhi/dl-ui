@@ -343,6 +343,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Yellow text (the paused count, *Retrying:*) is a darker gold on a light background, which Bootstrap's yellow is hard to read on, as the owner chose
 - [x] A removed job's partial files go with it (**Remove**, **Clear done**), as its tool names them: never a finished file, nor those another job may use yet, as the owner asked
 - [x] The file picker's copy icon is before its title, as a card's is, as the owner asked
+- [x] In the file picker, folders come before the files at the top, which hid them, and a button collapses or expands them all, as the owner asked
 - [x] Thousands of files scroll smoothly on a phone: the browser skips them a block of 240 at a time while out of view, rather than file by file (at 5,000 files, watching each as the list scrolled took a phone's every frame: 30 frames over 100 ms in 30 scrolls; none now), as the owner chose 240: blocks of a multiple of 60 fill their rows at one to six per row
 - [x] Pictures and clips under way finish (kept for the picker) when their download starts, is cancelled, or is retried the same way, as the owner asked: only a download removed, its route changed, or the running tasks window stops them
 - [x] Every request of a MEGA job sends one User-Agent, its browser's, else megatools' own: megatools' too, patched to take one from its config file (it had none to choose: Firefox 137's, built in)

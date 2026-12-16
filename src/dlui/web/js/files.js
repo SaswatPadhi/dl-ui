@@ -208,20 +208,20 @@ function append(added) {
   if (idle) drawPart(drawing);
 }
 
-/** In folders, the files found meanwhile: each after the last of its folder's (one at the top,
- * the first of those, in a box before every folder's), or at the end in its new folder's box;
- * those drawn stay put. */
+/** In folders, the files found meanwhile: each after the last of its folder's, or, of a new
+ * folder, in its box after every other folder's (before those at the top, the last of all); those
+ * drawn stay put. */
 function insert(added) {
   const idle = ready === placed.length;
   for (const it of added) {
     const folder = folderOf(it);
-    const mates = members.get(folder);
-    const at = mates ? placed.indexOf(mates.at(-1)) + 1 : folder ? placed.length : 0;
+    const mates = members.get(folder), top = members.get("");
+    const at = mates ? placed.indexOf(mates.at(-1)) + 1 : folder && top ? placed.indexOf(top[0]) : placed.length;
     placed.splice(at, 0, it.idx);
     if (mates) mates.push(it.idx);
     else members.set(folder, [it.idx]);
     if (at > ready || (at === ready && !idle)) continue; // (to be drawn in its part)
-    place(boxFor(folder, folder ? "end" : "start"), [it.idx]); // (after its folder's last)
+    place(boxFor(folder), [it.idx]); // (after its folder's last)
     ready += 1;
   }
   filter(added.map((it) => it.idx));
@@ -235,7 +235,7 @@ function drawPart(mine, count = PART, later = false) {
   const part = placed.slice(ready, ready + count);
   ready += part.length;
   for (let i = 0; i < part.length;) { // each folder's, in its box
-    const box = boxFor(grouped ? folderOf(items[part[i]]) : null, "end");
+    const box = boxFor(grouped ? folderOf(items[part[i]]) : null);
     let j = i + 1;
     while (j < part.length && (!grouped || folderOf(items[part[j]]) === box.dataset.folder)) j++;
     place(box, part.slice(i, j));
@@ -246,13 +246,17 @@ function drawPart(mine, count = PART, later = false) {
 }
 
 /** The box a folder's files go in (``null``: the list, not in folders), made if it isn't there:
- * at the list's ``end``, or its start (those at the top). */
-function boxFor(folder, where) {
+ * after every other folder's, before the box of those at the top, the last. */
+function boxFor(folder) {
   if (folder === null) return list;
   const there = boxMap().get(folder);
   if (there) return there;
-  list.insertAdjacentHTML(where === "end" ? "beforeend" : "afterbegin", folderBox(folder));
-  const box = where === "end" ? list.lastElementChild : list.firstElementChild;
+  const top = boxMap().get("");
+  const tmp = document.createElement("template");
+  tmp.innerHTML = folderBox(folder);
+  const box = tmp.content.firstElementChild;
+  if (top && folder) top.before(box);
+  else list.append(box);
   boxes.set(folder, box);
   return box;
 }
@@ -866,13 +870,19 @@ function sorted() {
     return dir * diff || a.idx - b.idx;
   });
   if (!grouped) return all;
-  const by = new Map([["", []]]); // (those at the top first, then each folder's from its first file)
+  // Each folder's, from its first file; then those at the top, last, so that the folders are
+  // found, not under a long run of files (until 3.0.1, first)
+  const by = new Map(), top = [];
   for (const it of all) {
     const folder = folderOf(it);
+    if (!folder) {
+      top.push(it);
+      continue;
+    }
     if (!by.has(folder)) by.set(folder, []);
     by.get(folder).push(it);
   }
-  return [...by.values()].flat();
+  return [...[...by.values()].flat(), ...top];
 }
 
 /** Whether the job's tool names its files by their folders. */
@@ -902,6 +912,7 @@ function boxMap() {
  * files shown that can be chosen: all chosen, some, or none), how many files it has and how big
  * they are (of those chosen too, if not all or none); hidden while all of its files are. */
 function showHeads(only, query = nameQuery()) {
+  showFoldAll();
   if (!grouped) return;
   const which = only ? new Set([...only].map((idx) => folderOf(items[idx]))) : null;
   for (const [folder, box] of boxMap()) {
@@ -937,7 +948,7 @@ function showHeads(only, query = nameQuery()) {
     el.querySelector(".folder-meta").textContent = [count, big].filter(Boolean).join(" · ");
     const fold = el.querySelector(".fold");
     fold.setAttribute("aria-expanded", !folded.has(folder));
-    fold.title = folded.has(folder) ? "Unfold" : "Fold";
+    fold.title = folded.has(folder) ? "Expand" : "Collapse";
     fold.setAttribute("aria-label", `${fold.title} ${folder}`);
   }
 }
@@ -1189,6 +1200,25 @@ function chooseFolder(ev) {
   filter(files); // (chosen files hidden, say)
   return true;
 }
+
+const foldAll = $("#files-fold-all");
+/** The button that collapses every folder, or, once all are, expands them again: there only with
+ * folders. */
+function showFoldAll() {
+  const folders = grouped ? [...members.keys()].filter(Boolean) : [];
+  foldAll.classList.toggle("d-none", !folders.length);
+  const all = folders.length > 0 && folders.every((folder) => folded.has(folder));
+  const label = all ? "Expand all folders" : "Collapse all folders";
+  foldAll.title = label;
+  foldAll.setAttribute("aria-label", label);
+  foldAll.firstElementChild.className = `bi ${all ? "bi-arrows-expand" : "bi-arrows-collapse"}`;
+}
+foldAll.addEventListener("click", () => {
+  const folders = [...members.keys()].filter(Boolean);
+  if (folders.every((folder) => folded.has(folder))) folded.clear();
+  else for (const folder of folders) folded.add(folder);
+  filter();
+});
 
 // A folder's heading, tapped (but on its box): its files fold away, or come back.
 list.addEventListener("click", (ev) => {
