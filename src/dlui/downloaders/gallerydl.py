@@ -43,6 +43,8 @@ _FAILED_KEY = "[dlui-failed] "  # printed at the error event: the key of the fil
 # Causes that make a file gone for good: the site answered 404 or 410, or sent a placeholder
 # instead of it ("Invalid response": Imgur's "removed" picture, Kemono's "not found", …).
 _GONE = re.compile(r"'((?:404|410) [^']*)' for |(Invalid response)$")
+# The status of a cause that has one: why a file failed, without the link it failed at
+_STATUS = re.compile(r"'(\d{3} [^']*)' for ")
 # A file is identified by where gallery-dl saves it, relative to the downloads folder
 # and without the extension (which can change on download, when the content shows
 # another file type). Different files with the same name land in different folders;
@@ -310,17 +312,23 @@ class GalleryDl(Downloader):
     def downloaded_items(self, ctx: RunContext) -> list[Item] | None:
         """Those its record has (done.txt), found by their names sans extension in their
         folders, a folder listed once; named from the folder they share, as a listing does
-        (those gone, by their keys: their extensions aren't known)."""
+        (those gone, and those that failed, by their keys: their extensions aren't known)."""
         if not (found := _on_disk(ctx.download_dir, _done(ctx))):
             return None
         gone = {key: why for key, why in self.gone_keys(ctx).items() if key not in found}
+        failed = {
+            key: why
+            for key, (_, why) in self.failed_keys(ctx).items()
+            if key not in found and key not in gone
+        }
         folders = [os.path.dirname(path) for path, _ in found.values()]
-        folders += [os.path.dirname(key) for key in gone]
+        folders += [os.path.dirname(key) for key in (*gone, *failed)]
         common = os.path.commonpath(folders) if all(folders) else ""
         start = len(common) + 1 if common else 0
         done = [
             Item(key, path[start:], size=size, done=True) for key, (path, size) in found.items()
         ]
+        done += [Item(key, key[start:], failed=why) for key, why in failed.items()]
         return done + [Item(key, key[start:], gone=why) for key, why in gone.items()]
 
     def paths(self, ctx: RunContext, items: list[Item]) -> dict[str, str]:
@@ -417,7 +425,9 @@ class GalleryDl(Downloader):
             return None
         message = _ATTEMPT.sub("", match["message"])
         downloader = match["source"].startswith("download")
-        if match["level"] == "warning":
+        # A downloader's errors before "Failed to download" are why, try by try (yt-dlp's,
+        # through gallery-dl): the file fails once, as that says.
+        if match["level"] == "warning" or (downloader and not message.startswith(_FAILED)):
             if downloader:  # why a file fails, if it does
                 state.add_error(message)
                 # A placeholder sent instead of a file ("Invalid response") means that it was
@@ -432,7 +442,9 @@ class GalleryDl(Downloader):
         cause, explained = state.notes.pop("cause", ("", False))
         state.add_error(f"{message}: {cause}" if cause else message)  # "…: '404 Not Found' for …"
         gone = None if explained else _GONE.match(cause)
-        state.notes.setdefault("whys", []).append(gone and (gone[1] or "Removed"))
+        status = _STATUS.search(cause)
+        why = status[1] if status else cause or "Failed to download"
+        state.notes.setdefault("whys", []).append((gone and (gone[1] or "Removed"), why))
         self._pair(state, ctx)
         return None
 
@@ -471,12 +483,15 @@ class GalleryDl(Downloader):
 
     def _pair(self, state: JobState, ctx: RunContext) -> None:
         """Pair the files that failed (their keys, printed at the error event) with why (from
-        the log), in order: each failure has one of both, though on two streams."""
+        the log), in order: each failure has one of both, though on two streams. A file gone
+        is gone for good; another, failed this time (tried again)."""
         keys, whys = state.notes.get("failed", []), state.notes.get("whys", [])
         while keys and whys:
-            key, why = keys.pop(0), whys.pop(0)
-            if why:
-                self.note_gone(state, ctx, key, why)
+            key, (gone, why) = keys.pop(0), whys.pop(0)
+            if gone:
+                self.note_gone(state, ctx, key, gone)
+            else:
+                self.note_failed(state, ctx, key, why)
 
 
 def _part_file(key: str, ctx: RunContext) -> tuple[str | None, int | None]:

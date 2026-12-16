@@ -28,7 +28,7 @@ from dlui import safefs, sandbox
 from dlui.agents import user_agent
 from dlui.config import Settings
 from dlui.downloaders import AUTO, Downloader, Item, JobState, Media, Outcome, Registry, RunContext
-from dlui.downloaders.base import forget_gone, size_in
+from dlui.downloaders.base import forget_failed, forget_gone, size_in
 from dlui.downloaders.matchers import same_key, site_label
 from dlui.downloaders.registry import Preference
 from dlui.errors import UserError
@@ -60,6 +60,8 @@ SAVE_INTERVAL = 5.0  # seconds between progress writes to SQLite
 # A failure that isn't permanent (see Downloader.is_permanent) is retried after
 # these delays, so a job runs at most len(RETRY_DELAYS) + 1 times by itself.
 RETRY_DELAYS = (60, 300, 1800)
+# In a completed job's stats: its files that failed are tried again by themselves, as it runs next
+RETRY_FILES = "retry_files"
 MAX_LISTINGS = 4  # file listings that run at the same time, and as many lookups of sizes
 LOOKUPS_PER_JOB = 2  # parts of a job's files whose sizes are looked up at the same time
 REFRESHES = 2  # jobs whose files are listed again in the background at the same time
@@ -95,8 +97,9 @@ SORT_ORDER = ("running", QUEUED, PAUSED, FAILED, CANCELLED, COMPLETED)
 # What a run finds out, kept for the next (curl's): whether the server sends part of a file,
 # so that a download that can't resume starts over at once, and the file it left unfinished.
 # What a run finds out that the next ones need: whether the server sends parts of the file,
-# the file -J left unfinished, and the name curl claimed for the job's own file.
-KEPT_STATS = ("ranges", "partial", "output")
+# the file -J left unfinished, and the name curl claimed for the job's own file; and how many
+# of its files failed, to try again (shown as it runs again).
+KEPT_STATS = ("ranges", "partial", "output", "files_failed")
 SPACE_INTERVAL = 5.0  # seconds between checks of the free space shown
 ETA_PACE = 10.0  # seconds: a running download's ETA is of its speed over about this long
 # A job's download, and its background work, by kind, as the running tasks window shows them
@@ -225,6 +228,7 @@ class _Active:
     # of how much (the one it is on, and one it left for a file asked for first: there, to go
     # on with)
     partly: dict[tuple[str, ...], tuple[int, int | None]] = field(default_factory=dict)
+    retrying: bool = False  # a completed job's run for its files that failed (RETRY_FILES)
 
 
 def _command(argv: list[str]) -> str:
@@ -1134,6 +1138,9 @@ class JobManager:
         if reopen:
             job = await self.get_job(job_id)  # (its listing may have come on meanwhile)
             job.status, job.progress, job.retry_at, job.finished_at = PAUSED, None, None, None
+            job.stats.pop(RETRY_FILES, None)
+            forget_failed(self.settings.jobs_dir / job_id)  # chosen again: tried from the first
+            await self.store.mark_failed(job_id, {})
             await self._save(job)
         active = self.active.get(job_id)
         if active and (undone if active.batch is None else active.batch & undone) - selected:
@@ -1223,7 +1230,9 @@ class JobManager:
         if job.status in FINISHED:
             await self._check_unfinished(job)
         forget_gone(self.settings.jobs_dir / job.id)  # tried again, by hand
+        forget_failed(self.settings.jobs_dir / job.id)  # (each, from its first try on)
         await self.store.clear_gone(job.id)
+        await self.store.mark_failed(job.id, {})
         if job.listing and job.listing["state"] == "ready":
             job.listing |= await self.store.item_counts(job.id)
         job.status, job.progress, job.error, job.exit_code = QUEUED, None, None, None
@@ -1417,7 +1426,7 @@ class JobManager:
     def _start(self, job: Job) -> None:
         """Run a claimed job in the background: from how far it was, until its tool says."""
         state = JobState(title=job.title, progress=job.progress, stats=_kept(job.stats))
-        self.active[job.id] = _Active(job, state)
+        self.active[job.id] = _Active(job, state, retrying=bool(job.stats.get(RETRY_FILES)))
         task = asyncio.create_task(self._run(job), name=f"dlui-job-{job.id}")
         self._running.add(task)
         task.add_done_callback(self._ended)
@@ -1556,7 +1565,7 @@ class JobManager:
         self._apply_state(job, active)  # how far it is already, e.g. with its chosen files
         self.bus.publish("job", self.job_api(job))
         self.bus.publish("queue", self.queue_state())
-        returncode = None
+        returncode, downloader, ctx = None, None, None
         try:
             downloader, ctx = await self._context(job)
             outcome, returncode = await self._download(job, active, downloader, ctx)
@@ -1582,9 +1591,16 @@ class JobManager:
             job.status = CANCELLED if active.user_cancelled else QUEUED
             if job.status == QUEUED:
                 job.attempts = max(job.attempts - 1, 0)  # not a failed try
-        elif outcome.ok:
+        elif outcome.ok or (
+            active.retrying
+            and downloader
+            and ctx
+            and await self._failed_again(job, active, downloader, ctx, outcome.error)
+        ):
             job.status, job.progress = COMPLETED, 100.0
             job.stats["saved"] = await asyncio.to_thread(_saved, job, self.settings.download_dir)
+            if downloader and ctx:
+                await self._retry_failed(job, downloader, ctx)
         elif not outcome.permanent and job.attempts <= len(RETRY_DELAYS):
             job.status, job.error = QUEUED, outcome.error
             job.retry_at = now(RETRY_DELAYS[job.attempts - 1])
@@ -1615,9 +1631,13 @@ class JobManager:
             try:
                 outcome, returncode = await self._execute(job, active, downloader, ctx)
             finally:
+                await asyncio.to_thread(downloader.forget_failed, ctx)  # (downloaded now)
                 active.done = await self._mark(job, downloader, ctx, active.recorded)
                 if gone := downloader.gone_keys(ctx):
                     active.state.update(files_gone=len(gone))
+                failed = downloader.failed_keys(ctx)
+                if failed or "files_failed" in active.state.stats:
+                    active.state.update(files_failed=len(failed))
             stopped = active.paused or active.held or active.user_cancelled or self._stopping
             if active.restart and not stopped:
                 active.restart = False
@@ -1654,6 +1674,50 @@ class JobManager:
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 60)
 
+    async def _failed_left(
+        self, job: Job, downloader: Downloader, ctx: RunContext
+    ) -> dict[str, tuple[int, str]]:
+        """A job's files that failed (not for good) and are still to download, a listed job's
+        chosen ones: each with how many runs it failed in, and why."""
+        failed = await asyncio.to_thread(downloader.failed_keys, ctx)
+        if failed and job.listing and job.listing["state"] == "ready":
+            chosen = {item.key for item in await self.store.list_items(job.id, pending=True)}
+            failed = {key: record for key, record in failed.items() if key in chosen}
+        return failed
+
+    async def _failed_again(
+        self,
+        job: Job,
+        active: _Active,
+        downloader: Downloader,
+        ctx: RunContext,
+        error: str | None,
+    ) -> bool:
+        """Whether a completed job's run for its files that failed, which ended badly (its
+        site's error, say), was for those alone: then each of them failed again (once more,
+        those this run didn't see fail), and the job is completed, as it was."""
+        if not (left := await self._failed_left(job, downloader, ctx)):
+            return False
+        if job.listing and job.listing["state"] == "ready":
+            pending = await self.store.list_items(job.id, pending=True)
+            if any(item.key not in left for item in pending):
+                return False  # (others chosen since: a run of its own, which failed)
+        for key in left.keys() - active.state.failed_files.keys():
+            downloader.note_failed(active.state, ctx, key, error or "Failed")
+        await self._mark(job, downloader, ctx, active.recorded)
+        return True
+
+    async def _retry_failed(self, job: Job, downloader: Downloader, ctx: RunContext) -> None:
+        """A completed job's files that failed: tried again by themselves after 1, 5 and 30 min
+        (by how many runs they failed in, the fewest), then only by hand."""
+        job.stats.pop(RETRY_FILES, None)
+        left = await self._failed_left(job, downloader, ctx)
+        if left or "files_failed" in job.stats:
+            job.stats["files_failed"] = len(left)
+        if left and (tries := min(tries for tries, _ in left.values())) <= len(RETRY_DELAYS):
+            job.retry_at = now(RETRY_DELAYS[tries - 1])
+            job.stats[RETRY_FILES] = True
+
     async def _mark(
         self, job: Job, downloader: Downloader, ctx: RunContext, recorded: set[str]
     ) -> set[str]:
@@ -1684,6 +1748,8 @@ class JobManager:
                 },
             )
         await self.store.mark_gone(job.id, downloader.gone_keys(ctx))
+        failed = downloader.failed_keys(ctx)
+        await self.store.mark_failed(job.id, {key: why for key, (_, why) in failed.items()})
         job.listing |= await self.store.item_counts(job.id)
         return done
 
@@ -2562,7 +2628,7 @@ class JobManager:
                 try:
                     if job.listing and job.listing["state"] == "ready":  # listed files, live
                         active.done = downloader.done_keys(ctx)
-                        marks = len(active.done), len(state.gone)
+                        marks = len(active.done), len(state.gone), len(state.failed_files)
                         if marks != marked:
                             marked = marks
                             active.done = await self._mark(job, downloader, ctx, active.recorded)

@@ -1,8 +1,9 @@
 """A fake downloader for queue tests: prints progress, can fail, run slowly, and
 list "files" (the ``files`` option) that it then downloads one per step, unless
-they are ``gone``. Their sizes can come from a lookup after listing, and their
-pictures from a URL. Each listing, lookup and run notes the way it would go (its
-proxy, or "direct", and its cache) in ``routes.txt`` in the job's folder."""
+they are ``gone``, or ``broken`` (they fail, this time). Their sizes can come from a
+lookup after listing, and their pictures from a URL. Each listing, lookup and run
+notes the way it would go (its proxy, or "direct", and its cache) in ``routes.txt``
+in the job's folder."""
 
 from __future__ import annotations
 
@@ -18,10 +19,12 @@ from dlui.options import OptionSpec
 
 _SCRIPT = """
 import socket, sys, time
-steps, delay, error, done, gone, connect, *files = sys.argv[1:]
+steps, delay, error, done, gone, broken, connect, *files = sys.argv[1:]
 if connect:  # as a tool that goes around its proxy would
     host, port = connect.rsplit(":", 1)
     socket.create_connection((host, int(port)), 5).close()
+if error.startswith("!"):  # its site's error, before any file
+    sys.exit(f"ERROR: {error[1:]}")
 for i, name in enumerate(files or [None] * int(steps), 1):
     print(f"PROGRESS {i} {len(files) or steps}", flush=True)
     if name:
@@ -29,11 +32,13 @@ for i, name in enumerate(files or [None] * int(steps), 1):
     time.sleep(float(delay))
     if name in gone.split(","):
         print(f"GONE {name}", flush=True)
+    elif name in broken.split(","):
+        print(f"BROKEN {name}", flush=True)
     elif name:
         open(done, "a").write(name + "\\n")
 if error:
     sys.exit(f"ERROR: {error}")
-if set(files) & set(gone.split(",")):
+if set(files) & {*gone.split(","), *broken.split(",")}:
     sys.exit(4)
 print("DONE", flush=True)
 """
@@ -62,10 +67,13 @@ class Dummy(Downloader):
     options = (
         OptionSpec("steps", "Steps", "text", default="3", pattern=r"[1-9]\d{0,3}"),
         OptionSpec("delay", "Delay", "text", default="0.01", pattern=r"\d+(\.\d+)?"),
-        # The error to fail with, e.g. "HTTP Error 404: Not Found"; empty: succeed.
+        # The error to fail with, e.g. "HTTP Error 404: Not Found" ("!…": before any file);
+        # empty: succeed; @path: as a file says as it runs
         OptionSpec("fail", "Fail", "text", default=""),
         OptionSpec("files", "Files", "text", default=""),  # comma-separated names; @path: in a file
         OptionSpec("gone", "Gone", "text", default=""),  # files the "site" no longer has
+        # Files that fail this time, not for good ("503"); @path: those in a file as it runs
+        OptionSpec("broken", "Broken", "text", default=""),
         OptionSpec("look_up", "Look up sizes", "bool", default=False),  # 1000 bytes per letter
         OptionSpec("thumb", "Picture", "text", default=""),  # each file's picture: {name} in it
         OptionSpec("whole", "Pictures whole", "bool", default=False),  # each its picture: whole
@@ -91,9 +99,10 @@ class Dummy(Downloader):
             _SCRIPT,
             options["steps"],
             options["delay"],
-            options["fail"],
+            _now(options["fail"]),
             done,
             options["gone"],
+            _now(options["broken"]),
             options["connect"],
             *files,
         ]
@@ -181,6 +190,9 @@ class Dummy(Downloader):
         if line.startswith("GONE "):
             state.failed += 1
             self.note_gone(state, ctx, line[5:], "404 Not Found")
+        elif line.startswith("BROKEN "):
+            state.failed += 1
+            self.note_failed(state, ctx, line[7:], "503 Service Unavailable")
         elif line.startswith("ERROR: "):
             state.add_error(line[7:])
             state.failed += 1
@@ -197,6 +209,11 @@ def routes(job_dir: Any) -> list[tuple[str, str, str]]:
     path = job_dir / "routes.txt"
     lines = path.read_text().splitlines() if path.is_file() else []
     return [tuple(line.split("\t")) for line in lines]
+
+
+def _now(option: str) -> str:
+    """An option as given, or as a file named after an @ says now."""
+    return Path(option[1:]).read_text().strip() if option.startswith("@") else option
 
 
 def _names(options: dict[str, Any]) -> list[str]:

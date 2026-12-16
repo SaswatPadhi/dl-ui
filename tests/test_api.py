@@ -240,6 +240,79 @@ def test_transient_failures_are_retried(client, monkeypatch):
     assert done["retry_at"] is None
 
 
+def finished(client, job_id: str, **expect) -> dict:
+    """The job once it's finished as expected (completed, say, with nothing more to retry)."""
+    for _ in range(400):
+        job = client.get(f"/api/jobs/{job_id}").json()
+        if all(job.get(key) == value for key, value in expect.items()):
+            return job
+        time.sleep(0.05)
+    raise AssertionError(f"not {expect}: {job}")
+
+
+def test_a_file_that_fails_leaves_the_others_done(client, monkeypatch, tmp_path):
+    """A file that fails, not for good, doesn't fail its download: it completes with the
+    others, the file marked with why, and is tried again by itself (after 1, 5 and 30 min)."""
+    monkeypatch.setattr(queue, "RETRY_DELAYS", (2,))
+    broken = tmp_path / "broken.txt"
+    broken.write_text("b")
+    job = add_paused(client, files="a,b,c", broken=f"@{broken}")
+    wait_listed(client, job["id"])
+    client.post(f"/api/jobs/{job['id']}/resume")
+    done = finished(client, job["id"], status="completed")
+    assert (done["listing"]["done"], done["listing"]["failed"]) == (2, 1)
+    assert done["stats"]["files_failed"] == 1 and done["error"] is None
+    assert done["retry_at"] > done["finished_at"]  # (in 2 s)
+    items = client.get(f"/api/jobs/{job['id']}/items").json()
+    assert [(i["key"], i["done"], i["selected"], i["failed"]) for i in items] == [
+        ("a", True, True, None),
+        ("b", False, True, "503 Service Unavailable"),
+        ("c", True, True, None),
+    ]
+    broken.write_text("")  # (the site has it again)
+    done = finished(client, job["id"], status="completed", retry_at=None)
+    assert (done["listing"]["done"], done["listing"]["failed"]) == (3, 0)
+    assert done["stats"]["files_failed"] == 0
+    items = client.get(f"/api/jobs/{job['id']}/items").json()
+    assert [(i["key"], i["done"], i["failed"]) for i in items][1] == ("b", True, None)
+
+
+def test_files_that_keep_failing_wait_for_a_retry_by_hand(client, monkeypatch, tmp_path):
+    """Tried again by themselves as often as RETRY_DELAYS says, files that keep failing are
+    left as they are (the job completed), until it's retried by hand. A job not listed too."""
+    monkeypatch.setattr(queue, "RETRY_DELAYS", (0, 0))
+    broken = tmp_path / "broken.txt"
+    broken.write_text("b")
+    job = add(client, files="a,b", broken=f"@{broken}")
+    done = finished(client, job["id"], status="completed", retry_at=None, attempts=3)
+    assert done["stats"]["files_failed"] == 1 and "retry_files" not in done["stats"]
+    broken.write_text("")
+    assert client.post(f"/api/jobs/{job['id']}/retry").status_code == 200
+    done = finished(client, job["id"], status="completed", attempts=1)
+    assert done["stats"].get("files_failed", 0) == 0 and done["retry_at"] is None
+
+
+def test_failed_files_tried_again_meet_a_site_error(client, monkeypatch, tmp_path):
+    """A completed job's files that failed, tried again by themselves, as its site fails before
+    them (a 429, say): each failed again, why that is; the job stays completed, as it was."""
+    monkeypatch.setattr(queue, "RETRY_DELAYS", (1, 1))
+    broken, fail = tmp_path / "broken.txt", tmp_path / "fail.txt"
+    broken.write_text("b")
+    fail.write_text("")
+    job = add_paused(client, files="a,b,c", broken=f"@{broken}", fail=f"@{fail}")
+    wait_listed(client, job["id"])
+    client.post(f"/api/jobs/{job['id']}/resume")
+    done = finished(client, job["id"], status="completed", attempts=1)
+    assert done["listing"]["failed"] == 1 and done["retry_at"]
+    fail.write_text("!HTTP Error 429: Too Many Requests")
+    done = finished(client, job["id"], status="completed", retry_at=None, attempts=3)
+    assert done["error"] is None and done["listing"]["failed"] == 1
+    items = client.get(f"/api/jobs/{job['id']}/items").json()
+    assert items[1]["failed"] == "HTTP Error 429: Too Many Requests"
+    assert (settings_dir := client.app.state.services.settings.jobs_dir / job["id"]).is_dir()
+    assert (settings_dir / "failed.tsv").read_text().split("\t")[1] == "3"  # (its third run)
+
+
 def test_retry_waits_until_due(client, monkeypatch):
     monkeypatch.setattr(queue, "RETRY_DELAYS", (3600,))
     job = add(client, fail="connection reset")
@@ -269,6 +342,7 @@ def test_add_paused_choose_files_and_resume(client, settings):
         "done_size": 0,
         "unsized": 0,
         "new": 0,
+        "failed": 0,
         "looked_up": True,
     }
     items = client.get(f"/api/jobs/{job['id']}/items").json()

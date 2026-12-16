@@ -94,10 +94,10 @@ A job:
 | `status` | `queued`, `running`, `paused`, `completed`, `failed` or `cancelled` |
 | `tool`, `requested_tool` | the tool it runs with, and the one asked for (`auto`, say) |
 | `proxy`, `cookies`, `agent`, `options` | how it downloads |
-| `progress`, `stats` | how far it is (0 to 100), and its bytes, speed, ETA and file counts |
+| `progress`, `stats` | how far it is (0 to 100), and its bytes, speed, ETA and file counts (`files_failed`: how many of its files failed, not for good) |
 | `files` | its downloaded files, under `/downloads` (the first 20, but in `GET /api/jobs/{id}`) |
-| `error`, `exit_code`, `attempts`, `retry_at` | why it failed, and when it's tried again |
-| `listing` | its files, once listed: `state` (`listing`, `ready` or `error`), how many there are, are chosen and are done, and their sizes; while they're being listed, how many are `found` so far (those are listed already) |
+| `error`, `exit_code`, `attempts`, `retry_at` | why it failed, and when it's tried again (a completed job's: when its files that failed are) |
+| `listing` | its files, once listed: `state` (`listing`, `ready` or `error`), how many there are, are chosen and are done (and of those chosen, have `failed`), and their sizes; while they're being listed, how many are `found` so far (those are listed already) |
 | `position`, `resumable` | its place in the queue (smallest on top); `false` if pausing starts its download over |
 | `refresh_hours` | how many hours apart it looks for new files, its files listed again; `0`: never |
 | `hidden` | hidden from the queue (the page shows it again as asked); on every device |
@@ -109,7 +109,7 @@ A job:
 |---|---|
 | `POST /api/jobs/{id}/list` | list its files (a paused job's are listed by themselves), then look up their sizes; a completed job's are those it downloaded, from disk, at once (nothing fetched; `/refresh` asks its site); a curl download's is its one file, once it's saved |
 | `POST /api/jobs/{id}/refresh` | list them again, adding new ones (a curl download's: `409`) |
-| `GET /api/jobs/{id}/items` | its files: `idx`, `key`, `name`, `size`, `duration`, `date`, `selected`, `done`, `gone` (why), `new`, `trashed` (its file is in the trash: not `done`, nor `selected`); `thumb` and `preview` (null: no picture, no clips), `pictured` (its picture there already: a downloaded file's is made from it) and `clips` (those cut already). With `?check=true`, files downloaded but no longer on disk (deleted, or moved) aren't `done` first, nor `selected`, to be chosen again |
+| `GET /api/jobs/{id}/items` | its files: `idx`, `key`, `name`, `size`, `duration`, `date`, `selected`, `done`, `gone` (why), `failed` (why it failed last, not for good: tried again), `new`, `trashed` (its file is in the trash: not `done`, nor `selected`); `thumb` and `preview` (null: no picture, no clips), `pictured` (its picture there already: a downloaded file's is made from it) and `clips` (those cut already). With `?check=true`, files downloaded but no longer on disk (deleted, or moved) aren't `done` first, nor `selected`, to be chosen again |
 | `PUT /api/jobs/{id}/items` | `{"selected": [0, 2, 5]}`: which to download, by `idx` (a finished job re-opens if that adds files). While its files are being listed, of those found so far; add `"seen": 6`, how many files the choice was made from, and those found after them are chosen if all of those are (as files found later will be). A file in the trash that's chosen is put back (`done` again), not downloaded; one no longer there is downloaded again |
 | `POST /api/jobs/{id}/items/{idx}/now` | a running job downloads this file next |
 | `GET /api/jobs/{id}/items/{idx}/thumb` | its picture (WebP). One that's the file itself (gallery-dl's, where it knows no smaller one) is its download: fetched only for a chosen file (an unchosen one's `thumb` is null), when it's asked for (never ahead of time), not while Pause All holds downloads, and kept as the file, downloaded |

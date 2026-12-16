@@ -1759,7 +1759,13 @@ def test_gallerydl_files_that_are_gone(tmp_path):
         assert GDL.parse_line(line, stream, state, c) is not False
     assert state.gone == GDL.gone_keys(c) == {"s/1": "404 Not Found", "s/3": "Removed"}
     assert state.errors[1] == "Failed to download 1.jpg: '404 Not Found' for 'https://x/1.jpg'"
-    assert not GDL.finish(4, state, c).ok  # others failed as well
+    # The others failed this time, not for good: to try again (why, without the link)
+    assert state.failed_files == {"s/2": "503 Service Unavailable", "s/4": "Invalid response"}
+    assert GDL.failed_keys(c) == {
+        "s/2": (1, "503 Service Unavailable"),
+        "s/4": (1, "Invalid response"),
+    }
+    assert not GDL.finish(4, state, c).ok  # and none came: the job failed
     only = JobState()
     for stream, line in (
         ("err", "[downloader.http][warning] '410 Gone' for 'https://x/5.jpg'"),
@@ -1771,9 +1777,44 @@ def test_gallerydl_files_that_are_gone(tmp_path):
     assert (outcome.ok, outcome.permanent) == (False, True)
     (c.job_dir / "done.txt").write_text("s/6\n")
     assert GDL.finish(4, only, c).ok  # with another file: done
+    assert GDL.finish(4, state, c).ok  # also with files that failed this time: done, but those
     gallery = GDL.build_command("https://x/u", GDL.validate({}), c)  # not tried again
     filters = json.loads((c.job_dir / "selection.json").read_text())["image-filter"]
     assert flag(gallery, "-c") and filters.endswith(" not in {'s/1', 's/3', 's/5'}")
+
+
+def test_gallerydl_files_that_fail_this_time(tmp_path):
+    """A file that fails, not for good, is tried again: a run counts once for it, however often
+    it failed in it; yt-dlp's errors through gallery-dl, try by try, are why (a failure, once,
+    as gallery-dl says). Downloaded, or gone, it's forgotten."""
+    c, state = ctx(tmp_path), JobState()
+    for stream, line in (
+        ("err", "[downloader.ytdl][error] HTTP Error 403: Forbidden (1/5)"),
+        ("err", "[downloader.ytdl][error] HTTP Error 403: Forbidden (5/5)"),
+        ("err", "[download][error] Failed to download v.mp4"),
+        ("out", "[dlui-failed] s/v"),
+        ("err", "[downloader.http][warning] HTTPConnectionPool: Read timed out. (5/5)"),
+        ("err", "[download][error] Failed to download w.jpg"),
+        ("out", "[dlui-failed] s/w"),
+    ):
+        GDL.parse_line(line, stream, state, c)
+    assert state.failed == 2
+    assert state.failed_files == {
+        "s/v": "HTTP Error 403: Forbidden",
+        "s/w": "HTTPConnectionPool: Read timed out.",
+    }
+    assert state.errors[-1] == "Failed to download w.jpg: HTTPConnectionPool: Read timed out."
+    GDL.note_failed(state, c, "s/v", "again")  # (the same run)
+    assert GDL.failed_keys(c)["s/v"] == (1, "again")
+    state.new_run()
+    GDL.note_failed(state, c, "s/v", "'500 Internal Server Error' for 'https://x/v'")
+    assert GDL.failed_keys(c)["s/v"] == (2, "'500 Internal Server Error' for 'https://x/v'")
+    (c.job_dir / "done.txt").write_text("s/w\n")
+    GDL.forget_failed(c)
+    assert set(GDL.failed_keys(c)) == {"s/v"}
+    GDL.note_gone(state, c, "s/v", "404 Not Found")
+    GDL.forget_failed(c)
+    assert GDL.failed_keys(c) == {} and not (c.job_dir / "failed.tsv").exists()
 
 
 def test_ytdlp_videos_that_are_gone(tmp_path):

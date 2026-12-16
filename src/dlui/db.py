@@ -196,6 +196,11 @@ MIGRATIONS: list[str] = [
     );
     CREATE INDEX trashed_items_trash ON trashed_items (trash_id);
     """,
+    """
+    -- Why a listed file failed to download last, not for good: tried again (as the job's
+    -- failed.tsv records it, with how often; once downloaded, no longer).
+    ALTER TABLE items ADD COLUMN failed TEXT;
+    """,
 ]
 
 

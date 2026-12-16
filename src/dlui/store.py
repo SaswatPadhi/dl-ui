@@ -20,7 +20,9 @@ QUEUED, PAUSED = "queued", "paused"
 COMPLETED, FAILED, CANCELLED = "completed", "failed", "cancelled"
 _JSON_FIELDS = ("options", "stats", "files", "listing")
 _PROXY_COLUMNS = "id, name, url, color, icon"
-_ITEM_COLUMNS = "idx, key, name, size, duration, date, url, thumb, data, selected, done, gone, new"
+_ITEM_COLUMNS = (
+    "idx, key, name, size, duration, date, url, thumb, data, selected, done, gone, failed, new"
+)
 _SELECT_ITEMS = f"SELECT {_ITEM_COLUMNS} FROM items"
 
 
@@ -160,27 +162,30 @@ class Store:
         )
 
     async def claim_next(self, full: Collection[str] = ()) -> Job | None:
-        """Atomically mark the next due queued job as running and return it, skipping the
-        jobs of the proxy profiles that are ``full``."""
+        """Atomically mark the next due queued job as running and return it (or a completed
+        one whose files that failed are due to be tried again), skipping the jobs of the proxy
+        profiles that are ``full``."""
         row = await self.db.fetchone(
             f"""
             UPDATE jobs
                SET status = 'running', started_at = ?, attempts = attempts + 1,
                    retry_at = NULL, error = NULL, exit_code = NULL, finished_at = NULL
              WHERE id = (SELECT id FROM jobs
-                          WHERE status = 'queued' AND (retry_at IS NULL OR retry_at <= ?)
+                          WHERE (status = 'queued' AND (retry_at IS NULL OR retry_at <= ?)
+                                 OR status = 'completed' AND retry_at <= ?)
                             AND proxy_id NOT IN ({", ".join("?" * len(full))})
                           ORDER BY created_at, rowid LIMIT 1)
             RETURNING *
             """,
-            (stamp := now(), stamp, *full),
+            (stamp := now(), stamp, stamp, *full),
         )
         return Job.from_row(row) if row else None
 
     async def next_retry(self, full: Collection[str] = ()) -> str | None:
-        """When the next job waiting to be retried is due (but those of ``full`` profiles)."""
+        """When the next job waiting to be retried is due, or a completed job's files that
+        failed (but those of ``full`` profiles)."""
         row = await self.db.fetchone(
-            "SELECT MIN(retry_at) FROM jobs WHERE status = 'queued'"
+            "SELECT MIN(retry_at) FROM jobs WHERE status IN ('queued', 'completed')"
             f" AND proxy_id NOT IN ({', '.join('?' * len(full))})",
             tuple(full),
         )
@@ -225,12 +230,12 @@ class Store:
         """Replace a job's listing."""
         await self.db.execute("DELETE FROM items WHERE job_id = ?", (job_id,))
         await self.db.conn.executemany(
-            f"INSERT INTO items (job_id, {_ITEM_COLUMNS}) VALUES ({', '.join('?' * 14)})",
+            f"INSERT INTO items (job_id, {_ITEM_COLUMNS}) VALUES ({', '.join('?' * 15)})",
             [
                 (
                     *(job_id, i, it.key, it.name, it.size, it.duration, it.date, it.url, it.thumb),
                     json.dumps(it.data) if it.data is not None else None,
-                    *(it.selected, it.done, it.gone, it.new),
+                    *(it.selected, it.done, it.gone, it.failed, it.new),
                 )
                 for i, it in enumerate(items)
             ],
@@ -266,11 +271,11 @@ class Store:
         for n, (_, it) in enumerate(added):
             it.idx = start + n
         await self.db.conn.executemany(
-            f"INSERT INTO items (job_id, {_ITEM_COLUMNS}) VALUES ({', '.join('?' * 14)})",
+            f"INSERT INTO items (job_id, {_ITEM_COLUMNS}) VALUES ({', '.join('?' * 15)})",
             [
                 (
                     *(job_id, start + n, it.key, it.name, it.size, it.duration, it.date, it.url),
-                    *(it.thumb, data[i], chosen or it.done, it.done, it.gone, new),
+                    *(it.thumb, data[i], chosen or it.done, it.done, it.gone, it.failed, new),
                 )
                 for n, (i, it) in enumerate(added)
             ],
@@ -361,7 +366,7 @@ class Store:
         marks = ", ".join("?" * len(keys))  # SQLite takes an empty list too
         moves = ", ".join("?" * len(moved))
         return await self._items(
-            f"UPDATE items SET done = 1, selected = 1,"
+            f"UPDATE items SET done = 1, selected = 1, failed = NULL,"
             f" moved = CASE WHEN done THEN moved ELSE key IN ({moves}) END WHERE job_id = ?"
             f" AND (key IN ({marks}) AND NOT done OR done AND size IS NULL)"
             f" RETURNING {_ITEM_COLUMNS}",
@@ -399,21 +404,36 @@ class Store:
             [(why, job_id, key) for key, why in gone.items()],
         )
 
+    async def mark_failed(self, job_id: str, failed: dict[str, str]) -> None:
+        """Mark the items that failed to download, not for good: ``{key: why}``; no others."""
+        marks = ", ".join("?" * len(failed))
+        await self.db.execute(
+            f"UPDATE items SET failed = NULL"
+            f" WHERE job_id = ? AND failed IS NOT NULL AND key NOT IN ({marks})",
+            (job_id, *failed),
+        )
+        await self.db.conn.executemany(
+            "UPDATE items SET failed = ? WHERE job_id = ? AND key = ? AND NOT done",
+            [(why, job_id, key) for key, why in failed.items()],
+        )
+
     async def clear_gone(self, job_id: str) -> None:
         await self.db.execute("UPDATE items SET gone = NULL WHERE job_id = ?", (job_id,))
 
     async def item_counts(self, job_id: str) -> dict[str, int]:
         """Totals for the job's listing: items, those chosen (and still there), done and
-        gone; the size of those chosen and of those done, how many chosen have none, and how
-        many are new."""
+        gone; the size of those chosen and of those done, how many chosen have none, how many
+        are new, and how many chosen failed to download (to be tried again)."""
         chosen = "selected AND gone IS NULL"
         row = await self.db.fetchone(
             f"SELECT COUNT(*), TOTAL({chosen}), TOTAL(done), TOTAL(gone IS NOT NULL),"
             f" TOTAL(CASE WHEN {chosen} THEN size END), TOTAL(CASE WHEN done THEN size END),"
-            f" TOTAL({chosen} AND size IS NULL), TOTAL(new) FROM items WHERE job_id = ?",
+            f" TOTAL({chosen} AND size IS NULL), TOTAL(new),"
+            f" TOTAL({chosen} AND NOT done AND failed IS NOT NULL) FROM items WHERE job_id = ?",
             (job_id,),
         )
         keys = ("total", "selected", "done", "gone", "size", "done_size", "unsized", "new")
+        keys += ("failed",)
         return dict(zip(keys, map(int, row), strict=True))
 
     # --- the trash -------------------------------------------------------------

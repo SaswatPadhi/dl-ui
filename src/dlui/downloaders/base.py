@@ -37,8 +37,10 @@ PERMANENT_STATUS = frozenset({400, 401, 404, 405, 410, 451})
 _HTTP_STATUS = re.compile(r"(?:HTTP Error |returned error: |')(\d{3})\b")
 # Some sites turn away curl's own User-Agent.
 BROWSER_AGENT = user_agent("firefox-windows")
-# In the job directory: the files that the site no longer has, "key\twhy" per line.
+# In the job directory: the files that the site no longer has, "key\twhy" per line; and those
+# that failed to download, but not for good, "key\ttries\twhy" (how many runs they failed in).
 _GONE = "gone.tsv"
+_FAILED = "failed.tsv"
 
 
 @dataclass
@@ -57,6 +59,7 @@ class Item:
     selected: bool = True
     done: bool = False
     gone: str | None = None  # why the site no longer has it (removed, unavailable)
+    failed: str | None = None  # why it failed to download last (not for good: tried again)
     new: bool = False  # found by listing the job again, not seen yet
     # Its name is its title (not a stand-in for one, from its link, which listing it again
     # doesn't put back over the title found since)
@@ -118,15 +121,16 @@ class JobState:
     errors: list[str] = field(default_factory=list)
     dirty: bool = False
     started: float = field(default_factory=time.monotonic)
-    # Of the tool's current run: its failures, the files among them that are gone (by
-    # key, with why), and the plugin's own notes.
+    # Of the tool's current run: its failures, the files among them that are gone and those
+    # that failed otherwise (by key, with why), and the plugin's own notes.
     failed: int = 0
     gone: dict[str, str] = field(default_factory=dict)
+    failed_files: dict[str, str] = field(default_factory=dict)
     notes: dict[str, Any] = field(default_factory=dict)
     pid: int | None = None  # the tool's process, as it runs (its open files: /proc/<pid>/fd)
 
     def new_run(self) -> None:
-        self.failed, self.gone, self.notes, self.pid = 0, {}, {}, None
+        self.failed, self.gone, self.failed_files, self.notes, self.pid = 0, {}, {}, {}, None
 
     def update(self, **stats: Any) -> None:
         for key, value in stats.items():
@@ -343,6 +347,33 @@ class Downloader:
         with contextlib.suppress(OSError):  # (a link where the record goes: not kept, then)
             safefs.append(ctx.job_dir / _GONE, ctx.job_dir, f"{key}\t{why}\n")
 
+    def failed_keys(self, ctx: RunContext) -> dict[str, tuple[int, str]]:
+        """Keys of the items that failed to download, not for good (to try again), each with
+        how many runs it failed in, and why it failed last."""
+        found = {}
+        for line in safefs.text(ctx.job_dir / _FAILED, ctx.job_dir).split("\n"):
+            key, tries, why = [*line.rsplit("\t", 2), "", ""][:3]
+            if tries.isdigit() and key:
+                found[key] = int(tries), why
+        return found
+
+    def note_failed(self, state: JobState, ctx: RunContext, key: str, why: str) -> None:
+        """Record that a file failed to download, not for good: its site may have it next time
+        (for parse_line). A run counts once for a file, however often it failed in it."""
+        why = " ".join(why.split()) or "Failed"
+        first = key not in state.failed_files
+        state.failed_files[key] = why
+        record = self.failed_keys(ctx)
+        record[key] = record.get(key, (0, ""))[0] + first, why
+        _write_failed(ctx, record)
+
+    def forget_failed(self, ctx: RunContext) -> None:
+        """Forget the files that failed that are downloaded now, or gone."""
+        if record := self.failed_keys(ctx):
+            left = _left(record, self.done_keys(ctx) | set(self.gone_keys(ctx)))
+            if len(left) < len(record):
+                _write_failed(ctx, left)
+
     def details_command(
         self, options: dict[str, Any], ctx: RunContext, items: list[Item]
     ) -> Details:
@@ -383,11 +414,13 @@ class Downloader:
     def finish(self, returncode: int, state: JobState, ctx: RunContext) -> Outcome:
         if returncode == 0:
             return Outcome(ok=True)
-        if state.gone and state.failed == len(state.gone):  # only files that are gone failed
+        files = len(state.gone) + len(state.failed_files)
+        if files and state.failed == files:  # only files failed (gone, or this time)
             if self.done_keys(ctx):
-                return Outcome(ok=True)  # the job has others
-            error = state.errors[-1] if state.errors else next(iter(state.gone.values()))
-            return Outcome(ok=False, error=error, permanent=True)
+                return Outcome(ok=True)  # the job has others: done, but those
+            if not state.failed_files:  # all of them gone
+                error = state.errors[-1] if state.errors else next(iter(state.gone.values()))
+                return Outcome(ok=False, error=error, permanent=True)
         error = state.errors[-1] if state.errors else f"{self.name} exited with code {returncode}"
         return Outcome(ok=False, error=error, permanent=self.is_permanent(error))
 
@@ -449,6 +482,25 @@ def size_in(path: str | Path, folder: Path) -> int | None:
 def forget_gone(job_dir: Path) -> None:
     """Forget which files of a job were gone, to try them again."""
     safefs.unlink(job_dir / _GONE, job_dir)
+
+
+def forget_failed(job_dir: Path) -> None:
+    """Forget which files of a job failed, and how often: tried again by hand."""
+    safefs.unlink(job_dir / _FAILED, job_dir)
+
+
+def _left(record: dict[str, tuple[int, str]], but: set[str]) -> dict[str, tuple[int, str]]:
+    return {key: failed for key, failed in record.items() if key not in but}
+
+
+def _write_failed(ctx: RunContext, record: dict[str, tuple[int, str]]) -> None:
+    """The record of the files that failed, as it is now (none: no record)."""
+    with contextlib.suppress(OSError):  # (a link where the record goes: not kept, then)
+        if not record:
+            safefs.unlink(ctx.job_dir / _FAILED, ctx.job_dir)
+            return
+        lines = "".join(f"{key}\t{tries}\t{why}\n" for key, (tries, why) in record.items())
+        safefs.write(ctx.job_dir / _FAILED, ctx.job_dir, lines)
 
 
 def find_binary(name: str) -> str:
