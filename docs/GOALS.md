@@ -331,6 +331,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] A line atop each card: its profile, when it was added, its tool; the queue sorted by when jobs were added, either way (Added, beside Sort)
 - [x] The log says what each listing and lookup found (`[dl-ui] 615 files listed`); a card's copy icon before its title
 - [x] Sort, a menu: by status, or by when jobs were added or finished, each either way; a finished card's time says *Finished:*, first while its files that failed wait (*Finished: 4:48 PM (Retrying: 4:53 PM)*)
+- [x] The navbar's buttons never look left on once their windows close: only the eye looks on, while hidden jobs are shown
 
 ## Ideas
 

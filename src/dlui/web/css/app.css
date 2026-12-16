@@ -422,7 +422,19 @@ summary { cursor: pointer; }
 .token-value { font-size: .8rem; }
 .token-example { white-space: pre-wrap; overflow-wrap: anywhere; } /* the token: wrapped, on a phone too */
 
-/* Settings: the server log and running tasks, side by side above the profiles */
+/* The navbar's buttons never look focused, nor hovered on a phone: a window closed with Esc gives its
+   button the keyboard's focus back, and a phone keeps the button last tapped hovered, both of which
+   looked like a button left on. Only the eye looks on, while hidden jobs are shown (its keyboard focus
+   a ring around it). */
+.navbar .btn:focus-visible:not(.active) {
+  color: var(--bs-btn-color); background-color: var(--bs-btn-bg); border-color: var(--bs-btn-border-color);
+}
+.navbar .btn:focus-visible:not(#hidden-btn) { box-shadow: none; }
+@media (hover: none) {
+  .navbar .btn:hover:not(.active) {
+    color: var(--bs-btn-color); background-color: var(--bs-btn-bg); border-color: var(--bs-btn-border-color);
+  }
+}
 /* How many tasks are under way or wait, on the corner of the navbar's button for them */
 #tasks-count, #hidden-count { position: absolute; top: 0; right: 0; transform: translate(40%, -35%); font-size: .625rem; }
 /* Adding a profile: folded under its heading (opened to edit one) */
