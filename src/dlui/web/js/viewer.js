@@ -21,6 +21,16 @@ const PAGE_MAX = 4 << 20; // of a page: its first 4 MiB
 // What a page holds that would fetch or run anything but pictures, media and styles (which dl-ui's
 // own policy keeps to dl-ui): left out of it as it's shown.
 const UNSAFE = "link, meta, base, script, iframe, frame, frameset, object, embed, applet, portal, fencedframe";
+const XLINK = "http://www.w3.org/1999/xlink"; // (an SVG link's older href)
+
+/** Whether a link (as a page has it, from where it is) leads to dl-ui itself. */
+function sameSite(href, from) {
+  try {
+    return new URL(href, from).origin === location.origin;
+  } catch {
+    return false;
+  }
+}
 let files = []; // the files to go through, as shown: {name, src (its address in the API), picture, partial}
 let at = 0; // the one shown
 let asked = 0; // the file asked for last: an answer to an earlier one that comes later is old
@@ -221,6 +231,7 @@ async function page(src, name, ask) {
   }
   if (ask !== asked || !dialog.open) return;
   reading = null;
+  if (!got.byteLength) return say("Empty file");
   const data = new Uint8Array(got, 0, Math.min(got.byteLength, PAGE_MAX));
   const doc = new DOMParser().parseFromString(markup(data, got.byteLength > data.length || res.status === 206), "text/html");
   for (const el of doc.querySelectorAll(UNSAFE)) el.remove();
@@ -228,6 +239,18 @@ async function page(src, name, ask) {
   const base = doc.createElement("base"); // (what it names beside it: from where it is)
   base.href = new URL(src, document.baseURI).href;
   doc.head.prepend(base);
+  // Links to other sites go nowhere: a click can't leave the frame (dl-ui's policy), but one
+  // opened in a new tab (Ctrl, or the middle button) would, from your address, around every
+  // proxy. Where it led is said as the pointer is on it.
+  for (const el of doc.querySelectorAll("a, area")) {
+    for (const ns of [null, XLINK]) {
+      const href = ns ? el.getAttributeNS(ns, "href") : el.getAttribute("href");
+      if (href === null || sameSite(href, base.href)) continue;
+      if (!el.hasAttribute("title")) el.setAttribute("title", href);
+      if (ns) el.removeAttributeNS(ns, "href");
+      else el.removeAttribute("href");
+    }
+  }
   stop();
   const el = document.createElement("iframe");
   el.className = "viewer-doc viewer-page";
@@ -283,6 +306,7 @@ async function text(src, ask) {
   }
   if (ask !== asked || !dialog.open) return;
   reading = null;
+  if (!got.byteLength) return say("Empty file");
   const data = new Uint8Array(got, 0, Math.min(got.byteLength, TEXT_MAX)); // (all of it, if not in part)
   const total = (res.status === 206 && Number(res.headers.get("content-range")?.split("/")[1])) || got.byteLength;
   let words;

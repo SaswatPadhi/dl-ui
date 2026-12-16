@@ -676,6 +676,9 @@ class Opened(FileResponse):
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         try:
+            if self.stat_result is not None and not self.stat_result.st_size:  # (all of it: none,
+                headers = [(k, v) for k, v in scope["headers"] if k != b"range"]  # not a 416)
+                scope = {**scope, "headers": headers}
             await super().__call__(scope, receive, send)
         finally:
             self.close()

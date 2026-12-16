@@ -842,6 +842,9 @@ def test_the_download_folder_looked_through(client, settings):
     assert res.headers["x-content-type-options"] == "nosniff"
     part = shown("site/gallery/A.mp4", headers={"Range": "bytes=10-19"})
     assert (part.status_code, part.content) == (206, bytes(range(10, 20)))
+    (root / "site" / "empty.txt").write_bytes(b"")  # a part of it asked for: all of it (none)
+    part = shown("site/empty.txt", headers={"Range": "bytes=0-1048575"})
+    assert (part.status_code, part.content) == (200, b"")
     head = client.head("/api/files/site/gallery/A.mp4")
     assert (head.headers["content-type"], head.headers["content-length"]) == ("video/mp4", "1024")
     assert shown("site/notes").headers["content-type"] == "text/plain; charset=utf-8"
