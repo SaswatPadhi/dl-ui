@@ -572,26 +572,13 @@ async function mayRemove(jobs) {
     { ok: "Remove", danger: true });
 }
 
-// Sorting by when they were added goes either way, a click at a time (the newest first, at first): its
-// arrow says how it went last, remembered per browser, until sorting by status.
-let added = storage.get("dlui.queue.sortAdded", null); // "desc", "asc", or null: not since
-function drawSortAdded() {
-  const btn = $("#sort-added-btn");
-  btn.querySelector(".way").className = `way bi bi-arrow-${added === "desc" ? "down" : added === "asc" ? "up" : "down-up"}`;
-  btn.title = added === "desc" ? "Sorted by when they were added, the newest first: again, the oldest first"
-    : added === "asc" ? "Sorted by when they were added, the oldest first: again, the newest first"
-    : "Sort by when they were added, the newest first (again: the oldest first)";
-}
-drawSortAdded();
-function sortBy(by, order) {
-  added = by === "added" ? order : null;
-  storage.set("dlui.queue.sortAdded", added);
-  drawSortAdded();
+// Sort: a menu of orders, by status, or by when jobs were added or finished, either way. Each sorts the
+// queue once (new jobs still come on top), so none is marked as the queue's.
+$("#sort-menu").addEventListener("click", (ev) => {
+  const item = ev.target.closest("[data-sort]");
+  if (!item) return;
+  const { sort: by, order } = item.dataset;
   api("/jobs/sort", { method: "POST", body: { by, order } }).catch((e) => toast(e.message));
-}
-$("#sort-added-btn").addEventListener("click", () => sortBy("added", added === "desc" ? "asc" : "desc"));
-$("#sort-btn").addEventListener("click", () => {
-  sortBy("status", "desc");
 });
 
 on("jobs", () => {

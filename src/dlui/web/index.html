@@ -114,11 +114,24 @@
         <div class="d-flex flex-wrap align-items-center justify-content-between row-gap-2 mb-2">
           <h2 class="h5 mb-0">Queue</h2>
           <div class="d-flex gap-2">
-            <div class="btn-group btn-group-sm" role="group" aria-label="Sort the queue">
-              <button id="sort-btn" class="btn btn-outline-secondary" type="button"
-                title="By status: downloading first, then waiting, paused, failed, cancelled and completed"><i class="bi bi-sort-down"></i> Sort</button>
-              <button id="sort-added-btn" class="btn btn-outline-secondary" type="button"><i class="bi bi-clock"></i><span
-                class="d-none d-sm-inline"> Added</span> <i class="way bi bi-arrow-up"></i></button>
+            <div class="dropdown">
+              <button id="sort-btn" class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button"
+                data-bs-toggle="dropdown" aria-expanded="false" title="Sort the queue"><i class="bi bi-sort-down"></i> Sort</button>
+              <ul id="sort-menu" class="dropdown-menu dropdown-menu-end">
+                <li><h6 class="dropdown-header">By status</h6></li>
+                <li><button type="button" class="dropdown-item" data-sort="status" data-order="desc"
+                  title="Downloading, then waiting, paused, failed, cancelled and completed"><i class="bi bi-arrow-down"></i> Downloading first</button></li>
+                <li><button type="button" class="dropdown-item" data-sort="status" data-order="asc"
+                  title="Completed, then cancelled, failed, paused, waiting and downloading"><i class="bi bi-arrow-up"></i> Completed first</button></li>
+                <li><h6 class="dropdown-header">By when added</h6></li>
+                <li><button type="button" class="dropdown-item" data-sort="added" data-order="desc"><i class="bi bi-arrow-down"></i> Newest first</button></li>
+                <li><button type="button" class="dropdown-item" data-sort="added" data-order="asc"><i class="bi bi-arrow-up"></i> Oldest first</button></li>
+                <li><h6 class="dropdown-header">By when finished</h6></li>
+                <li><button type="button" class="dropdown-item" data-sort="finished" data-order="desc"
+                  title="Those not finished first, then the last to finish"><i class="bi bi-arrow-down"></i> Newest first</button></li>
+                <li><button type="button" class="dropdown-item" data-sort="finished" data-order="asc"
+                  title="The first to finish first, those not finished last"><i class="bi bi-arrow-up"></i> Oldest first</button></li>
+              </ul>
             </div>
             <button id="pause-btn" class="btn btn-sm btn-outline-secondary" type="button"></button>
             <button id="clear-btn" class="btn btn-sm btn-outline-secondary" type="button" title="Remove completed and cancelled jobs"><i class="bi bi-check2-all"></i> Clear<span class="d-none d-sm-inline"> done</span></button>

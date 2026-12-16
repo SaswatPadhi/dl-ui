@@ -380,7 +380,10 @@ def main() -> None:
                 return [j["progress"] or 0 for j in jobs if j["status"] == "running"]
 
             wait_for(lambda: len(progress()) == 2 and min(progress()) > 30)
-            page.click("#sort-btn")  # running ones first, then the waiting one, paused, ...
+            page.click(
+                "#sort-btn"
+            )  # by status: running ones first, then the waiting one, paused, ...
+            page.click("#sort-menu [data-sort='status'][data-order='desc']")
             page.wait_for_selector("#jobs .job:first-child.status-running")
             page.evaluate("document.activeElement.blur()")
             page.evaluate("document.querySelector('#urls').scrollTop = 0")  # from the first link
