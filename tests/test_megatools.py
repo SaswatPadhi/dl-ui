@@ -279,8 +279,9 @@ def test_through_a_profile(client, mega, monkeypatch, kind):
 def test_pictures_and_clips_before_its_files_are_downloaded(client, settings, mega, monkeypatch):
     """MEGA's own pictures of a folder's files (its preview, else its thumbnail; none of one it
     keeps none of), and clips of its videos, before they're downloaded: fetched and decrypted by
-    dl-ui (megatools has no way to), the first ones ahead of time, as any site's; a video's parts
-    as FFmpeg seeks to them, a piece at a time."""
+    dl-ui (megatools has no way to), the first pictures ahead of time, as any site's, but clips
+    only as they're asked for (MEGA counts what it sends against its quota); a video's parts as
+    FFmpeg seeks to them, a piece at a time."""
     monkeypatch.setattr(previews, "_PIECE", 16 * 1024)  # (a few pieces of the film:
     monkeypatch.setattr(previews, "_PIECES", 64 * 1024)  # 16, 32, then 64 KiB)
     film = video(20)
@@ -298,7 +299,9 @@ def test_pictures_and_clips_before_its_files_are_downloaded(client, settings, me
         False,
     ]
     assert [bool(files[name]["preview"]) for name in files] == [n == "film.mp4" for n in files]
-    eventually(lambda: {i["name"]: i for i in items(client, job)}["film.mp4"]["clips"] == [0])
+    eventually(lambda: all(i["pictured"] for i in items(client, job) if i["thumb"]))
+    eventually(lambda: not client.get("/api/tasks").json())  # (done ahead of time)
+    assert not mega.gets and not [i for i in items(client, job) if i["clips"]]  # (no clips)
     base = f"/api/jobs/{job['id']}/items"
 
     def pixel(name: str) -> tuple[int, ...]:

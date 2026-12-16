@@ -104,6 +104,7 @@ class Megatools(Downloader):
     homepage = "https://xff.cz/megatools/"
     description = "Files and folders shared on MEGA."
     can_list = True
+    quota = True  # (MEGA's transfer quota: clips only as asked for)
     version_args = ("dl", "--version")
     # Gone (ENOENT, EBLOCKED), or a link that's wrong: no retry fixes those.
     permanent_errors = re.compile(

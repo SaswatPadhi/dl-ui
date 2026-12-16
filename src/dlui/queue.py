@@ -2245,7 +2245,9 @@ class JobManager:
             pictures = deque(
                 item for item in files if item.done or (item.thumb and not downloader.whole(item))
             )
-            videos = deque(item for item in files if downloader.previews(item))
+            # (not those its site counts against a quota, but downloaded ones: cut from them)
+            costs = downloader.quota
+            videos = deque(i for i in files if downloader.previews(i) and (i.done or not costs))
             began = time.monotonic()
 
             async def fetch() -> None:

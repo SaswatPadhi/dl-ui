@@ -194,6 +194,9 @@ class Downloader:
     # Its listing is the one file a job of it saved, once saved: to see and play in the file
     # picker, with nothing to choose (nor to look for again).
     one_file = False
+    # Its site counts what it sends against a transfer quota (MEGA's): its videos' clips aren't
+    # cut ahead of time, only as the file picker asks for them (a downloaded one's are, from it).
+    quota = False
     # Files a lookup (details_command) gets at once: other jobs' take turns between them.
     details_chunk = 50
     version_args: tuple[str, ...] = ("--version",)  # what makes it print its version
