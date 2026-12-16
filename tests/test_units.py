@@ -516,6 +516,15 @@ async def test_ytdlp_videos_listed_without_titles(tmp_path):
     assert found == (items[0], {"size": 9, "duration": None, "date": None, "name": "First video"})
     assert "name" not in read(json.dumps({"playlist_index": 2, "filesize": 9}))[1]
     assert "name" not in read(json.dumps({"playlist_index": 4, "title": "Titled again"}))[1]
+    # ... and their pictures (as listings' are chosen)
+    pictures = [
+        {"url": "https://i/1s.jpg", "width": 320},
+        {"url": "https://i/1.jpg", "width": 1280},
+    ]
+    line = {"playlist_index": 1, "thumbnail": "https://i/1b.jpg", "thumbnails": pictures}
+    assert read(json.dumps(line))[1]["thumb"] == "https://i/1.jpg"
+    line = {"playlist_index": 2, "thumbnail": "https://i/2.jpg"}
+    assert read(json.dumps(line))[1]["thumb"] == "https://i/2.jpg"
     # ... or from their files (not those named since)
     folder = c.download_dir / "s" / "Someone"
     rows = [
@@ -539,12 +548,18 @@ async def test_ytdlp_videos_listed_without_titles(tmp_path):
     store = Store(db)
     await store.add_job(Job("j", "https://s.test/p", "ytdlp", "yt-dlp"))
     await store.save_items("j", items)
-    await store.update_items("j", {0: {"name": "First video"}, 2: {"name": "Third"}})
+    found = {"name": "First video", "thumb": "https://i/1.jpg"}
+    await store.update_items("j", {0: found, 2: {"name": "Third"}})
     again = await YT.list_items("https://s.test/p", YT.validate({}), c, run)
-    again[3].name = "Titled again"
+    again[3].name, again[3].thumb = "Titled again", "https://i/4.jpg"
     await store.merge_items("j", again, True)
-    names = [item.name for item in await store.list_items("j")]
-    assert names == ["First video", "view.php?key=a b", "Third", "Titled again"]
+    listed = [(item.name, item.thumb) for item in await store.list_items("j")]
+    assert listed == [
+        ("First video", "https://i/1.jpg"),  # (its picture, found since, kept)
+        ("view.php?key=a b", None),
+        ("Third", None),
+        ("Titled again", "https://i/4.jpg"),
+    ]
     await db.close()
 
 
@@ -1604,6 +1619,12 @@ async def test_ytdlp_lists_a_channel(tmp_path):
     assert read(json.dumps(line)) == (items[2], {"size": 1234, "duration": 7, "date": "2026-11-03"})
     for noise in ("WARNING: slow", '{"playlist_index": 9}', '{"playlist_index": null}', "{}"):
         assert read(noise) is None
+    # Pictures, of those listed without one (v2), and only then asked for: YouTube's have dozens
+    assert flag(argv, "--print").endswith(",thumbnail,thumbnails})j")
+    line = {"playlist_index": 2, "thumbnail": "https://i/v3/other.jpg"}
+    assert "thumb" not in read(json.dumps(line))[1]  # (v3's: its own, as listed)
+    argv, _ = YT.details_command(YT.validate({}), c, [items[0], items[2]])
+    assert "thumbnail" not in flag(argv, "--print")
 
 
 async def test_ytdlp_lists_a_single_video(tmp_path):

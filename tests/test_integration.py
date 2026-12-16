@@ -424,6 +424,19 @@ def test_waiting_jobs_find_their_titles(client, file_server):
     assert (found["status"], found["title"]) == ("queued", "Test feed")
 
 
+def test_videos_listed_without_pictures_get_them_with_their_sizes(client, file_server):
+    """A playlist whose videos are listed without their pictures (as some sites' are): each gets
+    its own as its size is found, from extracting it."""
+    job = queue(client, file_server.url("/feed.xml?pages=1"), "ytdlp", paused=True)
+    job = wait_listed(client, job["id"])
+    items = client.get(f"/api/jobs/{job['id']}/items").json()
+    log = client.get(f"/api/jobs/{job['id']}/log").text
+    assert [bool(i["thumb"]) for i in items] == [True, True], log
+    for item in items:
+        res = client.get(f"/api/jobs/{job['id']}/items/{item['idx']}/thumb")
+        assert (res.status_code, res.headers["content-type"]) == (200, "image/webp")
+
+
 def test_a_feed_without_titles(client, settings, file_server):
     """A playlist without a title, that lists its videos by their links alone (as some sites'
     do): they're named by what follows their links' last "/" till their titles are found, and

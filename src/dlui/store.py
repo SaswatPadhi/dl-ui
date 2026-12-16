@@ -281,8 +281,8 @@ class Store:
     ) -> list[int]:
         """Add the files of a new listing that a job's lacks, at its end, ``chosen`` or not
         (those downloaded already, chosen), and marked ``new``; and take the others' names,
-        links, pictures and such from it (sites' links expire). Return the new ones' idx (set
-        on them too)."""
+        links, pictures and such from it (sites' links expire; a picture found since stays
+        where it has none). Return the new ones' idx (set on them too)."""
         rows = await self.db.fetchall("SELECT key, idx FROM items WHERE job_id = ?", (job_id,))
         known = {row["key"]: row["idx"] for row in rows}
         start = max(known.values(), default=-1) + 1
@@ -290,7 +290,8 @@ class Store:
         await self.db.conn.executemany(
             # (a name that stands in for a title doesn't replace one found since)
             "UPDATE items SET name = CASE WHEN :titled THEN :name ELSE name END, url = :url,"
-            " thumb = :thumb, data = :data, duration = coalesce(:duration, duration),"
+            " thumb = coalesce(:thumb, thumb), data = :data,"
+            " duration = coalesce(:duration, duration),"
             " date = coalesce(:date, date),"
             " size = CASE WHEN done THEN size ELSE coalesce(:size, size) END"
             " WHERE job_id = :job_id AND key = :key",
@@ -367,15 +368,17 @@ class Store:
     async def update_items(
         self, job_id: str, details: dict[int, dict[str, Any]], undone_only: bool = False
     ) -> None:
-        """Fill in details found after listing: ``{idx: {"size": ...}}`` (a ``name``, for one
-        listed without its title); with ``undone_only``, not of files downloaded meanwhile
-        (theirs are as on disk)."""
+        """Fill in details found after listing: ``{idx: {"size": ...}}`` (a ``name`` and a
+        ``thumb``, for one listed without them); with ``undone_only``, not of files downloaded
+        meanwhile (theirs are as on disk)."""
         await self.db.conn.executemany(
             "UPDATE items SET size = coalesce(:size, size), name = coalesce(:name, name),"
-            " duration = coalesce(:duration, duration), date = coalesce(:date, date)"
+            " duration = coalesce(:duration, duration), date = coalesce(:date, date),"
+            " thumb = coalesce(:thumb, thumb)"
             f" WHERE job_id = :job_id AND idx = :idx{' AND NOT done' if undone_only else ''}",
             [
-                {"size": None, "name": None, "duration": None, "date": None, **info}
+                {"size": None, "name": None, "duration": None, "date": None, "thumb": None}
+                | info
                 | {"job_id": job_id, "idx": idx}
                 for idx, info in details.items()
             ],

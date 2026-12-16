@@ -131,6 +131,15 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
             feed = _feed(self.headers["Host"], query)
             self._send_bytes(feed.encode(), "application/rss+xml", head)
             return
+        if parts.path == "/episode.html":  # an episode's page: its video, and its picture
+            n = query.get("n", ["1"])[0]
+            image = f"http://{self.headers['Host']}/pics/red/ep{n}.png"  # (not picture())
+            page = (
+                f'<title>Episode {n}</title><meta property="og:image" content="{image}">'
+                f'<video src="/videos/ep{n}.mp4?seconds=2"></video>'
+            )
+            self._send_bytes(page.encode(), "text/html", head)
+            return
         if parts.path == "/gallery.html":  # two pictures with the same file name
             gone = "?status=404" if "gone" in query else ""  # the second one removed
             page = f'<img src="/pics/red/pic.png"> <img src="/pics/blue/pic.png{gone}">'
@@ -274,10 +283,17 @@ def _feed(host: str, query: dict[str, list[str]]) -> str:
     """The feed. ``slow``: seconds the server takes to answer for each episode; ``gone``:
     episodes that are no longer there; ``size`` and ``rate`` (bytes per second) of each;
     ``noranges``: their server can't send a part of one; ``notitles``: neither it nor its
-    episodes have titles (as some sites' playlists list their videos: by their links)."""
+    episodes have titles (as some sites' playlists list their videos: by their links);
+    ``pages``: its episodes are their pages' links, without their pictures (their pages have)."""
     slow, size, rate = (query.get(key, [default])[0] for key, default in _FEED)
     kind = "videos" if "video" in query else "files"  # real videos, or bytes
     title = "" if "notitles" in query else "<title>{}</title>".format
+    if "pages" in query:
+        items = "".join(
+            f"<item><title>Episode {n}</title><link>http://{host}/episode.html?n={n}</link></item>"
+            for n in (1, 2)
+        )
+        return f'<?xml version="1.0"?><rss version="2.0"><channel>{items}</channel></rss>'
     items = "".join(
         f"<item>{title and title(f'Episode {n}')}"
         f"<pubDate>Mon, 0{n} Nov 2026 10:00:00 GMT</pubDate>"

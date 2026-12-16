@@ -359,14 +359,15 @@ class YtDlp(Downloader):
         self, options: dict[str, Any], ctx: RunContext, items: list[Item]
     ) -> Details:
         """Each video's size (in the chosen quality), date and duration, from extracting
-        it in full: a few seconds per video."""
+        it in full: a few seconds per video. And of those listed without them, their titles
+        and pictures (some sites' playlists have only links)."""
         videos = [item for item in items if item.data is not None]
         if not videos or not (ctx.job_dir / _PLAYLIST).is_file():
             return None
-        fields = (
-            "%(.{playlist_index,filesize,filesize_approx,duration,timestamp,upload_date,title})j"
-        )
-        argv = [*self._shared(options, ctx), "--print", fields]
+        fields = "playlist_index,filesize,filesize_approx,duration,timestamp,upload_date,title"
+        if any(not item.thumb for item in videos):  # (YouTube's have theirs: dozens each)
+            fields += ",thumbnail,thumbnails"
+        argv = [*self._shared(options, ctx), "--print", f"%(.{{{fields}}})j"]
 
         def read(line: str) -> tuple[Item, dict[str, Any]] | None:
             try:
@@ -378,6 +379,8 @@ class YtDlp(Downloader):
             details = {"size": found.size, "duration": found.duration, "date": found.date}
             if found.titled and _untitled(item):  # (listed without its title)
                 details["name"] = found.name
+            if found.thumb and not item.thumb:  # (listed without its picture)
+                details["thumb"] = found.thumb
             return item, details
 
         return [*argv, *_playlist_of(videos, ctx, f"details-{videos[0].idx}.json")], read
