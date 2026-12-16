@@ -58,8 +58,6 @@ async function runTest(btn, out, body, id = null) {
 const tool = (act, icon, title, tone = "secondary") => `<button type="button" class="btn btn-sm btn-outline-${tone}"
   data-act="${act}" title="${title}" aria-label="${title}"><i class="bi bi-${icon}"></i></button>`;
 
-/** Each profile: a star, the default's filled (tap another to make it the default), its badge, then
- * the same tools in every row: downloads at once, test, edit, delete. Under it, its URL. */
 /** The focus, lost with what had it (a list drawn again: a token revoked, a profile made the
  * default): back on Settings, so that keys work there still (Esc, Tab). */
 function refocus() {
@@ -68,9 +66,24 @@ function refocus() {
   }
 }
 
+let quotaShown = ""; // the profiles' MEGA quotas as drawn
+let quotaEnds = null; // (a timer: drawn again as the first ends)
+
+/** Each profile: a star, the default's filled (tap another to make it the default), its badge, then
+ * the same tools in every row: downloads at once, test, edit, delete. Under it, its URL; and while
+ * MEGA's transfer quota is used up on it, until when, which × forgets (its MEGA downloads and
+ * previews, which wait for it, go on now). */
 function renderProxies() {
+  const held = Object.fromEntries(Object.entries(state.queue.mega_quota || {})
+    .filter(([, until]) => new Date(until) > Date.now()));
+  quotaShown = JSON.stringify(state.queue.mega_quota || {});
+  clearTimeout(quotaEnds);
+  const first = Math.min(...Object.values(held).map((until) => new Date(until) - Date.now()));
+  if (Number.isFinite(first)) quotaEnds = setTimeout(renderProxies, first + 1000);
   $("#proxy-list").innerHTML = state.proxies.profiles.map((p) => {
     const star = p.id === state.proxies.default;
+    const quota = held[p.id] ? `<div class="mega-quota text-warning-emphasis">MEGA quota used up until ${esc(clock(held[p.id], true))}
+      <button type="button" class="btn btn-link p-0" data-act="mega" title="Clear: try MEGA now" aria-label="Clear: try MEGA now"><i class="bi bi-x-lg"></i></button></div>` : "";
     return `<div class="list-group-item proxy-row" data-id="${esc(p.id)}">
       <button type="button" class="btn btn-link star${star ? " on" : ""}" data-act="default"
         title="${star ? "The default" : "Make it the default"}" aria-label="${star ? "The default" : "Make it the default"}"
@@ -82,7 +95,7 @@ function renderProxies() {
         ${p.id === "direct" ? "" : tool("edit", "pencil", "Edit") + tool("delete", "trash3", "Delete", "danger")}
       </div>
       <div class="url text-body-secondary">${p.id === "direct" ? "No proxy" : `<span class="font-monospace">${breakable(p.url)}</span>`}</div>
-      <div class="proxy-test" data-result>${tested.get(p.id) || ""}</div>
+      ${quota}<div class="proxy-test" data-result>${tested.get(p.id) || ""}</div>
     </div>`;
   }).join("");
   refocus();
@@ -159,6 +172,12 @@ $("#proxy-list").addEventListener("click", async (ev) => {
     $("#proxy-form-result").innerHTML = "";
     $("#proxy-add").open = true;
     $("#proxy-name").focus();
+  } else if (btn.dataset.act === "mega") {
+    try {
+      await api(`/proxies/${id}/mega-quota`, { method: "DELETE" });
+    } catch (e) {
+      toast(e.message);
+    }
   } else if (btn.dataset.act === "delete") {
     if (!await ask(`Delete the proxy profile “${profile.name}”?`, { ok: "Delete", danger: true })) return;
     try {
@@ -386,4 +405,7 @@ settingsEl.addEventListener("show.bs.modal", async () => {
 
 
 on("proxies", renderProxies);
+on("queue", () => { // (as a profile's MEGA quota changes: not each time the queue's does)
+  if (JSON.stringify(state.queue.mega_quota || {}) !== quotaShown) renderProxies();
+});
 on("tools", renderTools);

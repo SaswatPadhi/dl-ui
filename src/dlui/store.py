@@ -166,10 +166,14 @@ class Store:
             "UPDATE jobs SET position = ? WHERE id = ?", [(n, i) for i, n in positions.items()]
         )
 
-    async def claim_next(self, full: Collection[str] = ()) -> Job | None:
+    async def claim_next(
+        self, full: Collection[str] = (), held: tuple[Collection[str], Collection[str]] = ((), ())
+    ) -> Job | None:
         """Atomically mark the next due queued job as running and return it (or a completed
         one whose files that failed are due to be tried again), skipping the jobs of the proxy
-        profiles that are ``full``."""
+        profiles that are ``full``, and those of ``held``'s tools on its profiles (MEGA's, on
+        those whose transfer quota is used up)."""
+        tools, profiles = held
         row = await self.db.fetchone(
             f"""
             UPDATE jobs
@@ -179,22 +183,38 @@ class Store:
                           WHERE (status = 'queued' AND (retry_at IS NULL OR retry_at <= ?)
                                  OR status = 'completed' AND retry_at <= ?)
                             AND proxy_id NOT IN ({", ".join("?" * len(full))})
+                            AND NOT (tool IN ({", ".join("?" * len(tools))})
+                                     AND proxy_id IN ({", ".join("?" * len(profiles))}))
                           ORDER BY created_at, rowid LIMIT 1)
             RETURNING *
             """,
-            (stamp := now(), stamp, stamp, *full),
+            (stamp := now(), stamp, stamp, *full, *tools, *profiles),
         )
         return Job.from_row(row) if row else None
 
-    async def next_retry(self, full: Collection[str] = ()) -> str | None:
+    async def next_retry(
+        self, full: Collection[str] = (), held: tuple[Collection[str], Collection[str]] = ((), ())
+    ) -> str | None:
         """When the next job waiting to be retried is due, or a completed job's files that
-        failed (but those of ``full`` profiles)."""
+        failed (but those of ``full`` profiles, and those ``held``, as claim_next has them)."""
+        tools, profiles = held
         row = await self.db.fetchone(
             "SELECT MIN(retry_at) FROM jobs WHERE status IN ('queued', 'completed')"
-            f" AND proxy_id NOT IN ({', '.join('?' * len(full))})",
-            tuple(full),
+            f" AND proxy_id NOT IN ({', '.join('?' * len(full))})"
+            f" AND NOT (tool IN ({', '.join('?' * len(tools))})"
+            f" AND proxy_id IN ({', '.join('?' * len(profiles))}))",
+            (*full, *tools, *profiles),
         )
         return row[0] if row else None
+
+    async def release(self, job_ids: Collection[str]) -> None:
+        """Jobs waiting to be retried (or their files that failed), due now."""
+        ids = list(job_ids)
+        await self.db.execute(
+            f"UPDATE jobs SET retry_at = ? WHERE retry_at IS NOT NULL"
+            f" AND id IN ({', '.join('?' * len(ids))})",
+            (now(), *ids),
+        )
 
     async def requeue_interrupted(self) -> int:
         """Jobs left 'running' by a crash or restart go back in the queue: an interrupted

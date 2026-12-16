@@ -20,6 +20,7 @@ import re
 import secrets
 import struct
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from Cryptodome.Cipher import AES
@@ -27,6 +28,7 @@ from Cryptodome.Cipher import AES
 from dlui import sandbox
 from dlui.downloaders.base import Media, RunContext, fetch_args
 from dlui.downloaders.megatools_run import link_key
+from dlui.errors import OverQuota
 from dlui.proxies import scrubbed_env
 
 API = "https://g.api.mega.co.nz/"  # (MEGATOOLS_API_URL, as megatools has it: a stand-in, say)
@@ -46,6 +48,21 @@ LISTING_TIMEOUT = 300
 
 class Gone(OSError):
     """MEGA no longer has the file (removed, or taken down): no picture or clips, for good."""
+
+
+# Over the transfer quota (EOVERQUOTA): how long to wait where MEGA doesn't say (as its own apps
+# wait), and a while after it says, so as not to be a moment early
+EOVERQUOTA = -17
+QUOTA_WAIT = 3600
+QUOTA_MARGIN = 30
+OVER_QUOTA = "over MEGA's transfer quota"
+
+
+def quota_until(wait: int | None) -> str:
+    """When MEGA's transfer quota lets files come again: ``wait`` seconds from now, as MEGA said
+    (and a little after), else in an hour."""
+    seconds = wait + QUOTA_MARGIN if wait is not None and wait >= 0 else QUOTA_WAIT
+    return (datetime.now(UTC) + timedelta(seconds=seconds)).isoformat(timespec="seconds")
 
 
 @dataclass(frozen=True)
@@ -142,6 +159,8 @@ def answer(text: str | bytes) -> Any:
     if isinstance(reply, int) and reply < 0:
         if reply in _GONE:
             raise Gone(f"not on MEGA: {_GONE[reply]}")
+        if reply == EOVERQUOTA:
+            raise OverQuota(OVER_QUOTA)
         raise OSError(f"MEGA answered {reply}")
     return reply
 
@@ -272,6 +291,9 @@ def media(reply: Any, key: bytes, ctx: RunContext) -> Media | None:
     """Where a file's parts come from, from MEGA's answer to ``download``: its URL (each part
     asked for by its place in it), how big it is, and its key, to decrypt them with; None if
     it's empty."""
+    if isinstance(reply, dict) and reply.get("e") == EOVERQUOTA:  # (and how long, "tl", if it says)
+        wait = reply.get("tl")
+        raise OverQuota(OVER_QUOTA, wait if isinstance(wait, int) and wait >= 0 else None)
     url, size = (reply.get("g"), reply.get("s")) if isinstance(reply, dict) else (None, None)
     if not isinstance(url, str) or not url.startswith(("https://", "http://")):
         raise OSError("MEGA didn't say where the file is")

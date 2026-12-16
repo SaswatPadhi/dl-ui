@@ -178,6 +178,23 @@ def test_listings_counted_before_301_are_counted_again(settings, registry):
         assert again | listing == again  # (the rest as it was)
 
 
+def test_a_profiles_mega_quota_is_kept_across_restarts(settings, registry):
+    """Until when MEGA's transfer quota is used up on each profile: kept, as long as it's to come;
+    in the queue's state; forgotten as it's cleared, or its profile is deleted."""
+    later = now(3600)
+    with TestClient(create_app(settings, registry)) as c:
+        manager = c.app.state.services.manager
+        c.portal.call(manager.note_quota, "direct", later)
+        c.portal.call(manager.note_quota, "gone-by", now(-60))
+        assert c.get("/api/state").json()["queue"]["mega_quota"] == {"direct": later}
+    with TestClient(create_app(settings, registry)) as c:
+        assert c.get("/api/state").json()["queue"]["mega_quota"] == {"direct": later}
+        assert c.delete("/api/proxies/direct/mega-quota").status_code == 204
+        assert c.get("/api/state").json()["queue"]["mega_quota"] == {}
+    with TestClient(create_app(settings, registry)) as c:
+        assert c.get("/api/state").json()["queue"]["mega_quota"] == {}
+
+
 class Titled(Dummy):
     """Finds its title with a command, as yt-dlp and gallery-dl do; ``fail`` fails it."""
 

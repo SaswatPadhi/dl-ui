@@ -556,7 +556,8 @@ modalEl.addEventListener("shown.bs.modal", pump);
 // asked for (the first files' first ones ahead). One it couldn't cut just now (503: its site
 // didn't answer, say) isn't taken for the last (404), so they're fetched here, to see which,
 // rather than by the video itself: those there are play in turn, and the others are asked for
-// again, one at a time and less often while they still can't be cut. The server cuts the clips
+// again, one at a time and less often while they still can't be cut; not before the server says
+// (Retry-After: when MEGA's quota lets them come, used up on the job's profile). The server cuts the clips
 // of the file asked for last first, then others' asked for before.
 // The clips a video has, as Settings has them (previews.chosen); a short one, or one of unknown
 // length, has one
@@ -587,6 +588,7 @@ function playClips(tile, first = -1) {
   const failed = new Set(); // those it couldn't cut just now, the first to fail first
   let retry = null; // the next try of one of them: {timer, fetching}
   let wait = RETRY;
+  let notBefore = 0; // when the server said to ask again (Retry-After: MEGA's quota, used up)
   let playing = null; // the clip shown; ended, it holds its last picture until the next plays
   let only = first; // the clip that plays over and over, once its dot is tapped
   let stopped = false;
@@ -596,7 +598,12 @@ function playClips(tile, first = -1) {
     clipping += 1;
     paint();
     return fetch(url(n), { signal })
-      .then((res) => (res.ok ? res.blob() : Promise.reject(res.status)))
+      .then((res) => {
+        if (res.ok) return res.blob();
+        const after = Number(res.headers.get("Retry-After")); // (s)
+        if (after > 0) notBefore = Date.now() + after * 1000;
+        return Promise.reject(res.status);
+      })
       .then((blob) => {
         cut(n);
         return blob;
@@ -754,7 +761,7 @@ function playClips(tile, first = -1) {
       .finally(() => {
         retry = null;
         tryAgain();
-      }), wait);
+      }), Math.max(wait, notBefore - Date.now())); // (not before the server said)
     retry = { timer, fetching };
   }
   return {

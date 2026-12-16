@@ -2,10 +2,23 @@
 
 
 class UserError(Exception):
-    """A request that can't be carried out; ``status`` is its HTTP status."""
+    """A request that can't be carried out; ``status`` is its HTTP status (``headers``: of its
+    answer, such as when to ask again: Retry-After)."""
 
     status = 422
 
-    def __init__(self, message: str, status: int | None = None) -> None:
+    def __init__(
+        self, message: str, status: int | None = None, headers: dict[str, str] | None = None
+    ) -> None:
         super().__init__(message)
         self.status = status or self.status
+        self.headers = headers
+
+
+class OverQuota(OSError):
+    """MEGA's transfer quota is used up (where its requests come from: their proxy profile's):
+    nothing of a file comes for ``wait`` seconds, as MEGA says (None: it didn't say)."""
+
+    def __init__(self, message: str, wait: int | None = None) -> None:
+        super().__init__(message)
+        self.wait = wait

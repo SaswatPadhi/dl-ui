@@ -51,6 +51,7 @@ from dlui.downloaders.megatools_run import (
     size_of,
 )
 from dlui.downloaders.registry import EXCEPTIONS, Preference, domain
+from dlui.errors import OverQuota
 from dlui.ffmpeg import around
 from dlui.options import OptionError, OptionSpec, validate_options
 from dlui.previews import rest as REST  # (the tests' own does nothing: conftest)
@@ -2747,16 +2748,38 @@ def test_over_megas_transfer_quota_the_files_are_tried_again_when_it_said(tmp_pa
     c, state = ctx(tmp_path), JobState()
     assert MEGA.parse_line(_note(quota=100), "out", state, c)
     wait = datetime.fromisoformat(state.stats["wait_until"]).timestamp() - time.time()
-    assert 100 < wait <= 100 + megatools.QUOTA_MARGIN
+    assert 100 < wait <= 100 + mega.QUOTA_MARGIN
     MEGA.parse_line(_note(quota=None), "out", state, c)
     wait = datetime.fromisoformat(state.stats["wait_until"]).timestamp() - time.time()
-    assert megatools.QUOTA_WAIT - 5 < wait <= megatools.QUOTA_WAIT
+    assert mega.QUOTA_WAIT - 5 < wait <= mega.QUOTA_WAIT
     MEGA.parse_line(_note(failed="aaaaaaaa", why="Over MEGA's transfer quota"), "out", state, c)
     MEGA.parse_line(_note(failed="bbbbbbbb", why="MAC mismatch"), "out", state, c)
     assert MEGA.failed_keys(c) == {
         "aaaaaaaa": (0, "Over MEGA's transfer quota"),
         "bbbbbbbb": (1, "MAC mismatch"),
     }
+
+
+def test_megas_answers_over_the_transfer_quota(tmp_path):
+    """MEGA's word that its transfer quota is used up, and how long to wait where it says: its
+    API's (EOVERQUOTA, "tl"), and its storage's (509, X-MEGA-Time-Left, as curl says it)."""
+    with pytest.raises(OverQuota) as over:
+        mega.answer("[-17]")
+    assert over.value.wait is None
+    with pytest.raises(OverQuota) as over:
+        mega.media({"e": -17, "tl": 99}, b"k" * 32, ctx(tmp_path))
+    assert over.value.wait == 99
+    said = b"curl: (22) The requested URL returned error: 509\nx-mega-time-left: 77\n"
+    why = previews._why(22, said)
+    assert isinstance(why, OverQuota) and why.wait == 77
+    unsaid = previews._why(
+        22, b"curl: (22) The requested URL returned error: 509\nx-mega-time-left: \n"
+    )
+    assert isinstance(unsaid, OverQuota) and unsaid.wait is None
+    other = previews._why(
+        22, b"curl: (22) The requested URL returned error: 503\nx-mega-time-left: \n"
+    )
+    assert other == "the video's server answered 503 Service Unavailable"
 
 
 def test_no_referer_carries_whats_after_a_links_hash(tmp_path):

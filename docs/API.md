@@ -115,7 +115,7 @@ A job:
 | `PUT /api/jobs/{id}/items` | `{"selected": [0, 2, 5]}`: which to download, by `idx` (a finished job re-opens if that adds files). While its files are being listed, of those found so far; add `"seen": 6`, how many files the choice was made from, and those found after them are chosen if all of those are (as files found later will be). A file in the trash that's chosen is put back (`done` again), not downloaded; one no longer there is downloaded again |
 | `POST /api/jobs/{id}/items/{idx}/now` | a running job downloads this file next |
 | `GET /api/jobs/{id}/items/{idx}/thumb` | its picture (WebP). One that's the file itself (gallery-dl's, where it knows no smaller one) is its download: fetched only for a chosen file (an unchosen one's `thumb` is null), when it's asked for (never ahead of time), not while Pause All holds downloads, and kept as the file, downloaded |
-| `GET /api/jobs/{id}/items/{idx}/preview/{n}` | its video's clip `n` (0 to 4, MP4); `404`: no such clip, `503`: not just now |
+| `GET /api/jobs/{id}/items/{idx}/preview/{n}` | its video's clip `n` (0 to 4, MP4); `404`: no such clip, `503`: not just now (with `Retry-After`, in seconds, where it's known when: MEGA's transfer quota, used up on the job's profile) |
 | `GET /api/jobs/{id}/items/{idx}/file` | a downloaded file, to play or view, as it is: a picture, a video or music, a PDF, or text (by its extension, or by its start reading as text: `text/plain; charset=utf-8`, else `windows-1252`), with its `Content-Type` (`HEAD` asks that alone), in parts as asked for (`Range`: seeking); 415 for files browsers don't show. A page is sent as its text, never as a page (`X-Page: 1`: the viewer shows it as it looks, rebuilt without what would fetch or run anything), and an SVG as a picture only where it's one (`Sec-Fetch-Dest: image`, or `empty`: `fetch()`), else as its text: Chrome fetches what a page's links name to prerender, whatever its policy says. Opened by itself, a page of no site's (`Content-Security-Policy: sandbox`; a PDF's, without `sandbox`, which Safari won't show). The file a running job is on now, as far as it has it (its tool's partial file: gallery-dl's, yt-dlp's and megatools'), as the file it's to be, `Cache-Control: no-store` |
 | `DELETE /api/jobs/{id}/items/{idx}/file` | move a downloaded file of a completed or cancelled job to the trash (as `DELETE /api/files/{path}` does; `409` for another job's) |
 
@@ -158,6 +158,7 @@ What's deleted stays in the trash for 30 days, then it's deleted for good (every
 | `PUT /api/proxies/{id}` | change one; a masked password stands for the saved one, for the same host, port and user |
 | `DELETE /api/proxies/{id}` | delete one: not the default, nor one that unfinished jobs (waiting, running or paused) use |
 | `POST /api/proxies/test` | `{"id": "home-ssh"}`, or `{"url": "socks5h://…"}` before saving: status, latency, exit IP and location |
+| `DELETE /api/proxies/{id}/mega-quota` | forget that MEGA's transfer quota is used up on a profile (its address changed, say): its MEGA downloads and clips that waited for it go on now |
 
 ## Server log and running tasks
 
@@ -181,7 +182,7 @@ A task's `began` is `null` while it waits its turn, and `waiting` counts those y
 
 ## Live updates
 
-`GET /api/events` is a stream of Server-Sent Events: `state` first (as `GET /api/state` answers), then `job` (a job, changed), `job_removed` (`{"id"}`), `order` (`{"positions"}`, after sorting), `queue` (paused or not and why, downloads running, free space, and `anonymous_volumes`: dl-ui's folders that Docker made as nothing was mounted there) `proxies` (as `GET /api/proxies` answers), `auto` (`{"prefer", "except"}`, changed) and `trash` (`{"count", "size"}`, as things go in or out, or are counted). It ends as dl-ui stops; browsers connect again by themselves.
+`GET /api/events` is a stream of Server-Sent Events: `state` first (as `GET /api/state` answers), then `job` (a job, changed), `job_removed` (`{"id"}`), `order` (`{"positions"}`, after sorting), `queue` (paused or not and why, downloads running, free space, `anonymous_volumes`: dl-ui's folders that Docker made as nothing was mounted there, and `mega_quota`: by profile, until when MEGA's transfer quota is used up on it) `proxies` (as `GET /api/proxies` answers), `auto` (`{"prefer", "except"}`, changed) and `trash` (`{"count", "size"}`, as things go in or out, or are counted). It ends as dl-ui stops; browsers connect again by themselves.
 
 ## Errors
 

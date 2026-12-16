@@ -14,7 +14,7 @@ import re
 import shlex
 import sys
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -58,10 +58,6 @@ _PROGRESS = re.compile(
     r"|(?P<got>.+?) of (?P<total>.+?)(?: \((?P<rate>[^()]+)/s\))?)$"
 )
 _EXACT = re.compile(r"(?:^|\()(\d+) bytes?\)?$")  # "512 bytes", "1.0 MiB (1048576 bytes)"
-# Over MEGA's transfer quota, how long to wait where MEGA doesn't say (as its own apps wait), and
-# a while after it says, so as not to be a moment early
-QUOTA_WAIT = 3600
-QUOTA_MARGIN = 30
 # MEGA's answers that a file (or folder) is no longer there: why, as the listing says
 _GONE = {"ENOENT": "Removed", "EBLOCKED": "Taken down"}
 _ANSWER = re.compile(r"Server returned error (E[A-Z]+)\b")
@@ -365,12 +361,10 @@ class Megatools(Downloader):
             self._how_far(state)
             return f"[megatools] {_name_of(key, ctx) or key}: no longer in the folder"
         if "quota" in note:  # MEGA's transfer quota used up: its files are tried again then
-            wait = note["quota"]
-            said = isinstance(wait, int) and wait >= 0
-            seconds = wait + QUOTA_MARGIN if said else QUOTA_WAIT
-            until = datetime.now(UTC) + timedelta(seconds=seconds)
-            state.update(wait_until=until.isoformat(timespec="seconds"), stage=OVER_QUOTA.lower())
-            when = f"in {seconds} s" if said else f"in {seconds} s (MEGA didn't say when)"
+            wait = note["quota"] if isinstance(note["quota"], int) and note["quota"] >= 0 else None
+            state.update(wait_until=mega.quota_until(wait), stage=mega.OVER_QUOTA)
+            seconds = mega.QUOTA_WAIT if wait is None else wait + mega.QUOTA_MARGIN
+            when = f"in {seconds} s" + (" (MEGA didn't say when)" if wait is None else "")
             return f"[megatools] over MEGA's transfer quota: its files are tried again {when}"
         if "failed" in note:  # (megatools' error follows)
             state.failed += 1

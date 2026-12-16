@@ -935,8 +935,16 @@ async def delete_proxy(proxy_id: str, svc: Svc) -> None:
         raise HTTPException(409, f"{jobs} this profile: cancel or remove {them} first")
     await svc.store.delete_proxy(proxy_id)
     await svc.manager.set_profile_max_active({proxy_id: None})
+    await svc.manager.clear_quota(proxy_id)
     svc.manager.forget_cache(profile)
     await publish_proxies(svc)
+
+
+@router.delete("/proxies/{proxy_id}/mega-quota", status_code=204)
+async def clear_mega_quota(proxy_id: str, svc: Svc) -> None:
+    """Forget that MEGA's transfer quota is used up on a profile (its address changed, say):
+    its MEGA downloads and clips that waited go on now."""
+    await svc.manager.clear_quota(proxy_id)
 
 
 @router.post("/proxies/test")

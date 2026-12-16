@@ -21,7 +21,6 @@ from PIL import Image
 from dlui import mega as mega_api
 from dlui import previews
 from dlui.agents import user_agent
-from dlui.downloaders import megatools
 from tests.conftest import wait_job, wait_listed
 from tests.support.mega import EBLOCKED, ENOENT, MegaServer
 from tests.support.servers import FAKE_HOST, HttpProxy, Socks5Proxy, picture, video
@@ -231,7 +230,7 @@ def test_over_the_transfer_quota(client, settings, mega):
     assert time.time() - started < 30  # (no waiting)
     assert done["stats"]["files_failed"] == 2 and done["listing"]["failed"] == 2
     wait = datetime.fromisoformat(done["retry_at"]).timestamp() - time.time()
-    assert 1234 < wait <= 1234 + megatools.QUOTA_MARGIN + 5, done["retry_at"]
+    assert 1234 < wait <= 1234 + mega_api.QUOTA_MARGIN + 5, done["retry_at"]
     why = {item["name"]: item["failed"] for item in items(client, job)}
     assert why == {
         "a.bin": None,
@@ -258,8 +257,9 @@ def test_over_the_transfer_quota_from_the_start(client, mega):
     assert waiting["status"] == "queued" and waiting["attempts"] == 0, waiting
     assert "Over quota: wait 600 s" in waiting["error"], waiting["error"]
     wait = datetime.fromisoformat(waiting["retry_at"]).timestamp() - time.time()
-    assert 600 < wait <= 600 + megatools.QUOTA_MARGIN + 5, waiting["retry_at"]
+    assert 600 < wait <= 600 + mega_api.QUOTA_MARGIN + 5, waiting["retry_at"]
     client.post(f"/api/jobs/{job['id']}/cancel")
+    client.delete("/api/proxies/direct/mega-quota")  # (its profile's: else the next waits for it)
     other, node = mega.share_file("Other.bin", b"y" * 1000)
     mega.quota.add(node.handle)
     mega.time_left = None  # (its answer says nothing of how long)
@@ -268,8 +268,38 @@ def test_over_the_transfer_quota_from_the_start(client, mega):
         lambda: (j := client.get(f"/api/jobs/{job['id']}").json())["retry_at"] and j
     )
     wait = datetime.fromisoformat(waiting["retry_at"]).timestamp() - time.time()
-    assert megatools.QUOTA_WAIT - 10 < wait <= megatools.QUOTA_WAIT, waiting["retry_at"]
+    assert mega_api.QUOTA_WAIT - 10 < wait <= mega_api.QUOTA_WAIT, waiting["retry_at"]
     client.post(f"/api/jobs/{job['id']}/cancel")
+
+
+def test_a_profiles_quota_holds_its_mega_downloads_and_clips(client, mega, monkeypatch):
+    """Over MEGA's transfer quota on a profile (Direct, here), found as a clip is cut (509, how
+    long to wait), its MEGA clips and downloads wait for it, asking MEGA nothing meanwhile: a clip
+    says when to ask again (503, Retry-After), a job until when (Retrying). Cleared (its address
+    changed, say), what waited goes on now."""
+    monkeypatch.setattr(previews, "_PIECE", 16 * 1024)
+    share = mega.share_folder("Album", {"film.mp4": video(20)})
+    mega.quota.add(share.node("film.mp4").handle)  # (its data: 509, 1234 s to wait)
+    job = queue(client, share.link, paused=True)
+    wait_listed(client, job["id"])
+    [film] = items(client, job)
+    base = f"/api/jobs/{job['id']}/items/{film['idx']}/preview"
+    clip = client.get(f"{base}/0")
+    assert clip.status_code == 503, clip.text
+    assert 1234 <= int(clip.headers["Retry-After"]) <= 1234 + mega_api.QUOTA_MARGIN + 2
+    until = client.get("/api/state").json()["queue"]["mega_quota"]["direct"]
+    asked = len(mega.requests)
+    again = client.get(f"{base}/1")
+    assert again.status_code == 503 and int(again.headers["Retry-After"]) > 1000
+    client.post(f"/api/jobs/{job['id']}/resume")
+    time.sleep(1.5)
+    waiting = client.get(f"/api/jobs/{job['id']}").json()
+    assert (waiting["status"], waiting["retry_at"]) == ("queued", until), waiting
+    assert len(mega.requests) == asked  # (MEGA not asked: neither for the clip, nor the file)
+    mega.quota.clear()
+    assert client.delete("/api/proxies/direct/mega-quota").status_code == 204
+    assert client.get("/api/state").json()["queue"]["mega_quota"] == {}
+    assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
 
 
 def test_files_there_already(client, settings, mega):

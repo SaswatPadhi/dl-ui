@@ -24,14 +24,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from dlui import previews, safefs, sandbox
+from dlui import mega, previews, safefs, sandbox
 from dlui.agents import user_agent
 from dlui.config import Settings
 from dlui.downloaders import AUTO, Downloader, Item, JobState, Media, Outcome, Registry, RunContext
 from dlui.downloaders.base import forget_failed, forget_gone, size_in
 from dlui.downloaders.matchers import same_key, site_label
 from dlui.downloaders.registry import Preference
-from dlui.errors import UserError
+from dlui.errors import OverQuota, UserError
 from dlui.events import EventBus
 from dlui.ffmpeg import folder
 from dlui.previews import Choice, Relay, Unseekable, cut, firsts, length, preview_id, starts
@@ -191,7 +191,11 @@ class Task:
 
 class ClipLater(Exception):
     """A clip couldn't be cut just now (its site didn't answer, say): it's tried again when
-    it's next asked for."""
+    it's next asked for; not before ``until``, where that's known (MEGA's quota, used up)."""
+
+    def __init__(self, message: str, until: str | None = None) -> None:
+        super().__init__(message)
+        self.until = until
 
 
 class _Feed:
@@ -347,6 +351,14 @@ def _kept(stats: dict[str, Any]) -> dict[str, Any]:
     return {key: stats[key] for key in KEPT_STATS if key in stats}
 
 
+def _retry_after(until: str | None) -> dict[str, str] | None:
+    """When to ask again (Retry-After, in seconds from now), where it's known."""
+    if not until:
+        return None
+    wait = (datetime.fromisoformat(until) - datetime.now(UTC)).total_seconds()
+    return {"Retry-After": str(max(1, math.ceil(wait)))}
+
+
 def _waiting(job: Job) -> str | None:
     """Until when its last run's site said to wait (MEGA's transfer quota), if that's to come."""
     until = job.stats.get(WAIT_UNTIL)
@@ -466,6 +478,10 @@ class JobManager:
         self.max_active = MAX_ACTIVE  # downloads at once
         self.profile_max_active: dict[str, int] = {}  # and per proxy profile, where set
         self.speed_limit: int | None = None  # bytes/s for downloads without a limit of their own
+        # By profile (Direct too): until when MEGA's transfer quota is used up where its requests
+        # come from (its address): its MEGA downloads and clips wait (listings and pictures don't
+        # count against it, nor wait)
+        self.mega_quota: dict[str, str] = {}
         self._wakeup = asyncio.Event()
         self._resumed = asyncio.Event()
         self._dispatcher: asyncio.Task | None = None  # starts queued jobs
@@ -538,6 +554,9 @@ class JobManager:
             await self.store.get_setting("profile_max_active") or "{}"
         )
         self.speed_limit = kept_rate(await self.store.get_setting("speed_limit"))
+        with contextlib.suppress(ValueError, TypeError):
+            kept = json.loads(await self.store.get_setting("mega_quota") or "{}")
+            self.mega_quota = {p: u for p, u in kept.items() if isinstance(u, str) and u > now()}
         if saved := await self.store.get_setting("previews"):  # (else as it is: by default)
             previews.choose(Choice.loaded(saved))
         self.registry.preference = Preference.loaded(
@@ -592,6 +611,7 @@ class JobManager:
             "total": total,
             "speed_limit": self.speed_limit,  # bytes/s, each download without a limit of its own
             "previews": previews.chosen.public(),  # how they're fetched (Settings)
+            "mega_quota": self._held_profiles(),  # by profile: until when MEGA's quota is used up
             "anonymous_volumes": self.anonymous_volumes,  # e.g. ["/downloads"]: nothing mounted
         }
 
@@ -743,7 +763,60 @@ class JobManager:
         if job.tool in self.registry:  # whether pausing it starts it over
             tool = self.registry.get(job.tool)
             data["resumable"] = tool.resumable(job.url, job.options, job.stats)
+            # Held by its profile's MEGA quota: tried when it lets it (but a paused one)
+            waits = job.status == QUEUED or (job.status == COMPLETED and job.retry_at)
+            if tool.quota and waits and (until := self.quota_until(job.proxy_id)):
+                data["retry_at"] = max(job.retry_at or "", until)
         return data
+
+    def quota_until(self, profile_id: str) -> str | None:
+        """Until when MEGA's transfer quota is used up on a profile, if that's to come."""
+        until = self.mega_quota.get(profile_id)
+        return until if until and until > now() else None
+
+    def _held_profiles(self) -> dict[str, str]:
+        """The profiles whose MEGA quota is used up, and until when."""
+        return {p: until for p in self.mega_quota if (until := self.quota_until(p))}
+
+    def _held(self) -> tuple[list[str], list[str]]:
+        """The jobs that wait for a profile's MEGA quota: those of the tools it counts against
+        (MEGA's), on those profiles (as the store's claim_next takes them)."""
+        tools = [tool.id for tool in self.registry.all() if tool.quota]
+        return tools, list(self._held_profiles())
+
+    async def note_quota(self, profile_id: str, until: str) -> None:
+        """MEGA's transfer quota is used up on a profile, until then (as MEGA said): its MEGA
+        downloads and clips wait (their cards say when); kept across restarts, and shown in
+        Settings."""
+        if self.mega_quota.get(profile_id) == until:
+            return
+        self.mega_quota = self._held_profiles() | {profile_id: until}
+        await self.store.set_setting("mega_quota", json.dumps(self.mega_quota))
+        log.info("MEGA's transfer quota is used up on profile %s until %s", profile_id, until)
+        await self._republish(profile_id)
+
+    async def clear_quota(self, profile_id: str) -> None:
+        """Forget that MEGA's transfer quota is used up on a profile (its address changed, say):
+        what waited for it goes on now, as a retry by hand would."""
+        if self.mega_quota.pop(profile_id, None) is None:
+            return
+        await self.store.set_setting("mega_quota", json.dumps(self._held_profiles()))
+        waited = [
+            job.id
+            for job in await self.store.list_jobs()
+            if job.proxy_id == profile_id and job.retry_at and job.stats.get(WAIT_UNTIL)
+        ]
+        await self.store.release(waited)
+        await self._republish(profile_id)
+        self._wakeup.set()
+
+    async def _republish(self, profile_id: str) -> None:
+        """The queue's state, and the cards of a profile's MEGA jobs, as its quota changed."""
+        self.bus.publish("queue", self.queue_state())
+        tools = self._held()[0]
+        for job in await self.list_jobs():
+            if job.proxy_id == profile_id and job.tool in tools:
+                self.bus.publish("job", self.job_api(job))
 
     async def _save(self, job: Job) -> None:
         await self.store.save_job(job)
@@ -1069,7 +1142,8 @@ class JobManager:
             with self._finding():  # (ahead of time: after it)
                 path = await self._clip(job, tool, ctx, item, n, shown=True)
         except ClipLater as exc:  # not none: the file picker plays the others meanwhile
-            raise JobError("Couldn't cut this preview just now", 503) from exc
+            later = _retry_after(exc.until)  # (not asked for before then)
+            raise JobError("Couldn't cut this preview just now", 503, later) from exc
         if not path:
             raise JobError("No preview of this file", 404)
         return path
@@ -1131,6 +1205,8 @@ class JobManager:
                         at = starts(item.duration or await length(file, root) or 0.0)
                         cutting = n < len(at) and await cut(file, at[n], path, root)
                         return path if cutting else None
+                    if tool.quota and (until := self.quota_until(job.proxy_id)):
+                        raise ClipLater(mega.OVER_QUOTA, until)  # (none asked of MEGA till then)
                     await previews.rest()  # (asking its site: a while after the last)
                     video = await self._source(job, tool, ctx, item)
                     makedirs(folder, root)
@@ -1146,6 +1222,12 @@ class JobManager:
                     log.info("no clips of job %s's %s: %s", job.id, item.name, exc)
                     safefs.create(folder / f"{preview_id(item)}.none", root)
                     return None
+                except OverQuota as exc:  # its profile's: its MEGA clips and downloads wait
+                    until = mega.quota_until(exc.wait)
+                    await self.note_quota(job.proxy_id, until)
+                    raise ClipLater(str(exc), until) from exc
+                except ClipLater:
+                    raise
                 except Exception as exc:  # the site refused, no download folder, no FFmpeg
                     log.warning(
                         "no clip %s of job %s's %s for now: %s", n + 1, job.id, item.name, exc
@@ -1557,8 +1639,8 @@ class JobManager:
 
     async def _claim(self) -> Job | None:
         """Claim the next job that is due, if a slot is free for it: overall and on its
-        profile."""
-        return await self.store.claim_next(self._full()) if self._free() else None
+        profile (and that its profile's MEGA quota lets go)."""
+        return await self.store.claim_next(self._full(), self._held()) if self._free() else None
 
     def _free(self) -> bool:
         return len(self.active) < self.max_active
@@ -1572,8 +1654,10 @@ class JobManager:
         if (job := await self._claim()) or self._stopping:
             return job
         timeout = None
-        if self._free() and (due := await self.store.next_retry(self._full())):
-            timeout = (datetime.fromisoformat(due) - datetime.now(UTC)).total_seconds()
+        if self._free():  # (when a retry is due, or a profile's MEGA quota ends)
+            due = await self.store.next_retry(self._full(), self._held())
+            if dues := [d for d in (due, *self._held_profiles().values()) if d]:
+                timeout = (datetime.fromisoformat(min(dues)) - datetime.now(UTC)).total_seconds()
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(self._wakeup.wait(), timeout and max(timeout, 1))
         return None
@@ -1725,6 +1809,8 @@ class JobManager:
             job.status, job.error = FAILED, outcome.error
         if returncode is None and job.error:  # (no run of its tool ended saying why: its log does)
             await asyncio.to_thread(self._log_ended, job.id, job.error)
+        if downloader and downloader.quota and (until := job.stats.get(WAIT_UNTIL)):
+            await self.note_quota(job.proxy_id, until)  # (its profile's: its other MEGA jobs wait)
         job.finished_at = None if job.status in (QUEUED, PAUSED) else now()
         if job.status in FINISHED and job.id in self._looking_up:  # the rest: when they're shown
             self._stop_listing(job.id, clips=False)

@@ -35,6 +35,7 @@ from Cryptodome.Cipher import AES
 from dlui import safefs, sandbox
 from dlui.downloaders import Item, Media, RunContext
 from dlui.downloaders.base import fetch_args
+from dlui.errors import OverQuota
 from dlui.proxies import scrubbed_env
 
 log = logging.getLogger(__name__)
@@ -56,6 +57,11 @@ _HERE = ["-protocol_whitelist", "file", *_FORMATS]
 _RANGE = re.compile(r"^range:\s*bytes=(\d+)-(\d*)\s*$", re.I | re.M)
 _TOTAL = re.compile(r"^content-range:\s*bytes\s+\d+-\d+/(\d+)", re.I | re.M)
 _REFUSED = re.compile(r"returned error: (\d{3})")  # curl's, with --fail
+# MEGA's answer over the transfer quota (509) says how long to wait, in seconds: curl says so too,
+# on a line of its own after its error (--write-out)
+_TIME_LEFT = "x-mega-time-left: "
+_SAYS_TIME_LEFT = ["-w", f"%{{stderr}}\n{_TIME_LEFT}%header{{x-mega-time-left}}\n"]
+_LEFT = re.compile(rf"^{_TIME_LEFT}(\d*)\s*$", re.M)
 _WHOLE = "the video's server sends all of it, not a part: FFmpeg couldn't seek in it"
 
 
@@ -207,7 +213,7 @@ class Relay:
 
     def __init__(self) -> None:
         self._files: dict[str, tuple[Media, RunContext]] = {}
-        self._failed: dict[str, str] = {}  # why a part FFmpeg asked for didn't come, by token
+        self._failed: dict[str, str | OverQuota] = {}  # why a part FFmpeg asked for didn't come
         self._server: asyncio.Server | None = None
         self.port = 0
 
@@ -224,7 +230,7 @@ class Relay:
         """A local URL of ``media`` for FFmpeg, while in the block; its server is asked how
         big it is first (once: ``media.size``). Raises OSError saying what that server
         answered if it turned the relay down, asked that or for a part FFmpeg needed (rather
-        than what FFmpeg made of the relay's answer)."""
+        than what FFmpeg made of the relay's answer): OverQuota, over MEGA's transfer quota."""
         if media.size is None:
             media.size = await _size(media, ctx)
         token = secrets.token_urlsafe(16)
@@ -232,7 +238,9 @@ class Relay:
         try:
             yield f"http://127.0.0.1:{self.port}/{token}"
         except OSError as exc:
-            if why := self._failed.get(token):
+            if isinstance(why := self._failed.get(token), OverQuota):
+                raise why from exc
+            if why:
                 raise OSError(why) from exc
             raise
         finally:
@@ -261,7 +269,7 @@ class Relay:
             while method == "GET" and at <= end:
                 if plain:  # MEGA's: a piece at a time, by its place in the URL, decrypted
                     last, piece = min(at + piece - 1, end), min(2 * piece, _PIECES)
-                    proc = await _curl(media, ctx, url=f"{media.url}/{at}-{last}")
+                    proc = await _curl(media, ctx, *_SAYS_TIME_LEFT, url=f"{media.url}/{at}-{last}")
                 else:
                     proc = await _curl(media, ctx, "-r", f"{at}-{end}")
                 came = 0
@@ -337,18 +345,27 @@ async def _size(media: Media, ctx: RunContext) -> int:
     proc = await _curl(media, ctx, "-r", "0-0", "-I", "-X", "GET")  # (-I: no body)
     out, err = await proc.communicate()
     if proc.returncode:
-        raise OSError(_why(proc.returncode, err))
+        why = _why(proc.returncode, err)
+        raise why if isinstance(why, OverQuota) else OSError(why)
     last = re.split(r"\r?\n\r?\n", out.decode("latin-1").strip())[-1]  # after redirects
     if total := _TOTAL.search(last):
         return int(total[1])
     raise Unseekable(_WHOLE)
 
 
-def _why(code: int, err: bytes) -> str:
-    """Why curl didn't fetch (a part of) a video: what its server answered, if it did."""
-    error = err.decode(errors="replace").strip().removeprefix("curl: ")
+def _why(code: int, err: bytes) -> str | OverQuota:
+    """Why curl didn't fetch (a part of) a video: what its server answered, if it did; over
+    MEGA's transfer quota (509), how long it says to wait."""
+    said = err.decode(errors="replace")
+    left = _LEFT.search(said)
+    error = _LEFT.sub("", said).strip().removeprefix("curl: ")
     if refused := _REFUSED.search(error):
         status = int(refused[1])
+        if status == 509 and left:  # (MEGA's: said only where it asked how long)
+            return OverQuota(
+                f"the video's server answered {status}: over MEGA's transfer quota",
+                int(left[1]) if left[1] else None,
+            )
         with contextlib.suppress(ValueError):  # (one of its own: no name)
             return f"the video's server answered {status} {HTTPStatus(status).phrase}"
         return f"the video's server answered {status}"
