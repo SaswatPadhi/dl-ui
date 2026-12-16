@@ -109,8 +109,8 @@ class YtDlp(Downloader):
     homepage = "https://github.com/yt-dlp/yt-dlp"
     description = "Video and audio from YouTube and ~1800 other sites."
     can_list = True
-    details_chunk = 10  # videos (a few seconds each) a lookup extracts at once
-    details_at_once = 4  # (each video's extraction mostly waits on its site: until 3.0.1, 2)
+    lookup_videos = True  # a lookup's videos (a few seconds each): as Settings has them
+    details_at_once = None  # as many as its profile's lookups (each video mostly waits on its site)
     permanent_errors = re.compile(
         r"Unsupported URL|not a valid URL|video unavailable|video is (?:private|unavailable)"
         r"|private video|has been removed|members[- ]only|copyright|terminated"

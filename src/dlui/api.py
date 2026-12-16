@@ -95,7 +95,8 @@ router = APIRouter(prefix="/api", route_class=_Route)
 MAX_URLS = 500
 RANDOM = "random"  # the browser choice that picks one for each link
 MAX_URL_LENGTH = 4000
-AtOnce = Annotated[int, Field(ge=1, le=32)]  # downloads at once
+AtOnce = Annotated[int, Field(ge=1, le=32)]  # downloads at once (and lookups)
+LookupVideos = Annotated[int, Field(ge=1, le=100)]  # videos a yt-dlp lookup extracts in a run
 # A listed file's index: as SQLite can hold it (a bigger one would fail there: a 500)
 Index = Annotated[int, Field(ge=0, lt=2**31)]
 IndexParam = Annotated[int, PathParam(ge=0, lt=2**31)]
@@ -215,6 +216,10 @@ class SettingsIn(BaseModel):
     max_active: AtOnce | None = None  # downloads at once
     # And per proxy profile, e.g. {"direct": 1}; null: as many as overall.
     profile_max_active: dict[str, AtOnce | None] | None = None
+    # Per proxy profile: lookups of sizes at once, and the videos a yt-dlp lookup extracts in a
+    # run, e.g. {"direct": 8}; null: as by default (4, 10)
+    profile_lookups: dict[str, AtOnce | None] | None = None
+    profile_lookup_videos: dict[str, LookupVideos | None] | None = None
     auto: AutoIn | None = None
     previews: PreviewsIn | None = None
 
@@ -309,10 +314,20 @@ def check_cookies(svc: Services, name: str | None) -> str | None:
     return name or None
 
 
+def limits(svc: Services, profile_id: str) -> dict[str, Any]:
+    """A profile's limits: downloads at once (where limited), lookups of sizes at once, and
+    the videos a yt-dlp lookup extracts in a run."""
+    manager = svc.manager
+    return {
+        "max_active": manager.profile_max_active.get(profile_id),
+        "lookups": manager.lookups_of(profile_id),
+        "lookup_videos": manager.lookup_videos_of(profile_id),
+    }
+
+
 async def proxies_payload(svc: Services) -> dict[str, Any]:
-    at_once = svc.manager.profile_max_active  # downloads at once, where limited
     profiles = [
-        {**profile, "max_active": at_once.get(profile["id"])}
+        {**profile, **limits(svc, profile["id"])}
         for profile in [DIRECT, *(p.public() for p in await svc.store.list_proxies())]
     ]
     default = await default_proxy_id(svc)
@@ -906,7 +921,7 @@ async def save_proxy(svc: Services, body: ProxyIn, saved: ProxyProfile | None = 
     if body.make_default:
         await svc.store.set_setting("default_proxy", profile.id)
     await publish_proxies(svc)
-    return {**profile.public(), "max_active": svc.manager.profile_max_active.get(profile.id)}
+    return {**profile.public(), **limits(svc, profile.id)}
 
 
 @router.get("/proxies")
@@ -935,6 +950,7 @@ async def delete_proxy(proxy_id: str, svc: Svc) -> None:
         raise HTTPException(409, f"{jobs} this profile: cancel or remove {them} first")
     await svc.store.delete_proxy(proxy_id)
     await svc.manager.set_profile_max_active({proxy_id: None})
+    await svc.manager.set_profile_lookups({proxy_id: None}, {proxy_id: None})
     await svc.manager.clear_quota(proxy_id)
     svc.manager.forget_cache(profile)
     await publish_proxies(svc)
@@ -985,7 +1001,12 @@ async def update_settings(body: SettingsIn, svc: Svc) -> dict[str, Any]:
         for proxy_id in body.profile_max_active:
             await resolve_proxy_id(svc, proxy_id)  # an unknown profile: 422
         await manager.set_profile_max_active(body.profile_max_active)
-    if body.default_proxy is not None or body.profile_max_active:
+    lookups, videos = body.profile_lookups or {}, body.profile_lookup_videos or {}
+    if lookups or videos:
+        for proxy_id in {*lookups, *videos}:
+            await resolve_proxy_id(svc, proxy_id)
+        await manager.set_profile_lookups(lookups, videos)
+    if body.default_proxy is not None or body.profile_max_active or lookups or videos:
         await publish_proxies(svc)
     if body.auto is not None:
         await set_auto(svc, body.auto)
@@ -994,6 +1015,8 @@ async def update_settings(body: SettingsIn, svc: Svc) -> dict[str, Any]:
         "speed_limit": manager.speed_limit,
         "max_active": manager.max_active,
         "profile_max_active": manager.profile_max_active,
+        "profile_lookups": manager.profile_lookups,  # (where set)
+        "profile_lookup_videos": manager.profile_lookup_videos,
         "auto": svc.registry.preference.public(),
         "previews": previews.chosen.public(),
         "restarting": restarting,  # running downloads starting over to take the new limit

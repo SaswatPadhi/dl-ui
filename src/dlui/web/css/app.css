@@ -473,15 +473,25 @@ dialog.viewer::backdrop { background: #000; }
 /* Settings' lists: rows padded .5rem all round, like the form under the profiles. */
 #settings-modal .list-group { --bs-list-group-item-padding-x: .5rem; }
 /* A proxy profile: its star (all in a column), badge and the same tools in every row (so that they
-   line up) on one line, centered on each other, on a phone too; then its URL and a test's result
-   under the badge. A badge too long for what's left is cut short (the edit form has its name). */
-.proxy-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "star name tools" ". url url" ". quota quota" ". test test"; align-items: center; column-gap: .5rem; }
+   line up) on one line, centered on each other, on a phone too; then its URL, its limits and a test's
+   result under the badge. A badge too long for what's left is cut short (the edit form has its name).
+   Wider, its limits are a pane of their own beside the rest, past a line, and a test's result goes
+   under both. */
+.proxy-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "star name tools" ". url url" ". quota quota" ". limits limits" ". test test"; align-items: center; column-gap: .5rem; }
+.proxy-row .limits { grid-area: limits; display: grid; grid-template-columns: repeat(5, auto); justify-content: start; align-items: center; gap: .1rem .45rem; margin-top: .4rem; }
+.proxy-row .limits .head { font-size: .72rem; color: var(--bs-secondary-color); white-space: nowrap; }
+.proxy-row .limits .op { color: var(--bs-secondary-color); text-align: center; }
+.proxy-row .limits .btn { min-width: 4.6rem; padding: .05rem .4rem; font-size: .8rem; text-align: start; }
+@media (min-width: 576px) {
+  .proxy-row { grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-areas: "star name tools limits" ". url url limits" ". quota quota limits" ". test test test"; }
+  .proxy-row .limits { margin: 0 0 0 .75rem; padding-left: .9rem; border-left: 1px solid var(--bs-border-color); }
+}
 .proxy-row .mega-quota { grid-area: quota; font-size: .78rem; }
 .proxy-row .mega-quota .btn { font-size: .75rem; line-height: 1; vertical-align: baseline; color: inherit; }
 .proxy-row .mega-quota .spinner-border { --bs-spinner-width: .75rem; --bs-spinner-height: .75rem; --bs-spinner-border-width: .12em; }
 .proxy-row .name { grid-area: name; display: flex; align-items: center; min-width: 0; }
 .proxy-row .name .badge { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.proxy-row .tools { grid-area: tools; display: grid; grid-template-columns: 4.75rem repeat(3, 2.1rem); gap: .3rem; }
+.proxy-row .tools { grid-area: tools; display: grid; grid-template-columns: repeat(3, 2.1rem); gap: .3rem; }
 .proxy-row .tools .btn { width: 100%; }
 .proxy-row .url { grid-area: url; font-size: .78rem; overflow-wrap: anywhere; }
 .proxy-row .proxy-test { grid-area: test; }

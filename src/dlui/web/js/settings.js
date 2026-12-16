@@ -3,7 +3,7 @@
 // its top: limits.js. The server log and running tasks are the navbar's: serverlog.js, tasks.js.)
 
 import { ask } from "./ask.js";
-import { atOnce, on, proxyBadge, state } from "./state.js";
+import { atOnce, LOOKUP_VIDEOS, on, proxyBadge, state } from "./state.js";
 import { $, api, clock, copyText, esc, toast } from "./util.js";
 
 const settingsEl = $("#settings-modal");
@@ -70,9 +70,11 @@ let quotaShown = ""; // the profiles' MEGA quotas as drawn
 let quotaEnds = null; // (a timer: drawn again as the first ends)
 
 /** Each profile: a star, the default's filled (tap another to make it the default), its badge, then
- * the same tools in every row: downloads at once, test, edit, delete. Under it, its URL; and while
- * MEGA's transfer quota is used up on it, until when, which ↻ asks MEGA again (through it): until
- * when now, or gone, its MEGA downloads and previews, which waited for it, going on. */
+ * the same tools in every row: test, edit, delete. Under it, its URL; and while MEGA's transfer quota
+ * is used up on it, until when, which ↻ asks MEGA again (through it): until when now, or gone, its
+ * MEGA downloads and previews, which waited for it, going on. Beside them (under them, on a phone),
+ * its limits, each named over its menu, to read as "2 downloads + 4 lookups × 10 per yt-dlp job":
+ * downloads at once, lookups of sizes at once, and the videos a yt-dlp lookup extracts in a run. */
 function renderProxies() {
   const held = Object.fromEntries(Object.entries(state.queue.mega_quota || {})
     .filter(([, until]) => new Date(until) > Date.now()));
@@ -90,12 +92,18 @@ function renderProxies() {
         aria-pressed="${star}"><i class="bi bi-star${star ? "-fill" : ""}"></i></button>
       <div class="name">${proxyBadge(p)}</div>
       <div class="tools">
-        <div class="dropdown">${atOnce(p.max_active, `Downloads at once via ${p.name}`, true)}</div>
         ${tool("test", "activity", "Test: exit IP and location")}
         ${p.id === "direct" ? "" : tool("edit", "pencil", "Edit") + tool("delete", "trash3", "Delete", "danger")}
       </div>
       <div class="url text-body-secondary">${p.id === "direct" ? "No proxy" : `<span class="font-monospace">${breakable(p.url)}</span>`}</div>
-      ${quota}<div class="proxy-test" data-result>${tested.get(p.id) || ""}</div>
+      ${quota}<div class="limits">
+        <span class="head">Downloads</span><span></span><span class="head">Lookups</span><span></span><span class="head">Per yt-dlp job</span>
+        <div class="dropdown" data-limit="downloads">${atOnce(p.max_active, `Downloads at once via ${p.name}`, true)}</div>
+        <span class="op" aria-hidden="true">+</span>
+        <div class="dropdown" data-limit="lookups">${atOnce(p.lookups, `Lookups of sizes at once via ${p.name}`, false, { icon: "search" })}</div>
+        <span class="op" aria-hidden="true">×</span>
+        <div class="dropdown" data-limit="videos">${atOnce(p.lookup_videos, `Videos a yt-dlp lookup via ${p.name} extracts in a run`, false, { icon: "film", counts: LOOKUP_VIDEOS })}</div>
+      </div><div class="proxy-test" data-result>${tested.get(p.id) || ""}</div>
     </div>`;
   }).join("");
   refocus();
@@ -150,13 +158,15 @@ async function saveSettings(body) {
 
 $("#proxy-list").addEventListener("click", async (ev) => {
   const row = ev.target.closest("[data-id]");
-  const choice = ev.target.closest("[data-count]"); // downloads at once
+  const choice = ev.target.closest("[data-count]"); // a limit: downloads at once, say
   const btn = ev.target.closest("[data-act]");
   if (!row || !(choice || btn)) return;
   const id = row.dataset.id;
   const profile = state.proxies.profiles.find((p) => p.id === id);
   if (choice) {
-    await saveSettings({ profile_max_active: { [id]: Number(choice.dataset.count) || null } });
+    const key = { downloads: "profile_max_active", lookups: "profile_lookups", videos: "profile_lookup_videos" };
+    const limit = choice.closest("[data-limit]").dataset.limit;
+    await saveSettings({ [key[limit]]: { [id]: Number(choice.dataset.count) || null } });
   } else if (btn.dataset.act === "default") {
     if (id !== state.proxies.default) await saveSettings({ default_proxy: id });
   } else if (btn.dataset.act === "test") {

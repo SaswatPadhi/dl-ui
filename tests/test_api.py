@@ -2328,6 +2328,47 @@ def test_downloads_at_once(client):
     assert client.app.state.services.manager.profile_max_active == {}
 
 
+def test_each_profile_has_its_own_lookups(client, monkeypatch):
+    """Through each profile, lookups of sizes at once (4) and the videos a yt-dlp lookup
+    extracts in a run (10), as Settings has them: a yt-dlp lookup's parts are as many videos, as
+    many at once as its profile has (changed, at once); deleting the profile forgets them."""
+    manager = client.app.state.services.manager
+    client.post("/api/proxies", json={"name": "A", "url": "http://p.lan:3128"})
+
+    def limits() -> list[tuple[int, int]]:
+        profiles = client.get("/api/proxies").json()["profiles"]
+        return [(p["lookups"], p["lookup_videos"]) for p in profiles]
+
+    assert limits() == [(4, 10), (4, 10)]
+    for bad in ({"a": 0}, {"a": 33}, {"b": 2}):
+        assert client.put("/api/settings", json={"profile_lookups": bad}).status_code == 422
+    assert (
+        client.put("/api/settings", json={"profile_lookup_videos": {"a": 101}}).status_code == 422
+    )
+    body = {"profile_lookups": {"direct": 1}, "profile_lookup_videos": {"direct": 2}}
+    res = client.put("/api/settings", json=body).json()
+    assert (res["profile_lookups"], res["profile_lookup_videos"]) == ({"direct": 1}, {"direct": 2})
+    assert limits() == [(1, 2), (4, 10)]
+
+    # A lookup whose parts are videos (yt-dlp's), through Direct: runs of 2, one at a time
+    monkeypatch.setattr(Dummy, "lookup_videos", True)
+    monkeypatch.setattr(Dummy, "details_at_once", None)
+    options = {"files": "a,b,c,d,e", "look_up": True, "look_delay": "0.05"}
+    body = {"url": "https://a.b/l", "tool": "dummy", "paused": True, "options": options}
+    job_id = wait_listed(client, client.post("/api/jobs", json=body).json()[0]["id"])["id"]
+    assert client.get(f"/api/jobs/{job_id}/log").text.count("=== looking up sizes") == 3
+    assert manager._lookup_turns("direct").limit == 1
+    client.put("/api/settings", json={"profile_lookups": {"direct": 3}})
+    assert manager._lookup_turns("direct").limit == 3
+
+    # null: as by default; a profile deleted, its own forgotten
+    body = {"profile_lookups": {"direct": None}, "profile_lookup_videos": {"a": 50}}
+    client.put("/api/settings", json=body)
+    assert (manager.profile_lookups, manager.profile_lookup_videos) == ({}, {"direct": 2, "a": 50})
+    assert client.delete("/api/proxies/a").status_code == 204
+    assert manager.profile_lookup_videos == {"direct": 2}
+
+
 def wait_until(condition, timeout: float = 10) -> None:
     deadline = time.monotonic() + timeout
     while not condition():
@@ -2398,6 +2439,8 @@ def test_proxy_profiles_crud(client):
         "color": "blue",  # the first color not in use
         "icon": "shield-lock",
         "max_active": None,
+        "lookups": 4,  # (as by default)
+        "lookup_videos": 10,
     }
     assert "secret" not in client.get("/api/proxies").text
     second = {"name": "VPS", "url": "http://p.lan:3128", "icon": "cloud"}
@@ -2521,6 +2564,8 @@ def test_settings_default_proxy(client):
         "speed_limit": None,
         "max_active": 2,
         "profile_max_active": {},
+        "profile_lookups": {},
+        "profile_lookup_videos": {},
         "auto": {"prefer": "gallerydl", "except": list(EXCEPTIONS)},
         "previews": previews.Choice().public(),
         "restarting": 0,  # (no new speed limit)

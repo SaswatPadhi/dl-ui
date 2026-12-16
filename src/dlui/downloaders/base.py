@@ -202,8 +202,11 @@ class Downloader:
     quota = False
     # Files a lookup (details_command) gets at once: other jobs' take turns between them.
     details_chunk = 50
-    # Such parts of a job's files looked up at the same time (as there are turns to spare)
-    details_at_once = 2
+    # Whether those are videos, as many as Settings has for the job's profile (yt-dlp's)
+    lookup_videos = False
+    # Such parts of a job's files looked up at the same time (as there are turns to spare);
+    # None: as many as its profile's lookups at once
+    details_at_once: int | None = 2
     version_args: tuple[str, ...] = ("--version",)  # what makes it print its version
 
     def validate(self, raw: dict[str, Any] | None) -> dict[str, Any]:

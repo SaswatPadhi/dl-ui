@@ -37,17 +37,21 @@ export const profile = (id) =>
 export const proxyBadge = (p) =>
   `<span class="badge proxy proxy-${esc(p.color)}" title="Proxy profile"><i class="bi bi-${esc(p.icon)}"></i> ${esc(p.name)}</span>`;
 
-// How many downloads may run at once: one by one up to 10, then in bigger steps up to the most (32).
+// How many downloads (or lookups) may run at once: one by one up to 10, then in bigger steps up to the
+// most (32).
 const AT_ONCE = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 16, 20, 24, 32];
+// How many videos a yt-dlp lookup extracts in a run
+export const LOOKUP_VIDEOS = [1, 2, 5, 10, 20, 50, 100];
 
-/** How many downloads run at once ("Any": as many as overall): a button with the count, and a
- * menu of counts under `header`. Choices are buttons with `data-count`. */
-export function atOnce(value, header, any = false) {
-  const counts = [...new Set([...AT_ONCE, value || 1])].sort((a, b) => a - b);
+/** How many downloads run at once ("Any": as many as overall), or such a count (``icon``, ``counts``):
+ * a button with the count, and a menu of counts under `header`. Choices are buttons with
+ * `data-count`. */
+export function atOnce(value, header, any = false, { icon = "arrow-down-circle", counts: some = AT_ONCE } = {}) {
+  const counts = [...new Set([...some, value || 1])].sort((a, b) => a - b);
   const item = (n, text) => `<li><button type="button" class="dropdown-item${n === (value ?? "") ? " active" : ""}"
     data-count="${n}">${text}</button></li>`;
   return `<button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle" data-bs-toggle="dropdown"
-      aria-expanded="false" title="${esc(header)}"><i class="bi bi-arrow-down-circle"></i> <span class="count">${value ?? "Any"}</span></button>
+      aria-expanded="false" title="${esc(header)}"><i class="bi bi-${icon}"></i> <span class="count">${value ?? "Any"}</span></button>
     <ul class="dropdown-menu dropdown-menu-end at-once-menu">
       <li><h6 class="dropdown-header">${esc(header)}</h6></li>${any ? item("", "Any") : ""}${counts.map((n) => item(n, n)).join("")}
     </ul>`;

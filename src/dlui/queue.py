@@ -66,7 +66,10 @@ RETRY_FILES = "retry_files"
 # files that failed, are tried again then, not after RETRY_DELAYS, and as often as it comes (the
 # run isn't a failed try)
 WAIT_UNTIL = "wait_until"
-MAX_LISTINGS = 4  # file listings that run at the same time, and as many lookups of sizes
+MAX_LISTINGS = 4  # file listings that run at the same time
+# Through each proxy profile, unless Settings says otherwise: lookups of sizes that run at the same
+# time (every download's, as they take turns), and the videos a yt-dlp lookup extracts in a run
+LOOKUPS, LOOKUP_VIDEOS = 4, 10
 REFRESHES = 2  # jobs whose files are listed again in the background at the same time
 REFRESH_CHECK = 60.0  # seconds between looks for jobs whose files are due to be listed again
 LOOKUP_SAVE_INTERVAL = 2.0  # seconds between saves of the sizes found
@@ -492,6 +495,8 @@ class JobManager:
         self.anonymous_volumes: list[str] = []  # where Docker made them: /downloads, say
         self.max_active = MAX_ACTIVE  # downloads at once
         self.profile_max_active: dict[str, int] = {}  # and per proxy profile, where set
+        self.profile_lookups: dict[str, int] = {}  # lookups at once per profile, where set
+        self.profile_lookup_videos: dict[str, int] = {}  # a yt-dlp lookup's videos, where set
         self.speed_limit: int | None = None  # bytes/s for downloads without a limit of their own
         # By profile (Direct too): until when MEGA's transfer quota is used up where its requests
         # come from (its address): its MEGA downloads and clips wait (listings and pictures don't
@@ -515,7 +520,7 @@ class JobManager:
         # What the file picker waits for and running jobs' first, then the others', then
         # files listed again in the background (_rank).
         self._listing_slots = _Turns(MAX_LISTINGS)
-        self._lookup_slots = _Turns(MAX_LISTINGS)
+        self._lookup_slots: dict[str, _Turns] = {}  # each profile's (lookups_of)
         # Each download's pictures and clips, as many at once as Settings says (previews.chosen):
         # those the file picker asks for first (the clips of the file it asked for last first),
         # then those prefetched (by job id and kind: PICTURES, CLIPS).
@@ -567,6 +572,10 @@ class JobManager:
         self.max_active = int(await self.store.get_setting("max_active") or MAX_ACTIVE)
         self.profile_max_active = json.loads(
             await self.store.get_setting("profile_max_active") or "{}"
+        )
+        self.profile_lookups = json.loads(await self.store.get_setting("profile_lookups") or "{}")
+        self.profile_lookup_videos = json.loads(
+            await self.store.get_setting("profile_lookup_videos") or "{}"
         )
         self.speed_limit = kept_rate(await self.store.get_setting("speed_limit"))
         with contextlib.suppress(ValueError, TypeError):
@@ -734,6 +743,41 @@ class JobManager:
         self.profile_max_active = {key: count for key, count in merged.items() if count}
         await self.store.set_setting("profile_max_active", json.dumps(self.profile_max_active))
         self._wakeup.set()
+
+    def lookups_of(self, profile_id: str) -> int:
+        """How many lookups of sizes run at once through a profile."""
+        return self.profile_lookups.get(profile_id, LOOKUPS)
+
+    def lookup_videos_of(self, profile_id: str) -> int:
+        """How many videos a yt-dlp lookup through a profile extracts in a run."""
+        return self.profile_lookup_videos.get(profile_id, LOOKUP_VIDEOS)
+
+    def _lookup_turns(self, profile_id: str) -> _Turns:
+        """A profile's turns for lookups of sizes: as many at once as it has."""
+        if not (turns := self._lookup_slots.get(profile_id)):
+            turns = self._lookup_slots[profile_id] = _Turns(self.lookups_of(profile_id))
+        return turns
+
+    async def set_profile_lookups(
+        self, lookups: dict[str, int | None], videos: dict[str, int | None]
+    ) -> None:
+        """Set how many lookups of sizes run at once through proxy profiles, and how many
+        videos a yt-dlp lookup through them extracts in a run; None: as by default. Lookups
+        waiting go now, if that's more (those under way end as they would); a lookup's parts
+        not split yet are as many videos."""
+        for name, kept, given in (
+            ("profile_lookups", self.profile_lookups, lookups),
+            ("profile_lookup_videos", self.profile_lookup_videos, videos),
+        ):
+            if not given:
+                continue
+            merged = {**kept, **given}
+            kept.clear()
+            kept.update({key: count for key, count in merged.items() if count})
+            await self.store.set_setting(name, json.dumps(kept))
+        for profile_id in lookups:
+            if turns := self._lookup_slots.get(profile_id):
+                turns.resize(self.lookups_of(profile_id))
 
     def _limit(self, job: Job) -> int | None:
         """The speed limit a job's tool keeps: the job's own, else the overall one."""
@@ -2736,8 +2780,9 @@ class JobManager:
         """Find the sizes (and such) that the listing lacked (of ``only`` these files, if given;
         of those the ``feed`` gives, as they're found, if given), new files' first, a part of the
         files at a time (``details_chunk``), each part waiting its turn (``rank``), so that other
-        jobs' parts go between them; ``details_at_once`` parts at once, if there are turns to
-        spare. Save them as they come."""
+        jobs' parts go between them, its profile's turns (``lookups_of``); ``details_at_once``
+        parts at once (else as many as there are turns), if there are turns to spare. Save them
+        as they come."""
         found: dict[int, dict[str, Any]] = {}
         sized, began, saved = 0, time.monotonic(), time.monotonic()
 
@@ -2817,7 +2862,9 @@ class JobManager:
             items.sort(key=lambda i: not i.new)  # (listed again: the rest after the new ones)
             self._looking_up.add(job_id)
             self.bus.publish("job", self.job_api(job))
-            size = max(1, downloader.details_chunk)
+            # (yt-dlp's: as many videos as its profile has)
+            chunk = self.lookup_videos_of(job.proxy_id) if downloader.lookup_videos else None
+            size = max(1, chunk or downloader.details_chunk)
             # Each part: which of the files it has ("11-20"), them, how often they were asked
             # about, and when they may be (again)
             parts = deque(
@@ -2861,7 +2908,7 @@ class JobManager:
                     if (wait := max(calm, parts[0][3]) - time.monotonic()) > 0:
                         await asyncio.sleep(wait)  # (its server didn't answer: let it be)
                         continue
-                    async with self._lookup_slots(rank):
+                    async with self._lookup_turns(job.proxy_id)(rank):
                         if not parts:
                             continue
                         span, files, asked, _ = parts.popleft()
@@ -2910,7 +2957,7 @@ class JobManager:
                     log.info("job %s: looking up the sizes of its files as they're found", job_id)
                 else:
                     log.info("job %s: looking up the sizes of %d files", job_id, len(items))
-                at_once = downloader.details_at_once
+                at_once = downloader.details_at_once or self.lookups_of(job.proxy_id)
                 workers = [
                     asyncio.create_task(turns())
                     for _ in range(at_once if feed else min(len(parts), at_once))
