@@ -30,11 +30,15 @@ class EventBus:
         self.publish(CLOSED, {})
 
     def publish(self, event: str, data: Any) -> None:
+        """To every subscriber; nothing more once closed, but CLOSED (it's their last)."""
+        if self.closed and event != CLOSED:
+            return
         for queue in list(self._subscribers):
             try:
                 queue.put_nowait((event, data))
             except asyncio.QueueFull:
-                # A stalled client: drop its backlog and tell it to reload state.
+                # A stalled client: drop its backlog and tell it to reload state (or, closing,
+                # that it's over: else it would wait on, and the server with it).
                 while not queue.empty():
                     queue.get_nowait()
-                queue.put_nowait(("resync", {}))
+                queue.put_nowait((CLOSED, {}) if event == CLOSED else ("resync", {}))

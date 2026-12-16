@@ -3189,3 +3189,20 @@ def test_ytdlp_titles_from_names_with_ids_cut_to_40_bytes():
     it, however many bytes its characters are."""
     assert ytdlp._title_of("あ" * 20, f"/d/YouTube/U/My Video [{'あ' * 13}].mp4") == "My Video"
     assert ytdlp._title_of("abc", "/d/YouTube/U/T [abc].mp4") == "T"
+
+
+def test_closing_reaches_every_subscriber_however_far_behind():
+    """A stream that fell behind still gets CLOSED (it was told to reload instead, and waited
+    on, the server with it, till its timeout); nothing comes after it."""
+    from dlui.events import CLOSED, EventBus
+
+    bus = EventBus(queue_size=2)
+    events = bus.subscribe()
+    for n in range(3):
+        bus.publish("job", n)
+    assert [events.get_nowait() for _ in range(events.qsize())] == [("resync", {})]
+    bus.publish("job", 4)
+    bus.publish("job", 5)  # (full again)
+    bus.close()
+    bus.publish("job", 6)
+    assert [events.get_nowait() for _ in range(events.qsize())] == [(CLOSED, {})]

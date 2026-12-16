@@ -19,7 +19,7 @@ import stat
 import time
 from collections import Counter, deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -67,6 +67,7 @@ RETRY_FILES = "retry_files"
 # run isn't a failed try)
 WAIT_UNTIL = "wait_until"
 MAX_LISTINGS = 4  # file listings that run at the same time
+SETTLING = 10  # seconds what's asked of a job waits for its run's end to be saved (_settled)
 # Through each proxy profile, unless Settings says otherwise: lookups of sizes that run at the same
 # time (every download's, as they take turns), and the videos a yt-dlp lookup extracts in a run
 LOOKUPS, LOOKUP_VIDEOS = 4, 10
@@ -262,6 +263,10 @@ class _Active:
     slow_tried: set[tuple[str, ...]] = field(default_factory=set)
     slow_out: set[tuple[str, ...]] = field(default_factory=set)
     can_skip: bool = False  # its run leaves a file out, run again: listed files, or a tool's
+    # Its run over, how it ended being saved (it stays among those running till it is): what's
+    # asked of it meanwhile waits for that (``_settled``)
+    finishing: bool = False
+    settled: asyncio.Event = field(default_factory=asyncio.Event)
 
 
 # A side command's lines for the job's log, as _job_log keeps them: what it is, when it began,
@@ -921,6 +926,19 @@ class JobManager:
             for j in await self.store.list_jobs()
         ]
 
+    async def _settled(self, job_id: str) -> None:
+        """Wait for a job whose run is ending to be saved as it ended: what's asked of it
+        meanwhile (a cancel, a pause, its removal) is done as it would be just after, never
+        as if it were in between (a removed job's card came back; a cancel was turned down,
+        as it wasn't running anymore, nor saved as anything else). A 409 if that takes long
+        (a full disk, say)."""
+        active = self.active.get(job_id)
+        if active and active.finishing:
+            try:
+                await asyncio.wait_for(active.settled.wait(), SETTLING)
+            except TimeoutError:
+                raise JobError("This download is ending: try again in a moment") from None
+
     async def get_job(self, job_id: str) -> Job:
         if job_id in self.active:
             return self.active[job_id].job
@@ -1014,10 +1032,11 @@ class JobManager:
         """Hold a job until it is resumed, listing its files (``quiet``, from the running tasks:
         not, so that nothing more goes through its profile): a running job stops (keeping
         partial files), and a finished one re-opens, to download more of its files."""
-        if active := self.active.get(job_id):
+        if (active := self.active.get(job_id)) and not active.finishing:
             active.paused, active.quiet = True, quiet
             active.cancel.set()  # _run() marks the job paused once the tool has stopped
             return active.job
+        await self._settled(job_id)
         job = await self.get_job(job_id)
         if job.status in FINISHED:
             await self._check_unfinished(job)
@@ -1028,6 +1047,7 @@ class JobManager:
         return job
 
     async def resume_job(self, job_id: str) -> Job:
+        await self._settled(job_id)
         job = await self.get_job(job_id)
         if job.status != PAUSED:
             raise JobError("Only paused jobs can be resumed")
@@ -1389,6 +1409,7 @@ class JobManager:
         choice was made from, if given: others came meanwhile) are chosen if all of those are,
         as those found later will be. A running job carries on with the new choice, and a
         finished one re-opens, paused, if the choice has files it hasn't downloaded."""
+        await self._settled(job_id)
         job = await self.get_job(job_id)
         items = await self.store.list_items(job_id)
         if not (items and job.listing and job.listing["state"] in ("ready", "listing")):
@@ -1423,7 +1444,7 @@ class JobManager:
 
     async def download_now(self, job_id: str, idx: int) -> Job:
         """Download a listed file of a running job next, then the others as before."""
-        if not (active := self.active.get(job_id)):
+        if not (active := self.active.get(job_id)) or active.finishing:
             raise JobError("Only a running job can download a file now")
         item = await self.store.get_item(job_id, idx)
         if not item:
@@ -1461,10 +1482,11 @@ class JobManager:
         active.cancel.set()
 
     async def cancel(self, job_id: str) -> Job:
-        if active := self.active.get(job_id):
+        if (active := self.active.get(job_id)) and not active.finishing:
             active.user_cancelled = True
             active.cancel.set()
             return active.job
+        await self._settled(job_id)
         job = await self.get_job(job_id)
         if job.status not in (QUEUED, PAUSED):
             raise JobError("Only queued, paused or running jobs can be cancelled")
@@ -1480,30 +1502,37 @@ class JobManager:
         proxy_id: str | None = None,
         options: dict[str, Any] | None = None,
     ) -> Job:
+        await self._settled(job_id)
         job = await self.get_job(job_id)
         waiting = job.status == QUEUED and job.retry_at  # for an automatic retry: now instead
         if job.status not in FINISHED and not waiting:
             raise JobError("Only finished jobs, and ones waiting to be retried, can be retried")
         if tool == AUTO:
             tool = (await asyncio.to_thread(self.registry.resolve, job.url)).id
+        # What it's to be, checked before anything changes (its files, listed, would be gone):
+        # its tool's options, and that no other download has its link with that tool.
+        other = tool if tool and tool != job.tool else None
+        chosen = None
+        if other or options is not None:
+            chosen = self.registry.get(other or job.tool).validate(options)
+        if job.status in FINISHED or other:
+            await self._check_unfinished(replace(job, tool=other or job.tool))
         # Nothing more for it through its old profile, or with its old tool; its pictures and
         # clips under way finish, unless they go through a profile it no longer has.
         self._stop_listing(job.id, clips=bool(proxy_id) and proxy_id != job.proxy_id)
         self._stop_naming(job.id)
         if job.listing and job.listing["state"] != "ready":
             job.listing = None  # listed again when it's paused, or its files are asked for
-        if tool and tool != job.tool:
-            job.tool, job.options = tool, self.registry.get(tool).validate(options)
+        if other:
+            job.tool, job.options = other, chosen
             job.listing = None  # listings are specific to the tool
             await self.store.save_items(job.id, [])
-        elif options is not None:
-            job.options = self.registry.get(job.tool).validate(options)
+        elif chosen is not None:
+            job.options = chosen
         if job.listing and self._one_file(job):  # its file as saved: listed once saved anew
             job.listing = None
             await self.store.save_items(job.id, [])
         job.proxy_id = proxy_id or job.proxy_id
-        if job.status in FINISHED:
-            await self._check_unfinished(job)
         forget_gone(self.settings.jobs_dir / job.id)  # tried again, by hand
         forget_failed(self.settings.jobs_dir / job.id)  # (each, from its first try on)
         await self.store.clear_gone(job.id)
@@ -1544,6 +1573,7 @@ class JobManager:
         shutil.rmtree(self.settings.config_dir / "cache" / "profiles" / cache_key(proxy), True)
 
     async def remove(self, job_id: str) -> None:
+        await self._settled(job_id)
         if job_id in self.active:
             raise JobError("Cancel the job before removing it")
         job = await self.get_job(job_id)
@@ -1899,57 +1929,63 @@ class JobManager:
         self.bus.publish("queue", self.queue_state())
         returncode, downloader, ctx = None, None, None
         try:
-            downloader, ctx = await self._context(job)
-            outcome, returncode = await self._download(job, active, downloader, ctx)
-        except UserError as exc:  # e.g. the tool isn't installed
-            outcome = Outcome(ok=False, error=str(exc), permanent=True)
-        except sqlite3.OperationalError as exc:  # e.g. a full disk: try again later
-            outcome = Outcome(ok=False, error=f"Couldn't save to the database: {exc}")
-        except Exception as exc:
-            log.exception("job %s crashed", job.id)
-            outcome = Outcome(ok=False, error=f"Internal error: {exc}", permanent=True)
+            try:
+                downloader, ctx = await self._context(job)
+                outcome, returncode = await self._download(job, active, downloader, ctx)
+            except UserError as exc:  # e.g. the tool isn't installed
+                outcome = Outcome(ok=False, error=str(exc), permanent=True)
+            except sqlite3.OperationalError as exc:  # e.g. a full disk: try again later
+                outcome = Outcome(ok=False, error=f"Couldn't save to the database: {exc}")
+            except Exception as exc:
+                log.exception("job %s crashed", job.id)
+                outcome = Outcome(ok=False, error=f"Internal error: {exc}", permanent=True)
+            # Its run is over: till how it ended is saved, it's still running, as far as anything
+            # asked of it goes (a cancel, a pause, its removal: they wait for it, _settled).
+            active.finishing = True
+            self._apply_state(job, active)
+            job.exit_code, job.error = returncode, None
+            if active.paused:
+                job.status = PAUSED
+                if not active.quiet:
+                    self._list(job)
+            elif active.user_cancelled or active.held or self._stopping:
+                # Jobs held by Pause All (or for storage) run again once the queue resumes, and
+                # jobs interrupted by a shutdown on the next start.
+                job.status = CANCELLED if active.user_cancelled else QUEUED
+                if job.status == QUEUED:
+                    job.attempts = max(job.attempts - 1, 0)  # not a failed try
+            elif outcome.ok or (
+                active.retrying
+                and downloader
+                and ctx
+                and await self._failed_again(job, active, downloader, ctx, outcome.error)
+            ):
+                job.status, job.progress = COMPLETED, 100.0
+                job.stats.pop("cursor", None)  # (its files that failed: tried from the start)
+                job.stats["saved"] = await asyncio.to_thread(
+                    _saved, job, self.settings.download_dir
+                )
+                if downloader and ctx:
+                    await self._retry_failed(job, downloader, ctx)
+            elif not outcome.permanent and (until := _waiting(job)):  # (its site said when)
+                job.status, job.error, job.retry_at = QUEUED, outcome.error, until
+                job.attempts = max(job.attempts - 1, 0)  # not a failed try
+            elif not outcome.permanent and job.attempts <= len(RETRY_DELAYS):
+                job.status, job.error = QUEUED, outcome.error
+                job.retry_at = now(RETRY_DELAYS[job.attempts - 1])
+            else:
+                job.status, job.error = FAILED, outcome.error
+            if returncode is None and job.error:  # (no run of its tool ended saying why: its
+                await asyncio.to_thread(self._log_ended, job.id, job.error)  # log does)
+            if downloader and downloader.quota and (until := job.stats.get(WAIT_UNTIL)):
+                await self.note_quota(job.proxy_id, until)  # (its profile's other MEGA jobs wait)
+            job.finished_at = None if job.status in (QUEUED, PAUSED) else now()
+            if job.status in FINISHED and job.id in self._looking_up:  # the rest: when shown
+                self._stop_listing(job.id, clips=False)
+            await self._save_firmly(job)
         finally:
             del self.active[job.id]
-
-        self._apply_state(job, active)
-        job.exit_code, job.error = returncode, None
-        if active.paused:
-            job.status = PAUSED
-            if not active.quiet:
-                self._list(job)
-        elif active.user_cancelled or active.held or self._stopping:
-            # Jobs held by Pause All (or for storage) run again once the queue resumes, and
-            # jobs interrupted by a shutdown on the next start.
-            job.status = CANCELLED if active.user_cancelled else QUEUED
-            if job.status == QUEUED:
-                job.attempts = max(job.attempts - 1, 0)  # not a failed try
-        elif outcome.ok or (
-            active.retrying
-            and downloader
-            and ctx
-            and await self._failed_again(job, active, downloader, ctx, outcome.error)
-        ):
-            job.status, job.progress = COMPLETED, 100.0
-            job.stats.pop("cursor", None)  # (its files that failed: tried from the start)
-            job.stats["saved"] = await asyncio.to_thread(_saved, job, self.settings.download_dir)
-            if downloader and ctx:
-                await self._retry_failed(job, downloader, ctx)
-        elif not outcome.permanent and (until := _waiting(job)):  # (its site said when)
-            job.status, job.error, job.retry_at = QUEUED, outcome.error, until
-            job.attempts = max(job.attempts - 1, 0)  # not a failed try
-        elif not outcome.permanent and job.attempts <= len(RETRY_DELAYS):
-            job.status, job.error = QUEUED, outcome.error
-            job.retry_at = now(RETRY_DELAYS[job.attempts - 1])
-        else:
-            job.status, job.error = FAILED, outcome.error
-        if returncode is None and job.error:  # (no run of its tool ended saying why: its log does)
-            await asyncio.to_thread(self._log_ended, job.id, job.error)
-        if downloader and downloader.quota and (until := job.stats.get(WAIT_UNTIL)):
-            await self.note_quota(job.proxy_id, until)  # (its profile's: its other MEGA jobs wait)
-        job.finished_at = None if job.status in (QUEUED, PAUSED) else now()
-        if job.status in FINISHED and job.id in self._looking_up:  # the rest: when they're shown
-            self._stop_listing(job.id, clips=False)
-        await self._save_firmly(job)
+            active.settled.set()
         self.bus.publish("queue", self.queue_state())
         self._wakeup.set()  # a slot is free, and a retry may be due sooner
 

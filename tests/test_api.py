@@ -13,6 +13,7 @@ import re
 import shutil
 import sqlite3
 import sys
+import threading
 import time
 from collections import Counter
 from collections.abc import Callable
@@ -2132,6 +2133,81 @@ def test_a_clip_that_couldnt_be_cut_just_now_isnt_taken_for_none(client, monkeyp
 async def _serving(self, media, ctx):
     """The relay's URL of a video: here, the video's own."""
     yield media.url
+
+
+def test_a_retry_with_another_tool_in_use_changes_nothing(client):
+    """Turned down (another download has its link with that tool) before anything changes: its
+    files, listed, stay, and its tool."""
+    body = {"url": "https://a.b/r", "tool": "dummy", "paused": True, "options": {"files": "a,b,c"}}
+    job = wait_listed(client, client.post("/api/jobs", json=body).json()[0]["id"])
+    client.post(f"/api/jobs/{job['id']}/resume")
+    assert wait_job(client, job["id"])["status"] == "completed"
+    assert len(client.get(f"/api/jobs/{job['id']}/items").json()) == 3
+    other = {"url": "https://a.b/r", "tool": "curl", "paused": True}
+    assert client.post("/api/jobs", json=other).status_code == 201
+    res = client.post(f"/api/jobs/{job['id']}/retry", json={"tool": "curl"})
+    assert res.status_code == 409
+    assert len(client.get(f"/api/jobs/{job['id']}/items").json()) == 3
+    assert client.get(f"/api/jobs/{job['id']}").json()["tool"] == "dummy"
+    res = client.post(f"/api/jobs/{job['id']}/retry", json={"options": {"delay": "x"}})
+    assert res.status_code == 422 and len(client.get(f"/api/jobs/{job['id']}/items").json()) == 3
+
+
+@pytest.fixture
+def ending(client, monkeypatch):
+    """A job's run held as it ends, till it's let go: its end being saved."""
+    entered, release = threading.Event(), threading.Event()
+    save = queue.JobManager._save_firmly
+
+    async def held(self, job):
+        if not entered.is_set():
+            entered.set()
+            await asyncio.to_thread(release.wait, 10)
+        return await save(self, job)
+
+    monkeypatch.setattr(queue.JobManager, "_save_firmly", held)
+    return entered, release
+
+
+def _meanwhile(call):
+    """``call`` in a thread of its own: its answer, once it's done."""
+    done: list = []
+    thread = threading.Thread(target=lambda: done.append(call()), daemon=True)
+    thread.start()
+    return thread, done
+
+
+def test_what_comes_as_a_run_ends_goes_by_how_it_ended(client, ending):
+    """A cancel waits for it to be saved: a retry to come, cancelled (it wasn't turned down, as
+    if it weren't running anymore). A removal waits too: its card never comes back."""
+    entered, release = ending
+    job = add(client, fail="HTTP Error 500: Internal Server Error")  # (tried again later)
+    assert entered.wait(15)
+    thread, done = _meanwhile(lambda: client.post(f"/api/jobs/{job['id']}/cancel"))
+    thread.join(0.5)
+    assert not done  # (waiting)
+    release.set()
+    thread.join(15)
+    assert done[0].status_code == 200 and done[0].json()["status"] == "cancelled"
+    assert client.get(f"/api/jobs/{job['id']}").json()["status"] == "cancelled"
+
+
+def test_a_job_removed_as_its_run_ends_stays_gone(client, ending, monkeypatch):
+    entered, release = ending
+    bus, events = client.app.state.services.bus, []
+    publish = bus.publish
+    monkeypatch.setattr(bus, "publish", lambda e, d: events.append((e, d)) or publish(e, d))
+    job = add(client, fail="HTTP Error 500: Internal Server Error")
+    assert entered.wait(15)
+    thread, done = _meanwhile(lambda: client.delete(f"/api/jobs/{job['id']}"))
+    thread.join(0.5)
+    assert not done
+    release.set()
+    thread.join(15)
+    assert done[0].status_code == 204
+    assert client.get(f"/api/jobs/{job['id']}").status_code == 404
+    about = [e for e, d in events if isinstance(d, dict) and d.get("id") == job["id"]]
+    assert about[-1] == "job_removed"
 
 
 def test_cancel_queued_and_running(client):

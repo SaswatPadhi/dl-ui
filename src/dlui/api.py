@@ -409,7 +409,7 @@ async def events(svc: Svc) -> AsyncIterable[ServerSentEvent]:
         yield ServerSentEvent(event="state", data=await state_payload(svc), retry=3000)
         while True:
             name, data = await queue.get()
-            if name == CLOSED:
+            if name == CLOSED or svc.bus.closed:
                 return
             if name == "resync":  # this client fell behind
                 name, data = "state", await state_payload(svc)

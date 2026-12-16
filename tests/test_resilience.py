@@ -292,7 +292,12 @@ def test_a_full_disk_delays_saving_a_finished_job(client, monkeypatch):
 
     monkeypatch.setattr(Store, "save_job", flaky)
     job = wait_job(client, add(client, "dummy")["id"], timeout=15)
+    for _ in range(100):  # (running till it's saved: tried again after 1, then 2 s)
+        if not client.get("/api/state").json()["queue"]["running"]:
+            break
+        time.sleep(0.1)
     assert job["status"] == "completed" and len(failures) == 2  # not left "running"
+    assert client.get(f"/api/jobs/{job['id']}").json()["status"] == "completed"
 
 
 def paused(client: TestClient) -> dict:
