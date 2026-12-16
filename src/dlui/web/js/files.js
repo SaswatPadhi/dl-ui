@@ -31,17 +31,22 @@ let placed = []; // the files' numbers, in the order they're drawn (those still 
 let ready = 0; // how many of them are drawn: the others come a part at a time (drawPart)
 let drawing = 0; // the drawing under way (its number): a new one stops the last one's parts
 // Files drawn at once: a gallery's thousands at once kept the page from answering for seconds
-const PART = 300;
+const PART = 240;
+// Files in blocks of as many shown (the hidden ones among them, as they come): the browser skips
+// each block out of view (lays out and paints none of it, nor watches its files as the list
+// scrolls), rather than each file: watching thousands of them took a phone's every frame. As many
+// as fill their rows, 1 to 6 to a row (in the grid, each block is a grid of its own).
+const BLOCK = 240;
 // Files in folders: a tool that names its files by their paths from the folder they all share
 // (MEGA's folders, a host's, a manga's chapters) has them drawn under a heading for each folder,
 // with a box for all of its files, their count and size; a heading folds its files away. Those at
 // the top come first, then each folder's, from its first file in the order chosen (as listed, the
-// biggest, the newest); within a folder, they're in that order.
+// biggest, the newest); within a folder, they're in that order. Each folder's blocks are in a box
+// of its own, after its heading (which stays in view while they scroll, within its box).
 let grouped = false; // (drawn under headings)
 let members = new Map(); // folder -> its files' numbers
 const folded = new Set(); // folders folded away (the job's)
-let heads = null; // folder -> its heading, found once for all until they're drawn anew
-let lastFolder = null; // the folder of the last file drawn (drawPart)
+let boxes = null; // folder -> its box, found once for all until they're drawn anew
 const folderOf = (it) => it.name.slice(0, Math.max(0, it.name.lastIndexOf("/")));
 const baseOf = (it) => it.name.slice(it.name.lastIndexOf("/") + 1);
 let view = storage.get("dlui.files.view", "list").replace("big", "grid"); // ("big": 1.5's first builds)
@@ -204,11 +209,10 @@ function append(added) {
 }
 
 /** In folders, the files found meanwhile: each after the last of its folder's (one at the top,
- * the first of those, before every folder), or at the end under its new folder's heading; those
- * drawn stay put. */
+ * the first of those, in a box before every folder's), or at the end in its new folder's box;
+ * those drawn stay put. */
 function insert(added) {
   const idle = ready === placed.length;
-  const drawnBefore = tileMap(), made = new Map(); // (those drawn before these, and these)
   for (const it of added) {
     const folder = folderOf(it);
     const mates = members.get(folder);
@@ -217,23 +221,9 @@ function insert(added) {
     if (mates) mates.push(it.idx);
     else members.set(folder, [it.idx]);
     if (at > ready || (at === ready && !idle)) continue; // (to be drawn in its part)
-    const html = draw(it);
-    shown.set(it.idx, html);
-    if (mates) {
-      const after = made.get(mates.at(-2)) ?? drawnBefore.get(mates.at(-2));
-      after.insertAdjacentHTML("afterend", html);
-      made.set(it.idx, after.nextElementSibling);
-    } else if (!folder) {
-      list.insertAdjacentHTML("afterbegin", html);
-      made.set(it.idx, list.firstElementChild);
-    } else {
-      list.insertAdjacentHTML("beforeend", folderHead(folder) + html);
-      made.set(it.idx, list.lastElementChild);
-      lastFolder = folder;
-    }
+    place(boxFor(folder, folder ? "end" : "start"), [it.idx]); // (after its folder's last)
     ready += 1;
   }
-  tiles = heads = null;
   filter(added.map((it) => it.idx));
 }
 
@@ -244,18 +234,142 @@ function drawPart(mine, count = PART, later = false) {
   if (mine !== drawing) return; // (drawn anew since)
   const part = placed.slice(ready, ready + count);
   ready += part.length;
-  list.insertAdjacentHTML("beforeend", part.map((idx) => {
-    const html = draw(items[idx]);
-    shown.set(idx, html);
-    const folder = grouped ? folderOf(items[idx]) : "";
-    const head = folder && folder !== lastFolder ? folderHead(folder) : "";
-    lastFolder = folder;
-    return head + html;
-  }).join(""));
-  tiles = heads = null;
+  for (let i = 0; i < part.length;) { // each folder's, in its box
+    const box = boxFor(grouped ? folderOf(items[part[i]]) : null, "end");
+    let j = i + 1;
+    while (j < part.length && (!grouped || folderOf(items[part[j]]) === box.dataset.folder)) j++;
+    place(box, part.slice(i, j));
+    i = j;
+  }
   if (later) filter(part);
   if (ready < placed.length) setTimeout(() => drawPart(mine, PART, true));
 }
+
+/** The box a folder's files go in (``null``: the list, not in folders), made if it isn't there:
+ * at the list's ``end``, or its start (those at the top). */
+function boxFor(folder, where) {
+  if (folder === null) return list;
+  const there = boxMap().get(folder);
+  if (there) return there;
+  list.insertAdjacentHTML(where === "end" ? "beforeend" : "afterbegin", folderBox(folder));
+  const box = where === "end" ? list.lastElementChild : list.firstElementChild;
+  boxes.set(folder, box);
+  return box;
+}
+
+/** Files numbered ``idxs`` drawn at the end of ``box`` (the list, or a folder's): in its last
+ * block while it has room for more shown, then in new ones; shown or hidden as they come. */
+function place(box, idxs) {
+  const query = nameQuery();
+  let block = box.lastElementChild?.classList.contains("files-block") ? box.lastElementChild : null;
+  let room = block ? BLOCK - countShown(block) : 0;
+  let made = []; // {html, hidden, awaiting} of those going in the block being filled
+  const flush = () => {
+    if (!made.length) return;
+    block.insertAdjacentHTML("beforeend", made.map((m) => m.html).join(""));
+    const els = [...block.children].slice(-made.length);
+    made.forEach((m, k) => {
+      if (!m.hidden) return;
+      els[k].classList.add("d-none");
+      els[k].classList.toggle("awaiting", m.awaiting); // its picture's fetched all the same
+    });
+    fit(block);
+    made = [];
+  };
+  for (const idx of idxs) {
+    const it = items[idx];
+    const [other, hidden] = hides(it, query);
+    if (!block || (!hidden && room === 0)) {
+      flush();
+      block = newBlock();
+      box.append(block);
+      room = BLOCK;
+    }
+    const html = draw(it);
+    shown.set(idx, html);
+    made.push({ html, hidden, awaiting: !other && !!it.thumb });
+    if (!hidden) room -= 1;
+  }
+  flush();
+  tiles = null;
+}
+
+/** A new block, empty. */
+function newBlock() {
+  const block = document.createElement("div");
+  block.className = "files-block";
+  return block;
+}
+
+/** How many of a block's files are shown. */
+function countShown(block) {
+  let n = 0;
+  for (const tile of block.children) n += !tile.classList.contains("d-none");
+  return n;
+}
+
+/** A block, as high as its rows of files shown, until it's been shown (then as it was); none
+ * while they're all hidden. */
+function fit(block) {
+  const n = countShown(block);
+  block.style.setProperty("--rows", view === "list" ? n : Math.ceil(n / cols));
+  block.classList.toggle("d-none", !n);
+}
+
+/** A box's blocks (the list's, or a folder's) from the first of ``changed`` on, as files in them
+ * were shown or hidden (``many``: more than a block's): as many shown in each again but the last,
+ * so that each fills its rows and is as high as it was (its height kept from when it was last
+ * shown, until it's shown again). A few: those at the ends of the blocks move over to the next or
+ * the last, as few as that takes (what's in view stays put); many: each block filled anew, in
+ * turn. */
+function rebalance(box, changed, many) {
+  const blocks = [...box.children].filter((el) => el.classList.contains("files-block"));
+  const from = blocks.findIndex((b) => changed.has(b));
+  if (from < 0) return;
+  if (many) {
+    const files = blocks.slice(from).flatMap((b) => [...b.children]);
+    let i = from, n = 0;
+    let block = blocks[i];
+    let part = [];
+    for (const tile of files) {
+      const on = !tile.classList.contains("d-none");
+      if (on && n === BLOCK) { // the next block's first
+        block.append(...part);
+        block = blocks[++i] ?? block.parentElement.insertBefore(newBlock(), block.nextSibling);
+        if (!blocks.includes(block)) blocks.splice(i, 0, block);
+        part = [];
+        n = 0;
+      }
+      part.push(tile);
+      n += on;
+    }
+    block.append(...part);
+  } else {
+    for (let i = from; i < blocks.length; i++) {
+      const block = blocks[i];
+      let n = countShown(block);
+      if (n > BLOCK) { // those past its BLOCK-th shown, to the next block's start
+        let k = 0, cut = block.firstElementChild;
+        for (; cut; cut = cut.nextElementSibling) if (!cut.classList.contains("d-none") && ++k > BLOCK) break;
+        const moving = [];
+        for (let t = cut; t; t = t.nextElementSibling) moving.push(t);
+        if (!blocks[i + 1]) blocks.push(block.parentElement.insertBefore(newBlock(), block.nextSibling));
+        blocks[i + 1].prepend(...moving);
+      }
+      for (let j = i + 1; j < blocks.length && n < BLOCK; j++) { // too few: the next ones' first
+        for (let t = blocks[j].firstElementChild; t && n < BLOCK; t = blocks[j].firstElementChild) {
+          block.append(t);
+          n += !t.classList.contains("d-none");
+        }
+      }
+    }
+  }
+  for (const b of blocks) {
+    if (!b.firstElementChild) b.remove(); // (emptied)
+    else fit(b);
+  }
+}
+
 
 /** Under the files, while more are being found: how many there are so far. */
 function more(listing) {
@@ -285,8 +399,9 @@ function render() {
   placed = sorted().map((it) => it.idx);
   shown = new Map();
   ready = 0;
-  lastFolder = null;
   list.replaceChildren();
+  tiles = null;
+  boxes = new Map();
   drawPart(++drawing, Math.max(PART, rows * (view === "list" ? 1 : cols)));
   showOrder();
   filter();
@@ -306,6 +421,7 @@ function update() {
     const tmp = document.createElement("template");
     tmp.innerHTML = html;
     const fresh = tmp.content.firstElementChild;
+    for (const cls of ["d-none", "awaiting"]) fresh.classList.toggle(cls, el.classList.contains(cls)); // (as it was, till filter says)
     const focused = el.contains(document.activeElement); // (its checkbox, chosen with a key: still)
     el.replaceWith(fresh);
     tiles.set(it.idx, fresh); // (in its place in the map's order too)
@@ -341,33 +457,54 @@ function tileMap() {
 
 function pending() {
   if (waiting) return waiting;
-  const all = [];
-  for (const tile of tileMap().values()) {
-    const img = tile.querySelector("img[data-src]");
-    const seen = img && !tile.classList.contains("d-none");
-    if (seen || (img && tile.classList.contains("awaiting"))) all.push({ img, tile, seen, at: all.length });
+  const all = [], seen = [], blocks = []; // blocks: those with pictures shown, from their first's (in seen)
+  for (const block of list.querySelectorAll(".files-block")) {
+    if (block.parentElement.classList.contains("folded")) continue; // (its folder's folded away: none)
+    for (const tile of block.children) {
+      const img = tile.querySelector("img[data-src]");
+      const shows = img && !tile.classList.contains("d-none");
+      if (!shows && !(img && tile.classList.contains("awaiting"))) continue;
+      const pic = { img, tile, seen: shows, at: all.length };
+      all.push(pic);
+      if (!shows) continue;
+      if (blocks.at(-1)?.block !== block) blocks.push({ block, from: seen.length });
+      seen.push(pic);
+    }
   }
-  waiting = { all, seen: all.filter((pic) => pic.seen) };
+  waiting = { all, seen, blocks };
   return waiting;
 }
 
 function pump() {
   if (clipping || loading >= LOADING || !list.offsetParent) return; // (then the pictures; none while shut)
   measure();
-  const { all, seen } = pending();
+  const { all, seen, blocks } = pending();
   const left = (pic) => pic.img.dataset.src && pic.img.isConnected; // (not under way, nor drawn anew)
-  // The first shown tile that reaches into view: the tiles go down the list in its order, so this
-  // asks where a dozen of them are, not every one above. They're laid out even while what's in
-  // them isn't (out of view: content-visibility), so asking lays out none of them.
+  // The first shown tile that reaches into view: the blocks, then the tiles in the one there, go
+  // down the list in its order, so this asks where a dozen of them are, not every one above.
+  // Blocks are laid out even while what's in them isn't (out of view: content-visibility), so
+  // asking where they are lays out none of them; and the tiles asked of are in the one in view.
   const top = body.getBoundingClientRect().top;
   let lo = 0;
-  let hi = seen.length;
+  let hi = blocks.length;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (seen[mid].tile.getBoundingClientRect().bottom >= top) hi = mid;
+    if (blocks[mid].block.getBoundingClientRect().bottom >= top) hi = mid;
     else lo = mid + 1;
   }
-  const first = lo < seen.length ? seen[lo].at : 0;
+  let at = seen.length;
+  if (lo < blocks.length) {
+    at = blocks[lo].from;
+    let end = lo + 1 < blocks.length ? blocks[lo + 1].from : seen.length;
+    if (blocks[lo].block.getBoundingClientRect().top < top) { // (above the top too: where in it)
+      while (at < end) {
+        const mid = (at + end) >> 1;
+        if (seen[mid].tile.getBoundingClientRect().bottom >= top) end = mid;
+        else at = mid + 1;
+      }
+    }
+  }
+  const first = at < seen.length ? seen[at].at : 0;
   const next = []; // from there on down (those awaiting their pictures too), then those shown above
   for (let i = first; i < all.length && next.length < LOADING - loading; i++) if (left(all[i])) next.push(all[i].img);
   for (let i = 0; i < first && next.length < LOADING - loading; i++) if (all[i].seen && left(all[i])) next.push(all[i].img);
@@ -736,21 +873,22 @@ function byFolder() {
   return Boolean(state.tools.find((t) => t.id === job()?.tool)?.folders);
 }
 
-/** A folder's heading: what folds it away, its box (for all of its files), its path, and its
- * files' count and size (showHeads fills those in). */
-function folderHead(folder) {
-  return `<div class="folder-head" data-folder="${esc(folder)}">
+/** A folder's box, for its blocks of files: after its heading (but the files at the top's, which
+ * have none), with what folds them away, a box for all of them, its path, and their count and size
+ * (showHeads fills those in). */
+function folderBox(folder) {
+  return `<div class="files-folder" data-folder="${esc(folder)}">${!folder ? "" : `<div class="folder-head">
     <button type="button" class="btn btn-sm fold"><i class="bi bi-chevron-down"></i></button>
     <input class="form-check-input" type="checkbox" aria-label="All of ${esc(folder)}">
     <span class="folder-name text-truncate" title="${esc(folder)}">${esc(folder.split("/").join(" / "))}</span>
     <span class="folder-meta text-body-secondary text-nowrap"></span>
-  </div>`;
+  </div>`}</div>`;
 }
 
-/** Each folder's heading, by its folder. */
-function headMap() {
-  heads ??= new Map([...list.querySelectorAll(".folder-head")].map((el) => [el.dataset.folder, el]));
-  return heads;
+/** Each folder's box, by its folder. */
+function boxMap() {
+  boxes ??= new Map([...list.querySelectorAll(":scope > .files-folder")].map((el) => [el.dataset.folder, el]));
+  return boxes;
 }
 
 /** The headings of the folders of the files numbered ``only`` (else all): each one's box (its
@@ -759,7 +897,7 @@ function headMap() {
 function showHeads(only, query = nameQuery()) {
   if (!grouped) return;
   const which = only ? new Set([...only].map((idx) => folderOf(items[idx]))) : null;
-  for (const [folder, el] of headMap()) {
+  for (const [folder, box] of boxMap()) {
     if (which && !which.has(folder)) continue;
     let files = 0, on = 0, size = 0, sizeOn = 0, shown = 0, open = 0, openOn = 0;
     for (const idx of members.get(folder) || []) {
@@ -776,11 +914,14 @@ function showHeads(only, query = nameQuery()) {
         openOn += picked;
       }
     }
-    el.classList.toggle("d-none", !shown);
-    const box = el.querySelector("input");
-    box.checked = open ? openOn === open : on === files;
-    box.indeterminate = openOn > 0 && openOn < open;
-    box.disabled = !open;
+    box.classList.toggle("d-none", !shown);
+    box.classList.toggle("folded", folded.has(folder));
+    const el = box.firstElementChild?.classList.contains("folder-head") ? box.firstElementChild : null;
+    if (!el) continue; // (those at the top: no heading)
+    const all = el.querySelector("input");
+    all.checked = open ? openOn === open : on === files;
+    all.indeterminate = openOn > 0 && openOn < open;
+    all.disabled = !open;
     // Partly chosen: those chosen, of all ("2 / 3 files · 677 MB / 1.1 GB"); else all of them.
     const some = on && on < files;
     const of = (part, all) => (some ? `${part} / ${all}` : all);
@@ -927,15 +1068,22 @@ function hides(it, query) {
  * (whose files changed: their pictures came, say), else all of them. */
 function filter(only) {
   const query = nameQuery();
+  const changed = new Map(); // box -> {blocks: those with a file shown or hidden anew, n: how many}
   for (const idx of only ?? tileMap().keys()) {
     const el = tileMap().get(idx);
     if (!el) continue; // (still to be drawn: shown or not as it is)
     const it = items[idx];
     const [other, hidden] = hides(it, query);
-    const away = grouped && folded.has(folderOf(it)); // (its folder folded away)
-    el.classList.toggle("d-none", hidden || away);
-    el.classList.toggle("awaiting", !other && !away && hidden && !!it.thumb); // its picture's fetched all the same
+    if (el.classList.contains("d-none") !== hidden) {
+      el.classList.toggle("d-none", hidden);
+      const block = el.parentElement, box = block.parentElement;
+      if (!changed.has(box)) changed.set(box, { blocks: new Set(), n: 0 });
+      changed.get(box).blocks.add(block);
+      changed.get(box).n += 1;
+    }
+    el.classList.toggle("awaiting", !other && hidden && !!it.thumb); // its picture's fetched all the same
   }
+  for (const [box, { blocks, n }] of changed) rebalance(box, blocks, n > BLOCK);
   showHeads(only, query);
   const visible = items.reduce((n, it) => n + !hides(it, query)[1], 0); // (drawn or still to be)
   waiting = null; // (those shown, or awaiting their pictures, may have changed)
@@ -1019,7 +1167,7 @@ async function downloadNow(idx) {
 function chooseFolder(ev) {
   const head = ev.target.closest(".folder-head");
   if (!head) return false;
-  const files = members.get(head.dataset.folder) || [];
+  const files = members.get(head.parentElement.dataset.folder) || [];
   const on = ev.target.checked, query = nameQuery();
   for (const idx of files) {
     const it = items[idx];
@@ -1039,7 +1187,7 @@ function chooseFolder(ev) {
 list.addEventListener("click", (ev) => {
   const head = ev.target.closest(".folder-head");
   if (!head || ev.target.closest("input")) return;
-  const folder = head.dataset.folder;
+  const folder = head.parentElement.dataset.folder;
   if (!folded.delete(folder)) folded.add(folder);
   filter(members.get(folder) || []);
 });
