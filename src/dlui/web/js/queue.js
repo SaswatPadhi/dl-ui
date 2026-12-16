@@ -36,8 +36,8 @@ const oneFile = (job) => Boolean(state.tools.find((t) => t.id === job.tool)?.one
 /** A job's line under its title, as markup: the same parts, in the same order, whatever its state
  * (those it has). What it's doing or waiting for: its step, its place in line ("Retrying: 4:19 PM",
  * in yellow: one that failed for now, or that MEGA's quota holds), listing its files or finding
- * their sizes; or, finished, when it ended, first ("Finished: 4:48 PM"; "Failed: 4:48 PM", in red),
- * and when its files that failed are tried again: "Finished: 4:48 PM (Retrying: 4:53 PM)". Why it
+ * their sizes; or, finished, when it ended, first ("Finished: 4:48 PM"; "Failed: 4:48 PM", in red;
+ * "Cancelled: 4:48 PM"), and when its files that failed are tried again: "Finished: 4:48 PM (Retrying: 4:53 PM)". Why it
  * failed is in its log, not here. Its files: "184 / 615 files"
  * (downloaded, of those chosen), "615 files" (all of them downloaded, or none yet of a job waiting
  * to), "5 / 10 files" (completed, downloaded of all that it has: some weren't chosen, or new ones
@@ -52,7 +52,7 @@ function statsHtml(job) {
   const listed = job.listing?.state === "ready" || (waiting && job.listing?.state === "listing");
   const l = listed && !oneFile(job) ? job.listing : null;
   const more = l?.state === "listing"; // more may be found
-  const ended = job.status === "failed" ? "Failed" : "Finished";
+  const ended = { failed: "Failed", cancelled: "Cancelled" }[job.status] ?? "Finished";
   const finished = !running && !waiting && job.finished_at ? tight(`${ended}: ${clock(job.finished_at)}`) : "";
   const retrying = job.retry_at ? tight(`Retrying: ${clock(job.retry_at, true)}`) : ""; // (its time, after midnight too)
   // The first part, in its status's color: failed, or waiting to be tried again
@@ -283,16 +283,16 @@ function grabbed(job) {
 }
 
 /** A job's bar: a running one's, blue, a soft light sweeping along it (striped while how far it is
- * isn't known); a paused one's, yellow, and a failed one's, red, still: how much of it is
- * downloaded (none, where none is, or that isn't known). */
+ * isn't known); a paused one's, yellow, a failed one's, red, and a cancelled one's, gray, still:
+ * how much of it is downloaded (none, where none is, or that isn't known). */
+const STILL = { paused: "bg-warning", failed: "bg-danger", cancelled: "bg-secondary" };
 function drawBar(el, job) {
-  const still = job.status === "paused" || job.status === "failed";
+  const still = job.status in STILL;
   const value = grabbed(job);
   el.hidden = !(job.status === "running" || (still && value > 0)); // (none yet: no bar, as no %)
   if (el.hidden) return;
   const bar = el.firstElementChild;
-  bar.classList.toggle("bg-warning", job.status === "paused");
-  bar.classList.toggle("bg-danger", job.status === "failed");
+  for (const [status, color] of Object.entries(STILL)) bar.classList.toggle(color, job.status === status);
   const known = value != null;
   bar.classList.toggle("flowing", !still && known);
   const scale = `scaleX(${known ? Math.min(Math.max(value, 0), 100) / 100 : 1})`;
