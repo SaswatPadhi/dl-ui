@@ -176,7 +176,8 @@ def test_waiting_jobs_find_their_titles(settings, registry):
                 break
             time.sleep(0.05)
         assert job["title"] == "My channel"
-        assert "=== finding the title" in c.get(f"/api/jobs/{titled['id']}/log").text
+        logged = c.get(f"/api/jobs/{titled['id']}/log").text
+        assert "=== finding the title" in logged and "\nMy channel\n" in logged  # (whole)
         for _ in range(100):  # then the other one's turn: it fails, and keeps showing its link
             if "Not Found" in c.get(f"/api/jobs/{failing['id']}/log").text:
                 break

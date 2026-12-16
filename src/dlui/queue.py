@@ -101,6 +101,7 @@ SORT_ORDER = ("running", QUEUED, PAUSED, FAILED, CANCELLED, COMPLETED)
 # of its files failed, to try again (shown as it runs again).
 KEPT_STATS = ("ranges", "partial", "output", "files_failed")
 SPACE_INTERVAL = 5.0  # seconds between checks of the free space shown
+SHOWN_LINES = 20  # of a lookup's output that goes to the log (a title's), at most
 ETA_PACE = 10.0  # seconds: a running download's ETA is of its speed over about this long
 # A job's download, and its background work, by kind, as the running tasks window shows them
 DOWNLOAD = "download"
@@ -1835,7 +1836,9 @@ class JobManager:
                         job.url,
                         job.options,
                         ctx,
-                        lambda argv: self._capture(job_id, argv, ctx, "finding the title"),
+                        lambda argv: self._capture(
+                            job_id, argv, ctx, "finding the title", shown=True
+                        ),
                     )
                     job = await self.get_job(job_id)
                 except Exception as exc:  # e.g. the site refused: the run will say why
@@ -2556,10 +2559,12 @@ class JobManager:
         what: str = "listing files",
         quiet: bool = False,
         lines: Callable[[str], Awaitable[None]] | None = None,
+        shown: bool = False,
     ) -> str:
         """Run a listing command; return its output (errors go to the job log), giving each
         line of it to ``lines`` as it comes, if given. ``quiet``: it goes to the log only if it
-        fails (finding previews, often)."""
+        fails (finding previews, often). ``shown``: its output goes to the log too (a title's
+        lookup: the whole title, as a card cuts it short), its first few lines."""
         began = now()
         with contextlib.ExitStack() as stack:
             logged = None if quiet else stack.enter_context(self._job_log(job_id, what, argv))
@@ -2584,6 +2589,8 @@ class JobManager:
             if logged is None and proc.returncode:
                 logged = stack.enter_context(self._job_log(job_id, what, argv, began))
             if logged is not None:
+                if shown and (said := out.decode("utf-8", "replace").strip()):
+                    logged.append(redact("\n".join(said.splitlines()[:SHOWN_LINES])))
                 logged += [errors] if errors else []
                 logged.append(f"=== exit code {proc.returncode} · {now()}")
         if proc.returncode and out.strip() in (b"", b"null"):  # yt-dlp's -J: null, when it fails
