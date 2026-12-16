@@ -3065,3 +3065,10 @@ async def test_ytdlp_lists_a_channels_playlists_a_few_at_a_time(tmp_path):
     items = await YT.list_items(playlists["webpage_url"], YT.validate({}), c, run)
     assert [item.key for item in items] == [f"v{n}" for n in range(9)]
     assert most == 2
+
+
+def test_curls_errors_never_say_a_proxys_password():
+    """Kept in logs and shown: a proxy's address in one, its password masked."""
+    said = b"curl: (97) Can't complete SOCKS5 connection to socks5h://u:p4ss@10.0.0.2:1080\n"
+    assert "p4ss" not in str(previews._why(97, said))
+    assert "socks5h://u:" in str(previews._why(97, said))

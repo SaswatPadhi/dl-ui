@@ -147,8 +147,12 @@ def curl_proxy_args(url: str | None) -> list[str]:
     curl.py)."""
     if url is None:
         return ["-K", sandbox.Secret("proxy.curlrc", 'noproxy = "*"\n')]
-    quoted = url.replace("\\", "\\\\").replace('"', '\\"')
-    return ["-K", sandbox.Secret("proxy.curlrc", f'proxy = "{quoted}"\nnoproxy = ""\n')]
+    return ["-K", sandbox.Secret("proxy.curlrc", f'proxy = {curl_quoted(url)}\nnoproxy = ""\n')]
+
+
+def curl_quoted(text: str) -> str:
+    """``text`` as a curl config file has it, in quotes."""
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
 def redact(text: str) -> str:

@@ -1022,6 +1022,33 @@ async def test_the_relay_says_what_the_videos_server_answered(file_server, tmp_p
         relay.stop()
 
 
+async def test_a_videos_headers_stay_off_curls_command_line(file_server, tmp_path, monkeypatch):
+    """Its fetches send the headers the video needs from a file in memory of their own: a
+    command line is any process's to read (another job's tools' too)."""
+    started = []
+    spawn = sandbox.spawn
+
+    async def spawned(argv, jail, **kwargs):
+        started.append([str(arg) for arg in argv])
+        return await spawn(argv, jail, **kwargs)
+
+    monkeypatch.setattr(sandbox, "spawn", spawned)
+    relay = previews.Relay()
+    local = sandbox.Direct(frozenset({"127.0.0.1"}))  # (its server: a site, standing in)
+    ctx = RunContext("https://a.b/c", tmp_path, tmp_path, tmp_path, proxy=None, reach=local)
+    token = 'a "s3cret" \\ token'
+    media = previews.Media(file_server.url("/videos/v.mp4?seconds=4"), headers={"X-Token": token})
+    await relay.start()
+    try:
+        async with relay.serving(media, ctx):
+            pass
+    finally:
+        relay.stop()
+    assert started and not [argv for argv in started if any("s3cret" in arg for arg in argv)]
+    sent = [headers for _, path, headers in file_server.requests if path.startswith("/videos/")]
+    assert sent and sent[0]["X-Token"] == token
+
+
 def test_previews_of_a_feeds_videos(client, file_server, tmp_path):
     """yt-dlp finds an episode's video for its clips, then the relay fetches it."""
     body = {"url": file_server.url("/feed.xml?video=1"), "tool": "ytdlp", "paused": True}

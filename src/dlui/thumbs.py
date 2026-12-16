@@ -32,7 +32,7 @@ from dlui import previews, safefs, sandbox
 from dlui.downloaders import RunContext
 from dlui.downloaders.base import fetch_args
 from dlui.previews import frame
-from dlui.proxies import scrubbed_env
+from dlui.proxies import redact, scrubbed_env
 
 log = logging.getLogger(__name__)
 
@@ -231,7 +231,9 @@ async def _fetch(
         if proc.returncode == 63:  # bigger than MAX_DOWNLOAD
             return False
         if proc.returncode:
-            raise OSError(err.decode(errors="replace").strip() or f"curl: {proc.returncode}")
+            raise OSError(
+                redact(err.decode(errors="replace")).strip() or f"curl: {proc.returncode}"
+            )
         if await _shrink(download, path, root, links=whole is not None):
             if whole:  # where its download goes, unless a file is there already (which stays)
                 await asyncio.to_thread(safefs.link, download, whole, root, safefs.LINKS)

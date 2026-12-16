@@ -36,7 +36,7 @@ from dlui import safefs, sandbox
 from dlui.downloaders import Item, Media, RunContext
 from dlui.downloaders.base import fetch_args
 from dlui.errors import OverQuota
-from dlui.proxies import scrubbed_env
+from dlui.proxies import curl_quoted, redact, scrubbed_env
 
 log = logging.getLogger(__name__)
 
@@ -319,11 +319,15 @@ async def _curl(
 ) -> asyncio.subprocess.Process:
     """curl, fetching (part of) ``media`` (at ``url``, if given: a part's own) as the job
     fetches its files: through its proxy, with its cookies, and the headers that the video
-    needs."""
+    needs (in a config file of their own: a command line is anyone's to read)."""
     argv = [*fetch_args(ctx), "--fail", *args]
-    for name, value in media.headers.items():
-        if "\r" not in name + value and "\n" not in name + value:
-            argv += ["-H", f"{name}: {value}"]
+    headers = [
+        f"header = {curl_quoted(f'{name}: {value}')}\n"
+        for name, value in media.headers.items()
+        if "\r" not in name + value and "\n" not in name + value
+    ]
+    if headers:
+        argv += ["-K", sandbox.Secret("headers.curlrc", "".join(headers))]
     cookies = ctx.cookies and ctx.cache_dir and sandbox.Beneath(ctx.cache_dir, ctx.cookies)
     jail = sandbox.Jail(to=ctx.reach, read=(cookies,) if cookies else (), what="a video's fetch")
     return await sandbox.spawn(
@@ -367,7 +371,7 @@ async def _size(media: Media, ctx: RunContext) -> int:
 def _why(code: int, err: bytes) -> str | OverQuota:
     """Why curl didn't fetch (a part of) a video: what its server answered, if it did; over
     MEGA's transfer quota (509), how long it says to wait."""
-    said = err.decode(errors="replace")
+    said = redact(err.decode(errors="replace"))
     left = _LEFT.search(said)
     error = _LEFT.sub("", said).strip().removeprefix("curl: ")
     if refused := _REFUSED.search(error):
@@ -419,7 +423,7 @@ async def _run(
     return (
         proc.returncode,
         out.decode(errors="replace").strip(),
-        err.decode(errors="replace").strip(),
+        redact(err.decode(errors="replace")).strip(),
     )
 
 

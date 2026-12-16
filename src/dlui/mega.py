@@ -29,7 +29,7 @@ from dlui import sandbox
 from dlui.downloaders.base import Media, RunContext, fetch_args
 from dlui.downloaders.megatools_run import link_key
 from dlui.errors import OverQuota
-from dlui.proxies import scrubbed_env
+from dlui.proxies import redact, scrubbed_env
 
 API = "https://g.api.mega.co.nz/"  # (MEGATOOLS_API_URL, as megatools has it: a stand-in, say)
 # The User-Agent megatools sends of its own (built in: Firefox's), which the jobs whose browser is
@@ -420,6 +420,6 @@ async def _run(ctx: RunContext, command: list[str], data: bytes | None = None) -
             proc.kill()
             await proc.wait()
     if proc.returncode:
-        error = err.decode(errors="replace").strip().removeprefix("curl: ")
+        error = redact(err.decode(errors="replace")).strip().removeprefix("curl: ")
         raise OSError(error or f"curl failed ({proc.returncode})")
     return out
