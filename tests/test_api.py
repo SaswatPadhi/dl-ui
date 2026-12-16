@@ -216,6 +216,7 @@ def test_waiting_jobs_find_their_titles(settings, registry):
         assert job["title"] == "My channel"
         logged = c.get(f"/api/jobs/{titled['id']}/log").text
         assert "=== finding the title" in logged and "\nMy channel\n" in logged  # (whole)
+        assert "\n[dl-ui] title: My channel\n=== exit code 0 · " in logged
         for _ in range(100):  # then the other one's turn: it fails, and keeps showing its link
             if "Not Found" in c.get(f"/api/jobs/{failing['id']}/log").text:
                 break
@@ -422,6 +423,8 @@ def test_add_paused_choose_files_and_resume(client, settings):
         "failed": 0,
         "looked_up": True,
     }
+    log = client.get(f"/api/jobs/{job['id']}/log").text  # what its listing found
+    assert re.search(r"\n\[dl-ui\] 3 files listed\n=== exit code 0 · ", log)
     items = client.get(f"/api/jobs/{job['id']}/items").json()
     assert [(i["idx"], i["name"], i["selected"], i["done"]) for i in items] == [
         (0, "a.bin", True, False),
@@ -904,7 +907,9 @@ def test_sizes_a_busy_server_didnt_give_are_asked_for_again(client, monkeypatch)
     assert sizes == [1000, 2000, 3000]
     log = client.get(f"/api/jobs/{job['id']}/log").text
     assert log.count("=== looking up sizes · ") == 1  # all three, then the busy ones again
-    assert re.search(r" bb,ccc bb ccc\n=== exit code 0", log.split("=== looking up sizes again")[1])
+    again = log.split("=== looking up sizes again")[1]
+    assert re.search(r" bb,ccc bb ccc\n\[dl-ui\] sizes found: 2 of 2\n=== exit code 0", again)
+    assert "[dl-ui] sizes found: 1 of 3, 2 to ask again later" in log
 
 
 def test_sizes_a_server_never_gives_are_left_after_a_few_tries(client, monkeypatch, caplog):
@@ -926,7 +931,8 @@ def test_sizes_a_server_never_gives_are_left_after_a_few_tries(client, monkeypat
     log = client.get(f"/api/jobs/{job['id']}/log").text
     assert log.count("=== looking up sizes again") == queue.LOOKUP_TRIES - 1
     assert log.count("· no answer for 2 files in a row: the rest later") == queue.LOOKUP_TRIES
-    assert re.search(r" bb ccc dddd eeeee\n=== ended", log.split("=== looking up sizes again")[1])
+    again = log.split("=== looking up sizes again")[1]
+    assert re.search(r" bb ccc dddd eeeee\n\[dl-ui\] sizes found: 0 of 4, 4 to ask ", again)
     said = client.get("/api/logs", params={"level": "INFO", "text": job["id"]}).json()["lines"]
     assert [line["message"].split(": ", 1)[1] for line in said if "answer" in line["message"]] == [
         "no answer about 4 of 5 files: asking again in 0 s (its lookup pauses for 0 s)",
@@ -1672,7 +1678,7 @@ def test_listed_again_files_are_shown_then_new_ones_sizes_found(client, tmp_path
     sizes = {item["key"]: item["size"] for item in client.get(f"/api/jobs/{job_id}/items").json()}
     assert sizes == {"a": 1000, "b": None, "c": 1000}
     lookup = client.get(f"/api/jobs/{job_id}/log").text.split("=== looking up sizes")[-1]
-    assert "' 0.5 '' c\n=== exit code 0 · " in lookup  # c's alone
+    assert "' 0.5 '' c\n[dl-ui] sizes found: 1 of 1\n=== exit code 0 · " in lookup  # c's alone
 
 
 def test_listed_again_while_its_sizes_are_looked_up(client, tmp_path):

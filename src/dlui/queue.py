@@ -245,6 +245,11 @@ class _Active:
     can_skip: bool = False  # its run leaves a file out, run again: listed files, or a tool's
 
 
+# A side command's lines for the job's log, as _job_log keeps them: what it is, when it began,
+# its command, and what it said
+_Logged = tuple[str, str, list[str], list[str]]
+
+
 def _keys(files: set[tuple[str, ...]]) -> set[str]:
     """The keys of files known by several (yt-dlp's: an id, and a link), all of them."""
     return {key for keys in files for key in keys}
@@ -1921,14 +1926,19 @@ class JobManager:
                     if job.status != QUEUED or job.title:
                         return
                     _, ctx = await self._context(job)
-                    title = await downloader.find_title(
-                        job.url,
-                        job.options,
-                        ctx,
-                        lambda argv: self._capture(
-                            job_id, argv, ctx, "finding the title", shown=True
-                        ),
-                    )
+                    held: list[_Logged] = []  # (written with what it found)
+                    title = None
+                    try:
+                        title = await downloader.find_title(
+                            job.url,
+                            job.options,
+                            ctx,
+                            lambda argv: self._capture(
+                                job_id, argv, ctx, "finding the title", shown=True, held=held
+                            ),
+                        )
+                    finally:
+                        self._write_log(job_id, held, f"title: {title}" if title else None)
                     job = await self.get_job(job_id)
                 except Exception as exc:  # e.g. the site refused: the run will say why
                     if not isinstance(exc, UserError):
@@ -2302,6 +2312,8 @@ class JobManager:
         after a choice that leaves some out come unchosen, as new ones of a job listed again
         do. Those without sizes go to the ``feed``, to be looked up meanwhile."""
         began = time.monotonic()
+        held: list[_Logged] = []  # its commands' log, written once it's known what they found
+        said: str | None = None
         try:
             job = await self.get_job(job_id)
             _, ctx = await self._context(job)
@@ -2347,7 +2359,7 @@ class JobManager:
                 await self._set_listing(job_id, listing)
 
             def run(argv: list[str], lines: Callable[[str], Awaitable[None]] | None = None):
-                return self._capture(job_id, argv, ctx, lines=lines)
+                return self._capture(job_id, argv, ctx, lines=lines, held=held)
 
             items = await downloader.list_items(
                 job.url, job.options, ctx, run, None if refresh else found
@@ -2384,7 +2396,17 @@ class JobManager:
             took = time.monotonic() - began
             new = f", {len(added)} new," if refresh else ""
             log.info("job %s: %d files listed%s%s in %.0f s", job_id, len(items), again, new, took)
-            return listing | await self.store.item_counts(job_id), only
+            counts = await self.store.item_counts(job_id)
+            said = f"{len(items):,} files listed{again}" + "".join(
+                f", {n:,} {of}"
+                for n, of in (
+                    (len(added) if refresh else 0, "new"),
+                    (counts["done"], "downloaded"),
+                    (counts["gone"], "unavailable"),
+                )
+                if n
+            )
+            return listing | counts, only
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -2394,6 +2416,8 @@ class JobManager:
                 log.exception("listing job %s failed", job_id)
             # Listed again, it keeps its listing: a running job would get everything otherwise.
             return (None if refresh else {"state": "error", "error": str(exc)}), None
+        finally:
+            self._write_log(job_id, held, said)
 
     async def _look_up(
         self,
@@ -2461,6 +2485,12 @@ class JobManager:
                 if stop.is_set():  # it stopped answering: the rest of them too, later
                     again += [item for item in files if item.idx not in answered]
                     why = f"no answer for {streak} files in a row: the rest later"
+                else:
+                    why = ""
+                got = len(files) - len(again)
+                later = f", {len(again):,} to ask again later" if again else ""
+                logged.append(f"[dl-ui] sizes found: {got:,} of {len(files):,}{later}")
+                if why:
                     logged.append(f"=== ended · {now()} · {why}")
                 else:
                     logged.append(f"=== exit code {code} · {now()}")
@@ -2621,12 +2651,18 @@ class JobManager:
 
     @contextlib.contextmanager
     def _job_log(
-        self, job_id: str, what: str, argv: list[str], began: str | None = None
+        self,
+        job_id: str,
+        what: str,
+        argv: list[str],
+        began: str | None = None,
+        held: list[_Logged] | None = None,
     ) -> Iterator[list[str]]:
         """Lines of what a side command (listing, lookup) says, for the job's log: added as it
         ends, all at once (others may run meanwhile, a download too), under what it is and when
         it began (``began``, else now); last, its exit code and when it ended (the caller's to
-        add), or why it ended otherwise (dl-ui stopped it, say)."""
+        add), or why it ended otherwise (dl-ui stopped it, say). ``held``: kept there instead,
+        for the caller to write once it knows what the command found (_write_log)."""
         lines: list[str] = []
         began = began or now()
         try:
@@ -2636,7 +2672,21 @@ class JobManager:
             lines.append(f"=== ended · {now()} · {redact(why or type(exc).__name__)}")
             raise
         finally:
-            with (self.settings.logs_dir / f"{job_id}.log").open("a", encoding="utf-8") as log:
+            if held is None:
+                self._write_log(job_id, [(what, began, argv, lines)])
+            else:
+                held.append((what, began, argv, lines))
+
+    def _write_log(self, job_id: str, logged: list[_Logged], said: str | None = None) -> None:
+        """Write side commands' lines to the job's log (_job_log), and what they found
+        (``said``, a line of dl-ui's: "615 files listed"), at the end of the last, before the
+        line that ends it."""
+        if said and logged:
+            lines = logged[-1][3]
+            end = len(lines) - 1 if lines and lines[-1].startswith("=== ") else len(lines)
+            lines.insert(end, f"[dl-ui] {said}")
+        with (self.settings.logs_dir / f"{job_id}.log").open("a", encoding="utf-8") as log:
+            for what, began, argv, lines in logged:
                 log.write(f"\n=== {what} · {began}\n$ {_command(argv)}\n")
                 log.writelines(f"{line}\n" for line in lines)
 
@@ -2649,6 +2699,7 @@ class JobManager:
         quiet: bool = False,
         lines: Callable[[str], Awaitable[None]] | None = None,
         shown: bool = False,
+        held: list[_Logged] | None = None,
     ) -> str:
         """Run a listing command; return its output (errors go to the job log), giving each
         line of it to ``lines`` as it comes, if given. ``quiet``: it goes to the log only if it
@@ -2656,7 +2707,9 @@ class JobManager:
         lookup: the whole title, as a card cuts it short), its first few lines."""
         began = now()
         with contextlib.ExitStack() as stack:
-            logged = None if quiet else stack.enter_context(self._job_log(job_id, what, argv))
+            logged = (
+                None if quiet else stack.enter_context(self._job_log(job_id, what, argv, held=held))
+            )
             proc = await sandbox.spawn(
                 argv,
                 sandbox.tools_jail(ctx, f"job {job_id}, {what}"),
@@ -2676,7 +2729,7 @@ class JobManager:
                 raise
             errors = redact(err.decode("utf-8", "replace")).strip()
             if logged is None and proc.returncode:
-                logged = stack.enter_context(self._job_log(job_id, what, argv, began))
+                logged = stack.enter_context(self._job_log(job_id, what, argv, began, held))
             if logged is not None:
                 if shown and (said := out.decode("utf-8", "replace").strip()):
                     logged.append(redact("\n".join(said.splitlines()[:SHOWN_LINES])))
