@@ -2,7 +2,7 @@
 // where they are in line (they start oldest first), and any of them can go first. A tap on a card's
 // buttons soon after one on them, which changed them, is a double tap's second: it doesn't land on
 // the button that took the first one's place (Remove, where Cancel was). A job's title opens its file
-// picker; the icon after it copies its link. A card's eye hides the job from the queue (it goes on as
+// picker; the icon before it copies its link. A card's eye hides the job from the queue (it goes on as
 // it was), on every device: the eye above (in the navbar, per browser) shows hidden ones again, their
 // eyes shut, as it's open.
 
@@ -293,7 +293,7 @@ function render(job) {
   const added = job.status === "completed" && job.listing?.new
     ? `<span class="badge rounded-pill text-bg-info" title="New files: choose them in the file picker">${job.listing.new}&nbsp;new</span>` : "";
   const title = job.title; // (no link: those are for logs)
-  // Its title opens its file picker (or says why it has none); the icon after it copies its link.
+  // Its title opens its file picker (or says why it has none); the icon before it copies its link.
   const name = `<span class="title${title ? "" : " untitled"}"${title ? ` title="${esc(title)}"` : ""}>${esc(title || UNTITLED)}</span>`;
   const how = pick(job);
   const opens = !how ? `<span class="job-open">${name}</span>`
@@ -301,7 +301,7 @@ function render(job) {
       ? ` data-why="${esc(job.listing.error)}"` : ""}>${name}</a>`;
   const copy = `<button type="button" class="copy-link job-copy" data-action="copy" data-id="${job.id}"
     title="Copy the link" aria-label="Copy the link"><i class="bi bi-copy small"></i></button>`;
-  put(el.querySelector(".head"), `<span class="job-name">${opens}${copy}${added}</span>`);
+  put(el.querySelector(".head"), `<span class="job-name">${copy}${opens}${added}</span>`);
   // Above it: its profile (Direct's too: red, your own address), when it was added, and its tool
   const via = proxyBadge(profile(job.proxy));
   put(el.querySelector(".top"), `${via}<span class="added">Added: ${esc(addedAt(job.added_at || job.created_at))}</span>
