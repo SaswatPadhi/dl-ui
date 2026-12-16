@@ -225,9 +225,9 @@ const CARD = `<i class="bi status-icon" role="img"></i>
   <i class="bi bi-exclamation-triangle-fill text-warning restarts" title="Can't resume: paused, the file it's on starts over"></i>
   <div class="head d-flex align-items-center gap-2"></div>
   <div class="body text-body-secondary">
-    <div class="exit"></div><div class="chips"></div><div class="stats"></div><div class="actions"></div>
+    <div class="exit"></div><div class="chips"></div>
     <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="progress-bar"></div></div>
-    <div class="err"></div>
+    <div class="actions"></div><div class="stats"></div><div class="err"></div>
   </div>`;
 const drawn = new WeakMap(); // element -> the markup in it
 const changed = new WeakMap(); // a card's buttons (its way out, or the others) -> when they last changed
