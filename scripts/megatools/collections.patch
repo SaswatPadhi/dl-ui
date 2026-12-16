@@ -1,0 +1,179 @@
+dl-ui's change to megatools: a file of a collection (MEGA's shared album, a public Set), which
+dl-ui lists and megatools downloads: https://mega.nz/collection/<album>/file/<file>#<its key>.
+megatools asks for it as MEGA's apps ask for one (by its node, with the album's handle), then
+downloads it as any file of a link.
+
+diff -ru a/lib/mega.c b/lib/mega.c
+--- a/lib/mega.c
++++ b/lib/mega.c
+@@ -5231,6 +5231,74 @@
+ }
+ 
+ // }}}
++// {{{ mega_session_dl_prepare_set
++
++gboolean mega_session_dl_prepare_set(struct mega_session *s, struct mega_download_data_params *params,
++				     const gchar *set, const gchar *handle, const gchar *key, GError **err)
++{
++	gc_free gchar *node_name = NULL, *dl_node = NULL, *url = NULL, *at = NULL;
++	gc_free guchar *node_key = NULL;
++
++	g_return_val_if_fail(s != NULL, FALSE);
++	g_return_val_if_fail(set != NULL, FALSE);
++	g_return_val_if_fail(handle != NULL, FALSE);
++	g_return_val_if_fail(key != NULL, FALSE);
++	g_return_val_if_fail(err == NULL || *err == NULL, FALSE);
++
++	// a file of the set, as MEGA's apps ask for one: by its node, with the set's handle
++	g_hash_table_replace(s->api_url_params, g_strdup("s"), g_strdup(set));
++	dl_node = api_call(s, 'o', NULL, err, "[{a:g, g:1, ssl:2, n:%s}]", handle);
++	g_hash_table_remove(s->api_url_params, "s");
++	if (!dl_node)
++		return FALSE;
++
++	gint64 node_size = s_json_get_member_int(dl_node, "s", -1);
++	if (node_size < 0) {
++		g_set_error(err, MEGA_ERROR, MEGA_ERROR_OTHER, "Can't determine file size");
++		return FALSE;
++	}
++
++	url = s_json_get_member_string(dl_node, "g");
++	if (!url) {
++		g_set_error(err, MEGA_ERROR, MEGA_ERROR_OTHER, "Can't determine download url");
++		return FALSE;
++	}
++
++	gsize node_key_len = 0;
++	node_key = base64urldecode(key, &node_key_len);
++	if (!node_key || node_key_len != 32) {
++		g_set_error(err, MEGA_ERROR, MEGA_ERROR_OTHER, "Can't retrieve file key");
++		return FALSE;
++	}
++
++	// its name, from its attributes if they come (else its handle: --path names the file)
++	at = s_json_get_member_string(dl_node, "at");
++	if (at) {
++		guchar aes_key[16];
++		unpack_node_key(node_key, aes_key, NULL, NULL);
++		if (!decrypt_node_attrs(at, aes_key, &node_name)) {
++			g_set_error(err, MEGA_ERROR, MEGA_ERROR_OTHER, "Invalid key");
++			return FALSE;
++		}
++	}
++
++	if (!node_name || !sanitize_node_name(&node_name)) {
++		g_free(node_name);
++		node_name = g_strdup(handle);
++	}
++
++	memcpy(params->node_key, node_key, sizeof params->node_key);
++	params->download_url = url;
++	params->node_handle = g_strdup(handle);
++	params->node_name = node_name;
++	params->node_size = node_size;
++
++	url = node_name = NULL;
++
++	return TRUE;
++}
++
++// }}}
+ 
+ // {{{ mega_session_get_node_by_handle
+ 
+diff -ru a/lib/mega.h b/lib/mega.h
+--- a/lib/mega.h
++++ b/lib/mega.h
+@@ -181,6 +181,10 @@
+ void mega_session_close_exp_folder(struct mega_session *s);
+ gboolean mega_session_open_exp_folder(struct mega_session *s, const gchar *n, const gchar *key, const gchar *specific,
+ 				      GError **err);
++// a file of a collection (MEGA's shared album, a public Set): asked for as one of it (its public
++// handle), by its node's handle, with its key (read by whoever listed the collection)
++gboolean mega_session_dl_prepare_set(struct mega_session *s, struct mega_download_data_params *params,
++				     const gchar *set, const gchar *handle, const gchar *key, GError **err);
+ gboolean mega_session_dl_prepare(struct mega_session *s, struct mega_download_data_params *get_params,
+ 				 const gchar *handle, const gchar *key, GError **err);
+ 
+diff -ru a/tools/dl.c b/tools/dl.c
+--- a/tools/dl.c
++++ b/tools/dl.c
+@@ -405,6 +405,7 @@
+ 	LINK_NONE,
+ 	LINK_FILE,
+ 	LINK_FOLDER,
++	LINK_SET_FILE,
+ };
+ 
+ struct mega_link
+@@ -427,6 +428,8 @@
+ 	{ HOST "/folder/([a-z0-9_-]{8})#([a-z0-9_-]{22})/file/([a-z0-9_-]{8})$", LINK_FOLDER },
+ 	{ HOST "/folder/([a-z0-9_-]{8})#([a-z0-9_-]{22})/folder/([a-z0-9_-]{8})$", LINK_FOLDER },
+ 	{ HOST "/folder/([a-z0-9_-]{8})#([a-z0-9_-]{22})$", LINK_FOLDER },
++	// a file of a collection (its handle, its file's, that file's key): one of dl-ui's
++	{ HOST "/collection/([a-z0-9_-]{8})/file/([a-z0-9_-]{8})#([a-z0-9_-]{43}={0,2})$", LINK_SET_FILE },
+ #undef HOST
+ };
+ 
+@@ -469,6 +472,12 @@
+ 			l->handle = g_match_info_fetch(m, 1);
+ 			l->key = g_match_info_fetch(m, 2);
+ 			l->specific = g_match_info_fetch(m, 3);
++			if (l->type == LINK_SET_FILE) { // (specific: the set's handle)
++				gchar *set = l->handle;
++				l->handle = l->key;
++				l->key = l->specific;
++				l->specific = set;
++			}
+ 			if (l->specific && !l->specific[0])
+ 				g_clear_pointer(&l->specific, g_free);
+ 
+@@ -495,6 +504,11 @@
+ {
+ 	gc_error_free GError *local_err = NULL;
+ 
++	if (l->type == LINK_SET_FILE) {
++		g_printerr("ERROR: Can't list '%s': a collection's file\n", link);
++		return FALSE;
++	}
++
+ 	gboolean ok = l->type == LINK_FILE ? list_file(l->handle, l->key, &local_err) :
+ 		mega_session_open_exp_folder(s, l->handle, l->key, l->specific, &local_err);
+ 	if (!ok) {
+@@ -510,7 +524,7 @@
+ 
+ // Download the file of a file link to opt_path: a new local file, or an
+ // existing directory, where the file keeps its remote name; or stream it
+-static gboolean dl_file(const gchar *handle, const gchar *key, GError **err)
++static gboolean dl_file(const gchar *set, const gchar *handle, const gchar *key, GError **err)
+ {
+ 	gc_object_unref GFile *file = NULL, *dir = NULL;
+ 
+@@ -538,7 +552,8 @@
+ 	}
+ 
+ 	struct mega_download_data_params params = {};
+-	if (!mega_session_dl_prepare(s, &params, handle, key, err))
++	if (set ? !mega_session_dl_prepare_set(s, &params, set, handle, key, err) :
++		  !mega_session_dl_prepare(s, &params, handle, key, err))
+ 		return FALSE;
+ 
+ 	gboolean ok = FALSE;
+@@ -562,7 +577,7 @@
+ {
+ 	gc_error_free GError *local_err = NULL;
+ 
+-	if (!dl_file(l->handle, l->key, &local_err)) {
++	if (!dl_file(l->type == LINK_SET_FILE ? l->specific : NULL, l->handle, l->key, &local_err)) {
+ 		if (!opt_noprogress && tool_is_stdout_tty())
+ 			g_print("\r" ESC_CLREOL "\n");
+ 		g_printerr("ERROR: Download failed for '%s': %s\n", link, local_err->message);
+@@ -703,7 +718,7 @@
+ 		gboolean ok;
+ 		if (opt_list)
+ 			ok = list_link(link, &l);
+-		else if (l.type == LINK_FILE)
++		else if (l.type == LINK_FILE || l.type == LINK_SET_FILE)
+ 			ok = dl_file_link(link, &l);
+ 		else
+ 			ok = dl_folder_link(link, &l);
