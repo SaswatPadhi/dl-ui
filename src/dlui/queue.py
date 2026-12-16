@@ -769,12 +769,15 @@ class JobManager:
     def job_api(self, job: Job, max_files: int | None = 20) -> dict[str, Any]:
         data = job.to_api(self.settings.download_dir, max_files=max_files)
         data["position"] = self.positions.get(job.id, job.position)  # copies may be older
-        if job.id in self._looking_up:
-            data["listing"] = {**data["listing"], "looking_up": True}
-        if job.id in self._in_line:
-            data["listing"] = {**data["listing"], "in_line": True}
-        if job.id in self._refreshing:
-            data["listing"] = {**data["listing"], "refreshing": True}
+        # What its listing is doing (a copy of the job may have none yet: one whose listing
+        # is just starting, before that's saved)
+        if data["listing"] is not None:
+            if job.id in self._looking_up:
+                data["listing"] = {**data["listing"], "looking_up": True}
+            if job.id in self._in_line:
+                data["listing"] = {**data["listing"], "in_line": True}
+            if job.id in self._refreshing:
+                data["listing"] = {**data["listing"], "refreshing": True}
         if job.tool in self.registry:  # whether pausing it starts it over
             tool = self.registry.get(job.tool)
             data["resumable"] = tool.resumable(job.url, job.options, job.stats)

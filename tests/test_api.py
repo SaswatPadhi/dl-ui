@@ -1069,6 +1069,22 @@ def test_a_running_jobs_sizes_are_still_looked_up(client):
     assert sizes[1:] == [1000] * 3  # (the first may be downloaded already: its size on disk)
 
 
+def test_a_job_whose_listing_starts_is_shown_before_thats_saved(client):
+    """A job in line to be listed, looked up or listed again, whose copy has no listing yet
+    (it's saved just after): shown as it is, not an error."""
+    manager = client.app.state.services.manager
+    body = {"url": "https://a.b/s", "tool": "dummy", "paused": True}
+    job_id = client.post("/api/jobs", json=body).json()[0]["id"]
+    for marks in (manager._in_line, manager._looking_up, manager._refreshing):
+        marks.add(job_id)
+    try:
+        res = client.get(f"/api/jobs/{job_id}")
+    finally:
+        for marks in (manager._in_line, manager._looking_up, manager._refreshing):
+            marks.discard(job_id)
+    assert (res.status_code, res.json()["listing"]) == (200, None)
+
+
 def test_a_running_jobs_counts_keep_what_its_listing_got_meanwhile(client, monkeypatch):
     """A running job's files counted as they're downloaded don't drop what its listing got
     while they were counted (that its sizes were all found: the lookup, ending then)."""
