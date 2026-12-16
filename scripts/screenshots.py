@@ -76,13 +76,15 @@ HISTORY = [
         attempts=4,
         error="HttpError: '429 Too Many Requests' for 'https://www.instagram.com/api/v1/media/…'",
     ),
+    # Completed, but for a few of its files that failed: tried again by itself, 30 min after
     finished(
-        44,
-        "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-13.2.0-amd64-netinst.iso",
-        "curl",
-        title="debian-13.2.0-amd64-netinst.iso",
-        stats={"bytes_total": 790_626_304, "saved": 790_626_304},
-        files=["cdimage.debian.org/debian-13.2.0-amd64-netinst.iso"],
+        8,
+        "https://www.deviantart.com/skyline-nights/gallery",
+        "gallerydl",
+        title="skyline-nights",
+        file_count=212,
+        retry_at=(datetime.now(UTC) + timedelta(minutes=22)).isoformat(timespec="seconds"),
+        stats={"files_failed": 3, "saved": 1_873_000_000, "retry_files": True},
     ),
 ]
 
@@ -215,7 +217,10 @@ async def seed(settings: Settings, proxy_port: int) -> None:
         date = f"2026-10-{1 + n // 3:02d}T2{n % 4}:1{n % 6}:00"
         chosen, done = n not in (6, 9, 11), n < 4
         gone = "404 Not Found" if n == 9 else None  # deleted from the album
-        item = Item(name[:-4], name, size, seconds, date, url, thumb, None, n, chosen, done, gone)
+        failed = "Read timed out" if n == 12 else None  # tried again by itself
+        item = Item(
+            name[:-4], name, size, seconds, date, url, thumb, None, n, chosen, done, gone, failed
+        )
         photos.append(item)
         if n < ON_DISK:
             path = album / name
@@ -341,7 +346,7 @@ def main() -> None:
             page = desktop.new_page()
             sign_in(page, base)
 
-            # Live downloads through "Home SSH", and one waiting in line.
+            # Live downloads through "Home SSH".
             def queue(body: dict) -> None:
                 page.request.post(f"{base}api/jobs", data=body)
 
@@ -355,21 +360,13 @@ def main() -> None:
                 }
             )
             queue({"url": files.url(image, host=HOSTS[1])})
-            # Waiting in line: its title is looked up meanwhile.
-            sintel = "/files/Sintel.mp4?size=190000000&rate=9500000"
-            queue(
-                {
-                    "url": files.url(sintel, host=HOSTS[0]),
-                    "tool": "ytdlp",
-                    "options": {"embed": False},
-                }
-            )
             page.request.post(f"{base}api/auth/tokens", data={"name": "iOS Shortcut"})
 
             page.fill(
                 "#urls",
                 "https://www.youtube.com/watch?v=YE7VzlLtp-4\n"
                 "https://www.flickr.com/photos/nasa2explore/albums/72157719264386711\n"
+                "https://mega.nz/folder/NkQ2xbZT#Lr8yP3dVwqH5sT0aE7cJ1g\n"
                 "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-13.2.0-amd64-netinst.iso",
             )
             page.dispatch_event("#urls", "input")
@@ -380,9 +377,8 @@ def main() -> None:
                 return [j["progress"] or 0 for j in jobs if j["status"] == "running"]
 
             wait_for(lambda: len(progress()) == 2 and min(progress()) > 30)
-            page.click(
-                "#sort-btn"
-            )  # by status: running ones first, then the waiting one, paused, ...
+            # By status: running ones first, then paused, failed, completed
+            page.click("#sort-btn")
             page.click("#sort-menu [data-sort='status'][data-order='desc']")
             page.wait_for_selector("#jobs .job:first-child.status-running")
             page.evaluate("document.activeElement.blur()")
