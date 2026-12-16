@@ -817,8 +817,10 @@ async def list_trash(svc: Svc) -> dict[str, Any]:
     """What's in the trash, the last deleted first: each entry's ``name``, where it was
     (``path``), whether it's a ``folder`` (else its ``kind``, as ``GET /files`` says), its
     ``size`` and ``files`` (null until they're counted), when it was deleted, and when it's
-    deleted for good (``expires_at``). And how many entries there are, and their size."""
-    return {"entries": await svc.trash.entries(), **await svc.trash.summary()}
+    deleted for good (``expires_at``). And how many entries there are, and their size (theirs:
+    counted as they're listed)."""
+    entries = await svc.trash.entries()
+    return {"entries": entries, "count": len(entries), "size": sum(e["size"] or 0 for e in entries)}
 
 
 @router.post("/trash/{trash_id}/restore")
