@@ -617,6 +617,7 @@ async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str
     pictures = await asyncio.to_thread(svc.manager.kept, job_id, "thumbs")
     clips = await asyncio.to_thread(svc.manager.kept, job_id, "previews")
     trashed = await svc.trash.trashed(job_id)
+    count = len(previews.chosen.clip_places)  # (each video's clips, as Settings has them)
     items = []
     for item in await svc.manager.items(job_id):
         remote = item.thumb and thumb_id(item.thumb)
@@ -631,7 +632,6 @@ async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str
             thumb = remote if f"{remote}.none" not in pictures else None
         preview = preview_id(item) if tool and tool.previews(item) else None
         preview = None if f"{preview}.none" in clips else preview
-        count = len(previews.chosen.clip_places)
         cut = [n for n in range(count) if f"{preview}-{n}.mp4" in clips] if preview else []
         items.append(
             {k: v for k, v in asdict(item).items() if k not in ("url", "data")}
@@ -699,8 +699,8 @@ async def get_preview(
     video's clips), cut as it's first asked for (through the job's proxy): played one after
     another, they preview the video. A short video has one; 404 for none. Clients add
     ``?v=<preview>``: it changes with the file, and with Settings' clips."""
-    if n >= len(previews.chosen.clip_places):
-        raise HTTPException(422, f"A video has {len(previews.chosen.clip_places)} clips")
+    if n >= (count := len(previews.chosen.clip_places)):
+        raise HTTPException(422, f"A video has {count} clips")
     return await kept(await svc.manager.preview(job_id, idx, n), svc, "video/mp4")
 
 
