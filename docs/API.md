@@ -158,7 +158,7 @@ What's deleted stays in the trash for 30 days, then it's deleted for good (every
 | `PUT /api/proxies/{id}` | change one; a masked password stands for the saved one, for the same host, port and user |
 | `DELETE /api/proxies/{id}` | delete one: not the default, nor one that unfinished jobs (waiting, running or paused) use |
 | `POST /api/proxies/test` | `{"id": "home-ssh"}`, or `{"url": "socks5h://…"}` before saving: status, latency, exit IP and location |
-| `DELETE /api/proxies/{id}/mega-quota` | forget that MEGA's transfer quota is used up on a profile (its address changed, say): its MEGA downloads and clips that waited for it go on now |
+| `POST /api/proxies/{id}/mega-quota/check` | ask MEGA again, through a profile, whether its transfer quota is used up there (about a file of one of its MEGA jobs: its download answer, then its first 16 bytes): `{"until"}`, when it lets them come if so, else null, and its MEGA downloads and clips that waited go on now (`502`: MEGA couldn't be asked) |
 
 ## Server log and running tasks
 

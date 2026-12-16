@@ -71,8 +71,8 @@ let quotaEnds = null; // (a timer: drawn again as the first ends)
 
 /** Each profile: a star, the default's filled (tap another to make it the default), its badge, then
  * the same tools in every row: downloads at once, test, edit, delete. Under it, its URL; and while
- * MEGA's transfer quota is used up on it, until when, which × forgets (its MEGA downloads and
- * previews, which wait for it, go on now). */
+ * MEGA's transfer quota is used up on it, until when, which ↻ asks MEGA again (through it): until
+ * when now, or gone, its MEGA downloads and previews, which waited for it, going on. */
 function renderProxies() {
   const held = Object.fromEntries(Object.entries(state.queue.mega_quota || {})
     .filter(([, until]) => new Date(until) > Date.now()));
@@ -83,7 +83,7 @@ function renderProxies() {
   $("#proxy-list").innerHTML = state.proxies.profiles.map((p) => {
     const star = p.id === state.proxies.default;
     const quota = held[p.id] ? `<div class="mega-quota text-warning-emphasis">MEGA quota used up until ${esc(clock(held[p.id], true))}
-      <button type="button" class="btn btn-link p-0" data-act="mega" title="Clear: try MEGA now" aria-label="Clear: try MEGA now"><i class="bi bi-x-lg"></i></button></div>` : "";
+      <button type="button" class="btn btn-link p-0" data-act="mega" title="Check again" aria-label="Check again"><i class="bi bi-arrow-clockwise"></i></button></div>` : "";
     return `<div class="list-group-item proxy-row" data-id="${esc(p.id)}">
       <button type="button" class="btn btn-link star${star ? " on" : ""}" data-act="default"
         title="${star ? "The default" : "Make it the default"}" aria-label="${star ? "The default" : "Make it the default"}"
@@ -172,11 +172,17 @@ $("#proxy-list").addEventListener("click", async (ev) => {
     $("#proxy-form-result").innerHTML = "";
     $("#proxy-add").open = true;
     $("#proxy-name").focus();
-  } else if (btn.dataset.act === "mega") {
+  } else if (btn.dataset.act === "mega") { // (the line, drawn anew as MEGA answers)
+    const spinner = Object.assign(document.createElement("span"), { className: "spinner-border spinner-border-sm" });
+    spinner.setAttribute("aria-hidden", "true");
+    btn.disabled = true;
+    btn.firstElementChild.replaceWith(spinner);
     try {
-      await api(`/proxies/${id}/mega-quota`, { method: "DELETE" });
+      await api(`/proxies/${id}/mega-quota/check`, { method: "POST" });
     } catch (e) {
       toast(e.message);
+    } finally {
+      renderProxies();
     }
   } else if (btn.dataset.act === "delete") {
     if (!await ask(`Delete the proxy profile “${profile.name}”?`, { ok: "Delete", danger: true })) return;

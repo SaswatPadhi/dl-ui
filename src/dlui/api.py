@@ -940,11 +940,12 @@ async def delete_proxy(proxy_id: str, svc: Svc) -> None:
     await publish_proxies(svc)
 
 
-@router.delete("/proxies/{proxy_id}/mega-quota", status_code=204)
-async def clear_mega_quota(proxy_id: str, svc: Svc) -> None:
-    """Forget that MEGA's transfer quota is used up on a profile (its address changed, say):
-    its MEGA downloads and clips that waited go on now."""
-    await svc.manager.clear_quota(proxy_id)
+@router.post("/proxies/{proxy_id}/mega-quota/check")
+async def check_mega_quota(proxy_id: str, svc: Svc) -> dict[str, Any]:
+    """Ask MEGA again, through a profile, whether its transfer quota is used up there (its
+    address changed, say): until when, if so; else none, and its MEGA downloads and clips that
+    waited go on now."""
+    return {"until": await svc.manager.check_quota(proxy_id)}
 
 
 @router.post("/proxies/test")

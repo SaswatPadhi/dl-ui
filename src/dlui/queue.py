@@ -795,6 +795,36 @@ class JobManager:
         log.info("MEGA's transfer quota is used up on profile %s until %s", profile_id, until)
         await self._republish(profile_id)
 
+    async def check_quota(self, profile_id: str) -> str | None:
+        """Ask MEGA again whether its transfer quota is used up on a profile, through it: about a
+        file of one of its MEGA jobs (its download answer, then its first bytes). Until when, if
+        so (as MEGA says now); else none, and what waited for it goes on now (with none of its
+        files to ask about, nothing waits)."""
+        tools = self._held()[0]
+        for job in await self.list_jobs():
+            if job.proxy_id != profile_id or job.tool not in tools:
+                continue
+            files = [item for item in await self.store.list_items(job.id) if not item.gone]
+            if not files:
+                continue
+            tool, (_, ctx) = self.registry.get(job.tool), await self._context(job)
+            try:
+                await tool.quota_probe(
+                    files[0],
+                    ctx,
+                    lambda argv, job=job, ctx=ctx: self._capture(
+                        job.id, argv, ctx, "asking MEGA about its quota", quiet=True
+                    ),
+                )
+            except OverQuota as exc:
+                await self.note_quota(profile_id, until := mega.quota_until(exc.wait))
+                return until
+            except (OSError, UserError) as exc:  # (it couldn't tell: as it was)
+                raise JobError(f"Couldn't ask MEGA: {exc}", 502) from exc
+            break
+        await self.clear_quota(profile_id)
+        return None
+
     async def clear_quota(self, profile_id: str) -> None:
         """Forget that MEGA's transfer quota is used up on a profile (its address changed, say):
         what waited for it goes on now, as a retry by hand would."""

@@ -181,7 +181,7 @@ def test_listings_counted_before_301_are_counted_again(settings, registry):
 
 def test_a_profiles_mega_quota_is_kept_across_restarts(settings, registry):
     """Until when MEGA's transfer quota is used up on each profile: kept, as long as it's to come;
-    in the queue's state; forgotten as it's cleared, or its profile is deleted."""
+    in the queue's state; forgotten as it's checked again and isn't, or its profile is deleted."""
     later = now(3600)
     with TestClient(create_app(settings, registry)) as c:
         manager = c.app.state.services.manager
@@ -190,7 +190,8 @@ def test_a_profiles_mega_quota_is_kept_across_restarts(settings, registry):
         assert c.get("/api/state").json()["queue"]["mega_quota"] == {"direct": later}
     with TestClient(create_app(settings, registry)) as c:
         assert c.get("/api/state").json()["queue"]["mega_quota"] == {"direct": later}
-        assert c.delete("/api/proxies/direct/mega-quota").status_code == 204
+        # Checked again with none of its MEGA files to ask about: nothing waits for it
+        assert c.post("/api/proxies/direct/mega-quota/check").json() == {"until": None}
         assert c.get("/api/state").json()["queue"]["mega_quota"] == {}
     with TestClient(create_app(settings, registry)) as c:
         assert c.get("/api/state").json()["queue"]["mega_quota"] == {}

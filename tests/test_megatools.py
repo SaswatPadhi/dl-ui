@@ -259,7 +259,8 @@ def test_over_the_transfer_quota_from_the_start(client, mega):
     wait = datetime.fromisoformat(waiting["retry_at"]).timestamp() - time.time()
     assert 600 < wait <= 600 + mega_api.QUOTA_MARGIN + 5, waiting["retry_at"]
     client.post(f"/api/jobs/{job['id']}/cancel")
-    client.delete("/api/proxies/direct/mega-quota")  # (its profile's: else the next waits for it)
+    manager = client.app.state.services.manager  # (its profile's: else the next waits for it)
+    client.portal.call(manager.clear_quota, "direct")
     other, node = mega.share_file("Other.bin", b"y" * 1000)
     mega.quota.add(node.handle)
     mega.time_left = None  # (its answer says nothing of how long)
@@ -275,8 +276,8 @@ def test_over_the_transfer_quota_from_the_start(client, mega):
 def test_a_profiles_quota_holds_its_mega_downloads_and_clips(client, mega, monkeypatch):
     """Over MEGA's transfer quota on a profile (Direct, here), found as a clip is cut (509, how
     long to wait), its MEGA clips and downloads wait for it, asking MEGA nothing meanwhile: a clip
-    says when to ask again (503, Retry-After), a job until when (Retrying). Cleared (its address
-    changed, say), what waited goes on now."""
+    says when to ask again (503, Retry-After), a job until when (Retrying). Checked again, it's
+    asked about one of its files (until when now); once MEGA lets it come, what waited goes on."""
     monkeypatch.setattr(previews, "_PIECE", 16 * 1024)
     share = mega.share_folder("Album", {"film.mp4": video(20)})
     mega.quota.add(share.node("film.mp4").handle)  # (its data: 509, 1234 s to wait)
@@ -296,8 +297,11 @@ def test_a_profiles_quota_holds_its_mega_downloads_and_clips(client, mega, monke
     waiting = client.get(f"/api/jobs/{job['id']}").json()
     assert (waiting["status"], waiting["retry_at"]) == ("queued", until), waiting
     assert len(mega.requests) == asked  # (MEGA not asked: neither for the clip, nor the file)
+    still = client.post("/api/proxies/direct/mega-quota/check")
+    assert still.status_code == 200 and still.json()["until"] >= until, still.text
+    assert len(mega.requests) > asked  # (asked, this time)
     mega.quota.clear()
-    assert client.delete("/api/proxies/direct/mega-quota").status_code == 204
+    assert client.post("/api/proxies/direct/mega-quota/check").json() == {"until": None}
     assert client.get("/api/state").json()["queue"]["mega_quota"] == {}
     assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
 

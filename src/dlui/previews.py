@@ -337,6 +337,17 @@ async def _curl(
     )
 
 
+async def probe(media: Media, ctx: RunContext) -> None:
+    """Whether the first bytes of a MEGA file come (16): raises OverQuota if MEGA's transfer quota
+    is used up where they're asked from (how long to wait, where it says), OSError if they don't
+    come otherwise."""
+    proc = await _curl(media, ctx, *_SAYS_TIME_LEFT, url=f"{media.url}/0-15")
+    _, err = await proc.communicate()
+    if proc.returncode:
+        why = _why(proc.returncode, err)
+        raise why if isinstance(why, OverQuota) else OSError(why)
+
+
 async def _size(media: Media, ctx: RunContext) -> int:
     """How big the video is, as its server says when asked for a part: its answer's headers
     alone are read, so that a server that sends all of it instead isn't downloaded. Raises
