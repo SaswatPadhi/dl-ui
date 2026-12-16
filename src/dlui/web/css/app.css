@@ -215,7 +215,13 @@
 .job .progress { height: 4px; --bs-progress-bar-transition: transform 1s linear; } /* sliding on between updates */
 /* How far, as a scale: sliding, it lays nothing out again (by its width, each frame laid out every
    card of a long queue). */
-.job .progress-bar { width: 100%; transform-origin: left; }
+.job .progress-bar { width: 100%; transform-origin: left; position: relative; }
+/* A running download's bar: a soft light sweeping along what's downloaded (none where motion is to
+   be reduced). A paused one's (yellow) and a failed one's (red) stay still. */
+.job .progress-bar.flowing::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .45), transparent); animation: bar-flow 2.4s ease-in-out infinite; }
+@keyframes bar-flow { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) { .job .progress-bar.flowing::after { display: none; } }
 @media (min-width: 576px) { .job :is(.exit, .actions) .btn { padding: .1rem .4rem; } } /* full size for fingers */
 /* A files button that can't be used, as the files couldn't be listed: it still says why, hovered or tapped. */
 .job.status-failed { box-shadow: inset 3px 0 0 var(--bs-danger); }

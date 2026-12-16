@@ -272,11 +272,30 @@ function put(el, html) {
 }
 
 /** A running job's bar: how far it is, or stripes while that isn't known. */
+/** How much of a job is downloaded, 0 to 100, or null if that isn't known: as it runs, as its
+ * tool says (and of a listed job's chosen files, all of its runs); else of a listed one's chosen
+ * files, by their sizes where all are known (else by how many), or as far as its last run got. */
+function grabbed(job) {
+  if (job.status === "running" || !job.listing || job.listing.state !== "ready") return job.progress ?? null;
+  const l = job.listing;
+  if (!l.selected) return null;
+  return l.size && !l.unsized ? 100 * l.done_size / l.size : 100 * l.done / l.selected;
+}
+
+/** A job's bar: a running one's, blue, a soft light sweeping along it (striped while how far it is
+ * isn't known); a paused one's, yellow, and a failed one's, red, still: how much of it is
+ * downloaded (none, where none is, or that isn't known). */
 function drawBar(el, job) {
-  el.hidden = job.status !== "running";
+  const still = job.status === "paused" || job.status === "failed";
+  const value = grabbed(job);
+  el.hidden = !(job.status === "running" || (still && value > 0)); // (none yet: no bar, as no %)
+  if (el.hidden) return;
   const bar = el.firstElementChild;
-  const known = job.progress != null;
-  const scale = `scaleX(${known ? Math.min(Math.max(job.progress, 0), 100) / 100 : 1})`;
+  bar.classList.toggle("bg-warning", job.status === "paused");
+  bar.classList.toggle("bg-danger", job.status === "failed");
+  const known = value != null;
+  bar.classList.toggle("flowing", !still && known);
+  const scale = `scaleX(${known ? Math.min(Math.max(value, 0), 100) / 100 : 1})`;
   if (bar.classList.contains("progress-bar-striped") === known) { // stripes to a bar, or back: at once
     bar.classList.toggle("progress-bar-striped", !known);
     bar.classList.toggle("progress-bar-animated", !known);
@@ -285,7 +304,7 @@ function drawBar(el, job) {
     void getComputedStyle(bar).transform; // (that scale, before sliding again)
     bar.style.transition = "";
   } else bar.style.transform = scale;
-  if (known) el.setAttribute("aria-valuenow", job.progress);
+  if (known) el.setAttribute("aria-valuenow", value);
   else el.removeAttribute("aria-valuenow");
 }
 
