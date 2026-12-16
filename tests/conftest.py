@@ -78,6 +78,15 @@ def wait_listed(client: TestClient, job_id: str, looked_up: bool = True) -> dict
     raise AssertionError(f"job {job_id} was never listed: {job}")
 
 
+def wait_tasks(client: TestClient, timeout: float = 30) -> None:
+    """Wait until no job has anything under way: pictures and clips fetched ahead of time
+    finish, though their job started downloading meanwhile."""
+    deadline = time.monotonic() + timeout
+    while tasks := client.get("/api/tasks").json():
+        assert time.monotonic() < deadline, f"still under way: {tasks}"
+        time.sleep(0.1)
+
+
 def wait_job(client: TestClient, job_id: str, until=FINISHED, timeout: float = 30) -> dict:
     deadline = time.monotonic() + timeout
     while True:

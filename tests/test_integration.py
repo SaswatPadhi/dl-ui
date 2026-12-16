@@ -29,7 +29,7 @@ from dlui import previews, proxies
 from dlui.agents import user_agent
 from dlui.app import create_app
 from dlui.downloaders import RunContext
-from tests.conftest import wait_job, wait_listed
+from tests.conftest import wait_job, wait_listed, wait_tasks
 from tests.support.servers import (
     FAKE_HOST,
     GEO,
@@ -775,6 +775,7 @@ def test_a_downloaded_videos_clips_are_cut_from_the_file(client, settings, file_
         client.put(items, json={"selected": [video["idx"]]})
         client.post(f"/api/jobs/{job['id']}/resume")
         assert wait_job(client, job["id"], timeout=60)["status"] == "completed"
+        wait_tasks(client)  # (those cut ahead of time, under way, finish)
         for clip in (settings.previews_dir / job["id"]).glob("previews/*"):
             clip.unlink()  # any cut ahead of time: cut again now
         sent = len(file_server.requests)
@@ -799,6 +800,7 @@ def test_a_downloaded_files_picture_is_made_from_the_file(client, settings, file
         items = f"/api/jobs/{job['id']}/items"
         client.post(f"/api/jobs/{job['id']}/resume")
         assert wait_job(client, job["id"], timeout=60)["status"] == "completed"
+        wait_tasks(client)  # (those fetched ahead of time, under way, finish)
         for kept in (settings.previews_dir / job["id"]).glob("thumbs/*"):
             kept.unlink()  # any fetched ahead of time: made now
         files = client.get(items).json()
@@ -825,6 +827,7 @@ def test_downloaded_files_play_from_disk(client, settings, file_server, tool):
         items = f"/api/jobs/{job['id']}/items"
         client.post(f"/api/jobs/{job['id']}/resume")
         assert wait_job(client, job["id"], timeout=60)["status"] == "completed"
+        wait_tasks(client)  # (pictures and clips fetched ahead of time, under way, finish)
         files = client.get(items).json()
         sent = len(file_server.requests)
         played = [client.get(f"{items}/{f['idx']}/file") for f in files]
