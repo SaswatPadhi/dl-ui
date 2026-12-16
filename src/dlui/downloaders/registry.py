@@ -7,6 +7,7 @@ import logging
 import re
 from dataclasses import dataclass
 from importlib.metadata import entry_points
+from typing import Any
 from urllib.parse import urlsplit
 
 from dlui.downloaders.base import Downloader
@@ -15,6 +16,7 @@ from dlui.downloaders.gallerydl import GalleryDl
 from dlui.downloaders.megatools import Megatools
 from dlui.downloaders.opendir import OpenDirectory
 from dlui.downloaders.ytdlp import YtDlp
+from dlui.errors import UserError
 
 log = logging.getLogger(__name__)
 
@@ -128,15 +130,32 @@ class Registry:
     def all(self) -> list[Downloader]:
         return list(self._tools.values())
 
-    def resolve(self, url: str) -> Downloader:
-        """The best tool for ``url``: the one that scores it highest (ties: the earlier
-        registered), but where that's yt-dlp or gallery-dl and both know its site, the one
-        the preference picks."""
-        best = max(self._tools.values(), key=lambda downloader: downloader.score(url))
+    def resolve(self, url: str, without: str = "") -> Downloader:
+        """The best tool for ``url`` (but ``without``): the one that scores it highest (ties: the
+        earlier registered), but where that's yt-dlp or gallery-dl and both know its site, the
+        one the preference picks."""
+        tools = [tool for tool in self._tools.values() if tool.id != without]
+        best = max(tools, key=lambda downloader: downloader.score(url))
         pair = [self._tools.get(tool) for tool in BOTH]
         if best.id in BOTH and all(t is not None and t.knows_site(url) for t in pair):
             return self._tools[self.preference.pick(url)]
         return best
+
+    def fallback(
+        self, url: str, tool: Downloader, given: dict[str, Any] | None = None
+    ) -> dict[str, Any] | None:
+        """Where Auto picked ``tool`` on a hunch (``Downloader.tentative``): the tool it would pick
+        next, with its options as ``given`` (by tool: the form's; its defaults where they aren't
+        valid), to take the link over if it isn't ``tool``'s kind after all. None otherwise."""
+        if not tool.tentative:
+            return None
+        other = self.resolve(url, without=tool.id)
+        raw = (given or {}).get(other.id)
+        try:
+            options = other.validate(raw if isinstance(raw, dict) else None)
+        except UserError:  # (as they'd be by default instead)
+            options = other.validate(None)
+        return {"tool": other.id, "options": options}
 
     async def detect_versions(self) -> None:
         for downloader in self._tools.values():

@@ -28,7 +28,7 @@ from dlui import mega, previews, safefs, sandbox
 from dlui.agents import user_agent
 from dlui.config import Settings
 from dlui.downloaders import AUTO, Downloader, Item, JobState, Media, Outcome, Registry, RunContext
-from dlui.downloaders.base import forget_failed, forget_gone, size_in
+from dlui.downloaders.base import Unsuited, forget_failed, forget_gone, size_in
 from dlui.downloaders.matchers import same_key, site_label
 from dlui.downloaders.registry import Preference
 from dlui.errors import OverQuota, UserError
@@ -75,6 +75,8 @@ REFRESHES = 2  # jobs whose files are listed again in the background at the same
 REFRESH_CHECK = 60.0  # seconds between looks for jobs whose files are due to be listed again
 LOOKUP_SAVE_INTERVAL = 2.0  # seconds between saves of the sizes found
 LISTING_SHOW_INTERVAL = 2.0  # seconds between showings of the files a listing has found so far
+# A listing that found its link isn't its tool's kind, which another tool took over (_fall_back)
+_FELL_BACK: dict[str, Any] = {"state": "fell back"}
 # Files found while a listing goes on have their sizes looked up meanwhile, in parts of those
 # found within this many seconds of each other (or details_chunk of them): a site that has a
 # page fetched for each file doesn't get a lookup run, and a connection, for each.
@@ -957,6 +959,7 @@ class JobManager:
         paused: bool = False,
         agent: str = "",
         refresh_hours: float = 0,
+        fallback: dict[str, Any] | None = None,
     ) -> Job:
         options = downloader.validate(raw_options)
         return Job(
@@ -973,6 +976,7 @@ class JobManager:
             # Added paused: listed at once (but a single file, which is once it's saved)
             listing={"state": "listing"} if paused and lists(downloader) else None,
             refresh_hours=refresh_hours,
+            fallback=fallback,
         )
 
     def take_turns(self, choices: list[str], count: int) -> list[str]:
@@ -1507,8 +1511,13 @@ class JobManager:
         waiting = job.status == QUEUED and job.retry_at  # for an automatic retry: now instead
         if job.status not in FINISHED and not waiting:
             raise JobError("Only finished jobs, and ones waiting to be retried, can be retried")
+        fallback = job.fallback  # (Auto's next pick, if it picked on a hunch: kept)
         if tool == AUTO:
-            tool = (await asyncio.to_thread(self.registry.resolve, job.url)).id
+            picked = await asyncio.to_thread(self.registry.resolve, job.url)
+            tool, kept = picked.id, job.fallback and {job.fallback["tool"]: job.fallback["options"]}
+            fallback = await asyncio.to_thread(self.registry.fallback, job.url, picked, kept)
+        elif tool:
+            fallback = None  # (picked by hand)
         # What it's to be, checked before anything changes (its files, listed, would be gone):
         # its tool's options, and that no other download has its link with that tool.
         other = tool if tool and tool != job.tool else None
@@ -1533,6 +1542,7 @@ class JobManager:
             job.listing = None
             await self.store.save_items(job.id, [])
         job.proxy_id = proxy_id or job.proxy_id
+        job.fallback = fallback
         forget_gone(self.settings.jobs_dir / job.id)  # tried again, by hand
         forget_failed(self.settings.jobs_dir / job.id)  # (each, from its first try on)
         await self.store.clear_gone(job.id)
@@ -1954,6 +1964,8 @@ class JobManager:
                 job.status = CANCELLED if active.user_cancelled else QUEUED
                 if job.status == QUEUED:
                     job.attempts = max(job.attempts - 1, 0)  # not a failed try
+            elif outcome.again:  # another tool took its link over: with that, at once
+                job.status, job.attempts = QUEUED, max(job.attempts - 1, 0)
             elif outcome.ok or (
                 active.retrying
                 and downloader
@@ -2043,12 +2055,14 @@ class JobManager:
         """A job whose tool downloads only the files it's named (a MEGA collection's, an open
         directory's): its files listed first, now if they weren't. None once they are; else how
         its run ends (stopped meanwhile, or they couldn't be listed: tried again later, unless
-        that won't help)."""
+        that won't help; or another tool took its link over: it runs again, with that)."""
         if not (job.listing and job.listing["state"] == "ready"):
             self._list(job)
         # (as its listing goes, or it's stopped: either one, now and then)
         while job.listing and job.listing["state"] == "listing" and not active.cancel.is_set():  # noqa: ASYNC110
             await asyncio.sleep(0.2)
+        if job.tool != downloader.id:  # (Auto's next pick, its link not this tool's kind)
+            return Outcome(ok=False, again=True)
         if job.listing and job.listing["state"] == "ready":
             return None
         why = (job.listing or {}).get("error") if not active.cancel.is_set() else None
@@ -2550,7 +2564,13 @@ class JobManager:
                     with contextlib.suppress(JobError):  # unless the job was removed meanwhile
                         if refresh and not listing:  # that failed: as it was (a running job
                             listing = (await self.get_job(job_id)).listing  # would get all)
-                        await self._set_listing(job_id, listing)
+                        await self._set_listing(job_id, None if listing is _FELL_BACK else listing)
+                if listing is _FELL_BACK:  # another tool took its link over: it goes on with it
+                    if self._listings.get(job_id) is me:
+                        del self._listings[job_id]  # (its listing's its own: _go_on)
+                    with contextlib.suppress(JobError):
+                        self._go_on(await self.get_job(job_id))
+                    return
                 if not listing or listing["state"] != "ready":
                     return
                 looked_up = bool(listing.get("looked_up"))  # listed again: nothing new
@@ -2806,6 +2826,10 @@ class JobManager:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
+            fell = isinstance(exc, Unsuited) and not refresh
+            if fell and (other := await self._fall_back(job_id, downloader, str(exc))):
+                said = f"{exc}: {other.name} takes it over"
+                return _FELL_BACK, None
             if isinstance(exc, UserError):
                 log.info("job %s: no files listed%s: %s", job_id, " again" * refresh, exc)
             else:
@@ -2814,6 +2838,45 @@ class JobManager:
             return (None if refresh else {"state": "error", "error": str(exc)}), None
         finally:
             self._write_log(job_id, held, said)
+
+    async def _fall_back(self, job_id: str, downloader: Downloader, why: str) -> Downloader | None:
+        """A job whose tool Auto picked on a hunch (``Downloader.tentative``), its link not that
+        tool's kind after all (an open directory's: a web page, not a listing): the tool Auto would
+        pick next takes it over (``Job.fallback``), with the options it was given for that, its
+        listing and title starting over (``_go_on``). None where there's none (a tool picked by
+        hand), or another download has the link with that tool."""
+        try:
+            job = await self.get_job(job_id)
+        except JobError:  # (removed meanwhile)
+            return None
+        fallback = job.fallback or {}
+        if job.tool != downloader.id or fallback.get("tool") not in self.registry:
+            return None
+        other = self.registry.get(fallback["tool"])
+        try:
+            await self._check_unfinished(replace(job, tool=other.id))
+        except JobError:
+            return None
+        try:
+            options = other.validate(fallback.get("options"))
+        except UserError:  # (a tool's options changed meanwhile: as by default)
+            options = other.validate(None)
+        log.info("job %s: %s: %s takes it over", job_id, why, other.name)
+        job.tool, job.options, job.fallback = other.id, options, None
+        job.title, job.listing = other.initial_title(job.url, options), None
+        await self.store.save_items(job_id, [])
+        await self._save(job)
+        return other
+
+    def _go_on(self, job: Job) -> None:
+        """A job another tool took over (``_fall_back``) goes on with it: listed, if it's paused or
+        its file picker waits for its files; its title found, as it waits in line. A running one
+        runs again (``_listed_first``)."""
+        if job.status == PAUSED or job.id in self._asked:
+            self._list(job)
+        if job.status == QUEUED:
+            self._name(job)
+        self._wakeup.set()
 
     async def _look_up(
         self,

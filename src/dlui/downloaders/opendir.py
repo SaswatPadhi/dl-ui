@@ -70,6 +70,7 @@ class OpenDirectory(Downloader):
     description = "A folder's files, as its web server lists them (Index of /…), or an S3 bucket's."
     can_list = True
     folders = True  # (by their paths in the folder)
+    tentative = True  # (Auto's, for a link to a folder: yt-dlp's if it isn't a listing)
     # Not a listing, or not there: no retry changes that. (A 403 may: a server's rate limit.)
     permanent_errors = re.compile(r"Not an open directory|Not a bucket's listing")
     options = (
@@ -112,8 +113,16 @@ class OpenDirectory(Downloader):
     )
 
     def score(self, url: str) -> int:
-        """None: it's picked by hand."""
-        return 0
+        """A link to a folder (its path ends with "/", or it has none) that no site's tool
+        claims: tried as an open directory before yt-dlp's generic extractor (10), which
+        takes it over if it isn't one (``Unsuited``)."""
+        try:
+            parts = urlsplit(url.strip())
+        except ValueError:
+            return 0
+        if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+            return 0
+        return 20 if (parts.path or "/").endswith("/") else 0
 
     def refuses(self, url: str) -> str | None:
         return None if canonical(url) else "An open directory is at an http(s) link"

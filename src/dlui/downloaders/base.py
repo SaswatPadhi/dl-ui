@@ -46,7 +46,8 @@ _FAILED = "failed.tsv"
 
 class Unsuited(UserError):
     """A link that turned out not to be its tool's kind, though it looked so (an open
-    directory's: its page isn't a listing)."""
+    directory's: its page isn't a listing): the tool Auto would have chosen next takes it, where
+    Auto chose."""
 
 
 @dataclass
@@ -183,6 +184,9 @@ class Outcome:
     ok: bool
     error: str | None = None
     permanent: bool = False  # retrying won't help, e.g. HTTP 404
+    # It runs again at once, as it is now, and that isn't a try: another tool took its link over
+    # (Auto's next pick, its link not its tool's kind after all).
+    again: bool = False
 
 
 class Downloader:
@@ -204,6 +208,9 @@ class Downloader:
     # Its listed files are named by their paths from the folder they all share ("photos/1.jpg"):
     # the file picker draws them under a heading for each folder.
     folders = False
+    # Auto picks it on a hunch (an open directory, for a link to a folder): it may find that the
+    # link isn't its kind after all (``Unsuited``), and give it to the tool Auto would pick next.
+    tentative = False
     # Its site counts what it sends against a transfer quota (MEGA's): its videos' clips aren't
     # cut ahead of time, only as the file picker asks for them (a downloaded one's are, from it).
     quota = False

@@ -154,6 +154,48 @@ def test_a_web_page_isnt_a_listing():
     assert not run.listing(page, folder, run.listed(page, folder, folder))
 
 
+def test_auto_tries_a_link_to_a_folder_as_an_open_directory(client, file_server):
+    """A link to a folder that no site's tool claims goes to Open directory; one to a known site's
+    page, or to a file, doesn't."""
+    urls = [
+        file_server.url("/od/nginx/"),
+        "https://www.youtube.com/@someone/",
+        file_server.url("/files/a.zip"),
+        file_server.url("/od/nginx"),
+    ]
+    found = client.post("/api/resolve", json={"urls": urls}).json()
+    assert [r["tool"] for r in found] == ["opendir", "ytdlp", "curl", "ytdlp"]
+
+
+def test_a_web_page_at_a_folders_link_goes_to_yt_dlp(client, settings, file_server):
+    """Auto's hunch was wrong: a page that isn't a listing goes to the tool Auto would pick next,
+    yt-dlp, with the options given for it, at once; and that isn't one of its tries."""
+    body = {
+        "url": file_server.url("/blog/"),
+        "tool": "auto",
+        "proxy": "direct",
+        "options": {"ytdlp": {"embed": False}, "opendir": {"depth": "5"}},
+    }
+    job = client.post("/api/jobs", json=body).json()[0]
+    assert job["tool"] == "opendir"
+    assert "fallback" not in job
+    done = wait_job(client, job["id"], timeout=60)
+    assert done["status"] == "completed", done
+    assert (done["tool"], done["options"]["embed"], done["attempts"]) == ("ytdlp", False, 1)
+    assert list(settings.download_dir.rglob("*.mp4")), list(settings.download_dir.rglob("*"))
+    log = client.get(f"/api/jobs/{job['id']}/log").text
+    assert "Not an open directory: Not a folder's listing: a web page: yt-dlp takes it over" in log
+
+
+def test_a_paused_web_page_at_a_folders_link_is_listed_by_yt_dlp(client, file_server):
+    """Added paused, it's listed by yt-dlp once Open directory finds it isn't a listing."""
+    body = {"url": file_server.url("/blog/"), "tool": "auto", "proxy": "direct", "paused": True}
+    job = client.post("/api/jobs", json=body).json()[0]
+    listed = wait_listed(client, job["id"], looked_up=False)
+    assert (listed["tool"], listed["listing"]["state"]) == ("ytdlp", "ready")
+    assert [item["name"] for item in items(client, job["id"])] == ["A post (1)"]  # (its video)
+
+
 def test_a_web_page_picked_by_hand_isnt_an_open_directory(client, file_server):
     """Picked by hand, a page that isn't a listing fails, for good: not tried again."""
     job = queue(client, file_server.url("/blog/"))

@@ -448,15 +448,19 @@ async def create_jobs(body: JobCreate, svc: Svc) -> list[dict[str, Any]]:
         raise HTTPException(422, f"Unknown browser {body.agent!r}")
     agents = [random.choice(list(AGENTS)) if body.agent == RANDOM else body.agent for _ in urls]
 
-    def pick(url: str) -> Downloader:
-        return svc.registry.get(body.tool) if body.tool != AUTO else svc.registry.resolve(url)
+    def pick(url: str) -> tuple[str, Downloader, dict[str, Any] | None]:
+        """A link's tool, and where Auto picked it on a hunch, the one it would pick next."""
+        if body.tool != AUTO:
+            return url, svc.registry.get(body.tool), None
+        tool = svc.registry.resolve(url)
+        return url, tool, svc.registry.fallback(url, tool, options)
 
-    picked = await asyncio.to_thread(lambda: [(url, pick(url)) for url in urls])
-    for url, downloader in picked:
+    picked = await asyncio.to_thread(lambda: [pick(url) for url in urls])
+    for url, downloader, _ in picked:
         if why := downloader.refuses(url):
             raise HTTPException(422, f"{url}: {why}")
     jobs = []
-    for (url, downloader), proxy_id, agent in zip(picked, proxy_ids, agents, strict=True):
+    for (url, downloader, fallback), proxy_id, agent in zip(picked, proxy_ids, agents, strict=True):
         raw = options.get(downloader.id)
         if raw is not None and not isinstance(raw, dict):
             raise HTTPException(422, f"options.{downloader.id} must be an object")
@@ -471,6 +475,7 @@ async def create_jobs(body: JobCreate, svc: Svc) -> list[dict[str, Any]]:
                 body.paused,
                 agent,
                 body.refresh_hours,
+                fallback,
             )
         )
     if sum(1 for j in jobs if j.options.get("filename")) > 1:

@@ -221,6 +221,12 @@ MIGRATIONS: list[str] = [
     -- listing's merged): each at once, not by going through all of them.
     CREATE INDEX items_key ON items (job_id, key);
     """,
+    """
+    -- The tool Auto would pick next for a job it gave a tool on a hunch (an open directory's: a
+    -- link to a folder), with its options (JSON): it takes the job over if the link isn't that
+    -- tool's kind after all.
+    ALTER TABLE jobs ADD COLUMN fallback TEXT NOT NULL DEFAULT 'null';
+    """,
 ]
 
 
