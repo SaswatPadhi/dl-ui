@@ -3035,6 +3035,76 @@ def test_megatools_lists_and_finds_its_files(tmp_path):
     assert seen[-1][-2:] == ["--list", MEGA_FOLDER] and Path(seen[-1][0]).name == "megatools"
 
 
+# --- the database ------------------------------------------------------------------------------
+
+
+async def test_a_transaction_is_all_or_nothing_and_nothing_else_gets_in(tmp_path):
+    """Other tasks' statements wait till it ends (else theirs would be undone with it); undone
+    by an error, or by its task being cancelled, and the next one starts as it should."""
+    db = Database(tmp_path / "db.sqlite")
+    await db.connect()
+    await db.execute("CREATE TABLE t (n INTEGER)")
+    seen = []
+
+    async def other() -> None:
+        seen.append((await db.fetchone("SELECT count(*) FROM t"))[0])
+        await db.execute("INSERT INTO t VALUES (100)")
+
+    with pytest.raises(RuntimeError):
+        async with db.transaction():
+            await db.execute("INSERT INTO t VALUES (1)")
+            waiting = asyncio.create_task(other())
+            await asyncio.sleep(0.05)
+            async with db.transaction():  # (the task's own: part of it)
+                await db.executemany("INSERT INTO t VALUES (?)", [(2,), (3,)])
+            assert not seen
+            raise RuntimeError
+    await waiting
+    assert seen == [0]  # (it read after, nothing of it there)
+
+    async def cancelled() -> None:
+        async with db.transaction():
+            await db.execute("INSERT INTO t VALUES (4)")
+            await asyncio.sleep(10)
+
+    task = asyncio.create_task(cancelled())
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    async with db.transaction():
+        await db.execute("INSERT INTO t VALUES (5)")
+    assert [row[0] for row in await db.fetchall("SELECT n FROM t ORDER BY n")] == [5, 100]
+    await db.close()
+
+
+async def test_a_listing_bigger_than_sqlites_variables_limit(tmp_path):
+    """Its files chosen, marked downloaded, failed or not, and looked for, each in one
+    statement: a list of them is one variable (one each, past SQLite's limit, failed); saved
+    in one transaction, not a commit each."""
+    import sqlite3
+
+    n = sqlite3.connect(":memory:").getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) + 1
+    db = Database(tmp_path / "db.sqlite")
+    await db.connect()
+    store = Store(db)
+    await store.add_job(Job("j", "https://a.b/g", "gallerydl", "gallery-dl"))
+    items = [Item(f"site/{i}", f"{i}.jpg") for i in range(n)]
+    began = time.monotonic()
+    await store.save_items("j", items)
+    assert time.monotonic() - began < 30
+    keys = {item.key for item in items}
+    await store.select_items("j", set(range(n)))
+    assert len(await store.not_done("j", keys)) == n
+    await store.mark_failed("j", dict.fromkeys(keys, "429"))
+    await store.mark_failed("j", {"site/0": "429"})  # (the others' cleared)
+    assert [item.key for item in await store.list_items("j") if item.failed] == ["site/0"]
+    assert len(await store.mark_done("j", keys, moved=["site/1"])) == n
+    await store.unmark_done("j", list(range(n)))
+    assert not [item for item in await store.list_items("j") if item.done or item.selected]
+    assert time.monotonic() - began < 30  # (each found by its key at once: minutes, else)
+    await db.close()
+
 
 async def test_ytdlp_lists_a_channels_playlists_a_few_at_a_time(tmp_path):
     """Each a yt-dlp of its own: as many at once as its profile's lookups, not hundreds; their

@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import sqlite3
+from collections.abc import AsyncIterator, Iterable
 from pathlib import Path
 
 import aiosqlite
@@ -212,13 +216,23 @@ MIGRATIONS: list[str] = [
     -- at start.
     UPDATE jobs SET site = NULL WHERE site = 'Mega';
     """,
+    """
+    -- A job's items are found by their keys, thousands at a time (marked failed or gone, a new
+    -- listing's merged): each at once, not by going through all of them.
+    CREATE INDEX items_key ON items (job_id, key);
+    """,
 ]
 
 
 class Database:
+    """dl-ui's database: one connection, its statements run one at a time (aiosqlite's thread),
+    each on its own (autocommit), or several as one (``transaction``)."""
+
     def __init__(self, path: Path) -> None:
         self.path = path
         self._conn: aiosqlite.Connection | None = None
+        self._lock = asyncio.Lock()  # a transaction's: no other task's statement goes into it
+        self._holder: asyncio.Task | None = None
 
     @property
     def conn(self) -> aiosqlite.Connection:
@@ -246,13 +260,54 @@ class Database:
             await self._conn.close()
             self._conn = None
 
+    @contextlib.asynccontextmanager
+    async def transaction(self) -> AsyncIterator[None]:
+        """Run the statements in it as one: all of them or none (an error, or the task
+        cancelled), committed once (each a commit of its own, a thousand rows' take seconds).
+        Other tasks' statements wait till it ends: in it, they'd be undone with it. One in it
+        already (the task's own): part of that one."""
+        if self._holder is asyncio.current_task():
+            yield
+            return
+        async with self._lock:
+            self._holder = asyncio.current_task()
+            try:
+                # Each statement goes in aiosqlite's queue as it's awaited, before the task can
+                # be cancelled (then it runs anyway): so does the ROLLBACK after it, ahead of
+                # any other task's statement.
+                try:
+                    await self.conn.execute("BEGIN IMMEDIATE")
+                    yield
+                    await self.conn.execute("COMMIT")
+                except BaseException:
+                    with contextlib.suppress(sqlite3.OperationalError):  # (committed after all)
+                        await self.conn.execute("ROLLBACK")
+                    raise
+            finally:
+                self._holder = None
+
+    @contextlib.asynccontextmanager
+    async def _turn(self) -> AsyncIterator[None]:
+        """A statement's turn: at once, unless another task's transaction is under way."""
+        if self._lock.locked() and self._holder is not asyncio.current_task():
+            async with self._lock:
+                yield
+        else:
+            yield
+
     async def execute(self, sql: str, params: tuple | dict = ()) -> int:
-        async with self.conn.execute(sql, params) as cursor:
+        async with self._turn(), self.conn.execute(sql, params) as cursor:
             return cursor.rowcount
 
+    async def executemany(self, sql: str, params: Iterable[tuple | dict]) -> None:
+        """``sql`` for each of ``params``: in a transaction, as each would be one of its own."""
+        async with self.transaction():
+            await self.conn.executemany(sql, params)
+
     async def fetchone(self, sql: str, params: tuple | dict = ()) -> aiosqlite.Row | None:
-        async with self.conn.execute(sql, params) as cursor:
+        async with self._turn(), self.conn.execute(sql, params) as cursor:
             return await cursor.fetchone()
 
     async def fetchall(self, sql: str, params: tuple | dict = ()) -> list[aiosqlite.Row]:
-        return list(await self.conn.execute_fetchall(sql, params))
+        async with self._turn():
+            return list(await self.conn.execute_fetchall(sql, params))

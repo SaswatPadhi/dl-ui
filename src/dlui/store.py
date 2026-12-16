@@ -24,6 +24,8 @@ _ITEM_COLUMNS = (
     "idx, key, name, size, duration, date, url, thumb, data, selected, done, gone, failed, new"
 )
 _SELECT_ITEMS = f"SELECT {_ITEM_COLUMNS} FROM items"
+# A list given as JSON, one variable, however long (one each would be SQLite's limit: 32,766)
+_EACH = "(SELECT value FROM json_each(?))"
 
 
 MAX_REFRESH_HOURS = 24 * 365  # a job's files listed again a year apart, at most
@@ -162,7 +164,7 @@ class Store:
         return [Job.from_row(r) for r in rows]
 
     async def set_positions(self, positions: dict[str, int]) -> None:
-        await self.db.conn.executemany(
+        await self.db.executemany(
             "UPDATE jobs SET position = ? WHERE id = ?", [(n, i) for i, n in positions.items()]
         )
 
@@ -209,11 +211,9 @@ class Store:
 
     async def release(self, job_ids: Collection[str]) -> None:
         """Jobs waiting to be retried (or their files that failed), due now."""
-        ids = list(job_ids)
         await self.db.execute(
-            f"UPDATE jobs SET retry_at = ? WHERE retry_at IS NOT NULL"
-            f" AND id IN ({', '.join('?' * len(ids))})",
-            (now(), *ids),
+            f"UPDATE jobs SET retry_at = ? WHERE retry_at IS NOT NULL AND id IN {_EACH}",
+            (now(), json.dumps(list(job_ids))),
         )
 
     async def requeue_interrupted(self) -> int:
@@ -263,18 +263,20 @@ class Store:
 
     async def save_items(self, job_id: str, items: list[Item]) -> None:
         """Replace a job's listing."""
-        await self.db.execute("DELETE FROM items WHERE job_id = ?", (job_id,))
-        await self.db.conn.executemany(
-            f"INSERT INTO items (job_id, {_ITEM_COLUMNS}) VALUES ({', '.join('?' * 15)})",
-            [
-                (
-                    *(job_id, i, it.key, it.name, it.size, it.duration, it.date, it.url, it.thumb),
-                    json.dumps(it.data) if it.data is not None else None,
-                    *(it.selected, it.done, it.gone, it.failed, it.new),
-                )
-                for i, it in enumerate(items)
-            ],
-        )
+        async with self.db.transaction():
+            await self.db.execute("DELETE FROM items WHERE job_id = ?", (job_id,))
+            await self.db.executemany(
+                f"INSERT INTO items (job_id, {_ITEM_COLUMNS}) VALUES ({', '.join('?' * 15)})",
+                [
+                    (
+                        *(job_id, i, it.key, it.name, it.size, it.duration, it.date, it.url),
+                        it.thumb,
+                        json.dumps(it.data) if it.data is not None else None,
+                        *(it.selected, it.done, it.gone, it.failed, it.new),
+                    )
+                    for i, it in enumerate(items)
+                ],
+            )
 
     async def merge_items(
         self, job_id: str, items: list[Item], chosen: bool, new: bool = True
@@ -283,39 +285,41 @@ class Store:
         (those downloaded already, chosen), and marked ``new``; and take the others' names,
         links, pictures and such from it (sites' links expire; a picture found since stays
         where it has none). Return the new ones' idx (set on them too)."""
-        rows = await self.db.fetchall("SELECT key, idx FROM items WHERE job_id = ?", (job_id,))
-        known = {row["key"]: row["idx"] for row in rows}
-        start = max(known.values(), default=-1) + 1
-        data = [json.dumps(it.data) if it.data is not None else None for it in items]
-        await self.db.conn.executemany(
-            # (a name that stands in for a title doesn't replace one found since)
-            "UPDATE items SET name = CASE WHEN :titled THEN :name ELSE name END, url = :url,"
-            " thumb = coalesce(:thumb, thumb), data = :data,"
-            " duration = coalesce(:duration, duration),"
-            " date = coalesce(:date, date),"
-            " size = CASE WHEN done THEN size ELSE coalesce(:size, size) END"
-            " WHERE job_id = :job_id AND key = :key",
-            [
-                {"titled": it.titled, "name": it.name, "url": it.url, "thumb": it.thumb}
-                | {"data": data[i], "duration": it.duration, "date": it.date, "size": it.size}
-                | {"job_id": job_id, "key": it.key}
-                for i, it in enumerate(items)
-                if it.key in known
-            ],
-        )
-        added = [(i, it) for i, it in enumerate(items) if it.key not in known]
-        for n, (_, it) in enumerate(added):
-            it.idx = start + n
-        await self.db.conn.executemany(
-            f"INSERT INTO items (job_id, {_ITEM_COLUMNS}) VALUES ({', '.join('?' * 15)})",
-            [
-                (
-                    *(job_id, start + n, it.key, it.name, it.size, it.duration, it.date, it.url),
-                    *(it.thumb, data[i], chosen or it.done, it.done, it.gone, it.failed, new),
-                )
-                for n, (i, it) in enumerate(added)
-            ],
-        )
+        async with self.db.transaction():  # (another listing's merge waits: idx stay unique)
+            rows = await self.db.fetchall("SELECT key, idx FROM items WHERE job_id = ?", (job_id,))
+            known = {row["key"]: row["idx"] for row in rows}
+            start = max(known.values(), default=-1) + 1
+            data = [json.dumps(it.data) if it.data is not None else None for it in items]
+            await self.db.executemany(
+                # (a name that stands in for a title doesn't replace one found since)
+                "UPDATE items SET name = CASE WHEN :titled THEN :name ELSE name END, url = :url,"
+                " thumb = coalesce(:thumb, thumb), data = :data,"
+                " duration = coalesce(:duration, duration),"
+                " date = coalesce(:date, date),"
+                " size = CASE WHEN done THEN size ELSE coalesce(:size, size) END"
+                " WHERE job_id = :job_id AND key = :key",
+                [
+                    {"titled": it.titled, "name": it.name, "url": it.url, "thumb": it.thumb}
+                    | {"data": data[i], "duration": it.duration, "date": it.date, "size": it.size}
+                    | {"job_id": job_id, "key": it.key}
+                    for i, it in enumerate(items)
+                    if it.key in known
+                ],
+            )
+            added = [(i, it) for i, it in enumerate(items) if it.key not in known]
+            for n, (_, it) in enumerate(added):
+                it.idx = start + n
+            await self.db.executemany(
+                f"INSERT INTO items (job_id, {_ITEM_COLUMNS}) VALUES ({', '.join('?' * 15)})",
+                [
+                    (
+                        *(job_id, start + n, it.key, it.name, it.size, it.duration, it.date),
+                        *(it.url, it.thumb, data[i], chosen or it.done, it.done, it.gone),
+                        *(it.failed, new),
+                    )
+                    for n, (i, it) in enumerate(added)
+                ],
+            )
         return [start + n for n in range(len(added))]
 
     async def patch_listing(self, job_id: str, changes: dict[str, Any]) -> None:
@@ -371,7 +375,7 @@ class Store:
         """Fill in details found after listing: ``{idx: {"size": ...}}`` (a ``name`` and a
         ``thumb``, for one listed without them); with ``undone_only``, not of files downloaded
         meanwhile (theirs are as on disk)."""
-        await self.db.conn.executemany(
+        await self.db.executemany(
             "UPDATE items SET size = coalesce(:size, size), name = coalesce(:name, name),"
             " duration = coalesce(:duration, duration), date = coalesce(:date, date),"
             " thumb = coalesce(:thumb, thumb)"
@@ -387,11 +391,11 @@ class Store:
     async def select_items(self, job_id: str, selected: set[int], add: bool = False) -> None:
         """Choose which items to download (``add``: these as well); downloaded ones stay
         as they are."""
-        chosen = f"idx IN ({', '.join('?' * len(selected))})"
+        chosen = f"idx IN {_EACH}"
         await self.db.execute(
             f"UPDATE items SET selected = {f'selected OR {chosen}' if add else chosen}"
             " WHERE job_id = ? AND NOT done",
-            (*sorted(selected), job_id),
+            (json.dumps(sorted(selected)), job_id),
         )
 
     async def mark_done(
@@ -401,14 +405,12 @@ class Store:
         of ``moved`` as not where their tool saved them (never looked for on disk); return
         those that weren't yet, and those downloaded without a size known (by dl-ui 1.3 or
         older), to be measured."""
-        marks = ", ".join("?" * len(keys))  # SQLite takes an empty list too
-        moves = ", ".join("?" * len(moved))
         return await self._items(
             f"UPDATE items SET done = 1, selected = 1, failed = NULL,"
-            f" moved = CASE WHEN done THEN moved ELSE key IN ({moves}) END WHERE job_id = ?"
-            f" AND (key IN ({marks}) AND NOT done OR done AND size IS NULL)"
+            f" moved = CASE WHEN done THEN moved ELSE key IN {_EACH} END WHERE job_id = ?"
+            f" AND (key IN {_EACH} AND NOT done OR done AND size IS NULL)"
             f" RETURNING {_ITEM_COLUMNS}",
-            (*moved, job_id, *keys),
+            (json.dumps(list(moved)), job_id, json.dumps(list(keys))),
         )
 
     async def done_on_disk(self, job_id: str) -> list[Item]:
@@ -420,40 +422,38 @@ class Store:
 
     async def not_done(self, job_id: str, keys: set[str]) -> list[Item]:
         """The items of ``keys`` that aren't marked downloaded yet."""
-        marks = ", ".join("?" * len(keys))
         return await self._items(
-            f"{_SELECT_ITEMS} WHERE job_id = ? AND key IN ({marks}) AND NOT done",
-            (job_id, *keys),
+            f"{_SELECT_ITEMS} WHERE job_id = ? AND key IN {_EACH} AND NOT done",
+            (job_id, json.dumps(list(keys))),
         )
 
     async def unmark_done(self, job_id: str, idxs: list[int]) -> None:
         """Items no longer on disk: not downloaded, nor chosen, to be chosen again."""
-        marks = ", ".join("?" * len(idxs))
         await self.db.execute(
             "UPDATE items SET done = 0, selected = 0, moved = 0"
-            f" WHERE job_id = ? AND idx IN ({marks})",
-            (job_id, *idxs),
+            f" WHERE job_id = ? AND idx IN {_EACH}",
+            (job_id, json.dumps(list(idxs))),
         )
 
     async def mark_gone(self, job_id: str, gone: dict[str, str]) -> None:
         """Mark the items that the site no longer has: ``{key: why}``."""
-        await self.db.conn.executemany(
+        await self.db.executemany(
             "UPDATE items SET gone = ? WHERE job_id = ? AND key = ? AND NOT done",
             [(why, job_id, key) for key, why in gone.items()],
         )
 
     async def mark_failed(self, job_id: str, failed: dict[str, str]) -> None:
         """Mark the items that failed to download, not for good: ``{key: why}``; no others."""
-        marks = ", ".join("?" * len(failed))
-        await self.db.execute(
-            f"UPDATE items SET failed = NULL"
-            f" WHERE job_id = ? AND failed IS NOT NULL AND key NOT IN ({marks})",
-            (job_id, *failed),
-        )
-        await self.db.conn.executemany(
-            "UPDATE items SET failed = ? WHERE job_id = ? AND key = ? AND NOT done",
-            [(why, job_id, key) for key, why in failed.items()],
-        )
+        async with self.db.transaction():
+            await self.db.execute(
+                "UPDATE items SET failed = NULL"
+                f" WHERE job_id = ? AND failed IS NOT NULL AND key NOT IN {_EACH}",
+                (job_id, json.dumps(list(failed))),
+            )
+            await self.db.executemany(
+                "UPDATE items SET failed = ? WHERE job_id = ? AND key = ? AND NOT done",
+                [(why, job_id, key) for key, why in failed.items()],
+            )
 
     async def clear_gone(self, job_id: str) -> None:
         await self.db.execute("UPDATE items SET gone = NULL WHERE job_id = ?", (job_id,))
@@ -508,16 +508,17 @@ class Store:
     async def trash_items(self, trash_id: str, items: list[tuple[str, int, str]]) -> None:
         """Jobs' downloaded files put in the trash, ``(job_id, idx, path)``: no longer
         downloaded, nor chosen (no job downloads them again), each where it was."""
-        await self.db.conn.executemany(
-            "UPDATE items SET done = 0, selected = 0, moved = 0, new = 0"
-            " WHERE job_id = ? AND idx = ?",
-            [(job_id, idx) for job_id, idx, _ in items],
-        )
-        await self.db.conn.executemany(
-            "INSERT OR REPLACE INTO trashed_items (job_id, idx, trash_id, path)"
-            " VALUES (?, ?, ?, ?)",
-            [(job_id, idx, trash_id, path) for job_id, idx, path in items],
-        )
+        async with self.db.transaction():
+            await self.db.executemany(
+                "UPDATE items SET done = 0, selected = 0, moved = 0, new = 0"
+                " WHERE job_id = ? AND idx = ?",
+                [(job_id, idx) for job_id, idx, _ in items],
+            )
+            await self.db.executemany(
+                "INSERT OR REPLACE INTO trashed_items (job_id, idx, trash_id, path)"
+                " VALUES (?, ?, ?, ?)",
+                [(job_id, idx, trash_id, path) for job_id, idx, path in items],
+            )
 
     async def trashed(self, job_id: str) -> dict[int, tuple[str, str]]:
         """A job's files in the trash: ``{idx: (trash_id, path)}``."""
@@ -536,13 +537,14 @@ class Store:
     async def untrash_items(self, items: Collection[tuple[str, int]], done: bool) -> None:
         """Jobs' files out of the trash: put back (``done``: downloaded, and chosen), or gone
         for good (not downloaded, nor chosen, as they are)."""
-        if done:
-            await self.db.conn.executemany(
-                "UPDATE items SET done = 1, selected = 1 WHERE job_id = ? AND idx = ?", items
+        async with self.db.transaction():
+            if done:
+                await self.db.executemany(
+                    "UPDATE items SET done = 1, selected = 1 WHERE job_id = ? AND idx = ?", items
+                )
+            await self.db.executemany(
+                "DELETE FROM trashed_items WHERE job_id = ? AND idx = ?", items
             )
-        await self.db.conn.executemany(
-            "DELETE FROM trashed_items WHERE job_id = ? AND idx = ?", items
-        )
 
     # --- proxy profiles -----------------------------------------------------
 
