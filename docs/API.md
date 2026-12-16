@@ -98,7 +98,7 @@ A job:
 | `progress`, `stats` | how far it is (0 to 100), and its bytes, speed, ETA and file counts (`files_failed`: how many of its files failed, not for good) |
 | `files` | its downloaded files, under `/downloads` (the first 20, but in `GET /api/jobs/{id}`) |
 | `error`, `exit_code`, `attempts`, `retry_at` | why it failed, and when it's tried again (a completed job's: when its files that failed are) |
-| `listing` | its files, once listed: `state` (`listing`, `ready` or `error`), how many there are, are chosen and are done (and of those chosen, have `failed`), and their sizes; while they're being listed, how many are `found` so far (those are listed already) |
+| `listing` | its files, once listed: `state` (`listing`, `ready` or `error`), how many there are, are chosen and are done (and of those chosen, have `failed`), and their sizes (`size_all`, of all of them still there, chosen or not: `unsized_all` have none); while they're being listed, how many are `found` so far (those are listed already) |
 | `position`, `resumable` | its place in the queue (smallest on top); `false` if pausing starts its download over |
 | `refresh_hours` | how many hours apart it looks for new files, its files listed again; `0`: never |
 | `hidden` | hidden from the queue (the page shows it again as asked); on every device |

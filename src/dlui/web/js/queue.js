@@ -39,7 +39,8 @@ const oneFile = (job) => Boolean(state.tools.find((t) => t.id === job.tool)?.one
  * ("Finished: 4:48 PM"), and when its files that failed are tried again: "Finished: 4:48 PM
  * (Retrying: 4:53 PM)". Its files: "184 / 615 files"
  * (downloaded, of those chosen), "615 files" (all of them downloaded, or none yet of a job waiting
- * to), "13+ files" (more than are known), and those skipped, unavailable and failed. How far it is,
+ * to), "5 / 10 files" (completed, downloaded of all that it has: some weren't chosen, or new ones
+ * were found since), "13+ files" (more than are known), and those skipped, unavailable and failed. How far it is,
  * unfinished: "30%". How big: "300 MB / 1.2 GB", or "1.2 GB" as its files are; "+" while there's
  * more than is known. Its speed and ETA, running; its attempts, failed. */
 function statsText(job) {
@@ -61,7 +62,12 @@ function statsText(job) {
   else if (waiting && l?.looking_up) parts.push("finding sizes…");
   // All of its files downloaded, or none yet of one waiting to: just how many and how big they are.
   const whole = l && ((!more && l.done >= l.selected) || (waiting && !l.done));
-  if (l?.total > 0) {
+  // Completed without all of its files (some not chosen, new ones found since): downloaded, of all
+  // that it has (but those unavailable): "5 / 10 files · 1.2 GB / 3.4 GB".
+  const has = l ? l.total - l.gone : 0;
+  const short = job.status === "completed" && l && !more && l.selected > 0 && l.done < has && l.size_all != null;
+  if (short) parts.push(tight(`${l.done.toLocaleString()} / ${has.toLocaleString()} files`));
+  else if (l?.total > 0) {
     const of = `${l.selected.toLocaleString()}${more ? "+" : ""}`;
     const files = `${whole ? of : `${l.done.toLocaleString()} / ${of}`} file${l.selected === 1 && !more ? "" : "s"}`;
     parts.push(tight(l.selected ? files : "no files chosen"));
@@ -80,7 +86,8 @@ function statsText(job) {
     if (s.speed) parts.push(`${bytes(s.speed)}/s`);
     const left = eta(s.eta); // (none past 99 days)
     if (left && (l || s.stage === "downloading")) parts.push(tight(`ETA ${left}`));
-  } else if (l) parts.push(sizes(l.done_size, l.size, more || l.unsized > 0, whole));
+  } else if (short) parts.push(sizes(l.done_size, l.size_all, l.unsized_all > 0, false));
+  else if (l) parts.push(sizes(l.done_size, l.size, more || l.unsized > 0, whole));
   // How much its files take, over all its runs (of jobs done before dl-ui kept that: the last run's)
   else if (job.status === "completed") parts.push(sizes(0, s.saved ?? (job.file_count > 1 ? null : s.bytes_total || s.bytes_done), false, true));
   if (job.status === "failed" && job.attempts > 1) parts.push(count(job.attempts, "attempt"));

@@ -514,9 +514,12 @@ class JobManager:
         await asyncio.to_thread(self._move_kept)
         if requeued := await self.store.requeue_interrupted():
             log.info("re-queued %d interrupted job(s)", requeued)
-        for job in await self.store.list_jobs():  # added before sites were kept
-            if job.site is None:
+        for job in await self.store.list_jobs():
+            if job.site is None:  # (added before sites were kept)
                 await self.store.set_site(job.id, await asyncio.to_thread(site_label, job.url))
+            if job.listing and "total" in job.listing and "size_all" not in job.listing:
+                # (counted before 3.0.1, without the size of all of its files)
+                await self.store.patch_listing(job.id, await self.store.item_counts(job.id))
         self.paused = await self.store.get_setting("paused") == "1"
         if not self.paused:
             self._resumed.set()

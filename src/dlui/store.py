@@ -69,7 +69,7 @@ class Job:
     retry_at: str | None = None  # when it's tried again: after a failure, or its failed files
     # The job's files, listed so that some can be skipped: {"state": "listing" |
     # "ready" | "error", "error", "total", "selected", "done", "size", "done_size",
-    # "unsized"} (see Store.item_counts), or None.
+    # "unsized", "size_all", ...} (see Store.item_counts), or None.
     listing: dict[str, Any] | None = None
     created_at: str = field(default_factory=arrived)  # when it came in line
     started_at: str | None = None
@@ -428,17 +428,20 @@ class Store:
     async def item_counts(self, job_id: str) -> dict[str, int]:
         """Totals for the job's listing: items, those chosen (and still there), done and
         gone; the size of those chosen and of those done, how many chosen have none, how many
-        are new, and how many chosen failed to download (to be tried again)."""
+        are new, and how many chosen failed to download (to be tried again); the size of all of
+        them still there, chosen or not, and how many of those have none."""
         chosen = "selected AND gone IS NULL"
         row = await self.db.fetchone(
             f"SELECT COUNT(*), TOTAL({chosen}), TOTAL(done), TOTAL(gone IS NOT NULL),"
             f" TOTAL(CASE WHEN {chosen} THEN size END), TOTAL(CASE WHEN done THEN size END),"
             f" TOTAL({chosen} AND size IS NULL), TOTAL(new),"
-            f" TOTAL({chosen} AND NOT done AND failed IS NOT NULL) FROM items WHERE job_id = ?",
+            f" TOTAL({chosen} AND NOT done AND failed IS NOT NULL),"
+            " TOTAL(CASE WHEN gone IS NULL THEN size END), TOTAL(gone IS NULL AND size IS NULL)"
+            " FROM items WHERE job_id = ?",
             (job_id,),
         )
         keys = ("total", "selected", "done", "gone", "size", "done_size", "unsized", "new")
-        keys += ("failed",)
+        keys += ("failed", "size_all", "unsized_all")
         return dict(zip(keys, map(int, row), strict=True))
 
     # --- the trash -------------------------------------------------------------

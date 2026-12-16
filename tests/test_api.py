@@ -156,6 +156,28 @@ def test_videos_named_by_their_links_are_named_again(settings, registry):
     db.close()
 
 
+def test_listings_counted_before_301_are_counted_again(settings, registry):
+    """dl-ui 3.0 didn't count the size of all of a job's files, chosen or not (a completed job's
+    card shows it, beside its files downloaded of all): counted as it starts."""
+    with TestClient(create_app(settings, registry)) as c:
+        body = {
+            "url": "https://a.b/g",
+            "tool": "dummy",
+            "paused": True,
+            "options": {"files": "a,b"},
+        }
+        job = wait_listed(c, c.post("/api/jobs", json=body).json()[0]["id"])
+    db = sqlite3.connect(settings.db_path)
+    listing = {k: v for k, v in job["listing"].items() if k not in ("size_all", "unsized_all")}
+    db.execute("UPDATE jobs SET listing = ? WHERE id = ?", (json.dumps(listing), job["id"]))
+    db.commit()
+    db.close()
+    with TestClient(create_app(settings, registry)) as c:
+        again = c.get(f"/api/jobs/{job['id']}").json()["listing"]
+        assert (again["size_all"], again["unsized_all"]) == (300, 0)
+        assert again | listing == again  # (the rest as it was)
+
+
 class Titled(Dummy):
     """Finds its title with a command, as yt-dlp and gallery-dl do; ``fail`` fails it."""
 
@@ -455,6 +477,8 @@ def test_add_paused_choose_files_and_resume(client, settings):
         "unsized": 0,
         "new": 0,
         "failed": 0,
+        "size_all": 600,
+        "unsized_all": 0,
         "looked_up": True,
     }
     log = client.get(f"/api/jobs/{job['id']}/log").text  # what its listing found
@@ -475,6 +499,8 @@ def test_add_paused_choose_files_and_resume(client, settings):
     assert done["listing"] | {"state": "ready"} == done["listing"]
     assert (done["listing"]["done"], done["listing"]["selected"]) == (2, 2)
     assert (done["listing"]["done_size"], done["stats"]["saved"]) == (400, 400)  # a and c
+    # Of all of its files, chosen or not (its card: "2 / 3 files · 400 B / 600 B")
+    assert (done["listing"]["total"], done["listing"]["size_all"]) == (3, 600)
     assert (settings.jobs_dir / job["id"] / "done.txt").read_text().split() == ["a", "c"]
 
     # Downloaded files can't be deselected; choosing the other one re-opens the job.
