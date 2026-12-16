@@ -1323,15 +1323,20 @@ class JobManager:
         except Exception:  # a tool that's gone, a disk that isn't there: nothing to tidy
             log.debug("tidying up after job %s failed", job.id, exc_info=True)
 
-    async def sort(self, by: str = "status", newest: bool = True) -> dict[str, int]:
-        """Order the queue by SORT_ORDER, keeping the order jobs of a kind were in; ``by``
-        "added", by when they were added, the ``newest`` first or last. Nothing else moves a
-        job: new ones go on top."""
+    async def sort(self, by: str = "status", first: bool = True) -> dict[str, int]:
+        """Order the queue by SORT_ORDER (``first``: as it goes, downloading jobs first; else
+        the other way round), keeping the order jobs of a kind were in; ``by`` "added", by when
+        they were added, or "finished", by when they finished (those that haven't: as if just
+        now), the newest ``first``, or last. Nothing else moves a job: new ones go on top."""
         jobs = await self.list_jobs()
         if by == "added":
-            jobs.sort(key=lambda job: job.added_at or job.created_at, reverse=newest)
+            jobs.sort(key=lambda job: job.added_at or job.created_at, reverse=first)
+        elif by == "finished":
+            jobs.sort(
+                key=lambda job: (job.finished_at is None, job.finished_at or ""), reverse=first
+            )
         else:
-            jobs.sort(key=lambda job: SORT_ORDER.index(job.status))
+            jobs.sort(key=lambda job: SORT_ORDER.index(job.status), reverse=not first)
         order = {job.id: n for n, job in enumerate(jobs, start=1)}
         await self.store.set_positions(order)
         self.positions.update(order)

@@ -141,8 +141,9 @@ class ResolveRequest(BaseModel):
 
 
 class SortRequest(BaseModel):
-    by: Literal["status", "added"] = "status"
-    order: Literal["desc", "asc"] = "desc"  # (of "added": the newest first, or last)
+    by: Literal["status", "added", "finished"] = "status"
+    # "desc": downloading first (by status), or the newest first; "asc": the other way round
+    order: Literal["desc", "asc"] = "desc"
 
 
 class RetryRequest(BaseModel):
@@ -451,9 +452,10 @@ async def clear_jobs(svc: Svc) -> dict[str, Any]:
 
 @router.post("/jobs/sort")
 async def sort_jobs(svc: Svc, body: SortRequest | None = None) -> dict[str, Any]:
-    """Order the queue: downloading, waiting, paused, failed, cancelled, then completed jobs;
-    or, ``{"by": "added"}``, by when they were added, the newest first (``"order": "asc"``:
-    the oldest). Otherwise jobs keep their place, and new ones go on top."""
+    """Order the queue: downloading, waiting, paused, failed, cancelled, then completed jobs
+    (``"order": "asc"``: the other way round); or, ``{"by": "added"}`` or ``"finished"``, by
+    when they were added or finished (those that haven't: as if just now), the newest first
+    (``"asc"``: the oldest). Otherwise jobs keep their place, and new ones go on top."""
     body = body or SortRequest()
     return {"positions": await svc.manager.sort(body.by, body.order == "desc")}
 

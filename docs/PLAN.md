@@ -438,7 +438,7 @@ Everything is under `/api`, JSON in and out. Interactive documentation is at `/d
 | `GET /files?path=` | a folder of the download folder (its top by default): its folders, then its files, by name, with sizes, dates and what each is by its name; never anything hidden (`.dl-ui` among them) or out of the download folder (a link out) |
 | `GET` (or `HEAD`) `/files/{path}` | a file of the download folder, shown as a job's are (never kept: `no-cache`) |
 | `DELETE /jobs/{id}`, `POST /jobs/clear` | remove one job, or all completed and cancelled ones |
-| `POST /jobs/sort` | order the queue: downloading, waiting, paused, failed, cancelled, then completed jobs; or by when they were added, either way |
+| `POST /jobs/sort` | order the queue: downloading, waiting, paused, failed, cancelled, then completed jobs, or the other way round; or by when they were added or finished, either way |
 | `POST /queue/pause`, `POST /queue/resume` | Pause All (running jobs go back in line, to carry on) and Resume All |
 | `GET/POST /proxies`, `PUT/DELETE /proxies/{id}` | proxy profiles (passwords masked), with their `max_active`; neither the default nor one in use can be deleted |
 | `POST /proxies/test` | status, latency, exit IP and location through a saved or unsaved profile |

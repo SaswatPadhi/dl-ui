@@ -2048,6 +2048,17 @@ def test_queue_order(client):
     assert retried["created_at"] > retried["added_at"] == failed["added_at"]
     client.post("/api/jobs/sort", json={"by": "added", "order": "asc"})
     assert names(client) == added[::-1]
+    # By when they finished (those that haven't: as if now), and by status the other way round
+    # (finished_at is to the second: those that finished in one, as they were)
+    finished = {"running", "cancelled", "done"}  # (running: cancelled)
+    client.post("/api/jobs/sort", json={"by": "finished"})
+    unfinished = ["failed", "waiting", "p1", "p2", "new"]  # (as they were: stable)
+    assert names(client)[:5] == unfinished and set(names(client)[5:]) == finished
+    client.post("/api/jobs/sort", json={"by": "finished", "order": "asc"})
+    assert set(names(client)[:3]) == finished and names(client)[3:] == unfinished
+    client.post("/api/jobs/sort", json={"order": "asc"})  # completed first, downloading last
+    assert names(client)[0] == "done" and set(names(client)[1:3]) == {"cancelled", "running"}
+    assert names(client)[3:] == ["p1", "p2", "failed", "new", "waiting"]
     for job in client.get("/api/jobs").json():
         client.post(f"/api/jobs/{job['id']}/cancel")
 
