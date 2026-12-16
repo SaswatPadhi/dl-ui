@@ -67,7 +67,6 @@ RETRY_FILES = "retry_files"
 # run isn't a failed try)
 WAIT_UNTIL = "wait_until"
 MAX_LISTINGS = 4  # file listings that run at the same time, and as many lookups of sizes
-LOOKUPS_PER_JOB = 2  # parts of a job's files whose sizes are looked up at the same time
 REFRESHES = 2  # jobs whose files are listed again in the background at the same time
 REFRESH_CHECK = 60.0  # seconds between looks for jobs whose files are due to be listed again
 LOOKUP_SAVE_INTERVAL = 2.0  # seconds between saves of the sizes found
@@ -2734,8 +2733,8 @@ class JobManager:
         """Find the sizes (and such) that the listing lacked (of ``only`` these files, if given;
         of those the ``feed`` gives, as they're found, if given), new files' first, a part of the
         files at a time (``details_chunk``), each part waiting its turn (``rank``), so that other
-        jobs' parts go between them; two parts at once, if there are turns to spare. Save them
-        as they come."""
+        jobs' parts go between them; ``details_at_once`` parts at once, if there are turns to
+        spare. Save them as they come."""
         found: dict[int, dict[str, Any]] = {}
         sized, began, saved = 0, time.monotonic(), time.monotonic()
 
@@ -2908,9 +2907,10 @@ class JobManager:
                     log.info("job %s: looking up the sizes of its files as they're found", job_id)
                 else:
                     log.info("job %s: looking up the sizes of %d files", job_id, len(items))
+                at_once = downloader.details_at_once
                 workers = [
                     asyncio.create_task(turns())
-                    for _ in range(LOOKUPS_PER_JOB if feed else min(len(parts), LOOKUPS_PER_JOB))
+                    for _ in range(at_once if feed else min(len(parts), at_once))
                 ]
                 try:
                     await asyncio.gather(*workers)
