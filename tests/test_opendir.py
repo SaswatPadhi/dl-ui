@@ -14,6 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from dlui.downloaders import opendir_run as run
+from dlui.downloaders.opendir import _tag
 from tests.conftest import wait_job, wait_listed
 from tests.support import listings
 from tests.support.servers import FAKE_HOST, make_payload
@@ -218,9 +219,10 @@ def test_an_open_directory_through_a_proxy(client, settings, file_server, socks_
 
 
 def test_a_download_paused_carries_on_where_it_was(client, settings, file_server):
-    """Its file's part (the job's own: ``<name>.<job>.part``) is carried on, not started over."""
-    job = queue(client, file_server.url("/od/nginx+slow/"))
-    part = settings.download_dir / "127.0.0.1" / "od" / "nginx+slow" / f"big.bin.{job['id']}.part"
+    """Its file's part (its link's: ``<name>.<tag>.part``) is carried on, not started over."""
+    url = file_server.url("/od/nginx+slow/")
+    job = queue(client, url)
+    part = settings.download_dir / "127.0.0.1" / "od" / "nginx+slow" / f"big.bin.{_tag(url)}.part"
     for _ in range(300):
         if part.is_file() and part.stat().st_size > 60_000:
             break
@@ -241,10 +243,11 @@ def test_a_download_paused_carries_on_where_it_was(client, settings, file_server
 def test_a_server_that_cant_resume_sends_the_file_again(client, settings, file_server):
     """A part carried on from a server that sends all of a file every time: started over."""
     top = settings.download_dir / "127.0.0.1" / "od" / "python+noranges"
-    job = queue(client, file_server.url("/od/python+noranges/sub/deep/"), paused=True)
+    url = file_server.url("/od/python+noranges/sub/deep/")
+    job = queue(client, url, paused=True)
     wait_listed(client, job["id"])
     top.joinpath("sub", "deep").mkdir(parents=True)
-    top.joinpath("sub", "deep", f"x.bin.{job['id']}.part").write_bytes(b"x" * 100)
+    top.joinpath("sub", "deep", f"x.bin.{_tag(url)}.part").write_bytes(b"x" * 100)
     client.post(f"/api/jobs/{job['id']}/resume")
     done = wait_job(client, job["id"], timeout=60)
     assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
@@ -272,18 +275,30 @@ def test_files_there_already(client, settings, file_server):
     assert marks["a b.txt"] and marks["big.bin"]
 
 
-def test_a_removed_downloads_parts_go_with_it(client, settings, file_server):
-    job = queue(client, file_server.url("/od/apache+slow/"))
-    part = settings.download_dir / "127.0.0.1" / "od" / "apache+slow" / f"big.bin.{job['id']}.part"
+def test_a_removed_downloads_part_is_carried_on_by_its_link(client, settings, file_server):
+    """Removed, a download's part is held, hidden beside where it was: a download of the same
+    link carries on from it."""
+    url = file_server.url("/od/apache+slow/")
+    job = queue(client, url)
+    folder = settings.download_dir / "127.0.0.1" / "od" / "apache+slow"
+    part = folder / f"big.bin.{_tag(url)}.part"
     for _ in range(300):
         if part.is_file() and part.stat().st_size:
             break
         time.sleep(0.05)
     client.post(f"/api/jobs/{job['id']}/cancel")
     wait_job(client, job["id"], until=("cancelled",))
-    assert part.is_file()
+    had = part.stat().st_size
     assert client.delete(f"/api/jobs/{job['id']}").status_code < 300
-    assert not list(part.parent.rglob("*.part"))
+    held = list(folder.glob(".dl-ui-held-*"))
+    assert not list(folder.rglob("*.part")) and [p.stat().st_size for p in held] == [had]
+    again = queue(client, url)
+    done = wait_job(client, again["id"], timeout=60)
+    assert done["status"] == "completed", client.get(f"/api/jobs/{again['id']}/log").text
+    assert (folder / "big.bin").read_bytes() == make_payload("big.bin", 300_000)
+    assert not list(folder.glob(".dl-ui-held-*")) and not list(folder.rglob("*.part"))
+    asked = [h.get("Range") for _, path, h in file_server.requests if path.endswith("/big.bin")]
+    assert f"bytes={had}-" in asked
 
 
 def test_an_s3_bucket(client, settings, file_server):

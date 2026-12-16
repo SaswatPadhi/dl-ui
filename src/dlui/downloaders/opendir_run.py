@@ -12,12 +12,12 @@ It prints a JSON line for each file as it's found, and stops at its limits (fold
 index pages), saying where.
 
 Downloading (``mode`` "get") hands curl the chosen files, a few hundred a run, one after another,
-each to a partial file of the job's own (``<name>.<job>.part``), carried on where a run before
-left it; each is renamed once curl says it's complete, never over a file. A file there already
-counts as downloaded (unless its listed size is exact and differs: then it's saved beside it,
-numbered). On lines of its own (``[dlui] {...}``) it says which file starts, is saved, was there
-already, failed or is gone, and it keeps a record of those saved (or there); curl's progress
-comes between them, in order.
+each to a partial file of the job's link (``<name>.<tag>.part``: a download of the same link
+carries on from it too), carried on where a run before left it; each is renamed once curl says
+it's complete, never over a file. A file there already counts as downloaded (unless its listed
+size is exact and differs: then it's saved beside it, numbered). On lines of its own (``[dlui]
+{...}``) it says which file starts, is saved, was there already, failed or is gone, and it keeps
+a record of those saved (or there); curl's progress comes between them, in order.
 
 Run by dl-ui as ``python -I opendir_run.py SPEC CURL [OPTION...]``, SPEC being a JSON file of
 what to do, CURL and its options the job's (its proxy, its cookies, the user's config). With the
@@ -157,7 +157,7 @@ def local(segment: bytes) -> str | None:
 
 
 def fit(name: str, limit: int = 200) -> str:
-    """``name`` cut to ``limit`` bytes (file systems allow 255: room for ".<job>.part"), keeping
+    """``name`` cut to ``limit`` bytes (file systems allow 255: room for ".<tag>.part"), keeping
     its extension."""
     if len(name.encode()) <= limit:
         return name
@@ -819,7 +819,7 @@ class Get:
 
     def __init__(self, spec: dict[str, Any], curl: Curl) -> None:
         self.root: str = spec["root"]  # the downloads
-        self.job: str = spec["job"]
+        self.tag: str = spec["tag"]
         self.record: str = spec["done"]
         self.asked: list[dict[str, Any]] = spec["files"]
         self.curl = curl
@@ -850,7 +850,7 @@ class Get:
         path = os.path.join(self.root, rel)
         for n in range(1000):
             candidate = numbered(path, n) if n else path
-            part = f"{candidate}.{self.job}.part"
+            part = f"{candidate}.{self.tag}.part"
             size = _size(candidate)
             if os.path.lexists(part) and _size(part) is None:
                 continue  # (not a file its part could be: that name's taken)

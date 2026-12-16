@@ -18,6 +18,7 @@ import time
 from collections import Counter
 from collections.abc import Callable
 from html.parser import HTMLParser
+from pathlib import Path
 from urllib.parse import urljoin
 
 import httpx2
@@ -315,33 +316,88 @@ def test_permanent_failure_manual_retry_and_remove(client):
     assert client.get(f"/api/jobs/{job['id']}").status_code == 404
 
 
-def test_a_removed_jobs_partial_files_go_with_it(client, settings):
-    """Removing a job deletes the partial files it left (as its tool names them): not a file
-    downloaded, nor one of a file that another job has listed and not downloaded, and none
-    while another job of the same link and tool may resume them; Clear done, those of the
-    jobs it removes."""
+def test_a_removed_jobs_partial_files_are_held(client, settings):
+    """Removing a job holds the partial files it left (as its tool names them), hidden beside
+    where they were: not a file downloaded, nor one of a file that another job has listed and
+    not downloaded, and none while another job of the same link and tool may resume them; Clear
+    done, those of the jobs it removes. A job of the same link and tool has them put back for its
+    run: hidden again after, if it left them as they were (else they're its own). Held for 30
+    days, they're deleted."""
     folder = settings.download_dir / "dummy"
     folder.mkdir(parents=True)
+    manager, db = client.app.state.services.manager, client.app.state.services.store.db
 
-    def job(url: str, files: str = "") -> str:
-        body = {"url": url, "tool": "dummy", "paused": True, "options": {"files": files}}
+    def job(url: str, files: str = "", **options: str) -> str:
+        body = {"url": url, "tool": "dummy", "paused": True, "options": {"files": files, **options}}
         job_id = client.post("/api/jobs", json=body).json()[0]["id"]
         return wait_listed(client, job_id)["id"] if files else job_id
+
+    def shown() -> list[str]:
+        return sorted(p.name for p in folder.iterdir() if not p.name.startswith("."))
+
+    def held() -> list[str]:
+        return sorted(p.name for p in folder.iterdir() if p.name.startswith(".dl-ui-held-"))
 
     first, second = job("https://a.b/1", "a,b,c"), job("https://a.b/2", "c,d")
     for name in ("a.bin.part", "b.bin.part", "c.bin.part", "d.bin.part", "a.bin"):
         (folder / name).write_bytes(b"x")
     assert client.delete(f"/api/jobs/{first}").status_code == 204
-    assert sorted(p.name for p in folder.iterdir()) == ["a.bin", "c.bin.part", "d.bin.part"]
+    assert shown() == ["a.bin", "c.bin.part", "d.bin.part"] and len(held()) == 2
     client.post(f"/api/jobs/{second}/cancel")
     again = job("https://a.b/2")  # (the same link, with the same tool: it resumes them)
     assert client.delete(f"/api/jobs/{second}").status_code == 204
-    assert sorted(p.name for p in folder.iterdir()) == ["a.bin", "c.bin.part", "d.bin.part"]
+    assert shown() == ["a.bin", "c.bin.part", "d.bin.part"] and len(held()) == 2
     client.delete(f"/api/jobs/{again}")
     last = job("https://a.b/3", "c,d")
     client.post(f"/api/jobs/{last}/cancel")
     assert client.post("/api/jobs/clear").json() == {"removed": [last]}
-    assert sorted(p.name for p in folder.iterdir()) == ["a.bin"]
+    assert shown() == ["a.bin"] and len(held()) == 4
+    # The first link again: a's and b's put back as it runs; a's carried on (written to), its own
+    back = job("https://a.b/1", "a,b,c", delay="1")
+    client.post(f"/api/jobs/{back}/resume")
+    for _ in range(200):
+        if shown() == ["a.bin", "a.bin.part", "b.bin.part"]:
+            break
+        time.sleep(0.02)
+    assert shown() == ["a.bin", "a.bin.part", "b.bin.part"] and len(held()) == 2
+    with (folder / "a.bin.part").open("ab") as part:
+        part.write(b"more")
+    assert wait_job(client, back, timeout=10)["status"] == "completed"
+    assert shown() == ["a.bin", "a.bin.part"] and len(held()) == 3
+    assert (folder / "a.bin.part").read_bytes() == b"xmore"
+    # 30 days on, those held are deleted
+    rows = client.portal.call(db.fetchall, "SELECT path FROM held")
+    assert sorted(Path(row[0]).name for row in rows) == ["b.bin.part", "c.bin.part", "d.bin.part"]
+    client.portal.call(db.execute, "UPDATE held SET held_at = ?", (now(-queue.HOLD),))
+    client.portal.call(manager.purge_held)
+    assert shown() == ["a.bin", "a.bin.part"] and held() == []
+    assert client.portal.call(db.fetchall, "SELECT path FROM held") == []
+
+
+def test_held_files_put_back_as_dl_ui_stopped_are_hidden_again(settings, registry):
+    """Held files that a run had put back as dl-ui stopped (killed, say): hidden again as it
+    starts, if they're as they were; the others are their job's own."""
+    folder = settings.download_dir / "dummy"
+    folder.mkdir(parents=True)
+    sql = (
+        "INSERT INTO held (path, hidden, tool, link, held_at, size, mtime)"
+        " VALUES (?, ?, 'dummy', 'a.b/1', ?, ?, ?)"
+    )
+    with TestClient(create_app(settings, registry)) as c:
+        db = c.app.state.services.store.db
+        for name in ("a.bin.part", "b.bin.part"):
+            (folder / name).write_bytes(b"x")
+            info = (folder / name).stat()
+            row = (str(folder / name), str(folder / f".dl-ui-held-{name}"), now())
+            c.portal.call(db.execute, sql, (*row, info.st_size, info.st_mtime_ns))
+    (folder / "b.bin.part").write_bytes(b"xmore")  # (its job carried on from it)
+    with TestClient(create_app(settings, registry)) as c:
+        db = c.app.state.services.store.db
+        rows = c.portal.call(db.fetchall, "SELECT path, hidden, size FROM held")
+    assert [(Path(p).name, Path(h).name, size) for p, h, size in rows] == [
+        ("a.bin.part", ".dl-ui-held-a.bin.part", None)
+    ]
+    assert sorted(p.name for p in folder.iterdir()) == [".dl-ui-held-a.bin.part", "b.bin.part"]
 
 
 def test_transient_failures_are_retried(client, monkeypatch):

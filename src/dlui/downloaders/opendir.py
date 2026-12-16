@@ -6,6 +6,7 @@ time."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -35,6 +36,7 @@ from dlui.downloaders.base import (
     size_in,
 )
 from dlui.downloaders.curl import _METER, _RETRYING, _seconds, _size, user_config
+from dlui.downloaders.matchers import same_key
 from dlui.downloaders.opendir_run import (
     NOTE,
     below,
@@ -271,7 +273,7 @@ class OpenDirectory(Downloader):
             "mode": "get",
             "dir": str(ctx.job_dir),
             "root": str(ctx.download_dir),
-            "job": ctx.job_dir.name,
+            "tag": _tag(ctx.url),
             "done": str(ctx.job_dir / _DONE),
             "files": files,
         }
@@ -392,23 +394,24 @@ class OpenDirectory(Downloader):
         return {key: path for key, path in wanted.items() if folders.is_file(path)}
 
     def partial(self, ctx: RunContext, item: Item, state: JobState) -> str | None:
-        """``<file>.<job>.part``, where the run is writing it (its name numbered, if it was
-        taken), else where the listing would put it."""
+        """``<file>.<tag>.part`` (``_tag``), where the run is writing it (its name numbered, if
+        it was taken), else where the listing would put it."""
         writing = (
             state.notes.get("writing") if item.key in state.stats.get("downloading", ()) else None
         )
         path = writing or (item.data or {}).get("path")
         if not path or not safe_path(path):
             return None
-        part = ctx.download_dir / f"{path}.{ctx.job_dir.name}.part"
+        part = ctx.download_dir / f"{path}.{_tag(ctx.url)}.part"
         return str(part) if safefs.is_file(part, ctx.download_dir) else None
 
     def leftovers(
         self, ctx: RunContext, items: list[Item], stats: dict[str, Any]
     ) -> dict[str, list[str]]:
         """The job's partial files (``partial``) of the files listed."""
+        tag = _tag(ctx.url)
         parts = {
-            item.key: str(ctx.download_dir / f"{path}.{ctx.job_dir.name}.part")
+            item.key: str(ctx.download_dir / f"{path}.{tag}.part")
             for item in items
             if (path := (item.data or {}).get("path")) and safe_path(path)
         }
@@ -527,6 +530,13 @@ def _credentials(url: str) -> list[str]:
     if re.search(r"[\x00-\x1f\x7f]", user):
         return []
     return ["-K", Secret("user.curlrc", f"user = {curl_quoted(user)}\n")]
+
+
+def _tag(url: str) -> str:
+    """What a job's partial files are named by (``<file>.<tag>.part``): its link's, however it's
+    written (``same_key``), so that a download of the same link carries on from them (a removed
+    one's, held: ``JobManager._hold``), but never another's."""
+    return hashlib.sha256(same_key(url).encode()).hexdigest()[:10]
 
 
 def _record(ctx: RunContext) -> dict[str, str]:

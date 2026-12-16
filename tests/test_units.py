@@ -940,6 +940,58 @@ def test_the_users_plugins_are_named_as_the_tools_find_them(tmp_path):
     assert CURL.plugins(config) == []
 
 
+def test_a_held_file_is_hidden_beside_where_it_was(tmp_path):
+    """A removed download's partial file is held by renaming it beside itself, hidden (never a
+    link, nor anything out of the downloads), and put back where it was, never over anything
+    there; deleted for good, a link is left alone."""
+    root = tmp_path / "downloads"
+    (root / "site").mkdir(parents=True)
+    part = root / "site" / "a.mp4.part"
+    part.write_bytes(b"12345")
+    hidden = queue._hide(str(part), root)
+    assert hidden and Path(hidden).parent == part.parent and Path(hidden).name.startswith(".")
+    assert not part.exists() and Path(hidden).read_bytes() == b"12345"
+    back = queue._unhide(hidden, str(part), root)
+    assert isinstance(back, tuple) and part.read_bytes() == b"12345"
+    assert not Path(hidden).exists() and queue._as_it_was(str(part), *back, root)
+    assert queue._hide(str(part), root, hidden) == hidden  # (the name it had, as it's free)
+    part.write_bytes(b"other")  # something there now: it stays hidden
+    assert queue._unhide(hidden, str(part), root) is False and Path(hidden).exists()
+    assert not queue._as_it_was(str(part), *back, root)
+    part.unlink()
+    Path(hidden).unlink()
+    assert queue._unhide(hidden, str(part), root) is True  # (gone)
+    mine = tmp_path / "mine.txt"
+    mine.write_text("x")
+    link = root / "site" / "link.part"
+    link.symlink_to(mine)
+    assert queue._hide(str(link), root) is None and queue._hide(str(mine), root) is None
+    queue._drop_held(str(link), root)
+    assert link.is_symlink() and mine.read_text() == "x"
+
+
+def test_curl_carries_on_its_own_file_put_back():
+    """Of a removed download's files put back for its run, curl's own (a name it would have,
+    numbered or not, where it saves): carried on, unless it has its own already. None where it
+    has no name up front (the server's: it can't resume), nor a file set aside."""
+    url, opts, folder = (
+        "https://ex.com/files/a.zip",
+        validate_options(CURL.options, {}),
+        "/d/ex.com",
+    )
+    own = {"output": "a.zip", "partial": f"{folder}/a.zip"}
+    assert (
+        CURL.adopt(url, opts, [f"{folder}/a.zip.partial.20261216-120000", own["partial"]], {})
+        == own
+    )
+    assert CURL.adopt(url, opts, [f"{folder}/a (2).zip"], {})["output"] == "a (2).zip"
+    assert CURL.adopt(url, opts, ["/d/other.com/a.zip"], {}) == {}
+    assert CURL.adopt(url, opts, [f"{folder}/a.zip"], {"output": "a (1).zip"}) == {}
+    assert CURL.adopt("https://ex.com/page", opts, [f"{folder}/page"], {}) == {}
+    assert CURL.saved_stats(f"{folder}/a.zip") == {"output": "a.zip", "partial": None}
+    assert CURL.remembers_saved and not YT.remembers_saved and YT.adopt(url, {}, [], {}) == {}
+
+
 def test_the_file_a_tool_is_writing_is_found(tmp_path):
     """Each tool's partial file, as far as it has it (the file picker plays it): yt-dlp's as its
     progress says, gallery-dl's <file>.part, megatools' .megatmp.<handle>; none where it isn't

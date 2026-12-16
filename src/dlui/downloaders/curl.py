@@ -161,6 +161,7 @@ class Curl(Downloader):
     homepage = "https://curl.se"
     description = "Plain file downloads over HTTP(S)."
     permanent_errors = re.compile(r"not supported|URL rejected|illegal format")
+    remembers_saved = True
     # Listed once saved: its one file, to see and play in the file picker (keyed by the link).
     can_list = True
     one_file = True
@@ -344,6 +345,24 @@ class Curl(Downloader):
         ):
             state.update(output=None)
         return outcome
+
+    def adopt(
+        self, url: str, options: dict[str, Any], paths: list[str], stats: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Its file of a removed download of the link, unfinished: its own, carried on (``-C
+        -``), as a name it would have (numbered or not), in the folder it saves to; unless it has
+        one of its own already."""
+        name = self.output_name(url, options)
+        if not name or stats.get("output"):
+            return {}
+        for path in paths:
+            folder, own = os.path.split(path)
+            if os.path.basename(folder) == host_folder(url) and _named(own, name):
+                return {"output": own, "partial": path}
+        return {}
+
+    def saved_stats(self, path: str) -> dict[str, Any]:
+        return {"output": os.path.basename(path), "partial": None}
 
     def removed(self, url: str, stats: dict[str, Any], download_dir: Path) -> None:
         if own := stats.get("output"):  # the name it claimed, if none of the file came

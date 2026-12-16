@@ -6,7 +6,7 @@ import json
 import os
 import re
 import secrets
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -550,6 +550,73 @@ class Store:
             await self.db.executemany(
                 "DELETE FROM trashed_items WHERE job_id = ? AND idx = ?", items
             )
+
+    # --- partial files held, and files saved -------------------------------
+
+    async def hold(self, held: Iterable[tuple[str, str, str, str]]) -> None:
+        """Partial files hidden beside where they were, ``(path, hidden, tool, link)``, from now:
+        one held before at a path, its record replaced (the newer file's there)."""
+        await self.db.executemany(
+            "INSERT INTO held (path, hidden, tool, link, held_at) VALUES (?, ?, ?, ?, ?)"
+            " ON CONFLICT (path) DO UPDATE SET hidden = excluded.hidden, tool = excluded.tool,"
+            " link = excluded.link, held_at = excluded.held_at, size = NULL, mtime = NULL",
+            [(*row, now()) for row in held],
+        )
+
+    async def held(self, paths: Iterable[str] | None = None) -> list[dict[str, Any]]:
+        """The partial files held, at ``paths`` (else all of them)."""
+        if paths is None:
+            return [dict(row) for row in await self.db.fetchall("SELECT * FROM held")]
+        rows = await self.db.fetchall(
+            f"SELECT * FROM held WHERE path IN {_EACH}",
+            (json.dumps(list(paths)),),
+        )
+        return [dict(row) for row in rows]
+
+    async def held_for(self, tool: str, link: str) -> list[dict[str, Any]]:
+        """The partial files held of removed downloads of ``link`` with ``tool``: hidden now."""
+        rows = await self.db.fetchall(
+            "SELECT * FROM held WHERE tool = ? AND link = ? AND size IS NULL", (tool, link)
+        )
+        return [dict(row) for row in rows]
+
+    async def held_out(self, path: str, size: int, mtime: int) -> None:
+        """A held file put back for a run, with its size and time (in nanoseconds) then."""
+        await self.db.execute(
+            "UPDATE held SET size = ?, mtime = ? WHERE path = ?", (size, mtime, path)
+        )
+
+    async def held_in(self, path: str, hidden: str) -> None:
+        """A held file hidden again (as it was put back: a run left it as it was)."""
+        await self.db.execute(
+            "UPDATE held SET hidden = ?, size = NULL, mtime = NULL WHERE path = ?", (hidden, path)
+        )
+
+    async def unhold(self, paths: Iterable[str]) -> None:
+        """Held files no longer held: deleted, gone, or a job's own again."""
+        await self.db.execute(
+            f"DELETE FROM held WHERE path IN {_EACH}",
+            (json.dumps(list(paths)),),
+        )
+
+    async def note_saved(self, tool: str, link: str, path: str, size: int, mtime: int) -> None:
+        """The file ``tool`` saved for ``link``, with its size and time (in nanoseconds) now."""
+        await self.db.execute(
+            "INSERT OR REPLACE INTO saved (tool, link, path, size, mtime) VALUES (?, ?, ?, ?, ?)",
+            (tool, link, path, size, mtime),
+        )
+
+    async def saved(self, tool: str, link: str) -> dict[str, Any] | None:
+        row = await self.db.fetchone(
+            "SELECT * FROM saved WHERE tool = ? AND link = ?", (tool, link)
+        )
+        return dict(row) if row else None
+
+    async def all_saved(self) -> list[dict[str, Any]]:
+        return [dict(row) for row in await self.db.fetchall("SELECT * FROM saved")]
+
+    async def forget_saved(self, tool: str, link: str) -> None:
+        await self.db.execute("DELETE FROM saved WHERE tool = ? AND link = ?", (tool, link))
 
     # --- proxy profiles -----------------------------------------------------
 

@@ -227,6 +227,31 @@ MIGRATIONS: list[str] = [
     -- tool's kind after all.
     ALTER TABLE jobs ADD COLUMN fallback TEXT NOT NULL DEFAULT 'null';
     """,
+    """
+    -- Partial files of removed downloads, held for 30 days: hidden beside where they were
+    -- (``hidden``), for a download of the same link with the same tool to carry on from. Put
+    -- back for its run, a file has its size and time then (``size``, ``mtime``: else NULL).
+    CREATE TABLE held (
+        path TEXT PRIMARY KEY,
+        hidden TEXT NOT NULL,
+        tool TEXT NOT NULL,
+        link TEXT NOT NULL,
+        held_at TEXT NOT NULL,
+        size INTEGER,
+        mtime INTEGER
+    );
+    CREATE INDEX held_link ON held (tool, link);
+    -- The file a tool that keeps no record of its own (curl) saved last for a link, with its
+    -- size and time then (in nanoseconds): still so, a download of the link has it already.
+    CREATE TABLE saved (
+        tool TEXT NOT NULL,
+        link TEXT NOT NULL,
+        path TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        mtime INTEGER NOT NULL,
+        PRIMARY KEY (tool, link)
+    );
+    """,
 ]
 
 

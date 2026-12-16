@@ -214,6 +214,10 @@ class Downloader:
     # Its site counts what it sends against a transfer quota (MEGA's): its videos' clips aren't
     # cut ahead of time, only as the file picker asks for them (a downloaded one's are, from it).
     quota = False
+    # It knows no file it saved before (curl's next name is "a (1).zip"): dl-ui notes the one
+    # each link's download saved, and a download of the link has it already while it's there
+    # as it was (``saved_stats``: its job's stats then).
+    remembers_saved = False
     # Files a lookup (details_command) gets at once: other jobs' take turns between them.
     details_chunk = 50
     # Whether those are videos, as many as Settings has for the job's profile (yt-dlp's)
@@ -482,6 +486,20 @@ class Downloader:
         file. ``items``: the job's listed files not downloaded; ``stats``: its last run's
         (``downloading``: the files it was on). A removed job's go with it (but those of files
         another job may download yet). None by default."""
+        return {}
+
+    def adopt(
+        self, url: str, options: dict[str, Any], paths: list[str], stats: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Partial files of a removed download of the same link (``paths``), put back where it
+        left them for a run of this one (``stats``: its last run's): what the run needs to know
+        to carry on from them, as its stats. Nothing by default: the tools find theirs where
+        they put them."""
+        return {}
+
+    def saved_stats(self, path: str) -> dict[str, Any]:
+        """A job's stats once it has ``path``, its link's file, saved before (``remembers_saved``)
+        as the run that saved it left them."""
         return {}
 
     def finish(self, returncode: int, state: JobState, ctx: RunContext) -> Outcome:

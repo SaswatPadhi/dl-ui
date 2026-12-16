@@ -240,13 +240,15 @@ def test_cancel_kills_download(client, file_server, settings):
 
 
 @pytest.mark.parametrize("tool", ["curl", "ytdlp", "gallerydl"])
-def test_a_cancelled_downloads_partial_file_goes_when_its_removed(
+def test_a_removed_downloads_partial_file_is_carried_on_by_its_link(
     client, settings, file_server, tool
 ):
-    """What a cancelled download left of its file (curl's file itself, yt-dlp's and
-    gallery-dl's .part) is deleted with the job."""
+    """What a cancelled download left of its file (curl's file itself, yt-dlp's and gallery-dl's
+    .part) is held as the job is removed, hidden beside where it was: a download of the same link
+    with the same tool carries on from it."""
     name = {"curl": "left.bin", "ytdlp": "left.mp4", "gallerydl": "left.jpg"}[tool]
-    job = queue(client, file_server.url(f"/files/{name}?size=6000000&rate=600000"), tool)
+    url = file_server.url(f"/files/{name}?size=3000000&rate=600000")
+    job = queue(client, url, tool)
     for _ in range(100):
         found = client.get(f"/api/jobs/{job['id']}").json()
         if (found["stats"].get("file_bytes") or found["stats"].get("bytes_done") or 0) > 500_000:
@@ -255,9 +257,51 @@ def test_a_cancelled_downloads_partial_file_goes_when_its_removed(
     client.post(f"/api/jobs/{job['id']}/cancel")
     assert wait_job(client, job["id"])["status"] == "cancelled"
     left = [p for p in settings.download_dir.rglob("*") if p.is_file()]
-    assert left and all(p.stat().st_size < 6_000_000 for p in left), left
+    assert left and all(p.stat().st_size < 3_000_000 for p in left), left
+    sizes = sorted(p.stat().st_size for p in left)
     assert client.delete(f"/api/jobs/{job['id']}").status_code == 204
-    assert not [p for p in settings.download_dir.rglob("*") if p.is_file()]
+    files = [p for p in settings.download_dir.rglob("*") if p.is_file()]
+    assert all(p.name.startswith(".dl-ui-held-") for p in files), files
+    assert sorted(p.stat().st_size for p in files) == sizes
+    again = queue(client, url, tool)
+    done = wait_job(client, again["id"], timeout=60)
+    assert done["status"] == "completed", client.get(f"/api/jobs/{again['id']}/log").text
+    saved = settings.download_dir / done["files"][0]
+    assert saved.read_bytes() == make_payload(name, 3_000_000)
+    assert [p for p in settings.download_dir.rglob("*") if p.is_file()] == [saved]
+    ranges = [h.get("Range") for _, p, h in file_server.requests if name in p]
+    assert any(r and r != "bytes=0-" for r in ranges), ranges
+
+
+def test_curl_has_its_links_file_saved_before(client, settings, file_server):
+    """curl knows no file it saved before: dl-ui notes each link's, and a download of the link
+    again (its job removed, say) has it, as long as it's as it was: nothing fetched. Changed,
+    it's another file: the link's is downloaded again, beside it."""
+    url = file_server.url("/files/once.bin?size=40000")
+    job = queue(client, url, "curl")
+    assert wait_job(client, job["id"], timeout=30)["status"] == "completed"
+    saved = settings.download_dir / "127.0.0.1" / "once.bin"
+    assert saved.read_bytes() == make_payload("once.bin", 40000)
+    assert client.delete(f"/api/jobs/{job['id']}").status_code == 204
+    asked = len([p for _, p, _ in file_server.requests if "once.bin" in p])
+    again = queue(client, url, "curl")
+    done = wait_job(client, again["id"], timeout=30)
+    assert (done["status"], done["files"], done["title"]) == (
+        "completed",
+        ["127.0.0.1/once.bin"],
+        "once.bin",
+    )
+    assert done["stats"]["saved"] == 40000
+    assert len([p for _, p, _ in file_server.requests if "once.bin" in p]) == asked
+    log = client.get(f"/api/jobs/{again['id']}/log").text
+    assert "saved from this link before, as it is now: nothing fetched" in log
+    assert sorted(p.name for p in saved.parent.iterdir()) == ["once.bin"]
+    with saved.open("ab") as file:  # (changed: not the link's file anymore)
+        file.write(b"!")
+    third = queue(client, url, "curl")  # (the other finished: the link isn't in the queue)
+    done = wait_job(client, third["id"], timeout=30)
+    assert done["files"] == ["127.0.0.1/once (1).bin"]
+    assert (saved.parent / "once (1).bin").read_bytes() == make_payload("once.bin", 40000)
 
 
 def test_restart_resumes_download(settings, registry, file_server):
@@ -332,28 +376,30 @@ def test_a_file_started_over_makes_its_job_say_it_cant_resume(client, file_serve
 
 
 def test_files_with_the_same_name_keep_apart(client, file_server, settings):
-    """Two links to different files of the same name, and a link added again once its file
-    is there: each gets a file of its own, whole, rather than resume another's."""
+    """Two links to different files of the same name: each gets a file of its own, whole, rather
+    than resume another's. A link added again once its file is there has that, nothing fetched."""
     small = file_server.url("/videos/clip.mp4?seconds=3")
     first = wait_job(client, queue(client, small, "curl")["id"], timeout=60)
     big = wait_job(client, queue(client, small.replace("=3", "=12"), "curl")["id"], timeout=60)
+    asked = len(file_server.requests)
     again = wait_job(client, queue(client, small, "curl")["id"], timeout=60)
     assert [job["status"] for job in (first, big, again)] == ["completed"] * 3
     folder = settings.download_dir / "127.0.0.1"
     assert (folder / "clip.mp4").read_bytes() == video(3)
     assert (folder / "clip (1).mp4").read_bytes() == video(12)
-    assert (folder / "clip (2).mp4").read_bytes() == video(3)
+    assert sorted(p.name for p in folder.iterdir()) == ["clip (1).mp4", "clip.mp4"]
+    assert len(file_server.requests) == asked
     assert [job["files"] for job in (first, big, again)] == [
         ["127.0.0.1/clip.mp4"],
         ["127.0.0.1/clip (1).mp4"],
-        ["127.0.0.1/clip (2).mp4"],
+        ["127.0.0.1/clip.mp4"],
     ]
     assert big["title"] == "clip (1).mp4"
     # Retried, a job finds its own file whole, and keeps it
     client.post(f"/api/jobs/{first['id']}/retry")
     assert wait_job(client, first["id"], timeout=60)["status"] == "completed"
     assert (folder / "clip.mp4").read_bytes() == video(3)
-    assert len(list(folder.iterdir())) == 3
+    assert len(list(folder.iterdir())) == 2
 
 
 def test_a_file_the_server_names_starts_over_under_its_name(client, file_server, settings):
