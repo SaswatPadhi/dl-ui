@@ -7,6 +7,8 @@
 data
 docs
 scripts
+!scripts/megatools
 Dockerfile
 .dockerignore
-# (tests/ is there for the test stage alone: the image has none of it)
+# (tests/ is there for the test stage alone: the image has none of it; scripts/megatools/, for
+# megatools' build)
