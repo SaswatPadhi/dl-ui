@@ -26,6 +26,7 @@ from dlui.downloaders.base import (
     Outcome,
     RunContext,
     find_binary,
+    given_plugins,
     host_folder,
     is_direct_file_url,
     limit_rate,
@@ -218,31 +219,19 @@ class YtDlp(Downloader):
     def knows_site(self, url: str) -> bool:
         return not is_direct_file_url(url) and site_name(url) is not None
 
-    def plugins(self, config_dir: Path) -> list[str]:
-        """The packages in its plugins folder, as yt-dlp finds them there (``--plugin-dirs``):
-        a folder holding ``yt_dlp_plugins``, or a .zip, .egg or .whl that does; by name."""
-        found, folder = [], config_dir / "yt-dlp" / "plugins"
-        with contextlib.suppress(OSError), os.scandir(folder) as entries:  # (none: not there)
-            for entry in entries:
-                with contextlib.suppress(OSError, zipfile.BadZipFile):
-                    name, ext = os.path.splitext(entry.name)
-                    if os.path.isdir(os.path.join(entry.path, _PLUGINS)):
-                        found.append(entry.name)
-                    elif ext in (".zip", ".egg", ".whl") and entry.is_file():
-                        with zipfile.ZipFile(entry.path) as packed:
-                            held = packed.namelist()
-                        if any(n.startswith(f"{_PLUGINS}/") for n in held):
-                            found.append(name)
-        return sorted(found, key=str.casefold)
+    def plugin_entries(self, config_dir: Path) -> dict[str, Path]:
+        return plugin_entries(config_dir / "yt-dlp" / "plugins")
 
     def _shared(self, options: dict[str, Any], ctx: RunContext, quality: bool = True) -> list[str]:
         """Options for listing, downloading and previews (which choose a format of their own)."""
         argv = [find_binary(self.binary), "--ignore-config"]
         # The user's plugins (yt-dlp's layout: <folder>/yt_dlp_plugins/extractor/…), beside
-        # those of its default folders. A folder that isn't there is an error to yt-dlp.
+        # those of its default folders, but those fixed upstream. A folder that isn't there is an
+        # error to yt-dlp.
         plugins = ctx.config_dir / "yt-dlp" / "plugins"
         if plugins.is_dir():
-            argv += ["--plugin-dirs", str(plugins)]
+            given = given_plugins(self.id, plugins, plugin_entries, ctx.config_dir)
+            argv += ["--plugin-dirs", str(given)]
         # The profile's proxy ("": Direct), in a config file of its own (a command line is
         # anyone's to read). yt-dlp takes its config files' options last to first, then
         # the command line's: listed first, it beats the user's config file. Some sites
@@ -642,6 +631,24 @@ class YtDlp(Downloader):
         for *_, path in _lines(ctx):
             state.add_file(path)
         return super().finish(returncode, state, ctx)
+
+
+def plugin_entries(folder: Path) -> dict[str, Path]:
+    """The packages in a yt-dlp plugins folder, as yt-dlp finds them there (``--plugin-dirs``): a
+    folder holding ``yt_dlp_plugins``, or a .zip, .egg or .whl that does; by name."""
+    found = {}
+    with contextlib.suppress(OSError), os.scandir(folder) as entries:  # (none: not there)
+        for entry in entries:
+            with contextlib.suppress(OSError, zipfile.BadZipFile):
+                name, ext = os.path.splitext(entry.name)
+                if os.path.isdir(os.path.join(entry.path, _PLUGINS)):
+                    found[entry.name] = folder / entry.name
+                elif ext in (".zip", ".egg", ".whl") and entry.is_file():
+                    with zipfile.ZipFile(entry.path) as packed:
+                        held = packed.namelist()
+                    if any(n.startswith(f"{_PLUGINS}/") for n in held):
+                        found[name] = folder / entry.name
+    return found
 
 
 def _failed_video(video: re.Match[str] | None, state: JobState, ctx: RunContext) -> str | None:

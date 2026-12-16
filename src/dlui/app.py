@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import fcntl
+import functools
 import html
 import ipaddress
 import json
@@ -26,7 +27,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from dlui import __version__, sandbox
-from dlui.api import router, set_session_cookie
+from dlui.api import publish_tools, router, set_session_cookie
 from dlui.auth import SESSION_COOKIE, Authenticator
 from dlui.config import ConfigError, Settings, get_settings
 from dlui.db import Database
@@ -40,6 +41,7 @@ from dlui.serverlog import ServerLog
 from dlui.services import Services
 from dlui.store import Store
 from dlui.trash import Trash
+from dlui.upstream import Upstream
 
 log = logging.getLogger("dlui")
 
@@ -211,11 +213,14 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
                     profile.name,
                 )
         trash = Trash(manager)
-        app.state.services = Services(
-            settings, store, registry, bus, manager, auth, server_log, trash
+        upstream = Upstream(registry, store, settings.config_dir)
+        svc = app.state.services = Services(
+            settings, store, registry, bus, manager, auth, server_log, trash, upstream
         )
+        upstream.changed = functools.partial(publish_tools, svc)
         await manager.start()
         await trash.start()
+        await upstream.start()
         for coro in (registry.detect_versions(), asyncio.to_thread(warm_up)):
             task = asyncio.create_task(coro)
             background.add(task)
@@ -225,6 +230,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         try:
             yield
         finally:
+            await upstream.stop()
             await trash.stop()
             await manager.stop()
             await db.close()

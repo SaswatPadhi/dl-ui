@@ -228,18 +228,26 @@ def exit_info(body: str) -> dict[str, Any] | None:
     }
 
 
-async def _fetch(proxy_url: str | None, url: str, env: dict[str, str]) -> dict[str, Any]:
-    """GET ``url`` with curl, through the proxy (``None``: directly), in a jail that
-    reaches the proxy alone."""
+async def fetch(
+    proxy_url: str | None,
+    url: str,
+    env: dict[str, str],
+    headers: tuple[str, ...] = (),
+    what: str = "a proxy test",
+) -> dict[str, Any]:
+    """GET ``url`` with curl (sending ``headers``, "Name: value"), through the proxy (``None``:
+    directly), in a jail that reaches the proxy alone (``what``: what it's for, as its log and
+    refusals say)."""
     failed = {"ok": False, "http_code": None, "seconds": None, "body": ""}
     proxy, reach = await sandbox.pinned(proxy_url and ProxyProfile("", "", proxy_url))
     argv = ["curl", "-q", "-sS", "--max-time", "20", "--proto", "=http,https"]
     argv += curl_proxy_args(proxy and proxy.url)
+    argv += [arg for header in headers for arg in ("-H", header)]
     argv += ["--write-out", "\n%{json}", "--", url]
     try:
         proc = await sandbox.spawn(
             argv,
-            sandbox.Jail(to=reach, what="a proxy test"),
+            sandbox.Jail(to=reach, what=what),
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -266,9 +274,9 @@ async def check_proxy(proxy_url: str | None, test_url: str, env: dict[str, str])
     When ``test_url`` doesn't tell where the exit is (an ordinary web page, or
     only the IP, as api.ipify.org replies), GeoJS is asked, through the same proxy.
     """
-    result = await _fetch(proxy_url, test_url, env)
+    result = await fetch(proxy_url, test_url, env)
     found = exit_info(result.pop("body"))
     if result["ok"] and not (found and found["place"]) and test_url != GEO_URL:
-        lookup = await _fetch(proxy_url, GEO_URL, env)
+        lookup = await fetch(proxy_url, GEO_URL, env)
         found = (exit_info(lookup["body"]) if lookup["ok"] else None) or found
     return {**result, **(found or {"ip": None})}

@@ -12,6 +12,7 @@ from dlui.queue import JobManager
 from dlui.serverlog import ServerLog
 from dlui.store import Store
 from dlui.trash import Trash
+from dlui.upstream import Upstream
 
 
 @dataclass
@@ -24,3 +25,4 @@ class Services:
     auth: Authenticator
     log: ServerLog
     trash: Trash
+    upstream: Upstream

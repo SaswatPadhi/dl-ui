@@ -122,6 +122,18 @@ function renderPickers(color, icon) {
     <label class="btn btn-outline-secondary" for="icon-${i}" title="${i}"><i class="bi bi-${i}"></i></label>`).join("");
 }
 
+/** A plugin, by name, with the bugs upstream it works around (their issues, linked), if it says;
+ * struck through, warned of, once the tool installed has them fixed: it isn't loaded then. */
+function plugin(t, name) {
+  const note = t.plugin_notes?.[name];
+  const issues = (note?.issues || []).map((issue) => ` <a href="${esc(issue.url)}" target="_blank" rel="noopener"
+    class="link-secondary">#${esc(issue.number)}</a>`).join("");
+  if (!note?.fixed_in) return `${esc(name)}${issues}`;
+  const why = `Fixed in ${t.name} ${note.fixed_in}: not loaded`;
+  return `<span title="${esc(why)}"><i class="bi bi-exclamation-triangle-fill text-warning" role="img"
+    aria-label="${esc(why)}"></i> <s>${esc(name)}</s></span>${issues}`;
+}
+
 function renderTools() {
   $("#tool-list").innerHTML = state.tools.map((t) => `<div class="list-group-item px-0">
       <div class="d-flex justify-content-between gap-2">
@@ -130,7 +142,7 @@ function renderTools() {
           : t.checked ? '<span class="text-danger">not installed</span>' : "checking…"}</span>
       </div>
       <div class="text-body-secondary">${esc(t.description)}</div>${t.plugins?.length
-        ? `<div class="text-body-secondary">Detected plugins: ${t.plugins.map(esc).join(", ")}</div>` : ""}
+        ? `<div class="text-body-secondary">Detected plugins: ${t.plugins.map((name) => plugin(t, name)).join(", ")}</div>` : ""}
     </div>`).join("");
   $("#app-version").textContent = state.version;
 }

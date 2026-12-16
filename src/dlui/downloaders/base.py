@@ -10,8 +10,11 @@ from __future__ import annotations
 import asyncio
 import collections
 import contextlib
+import hashlib
+import json
 import os
 import re
+import secrets
 import shutil
 import stat
 import sys
@@ -472,7 +475,12 @@ class Downloader:
     def plugins(self, config_dir: Path) -> list[str]:
         """The names of the user's plugins that the tool loads from its folder in ``config_dir``
         (/config), as they're there now; none for a tool that takes none."""
-        return []
+        return sorted(self.plugin_entries(config_dir), key=str.casefold)
+
+    def plugin_entries(self, config_dir: Path) -> dict[str, Path]:
+        """The user's plugins, by name, each where it is in its folder (``given_plugins``); none
+        for a tool that takes none."""
+        return {}
 
     def removed(self, url: str, stats: dict[str, Any], download_dir: Path) -> None:
         """The job is gone from the list: tidy up what was only ever its own and holds
@@ -736,6 +744,50 @@ def safe_segment(text: str, fallback: str = "unknown") -> str:
     """A string usable as a single folder name."""
     cleaned = _SAFE_SEGMENT.sub("-", text).strip(".-")
     return cleaned[:80] or fallback
+
+
+PLUGINS = "plugins"  # in /config/cache: what dl-ui gives the tools of their plugins (given_plugins)
+SKIPPED = "skipped.json"  # there: the plugins not loaded, by tool (dlui.upstream)
+
+
+def skipped_plugins(config_dir: Path, tool: str) -> frozenset[str]:
+    """The user's plugins of a tool that aren't loaded, by name: those whose bugs are all fixed
+    in the tool installed (``dlui.upstream`` notes them)."""
+    try:
+        found = json.loads((config_dir / "cache" / PLUGINS / SKIPPED).read_text("utf-8"))
+        return frozenset(name for name in found.get(tool, ()) if isinstance(name, str))
+    except (OSError, ValueError, AttributeError, TypeError):
+        return frozenset()
+
+
+def given_plugins(
+    tool: str, folder: Path, entries: Callable[[Path], dict[str, Path]], config_dir: Path
+) -> Path:
+    """The folder of the user's plugins that a tool's runs load: theirs (``folder``, holding
+    ``entries``), or, while some of them aren't loaded (``skipped_plugins``), a folder of links
+    to the others, made once by dl-ui where the tools can't write:
+    ``/config/cache/plugins/<tool>-<hash of them>``."""
+    if not (skipped := skipped_plugins(config_dir, tool)):
+        return folder
+    found = entries(folder)
+    kept = sorted(name for name in found if name not in skipped)
+    if len(kept) == len(found):
+        return folder
+    names = "\0".join(f"{name}\0{found[name]}" for name in kept)
+    given = (
+        config_dir / "cache" / PLUGINS / f"{tool}-{hashlib.sha256(names.encode()).hexdigest()[:12]}"
+    )
+    if not given.is_dir():
+        given.parent.mkdir(parents=True, exist_ok=True)
+        made = given.parent / f".{given.name}-{secrets.token_hex(4)}"
+        made.mkdir()
+        for name in kept:
+            os.symlink(found[name], made / found[name].name)
+        try:
+            os.rename(made, given)
+        except OSError:  # (made meanwhile, for another run)
+            shutil.rmtree(made, ignore_errors=True)
+    return given
 
 
 def host_folder(url: str) -> str:

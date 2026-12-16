@@ -340,13 +340,20 @@ async def publish_proxies(svc: Services) -> None:
 
 def tools_payload(svc: Services) -> list[dict[str, Any]]:
     """The tools, each with its version, and the user's plugins it loads, as they are now (a
-    look in /config: in a thread)."""
+    look in /config: in a thread): of those that name the bugs upstream that they work around,
+    those bugs (``issues``), and the version that has them all fixed, if that's installed (the
+    plugin isn't loaded: ``fixed_in``)."""
     versions, config = svc.registry.versions, svc.settings.config_dir
+    notes = svc.upstream.notes(svc.upstream.plugins())
     return [
         {**d.describe(), "version": versions.get(d.id), "checked": d.id in versions}
-        | {"plugins": d.plugins(config)}
+        | {"plugins": d.plugins(config), "plugin_notes": notes.get(d.id, {})}
         for d in svc.registry.all()
     ]
+
+
+async def publish_tools(svc: Services) -> None:
+    svc.bus.publish("tools", await asyncio.to_thread(tools_payload, svc))
 
 
 async def state_payload(svc: Services) -> dict[str, Any]:
@@ -379,7 +386,20 @@ async def get_state(svc: Svc) -> dict[str, Any]:
 
 @router.get("/tools")
 async def get_tools(svc: Svc) -> list[dict[str, Any]]:
-    return await asyncio.to_thread(tools_payload, svc)
+    """The tools (``tools_payload``). Plugins' bugs that weren't looked at yet are, now (as
+    Settings opens: a plugin just added, say), and the tools are sent again if that changes them
+    (an event)."""
+    tools = await asyncio.to_thread(tools_payload, svc)
+    unasked = [
+        issue["url"]
+        for tool in tools
+        for note in tool["plugin_notes"].values()
+        for issue in note["issues"]
+        if issue["url"] not in svc.upstream.issues
+    ]
+    if unasked:
+        svc.upstream.look()
+    return tools
 
 
 @router.get("/cookies")

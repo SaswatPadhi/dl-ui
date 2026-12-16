@@ -7,6 +7,8 @@ import contextlib
 import json
 import os
 import re
+import secrets
+import shutil
 import time
 from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, datetime
@@ -25,10 +27,12 @@ from dlui.downloaders.base import (
     RunContext,
     fetch_args,
     find_binary,
+    given_plugins,
     limit_rate,
     size_in,
 )
 from dlui.downloaders.matchers import gallerydl_category
+from dlui.downloaders.ytdlp import plugin_entries as ytdlp_plugins
 from dlui.options import OptionSpec
 from dlui.sandbox import Secret
 
@@ -137,19 +141,30 @@ class GalleryDl(Downloader):
 
     def environment(self, ctx: RunContext) -> dict[str, str]:
         """yt-dlp's plugins for the yt-dlp that gallery-dl runs itself (it hands it videos), as
-        yt-dlp's own runs have them: its default folder, ``$XDG_CONFIG_HOME/yt-dlp/plugins``."""
-        if (ctx.config_dir / "yt-dlp" / "plugins").is_dir():
+        yt-dlp's own runs have them: its default folder, ``$XDG_CONFIG_HOME/yt-dlp/plugins``.
+        With some of them not loaded (fixed upstream), a home of links made once by dl-ui:
+        ``yt-dlp/plugins`` to the others (``given_plugins``), ``yt-dlp/config`` to the user's."""
+        folder = ctx.config_dir / "yt-dlp" / "plugins"
+        if not folder.is_dir():
+            return {}
+        given = given_plugins("ytdlp", folder, ytdlp_plugins, ctx.config_dir)
+        if given == folder:
             return {"XDG_CONFIG_HOME": str(ctx.config_dir)}
-        return {}
+        home = given.parent / f"home-{given.name}"
+        if not home.is_dir():
+            made = given.parent / f".{home.name}-{secrets.token_hex(4)}"
+            (made / "yt-dlp").mkdir(parents=True)
+            os.symlink(given, made / "yt-dlp" / "plugins")
+            if (config := ctx.config_dir / "yt-dlp" / "config").exists():
+                os.symlink(config, made / "yt-dlp" / "config")
+            try:
+                os.rename(made, home)
+            except OSError:  # (made meanwhile, for another run)
+                shutil.rmtree(made, ignore_errors=True)
+        return {"XDG_CONFIG_HOME": str(home)}
 
-    def plugins(self, config_dir: Path) -> list[str]:
-        """The modules in its plugins folder, as gallery-dl finds them there (``-X``): each
-        ``*.py``, by name."""
-        with contextlib.suppress(OSError):  # (none, or not a folder)
-            with os.scandir(config_dir / "gallery-dl" / "plugins") as entries:
-                found = [e.name[:-3] for e in entries if e.name.endswith(".py") and e.is_file()]
-            return sorted(found, key=str.casefold)
-        return []
+    def plugin_entries(self, config_dir: Path) -> dict[str, Path]:
+        return plugin_modules(config_dir / "gallery-dl" / "plugins")
 
     def _shared(self, options: dict[str, Any], ctx: RunContext) -> list[str]:
         """Options for both listing and downloading."""
@@ -157,10 +172,11 @@ class GalleryDl(Downloader):
         user_config = ctx.config_dir / "gallery-dl" / "config.json"
         if user_config.is_file():
             argv += ["-c", str(user_config)]
-        # The user's extractors (each *.py there), tried before gallery-dl's own
+        # The user's extractors (each *.py there), tried before gallery-dl's own, but those fixed
+        # upstream
         plugins = ctx.config_dir / "gallery-dl" / "plugins"
         if plugins.is_dir():
-            argv += ["-X", str(plugins)]
+            argv += ["-X", str(given_plugins(self.id, plugins, plugin_modules, ctx.config_dir))]
         # gallery-dl keeps its own folder layout under /downloads
         argv += ["--no-colors", "-d", str(ctx.download_dir)]
         # gallery-dl's defaults, which the keys and the listing rely on
@@ -525,6 +541,16 @@ class GalleryDl(Downloader):
                 self.note_gone(state, ctx, key, gone)
             else:
                 self.note_failed(state, ctx, key, why)
+
+
+def plugin_modules(folder: Path) -> dict[str, Path]:
+    """The modules in a gallery-dl plugins folder, as gallery-dl finds them there (``-X``): each
+    ``*.py``, by name."""
+    with contextlib.suppress(OSError), os.scandir(folder) as entries:  # (none, or not a folder)
+        return {
+            e.name[:-3]: folder / e.name for e in entries if e.name.endswith(".py") and e.is_file()
+        }
+    return {}
 
 
 def _part_file(key: str, ctx: RunContext) -> tuple[str | None, int | None]:

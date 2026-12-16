@@ -73,6 +73,10 @@ const HANDLERS = {
     state.trash = trash;
     emit("trash");
   },
+  tools(tools) { // (their plugins, once a look upstream finds a bug they work around is fixed)
+    state.tools = tools;
+    emit("tools");
+  },
 };
 
 function connect() {

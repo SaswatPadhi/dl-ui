@@ -226,9 +226,12 @@ def tools_jail(ctx: RunContext, what: str, **kwargs) -> Jail:
         "opendir": ("curl",),  # (curl's, which it runs)
     }
     read = [ctx.config_dir / name for name in config.get(ctx.tool, ())]
-    # Their plugins, which may be links to folders elsewhere (see the tools' _shared)
+    # Their plugins, which may be links to folders elsewhere (see the tools' _shared), and dl-ui's
+    # folders of links to those it gives them, while some aren't loaded (given_plugins)
     plugins = [name for name in config.get(ctx.tool, ()) if name in ("yt-dlp", "gallery-dl")]
     read += [ctx.config_dir / name / "plugins" for name in plugins]
+    if plugins:
+        read.append(ctx.config_dir / "cache" / "plugins")
     write = [ctx.download_dir, ctx.job_dir]
     if ctx.tool in ("ytdlp", "gallerydl"):  # (the others keep none)
         write.append(ctx.config_dir / "archive")
