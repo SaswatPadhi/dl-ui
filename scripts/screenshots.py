@@ -1,8 +1,9 @@
 """Regenerate the README screenshots (docs/screenshots/) and the touch icon.
 
 Runs dl-ui against the local test servers (no network access needed): a few
-finished downloads are seeded into the history, and two live downloads run
-through a local SOCKS5 proxy. The UI is then captured in headless Chrome.
+finished downloads are seeded into the history, and two live downloads (a
+video and an open directory) run through a local SOCKS5 proxy. The UI is then
+captured in headless Chrome.
 
     uv run --with playwright python scripts/screenshots.py
 
@@ -39,13 +40,25 @@ from dlui.previews import preview_id  # noqa: E402
 from dlui.proxies import PROXY_ENV_VARS, ProxyProfile  # noqa: E402
 from dlui.store import Job, Store  # noqa: E402
 from dlui.thumbs import thumb_id  # noqa: E402
+from tests.support import listings  # noqa: E402
 from tests.support.servers import FileServer, Socks5Proxy, serve_app  # noqa: E402
 
 OUT = ROOT / "docs" / "screenshots"
 SHOTS = ("overview", "settings", "files", "files-grid", "mobile", "explorer", "viewer")
 WEB = ROOT / "src" / "dlui" / "web"
 PASSWORD = "demo-password"
-HOSTS = ("media.example.net", "releases.example.org", "ip.example.org")
+HOSTS = ("media.example.net", "archive.example.org", "ip.example.org")
+
+# An open directory of the Apollo 11 mission's photos, downloading live: the file server's tree
+# for this run, listed as nginx lists a folder, its files sent at 9 MB/s (illustrative sizes).
+APOLLO = "/od/nginx+rate9000000/nasa/apollo-11/"
+APOLLO_TREE = {
+    "nasa/": {
+        "apollo-11/": {
+            f"AS11-40-{5850 + n}.jpg": 6_100_000 + (n * 1_337_000) % 5_000_000 for n in range(40)
+        }
+    }
+}
 
 
 def finished(minutes_ago: float, url: str, tool: str, **fields) -> Job:
@@ -340,6 +353,7 @@ def main() -> None:
         del os.environ[name]
     OUT.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix="dlui-screenshots-"))
+    listings.TREE = APOLLO_TREE  # (in this run alone: the tests keep theirs)
 
     with FileServer() as files, local_proxy() as proxy:
         settings = Settings(
@@ -370,7 +384,6 @@ def main() -> None:
                 page.request.post(f"{base}api/jobs", data=body)
 
             video = "/files/Big%20Buck%20Bunny.mp4?size=276000000&rate=9500000"
-            image = "/files/alpine-standard-3.24.4-x86_64.iso?size=231000000&rate=7800000"
             queue(
                 {
                     "url": files.url(video, host=HOSTS[0]),
@@ -378,7 +391,7 @@ def main() -> None:
                     "options": {"embed": False},
                 }
             )
-            queue({"url": files.url(image, host=HOSTS[1])})
+            queue({"url": files.url(APOLLO, host=HOSTS[1]), "tool": "opendir"})
             page.request.post(f"{base}api/auth/tokens", data={"name": "iOS Shortcut"})
 
             page.fill(
@@ -386,10 +399,11 @@ def main() -> None:
                 "https://www.youtube.com/watch?v=YE7VzlLtp-4\n"
                 "https://www.flickr.com/photos/nasa2explore/albums/72157719264386711\n"
                 "https://mega.nz/folder/NkQ2xbZT#Lr8yP3dVwqH5sT0aE7cJ1g\n"
-                "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-13.2.0-amd64-netinst.iso",
+                "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-13.2.0-amd64-netinst.iso\n"
+                "https://download.blender.org/release/",
             )
             page.dispatch_event("#urls", "input")
-            page.wait_for_selector(".tool-group[data-tool='curl']")
+            page.wait_for_selector(".tool-group[data-tool='opendir']")
 
             def progress() -> list[float]:
                 jobs = page.request.get(f"{base}api/jobs").json()

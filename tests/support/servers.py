@@ -242,6 +242,7 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
             what = listings.bucket_file(key)
         else:
             # "/od/nginx+slow+noranges/": nginx's listings, of files sent slowly, whole every time
+            # ("+rate9000000": at 9 MB/s)
             flavor, _, rest = path[len("/od/") :].partition("/")
             flavor, *how = unquote(flavor).split("+")
             if flavor not in listings.FLAVORS:
@@ -249,6 +250,9 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
                 return None
             if "slow" in how:
                 query["rate"] = ["200000"]
+            for option in how:
+                if option.startswith("rate") and option[4:].isdigit():
+                    query["rate"] = [option[4:]]
             if "noranges" in how:
                 query["noranges"] = [""]
             found = listings.find(unquote(rest))
