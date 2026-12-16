@@ -50,6 +50,7 @@ from dlui.downloaders.megatools_run import (
 from dlui.downloaders.registry import EXCEPTIONS, Preference, domain
 from dlui.ffmpeg import around
 from dlui.options import OptionError, OptionSpec, validate_options
+from dlui.previews import rest as REST  # (the tests' own does nothing: conftest)
 from dlui.proxies import (
     GEO_URL,
     ProxyError,
@@ -1367,6 +1368,79 @@ async def test_running_jobs_listings_and_lookups_go_first():
         tasks["stopped"].cancel()
     await asyncio.gather(*(task for name, task in tasks.items() if name != "stopped"))
     assert order == ["resumed", "paused", "later"]
+
+
+async def test_turns_take_a_new_limit():
+    """More turns at once: those waiting go now; fewer: those under way end as they would, and
+    no more start until there are fewer than the limit."""
+    turns, under_way, most = queue._Turns(1), set(), 0
+
+    async def take(name, hold):
+        nonlocal most
+        async with turns(lambda: 0):
+            under_way.add(name)
+            most = max(most, len(under_way))
+            await hold.wait()
+            under_way.discard(name)
+
+    hold = asyncio.Event()
+    tasks = [asyncio.create_task(take(n, hold)) for n in range(4)]
+    await asyncio.sleep(0.01)
+    assert len(under_way) == 1
+    turns.resize(3)  # two of those waiting go now
+    await asyncio.sleep(0.01)
+    assert len(under_way) == 3
+    turns.resize(1)  # (those under way go on)
+    hold.set()
+    await asyncio.gather(*tasks)
+    assert most == 3 and turns._busy == 0
+
+
+async def test_a_rest_is_random_up_to_settings_sleep(monkeypatch):
+    """Before asking a site for a picture or a clip, a while at random, up to Settings' sleep."""
+    monkeypatch.setattr(previews, "chosen", previews.Choice(sleep=0.2))
+    monkeypatch.setattr(previews.random, "uniform", lambda low, high: high)  # (the longest)
+    began = asyncio.get_running_loop().time()
+    await REST()
+    assert asyncio.get_running_loop().time() - began >= 0.2
+    monkeypatch.setattr(previews, "chosen", previews.Choice(sleep=0))
+    began = asyncio.get_running_loop().time()
+    await REST()
+    assert asyncio.get_running_loop().time() - began < 0.05
+
+
+def test_previews_choices():
+    """Settings' previews: a count of clips spreads them evenly; their places go in order; what
+    an older dl-ui saved, or what's no longer offered, is as by default."""
+    choice = previews.Choice()
+    assert choice.clip_places == (0.1, 0.3, 0.5, 0.7, 0.9)  # (as before 3.0)
+    assert choice.changed({"clip_count": 3}).clip_places == (0.167, 0.5, 0.833)
+    assert choice.changed({"clip_places": [0.05, 0.123456]}).clip_places == (0.05, 0.123)
+    for wrong in (
+        {"clip_places": [0.5, 0.2]},
+        {"clip_places": [0.2, 0.2]},
+        {"clip_places": [1.0]},
+        {"clip_places": []},
+        {"clip_count": 2, "clip_places": [0.1]},
+        {"clip_count": 11},
+        {"pictures_at_once": 0},
+        {"sleep": -1},
+        {"prefetch": 501},
+    ):
+        with pytest.raises(ValueError):
+            choice.changed(wrong)
+    saved = json.dumps({"prefetch": 6, "clip_places": [0.5, 0.2], "gone": True})
+    assert previews.Choice.loaded(saved) == previews.Choice(prefetch=6)
+    assert previews.Choice.loaded("not JSON") == previews.Choice.loaded(None) == choice
+    # A video's clips' name changes with their places or length (not with the others)
+    item = Item("k", "v.mp4")
+    ids = set()
+    for change in ({}, {"prefetch": 6}, {"clip_count": 3}, {"clip_seconds": 3}):
+        with contextlib.ExitStack() as stack:
+            stack.callback(previews.choose, previews.chosen)
+            previews.choose(choice.changed(change))
+            ids.add(previews.preview_id(item))
+    assert len(ids) == 3
 
 
 def test_ytdlp_pictures_as_big_as_pictures_are_kept():

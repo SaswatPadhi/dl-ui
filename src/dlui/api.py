@@ -22,13 +22,13 @@ from fastapi.routing import APIRoute
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from dlui import __version__, browse, safefs
+from dlui import __version__, browse, previews, safefs
 from dlui.agents import AGENTS
 from dlui.auth import SESSION_COOKIE
 from dlui.downloaders import AUTO, Downloader
 from dlui.downloaders.registry import BOTH, MAX_EXCEPTIONS, Preference
 from dlui.events import CLOSED
-from dlui.previews import AT, preview_id
+from dlui.previews import MOST_CLIPS, preview_id
 from dlui.proxies import (
     COLORS,
     DIRECT,
@@ -192,6 +192,21 @@ class AutoIn(BaseModel):
     )
 
 
+class PreviewsIn(BaseModel):
+    """How the file picker's pictures and clips are fetched (``previews.Choice``): what's
+    given changes, the rest stays. A ``clip_count`` alone spreads that many clips evenly."""
+
+    prefetch: int | None = None  # the first files of each order, prefetched; 0: none
+    pictures_at_once: int | None = None  # each download's
+    prefetch_clips: bool | None = None  # their videos' first clips too
+    prefetch_quota: bool | None = None  # and of sites with a transfer quota (MEGA's)
+    clips_at_once: int | None = None  # each download's
+    clip_seconds: int | None = None
+    clip_count: int | None = None
+    clip_places: list[float] | None = None  # fractions of a video, in order
+    sleep: float | None = None  # seconds before each request to a site, at random, at most
+
+
 class SettingsIn(BaseModel):
     default_proxy: str | None = None
     # Each download's, unless it has a limit of its own: "5M"; "" or null: none. Moved from
@@ -201,6 +216,7 @@ class SettingsIn(BaseModel):
     # And per proxy profile, e.g. {"direct": 1}; null: as many as overall.
     profile_max_active: dict[str, AtOnce | None] | None = None
     auto: AutoIn | None = None
+    previews: PreviewsIn | None = None
 
 
 class LoginRequest(BaseModel):
@@ -615,7 +631,8 @@ async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str
             thumb = remote if f"{remote}.none" not in pictures else None
         preview = preview_id(item) if tool and tool.previews(item) else None
         preview = None if f"{preview}.none" in clips else preview
-        cut = [n for n in range(len(AT)) if f"{preview}-{n}.mp4" in clips] if preview else []
+        count = len(previews.chosen.clip_places)
+        cut = [n for n in range(count) if f"{preview}-{n}.mp4" in clips] if preview else []
         items.append(
             {k: v for k, v in asdict(item).items() if k not in ("url", "data")}
             | {"thumb": thumb, "pictured": bool(thumb) and f"{thumb}.webp" in pictures}
@@ -676,11 +693,14 @@ async def get_thumb(job_id: str, idx: IndexParam, svc: Svc) -> FileResponse:
 
 @router.get("/jobs/{job_id}/items/{idx}/preview/{n}")
 async def get_preview(
-    job_id: str, idx: IndexParam, n: Annotated[int, PathParam(ge=0, lt=len(AT))], svc: Svc
+    job_id: str, idx: IndexParam, n: Annotated[int, PathParam(ge=0, lt=MOST_CLIPS)], svc: Svc
 ) -> FileResponse:
-    """A short clip of a listed video, the ``n``th from across it, cut as it's first asked
-    for (through the job's proxy): played one after another, they preview the video. A
-    short video has one; 404 for none. Clients add ``?v=<preview>``: it changes with the file."""
+    """A short clip of a listed video, the ``n``th from across it (as many as Settings has a
+    video's clips), cut as it's first asked for (through the job's proxy): played one after
+    another, they preview the video. A short video has one; 404 for none. Clients add
+    ``?v=<preview>``: it changes with the file, and with Settings' clips."""
+    if n >= len(previews.chosen.clip_places):
+        raise HTTPException(422, f"A video has {len(previews.chosen.clip_places)} clips")
     return await kept(await svc.manager.preview(job_id, idx, n), svc, "video/mp4")
 
 
@@ -928,10 +948,17 @@ async def test_proxy(body: ProxyTestRequest, svc: Svc) -> dict[str, Any]:
 @router.put("/settings")
 async def update_settings(body: SettingsIn, svc: Svc) -> dict[str, Any]:
     """Change the settings given: the default profile, the speed limit of each download,
-    and how many downloads run at once (overall and per profile). ``restarting``: how many
-    running downloads start over (where they stopped) to take a new speed limit."""
+    how many downloads run at once (overall and per profile), Auto's, and how previews are
+    fetched. ``restarting``: how many running downloads start over (where they stopped) to
+    take a new speed limit."""
     manager = svc.manager
     restarting = 0
+    if body.previews is not None:  # (first: none of the others changes if it's refused)
+        try:
+            choice = previews.chosen.changed(body.previews.model_dump(exclude_unset=True))
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(422, str(exc)) from None
+        await manager.set_previews(choice)
     if body.default_proxy is not None:
         proxy_id = await resolve_proxy_id(svc, body.default_proxy)
         await svc.store.set_setting("default_proxy", proxy_id)
@@ -954,6 +981,7 @@ async def update_settings(body: SettingsIn, svc: Svc) -> dict[str, Any]:
         "max_active": manager.max_active,
         "profile_max_active": manager.profile_max_active,
         "auto": svc.registry.preference.public(),
+        "previews": previews.chosen.public(),
         "restarting": restarting,  # running downloads starting over to take the new limit
     }
 

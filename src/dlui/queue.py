@@ -24,7 +24,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from dlui import safefs, sandbox
+from dlui import previews, safefs, sandbox
 from dlui.agents import user_agent
 from dlui.config import Settings
 from dlui.downloaders import AUTO, Downloader, Item, JobState, Media, Outcome, Registry, RunContext
@@ -34,7 +34,7 @@ from dlui.downloaders.registry import Preference
 from dlui.errors import UserError
 from dlui.events import EventBus
 from dlui.ffmpeg import folder
-from dlui.previews import Relay, Unseekable, cut, firsts, length, preview_id, starts
+from dlui.previews import Choice, Relay, Unseekable, cut, firsts, length, preview_id, starts
 from dlui.proxies import DIRECT_ID, ProxyProfile, cache_key, redact, scrubbed_env
 from dlui.rates import MOST, format_rate, kept_rate
 from dlui.runner import run_process
@@ -81,8 +81,6 @@ LINE_LIMIT = 1 << 24  # bytes in a line of a listing's output, at most
 LOOKUP_STREAK = 10
 LOOKUP_TRIES = 3
 LOOKUP_PAUSE = (30.0, 300.0)
-MAX_THUMBNAILS = 4  # pictures fetched at the same time
-MAX_CLIPS = 4  # previews' clips cut at the same time
 SOURCE_TTL = 3600.0  # seconds a video's source is used for its clips (sites' links expire)
 FINISHED = (COMPLETED, FAILED, CANCELLED)
 MIN_CONFIG_FREE = 50 * 1024**2  # bytes free in /config (database, logs) to start jobs
@@ -122,20 +120,21 @@ class JobError(UserError):
 
 
 class _Turns:
-    """At most ``n`` at once, the others waiting their turn: as one is done, the next is the
+    """At most ``limit`` at once, the others waiting their turn: as one is done, the next is the
     waiting one ranked first at that moment (``rank()``, lowest first), else the first to wait.
     So a running job's listing or lookup goes before a paused one's, also one that started
-    running while it waited."""
+    running while it waited. Its limit can change (``resize``)."""
 
     def __init__(self, n: int) -> None:
-        self._free = n
+        self.limit = n
+        self._busy = 0
         self._waiting: list[tuple[Callable[[], int], int, asyncio.Future[None]]] = []
         self._order = itertools.count()
 
     @contextlib.asynccontextmanager
     async def __call__(self, rank: Callable[[], int]) -> AsyncIterator[None]:
-        if self._free and not self._waiting:
-            self._free -= 1
+        if self._busy < self.limit and not self._waiting:
+            self._busy += 1
         else:
             turn: asyncio.Future[None] = asyncio.get_running_loop().create_future()
             waiting = (rank, next(self._order), turn)
@@ -146,22 +145,31 @@ class _Turns:
                 if waiting in self._waiting:
                     self._waiting.remove(waiting)
                 elif turn.done() and not turn.cancelled():  # its turn came as it was stopped
-                    self._next()
+                    self._done()
                 raise
         try:
             yield
         finally:
-            self._next()
+            self._done()
 
-    def _next(self) -> None:
+    def resize(self, n: int) -> None:
+        """At most ``n`` at once from now on: those waiting go now, if that's more (if it's
+        fewer, those under way end as they would)."""
+        self.limit = n
+        self._hand()
+
+    def _done(self) -> None:
         """A turn is over: the next one waiting gets it, else it's free."""
-        while self._waiting:
+        self._busy -= 1
+        self._hand()
+
+    def _hand(self) -> None:
+        while self._waiting and self._busy < self.limit:
             waiting = min(self._waiting, key=lambda w: (w[0](), w[1]))
             self._waiting.remove(waiting)
             if not waiting[2].done():  # (not one stopped as it waited)
+                self._busy += 1
                 waiting[2].set_result(None)
-                return
-        self._free += 1
 
 
 @dataclass
@@ -468,13 +476,16 @@ class JobManager:
         # files listed again in the background (_rank).
         self._listing_slots = _Turns(MAX_LISTINGS)
         self._lookup_slots = _Turns(MAX_LISTINGS)
-        self._thumb_slots = asyncio.Semaphore(MAX_THUMBNAILS)
+        # Each download's pictures and clips, as many at once as Settings says (previews.chosen):
+        # those the file picker asks for first (the clips of the file it asked for last first),
+        # then those prefetched (by job id and kind: PICTURES, CLIPS).
+        self._turns: dict[tuple[str, str], _Turns] = {}
         self._prefetching: set[str] = set()  # jobs whose first pictures and clips are fetched
         # A job's files, then its sizes, a few jobs' of each at a time (as in 1.2). Pictures and
         # clips ahead of time wait while any job's files or sizes are being found, or wait their
         # turn (but those listed again in the background), or a clip the file picker asked for is
-        # being cut; they go a job at a time, gently, and what the file picker asks for goes first
-        # (its own slots).
+        # being cut; they go a job at a time, and what the file picker asks for goes first (the
+        # job's turns).
         self._in_line: set[str] = set()  # jobs whose files wait their turn to be listed
         self._finding_now = 0
         self._found = asyncio.Event()  # no files or sizes being found
@@ -482,9 +493,8 @@ class JobManager:
         self._ahead_pictures = asyncio.Lock()
         self._ahead_clips = asyncio.Lock()
         self.relay = Relay()  # FFmpeg reads the videos it cuts clips of from here
-        # Clips the file picker asks for, a few at a time: those of the file it asked for last
-        # first (the one hovered, or swiped across last), then others' asked for before.
-        self._clip_turns = _Turns(MAX_CLIPS)
+        # The file the picker asked for clips of last (hovered, or swiped across last): its go
+        # first, then others' asked for before, then those prefetched.
         self._shown: tuple[str, int] | None = None  # (job id, idx) of that file
         self._clips: dict[tuple[str, str, int], asyncio.Task] = {}  # being cut
         self._sources: dict[tuple[str, str], tuple[float, Media | None]] = {}  # videos, as found
@@ -516,6 +526,8 @@ class JobManager:
             await self.store.get_setting("profile_max_active") or "{}"
         )
         self.speed_limit = kept_rate(await self.store.get_setting("speed_limit"))
+        if saved := await self.store.get_setting("previews"):  # (else as it is: by default)
+            previews.choose(Choice.loaded(saved))
         self.registry.preference = Preference.loaded(
             await self.store.get_setting("auto_prefer"), await self.store.get_setting("auto_except")
         )
@@ -567,6 +579,7 @@ class JobManager:
             "free": free,  # bytes free in /downloads
             "total": total,
             "speed_limit": self.speed_limit,  # bytes/s, each download without a limit of its own
+            "previews": previews.chosen.public(),  # how they're fetched (Settings)
             "anonymous_volumes": self.anonymous_volumes,  # e.g. ["/downloads"]: nothing mounted
         }
 
@@ -626,6 +639,46 @@ class JobManager:
         await self.store.set_setting("max_active", str(count))
         self._wakeup.set()
         self.bus.publish("queue", self.queue_state())
+
+    async def set_previews(self, choice: Choice) -> None:
+        """Fetch previews as Settings' ``choice`` says from now on (saved): each download's
+        pictures and clips as many at once as it says (those waiting go now, if that's more);
+        and if it prefetches more than before (more files, or clips, or MEGA's), listed jobs'
+        files are prefetched again, for the rest of them."""
+        was = previews.chosen
+        previews.choose(choice)
+        await self.store.set_setting("previews", json.dumps(choice.public()))
+        for (_, kind), turns in self._turns.items():
+            turns.resize(choice.pictures_at_once if kind == PICTURES else choice.clips_at_once)
+        self.bus.publish("queue", self.queue_state())
+        clips = choice.prefetch_clips and (
+            not was.prefetch_clips
+            or choice.clip_places != was.clip_places
+            or choice.clip_seconds != was.clip_seconds
+        )
+        if (
+            choice.prefetch > was.prefetch
+            or clips
+            or (choice.prefetch_quota and not was.prefetch_quota)
+        ):
+            for job in await self.list_jobs():
+                self._prefetch_again(job)
+
+    def _prefetch_again(self, job: Job) -> None:
+        """Prefetch a listed job's files' pictures and clips again (those there stay), unless
+        it's running or has other background work under way."""
+        tool = self.registry.get(job.tool) if job.tool in self.registry else None
+        listed = job.listing and job.listing.get("state") == "ready"
+        if tool and listed and job.id not in self.active and job.id not in self._listings:
+            _track(self._listings, job.id, self._ahead(job.id, tool))
+
+    def _turns_of(self, job_id: str, kind: str) -> _Turns:
+        """A job's turns for its pictures (``kind`` PICTURES) or clips (CLIPS)."""
+        if not (turns := self._turns.get((job_id, kind))):
+            chosen = previews.chosen
+            n = chosen.pictures_at_once if kind == PICTURES else chosen.clips_at_once
+            turns = self._turns[job_id, kind] = _Turns(n)
+        return turns
 
     async def set_profile_max_active(self, counts: dict[str, int | None]) -> None:
         """Set how many downloads run at once through proxy profiles; None: as many as
@@ -927,7 +980,8 @@ class JobManager:
             raise JobError("No picture of this file", 404)
         _, ctx = await self._context(job)
         tool = self.registry.get(job.tool) if job.tool in self.registry else None
-        if not (path := await self._picture(job, tool, ctx, item, self._thumb_slots)):
+        turn = self._turns_of(job_id, PICTURES)(lambda: 0)  # (before those prefetched)
+        if not (path := await self._picture(job, tool, ctx, item, turn)):
             raise JobError("Couldn't get a picture of this file", 404)
         return path
 
@@ -1056,7 +1110,7 @@ class JobManager:
         me = asyncio.current_task()  # (a task of its own: _clip)
         what = f"{item.name} · clip {n + 1}"
         with self._doing(job.id, CLIPS, what, me.cancel if me else lambda: None) as task:
-            async with self._clip_turns(first) if shown else contextlib.nullcontext():
+            async with self._turns_of(job.id, CLIPS)(first if shown else lambda: 2):
                 task.began = time.time()
                 try:
                     if here := item.done and await asyncio.to_thread(_downloaded, tool, ctx, item):
@@ -1065,6 +1119,7 @@ class JobManager:
                         at = starts(item.duration or await length(file, root) or 0.0)
                         cutting = n < len(at) and await cut(file, at[n], path, root)
                         return path if cutting else None
+                    await previews.rest()  # (asking its site: a while after the last)
                     video = await self._source(job, tool, ctx, item)
                     makedirs(folder, root)
                     if video is None:  # not one, for good
@@ -1387,6 +1442,8 @@ class JobManager:
         self._stop_naming(job_id)
         self.positions.pop(job_id, None)
         self._refresh_failed.pop(job_id, None)
+        for kind in (PICTURES, CLIPS):
+            self._turns.pop((job_id, kind), None)
         self.bus.publish("job_removed", {"id": job_id})
         await asyncio.to_thread(self._delete, job_id)  # (thousands of pictures, on a NAS)
 
@@ -2228,12 +2285,14 @@ class JobManager:
                 self._found.set()
 
     async def _ahead(self, job_id: str, downloader: Downloader) -> None:
-        """Fetch the pictures, then the first clips, of the files the file picker shows first,
-        whichever its order, before it's opened: last, in the background, gently (a job at a
-        time; two pictures or one clip at once; none while files or sizes are being found, or
-        a clip the file picker asked for is cut), and not while the job downloads. What the file
-        picker asks for comes first, as it has slots of its own."""
-        if job_id in self.active:
+        """Prefetch the pictures, then the first clips, of the files the file picker shows first,
+        whichever its order, before it's opened, as Settings has it (``previews.chosen``): last,
+        in the background, a job at a time, as many at once as the job's turns let (what the
+        file picker asks for goes first), each a while after the last (``previews.rest``); none
+        while files or sizes are being found, or a clip the file picker asked for is cut; and
+        not while the job downloads."""
+        chosen = previews.chosen
+        if job_id in self.active or not chosen.prefetch:
             return
         self._prefetching.add(job_id)  # (from here, a run that starts stops it)
         try:
@@ -2245,34 +2304,39 @@ class JobManager:
             pictures = deque(
                 item for item in files if item.done or (item.thumb and not downloader.whole(item))
             )
-            # (not those its site counts against a quota, but downloaded ones: cut from them)
-            costs = downloader.quota
-            videos = deque(i for i in files if downloader.previews(i) and (i.done or not costs))
+            # Clips, if Settings prefetches them: not of a site that counts what it sends against
+            # a quota (MEGA's) unless it says so too, but those of downloaded files (from them)
+            costs = downloader.quota and not chosen.prefetch_quota
+            clipped = [i for i in files if downloader.previews(i) and (i.done or not costs)]
+            videos = deque(clipped if chosen.prefetch_clips else [])
             began = time.monotonic()
 
             async def fetch() -> None:
                 while pictures:
                     await self._found.wait()
-                    if pictures:  # (unless the other took the last)
+                    if pictures:  # (unless another took the last)
                         item = pictures.popleft()
-                        await self._picture(job, downloader, ctx, item)
+                        turn = self._turns_of(job_id, PICTURES)(lambda: 1)
+                        await self._picture(job, downloader, ctx, item, turn)
 
-            async def fetch_all() -> None:  # two at a time
-                self._backlog[job_id, PICTURES] = lambda: len(pictures)
-                async with self._ahead_pictures, asyncio.TaskGroup() as group:
-                    group.create_task(fetch())
-                    group.create_task(fetch())
-
-            async def cut_all() -> None:  # one at a time: stopped, it stops
-                self._backlog[job_id, CLIPS] = lambda: len(videos)
-                async with self._ahead_clips:
-                    while videos:
-                        await self._found.wait()
+            async def cut() -> None:
+                while videos:
+                    await self._found.wait()
+                    if videos:  # (unless another took the last)
+                        item = videos.popleft()
                         with contextlib.suppress(ClipLater):  # when it's asked for, then
-                            await self._clip(job, downloader, ctx, videos.popleft(), 0)
+                            await self._clip(job, downloader, ctx, item, 0)
 
-            await self._stage(job_id, PICTURES, fetch_all())
-            await self._stage(job_id, CLIPS, cut_all())
+            async def all_of(kind: str, left: deque[Item], each: Callable[[], Any]) -> None:
+                """As many at once as the job's turns let (those waiting take turns too)."""
+                self._backlog[job_id, kind] = lambda: len(left)
+                lock = self._ahead_pictures if kind == PICTURES else self._ahead_clips
+                async with lock, asyncio.TaskGroup() as group:
+                    for _ in range(max(1, self._turns_of(job_id, kind).limit)):
+                        group.create_task(each())
+
+            await self._stage(job_id, PICTURES, all_of(PICTURES, pictures, fetch))
+            await self._stage(job_id, CLIPS, all_of(CLIPS, videos, cut))
             log.info(
                 "job %s: pictures and previews of the files shown first fetched ahead in %.0f s",
                 job_id,

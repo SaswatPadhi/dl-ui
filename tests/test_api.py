@@ -1045,7 +1045,9 @@ def test_a_picture_thats_the_whole_file_is_its_download(client, file_server, set
     """Where a file's picture is the file itself (no smaller one known), fetching it is
     downloading it: it's kept as the download, never fetched again. Only a chosen file's, at
     the speed limit, and not while the queue holds downloads; a file there already stays."""
-    monkeypatch.setattr(previews, "FIRST", 0)  # as they're asked for only
+    monkeypatch.setattr(
+        previews, "chosen", previews.Choice(prefetch=0)
+    )  # as they're asked for only
     argvs: list[list[str]] = []
     spawn = thumbs.sandbox.spawn
 
@@ -1129,7 +1131,9 @@ def test_a_picture_thats_the_whole_file_stops_with_its_download(client, file_ser
 def test_pictures_that_fail_for_now(client, file_server, monkeypatch):
     """A failing server, an error page or a full disk isn't the picture's fault: it's
     tried again."""
-    monkeypatch.setattr(previews, "FIRST", 0)  # as they're asked for only, to count them
+    monkeypatch.setattr(
+        previews, "chosen", previews.Choice(prefetch=0)
+    )  # as they're asked for only, to count them
     client.post("/api/queue/pause")  # the jobs are paused before they could run and finish
     down = add(client, files="a", thumb=file_server.url("/pics/red/a.png?status=503"))
     page = add(client, "https://a.b/e", files="a", thumb=file_server.url("/page"))
@@ -1192,7 +1196,9 @@ def test_files_with_no_picture_or_clips_are_listed_without(client, file_server, 
 def test_pictures_only_ever_come_from_the_web_and_whole(client, file_server, tmp_path, monkeypatch):
     """Whatever a site says a file's picture is, it's only fetched over http(s); pictures too
     big, or too big once decoded, are given up on, unread."""
-    monkeypatch.setattr(previews, "FIRST", 0)  # as they're asked for only, to count them
+    monkeypatch.setattr(
+        previews, "chosen", previews.Choice(prefetch=0)
+    )  # as they're asked for only, to count them
     client.post("/api/queue/pause")  # the jobs are paused before they could run and finish
     local = tmp_path / "local.png"
     local.write_bytes(picture("red"))
@@ -1267,7 +1273,7 @@ def test_a_jobs_pictures_stop_with_it(client, file_server):
     assert client.post("/api/jobs/clear").json()["removed"] == [jobs[1]["id"]]
     time.sleep(3.5)  # time enough for all 24, four at a time
     fetched = [path for _, path, _ in file_server.requests if path.startswith("/pics/")]
-    assert len(fetched) <= 2 * queue.MAX_THUMBNAILS, fetched  # those on the way, at most
+    assert len(fetched) <= 2 * previews.chosen.pictures_at_once, fetched  # (on the way)
     settings = client.app.state.services.settings
     for job in jobs:
         assert not (settings.previews_dir / job["id"]).exists()
@@ -1347,12 +1353,10 @@ def test_a_jobs_sizes_dont_wait_for_other_jobs_files(client, file_server):
 def test_the_file_asked_for_last_has_its_clips_cut_first(settings, registry, monkeypatch):
     """The file picker's clips are cut a few at a time (here one): those of the file it asked
     for last first, before those of files asked for before (a swipe goes across many)."""
-    monkeypatch.setattr(queue, "MAX_CLIPS", 1)
     cut = []
 
     async def cutting(url, start, path, root):  # FFmpeg, slowly
-        if not path.name.endswith("-0.mp4"):  # (not the first clips, cut ahead of time)
-            cut.append(path.name)
+        cut.append(path.name)
         await asyncio.sleep(0.3)
         path.write_bytes(b"clip")
         return True
@@ -1365,6 +1369,8 @@ def test_the_file_asked_for_last_has_its_clips_cut_first(settings, registry, mon
     monkeypatch.setattr(Dummy, "preview_source", source)
     monkeypatch.setattr(previews.Relay, "serving", _serving)
     with TestClient(create_app(settings, registry)) as client:
+        one = {"clips_at_once": 1, "prefetch_clips": False}  # (none ahead)
+        assert client.put("/api/settings", json={"previews": one}).status_code == 200
         body = {"url": "https://a.b/v", "tool": "dummy", "paused": True}
         body["options"] = {"files": "a,b"}
         job_id = wait_listed(client, client.post("/api/jobs", json=body).json()[0]["id"])["id"]
@@ -1600,8 +1606,10 @@ def test_running_tasks_downloads_pause_alone_or_by_profile(client):
 
 
 def test_running_tasks_pictures_stop_one_or_all(client, file_server):
-    """Pictures fetched ahead of time are running tasks too, each named for its file: one
-    stopped, the next is fetched; all stopped, no more are."""
+    """Pictures fetched ahead of time are running tasks too, each named for its file (as many
+    at once as Settings has it, here two): one stopped, the next is fetched; all stopped, no
+    more are."""
+    client.put("/api/settings", json={"previews": {"pictures_at_once": 2}})
     client.post("/api/queue/pause")  # the job is paused before it could run and finish
     job = add(client, files="a,b,c,d,e", thumb=file_server.url("/pics/red/{name}.png?delay=3"))
     client.post(f"/api/jobs/{job['id']}/pause")
@@ -2300,6 +2308,59 @@ def test_proxy_profiles_crud(client):
     assert client.get("/api/proxies").json()["default"] == "direct"
 
 
+def test_previews_settings(settings, registry):
+    """How previews are fetched, as Settings has it: changed one by one, refused if it isn't one
+    Settings offers, kept across restarts; the clips a video has, as many as it says."""
+    with TestClient(create_app(settings, registry)) as client:
+
+        def put(**changes):
+            return client.put("/api/settings", json={"previews": changes})
+
+        assert put(clip_count=3).json()["previews"]["clip_places"] == [0.167, 0.5, 0.833]
+        res = put(prefetch=0, pictures_at_once=1, prefetch_quota=True, sleep=0.25)
+        assert res.status_code == 200, res.text
+        assert (
+            res.json()["previews"]
+            == previews.Choice(
+                prefetch=0,
+                pictures_at_once=1,
+                prefetch_quota=True,
+                sleep=0.25,
+                clip_places=(0.167, 0.5, 0.833),
+            ).public()
+        )
+        for wrong in ({"clip_places": [0.9, 0.1]}, {"clips_at_once": 0}, {"sleep": "x"}):
+            res = client.put("/api/settings", json={"previews": wrong})
+            assert res.status_code == 422, (wrong, res.text)
+        job = add_paused(client, files="a")
+        wait_listed(client, job["id"])
+        items = f"/api/jobs/{job['id']}/items"
+        assert client.get(f"{items}/0/preview/3").status_code == 422  # (three clips: 0 to 2)
+    previews.choose(previews.Choice())  # (as a new dl-ui's would be)
+    with TestClient(create_app(settings, registry)) as again:  # (a restart)
+        choice = again.put("/api/settings", json={}).json()["previews"]
+        assert choice["sleep"] == 0.25 and len(choice["clip_places"]) == 3
+
+
+def test_a_sites_requests_rest(client, file_server, monkeypatch):
+    """Before each request to a site for a picture (prefetched, or asked for), a while at
+    random up to Settings' sleep (previews.rest); none for a picture kept already."""
+    rests = []
+
+    async def rest():
+        rests.append(previews.chosen.sleep)
+
+    monkeypatch.setattr(previews, "rest", rest)
+    monkeypatch.setattr(previews, "chosen", previews.Choice(prefetch=0, sleep=0.3))
+    client.post("/api/queue/pause")  # the job is paused before it could run and finish
+    job = add(client, files="a,b", thumb=file_server.url("/pics/red/{name}.png"))
+    client.post(f"/api/jobs/{job['id']}/pause")
+    wait_listed(client, job["id"])
+    for idx in (0, 1, 0):
+        assert client.get(f"/api/jobs/{job['id']}/items/{idx}/thumb").status_code == 200
+    assert rests == [0.3, 0.3]  # (the third: kept)
+
+
 def test_settings_default_proxy(client):
     assert client.put("/api/settings", json={"default_proxy": "nope"}).status_code == 422
     client.post("/api/proxies", json={"name": "A", "url": "http://p.lan:3128"})
@@ -2309,6 +2370,7 @@ def test_settings_default_proxy(client):
         "max_active": 2,
         "profile_max_active": {},
         "auto": {"prefer": "gallerydl", "except": list(EXCEPTIONS)},
+        "previews": previews.Choice().public(),
         "restarting": 0,  # (no new speed limit)
     }
 

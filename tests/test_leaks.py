@@ -27,7 +27,6 @@ from fastapi.testclient import TestClient
 
 import dlui.proxies
 from dlui import previews, sandbox
-from dlui.queue import MAX_THUMBNAILS
 from tests.conftest import wait_job, wait_listed
 from tests.support.dummy import routes
 from tests.support.servers import HttpProxy, LiveServer, Socks5Proxy
@@ -169,7 +168,9 @@ def test_a_profile_that_moves_takes_its_jobs_along(client, settings):
 
 
 def test_a_missing_profile_never_means_direct(client, settings, monkeypatch):
-    monkeypatch.setattr(previews, "FIRST", 0)  # (pictures as asked for: any fetch shows below)
+    monkeypatch.setattr(
+        previews, "chosen", previews.Choice(prefetch=0)
+    )  # (pictures as asked for: any fetch shows below)
     alpha = add_proxy(client, "Alpha", ALPHA)
     client.put("/api/settings", json={"default_proxy": alpha})
     res = client.delete(f"/api/proxies/{alpha}")
@@ -249,9 +250,10 @@ def test_pictures_waiting_their_turn_move_with_their_profile(client, file_server
     before = len(a.connections)
     res = client.put(f"/api/proxies/{alpha}", json={"name": "Alpha", "url": b.url()})
     assert res.status_code == 200
-    eventually(lambda: len(b.connections) >= 12 - MAX_THUMBNAILS)  # the rest, the new way
+    at_once = previews.chosen.pictures_at_once
+    eventually(lambda: len(b.connections) >= 12 - at_once)  # the rest, the new way
     time.sleep(1)
-    assert len(a.connections) - before <= MAX_THUMBNAILS  # (any just setting out)
+    assert len(a.connections) - before <= at_once  # (any just setting out)
     assert through(b) == {("domain", "a.test")}
 
 

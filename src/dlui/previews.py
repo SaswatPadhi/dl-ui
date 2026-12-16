@@ -15,12 +15,16 @@ import asyncio
 import contextlib
 import hashlib
 import heapq
+import json
 import logging
+import math
 import os
+import random
 import re
 import secrets
 import shutil
 from collections.abc import AsyncIterator
+from dataclasses import asdict, dataclass, field, replace
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any
@@ -35,11 +39,9 @@ from dlui.proxies import scrubbed_env
 
 log = logging.getLogger(__name__)
 
-CLIP = 2  # seconds of each clip
-AT = (0.1, 0.3, 0.5, 0.7, 0.9)  # where the clips start, through the video
 SHORT = 12  # seconds: a shorter video (or one of unknown length) has one clip, from its start
 HEIGHT = 480  # pixels, at most: sharp in the file picker's big pictures
-FIRST = 24  # the files shown first in each order get their pictures and first clips early
+MOST_CLIPS = 10  # a video's clips, at most (Settings' choices)
 _TIMEOUT = 90  # seconds for a clip
 # MEGA's parts are fetched a piece at a time, so as to fetch little more than FFmpeg reads (it
 # asks for the rest of a file from where it seeks, and reads a little of it): what MEGA sends
@@ -62,17 +64,111 @@ class Unseekable(OSError):
     (FFmpeg couldn't seek in it, and it isn't downloaded to find out)."""
 
 
+def spread(count: int) -> tuple[float, ...]:
+    """``count`` places across a video, evenly: 5, at 10, 30, 50, 70 and 90% of it."""
+    return tuple(round((n + 0.5) / count, 3) for n in range(count))
+
+
+@dataclass(frozen=True)
+class Choice:
+    """How previews are fetched, as Settings has it. The first ``prefetch`` files of each of the
+    file picker's orders get their pictures before it's opened (none: 0), and with
+    ``prefetch_clips`` their videos' first clips (of a site that counts what it sends against a
+    quota, MEGA's, only with ``prefetch_quota`` too). Each download fetches ``pictures_at_once``
+    pictures and cuts ``clips_at_once`` clips at once, as the picker asks for them (first) and
+    prefetched, each a while after the last (up to ``sleep`` seconds, at random: ``rest``), so
+    that no site is hammered, by prefetching or by scrolling. A video has a clip of
+    ``clip_seconds`` from each of ``clip_places``, fractions of it, in order."""
+
+    prefetch: int = 24
+    pictures_at_once: int = 4
+    prefetch_clips: bool = True
+    prefetch_quota: bool = False  # (MEGA's: what it sends counts against its transfer quota)
+    clips_at_once: int = 2
+    clip_seconds: int = 2
+    clip_places: tuple[float, ...] = field(default_factory=lambda: spread(5))
+    sleep: float = 0.5
+
+    def __post_init__(self) -> None:
+        """Raises ValueError if it isn't one Settings offers."""
+        if not 0 <= self.prefetch <= 500:
+            raise ValueError("Prefetch 0 to 500 files of each order")
+        if not (1 <= self.pictures_at_once <= 16 and 1 <= self.clips_at_once <= 8):
+            raise ValueError("1 to 16 pictures, and 1 to 8 clips, at once")
+        if not 1 <= self.clip_seconds <= 10:
+            raise ValueError("Clips of 1 to 10 seconds")
+        places = self.clip_places
+        if not 1 <= len(places) <= MOST_CLIPS:
+            raise ValueError(f"1 to {MOST_CLIPS} clips")
+        if not all(math.isfinite(at) and 0 <= at < 1 for at in places):
+            raise ValueError("Clips' places are fractions of a video: from 0 to under 1")
+        if list(places) != sorted(set(places)):
+            raise ValueError("Clips' places go in order, each once")
+        if not (math.isfinite(self.sleep) and 0 <= self.sleep <= 10):
+            raise ValueError("Sleep 0 to 10 seconds between requests")
+
+    def public(self) -> dict[str, Any]:
+        return asdict(self) | {"clip_places": list(self.clip_places)}
+
+    def changed(self, changes: dict[str, Any]) -> Choice:
+        """This, as ``changes`` say (as the API's settings name them): a ``clip_count`` alone
+        spreads that many clips evenly. Raises ValueError if that isn't one Settings offers."""
+        changes = dict(changes)
+        count = changes.pop("clip_count", None)
+        if count is not None and "clip_places" not in changes:
+            if not 1 <= count <= MOST_CLIPS:
+                raise ValueError(f"1 to {MOST_CLIPS} clips")
+            changes["clip_places"] = spread(count)
+        elif count is not None and count != len(changes["clip_places"]):
+            raise ValueError("As many clips as places for them")
+        if "clip_places" in changes:  # (to the tenth of a percent)
+            changes["clip_places"] = tuple(round(float(at), 3) for at in changes["clip_places"])
+        return replace(self, **changes)
+
+    @classmethod
+    def loaded(cls, text: str | None) -> Choice:
+        """As saved (``public``, JSON); what's missing or no longer offered, as by default."""
+        choice = cls()
+        try:
+            saved = json.loads(text) if text else {}
+        except ValueError:
+            return choice
+        for name, value in saved.items() if isinstance(saved, dict) else ():
+            try:
+                choice = choice.changed({name: value})
+            except (TypeError, ValueError):  # (an older dl-ui's, or not one)
+                log.warning("Settings' previews: %s isn't %r, as saved", name, value)
+        return choice
+
+
+chosen = Choice()  # (JobManager sets it, as Settings has it)
+
+
+def choose(choice: Choice) -> None:
+    global chosen
+    chosen = choice
+
+
+async def rest() -> None:
+    """A while before asking a site for a picture or a clip (in its turn), at random, up to
+    Settings' sleep: none is hammered, by prefetching or by the file picker."""
+    if most := chosen.sleep:
+        await asyncio.sleep(random.uniform(0, most))
+
+
 def preview_id(item: Item) -> str:
-    """The name a file's clips are kept under; it changes with the file, and with the size
-    and the places clips are cut at (those cut smaller, or fewer, are cut again)."""
-    return hashlib.sha256(f"{HEIGHT} {AT} {item.key}".encode()).hexdigest()[:16]
+    """The name a file's clips are kept under; it changes with the file, and with the size,
+    the places clips are cut at and how long they are (those cut otherwise are cut again)."""
+    longer = f" {chosen.clip_seconds}s" if chosen.clip_seconds != 2 else ""  # (2: as before 3.0)
+    what = f"{HEIGHT} {chosen.clip_places}{longer} {item.key}"
+    return hashlib.sha256(what.encode()).hexdigest()[:16]
 
 
 def starts(duration: float | None) -> list[float]:
     """Where a video's clips start: across it, or at its start if it's short."""
     if not duration or duration < SHORT:
         return [0.0]
-    return [round(duration * at, 2) for at in AT]
+    return [round(duration * at, 2) for at in chosen.clip_places]
 
 
 def _natural(name: str) -> list[tuple[bool, Any]]:
@@ -82,11 +178,11 @@ def _natural(name: str) -> list[tuple[bool, Any]]:
 
 
 def firsts(items: list[Item], count: int | None = None) -> list[Item]:
-    """The files that the file picker shows first (``count``, else FIRST) in any of its
-    orders (as listed, or by name, size, date or length, either way round; with downloaded
-    and unavailable files or without), so that their pictures and clips are there when it
-    opens."""
-    count = FIRST if count is None else count
+    """The files that the file picker shows first (``count``, else as many as Settings
+    prefetches) in any of its orders (as listed, or by name, size, date or length, either way
+    round; with downloaded and unavailable files or without), so that their pictures and clips
+    are there when it opens."""
+    count = chosen.prefetch if count is None else count
     keys = {
         "idx": lambda i: i.idx,
         "name": lambda i: _natural(i.name),
@@ -96,9 +192,9 @@ def firsts(items: list[Item], count: int | None = None) -> list[Item]:
     }
     found: dict[int, Item] = {}
     for shown in (items, [i for i in items if not (i.done or i.gone)]):
-        for field, key in keys.items():
-            known = [i for i in shown if getattr(i, field) is not None]
-            unknown = [i for i in shown if getattr(i, field) is None]  # last, either way round
+        for by, key in keys.items():
+            known = [i for i in shown if getattr(i, by) is not None]
+            unknown = [i for i in shown if getattr(i, by) is None]  # last, either way round
             for pick in (heapq.nsmallest, heapq.nlargest):  # as sorted, either way round
                 for item in (pick(count, known, key=key) + unknown)[:count]:
                     found.setdefault(item.idx, item)
@@ -338,7 +434,8 @@ async def cut(url: str, start: float, path: Path, root: Path) -> bool:
     only."""
     part = path.with_name(f"{path.stem}-{secrets.token_hex(4)}.part")
     args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", *_only(url)]
-    args += ["-ss", f"{start:.2f}", "-i", url, "-t", str(CLIP), "-map", "0:v:0", "-an", "-sn"]
+    seconds = str(chosen.clip_seconds)
+    args += ["-ss", f"{start:.2f}", "-i", url, "-t", seconds, "-map", "0:v:0", "-an", "-sn"]
     args += ["-vf", f"scale=-2:min({HEIGHT}\\,ih)", "-c:v", "libx264", "-preset", "veryfast"]
     args += ["-crf", "30", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4"]
     args += [

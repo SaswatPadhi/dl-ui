@@ -28,10 +28,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from dlui import safefs, sandbox
+from dlui import previews, safefs, sandbox
 from dlui.downloaders import RunContext
 from dlui.downloaders.base import fetch_args
-from dlui.previews import AT, frame
+from dlui.previews import frame
 from dlui.proxies import scrubbed_env
 
 log = logging.getLogger(__name__)
@@ -145,7 +145,8 @@ async def _keep(
                 fetch.began = time.time()
             if file:
                 made = _make(file, path, duration, root)
-            else:
+            else:  # (asking its site: a while after the last, as Settings has it)
+                await previews.rest()
                 made = _got(get, path, root) if get else _fetch(url, ctx, path, whole, rate)
             if await made:
                 return True
@@ -164,7 +165,7 @@ async def _make(file: Path, path: Path, duration: float | None, root: Path) -> b
         return True
     shot = path.with_name(f"{path.stem}-{secrets.token_hex(4)}.png")
     try:
-        for at in [AT[0] * duration, 0.0] if duration else [0.0]:
+        for at in [previews.chosen.clip_places[0] * duration, 0.0] if duration else [0.0]:
             if await frame(f"file:{file}", at, shot, SIZE, root):
                 return await _shrink(shot, path, root)
         return False

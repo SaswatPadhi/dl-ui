@@ -6,6 +6,7 @@ from collections.abc import Iterator
 import pytest
 from fastapi.testclient import TestClient
 
+from dlui import previews
 from dlui.app import create_app
 from dlui.config import Settings
 from dlui.downloaders import default_registry
@@ -13,6 +14,18 @@ from tests.support.dummy import Dummy
 from tests.support.servers import FileServer, Socks5Proxy
 
 FINISHED = ("completed", "failed", "cancelled")
+
+
+@pytest.fixture(autouse=True)
+def previews_at_once(monkeypatch) -> None:
+    """Settings' previews as by default (a test that changes them changes them for itself), but
+    without its sleep before each request to a site (``test_a_sites_requests_rest`` has it)."""
+
+    async def rest() -> None:
+        pass
+
+    monkeypatch.setattr(previews, "chosen", previews.Choice())
+    monkeypatch.setattr(previews, "rest", rest)
 
 
 @pytest.fixture
