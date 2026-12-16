@@ -239,6 +239,27 @@ def test_cancel_kills_download(client, file_server, settings):
     assert 0 < partial.stat().st_size < 50_000_000
 
 
+@pytest.mark.parametrize("tool", ["curl", "ytdlp", "gallerydl"])
+def test_a_cancelled_downloads_partial_file_goes_when_its_removed(
+    client, settings, file_server, tool
+):
+    """What a cancelled download left of its file (curl's file itself, yt-dlp's and
+    gallery-dl's .part) is deleted with the job."""
+    name = {"curl": "left.bin", "ytdlp": "left.mp4", "gallerydl": "left.jpg"}[tool]
+    job = queue(client, file_server.url(f"/files/{name}?size=6000000&rate=600000"), tool)
+    for _ in range(100):
+        found = client.get(f"/api/jobs/{job['id']}").json()
+        if (found["stats"].get("file_bytes") or found["stats"].get("bytes_done") or 0) > 500_000:
+            break
+        time.sleep(0.1)
+    client.post(f"/api/jobs/{job['id']}/cancel")
+    assert wait_job(client, job["id"])["status"] == "cancelled"
+    left = [p for p in settings.download_dir.rglob("*") if p.is_file()]
+    assert left and all(p.stat().st_size < 6_000_000 for p in left), left
+    assert client.delete(f"/api/jobs/{job['id']}").status_code == 204
+    assert not [p for p in settings.download_dir.rglob("*") if p.is_file()]
+
+
 def test_restart_resumes_download(settings, registry, file_server):
     url = file_server.url("/files/resume.bin?size=3000000&rate=600000")
     with TestClient(create_app(settings, registry)) as c:

@@ -107,6 +107,13 @@ def _named(own: str, name: str) -> bool:
     )
 
 
+def _aside(name: str, other: str) -> bool:
+    """Whether ``other`` is ``name`` set aside as a download started over (``build_command``)."""
+    return other.startswith(f"{name}.partial.") and bool(
+        re.fullmatch(r"\d{8}-\d{6}", other[len(name) + 9 :])
+    )
+
+
 def _unlink_empty(path: Path, root: Path) -> bool:
     """Delete ``path`` (in the downloads, ``root``) if it's an empty file; whether it's gone
     (or wasn't there)."""
@@ -333,6 +340,19 @@ class Curl(Downloader):
     def removed(self, url: str, stats: dict[str, Any], download_dir: Path) -> None:
         if own := stats.get("output"):  # the name it claimed, if none of the file came
             _unlink_empty(download_dir / host_folder(url) / own, download_dir)
+
+    def leftovers(
+        self, ctx: RunContext, items: list[Item], stats: dict[str, Any]
+    ) -> dict[str, list[str]]:
+        """The file it was writing, unfinished (``partial``, none once it's saved), and those
+        that starting over set aside (``<file>.partial.<when>``)."""
+        if not isinstance(left := stats.get("partial"), str) or not os.path.isabs(left):
+            return {}
+        folder, name = os.path.split(left)
+        found = [left] if os.path.isfile(left) else []
+        with contextlib.suppress(OSError):
+            found += [os.path.join(folder, n) for n in os.listdir(folder) if _aside(name, n)]
+        return {ctx.url: found} if found else {}
 
     def parse_line(
         self, line: str, stream: str, state: JobState, ctx: RunContext

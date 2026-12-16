@@ -364,6 +364,21 @@ class GalleryDl(Downloader):
         found = glob.glob(f"{glob.escape(str(ctx.download_dir / item.key))}.*.part")
         return found[0] if found else None
 
+    def leftovers(
+        self, ctx: RunContext, items: list[Item], stats: dict[str, Any]
+    ) -> dict[str, list[str]]:
+        """``<file>.<extension>.part``, by any extension (not another file's, ``<file>.x.jpg``):
+        of the files listed, and of the one it was on."""
+        on = [key for key in stats.get("downloading") or () if isinstance(key, str)]
+        stems = {key: str(ctx.download_dir / key) for key in (*(i.key for i in items), *on)}
+        folders, found = Folders(stems.values()), {}
+        for key, stem in stems.items():
+            folder, name = os.path.split(stem)
+            part = re.compile(rf"{re.escape(name)}\.[^.]+\.part")
+            if parts := [n for n in folders.starting(folder, f"{name}.") if part.fullmatch(n)]:
+                found[key] = [os.path.join(folder, n) for n in parts]
+        return found
+
     def whole(self, item: Item) -> bool:
         """Its picture is the file itself where gallery-dl tells of no smaller one (Twitter's,
         Pixiv's, Kemono's, as of 1.32)."""

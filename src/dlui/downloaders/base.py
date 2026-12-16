@@ -450,6 +450,16 @@ class Downloader:
         """The job is gone from the list: tidy up what was only ever its own and holds
         nothing (curl's empty file, which kept its name). Never its downloads."""
 
+    def leftovers(
+        self, ctx: RunContext, items: list[Item], stats: dict[str, Any]
+    ) -> dict[str, list[str]]:
+        """What the tool left of the files it didn't finish downloading that is there, by the
+        keys of the files it's of: their partial files, as it names them, never a finished
+        file. ``items``: the job's listed files not downloaded; ``stats``: its last run's
+        (``downloading``: the files it was on). A removed job's go with it (but those of files
+        another job may download yet). None by default."""
+        return {}
+
     def finish(self, returncode: int, state: JobState, ctx: RunContext) -> Outcome:
         if returncode == 0:
             return Outcome(ok=True)

@@ -963,6 +963,62 @@ def test_the_file_a_tool_is_writing_is_found(tmp_path):
     )
 
 
+def test_what_a_tool_left_of_files_it_didnt_finish_is_found(tmp_path):
+    """A removed job's leftovers, by the keys of the files they're of: gallery-dl's <file>.part
+    (any extension, not another file's), yt-dlp's parts, fragments, .ytdl, formats not merged
+    and .temp files (by the videos' ids: never a finished file), megatools' .megatmp.<handle>,
+    curl's file unfinished and those it set aside; nothing of what's finished."""
+    c = ctx(tmp_path)
+    album = c.download_dir / "site" / "u"
+    album.mkdir(parents=True)
+    for name in ("1.jpg.part", "1.jpg", "1.x.jpg.part", "2.png.part", "3.jpg", "4.jpeg.part"):
+        (album / name).write_bytes(b"g")
+    pictures = [Item("site/u/1", "1.jpg"), Item("site/u/3", "3.jpg"), Item("site/u/9", "9.jpg")]
+    left = GDL.leftovers(c, pictures, {"downloading": ["site/u/4"]})
+    assert left == {
+        "site/u/1": [str(album / "1.jpg.part")],
+        "site/u/4": [str(album / "4.jpeg.part")],
+    }
+
+    (tmp_path / "yt").mkdir()
+    yt = ctx(tmp_path / "yt", url="https://www.youtube.com/@someone/videos")
+    channel = yt.download_dir / "youtube" / "Someone"
+    channel.mkdir(parents=True)
+    names = [
+        "A [a].f137.mp4.part", "A [a].f137.mp4.ytdl", "A [a].f137.mp4.part-Frag3",
+        "A [a].f137.mp4.part-Frag4.part", "A [a].f251.webm", "A [a].temp.mp4", "A [a].mp4.part",
+        "A [a].en.vtt", "B [b].mp4", "B [b].mp4.part", "C [x] D [c].mp4.part", "E [e].mp4.part",
+    ]  # fmt: skip
+    for name in names:
+        (channel / name).write_bytes(b"y")
+    videos = [Item("a", "A [a].mp4"), Item("c", "C"), Item("https://y/f", "F")]
+    left = YT.leftovers(yt, videos, {"downloading": ["b", "https://y/b"]})
+    assert {key: sorted(os.path.basename(p) for p in paths) for key, paths in left.items()} == {
+        "a": sorted(names[:7]),
+        "b": ["B [b].mp4.part"],
+        "c": ["C [x] D [c].mp4.part"],
+    }
+    (yt.job_dir / "files.tsv").write_text(f"z\thttps://y/z\t{yt.download_dir}/Other/Z [z].mp4\n")
+    assert YT.leftovers(yt, videos, {}) == {}  # (where its videos went: elsewhere)
+
+    MEGA = REG.get("megatools")
+    film, done = Item("H4ndle", "film.mkv", data={"path": "F/film.mkv"}), Item("Other", "a.mkv")
+    (c.download_dir / "mega" / "F").mkdir(parents=True)
+    (c.download_dir / "mega" / "F" / ".megatmp.H4ndle").write_bytes(b"m")
+    assert MEGA.leftovers(c, [film, done], {}) == {
+        "H4ndle": [str(c.download_dir / "mega" / "F" / ".megatmp.H4ndle")]
+    }
+
+    iso = c.download_dir / "example.com" / "a.iso"
+    iso.parent.mkdir()
+    for name in ("a.iso", "a.iso.partial.20261216-011500", "a.iso.partial.x", "b.iso"):
+        (iso.parent / name).write_bytes(b"c")
+    assert CURL.leftovers(c, [], {"partial": str(iso)}) == {
+        c.url: [str(iso), f"{iso}.partial.20261216-011500"]
+    }
+    assert CURL.leftovers(c, [], {"partial": None, "output": "a.iso"}) == {}  # (saved)
+
+
 def test_an_eta_is_of_a_steady_speed(monkeypatch):
     """A download's ETA goes by its speed over the last 10 s or so, not the moment's: a stall
     for a moment took it to years ("435633:08:37")."""

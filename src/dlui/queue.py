@@ -351,6 +351,22 @@ def _kept(stats: dict[str, Any]) -> dict[str, Any]:
     return {key: stats[key] for key in KEPT_STATS if key in stats}
 
 
+def _delete_leftovers(paths: list[str], root: Path) -> int:
+    """Delete the partial files at ``paths``: files in the downloads (``root``), not links, nor
+    anything out of them. How many went."""
+    gone = 0
+    for path in dict.fromkeys(map(Path, paths)):
+        try:
+            info = safefs.lstat(path, root, safefs.LINKS)
+            if info is None or not stat.S_ISREG(info.st_mode):
+                continue
+            safefs.unlink(path, root, safefs.LINKS)
+            gone += 1
+        except (OSError, ValueError):  # (out of the downloads, say)
+            log.debug("couldn't delete %s", path, exc_info=True)
+    return gone
+
+
 def _retry_after(until: str | None) -> dict[str, str] | None:
     """When to ask again (Retry-After, in seconds from now), where it's known."""
     if not until:
@@ -1486,26 +1502,66 @@ class JobManager:
             raise JobError("Cancel the job before removing it")
         job = await self.get_job(job_id)
         self._stop_listing(job_id)
+        undone = await self._undone(job_id)
         if not await self.store.delete_job(job_id):
             raise JobError("No such job", 404)
-        await asyncio.to_thread(self._tidy, job)
+        await self._tidy([(job, undone)])
         await self._forget(job_id)
 
     async def clear(self) -> list[str]:
         jobs = {job.id: job for job in await self.list_jobs()}
+        cleared = [
+            j.id for j in jobs.values() if j.status in (COMPLETED, CANCELLED) and not j.hidden
+        ]
+        undone = {job_id: await self._undone(job_id) for job_id in cleared}
         removed = await self.store.delete_finished()
+        await self._tidy([(jobs[j], undone.get(j, [])) for j in removed if j in jobs])
         for job_id in removed:
-            if job := jobs.get(job_id):
-                await asyncio.to_thread(self._tidy, job)
             await self._forget(job_id)
         return removed
 
-    def _tidy(self, job: Job) -> None:
-        """What only a removed job's tool kept for it, and holds nothing (curl's empty file)."""
-        try:
-            self.registry.get(job.tool).removed(job.url, job.stats, self.settings.download_dir)
-        except Exception:  # a tool that's gone, a disk that isn't there: nothing to tidy
-            log.debug("tidying up after job %s failed", job.id, exc_info=True)
+    async def _undone(self, job_id: str) -> list[Item]:
+        """A job's listed files that aren't downloaded (chosen or not): those it may have left
+        partial files of."""
+        return [item for item in await self.store.list_items(job_id) if not item.done]
+
+    async def _tidy(self, removed: list[tuple[Job, list[Item]]]) -> None:
+        """After jobs are removed (each with its files not downloaded): what only their tools
+        kept for them and holds nothing (curl's empty file), and the partial files they left
+        (``Downloader.leftovers``), but those that another download may use yet: one of the same
+        link with the same tool (it resumes them), or one with that file listed and not
+        downloaded, or downloading it now."""
+        others = await self.list_jobs()  # (those left)
+        links = await asyncio.to_thread(lambda: {(j.tool, same_key(j.url)) for j in others})
+        doomed: list[str] = []
+        for job, undone in removed:
+            try:
+                tool = self.registry.get(job.tool)
+                await asyncio.to_thread(
+                    tool.removed, job.url, job.stats, self.settings.download_dir
+                )
+                if (job.tool, await asyncio.to_thread(same_key, job.url)) in links:
+                    continue
+                left = await asyncio.to_thread(
+                    tool.leftovers, self._on_disk(job), undone, job.stats
+                )
+            except Exception:  # a tool that's gone, a disk that isn't there: nothing to tidy
+                log.debug("tidying up after job %s failed", job.id, exc_info=True)
+                continue
+            if not left:
+                continue
+            busy = await self.store.undone_keys(job.tool, list(left))
+            for active in self.active.values():
+                if active.job.tool == job.tool:
+                    busy.update(active.state.stats.get("downloading") or ())
+            if kept := [key for key in left if key in busy]:
+                log.info(
+                    "job %s: partial files of %d kept: another job has them", job.id, len(kept)
+                )
+            doomed += [path for key, paths in left.items() if key not in busy for path in paths]
+        if doomed:
+            gone = await asyncio.to_thread(_delete_leftovers, doomed, self.settings.download_dir)
+            log.info("removed downloads: %d partial file(s) deleted", gone)
 
     async def sort(self, by: str = "status", first: bool = True) -> dict[str, int]:
         """Order the queue by SORT_ORDER (``first``: as it goes, downloading jobs first; else

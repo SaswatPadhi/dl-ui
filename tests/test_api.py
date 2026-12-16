@@ -314,6 +314,35 @@ def test_permanent_failure_manual_retry_and_remove(client):
     assert client.get(f"/api/jobs/{job['id']}").status_code == 404
 
 
+def test_a_removed_jobs_partial_files_go_with_it(client, settings):
+    """Removing a job deletes the partial files it left (as its tool names them): not a file
+    downloaded, nor one of a file that another job has listed and not downloaded, and none
+    while another job of the same link and tool may resume them; Clear done, those of the
+    jobs it removes."""
+    folder = settings.download_dir / "dummy"
+    folder.mkdir(parents=True)
+
+    def job(url: str, files: str = "") -> str:
+        body = {"url": url, "tool": "dummy", "paused": True, "options": {"files": files}}
+        job_id = client.post("/api/jobs", json=body).json()[0]["id"]
+        return wait_listed(client, job_id)["id"] if files else job_id
+
+    first, second = job("https://a.b/1", "a,b,c"), job("https://a.b/2", "c,d")
+    for name in ("a.bin.part", "b.bin.part", "c.bin.part", "d.bin.part", "a.bin"):
+        (folder / name).write_bytes(b"x")
+    assert client.delete(f"/api/jobs/{first}").status_code == 204
+    assert sorted(p.name for p in folder.iterdir()) == ["a.bin", "c.bin.part", "d.bin.part"]
+    client.post(f"/api/jobs/{second}/cancel")
+    again = job("https://a.b/2")  # (the same link, with the same tool: it resumes them)
+    assert client.delete(f"/api/jobs/{second}").status_code == 204
+    assert sorted(p.name for p in folder.iterdir()) == ["a.bin", "c.bin.part", "d.bin.part"]
+    client.delete(f"/api/jobs/{again}")
+    last = job("https://a.b/3", "c,d")
+    client.post(f"/api/jobs/{last}/cancel")
+    assert client.post("/api/jobs/clear").json() == {"removed": [last]}
+    assert sorted(p.name for p in folder.iterdir()) == ["a.bin"]
+
+
 def test_transient_failures_are_retried(client, monkeypatch):
     monkeypatch.setattr(queue, "RETRY_DELAYS", (0, 0))
     job = add(client, fail="HTTP Error 503: Service Unavailable")

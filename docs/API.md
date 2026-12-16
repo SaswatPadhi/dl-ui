@@ -83,8 +83,8 @@ Each tool's options, as `GET /api/tools` lists them:
 | `POST /api/jobs/{id}/next` | a waiting job starts next (one waiting to be retried, now); `409` for others |
 | `POST /api/jobs/{id}/cancel` | cancel a queued, running or paused job |
 | `POST /api/jobs/{id}/retry` | retry a finished job, or one waiting to be retried; with `{"tool", "proxy", "options"}`, another way |
-| `DELETE /api/jobs/{id}` | remove it: its log, pictures and clips go, its downloaded files stay |
-| `POST /api/jobs/clear` | remove the completed and cancelled jobs (but hidden ones) |
+| `DELETE /api/jobs/{id}` | remove it: its log, pictures and clips go, and the partial files it left of files it didn't finish (but those another job may use yet: one of the same link and tool, or with that file listed and not downloaded); its downloaded files stay |
+| `POST /api/jobs/clear` | remove the completed and cancelled jobs (but hidden ones), as `DELETE` does |
 | `POST /api/jobs/sort` | sort the queue: downloading, waiting, paused, failed, cancelled, then completed jobs (`"order": "asc"`: the other way round); `{"by": "added"}` or `"finished"`: by when they were added or finished (those that haven't: as if now), the newest first (`"asc"`: the oldest) |
 
 A job:

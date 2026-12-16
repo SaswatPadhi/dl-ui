@@ -274,6 +274,20 @@ class Megatools(Downloader):
         part = ctx.download_dir / FOLDER / os.path.dirname(path) / f".megatmp.{item.key}"
         return str(part) if part.is_file() else None
 
+    def leftovers(
+        self, ctx: RunContext, items: list[Item], stats: dict[str, Any]
+    ) -> dict[str, list[str]]:
+        """``.megatmp.<handle>`` (``partial``) of the files listed."""
+        parts = {
+            item.key: str(
+                ctx.download_dir / FOLDER / os.path.dirname(path) / f".megatmp.{item.key}"
+            )
+            for item in items
+            if (path := (item.data or {}).get("path"))
+        }
+        folders = Folders(parts.values())
+        return {key: [part] for key, part in parts.items() if folders.is_file(part)}
+
     def own_picture(self, item: Item) -> bool:
         """MEGA's picture of it (encrypted), if it keeps one and its key is known."""
         return bool(item.thumb and item.thumb.startswith(mega.PICTURE) and _key(item))

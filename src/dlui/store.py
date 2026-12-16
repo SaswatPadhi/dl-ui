@@ -236,6 +236,16 @@ class Store:
         )
         return [r[0] for r in rows]
 
+    async def undone_keys(self, tool: str, keys: list[str]) -> set[str]:
+        """Of ``keys``, those of files that a job of ``tool`` has listed and not downloaded."""
+        rows = await self.db.fetchall(
+            "SELECT DISTINCT items.key FROM items JOIN jobs ON jobs.id = items.job_id"
+            " WHERE jobs.tool = ? AND NOT items.done"
+            " AND items.key IN (SELECT value FROM json_each(?))",
+            (tool, json.dumps(keys)),
+        )
+        return {row[0] for row in rows}
+
     async def jobs_using_proxy(self, proxy_id: str) -> int:
         row = await self.db.fetchone(
             "SELECT COUNT(*) FROM jobs"

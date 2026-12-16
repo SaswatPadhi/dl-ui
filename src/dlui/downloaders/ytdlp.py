@@ -73,6 +73,13 @@ _PP_STAGES = {
 # In the job directory: one "id, webpage URL, path" line per file, and the playlist
 # a listing found (without its entries).
 _FILES, _PLAYLIST = "files.tsv", "playlist.json"
+# What it leaves of a video it didn't finish, "<title> [<id>].<what>" (its id as its files are
+# named): a part (".mp4.part", a format's ".f137.mp4.part", their fragments, "-Frag3"), what it
+# resumes them by (".ytdl"), a format not merged yet (".f137.mp4") and FFmpeg's ".temp.mp4".
+_LEFT = re.compile(
+    r" \[(?P<id>[^\]]+)\]\.(?:(?:f[\w+=-]+\.)?\w+\.(?:part(?:-Frag\d+(?:\.part)?)?|ytdl)"
+    r"|f[\w+=-]+\.\w+|temp\.\w+)$"
+)
 
 _decoder = json.JSONDecoder()
 # yt-dlp appends bug-report instructions to many errors; they don't help here.
@@ -441,6 +448,33 @@ class YtDlp(Downloader):
                 found |= dict.fromkeys(ours, path)
         return found
 
+    def leftovers(
+        self, ctx: RunContext, items: list[Item], stats: dict[str, Any]
+    ) -> dict[str, list[str]]:
+        """Of the videos listed, and of the one it was on (by their ids, as their files are
+        named: links aren't), what it leaves of them (``_LEFT``): in the folders that its
+        videos went to, else in any of the link's site's (an uploader's: ``build_command``)."""
+        on = [key for key in stats.get("downloading") or () if isinstance(key, str)]
+        named = {_named_id(key): key for key in (*(i.key for i in items), *on) if "/" not in key}
+        if not named:
+            return {}
+        folders = {os.path.dirname(path) for *_, path in _lines(ctx)}
+        if not folders:
+            site = ctx.download_dir / safe_segment(site_name(ctx.url) or host_folder(ctx.url))
+            with contextlib.suppress(OSError), os.scandir(site) as entries:
+                folders = {e.path for e in entries if e.is_dir(follow_symlinks=False)}
+        found: dict[str, list[str]] = {}
+        for folder in folders:
+            try:
+                with os.scandir(folder) as entries:
+                    names = [entry.name for entry in entries]
+            except OSError:
+                continue
+            for name in names:
+                if (match := _LEFT.search(name)) and (key := named.get(match["id"])):
+                    found.setdefault(key, []).append(os.path.join(folder, name))
+        return found
+
     def partial(self, ctx: RunContext, item: Item, state: JobState) -> str | None:
         """The file its progress says it's writing (``tmpfilename``: a format's ``.part``, say)."""
         on, writing = state.notes.get("writing") or ((), None)
@@ -608,6 +642,11 @@ def _failed_video(video: re.Match[str] | None, state: JobState, ctx: RunContext)
     if ctx.selection is not None:
         return next((item.key for item in ctx.selection if item.key in keys), None)
     return keys[0] if keys and keys[0] in on else None
+
+
+def _named_id(video: str) -> str:
+    """A video's id as its files have it: cut to 40 bytes (``%(id).40B``)."""
+    return video.encode()[:40].decode("utf-8", "ignore")
 
 
 def _lines(ctx: RunContext) -> list[list[str]]:

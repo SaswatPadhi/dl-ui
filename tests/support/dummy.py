@@ -181,6 +181,12 @@ class Dummy(Downloader):
     def destination(self, ctx: RunContext, item: Item) -> Path:
         return ctx.download_dir / "dummy" / item.name
 
+    def leftovers(
+        self, ctx: RunContext, items: list[Item], stats: dict[str, Any]
+    ) -> dict[str, list[str]]:
+        parts = {item.key: ctx.download_dir / "dummy" / f"{item.name}.part" for item in items}
+        return {key: [str(part)] for key, part in parts.items() if part.is_file()}
+
     def note_done(self, ctx: RunContext, keys: list[str]) -> None:
         with (ctx.job_dir / "done.txt").open("a") as record:
             record.write("".join(f"{key}\n" for key in keys))
