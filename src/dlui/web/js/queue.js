@@ -34,12 +34,14 @@ const count = (n, word) => tight(`${n.toLocaleString()} ${word}${n === 1 ? "" : 
 const oneFile = (job) => Boolean(state.tools.find((t) => t.id === job.tool)?.one_file);
 
 /** A job's line under its title: the same parts, in the same order, whatever its state (those it
- * has). What it's doing or waiting for: its step, its place in line, listing its files or finding
- * their sizes. Its files: "184 / 615 files" (downloaded, of those chosen), "615 files" (all of them
- * downloaded, or none yet of a job waiting to), "13+ files" (more than are known), and those skipped,
- * unavailable and failed (a completed job's are tried again: "retrying at 4:19 PM"). How far it is, unfinished: "30%". How big: "300 MB / 1.2 GB", or "1.2 GB" as
- * its files are; "+" while there's more than is known. Its speed and ETA, running; its attempts and
- * when it ended, finished. */
+ * has). What it's doing or waiting for: its step, its place in line ("Retrying: 4:19 PM": one that
+ * failed for now), listing its files or finding their sizes; or, finished, its files that failed
+ * waiting to be tried again: "Finished: 4:48 PM (Retrying: 4:53 PM)". Its files: "184 / 615 files"
+ * (downloaded, of those chosen), "615 files" (all of them downloaded, or none yet of a job waiting
+ * to), "13+ files" (more than are known), and those skipped, unavailable and failed. How far it is,
+ * unfinished: "30%". How big: "300 MB / 1.2 GB", or "1.2 GB" as its files are; "+" while there's
+ * more than is known. Its speed and ETA, running; its attempts and when it ended, finished
+ * ("Finished: 4:48 PM"; first, as above, while its files that failed wait). */
 function statsText(job) {
   const s = job.stats || {};
   const running = job.status === "running", waiting = job.status === "queued" || job.status === "paused";
@@ -48,10 +50,12 @@ function statsText(job) {
   const listed = job.listing?.state === "ready" || (waiting && job.listing?.state === "listing");
   const l = listed && !oneFile(job) ? job.listing : null;
   const more = l?.state === "listing"; // more may be found
+  const finished = !running && !waiting && job.finished_at ? tight(`Finished: ${clock(job.finished_at)}`) : "";
+  const retrying = job.retry_at ? tight(`Retrying: ${clock(job.retry_at)}`) : "";
   const parts = [];
   if (running && s.stage && s.stage !== "downloading" && s.stage !== "downloaded") parts.push(s.stage);
-  if (job.status === "queued") parts.push(job.retry_at ? tight(`retrying at ${clock(job.retry_at)}`) : inLine.has(job.id) ? placeText(job.id) : "");
-  else if (job.status === "completed" && job.retry_at) parts.push(tight(`retrying at ${clock(job.retry_at)}`)); // (its files that failed)
+  if (job.status === "queued") parts.push(retrying || (inLine.has(job.id) ? placeText(job.id) : ""));
+  else if (retrying) parts.push(finished ? `${finished} (${retrying})` : retrying); // (its files that failed)
   if (more) parts.push(l.in_line ? "in line to list files…" : "listing files…");
   else if (waiting && l?.looking_up) parts.push("finding sizes…");
   // All of its files downloaded, or none yet of one waiting to: just how many and how big they are.
@@ -79,7 +83,7 @@ function statsText(job) {
   // How much its files take, over all its runs (of jobs done before dl-ui kept that: the last run's)
   else if (job.status === "completed") parts.push(sizes(0, s.saved ?? (job.file_count > 1 ? null : s.bytes_total || s.bytes_done), false, true));
   if (job.status === "failed" && job.attempts > 1) parts.push(count(job.attempts, "attempt"));
-  if (!running && !waiting) parts.push(clock(job.finished_at));
+  if (finished && !retrying) parts.push(finished);
   if (running && !parts.some(Boolean)) parts.push("starting…");
   return parts.filter(Boolean).join(" · ");
 }
