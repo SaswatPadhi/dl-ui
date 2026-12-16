@@ -326,6 +326,8 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [ ] After a site's error, gallery-dl goes on from where it stopped, where it can (its cursor)
 - [x] Download now keeps the bytes of the file it left: a gallery's 226 MB of 1.5 GB went back to 34 MB, its bar with it
 - [x] A running job's bar between its chips and buttons, its stats on the line under them
+- [x] Long titles on one line on a phone too, the log with what a title's lookup found
+- [x] A line atop each card: its profile, when it was added, its tool; the queue sorted by when jobs were added, either way (Added, beside Sort)
 
 ## Ideas
 

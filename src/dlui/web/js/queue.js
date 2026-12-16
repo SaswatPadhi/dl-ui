@@ -84,6 +84,13 @@ function statsText(job) {
   return parts.filter(Boolean).join(" · ");
 }
 
+/** When a job was added: "Dec 15, 4:31 PM" (another year's with it). */
+function addedAt(iso) {
+  const d = new Date(iso);
+  const year = d.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
+  return d.toLocaleString([], { year, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
 /** How many of a job's files its site no longer has, at least: as its listing has them, or as its
  * last run found them (a feed's episodes, say, which its listing knows by other keys). */
 const unavailable = (job) => Math.max(job.listing?.gone || 0, job.stats?.files_gone || 0);
@@ -215,7 +222,8 @@ function drop(el) {
 
 // A card, made once: render() changes only what changed in it, so that its bar slides on (and its
 // stripes keep moving) rather than starting over with each update, and buttons stay under the finger.
-const CARD = `<i class="bi status-icon" role="img"></i>
+const CARD = `<div class="top"></div>
+  <i class="bi status-icon" role="img"></i>
   <i class="bi bi-exclamation-triangle-fill text-warning restarts" title="Can't resume: paused, the file it's on starts over"></i>
   <div class="head d-flex align-items-center gap-2"></div>
   <div class="body text-body-secondary">
@@ -293,12 +301,15 @@ function render(job) {
       ? ` data-why="${esc(job.listing.error)}"` : ""}>${name}</a>`;
   const copy = `<button type="button" class="copy-link job-copy" data-action="copy" data-id="${job.id}"
     title="Copy the link" aria-label="Copy the link"><i class="bi bi-copy small"></i></button>`;
-  put(el.querySelector(".head"), `<span class="job-name">${opens}${copy}${added}</span>${toolBadge(job.tool)}`);
-  const via = proxyBadge(profile(job.proxy)); // (Direct's too: red, your own address)
+  put(el.querySelector(".head"), `<span class="job-name">${opens}${copy}${added}</span>`);
+  // Above it: its profile (Direct's too: red, your own address), when it was added, and its tool
+  const via = proxyBadge(profile(job.proxy));
+  put(el.querySelector(".top"), `${via}<span class="added">Added: ${esc(addedAt(job.added_at || job.created_at))}</span>
+    ${toolBadge(job.tool)}`);
   const own = parseSpeed(job.options?.rate_limit); // its own speed limit
   const limit = own ? `<span class="badge rounded-pill site" title="This download's speed limit">
     <i class="bi bi-speedometer2"></i> ${speed(own)}</span>` : "";
-  put(el.querySelector(".chips"), `${job.site ? `<span class="badge rounded-pill site">${esc(job.site)}</span>` : ""}${via}${limit}`);
+  put(el.querySelector(".chips"), `${job.site ? `<span class="badge rounded-pill site">${esc(job.site)}</span>` : ""}${limit}`);
   const stats = el.querySelector(".stats");
   const text = statsText(job);
   if (stats.textContent !== text) stats.textContent = text;
@@ -561,8 +572,26 @@ async function mayRemove(jobs) {
     { ok: "Remove", danger: true });
 }
 
+// Sorting by when they were added goes either way, a click at a time (the newest first, at first): its
+// arrow says how it went last, remembered per browser, until sorting by status.
+let added = storage.get("dlui.queue.sortAdded", null); // "desc", "asc", or null: not since
+function drawSortAdded() {
+  const btn = $("#sort-added-btn");
+  btn.querySelector(".way").className = `way bi bi-arrow-${added === "desc" ? "down" : added === "asc" ? "up" : "down-up"}`;
+  btn.title = added === "desc" ? "Sorted by when they were added, the newest first: again, the oldest first"
+    : added === "asc" ? "Sorted by when they were added, the oldest first: again, the newest first"
+    : "Sort by when they were added, the newest first (again: the oldest first)";
+}
+drawSortAdded();
+function sortBy(by, order) {
+  added = by === "added" ? order : null;
+  storage.set("dlui.queue.sortAdded", added);
+  drawSortAdded();
+  api("/jobs/sort", { method: "POST", body: { by, order } }).catch((e) => toast(e.message));
+}
+$("#sort-added-btn").addEventListener("click", () => sortBy("added", added === "desc" ? "asc" : "desc"));
 $("#sort-btn").addEventListener("click", () => {
-  api("/jobs/sort", { method: "POST" }).catch((e) => toast(e.message));
+  sortBy("status", "desc");
 });
 
 on("jobs", () => {

@@ -114,8 +114,12 @@
         <div class="d-flex flex-wrap align-items-center justify-content-between row-gap-2 mb-2">
           <h2 class="h5 mb-0">Queue</h2>
           <div class="d-flex gap-2">
-            <button id="sort-btn" class="btn btn-sm btn-outline-secondary" type="button"
-              title="Downloading first, then waiting, paused, failed, cancelled and completed"><i class="bi bi-sort-down"></i> Sort</button>
+            <div class="btn-group btn-group-sm" role="group" aria-label="Sort the queue">
+              <button id="sort-btn" class="btn btn-outline-secondary" type="button"
+                title="By status: downloading first, then waiting, paused, failed, cancelled and completed"><i class="bi bi-sort-down"></i> Sort</button>
+              <button id="sort-added-btn" class="btn btn-outline-secondary" type="button"><i class="bi bi-clock"></i><span
+                class="d-none d-sm-inline"> Added</span> <i class="way bi bi-arrow-up"></i></button>
+            </div>
             <button id="pause-btn" class="btn btn-sm btn-outline-secondary" type="button"></button>
             <button id="clear-btn" class="btn btn-sm btn-outline-secondary" type="button" title="Remove completed and cancelled jobs"><i class="bi bi-check2-all"></i> Clear<span class="d-none d-sm-inline"> done</span></button>
           </div>
