@@ -97,9 +97,10 @@ SORT_ORDER = ("running", QUEUED, PAUSED, FAILED, CANCELLED, COMPLETED)
 # What a run finds out, kept for the next (curl's): whether the server sends part of a file,
 # so that a download that can't resume starts over at once, and the file it left unfinished.
 # What a run finds out that the next ones need: whether the server sends parts of the file,
-# the file -J left unfinished, and the name curl claimed for the job's own file; and how many
-# of its files failed, to try again (shown as it runs again).
-KEPT_STATS = ("ranges", "partial", "output", "files_failed")
+# the file -J left unfinished, and the name curl claimed for the job's own file; how many of
+# its files failed, to try again (shown as it runs again); and where a run its site failed
+# stopped (gallery-dl's cursor), for the next run alone.
+KEPT_STATS = ("ranges", "partial", "output", "files_failed", "cursor")
 SPACE_INTERVAL = 5.0  # seconds between checks of the free space shown
 SHOWN_LINES = 20  # of a lookup's output that goes to the log (a title's), at most
 ETA_PACE = 10.0  # seconds: a running download's ETA is of its speed over about this long
@@ -1147,6 +1148,10 @@ class JobManager:
         reopen = job.status in FINISHED and bool(undone & selected)
         if reopen:
             await self._check_unfinished(job)
+        if active := self.active.get(job_id):  # (files chosen before where it stopped: from
+            active.state.stats.pop("cursor", None)  # the start)
+        elif job.stats.pop("cursor", None):
+            await self._save(job)
         await self.store.select_items(job_id, selected)
         await self.store.clear_new(job_id)  # seen, and chosen or not
         thumbs = self._previews_dir(job_id) / "thumbs"
@@ -1621,6 +1626,7 @@ class JobManager:
             and await self._failed_again(job, active, downloader, ctx, outcome.error)
         ):
             job.status, job.progress = COMPLETED, 100.0
+            job.stats.pop("cursor", None)  # (its files that failed: tried from the start)
             job.stats["saved"] = await asyncio.to_thread(_saved, job, self.settings.download_dir)
             if downloader and ctx:
                 await self._retry_failed(job, downloader, ctx)
@@ -1652,6 +1658,7 @@ class JobManager:
             else:
                 ctx.skip = frozenset()
             ctx.last = _kept(active.state.stats)  # what the last run found out
+            active.state.stats.pop("cursor", None)  # (this run's alone: then where it stops)
             if ctx.selection == []:  # all chosen files are downloaded (or too slow again)
                 return self._slow_outcome(active, downloader, ctx, Outcome(ok=True)), returncode
             active.batch = None if ctx.selection is None else {i.idx for i in ctx.selection}

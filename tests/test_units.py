@@ -1853,6 +1853,36 @@ def test_gallerydl_files_that_fail_this_time(tmp_path):
     assert GDL.failed_keys(c) == {} and not (c.job_dir / "failed.tsv").exists()
 
 
+def test_gallerydl_goes_on_from_where_its_site_failed(tmp_path):
+    """Where a run its site failed stopped (the extractor's cursor, as it says), the next run
+    starts; not after a run that went through it all (only files failed), nor with a range."""
+    c, state = ctx(tmp_path), JobState()
+    for line in (
+        "[twitter][error] HttpError: '429 Too Many Requests' for 'https://x.com/i/api/x'",
+        "[twitter][info] Use '-o cursor=DAAB-Cg==' to continue downloading from the current "
+        "position",
+    ):
+        GDL.parse_line(line, "err", state, c)
+    assert state.stats["cursor"] == "DAAB-Cg=="
+    assert not GDL.finish(4, state, c).ok and state.stats["cursor"] == "DAAB-Cg=="  # (kept)
+    c.last = {"cursor": "DAAB-Cg=="}
+    argv = GDL.build_command("https://x.com/u/media", GDL.validate({}), c)
+    assert argv[argv.index("cursor=DAAB-Cg==") - 1] == "-o"
+    ranged = GDL.build_command("https://x.com/u/media", GDL.validate({"range": "1-5"}), c)
+    assert not any(arg.startswith("cursor=") for arg in ranged)
+    done = JobState()
+    for stream, line in (
+        ("err", "[downloader.http][warning] '503 Service Unavailable' for 'https://x/1.jpg'"),
+        ("err", "[download][error] Failed to download 1.jpg"),
+        ("out", "[dlui-failed] s/1"),
+        ("err", "[twitter][info] Use '-o cursor=END' to continue downloading from the current "),
+    ):
+        GDL.parse_line(line, stream, done, c)
+    (c.job_dir / "done.txt").write_text("s/2\n")
+    assert done.stats["cursor"] == "END" and GDL.finish(4, done, c).ok
+    assert "cursor" not in done.stats  # (it went through it all)
+
+
 def test_ytdlp_videos_that_are_gone(tmp_path):
     """Removed, deleted, private or not found; not those that another proxy (a country),
     cookies (members, age) or a later try could get."""

@@ -165,6 +165,44 @@ class Titled(Dummy):
         return (await run([sys.executable, "-c", script, options["fail"]])).strip()
 
 
+class Cursored(Dummy):
+    """Says where it stopped as its site fails (as gallery-dl's extractors do), and notes where
+    each of its runs started."""
+
+    id = name = "cursored"
+
+    def build_command(self, url, options, ctx):  # type: ignore[no-untyped-def]
+        with (ctx.job_dir / "starts.txt").open("a") as starts:
+            starts.write(f"{ctx.last.get('cursor', '-')}\n")
+        return super().build_command(url, options, ctx)
+
+    def parse_line(self, line, stream, state, ctx):  # type: ignore[no-untyped-def]
+        if line.startswith("ERROR: "):
+            state.update(cursor="page-2")
+        return super().parse_line(line, stream, state, ctx)
+
+
+def test_a_run_its_site_failed_goes_on_from_where_it_stopped(
+    settings, registry, monkeypatch, tmp_path
+):
+    """Its next run alone starts there (retried by itself, or by hand), and once the job is
+    completed, its runs start at the start again."""
+    monkeypatch.setattr(queue, "RETRY_DELAYS", (0, 0))
+    registry.add(Cursored())
+    fail = tmp_path / "fail.txt"
+    fail.write_text("HTTP Error 429: Too Many Requests")
+    with TestClient(create_app(settings, registry)) as c:
+        job = add(c, tool="cursored", fail=f"@{fail}")
+        failed = wait_job(c, job["id"], until=("failed",))
+        assert failed["stats"]["cursor"] == "page-2" and failed["attempts"] == 3
+        fail.write_text("")
+        c.post(f"/api/jobs/{job['id']}/retry")
+        done = wait_job(c, job["id"])
+        assert done["status"] == "completed" and "cursor" not in done["stats"]
+        starts = (settings.jobs_dir / job["id"] / "starts.txt").read_text().split()
+        assert starts == ["-", "page-2", "page-2", "page-2"]
+
+
 def test_waiting_jobs_find_their_titles(settings, registry):
     registry.add(Titled())
     with TestClient(create_app(settings, registry)) as c:

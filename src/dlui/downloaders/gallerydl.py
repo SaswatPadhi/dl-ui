@@ -22,6 +22,7 @@ from dlui.downloaders.base import (
     Item,
     JobState,
     Media,
+    Outcome,
     RunContext,
     fetch_args,
     find_binary,
@@ -45,6 +46,9 @@ _FAILED_KEY = "[dlui-failed] "  # printed at the error event: the key of the fil
 _GONE = re.compile(r"'((?:404|410) [^']*)' for |(Invalid response)$")
 # The status of a cause that has one: why a file failed, without the link it failed at
 _STATUS = re.compile(r"'(\d{3} [^']*)' for ")
+# Where a run that failed stopped, where its site's extractor can go on from there (X/Twitter,
+# Instagram, Pixiv, Patreon, as of 1.32): its next run's start
+_CURSOR = re.compile(r"Use '-o cursor=(.+?)' to continue downloading")
 # A file is identified by where gallery-dl saves it, relative to the downloads folder
 # and without the extension (which can change on download, when the content shows
 # another file type). Different files with the same name land in different folders;
@@ -197,6 +201,9 @@ class GalleryDl(Downloader):
         argv += ["--Print", rf"error:\fE '{_FAILED_KEY}' + {_KEY} + chr(10)"]
         if options["archive"]:
             argv += ["--download-archive", str(ctx.config_dir / "archive" / "gallery-dl.sqlite3")]
+        # From where the last run stopped, as its site failed (a range counts from the start)
+        if (cursor := ctx.last.get("cursor")) and not options["range"]:
+            argv += ["-o", f"cursor={cursor}"]
         argv += limit_rate(options["rate_limit"])
         conditions = ["extension not in exts_video"] if options["images_only"] else []
         if ctx.selection is not None:
@@ -424,6 +431,9 @@ class GalleryDl(Downloader):
                 state.set_title(_folder_title(folder) or os.path.basename(path))
             return None
         match = _LOG_LINE.match(line)
+        if match and match["level"] == "info" and (cursor := _CURSOR.match(match["message"])):
+            state.update(cursor=cursor[1])  # (kept, for the next run: see finish)
+            return None
         if not match or match["level"] not in ("warning", "error"):
             return None
         message = _ATTEMPT.sub("", match["message"])
@@ -450,6 +460,14 @@ class GalleryDl(Downloader):
         state.notes.setdefault("whys", []).append((gone and (gone[1] or "Removed"), why))
         self._pair(state, ctx)
         return None
+
+    def finish(self, returncode: int, state: JobState, ctx: RunContext) -> Outcome:
+        """As every tool's; a run that went through it all (its files that failed aside) has
+        no cursor to go on from: the next starts at the start."""
+        outcome = super().finish(returncode, state, ctx)
+        if outcome.ok or outcome.permanent:
+            state.stats.pop("cursor", None)
+        return outcome
 
     def poll(self, state: JobState, ctx: RunContext) -> None:
         """How far it is with the file it is on, and how fast it goes. gallery-dl prints
