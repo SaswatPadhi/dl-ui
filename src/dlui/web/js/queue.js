@@ -33,17 +33,18 @@ const count = (n, word) => tight(`${n.toLocaleString()} ${word}${n === 1 ? "" : 
 /** Whether a job's listing is the one file it saved (curl's), to play: its card says nothing of it. */
 const oneFile = (job) => Boolean(state.tools.find((t) => t.id === job.tool)?.one_file);
 
-/** A job's line under its title: the same parts, in the same order, whatever its state (those it
- * has). What it's doing or waiting for: its step, its place in line ("Retrying: 4:19 PM": one that
- * failed for now), listing its files or finding their sizes; or, finished, when it ended, first
- * ("Finished: 4:48 PM"), and when its files that failed are tried again: "Finished: 4:48 PM
- * (Retrying: 4:53 PM)". Its files: "184 / 615 files"
+/** A job's line under its title, as markup: the same parts, in the same order, whatever its state
+ * (those it has). What it's doing or waiting for: its step, its place in line ("Retrying: 4:19 PM",
+ * in yellow: one that failed for now, or that MEGA's quota holds), listing its files or finding
+ * their sizes; or, finished, when it ended, first ("Finished: 4:48 PM"; "Failed: 4:48 PM", in red),
+ * and when its files that failed are tried again: "Finished: 4:48 PM (Retrying: 4:53 PM)". Why it
+ * failed is in its log, not here. Its files: "184 / 615 files"
  * (downloaded, of those chosen), "615 files" (all of them downloaded, or none yet of a job waiting
  * to), "5 / 10 files" (completed, downloaded of all that it has: some weren't chosen, or new ones
  * were found since), "13+ files" (more than are known), and those skipped, unavailable and failed. How far it is,
  * unfinished: "30%". How big: "300 MB / 1.2 GB", or "1.2 GB" as its files are; "+" while there's
  * more than is known. Its speed and ETA, running; its attempts, failed. */
-function statsText(job) {
+function statsHtml(job) {
   const s = job.stats || {};
   const running = job.status === "running", waiting = job.status === "queued" || job.status === "paused";
   // Listed: its chosen files, over all its runs (a waiting job's as they're found). (A curl job's
@@ -51,8 +52,11 @@ function statsText(job) {
   const listed = job.listing?.state === "ready" || (waiting && job.listing?.state === "listing");
   const l = listed && !oneFile(job) ? job.listing : null;
   const more = l?.state === "listing"; // more may be found
-  const finished = !running && !waiting && job.finished_at ? tight(`Finished: ${clock(job.finished_at)}`) : "";
+  const ended = job.status === "failed" ? "Failed" : "Finished";
+  const finished = !running && !waiting && job.finished_at ? tight(`${ended}: ${clock(job.finished_at)}`) : "";
   const retrying = job.retry_at ? tight(`Retrying: ${clock(job.retry_at, true)}`) : ""; // (its time, after midnight too)
+  // The first part, in its status's color: failed, or waiting to be tried again
+  const mark = job.status === "failed" ? "text-danger" : job.status === "queued" && retrying ? "text-warning" : "";
   const parts = [];
   if (running && s.stage && s.stage !== "downloading" && s.stage !== "downloaded") parts.push(s.stage);
   if (job.status === "queued") parts.push(retrying || (inLine.has(job.id) ? placeText(job.id) : ""));
@@ -92,7 +96,8 @@ function statsText(job) {
   else if (job.status === "completed") parts.push(sizes(0, s.saved ?? (job.file_count > 1 ? null : s.bytes_total || s.bytes_done), false, true));
   if (job.status === "failed" && job.attempts > 1) parts.push(count(job.attempts, "attempt"));
   if (running && !parts.some(Boolean)) parts.push("starting…");
-  return parts.filter(Boolean).join(" · ");
+  return parts.filter(Boolean).map((part, i) => (i === 0 && mark ? `<span class="${mark}">${esc(part)}</span>` : esc(part)))
+    .join(" · ");
 }
 
 /** When a job was added: "Dec 15, 4:31 PM" (another year's with it). */
@@ -240,7 +245,7 @@ const CARD = `<div class="top"></div>
   <div class="body text-body-secondary">
     <div class="exit"></div><div class="chips"></div>
     <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="progress-bar"></div></div>
-    <div class="actions"></div><div class="stats"></div><div class="err"></div>
+    <div class="actions"></div><div class="stats"></div>
   </div>`;
 const drawn = new WeakMap(); // element -> the markup in it
 const changed = new WeakMap(); // a card's buttons (its way out, or the others) -> when they last changed
@@ -321,18 +326,10 @@ function render(job) {
   const limit = own ? `<span class="badge rounded-pill site" title="This download's speed limit">
     <i class="bi bi-speedometer2"></i> ${speed(own)}</span>` : "";
   put(el.querySelector(".chips"), `${job.site ? `<span class="badge rounded-pill site">${esc(job.site)}</span>` : ""}${limit}`);
-  const stats = el.querySelector(".stats");
-  const text = statsText(job);
-  if (stats.textContent !== text) stats.textContent = text;
+  put(el.querySelector(".stats"), statsHtml(job));
   put(el.querySelector(".exit"), exit(job));
   put(el.querySelector(".actions"), actions(job));
   drawBar(el.querySelector(".progress"), job);
-  // Failed jobs show why; queued ones why the last attempt failed. (Why listing failed: on its button.)
-  const problem = (job.status === "failed" || job.status === "queued" ? job.error : null) || "";
-  const err = el.querySelector(".err");
-  err.hidden = !problem;
-  err.className = `err ${job.status === "failed" ? "text-danger-emphasis" : "text-warning-emphasis"}`;
-  if (err.textContent !== problem) err.title = err.textContent = problem;
   return el;
 }
 

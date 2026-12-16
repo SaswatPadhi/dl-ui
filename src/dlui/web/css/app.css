@@ -209,7 +209,6 @@
 .job .actions { grid-area: 1 / 4; display: flex; gap: .25rem; }
 .job .stats { grid-area: 2 / 2 / 3 / -1; font-variant-numeric: tabular-nums; } /* digits as wide as each other: no wobble */
 .job .stats:empty { display: none; } /* (a waiting or paused job's): no gap for it under the buttons */
-.job .err { grid-column: 2 / -1; }
 .job .badge { font-size: .7rem; }
 /* A border like the site chip's, so as tall as it: stretched to it, its text sat above its middle. */
 .job .proxy { border: 1px solid var(--proxy); }
@@ -217,7 +216,6 @@
 /* How far, as a scale: sliding, it lays nothing out again (by its width, each frame laid out every
    card of a long queue). */
 .job .progress-bar { width: 100%; transform-origin: left; }
-.job .err { font-size: .78rem; word-break: break-word; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 @media (min-width: 576px) { .job :is(.exit, .actions) .btn { padding: .1rem .4rem; } } /* full size for fingers */
 /* A files button that can't be used, as the files couldn't be listed: it still says why, hovered or tapped. */
 .job.status-failed { box-shadow: inset 3px 0 0 var(--bs-danger); }

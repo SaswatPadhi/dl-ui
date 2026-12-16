@@ -10,6 +10,7 @@ import fcntl
 import functools
 import gc
 import os
+import re
 import sqlite3
 import sys
 import time
@@ -131,8 +132,11 @@ def alive(pid: int) -> bool:
 
 
 def test_tool_not_installed(client):
+    """It failed, saying why in its log (where its card points), as no run of it ended there."""
     job = wait_job(client, add(client, "missing")["id"])
     assert (job["status"], job["error"]) == ("failed", "no-such-tool-dlui is not installed")
+    log = client.get(f"/api/jobs/{job['id']}/log").text
+    assert re.search(r"^=== ended · \S+ · no-such-tool-dlui is not installed$", log, re.M), log
 
 
 def test_tool_killed_by_a_signal_is_retried(client):

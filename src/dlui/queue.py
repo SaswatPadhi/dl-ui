@@ -1723,6 +1723,8 @@ class JobManager:
             job.retry_at = now(RETRY_DELAYS[job.attempts - 1])
         else:
             job.status, job.error = FAILED, outcome.error
+        if returncode is None and job.error:  # (no run of its tool ended saying why: its log does)
+            await asyncio.to_thread(self._log_ended, job.id, job.error)
         job.finished_at = None if job.status in (QUEUED, PAUSED) else now()
         if job.status in FINISHED and job.id in self._looking_up:  # the rest: when they're shown
             self._stop_listing(job.id, clips=False)
@@ -2801,6 +2803,12 @@ class JobManager:
                 self._write_log(job_id, [(what, began, argv, lines)])
             else:
                 held.append((what, began, argv, lines))
+
+    def _log_ended(self, job_id: str, why: str) -> None:
+        """Why a job's try ended, where no run of its tool did (its tool isn't installed, say): in
+        its log, where its card points (it says why no more)."""
+        with (self.settings.logs_dir / f"{job_id}.log").open("a", encoding="utf-8") as log:
+            log.write(f"=== ended · {now()} · {redact(why)}\n")
 
     def _write_log(self, job_id: str, logged: list[_Logged], said: str | None = None) -> None:
         """Write side commands' lines to the job's log (_job_log), and what they found
