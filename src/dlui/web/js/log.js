@@ -2,10 +2,12 @@
 // looked up. Each run of a tool (an attempt, a listing, a lookup) folds away, all but the latest,
 // under what it was, then when it started and ended and its exit code; command lines show their
 // tool, proxy, speed limit and link in color. First, folded, where its files were saved. Text
-// selected in it stays: new lines wait until it's let go of (how long runs have run goes on).
+// selected in it stays: new lines wait until it's let go of (how long runs have run goes on). An
+// eye for each kind of run hides them, or shows them again (remembered), as the file picker's
+// do its files: those that went well, title, file and size lookups; Copy copies those shown.
 
 import { ACTIVE, jobTitle, state } from "./state.js";
-import { $, api, copyText, esc, format, toast } from "./util.js";
+import { $, api, copyText, esc, format, storage, toast } from "./util.js";
 
 const modalEl = $("#log-modal");
 const modal = new bootstrap.Modal(modalEl);
@@ -17,6 +19,15 @@ let cut = false; // only its last lines are shown (TAIL)
 const TAIL = 2000;
 let folds = new Map(); // a run's heading -> open, as the user left it
 let drawnFiles = "[]"; // the files shown with it
+let live = false; // it's refreshed as it goes
+let shownText = ""; // the runs shown, as text (to copy)
+// Which runs are shown, by kind: those that went well (exit code 0), and lookups of its title,
+// its files and their sizes (as they're named in the log)
+const show = Object.fromEntries(["ok", "title", "files", "sizes"].map((kind) => [kind, storage.get(`dlui.log.show-${kind}`, true)]));
+const KINDS = { title: /^finding the title\b/, files: /^listing files\b/, sizes: /^looking up sizes\b/ };
+const kindOf = (run) => Object.keys(KINDS).find((kind) => KINDS[kind].test(run.what)) || null;
+const went = (run) => run.end?.[1] === "0"; // (well)
+const shows = (run) => !run.head || ((show.ok || !went(run)) && (!kindOf(run) || show[kindOf(run)]));
 
 export function openLog(id) {
   current = id;
@@ -24,6 +35,8 @@ export function openLog(id) {
   cut = false;
   drawnFiles = "[]";
   folds = new Map();
+  shownText = "";
+  showShown([]);
   const job = state.jobs.get(id);
   $("#log-title").textContent = job ? jobTitle(job) : id;
   $("#log-site").textContent = job?.site || "";
@@ -99,7 +112,7 @@ function ending(run, live) {
   return `${started}${ended} · ${exit}`;
 }
 
-function draw(text, live) {
+function draw(text) {
   // Each line goes to the latest run that hasn't ended: a listing's or lookup's lines come all at
   // once as it ends, between a download's.
   const runs = [{ head: null, lines: [] }];
@@ -126,17 +139,54 @@ function draw(text, live) {
     if (!end?.[2]) return esc(line);
     return esc(line.replace(end[2], when(end[2]))); // its time, as in its heading
   }).join("\n").trimEnd();
-  const last = runs.length - 1;
+  const shown = runs.filter(shows);
+  const last = shown.at(-1);
+  shownText = shown.map((run) => [run.head ? `=== ${run.head}` : "", ...run.lines].filter(Boolean).join("\n"))
+    .filter(Boolean).join("\n\n");
+  showShown(runs);
   // Its earlier lines, left out: the whole log, as a file
   const earlier = cut ? `<p class="log-cut">Only its last ${TAIL.toLocaleString()} lines are shown.
     <a href="api/jobs/${encodeURIComponent(current)}/log?whole=true" download>Download the whole log</a></p>` : "";
-  box.innerHTML = files() + earlier + runs.map((run, i) => {
+  box.innerHTML = files() + earlier + shown.map((run) => {
     if (!run.head) return run.lines.length ? `<pre>${body(run.lines)}</pre>` : "";
-    const open = folds.get(run.head) ?? i === last;
+    const open = folds.get(run.head) ?? run === last;
     return `<details data-head="${esc(run.head)}"${open ? " open" : ""}>
       <summary>${esc(run.what)}<span class="log-when">${ending(run, live && going.includes(run))}</span></summary><pre>${body(run.lines)}</pre></details>`;
-  }).join("");
+  }).join("") || (runs.length > 1 ? '<p class="text-body-secondary">(no runs shown)</p>' : "");
 }
+
+/** The eyes: how many runs are of each kind, and on the button that opens them, how many are shown
+ * ("All 9 runs", or "4 of 9 runs" and its eye shut while some are hidden). */
+function showShown(runs) {
+  const all = runs.filter((run) => run.head);
+  const shown = all.filter(shows).length;
+  for (const kind of Object.keys(KINDS)) $(`#log-${kind}-count`).textContent = all.filter((run) => kindOf(run) === kind).length || "";
+  $("#log-ok-count").textContent = all.filter(went).length || "";
+  const btn = $("#log-shown");
+  btn.firstElementChild.className = `bi bi-eye${shown < all.length ? "-slash" : ""}`;
+  btn.lastElementChild.textContent = !all.length ? "All runs" : shown < all.length ? `${shown} of ${all.length} runs`
+    : all.length === 1 ? "1 run" : `All ${all.length} runs`;
+}
+
+/** Each eye: open while its runs are shown, shut while they're hidden. */
+function showEyes() {
+  const names = { ok: "those that went well", title: "title lookups", files: "file lookups", sizes: "size lookups" };
+  for (const [kind, shown] of Object.entries(show)) {
+    const eye = $(`#log-show-${kind}`);
+    eye.setAttribute("aria-pressed", shown);
+    eye.firstElementChild.className = `bi bi-eye${shown ? "" : "-slash"}`;
+    eye.title = `${shown ? "Hide" : "Show"} ${names[kind]}`;
+  }
+}
+for (const kind of Object.keys(show)) {
+  $(`#log-show-${kind}`).addEventListener("click", () => {
+    show[kind] = !show[kind];
+    storage.set(`dlui.log.show-${kind}`, show[kind]);
+    showEyes();
+    if (raw.trim()) draw(raw);
+  });
+}
+showEyes();
 
 /** Where the job's files were saved (in /downloads), folded first; as many as the queue knows of. */
 function files() {
@@ -167,7 +217,7 @@ async function refresh(scrollToEnd) {
   const scroller = box.parentElement;
   const job = state.jobs.get(id);
   // While it runs, or its files are listed or their sizes looked up
-  const live = Boolean(job && (ACTIVE.has(job.status) || job.listing?.state === "listing"
+  live = Boolean(job && (ACTIVE.has(job.status) || job.listing?.state === "listing"
     || job.listing?.looking_up || job.listing?.refreshing));
   let held = false; // new lines, waiting while text is selected
   try {
@@ -181,7 +231,7 @@ async function refresh(scrollToEnd) {
       raw = text;
       cut = headers.get("X-Log-Cut") === "1";
       drawnFiles = saved;
-      if (text.trim()) draw(text, live);
+      if (text.trim()) draw(text);
       else box.innerHTML = `${files()}(no output yet)`;
     } else if (live) { // how long runs have been running, in place
       for (const el of box.querySelectorAll("[data-since]")) el.textContent = took(el.dataset.since, new Date());
@@ -207,7 +257,10 @@ modalEl.addEventListener("hidden.bs.modal", () => {
   clearTimeout(timer);
 });
 
+// What's shown: all of it, as it is, or the runs shown
 $("#log-copy").addEventListener("click", async () => {
-  if (await copyText(raw.trim(), modalEl)) toast(cut ? `Its last ${TAIL.toLocaleString()} lines copied` : "Log copied", "success");
+  const hiding = Object.values(show).includes(false);
+  const done = hiding ? "Runs shown copied" : cut ? `Its last ${TAIL.toLocaleString()} lines copied` : "Log copied";
+  if (await copyText(hiding ? shownText : raw.trim(), modalEl)) toast(done, "success");
   else toast("Couldn't copy the log", "secondary");
 });

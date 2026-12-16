@@ -168,6 +168,19 @@
           <div id="log-text" class="log-text font-monospace p-3"></div>
         </div>
         <div class="modal-footer py-2">
+          <!-- Which runs are shown: an eye for each kind, as the file picker has for files (for every
+               job's log), each with how many runs are of its kind; the menu stays open as they're toggled -->
+          <div class="dropup">
+            <button id="log-shown" type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle"
+              data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false"><i class="bi bi-eye"></i> <span>All runs</span></button>
+            <ul class="dropdown-menu small">
+              <li><button id="log-show-ok" type="button" class="dropdown-item files-eye"><i class="bi"></i> Successful <span id="log-ok-count"></span></button></li>
+              <li><hr class="dropdown-divider"></li>
+              <li><button id="log-show-title" type="button" class="dropdown-item files-eye"><i class="bi"></i> Title lookups <span id="log-title-count"></span></button></li>
+              <li><button id="log-show-files" type="button" class="dropdown-item files-eye"><i class="bi"></i> File lookups <span id="log-files-count"></span></button></li>
+              <li><button id="log-show-sizes" type="button" class="dropdown-item files-eye"><i class="bi"></i> Size lookups <span id="log-sizes-count"></span></button></li>
+            </ul>
+          </div>
           <span id="log-live" class="small text-body-secondary me-auto"></span>
           <span id="log-id" class="small text-body-secondary font-monospace" title="The job's id, as the server log names it"></span>
           <button id="log-copy" type="button" class="btn btn-sm btn-outline-secondary"><i class="bi bi-clipboard"></i> Copy</button>
