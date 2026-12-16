@@ -23,7 +23,7 @@ const list = $("#files-list");
 const sortEl = $("#files-sort"); // a button for each key
 let jobId = null;
 let one = false; // its listing is the one file it saved (curl's): nothing to choose
-let items = []; // {idx, key, name, size, duration, date, thumb, preview, clips, selected, done, gone, trashed}, by idx
+let items = []; // {idx, key, name, size, duration, date, thumb, preview, clips, selected, done, gone, failed, trashed}, by idx
 let chosen = new Set(); // idx of the files to download, downloaded ones included
 let shown = new Map(); // idx -> the markup shown for it, to redraw only what changed
 let view = storage.get("dlui.files.view", "list").replace("big", "grid"); // ("big": 1.5's first builds)
@@ -146,12 +146,12 @@ async function load(listing = job()?.listing, check = false) {
     return;
   }
   if (id !== jobId || ask !== loads) return; // the dialog moved on meanwhile, or asked again
-  // A new listing starts from its choice (a finished job's from what it has: choosing more
-  // re-opens it). Files found meanwhile, or new ones of a job listed again, come at its end, as
-  // the job has them if all those here are chosen (else not, as the job takes them once the
-  // choice is saved); the rest keep what's chosen here.
+  // A new listing starts from its choice (a finished job's from what it has, and those that failed,
+  // to try again: choosing more re-opens it). Files found meanwhile, or new ones of a job listed
+  // again, come at its end, as the job has them if all those here are chosen (else not, as the job
+  // takes them once the choice is saved); the rest keep what's chosen here.
   const finished = FINISHED.has(job()?.status);
-  const choice = (it) => it.done || (it.selected && !finished && !it.gone);
+  const choice = (it) => it.done || (it.selected && (!finished || it.failed) && !it.gone);
   const again = items.length && items.every((it, i) => fresh[i]?.key === it.key);
   const listed = fresh.length !== items.length;
   const added = fresh.slice(items.length);
@@ -674,6 +674,7 @@ function meta(it) {
   const [mark, label, tone] = it.done ? ['<i class="bi bi-check-circle-fill text-success"></i>', "downloaded", "text-success"]
     : it.gone ? ['<i class="bi bi-slash-circle"></i>', `unavailable: ${esc(it.gone)}`, ""]
     : it.trashed ? ['<i class="bi bi-trash3"></i>', "in the trash", ""]
+    : it.failed ? ['<i class="bi bi-exclamation-triangle-fill"></i>', `failed: ${esc(it.failed)}`, "text-danger-emphasis"]
     : it.new ? ['<i class="bi bi-stars text-info"></i>', "new", "text-info-emphasis"] : [];
   if (view === "list") return [...parts, date, mark && `<span class="${tone}">${mark} ${label}</span>`].filter(Boolean).join(" · ");
   const more = [date, mark && `<span class="${tone}">${label}</span>`].filter(Boolean);
@@ -694,12 +695,13 @@ function summarize() {
   const count = (test) => items.filter(test).length;
   const picked = items.filter((it) => chosen.has(it.idx));
   const finished = FINISHED.has(job()?.status);
-  const adding = finished ? picked.filter((it) => !it.done && !it.trashed) : [];
+  const adding = finished ? picked.filter((it) => !it.done && !it.trashed && !it.failed) : [];
+  const again = finished ? picked.filter((it) => !it.done && it.failed) : []; // (those that failed)
   const back = finished ? picked.filter((it) => it.trashed) : []; // put back as it's saved, not downloaded
   const save = $("#files-save");
-  const more = [adding.length && `Download ${adding.length.toLocaleString()} more`, back.length && `put back ${back.length.toLocaleString()}`]
-    .filter(Boolean).join(", ");
-  const [label, files] = more ? [more.charAt(0).toUpperCase() + more.slice(1), [...adding, ...back]]
+  const more = [adding.length && `Download ${adding.length.toLocaleString()} more`, again.length && `retry ${again.length.toLocaleString()}`,
+    back.length && `put back ${back.length.toLocaleString()}`].filter(Boolean).join(", ");
+  const [label, files] = more ? [more.charAt(0).toUpperCase() + more.slice(1), [...adding, ...again, ...back]]
     : [picked.length ? `Save ${picked.length.toLocaleString()} file${picked.length === 1 ? "" : "s"}` : "Save", picked];
   save.textContent = [label, sizeOf(files)].filter(Boolean).join(" · ");
   save.disabled = one || !items.length;

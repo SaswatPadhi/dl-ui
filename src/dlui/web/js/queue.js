@@ -36,8 +36,8 @@ const oneFile = (job) => Boolean(state.tools.find((t) => t.id === job.tool)?.one
 /** A job's line under its title: the same parts, in the same order, whatever its state (those it
  * has). What it's doing or waiting for: its step, its place in line, listing its files or finding
  * their sizes. Its files: "184 / 615 files" (downloaded, of those chosen), "615 files" (all of them
- * downloaded, or none yet of a job waiting to), "13+ files" (more than are known), and those skipped
- * and unavailable. How far it is, unfinished: "30%". How big: "300 MB / 1.2 GB", or "1.2 GB" as
+ * downloaded, or none yet of a job waiting to), "13+ files" (more than are known), and those skipped,
+ * unavailable and failed (a completed job's are tried again: "retrying at 4:19 PM"). How far it is, unfinished: "30%". How big: "300 MB / 1.2 GB", or "1.2 GB" as
  * its files are; "+" while there's more than is known. Its speed and ETA, running; its attempts and
  * when it ended, finished. */
 function statsText(job) {
@@ -51,6 +51,7 @@ function statsText(job) {
   const parts = [];
   if (running && s.stage && s.stage !== "downloading" && s.stage !== "downloaded") parts.push(s.stage);
   if (job.status === "queued") parts.push(job.retry_at ? tight(`retrying at ${clock(job.retry_at)}`) : inLine.has(job.id) ? placeText(job.id) : "");
+  else if (job.status === "completed" && job.retry_at) parts.push(tight(`retrying at ${clock(job.retry_at)}`)); // (its files that failed)
   if (more) parts.push(l.in_line ? "in line to list files…" : "listing files…");
   else if (waiting && l?.looking_up) parts.push("finding sizes…");
   // All of its files downloaded, or none yet of one waiting to: just how many and how big they are.
@@ -64,6 +65,7 @@ function statsText(job) {
   else if (job.status === "completed" && job.file_count > 1) parts.push(count(job.file_count, "file"));
   if (!l && s.files_skipped && (running || job.status === "completed")) parts.push(tight(`${s.files_skipped.toLocaleString()} skipped`));
   if (unavailable(job)) parts.push(tight(`${unavailable(job).toLocaleString()} unavailable`));
+  if (failedFiles(job)) parts.push(tight(`${failedFiles(job).toLocaleString()} failed`));
   const far = running ? job.progress : !waiting ? null : !job.listing ? job.progress
     : l?.state === "ready" && l.done ? (l.size && !l.unsized ? 100 * l.done_size / l.size : 100 * l.done / l.selected) : null;
   if (far != null && (running || far > 0)) parts.push(`${Math.floor(far)}%`);
@@ -85,6 +87,10 @@ function statsText(job) {
 /** How many of a job's files its site no longer has, at least: as its listing has them, or as its
  * last run found them (a feed's episodes, say, which its listing knows by other keys). */
 const unavailable = (job) => Math.max(job.listing?.gone || 0, job.stats?.files_gone || 0);
+
+/** How many of a job's files failed to download, not for good (tried again): of a listed job, those
+ * chosen. */
+const failedFiles = (job) => (job.listing?.state === "ready" ? job.listing.failed : job.stats?.files_failed) || 0;
 
 /** How big: "300 MB / 1.2 GB" (downloaded, of all); ``whole`` (or all of it downloaded), just "1.2
  * GB"; "+" if there's more than ``total`` says (some sizes not known, more files coming); "137 MB+"
@@ -178,8 +184,9 @@ function actions(job) {
   if (job.status === "paused") {
     return group(button("resume", "bi-play-fill", "Resume", id, "btn-outline-success"), eye) + log;
   }
-  // Done, nothing to retry: but files the site didn't have, which a retry tries again.
-  if (job.status === "completed" && !unavailable(job)) return `${group(eye)}${log}`;
+  // Done, nothing to retry: but files that failed, or that the site didn't have, which a retry tries again.
+  if (job.status === "completed" && !unavailable(job) && !failedFiles(job)) return `${group(eye)}${log}`;
+  const again = [failedFiles(job) && "the files that failed", unavailable(job) && "the unavailable files"].filter(Boolean).join(" and ");
   const toolItems = [{ id: "auto", name: "Auto" }, ...state.tools]
     .map((t) => `<li><button class="dropdown-item" type="button" data-action="retry" data-id="${id}" data-tool="${esc(t.id)}">
         ${esc(t.name)}${t.id === job.tool ? ' <span class="text-body-secondary">(same)</span>' : ""}</button></li>`)
@@ -189,7 +196,7 @@ function actions(job) {
         ${proxyBadge(p)}${p.id === job.proxy ? ' <span class="text-body-secondary">(same)</span>' : ""}</button></li>`)
     .join("");
   return `<div class="btn-group btn-group-sm">
-      ${button("retry", "bi-arrow-clockwise", job.status === "completed" ? "Retry: try the unavailable files again" : "Retry", id)}
+      ${button("retry", "bi-arrow-clockwise", job.status === "completed" ? `Retry: try ${again} again` : "Retry", id)}
       <button type="button" class="btn btn-outline-secondary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown"
         aria-expanded="false" title="Retry with another tool or proxy"><span class="visually-hidden">Retry with…</span></button>
       <ul class="dropdown-menu dropdown-menu-end small">
