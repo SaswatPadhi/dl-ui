@@ -103,13 +103,14 @@ def _holds_mount(path: Path) -> bool:
 def _move_in(base: Path, real: Path, name: str, trash_id: str) -> None:
     """``name`` in the folder at ``real`` (a real path: no link on its way) moved to a folder of
     its own in the trash, ``.trash/<trash_id>/<name>``: never from another file system, nor a
-    folder holding one (EXDEV, EBUSY)."""
+    folder holding one (EXDEV, EBUSY). Their folders' file systems are compared, not a file's:
+    overlayfs (a container's own) says its files are on another (where it keeps them)."""
     entry = base / TRASH / trash_id
     safefs.makedirs(entry, base, own=True)  # (a link a tool put there: taken away)
     try:
         with safefs.folder(real, base) as src, safefs.folder(entry, base) as dst:
             info = os.stat(name, dir_fd=src, follow_symlinks=False)
-            if info.st_dev != os.fstat(dst).st_dev:
+            if os.fstat(src).st_dev != os.fstat(dst).st_dev:
                 raise OSError(errno.EXDEV, "on another file system", name)
             if stat.S_ISDIR(info.st_mode) and _holds_mount(real / name):
                 raise OSError(errno.EBUSY, "holds another file system", name)
@@ -389,20 +390,19 @@ class Trash:
         for job_id in job_ids:
             self._where.pop(job_id, None)
 
-    async def _taken(
-        self, path: str, folder: bool, of: str | None = None
-    ) -> list[tuple[str, int, str]]:
-        """The jobs' downloaded files that deleting ``path`` takes away, ``(job_id, idx, where)``
-        (``of``: that job's alone, as only its file is deleted); a UserError (409) if a download
-        that isn't finished (completed or cancelled) has a file there, or is to save one there;
-        or, a folder (or a file not a finished download's), if it's in a folder such a download
-        has files in (it may save more there)."""
+    async def _taken(self, path: str, folder: bool) -> list[tuple[str, int, str]]:
+        """The jobs' downloaded files that deleting ``path`` takes away, ``(job_id, idx, where)``:
+        every finished job's that has a file there (one deleted from a job's files is any other
+        job's too, that downloaded it); a UserError (409) if a download that isn't finished
+        (completed or cancelled) has a file there, or is to save one there; or, a folder (or a
+        file not a finished download's), if it's in a folder such a download has files in (it
+        may save more there)."""
         jobs = await self.manager.list_jobs()
         finished = {job.id for job in jobs if job.status in DELETABLE}
         self._where = {key: kept for key, kept in self._where.items() if key in finished}
         taken = []
         for job in jobs:
-            if job.status in DELETABLE and of in (None, job.id):
+            if job.status in DELETABLE:
                 for at, idxs in (await self._files_of(job)).items():
                     if _within(at, path):
                         taken += [(job.id, idx, at) for idx in idxs]
@@ -422,10 +422,10 @@ class Trash:
                     )
         return taken
 
-    async def delete(self, rel: str, of: str | None = None) -> dict[str, Any]:
+    async def delete(self, rel: str) -> dict[str, Any]:
         """Move a file or folder of the downloads (``rel``, as the page names it: "a/b.jpg") to
-        the trash, as an entry of its own; the jobs' downloaded files in it (``of``: that job's,
-        a file of its) aren't downloaded anymore, nor chosen."""
+        the trash, as an entry of its own; the jobs' downloaded files in it aren't downloaded
+        anymore, nor chosen."""
         base = self.base
         try:
             real, name, folder = await asyncio.to_thread(_named, base, rel)
@@ -435,7 +435,7 @@ class Trash:
             raise _refused(exc) from exc
         path = (real / name).relative_to(base).as_posix()
         async with self._lock:
-            taken = await self._taken(path, folder, of)
+            taken = await self._taken(path, folder)
             trash_id = secrets.token_hex(6)
             entry = await self.store.add_trash(trash_id, path, folder)
             try:
@@ -462,7 +462,7 @@ class Trash:
                 "A download's files can be deleted once it's completed or cancelled", 409
             )
         found = await self.manager.downloaded_file(job_id, idx)  # (404 if it isn't there)
-        return await self.delete(found.relative_to(self.base).as_posix(), of=job_id)
+        return await self.delete(found.relative_to(self.base).as_posix())
 
     def _count(self, trash_id: str, name: str) -> None:
         """Count how big an entry is, and its files, in the background (a folder's thousands)."""

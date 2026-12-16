@@ -444,7 +444,9 @@ async def test_curl_lists_its_one_file_once_saved(tmp_path):
     assert CURL.done_keys(context) == {url}
     assert CURL.paths(context, [item]) == {url: str(saved)}
     assert CURL.sizes(context, [item]) == {url: 10}
-    assert CURL.previews(item) and not CURL.previews(replace(item, name="a.iso"))
+    done = replace(item, done=True)  # (as the listing marks it: done_keys)
+    assert CURL.previews(done) and not CURL.previews(replace(done, name="a.iso"))
+    assert not CURL.previews(item)  # (not downloaded: in the trash, say)
     saved.unlink()
     assert CURL.paths(context, [item]) == {}  # deleted: not there
 
@@ -3206,3 +3208,10 @@ def test_closing_reaches_every_subscriber_however_far_behind():
     bus.close()
     bus.publish("job", 6)
     assert [events.get_nowait() for _ in range(events.qsize())] == [(CLOSED, {})]
+
+
+def test_curls_clips_are_its_downloaded_files_alone():
+    """Cut from its file: one not downloaded (in the trash, say) has none, rather than none
+    for good (its clips taken for none, they stayed none once it was back)."""
+    video = Item("https://a.b/v.mp4", "v.mp4")
+    assert not CURL.previews(video) and CURL.previews(replace(video, done=True))

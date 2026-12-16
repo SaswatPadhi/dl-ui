@@ -176,6 +176,26 @@ def test_a_drive_mounted_in_the_downloads_stays(client, settings, monkeypatch):
     assert client.delete("/api/files/site/nas/a.txt").status_code == 200  # (on its drive)
 
 
+def test_a_file_on_overlayfs_goes_to_the_trash(client, settings, monkeypatch):
+    """overlayfs (a container's own file system, the downloads' if no volume is mounted there)
+    says a file is on another device than its folder (where it keeps it): it goes all the
+    same, its folder on the trash's."""
+    root = settings.download_dir
+    (root / "sub").mkdir(parents=True)
+    (root / "sub" / "video.mp4").write_bytes(b"x")
+    real = os.stat
+
+    def overlay(path, *args, **kwargs):
+        info = real(path, *args, **kwargs)
+        if path == "video.mp4":
+            return os.stat_result((info.st_mode, info.st_ino, info.st_dev + 1, *info[3:10]))
+        return info
+
+    monkeypatch.setattr(os, "stat", overlay)
+    assert client.delete("/api/files/sub/video.mp4").status_code == 200
+    assert not (root / "sub" / "video.mp4").exists()
+
+
 @pytest.fixture
 def on_disk(settings, monkeypatch) -> Path:
     """Dummy's downloaded files on disk: site/g/<key>.jpg (made by the tests)."""
@@ -290,6 +310,24 @@ def test_a_jobs_files_in_the_trash_and_chosen_again(client, settings, on_disk):
     client.delete(f"/api/trash/{entry['id']}")
     assert states(client, job["id"])["c"] == (False, False, False)
     assert client.put(f"{jobs}/items", json={"selected": [idx["c"]]}).json()["status"] == "paused"
+
+
+def test_a_file_two_jobs_downloaded_goes_from_both(client, settings, on_disk):
+    """Deleted from one job's files, it's the other's too that downloaded it (as from the
+    downloads): in the trash for both, and back for both."""
+    first, idx = downloaded(client, on_disk, "a,b")
+    other = add_paused(client, "https://a.b/h", files="a")
+    wait_listed(client, other["id"])
+    client.post(f"/api/jobs/{other['id']}/resume")
+    assert wait_job(client, other["id"])["status"] == "completed"
+    entry = client.delete(f"/api/jobs/{first['id']}/items/{idx['a']}/file").json()
+    assert (
+        states(client, first["id"])["a"] == states(client, other["id"])["a"] == (False, False, True)
+    )
+    client.post(f"/api/trash/{entry['id']}/restore")
+    assert (
+        states(client, first["id"])["a"] == states(client, other["id"])["a"] == (True, True, False)
+    )
 
 
 def test_an_unfinished_jobs_files_stay(client, settings, on_disk):

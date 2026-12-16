@@ -316,7 +316,9 @@ class Curl(Downloader):
         return {item.key: path for item in items if item.key == ctx.url}
 
     def previews(self, item: Item) -> bool:
-        return os.path.splitext(item.name)[1][1:].lower() in _VIDEOS
+        """Its file's, downloaded (cut from it): none, it's not (in the trash, say), as there's
+        nowhere else to cut them from (and none, taken for good, would stay after)."""
+        return item.done and os.path.splitext(item.name)[1][1:].lower() in _VIDEOS
 
     def resumable(self, url: str, options: dict[str, Any], stats: dict[str, Any]) -> bool | None:
         # A name the server gives can't resume (-J); one known up front, if the server can.
