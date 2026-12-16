@@ -1900,7 +1900,9 @@ def test_jobs_that_looked_for_new_files_do_so_every_6_hours(settings, registry):
 
 
 def test_pictures_asked_for_come_first(client, file_server):
-    """Pictures fetched ahead of time never hold up one the file picker asks for."""
+    """Pictures fetched ahead of time never hold up one the file picker asks for: it's the next
+    to be fetched, as many at once as Settings has it (for each download, theirs and its)."""
+    client.put("/api/settings", json={"previews": {"pictures_at_once": 2}})
     client.post("/api/queue/pause")  # the job is paused before it could run and finish
     names = ",".join(f"f{n}" for n in range(20))
     slow = file_server.url("/pics/red/{name}.png?delay=0.5")
@@ -1910,7 +1912,7 @@ def test_pictures_asked_for_come_first(client, file_server):
     time.sleep(0.2)  # ahead of time, two at a time: five seconds' worth
     began = time.monotonic()
     assert client.get(f"/api/jobs/{job['id']}/items/19/thumb").status_code == 200
-    assert time.monotonic() - began < 1.5  # not behind the others
+    assert time.monotonic() - began < 3  # after one of theirs at most, not behind them all
 
 
 def test_clips_that_cant_be_cut_keep_out_of_the_way(client, monkeypatch):
