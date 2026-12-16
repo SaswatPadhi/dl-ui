@@ -391,11 +391,15 @@ class Downloader:
                 found[key] = int(tries), why
         return found
 
-    def note_failed(self, state: JobState, ctx: RunContext, key: str, why: str) -> None:
+    def note_failed(
+        self, state: JobState, ctx: RunContext, key: str, why: str, tried: bool = True
+    ) -> None:
         """Record that a file failed to download, not for good: its site may have it next time
-        (for parse_line). A run counts once for a file, however often it failed in it."""
+        (for parse_line). A run counts once for a file, however often it failed in it; not at
+        all (``tried`` false) where its site said to wait for all of them (MEGA's transfer
+        quota): it's tried again then, however often that comes."""
         why = " ".join(why.split()) or "Failed"
-        first = key not in state.failed_files
+        first = key not in state.failed_files and tried
         state.failed_files[key] = why
         record = self.failed_keys(ctx)
         record[key] = record.get(key, (0, ""))[0] + first, why

@@ -90,6 +90,14 @@ NO_COLLECTIONS = (
     "it (scripts/megatools/build.sh)"
 )
 _PROGRESS = re.compile(r": \d{1,3}\.\d\d% - ")  # "<name>: 12.34% - ..."
+# It tries a part of a file again by itself, sooner or later (for hours, over the quota)
+AGAIN = re.compile(r"^WARNING: chunk download failed \((?P<why>.*)\), re-trying after (?P<s>\d+)")
+# MEGA's transfer quota used up: megatools' error, saying how long to wait where MEGA said so
+# (dl-ui's change to it: "... 509 (over quota: wait 1234 s)", "Over quota: wait 1234 s"), or its
+# API's answer (EOVERQUOTA); or, without that change, its warning as it tries again (AGAIN)
+OVER = re.compile(r"\bover quota\b|\bEOVERQUOTA\b", re.I)
+_WAIT = re.compile(r"\bwait (\d+) s\b")
+OVER_QUOTA = "Over MEGA's transfer quota"
 ATTEMPTS = 3  # reads of a folder that changes as it's read
 
 
@@ -267,6 +275,7 @@ class Run:
         self.named: list[dict[str, str]] = spec.get("files") or []  # (a collection's)
         self.listing = spec["mode"] == "list"  # (its output: the files, alone)
         self.troubles = 0  # files that failed, or are gone
+        self.over = False  # over MEGA's transfer quota: the files after failed with it
 
     def say(self, **what: Any) -> None:
         if not self.listing:
@@ -288,6 +297,27 @@ class Run:
             with open(self.record, "a", encoding="utf-8") as record:
                 record.write(json.dumps({"key": key, "path": relative}) + "\n")
         self.say(**{"present" if there else "done": key, "path": relative})
+
+    def over_quota(self, line: str, key: str | None) -> bool:
+        """Whether megatools' line says MEGA's transfer quota is used up, for the file it's on
+        (``key``): if so, it failed with it, and it's said once (``quota``: how long MEGA says
+        to wait, in seconds, if it says), for dl-ui to try them again then."""
+        again = AGAIN.match(line)
+        failed = _FAILED.match(line)
+        if not (again and OVER.search(again["why"])) and not (failed and OVER.search(failed[2])):
+            return False
+        if not self.over:
+            self.over = True
+            wait = _WAIT.search(line)
+            self.say(quota=int(wait[1]) if wait else None)
+        if key is not None:
+            self.quota_failed(key)
+        return True
+
+    def quota_failed(self, key: str) -> None:
+        """A file that failed over the quota, or wasn't asked for after it was used up."""
+        self.troubles += 1
+        self.say(failed=key, why=OVER_QUOTA)
 
     def had(self, folder: str, handle: str) -> int:
         """What a run before left of a file, which megatools carries on: its bytes."""
@@ -378,6 +408,9 @@ class Run:
         one at a time, each at its path in the folder."""
         self.say(files=len(self.named))
         for named in self.named:
+            if self.over:  # (the rest: not asked for, over the quota)
+                self.quota_failed(named["key"])
+                continue
             path = os.path.join(self.path, named["path"])
             os.makedirs(os.path.dirname(path), exist_ok=True)
             if self.one(named["key"], named["link"], path) == _CANT:
@@ -409,6 +442,10 @@ class Run:
             for line in _lines(proc.stdout):
                 if ended or _PROGRESS.search(line):
                     self.tell(line)
+                elif self.over_quota(line, key):
+                    ended = True
+                    proc.terminate()  # (one that tries again by itself: for hours)
+                    self.tell(line)
                 elif saved := _SAVED.match(line):
                     ended = True
                     self.tell(line)
@@ -428,6 +465,8 @@ class Run:
                     self.tell(line)
         if unknown:
             return _CANT
+        if self.over:
+            return 1
         return 0 if ended and not self.troubles else proc.returncode or 1
 
     def folder(self) -> int:
@@ -455,7 +494,7 @@ class Run:
             self.say(files=len(wanted))
             self.answer(wanted)
             self.follow([listed[n - 1].handle for n in handling_order(listed, wanted)])
-            return 0 if not self.troubles else self.chooser.wait() or 1
+            return 0 if not self.troubles else 1 if self.over else self.chooser.wait() or 1
         self.tell("ERROR: The folder changed each time it was read: try again later")
         return 1
 
@@ -469,7 +508,15 @@ class Run:
                 line, first = line.removeprefix("> "), False
                 if not line:
                     continue
-            if (start := _STARTS.match(line)) and queue:
+            if self.over:  # (stopping: what it says as it ends)
+                pass
+            elif current is not None and self.over_quota(line, current):
+                self.chooser.terminate()  # (one that tries again by itself: for hours)
+                for key in queue:  # the others chosen: not asked for
+                    if key:
+                        self.quota_failed(key)
+                queue, current = [], None
+            elif (start := _STARTS.match(line)) and queue:
                 current = queue.pop(0)
                 folder = os.path.dirname(start[1])
                 path = os.path.relpath(start[1], self.path)

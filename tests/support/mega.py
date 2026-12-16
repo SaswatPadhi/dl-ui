@@ -12,7 +12,9 @@ nodes, with the collection's handle). Its links are MEGA's: ``https://mega.nz/fi
 
 Files can be ``gone`` (the API says ENOENT) or ``blocked`` (EBLOCKED); their data can come
 slowly (``rate``: bytes a second), break off once (``drop``: after so many bytes), or be
-over the transfer quota (``quota``: HTTP 509, as MEGA's servers answer then).
+over the transfer quota (``quota``: HTTP 509, as MEGA's servers answer then, saying how long
+to wait, ``time_left``, in seconds; or, ``quota_api``, the API's answer for the file says so:
+EOVERQUOTA, with how long, "tl").
 """
 
 from __future__ import annotations
@@ -269,7 +271,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if node is None:
             return self.send_error(404)
         if node.handle in mega.quota:
-            return self.send_error(509, "Bandwidth Limit Exceeded")
+            self.send_response(509, "Bandwidth Limit Exceeded")
+            if mega.time_left is not None:
+                self.send_header("X-MEGA-Time-Left", str(mega.time_left))
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return None
         start, _, end = span.partition("-")
         data = node.encrypted()[int(start) : int(end) + 1]
         self.send_response(200)
@@ -299,7 +306,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 class MegaServer:
     """MEGA's API and storage, on 127.0.0.1 (a random port). ``rate``: bytes a second that
     files come at (0: as fast as they can); ``drop``: files whose data breaks off once, after
-    so many bytes (by handle); ``quota``: files whose data is over the quota (by handle)."""
+    so many bytes (by handle); ``quota``: files whose data is over the quota (by handle), and
+    ``time_left``: the seconds to wait that its answer says (None: it says none); ``quota_api``:
+    files whose download answer says the quota's used up, with the seconds to wait (None:
+    none)."""
 
     def __init__(self) -> None:
         self._server = _Server(("127.0.0.1", 0), _Handler)
@@ -313,6 +323,8 @@ class MegaServer:
         self.rate = 0
         self.drop: dict[str, int] = {}
         self.quota: set[str] = set()
+        self.time_left: int | None = 1234
+        self.quota_api: dict[str, int | None] = {}
         self.pictures: dict[bytes, tuple[Node, bytes]] = {}  # each picture's file and data
         self.gets: list[str] = []  # the parts asked for by GET (dl-ui's, for clips): their paths
         self.agents: list[tuple[str, str]] = []  # each request's path and User-Agent
@@ -407,6 +419,9 @@ class MegaServer:
         return self._download(node, host)
 
     def _download(self, node: Node, host: str) -> dict[str, Any]:
+        if node.handle in self.quota_api:  # (as MEGA's apps read it: EOVERQUOTA, "tl")
+            tl = self.quota_api[node.handle]
+            return {"e": -17, **({"tl": tl} if tl is not None else {})}
         token = b64(os.urandom(12))
         self.downloads[token] = node
         return {"s": len(node.data), "g": f"http://{host}/dl/{token}", "msd": 1, "tl": 0}

@@ -12,9 +12,11 @@ import socket
 import struct
 import subprocess
 import sys
+import time
 import zipfile
 from collections import Counter
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -2712,6 +2714,49 @@ def test_a_megatools_without_dl_uis_change_says_so(tmp_path):
     assert run.returncode == 1
     assert run.stdout.strip().endswith(NO_COLLECTIONS), run.stdout
     assert run.stdout.count("Skipping invalid Mega download link") == 1  # (the first: then no more)
+
+
+def test_a_megatools_without_dl_uis_change_is_stopped_over_the_quota(tmp_path):
+    """A megatools without dl-ui's change to it tries again by itself over MEGA's transfer quota,
+    for hours: it's stopped at once, and its file failed with it, how long MEGA said to wait not
+    known (dl-ui waits an hour then, as MEGA's apps do)."""
+    fake = tmp_path / "megatools"
+    again = "WARNING: chunk download failed (Server returned 509 (over quota)), re-trying after 2"
+    fake.write_text(f'#!/bin/sh\necho "{again}"\nexec sleep 60\n')
+    fake.chmod(0o755)
+    link = f"https://mega.nz/file/AbCdEfGh#{'k' * 43}"
+    spec = tmp_path / "spec.json"
+    spec.write_text(json.dumps({"mode": "get", "link": link, "path": str(tmp_path)}))
+    runner = str(Path(megatools.__file__).with_name("megatools_run.py"))
+    started = time.monotonic()
+    run = subprocess.run(
+        [sys.executable, "-I", runner, str(spec), str(fake), "dl"],
+        capture_output=True,
+        text=True,
+        timeout=50,
+    )
+    assert time.monotonic() - started < 20, run.stdout
+    notes = [json.loads(line[7:]) for line in run.stdout.splitlines() if line.startswith("[dlui] ")]
+    assert run.returncode == 1 and {"quota": None} in notes, run.stdout
+    assert {"failed": "AbCdEfGh", "why": "Over MEGA's transfer quota"} in notes
+
+
+def test_over_megas_transfer_quota_the_files_are_tried_again_when_it_said(tmp_path):
+    """The runner's word that the quota's used up: its files are tried again when MEGA said, and
+    a little after (an hour, MEGA saying nothing), not as tries of theirs."""
+    c, state = ctx(tmp_path), JobState()
+    assert MEGA.parse_line(_note(quota=100), "out", state, c)
+    wait = datetime.fromisoformat(state.stats["wait_until"]).timestamp() - time.time()
+    assert 100 < wait <= 100 + megatools.QUOTA_MARGIN
+    MEGA.parse_line(_note(quota=None), "out", state, c)
+    wait = datetime.fromisoformat(state.stats["wait_until"]).timestamp() - time.time()
+    assert megatools.QUOTA_WAIT - 5 < wait <= megatools.QUOTA_WAIT
+    MEGA.parse_line(_note(failed="aaaaaaaa", why="Over MEGA's transfer quota"), "out", state, c)
+    MEGA.parse_line(_note(failed="bbbbbbbb", why="MAC mismatch"), "out", state, c)
+    assert MEGA.failed_keys(c) == {
+        "aaaaaaaa": (0, "Over MEGA's transfer quota"),
+        "bbbbbbbb": (1, "MAC mismatch"),
+    }
 
 
 def test_no_referer_carries_whats_after_a_links_hash(tmp_path):

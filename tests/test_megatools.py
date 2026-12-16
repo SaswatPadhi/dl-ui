@@ -10,6 +10,7 @@ import os
 import shutil
 import time
 from collections.abc import Callable, Iterator
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ from PIL import Image
 from dlui import mega as mega_api
 from dlui import previews
 from dlui.agents import user_agent
+from dlui.downloaders import megatools
 from tests.conftest import wait_job, wait_listed
 from tests.support.mega import EBLOCKED, ENOENT, MegaServer
 from tests.support.servers import FAKE_HOST, HttpProxy, Socks5Proxy, picture, video
@@ -212,17 +214,62 @@ def test_a_link_thats_gone_fails_for_good(client, mega):
         assert failed["attempts"] == 1  # not tried again
 
 
-def test_over_the_transfer_quota(client, mega):
-    share = mega.share_folder("Popular", {"a.bin": b"a" * 1000})
-    mega.quota.add(share.node("a.bin").handle)
-    job = queue(client, share.link)
+def test_over_the_transfer_quota(client, settings, mega):
+    """Over the quota, megatools stops at once (rather than try again by itself, for hours): the
+    file it's on and those after it failed, without being asked for, and they're tried again when
+    MEGA said (X-MEGA-Time-Left, and a little after), however often that comes. The files before
+    are downloaded: the job is completed, until then."""
+    share = mega.share_folder(
+        "Popular", {"a.bin": b"a" * 1000, "b.bin": b"b" * 1000, "c.bin": b"c"}
+    )
+    mega.quota |= {share.node("b.bin").handle, share.node("c.bin").handle}
+    job = wait_listed(client, queue(client, share.link, paused=True)["id"])
+    client.post(f"/api/jobs/{job['id']}/resume")
+    started = time.time()
+    done = wait_job(client, job["id"], timeout=60)
+    assert done["status"] == "completed", log(client, job)
+    assert time.time() - started < 30  # (no waiting)
+    assert done["stats"]["files_failed"] == 2 and done["listing"]["failed"] == 2
+    wait = datetime.fromisoformat(done["retry_at"]).timestamp() - time.time()
+    assert 1234 < wait <= 1234 + megatools.QUOTA_MARGIN + 5, done["retry_at"]
+    why = {item["name"]: item["failed"] for item in items(client, job)}
+    assert why == {
+        "a.bin": None,
+        "b.bin": "Over MEGA's transfer quota",
+        "c.bin": "Over MEGA's transfer quota",
+    }
+    assert "over MEGA's transfer quota: its files are tried again in 1264 s" in log(client, job)
+    # Not a try of theirs: tried again when it comes, as often (the 1, 5 and 30 min of other
+    # failures run out)
+    kept = (settings.jobs_dir / job["id"] / "failed.tsv").read_text()
+    assert sorted(line.split("\t")[1] for line in kept.splitlines()) == ["0", "0"]
 
-    def stage() -> str:
-        return client.get(f"/api/jobs/{job['id']}").json()["stats"].get("stage") or ""
 
-    assert eventually(lambda: "over MEGA's transfer quota: trying again in" in stage())
+def test_over_the_transfer_quota_from_the_start(client, mega):
+    """None of its files downloaded: the job waits, to be tried again when MEGA said (its file's
+    download answer: EOVERQUOTA, with how long), not as a failed try; MEGA saying nothing of how
+    long, an hour."""
+    link, node = mega.share_file("Popular.bin", b"x" * 1000)
+    mega.quota_api[node.handle] = 600
+    job = queue(client, link)
+    waiting = eventually(
+        lambda: (j := client.get(f"/api/jobs/{job['id']}").json())["retry_at"] and j
+    )
+    assert waiting["status"] == "queued" and waiting["attempts"] == 0, waiting
+    assert "Over quota: wait 600 s" in waiting["error"], waiting["error"]
+    wait = datetime.fromisoformat(waiting["retry_at"]).timestamp() - time.time()
+    assert 600 < wait <= 600 + megatools.QUOTA_MARGIN + 5, waiting["retry_at"]
     client.post(f"/api/jobs/{job['id']}/cancel")
-    assert wait_job(client, job["id"])["status"] == "cancelled"
+    other, node = mega.share_file("Other.bin", b"y" * 1000)
+    mega.quota.add(node.handle)
+    mega.time_left = None  # (its answer says nothing of how long)
+    job = queue(client, other)
+    waiting = eventually(
+        lambda: (j := client.get(f"/api/jobs/{job['id']}").json())["retry_at"] and j
+    )
+    wait = datetime.fromisoformat(waiting["retry_at"]).timestamp() - time.time()
+    assert megatools.QUOTA_WAIT - 10 < wait <= megatools.QUOTA_WAIT, waiting["retry_at"]
+    client.post(f"/api/jobs/{job['id']}/cancel")
 
 
 def test_files_there_already(client, settings, mega):

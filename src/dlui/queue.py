@@ -62,6 +62,10 @@ SAVE_INTERVAL = 5.0  # seconds between progress writes to SQLite
 RETRY_DELAYS = (60, 300, 1800)
 # In a completed job's stats: its files that failed are tried again by themselves, as it runs next
 RETRY_FILES = "retry_files"
+# A run's stat: until when its site said to wait (MEGA's transfer quota, used up): the job, or its
+# files that failed, are tried again then, not after RETRY_DELAYS, and as often as it comes (the
+# run isn't a failed try)
+WAIT_UNTIL = "wait_until"
 MAX_LISTINGS = 4  # file listings that run at the same time, and as many lookups of sizes
 LOOKUPS_PER_JOB = 2  # parts of a job's files whose sizes are looked up at the same time
 REFRESHES = 2  # jobs whose files are listed again in the background at the same time
@@ -341,6 +345,12 @@ def _finds_files(downloader: Downloader) -> bool:
 
 def _kept(stats: dict[str, Any]) -> dict[str, Any]:
     return {key: stats[key] for key in KEPT_STATS if key in stats}
+
+
+def _waiting(job: Job) -> str | None:
+    """Until when its last run's site said to wait (MEGA's transfer quota), if that's to come."""
+    until = job.stats.get(WAIT_UNTIL)
+    return until if isinstance(until, str) and until > now() else None
 
 
 def _overall(
@@ -1705,6 +1715,9 @@ class JobManager:
             job.stats["saved"] = await asyncio.to_thread(_saved, job, self.settings.download_dir)
             if downloader and ctx:
                 await self._retry_failed(job, downloader, ctx)
+        elif not outcome.permanent and (until := _waiting(job)):  # (its site said when)
+            job.status, job.error, job.retry_at = QUEUED, outcome.error, until
+            job.attempts = max(job.attempts - 1, 0)  # not a failed try
         elif not outcome.permanent and job.attempts <= len(RETRY_DELAYS):
             job.status, job.error = QUEUED, outcome.error
             job.retry_at = now(RETRY_DELAYS[job.attempts - 1])
@@ -1890,7 +1903,8 @@ class JobManager:
 
     async def _retry_failed(self, job: Job, downloader: Downloader, ctx: RunContext) -> None:
         """A completed job's files that failed: tried again by themselves after 1, 5 and 30 min
-        (by how many runs they failed in, the fewest), then only by hand."""
+        (by how many runs they failed in, the fewest), then only by hand; or when their site
+        said (MEGA's transfer quota, used up), however often."""
         job.stats.pop(RETRY_FILES, None)
         if job.listing and job.listing["state"] == "ready":  # (never left out, unsaid)
             failed = await asyncio.to_thread(downloader.failed_keys, ctx)
@@ -1905,8 +1919,11 @@ class JobManager:
         left = await self._failed_left(job, downloader, ctx)
         if left or "files_failed" in job.stats:
             job.stats["files_failed"] = len(left)
-        if left and (tries := min(tries for tries, _ in left.values())) <= len(RETRY_DELAYS):
-            job.retry_at = now(RETRY_DELAYS[tries - 1])
+        if left and (until := _waiting(job)):
+            job.retry_at = until
+            job.stats[RETRY_FILES] = True
+        elif left and (tries := min(tries for tries, _ in left.values())) <= len(RETRY_DELAYS):
+            job.retry_at = now(RETRY_DELAYS[max(tries, 1) - 1])
             job.stats[RETRY_FILES] = True
 
     async def _mark(

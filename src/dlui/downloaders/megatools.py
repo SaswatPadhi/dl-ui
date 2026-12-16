@@ -14,7 +14,7 @@ import re
 import shlex
 import sys
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +29,15 @@ from dlui.downloaders.base import (
     find_binary,
     size_in,
 )
-from dlui.downloaders.megatools_run import link_kind, on_mega, parse_list, size_of
+from dlui.downloaders.megatools_run import (
+    AGAIN,
+    OVER,
+    OVER_QUOTA,
+    link_kind,
+    on_mega,
+    parse_list,
+    size_of,
+)
 from dlui.errors import UserError
 from dlui.options import OptionSpec
 from dlui.rates import kept_rate
@@ -50,8 +58,10 @@ _PROGRESS = re.compile(
     r"|(?P<got>.+?) of (?P<total>.+?)(?: \((?P<rate>[^()]+)/s\))?)$"
 )
 _EXACT = re.compile(r"(?:^|\()(\d+) bytes?\)?$")  # "512 bytes", "1.0 MiB (1048576 bytes)"
-# megatools tries a part of a file again by itself, sooner or later (for hours)
-_AGAIN = re.compile(r"^WARNING: chunk download failed \((?P<why>.*)\), re-trying after (?P<s>\d+)")
+# Over MEGA's transfer quota, how long to wait where MEGA doesn't say (as its own apps wait), and
+# a while after it says, so as not to be a moment early
+QUOTA_WAIT = 3600
+QUOTA_MARGIN = 30
 # MEGA's answers that a file (or folder) is no longer there: why, as the listing says
 _GONE = {"ENOENT": "Removed", "EBLOCKED": "Taken down"}
 _ANSWER = re.compile(r"Server returned error (E[A-Z]+)\b")
@@ -317,9 +327,9 @@ class Megatools(Downloader):
         if match := _PROGRESS.match(line):
             self._progress(match, state)
             return True
-        if match := _AGAIN.match(line):  # it tries again by itself, a while later
+        if match := AGAIN.match(line):  # it tries again by itself, a while later
             why = match["why"]
-            over = "509" in why or "quota" in why
+            over = "509" in why or bool(OVER.search(why))
             what = "over MEGA's transfer quota" if over else "the download broke off"
             state.update(stage=f"{what}: trying again in {match['s']} s")
             return None
@@ -354,13 +364,24 @@ class Megatools(Downloader):
             self.note_gone(state, ctx, key, "Removed")
             self._how_far(state)
             return f"[megatools] {_name_of(key, ctx) or key}: no longer in the folder"
+        if "quota" in note:  # MEGA's transfer quota used up: its files are tried again then
+            wait = note["quota"]
+            said = isinstance(wait, int) and wait >= 0
+            seconds = wait + QUOTA_MARGIN if said else QUOTA_WAIT
+            until = datetime.now(UTC) + timedelta(seconds=seconds)
+            state.update(wait_until=until.isoformat(timespec="seconds"), stage=OVER_QUOTA.lower())
+            when = f"in {seconds} s" if said else f"in {seconds} s (MEGA didn't say when)"
+            return f"[megatools] over MEGA's transfer quota: its files are tried again {when}"
         if "failed" in note:  # (megatools' error follows)
             state.failed += 1
-            answer = _ANSWER.search(note.get("why") or "")
+            why = note.get("why") or ""
+            answer = _ANSWER.search(why)
             if answer and answer[1] in _GONE:
                 self.note_gone(state, ctx, note["failed"], _GONE[answer[1]])
+            elif why == OVER_QUOTA:  # (its site's, not the file's: not a try of its)
+                self.note_failed(state, ctx, note["failed"], why, tried=False)
             else:  # this time: tried again
-                self.note_failed(state, ctx, note["failed"], _explained(note.get("why") or ""))
+                self.note_failed(state, ctx, note["failed"], _explained(why))
             state.update(downloading=[], file_bytes=None, file_size=None)
             state.notes |= {"had": 0, "got": -1}
             self._how_far(state)
