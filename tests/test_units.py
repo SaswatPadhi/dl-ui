@@ -2566,6 +2566,13 @@ def test_megatools_reads_its_output():
     assert link_kind("https://mega.nz/") is None and link_kind("https://mega.nz.evil.com/x") is None
 
 
+def test_no_referer_carries_whats_after_a_links_hash(tmp_path):
+    """A browser never sends what's after a page's "#" (MEGA's key, say), nor does dl-ui."""
+    argv = fetch_args(ctx(tmp_path, url="https://mega.nz/folder/AbCdEfGh#SeCrEtKeY"))
+    assert argv[argv.index("--referer") + 1] == "https://mega.nz/folder/AbCdEfGh"
+    assert not any("SeCrEtKeY" in str(arg) for arg in argv)
+
+
 def test_megatools_parsing(tmp_path):
     c = ctx(tmp_path, url=MEGA_FOLDER)
     c.selection = [Item("aaaaaaaa", "a.bin", size=3 << 20), Item("bbbbbbbb", "sub/b.txt", size=3)]

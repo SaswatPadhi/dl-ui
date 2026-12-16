@@ -525,7 +525,8 @@ def fetch_args(ctx: RunContext) -> list[str]:
     would: through the job's proxy, with its cookies."""
     argv = [find_binary("curl"), "-q", "-sS", "--globoff", "--location", "--max-time", "30"]
     argv += ["--proto", "=http,https", "--proto-redir", "=http,https"]
-    argv += ["--user-agent", ctx.user_agent or BROWSER_AGENT, "--referer", ctx.url]
+    # (its page's address, as a browser sends it: never what's after its "#", such as a key)
+    argv += ["--user-agent", ctx.user_agent or BROWSER_AGENT, "--referer", ctx.url.split("#")[0]]
     argv += curl_proxy_args(ctx.proxy and ctx.proxy.url)
     if ctx.cookies:
         argv += ["--cookie", str(ctx.cookies)]
