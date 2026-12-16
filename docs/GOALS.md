@@ -332,7 +332,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] The log says what each listing and lookup found (`[dl-ui] 615 files listed`); a card's copy icon before its title
 - [x] Sort, a menu: by status, or by when jobs were added or finished, each either way; a finished card's time says *Finished:*, first while its files that failed wait (*Finished: 4:48 PM (Retrying: 4:53 PM)*)
 - [x] The navbar's buttons never look left on once their windows close: only the eye looks on, while hidden jobs are shown
-- [x] MEGA's pictures and clips before its files are downloaded: MEGA's own previews (else thumbnails), decrypted; clips from the parts FFmpeg seeks to, a MiB at a time, decrypted (megatools does neither: dl-ui asks MEGA's API itself)
+- [x] MEGA's pictures and clips before its files are downloaded: MEGA's own previews (else thumbnails), decrypted; clips from the parts FFmpeg seeks to, a piece at a time (a MiB, then twice the last, up to 16), decrypted (megatools does neither: dl-ui asks MEGA's API itself)
 - [x] Settings' *Previews*: how many files of each sort are prefetched, pictures and clips at once (each download's, prefetched or browsed), clips prefetched or not (MEGA's off by default), each video's clips (how many, how long, and where: a track of draggable clips) and a random sleep before each request to a site
 
 ## Ideas
