@@ -32,6 +32,18 @@ let ready = 0; // how many of them are drawn: the others come a part at a time (
 let drawing = 0; // the drawing under way (its number): a new one stops the last one's parts
 // Files drawn at once: a gallery's thousands at once kept the page from answering for seconds
 const PART = 300;
+// Files in folders: a tool that names its files by their paths from the folder they all share
+// (MEGA's folders, a host's, a manga's chapters) has them drawn under a heading for each folder,
+// with a box for all of its files, their count and size; a heading folds its files away. Those at
+// the top come first, then each folder's, from its first file in the order chosen (as listed, the
+// biggest, the newest); within a folder, they're in that order.
+let grouped = false; // (drawn under headings)
+let members = new Map(); // folder -> its files' numbers
+const folded = new Set(); // folders folded away (the job's)
+let heads = null; // folder -> its heading, found once for all until they're drawn anew
+let lastFolder = null; // the folder of the last file drawn (drawPart)
+const folderOf = (it) => it.name.slice(0, Math.max(0, it.name.lastIndexOf("/")));
+const baseOf = (it) => it.name.slice(it.name.lastIndexOf("/") + 1);
 let view = storage.get("dlui.files.view", "list").replace("big", "grid"); // ("big": 1.5's first builds)
 let cols = storage.get("dlui.files.cols", matchMedia("(max-width: 575.98px)").matches ? 2 : 4); // pictures per row
 let order = storage.get("dlui.files.order", "listed"); // e.g. "name", or "-size": largest first
@@ -91,6 +103,7 @@ export async function openFiles(id) {
   if (!target) return;
   jobId = id;
   one = Boolean(state.tools.find((t) => t.id === target.tool)?.one_file);
+  folded.clear();
   for (const el of [$("#files-filter"), $("#files-shown"), ...modalEl.querySelectorAll("[data-select]")]) el.disabled = one;
   items = [];
   asListed = false;
@@ -177,8 +190,9 @@ async function load(listing = job()?.listing, check = false) {
   asListed ||= finding;
   more(listing);
   if (!listed) return update(); // sizes found, files downloaded: in place, keeping what is chosen
-  if (!again || drawn !== "listed") return render();
-  append(added);
+  if (!again || drawn !== "listed" || (!grouped && byFolder() && added.some((it) => it.name.includes("/")))) return render();
+  if (grouped) insert(added);
+  else append(added);
   update();
 }
 
@@ -187,6 +201,40 @@ function append(added) {
   const idle = ready === placed.length; // (no parts left to draw: these are next)
   placed.push(...added.map((it) => it.idx));
   if (idle) drawPart(drawing);
+}
+
+/** In folders, the files found meanwhile: each after the last of its folder's (one at the top,
+ * the first of those, before every folder), or at the end under its new folder's heading; those
+ * drawn stay put. */
+function insert(added) {
+  const idle = ready === placed.length;
+  const drawnBefore = tileMap(), made = new Map(); // (those drawn before these, and these)
+  for (const it of added) {
+    const folder = folderOf(it);
+    const mates = members.get(folder);
+    const at = mates ? placed.indexOf(mates.at(-1)) + 1 : folder ? placed.length : 0;
+    placed.splice(at, 0, it.idx);
+    if (mates) mates.push(it.idx);
+    else members.set(folder, [it.idx]);
+    if (at > ready || (at === ready && !idle)) continue; // (to be drawn in its part)
+    const html = draw(it);
+    shown.set(it.idx, html);
+    if (mates) {
+      const after = made.get(mates.at(-2)) ?? drawnBefore.get(mates.at(-2));
+      after.insertAdjacentHTML("afterend", html);
+      made.set(it.idx, after.nextElementSibling);
+    } else if (!folder) {
+      list.insertAdjacentHTML("afterbegin", html);
+      made.set(it.idx, list.firstElementChild);
+    } else {
+      list.insertAdjacentHTML("beforeend", folderHead(folder) + html);
+      made.set(it.idx, list.lastElementChild);
+      lastFolder = folder;
+    }
+    ready += 1;
+  }
+  tiles = heads = null;
+  filter(added.map((it) => it.idx));
 }
 
 /** Draw the next ``count`` files placed (as ordered, or found since) at the list's end, then the
@@ -199,9 +247,12 @@ function drawPart(mine, count = PART, later = false) {
   list.insertAdjacentHTML("beforeend", part.map((idx) => {
     const html = draw(items[idx]);
     shown.set(idx, html);
-    return html;
+    const folder = grouped ? folderOf(items[idx]) : "";
+    const head = folder && folder !== lastFolder ? folderHead(folder) : "";
+    lastFolder = folder;
+    return head + html;
   }).join(""));
-  tiles = null;
+  tiles = heads = null;
   if (later) filter(part);
   if (ready < placed.length) setTimeout(() => drawPart(mine, PART, true));
 }
@@ -224,9 +275,17 @@ function render() {
   // known), so that it stays there
   const height = parseFloat(list.style.getPropertyValue("--file-h"));
   const rows = height ? Math.ceil((body.scrollTop + body.clientHeight) / height) : 0;
+  grouped = byFolder() && items.some((it) => it.name.includes("/"));
+  members = new Map();
+  for (const it of grouped ? items : []) {
+    const folder = folderOf(it);
+    if (!members.has(folder)) members.set(folder, []);
+    members.get(folder).push(it.idx);
+  }
   placed = sorted().map((it) => it.idx);
   shown = new Map();
   ready = 0;
+  lastFolder = null;
   list.replaceChildren();
   drawPart(++drawing, Math.max(PART, rows * (view === "list" ? 1 : cols)));
   showOrder();
@@ -335,7 +394,8 @@ function measure() {
   const as = `${view} ${cols}`;
   if (measured === as) return;
   const box = body.getBoundingClientRect();
-  const el = document.elementFromPoint(box.left + 24, box.top + 24)?.closest("#files-list [data-idx]");
+  const head = grouped ? list.querySelector(".folder-head")?.offsetHeight || 0 : 0; // (one, at the top)
+  const el = document.elementFromPoint(box.left + 24, box.top + head + 24)?.closest("#files-list [data-idx]");
   const height = el?.getBoundingClientRect().height;
   if (!height) return; // (none there: a gap, say; next time)
   measured = as;
@@ -655,13 +715,82 @@ list.addEventListener("click", (ev) => {
 function sorted() {
   const key = drawn.replace("-", "");
   const dir = drawn.startsWith("-") ? -1 : 1;
-  if (key === "listed") return dir > 0 ? items : [...items].reverse();
-  return [...items].sort((a, b) => {
+  const all = key === "listed" ? (dir > 0 ? items : [...items].reverse()) : [...items].sort((a, b) => {
     const x = a[key], y = b[key];
     if (x == null || y == null) return (x == null) - (y == null) || a.idx - b.idx; // unknown last
     const diff = key === "name" ? byName(x, y) : (x > y) - (x < y);
     return dir * diff || a.idx - b.idx;
   });
+  if (!grouped) return all;
+  const by = new Map([["", []]]); // (those at the top first, then each folder's from its first file)
+  for (const it of all) {
+    const folder = folderOf(it);
+    if (!by.has(folder)) by.set(folder, []);
+    by.get(folder).push(it);
+  }
+  return [...by.values()].flat();
+}
+
+/** Whether the job's tool names its files by their folders. */
+function byFolder() {
+  return Boolean(state.tools.find((t) => t.id === job()?.tool)?.folders);
+}
+
+/** A folder's heading: what folds it away, its box (for all of its files), its path, and its
+ * files' count and size (showHeads fills those in). */
+function folderHead(folder) {
+  return `<div class="folder-head" data-folder="${esc(folder)}">
+    <button type="button" class="btn btn-sm fold"><i class="bi bi-chevron-down"></i></button>
+    <input class="form-check-input" type="checkbox" aria-label="All of ${esc(folder)}">
+    <span class="folder-name text-truncate" title="${esc(folder)}">${esc(folder.split("/").join(" / "))}</span>
+    <span class="folder-meta text-body-secondary text-nowrap"></span>
+  </div>`;
+}
+
+/** Each folder's heading, by its folder. */
+function headMap() {
+  heads ??= new Map([...list.querySelectorAll(".folder-head")].map((el) => [el.dataset.folder, el]));
+  return heads;
+}
+
+/** The headings of the folders of the files numbered ``only`` (else all): each one's box (its
+ * files shown that can be chosen: all chosen, some, or none), how many files it has (and how many
+ * of them are chosen, if not all or none) and how big they are; hidden while all of its files are. */
+function showHeads(only, query = nameQuery()) {
+  if (!grouped) return;
+  const which = only ? new Set([...only].map((idx) => folderOf(items[idx]))) : null;
+  for (const [folder, el] of headMap()) {
+    if (which && !which.has(folder)) continue;
+    let files = 0, on = 0, size = 0, sizeOn = 0, shown = 0, open = 0, openOn = 0;
+    for (const idx of members.get(folder) || []) {
+      const it = items[idx];
+      const now = busy(it), picked = chosen.has(idx) || now;
+      files += 1;
+      on += picked;
+      size += it.size || 0;
+      if (picked) sizeOn += it.size || 0;
+      if (hides(it, query)[1]) continue;
+      shown += 1;
+      if (!(one || it.done || now || it.gone)) {
+        open += 1;
+        openOn += picked;
+      }
+    }
+    el.classList.toggle("d-none", !shown);
+    const box = el.querySelector("input");
+    box.checked = open ? openOn === open : on === files;
+    box.indeterminate = openOn > 0 && openOn < open;
+    box.disabled = !open;
+    // (of those chosen, if not all of them or none)
+    const some = on && on < files;
+    const count = some ? `${on.toLocaleString()} of ${files.toLocaleString()}` : files.toLocaleString();
+    const big = some ? sizeOn : size;
+    el.querySelector(".folder-meta").textContent = [count, big ? bytes(big) : ""].filter(Boolean).join(" · ");
+    const fold = el.querySelector(".fold");
+    fold.setAttribute("aria-expanded", !folded.has(folder));
+    fold.title = folded.has(folder) ? "Unfold" : "Fold";
+    fold.setAttribute("aria-label", `${fold.title} ${folder}`);
+  }
 }
 
 /** How far the running job is with a file: 0 to 1, or null if that isn't known. */
@@ -723,14 +852,14 @@ function draw(it) {
         ? `<img ${loaded.has(src) ? "src" : "data-src"}="${src}" alt="">`
         : `<i class="bi ${it.duration || it.preview ? "bi-film" : "bi-file-earmark"}"></i>`}${dots}</span>
       ${box()}${now ? ring(it) : next}
-      <span class="name text-truncate">${esc(it.name)}</span>
+      <span class="name text-truncate">${esc(grouped ? baseOf(it) : it.name)}</span>
       <span class="meta text-body-secondary text-truncate">${meta(it)}</span>
     </label>`;
   }
   return `<label class="list-group-item d-flex gap-2 align-items-start file-row${cls}" data-idx="${it.idx}"${play}>
       ${box("mt-1 flex-shrink-0")}
       <span class="min-w-0 flex-grow-1">
-        <span class="name-clamp" title="${esc(it.name)}">${esc(it.name)}</span>
+        <span class="name-clamp" title="${esc(it.name)}">${esc(grouped ? baseOf(it) : it.name)}</span>
         <span class="d-block meta text-body-secondary">${meta(it)}</span>
       </span>${now ? ring(it) : next}
     </label>`;
@@ -802,9 +931,11 @@ function filter(only) {
     if (!el) continue; // (still to be drawn: shown or not as it is)
     const it = items[idx];
     const [other, hidden] = hides(it, query);
-    el.classList.toggle("d-none", hidden);
-    el.classList.toggle("awaiting", !other && hidden && !!it.thumb); // its picture's fetched all the same
+    const away = grouped && folded.has(folderOf(it)); // (its folder folded away)
+    el.classList.toggle("d-none", hidden || away);
+    el.classList.toggle("awaiting", !other && !away && hidden && !!it.thumb); // its picture's fetched all the same
   }
+  showHeads(only, query);
   const visible = items.reduce((n, it) => n + !hides(it, query)[1], 0); // (drawn or still to be)
   waiting = null; // (those shown, or awaiting their pictures, may have changed)
   $("#files-none").classList.toggle("d-none", !items.length || visible > 0);
@@ -883,7 +1014,37 @@ async function downloadNow(idx) {
   }
 }
 
+/** A folder's box, ticked or not: its files shown that can be chosen, all chosen, or none. */
+function chooseFolder(ev) {
+  const head = ev.target.closest(".folder-head");
+  if (!head) return false;
+  const files = members.get(head.dataset.folder) || [];
+  const on = ev.target.checked, query = nameQuery();
+  for (const idx of files) {
+    const it = items[idx];
+    if (one || it.done || busy(it) || it.gone || hides(it, query)[1]) continue;
+    if (on) chosen.add(idx);
+    else chosen.delete(idx);
+    const box = tileMap().get(idx)?.querySelector("input");
+    if (box) box.checked = on;
+  }
+  dirty = true;
+  summarize();
+  filter(files); // (chosen files hidden, say)
+  return true;
+}
+
+// A folder's heading, tapped (but on its box): its files fold away, or come back.
+list.addEventListener("click", (ev) => {
+  const head = ev.target.closest(".folder-head");
+  if (!head || ev.target.closest("input")) return;
+  const folder = head.dataset.folder;
+  if (!folded.delete(folder)) folded.add(folder);
+  filter(members.get(folder) || []);
+});
+
 list.addEventListener("change", (ev) => {
+  if (chooseFolder(ev)) return;
   const idx = Number(ev.target.closest("[data-idx]").dataset.idx);
   if (ev.target.checked) chosen.add(idx);
   else chosen.delete(idx);

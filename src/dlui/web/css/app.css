@@ -344,6 +344,19 @@ dialog.viewer::backdrop { background: #000; }
 @media (max-width: 359.98px) { /* the narrowest phones: the filter on a row of its own, each row filled, smaller labels */
   .files-filter { flex-basis: 100%; } .files-filter ~ .btn-group { flex-grow: 1; } #files-sort .btn { font-size: .75rem; line-height: 1.75; } }
 .file-row { padding: .4rem .75rem; }
+/* A folder's heading (files.js): above its files, staying in view while they scroll; in the grid,
+   a row of its own. Tapped, its files fold away (its chevron turned). */
+.folder-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: .5rem; min-width: 0;
+  padding: .3rem .75rem .3rem .25rem; font-weight: 500; cursor: pointer;
+  background: var(--bs-tertiary-bg); border-bottom: var(--bs-border-width) solid var(--bs-border-color); }
+.folder-head .fold { padding: 0 .25rem; color: var(--bs-secondary-color); border: 0; }
+.folder-head .fold i { display: inline-block; transition: transform .15s; }
+.folder-head .fold[aria-expanded="false"] i { transform: rotate(-90deg); }
+.folder-head .form-check-input { flex-shrink: 0; margin: 0; }
+.folder-head .folder-name { flex: 1 1 auto; min-width: 0; }
+.folder-head .folder-meta { font-size: .75rem; font-weight: 400; }
+.files-grid > .folder-head { grid-column: 1 / -1; margin-inline: -.75rem; }
+.files-grid > .folder-head:not(:first-child) { margin-top: .25rem; }
 /* Thousands of files: those out of view aren't laid out or painted, standing in at a file's height
    (--file-h: measured once shown) until they're drawn, then at their own. */
 .file-row, .file-tile { content-visibility: auto; contain-intrinsic-height: auto var(--file-h, 3.5rem); }

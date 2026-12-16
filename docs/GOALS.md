@@ -341,6 +341,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] Every request of a MEGA job sends one User-Agent, its browser's, else megatools' own: megatools' too, patched to take one from its config file (it had none to choose: Firefox 137's, built in)
 - [x] MEGA's collections (shared albums), which megatools can't read: dl-ui lists them through MEGA's API, and megatools downloads their files, each named to it with its key (dl-ui's second change to it), as the owner proposed; every MEGA link goes to megatools, never yt-dlp (which has a name for MEGA but no way to its files), and one it can't take is refused as it's added
 - [x] megatools' build and dl-ui's changes to it in `scripts/megatools/`, not `docker/`: dl-ui runs without the image too
+- [x] A folder's files in the file picker under a heading for each folder (MEGA's, and gallery-dl's: a host's folders, a manga's chapters), as the owner chose: its path, a box for all of its files, how many of them are chosen and how big they are; tapped, its files fold away. A file is named by its own name under it
 
 ## Ideas
 
