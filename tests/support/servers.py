@@ -40,7 +40,10 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import uvicorn
 from PIL import Image
 
-from tests.support import listings
+try:
+    from tests.support import listings
+except ImportError:  # (copied alone, as the image's smoke test does for its proxy: no listings)
+    listings = None
 
 FAKE_HOST = "media.test"
 TEST_IP = "203.0.113.7"  # TEST-NET-3, reserved for documentation
