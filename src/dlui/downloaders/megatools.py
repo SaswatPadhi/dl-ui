@@ -1,10 +1,13 @@
 """megatools: files and folders shared on MEGA (they come encrypted; megatools decrypts them
-as it downloads, and checks them)."""
+as it downloads, and checks them). What megatools doesn't do, dl-ui asks MEGA's API itself
+(``dlui.mega``): its files' keys and the pictures MEGA keeps of them, and their parts, for
+clips, before they're downloaded."""
 
 from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import shlex
@@ -13,20 +16,24 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from dlui import safefs
+from dlui import mega, safefs
 from dlui.downloaders.base import (
     Downloader,
     Folders,
     Item,
     JobState,
+    Media,
     RunContext,
     find_binary,
     size_in,
 )
 from dlui.downloaders.megatools_run import link_kind, parse_list, size_of
+from dlui.errors import UserError
 from dlui.options import OptionSpec
 from dlui.rates import kept_rate
 from dlui.sandbox import Secret
+
+log = logging.getLogger(__name__)
 
 # Runs megatools for dl-ui (see there), with the standard library only: isolated (-I).
 _RUN = Path(__file__).with_name("megatools_run.py")
@@ -168,7 +175,9 @@ class Megatools(Downloader):
                 continue
             if isinstance(info, dict) and info.get("key") and info.get("path"):
                 files.append(info)
-        return await asyncio.to_thread(_items, files, ctx.download_dir / FOLDER)
+        items = await asyncio.to_thread(_items, files, ctx.download_dir / FOLDER)
+        await _known(url, ctx, run, items)
+        return items
 
     async def find_title(
         self,
@@ -224,9 +233,42 @@ class Megatools(Downloader):
         part = ctx.download_dir / FOLDER / os.path.dirname(path) / f".megatmp.{item.key}"
         return str(part) if part.is_file() else None
 
+    def own_picture(self, item: Item) -> bool:
+        """MEGA's picture of it (encrypted), if it keeps one and its key is known."""
+        return bool(item.thumb and item.thumb.startswith(mega.PICTURE) and _key(item))
+
+    async def fetch_picture(self, item: Item, ctx: RunContext) -> bytes | None:
+        link, key = mega.link(ctx.url), _key(item)
+        if not (link and key and item.thumb and item.thumb.startswith(mega.PICTURE)):
+            return None
+        try:
+            return await mega.fetch_picture(ctx, link, key, item.thumb.removeprefix(mega.PICTURE))
+        except (mega.Gone, ValueError):  # (no longer on MEGA, or not a picture of it)
+            return None
+
     def previews(self, item: Item) -> bool:
-        """Of a video, once it's downloaded (cut from the file: MEGA's are encrypted)."""
-        return item.done and os.path.splitext(item.name)[1][1:].lower() in _VIDEOS
+        """Of a video: cut from the file once it's downloaded, else from its parts, decrypted
+        as MEGA sends them (its key known)."""
+        video = os.path.splitext(item.name)[1][1:].lower() in _VIDEOS
+        return video and (item.done or _key(item) is not None)
+
+    async def preview_source(
+        self,
+        item: Item,
+        options: dict[str, Any],
+        ctx: RunContext,
+        run: Callable[[list[str]], Awaitable[str]],
+    ) -> Media | None:
+        """Where MEGA has the video, for a while: its parts come encrypted, and are decrypted
+        as they come (its key known)."""
+        link, key = mega.link(ctx.url), _key(item)
+        if not (link and key and self.previews(item)):
+            return None
+        try:
+            reply = mega.answer(await run(mega.argv(ctx, link, mega.download(link, item.key))))
+        except mega.Gone:
+            return None  # (no clips, for good)
+        return mega.media(reply, key)
 
     def parse_line(
         self, line: str, stream: str, state: JobState, ctx: RunContext
@@ -350,6 +392,36 @@ class Megatools(Downloader):
         speed = stats.get("speed")
         if files == 1 and size and got is not None and speed:  # (a listed job's: the queue's)
             state.update(eta=round(max(size - got, 0) / speed))
+
+
+async def _known(
+    url: str, ctx: RunContext, run: Callable[..., Awaitable[str]], items: list[Item]
+) -> None:
+    """Each listed file's key, and the biggest picture MEGA keeps of it, as MEGA's API has them
+    (megatools tells of neither): for pictures and clips before it's downloaded. Without them
+    (MEGA didn't answer just now), a file has neither until it's downloaded, or listed again."""
+    if not items or not (link := mega.link(url)):
+        return
+    command = mega.argv(ctx, link, mega.listing(link), mega.LISTING_TIMEOUT)
+    try:
+        nodes = mega.nodes(link, mega.answer(await run(command)))
+    except (UserError, OSError) as exc:
+        log.warning("no pictures of %s's files for now: %s", link.handle, exc)
+        return
+    for item in items:
+        if node := nodes.get(item.key):
+            item.data = {**(item.data or {}), "key": mega.b64encode(node.key)}
+            handle = mega.picture(node.pictures)
+            item.thumb = f"{mega.PICTURE}{handle}" if handle else None
+
+
+def _key(item: Item) -> bytes | None:
+    """A listed file's key, as MEGA's API had it."""
+    try:
+        key = mega.b64decode((item.data or {}).get("key") or "")
+    except ValueError:
+        return None
+    return key if len(key) == 32 else None
 
 
 def _items(files: list[dict[str, Any]], folder: Path) -> list[Item]:

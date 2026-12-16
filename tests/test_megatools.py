@@ -4,6 +4,8 @@ from its source: ``docker/megatools.sh``, as CI does)."""
 
 from __future__ import annotations
 
+import io
+import json
 import os
 import shutil
 import time
@@ -13,10 +15,12 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
+from dlui import previews
 from tests.conftest import wait_job, wait_listed
 from tests.support.mega import EBLOCKED, ENOENT, MegaServer
-from tests.support.servers import FAKE_HOST, HttpProxy, Socks5Proxy
+from tests.support.servers import FAKE_HOST, HttpProxy, Socks5Proxy, picture, video
 
 pytestmark = [
     pytest.mark.integration,
@@ -58,6 +62,22 @@ def eventually(check: Callable[[], Any], timeout: float = 30) -> Any:
         assert time.monotonic() < deadline, "timed out"
         time.sleep(0.05)
     return result
+
+
+def parts(mega: MegaServer) -> list[tuple[str, tuple[int, int]]]:
+    """The parts of files asked for by GET (dl-ui's, for clips): of which file (handle), from
+    which byte to which."""
+    found = []
+    for path in mega.gets:
+        start, _, end = path.rsplit("/", 1)[1].partition("-")
+        found.append((mega.downloads[path.split("/")[2]].handle, (int(start), int(end))))
+    return found
+
+
+def api_commands(mega: MegaServer) -> list[dict]:
+    """What was asked of MEGA's API, in order."""
+    asked = [json.loads(body) for path, _, body in mega.requests if path == "/cs"]
+    return [command for commands in asked for command in commands]
 
 
 def fetched(mega: MegaServer) -> list[tuple[str, int]]:
@@ -244,13 +264,73 @@ def test_through_a_profile(client, mega, monkeypatch, kind):
         res = client.post("/api/proxies", json={"name": "Auth", "url": url})
         profile = res.json()["id"]
         share = mega.share_folder("Far", {"a.txt": b"far away"})
+        mega.add_picture(share.node("a.txt"), 0, picture("red", (120, 120)))
         job = queue(client, share.link, proxy=profile, paused=True)
         assert wait_listed(client, job["id"])["listing"]["state"] == "ready", log(client, job)
+        [item] = items(client, job)  # MEGA's picture of it, through the profile too
+        assert client.get(f"/api/jobs/{job['id']}/items/{item['idx']}/thumb").status_code == 200
         client.post(f"/api/jobs/{job['id']}/resume")
         assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
         hosts = {host for _, host, _ in proxy.connections}
         assert hosts == {FAKE_HOST} and set(proxy.logins) == {"alice"}
         assert "s3cret" not in log(client, job)
+
+
+def test_pictures_and_clips_before_its_files_are_downloaded(client, settings, mega, monkeypatch):
+    """MEGA's own pictures of a folder's files (its preview, else its thumbnail; none of one it
+    keeps none of), and clips of its videos, before they're downloaded: fetched and decrypted by
+    dl-ui (megatools has no way to), the first ones ahead of time, as any site's; a video's parts
+    as FFmpeg seeks to them, a piece at a time."""
+    monkeypatch.setattr(previews, "_PIECE", 16 * 1024)  # (a few pieces of the film:
+    monkeypatch.setattr(previews, "_PIECES", 64 * 1024)  # 16, 32, then 64 KiB)
+    film = video(20)
+    share = mega.share_folder("Album", {"red.jpg": b"jpeg", "film.mp4": film, "plain.jpg": b"x"})
+    red = share.node("red.jpg")
+    mega.add_picture(red, 0, picture("blue", (120, 120)))
+    mega.add_picture(red, 1, picture("red"))  # its preview: the bigger one, fetched
+    mega.add_picture(share.node("film.mp4"), 0, picture("lime", (120, 120)))  # (one alone)
+    job = queue(client, share.link, paused=True)
+    wait_listed(client, job["id"])
+    files = {item["name"]: item for item in items(client, job)}
+    assert [bool(files[name]["thumb"]) for name in ("red.jpg", "film.mp4", "plain.jpg")] == [
+        True,
+        True,
+        False,
+    ]
+    assert [bool(files[name]["preview"]) for name in files] == [n == "film.mp4" for n in files]
+    eventually(lambda: {i["name"]: i for i in items(client, job)}["film.mp4"]["clips"] == [0])
+    base = f"/api/jobs/{job['id']}/items"
+
+    def pixel(name: str) -> tuple[int, ...]:
+        res = client.get(f"{base}/{files[name]['idx']}/thumb")
+        assert res.status_code == 200 and res.headers["content-type"] == "image/webp", res.text
+        with Image.open(io.BytesIO(res.content)) as image:
+            return image.convert("RGB").getpixel((5, 5))
+
+    assert pixel("red.jpg")[0] > 200 and pixel("film.mp4")[1] > 200  # red, and lime
+    assert client.get(f"{base}/{files['plain.jpg']['idx']}/thumb").status_code == 404
+    clips = [client.get(f"{base}/{files['film.mp4']['idx']}/preview/{n}") for n in range(5)]
+    assert [res.headers["content-type"] for res in clips] == ["video/mp4"] * 5
+    assert len({res.content for res in clips}) == 5  # from five places across it
+    spans = [span for handle, span in parts(mega) if handle == share.node("film.mp4").handle]
+    assert all(end - start < 64 * 1024 for start, end in spans), spans  # (pieces)
+    assert {end - start + 1 for start, end in spans} >= {16 * 1024, 32 * 1024, 64 * 1024}
+    assert any(start % (16 * 1024) for start, _ in spans), spans  # (where FFmpeg seeks)
+    asked = [command.get("a") for command in api_commands(mega)]
+    assert asked.count("ufa") == 2 and asked.count("g") == 1, asked  # (a source: kept a while)
+    assert not (settings.download_dir / "mega").exists() or not any(
+        path.is_file() for path in (settings.download_dir / "mega").rglob("*")
+    )
+
+
+def test_a_file_links_picture(client, mega):
+    link, node = mega.share_file("photo.jpg", b"jpeg")
+    mega.add_picture(node, 1, picture("red"))
+    job = queue(client, link, paused=True)
+    wait_listed(client, job["id"])
+    [item] = items(client, job)
+    res = client.get(f"/api/jobs/{job['id']}/items/{item['idx']}/thumb")
+    assert res.status_code == 200 and res.headers["content-type"] == "image/webp", res.text
 
 
 def test_direct_ignores_proxy_environment(client, mega, monkeypatch):

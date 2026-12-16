@@ -97,15 +97,24 @@ def link_kind(url: str) -> tuple[str, str] | None:
     return parsed[:2] if parsed else None
 
 
+def link_key(url: str) -> tuple[str, str, str] | None:
+    """A link megatools takes: whether it's to a "file" or a "folder", its handle, and its key
+    (after the "#", as written: base64)."""
+    parsed = _parse(url)
+    return (parsed[0], parsed[1], parsed[3]) if parsed else None
+
+
 def link_id(url: str) -> str | None:
     """What a link megatools takes is of, however it's written (its host, form, escapes or
     key): "file <handle>", "folder <handle>", or one file or folder of a folder, "folder
     <handle> <its handle>"."""
     parsed = _parse(url)
-    return " ".join(part for part in parsed if part) if parsed else None
+    return " ".join(part for part in parsed[:3] if part) if parsed else None
 
 
-def _parse(url: str) -> tuple[str, str, str | None] | None:
+def _parse(url: str) -> tuple[str, str, str | None, str] | None:
+    """A link's kind, handle, the handle of the one file or folder of a folder it names (if
+    any) and its key."""
     url = unquote(url)
     if _CRAWLER in url:
         base, _, fragment = url.partition(_CRAWLER)
@@ -118,7 +127,8 @@ def _parse(url: str) -> tuple[str, str, str | None] | None:
     for kind, patterns in (("file", _FILES), ("folder", _FOLDERS)):
         for pattern in patterns:
             if match := pattern.match(url):
-                return kind, match[1], match[3] if kind == "folder" and pattern.groups > 2 else None
+                named = match[3] if kind == "folder" and pattern.groups > 2 else None
+                return kind, match[1], named, match[2]
     return None
 
 

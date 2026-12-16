@@ -9,6 +9,7 @@ import os
 import re
 import shlex
 import socket
+import struct
 import subprocess
 import sys
 import zipfile
@@ -21,7 +22,7 @@ from typing import Any
 import pytest
 from PIL import Image
 
-from dlui import previews, queue, sandbox, thumbs
+from dlui import mega, previews, queue, sandbox, thumbs
 from dlui.agents import user_agent
 from dlui.config import Settings
 from dlui.db import Database
@@ -2571,6 +2572,59 @@ def test_no_referer_carries_whats_after_a_links_hash(tmp_path):
     argv = fetch_args(ctx(tmp_path, url="https://mega.nz/folder/AbCdEfGh#SeCrEtKeY"))
     assert argv[argv.index("--referer") + 1] == "https://mega.nz/folder/AbCdEfGh"
     assert not any("SeCrEtKeY" in str(arg) for arg in argv)
+
+
+def test_mega_links_answers_and_pictures(tmp_path):
+    """MEGA's links' keys, its API's commands (which never send the link's key) and answers,
+    the pictures it keeps of a file and one in its reply (each: its handle, its length, it,
+    encrypted with its file's key)."""
+    from Cryptodome.Cipher import AES
+
+    key, folder = os.urandom(32), os.urandom(16)
+    assert mega.link(f"https://mega.nz/file/AbCdEfGh#{mega.b64encode(key)}") == mega.Link(
+        "file", "AbCdEfGh", key
+    )
+    shared = f"https://mega.nz/folder/AbCdEfGh#{mega.b64encode(folder)}/file/IjKlMnOp"
+    assert mega.link(shared) == mega.Link("folder", "AbCdEfGh", folder)
+    command = mega.argv(
+        ctx(tmp_path, url=shared), mega.link(shared), mega.listing(mega.link(shared))
+    )
+    assert command[-1].endswith("&n=AbCdEfGh") and json.loads(flag(command, "--data-binary")) == [
+        {"a": "f", "c": 1, "r": 1, "ca": 1}
+    ]
+    assert not any(mega.b64encode(folder) in str(arg) for arg in command)
+    assert mega.link("https://mega.nz/file/AbCdEfGh#tooshort") is None
+    assert mega.link("https://example.com/file/AbCdEfGh") is None
+    assert mega.answer('[{"p": "https://x"}]') == {"p": "https://x"}
+    with pytest.raises(mega.Gone):
+        mega.answer("[-9]")
+    with pytest.raises(OSError, match="-3"):
+        mega.answer("-3")  # (try again later)
+    with pytest.raises(OSError):
+        mega.answer("<html>")
+    assert mega.picture("924:0*AAAAAAAAAAA/924:1*BBBBBBBBBBB") == "1*BBBBBBBBBBB"
+    assert mega.picture("924:0*AAAAAAAAAAA/9:8*CCCCCCCCCCC") == "0*AAAAAAAAAAA"
+    assert mega.picture("9:8*CCCCCCCCCCC") is None and mega.picture("") is None
+    aes = mega.file_key(key)[0]
+    data = AES.new(aes, AES.MODE_CBC, iv=bytes(16)).encrypt(b"JPEG".ljust(32, b"\0"))
+    reply = b"another!" + struct.pack("<I", 16) + bytes(16)
+    reply += b"wanted!!" + struct.pack("<I", len(data)) + data
+    assert mega.picture_in(reply, b"wanted!!", aes) == b"JPEG".ljust(32, b"\0")
+    assert mega.picture_in(reply[:-1], b"wanted!!", aes) is None  # (cut short)
+    assert mega.picture_in(reply, b"neither!", aes) is None
+
+
+def test_a_part_of_a_megas_file_decrypted_from_anywhere():
+    """MEGA's files are AES-CTR'd: a part from any byte decrypts, fetched from its block."""
+    from Cryptodome.Cipher import AES
+
+    key, nonce, data = os.urandom(16), os.urandom(8), os.urandom(1000)
+    encrypted = AES.new(key, AES.MODE_CTR, nonce=nonce, initial_value=0).encrypt(data)
+    for start in (0, 5, 16, 333, 999):
+        plain = previews._Decrypted((key, nonce), start)
+        assert plain.first == start - start % 16
+        pieces = [encrypted[at : at + 7] for at in range(plain.first, len(encrypted), 7)]
+        assert b"".join(plain(piece) for piece in pieces) == data[start:]
 
 
 def test_megatools_parsing(tmp_path):

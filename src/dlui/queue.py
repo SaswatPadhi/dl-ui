@@ -954,6 +954,9 @@ class JobManager:
                 return path
         if not item.thumb:
             return None
+        if tool and tool.own_picture(item):  # (MEGA's: encrypted)
+            get = functools.partial(tool.fetch_picture, item, ctx)
+            return await thumbnail(item.thumb, ctx, folder, slots, item.name, get=get)
         if not (tool and not item.done and tool.whole(item)):
             return await thumbnail(item.thumb, ctx, folder, slots, item.name)
         # The picture is the file itself: fetching it is downloading it, so it's kept as the

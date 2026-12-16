@@ -2,7 +2,9 @@
 
 It answers what megatools asks of MEGA's API for public links (``a:g`` for a file and a
 folder's files, ``a:f`` for a folder's tree), with files and names encrypted as MEGA has
-them, and serves the files' data, encrypted, part by part, as MEGA's storage servers do.
+them, and serves the files' data, encrypted, part by part, as MEGA's storage servers do. And
+what dl-ui asks it: the pictures MEGA keeps of a file (``a:ufa``, then the picture: its
+handle, its length and it, encrypted with the file's key), and the parts of a file (GET).
 Its links are MEGA's: ``https://mega.nz/file/<handle>#<key>``,
 ``https://mega.nz/folder/<handle>#<key>``.
 
@@ -86,6 +88,13 @@ class Node:
     key: bytes = b""  # 16 bytes (a folder's), or 32 (a file's: its AES key, nonce and MAC)
     stamp: int = 1_700_000_000
     gone: int = 0  # an error the API gives for it (ENOENT, EBLOCKED), if any
+    # The pictures MEGA keeps of it (0: its thumbnail, 1: its preview): their handles and data
+    pictures: dict[int, tuple[bytes, bytes]] = field(default_factory=dict)
+
+    @property
+    def fa(self) -> str:
+        """Its pictures, as the API tells of them ("<cluster>:<type>*<handle>", "/" between)."""
+        return "/".join(f"924:{kind}*{b64(h)}" for kind, (h, _) in sorted(self.pictures.items()))
 
     def __post_init__(self) -> None:
         if self.folder:
@@ -174,7 +183,28 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self._send(json.dumps(answers).encode())
         if parts.path.startswith("/dl/"):
             return self._data(parts.path)
+        if parts.path.startswith("/fa/"):  # pictures, by their handles (8 bytes each)
+            return self._pictures(body)
         self.send_error(404)
+
+    def do_GET(self) -> None:
+        parts = urlsplit(self.path)
+        self.server.mega.gets.append(parts.path)
+        if parts.path.startswith("/dl/"):
+            return self._data(parts.path)
+        self.send_error(404)
+
+    def _pictures(self, handles: bytes) -> None:
+        """Each picture asked for that's kept: its handle, its length (4 bytes, little-endian)
+        and it, AES-CBC'd with its file's key (padded with zeros, as MEGA's apps pad it)."""
+        reply = b""
+        for at in range(0, len(handles) - 7, 8):
+            if found := self.server.mega.pictures.get(handles[at : at + 8]):
+                node, data = found
+                data += b"\0" * (-len(data) % 16)
+                data = AES.new(node.aes, AES.MODE_CBC, iv=bytes(16)).encrypt(data)
+                reply += handles[at : at + 8] + struct.pack("<I", len(data)) + data
+        self._send(reply, "application/octet-stream")
 
     def _data(self, path: str) -> None:
         mega = self.server.mega
@@ -202,9 +232,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 if mega.rate:
                     time.sleep(step / mega.rate)
 
-    def _send(self, body: bytes) -> None:
+    def _send(self, body: bytes, kind: str = "application/json") -> None:
         self.send_response(200)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -226,6 +256,8 @@ class MegaServer:
         self.rate = 0
         self.drop: dict[str, int] = {}
         self.quota: set[str] = set()
+        self.pictures: dict[bytes, tuple[Node, bytes]] = {}  # each picture's file and data
+        self.gets: list[str] = []  # the parts asked for by GET (dl-ui's, for clips): their paths
 
     def __enter__(self) -> MegaServer:
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
@@ -265,7 +297,19 @@ class MegaServer:
         self.shares[share.handle] = share
         return share
 
+    def add_picture(self, node: Node, kind: int, data: bytes) -> None:
+        """MEGA's picture of ``node`` (``kind`` 0, its thumbnail, or 1, its preview)."""
+        handle = os.urandom(8)
+        node.pictures[kind] = handle, data
+        self.pictures[handle] = node, data
+
     def answer(self, command: dict[str, Any], folder: str | None, host: str) -> Any:
+        if command.get("a") == "ufa":  # where a picture is kept (any picture: here)
+            try:
+                known = base64.urlsafe_b64decode(command.get("fah", "") + "=") in self.pictures
+            except ValueError:
+                known = False
+            return {"p": f"http://{host}/fa/{b64(os.urandom(12))}"} if known else ENOENT
         if command.get("a") == "f" and folder in self.shares:
             share = self.shares[folder]
             return share.gone or {"f": [self._node(n, share) for n in share.nodes], "ok": []}
@@ -275,7 +319,8 @@ class MegaServer:
             node = self.files.get(command["p"])
             if node is None or node.gone:
                 return node.gone if node else ENOENT
-            return {**self._download(node, host), "at": attributes(node.name, node.aes)}
+            pictures = {"fa": node.fa} if node.pictures else {}
+            return {**self._download(node, host), "at": attributes(node.name, node.aes), **pictures}
         share = self.shares.get(folder or "")
         nodes = share.nodes if share else []
         node = next((n for n in nodes if n.handle == command.get("n")), None)
@@ -303,4 +348,5 @@ class MegaServer:
             "k": f"{top.handle}:{b64(key)}",
             "ts": node.stamp,
             **({} if node.folder else {"s": len(node.data)}),
+            **({"fa": node.fa} if node.pictures else {}),
         }

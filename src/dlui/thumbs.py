@@ -24,6 +24,7 @@ import os
 import secrets
 import sys
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -84,21 +85,23 @@ async def thumbnail(
     duration: float | None = None,
     whole: Path | None = None,
     rate: int | None = None,
+    get: Callable[[], Awaitable[bytes | None]] | None = None,
 ) -> Path | None:
     """The picture of ``url`` (of the file ``name``) kept in ``folder``, fetched first if need be
     (holding one of ``slots`` meanwhile), or made from ``file``, the file itself, downloaded
-    (``url``: ``file:<key>``; a video's ``duration`` says where its frame is); None if there
-    is none. A picture that's the file itself is kept at ``whole`` too, as its download, at
-    most ``rate`` bytes a second."""
+    (``url``: ``file:<key>``; a video's ``duration`` says where its frame is), or got by ``get``,
+    its tool's own way (MEGA's, decrypted; ``url`` names it); None if there is none. A picture
+    that's the file itself is kept at ``whole`` too, as its download, at most ``rate`` bytes a
+    second."""
     path = folder / f"{thumb_id(url)}.webp"
     failed = path.with_suffix(".none")  # tried before: no picture
     root = ctx.download_dir
     if safefs.exists(path, root) or safefs.exists(failed, root):
         return path if safefs.exists(path, root) else None
-    if not file and not url.startswith(("http://", "https://")):  # never a local file, say
+    if not (file or get) and not url.startswith(("http://", "https://")):  # never a local file
         return None
     if not (fetch := _fetching.get(path)):
-        work = _keep(url, ctx, path, slots, file, duration, whole, rate)
+        work = _keep(url, ctx, path, slots, file, duration, whole, rate, get)
         fetch = _fetching[path] = Fetch(asyncio.create_task(work), name, whole=whole is not None)
         fetch.task.add_done_callback(lambda _: _fetching.pop(path, None))
     try:
@@ -132,6 +135,7 @@ async def _keep(
     duration: float | None = None,
     whole: Path | None = None,
     rate: int | None = None,
+    get: Callable[[], Awaitable[bytes | None]] | None = None,
 ) -> bool:
     try:
         root = ctx.download_dir
@@ -139,9 +143,10 @@ async def _keep(
         async with slots or contextlib.nullcontext():
             if fetch := _fetching.get(path):
                 fetch.began = time.time()
-            made = (
-                _make(file, path, duration, root) if file else _fetch(url, ctx, path, whole, rate)
-            )
+            if file:
+                made = _make(file, path, duration, root)
+            else:
+                made = _got(get, path, root) if get else _fetch(url, ctx, path, whole, rate)
             if await made:
                 return True
         safefs.create(path.with_suffix(".none"), root)
@@ -165,6 +170,19 @@ async def _make(file: Path, path: Path, duration: float | None, root: Path) -> b
         return False
     finally:
         safefs.unlink(shot, root)
+
+
+async def _got(get: Callable[[], Awaitable[bytes | None]], path: Path, root: Path) -> bool:
+    """Keep a small copy of the picture ``get`` fetches its own way in ``path``; False if there
+    is none, or it isn't one."""
+    if (data := await get()) is None:
+        return False
+    got = path.with_name(f"{path.stem}-{secrets.token_hex(4)}.part")
+    try:
+        await asyncio.to_thread(safefs.write, got, root, data)
+        return await _shrink(got, path, root)
+    finally:
+        safefs.unlink(got, root)
 
 
 async def _fetch(

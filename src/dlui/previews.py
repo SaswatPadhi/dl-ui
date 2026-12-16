@@ -4,9 +4,9 @@ one after another while the pointer rests on the video's picture.
 FFmpeg cuts them, small, from the video as the job's tool finds it, or from the file itself
 once it's downloaded. FFmpeg goes through ``http://`` proxies only, so it fetches nothing
 itself: it reads the video from a relay on 127.0.0.1, which fetches each part FFmpeg asks
-for with curl, through the job's proxy profile. FFmpeg may only speak HTTP (to the relay),
-or read the downloaded file, and only plain video files, not playlists or anything else
-that points elsewhere.
+for with curl, through the job's proxy profile (MEGA's, encrypted, decrypted as they come).
+FFmpeg may only speak HTTP (to the relay), or read the downloaded file, and only plain video
+files, not playlists or anything else that points elsewhere.
 """
 
 from __future__ import annotations
@@ -26,6 +26,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from Cryptodome.Cipher import AES
+
 from dlui import safefs, sandbox
 from dlui.downloaders import Item, Media, RunContext
 from dlui.downloaders.base import fetch_args
@@ -39,6 +41,11 @@ SHORT = 12  # seconds: a shorter video (or one of unknown length) has one clip, 
 HEIGHT = 480  # pixels, at most: sharp in the file picker's big pictures
 FIRST = 24  # the files shown first in each order get their pictures and first clips early
 _TIMEOUT = 90  # seconds for a clip
+# MEGA's parts are fetched a piece at a time, so as to fetch little more than FFmpeg reads (it
+# asks for the rest of a file from where it seeks, and reads a little of it): what MEGA sends
+# counts against its transfer quota. Each piece is twice the last, up to _PIECES: a long read
+# (a clip of a big video) takes a few requests, not dozens.
+_PIECE, _PIECES = 1 << 20, 16 << 20
 # FFmpeg speaks only HTTP (to the relay), or reads a downloaded file (file:…), and reads only
 # plain video files: nothing that points elsewhere, such as a playlist.
 _FORMATS = ["-format_whitelist", "mov,matroska,webm,avi,flv,mpegts,asf,ogg"]
@@ -153,13 +160,25 @@ class Relay:
                 return _reply(writer, "416 Range Not Satisfiable", f"Content-Range: bytes */{size}")
             part = f"Content-Range: bytes {start}-{end}/{size}\r\nContent-Length: {end - start + 1}"
             _reply(writer, "206 Partial Content", part)
-            if method == "GET":
-                proc = await _curl(media, ctx, "-r", f"{start}-{end}")
+            plain = _Decrypted(media.ctr, start) if media.ctr else None
+            at, piece = (plain.first if plain else start), _PIECE
+            while method == "GET" and at <= end:
+                if plain:  # MEGA's: a piece at a time, by its place in the URL, decrypted
+                    last, piece = min(at + piece - 1, end), min(2 * piece, _PIECES)
+                    proc = await _curl(media, ctx, url=f"{media.url}/{at}-{last}")
+                else:
+                    proc = await _curl(media, ctx, "-r", f"{at}-{end}")
+                came = 0
                 while proc.stdout and (chunk := await proc.stdout.read(1 << 16)):
-                    writer.write(chunk)
+                    came += len(chunk)
+                    writer.write(plain(chunk) if plain else chunk)
                     await writer.drain()
                 if (code := await proc.wait()) and proc.stderr and token in self._files:
                     self._failed[token] = _why(code, await proc.stderr.read())  # cut short
+                    break
+                if not (plain and came):  # (a site's part comes at once)
+                    break
+                at += came  # (MEGA's next piece: from where this one ended, cut short or not)
         except (OSError, ValueError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
             pass  # FFmpeg has what it wanted, or went away (or never said what it wanted)
         finally:
@@ -169,14 +188,34 @@ class Relay:
             writer.close()
 
 
+class _Decrypted:
+    """A part of a file encrypted with AES-128-CTR (MEGA's: ``key`` and ``nonce``) that FFmpeg
+    wants from ``start``, decrypted as it comes: fetched from the start of its block
+    (``first``), whose counter is its place, the bytes before ``start`` dropped."""
+
+    def __init__(self, ctr: tuple[bytes, bytes], start: int) -> None:
+        key, nonce = ctr
+        self.first, self._skip = start - start % 16, start % 16
+        self._cipher = AES.new(key, AES.MODE_CTR, nonce=nonce, initial_value=self.first // 16)
+
+    def __call__(self, chunk: bytes) -> bytes:
+        plain = self._cipher.decrypt(chunk)
+        if self._skip:
+            plain, self._skip = plain[self._skip :], max(0, self._skip - len(plain))
+        return plain
+
+
 def _reply(writer: asyncio.StreamWriter, status: str, headers: str = "") -> None:
     extra = f"{headers}\r\nAccept-Ranges: bytes\r\n" if headers else ""
     writer.write(f"HTTP/1.1 {status}\r\n{extra}Connection: close\r\n\r\n".encode())
 
 
-async def _curl(media: Media, ctx: RunContext, *args: str) -> asyncio.subprocess.Process:
-    """curl, fetching (part of) ``media`` as the job fetches its files: through its proxy,
-    with its cookies, and the headers that the video needs."""
+async def _curl(
+    media: Media, ctx: RunContext, *args: str, url: str | None = None
+) -> asyncio.subprocess.Process:
+    """curl, fetching (part of) ``media`` (at ``url``, if given: a part's own) as the job
+    fetches its files: through its proxy, with its cookies, and the headers that the video
+    needs."""
     argv = [*fetch_args(ctx), "--fail", *args]
     for name, value in media.headers.items():
         if "\r" not in name + value and "\n" not in name + value:
@@ -184,7 +223,7 @@ async def _curl(media: Media, ctx: RunContext, *args: str) -> asyncio.subprocess
     cookies = ctx.cookies and ctx.cache_dir and sandbox.Beneath(ctx.cache_dir, ctx.cookies)
     jail = sandbox.Jail(to=ctx.reach, read=(cookies,) if cookies else (), what="a video's fetch")
     return await sandbox.spawn(
-        [*argv, "--", media.url],
+        [*argv, "--", url or media.url],
         jail,
         env=scrubbed_env(dict(os.environ)),
         stdin=asyncio.subprocess.DEVNULL,

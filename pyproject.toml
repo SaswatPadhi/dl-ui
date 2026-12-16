@@ -13,6 +13,8 @@ dependencies = [
     "gallery-dl>=1.32",
     # thumbnails in the file picker
     "pillow>=11",
+    # AES, for MEGA's pictures and clips (yt-dlp needs it too)
+    "pycryptodomex>=3.20",
     "pydantic>=2.10",
     "pydantic-settings>=2.6",
     # gallery-dl talks to SOCKS proxies through requests + PySocks

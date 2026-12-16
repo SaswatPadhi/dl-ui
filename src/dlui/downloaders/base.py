@@ -75,6 +75,9 @@ class Media:
     headers: dict[str, str] = field(default_factory=dict)
     duration: float | None = None
     size: int | None = None  # as its server says when asked for a part (dl-ui's relay asks)
+    # MEGA's: each part is asked for by its place in the URL ("<url>/<start>-<end>"), and comes
+    # encrypted (AES-128-CTR, with this key and nonce), for the relay to decrypt
+    ctr: tuple[bytes, bytes] | None = None
 
 
 @dataclass
@@ -323,6 +326,17 @@ class Downloader:
     def note_done(self, ctx: RunContext, keys: list[str]) -> None:
         """Record files dl-ui saved for the tool (whole pictures) as it records those it
         downloads, for ``done_keys`` and ``downloaded_items``."""
+
+    def own_picture(self, item: Item) -> bool:
+        """Whether a listed file's picture is fetched by ``fetch_picture``, the tool's own way
+        (MEGA's, encrypted), rather than from the URL its ``thumb`` is."""
+        return False
+
+    async def fetch_picture(self, item: Item, ctx: RunContext) -> bytes | None:
+        """A listed file's picture (``own_picture``), as fetched (not decoded: dl-ui decodes it
+        in a jail); None if it has none, for good. Raises OSError if it can't be fetched just
+        now."""
+        return None
 
     def previews(self, item: Item) -> bool:
         """Whether a listed file may be a video, which clips of can preview."""
