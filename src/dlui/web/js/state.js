@@ -5,7 +5,7 @@ import { esc } from "./util.js";
 export const state = {
   version: "",
   jobs: new Map(), // id -> job
-  queue: { paused: false, reason: null, running: 0, max_active: 2, speed_limit: null },
+  queue: { paused: false, reason: null, running: 0, max_active: 2, speed_limit: null, previews: null },
   proxies: { default: "direct", profiles: [], colors: [], icons: [] },
   tools: [],
   cookies: [],

@@ -285,8 +285,8 @@ modalEl.addEventListener("shown.bs.modal", pump);
 
 // A video's clips, cut from across it, play one after another over its picture while the
 // mouse rests on it, or on a touch screen once it's swiped across; the next one loads as one
-// plays, and once the first is in, the others are fetched too, four at a time (as the server cuts
-// them: the last file's first), while pictures wait. Over the bottom of the picture, a dot stands for each clip that's cut, playing or not
+// plays, and once the first is in, the others are fetched too, as many at once as the server cuts
+// a download's (Settings: the last file's first), while pictures wait. Over the bottom of the picture, a dot stands for each clip that's cut, playing or not
 // (the playing one's lit), and spins while one is being cut: tapped, that clip alone plays, over
 // and over (until the next swipe, or the mouse comes back). The server cuts each as it's first
 // asked for (the first files' first ones ahead). One it couldn't cut just now (503: its site
@@ -294,10 +294,12 @@ modalEl.addEventListener("shown.bs.modal", pump);
 // rather than by the video itself: those there are play in turn, and the others are asked for
 // again, one at a time and less often while they still can't be cut. The server cuts the clips
 // of the file asked for last first, then others' asked for before.
-const CLIPS = 5; // the most a video has (previews.AT); a short one, or one of unknown length, has one
+// The clips a video has, as Settings has them (previews.chosen); a short one, or one of unknown
+// length, has one
+const clipCount = () => state.queue.previews?.clip_places?.length || 5;
 const SHORT = 12; // s: shorter, a video has one (previews.SHORT)
 const RETRY = 3000; // ms before a clip is asked for again; twice as long each time, up to a minute
-const AT_ONCE = 4; // clips fetched at once (as many as the server cuts at once)
+const atOnce = () => state.queue.previews?.clips_at_once || 2; // fetched at once (as cut)
 let clips = null; // {tile, timer, player: {loop, stop}}
 
 /** Clip ``n``'s dot (faint, ``ghost``, while it isn't cut): tapped, that clip plays over and over. */
@@ -307,14 +309,15 @@ const dot = (n, ghost = false) => `<button type="button" class="clip-dot${ghost 
 const dotsOf = (it) => `<span class="clip-dots" style="--slots: ${slots(it)}">${
   Array.from({ length: slots(it) }, (_, n) => dot(n, !it.clips.includes(n))).join("")}</span>`;
 /** The places for a video's dots: one for each clip it may have (a length unknown here may be found). */
-const slots = (it) => (it.duration && it.duration < SHORT ? 1 : CLIPS);
+const slots = (it) => (it.duration && it.duration < SHORT ? 1 : clipCount());
 
 /** Play a video tile's clips one after another, or clip ``first`` over and over. */
 function playClips(tile, first = -1) {
   const it = items[tile.dataset.idx];
   const key = `${jobId} ${it.preview}`; // (as noPreview() names it)
   const pic = tile.querySelector(".pic");
-  let count = CLIPS; // how many it has: fewer once the server says one past the last isn't there
+  const clipsOf = clipCount(); // (as Settings had them as it started)
+  let count = clipsOf; // how many it has: fewer once the server says one past the last isn't there
   const had = new Set(it.clips); // those cut
   const asked = new Map(); // those on their way: how many fetches of each
   const failed = new Set(); // those it couldn't cut just now, the first to fail first
@@ -361,9 +364,9 @@ function playClips(tile, first = -1) {
   const start = Math.max(first, 0);
   let next = load(start); // null while none is to be had
   // Once it's in (if the video's still wanted), the others, in their order, a few at a time.
-  const rest = Array.from({ length: CLIPS - 1 }, (_, k) => (start + k + 1) % CLIPS);
+  const rest = Array.from({ length: clipsOf - 1 }, (_, k) => (start + k + 1) % clipsOf);
   function more() {
-    while (!stopped && asked.size < AT_ONCE && rest.length) {
+    while (!stopped && asked.size < atOnce() && rest.length) {
       const n = rest.shift();
       if (n >= count || blobs.has(n) || failed.has(n)) continue;
       clip(n).catch((status) => status === 404 && n > 0 && last(n)); // (one past the last)
@@ -383,9 +386,9 @@ function playClips(tile, first = -1) {
   /** A dot for each clip that's cut, the playing one's lit, a spinning one for each being cut,
    * and while any is either, a faint one in the place of each other one it may have. */
   function paint() {
-    const places = Math.min(count, Number(dots.style.getPropertyValue("--slots")) || CLIPS);
+    const places = Math.min(count, Number(dots.style.getPropertyValue("--slots")) || clipsOf);
     const any = had.size > 0 || asked.size > 0;
-    for (let n = 0; n < CLIPS; n++) {
+    for (let n = 0; n < clipsOf; n++) {
       let el = dots.querySelector(`[data-n="${n}"]`);
       const ghost = !had.has(n) && !asked.has(n);
       if (n >= places || (ghost && !any)) {

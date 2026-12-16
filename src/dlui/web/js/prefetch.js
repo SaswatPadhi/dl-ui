@@ -1,0 +1,180 @@
+// Settings' previews, under Downloads: how the file picker's pictures and clips are fetched. Each
+// change is saved at once (PUT /settings {previews}), and what the server has comes with the
+// queue's state (another page's change too). The clips' track is a video, each of its clips where
+// it's cut from: dragged by a pointer or a finger (a tap on the track takes the nearest clip
+// there), or moved by keys, and saved as it's let go; Reset spreads them evenly again, as a new
+// count of clips does.
+
+import { on, state } from "./state.js";
+import { $, api, esc, toast } from "./util.js";
+
+const PREFETCH = [0, 6, 12, 24, 48, 96]; // files of each sort (0: none)
+const PICTURES = [1, 2, 3, 4, 6, 8]; // at once, each download's
+const CUTS = [1, 2, 3, 4]; // clips cut at once, each download's
+const COUNTS = [1, 2, 3, 4, 5, 6, 8, 10]; // a video's clips
+const SECONDS = [1, 2, 3, 4, 5]; // each clip's
+const SLEEPS = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]; // at most, before a request
+const GAP = 0.02; // between two clips' places, at least
+const LAST = 0.98; // a clip's place, at most (one at the very end would have nothing to show)
+const KEYS = { ArrowLeft: -0.01, ArrowDown: -0.01, ArrowRight: 0.01, ArrowUp: 0.01, PageDown: -0.1, PageUp: 0.1 };
+
+const box = $("#previews");
+const track = $("#pv-track");
+let drawn = ""; // the choice as drawn (JSON): drawn again only when it changes
+let places = []; // the clips' places, as shown (dragged, but not saved yet)
+let dragging = null; // {n, handle}: the clip under a pointer
+let keyed = null; // a save after keys moved a clip, once they stop
+
+const choice = () => state.queue.previews;
+const pct = (at) => `${Math.round(at * 100)}%`;
+
+async function save(changes) {
+  try {
+    const saved = await api("/settings", { method: "PUT", body: { previews: changes } });
+    state.queue.previews = saved.previews;
+  } catch (e) {
+    toast(e.message);
+  }
+  draw(true);
+}
+
+/** A dropdown of ``choices`` with ``value`` chosen, its button showing ``icon`` and the value as
+ * ``text`` writes it. */
+function pick(el, value, choices, header, icon, text = String) {
+  const all = [...new Set([...choices, value])].sort((a, b) => a - b);
+  const item = (n) => `<li><button type="button" class="dropdown-item${n === value ? " active" : ""}"
+    data-value="${n}">${esc(text(n))}</button></li>`;
+  el.innerHTML = `<button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle"
+      data-bs-toggle="dropdown" aria-expanded="false" title="${esc(header)}"><i class="bi ${icon}"
+      aria-hidden="true"></i> <span>${esc(text(value))}</span></button>
+    <ul class="dropdown-menu pv-menu"><li><h6 class="dropdown-header">${esc(header)}</h6></li>${all.map(item).join("")}</ul>`;
+}
+
+/** Draw what the server has (``force``: also if it's drawn already), unless a clip is moved. */
+function draw(force = false) {
+  const now = choice();
+  if (!now || dragging || keyed) return;
+  const json = JSON.stringify(now);
+  if (json === drawn && !force) return;
+  drawn = json;
+  places = [...now.clip_places];
+  pick($("#pv-prefetch"), now.prefetch, PREFETCH, "Files of each sort, prefetched", "bi-collection",
+    (n) => (n ? String(n) : "Off"));
+  pick($("#pv-pictures"), now.pictures_at_once, PICTURES, "Pictures at once, each download's", "bi-image");
+  pick($("#pv-cuts"), now.clips_at_once, CUTS, "Clips cut at once, each download's", "bi-film");
+  pick($("#pv-count"), places.length, COUNTS, "Clips of each video", "bi-collection-play");
+  pick($("#pv-seconds"), now.clip_seconds, SECONDS, "Seconds of each clip", "bi-stopwatch", (n) => `${n} s`);
+  pick($("#pv-sleep"), now.sleep, SLEEPS, "Before each request to a site, at most", "bi-hourglass-split",
+    (n) => (n ? `${n.toFixed(1)} s` : "None"));
+  $("#pv-clips").checked = now.prefetch_clips;
+  $("#pv-quota").checked = now.prefetch_quota;
+  // Prefetching clips (and MEGA's) only matters if files are prefetched, and MEGA's if clips are
+  $("#pv-clips").disabled = !now.prefetch;
+  $("#pv-quota").disabled = !now.prefetch || !now.prefetch_clips;
+  drawTrack();
+}
+
+/** The track: a handle for each clip where it's cut from (those there kept: focus stays). */
+function drawTrack() {
+  const seconds = choice()?.clip_seconds ?? 2;
+  if (track.children.length !== places.length) {
+    track.innerHTML = places.map((_, n) => `<button type="button" class="clip-handle" data-n="${n}"
+      role="slider" aria-valuemin="0" aria-valuemax="${Math.round(LAST * 100)}"><span class="num">${n + 1}</span><span
+      class="clip-at" aria-hidden="true"></span></button>`).join("");
+  }
+  track.style.setProperty("--seconds", seconds);
+  places.forEach((_, n) => place(n));
+}
+
+/** Put clip ``n``'s handle where its place says. */
+function place(n) {
+  const handle = track.children[n];
+  const at = places[n];
+  handle.style.setProperty("--at", at / LAST);
+  handle.querySelector(".clip-at").textContent = pct(at);
+  handle.setAttribute("aria-valuenow", Math.round(at * 100));
+  handle.setAttribute("aria-valuetext", `${pct(at)} of the way into a video`);
+  handle.setAttribute("aria-label", `Clip ${n + 1} of ${places.length}`);
+  handle.title = `Clip ${n + 1}: from ${pct(at)} of the way into each video`;
+}
+
+/** Move clip ``n`` to ``at`` (a fraction of a video), between its neighbors. */
+function move(n, at) {
+  const low = n ? places[n - 1] + GAP : 0;
+  const high = n < places.length - 1 ? places[n + 1] - GAP : LAST;
+  places[n] = Math.round(Math.min(high, Math.max(low, at)) * 1000) / 1000;
+  place(n);
+}
+
+/** Where a pointer is along the track, as a fraction of a video (a handle's middle there). */
+function along(ev) {
+  const rect = track.getBoundingClientRect();
+  const width = track.firstElementChild?.offsetWidth || 0;
+  return ((ev.clientX - rect.left - width / 2) / Math.max(1, rect.width - width)) * LAST;
+}
+
+track.addEventListener("pointerdown", (ev) => {
+  if (ev.button > 0 || !places.length) return;
+  let handle = ev.target.closest(".clip-handle");
+  if (!handle) { // a tap on the track: the nearest clip comes there
+    const at = along(ev);
+    const nearest = places.reduce((best, p, n) => (Math.abs(p - at) < Math.abs(places[best] - at) ? n : best), 0);
+    handle = track.children[nearest];
+    move(nearest, at);
+  }
+  ev.preventDefault(); // (no text selected, no scrolling: touch-action none too)
+  handle.focus({ preventScroll: true });
+  handle.setPointerCapture(ev.pointerId);
+  handle.classList.add("dragging");
+  dragging = { n: Number(handle.dataset.n), handle };
+});
+track.addEventListener("pointermove", (ev) => {
+  if (dragging) move(dragging.n, along(ev));
+});
+const letGo = () => {
+  if (!dragging) return;
+  dragging.handle.classList.remove("dragging");
+  dragging = null;
+  save({ clip_places: places });
+};
+track.addEventListener("pointerup", letGo);
+track.addEventListener("pointercancel", letGo);
+track.addEventListener("lostpointercapture", letGo);
+
+track.addEventListener("keydown", (ev) => {
+  const handle = ev.target.closest(".clip-handle");
+  if (!handle) return;
+  const n = Number(handle.dataset.n);
+  const by = KEYS[ev.key];
+  if (by === undefined && ev.key !== "Home" && ev.key !== "End") return;
+  ev.preventDefault();
+  if (ev.key === "Home") move(n, 0);
+  else if (ev.key === "End") move(n, LAST);
+  else move(n, places[n] + (ev.shiftKey ? by * 5 : by));
+  clearTimeout(keyed);
+  keyed = setTimeout(() => { // saved once the keys stop
+    keyed = null;
+    save({ clip_places: places });
+  }, 600);
+});
+
+$("#pv-spread").addEventListener("click", () => save({ clip_count: places.length }));
+
+box.addEventListener("click", (ev) => {
+  const item = ev.target.closest("[data-value]");
+  if (!item) return;
+  const value = Number(item.dataset.value);
+  const field = {
+    "pv-prefetch": "prefetch",
+    "pv-pictures": "pictures_at_once",
+    "pv-cuts": "clips_at_once",
+    "pv-count": "clip_count",
+    "pv-seconds": "clip_seconds",
+    "pv-sleep": "sleep",
+  }[item.closest(".dropdown")?.id];
+  if (field) save({ [field]: value });
+});
+$("#pv-clips").addEventListener("change", (ev) => save({ prefetch_clips: ev.target.checked }));
+$("#pv-quota").addEventListener("change", (ev) => save({ prefetch_quota: ev.target.checked }));
+
+on("queue", () => draw());

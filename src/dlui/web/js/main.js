@@ -6,6 +6,7 @@ import "./back.js";
 import "./explorer.js";
 import "./form.js";
 import "./limits.js";
+import "./prefetch.js";
 import "./queue.js";
 import "./serverlog.js";
 import "./settings.js";
