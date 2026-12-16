@@ -60,17 +60,20 @@ function draw(force = false) {
   places = [...now.clip_places];
   pick($("#pv-prefetch"), now.prefetch, PREFETCH, "Files of each sort, prefetched", "bi-collection",
     (n) => (n ? String(n) : "Off"));
+  $("#pv-prefetch-note").hidden = !now.prefetch;
   pick($("#pv-pictures"), now.pictures_at_once, PICTURES, "Pictures at once, each download's", "bi-image");
   pick($("#pv-cuts"), now.clips_at_once, CUTS, "Clips cut at once, each download's", "bi-film");
   pick($("#pv-count"), places.length, COUNTS, "Clips of each video", "bi-collection-play");
   pick($("#pv-seconds"), now.clip_seconds, SECONDS, "Seconds of each clip", "bi-stopwatch", (n) => `${n} s`);
   pick($("#pv-sleep"), now.sleep, SLEEPS, "Before each request to a site, at most", "bi-hourglass-split",
     (n) => (n ? `${n.toFixed(1)} s` : "None"));
-  $("#pv-clips").checked = now.prefetch_clips;
-  $("#pv-quota").checked = now.prefetch_quota;
-  // Prefetching clips (and MEGA's) only matters if files are prefetched, and MEGA's if clips are
+  // Clips are prefetched only if files are, and MEGA's only if clips are: shown off meanwhile (as
+  // saved, once they are again)
+  const clips = now.prefetch > 0 && now.prefetch_clips;
+  $("#pv-clips").checked = clips;
   $("#pv-clips").disabled = !now.prefetch;
-  $("#pv-quota").disabled = !now.prefetch || !now.prefetch_clips;
+  $("#pv-quota").checked = clips && now.prefetch_quota;
+  $("#pv-quota").disabled = !clips;
   drawTrack();
 }
 
@@ -174,7 +177,15 @@ box.addEventListener("click", (ev) => {
   }[item.closest(".dropdown")?.id];
   if (field) save({ [field]: value });
 });
-$("#pv-clips").addEventListener("change", (ev) => save({ prefetch_clips: ev.target.checked }));
-$("#pv-quota").addEventListener("change", (ev) => save({ prefetch_quota: ev.target.checked }));
+/** A switch tapped or clicked doesn't stay focused, looking it (the keyboard's stays). */
+const toggled = (ev) => ev.target.matches(":focus-visible") || ev.target.blur();
+$("#pv-clips").addEventListener("change", (ev) => {
+  toggled(ev);
+  save({ prefetch_clips: ev.target.checked });
+});
+$("#pv-quota").addEventListener("change", (ev) => {
+  toggled(ev);
+  save({ prefetch_quota: ev.target.checked });
+});
 
 on("queue", () => draw());

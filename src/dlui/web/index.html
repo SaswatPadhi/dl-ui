@@ -346,39 +346,38 @@
               <span id="at-once-label" title="Downloads at once">At once</span>
               <div id="at-once" class="dropdown" role="group" aria-labelledby="at-once-label"></div>
             </div>
-            <!-- The file picker's pictures and clips: how many are prefetched, how many of a download's
-                 are fetched at once, its videos' clips (how many, how long, from where: the clips'
-                 track, dragged), and a while before each request to a site (prefetch.js) -->
+            <!-- The file picker's pictures and clips: how many of a download's are fetched at once, and
+                 a video's clips (how many, how long, from where: the clips' track, dragged), a while
+                 before each request to a site, and last, whether they're prefetched (prefetch.js) -->
             <h4 class="settings-sub">Previews</h4>
             <div id="previews" class="settings-previews">
-              <span id="pv-prefetch-label">Prefetch</span>
-              <div class="pv-row"><div id="pv-prefetch" class="dropdown" role="group" aria-labelledby="pv-prefetch-label"></div><span
-                class="pv-note">of each sort</span></div>
               <span id="pv-pictures-label">Pictures</span>
               <div class="pv-row"><div id="pv-pictures" class="dropdown" role="group" aria-labelledby="pv-pictures-label"></div><span
                 class="pv-note">at once</span></div>
               <span id="pv-clips-label">Clips</span>
-              <div class="pv-row">
-                <div class="form-check form-switch mb-0"><input id="pv-clips" class="form-check-input" type="checkbox" role="switch"><label
-                  class="form-check-label" for="pv-clips">Prefetch</label></div>
-                <div id="pv-cuts" class="dropdown" role="group" aria-labelledby="pv-clips-label"></div><span class="pv-note">at once</span>
-              </div>
+              <div class="pv-row"><span class="pv-group"><div id="pv-cuts" class="dropdown" role="group" aria-labelledby="pv-clips-label"></div><span
+                class="pv-note">at once,</span></span><span class="pv-group"><div id="pv-count" class="dropdown" role="group"
+                aria-labelledby="pv-clips-label"></div><span class="pv-times" aria-hidden="true">×</span><div id="pv-seconds" class="dropdown"
+                role="group" aria-labelledby="pv-clips-label"></div><span class="pv-note">from:</span></span></div>
               <span aria-hidden="true"></span>
-              <div class="pv-row">
-                <div class="form-check form-switch mb-0"><input id="pv-quota" class="form-check-input" type="checkbox" role="switch"><label
-                  class="form-check-label" for="pv-quota">MEGA too</label></div><span class="pv-note">uses its transfer quota</span>
-              </div>
-              <span id="pv-each-label">Each video</span>
-              <div class="pv-row"><div id="pv-count" class="dropdown" role="group" aria-labelledby="pv-each-label"></div><span
-                class="pv-times" aria-hidden="true">×</span><div id="pv-seconds" class="dropdown" role="group" aria-labelledby="pv-each-label"></div></div>
-              <span id="pv-places-label">Locations</span>
               <div class="pv-row pv-places">
-                <div id="pv-track" class="clip-track" role="group" aria-labelledby="pv-places-label"></div>
+                <div id="pv-track" class="clip-track" role="group" aria-label="Where each clip is cut from"></div>
                 <button id="pv-spread" type="button" class="btn btn-link btn-sm p-0" title="Spread the clips evenly">Reset</button>
               </div>
               <span id="pv-sleep-label">Sleep</span>
               <div class="pv-row"><span class="pv-note">up to</span><div id="pv-sleep" class="dropdown" role="group" aria-labelledby="pv-sleep-label"></div><span
                 class="pv-note">before each request</span></div>
+              <span id="pv-prefetch-label">Prefetch</span>
+              <div class="pv-row"><div id="pv-prefetch" class="dropdown" role="group" aria-labelledby="pv-prefetch-label"></div><span
+                id="pv-prefetch-note" class="pv-note">of each sort</span></div>
+              <span aria-hidden="true"></span>
+              <div class="pv-row pv-switches">
+                <div class="form-check form-switch mb-0"><input id="pv-clips" class="form-check-input" type="checkbox" role="switch"><label
+                  class="form-check-label" for="pv-clips">Clips too</label></div>
+                <span class="pv-group"><span class="form-check form-switch mb-0"><input id="pv-quota" class="form-check-input" type="checkbox"
+                  role="switch"><label class="form-check-label" for="pv-quota">MEGA too</label></span><span class="pv-note"
+                  title="What MEGA sends counts against its transfer quota">(uses quota)</span></span>
+              </div>
             </div>
           </section>
 

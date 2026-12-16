@@ -103,13 +103,20 @@
 @media (max-width: 399.98px) { .settings-limits > label .bi { display: inline; } .settings-limits > label span { display: none; } }
 /* Previews, under Downloads: each row's label at its left (as Auto's), its controls wrapping */
 .settings-sub { font-size: .8125rem; font-weight: 600; color: var(--bs-secondary-color); margin: .875rem 0 .5rem; }
-.settings-previews { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: .5rem .75rem; font-size: .875rem; }
-.settings-previews > span { color: var(--bs-secondary-color); white-space: nowrap; }
+/* (a label beside its row's first line, as tall as its buttons, when the row wraps on a phone) */
+.settings-previews { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: .5rem .75rem; font-size: .875rem; }
+.settings-previews > span { display: flex; align-items: center; min-height: calc(1.5em + .5rem + 2px); color: var(--bs-secondary-color); white-space: nowrap; }
+.settings-previews > span:empty { min-height: 0; }
 .pv-row { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem .5rem; min-width: 0; }
 .pv-note, .pv-times { color: var(--bs-secondary-color); }
+.pv-group { display: inline-flex; align-items: center; gap: .375rem .5rem; } /* (wrapped whole) */
 .pv-row .form-switch { display: flex; align-items: center; gap: .4rem; padding-left: 0; min-height: 0; }
 .pv-row .form-switch .form-check-input { float: none; margin: 0; }
-.pv-row .form-check-input:disabled ~ .form-check-label { opacity: .5; }
+.pv-row .form-check-input:disabled ~ .form-check-label, .pv-row:has(:disabled) .pv-note { opacity: .5; }
+/* Clips too, and MEGA's beside it with what it costs: one line on a phone too (but the smallest) */
+.pv-switches { column-gap: .75rem; }
+.pv-switches .pv-group { gap: .3rem; }
+.pv-switches .pv-note { font-size: .8125rem; }
 .pv-row .dropdown-toggle .bi { margin-right: .1rem; }
 .pv-menu { --bs-dropdown-min-width: 6rem; max-height: 50vh; overflow-y: auto; }
 /* The clips' track: a video, quarters marked, each clip a handle where it's cut from (its
