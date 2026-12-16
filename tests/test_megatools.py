@@ -101,7 +101,8 @@ def test_a_file_link(client, settings, mega):
     assert "megatools dl" in log(client, job)  # (its commands, as megatools_run runs them)
     asked = [path for path, _, _ in mega.requests].count("/cs")
     # Its file, as its record has it (nothing asked, as of any job done), then as MEGA has it
-    for again, step in enumerate(("list", "refresh")):
+    # (megatools asks, then dl-ui, for its key and pictures)
+    for again, step in ((0, "list"), (2, "refresh")):
         client.post(f"/api/jobs/{job['id']}/{step}")
         eventually(lambda n=asked + again: [p for p, _, _ in mega.requests].count("/cs") == n)
         assert wait_listed(client, job["id"])["listing"]["state"] == "ready"
