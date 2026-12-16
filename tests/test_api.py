@@ -1286,8 +1286,7 @@ def test_pictures_under_way_finish(client, file_server, then):
     """Pictures on their way are kept as they come, though their job is cancelled or starts
     downloading meanwhile: no more are fetched ahead of time, but those under way aren't thrown
     away (only removing the job stops them)."""
-    if then == "cancel":
-        client.post("/api/queue/pause")  # (resumed, it waits: it's cancelled from the line)
+    client.post("/api/queue/pause")  # the job waits, paused, its pictures fetched ahead of time
     names = ",".join(f"f{n}" for n in range(12))
     slow = file_server.url("/pics/red/{name}.png?delay=1")
     job = add(client, files=names, thumb=slow, delay="0")
@@ -1305,6 +1304,8 @@ def test_pictures_under_way_finish(client, file_server, then):
         return [path for _, path, _ in file_server.requests if path.startswith("/pics/")]
 
     until(lambda: len(asked()) == at_once)  # four under way
+    if then == "resume":
+        client.post("/api/queue/resume")  # (it downloads at once)
     client.post(f"/api/jobs/{job['id']}/{then}")
     kept = client.app.state.services.settings.previews_dir / job["id"] / "thumbs"
     until(lambda: len(list(kept.glob("*.webp"))) == at_once)
