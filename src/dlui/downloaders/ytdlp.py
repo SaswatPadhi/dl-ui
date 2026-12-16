@@ -424,7 +424,7 @@ class YtDlp(Downloader):
         tries them again (the whole link)."""
         lines = _lines(ctx)
         last = {video: (page, path) for video, page, path in lines}
-        folders, items = Folders(path for *_, path in lines), []
+        folders, items = Folders((path for *_, path in lines), ctx.download_dir), []
         for video, (page, path) in last.items():
             size = size_in(path, ctx.download_dir) if folders.is_file(path) else None
             if size is None:
@@ -450,7 +450,7 @@ class YtDlp(Downloader):
     def paths(self, ctx: RunContext, items: list[Item]) -> dict[str, str]:
         keys, found = {item.key for item in items}, {}
         saved = [(ours, path) for *ids, path in _lines(ctx) if (ours := keys.intersection(ids))]
-        folders = Folders(path for _, path in saved)
+        folders = Folders((path for _, path in saved), ctx.download_dir)
         for ours, path in saved:
             if folders.is_file(path):
                 found |= dict.fromkeys(ours, path)
@@ -466,16 +466,19 @@ class YtDlp(Downloader):
         named = {_named_id(key): key for key in (*(i.key for i in items), *on) if "/" not in key}
         if not named:
             return {}
+        root = ctx.download_dir  # (the folders its record names, in the downloads alone)
         folders = {os.path.dirname(path) for *_, path in _lines(ctx)}
         if not folders:
-            site = ctx.download_dir / safe_segment(site_name(ctx.url) or host_folder(ctx.url))
-            with contextlib.suppress(OSError), os.scandir(site) as entries:
-                folders = {e.path for e in entries if e.is_dir(follow_symlinks=False)}
+            site = root / safe_segment(site_name(ctx.url) or host_folder(ctx.url))
+            with contextlib.suppress(OSError):
+                listed = safefs.listed(site, root) or {}
+                folders = {
+                    str(site / name) for name, kind in listed.items() if kind == safefs.FOLDER
+                }
         found: dict[str, list[str]] = {}
         for folder in folders:
             try:
-                with os.scandir(folder) as entries:
-                    names = [entry.name for entry in entries]
+                names = safefs.listed(Path(folder), root) or {}
             except OSError:
                 continue
             for name in names:
@@ -486,7 +489,8 @@ class YtDlp(Downloader):
     def partial(self, ctx: RunContext, item: Item, state: JobState) -> str | None:
         """The file its progress says it's writing (``tmpfilename``: a format's ``.part``, say)."""
         on, writing = state.notes.get("writing") or ((), None)
-        return writing if writing and item.key in on and os.path.isfile(writing) else None
+        there = writing and safefs.is_file(Path(writing), ctx.download_dir)
+        return writing if there and item.key in on else None
 
     def previews(self, item: Item) -> bool:
         return True  # a video, or else what its extraction says
@@ -730,7 +734,7 @@ def _untitled(item: Item) -> bool:
 def _title_of(video: str, path: str) -> str:
     """A video's title, as its file's name has it ("<title> [<id>].<ext>")."""
     stem = os.path.splitext(os.path.basename(path))[0]
-    return stem.removesuffix(f" [{video[:40]}]") or stem  # (ids cut to 40 bytes)
+    return stem.removesuffix(f" [{_named_id(video)}]") or stem  # (ids cut to 40 bytes)
 
 
 def _item(info: dict[str, Any], data: dict[str, Any] | None = None) -> Item:

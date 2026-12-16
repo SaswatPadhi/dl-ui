@@ -311,7 +311,7 @@ class Curl(Downloader):
 
     def paths(self, ctx: RunContext, items: list[Item]) -> dict[str, str]:
         path = self._saved(ctx)
-        if not (path and os.path.isfile(path)):
+        if not (path and safefs.is_file(Path(path), ctx.download_dir)):
             return {}
         return {item.key: path for item in items if item.key == ctx.url}
 
@@ -348,10 +348,11 @@ class Curl(Downloader):
         that starting over set aside (``<file>.partial.<when>``)."""
         if not isinstance(left := stats.get("partial"), str) or not os.path.isabs(left):
             return {}
-        folder, name = os.path.split(left)
-        found = [left] if os.path.isfile(left) else []
+        folder, name = os.path.split(left)  # (in the downloads alone)
+        found = [left] if safefs.is_file(Path(left), ctx.download_dir) else []
         with contextlib.suppress(OSError):
-            found += [os.path.join(folder, n) for n in os.listdir(folder) if _aside(name, n)]
+            listed = safefs.listed(Path(folder), ctx.download_dir) or {}
+            found += [os.path.join(folder, n) for n in sorted(listed) if _aside(name, n)]
         return {ctx.url: found} if found else {}
 
     def parse_line(

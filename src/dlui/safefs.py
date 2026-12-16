@@ -265,6 +265,75 @@ def names(path: Path, root: Path) -> set[str]:
         return set(os.listdir(fd))
 
 
+# What ``listed`` says is at a name, as its folder does (``d_type``)
+FILE, FOLDER, LINK, OTHER = "file", "folder", "link", "other"
+
+
+def listed(path: Path, root: Path, resolve: int = LINKS) -> dict[str, str] | None:
+    """What's in the folder at ``path``, found as ``resolve`` lets it be (by default, through
+    links that stay in ``root``): ``FILE``, ``FOLDER``, ``LINK`` or ``OTHER``, by name, as the
+    folder has it. None if it isn't there, as far as dl-ui is concerned (out of ``root``, as
+    its path is written or where a link leads); OSError if it can't be listed."""
+    try:
+        fd = opened(path, root, os.O_RDONLY | os.O_DIRECTORY, resolve=resolve)
+    except ValueError:
+        return None
+    except OSError as exc:
+        if exc.errno in UNREACHABLE:
+            return None
+        raise
+    found = {}
+    with _closing(fd), os.scandir(fd) as entries:  # (each as it's listed: fd is open)
+        for entry in entries:
+            try:
+                if entry.is_symlink():
+                    found[entry.name] = LINK
+                elif entry.is_dir(follow_symlinks=False):
+                    found[entry.name] = FOLDER
+                else:
+                    found[entry.name] = FILE if entry.is_file(follow_symlinks=False) else OTHER
+            except OSError:
+                found[entry.name] = OTHER
+    return found
+
+
+def is_file(path: Path, root: Path, resolve: int = LINKS) -> bool:
+    """Whether a regular file is at ``path``, found as ``resolve`` lets it be: by default,
+    ``os.path.isfile`` in ``root`` alone, through links that stay in it."""
+    try:
+        fd = opened(path, root, os.O_PATH, resolve=resolve)
+    except (OSError, ValueError):
+        return False
+    with _closing(fd):
+        return stat.S_ISREG(os.fstat(fd).st_mode)
+
+
+def files(path: Path, root: Path, resolve: int = LINKS) -> dict[str, os.stat_result]:
+    """The regular files in the folder at ``path``, found as ``resolve`` lets it be, by name,
+    with what ``stat`` says of each: one a link leads to, as ``resolve`` lets it lead. None
+    there, as far as dl-ui is concerned, or none it can list: none."""
+    try:
+        fd = opened(path, root, os.O_RDONLY | os.O_DIRECTORY, resolve=resolve)
+    except (OSError, ValueError):
+        return {}
+    found = {}
+    with _closing(fd), os.scandir(fd) as entries:
+        for entry in entries:
+            try:
+                if entry.is_symlink():
+                    with _closing(
+                        opened(path / entry.name, root, os.O_PATH, resolve=resolve)
+                    ) as at:
+                        info = os.fstat(at)
+                else:
+                    info = entry.stat(follow_symlinks=False)
+            except (OSError, ValueError):
+                continue
+            if stat.S_ISREG(info.st_mode):
+                found[entry.name] = info
+    return found
+
+
 def unlink(path: Path, root: Path, resolve: int = STRICT) -> None:
     """What's at ``path`` taken away (a link itself), if anything is (and dl-ui can reach it);
     never a folder."""

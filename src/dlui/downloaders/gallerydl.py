@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import glob
 import json
 import os
 import re
@@ -343,26 +342,24 @@ class GalleryDl(Downloader):
         return done + [Item(key, key[start:], gone=why) for key, why in gone.items()]
 
     def paths(self, ctx: RunContext, items: list[Item]) -> dict[str, str]:
-        # (its name has the extension)
+        """Each by its listed name's extension, else by the one its content showed (gallery-dl
+        changes it): one extension alone, never another file's ("<file>.1.jpg"), nor a
+        file's metadata, nor one it's still writing."""
         paths = [f"{ctx.download_dir / item.key}{os.path.splitext(item.name)[1]}" for item in items]
-        found, folders = {}, Folders(paths)
+        found, folders = {}, Folders(paths, ctx.download_dir)
         for item, path in zip(items, paths, strict=True):
-            stem = str(ctx.download_dir / item.key)
-            if not folders.is_file(path):  # saved with another, as its content showed
-                folder, name = os.path.split(stem)
-                saved = folders.starting(folder, f"{name}.")
-                path = next((os.path.join(folder, n) for n in saved if not n.endswith(".part")), "")
+            if not folders.is_file(path):
+                folder, name = os.path.split(str(ctx.download_dir / item.key))
+                own = re.compile(rf"{re.escape(name)}\.(?!(?:part|json|txt)$)[^.]+")
+                saved = [n for n in folders.starting(folder, f"{name}.") if own.fullmatch(n)]
+                path = next((p for n in saved if folders.is_file(p := os.path.join(folder, n))), "")
             if path:
                 found[item.key] = path
         return found
 
     def partial(self, ctx: RunContext, item: Item, state: JobState) -> str | None:
         """``<file>.part``, by its listed name's extension (else by any)."""
-        path = f"{ctx.download_dir / item.key}{os.path.splitext(item.name)[1]}.part"
-        if os.path.isfile(path):
-            return path
-        found = glob.glob(f"{glob.escape(str(ctx.download_dir / item.key))}.*.part")
-        return found[0] if found else None
+        return _part(item.key, ctx, os.path.splitext(item.name)[1])
 
     def leftovers(
         self, ctx: RunContext, items: list[Item], stats: dict[str, Any]
@@ -371,7 +368,7 @@ class GalleryDl(Downloader):
         of the files listed, and of the one it was on."""
         on = [key for key in stats.get("downloading") or () if isinstance(key, str)]
         stems = {key: str(ctx.download_dir / key) for key in (*(i.key for i in items), *on)}
-        folders, found = Folders(stems.values()), {}
+        folders, found = Folders(stems.values(), ctx.download_dir), {}
         for key, stem in stems.items():
             folder, name = os.path.split(stem)
             part = re.compile(rf"{re.escape(name)}\.[^.]+\.part")
@@ -414,8 +411,8 @@ class GalleryDl(Downloader):
             state.update(downloading=[key])
             # What a run before this one left of the file: less of it soon, and it started
             # over (see poll).
-            with contextlib.suppress(OSError, TypeError):  # (none)
-                state.notes["had"] = key, os.path.getsize(_part_file(key, ctx)[0])
+            if (had := size_in(_part_file(key, ctx)[0] or "", ctx.download_dir)) is not None:
+                state.notes["had"] = key, had
             if state.title is None and (title := _folder_title(os.path.dirname(key))):
                 state.set_title(title)  # as soon as the first file starts
             return True
@@ -496,17 +493,16 @@ class GalleryDl(Downloader):
                 state.update(file_bytes=0, file_size=None)
             if not part or part[0] != key or part[1] is None:  # unlisted: until it shows up
                 part = state.notes["part"] = (key, *_part_file(key, ctx))
-            if part[1]:
-                with contextlib.suppress(OSError):  # not begun, or done
-                    growing = os.path.getsize(part[1])
-                    state.update(file_bytes=growing, file_size=part[2])
-                    # Less of it than it had: it started over, its server sending all of it
-                    # again (gallery-dl says so in its debug output only, not asked for). The
-                    # job can't resume, then (paused, a file starts over: the card says so).
-                    had = state.notes.get("had")
-                    if had and had[0] == key and growing < had[1]:
-                        state.update(ranges=False)
-                    state.notes["had"] = key, growing
+            if part[1] and (size := size_in(part[1], ctx.download_dir)) is not None:  # (begun)
+                growing = size
+                state.update(file_bytes=growing, file_size=part[2])
+                # Less of it than it had: it started over, its server sending all of it
+                # again (gallery-dl says so in its debug output only, not asked for). The
+                # job can't resume, then (paused, a file starts over: the card says so).
+                had = state.notes.get("had")
+                if had and had[0] == key and growing < had[1]:
+                    state.update(ranges=False)
+                state.notes["had"] = key, growing
         # The speed: of the bytes done and coming, smoothed. A file done whose bytes don't
         # count yet (its line not read) counts from where it was, next time.
         now, moved = time.monotonic(), state.stats.get("bytes_done", 0) + growing
@@ -536,8 +532,23 @@ def _part_file(key: str, ctx: RunContext) -> tuple[str | None, int | None]:
     for item in ctx.selection or ():
         if item.key == key:  # its name has the extension
             return f"{ctx.download_dir / key}{os.path.splitext(item.name)[1]}.part", item.size
-    found = glob.glob(f"{glob.escape(str(ctx.download_dir / key))}.*.part")
-    return (found[0] if found else None), None
+    return _part(key, ctx), None
+
+
+def _part(key: str, ctx: RunContext, extension: str = "") -> str | None:
+    """``<file><extension>.part`` (in the downloads, through links that stay in them), else
+    ``<file>.<any>.part`` (not another file's: ``<file>.x.jpg.part``)."""
+    path = ctx.download_dir / f"{key}{extension}.part"
+    if extension and safefs.is_file(path, ctx.download_dir):
+        return str(path)
+    folder, name = os.path.split(str(ctx.download_dir / key))
+    own = re.compile(rf"{re.escape(name)}\.[^.]+\.part")
+    with contextlib.suppress(OSError):
+        listed = safefs.listed(Path(folder), ctx.download_dir) or {}
+        for found in sorted(n for n in listed if own.fullmatch(n)):
+            if safefs.is_file(Path(folder) / found, ctx.download_dir):
+                return os.path.join(folder, found)
+    return None
 
 
 def _done(ctx: RunContext) -> list[str]:
@@ -555,7 +566,8 @@ def _in_downloads(key: str) -> bool:
 
 def _on_disk(download_dir: Path, keys: Iterable[str]) -> dict[str, tuple[str, int]]:
     """The files of ``keys`` in the downloads folder, by key: each one's path there (with
-    its extension, which the key lacks) and its size. Each folder is listed once."""
+    its extension, which the key lacks) and its size. Each folder is listed once, in the
+    downloads alone (``safefs.files``)."""
     folders: dict[str, dict[str, tuple[str, int]]] = {}
     found = {}
     for key in keys:
@@ -563,13 +575,12 @@ def _on_disk(download_dir: Path, keys: Iterable[str]) -> dict[str, tuple[str, in
         if not _in_downloads(key):
             continue
         if folder not in folders:
-            files = folders[folder] = {}
-            with contextlib.suppress(OSError), os.scandir(download_dir / folder) as entries:
-                for entry in entries:
-                    with contextlib.suppress(OSError):  # (one deleted meanwhile, say)
-                        if entry.is_file() and not entry.name.endswith(".part"):
-                            name = entry.name
-                            files[os.path.splitext(name)[0]] = name, entry.stat().st_size
+            listed = safefs.files(download_dir / folder, download_dir)
+            folders[folder] = {
+                os.path.splitext(name)[0]: (name, info.st_size)
+                for name, info in listed.items()
+                if not name.endswith(".part")
+            }
         if file := folders[folder].get(stem):
             found[key] = os.path.join(folder, file[0]), file[1]
     return found
@@ -657,15 +668,9 @@ def _saved(
         folder, name = os.path.split(key)
         if not _in_downloads(key):
             continue
-        if folder not in folders:
-            try:
-                with os.scandir(download_dir / folder) as files:
-                    sizes = {
-                        os.path.splitext(f.name)[0]: f.stat().st_size for f in files if f.is_file()
-                    }
-            except OSError:
-                sizes = {}
-            folders[folder] = sizes
+        if folder not in folders:  # (in the downloads alone)
+            listed = safefs.files(download_dir / folder, download_dir)
+            folders[folder] = {os.path.splitext(n)[0]: info.st_size for n, info in listed.items()}
         if name in folders[folder]:
             found[key] = folders[folder][name]
     return found

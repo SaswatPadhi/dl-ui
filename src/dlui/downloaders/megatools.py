@@ -242,7 +242,7 @@ class Megatools(Downloader):
     def downloaded_items(self, ctx: RunContext) -> list[Item] | None:
         """Those its record has, still there, as big as they are, named as a listing has them."""
         record, folder = _record(ctx), ctx.download_dir / FOLDER
-        folders = Folders(str(folder / path) for path in record.values())
+        folders = Folders((str(folder / path) for path in record.values()), ctx.download_dir)
         there = {key: path for key, path in record.items() if folders.is_file(str(folder / path))}
         if not there:
             return None
@@ -264,7 +264,7 @@ class Megatools(Downloader):
             path = record.get(item.key) or (data.get("path") if data.get("local") else None)
             if path:
                 wanted[item.key] = str(folder / path)
-        folders = Folders(wanted.values())
+        folders = Folders(wanted.values(), ctx.download_dir)
         return {key: path for key, path in wanted.items() if folders.is_file(path)}
 
     def partial(self, ctx: RunContext, item: Item, state: JobState) -> str | None:
@@ -272,7 +272,7 @@ class Megatools(Downloader):
         if not (path := (item.data or {}).get("path")):
             return None
         part = ctx.download_dir / FOLDER / os.path.dirname(path) / f".megatmp.{item.key}"
-        return str(part) if part.is_file() else None
+        return str(part) if safefs.is_file(part, ctx.download_dir) else None
 
     def leftovers(
         self, ctx: RunContext, items: list[Item], stats: dict[str, Any]
@@ -285,7 +285,7 @@ class Megatools(Downloader):
             for item in items
             if (path := (item.data or {}).get("path"))
         }
-        folders = Folders(parts.values())
+        folders = Folders(parts.values(), ctx.download_dir)
         return {key: [part] for key, part in parts.items() if folders.is_file(part)}
 
     def own_picture(self, item: Item) -> bool:
@@ -568,7 +568,7 @@ def _items(files: list[dict[str, Any]], folder: Path) -> list[Item]:
     """The listed files (those already in the downloads folder, as such), named from the
     folder they all share."""
     names = _names([info["path"] for info in files])
-    there = Folders(str(folder / info["path"]) for info in files if info.get("local"))
+    there = Folders((str(folder / info["path"]) for info in files if info.get("local")), folder)
     items = []
     for info in files:
         path, local = info["path"], bool(info.get("local"))

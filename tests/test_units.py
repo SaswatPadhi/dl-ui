@@ -24,7 +24,7 @@ from typing import Any
 import pytest
 from PIL import Image
 
-from dlui import mega, previews, queue, sandbox, thumbs
+from dlui import mega, previews, queue, safefs, sandbox, thumbs
 from dlui.agents import user_agent
 from dlui.config import Settings
 from dlui.db import Database
@@ -2552,13 +2552,13 @@ def test_files_found_a_folder_at_a_time(tmp_path, monkeypatch):
     (tmp_path / "a" / "link.jpg").symlink_to(tmp_path / "a" / "one.jpg")
     (tmp_path / "a" / "dangling.jpg").symlink_to(tmp_path / "nowhere")
     listed = []
-    scandir = os.scandir
-    monkeypatch.setattr(os, "scandir", lambda p: listed.append(p) or scandir(p))
-    few = Folders([str(tmp_path / "a" / "one.jpg")])  # a few files: each asked about alone
+    real = safefs.listed
+    monkeypatch.setattr(safefs, "listed", lambda p, root: listed.append(str(p)) or real(p, root))
+    few = Folders([str(tmp_path / "a" / "one.jpg")], tmp_path)  # a few: each asked about alone
     assert few.is_file(str(tmp_path / "a" / "one.jpg")) and not listed
     monkeypatch.setattr(Folders, "LISTED", 1)  # (many)
     names = ["one.jpg", "two.webp", "missing.jpg", "dir.jpg", "link.jpg", "dangling.jpg"]
-    folders = Folders([str(tmp_path / d / n) for d in ("a", "gone") for n in names])
+    folders = Folders([str(tmp_path / d / n) for d in ("a", "gone") for n in names], tmp_path)
     for name, expected in [
         ("one.jpg", True),
         ("two.webp", True),
@@ -2580,8 +2580,41 @@ def test_files_found_a_folder_at_a_time(tmp_path, monkeypatch):
 
     monkeypatch.setattr(os, "scandir", refused)
     one = str(tmp_path / "a" / "one.jpg")
-    assert Folders([one]).is_file(one)  # asked about alone
-    assert Folders([one]).starting(str(tmp_path / "a"), "one") == []
+    assert Folders([one], tmp_path).is_file(one)  # asked about alone
+    assert Folders([one], tmp_path).starting(str(tmp_path / "a"), "one") == []
+
+
+@pytest.mark.parametrize("many", [False, True])
+def test_files_a_tool_names_are_looked_at_in_the_downloads_alone(tmp_path, monkeypatch, many):
+    """A tool names them (and writes the downloads, links too): one out of them, or through a
+    link out of them, isn't there, nor how big it is (dl-ui's database, say), whatever it's
+    called; one through a link that stays in them is."""
+    from dlui.downloaders.base import Folders, size_in
+
+    monkeypatch.setattr(Folders, "LISTED", 1 if many else 64)  # (listed, or asked about alone)
+    root, config = tmp_path / "downloads", tmp_path / "config"
+    (root / "site").mkdir(parents=True)
+    config.mkdir()
+    (config / "dlui.db").write_bytes(b"x" * 100)
+    (root / "site" / "a.jpg").write_bytes(b"x" * 3)
+    (root / "out").symlink_to(config)  # a tool's link to a folder out of them
+    (root / "in").symlink_to(root / "site")  # one that stays in them (a user's, say)
+    (root / "site" / "db.jpg").symlink_to(config / "dlui.db")
+    assert os.path.getsize(root / "out" / "dlui.db") == 100
+    assert size_in(root / "out" / "dlui.db", root) is None
+    assert size_in("../config/dlui.db", root) is None
+    assert size_in(root / "in" / "a.jpg", root) == 3
+    names = [root / "out" / "dlui.db", root / "site" / "db.jpg", config / "dlui.db"]
+    folders = Folders([str(p) for p in [*names, root / "in" / "a.jpg"]], root)
+    assert [p for p in names if folders.is_file(str(p))] == []
+    assert folders.is_file(str(root / "in" / "a.jpg"))
+    found = gallerydl._on_disk(root, ["out/dlui", "site/a", "in/a"])
+    assert found == {"site/a": ("site/a.jpg", 3), "in/a": ("in/a.jpg", 3)}
+    c = ctx(tmp_path)
+    c.download_dir = root
+    (c.job_dir / "files.tsv").write_text(f"x\thttps://y/x\t{config}/T [x].mp4\n")
+    (config / "T [x].mp4.part").write_bytes(b"x")  # (not its: out of the downloads)
+    assert YT.leftovers(c, [Item("x", "T")], {}) == {}
 
 
 def test_gallerydl_paths_found_by_listing(tmp_path):
@@ -2599,7 +2632,14 @@ def test_gallerydl_paths_found_by_listing(tmp_path):
     (tmp_path / "site" / "user" / "1.jpg").write_bytes(b"x")
     (tmp_path / "site" / "user" / "2.png").write_bytes(b"x")  # listed as .jpg
     (tmp_path / "site" / "user" / "3.jpg.part").write_bytes(b"x")
-    items = [Item(f"site/user/{n}", f"{n}.jpg") for n in (1, 2, 3)] + [Item("other/9", "9.jpg")]
+    (tmp_path / "site" / "user" / "4.1.jpg").write_bytes(b"x")  # another file's: "4.1"'s
+    (tmp_path / "site" / "user" / "5.json").write_bytes(b"x")  # 5's metadata
+    (tmp_path / "site" / "user" / "6.png.part").write_bytes(b"x")  # 6, under way
+    (tmp_path / "site" / "user" / "6.1.png.part").write_bytes(b"x")
+    keys = (1, 2, 3, 4, 5, 6)
+    items = [Item(f"site/user/{n}", f"{n}.jpg") for n in keys] + [Item("other/9", "9.jpg")]
+    assert downloader.partial(ctx, items[5], JobState()) == str(tmp_path / "site/user/6.png.part")
+    assert downloader.partial(ctx, items[3], JobState()) is None  # (not 4.1's)
     assert downloader.paths(ctx, items) == {
         "site/user/1": str(tmp_path / "site" / "user" / "1.jpg"),
         "site/user/2": str(tmp_path / "site" / "user" / "2.png"),
@@ -3142,3 +3182,10 @@ def test_curls_errors_never_say_a_proxys_password():
     said = b"curl: (97) Can't complete SOCKS5 connection to socks5h://u:p4ss@10.0.0.2:1080\n"
     assert "p4ss" not in str(previews._why(97, said))
     assert "socks5h://u:" in str(previews._why(97, said))
+
+
+def test_ytdlp_titles_from_names_with_ids_cut_to_40_bytes():
+    """Its file names cut a video's id to 40 bytes, not characters: the title is what's before
+    it, however many bytes its characters are."""
+    assert ytdlp._title_of("あ" * 20, f"/d/YouTube/U/My Video [{'あ' * 13}].mp4") == "My Video"
+    assert ytdlp._title_of("abc", "/d/YouTube/U/T [abc].mp4") == "T"

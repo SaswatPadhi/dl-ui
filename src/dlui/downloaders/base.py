@@ -523,16 +523,17 @@ class Downloader:
 
 def size_in(path: str | Path, folder: Path) -> int | None:
     """The size of the regular file at ``path`` (a tool's word for where it saved one), if it's in
-    ``folder`` (the downloads) as it's written, and not a link: a tool could name any file
-    (dl-ui's database, say), or link to it, whose size would be taken for a download's."""
+    ``folder`` (the downloads) as it's written and as it's found (through links that stay in it
+    alone), and not a link: a tool could name any file (dl-ui's database, say), or link to it,
+    or to a folder it's in, whose size would be taken for a download's."""
     full = os.path.normpath(os.path.join(folder, path))
     if not full.startswith(os.path.join(os.path.normpath(folder), "")):
         return None
     try:
-        info = os.lstat(full)
-    except OSError:
+        info = safefs.lstat(Path(full), folder, safefs.LINKS)
+    except (OSError, ValueError):
         return None
-    return info.st_size if stat.S_ISREG(info.st_mode) else None
+    return info.st_size if info is not None and stat.S_ISREG(info.st_mode) else None
 
 
 def forget_gone(job_dir: Path) -> None:
@@ -603,46 +604,47 @@ DIRECT_EXTENSIONS = frozenset(
 
 
 class Folders:
-    """Which of ``paths`` are files: a folder that many are in (``LISTED``) is listed once, as
-    it's first asked about, as a network share answers one listing much faster than a
-    question for each of thousands of files; the others are asked about alone, as is a name
-    a listing hasn't (a share that ignores case has it by another) and any in a folder that
-    can't be listed (one that can only be gone into)."""
+    """Which of ``paths`` are files, in ``root`` (the downloads) alone, through links that stay
+    in it (``safefs``): its tools write it, and name these paths. A folder that many are in
+    (``LISTED``) is listed once, as it's first asked about, as a network share answers one
+    listing much faster than a question for each of thousands of files; the others are asked
+    about alone, as is a name a listing hasn't (a share that ignores case has it by another),
+    a link, and any in a folder that can't be listed (one that can only be gone into)."""
 
     LISTED = 64  # files asked about in a folder, from which it's listed
 
-    def __init__(self, paths: Iterable[str] = ()) -> None:
+    def __init__(self, paths: Iterable[str], root: Path) -> None:
+        self._root = root
         self._asked = collections.Counter(os.path.dirname(path) for path in paths)
-        self._listed: dict[str, dict[str, os.DirEntry[str]] | None] = {}
+        self._listed: dict[str, dict[str, str] | None] = {}
         self._gone: set[str] = set()
 
-    def _names(self, folder: str) -> dict[str, os.DirEntry[str]] | None:
-        """The folder's entries by name (none if it's gone); None if it can't be listed."""
+    def _names(self, folder: str) -> dict[str, str] | None:
+        """What's in the folder by name (``safefs.listed``; nothing if it's gone); None if it
+        can't be listed."""
         if folder not in self._listed:
             try:
-                with os.scandir(folder or ".") as entries:
-                    self._listed[folder] = {entry.name: entry for entry in entries}
-            except (FileNotFoundError, NotADirectoryError):
-                self._listed[folder] = {}
-                self._gone.add(folder)
+                listed = safefs.listed(Path(folder), self._root)
             except OSError:
-                self._listed[folder] = None
+                listed = None
+            else:
+                if listed is None:
+                    listed = {}
+                    self._gone.add(folder)
+            self._listed[folder] = listed
         return self._listed[folder]
 
     def is_file(self, path: str) -> bool:
-        """As ``os.path.isfile``."""
+        """As ``os.path.isfile``, in the downloads alone."""
         folder, name = os.path.split(path)
         if self._asked[folder] < self.LISTED:
-            return os.path.isfile(path)
+            return safefs.is_file(Path(path), self._root)
         names = self._names(folder)
         if folder in self._gone:
             return False  # (and so are its files)
-        if names is not None and (entry := names.get(name)) is not None:
-            try:
-                return entry.is_file()
-            except OSError:
-                return False
-        return os.path.isfile(path)
+        if names is not None and (kind := names.get(name)) not in (None, safefs.LINK):
+            return kind == safefs.FILE
+        return safefs.is_file(Path(path), self._root)
 
     def starting(self, folder: str, prefix: str) -> list[str]:
         """The names in ``folder`` that start with ``prefix``, as listed (as ``glob`` has
