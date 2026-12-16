@@ -754,8 +754,8 @@ function headMap() {
 }
 
 /** The headings of the folders of the files numbered ``only`` (else all): each one's box (its
- * files shown that can be chosen: all chosen, some, or none), how many files it has (and how many
- * of them are chosen, if not all or none) and how big they are; hidden while all of its files are. */
+ * files shown that can be chosen: all chosen, some, or none), how many files it has and how big
+ * they are (of those chosen too, if not all or none); hidden while all of its files are. */
 function showHeads(only, query = nameQuery()) {
   if (!grouped) return;
   const which = only ? new Set([...only].map((idx) => folderOf(items[idx]))) : null;
@@ -781,11 +781,12 @@ function showHeads(only, query = nameQuery()) {
     box.checked = open ? openOn === open : on === files;
     box.indeterminate = openOn > 0 && openOn < open;
     box.disabled = !open;
-    // (of those chosen, if not all of them or none)
+    // Partly chosen: those chosen, of all ("2 / 3 files · 677 MB / 1.1 GB"); else all of them.
     const some = on && on < files;
-    const count = some ? `${on.toLocaleString()} of ${files.toLocaleString()}` : files.toLocaleString();
-    const big = some ? sizeOn : size;
-    el.querySelector(".folder-meta").textContent = [count, big ? bytes(big) : ""].filter(Boolean).join(" · ");
+    const of = (part, all) => (some ? `${part} / ${all}` : all);
+    const count = `${of(on.toLocaleString(), files.toLocaleString())} file${files === 1 ? "" : "s"}`;
+    const big = size ? of(bytes(sizeOn), bytes(size)) : "";
+    el.querySelector(".folder-meta").textContent = [count, big].filter(Boolean).join(" · ");
     const fold = el.querySelector(".fold");
     fold.setAttribute("aria-expanded", !folded.has(folder));
     fold.title = folded.has(folder) ? "Unfold" : "Fold";
