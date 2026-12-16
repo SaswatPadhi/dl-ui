@@ -2166,10 +2166,24 @@ def test_curl_finds_whether_the_server_can_resume(tmp_path, headers, ranges):
         ("https://mega.app/folder/hhhhhhhz?ref=x#ms1HLf-D_9R3CoIFHwPJ3g", "megatools"),
         ("https://mega.nz/?_escaped_fragment_=F!hhhhhhhz!ms1HLf-D_9R3CoIFHwPJ3g", "megatools"),
         ("https://mega.nz/folder/hhhhhhhz%23ms1HLf-D_9R3CoIFHwPJ3g", "megatools"),  # (%23: #)
+        # MEGA's links megatools can't take are its all the same, to say so (never yt-dlp's)
+        ("https://mega.nz/chat/AbCdEfGh#0123456789abcdefghijkl", "megatools"),
+        ("https://www.mega.app/", "megatools"),
+        ("https://mega.nz.example.com/folder/x", "ytdlp"),
     ],
 )
 def test_auto_resolution(url, tool):
     assert REG.resolve(url).id == tool
+
+
+def test_megas_links_megatools_cant_take_are_refused_as_theyre_added(client):
+    """A MEGA link megatools can't take is refused as it's added, saying why; its others aren't."""
+    chat = "https://mega.nz/chat/AbCdEfGh#0123456789abcdefghijkl"
+    res = client.post("/api/jobs", json={"url": chat, "paused": True})
+    assert res.status_code == 422 and "megatools takes links to MEGA's files" in res.text, res.text
+    assert not client.get("/api/jobs").json()
+    res = client.post("/api/jobs", json={"url": MEGA_FOLDER, "paused": True})
+    assert res.status_code == 201, res.text
 
 
 def test_auto_prefers_as_the_settings_say():

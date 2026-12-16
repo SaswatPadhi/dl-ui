@@ -437,6 +437,9 @@ async def create_jobs(body: JobCreate, svc: Svc) -> list[dict[str, Any]]:
         return svc.registry.get(body.tool) if body.tool != AUTO else svc.registry.resolve(url)
 
     picked = await asyncio.to_thread(lambda: [(url, pick(url)) for url in urls])
+    for url, downloader in picked:
+        if why := downloader.refuses(url):
+            raise HTTPException(422, f"{url}: {why}")
     jobs = []
     for (url, downloader), proxy_id, agent in zip(picked, proxy_ids, agents, strict=True):
         raw = options.get(downloader.id)

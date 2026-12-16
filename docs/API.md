@@ -41,6 +41,7 @@ curl -H "Authorization: Bearer $DLUI_TOKEN" https://example.com/dl-ui/api/jobs
 
 - **A line with several links** separated by spaces is that many links; any other line is one link.
 - **The same link twice** is added once, and a link already in the queue with the same tool is left out, written either way: `youtu.be/ID` is `youtube.com/watch?v=ID`, and share links' `?si=` and `utm_…` don't count (two videos of one playlist are two links). `409` if that leaves none.
+- **A link its tool can't take** (a MEGA link that isn't to a file or a folder, say) is refused with `422`, saying why, and none of them is added.
 
 ```sh
 curl -H "Authorization: Bearer $DLUI_TOKEN" -H 'Content-Type: application/json' \
@@ -51,7 +52,7 @@ curl -H "Authorization: Bearer $DLUI_TOKEN" -H 'Content-Type: application/json' 
 | Field | Default | What it is |
 |---|---|---|
 | `url` or `urls` | | a link, or a list of up to 500; links on one line with spaces between them are each one, and a link with spaces in it has them as `%20` |
-| `tool` | `auto` | `ytdlp`, `gallerydl` or `curl`; `auto` picks one for each link |
+| `tool` | `auto` | `ytdlp`, `gallerydl`, `megatools` or `curl`; `auto` picks one for each link |
 | `options` | | each tool's, by its id: `{"ytdlp": {"quality": "720"}}`; with a `tool` given, its own alone: `{"quality": "720"}` |
 | `proxy` | the default profile | a profile's id, `direct`, `round-robin` (every profile in turn, Direct first) or `round-robin-proxied` (all but Direct) |
 | `cookies` | none | the name of a cookies file in `/config/cookies` |

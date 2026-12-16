@@ -90,6 +90,11 @@ class Entry:
     size: int | None = None  # bytes, about (as the tree has it); None: not known
 
 
+def on_mega(url: str) -> bool:
+    """Whether ``url`` is MEGA's, whatever it's a link to."""
+    return re.match(_HOST + r"(?:[/?#]|$)", url.strip(), re.I) is not None
+
+
 def link_kind(url: str) -> tuple[str, str] | None:
     """Whether megatools takes ``url`` as a link to a "file" or a "folder" (of which it may
     name one file or folder), with its handle; None if it doesn't take it."""

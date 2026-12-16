@@ -178,7 +178,7 @@ An `Item` has a key (how the tool's output and filters name it), a name, size, d
 
 ### 5.1 Automatic tool selection
 The tool is resolved when a job is queued, stored with it, shown as a badge, and can be changed on retry. The form also shows the detected tools while you paste.
-1. **Direct file links** (`.zip`, `.iso`, `.pdf`, `.jpg`, `.mp4`, …) go to **curl**; not `.xml`, which is likely a podcast's or a video site's feed, for yt-dlp. **MEGA's links**, of the forms megatools takes, go to **megatools**.
+1. **Direct file links** (`.zip`, `.iso`, `.pdf`, `.jpg`, `.mp4`, …) go to **curl**; not `.xml`, which is likely a podcast's or a video site's feed, for yt-dlp. **MEGA's links** go to **megatools**: those of the forms it takes, and its others too (yt-dlp has a name for MEGA, but no way to its files), refused as they're added.
 2. **Sites both yt-dlp and gallery-dl know**, each with an extractor of its own (X, Instagram, Reddit, TikTok, Bluesky, Flickr, … some thirty), go to the tool Settings prefers, **gallery-dl** to begin with, but to the other on the sites Settings lists: **yt-dlp** on video sites to begin with (YouTube, Vimeo, Twitch, TikTok, SoundCloud, …).
 3. **Sites with a gallery-dl extractor** alone (Pixiv, boorus, …) go to **gallery-dl**.
 4. **Sites with a yt-dlp extractor** alone go to **yt-dlp**.

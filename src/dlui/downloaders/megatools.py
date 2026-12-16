@@ -27,7 +27,7 @@ from dlui.downloaders.base import (
     find_binary,
     size_in,
 )
-from dlui.downloaders.megatools_run import link_kind, parse_list, size_of
+from dlui.downloaders.megatools_run import link_kind, on_mega, parse_list, size_of
 from dlui.errors import UserError
 from dlui.options import OptionSpec
 from dlui.rates import kept_rate
@@ -130,7 +130,14 @@ class Megatools(Downloader):
     )
 
     def score(self, url: str) -> int:
-        return 100 if link_kind(url) else 0
+        # Every MEGA link, of those it can't take too (which it says, as they're added): yt-dlp,
+        # which claims any site it has a name for, has no way to MEGA's files
+        return 100 if link_kind(url) or on_mega(url) else 0
+
+    def refuses(self, url: str) -> str | None:
+        if link_kind(url):
+            return None
+        return "megatools takes links to MEGA's files and folders, with their keys: not this one"
 
     def parse_version(self, first_line: str) -> str:
         parts = first_line.split()  # "megatools 1.12.3 - command line tools for Mega.nz"
