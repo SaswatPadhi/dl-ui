@@ -1,11 +1,12 @@
 #!/bin/sh
 # Builds megatools (MEGA's files) from its source: the release's tarball, checked against
-# its hash and its author's signature, made with the key of the fingerprint below. For the
-# image and for CI, which run the tests with it.
+# its hash and its author's signature, made with the key of the fingerprint below, with
+# dl-ui's changes beside this script (megatools-*.patch) applied. For the image and for CI,
+# which run the tests with it.
 #
 #   megatools.sh [DESTDIR]    installs DESTDIR/usr/bin/megatools (DESTDIR: / by default)
 #
-# Needs curl, gpg, sha256sum, a C compiler, meson, ninja, pkg-config, and GLib's, libcurl's
+# Needs curl, gpg, sha256sum, patch, a C compiler, meson, ninja, pkg-config, and GLib's, libcurl's
 # and OpenSSL's headers. To update it: the new tarball's hash, from its signed release.
 set -eu
 
@@ -15,6 +16,7 @@ SHA256=9b3ce406c2aa2bad1dd73619cd08289e71521a71a6ffeb067c85eb525b4823cd
 FINGERPRINT=EBFBDDE11FB918D44D1F56C1F9F0A873BE9777ED
 
 destdir=${1:-/}
+here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
@@ -36,6 +38,9 @@ grep -q "^\[GNUPG:\] VALIDSIG .* $FINGERPRINT\$" status
 mkdir src
 tar -xzf megatools.tar.gz -C src --strip-components=1
 cd src
+for change in "$here"/megatools-*.patch; do
+  patch -p1 -i "$change"
+done
 # megatools alone (no man pages, nor links for its old commands' names)
 meson setup --prefix=/usr --buildtype=release --strip -Dman=false -Dsymlinks=false build
 meson compile -C build

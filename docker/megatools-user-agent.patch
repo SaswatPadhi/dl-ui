@@ -1,0 +1,46 @@
+dl-ui's change to megatools: a User-Agent of the config file's choosing ([Network] UserAgent),
+sent in place of megatools' own, so that a job's requests to MEGA all send its browser's.
+
+diff -ru a/lib/http.c b/lib/http.c
+--- a/lib/http.c
++++ b/lib/http.c
+@@ -28,6 +28,8 @@
+ #include <openssl/evp.h>
+ 
+ char* http_netif = NULL;
++// [Network] UserAgent: sent in place of megatools' own, if set
++char* http_user_agent = NULL;
+ int http_ipproto = HTTP_IPPROTO_ANY;
+ 
+ #define MEGA_NZ_API_PUBKEY_PIN "sha256//0W38e765pAfPqS3DqSVOrPsC4MEOvRBaXQ7nY1AJ47E="
+@@ -173,6 +175,8 @@
+ 	// set default headers
+ 	http_set_header(h, "User-Agent", "Megatools (" VERSION ")");
+ #endif
++	if (http_user_agent && *http_user_agent)
++		http_set_header(h, "User-Agent", http_user_agent);
+ 	// Disable 100-continue (because it causes needless roundtrips)
+ 	http_set_header(h, "Expect", "");
+ 
+diff -ru a/lib/http.h b/lib/http.h
+--- a/lib/http.h
++++ b/lib/http.h
+@@ -46,6 +46,7 @@
+ // globals
+ 
+ extern char* http_netif;
++extern char* http_user_agent;
+ extern int http_ipproto;
+ 
+ // functions
+diff -ru a/lib/tools.c b/lib/tools.c
+--- a/lib/tools.c
++++ b/lib/tools.c
+@@ -882,6 +882,7 @@
+ 	config_get_int(kf, "Network", "ParallelTransfers", 1, 16, &transfer_worker_count);
+ 
+ 	proxy = g_key_file_get_string(kf, "Network", "Proxy", NULL);
++	http_user_agent = g_key_file_get_string(kf, "Network", "UserAgent", NULL);
+ 
+ 	if (opt_enable_previews == BOOLEAN_UNSET_BUT_TRUE) {
+ 		gboolean enable = g_key_file_get_boolean(kf, "Upload", "CreatePreviews", &local_err);

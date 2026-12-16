@@ -39,12 +39,12 @@ jobs:
         run: command -v ffmpeg || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg; }
 
       # megatools, built from its signed source as the image builds it (kept until the
-      # script changes), for the tests of MEGA links.
+      # script or dl-ui's changes to it change), for the tests of MEGA links.
       - name: megatools (cached)
         uses: actions/cache@v6
         with:
           path: ~/megatools
-          key: megatools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('docker/megatools.sh') }}
+          key: megatools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('docker/megatools.sh', 'docker/megatools-*.patch') }}
 
       - name: megatools
         run: |
