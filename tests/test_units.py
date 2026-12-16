@@ -2908,6 +2908,14 @@ def test_no_referer_carries_whats_after_a_links_hash(tmp_path):
     assert not any("SeCrEtKeY" in str(arg) for arg in argv)
 
 
+def test_no_referer_carries_a_links_credentials(tmp_path):
+    """Nor its credentials (``user:password@``), which a browser never sends either, and which a
+    command line would show."""
+    argv = fetch_args(ctx(tmp_path, url="https://me:s3cret@h/a/?x=1#key"))
+    assert argv[argv.index("--referer") + 1] == "https://h/a/?x=1"
+    assert not any("s3cret" in str(arg) for arg in argv)
+
+
 def test_mega_links_answers_and_pictures(tmp_path):
     """MEGA's links' keys, its API's commands (which never send the link's key) and answers,
     the pictures it keeps of a file and one in its reply (each: its handle, its length, it,

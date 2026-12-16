@@ -20,7 +20,7 @@ from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 from dlui import safefs, sandbox
 from dlui.agents import user_agent
@@ -573,13 +573,23 @@ def limit_rate(rate: str) -> list[str]:
     return ["--limit-rate", str(limit)] if (limit := kept_rate(rate)) else []
 
 
+def bare_url(url: str) -> str:
+    """``url`` as a browser sends it as a Referer: without credentials (``user:password@``,
+    which a command line would show) or what's after its "#" (a key, say)."""
+    try:
+        parts = urlsplit(url.strip())
+    except ValueError:
+        return url.split("#")[0]
+    return urlunsplit((parts.scheme, parts.netloc.rsplit("@", 1)[-1], parts.path, parts.query, ""))
+
+
 def fetch_args(ctx: RunContext) -> list[str]:
     """curl options to fetch a job's files on the side (sizes, pictures) as its page
     would: through the job's proxy, with its cookies."""
     argv = [find_binary("curl"), "-q", "-sS", "--globoff", "--location", "--max-time", "30"]
     argv += ["--proto", "=http,https", "--proto-redir", "=http,https"]
     # (its page's address, as a browser sends it: never what's after its "#", such as a key)
-    argv += ["--user-agent", ctx.user_agent or BROWSER_AGENT, "--referer", ctx.url.split("#")[0]]
+    argv += ["--user-agent", ctx.user_agent or BROWSER_AGENT, "--referer", bare_url(ctx.url)]
     argv += curl_proxy_args(ctx.proxy and ctx.proxy.url)
     if ctx.cookies:
         argv += ["--cookie", str(ctx.cookies)]
