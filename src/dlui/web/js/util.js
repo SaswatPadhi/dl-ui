@@ -189,12 +189,15 @@ export function day(iso) {
   return format(date, { year: "numeric", month: "short", day: "numeric" });
 }
 
-export function clock(iso) {
+/** A time, as "4:48 PM" today, else its day ("Dec 14"); ``timed``, the time of another day too
+ * ("Dec 16, 12:15 AM"): one to come, such as when a job is retried, which may be after midnight. */
+export function clock(iso, timed = false) {
   if (!iso) return "";
   const d = new Date(iso);
   const today = new Date();
   const sameDay = d.toDateString() === today.toDateString();
-  return sameDay ? format(d, { hour: "numeric", minute: "2-digit" }) : format(d, { month: "short", day: "numeric" });
+  if (sameDay) return format(d, { hour: "numeric", minute: "2-digit" });
+  return format(d, timed ? { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" } : { month: "short", day: "numeric" });
 }
 
 /** Names in the order people read them ("2" before "10"; ``base``: "a" and "A" alike): a collator

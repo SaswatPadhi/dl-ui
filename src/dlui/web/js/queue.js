@@ -52,7 +52,7 @@ function statsText(job) {
   const l = listed && !oneFile(job) ? job.listing : null;
   const more = l?.state === "listing"; // more may be found
   const finished = !running && !waiting && job.finished_at ? tight(`Finished: ${clock(job.finished_at)}`) : "";
-  const retrying = job.retry_at ? tight(`Retrying: ${clock(job.retry_at)}`) : "";
+  const retrying = job.retry_at ? tight(`Retrying: ${clock(job.retry_at, true)}`) : ""; // (its time, after midnight too)
   const parts = [];
   if (running && s.stage && s.stage !== "downloading" && s.stage !== "downloaded") parts.push(s.stage);
   if (job.status === "queued") parts.push(retrying || (inLine.has(job.id) ? placeText(job.id) : ""));
