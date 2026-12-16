@@ -1855,6 +1855,7 @@ class JobManager:
             files=list(job.files),
             reach=reach,
             tool=job.tool,
+            lookups=self.lookups_of(job.proxy_id),
         )
         return self.registry.get(job.tool), ctx
 

@@ -3033,3 +3033,35 @@ def test_megatools_lists_and_finds_its_files(tmp_path):
 
     assert asyncio.run(MEGA.find_title(MEGA_FOLDER, options, c, listing)) == "Trip"
     assert seen[-1][-2:] == ["--list", MEGA_FOLDER] and Path(seen[-1][0]).name == "megatools"
+
+
+
+async def test_ytdlp_lists_a_channels_playlists_a_few_at_a_time(tmp_path):
+    """Each a yt-dlp of its own: as many at once as its profile's lookups, not hundreds; their
+    videos in their order."""
+    playlists = {
+        "_type": "playlist",
+        "extractor_key": "YoutubeTab",
+        "webpage_url": "https://www.youtube.com/@c/playlists",
+        "entries": [
+            {"_type": "url", "ie_key": "YoutubeTab", "url": f"https://y/list{n}"} for n in range(9)
+        ],
+    }
+    running, most = 0, 0
+
+    async def run(argv: list[str]) -> str:
+        nonlocal running, most
+        if argv[-1] == playlists["webpage_url"]:
+            return json.dumps(playlists)
+        running += 1
+        most = max(most, running)
+        await asyncio.sleep(0.01)
+        running -= 1
+        n = argv[-1].removeprefix("https://y/list")
+        return json.dumps({"entries": [{"_type": "url", "id": f"v{n}", "url": f"https://y/v{n}"}]})
+
+    c = ctx(tmp_path)
+    c.lookups = 2
+    items = await YT.list_items(playlists["webpage_url"], YT.validate({}), c, run)
+    assert [item.key for item in items] == [f"v{n}" for n in range(9)]
+    assert most == 2

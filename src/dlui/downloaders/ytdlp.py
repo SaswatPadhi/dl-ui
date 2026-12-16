@@ -326,8 +326,9 @@ class YtDlp(Downloader):
         found: Callable[[list[Item]], Awaitable[None]] | None = None,
     ) -> list[Item]:
         """Videos of a playlist or channel from a flat listing (fast; few details), or
-        the single video. Nested playlists, such as a channel's tabs, are expanded once.
-        (Its one JSON document tells of none before it ends.)"""
+        the single video. Nested playlists, such as a channel's tabs, are expanded once, as
+        many at a time as its profile's lookups (a channel's playlists: hundreds). (Its one
+        JSON document tells of none before it ends.)"""
 
         async def flat(target: str) -> dict[str, Any]:
             return json.loads(
@@ -337,6 +338,7 @@ class YtDlp(Downloader):
         info = await flat(url)
         if "entries" not in info:
             return [_item(info)]
+        turns = asyncio.Semaphore(max(ctx.lookups, 1))
 
         async def expand(entry: dict[str, Any]) -> list[dict[str, Any]]:
             ie_key = entry.get("ie_key")
@@ -344,10 +346,12 @@ class YtDlp(Downloader):
                 ie_key == info.get("extractor_key") or ytdlp_returns_playlist(ie_key)
             )
             if nested and entry.get("_type") in ("url", "url_transparent"):
-                return list(filter(None, (await flat(entry["url"])).get("entries") or ()))
+                async with turns:
+                    listed = await flat(entry["url"])
+                return list(filter(None, listed.get("entries") or ()))
             return [entry]
 
-        # A channel's tabs (videos, shorts, live), all at once, in their order
+        # A channel's tabs (videos, shorts, live), or its playlists, in their order
         parts = await asyncio.gather(*map(expand, filter(None, info["entries"] or ())))
         entries = [entry for part in parts for entry in part]
         skip = ("entries", "requested_entries", "webpage_url", "original_url")

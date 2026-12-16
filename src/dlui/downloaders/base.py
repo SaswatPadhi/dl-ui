@@ -107,6 +107,7 @@ class RunContext:
     # Where its tools may connect (sandbox.Jail): its proxy's address; Direct, where it says.
     reach: frozenset[tuple[str, int]] | sandbox.Direct = frozenset()
     tool: str = ""  # its tool's id, whose config files its jail can read
+    lookups: int = 4  # its lookups that run at once (its profile's): a listing's own too
 
 
 # A command line, and what each of its output lines says about which item.
