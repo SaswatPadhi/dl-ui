@@ -1843,7 +1843,7 @@ def test_gallerydl_lookups_say_which_to_ask_again(tmp_path, file_server):
     argv, read = GDL.details_command(GDL.validate({}), ctx(tmp_path), items)
 
     async def run() -> str:  # (its proxy settings are in memory: dl-ui's to start it)
-        jail = sandbox.Jail(to=None, read=(tmp_path,))
+        jail = sandbox.Jail(to=sandbox.Direct(frozenset({"127.0.0.1"})), read=(tmp_path,))
         env = scrubbed_env(dict(os.environ))
         proc = await sandbox.spawn(argv, jail, env=env, stdout=asyncio.subprocess.PIPE)
         out, _ = await asyncio.wait_for(proc.communicate(), 60)

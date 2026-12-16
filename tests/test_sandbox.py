@@ -65,20 +65,23 @@ def expected(arch: str, net: str, truncate: bool, nr: int, args: list[int]) -> i
         return RET_KILL_PROCESS
     if name == "socket":
         family, kind, protocol = low[0], low[1] & 0xF, low[2]
-        if family in (socket.AF_UNIX, socket.AF_NETLINK):
+        if family == socket.AF_UNIX:  # streams alone: a datagram goes where it says
+            ok = kind in (socket.SOCK_STREAM, socket.SOCK_SEQPACKET)
+            return RET_ALLOW if ok else errno_(errno.EAFNOSUPPORT)
+        if family == socket.AF_NETLINK:
             return RET_ALLOW
         if family not in (socket.AF_INET, socket.AF_INET6):
             return errno_(errno.EAFNOSUPPORT)
         if kind == socket.SOCK_STREAM:
             ok = protocol in (0, socket.IPPROTO_TCP)
             return RET_ALLOW if ok else errno_(errno.EPROTONOSUPPORT)
-        if kind == socket.SOCK_DGRAM and not proxy:
+        if kind == socket.SOCK_DGRAM and not proxy:  # the broker makes it
             ok = protocol in (0, socket.IPPROTO_UDP)
-            return RET_ALLOW if ok else errno_(errno.EPROTONOSUPPORT)
+            return RET_USER_NOTIF if ok else errno_(errno.EPROTONOSUPPORT)
         return errno_(errno.EAFNOSUPPORT)
     if name == "connect":
-        return RET_USER_NOTIF if proxy else RET_ALLOW
-    if name in ("sendto", "sendmmsg", "sendmsg") and proxy:
+        return RET_USER_NOTIF
+    if name in ("sendto", "sendmmsg", "sendmsg"):
         flags = low[2] if name == "sendmsg" else low[3]
         return errno_(errno.EOPNOTSUPP) if flags & MSG_FASTOPEN else RET_ALLOW
     if name in ("io_uring_setup", "io_uring_enter", "io_uring_register"):
@@ -217,8 +220,8 @@ def attempt(name, how):
 """
 
 
-def jail_to(port: int | None, **kwargs) -> sandbox.Jail:
-    to = None if port is None else frozenset({sandbox.address("127.0.0.1", port)})
+def jail_to(port: int, **kwargs) -> sandbox.Jail:
+    to = frozenset({sandbox.address("127.0.0.1", port)})
     return sandbox.Jail(to=to, what="the jail's tests", **kwargs)
 
 
@@ -307,6 +310,8 @@ attempt("sctp", lambda: socket.socket(socket.AF_INET, socket.SOCK_STREAM, 132).c
 attempt("mptcp", lambda: socket.socket(socket.AF_INET, socket.SOCK_STREAM, 262).close())
 attempt("vsock", lambda: socket.socket(40, socket.SOCK_STREAM).close())
 attempt("unix", lambda: socket.socket(socket.AF_UNIX).connect(sys.argv[3]))
+attempt("unix datagram", lambda: socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM).close())
+attempt("unix raw", lambda: socket.socket(socket.AF_UNIX, socket.SOCK_RAW).close())
 attempt("fast open", lambda: socket.socket().sendto(b"x", 0x20000000, ("127.0.0.1", other)))
 attempt("io_uring", lambda: call(425, 8, ctypes.create_string_buffer(120)))
 attempt("ptrace", lambda: call(PTRACE, 0, 0, 0, 0))
@@ -329,6 +334,8 @@ print(json.dumps(found))
         "mptcp": "EPROTONOSUPPORT",
         "vsock": "EAFNOSUPPORT",
         "unix": "ENOENT",  # (as if there were none: musl looks for nscd's)
+        "unix datagram": "EAFNOSUPPORT",  # (sent where it says, without connecting)
+        "unix raw": "EAFNOSUPPORT",  # (a datagram one, to Linux)
         "fast open": errno.errorcode[errno.EOPNOTSUPP],
         "io_uring": "ENOSYS",
         "ptrace": "EPERM",
@@ -477,22 +484,127 @@ print(json.dumps(found))
     spawned(sandbox.Beneath(root, root / "linked" / "moved", links=True))
 
 
+def test_direct_reaches_public_addresses_its_links_host_and_dns(tmp_path, monkeypatch):
+    """Not dl-ui's own machine, the LAN, a cloud's metadata server, nor a VPN client's control
+    server: where a page could send a tool (a redirect). Its link's host, if it's a local one,
+    on any port; the DNS servers, on 53."""
+    monkeypatch.setattr(sandbox, "EXTRA_REACH", set())
+    direct = sandbox.Direct(frozenset({"192.168.1.10"}), frozenset({"127.0.0.11"}))
+    assert direct.allows(("93.184.215.14", 443)) and direct.allows(("2606:4700::6810:84e5", 80))
+    local = ["127.0.0.1", "127.1.2.3", "0.0.0.0", "10.0.0.2", "172.17.0.1", "192.168.1.11"]
+    local += ["169.254.169.254", "100.64.0.1", "::1", "::", "fe80::1", "fd00::1"]
+    assert [ip for ip in local if direct.allows((ip, 8080))] == []
+    assert direct.allows(("192.168.1.10", 8080)) and direct.allows(("192.168.1.10", 443))
+    assert direct.allows(("127.0.0.11", 53)) and not direct.allows(("127.0.0.11", 8080))
+
+    def hosts(link: str) -> frozenset[str]:
+        return asyncio.run(sandbox.pinned(None, link))[1].hosts
+
+    assert hosts("http://192.168.1.10:8080/a.mp4") == {"192.168.1.10"}
+    assert hosts("http://[::ffff:10.0.0.2]/a") == {"10.0.0.2"}
+    assert hosts("https://93.184.215.14/a") == hosts("https://example.com/a") == frozenset()
+    assert hosts("http://localhost:8080/a") & {"127.0.0.1", "::1"}  # (looked up: a local name)
+    assert hosts("not a link") == frozenset()
+    conf = tmp_path / "resolv.conf"
+    conf.write_text("search lan\nnameserver 127.0.0.11\nnameserver fe80::1%eth0\n")
+    assert sandbox.resolvers(str(conf)) == {"127.0.0.11", "fe80::1"}
+    conf.write_text("")
+    assert sandbox.resolvers(str(conf)) == {"127.0.0.1", "::1"}  # (the C libraries' own)
+
+
+class Echo:
+    """A local UDP server that answers each datagram with itself."""
+
+    def __init__(self) -> None:
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.port = self.sock.getsockname()[1]
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self) -> None:
+        with contextlib.suppress(OSError):
+            while True:
+                data, peer = self.sock.recvfrom(512)
+                self.sock.sendto(data, peer)
+
+
 @jailed
-def test_a_direct_jail_connects_anywhere_but_has_only_its_files(listeners, tmp_path):
+def test_a_direct_jail_reaches_neither_this_machine_nor_the_lan(listeners, tmp_path):
+    """But its link's host, if it's a local one; and its UDP (DNS) goes where it likes, its
+    sockets' flags as asked."""
     _, elsewhere = listeners
+    echo = Echo()
     code = (
         ATTEMPT
         + """
-attempt("connect", lambda: socket.create_connection(("127.0.0.1", int(sys.argv[1])), 5).close())
-attempt("udp", lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).close())
+port, udp = int(sys.argv[1]), int(sys.argv[2])
+attempt("local", lambda: socket.create_connection(("127.0.0.1", port), 5).close())
+attempt("any", lambda: socket.create_connection(("0.0.0.0", port), 5).close())
+def dns():
+    kind = socket.SOCK_DGRAM | socket.SOCK_NONBLOCK | socket.SOCK_CLOEXEC
+    s = socket.socket(socket.AF_INET, kind)
+    flags = [bool(fcntl.fcntl(s, fcntl.F_GETFL) & os.O_NONBLOCK),
+             bool(fcntl.fcntl(s, fcntl.F_GETFD) & fcntl.FD_CLOEXEC)]
+    s.setblocking(True)
+    s.settimeout(5)
+    s.connect(("127.0.0.1", udp))
+    s.send(b"hi")
+    return [*flags, s.recv(2).decode(), s.getpeername()[1] == udp]
+attempt("dns", dns)
 attempt("raw", lambda: socket.socket(socket.AF_INET, socket.SOCK_RAW, 1).close())
-attempt("read", lambda: open(sys.argv[2]).read())
+attempt("read", lambda: open(sys.argv[3]).read())
 print(json.dumps(found))
 """
     )
     (tmp_path / "secret").write_text("x")
-    found = run(code, jail_to(None), elsewhere.port, tmp_path / "secret")
-    assert found == {"connect": 0, "udp": 0, "raw": "EAFNOSUPPORT", "read": "EACCES"}
+    jail = sandbox.Jail(to=sandbox.Direct(), what="the jail's tests")
+    found = run(code, jail, elsewhere.port, echo.port, tmp_path / "secret")
+    assert found == {
+        "local": "EPERM",
+        "any": "EPERM",  # (0.0.0.0: this machine, to Linux)
+        "dns": [True, True, "hi", True],
+        "raw": "EAFNOSUPPORT",
+        "read": "EACCES",
+    }
+    assert (
+        jail.refusals[0]
+        == f"a connection to 127.0.0.1:{elsewhere.port} (python), not a public address"
+    )
+    assert elsewhere.taken == 0
+    local = sandbox.Jail(to=sandbox.Direct(frozenset({"127.0.0.1"})), what="the jail's tests")
+    assert run(code, local, elsewhere.port, echo.port, tmp_path / "secret")["local"] == 0
+    assert elsewhere.taken == 1
+    echo.sock.close()
+
+
+@jailed
+def test_a_blocking_connection_is_waited_for_a_while_only(monkeypatch):
+    """Else a jail could hold the broker's workers up (and every other jail's connections)
+    with connections that never come."""
+    monkeypatch.setattr(sandbox, "CONNECT_TIMEOUT", 0.5)
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(0)
+    port = server.getsockname()[1]
+    held = []
+    for _ in range(4):  # its queue full: the next connection's SYNs are dropped
+        held.append(socket.socket())
+        held[-1].setblocking(False)
+        held[-1].connect_ex(("127.0.0.1", port))
+    code = (
+        ATTEMPT
+        + """
+import time
+started = time.monotonic()
+attempt("blocking", lambda: socket.socket().connect(("127.0.0.1", int(sys.argv[1]))))
+found["waited"] = time.monotonic() - started
+print(json.dumps(found))
+"""
+    )
+    found = run(code, jail_to(port), port)
+    for sock in (*held, server):
+        sock.close()
+    assert found["blocking"] == "ETIMEDOUT" and found["waited"] < 10
 
 
 @jailed
@@ -624,7 +736,7 @@ def test_dl_ui_starts_nothing_outside_the_jail():
 # --- the jail, as dl-ui runs the tools -------------------------------------------------------
 
 
-def test_a_profile_is_pinned_to_its_proxys_address():
+def test_a_profile_is_pinned_to_its_proxys_address(monkeypatch):
     """The tools get it at its address (they can't look up names), and reach it alone; an
     https:// proxy keeps its name (its certificate's); one not found, its tools reach nowhere."""
     from dlui.proxies import ProxyProfile
@@ -645,7 +757,9 @@ def test_a_profile_is_pinned_to_its_proxys_address():
     assert proxy.url == "https://localhost:443" and reach
     proxy, reach = pin("http://no-such-host.invalid:3128")
     assert proxy.url == "http://no-such-host.invalid:3128" and reach == frozenset()
-    assert asyncio.run(sandbox.pinned(None)) == (None, None)  # Direct: anywhere
+    monkeypatch.setattr(sandbox, "EXTRA_REACH", set())
+    direct = sandbox.Direct(frozenset(), sandbox.resolvers())  # (public addresses, and DNS)
+    assert asyncio.run(sandbox.pinned(None)) == (None, direct)
 
 
 def test_each_tool_reads_its_own_config_files(tmp_path):
@@ -662,19 +776,22 @@ def test_each_tool_reads_its_own_config_files(tmp_path):
     )
     jail = sandbox.tools_jail(ctx, "a test")
     assert tmp_path / "config" / "megatools" in jail.read
-    archive = tmp_path / "config" / "archive"  # (and no other profile's: Deno's is its own)
-    assert set(jail.write) == {ctx.download_dir, ctx.job_dir, archive, ctx.cache_dir}
+    # (and no other profile's cache: Deno's is its own); the download archives, theirs alone
+    assert set(jail.write) == {ctx.download_dir, ctx.job_dir, ctx.cache_dir}
     assert jail.to == frozenset()  # (nowhere, by default)
     ctx.tool = "ytdlp"
-    assert not [p for p in sandbox.tools_jail(ctx, "a test").read if "megatools" in p.name]
+    jail = sandbox.tools_jail(ctx, "a test")
+    assert not [p for p in jail.read if "megatools" in p.name]
+    assert tmp_path / "config" / "archive" in jail.write
 
 
 @jailed
-def test_a_tool_that_goes_around_its_proxy_is_stopped(client):
+def test_a_tool_that_goes_around_its_proxy_is_stopped(client, monkeypatch):
     """Refused, said in its log, and failed for good (it would only be refused again).
-    Direct, it goes where it likes."""
+    Direct, it reaches public addresses alone, but its link's own host if it's a local one."""
     from tests.conftest import wait_job
 
+    monkeypatch.setattr(sandbox, "EXTRA_REACH", set())
     proxy, elsewhere = Listener(), Listener()
     res = client.post("/api/proxies", json={"name": "A", "url": f"http://127.0.0.1:{proxy.port}"})
     body = {
@@ -690,6 +807,11 @@ def test_a_tool_that_goes_around_its_proxy_is_stopped(client):
     assert f"[killswitch] refused {refusal}" in client.get(f"/api/jobs/{job['id']}/log").text
     assert elsewhere.taken == 0
     direct = client.post("/api/jobs", json={**body, "url": "https://a.b/y", "proxy": "direct"})
+    done = wait_job(client, direct.json()[0]["id"])
+    assert done["status"] == "failed" and done["error"].endswith(", not a public address")
+    assert elsewhere.taken == 0
+    url = f"http://127.0.0.1:{elsewhere.port}/z"  # (the link's own host: a local server's)
+    direct = client.post("/api/jobs", json={**body, "url": url, "proxy": "direct"})
     assert wait_job(client, direct.json()[0]["id"])["status"] == "completed"
     assert elsewhere.taken == 1
     proxy.close()

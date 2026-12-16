@@ -14,13 +14,15 @@ SPEC is JSON: ``{"read": [paths], "write": [paths], "net": "proxy" | "direct", "
   its command line names): dl-ui's for rules, and any the jailer's Python opened (libffi's
   trampolines keep the Python binary open, in some builds), are closed as the tool starts.
 - **Network** (seccomp): sockets for the Internet only as TCP, and no raw, packet or other
-  kinds of socket. With ``"proxy"``, no UDP either (so no DNS of its own), and every
-  ``connect()`` waits for dl-ui's broker (``sandbox.Broker``), to which the jail's listener
-  goes over fd N: the broker connects a socket of its own to the job's proxy and puts it in
-  place of the tool's, or refuses. So nothing the tool does with its own memory can change
-  where it goes. TCP Fast Open (a connection without ``connect()``) is refused, and from
-  Linux 6.7, Landlock refuses connecting TCP sockets too: the broker alone connects.
-  ``"direct"`` (Direct jobs) leaves where to free.
+  kinds of socket; local (Unix) ones only as streams (a datagram goes where it says, without
+  ``connect()``). Every ``connect()`` waits for dl-ui's broker (``sandbox.Broker``), to which
+  the jail's listener goes over fd N: the broker connects a socket of its own where the jail
+  may go and puts it in place of the tool's, or refuses. So nothing the tool does with its
+  own memory can change where it goes. TCP Fast Open (a connection without ``connect()``) is
+  refused, and from Linux 6.7, Landlock refuses connecting TCP sockets too: the broker alone
+  connects. With ``"proxy"``, no UDP (so no DNS of its own): the job's proxy alone. With
+  ``"direct"`` (Direct jobs), UDP for DNS, whose sockets the broker makes (so it knows them
+  as it connects them), and TCP to where ``sandbox.Direct`` says.
 - Always: no io_uring (its connections go around seccomp), no ``ptrace`` or
   ``process_vm_*``, and another architecture's system calls kill the process. Where
   Landlock can't stop ``truncate()`` (before 6.2), seccomp refuses it.
@@ -134,11 +136,10 @@ def program(arch: str, net: str, truncate: bool = True) -> list[tuple[int, int, 
     if x32 is not None:
         op(JGE, x32, "kill")
     op(JEQ, nr["socket"], "socket")
-    if proxy:
-        op(JEQ, nr["connect"], "notify")
-        op(JEQ, nr["sendto"], "flags3")
-        op(JEQ, nr["sendmsg"], "flags2")
-        op(JEQ, nr["sendmmsg"], "flags3")
+    op(JEQ, nr["connect"], "notify")
+    op(JEQ, nr["sendto"], "flags3")
+    op(JEQ, nr["sendmsg"], "flags2")
+    op(JEQ, nr["sendmmsg"], "flags3")
     for name in ("io_uring_setup", "io_uring_enter", "io_uring_register"):
         op(JEQ, nr[name], "enosys")
     for name in ("ptrace", "process_vm_readv", "process_vm_writev", "pidfd_getfd"):
@@ -149,10 +150,16 @@ def program(arch: str, net: str, truncate: bool = True) -> list[tuple[int, int, 
 
     label("socket")
     op(LD_ABS, arg(0))  # its family
-    op(JEQ, socket.AF_UNIX, "allow")
+    op(JEQ, socket.AF_UNIX, "unix")
     op(JEQ, socket.AF_NETLINK, "allow")
     op(JEQ, socket.AF_INET, "inet")
     op(JEQ, socket.AF_INET6, "inet")
+    op(RET, _errno(errno.EAFNOSUPPORT))
+    label("unix")  # streams alone (SOCK_RAW is a datagram one too, to Linux)
+    op(LD_ABS, arg(1))
+    op(AND, 0xF)
+    op(JEQ, socket.SOCK_STREAM, "allow")
+    op(JEQ, socket.SOCK_SEQPACKET, "allow")
     op(RET, _errno(errno.EAFNOSUPPORT))
     label("inet")
     op(LD_ABS, arg(1))  # its type, with its flags
@@ -167,22 +174,21 @@ def program(arch: str, net: str, truncate: bool = True) -> list[tuple[int, int, 
     op(JEQ, socket.IPPROTO_TCP, "allow")
     op(RET, _errno(errno.EPROTONOSUPPORT))
     if not proxy:
-        label("dgram")
+        label("dgram")  # made by the broker
         op(LD_ABS, arg(2))
-        op(JEQ, 0, "allow")
-        op(JEQ, socket.IPPROTO_UDP, "allow")
+        op(JEQ, 0, "notify")
+        op(JEQ, socket.IPPROTO_UDP, "notify")
         op(RET, _errno(errno.EPROTONOSUPPORT))
-    else:
-        label("flags3")
-        op(LD_ABS, arg(3))
-        op(JSET, MSG_FASTOPEN, "eopnotsupp", "allow")
-        label("flags2")
-        op(LD_ABS, arg(2))
-        op(JSET, MSG_FASTOPEN, "eopnotsupp", "allow")
-        label("notify")
-        op(RET, RET_USER_NOTIF)
-        label("eopnotsupp")
-        op(RET, _errno(errno.EOPNOTSUPP))
+    label("flags3")
+    op(LD_ABS, arg(3))
+    op(JSET, MSG_FASTOPEN, "eopnotsupp", "allow")
+    label("flags2")
+    op(LD_ABS, arg(2))
+    op(JSET, MSG_FASTOPEN, "eopnotsupp", "allow")
+    label("notify")
+    op(RET, RET_USER_NOTIF)
+    label("eopnotsupp")
+    op(RET, _errno(errno.EOPNOTSUPP))
     label("allow")
     op(RET, RET_ALLOW)
     label("enosys")
@@ -236,11 +242,11 @@ def handled(abi: int) -> int:
     return rights
 
 
-def landlock(read: list[str], write: list[str], net: str, abi: int) -> None:
+def landlock(read: list[str], write: list[str], abi: int) -> None:
     """Allow ``read`` and ``write`` alone, and (where the kernel can) neither TCP connections
-    of the jail's own (``"proxy"``: the broker connects) nor signals out of it."""
+    of the jail's own (the broker connects) nor signals out of it."""
     fs = handled(abi)
-    net_rights = NET_CONNECT_TCP if abi >= 4 and net == "proxy" else 0
+    net_rights = NET_CONNECT_TCP if abi >= 4 else 0
     scoped = SCOPE_ABSTRACT_UNIX_SOCKET | SCOPE_SIGNAL if abi >= 6 else 0
     attr = struct.pack("=QQQ", fs, net_rights, scoped)[: 24 if abi >= 6 else 16 if abi >= 4 else 8]
     ruleset = _call("landlock", COMMON["landlock_create_ruleset"], attr, len(attr), 0)
@@ -266,16 +272,14 @@ def landlock(read: list[str], write: list[str], net: str, abi: int) -> None:
         os.close(ruleset)
 
 
-def seccomp(net: str, truncate: bool) -> int | None:
-    """Install the filter; its listener (``"proxy"``), for the broker."""
+def seccomp(net: str, truncate: bool) -> int:
+    """Install the filter; its listener, for the broker."""
     instructions = program(platform.machine(), net, truncate)
     code = b"".join(struct.pack("=HBBI", *ins) for ins in instructions)
     buf = ctypes.create_string_buffer(code, len(code))
     prog = struct.pack("=HxxxxxxQ", len(instructions), ctypes.addressof(buf))
-    flags = FILTER_FLAG_NEW_LISTENER if net == "proxy" else 0
     nr = ARCHES[platform.machine()][1]["seccomp"]
-    fd = _call("seccomp", nr, SECCOMP_SET_MODE_FILTER, flags, prog)
-    return fd if net == "proxy" else None
+    return _call("seccomp", nr, SECCOMP_SET_MODE_FILTER, FILTER_FLAG_NEW_LISTENER, prog)
 
 
 def main(argv: list[str]) -> int:
@@ -291,12 +295,11 @@ def main(argv: list[str]) -> int:
             raise OSError(errno.ENOSYS, "Landlock is off, or older than Linux 5.19's")
         if _libc.prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0):
             raise OSError(ctypes.get_errno(), "no_new_privs")
-        landlock(spec["read"], spec["write"], spec["net"], abi)
+        landlock(spec["read"], spec["write"], abi)
         listener = seccomp(spec["net"], truncate=abi >= 3)
         with socket.socket(fileno=spec["fd"]) as broker:
-            socket.send_fds(broker, [b"J"], [listener] if listener is not None else [])
-        if listener is not None:
-            os.close(listener)
+            socket.send_fds(broker, [b"J"], [listener])
+        os.close(listener)
         keep = {0, 1, 2, *spec.get("keep", ())}
         for fd in map(int, os.listdir("/proc/self/fd")):
             if fd not in keep:

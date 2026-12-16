@@ -44,7 +44,6 @@ from dlui.trash import Trash
 log = logging.getLogger("dlui")
 
 WEB_DIR = Path(__file__).parent / "web"
-LOCAL_SUFFIXES = (".lan", ".local", ".home.arpa", ".internal", ".localhost")
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 # Reachable without signing in. Everything else under /api, and the API docs,
 # need a session cookie or an API token.
@@ -81,7 +80,7 @@ def host_allowed(host_header: str, allowed: list[str]) -> bool:
         return True
     except ValueError:
         pass
-    if host == "localhost" or "." not in host or host.endswith(LOCAL_SUFFIXES):
+    if sandbox.local_name(host):
         return True
     return any(
         host == entry or (entry.startswith("*.") and host.endswith(entry[1:])) for entry in allowed

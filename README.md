@@ -143,7 +143,7 @@ Add profiles in **Settings** (the gear icon): a name, a proxy URL (`socks5h://`,
 
 dl-ui is built so that a download can't give you away, even if a tool misbehaves.
 
-- **A killswitch in the kernel.** Every download runs in a jail that Linux enforces. Through a proxy, it can connect to that proxy and nowhere else, and can't look up names on its own: neither your address nor your DNS lookups leak. Anything else is blocked, and the download stops, saying why.
+- **A killswitch in the kernel.** Every download runs in a jail that Linux enforces. Through a proxy, it can connect to that proxy and nowhere else, and can't look up names on its own: neither your address nor your DNS lookups leak. Direct, it reaches the Internet alone: not dl-ui, your LAN or anything else on your network, wherever a page sends it (a link you paste to a server on your LAN still works). Anything else is blocked, and the download stops, saying why.
 - **Profiles kept apart.** Each profile keeps its own cookies and site data, and a proxy's password reaches no other download. A download's tools can't read dl-ui's database or other profiles' cookies, and can't change anything outside the downloads folder and their own, nor have dl-ui do it for them by a link put where they write.
 - **Locked down by default.** Sign-in is required, scripts use tokens you can revoke, dl-ui runs as your user rather than root, and its pages load nothing from other sites.
 - **Nothing calls home.** No telemetry or analytics, in dl-ui or the tools.

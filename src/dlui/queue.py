@@ -1797,15 +1797,16 @@ class JobManager:
 
     async def _profile(
         self, job: Job
-    ) -> tuple[ProxyProfile | None, Path, frozenset[tuple[str, int]] | None]:
+    ) -> tuple[ProxyProfile | None, Path, frozenset[tuple[str, int]] | sandbox.Direct]:
         """The job's proxy profile (None: Direct), never another, at its proxy's address; the
-        tools' cache for it; and where its tools may connect (``sandbox.pinned``)."""
+        tools' cache for it; and where its tools may connect (``sandbox.pinned``: Direct, its
+        link's host too, if it's a local one)."""
         proxy = None
         if job.proxy_id != DIRECT_ID and not (proxy := await self.store.get_proxy(job.proxy_id)):
             raise JobError(f"Proxy profile {job.proxy_id!r} no longer exists")
         cache = self.settings.config_dir / "cache" / "profiles" / cache_key(proxy)
         cache.mkdir(parents=True, exist_ok=True)
-        proxy, reach = await sandbox.pinned(proxy)
+        proxy, reach = await sandbox.pinned(proxy, job.url)
         return proxy, cache, reach
 
     def _cookies(self, job: Job, cache: Path) -> Path | None:

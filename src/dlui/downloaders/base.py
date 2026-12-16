@@ -104,8 +104,8 @@ class RunContext:
     last: dict[str, Any] = field(default_factory=dict)
     # The files the job's runs saved, as recorded (absolute paths): curl's one, once it's saved.
     files: list[str] = field(default_factory=list)
-    # Where its tools may connect (sandbox.Jail): its proxy's address; None, anywhere (Direct).
-    reach: frozenset[tuple[str, int]] | None = frozenset()
+    # Where its tools may connect (sandbox.Jail): its proxy's address; Direct, where it says.
+    reach: frozenset[tuple[str, int]] | sandbox.Direct = frozenset()
     tool: str = ""  # its tool's id, whose config files its jail can read
 
 

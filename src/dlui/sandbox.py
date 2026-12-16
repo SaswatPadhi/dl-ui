@@ -1,18 +1,20 @@
 """The tools' jail: every process dl-ui starts runs in one (``jailer``), which the kernel
 keeps, whatever the tool does. This is dl-ui's side of it:
 
-- ``Jail``: what a process may read and write, and where it may connect (its proxy;
-  ``None``: anywhere, for Direct).
+- ``Jail``: what a process may read and write, and where it may connect: its proxy, or for
+  Direct, where ``Direct`` says (public addresses).
 - ``spawn``: start a process in its jail.
 - ``Secret``: an argument that names a file in memory, for what a command line mustn't say
   (any process can read one).
-- ``Broker``: answers the jails' ``connect()`` calls. To the jail's proxy, it connects a
+- ``Broker``: answers the jails' ``connect()`` calls. Where the jail may go, it connects a
   socket of its own (``TCP_NODELAY`` and keepalive, as the tools set them; the tool's
   socket's non-blocking and close-on-exec flags) and puts it in place of the tool's
   (``SECCOMP_IOCTL_NOTIF_ADDFD``): so the address the tool passed is read once, and
   nothing it does with its memory after can change where it goes. Anywhere else: refused
   (``EPERM``), and said in the job's log. A local (Unix) socket: none there (``ENOENT``,
-  which musl takes for no nscd).
+  which musl takes for no nscd). A Direct jail's UDP sockets (DNS's) are the broker's too,
+  made as the tool asks for one: so it knows them, connecting one (anywhere: nothing of
+  dl-ui's answers UDP).
 - ``check``: dl-ui starts only where the jail works.
 - ``Beneath``: a path in a folder the tools write too, which dl-ui opens itself, never through
   a link (``safefs``), for a jail's rule to be on what it opened.
@@ -29,6 +31,7 @@ import ipaddress
 import json
 import logging
 import os
+import platform
 import select
 import shutil
 import socket
@@ -43,7 +46,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from dlui import safefs
+from dlui import jailer, safefs
 
 if TYPE_CHECKING:
     from dlui.downloaders.base import RunContext
@@ -52,9 +55,11 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 JAILER = Path(__file__).with_name("jailer.py")
-# More for every jail to read, and to write (the tests': their tools, their hooks' logs).
+# More for every jail to read, and to write (the tests': their tools, their hooks' logs), and
+# addresses every Direct job may reach too (the tests': their servers stand in for sites).
 EXTRA_READ: list[Path] = []
 EXTRA_WRITE: list[Path] = []
+EXTRA_REACH: set[str] = set()
 
 # memfd's seals (linux/fcntl.h): its size and contents as they are
 _F_ADD_SEALS = 1033
@@ -62,8 +67,13 @@ _SEALED = 0x1 | 0x2 | 0x4 | 0x8  # F_SEAL_SEAL, _SHRINK, _GROW, _WRITE
 
 # seccomp's listener (linux/seccomp.h)
 _RECV, _SEND, _ID_VALID, _ADDFD = 0xC0502100, 0xC0182101, 0x40082102, 0x40182103
-_ADDFD_FLAG_SETFD = 1
+_ADDFD_FLAG_SETFD, _ADDFD_FLAG_SEND = 1, 2
 _KEEPALIVE = 60  # seconds, curl's
+CONNECT_TIMEOUT = 60  # seconds a blocking connection is waited for (the kernel's: ~130)
+_SOCKET = jailer.ARCHES.get(platform.machine(), (0, {"socket": -1}, None))[1]["socket"]
+
+# Names only a local network answers for (with "localhost", and names without a dot)
+LOCAL_SUFFIXES = (".lan", ".local", ".home.arpa", ".internal", ".localhost")
 
 
 Address = tuple[str, int]
@@ -75,6 +85,44 @@ def address(host: str, port: int) -> Address:
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
         ip = ip.ipv4_mapped
     return str(ip), port
+
+
+def local_name(host: str) -> bool:
+    """Whether a host name is one only a local network answers for: ``localhost``, one
+    without a dot (``nas``), or one of LOCAL_SUFFIXES. A site's own name could be said to be
+    anywhere (127.0.0.1 too), and somewhere else the next time it's looked up."""
+    host = host.lower().rstrip(".")
+    return host == "localhost" or "." not in host or host.endswith(LOCAL_SUFFIXES)
+
+
+def resolvers(path: str = "/etc/resolv.conf") -> frozenset[str]:
+    """The DNS servers the tools ask: resolv.conf's (the C libraries' own: 127.0.0.1 if it
+    names none)."""
+    found = []
+    with contextlib.suppress(OSError), open(path, encoding="utf-8", errors="replace") as conf:
+        for line in conf:
+            words = line.split()
+            if len(words) >= 2 and words[0] == "nameserver":
+                with contextlib.suppress(ValueError):
+                    found.append(address(words[1].split("%")[0], 53)[0])
+    return frozenset(found or ("127.0.0.1", "::1"))
+
+
+@dataclass(frozen=True)
+class Direct:
+    """Where a Direct job's tools connect: public addresses (the Internet's); their link's own
+    host, if it's a local one (a LAN server's, its link pasted: ``hosts``, on any port); and the
+    DNS servers (``resolvers``, on port 53). Not dl-ui, nor the machine's other services (a
+    VPN client's control server), nor the LAN, where a page could send them (a redirect)."""
+
+    hosts: frozenset[str] = frozenset()
+    resolvers: frozenset[str] = frozenset()
+
+    def allows(self, where: Address) -> bool:
+        ip, port = where
+        if ip in self.hosts or (port == 53 and ip in self.resolvers):
+            return True
+        return ipaddress.ip_address(ip).is_global
 
 
 @dataclass(frozen=True)
@@ -91,10 +139,10 @@ class Beneath:
 
 @dataclass(eq=False)
 class Jail:
-    """What a process (and all it starts) may reach. ``to``: where it may connect, by IP
-    address; ``None``: anywhere (Direct)."""
+    """What a process (and all it starts) may reach. ``to``: where it may connect: there
+    alone, by IP address (its proxy's), or where ``Direct`` says."""
 
-    to: frozenset[Address] | None
+    to: frozenset[Address] | Direct
     write: tuple[Path | Beneath, ...] = ()
     read: tuple[Path | Beneath, ...] = ()
     what: str = "a tool"  # for the server log
@@ -102,6 +150,10 @@ class Jail:
     quiet: bool = False  # refusals not logged (expected ones)
     refusals: list[str] = field(default_factory=list)
     loop: asyncio.AbstractEventLoop | None = None
+    datagrams: set[int] = field(default_factory=set)  # its UDP sockets (the broker's): inodes
+
+    def allows(self, where: Address) -> bool:
+        return self.to.allows(where) if isinstance(self.to, Direct) else where in self.to
 
     def refuse(self, text: str) -> None:
         """(In the broker's thread.)"""
@@ -114,16 +166,16 @@ class Jail:
 
 
 async def pinned(
-    proxy: ProxyProfile | None,
-) -> tuple[ProxyProfile | None, frozenset[Address] | None]:
+    proxy: ProxyProfile | None, link: str | None = None
+) -> tuple[ProxyProfile | None, frozenset[Address] | Direct]:
     """A profile as the tools get it, at its proxy's address, and where its tools may
-    connect: there alone (``None`` for Direct: anywhere). Its host name is looked up here:
-    the tools can't look up names. One that can't be found is left as it is, for its tools
-    to fail to find too, saying so (they can't connect anywhere). An ``https://`` proxy
-    keeps its name, which its certificate is for: the tools find it in /etc/hosts
-    (Docker's ``extra_hosts``), or not at all."""
+    connect: there alone (Direct: where ``Direct`` says, for ``link``). Its host name is
+    looked up here: the tools can't look up names. One that can't be found is left as it
+    is, for its tools to fail to find too, saying so (they can't connect anywhere). An
+    ``https://`` proxy keeps its name, which its certificate is for: the tools find it in
+    /etc/hosts (Docker's ``extra_hosts``), or not at all."""
     if proxy is None:
-        return None, None
+        return None, Direct(await _local_host(link) | frozenset(EXTRA_REACH), resolvers())
     parts = urlsplit(proxy.url)
     host, port = parts.hostname or "", parts.port or 0
     try:
@@ -144,10 +196,28 @@ async def pinned(
     return proxy, frozenset(address(ip, port) for ip in found)
 
 
+async def _local_host(link: str | None) -> frozenset[str]:
+    """The addresses of a link's host, if it's a local one (a LAN server's): an IP address
+    that isn't public, or a name only a local network answers for (``local_name``)."""
+    host = (link and urlsplit(link).hostname) or ""
+    try:
+        ip = address(host, 0)[0]
+    except ValueError:
+        if not (host and local_name(host)):
+            return frozenset()
+        try:
+            infos = await asyncio.get_running_loop().getaddrinfo(host, None)
+        except OSError:
+            return frozenset()
+        return frozenset(address(str(info[4][0]), 0)[0] for info in infos)
+    return frozenset() if ipaddress.ip_address(ip).is_global else frozenset({ip})
+
+
 def tools_jail(ctx: RunContext, what: str, **kwargs) -> Jail:
     """The jail of a job's tools: they write the downloads, the job's own folder and its
-    profile's cache (Deno's too: ``JobManager._env``), read their own config files, and
-    connect only to its proxy."""
+    profile's cache (Deno's too: ``JobManager._env``), and yt-dlp and gallery-dl their
+    download archives; read their own config files; and connect where the job's profile
+    lets them (``pinned``)."""
     config = {
         "ytdlp": ("yt-dlp",),
         "gallerydl": ("gallery-dl", "yt-dlp"),  # (it can hand videos to yt-dlp)
@@ -158,7 +228,9 @@ def tools_jail(ctx: RunContext, what: str, **kwargs) -> Jail:
     # Their plugins, which may be links to folders elsewhere (see the tools' _shared)
     plugins = [name for name in config.get(ctx.tool, ()) if name in ("yt-dlp", "gallery-dl")]
     read += [ctx.config_dir / name / "plugins" for name in plugins]
-    write = [ctx.download_dir, ctx.job_dir, ctx.config_dir / "archive"]
+    write = [ctx.download_dir, ctx.job_dir]
+    if ctx.tool in ("ytdlp", "gallerydl"):  # (the others keep none)
+        write.append(ctx.config_dir / "archive")
     if ctx.cache_dir:
         write.append(ctx.cache_dir)
     if ctx.ffmpeg:
@@ -183,16 +255,17 @@ def writable(paths: Iterable[Path | Beneath]) -> list[Path | Beneath]:
 
 
 class Broker:
-    """Answers every jail's ``connect()`` calls, in a thread of its own; blocking ones (the
-    tool's socket is), in a few more. If it stops, every listener closes, and every
-    connection the jails try fails (``ENOSYS``)."""
+    """Answers every jail's ``connect()`` calls (and a Direct jail's asking for a UDP socket),
+    in a thread of its own; blocking ones (the tool's socket is), in a few more, each waited
+    for CONNECT_TIMEOUT at most. If it stops, every listener closes, and every connection the
+    jails try fails (``ENOSYS``)."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._epoll: select.epoll | None = None
         self._jails: dict[int, Jail] = {}
         self._broken = False
-        self._workers = ThreadPoolExecutor(8, thread_name_prefix="dl-ui-connect")
+        self._workers = ThreadPoolExecutor(16, thread_name_prefix="dl-ui-connect")
 
     def watch(self, listener: int, jail: Jail) -> None:
         with self._lock:
@@ -238,14 +311,36 @@ class Broker:
                 self._forget(listener)
             return
         nid, pid = struct.unpack_from("=QI", notif)
+        call = struct.unpack_from("=i", notif, 16)[0]
         args = struct.unpack_from("=6Q", notif, 32)
         if jail is None:
             return self._reply(listener, nid, errno.EPERM)
         try:
-            self._connect(listener, jail, nid, pid, args)
+            if call == _SOCKET:
+                self._socket(listener, jail, nid, args)
+            else:
+                self._connect(listener, jail, nid, pid, args)
         except Exception:
             log.exception("killswitch: couldn't answer %s", jail.what)
             self._reply(listener, nid, errno.EPERM)
+
+    def _socket(self, listener: int, jail: Jail, nid: int, args: tuple) -> None:
+        """A UDP socket of a Direct jail's (DNS's), made here: so the broker knows it as one,
+        connecting it."""
+        family, kind, protocol = (arg & 0xFFFFFFFF for arg in args[:3])
+        if not isinstance(jail.to, Direct) or family not in (socket.AF_INET, socket.AF_INET6):
+            return self._reply(listener, nid, errno.EAFNOSUPPORT)
+        if kind & 0xF != socket.SOCK_DGRAM or protocol not in (0, socket.IPPROTO_UDP):
+            return self._reply(listener, nid, errno.EPROTONOSUPPORT)
+        made = socket.SOCK_DGRAM | (kind & socket.SOCK_NONBLOCK)
+        with socket.socket(family, made, protocol) as sock:
+            jail.datagrams.add(os.fstat(sock.fileno()).st_ino)
+            cloexec = os.O_CLOEXEC if kind & socket.SOCK_CLOEXEC else 0
+            addfd = struct.pack("=QIIII", nid, _ADDFD_FLAG_SEND, sock.fileno(), 0, cloexec)
+            try:  # (its number, the call's answer)
+                fcntl.ioctl(listener, _ADDFD, addfd)
+            except OSError as exc:  # (too many open, say; or the call given up meanwhile)
+                self._reply(listener, nid, exc.errno or errno.EPERM)
 
     def _connect(self, listener: int, jail: Jail, nid: int, pid: int, args: tuple) -> None:
         tool_fd = ctypes.c_int(args[0] & 0xFFFFFFFF).value
@@ -261,20 +356,31 @@ class Broker:
         if target is None:
             return self._reply(listener, nid, errno.EAFNOSUPPORT)
         where, connect_to = target
-        if jail.to is not None and where not in jail.to:
-            jail.refuse(f"a connection to {_text(where)} ({_name(pid)})")
-            return self._reply(listener, nid, errno.EPERM)
-        flags = _flags(pid, tool_fd)
-        if flags is None:
+        found = _socket_of(pid, tool_fd)
+        if found is None:
             return self._reply(listener, nid, errno.ENOTSOCK)
-        sock = socket.socket(family, socket.SOCK_STREAM)
+        inode, flags = found
+        # One of its UDP sockets (DNS's) goes where it likes: nothing of dl-ui's answers UDP,
+        # and a datagram can be sent anywhere without connecting. It's put in place of the tool's
+        # as a TCP one is: a TCP one swapped in at its number meanwhile is replaced too.
+        datagram = inode in jail.datagrams
+        if not datagram and not jail.allows(where):
+            public = ", not a public address" if isinstance(jail.to, Direct) else ""
+            jail.refuse(f"a connection to {_text(where)} ({_name(pid)}){public}")
+            return self._reply(listener, nid, errno.EPERM)
+        sock = socket.socket(family, socket.SOCK_DGRAM if datagram else socket.SOCK_STREAM)
         try:
+            if family == socket.AF_INET6:
+                sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+            if datagram:  # (connected at once)
+                error = sock.connect_ex(connect_to)
+                sock.setblocking(not flags & os.O_NONBLOCK)
+                jail.datagrams.add(os.fstat(sock.fileno()).st_ino)
+                return self._place(listener, nid, sock, tool_fd, flags, error)
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, _KEEPALIVE)
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, _KEEPALIVE)
-            if family == socket.AF_INET6:
-                sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
             if flags & os.O_NONBLOCK:  # as the kernel would: in progress, for it to wait on
                 sock.setblocking(False)
                 self._place(listener, nid, sock, tool_fd, flags, sock.connect_ex(connect_to))
@@ -290,7 +396,12 @@ class Broker:
     def _blocking(self, listener, nid, sock, tool_fd, flags, connect_to) -> None:
         with sock:
             try:
-                self._place(listener, nid, sock, tool_fd, flags, sock.connect_ex(connect_to))
+                sock.settimeout(CONNECT_TIMEOUT)
+                error = sock.connect_ex(connect_to)
+                sock.setblocking(True)  # (as the tool's was)
+                if error == errno.EAGAIN:  # (Python's word for its timeout)
+                    error = errno.ETIMEDOUT
+                self._place(listener, nid, sock, tool_fd, flags, error)
             except Exception:
                 log.exception("killswitch: a blocking connection failed")
                 self._reply(listener, nid, errno.EPERM)
@@ -338,15 +449,17 @@ def _memory(listener: int, nid: int, pid: int, where: int, size: int) -> bytes |
         os.close(fd)
 
 
-def _flags(pid: int, fd: int) -> int | None:
-    """A jailed process's descriptor's flags, if it's a socket."""
+def _socket_of(pid: int, fd: int) -> tuple[int, int] | None:
+    """A jailed process's descriptor's inode and flags, if it's a socket."""
     try:
-        if not os.readlink(f"/proc/{pid}/fd/{fd}").startswith("socket:"):
+        link = os.readlink(f"/proc/{pid}/fd/{fd}")  # "socket:[<inode>]"
+        if not (link.startswith("socket:[") and link.endswith("]")):
             return None
+        inode = int(link[8:-1])
         with open(f"/proc/{pid}/fdinfo/{fd}", encoding="ascii") as info:
             for line in info:
                 if line.startswith("flags:"):
-                    return int(line.split()[1], 8)
+                    return inode, int(line.split()[1], 8)
     except (OSError, ValueError, IndexError):
         pass
     return None
@@ -448,7 +561,7 @@ async def spawn(
         spec = {
             "read": [rule(p) for p in [*readable(), *jail.read]],
             "write": [rule(p) for p in writable(jail.write)],
-            "net": "direct" if jail.to is None else "proxy",
+            "net": "direct" if isinstance(jail.to, Direct) else "proxy",
             "keep": secrets,  # (all else the jailer has is closed as the tool starts)
         }
         ours, theirs = socket.socketpair()
@@ -475,8 +588,8 @@ async def spawn(
 
 
 async def _listener(sock: socket.socket) -> list[int]:
-    """The jail's listener, once it's in place; none for Direct, or if it failed (it says
-    why). Waited for by the loop: a thread of its own each would hold the others up."""
+    """The jail's listener, once it's in place; none if it failed (it says why). Waited for
+    by the loop: a thread of its own each would hold the others up."""
     loop = asyncio.get_running_loop()
     sock.setblocking(False)
     ready = loop.create_future()
@@ -518,13 +631,29 @@ _EXPECTED = {
     "read": errno.EACCES,
     "write": 0,
 }
+# A Direct one: DNS's UDP, but not dl-ui's own machine
+_DIRECT_PROBE = """
+import json, socket, sys
+found = {}
+def attempt(name, how):
+    try:
+        how()
+        found[name] = 0
+    except OSError as exc:
+        found[name] = exc.errno
+attempt("udp", lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).connect(("127.0.0.1", 53)))
+attempt("local", lambda: socket.create_connection(("127.0.0.1", int(sys.argv[1])), 10).close())
+print(json.dumps(found))
+"""
+_DIRECT_EXPECTED = {"udp": 0, "local": errno.EPERM}
 _checked = False
 
 
 async def check() -> None:
     """dl-ui starts only where the jail works: a process in one connects where it's let
     (and only there), can't make a UDP socket, and reads and writes only what it's let (a
-    folder it's let write as dl-ui opens those in folders the tools write: ``openat2``)."""
+    folder it's let write as dl-ui opens those in folders the tools write: ``openat2``);
+    a Direct one makes UDP sockets, but doesn't reach dl-ui's own machine."""
     from dlui.config import ConfigError  # (which needs dlui.proxies, which needs this)
 
     global _checked
@@ -544,18 +673,22 @@ async def check() -> None:
         )
         argv = [sys.executable, "-I", "-c", _PROBE, str(ok), str(other), str(folder / "secret")]
         argv.append(str(folder / "jail"))
+        direct = Jail(to=Direct(), what="dl-ui's start-up check", quiet=True)
+        probes = [(argv, jail), ([sys.executable, "-I", "-c", _DIRECT_PROBE, str(ok)], direct)]
         env = {"PATH": os.environ.get("PATH", ""), "LANG": "C.UTF-8"}
         found: dict = {}
+        expected = {**_EXPECTED, **_DIRECT_EXPECTED}
+        err = b""
         try:
-            proc = await spawn(
-                argv, jail, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-            )
-            out, err = await asyncio.wait_for(proc.communicate(), 60)
-            found = json.loads(out or b"{}")
+            for command, where in probes:
+                pipe = asyncio.subprocess.PIPE
+                proc = await spawn(command, where, env=env, stdout=pipe, stderr=pipe)
+                out, err = await asyncio.wait_for(proc.communicate(), 60)
+                found |= json.loads(out or b"{}")
         except (OSError, ValueError, TimeoutError, RuntimeError) as exc:
             err = str(exc).encode()
-        if found != _EXPECTED:
-            wrong = [name for name in _EXPECTED if found.get(name) != _EXPECTED[name]]
+        if found != expected:
+            wrong = [name for name in expected if found.get(name) != expected[name]]
             why = err.decode("utf-8", "replace").strip() or f"its probe {', '.join(wrong)}"
             raise ConfigError(
                 f"The tools' jail doesn't work here ({why}). dl-ui needs Linux 6.0 or later, "

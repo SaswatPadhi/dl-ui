@@ -6,7 +6,7 @@ from collections.abc import Iterator
 import pytest
 from fastapi.testclient import TestClient
 
-from dlui import previews
+from dlui import previews, sandbox
 from dlui.app import create_app
 from dlui.config import Settings
 from dlui.downloaders import default_registry
@@ -26,6 +26,13 @@ def previews_at_once(monkeypatch) -> None:
 
     monkeypatch.setattr(previews, "chosen", previews.Choice())
     monkeypatch.setattr(previews, "rest", rest)
+
+
+@pytest.fixture(autouse=True)
+def local_sites(monkeypatch) -> None:
+    """The tests' servers, on this machine, stand in for sites: Direct jobs reach them (a test
+    of where Direct reaches takes them away)."""
+    monkeypatch.setattr(sandbox, "EXTRA_REACH", {"127.0.0.1", "::1"})
 
 
 @pytest.fixture

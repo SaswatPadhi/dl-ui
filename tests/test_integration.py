@@ -25,7 +25,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from dlui import previews, proxies
+from dlui import previews, proxies, sandbox
 from dlui.agents import user_agent
 from dlui.app import create_app
 from dlui.downloaders import RunContext
@@ -998,7 +998,8 @@ async def test_the_relay_says_what_the_videos_server_answered(file_server, tmp_p
     part FFmpeg seeks to (which isn't taken for a clip from past its end, for none). One
     that sends all of a video when asked for a part isn't downloaded to find out."""
     relay = previews.Relay()
-    ctx = RunContext("https://a.b/c", tmp_path, tmp_path, tmp_path, proxy=None, reach=None)
+    local = sandbox.Direct(frozenset({"127.0.0.1"}))  # (its server: a site, standing in)
+    ctx = RunContext("https://a.b/c", tmp_path, tmp_path, tmp_path, proxy=None, reach=local)
     await relay.start()
     try:
         refused = previews.Media(file_server.url("/videos/v.mp4?status=429"))
