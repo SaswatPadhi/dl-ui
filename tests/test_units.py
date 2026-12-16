@@ -1921,10 +1921,10 @@ def test_gallerydl_files_that_fail_this_time(tmp_path):
     GDL.note_failed(state, c, "s/v", "'500 Internal Server Error' for 'https://x/v'")
     assert GDL.failed_keys(c)["s/v"] == (2, "'500 Internal Server Error' for 'https://x/v'")
     (c.job_dir / "done.txt").write_text("s/w\n")
-    GDL.forget_failed(c)
+    GDL.prune_failed(c)
     assert set(GDL.failed_keys(c)) == {"s/v"}
     GDL.note_gone(state, c, "s/v", "404 Not Found")
-    GDL.forget_failed(c)
+    GDL.prune_failed(c)
     assert GDL.failed_keys(c) == {} and not (c.job_dir / "failed.tsv").exists()
 
 

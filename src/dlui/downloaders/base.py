@@ -388,8 +388,9 @@ class Downloader:
         record[key] = record.get(key, (0, ""))[0] + first, why
         _write_failed(ctx, record)
 
-    def forget_failed(self, ctx: RunContext) -> None:
-        """Forget the files that failed that are downloaded now, or gone."""
+    def prune_failed(self, ctx: RunContext) -> None:
+        """Forget the files that failed that are downloaded now, or gone (``forget_failed``
+        forgets them all)."""
         if record := self.failed_keys(ctx):
             left = _left(record, self.done_keys(ctx) | set(self.gone_keys(ctx)))
             if len(left) < len(record):

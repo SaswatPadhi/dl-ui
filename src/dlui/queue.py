@@ -92,12 +92,11 @@ MOUNTINFO = Path("/proc/self/mountinfo")
 STORAGE_CHECK_INTERVAL = 30.0  # seconds between checks of a queue paused for storage
 # Sorting the queue: downloading jobs first, then waiting, paused, failed, cancelled, completed
 SORT_ORDER = ("running", QUEUED, PAUSED, FAILED, CANCELLED, COMPLETED)
-# What a run finds out, kept for the next (curl's): whether the server sends part of a file,
-# so that a download that can't resume starts over at once, and the file it left unfinished.
-# What a run finds out that the next ones need: whether the server sends parts of the file,
-# the file -J left unfinished, and the name curl claimed for the job's own file; how many of
-# its files failed, to try again (shown as it runs again); and where a run its site failed
-# stopped (gallery-dl's cursor), for the next run alone.
+# What a run finds out that the next ones need: whether the server sends parts of the file (a
+# curl download that can't resume starts over at once), the file -J left unfinished, and the
+# name curl claimed for the job's own file; how many of its files failed, to try again (shown
+# as it runs again); and where a run its site failed stopped (gallery-dl's cursor), for the
+# next run alone.
 KEPT_STATS = ("ranges", "partial", "output", "files_failed", "cursor")
 SPACE_INTERVAL = 5.0  # seconds between checks of the free space shown
 SHOWN_LINES = 20  # of a lookup's output that goes to the log (a title's), at most
@@ -1738,7 +1737,7 @@ class JobManager:
             try:
                 outcome, returncode = await self._execute(job, active, downloader, ctx)
             finally:
-                await asyncio.to_thread(downloader.forget_failed, ctx)  # (downloaded now)
+                await asyncio.to_thread(downloader.prune_failed, ctx)  # (downloaded now)
                 active.done = await self._mark(job, downloader, ctx, active.recorded)
                 if gone := downloader.gone_keys(ctx):
                     active.state.update(files_gone=len(gone))
