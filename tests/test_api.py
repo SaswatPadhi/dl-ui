@@ -1073,7 +1073,7 @@ def test_a_job_whose_listing_starts_is_shown_before_thats_saved(client):
     """A job in line to be listed, looked up or listed again, whose copy has no listing yet
     (it's saved just after): shown as it is, not an error."""
     manager = client.app.state.services.manager
-    body = {"url": "https://a.b/s", "tool": "dummy", "paused": True}
+    body = {"url": "https://a.b/s.zip", "tool": "curl", "paused": True}  # (never listed)
     job_id = client.post("/api/jobs", json=body).json()[0]["id"]
     for marks in (manager._in_line, manager._looking_up, manager._refreshing):
         marks.add(job_id)
