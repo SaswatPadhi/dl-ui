@@ -66,7 +66,7 @@ class Job:
     error: str | None = None
     exit_code: int | None = None
     attempts: int = 0  # runs since the job was queued by hand
-    retry_at: str | None = None  # when a queued job is due again after a failure
+    retry_at: str | None = None  # when it's tried again: after a failure, or its failed files
     # The job's files, listed so that some can be skipped: {"state": "listing" |
     # "ready" | "error", "error", "total", "selected", "done", "size", "done_size",
     # "unsized"} (see Store.item_counts), or None.
