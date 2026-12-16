@@ -26,6 +26,12 @@ let one = false; // its listing is the one file it saved (curl's): nothing to ch
 let items = []; // {idx, key, name, size, duration, date, thumb, preview, clips, selected, done, gone, failed, trashed}, by idx
 let chosen = new Set(); // idx of the files to download, downloaded ones included
 let shown = new Map(); // idx -> the markup shown for it, to redraw only what changed
+let tiles = null; // idx -> its tile, in the list's order: found once for all until they're drawn anew
+let placed = []; // the files' numbers, in the order they're drawn (those still to come too)
+let ready = 0; // how many of them are drawn: the others come a part at a time (drawPart)
+let drawing = 0; // the drawing under way (its number): a new one stops the last one's parts
+// Files drawn at once: a gallery's thousands at once kept the page from answering for seconds
+const PART = 300;
 let view = storage.get("dlui.files.view", "list").replace("big", "grid"); // ("big": 1.5's first builds)
 let cols = storage.get("dlui.files.cols", matchMedia("(max-width: 575.98px)").matches ? 2 : 4); // pictures per row
 let order = storage.get("dlui.files.order", "listed"); // e.g. "name", or "-size": largest first
@@ -125,6 +131,10 @@ async function load(listing = job()?.listing, check = false) {
     items = [];
     more(listing);
     list.className = "";
+    tiles = null;
+    placed = [];
+    ready = 0;
+    drawing += 1;
     list.innerHTML = `<div class="p-3 small ${listing?.state === "error" ? "text-danger-emphasis" : "text-body-secondary"}">${
       listing?.state === "error" ? esc(listing.error)
       : listing ? `<span class="spinner-border spinner-border-sm"></span> ${listing.in_line ? "In line to list files…" : "Listing files…"}`
@@ -174,8 +184,26 @@ async function load(listing = job()?.listing, check = false) {
 
 /** Draw the files found meanwhile at the end, after those drawn, which stay put. */
 function append(added) {
-  for (const it of added) shown.set(it.idx, draw(it));
-  list.insertAdjacentHTML("beforeend", added.map((it) => shown.get(it.idx)).join(""));
+  const idle = ready === placed.length; // (no parts left to draw: these are next)
+  placed.push(...added.map((it) => it.idx));
+  if (idle) drawPart(drawing);
+}
+
+/** Draw the next ``count`` files placed (as ordered, or found since) at the list's end, then the
+ * others a part at a time, each in a task of its own so that the page answers meanwhile (``later``:
+ * such a part, whose files are shown or hidden as it's drawn). */
+function drawPart(mine, count = PART, later = false) {
+  if (mine !== drawing) return; // (drawn anew since)
+  const part = placed.slice(ready, ready + count);
+  ready += part.length;
+  list.insertAdjacentHTML("beforeend", part.map((idx) => {
+    const html = draw(items[idx]);
+    shown.set(idx, html);
+    return html;
+  }).join(""));
+  tiles = null;
+  if (later) filter(part);
+  if (ready < placed.length) setTimeout(() => drawPart(mine, PART, true));
 }
 
 /** Under the files, while more are being found: how many there are so far. */
@@ -192,8 +220,15 @@ function render() {
   list.className = view === "list" ? "list-group list-group-flush" : "files-grid";
   list.style.setProperty("--cols", cols);
   if (measured !== `${view} ${cols}`) list.style.removeProperty("--file-h"); // (another view's)
-  shown = new Map(sorted().map((it) => [it.idx, draw(it)]));
-  list.innerHTML = [...shown.values()].join("");
+  // At first, as many as reach as far down as the list is scrolled (by a file's height, once it's
+  // known), so that it stays there
+  const height = parseFloat(list.style.getPropertyValue("--file-h"));
+  const rows = height ? Math.ceil((body.scrollTop + body.clientHeight) / height) : 0;
+  placed = sorted().map((it) => it.idx);
+  shown = new Map();
+  ready = 0;
+  list.replaceChildren();
+  drawPart(++drawing, Math.max(PART, rows * (view === "list" ? 1 : cols)));
   showOrder();
   filter();
   summarize();
@@ -201,19 +236,20 @@ function render() {
 
 /** Redraw the files that changed, where they are. */
 function update() {
-  let els = null; // idx -> its element, looked up once (a job's thousands of files)
   for (const it of items) {
     if (it.done || busy(it)) chosen.add(it.idx);
     else if (it.gone) chosen.delete(it.idx);
+    const el = tileMap().get(it.idx);
+    if (!el) continue; // (still to be drawn: as it is then)
     const html = draw(it);
     if (shown.get(it.idx) === html) continue;
     shown.set(it.idx, html);
     const tmp = document.createElement("template");
     tmp.innerHTML = html;
-    els ??= new Map([...list.querySelectorAll("[data-idx]")].map((el) => [Number(el.dataset.idx), el]));
-    const el = els.get(it.idx);
-    const focused = el?.contains(document.activeElement); // (its checkbox, chosen with a key: still)
-    el?.replaceWith(tmp.content);
+    const fresh = tmp.content.firstElementChild;
+    const focused = el.contains(document.activeElement); // (its checkbox, chosen with a key: still)
+    el.replaceWith(fresh);
+    tiles.set(it.idx, fresh); // (in its place in the map's order too)
     if (focused) document.getElementById(`file-${it.idx}`)?.focus({ preventScroll: true });
   }
   if (clips && !clips.tile.isConnected) stopClips(); // its tile was drawn anew
@@ -233,19 +269,50 @@ const body = list.parentElement; // it scrolls
 const loaded = new Set(); // pictures' URLs: drawn again, they show at once
 let loading = 0;
 let clipping = 0; // clips on their way
+// The pictures still to load, in the list's order: each {img, tile, seen} (seen: its tile shown;
+// else it's awaiting its picture), and those shown apart. Found again only once what's drawn or
+// shown changes (filter), not as each picture comes: a gallery's thousands of tiles, each time.
+let waiting = null;
+
+/** Each file's tile, by its number, in the list's order. */
+function tileMap() {
+  tiles ??= new Map([...list.querySelectorAll("[data-idx]")].map((el) => [Number(el.dataset.idx), el]));
+  return tiles;
+}
+
+function pending() {
+  if (waiting) return waiting;
+  const all = [];
+  for (const tile of tileMap().values()) {
+    const img = tile.querySelector("img[data-src]");
+    const seen = img && !tile.classList.contains("d-none");
+    if (seen || (img && tile.classList.contains("awaiting"))) all.push({ img, tile, seen, at: all.length });
+  }
+  waiting = { all, seen: all.filter((pic) => pic.seen) };
+  return waiting;
+}
 
 function pump() {
   if (clipping || loading >= LOADING || !list.offsetParent) return; // (then the pictures; none while shut)
   measure();
-  // By their tiles (hidden: d-none), which are laid out even while what's in them isn't (out of
-  // view: content-visibility), so that asking where they are lays out none of them.
-  const tileOf = (img) => img.closest("[data-idx]");
-  const seen = (img) => !tileOf(img).classList.contains("d-none");
-  const waiting = [...list.querySelectorAll("img[data-src]")].filter((img) => seen(img) || tileOf(img).classList.contains("awaiting"));
+  const { all, seen } = pending();
+  const left = (pic) => pic.img.dataset.src && pic.img.isConnected; // (not under way, nor drawn anew)
+  // The first shown tile that reaches into view: the tiles go down the list in its order, so this
+  // asks where a dozen of them are, not every one above. They're laid out even while what's in
+  // them isn't (out of view: content-visibility), so asking lays out none of them.
   const top = body.getBoundingClientRect().top;
-  const first = Math.max(0, waiting.findIndex((img) => seen(img) && tileOf(img).getBoundingClientRect().bottom >= top));
-  const above = waiting.slice(0, first).filter(seen);
-  for (const img of [...waiting.slice(first), ...above].slice(0, LOADING - loading)) {
+  let lo = 0;
+  let hi = seen.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (seen[mid].tile.getBoundingClientRect().bottom >= top) hi = mid;
+    else lo = mid + 1;
+  }
+  const first = lo < seen.length ? seen[lo].at : 0;
+  const next = []; // from there on down (those awaiting their pictures too), then those shown above
+  for (let i = first; i < all.length && next.length < LOADING - loading; i++) if (left(all[i])) next.push(all[i].img);
+  for (let i = 0; i < first && next.length < LOADING - loading; i++) if (all[i].seen && left(all[i])) next.push(all[i].img);
+  for (const img of next) {
     const src = img.dataset.src;
     const settle = () => {
       loading -= 1;
@@ -458,7 +525,7 @@ function playClips(tile, first = -1) {
   function none() {
     tile.removeAttribute("data-preview");
     clipless.add(key);
-    recount();
+    recount(Number(tile.dataset.idx));
     stopClips();
   }
   /** None from ``n`` on (a short video's). */
@@ -621,7 +688,7 @@ function ring(it) {
 /** Move the rings of the files being downloaded along, in place (sliding, as a bar would). */
 function tick() {
   for (const it of items.filter(busy)) {
-    const el = list.querySelector(`[data-idx="${it.idx}"] .ring`);
+    const el = tileMap().get(it.idx)?.querySelector(".ring");
     if (!el) continue;
     const p = progressOf(it);
     if ((p == null) !== el.classList.contains("spinning")) {
@@ -715,19 +782,31 @@ function summarize() {
   for (const [kind, n] of Object.entries(counts)) $(`#files-${kind}-count`).textContent = items.length ? n.toLocaleString() : "";
 }
 
-function filter() {
-  const query = $("#files-filter").value.trim().toLowerCase();
-  let visible = 0;
-  for (const el of list.querySelectorAll("[data-idx]")) {
-    const it = items[el.dataset.idx];
-    const other = !one && ((query && !it.name.toLowerCase().includes(query))
-      || (it.done && !show.done) || (it.gone && !show.gone) || !show[chosen.has(it.idx) ? "selected" : "unselected"]
-      || (noPreview(it) && !show.nopreview));
-    const hidden = other || (!one && noThumb(it) && !show.nothumb);
+const nameQuery = () => $("#files-filter").value.trim().toLowerCase();
+
+/** Whether a file is hidden: [by the name filter (``query``) or an eye, or by either or for having
+ * no picture yet]. */
+function hides(it, query) {
+  const other = !one && ((query && !it.name.toLowerCase().includes(query))
+    || (it.done && !show.done) || (it.gone && !show.gone) || !show[chosen.has(it.idx) ? "selected" : "unselected"]
+    || (noPreview(it) && !show.nopreview));
+  return [other, other || (!one && noThumb(it) && !show.nothumb)];
+}
+
+/** Show the files the name filter and the eyes leave, and hide the others: those numbered ``only``
+ * (whose files changed: their pictures came, say), else all of them. */
+function filter(only) {
+  const query = nameQuery();
+  for (const idx of only ?? tileMap().keys()) {
+    const el = tileMap().get(idx);
+    if (!el) continue; // (still to be drawn: shown or not as it is)
+    const it = items[idx];
+    const [other, hidden] = hides(it, query);
     el.classList.toggle("d-none", hidden);
     el.classList.toggle("awaiting", !other && hidden && !!it.thumb); // its picture's fetched all the same
-    visible += !hidden;
   }
+  const visible = items.reduce((n, it) => n + !hides(it, query)[1], 0); // (drawn or still to be)
+  waiting = null; // (those shown, or awaiting their pictures, may have changed)
   $("#files-none").classList.toggle("d-none", !items.length || visible > 0);
   showShown(visible);
   pump(); // the pictures of the files shown
@@ -810,7 +889,7 @@ list.addEventListener("change", (ev) => {
   else chosen.delete(idx);
   dirty = true;
   summarize();
-  filter(); // e.g. chosen, while chosen files are hidden
+  filter([idx]); // e.g. chosen, while chosen files are hidden
 });
 // A downloaded file, tapped (it can't be chosen or not), or Enter or Space on it: it plays, over the
 // picker.
@@ -836,13 +915,13 @@ list.addEventListener("keydown", (ev) => {
  * after it as shown, come with it. Closed, the file shown last has the focus here (in view). */
 function play(it) {
   stopClips();
-  const playable = [...list.querySelectorAll("[data-idx]:not(.d-none)")].map((el) => items[el.dataset.idx])
-    .filter((f) => f?.done || (f && busy(f)));
+  const query = nameQuery();
+  const playable = placed.map((idx) => items[idx]).filter((f) => f && (f.done || busy(f)) && !hides(f, query)[1]);
   const files = playable.map((f) => ({
     idx: f.idx, name: f.name, src: `/jobs/${jobId}/items/${f.idx}/file`, picture: f.thumb ? picture(f) : null,
     partial: !f.done, // (being downloaded)
   }));
-  openViewer(files, Math.max(0, playable.indexOf(it)), (last) => list.querySelector(`[data-idx="${last.idx}"]`)?.focus(),
+  openViewer(files, Math.max(0, playable.indexOf(it)), (last) => tileMap().get(last.idx)?.focus(),
     binnable() ? () => load() : null);
 }
 
@@ -897,19 +976,24 @@ list.addEventListener("load", (ev) => {
   const it = ev.target.tagName === "IMG" && items[ev.target.closest("[data-idx]")?.dataset.idx];
   if (it && !it.pictured) {
     it.pictured = true;
-    recount();
+    recount(it.idx);
   }
 }, true);
 let recounting = 0;
-/** Count the files and show or hide them again, once for all those that changed at once. */
-function recount() {
+const changed = new Set(); // the files that changed since the last recount
+/** Count the files and show or hide them again (the one numbered ``idx`` that changed), once for
+ * all those that changed at once. */
+function recount(idx) {
+  changed.add(idx);
   recounting ||= requestAnimationFrame(() => {
     recounting = 0;
+    const only = changed.has(undefined) ? undefined : [...changed];
+    changed.clear();
     summarize();
-    filter();
+    filter(only);
   });
 }
-$("#files-filter").addEventListener("input", filter);
+$("#files-filter").addEventListener("input", () => filter());
 /** What's shown, on the button that opens the eyes: "All 120 files", or "25 of 120 shown" (and its eye
  * shut) while a kind of file is hidden, or the name filter hides some. */
 function showShown(visible) {
@@ -943,12 +1027,13 @@ modalEl.querySelector('[aria-label="Select"]').addEventListener("click", (ev) =>
   const btn = ev.target.closest("[data-select]");
   if (!btn) return;
   const all = btn.dataset.select === "all";
-  for (const el of list.querySelectorAll("[data-idx]:not(.d-none)")) {
-    const box = el.querySelector("input");
-    if (box.disabled) continue;
-    if (all) chosen.add(Number(el.dataset.idx));
-    else chosen.delete(Number(el.dataset.idx));
-    box.checked = all;
+  const query = nameQuery();
+  for (const it of items) { // those shown (drawn or still to be) whose boxes can be ticked
+    if (one || it.done || busy(it) || it.gone || hides(it, query)[1]) continue;
+    if (all) chosen.add(it.idx);
+    else chosen.delete(it.idx);
+    const box = tileMap().get(it.idx)?.querySelector("input");
+    if (box) box.checked = all;
     dirty = true;
   }
   summarize();
