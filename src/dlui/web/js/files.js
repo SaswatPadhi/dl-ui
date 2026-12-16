@@ -1393,7 +1393,13 @@ modalEl.querySelector('[aria-label="View"]').addEventListener("click", (ev) => {
     cols = n;
     storage.set("dlui.files.cols", cols);
     list.style.setProperty("--cols", cols);
-    if (view === "grid") pump(); // (more may be in view)
+    if (view === "grid") {
+      // So many to a row now: each block's rows, and a file's height, as they are now (else
+      // those out of view kept the old ones: gaps, and a scrollbar that jumped)
+      list.style.removeProperty("--file-h");
+      for (const block of list.querySelectorAll(".files-block")) fit(block);
+      pump(); // (more may be in view)
+    }
   }
   if (next && next !== view) {
     view = next;

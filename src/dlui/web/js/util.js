@@ -141,9 +141,10 @@ export function bytes(n) {
   return `${n >= 100 || i === 0 ? Math.round(n) : n.toFixed(1)}\u00a0${UNITS[i]}`; // never split across lines
 }
 
-/** A speed limit: "5 MB/s", "1.5 MB/s", "300 KB/s". */
+/** A speed limit: "5 MB/s", "1.5 MB/s", "300 KB/s", "300 B/s" (one under a KB/s was "0 KB/s",
+ * which, saved again, was none). */
 export const speed = (rate) => (rate >= 1048576 ? `${+(rate / 1048576).toFixed(1)}\u00a0MB/s`
-  : `${Math.round(rate / 1024)}\u00a0KB/s`);
+  : rate >= 1024 ? `${Math.round(rate / 1024)}\u00a0KB/s` : `${Math.round(rate)}\u00a0B/s`);
 
 /** Bytes per second from a limit as the tools take it: "5M", "409.6K", "300". */
 export function parseSpeed(text) {
