@@ -10,7 +10,7 @@ import { ask } from "./ask.js";
 import { openFiles } from "./files.js";
 import { openLog } from "./log.js";
 import { ACTIVE, emit, on, profile, proxyBadge, sortedJobs, state, toolBadge, UNTITLED } from "./state.js";
-import { $, api, bytes, clock, copyLink, esc, eta, parseSpeed, speed, storage, toast } from "./util.js";
+import { $, api, bytes, clock, copyLink, esc, eta, format, parseSpeed, speed, storage, toast } from "./util.js";
 
 const list = $("#jobs");
 const nodes = new Map(); // job id -> element
@@ -92,7 +92,7 @@ function statsText(job) {
 function addedAt(iso) {
   const d = new Date(iso);
   const year = d.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
-  return d.toLocaleString([], { year, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  return format(d, { year, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
 /** How many of a job's files its site no longer has, at least: as its listing has them, or as its

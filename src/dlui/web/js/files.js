@@ -12,7 +12,7 @@
 
 import { ask } from "./ask.js";
 import { on, profile, proxyBadge, state, toolBadge, UNTITLED } from "./state.js";
-import { $, api, bytes, copyLink, day, deletes, duration, esc, storage, toast } from "./util.js";
+import { $, api, byName, bytes, copyLink, day, deletes, duration, esc, format, storage, toast } from "./util.js";
 import { closeViewer, openViewer } from "./viewer.js";
 
 const FINISHED = new Set(["completed", "failed", "cancelled"]);
@@ -592,7 +592,7 @@ function sorted() {
   return [...items].sort((a, b) => {
     const x = a[key], y = b[key];
     if (x == null || y == null) return (x == null) - (y == null) || a.idx - b.idx; // unknown last
-    const diff = key === "name" ? x.localeCompare(y, undefined, { numeric: true }) : (x > y) - (x < y);
+    const diff = key === "name" ? byName(x, y) : (x > y) - (x < y);
     return dir * diff || a.idx - b.idx;
   });
 }
@@ -1018,10 +1018,10 @@ function every(hours) {
 function stamp(iso) {
   const at = new Date(iso);
   const today = new Date();
-  const time = at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const time = format(at, { hour: "numeric", minute: "2-digit" });
   if (at.toDateString() === today.toDateString()) return time;
   const year = at.getFullYear() === today.getFullYear() ? {} : { year: "numeric" };
-  return `${at.toLocaleDateString([], { month: "short", day: "numeric", ...year })}, ${time}`;
+  return `${format(at, { month: "short", day: "numeric", ...year })}, ${time}`;
 }
 $("#files-title button").addEventListener("click", () => copyLink(job()?.url, modalEl));
 // Closed (✕, Esc, a tap beside it, back) with changes not saved: it asks first.

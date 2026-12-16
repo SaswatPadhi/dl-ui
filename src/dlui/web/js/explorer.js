@@ -8,7 +8,7 @@
 
 import { ask } from "./ask.js";
 import { on, state } from "./state.js";
-import { $, api, bytes, day, deletes, esc, storage, toast } from "./util.js";
+import { $, api, byNameBase, bytes, day, deletes, esc, storage, toast } from "./util.js";
 import { openViewer } from "./viewer.js";
 
 const modal = $("#explorer-modal");
@@ -93,7 +93,7 @@ function compare(a, b) {
   if (Boolean(a.folder) !== Boolean(b.folder)) return a.folder ? -1 : 1; // folders first
   const key = order.replace("-", "");
   const dir = order.startsWith("-") ? -1 : 1;
-  const byName = a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+  const byName = byNameBase(a.name, b.name);
   if (key === "name") return dir * byName;
   const x = a[key], y = b[key];
   if (x == null || y == null) return (x == null) - (y == null) || byName; // (a folder has no size)

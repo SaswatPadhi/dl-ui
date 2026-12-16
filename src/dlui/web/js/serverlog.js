@@ -4,7 +4,7 @@
 // down, what's being read stays put, and a button in the title bar counts them and goes there.
 
 import { jobTitle, state } from "./state.js";
-import { $, api, copyText, debounce, esc, storage, toast } from "./util.js";
+import { $, api, copyText, debounce, esc, format, storage, toast } from "./util.js";
 
 const modalEl = $("#server-log-modal");
 const box = $("#server-log-lines");
@@ -27,9 +27,9 @@ let open = false;
 /** "14:01:31", or "Dec 4, 14:01:31" on another day. */
 function when(iso) {
   const d = new Date(iso);
-  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }); // (as the device tells time)
+  const time = format(d, { hour: "numeric", minute: "2-digit", second: "2-digit" }); // (as the device tells time)
   if (d.toDateString() === new Date().toDateString()) return time;
-  return `${d.toLocaleDateString([], { month: "short", day: "numeric" })}, ${time}`;
+  return `${format(d, { month: "short", day: "numeric" })}, ${time}`;
 }
 
 const JOB = /\bjob ([0-9a-f]{8,16})\b/g;

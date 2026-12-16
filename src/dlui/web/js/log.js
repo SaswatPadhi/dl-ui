@@ -5,7 +5,7 @@
 // selected in it stays: new lines wait until it's let go of (how long runs have run goes on).
 
 import { ACTIVE, jobTitle, state } from "./state.js";
-import { $, api, copyText, esc, toast } from "./util.js";
+import { $, api, copyText, esc, format, toast } from "./util.js";
 
 const modalEl = $("#log-modal");
 const modal = new bootstrap.Modal(modalEl);
@@ -37,8 +37,8 @@ export function openLog(id) {
 function when(iso, since = new Date()) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
-  const day = d.toDateString() === new Date(since).toDateString() ? "" : `${d.toLocaleDateString([], { month: "short", day: "numeric" })}, `;
+  const time = format(d, { hour: "numeric", minute: "2-digit", second: "2-digit" });
+  const day = d.toDateString() === new Date(since).toDateString() ? "" : `${format(d, { month: "short", day: "numeric" })}, `;
   return day + time;
 }
 

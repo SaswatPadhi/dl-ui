@@ -167,6 +167,18 @@ export function eta(seconds) {
   return days > 99 ? "" : `${days}d${hours ? ` ${hours}h` : ""}`;
 }
 
+// Intl's formatters, each made once: making one takes a tenth of a millisecond or so, and a
+// gallery's thousands of files made one each (toLocaleDateString's), a third of a second a picker
+const formats = new Map();
+
+/** ``date`` as the device's locale writes it, with ``options`` (Intl.DateTimeFormat's). */
+export function format(date, options) {
+  const key = JSON.stringify(options);
+  let formatter = formats.get(key);
+  if (!formatter) formats.set(key, (formatter = new Intl.DateTimeFormat([], options)));
+  return formatter.format(date);
+}
+
 /** A calendar date, e.g. "Nov 2, 2026" (date-only values aren't shifted by time zones). */
 export function day(iso) {
   if (!iso) return "";
@@ -174,7 +186,7 @@ export function day(iso) {
   // A day alone is that day anywhere; a time without its zone is UTC (as listed before 1.6)
   const zoned = /(?:Z|[+-]\d\d:?\d\d)$/i.test(iso) ? iso : `${iso}Z`;
   const date = iso.length === 10 ? new Date(y, m - 1, d) : new Date(zoned);
-  return date.toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
+  return format(date, { year: "numeric", month: "short", day: "numeric" });
 }
 
 export function clock(iso) {
@@ -182,10 +194,13 @@ export function clock(iso) {
   const d = new Date(iso);
   const today = new Date();
   const sameDay = d.toDateString() === today.toDateString();
-  return sameDay
-    ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
-    : d.toLocaleDateString([], { month: "short", day: "numeric" });
+  return sameDay ? format(d, { hour: "numeric", minute: "2-digit" }) : format(d, { month: "short", day: "numeric" });
 }
+
+/** Names in the order people read them ("2" before "10"; ``base``: "a" and "A" alike): a collator
+ * made once, as localeCompare's options made one each comparison. */
+export const byName = new Intl.Collator(undefined, { numeric: true }).compare;
+export const byNameBase = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
 
 export function debounce(fn, ms) {
   let timer;
