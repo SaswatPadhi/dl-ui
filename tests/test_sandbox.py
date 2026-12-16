@@ -719,7 +719,7 @@ STARTS = re.compile(
 def test_dl_ui_starts_nothing_outside_the_jail():
     """Every process dl-ui starts, it starts through ``sandbox.spawn``: its code has no other
     way to start one but in what runs in a jail already (the jailer becoming the tool,
-    megatools' driver, dl-ui's FFmpeg)."""
+    megatools' driver, open directories' runner, dl-ui's FFmpeg)."""
     src = Path(sandbox.__file__).parent
     found = {
         str(path.relative_to(src)): sorted({m.group(0) for m in STARTS.finditer(path.read_text())})
@@ -730,6 +730,7 @@ def test_dl_ui_starts_nothing_outside_the_jail():
         "jailer.py": ["os.execvp"],
         "ffmpeg.py": ["os.execv"],
         "downloaders/megatools_run.py": ["subprocess.Popen(", "subprocess.run("],
+        "downloaders/opendir_run.py": ["subprocess.Popen(", "subprocess.run("],
     }
 
 

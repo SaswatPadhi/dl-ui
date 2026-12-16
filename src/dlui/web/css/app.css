@@ -67,6 +67,7 @@
 .tool-gallerydl { --tool: #c8f0d2; }
 .tool-curl { --tool: #cde6ff; }
 .tool-megatools { --tool: #e6dcff; }
+.tool-opendir { --tool: #ffe4b3; }
 .tool-group { border-left: 3px solid var(--tool, var(--bs-border-color)); padding-left: .6rem; }
 
 .proxy { background: var(--proxy); color: #fff; font-weight: 500; border-color: var(--proxy); }

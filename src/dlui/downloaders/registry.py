@@ -13,6 +13,7 @@ from dlui.downloaders.base import Downloader
 from dlui.downloaders.curl import Curl
 from dlui.downloaders.gallerydl import GalleryDl
 from dlui.downloaders.megatools import Megatools
+from dlui.downloaders.opendir import OpenDirectory
 from dlui.downloaders.ytdlp import YtDlp
 
 log = logging.getLogger(__name__)
@@ -143,7 +144,7 @@ class Registry:
 
 
 def default_registry() -> Registry:
-    registry = Registry([YtDlp(), GalleryDl(), Megatools(), Curl()])
+    registry = Registry([YtDlp(), GalleryDl(), Megatools(), Curl(), OpenDirectory()])
     # Third-party plugins: expose a Downloader subclass under the
     # "dlui.downloaders" entry-point group in your package metadata.
     for ep in entry_points(group=ENTRY_POINT_GROUP):

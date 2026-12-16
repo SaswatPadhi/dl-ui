@@ -223,6 +223,7 @@ def tools_jail(ctx: RunContext, what: str, **kwargs) -> Jail:
         "gallerydl": ("gallery-dl", "yt-dlp"),  # (it can hand videos to yt-dlp)
         "curl": ("curl",),
         "megatools": ("megatools",),
+        "opendir": ("curl",),  # (curl's, which it runs)
     }
     read = [ctx.config_dir / name for name in config.get(ctx.tool, ())]
     # Their plugins, which may be links to folders elsewhere (see the tools' _shared)

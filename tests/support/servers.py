@@ -40,6 +40,8 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import uvicorn
 from PIL import Image
 
+from tests.support import listings
+
 FAKE_HOST = "media.test"
 TEST_IP = "203.0.113.7"  # TEST-NET-3, reserved for documentation
 # What /ip returns, in the format of GeoJS (the default proxy test URL).
@@ -127,6 +129,11 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
         if parts.path == "/page":  # an ordinary web page
             self._send_bytes(b"<!doctype html><title>Hello</title>", "text/html", head)
             return
+        if parts.path == "/blog/":  # a web page at a folder's link, with a video (no listing)
+            post = b'<!doctype html><title>A post</title><a href="older/">Older posts</a>'
+            post += b'<video src="/videos/post.mp4?seconds=2"></video>'
+            self._send_bytes(post, "text/html", head)
+            return
         if parts.path == "/feed.xml":  # a podcast with three video episodes
             feed = _feed(self.headers["Host"], query)
             self._send_bytes(feed.encode(), "application/rss+xml", head)
@@ -153,14 +160,19 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
         if match := re.fullmatch(r"/pics/(\w+)/\w+\.png", parts.path):  # in that color
             self._send_bytes(picture(match[1]), "image/png", head)
             return
-        match = re.fullmatch(r"/(files|cd|videos)/([^/]+)", parts.path)
-        if not match:
-            self.send_error(404)
-            return
-        kind, name = match[1], unquote(match[2])
-        size = int(query.get("size", ["65536"])[0])
-        data = video(int(query.get("seconds", ["20"])[0])) if kind == "videos" else None
-        size = len(data) if data else size
+        if parts.path.startswith(("/od/", "/s3/")):  # open directories (listings.py)
+            if not (served := self._open_directory(parts.path, query, head)):
+                return
+            kind, name, size, data = served
+        else:
+            match = re.fullmatch(r"/(files|cd|videos)/([^/]+)", parts.path)
+            if not match:
+                self.send_error(404)
+                return
+            kind, name = match[1], unquote(match[2])
+            size = int(query.get("size", ["65536"])[0])
+            data = video(int(query.get("seconds", ["20"])[0])) if kind == "videos" else None
+            size = len(data) if data else size
         rate = int(query.get("rate", ["0"])[0])  # bytes per second; 0 = unthrottled
 
         start, end, status = 0, size - 1, 200
@@ -212,6 +224,49 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
                     return
                 self.wfile.write(chunk)
                 sent += len(chunk)
+
+    def _open_directory(
+        self, path: str, query: dict[str, list[str]], head: bool
+    ) -> tuple[str, str, int, bytes | None] | None:
+        """An open directory's listing (sent; None), or a file of it: what's to be sent as one of
+        /files/ (its kind, name, size and bytes, if not generated)."""
+        if path.startswith("/s3/"):
+            key = unquote(path[len("/s3/") :])
+            if not key:
+                prefix, marker = query.get("prefix", [""])[0], query.get("marker", [""])[0]
+                self._send_bytes(listings.bucket_page(prefix, marker), "application/xml", head)
+                return None
+            what = listings.bucket_file(key)
+        else:
+            # "/od/nginx+slow+noranges/": nginx's listings, of files sent slowly, whole every time
+            flavor, _, rest = path[len("/od/") :].partition("/")
+            flavor, *how = unquote(flavor).split("+")
+            if flavor not in listings.FLAVORS:
+                self.send_error(404)
+                return None
+            if "slow" in how:
+                query["rate"] = ["200000"]
+            if "noranges" in how:
+                query["noranges"] = [""]
+            found = listings.find(unquote(rest))
+            if found.kind == "redirect":
+                self.send_response(301)
+                self.send_header("Location", f"{path}/")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return None
+            if found.kind == "folder":
+                top = path[: len(path) - len(rest)]  # ("/od/nginx+slow/")
+                page = listings.page(flavor, unquote(top), found.path, found.entries or {})
+                self._send_bytes(page, "text/html; charset=utf-8", head)
+                return None
+            what = found.what if found.kind == "file" else None
+        if what is None or what == "gone":
+            self.send_error(404)
+            return None
+        name = unquote(path.rsplit("/", 1)[-1])
+        data = listings.content(what)
+        return "files", name, len(data) if data is not None else what, data
 
     @staticmethod
     def _chunks(

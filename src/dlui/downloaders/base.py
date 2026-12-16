@@ -24,6 +24,7 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 
 from dlui import safefs, sandbox
 from dlui.agents import user_agent
+from dlui.errors import UserError
 from dlui.options import OptionError, OptionSpec, validate_options
 from dlui.proxies import ProxyProfile, curl_proxy_args, scrubbed_env
 from dlui.rates import kept_rate, parse_rate
@@ -41,6 +42,11 @@ BROWSER_AGENT = user_agent("firefox-windows")
 # that failed to download, but not for good, "key\ttries\twhy" (how many runs they failed in).
 _GONE = "gone.tsv"
 _FAILED = "failed.tsv"
+
+
+class Unsuited(UserError):
+    """A link that turned out not to be its tool's kind, though it looked so (an open
+    directory's: its page isn't a listing)."""
 
 
 @dataclass
