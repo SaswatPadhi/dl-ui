@@ -52,6 +52,8 @@ from dlui.sandbox import Secret
 # Runs the listing and the downloads for dl-ui (see there), with the standard library only: -I.
 _RUN = Path(__file__).with_name("opendir_run.py")
 _DONE = "done.jsonl"  # in the job's folder: the files saved (or there already), a JSON line each
+_CUT = "listing.json"  # in the job's folder: where its last listing stopped, if it did
+_LIMITS = ("depth", "files", "folders")  # (its options': a listing stops at them)
 _VIDEOS = frozenset("mp4 m4v mov webm mkv ogv flv avi wmv".split())  # (gallery-dl's)
 # Pictures a browser shows (and dl-ui's jail decodes): fetched whole, they're downloads.
 _PICTURES = frozenset("jpg jpeg png gif webp avif bmp".split())
@@ -211,7 +213,19 @@ class OpenDirectory(Downloader):
             raise Unsuited(f"Not an open directory: {listing.unsuited}")
         if listing.error:
             raise UserError(f"Couldn't list the files: {listing.error}")
+        safefs.write(ctx.job_dir / _CUT, ctx.job_dir, json.dumps({"cut": listing.cut}))
         return items
+
+    def cut_short(self, ctx: RunContext) -> dict[str, int]:
+        """Where its last listing stopped, by its limits: {"files": 100000}, say."""
+        try:
+            said = json.loads(safefs.text(ctx.job_dir / _CUT, ctx.job_dir) or "{}")
+        except ValueError:
+            return {}
+        cut = said.get("cut") if isinstance(said, dict) else None
+        if not isinstance(cut, dict):
+            return {}
+        return {k: v for k, v in cut.items() if k in _LIMITS and isinstance(v, int)}
 
     def details_command(
         self, options: dict[str, Any], ctx: RunContext, items: list[Item]

@@ -2793,6 +2793,8 @@ class JobManager:
                 item.size = sizes.get(item.key, item.size)  # downloaded: as big as it is
                 item.name = names.get(item.key, item.name)  # (one listed without its title)
             listing: dict[str, Any] = {"state": "ready", "listed_at": now()}
+            if cut := downloader.cut_short(ctx):  # (its limits stopped it: more are there)
+                listing["cut"] = cut
             only = None
             if refresh:  # new files: chosen if all of an unfinished job's are, and marked new
                 chosen = job.status not in FINISHED and await self.store.all_chosen(job_id)

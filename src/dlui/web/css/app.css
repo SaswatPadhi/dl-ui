@@ -270,6 +270,7 @@ a.job-open:hover .title { text-decoration: underline; text-decoration-color: var
   margin-top: .25rem; font-size: .78rem; color: var(--bs-secondary-color); }
 .files-tagline .badge { font-size: .7rem; }
 .files-tagline .proxy { border: 1px solid var(--proxy); }
+.files-cut { flex: 1 0 100%; margin-top: .15rem; font-size: .78rem; color: var(--bs-warning-text-emphasis); }
 /* The download folder: the way up wraps as it must; a row each, its name as long as it is, what it is
    and when it changed under it */
 .explorer-path { font-size: .875rem; row-gap: .15rem; }

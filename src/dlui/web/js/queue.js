@@ -41,7 +41,8 @@ const oneFile = (job) => Boolean(state.tools.find((t) => t.id === job.tool)?.one
  * failed is in its log, not here. Its files: "184 / 615 files"
  * (downloaded, of those chosen), "615 files" (all of them downloaded, or none yet of a job waiting
  * to), "5 / 10 files" (completed, downloaded of all that it has: some weren't chosen, or new ones
- * were found since), "13+ files" (more than are known), and those skipped, unavailable and failed. How far it is,
+ * were found since), "13+ files" (more than are known: being listed, or its listing's limits stopped it), and
+ * those skipped, unavailable and failed. How far it is,
  * unfinished: "30%". How big: "300 MB / 1.2 GB", or "1.2 GB" as its files are; "+" while there's
  * more than is known. Its speed and ETA, running; its attempts, failed. */
 function statsHtml(job) {
@@ -52,6 +53,7 @@ function statsHtml(job) {
   const listed = job.listing?.state === "ready" || (waiting && job.listing?.state === "listing");
   const l = listed && !oneFile(job) ? job.listing : null;
   const more = l?.state === "listing"; // more may be found
+  const cut = Object.keys(l?.cut || {}).length > 0; // its limits stopped its listing: more are there
   const ended = { failed: "Failed", cancelled: "Cancelled" }[job.status] ?? "Finished";
   const finished = !running && !waiting && job.finished_at ? tight(`${ended}: ${clock(job.finished_at)}`) : "";
   const retrying = job.retry_at ? tight(`Retrying: ${clock(job.retry_at, true)}`) : ""; // (its time, after midnight too)
@@ -70,10 +72,10 @@ function statsHtml(job) {
   // that it has (but those unavailable): "5 / 10 files · 1.2 GB / 3.4 GB".
   const has = l ? l.total - l.gone : 0;
   const short = job.status === "completed" && l && !more && l.selected > 0 && l.done < has && l.size_all != null;
-  if (short) parts.push(tight(`${l.done.toLocaleString()} / ${has.toLocaleString()} files`));
+  if (short) parts.push(tight(`${l.done.toLocaleString()} / ${has.toLocaleString()}${cut ? "+" : ""} files`));
   else if (l?.total > 0) {
-    const of = `${l.selected.toLocaleString()}${more ? "+" : ""}`;
-    const files = `${whole ? of : `${l.done.toLocaleString()} / ${of}`} file${l.selected === 1 && !more ? "" : "s"}`;
+    const of = `${l.selected.toLocaleString()}${more || cut ? "+" : ""}`;
+    const files = `${whole ? of : `${l.done.toLocaleString()} / ${of}`} file${l.selected === 1 && !more && !cut ? "" : "s"}`;
     parts.push(tight(l.selected ? files : "no files chosen"));
   } else if (running && s.items) parts.push(tight(`${(s.item - 1).toLocaleString()} / ${s.items.toLocaleString()} files`)); // (those before the one it's on)
   else if (running && s.files_done) parts.push(tight(`${s.files_done.toLocaleString()}+ files`));

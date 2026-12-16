@@ -307,6 +307,11 @@ class Downloader:
         while it waits in the queue. ``run`` is as for ``list_items``."""
         return None
 
+    def cut_short(self, ctx: RunContext) -> dict[str, int]:
+        """Where its last listing stopped short, by its limits, each with how far it went
+        (an open directory's: ``{"files": 100000}``); none if it didn't."""
+        return {}
+
     def listing_title(self, items: list[Item], ctx: RunContext) -> str | None:
         """The job's title, from what ``list_items`` found: a playlist's or gallery's
         name, or the only file's."""

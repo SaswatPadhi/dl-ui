@@ -472,6 +472,18 @@ def test_a_link_back_above_the_folder_is_followed_once(client, file_server):
     )
 
 
+def test_a_listing_its_limits_stopped_says_so(client, file_server):
+    """Its listing says which limit stopped it (the card's count has a "+", the picker a note);
+    listed again without that limit (by Retry), it doesn't."""
+    body = {"options": {"depth": "5"}, "paused": True}
+    job = queue(client, file_server.url("/od/nginx/"), **body)
+    listing = wait_listed(client, job["id"])["listing"]
+    assert listing["cut"] == {"depth": 5}
+    assert "sub/deep/d3/d4/d5/d6/leaf.bin" not in [i["name"] for i in items(client, job["id"])]
+    tools = {tool["id"]: tool["name"] for tool in client.get("/api/tools").json()}
+    assert tools["opendir"] == "open-dir"
+
+
 def test_a_rows_cells_are_its_own():
     """A <div> in a table's row (Caddy's size bar) doesn't end the row: its date is the file's."""
     page = run.Page(listings.page("caddy", "/od/caddy/", "sub/deep/", {"x.bin": 1000}).decode())

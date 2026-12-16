@@ -1495,6 +1495,9 @@ function put(selector, html) {
   }
 }
 
+// A listing's limits, as its note says where they stopped it (an open directory's)
+const CUT = { files: "files", folders: "folders", depth: "folders deep" };
+
 function heading(job) {
   $("#files-title span").textContent = job.title || UNTITLED;
   $("#files-title span").classList.toggle("untitled", !job.title);
@@ -1515,6 +1518,11 @@ function heading(job) {
   // The tag line: with which tool, from which site, on which profile
   const site = job.site ? ` from <span class="badge rounded-pill site">${esc(job.site)}</span>` : "";
   put("#files-via", `with ${toolBadge(job.tool)}${site} on ${proxyBadge(profile(job.proxy))}`);
+  // Where its listing's limits stopped it (more files are there): "Listed up to its limit: 100,000 files"
+  const cut = Object.entries(job.listing?.cut || {}).map(([limit, n]) => `${n.toLocaleString()} ${CUT[limit] || limit}`);
+  $("#files-cut").classList.toggle("d-none", !cut.length);
+  put("#files-cut", cut.length ? `<i class="bi bi-exclamation-triangle" aria-hidden="true"></i> Listed up to its limit${
+    cut.length > 1 ? "s" : ""}: ${esc(cut.join(", "))}` : "");
   // (its spinner meanwhile, as while they're listed)
   $("#files-refresh").disabled = one || asking || Boolean(job.listing?.refreshing) || job.listing?.state === "listing";
   $("#files-auto").disabled = one; // (nothing new to look for)
