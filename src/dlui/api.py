@@ -1048,9 +1048,26 @@ def cookie_path(request: Request) -> str:
     return request.scope.get("root_path", "").rstrip("/") + "/"
 
 
+def set_session_cookie(response: Response, request: Request, session_id: str, days: int) -> None:
+    """A session's cookie, as signing in sets it, and as the session is renewed (else the
+    browser drops it at its first Max-Age, however much it's used)."""
+    response.set_cookie(
+        SESSION_COOKIE,
+        session_id,
+        max_age=days * 86400,
+        path=cookie_path(request),
+        secure=request.url.scheme == "https",
+        httponly=True,
+        samesite="lax",
+    )
+
+
 @router.get("/auth/status")
-async def auth_status(request: Request, svc: Svc) -> dict[str, Any]:
+async def auth_status(request: Request, response: Response, svc: Svc) -> dict[str, Any]:
     principal = await svc.auth.authenticate(request.headers, request.cookies)
+    if principal and principal.renewed:
+        days = svc.settings.session_days
+        set_session_cookie(response, request, request.cookies[SESSION_COOKIE], days)
     return {
         "enabled": svc.auth.enabled,
         "authenticated": principal is not None,
@@ -1078,15 +1095,8 @@ async def login(
         await asyncio.sleep(0.5)  # slow down guessing
         raise HTTPException(401, "Incorrect username or password")
     svc.auth.throttle.succeeded(client)
-    response.set_cookie(
-        SESSION_COOKIE,
-        await svc.auth.create_session(request.headers.get("user-agent")),
-        max_age=svc.settings.session_days * 86400,
-        path=cookie_path(request),
-        secure=request.url.scheme == "https",
-        httponly=True,
-        samesite="lax",
-    )
+    session_id = await svc.auth.create_session(request.headers.get("user-agent"))
+    set_session_cookie(response, request, session_id, svc.settings.session_days)
     return {"authenticated": True, "user": svc.auth.username}
 
 

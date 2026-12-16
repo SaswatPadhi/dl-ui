@@ -67,7 +67,7 @@ Start it with `docker compose up -d`, open `http://<host>:8080`, and sign in as 
 
 It needs Linux 6.0 or later with Landlock, which most distributions turn on (Debian, Ubuntu, Fedora, Alpine, TrueNAS SCALE); without it, dl-ui won't start. `latest` is the newest release (also `padhi/dl-ui` on Docker Hub), rebuilt whenever yt-dlp or gallery-dl release: update with `docker compose pull && docker compose up -d`.
 
-**Behind a reverse proxy**, dl-ui can be served at the root of a host, or under a subpath such as `https://example.com/dl-ui/` with `DLUI_BASE_PATH=/dl-ui`; the reverse proxy may keep or strip the prefix.
+**Behind a reverse proxy**, dl-ui can be served at the root of a host, or under a subpath such as `https://example.com/dl-ui/` with `DLUI_BASE_PATH=/dl-ui`; the reverse proxy may keep or strip the prefix. One that isn't on the same machine (in another container, say) is to be listed in `DLUI_TRUSTED_PROXIES`, for dl-ui to take its word for who's signing in and whether it's HTTPS: `172.16.0.0/12` for Docker's networks.
 
 <details>
 <summary><b>Examples:</b> Caddy, nginx, Traefik</summary>
@@ -102,6 +102,7 @@ services:
     # … as above, plus:
     environment:
       DLUI_BASE_PATH: /dl-ui
+      DLUI_TRUSTED_PROXIES: 172.16.0.0/12   # Traefik's, in another container
     labels:
       traefik.enable: "true"
       traefik.http.routers.dl-ui.rule: Host(`example.com`) && PathPrefix(`/dl-ui`)
@@ -122,7 +123,7 @@ On a port of its own (`https://example.com:8443`), the `Host` header must keep t
 | `DLUI_AUTH` | `password` | `none` turns sign-in off, e.g. behind a proxy that already signs users in. |
 | `DLUI_SESSION_DAYS` | `30` | How long a sign-in lasts. |
 | `DLUI_BASE_PATH` | — | URL prefix when served under a subpath, e.g. `/dl-ui`. |
-| `DLUI_TRUSTED_PROXIES` | private networks | Reverse proxies whose forwarded headers are trusted (IPs or CIDRs, comma-separated). |
+| `DLUI_TRUSTED_PROXIES` | `127.0.0.1,::1` | Reverse proxies whose forwarded headers are trusted (IPs or CIDRs, comma-separated). Any machine there can say it's any client. |
 | `DLUI_ALLOWED_HOSTS` | — | With `DLUI_AUTH=none` only: host names to accept besides IPs and local names. |
 | `DLUI_MIN_FREE_GB` | `2` | Downloads wait while `/downloads` has less free space than this. |
 | `DLUI_PROXY_TEST_URL` | [GeoJS] | What a profile's **Test** fetches, to show where it exits. |

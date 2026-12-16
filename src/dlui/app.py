@@ -26,8 +26,8 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from dlui import __version__, sandbox
-from dlui.api import router
-from dlui.auth import Authenticator
+from dlui.api import router, set_session_cookie
+from dlui.auth import SESSION_COOKIE, Authenticator
 from dlui.config import ConfigError, Settings, get_settings
 from dlui.db import Database
 from dlui.downloaders import Registry, default_registry
@@ -45,6 +45,7 @@ log = logging.getLogger("dlui")
 
 WEB_DIR = Path(__file__).parent / "web"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+WARNED = 100  # blocked requests' reasons logged (once each): anyone can make up new ones
 # Reachable without signing in. Everything else under /api, and the API docs,
 # need a session cookie or an API token.
 PUBLIC_API = {"/api/health", "/api/auth/status", "/api/auth/login", "/api/auth/logout"}
@@ -120,12 +121,18 @@ def same_origin(request: Request) -> bool:
 
     Behind a reverse proxy the Host header may name the upstream, so the
     original host in X-Forwarded-Host is accepted as well, and a proxy that passes the
-    host without its port (nginx's ``$host``) may say the port in X-Forwarded-Port.
+    host without its port (nginx's ``$host``) may say the port in X-Forwarded-Port. A page
+    sent over plain HTTP isn't the same site as one over HTTPS (its default port, the host
+    alike): its requests to dl-ui over HTTPS (as a proxy says, X-Forwarded-Proto) are blocked.
     """
     origin = request.headers.get("origin")
     if origin is None:
         return True  # not a browser cross-origin request
-    origin_host = urlsplit(origin).netloc.lower()
+    parts = urlsplit(origin)
+    scheme = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    if parts.scheme == "http" and (scheme or request.url.scheme) == "https":
+        return False  # a page sent in the clear (anyone on its way could have written it)
+    origin_host = parts.netloc.lower()
     hosts = {request.headers.get("host", "").lower()}
     forwarded = request.headers.get("x-forwarded-host")
     if forwarded:
@@ -269,12 +276,13 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
             )
         if request.method not in SAFE_METHODS and not same_origin(request):
             why = origin_mismatch(request)
-            if why not in warned:  # (once each: a page would send it again and again)
+            if why not in warned and len(warned) < WARNED:  # (once each: a page sends it again)
                 warned.add(why)
                 log.warning("%s", why)
             return JSONResponse({"detail": why}, status_code=403)
 
         path = request.scope["path"].removeprefix(settings.base_path)
+        principal = None
         if settings.auth_enabled and path.startswith(PROTECTED_PREFIXES) and path not in PUBLIC_API:
             services: Services = request.app.state.services
             principal = await services.auth.authenticate(request.headers, request.cookies)
@@ -283,6 +291,9 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
             request.state.principal = principal
 
         response: Response = await call_next(request)
+        if principal and principal.renewed:
+            session_id = request.cookies[SESSION_COOKIE]
+            set_session_cookie(response, request, session_id, settings.session_days)
         # Links to other sites (a job's page, say) don't tell them where dl-ui is.
         # Not "no-referrer": browsers would then send "Origin: null" here.
         response.headers.setdefault("Referrer-Policy", "same-origin")

@@ -9,10 +9,11 @@ both are 256-bit random values, so a fast hash is sufficient.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import secrets
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -42,38 +43,64 @@ class Principal:
 
     kind: Literal["session", "token", "anonymous"]
     name: str
+    renewed: bool = field(default=False, compare=False)  # a session's: its cookie is sent again
 
 
 ANONYMOUS = Principal("anonymous", "anonymous")
 
 
-class LoginThrottle:
-    """Refuse sign-in attempts after too many failures from one client."""
+def client_key(host: str) -> str:
+    """Whose a sign-in is, for its limit: its address, an IPv6 one's /64 (a network's, which
+    has addresses enough for any number of tries)."""
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped:
+            return str(ip.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{ip}/64", strict=False))
+    return str(ip)
 
-    def __init__(self, limit: int = 10, window: float = 900.0) -> None:
+
+class LoginThrottle:
+    """Refuse sign-in attempts after ``limit`` failures in ``window`` seconds from one client
+    (``client_key``), or ``overall`` from all of them together: clients can be made up (a LAN's
+    machine, as many as it likes). Only failures in the window are kept: those let in, so many
+    as ``overall`` at most."""
+
+    def __init__(self, limit: int = 10, window: float = 900.0, overall: int = 50) -> None:
         self.limit = limit
         self.window = window
-        self._failures: dict[str, deque[float]] = {}
+        self.overall = overall
+        self._failures: deque[tuple[float, str]] = deque()  # (when, whose), the oldest first
 
-    def _recent(self, key: str) -> deque[float]:
-        failures = self._failures.setdefault(key, deque())
+    def _recent(self) -> deque[tuple[float, str]]:
         cutoff = time.monotonic() - self.window
-        while failures and failures[0] < cutoff:
-            failures.popleft()
-        return failures
+        while self._failures and self._failures[0][0] < cutoff:
+            self._failures.popleft()
+        return self._failures
 
     def retry_after(self, key: str) -> float:
-        """Seconds until ``key`` may try again (0 if it may try now)."""
-        failures = self._recent(key)
-        if len(failures) < self.limit:
+        """Seconds until ``key`` may try again (0 if it may try now): till the failure that
+        keeps it at a limit is out of the window."""
+        failures, key = self._recent(), client_key(key)
+        theirs = [when for when, whose in failures if whose == key]
+        keeping = []
+        if len(theirs) >= self.limit:
+            keeping.append(theirs[-self.limit])
+        if len(failures) >= self.overall:
+            keeping.append(failures[-self.overall][0])
+        if not keeping:
             return 0.0
-        return max(0.0, failures[0] + self.window - time.monotonic())
+        return max(0.0, max(keeping) + self.window - time.monotonic())
 
     def failed(self, key: str) -> None:
-        self._recent(key).append(time.monotonic())
+        self._recent().append((time.monotonic(), client_key(key)))
 
     def succeeded(self, key: str) -> None:
-        self._failures.pop(key, None)
+        key = client_key(key)
+        self._failures = deque(failure for failure in self._recent() if failure[1] != key)
 
 
 class Authenticator:
@@ -155,8 +182,10 @@ class Authenticator:
         if expires < now:
             await self.delete_session(session_id)
             return None
-        # Sliding expiry: renew sessions that are past half their lifetime.
-        if expires - now < self.session_ttl / 2:
+        # Sliding expiry: renew sessions that are past half their lifetime (and their cookies:
+        # the browser drops one at its own Max-Age).
+        renewed = expires - now < self.session_ttl / 2
+        if renewed:
             await self.db.execute(
                 "UPDATE sessions SET expires_at = ? WHERE token_hash = ?",
                 (_iso(now + self.session_ttl), digest(session_id)),
@@ -167,7 +196,7 @@ class Authenticator:
                 "UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?",
                 (_iso(now), digest(session_id)),
             )
-        return Principal("session", self.username)
+        return Principal("session", self.username, renewed=renewed)
 
     async def delete_session(self, session_id: str) -> None:
         await self.db.execute("DELETE FROM sessions WHERE token_hash = ?", (digest(session_id),))

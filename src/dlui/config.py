@@ -11,8 +11,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from dlui.proxies import GEO_URL
 
-# Reverse proxies on these networks may set X-Forwarded-For/-Proto.
-PRIVATE_NETWORKS = "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7"
+# Reverse proxies here may set X-Forwarded-For/-Proto: one elsewhere is to be listed, or any
+# machine there could say it's any client (around the sign-in limit, say).
+LOCALHOST = "127.0.0.1,::1"
 MOUNTED_DOWNLOADS = Path("/downloads")  # the container's: a volume, never made by dl-ui
 
 
@@ -41,7 +42,7 @@ class Settings(BaseSettings):
 
     # Proxies allowed to set X-Forwarded-For/-Proto (IPs or CIDRs, comma
     # separated; "*" trusts everyone).
-    trusted_proxies: str = PRIVATE_NETWORKS
+    trusted_proxies: str = LOCALHOST
     # Only used with DLUI_AUTH=none: extra host names accepted in the Host
     # header (DNS-rebinding guard). "*" turns the check off.
     allowed_hosts: str = ""

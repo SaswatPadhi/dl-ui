@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import time
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from fastapi.testclient import TestClient
 
 from dlui.app import create_app
-from dlui.auth import SESSION_COOKIE, LoginThrottle
+from dlui.auth import SESSION_COOKIE, LoginThrottle, client_key
 from dlui.config import ConfigError
 
 PASSWORD = "correct horse battery staple"
@@ -170,6 +173,53 @@ def test_failed_sign_ins_are_throttled(anon):
     assert "Try again in 1 minute" in res.json()["detail"]
 
 
+def test_sign_ins_are_limited_per_client_and_overall():
+    """A forwarded client (X-Forwarded-For) can be any, as can a LAN's machine's: past the
+    overall limit none signs in for a while (signed-in browsers carry on). An IPv6 client is
+    its /64. Only failures in the window are kept."""
+    throttle = LoginThrottle(limit=3, window=60, overall=5)
+    for _ in range(3):
+        throttle.failed("10.0.0.1")
+    assert throttle.retry_after("10.0.0.1") > 0 and throttle.retry_after("10.0.0.2") == 0
+    throttle.failed("10.0.1.1")
+    throttle.failed("10.0.1.2")
+    assert throttle.retry_after("10.9.9.9") > 0  # (5 in all)
+    throttle.succeeded("10.0.0.1")
+    assert throttle.retry_after("10.0.0.1") == throttle.retry_after("10.9.9.9") == 0
+    v6 = LoginThrottle(limit=2, window=60)
+    v6.failed("2001:db8::1")
+    v6.failed("2001:db8::ffff")
+    assert v6.retry_after("2001:db8::2") > 0 and v6.retry_after("2001:db8:0:1::1") == 0
+    assert client_key("::ffff:10.0.0.1") == "10.0.0.1" and client_key("testclient") == "testclient"
+    brief = LoginThrottle(limit=1, window=0.05)
+    brief.failed("10.0.0.1")
+    time.sleep(0.1)
+    assert brief.retry_after("10.0.0.1") == 0 and not brief._failures
+
+
+def test_forwarded_headers_are_trusted_from_this_machine_alone(secured):
+    """A reverse proxy anywhere else is to be listed: any machine there could say it's any
+    client."""
+    assert secured.trusted_proxies == "127.0.0.1,::1"
+
+
+def test_a_session_in_use_keeps_its_cookie(anon):
+    """Renewed past half its life, as it's used: its cookie too (else the browser drops it at
+    its first Max-Age, used or not)."""
+    assert sign_in(anon).status_code == 200
+    db = anon.app.state.services.store.db
+    soon = (datetime.now(UTC) + timedelta(days=1)).isoformat(timespec="seconds")
+    anon.portal.call(db.execute, "UPDATE sessions SET expires_at = ?", (soon,))
+    res = anon.get("/api/jobs")
+    assert res.status_code == 200
+    cookie = res.headers["set-cookie"]
+    assert cookie.startswith(f"{SESSION_COOKIE}=") and "Max-Age=2592000" in cookie
+    assert "HttpOnly" in cookie and "SameSite=lax" in cookie
+    assert "set-cookie" not in anon.get("/api/jobs").headers  # (renewed: not again)
+    anon.portal.call(db.execute, "UPDATE sessions SET expires_at = ?", (soon,))
+    assert "Max-Age=2592000" in anon.get("/api/auth/status").headers["set-cookie"]
+
+
 def test_cross_site_requests_are_blocked(anon):
     sign_in(anon)
     evil = {"Origin": "https://evil.example", "Host": "dl.example.com"}
@@ -180,6 +230,20 @@ def test_cross_site_requests_are_blocked(anon):
         "X-Forwarded-Host": "dl.example.com",
     }
     assert anon.post("/api/queue/pause", headers=proxied).status_code == 200
+    # A page sent in the clear (anyone on its way could have written it), to dl-ui over HTTPS
+    clear = {**proxied, "Origin": "http://dl.example.com", "X-Forwarded-Proto": "https"}
+    assert anon.post("/api/queue/pause", headers=clear).status_code == 403
+    tls = {**clear, "Origin": "https://dl.example.com"}
+    assert anon.post("/api/queue/pause", headers=tls).status_code == 200
+
+
+def test_blocked_requests_are_logged_so_many_times_at_most(anon, caplog):
+    """Each says its Origin, which anyone can make up: the log, and what's kept of them, don't
+    grow without end."""
+    for n in range(150):
+        evil = {"Origin": f"https://evil{n}.example", "Host": "dl.example.com"}
+        assert anon.post("/api/queue/pause", headers=evil).status_code == 403
+    assert len([r for r in caplog.records if "evil" in r.getMessage()]) == 100
 
 
 def test_a_proxy_that_drops_the_port_says_why(anon):

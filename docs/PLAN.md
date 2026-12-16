@@ -308,11 +308,11 @@ Flags and the environment ask the tools to keep to their profile; the kernel mak
 
 - **Credentials:** `DLUI_USERNAME` (default `admin`) and `DLUI_PASSWORD` or `DLUI_PASSWORD_FILE`. dl-ui refuses to start without a password unless `DLUI_AUTH=none`, which is meant for deployments behind an authenticating proxy.
 - **Web UI:** the sign-in page posts to `/api/auth/login` and receives a session cookie (`HttpOnly`, `SameSite=Lax`, `Secure` over HTTPS, scoped to the base path).
-  - Sessions are stored server-side (hashed) and last `DLUI_SESSION_DAYS`, renewed while in use. Each keeps its browser and when it was last used (saved at most every 5 minutes, as tokens' are).
+  - Sessions are stored server-side (hashed) and last `DLUI_SESSION_DAYS`, renewed while in use (their cookies too: the browser drops one at its own `Max-Age`). Each keeps its browser and when it was last used (saved at most every 5 minutes, as tokens' are).
   - Signing out deletes the session. Settings lists the sessions, this browser's marked, to sign out one or all others (`/api/auth/sessions`: an id is a part of the session's hash, never the session); tokens can't.
   - A new username or password signs everyone out as dl-ui starts: the `settings` table keeps a salted scrypt hash of both (`credentials`), never either, and sessions go when it no longer matches. The first start that keeps one (1.6) keeps the sessions there are.
 - **Scripts:** API tokens (`Authorization: Bearer dlui_…`) are created and revoked in Settings, shown once, and stored as SHA-256 hashes. A token cannot create or list tokens, so a leaked token cannot mint new ones.
-- **Throttling:** ten failed sign-ins from one client within fifteen minutes block further attempts from that client until the oldest of them is fifteen minutes old. Behind a trusted proxy, the client address comes from `X-Forwarded-For`.
+- **Throttling:** ten failed sign-ins from one client within fifteen minutes block further attempts from that client until the oldest of them is fifteen minutes old; fifty from all clients together block everyone's (signed-in browsers carry on), as clients can be made up: a LAN's machine, as many as it likes, or a forwarded one. An IPv6 client is its /64 (a network's, with addresses enough for any number of tries). Only the failures in the window are kept. Behind a trusted proxy, the client address comes from `X-Forwarded-For`.
 - **Public paths:** the static UI files, `/api/health`, and the sign-in endpoints. Everything else under `/api`, and the API documentation, requires a session or a token.
 
 ---
@@ -323,8 +323,8 @@ Flags and the environment ask the tools to keep to their profile; the kernel mak
   - uvicorn's own `root_path` setting is not used: it always prepends the prefix, which breaks proxies that keep it.
   - `/dl-ui` redirects to `/dl-ui/`.
 - **Relative URLs.** The UI uses relative URLs only, and the page is served with `<base href="/dl-ui/">`, so scripts, API calls and the event stream all follow the prefix. The session cookie is scoped to it, and the API documentation points at it.
-- **Forwarded headers.** uvicorn honours `X-Forwarded-For` and `X-Forwarded-Proto` from `DLUI_TRUSTED_PROXIES` (private networks by default). They feed sign-in throttling and the cookie's `Secure` flag.
-- **Same origin.** A browser's request that changes something must come from a page with dl-ui's host: its `Origin` must be the `Host`, or `X-Forwarded-Host`, or either with `X-Forwarded-Port`'s port. nginx's `$host` drops the port, so on a port of its own every request (sign-in too) would be refused: the README uses `$http_host`, and a refused request says which host it saw (logged once).
+- **Forwarded headers.** uvicorn honours `X-Forwarded-For` and `X-Forwarded-Proto` from `DLUI_TRUSTED_PROXIES` (this machine's alone by default: one on a network would let any machine there say it's any client). They feed sign-in throttling and the cookie's `Secure` flag.
+- **Same origin.** A browser's request that changes something must come from a page with dl-ui's host: its `Origin` must be the `Host`, or `X-Forwarded-Host`, or either with `X-Forwarded-Port`'s port. nginx's `$host` drops the port, so on a port of its own every request (sign-in too) would be refused: the README uses `$http_host`, and a refused request says which host it saw (logged once; a hundred such, at most, as anyone can make up an `Origin`). A page sent over plain HTTP isn't dl-ui's over HTTPS (as `X-Forwarded-Proto` says, or the request is), whatever its host: anyone on its way could have written it.
 - **Server-Sent Events** carry `X-Accel-Buffering: no`, so nginx doesn't buffer them, and a keep-alive comment every 15 seconds keeps idle streams open.
 
 ---
