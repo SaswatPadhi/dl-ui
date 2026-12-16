@@ -208,21 +208,8 @@ function actions(job) {
     ${group(eye)}${log}`;
 }
 
-// On a phone a long title takes two lines, its copy icon after its last word (they flow as one
-// text: the title's an inline element, as a button can't be); cut short, the icon is past the
-// ellipsis instead (in the text, the icon was cut off too: app.css). Whether a title is cut short
-// shows once it's laid out: as it's drawn, and as its card's width changes. It settles at once: with
-// the icon past it, a title cut short is narrower, and stays cut short.
-const cuts = new ResizeObserver((entries) => {
-  for (const { target } of entries) {
-    target.parentElement?.classList.toggle("cut", target.scrollHeight > target.clientHeight + 1);
-  }
-});
-
-/** A card gone from the queue (its title no longer watched). */
+/** A card gone from the queue. */
 function drop(el) {
-  const text = el.querySelector(".job-text");
-  if (text) cuts.unobserve(text);
   el.remove();
 }
 
@@ -304,16 +291,9 @@ function render(job) {
   const opens = !how ? `<span class="job-open">${name}</span>`
     : `<a href="#" role="button" class="job-open" data-action="${how}" data-id="${job.id}"${how === "why"
       ? ` data-why="${esc(job.listing.error)}"` : ""}>${name}</a>`;
-  const copy = (past) => `<button type="button" class="copy-link job-copy${past ? " past" : ""}" data-action="copy"
-    data-id="${job.id}" title="Copy the link" aria-label="Copy the link"><i class="bi bi-copy small"></i></button>`;
-  const head = el.querySelector(".head"), was = head.querySelector(".job-text");
-  put(head, `<span class="job-name"><span class="job-text">${opens}${copy(false)}</span>${copy(true)}${added}</span>
-    ${toolBadge(job.tool)}`);
-  const shown = head.querySelector(".job-text");
-  if (shown !== was) {
-    if (was) cuts.unobserve(was);
-    cuts.observe(shown);
-  }
+  const copy = `<button type="button" class="copy-link job-copy" data-action="copy" data-id="${job.id}"
+    title="Copy the link" aria-label="Copy the link"><i class="bi bi-copy small"></i></button>`;
+  put(el.querySelector(".head"), `<span class="job-name">${opens}${copy}${added}</span>${toolBadge(job.tool)}`);
   const via = proxyBadge(profile(job.proxy)); // (Direct's too: red, your own address)
   const own = parseSpeed(job.options?.rate_limit); // its own speed limit
   const limit = own ? `<span class="badge rounded-pill site" title="This download's speed limit">

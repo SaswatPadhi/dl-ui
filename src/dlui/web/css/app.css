@@ -177,24 +177,11 @@
    the link. */
 .copy-link { display: flex; align-items: baseline; gap: .5rem; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
 .job-name { display: flex; flex-grow: 1; align-items: baseline; gap: .5rem; min-width: 0; }
-.job-text { display: contents; }
 .job-open { min-width: 0; color: inherit; text-decoration: none; }
 .job-open .title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 a.job-open:hover .title { text-decoration: underline; text-decoration-color: var(--bs-secondary-color); }
 .job-copy { flex-shrink: 0; color: var(--bs-secondary-color); }
 .job-copy:hover, .job-copy:focus-visible { color: var(--bs-body-color); }
-.job-copy.past { display: none; }
-/* On a phone, a long title takes two lines before it's cut short, its icon after its last word (the
-   title and icon flow as one text), not at the end of the lines. Cut short (queue.js tells), the
-   icon past the ellipsis, on the last line: in the text, it was cut off with the rest (hidden there,
-   not gone: it lays out as before). */
-@media (max-width: 575.98px) {
-  .job-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; min-width: 0; overflow: hidden; overflow-wrap: anywhere; }
-  .job-text .job-open, .job-text .title { display: inline; white-space: normal; }
-  .job-text .job-copy { display: inline; margin-left: .5rem; }
-  .job-name.cut .job-text .job-copy { visibility: hidden; }
-  .job-name.cut > .job-copy.past { display: inline-block; align-self: flex-end; }
-}
 /* Looking for new files: first in the header, made as ✕ is (Bootstrap's close button: its size, color,
    hover, focus and dark theme), its icon two arrows chasing round (not retry's one), as bold as ✕'s and
    centered. While the files are listed again, Bootstrap's small spinner stands in for them. */
