@@ -1,0 +1,136 @@
+dl-ui's change to megatools: over MEGA's transfer quota, a download fails at once, saying how
+long MEGA says to wait, rather than trying again for hours: the time left of an answer over the
+quota (509, X-MEGA-Time-Left), or of the file's download answer (EOVERQUOTA, "tl"), in seconds,
+as MEGA's own apps read them: "Server returned 509 (over quota: wait 1234 s)", "Over quota: wait
+1234 s". dl-ui tries the files again then, rather than leave megatools waiting.
+
+diff -ru a/lib/http.c b/lib/http.c
+--- a/lib/http.c
++++ b/lib/http.c
+@@ -98,21 +98,47 @@
+ struct http {
+ 	CURL *curl;
+ 	GHashTable *headers;
++	// what MEGA's answer over the transfer quota says to wait (X-MEGA-Time-Left), in
++	// seconds, or -1
++	glong time_left;
+ 
+ 	http_progress_fn progress_cb;
+ 	gpointer progress_data;
+ };
+ 
+ 
++// An answer's header: X-MEGA-Time-Left, of one over the transfer quota (each answer's
++// status line forgets the last one's)
++static size_t curl_header(char *buffer, size_t size, size_t nitems, struct http *h)
++{
++	static const gchar name[] = "X-MEGA-Time-Left:";
++	size_t len = size * nitems;
++
++	if (len >= 5 && !strncmp(buffer, "HTTP/", 5)) {
++		h->time_left = -1;
++	} else if (len > sizeof name - 1 && len < 64 && !g_ascii_strncasecmp(buffer, name, sizeof name - 1)) {
++		gc_free gchar *line = g_strndup(buffer, len);
++		gchar *end = NULL;
++		gint64 value = g_ascii_strtoll(line + sizeof name - 1, &end, 10);
++		if (end != line + sizeof name - 1 && value >= 0 && value < G_MAXINT32)
++			h->time_left = (glong)value;
++	}
++
++	return len;
++}
++
+ struct http *http_new(void)
+ {
+ 	struct http *h = g_new0(struct http, 1);
+ 
++	h->time_left = -1;
+ 	h->curl = curl_easy_init();
+ 	if (!h->curl) {
+ 		g_free(h);
+ 		return NULL;
+ 	}
++	curl_easy_setopt(h->curl, CURLOPT_HEADERFUNCTION, (curl_write_callback)curl_header);
++	curl_easy_setopt(h->curl, CURLOPT_HEADERDATA, h);
+ 
+ 	http_init();
+ 	curl_easy_setopt(h->curl, CURLOPT_SHARE, http_share);
+@@ -363,6 +389,9 @@
+ 			else if (http_status == 500)
+ 				g_set_error(err, HTTP_ERROR, HTTP_ERROR_SERVER_BUSY,
+ 					    "Server returned %ld (probably busy)", http_status);
++			else if (http_status == 509 && h->time_left >= 0)
++				g_set_error(err, HTTP_ERROR, HTTP_ERROR_BANDWIDTH_LIMIT,
++					    "Server returned %ld (over quota: wait %ld s)", http_status, h->time_left);
+ 			else if (http_status == 509)
+ 				g_set_error(err, HTTP_ERROR, HTTP_ERROR_BANDWIDTH_LIMIT,
+ 					    "Server returned %ld (over quota)", http_status);
+diff -ru a/lib/mega.c b/lib/mega.c
+--- a/lib/mega.c
++++ b/lib/mega.c
+@@ -4697,6 +4697,24 @@
+ }
+ 
+ // }}}
++// {{{ dl_over_quota
++
++// A file's download answer that says the transfer quota is used up, as MEGA's own apps read
++// it: "e" EOVERQUOTA, and "tl" the seconds to wait (if it says)
++static gboolean dl_over_quota(const gchar *dl_node, GError **err)
++{
++	if (s_json_get_member_int(dl_node, "e", 0) != SRV_EOVERQUOTA)
++		return FALSE;
++
++	gint64 wait = s_json_get_member_int(dl_node, "tl", -1);
++	if (wait >= 0)
++		g_set_error(err, MEGA_ERROR, MEGA_ERROR_OTHER, "Over quota: wait %" G_GINT64_FORMAT " s", wait);
++	else
++		g_set_error(err, MEGA_ERROR, MEGA_ERROR_OTHER, "Over quota");
++	return TRUE;
++}
++
++// }}}
+ // {{{ mega_session_download_data
+ 
+ struct get_data_state {
+@@ -4888,6 +4906,13 @@
+ 			continue;
+ 		}
+ 
++		// over the transfer quota, nothing comes for a while (the answer may say how long):
++		// failed now, not tried again and again meanwhile
++		if (g_error_matches(local_err, HTTP_ERROR, HTTP_ERROR_BANDWIDTH_LIMIT)) {
++			g_propagate_prefixed_error(err, local_err, "Data download failed: ");
++			return FALSE;
++		}
++
+ 		// retry timeout reached
+ 		if (g_get_monotonic_time() > end_time) {
+ 			g_propagate_prefixed_error(err, local_err, "Data download failed: ");
+@@ -5126,7 +5151,7 @@
+ 
+ 	// prepare request
+ 	get_node = api_call(s, 'o', NULL, err, "[{a:g, g:1, ssl:2, n:%s}]", node->handle);
+-	if (!get_node)
++	if (!get_node || dl_over_quota(get_node, err))
+ 		return FALSE;
+ 
+ 	gint64 node_size = s_json_get_member_int(get_node, "s", -1);
+@@ -5169,7 +5194,7 @@
+ 
+ 	// prepare request
+ 	dl_node = api_call(s, 'o', NULL, err, "[{a:g, g:1, ssl:2, p:%s}]", handle);
+-	if (!dl_node)
++	if (!dl_node || dl_over_quota(dl_node, err))
+ 		return FALSE;
+ 
+ 	// get file size
+@@ -5249,7 +5274,7 @@
+ 	g_hash_table_replace(s->api_url_params, g_strdup("s"), g_strdup(set));
+ 	dl_node = api_call(s, 'o', NULL, err, "[{a:g, g:1, ssl:2, n:%s}]", handle);
+ 	g_hash_table_remove(s->api_url_params, "s");
+-	if (!dl_node)
++	if (!dl_node || dl_over_quota(dl_node, err))
+ 		return FALSE;
+ 
+ 	gint64 node_size = s_json_get_member_int(dl_node, "s", -1);
