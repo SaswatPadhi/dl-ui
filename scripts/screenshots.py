@@ -129,6 +129,7 @@ ALBUM = finished(
     title="Northern Lights",
     finished_at=None,
 )
+ALBUM_DIR = "flickr/skyline-nights/Northern Lights"  # where gallery-dl saves it, in the downloads
 PHOTOS = 15
 ON_DISK = 9  # the first ones, in the downloads folder
 CLIPS_OF = {5: (24, 5), 10: (72, 3), 14: (48, 1)}  # timelapse videos: seconds, clips cut so far
@@ -204,7 +205,7 @@ async def seed(settings: Settings, proxy_port: int) -> None:
     # The album's first files on disk too, where gallery-dl saved them, for the downloads folder:
     # its pictures bigger, and each file as big as it is (zeros past a picture's end, which
     # browsers read past, and a video's).
-    album = settings.download_dir / "flickr" / "skyline-nights" / "Northern Lights"
+    album = settings.download_dir / ALBUM_DIR
     album.mkdir(parents=True, exist_ok=True)
     for n in range(PHOTOS):
         thumb = f"https://live.staticflickr.com/65535/541990{n:02d}_b.jpg"
@@ -218,9 +219,8 @@ async def seed(settings: Settings, proxy_port: int) -> None:
         chosen, done = n not in (6, 9, 11), n < 4
         gone = "404 Not Found" if n == 9 else None  # deleted from the album
         failed = "Read timed out" if n == 12 else None  # tried again by itself
-        item = Item(
-            name[:-4], name, size, seconds, date, url, thumb, None, n, chosen, done, gone, failed
-        )
+        key = f"{ALBUM_DIR}/{name[:-4]}"  # as gallery-dl's: where it's saved, but its extension
+        item = Item(key, name, size, seconds, date, url, thumb, None, n, chosen, done, gone, failed)
         photos.append(item)
         if n < ON_DISK:
             path = album / name
@@ -409,7 +409,7 @@ def main() -> None:
             page.click(f".job[data-id='{ALBUM.id}'] [data-action='files']")
             page.wait_for_selector("#files-list input")
             page.click("#files-modal [data-view='grid']")
-            downloading(page, ALBUM.id, "IMG_4033", 4_100_000, 6_848_000)
+            downloading(page, ALBUM.id, f"{ALBUM_DIR}/IMG_4033", 4_100_000, 6_848_000)
             page.wait_for_selector("#files-list .ring")
             page.wait_for_function(
                 "[...document.querySelectorAll('#files-list img')].every((i) => i.complete)"
@@ -449,7 +449,7 @@ def main() -> None:
                 is_mobile=True,
                 has_touch=True,  # (no arrows beside the picture: a swipe)
             )
-            where = json.dumps(json.dumps("flickr/skyline-nights/Northern Lights"))
+            where = json.dumps(json.dumps(ALBUM_DIR))
             pocket.add_init_script(f"localStorage.setItem('dlui.explorer.path', {where})")
             page = pocket.new_page()
             sign_in(page, base)
