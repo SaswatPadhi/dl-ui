@@ -60,8 +60,8 @@ RUN apk add --no-cache --update \
             openssl-dev \
             pkgconf
 
-COPY docker/megatools.sh docker/megatools-*.patch /tmp/
-RUN sh /tmp/megatools.sh /out
+COPY scripts/megatools/ /tmp/megatools/
+RUN sh /tmp/megatools/build.sh /out
 
 
 # ---- Runtime -------------------------------------------------------------------------

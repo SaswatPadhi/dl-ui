@@ -44,7 +44,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/megatools
-          key: megatools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('docker/megatools.sh', 'docker/megatools-*.patch') }}
+          key: megatools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/megatools/*') }}
 
       - name: megatools
         run: |
@@ -52,7 +52,7 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y -qq --no-install-recommends \
               meson ninja-build pkg-config libglib2.0-dev libcurl4-openssl-dev libssl-dev
-            sh docker/megatools.sh ~/megatools
+            sh scripts/megatools/build.sh ~/megatools
           fi
           echo ~/megatools/usr/bin >> "$GITHUB_PATH"
           ~/megatools/usr/bin/megatools dl --version

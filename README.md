@@ -215,7 +215,7 @@ networks:
 
 ## Development
 
-You need [uv] and curl; for MEGA's links, megatools, built as the image builds it: `sh docker/megatools.sh ~/megatools`, then `~/megatools/usr/bin` in your `PATH` (its tests are skipped without it).
+You need [uv] and curl; for MEGA's links, megatools, built as the image builds it, with dl-ui's changes to it: `sh scripts/megatools/build.sh ~/megatools`, then `~/megatools/usr/bin` in your `PATH` (its tests are skipped without it; a distro's megatools takes files and folders, but not collections).
 
 ```sh
 uv sync

@@ -1,6 +1,6 @@
 """megatools: MEGA's links, run for real against a stand-in for MEGA (``tests/support/mega``),
 directly and through the test proxies. Skipped where megatools isn't installed (it's built
-from its source: ``docker/megatools.sh``, as CI does)."""
+from its source: ``scripts/megatools/build.sh``, as CI does)."""
 
 from __future__ import annotations
 

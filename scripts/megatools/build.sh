@@ -1,10 +1,10 @@
 #!/bin/sh
 # Builds megatools (MEGA's files) from its source: the release's tarball, checked against
 # its hash and its author's signature, made with the key of the fingerprint below, with
-# dl-ui's changes beside this script (megatools-*.patch) applied. For the image and for CI,
-# which run the tests with it.
+# dl-ui's changes beside this script (*.patch) applied: for the image, for CI, and to run
+# dl-ui without one (a distro's megatools has none of them: a collection's files, say).
 #
-#   megatools.sh [DESTDIR]    installs DESTDIR/usr/bin/megatools (DESTDIR: / by default)
+#   build.sh [DESTDIR]    installs DESTDIR/usr/bin/megatools (DESTDIR: / by default)
 #
 # Needs curl, gpg, sha256sum, patch, a C compiler, meson, ninja, pkg-config, and GLib's, libcurl's
 # and OpenSSL's headers. To update it: the new tarball's hash, from its signed release.
@@ -38,7 +38,7 @@ grep -q "^\[GNUPG:\] VALIDSIG .* $FINGERPRINT\$" status
 mkdir src
 tar -xzf megatools.tar.gz -C src --strip-components=1
 cd src
-for change in "$here"/megatools-*.patch; do
+for change in "$here"/*.patch; do
   patch -p1 -i "$change"
 done
 # megatools alone (no man pages, nor links for its old commands' names)
