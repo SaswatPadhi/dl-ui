@@ -1960,13 +1960,15 @@ class JobManager:
                 and ctx
                 and await self._failed_again(job, active, downloader, ctx, outcome.error)
             ):
-                job.status, job.progress = COMPLETED, 100.0
                 job.stats.pop("cursor", None)  # (its files that failed: tried from the start)
                 job.stats["saved"] = await asyncio.to_thread(
                     _saved, job, self.settings.download_dir
                 )
                 if downloader and ctx:
                     await self._retry_failed(job, downloader, ctx)
+                # Completed once its files that failed are counted and their retry set: never,
+                # as it's asked about meanwhile, without them.
+                job.status, job.progress = COMPLETED, 100.0
             elif not outcome.permanent and (until := _waiting(job)):  # (its site said when)
                 job.status, job.error, job.retry_at = QUEUED, outcome.error, until
                 job.attempts = max(job.attempts - 1, 0)  # not a failed try
