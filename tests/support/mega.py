@@ -4,9 +4,11 @@ It answers what megatools asks of MEGA's API for public links (``a:g`` for a fil
 folder's files, ``a:f`` for a folder's tree), with files and names encrypted as MEGA has
 them, and serves the files' data, encrypted, part by part, as MEGA's storage servers do. And
 what dl-ui asks it: the pictures MEGA keeps of a file (``a:ufa``, then the picture: its
-handle, its length and it, encrypted with the file's key), and the parts of a file (GET).
-Its links are MEGA's: ``https://mega.nz/file/<handle>#<key>``,
-``https://mega.nz/folder/<handle>#<key>``.
+handle, its length and it, encrypted with the file's key), the parts of a file (GET), and a
+collection (a shared album: ``a:aft``, its name and its files' keys, names and pictures,
+encrypted as MEGA's apps encrypt a Set's), whose files megatools downloads (``a:g`` by their
+nodes, with the collection's handle). Its links are MEGA's: ``https://mega.nz/file/<handle>#<key>``,
+``https://mega.nz/folder/<handle>#<key>``, ``https://mega.nz/collection/<handle>#<key>``.
 
 Files can be ``gone`` (the API says ENOENT) or ``blocked`` (EBLOCKED); their data can come
 slowly (``rate``: bytes a second), break off once (``drop``: after so many bytes), or be
@@ -144,6 +146,57 @@ class Share:
         raise KeyError(path)
 
 
+@dataclass
+class Album:
+    """A collection link (a shared album: a public Set): its public handle, its key, its name,
+    and its files, in its order."""
+
+    handle: str
+    key: bytes
+    name: str
+    files: list[Node]
+    gone: int = 0
+
+    @property
+    def link(self) -> str:
+        return f"https://mega.nz/collection/{self.handle}#{b64(self.key)}"
+
+    def file(self, name: str) -> Node:
+        return next(node for node in self.files if node.name == name)
+
+    def answer(self) -> dict[str, Any]:
+        """Its Set, as ``a:aft`` answers it: its attributes in a TLV container (AES-GCM, with a
+        nonce of 12 bytes and a tag of 16), each file's key AES-CBC'd with the link's, and each
+        file's node (its own attributes, as any node's)."""
+        records = b"n\0" + len(self.name.encode()).to_bytes(2, "big") + self.name.encode()
+        nonce = os.urandom(12)
+        sealed, tag = AES.new(self.key, AES.MODE_GCM, nonce=nonce).encrypt_and_digest(records)
+        cbc = lambda: AES.new(self.key, AES.MODE_CBC, iv=bytes(16))  # noqa: E731
+        return {
+            "s": {"id": "sEtIdEnTiTy", "at": b64(b"\x10" + nonce + sealed + tag), "t": 0},
+            "e": [
+                {
+                    "id": f"eLeMeNt{n:04d}",
+                    "h": node.handle,
+                    "k": b64(cbc().encrypt(node.key)),
+                    "o": n,
+                }
+                for n, node in enumerate(self.files)
+            ],
+            "n": [
+                {
+                    "h": node.handle,
+                    "u": "uSeRhAnD",
+                    "s": len(node.data),
+                    "at": attributes(node.name, node.aes),
+                    "ts": node.stamp,
+                    **({"fa": node.fa} if node.pictures else {}),
+                }
+                for node in self.files
+            ],
+        }
+
+
 def _path(node: Node) -> str:
     parts = []
     while node.parent is not None:
@@ -179,8 +232,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             except ValueError:
                 return self._send(json.dumps(-2).encode())
             folder = parse_qs(parts.query).get("n", [None])[0]
+            album = parse_qs(parts.query).get("s", [None])[0]
             host = self.headers.get("Host", "")
-            answers = [mega.answer(command, folder, host) for command in commands]
+            answers = [mega.answer(command, folder, host, album) for command in commands]
             return self._send(json.dumps(answers).encode())
         if parts.path.startswith("/dl/"):
             return self._data(parts.path)
@@ -253,6 +307,7 @@ class MegaServer:
         self.port = self._server.server_address[1]
         self.files: dict[str, Node] = {}  # file links' files, by their public handles
         self.shares: dict[str, Share] = {}  # folder links, by their public handles
+        self.albums: dict[str, Album] = {}  # collection links, by their public handles
         self.downloads: dict[str, Node] = {}  # what each download URL is of
         self.requests: list[tuple[str, dict, bytes]] = []
         self.rate = 0
@@ -300,19 +355,39 @@ class MegaServer:
         self.shares[share.handle] = share
         return share
 
+    def share_collection(self, name: str, files: list[tuple[str, bytes]]) -> Album:
+        """A collection link to a new album of ``files`` (names may be the same), in order."""
+        album = Album(next(_handles), os.urandom(16), name, [Node(n, False, d) for n, d in files])
+        self.albums[album.handle] = album
+        return album
+
     def add_picture(self, node: Node, kind: int, data: bytes) -> None:
         """MEGA's picture of ``node`` (``kind`` 0, its thumbnail, or 1, its preview)."""
         handle = os.urandom(8)
         node.pictures[kind] = handle, data
         self.pictures[handle] = node, data
 
-    def answer(self, command: dict[str, Any], folder: str | None, host: str) -> Any:
+    def answer(
+        self, command: dict[str, Any], folder: str | None, host: str, album: str | None = None
+    ) -> Any:
         if command.get("a") == "ufa":  # where a picture is kept (any picture: here)
             try:
                 known = base64.urlsafe_b64decode(command.get("fah", "") + "=") in self.pictures
             except ValueError:
                 known = False
             return {"p": f"http://{host}/fa/{b64(os.urandom(12))}"} if known else ENOENT
+        if album is not None:  # (as one of a collection's)
+            found = self.albums.get(album)
+            if found is None or found.gone:
+                return found.gone if found else ENOENT
+            if command.get("a") == "aft":
+                return found.answer()
+            node = next((n for n in found.files if n.handle == command.get("n")), None)
+            if command.get("a") != "g" or node is None:
+                return ENOENT if node is None else -2
+            if node.gone:
+                return node.gone
+            return {**self._download(node, host), "at": attributes(node.name, node.aes)}
         if command.get("a") == "f" and folder in self.shares:
             share = self.shares[folder]
             return share.gone or {"f": [self._node(n, share) for n in share.nodes], "ok": []}

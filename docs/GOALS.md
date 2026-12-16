@@ -339,6 +339,8 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] A gallery of thousands of files no longer holds up the page as its file picker opens, sorts or changes view: each file's date was written with a formatter made for it (a third of a second for 5,000), each picture that came went over every file again (all of a gallery's pictures: quadratic), and each file shown or hidden again checked them all. Its files are drawn a part at a time (300), as many first as reach where it's scrolled to; only the files that changed are shown or hidden again
 - [x] Pictures and clips under way finish (kept for the picker) when their download starts, is cancelled, or is retried the same way, as the owner asked: only a download removed, its route changed, or the running tasks window stops them
 - [x] Every request of a MEGA job sends one User-Agent, its browser's, else megatools' own: megatools' too, patched to take one from its config file (it had none to choose: Firefox 137's, built in)
+- [x] MEGA's collections (shared albums), which megatools can't read: dl-ui lists them through MEGA's API, and megatools downloads their files, each named to it with its key (dl-ui's second change to it), as the owner proposed; every MEGA link goes to megatools, never yt-dlp (which has a name for MEGA but no way to its files), and one it can't take is refused as it's added
+- [x] megatools' build and dl-ui's changes to it in `scripts/megatools/`, not `docker/`: dl-ui runs without the image too
 
 ## Ideas
 

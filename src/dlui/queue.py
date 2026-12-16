@@ -1721,6 +1721,8 @@ class JobManager:
         first, or files chosen while it ran."""
         tried: set[int] = set()  # files of runs that ended by themselves
         returncode = None
+        if downloader.lists_first(job.url) and (outcome := await self._listed_first(job, active)):
+            return outcome, returncode
         while True:
             ctx.proxy, ctx.cache_dir, ctx.reach = await self._profile(job)  # as it is now
             ctx.cookies = self._cookies(job, ctx.cache_dir)
@@ -1755,6 +1757,20 @@ class JobManager:
                 active.slow_tried |= active.slow  # the rest are in: those too slow, once more
             else:
                 return self._slow_outcome(active, downloader, ctx, outcome), returncode
+
+    async def _listed_first(self, job: Job, active: _Active) -> Outcome | None:
+        """A job whose tool downloads only the files it's named (a MEGA collection's): its files
+        listed first, now if they weren't. None once they are; else how its run ends (stopped
+        meanwhile, or they couldn't be listed: tried again later)."""
+        if not (job.listing and job.listing["state"] == "ready"):
+            self._list(job)
+        # (as its listing goes, or it's stopped: either one, now and then)
+        while job.listing and job.listing["state"] == "listing" and not active.cancel.is_set():  # noqa: ASYNC110
+            await asyncio.sleep(0.2)
+        if job.listing and job.listing["state"] == "ready":
+            return None
+        why = (job.listing or {}).get("error") if not active.cancel.is_set() else None
+        return Outcome(ok=False, error=why or "Its files weren't listed")
 
     async def _batch(self, job: Job, active: _Active, tried: set[int]) -> list[Item] | None:
         """The files for the tool's next run, in order; None: everything (no listing; or one

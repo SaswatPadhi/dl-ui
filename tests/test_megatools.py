@@ -329,6 +329,66 @@ def test_pictures_and_clips_before_its_files_are_downloaded(client, settings, me
     )
 
 
+def test_a_collection(client, settings, mega, monkeypatch):
+    """A collection (MEGA's shared album), which megatools can't read: dl-ui lists it (its name,
+    and its files' keys, names, sizes and pictures, as MEGA's API has them), and megatools
+    downloads those chosen, each named to it, into a folder of the collection's name; a file
+    named as one before it, numbered. Its pictures and clips, as a folder's files' are."""
+    monkeypatch.setattr(previews, "_PIECE", 16 * 1024)
+    film = video(4)
+    files = [("a.jpg", b"one"), ("film.mp4", film), ("a.jpg", b"two"), ("b.txt", b"three")]
+    album = mega.share_collection("Trip", files)
+    mega.add_picture(album.file("film.mp4"), 1, picture("lime"))
+    job = queue(client, album.link, paused=True)
+    assert job["tool"] == "megatools"  # (Auto)
+    assert wait_listed(client, job["id"])["listing"]["state"] == "ready", log(client, job)
+    assert client.get(f"/api/jobs/{job['id']}").json()["title"] == "Trip"
+    listed = items(client, job)
+    named = [(f["name"], f["size"], bool(f["thumb"])) for f in listed]
+    assert named == [
+        ("a.jpg", 3, False),
+        ("film.mp4", len(film), True),
+        ("a (1).jpg", 3, False),
+        ("b.txt", 5, False),
+    ]
+    base = f"/api/jobs/{job['id']}/items"
+    assert client.get(f"{base}/1/thumb").status_code == 200
+    clip = client.get(f"{base}/1/preview/0")
+    assert clip.headers["content-type"] == "video/mp4", clip.text
+    choose(client, job, lambda f: f["name"] != "b.txt")
+    client.post(f"/api/jobs/{job['id']}/resume")
+    assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
+    folder = settings.download_dir / "mega" / "Trip"
+    assert {p.name: p.read_bytes() for p in folder.iterdir()} == {
+        "a.jpg": b"one",
+        "a (1).jpg": b"two",
+        "film.mp4": film,
+    }
+    assert [f["done"] for f in items(client, job)] == [True, True, True, False]
+    asked = [command.get("a") for command in api_commands(mega)]
+    assert "f" not in asked and asked.count("aft") == 1, asked  # (listed by dl-ui, once)
+
+
+def test_a_collection_queued_is_listed_first(client, settings, mega):
+    """Queued at once (not paused), a collection's files are listed before its run, which
+    names them to megatools: all of them."""
+    sizes = {"x.bin": 1000, "y.bin": 2000}
+    album = mega.share_collection("Album", [(n, os.urandom(s)) for n, s in sizes.items()])
+    job = queue(client, album.link)
+    assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
+    folder = settings.download_dir / "mega" / "Album"
+    assert {p.name: p.stat().st_size for p in folder.iterdir()} == sizes
+    assert all(f["done"] for f in items(client, job))
+
+
+def test_a_collection_thats_gone(client, mega):
+    album = mega.share_collection("Gone", [("x.bin", b"x")])
+    album.gone = ENOENT
+    job = queue(client, album.link, paused=True)
+    listing = wait_listed(client, job["id"])["listing"]
+    assert listing["state"] == "error" and "not on MEGA" in listing["error"], listing
+
+
 @pytest.mark.parametrize("agent", ["chrome-windows", ""])
 def test_megas_requests_send_the_jobs_browser(client, mega, monkeypatch, agent):
     """Each request of a job to MEGA sends the User-Agent of the browser chosen for it, else

@@ -50,9 +50,9 @@ class Gone(OSError):
 
 @dataclass(frozen=True)
 class Link:
-    """A MEGA link: to a "file" or a "folder", its handle, and its key (a file's 32 bytes: its
-    AES key xor'd with its nonce and MAC, then those; a folder's 16, which its files' keys are
-    encrypted with)."""
+    """A MEGA link: to a "file", a "folder" or a "collection" (a shared album), its handle, and
+    its key (a file's 32 bytes: its AES key xor'd with its nonce and MAC, then those; a folder's
+    or a collection's 16, which its files' keys are encrypted with)."""
 
     kind: str
     handle: str
@@ -96,16 +96,19 @@ def file_key(key: bytes) -> tuple[bytes, bytes]:
 
 
 def listing(link: Link) -> dict[str, Any]:
-    """The command for a link's files: a folder's, with their keys and pictures; a file link's
-    file's pictures (its key is the link's)."""
+    """The command for a link's files: a folder's, with their keys and pictures; a collection's
+    (its "Set": its name, and its files' keys, names, sizes and pictures); a file link's file's
+    pictures (its key is the link's)."""
     if link.kind == "folder":
         return {"a": "f", "c": 1, "r": 1, "ca": 1}
+    if link.kind == "collection":
+        return {"a": "aft", "v": 2}  # (2: with its files' own, not only theirs in it)
     return {"a": "g", "p": link.handle}
 
 
 def download(link: Link, handle: str) -> dict[str, Any]:
     """The command for where a link's file ``handle`` is fetched from (for a while)."""
-    which = "n" if link.kind == "folder" else "p"
+    which = "p" if link.kind == "file" else "n"
     return {"a": "g", "g": 1, "ssl": 2, which: handle}
 
 
@@ -116,8 +119,8 @@ def argv(
     asks), through the job's profile. It sends neither the link (its key is after the "#") nor
     the job's cookies, as megatools sends neither."""
     api = os.environ.get("MEGATOOLS_API_URL") or API
-    folder = f"&n={link.handle}" if link.kind == "folder" else ""
-    url = f"{api.rstrip('/')}/cs?id={secrets.randbelow(1 << 30)}{folder}"
+    of = {"folder": f"&n={link.handle}", "collection": f"&s={link.handle}"}.get(link.kind, "")
+    url = f"{api.rstrip('/')}/cs?id={secrets.randbelow(1 << 30)}{of}"
     return [
         *_curl(ctx),
         *("--fail", "--max-time", str(seconds), "-H", "Content-Type: application/json"),
@@ -158,6 +161,65 @@ def nodes(link: Link, reply: Any) -> dict[str, Node]:
         if key := _node_key(node, link.key):
             found[node["h"]] = Node(key, _text(node.get("fa")))
     return found
+
+
+@dataclass(frozen=True)
+class Element:
+    """A file of a collection: its handle (its node's), key, name, size, time (seconds since
+    1970), and the pictures MEGA keeps of it (its "fa")."""
+
+    handle: str
+    key: bytes
+    name: str
+    size: int | None
+    stamp: int | None
+    pictures: str
+
+
+@dataclass(frozen=True)
+class Album:
+    """A collection, as MEGA's API has it: its name (None if it can't be read), and its files,
+    in its order."""
+
+    name: str | None
+    files: list[Element]
+
+
+def album(link: Link, reply: Any) -> Album:
+    """A collection, from MEGA's answer to ``listing(link)``: each file's key decrypted with the
+    link's (AES-CBC, as MEGA's apps encrypt a Set's), its attributes with that; a file whose key
+    reads none (or one there twice) is left out, as MEGA's apps leave it out."""
+    if not isinstance(reply, dict):
+        return Album(None, [])
+    nodes = {n.get("h"): n for n in reply.get("n") or [] if isinstance(n, dict)}
+    elements = [e for e in reply.get("e") or [] if isinstance(e, dict)]
+    elements.sort(key=lambda e: e["o"] if isinstance(e.get("o"), int) else 0)  # (its order)
+    files: dict[str, Element] = {}
+    for element in elements:
+        handle = element.get("h")
+        if not isinstance(handle, str) or handle in files or not (node := nodes.get(handle)):
+            continue
+        try:
+            encrypted = b64decode(_text(element.get("k")))
+        except ValueError:
+            continue
+        if len(encrypted) != 32:
+            continue
+        key = AES.new(link.key, AES.MODE_CBC, iv=bytes(16)).decrypt(encrypted)
+        attributes = _attributes(node.get("at"), file_key(key)[0])
+        name = attributes.get("n") if attributes else None
+        if not isinstance(name, str) or not name:
+            continue
+        size, stamp = node.get("s"), node.get("ts")
+        files[handle] = Element(
+            handle,
+            key,
+            name,
+            size if isinstance(size, int) and size >= 0 else None,
+            stamp if isinstance(stamp, int) else None,
+            _text(node.get("fa")),
+        )
+    return Album(_album_name(reply.get("s"), link.key), list(files.values()))
 
 
 def picture(pictures: str) -> str | None:
@@ -246,6 +308,64 @@ def _named(attributes: Any, key: bytes) -> bool:
     if not data or len(data) % 16:
         return False
     return AES.new(key, AES.MODE_CBC, iv=bytes(16)).decrypt(data).startswith(b"MEGA{")
+
+
+def _attributes(attributes: Any, key: bytes) -> dict[str, Any] | None:
+    """A node's attributes ("n": its name), decrypted with ``key``; None if it doesn't."""
+    try:
+        data = b64decode(_text(attributes))
+    except ValueError:
+        return None
+    if not data or len(data) % 16:
+        return None
+    plain = AES.new(key, AES.MODE_CBC, iv=bytes(16)).decrypt(data)
+    if not plain.startswith(b"MEGA{"):
+        return None
+    try:
+        found = json.loads(plain[4:].rstrip(b"\0").decode("utf-8", "replace"))
+    except ValueError:
+        return None
+    return found if isinstance(found, dict) else None
+
+
+# A Set's attributes are one of MEGA's TLV containers: its first byte says how it's encrypted
+# (AES-CCM or AES-GCM: the nonce after it, 12 or 10 bytes, and the tag at its end, 16 or 8; its
+# SDK's "broken" GCM is CCM), then records: a name, NUL, a value's length (2 bytes) and the value.
+# A collection's name is its "n".
+_CONTAINERS = {
+    0x00: (AES.MODE_CCM, 12, 16),
+    0x01: (AES.MODE_CCM, 10, 16),
+    0x02: (AES.MODE_CCM, 10, 8),
+    0x03: (AES.MODE_CCM, 12, 16),
+    0x04: (AES.MODE_CCM, 10, 8),
+    0x10: (AES.MODE_GCM, 12, 16),
+    0x11: (AES.MODE_GCM, 10, 8),
+}
+
+
+def _album_name(info: Any, key: bytes) -> str | None:
+    """A collection's name, from its Set's attributes; None if they can't be read."""
+    try:
+        data = b64decode(_text(info.get("at") if isinstance(info, dict) else None))
+    except ValueError:
+        return None
+    if not data or data[0] not in _CONTAINERS:
+        return None
+    mode, nonce, tag = _CONTAINERS[data[0]]
+    body = data[1 + nonce :]
+    if len(data) < 1 + nonce or len(body) < tag:
+        return None
+    try:
+        cipher = AES.new(key, mode, nonce=data[1 : 1 + nonce], mac_len=tag)
+        plain = cipher.decrypt_and_verify(body[:-tag], body[-tag:])
+    except ValueError:
+        return None
+    records, at = {}, 0
+    while (end := plain.find(b"\0", at)) >= 0 and end + 3 <= len(plain):
+        size = int.from_bytes(plain[end + 1 : end + 3], "big")
+        records[plain[at:end]] = plain[end + 3 : end + 3 + size]
+        at = end + 3 + size
+    return records.get(b"n", b"").decode("utf-8", "replace").strip() or None
 
 
 def _text(value: Any) -> str:

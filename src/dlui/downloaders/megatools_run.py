@@ -13,7 +13,9 @@ gone from the folder, and it keeps a record of those saved (or there) in the job
 Run by dl-ui as ``python -I megatools_run.py SPEC MEGATOOLS dl [OPTION...]``, SPEC being a
 JSON file: the link, and what to do (``mode``): "list" its files (a JSON line each, with
 their sizes, about, as the tree has them), or "get" those asked for (``keys``; null: all)
-into a folder (``path``), with a record (``done``). With the standard library only (``-I``);
+into a folder (``path``), with a record (``done``). A collection's files (which megatools
+can't read: dl-ui lists them) are each named to it (``files``: each one's key, link and path
+in the folder), and downloaded one at a time. With the standard library only (``-I``);
 dl-ui's plugin imports the readers of megatools' output from here too.
 """
 
@@ -49,6 +51,10 @@ _FOLDERS = tuple(
         rf"/folder/{_H}#{_FOLDER_KEY}$",
     )
 )
+# A collection (MEGA's shared album, a public Set), which megatools can't read: dl-ui lists it,
+# and megatools (with dl-ui's change to it) downloads each of its files, as "<link's start>/file/
+# <its handle>#<its key>" (collection_file)
+_COLLECTIONS = (re.compile(_HOST + rf"/collection/{_H}#{_FOLDER_KEY}$", re.I),)
 _CRAWLER = "/?_escaped_fragment_="
 
 # "dl --list": "<link> <path>" a line, a folder's path ending with "/".
@@ -76,6 +82,13 @@ _FAILED = re.compile(r"^ERROR: Download failed for (.*?): (.*)$")
 # already exists: <folder>/<name>".
 _SAVED = re.compile(r"^Downloaded (.+)$")
 _LOCAL_THERE = re.compile(r"^Local file already exists: (/.*)$")
+_FILE_THERE = re.compile(r"^File already exists: (/.*)$")  # (a file of a collection's: its own)
+# A megatools without dl-ui's change to it, given a collection's file
+_UNKNOWN = re.compile(r"^ERROR: Skipping invalid Mega download link: ")
+NO_COLLECTIONS = (
+    "ERROR: This megatools can't download MEGA's collections: build it with dl-ui's changes to "
+    "it (scripts/megatools/build.sh)"
+)
 _PROGRESS = re.compile(r": \d{1,3}\.\d\d% - ")  # "<name>: 12.34% - ..."
 ATTEMPTS = 3  # reads of a folder that changes as it's read
 
@@ -96,14 +109,15 @@ def on_mega(url: str) -> bool:
 
 
 def link_kind(url: str) -> tuple[str, str] | None:
-    """Whether megatools takes ``url`` as a link to a "file" or a "folder" (of which it may
-    name one file or folder), with its handle; None if it doesn't take it."""
+    """Whether ``url`` is a link to a "file", a "folder" (of which it may name one file or
+    folder) or a "collection" (dl-ui's to list, megatools' to download, file by file), with its
+    handle; None if it's none of them."""
     parsed = _parse(url)
     return parsed[:2] if parsed else None
 
 
 def link_key(url: str) -> tuple[str, str, str] | None:
-    """A link megatools takes: whether it's to a "file" or a "folder", its handle, and its key
+    """A MEGA link: whether it's to a "file", a "folder" or a "collection", its handle, and its key
     (after the "#", as written: base64)."""
     parsed = _parse(url)
     return (parsed[0], parsed[1], parsed[3]) if parsed else None
@@ -129,7 +143,7 @@ def _parse(url: str) -> tuple[str, str, str | None, str] | None:
     query, hash_ = url.find("?"), url.find("#")
     if 0 <= query < hash_:
         url = url[:query] + url[hash_:]
-    for kind, patterns in (("file", _FILES), ("folder", _FOLDERS)):
+    for kind, patterns in (("file", _FILES), ("folder", _FOLDERS), ("collection", _COLLECTIONS)):
         for pattern in patterns:
             if match := pattern.match(url):
                 named = match[3] if kind == "folder" and pattern.groups > 2 else None
@@ -250,6 +264,7 @@ class Run:
         self.fds = tuple(
             int(m[1]) for a in megatools if (m := re.fullmatch(r"/proc/self/fd/(\d+)", a))
         )
+        self.named: list[dict[str, str]] = spec.get("files") or []  # (a collection's)
         self.listing = spec["mode"] == "list"  # (its output: the files, alone)
         self.troubles = 0  # files that failed, or are gone
 
@@ -261,8 +276,8 @@ class Run:
         """A line of megatools' (a listing's: its errors, which dl-ui reports)."""
         print(line, file=sys.stderr if self.listing else sys.stdout, flush=True)
 
-    def command(self, *extra: str) -> list[str]:
-        argv = [*self.megatools, *extra, self.link]
+    def command(self, *extra: str, link: str | None = None) -> list[str]:
+        argv = [*self.megatools, *extra, link or self.link]
         self.say(run=argv)
         return argv
 
@@ -355,9 +370,32 @@ class Run:
         key = _handle(self.link)
         if self.keys is not None and key not in self.keys:
             return 0
-        argv = self.command("--path", self.path)
         self.say(files=1)
-        self.say(file=key, path=None, had=self.had(self.path, key))
+        return self.one(key, self.link, self.path)
+
+    def collection(self) -> int:
+        """A collection's files, as dl-ui named them (it read the collection: megatools can't),
+        one at a time, each at its path in the folder."""
+        self.say(files=len(self.named))
+        for named in self.named:
+            path = os.path.join(self.path, named["path"])
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            if self.one(named["key"], named["link"], path) == _CANT:
+                print(NO_COLLECTIONS, flush=True)
+                return 1
+        return 1 if self.troubles else 0
+
+    def one(self, key: str, link: str, path: str) -> int:
+        """One file: a file link's, into the folder (``path``); a collection's, at ``path``.
+        megatools' exit code, 0 once it's saved (or there already); _CANT if this megatools
+        can't take a collection's file."""
+        folder = path if link == self.link else os.path.dirname(path)
+        argv = self.command("--path", path, link=link)
+        self.say(
+            file=key,
+            path=None if link == self.link else os.path.relpath(path, self.path),
+            had=self.had(folder, key),
+        )
         with subprocess.Popen(
             argv,
             stdin=subprocess.DEVNULL,
@@ -367,14 +405,17 @@ class Run:
         ) as proc:
             assert proc.stdout is not None
             ended = False
+            unknown = False
             for line in _lines(proc.stdout):
                 if ended or _PROGRESS.search(line):
                     self.tell(line)
                 elif saved := _SAVED.match(line):
                     ended = True
                     self.tell(line)
-                    self.saved(key, os.path.join(self.path, saved[1]))
-                elif (failed := _FAILED.match(line)) and (there := _LOCAL_THERE.match(failed[2])):
+                    self.saved(key, path if folder != path else os.path.join(path, saved[1]))
+                elif (failed := _FAILED.match(line)) and (
+                    there := _LOCAL_THERE.match(failed[2]) or _FILE_THERE.match(failed[2])
+                ):
                     ended = True
                     self.saved(key, there[1], there=True)
                 elif failed:
@@ -383,7 +424,10 @@ class Run:
                     self.say(failed=key, why=failed[2])
                     self.tell(line)
                 else:
+                    unknown = unknown or (link != self.link and bool(_UNKNOWN.match(line)))
                     self.tell(line)
+        if unknown:
+            return _CANT
         return 0 if ended and not self.troubles else proc.returncode or 1
 
     def folder(self) -> int:
@@ -451,6 +495,9 @@ class Run:
         self.troubles += len(queue) + (current is not None)
 
 
+_CANT = -1  # (one's code: this megatools can't take a collection's file)
+
+
 def _handle(link: str) -> str:
     kind = link_kind(link)
     return kind[1] if kind else link
@@ -479,10 +526,12 @@ def main(argv: list[str]) -> int:
     with open(argv[1], encoding="utf-8") as file:
         spec = json.load(file)
     run = Run(spec, argv[2:])
+    kind = (link_kind(run.link) or ("", ""))[0]
+    if kind == "collection":  # (dl-ui lists one: megatools can't)
+        return 2 if run.listing else run.collection()
     if run.listing:
         return run.files()
-    kind = link_kind(run.link)
-    return run.file() if kind and kind[0] == "file" else run.folder()
+    return run.file() if kind == "file" else run.folder()
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ clips, before they're downloaded."""
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import logging
 import os
@@ -13,6 +14,7 @@ import re
 import shlex
 import sys
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -137,7 +139,12 @@ class Megatools(Downloader):
     def refuses(self, url: str) -> str | None:
         if link_kind(url):
             return None
-        return "megatools takes links to MEGA's files and folders, with their keys: not this one"
+        return "megatools takes links to MEGA's files, folders and collections: not this one"
+
+    def lists_first(self, url: str) -> bool:
+        """A collection's: megatools can't read one, so dl-ui lists it, and names each of its
+        files to megatools by its handle and key."""
+        return (link_kind(url) or ("", ""))[0] == "collection"
 
     def parse_version(self, first_line: str) -> str:
         parts = first_line.split()  # "megatools 1.12.3 - command line tools for Mega.nz"
@@ -169,6 +176,12 @@ class Megatools(Downloader):
         keys = None if ctx.selection is None else [item.key for item in ctx.selection]
         done = str(ctx.job_dir / _DONE)
         spec = {"mode": "get", "link": url, "path": str(folder), "keys": keys, "done": done}
+        if (link := mega.link(url)) and link.kind == "collection":  # each file named to it
+            spec["files"] = [
+                {"key": item.key, "link": _file_of(link, item), "path": data["path"]}
+                for item in ctx.selection or ()
+                if (data := item.data or {}).get("key") and data.get("path")
+            ]
         return self._run(options, ctx, spec)
 
     async def list_items(
@@ -180,7 +193,11 @@ class Megatools(Downloader):
         found: Callable[[list[Item]], Awaitable[None]] | None = None,
     ) -> list[Item]:
         """The link's files, at once: a folder's with their sizes, about (as MEGA's own apps
-        show them), a file link's without."""
+        show them), a file link's without; a collection's as MEGA's API has them (megatools
+        can't read one)."""
+        if (link := mega.link(url)) and link.kind == "collection":
+            album = await _album(link, ctx, run)
+            return await asyncio.to_thread(_album_items, album, link, ctx.download_dir / FOLDER)
         spec = {"mode": "list", "link": url, "path": str(ctx.job_dir)}
         files = []
         for line in (await run(self._run(options, ctx, spec))).splitlines():
@@ -201,7 +218,9 @@ class Megatools(Downloader):
         ctx: RunContext,
         run: Callable[[list[str]], Awaitable[str]],
     ) -> str | None:
-        """The folder's name, or the file's."""
+        """The folder's name, the file's, or the collection's."""
+        if (link := mega.link(url)) and link.kind == "collection":
+            return (await _album(link, ctx, run)).name
         for entry in parse_list(await run([*self._megatools(options, ctx), "--list", url])):
             return entry.path.split("/", 1)[0]
         return None
@@ -415,7 +434,7 @@ async def _known(
     """Each listed file's key, and the biggest picture MEGA keeps of it, as MEGA's API has them
     (megatools tells of neither): for pictures and clips before it's downloaded. Without them
     (MEGA didn't answer just now), a file has neither until it's downloaded, or listed again."""
-    if not items or not (link := mega.link(url)):
+    if not items or not (link := mega.link(url)) or link.kind == "collection":  # (listed so)
         return
     command = mega.argv(ctx, link, mega.listing(link), mega.LISTING_TIMEOUT)
     try:
@@ -428,6 +447,66 @@ async def _known(
             item.data = {**(item.data or {}), "key": mega.b64encode(node.key)}
             handle = mega.picture(node.pictures)
             item.thumb = f"{mega.PICTURE}{handle}" if handle else None
+
+
+async def _album(
+    link: mega.Link, ctx: RunContext, run: Callable[..., Awaitable[str]]
+) -> mega.Album:
+    """A collection, as MEGA's API has it. Raises UserError if MEGA doesn't have it (anymore), or
+    OSError if it didn't answer just now."""
+    command = mega.argv(ctx, link, mega.listing(link), mega.LISTING_TIMEOUT)
+    try:
+        return mega.album(link, mega.answer(await run(command)))
+    except mega.Gone as exc:
+        raise UserError(f"MEGA's collection: {exc}") from None
+    except OSError as exc:  # (MEGA didn't answer, or turned it down just now)
+        raise UserError(f"MEGA's collection couldn't be read just now: {exc}") from None
+
+
+def _album_items(album: mega.Album, link: mega.Link, folder: Path) -> list[Item]:
+    """A collection's files, in a folder named after it, each named as MEGA has it (as megatools
+    names them: "/" as "_"; one named as another before it, numbered: "a (1).jpg"); those there
+    already, as such."""
+    top = _local(album.name or "") or f"MEGA collection {link.handle}"
+    taken: set[str] = set()
+    items = []
+    for element in album.files:
+        name = _local(element.name) or element.handle
+        stem, ext = os.path.splitext(name)
+        for n in itertools.count(1):
+            if name not in taken:
+                break
+            name = f"{stem} ({n}){ext}"
+        taken.add(name)
+        path = f"{top}/{name}"
+        on_disk = _size_on_disk(path, folder)
+        picture = mega.picture(element.pictures)
+        when = element.stamp and datetime.fromtimestamp(element.stamp, UTC)
+        items.append(
+            Item(
+                element.handle,
+                name,
+                size=element.size if on_disk is None else on_disk,
+                date=when.isoformat(timespec="seconds") if when else None,
+                thumb=f"{mega.PICTURE}{picture}" if picture else None,
+                done=on_disk is not None,
+                data={"path": path, "local": True, "key": mega.b64encode(element.key)},
+            )
+        )
+    return items
+
+
+def _local(name: str) -> str:
+    """A name as a file's (or a folder's), as megatools makes one: "/" as "_"; "" for one that
+    can't be ("", ".", "..")."""
+    name = name.replace("/", "_").replace("\0", "_")
+    return "" if name in ("", ".", "..") else name
+
+
+def _file_of(link: mega.Link, item: Item) -> str:
+    """A collection's file, as megatools takes it (with dl-ui's change to it): its handle, and
+    its key, which dl-ui read from the collection."""
+    return f"https://mega.nz/collection/{link.handle}/file/{item.key}#{(item.data or {})['key']}"
 
 
 def _key(item: Item) -> bytes | None:

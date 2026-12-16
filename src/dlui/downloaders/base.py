@@ -216,6 +216,11 @@ class Downloader:
         """How well this tool fits ``url``: 0 = can't, higher = better (Auto)."""
         return 0
 
+    def lists_first(self, url: str) -> bool:
+        """Whether its files are listed before it downloads them (it downloads only those it's
+        named: a MEGA collection's, say), else when they're chosen."""
+        return False
+
     def refuses(self, url: str) -> str | None:
         """Why it can't take ``url`` at all (said as the job's added, rather than once it runs);
         None if it may."""

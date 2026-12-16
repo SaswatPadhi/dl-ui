@@ -37,6 +37,7 @@ from dlui.downloaders.base import (
 )
 from dlui.downloaders.matchers import site_label
 from dlui.downloaders.megatools_run import (
+    NO_COLLECTIONS,
     agree,
     certain,
     handling_order,
@@ -2168,6 +2169,10 @@ def test_curl_finds_whether_the_server_can_resume(tmp_path, headers, ranges):
         ("https://mega.nz/folder/hhhhhhhz%23ms1HLf-D_9R3CoIFHwPJ3g", "megatools"),  # (%23: #)
         # MEGA's links megatools can't take are its all the same, to say so (never yt-dlp's)
         ("https://mega.nz/chat/AbCdEfGh#0123456789abcdefghijkl", "megatools"),
+        (
+            "https://mega.nz/collection/AbCdEfGh#0123456789abcdefghijkl",
+            "megatools",
+        ),  # (dl-ui lists)
         ("https://www.mega.app/", "megatools"),
         ("https://mega.nz.example.com/folder/x", "ytdlp"),
     ],
@@ -2182,8 +2187,9 @@ def test_megas_links_megatools_cant_take_are_refused_as_theyre_added(client):
     res = client.post("/api/jobs", json={"url": chat, "paused": True})
     assert res.status_code == 422 and "megatools takes links to MEGA's files" in res.text, res.text
     assert not client.get("/api/jobs").json()
-    res = client.post("/api/jobs", json={"url": MEGA_FOLDER, "paused": True})
-    assert res.status_code == 201, res.text
+    for link in (MEGA_FOLDER, "https://mega.nz/collection/AbCdEfGh#0123456789abcdefghijkl"):
+        res = client.post("/api/jobs", json={"url": link, "paused": True})
+        assert res.status_code == 201, res.text
 
 
 def test_auto_prefers_as_the_settings_say():
@@ -2666,6 +2672,46 @@ def test_megatools_reads_its_output():
     assert link_id("https://example.com/a#b") is None
     assert link_kind(MEGA_FILE.replace("/file/", "/embed/")) is None  # (megatools' links only)
     assert link_kind("https://mega.nz/") is None and link_kind("https://mega.nz.evil.com/x") is None
+    collection = "https://mega.nz/collection/AbCdEfGh#0123456789abcdefghijkl"
+    assert link_kind(collection) == ("collection", "AbCdEfGh")
+    assert link_kind(f"{collection}/file/IjKlMnOp") is None  # (dl-ui's, for megatools: not one)
+
+
+def test_a_megatools_without_dl_uis_change_says_so(tmp_path):
+    """A megatools that can't take a collection's file (a distro's: without dl-ui's change to
+    it) is said to be so, plainly, and the run ends there."""
+    fake = tmp_path / "megatools"
+    said = 'echo "ERROR: Skipping invalid Mega download link: $last"'
+    fake.write_text(f"#!/bin/sh\nfor a; do last=$a; done\n{said}\nexit 1\n")
+    fake.chmod(0o755)
+    collection = "https://mega.nz/collection/AbCdEfGh#0123456789abcdefghijkl"
+    files = [
+        {
+            "key": f"hhhhhhh{n}",
+            "link": f"https://mega.nz/collection/AbCdEfGh/file/hhhhhhh{n}#{'k' * 43}",
+            "path": f"A/{n}.jpg",
+        }
+        for n in range(2)
+    ]
+    spec = tmp_path / "spec.json"
+    spec.write_text(
+        json.dumps({"mode": "get", "link": collection, "path": str(tmp_path), "files": files})
+    )
+    run = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            str(Path(megatools.__file__).with_name("megatools_run.py")),
+            str(spec),
+            str(fake),
+            "dl",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert run.returncode == 1
+    assert run.stdout.strip().endswith(NO_COLLECTIONS), run.stdout
+    assert run.stdout.count("Skipping invalid Mega download link") == 1  # (the first: then no more)
 
 
 def test_no_referer_carries_whats_after_a_links_hash(tmp_path):
