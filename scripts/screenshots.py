@@ -133,6 +133,8 @@ ALBUM_DIR = "flickr/skyline-nights/Northern Lights"  # where gallery-dl saves it
 PHOTOS = 15
 ON_DISK = 9  # the first ones, in the downloads folder
 CLIPS_OF = {5: (24, 5), 10: (72, 3), 14: (48, 1)}  # timelapse videos: seconds, clips cut so far
+# The failed profile's posts: listed, the first downloaded before its site said no more (its bar)
+POSTS, POSTS_DONE = 60, 23
 
 
 def night_sky(n: int) -> Image.Image:
@@ -187,6 +189,23 @@ async def seed(settings: Settings, proxy_port: int) -> None:
     await store.set_setting("profile_max_active", json.dumps({"vps-frankfurt": 1}))
     for job in HISTORY:
         await store.add_job(job)
+    failed = HISTORY[0]
+    posts = [
+        Item(
+            f"instagram/skyline.nights/{3_480_000 + n}",
+            f"{3_480_000 + n}.jpg",
+            1_900_000 + (n * 617_000) % 2_500_000,
+            idx=n,
+            done=n < POSTS_DONE,
+        )
+        for n in range(POSTS)
+    ]
+    await store.save_items(failed.id, posts)
+    counts = await store.item_counts(failed.id)
+    listed = (datetime.now(UTC) - timedelta(minutes=20)).isoformat(timespec="seconds")
+    await store.set_listing(
+        failed.id, {"state": "ready", **counts, "looked_up": True, "listed_at": listed}
+    )
     videos = [  # about 4 Mbit/s in 1080p
         Item(
             f"v{n}",
