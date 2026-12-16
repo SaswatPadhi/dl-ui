@@ -15,6 +15,7 @@ import sqlite3
 import sys
 import time
 from collections import Counter
+from collections.abc import Callable
 from html.parser import HTMLParser
 from urllib.parse import urljoin
 
@@ -1278,6 +1279,39 @@ def test_a_jobs_pictures_stop_with_it(client, file_server):
     for job in jobs:
         assert not (settings.previews_dir / job["id"]).exists()
     assert not settings.previews_dir.exists()
+
+
+@pytest.mark.parametrize("then", ["cancel", "resume"])
+def test_pictures_under_way_finish(client, file_server, then):
+    """Pictures on their way are kept as they come, though their job is cancelled or starts
+    downloading meanwhile: no more are fetched ahead of time, but those under way aren't thrown
+    away (only removing the job stops them)."""
+    if then == "cancel":
+        client.post("/api/queue/pause")  # (resumed, it waits: it's cancelled from the line)
+    names = ",".join(f"f{n}" for n in range(12))
+    slow = file_server.url("/pics/red/{name}.png?delay=1")
+    job = add(client, files=names, thumb=slow, delay="0")
+    client.post(f"/api/jobs/{job['id']}/pause")
+    wait_listed(client, job["id"], looked_up=False)
+    at_once = previews.chosen.pictures_at_once
+
+    def until(check: Callable[[], bool], timeout: float = 10) -> None:
+        deadline = time.monotonic() + timeout
+        while not check():
+            assert time.monotonic() < deadline, "timed out"
+            time.sleep(0.05)
+
+    def asked() -> list[str]:
+        return [path for _, path, _ in file_server.requests if path.startswith("/pics/")]
+
+    until(lambda: len(asked()) == at_once)  # four under way
+    client.post(f"/api/jobs/{job['id']}/{then}")
+    kept = client.app.state.services.settings.previews_dir / job["id"] / "thumbs"
+    until(lambda: len(list(kept.glob("*.webp"))) == at_once)
+    time.sleep(1.5)  # none more ahead of time (it's cancelled, or downloading)
+    assert len(asked()) == at_once
+    if then == "resume":
+        assert client.get(f"/api/jobs/{job['id']}").json()["status"] == "completed"
 
 
 def test_a_jobs_files_then_their_sizes_then_pictures(client, file_server):

@@ -1281,7 +1281,7 @@ class JobManager:
         job = await self.get_job(job_id)
         if job.status not in (QUEUED, PAUSED):
             raise JobError("Only queued, paused or running jobs can be cancelled")
-        self._stop_listing(job_id)
+        self._stop_listing(job_id, clips=False)  # (its pictures and clips under way: kept)
         job.status, job.retry_at, job.finished_at = CANCELLED, None, now()
         await self._save(job)
         return job
@@ -1299,8 +1299,9 @@ class JobManager:
             raise JobError("Only finished jobs, and ones waiting to be retried, can be retried")
         if tool == AUTO:
             tool = (await asyncio.to_thread(self.registry.resolve, job.url)).id
-        # Nothing more for it through its old profile, or with its old tool.
-        self._stop_listing(job.id)
+        # Nothing more for it through its old profile, or with its old tool; its pictures and
+        # clips under way finish, unless they go through a profile it no longer has.
+        self._stop_listing(job.id, clips=bool(proxy_id) and proxy_id != job.proxy_id)
         self._stop_naming(job.id)
         if job.listing and job.listing["state"] != "ready":
             job.listing = None  # listed again when it's paused, or its files are asked for
@@ -2030,8 +2031,10 @@ class JobManager:
             task.cancel()
 
     def _stop_listing(self, job_id: str, clips: bool = True) -> None:
-        """Stop a job's listing, lookup or pictures and clips ahead of time; and with ``clips``,
-        those the file picker asked for too."""
+        """Stop a job's listing, lookup or pictures and clips ahead of time (none more are
+        fetched; those under way finish); and with ``clips``, those under way too, the file
+        picker's included: only for a job removed, one whose route changed, or as the running
+        tasks window asks."""
         if task := self._listings.pop(job_id, None):
             task.cancel()
         for jobs in (self._in_line, self._looking_up, self._prefetching, self._refreshing):
@@ -2050,9 +2053,10 @@ class JobManager:
             del self._sources[key]
 
     def _stop_ahead(self, job_id: str) -> None:
-        """Stop fetching pictures and clips ahead of time; a listing or a lookup goes on."""
+        """Stop fetching pictures and clips ahead of time (those under way finish); a listing or
+        a lookup goes on."""
         if job_id in self._prefetching:
-            self._stop_listing(job_id)
+            self._stop_listing(job_id, clips=False)
 
     # --- running tasks ---------------------------------------------------------
 
