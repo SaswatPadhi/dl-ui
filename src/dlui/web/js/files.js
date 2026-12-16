@@ -871,7 +871,7 @@ function sorted() {
   });
   if (!grouped) return all;
   // Each folder's, from its first file; then those at the top, last, so that the folders are
-  // found, not under a long run of files (until 3.0.1, first)
+  // found, not under a long run of files (until 3.1, first)
   const by = new Map(), top = [];
   for (const it of all) {
     const folder = folderOf(it);

@@ -233,7 +233,7 @@
 
 .files-filter { flex: 1 1 8rem; } /* beside the select and view buttons from 360px */
 /* The icon before a card's title, and the file picker's, copies the job's link: a button of its own
-   (until 3.0.1, the picker's title was, its icon after it). A card's title opens its file picker. */
+   (until 3.1, the picker's title was, its icon after it). A card's title opens its file picker. */
 .copy-link { display: flex; align-items: baseline; gap: .5rem; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
 .job-name { display: flex; flex-grow: 1; align-items: baseline; gap: .5rem; min-width: 0; }
 .job-open { min-width: 0; color: inherit; text-decoration: none; }

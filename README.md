@@ -15,11 +15,11 @@ A self-hosted web app for downloading videos, galleries and files. Paste links, 
 ## Highlights
 
 - **One place for every download.** Videos and playlists, image galleries, MEGA folders and plain files: dl-ui picks the right tool for each link, and the one you prefer where two would do.
-- **A proxy for each download.** Save your SOCKS and HTTP proxies as profiles, see where each one exits, and pick one per download, or spread links across them all.
+- **A proxy for each download.** Save your SOCKS and HTTP proxies as profiles, see where each one exits, set how much each does at once, and pick one per download, or spread links across them all.
 - **Leak-proof.** Downloads reach the internet only through their proxy, enforced by the Linux kernel, not just by settings ([more](#proxy-profiles-security-and-privacy)).
-- **Choose what to download.** Pick the videos of a playlist, the pictures of a gallery or the files of a MEGA folder or collection, with their sizes, thumbnails and video previews (hover over a video, or swipe across it on a phone): before it starts (**Add paused**), or even mid-download. How many previews are fetched, how fast, and which parts of a video they show are yours to set. A job can look for new files on its link now and then.
+- **Choose what to download.** Pick the videos of a playlist, the pictures of a gallery or the files of a MEGA folder or collection (folder by folder), with their sizes, thumbnails and video previews (hover over a video, or swipe across it on a phone): before it starts (**Add paused**), or even mid-download. How many previews are fetched, how fast, and which parts of a video they show are yours to set. A job can look for new files on its link now and then.
 - **Your downloads, at hand.** Look through the downloads folder from any browser: videos and music play (even mid-download), and pictures, PDFs, pages and text open right there. What you delete waits in a trash for 30 days.
-- **Hands-off.** Downloads retry and resume by themselves, survive restarts, and wait when the disk runs low. A file that fails or crawls doesn't hold up the rest: it's tried again by itself.
+- **Hands-off.** Downloads retry and resume by themselves, survive restarts, and wait when the disk runs low. A file that fails or crawls doesn't hold up the rest: it's tried again by itself. Over MEGA's transfer quota, MEGA downloads wait until it lets them go on.
 - **Made for phones too.** Add it to your home screen and it opens like an app, in light or dark.
 - **Scriptable.** Everything the page does, a JSON [API](docs/API.md) does too.
 
