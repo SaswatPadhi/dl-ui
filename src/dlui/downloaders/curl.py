@@ -141,6 +141,19 @@ def _claim(folder: Path, name: str, root: Path) -> str:
     raise OSError(f"no free name for {name} in {folder}")
 
 
+def user_config(ctx: RunContext) -> list[str]:
+    """curl's options for the user's config file (``curl/curlrc``), if there's one; a copy of it
+    without a pre-proxy where the job has a proxy, which it would be reached through."""
+    path = ctx.config_dir / "curl" / "curlrc"
+    if not path.is_file():
+        return []
+    text = path.read_text("utf-8", "replace")
+    if ctx.proxy and _PREPROXY.search(text):  # (curl turns down an empty --preproxy)
+        path = ctx.job_dir / "curlrc"
+        safefs.write(path, ctx.job_dir, _PREPROXY.sub("", text))
+    return ["-K", str(path)]
+
+
 class Curl(Downloader):
     id = "curl"
     name = "curl"
@@ -223,14 +236,7 @@ class Curl(Downloader):
         return self.output_name(url, options) or url_basename(url) or None
 
     def build_command(self, url: str, options: dict[str, Any], ctx: RunContext) -> list[str]:
-        argv = [find_binary(self.binary), "-q"]  # -q must come first: ignore ~/.curlrc
-        user_config = ctx.config_dir / "curl" / "curlrc"
-        if user_config.is_file():
-            text = user_config.read_text("utf-8", "replace")
-            if ctx.proxy and _PREPROXY.search(text):  # curl turns down an empty --preproxy
-                user_config = ctx.job_dir / "curlrc"
-                safefs.write(user_config, ctx.job_dir, _PREPROXY.sub("", text))
-            argv += ["-K", str(user_config)]
+        argv = [find_binary(self.binary), "-q", *user_config(ctx)]  # -q first: no ~/.curlrc
         argv += "--fail --location --max-redirs 10 --retry 3 --connect-timeout 30".split()
         # A stalled transfer (no data for a minute) fails rather than hangs, and retries.
         argv += ["--speed-limit", "1", "--speed-time", "60"]
