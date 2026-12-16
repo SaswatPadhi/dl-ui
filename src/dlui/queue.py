@@ -1447,7 +1447,8 @@ class JobManager:
         await self.store.clear_gone(job.id)
         await self.store.mark_failed(job.id, {})
         if job.listing and job.listing["state"] == "ready":
-            job.listing |= await self.store.item_counts(job.id)
+            counts = await self.store.item_counts(job.id)
+            job.listing |= counts  # (counted first: a listing changed meanwhile is kept)
         job.status, job.progress, job.error, job.exit_code = QUEUED, None, None, None
         job.stats = _kept(job.stats)
         job.attempts, job.retry_at, job.started_at, job.finished_at = 0, None, None, None
@@ -2033,7 +2034,8 @@ class JobManager:
                     downloader.note_failed(state, ctx, item.key, NOT_DOWNLOADED)
                 failed = downloader.failed_keys(ctx)
                 await self.store.mark_failed(job.id, {key: why for key, (_, why) in failed.items()})
-                job.listing |= await self.store.item_counts(job.id)
+                counts = await self.store.item_counts(job.id)
+                job.listing |= counts  # (as below)
         left = await self._failed_left(job, downloader, ctx)
         if left or "files_failed" in job.stats:
             job.stats["files_failed"] = len(left)
@@ -2076,7 +2078,10 @@ class JobManager:
         await self.store.mark_gone(job.id, downloader.gone_keys(ctx))
         failed = downloader.failed_keys(ctx)
         await self.store.mark_failed(job.id, {key: why for key, (_, why) in failed.items()})
-        job.listing |= await self.store.item_counts(job.id)
+        # Counted first, then added to the listing as it is then: ``|= await`` would take it as
+        # it was before, and drop what was added meanwhile (its sizes, all looked up, say).
+        counts = await self.store.item_counts(job.id)
+        job.listing |= counts
         return done
 
     def _list(self, job: Job) -> None:

@@ -1040,6 +1040,31 @@ def test_a_running_jobs_sizes_are_still_looked_up(client):
     assert sizes[1:] == [1000] * 3  # (the first may be downloaded already: its size on disk)
 
 
+def test_a_running_jobs_counts_keep_what_its_listing_got_meanwhile(client, monkeypatch):
+    """A running job's files counted as they're downloaded don't drop what its listing got
+    while they were counted (that its sizes were all found: the lookup, ending then)."""
+    manager = client.app.state.services.manager
+    body = {"url": "https://a.b/m", "tool": "dummy", "paused": True, "options": {"files": "a,b"}}
+    job_id = wait_listed(client, client.post("/api/jobs", json=body).json()[0]["id"])["id"]
+    job = client.portal.call(manager.get_job, job_id)
+    job.listing.pop("looked_up", None)
+    counts = manager.store.item_counts
+
+    async def meanwhile(job_id: str) -> dict:
+        found = await counts(job_id)
+        await manager._patch_listing(job_id, {"looked_up": True})
+        return found
+
+    monkeypatch.setattr(manager.store, "item_counts", meanwhile)
+    manager.active[job_id] = queue._Active(job, JobState())  # running: its live copy
+    try:
+        _, ctx = client.portal.call(manager._context, job)
+        client.portal.call(manager._mark, job, manager.registry.get("dummy"), ctx, set())
+    finally:
+        del manager.active[job_id]
+    assert job.listing["looked_up"] is True
+
+
 def test_a_finished_jobs_lookup_stops(client):
     """A job that finishes while its sizes are looked up stops looking them up, as one that
     waits would: the rest are looked up once its files are shown."""
