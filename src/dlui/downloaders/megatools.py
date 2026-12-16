@@ -66,10 +66,12 @@ _GROUP = re.compile(r"[ \t\n\v\f\r]*\[([^\]]*)\][ \t]*\r?")
 _SPACE = " \t\n\v\f\r"  # (GLib's)
 
 
-def megarc(user: Path, proxy: str | None) -> str:
+def megarc(user: Path, proxy: str | None, agent: str | None = None) -> str:
     """megatools' config file for a job: the user's (if any), with the profile's proxy in
-    place of any it names (none for Direct: then the environment's, which has none). It
+    place of any it names (none for Direct: then the environment's, which has none), and the
+    User-Agent its requests send (``agent``; dl-ui's megatools reads that from it too). It
     reads one alone, which ``--proxy`` beats, but a command line is anyone's to read."""
+    ours = {"Proxy": proxy, "UserAgent": agent}
     lines: list[str] = []
     if user.is_file():
         group = None
@@ -79,19 +81,23 @@ def megarc(user: Path, proxy: str | None) -> str:
             elif (
                 group == "Network"
                 and "=" in line
-                and line.lstrip(_SPACE).split("=", 1)[0].rstrip(_SPACE) == "Proxy"
+                and line.lstrip(_SPACE).split("=", 1)[0].rstrip(_SPACE) in ours
             ):
-                continue  # (the profile's instead)
+                continue  # (the job's instead)
             lines.append(line)
-    if proxy:
-        value = proxy.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
+    if given := [f"{key}={_escaped(value)}" for key, value in ours.items() if value]:
         heads = [(i, head[1]) for i, line in enumerate(lines) if (head := _GROUP.fullmatch(line))]
         network = next((i for i, name in heads if name == "Network"), None)
         if network is None:
-            lines += ["[Network]", f"Proxy={value}"]
+            lines += ["[Network]", *given]
         else:
-            lines.insert(network + 1, f"Proxy={value}")
+            lines[network + 1 : network + 1] = given
     return "\n".join(lines) + "\n"
+
+
+def _escaped(value: str) -> str:
+    """A value as GLib's key files write it."""
+    return value.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r")
 
 
 _VIDEOS = frozenset("mp4 m4v mov webm mkv ogv flv avi wmv".split())  # (gallery-dl's)
@@ -134,7 +140,8 @@ class Megatools(Downloader):
         """megatools dl, with the options it always has."""
         argv = [find_binary(self.binary), "dl"]
         user_config = ctx.config_dir / "megatools" / "megarc"
-        argv += ["--config", Secret("megarc", megarc(user_config, ctx.proxy and ctx.proxy.url))]
+        config = megarc(user_config, ctx.proxy and ctx.proxy.url, mega.agent(ctx))
+        argv += ["--config", Secret("megarc", config)]
         # Its input is the files' numbers: it never asks for a password (a login in the
         # config file without one goes without).
         argv.append("--no-ask-password")
@@ -269,7 +276,7 @@ class Megatools(Downloader):
             reply = mega.answer(await run(mega.argv(ctx, link, mega.download(link, item.key))))
         except mega.Gone:
             return None  # (no clips, for good)
-        return mega.media(reply, key)
+        return mega.media(reply, key, ctx)
 
     def parse_line(
         self, line: str, stream: str, state: JobState, ctx: RunContext

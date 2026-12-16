@@ -172,6 +172,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         parts = urlsplit(self.path)
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         mega.requests.append((parts.path, parse_qs(parts.query), body))
+        mega.agents.append((parts.path, self.headers.get("User-Agent", "")))
         if parts.path == "/cs":
             try:
                 commands = json.loads(body)
@@ -190,6 +191,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         parts = urlsplit(self.path)
         self.server.mega.gets.append(parts.path)
+        self.server.mega.agents.append((parts.path, self.headers.get("User-Agent", "")))
         if parts.path.startswith("/dl/"):
             return self._data(parts.path)
         self.send_error(404)
@@ -258,6 +260,7 @@ class MegaServer:
         self.quota: set[str] = set()
         self.pictures: dict[bytes, tuple[Node, bytes]] = {}  # each picture's file and data
         self.gets: list[str] = []  # the parts asked for by GET (dl-ui's, for clips): their paths
+        self.agents: list[tuple[str, str]] = []  # each request's path and User-Agent
 
     def __enter__(self) -> MegaServer:
         threading.Thread(target=self._server.serve_forever, daemon=True).start()

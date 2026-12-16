@@ -30,6 +30,9 @@ from dlui.downloaders.megatools_run import link_key
 from dlui.proxies import scrubbed_env
 
 API = "https://g.api.mega.co.nz/"  # (MEGATOOLS_API_URL, as megatools has it: a stand-in, say)
+# The User-Agent megatools sends of its own (built in: Firefox's), which the jobs whose browser is
+# the tool's send, dl-ui's requests to MEGA too: MEGA sees one browser for each job, whoever asks
+AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:137.0) Gecko/20100101 Firefox/137.0"
 PICTURE = "mega:"  # a listed file's ``thumb``: this, then MEGA's picture of it ("1*<handle>")
 PREVIEW, THUMBNAIL = 1, 0  # the pictures MEGA keeps of a file, by their types in its "fa"
 MAX_PICTURE = 16 << 20  # bytes MEGA may send for a picture (its SDK's own limit)
@@ -198,7 +201,12 @@ def picture_in(reply: bytes, wanted: bytes, key: bytes) -> bytes | None:
     return None
 
 
-def media(reply: Any, key: bytes) -> Media | None:
+def agent(ctx: RunContext) -> str:
+    """The User-Agent a job's requests to MEGA send: its browser's, else megatools' own."""
+    return ctx.user_agent or AGENT
+
+
+def media(reply: Any, key: bytes, ctx: RunContext) -> Media | None:
     """Where a file's parts come from, from MEGA's answer to ``download``: its URL (each part
     asked for by its place in it), how big it is, and its key, to decrypt them with; None if
     it's empty."""
@@ -207,7 +215,9 @@ def media(reply: Any, key: bytes) -> Media | None:
         raise OSError("MEGA didn't say where the file is")
     if not isinstance(size, int) or size < 0:
         raise OSError("MEGA didn't say how big the file is")
-    return Media(url, size=size, ctr=file_key(key)) if size else None
+    # (as megatools asks for its files: as the job's browser, else as megatools, from MEGA's site)
+    headers = {"User-Agent": agent(ctx), "Referer": "https://mega.nz/"}
+    return Media(url, headers, size=size, ctr=file_key(key)) if size else None
 
 
 def _node_key(node: dict[str, Any], share: bytes) -> bytes | None:
@@ -243,9 +253,10 @@ def _text(value: Any) -> str:
 
 
 def _curl(ctx: RunContext) -> list[str]:
-    """curl's options for MEGA, through the job's profile: neither the link (its key is after
-    the "#") as the Referer, nor the job's cookies."""
-    return fetch_args(replace(ctx, url="https://mega.nz/", cookies=None))
+    """curl's options for MEGA, through the job's profile, as megatools asks (as the job's
+    browser, else as megatools): neither the link (its key is after the "#") as the Referer, nor
+    the job's cookies."""
+    return fetch_args(replace(ctx, url="https://mega.nz/", cookies=None, user_agent=agent(ctx)))
 
 
 async def _run(ctx: RunContext, command: list[str], data: bytes | None = None) -> bytes:

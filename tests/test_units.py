@@ -2516,7 +2516,8 @@ def _note(**what) -> str:
 
 def test_megatools_command(tmp_path):
     """megatools, by megatools_run, which answers its tree of a folder's files with those
-    chosen; through the job's profile whatever its config file says, never asking."""
+    chosen; through the job's profile whatever its config file says, never asking; as the job's
+    browser, else as megatools (its own User-Agent, as dl-ui's requests to MEGA send it)."""
     c = ctx(tmp_path, SOCKS, url=MEGA_FOLDER)
     argv = MEGA.build_command(
         MEGA_FOLDER, validate_options(MEGA.options, {"rate_limit": "409.6K"}), c
@@ -2531,16 +2532,21 @@ def test_megatools_command(tmp_path):
     }
     assert (c.download_dir / "mega").is_dir() and argv[5] == "dl"
     assert "--no-ask-password" in argv and "--proxy" not in argv
-    assert secret(argv, "--config") == f"[Network]\nProxy={SOCKS.url}\n"  # (no file of the user's)
+    own = f"UserAgent={mega.AGENT}"  # (the tool's: megatools')
+    assert (
+        secret(argv, "--config") == f"[Network]\nProxy={SOCKS.url}\n{own}\n"
+    )  # (no file of the user's)
     assert flag(argv, "--limit-speed") == "410"  # KiB/s
     # The files chosen, by their keys; Direct: no proxy (the environment has none)
     rc = c.config_dir / "megatools" / "megarc"
     rc.parent.mkdir(parents=True)
     rc.write_text("[Login]\nUsername = me\n[Network]\nProxy = socks5h://elsewhere:1080\n")
     chosen = replace(c, proxy=None, selection=[Item("hhhhhhhn", "a.txt"), Item("hhhhhhhx", "b")])
+    chosen.user_agent = "Mozilla/5.0 (Chosen)"
     argv = MEGA.build_command(MEGA_FOLDER, validate_options(MEGA.options, {}), chosen)
     assert json.loads(Path(argv[3]).read_text())["keys"] == ["hhhhhhhn", "hhhhhhhx"]
-    assert secret(argv, "--config") == "[Login]\nUsername = me\n[Network]\n\n"
+    mine = "UserAgent=Mozilla/5.0 (Chosen)"
+    assert secret(argv, "--config") == f"[Login]\nUsername = me\n[Network]\n{mine}\n\n"
     assert "--proxy" not in argv and "--limit-speed" not in argv
     assert MEGA.parse_version("megatools 1.12.3 - command line tools for Mega.nz") == "1.12.3"
     assert MEGA.version_args == ("dl", "--version")  # (megatools --version: its usage)
@@ -2549,7 +2555,7 @@ def test_megatools_command(tmp_path):
 def test_megatools_config_file_gets_the_profiles_proxy(tmp_path):
     """megatools reads one config file: the user's, with the profile's proxy in place of
     any it names in [Network] (as GLib reads it: other groups', comments and translations
-    are no proxy of megatools'), and none for Direct."""
+    are no proxy of megatools'), and none for Direct; and the job's User-Agent, likewise."""
     rc = tmp_path / "megarc"
     assert megatools.megarc(rc, None) == "\n"  # (none of the user's)
     assert megatools.megarc(rc, "http://u:p@h:1") == "[Network]\nProxy=http://u:p@h:1\n"
@@ -2566,6 +2572,13 @@ def test_megatools_config_file_gets_the_profiles_proxy(tmp_path):
     assert megatools.megarc(rc, None) == kept.format("")
     proxied = megatools.megarc(rc, "socks5h://u:p\\q@h:1")
     assert proxied == kept.format("Proxy=socks5h://u:p\\\\q@h:1\n")  # (GLib's escapes)
+    assert megatools.megarc(tmp_path / "none", None, "Mozilla/5.0 (X)") == (
+        "[Network]\nUserAgent=Mozilla/5.0 (X)\n"
+    )
+    rc.write_text("[Network]\nUserAgent = theirs\nSpeedLimit=5\n")
+    assert megatools.megarc(rc, "http://h:1", "Mozilla/5.0 (X)") == (
+        "[Network]\nProxy=http://h:1\nUserAgent=Mozilla/5.0 (X)\nSpeedLimit=5\n\n"
+    )
 
 
 def test_megatools_reads_its_output():
