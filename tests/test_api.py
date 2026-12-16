@@ -314,6 +314,44 @@ def test_failed_files_tried_again_meet_a_site_error(client, monkeypatch, tmp_pat
     assert (settings_dir / "failed.tsv").read_text().split("\t")[1] == "3"  # (its third run)
 
 
+def test_a_file_too_slow_is_skipped_for_now(client, settings, monkeypatch, tmp_path):
+    """A file under 10 KB/s for a minute (here, a second) is skipped for now: the others come,
+    then it's tried again; too slow again, it failed (tried again by itself, later), and the
+    job completed with the others. Its log says so."""
+    monkeypatch.setattr(queue, "TRICKLE_TIME", 1.0)
+    slow = tmp_path / "slow.txt"
+    slow.write_text("b")
+    job = add_paused(client, files="a,b,c", slow=f"@{slow}")
+    wait_listed(client, job["id"])
+    client.post(f"/api/jobs/{job['id']}/resume")
+    done = finished(client, job["id"], status="completed")
+    items = client.get(f"/api/jobs/{job['id']}/items").json()
+    assert [(i["key"], i["done"], i["failed"]) for i in items] == [
+        ("a", True, None),
+        ("b", False, queue.TOO_SLOW),
+        ("c", True, None),
+    ]
+    assert done["retry_at"]  # (by itself, in a minute)
+    logged = client.get(f"/api/jobs/{job['id']}/log").text
+    assert "b: under 10 KB/s for a minute: skipped for now" in logged
+    assert "b: under 10 KB/s for a minute: too slow again" in logged
+    assert (settings.jobs_dir / job["id"] / "done.txt").read_text().split() == ["a", "c"]
+
+
+def test_a_file_too_slow_in_a_run_of_everything(client, settings, monkeypatch):
+    """A job not listed: the tool leaves the file out (gallery-dl's filter), then gets it alone."""
+    monkeypatch.setattr(queue, "TRICKLE_TIME", 1.0)
+    job = add(client, files="a,b,c", slow="b")
+    done = finished(client, job["id"], status="completed")
+    assert done["stats"]["files_failed"] == 1
+    # (each run of everything gets a and c again: the dummy doesn't skip what's there)
+    assert set((settings.jobs_dir / job["id"] / "done.txt").read_text().split()) == {"a", "c"}
+    alone = add(client, "https://a.b/one", files="b", slow="b")  # nothing else: it failed
+    waits = finished(client, alone["id"], status="queued", error=queue.TOO_SLOW)
+    assert waits["retry_at"]
+    client.post(f"/api/jobs/{alone['id']}/cancel")
+
+
 def test_retry_waits_until_due(client, monkeypatch):
     monkeypatch.setattr(queue, "RETRY_DELAYS", (3600,))
     job = add(client, fail="connection reset")

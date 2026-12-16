@@ -90,6 +90,9 @@ class RunContext:
     user_agent: str | None = None  # None: the tool's own
     # The listed items chosen for download and not downloaded yet; None: everything.
     selection: list[Item] | None = None
+    # Files to leave out of this run, by key: too slow, tried again once the rest are in (a
+    # tool that ``skips`` leaves them out of everything; others get a selection without them)
+    skip: frozenset[str] = frozenset()
     # The profile's own folder for the tools' caches (tokens, sessions); None: theirs.
     cache_dir: Path | None = None
     ffmpeg: Path | None = None  # a folder with dl-ui's FFmpeg (dlui.ffmpeg); None: the system's
@@ -184,6 +187,7 @@ class Downloader:
     # Errors (besides HTTP statuses) that retrying can't fix, e.g. removed videos.
     permanent_errors: re.Pattern[str] | None = None
     can_list = False  # implements list_items()
+    skips = False  # leaves the files of ``RunContext.skip`` out of a run of everything
     # Its listing is the one file a job of it saved, once saved: to see and play in the file
     # picker, with nothing to choose (nor to look for again).
     one_file = False

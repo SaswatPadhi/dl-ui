@@ -1,9 +1,10 @@
 """A fake downloader for queue tests: prints progress, can fail, run slowly, and
 list "files" (the ``files`` option) that it then downloads one per step, unless
-they are ``gone``, or ``broken`` (they fail, this time). Their sizes can come from a
-lookup after listing, and their pictures from a URL. Each listing, lookup and run
-notes the way it would go (its proxy, or "direct", and its cache) in ``routes.txt``
-in the job's folder."""
+they are ``gone``, or ``broken`` (they fail, this time), or ``slow`` (they trickle
+in until they're stopped; left out of a run of everything as dl-ui asks). Their
+sizes can come from a lookup after listing, and their pictures from a URL. Each
+listing, lookup and run notes the way it would go (its proxy, or "direct", and its
+cache) in ``routes.txt`` in the job's folder."""
 
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ from dlui.options import OptionSpec
 
 _SCRIPT = """
 import socket, sys, time
-steps, delay, error, done, gone, broken, connect, *files = sys.argv[1:]
+steps, delay, error, done, gone, broken, slow, connect, *files = sys.argv[1:]
 if connect:  # as a tool that goes around its proxy would
     host, port = connect.rsplit(":", 1)
     socket.create_connection((host, int(port)), 5).close()
@@ -29,6 +30,10 @@ for i, name in enumerate(files or [None] * int(steps), 1):
     print(f"PROGRESS {i} {len(files) or steps}", flush=True)
     if name:
         print(f"FILE {name}", flush=True)
+    if name and name in slow.split(","):  # a trickle: 500 bytes/s, until it's stopped
+        for n in range(1, 100_000):
+            print(f"BYTES {100 * n}", flush=True)
+            time.sleep(0.2)
     time.sleep(float(delay))
     if name in gone.split(","):
         print(f"GONE {name}", flush=True)
@@ -64,6 +69,7 @@ class Dummy(Downloader):
     name = "dummy"
     binary = sys.executable
     can_list = True
+    skips = True
     options = (
         OptionSpec("steps", "Steps", "text", default="3", pattern=r"[1-9]\d{0,3}"),
         OptionSpec("delay", "Delay", "text", default="0.01", pattern=r"\d+(\.\d+)?"),
@@ -74,6 +80,7 @@ class Dummy(Downloader):
         OptionSpec("gone", "Gone", "text", default=""),  # files the "site" no longer has
         # Files that fail this time, not for good ("503"); @path: those in a file as it runs
         OptionSpec("broken", "Broken", "text", default=""),
+        OptionSpec("slow", "Slow", "text", default=""),  # files that trickle in; @path: as above
         OptionSpec("look_up", "Look up sizes", "bool", default=False),  # 1000 bytes per letter
         OptionSpec("thumb", "Picture", "text", default=""),  # each file's picture: {name} in it
         OptionSpec("whole", "Pictures whole", "bool", default=False),  # each its picture: whole
@@ -89,7 +96,7 @@ class Dummy(Downloader):
 
     def build_command(self, url: str, options: dict[str, Any], ctx: RunContext) -> list[str]:
         note_route(ctx, "run")
-        files = _names(options)
+        files = [name for name in _names(options) if name not in ctx.skip]
         if ctx.selection is not None:
             files = [item.key for item in ctx.selection]
         done = str(ctx.job_dir / "done.txt")
@@ -103,6 +110,7 @@ class Dummy(Downloader):
             done,
             options["gone"],
             _now(options["broken"]),
+            _now(options["slow"]),
             options["connect"],
             *files,
         ]
@@ -182,6 +190,9 @@ class Dummy(Downloader):
     ) -> bool | str | None:
         if line.startswith("FILE "):
             state.update(downloading=[line[5:]])
+            return True
+        if line.startswith("BYTES "):
+            state.update(file_bytes=int(line[6:]))
             return True
         if line.startswith("PROGRESS "):
             i, n = map(int, line.split()[1:3])

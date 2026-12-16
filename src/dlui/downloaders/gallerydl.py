@@ -87,6 +87,7 @@ class GalleryDl(Downloader):
     homepage = "https://github.com/mikf/gallery-dl"
     description = "Image galleries and collections from X, Instagram, Reddit, Pixiv and more."
     can_list = True
+    skips = True
     details_chunk = 100  # files whose sizes a lookup asks for at once
     permanent_errors = re.compile(
         r"NotFoundError|Authentication|Authorization|AuthRequired|Unsupported URL"
@@ -202,6 +203,8 @@ class GalleryDl(Downloader):
             conditions.append(f"{_KEY} in {_literal({item.key for item in ctx.selection})}")
         elif gone := self.gone_keys(ctx):  # (the chosen files leave them out already)
             conditions.append(f"{_KEY} not in {_literal(gone)}")
+        if ctx.skip:  # (too slow: for now)
+            conditions.append(f"{_KEY} not in {_literal(ctx.skip)}")
         if conditions:  # in a config file: the keys can be longer than a command line
             chosen = ctx.job_dir / "selection.json"
             safefs.write(

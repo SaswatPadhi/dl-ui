@@ -103,6 +103,10 @@ KEPT_STATS = ("ranges", "partial", "output", "files_failed")
 SPACE_INTERVAL = 5.0  # seconds between checks of the free space shown
 SHOWN_LINES = 20  # of a lookup's output that goes to the log (a title's), at most
 ETA_PACE = 10.0  # seconds: a running download's ETA is of its speed over about this long
+# A file a run has had for TRICKLE_TIME seconds at under TRICKLE_RATE bytes/s is too slow: skipped
+# for now, tried again once the rest are in; too slow again, it failed (tried again by itself).
+TRICKLE_RATE, TRICKLE_TIME = 10_000, 60.0
+TOO_SLOW = "Too slow: under 10 KB/s for a minute"
 # A job's download, and its background work, by kind, as the running tasks window shows them
 DOWNLOAD = "download"
 FILES, SIZES, PICTURES, CLIPS, TITLE = "files", "sizes", "pictures", "clips", "title"
@@ -230,6 +234,19 @@ class _Active:
     # on with)
     partly: dict[tuple[str, ...], tuple[int, int | None]] = field(default_factory=dict)
     retrying: bool = False  # a completed job's run for its files that failed (RETRY_FILES)
+    # Too slow (_trickling): the file a run is on, since when and with how much then; files
+    # skipped for now (by their keys), those given their last try (a tool that skips), and
+    # those too slow again (failed)
+    watch: tuple[tuple[str, ...], float, int] | None = None
+    slow: set[tuple[str, ...]] = field(default_factory=set)
+    slow_tried: set[tuple[str, ...]] = field(default_factory=set)
+    slow_out: set[tuple[str, ...]] = field(default_factory=set)
+    can_skip: bool = False  # its run leaves a file out, run again: listed files, or a tool's
+
+
+def _keys(files: set[tuple[str, ...]]) -> set[str]:
+    """The keys of files known by several (yt-dlp's: an id, and a link), all of them."""
+    return {key for keys in files for key in keys}
 
 
 def _command(argv: list[str]) -> str:
@@ -1625,10 +1642,15 @@ class JobManager:
             ctx.proxy, ctx.cache_dir, ctx.reach = await self._profile(job)  # as it is now
             ctx.cookies = self._cookies(job, ctx.cache_dir)
             ctx.selection = await self._batch(job, active, tried)
+            if ctx.selection is None:  # (a selection is without them already)
+                ctx.skip = frozenset(_keys(active.slow_out | (active.slow - active.slow_tried)))
+            else:
+                ctx.skip = frozenset()
             ctx.last = _kept(active.state.stats)  # what the last run found out
-            if ctx.selection == []:
-                return Outcome(ok=True), returncode  # all chosen files are downloaded
+            if ctx.selection == []:  # all chosen files are downloaded (or too slow again)
+                return self._slow_outcome(active, downloader, ctx, Outcome(ok=True)), returncode
             active.batch = None if ctx.selection is None else {i.idx for i in ctx.selection}
+            active.can_skip = ctx.selection is not None or downloader.skips
             try:
                 outcome, returncode = await self._execute(job, active, downloader, ctx)
             finally:
@@ -1645,8 +1667,10 @@ class JobManager:
                 active.cancel.clear()
             elif outcome.ok and active.batch is not None and not active.cancel.is_set():
                 tried |= active.batch
+            elif outcome.ok and not active.cancel.is_set() and active.slow - active.slow_tried:
+                active.slow_tried |= active.slow  # the rest are in: those too slow, once more
             else:
-                return outcome, returncode
+                return self._slow_outcome(active, downloader, ctx, outcome), returncode
 
     async def _batch(self, job: Job, active: _Active, tried: set[int]) -> list[Item] | None:
         """The files for the tool's next run, in order; None: everything (no listing; or one
@@ -1661,7 +1685,10 @@ class JobManager:
         if first := [i for i in pending if i.idx == active.first]:
             active.first = None
             return first
-        return [i for i in pending if i.idx not in tried]
+        # Those too slow: once the rest are in, tried again (those too slow again, failed: not)
+        out, slow = _keys(active.slow_out), _keys(active.slow)
+        rest = [i for i in pending if i.idx not in tried and i.key not in out]
+        return [i for i in rest if i.key not in slow] or rest
 
     async def _save_firmly(self, job: Job) -> None:
         """Save how a run ended. A full disk only delays it: the job can't be left
@@ -1674,6 +1701,56 @@ class JobManager:
                 log.warning("saving job %s failed (%s); trying again in %ss", job.id, exc, delay)
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 60)
+
+    @staticmethod
+    def _slow_outcome(
+        active: _Active, downloader: Downloader, ctx: RunContext, outcome: Outcome
+    ) -> Outcome:
+        """How a run ended, a file too slow again aside: failed, it's a file that failed (tried
+        again by itself), unless the job has no other files, then the job failed."""
+        if outcome.ok and active.slow_out and not (active.done or downloader.done_keys(ctx)):
+            return Outcome(ok=False, error=TOO_SLOW)
+        return outcome
+
+    @staticmethod
+    def _trickling(active: _Active) -> tuple[str, ...] | None:
+        """The keys of the file a run is on, if it has had it for TRICKLE_TIME at under
+        TRICKLE_RATE: too slow. Not as it does anything else (yt-dlp's post-processing, a
+        wait), with a speed limit near that, where its bytes aren't known, or none came yet (a
+        silent connection: the tools' own timeouts), nor where leaving it out can't be done."""
+        stats = active.state.stats
+        keys, got = tuple(stats.get("downloading") or ()), stats.get("file_bytes")
+        held = active.limit is not None and active.limit < 2 * TRICKLE_RATE
+        if not (keys and got is not None and active.can_skip) or held:
+            active.watch = None
+            return None
+        if stats.get("stage", "downloading") != "downloading":
+            active.watch = None
+            return None
+        at = time.monotonic()
+        if active.watch is None or active.watch[0] != keys or got < active.watch[2]:
+            active.watch = keys, at, got  # (another file, or it started over)
+            return None
+        _, since, before = active.watch
+        if at - since < TRICKLE_TIME:
+            return None
+        active.watch = keys, at, got
+        return keys if got and (got - before) / (at - since) < TRICKLE_RATE else None
+
+    def _too_slow(
+        self, active: _Active, downloader: Downloader, ctx: RunContext, keys: tuple[str, ...]
+    ) -> str:
+        """Skip a file too slow for now: the run starts again without it (keeping what it has),
+        and once the rest are in, it's tried again. Too slow again, it failed: tried again by
+        itself later (a completed job's files that failed). What became of it, for the log."""
+        self._restart(active)
+        if keys not in active.slow:
+            active.slow.add(keys)
+            return "skipped for now, to try again once the rest are in"
+        key = next((item.key for item in ctx.selection or () if item.key in keys), keys[0])
+        downloader.note_failed(active.state, ctx, key, TOO_SLOW)
+        active.slow_out.add(keys)
+        return "too slow again: it failed, to try again later"
 
     async def _failed_left(
         self, job: Job, downloader: Downloader, ctx: RunContext
@@ -2603,6 +2680,9 @@ class JobManager:
     ) -> tuple[Outcome, int]:
         state = active.state
         state.new_run()
+        for of_the_last in ("downloading", "file_bytes", "file_size"):  # (no file yet)
+            state.stats.pop(of_the_last, None)
+        active.watch = None
         active.recorded = downloader.done_keys(ctx)  # (what this run saves: new to them)
         # The tool keeps the speed limit, as it starts: the job's own, else the overall one.
         active.limit = self._limit(job)
@@ -2629,6 +2709,11 @@ class JobManager:
                 new_limit = self._limit(job) != active.limit
                 if new_limit and downloader.resumable(job.url, job.options, state.stats):
                     self._restart(active)
+                if (keys := self._trickling(active)) and not active.cancel.is_set():
+                    said = self._too_slow(active, downloader, ctx, keys)
+                    log.info("job %s: %s under 10 KB/s for a minute: %s", job.id, keys[0], said)
+                    if not log_file.closed:
+                        log_file.write(f"[dl-ui] {keys[0]}: under 10 KB/s for a minute: {said}\n")
                 if not state.dirty:
                     continue
                 state.dirty = False

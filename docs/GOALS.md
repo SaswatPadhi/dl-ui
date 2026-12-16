@@ -322,7 +322,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 
 ### M34 · Files that fail (3.0)
 - [x] A file that fails, not for good, doesn't fail its download: it completes, *N failed* on its card, each marked in the file picker with why; tried again by itself after 1, 5 and 30 min, then by hand (Retry, or the picker's Save: *Retry 1*)
-- [ ] A file that trickles (under 10 KB/s for a minute) is skipped for now: the others go on, and it's tried again once they're in
+- [x] A file that trickles (under 10 KB/s for a minute) is skipped for now: the others go on, and it's tried again once they're in; too slow again, it failed (tried again by itself)
 - [ ] After a site's error, gallery-dl goes on from where it stopped, where it can (its cursor)
 - [x] Download now keeps the bytes of the file it left: a gallery's 226 MB of 1.5 GB went back to 34 MB, its bar with it
 - [x] A running job's bar between its chips and buttons, its stats on the line under them

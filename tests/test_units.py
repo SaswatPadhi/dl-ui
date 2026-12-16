@@ -1251,6 +1251,42 @@ def test_how_far_a_listed_job_is():
     assert overall({"a", "b", "c", "d"}, partly, done=4, done_size=1000)[:2] == (100, 1000)
 
 
+def test_a_file_too_slow(monkeypatch):
+    """Under 10 KB/s for a minute: not while it does anything else (yt-dlp post-processing),
+    under a speed limit near that, with its bytes unknown or none yet, nor where it can't be
+    left out (an unlisted job of a tool that can't)."""
+    clock = [0.0]
+    monkeypatch.setattr(queue.time, "monotonic", lambda: clock[0])
+    active = queue._Active(Job("j", "https://a.b/g", "auto", "dummy"), JobState(), can_skip=True)
+
+    def at(t: float, **stats) -> tuple | None:
+        clock[0] = t
+        active.state.stats = stats
+        return queue.JobManager._trickling(active)
+
+    assert at(0, downloading=["a"], file_bytes=100) is None  # (watched from here)
+    assert at(59, downloading=["a"], file_bytes=500) is None
+    assert at(60, downloading=["a"], file_bytes=700_100) is None  # over 10 KB/s
+    assert at(120, downloading=["a"], file_bytes=1_000_000) == ("a",)  # 5 KB/s
+    assert at(121, downloading=["b"], file_bytes=5) is None  # another file: from here
+    assert at(181, downloading=["b"], file_bytes=5, stage="downloaded") is None
+    assert at(182, downloading=["b"], file_bytes=5) is None  # (from here again)
+    assert at(242, downloading=["b"], file_bytes=5) == ("b",)  # nothing more
+    assert at(243, downloading=["c"], file_bytes=0) is None
+    assert at(303, downloading=["c"], file_bytes=0) is None  # none yet: the tool's timeouts
+    assert at(304, downloading=["d"]) is None and at(364, downloading=["d"]) is None  # unknown
+    active.limit = 15_000  # a speed limit near it
+    assert (
+        at(400, downloading=["e"], file_bytes=1) is None
+        and at(460, downloading=["e"], file_bytes=1) is None
+    )
+    active.limit, active.can_skip = None, False
+    assert (
+        at(500, downloading=["f"], file_bytes=1) is None
+        and at(560, downloading=["f"], file_bytes=1) is None
+    )
+
+
 def runner(outputs: dict[str, object]):
     """A fake ``run`` for list_items(): JSON output by the URL at the end of argv."""
     calls = []
