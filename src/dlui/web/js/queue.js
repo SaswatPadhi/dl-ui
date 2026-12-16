@@ -35,7 +35,7 @@ const oneFile = (job) => Boolean(state.tools.find((t) => t.id === job.tool)?.one
 
 /** A job's line under its title, as markup: the same parts, in the same order, whatever its state
  * (those it has). What it's doing or waiting for: its step, its place in line ("Retrying: 4:19 PM",
- * in yellow: one that failed for now, or that MEGA's quota holds), listing its files or finding
+ * in gold: one that failed for now, or that MEGA's quota holds), listing its files or finding
  * their sizes; or, finished, when it ended, first ("Finished: 4:48 PM"; "Failed: 4:48 PM", in red;
  * "Cancelled: 4:48 PM"), and when its files that failed are tried again: "Finished: 4:48 PM (Retrying: 4:53 PM)". Why it
  * failed is in its log, not here. Its files: "184 / 615 files"
@@ -56,7 +56,7 @@ function statsHtml(job) {
   const finished = !running && !waiting && job.finished_at ? tight(`${ended}: ${clock(job.finished_at)}`) : "";
   const retrying = job.retry_at ? tight(`Retrying: ${clock(job.retry_at, true)}`) : ""; // (its time, after midnight too)
   // The first part, in its status's color: failed, or waiting to be tried again
-  const mark = job.status === "failed" ? "text-danger" : job.status === "queued" && retrying ? "text-warning" : "";
+  const mark = job.status === "failed" ? "text-danger" : job.status === "queued" && retrying ? "text-gold" : "";
   const parts = [];
   if (running && s.stage && s.stage !== "downloading" && s.stage !== "downloaded") parts.push(s.stage);
   if (job.status === "queued") parts.push(retrying || (inLine.has(job.id) ? placeText(job.id) : ""));
@@ -360,10 +360,12 @@ function renderHeader() {
   const jobs = [...state.jobs.values()];
   const shown = jobs.filter(inQueue);
   for (const job of shown) c[job.status] = (c[job.status] || 0) + 1;
-  // Each in its status icon's color (queued and cancelled: gray, as the rest of the line)
+  // Each in its status icon's color (queued and cancelled: gray, as the rest of the line; paused,
+  // a darker yellow, as text)
   const words = { running: "running", queued: "queued", paused: "paused", completed: "done", failed: "failed", cancelled: "cancelled" };
+  const ink = (status) => (status === "paused" ? "text-gold" : STATUS[status][1]);
   $("#queue-counts").innerHTML = Object.entries(words).filter(([status]) => c[status])
-    .map(([status, word]) => `<span class="${STATUS[status][1]}">${c[status]} ${word}</span>`).join(" · ");
+    .map(([status, word]) => `<span class="${ink(status)}">${c[status]} ${word}</span>`).join(" · ");
   $("#clear-btn").disabled = !jobs.some(clears);
   const hidden = jobs.length - jobs.filter((job) => !job.hidden).length;
   $("#empty").classList.toggle("d-none", shown.length > 0);
