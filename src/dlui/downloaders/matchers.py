@@ -36,7 +36,7 @@ _SITE_NAMES = {
     "youtube": "YouTube",
 }
 # Sites the tools have no name for (megatools isn't asked), by their domains.
-_DOMAIN_NAMES = {"mega.nz": "Mega", "mega.co.nz": "Mega", "mega.app": "Mega"}
+_DOMAIN_NAMES = {"mega.nz": "MEGA", "mega.co.nz": "MEGA", "mega.app": "MEGA"}  # (as MEGA writes it)
 # Second levels that country codes register sites under, as in "bbc.co.uk".
 _SECOND_LEVELS = frozenset({"ac", "co", "com", "edu", "go", "gob", "gov", "ne", "net", "or", "org"})
 
@@ -161,7 +161,7 @@ def site_name(url: str) -> str | None:
 def site_label(url: str) -> str:
     """The site ``url`` is on, as people call it ("YouTube", "Flickr", "CNN"): gallery-dl's
     name for it, else its domain's (``_ytdlp_site``); the domain itself for sites the tools
-    don't know, such as direct links (but Mega), and where its name says no more ("vid.ly")."""
+    don't know, such as direct links (but MEGA), and where its name says no more ("vid.ly")."""
     host = urlsplit(url).hostname or ""
     domain = _domain(host) or url
     name = gallerydl_category(url) or _ytdlp_site(url, host, domain)

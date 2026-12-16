@@ -265,7 +265,7 @@ A living checklist: items are ticked off as they land on `main`. Ideas of any si
 - [x] The file picker's header on one line, a long title cut short beside its buttons
 
 ### M28 · MEGA (2.2)
-- [x] megatools, built in the image from its source, checked against its hash and its author's signature; MEGA's file and folder links (all the forms it takes) go to it, named *Mega*
+- [x] megatools, built in the image from its source, checked against its hash and its author's signature; MEGA's file and folder links (all the forms it takes) go to it, named *MEGA* (*Mega* in 2.x and 3.0)
 - [x] A folder's files listed at once, with their sizes (about, as MEGA's apps show them), chosen and downloaded into its folders; two of the same name kept apart, each on its own item
 - [x] A stopped file carries on; files there already aren't downloaded again; files a folder no longer has, or that MEGA took down, are unavailable; a link that's gone fails at once
 - [x] MEGA's transfer quota on the card while megatools waits to try again

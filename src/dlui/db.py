@@ -207,6 +207,11 @@ MIGRATIONS: list[str] = [
     ALTER TABLE jobs ADD COLUMN added_at TEXT;
     UPDATE jobs SET added_at = created_at;
     """,
+    """
+    -- MEGA's links were named "Mega" (2.x to 3.0): "MEGA" now, as MEGA writes it, named again
+    -- at start.
+    UPDATE jobs SET site = NULL WHERE site = 'Mega';
+    """,
 ]
 
 
