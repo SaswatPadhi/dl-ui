@@ -8,16 +8,16 @@
   <a href="https://github.com/SaswatPadhi/dl-ui/releases/latest"><img src="https://img.shields.io/github/v/release/SaswatPadhi/dl-ui" alt="Release"></a>
 </p>
 
-A self-hosted web app for downloading videos, galleries and files. Paste links, and dl-ui queues them for [yt-dlp], [gallery-dl], [megatools] and [curl], each through the proxy you choose. It runs in Docker, and you use it from any browser, your phone's too.
+A self-hosted web app for downloading videos, galleries, files and open directories. Paste links, and dl-ui queues them for [yt-dlp], [gallery-dl], [megatools] and [curl], each through the proxy you choose. It runs in Docker, and you use it from any browser, your phone's too.
 
 ![The add form with detected tools, next to a live download queue](docs/screenshots/overview.png)
 
 ## Highlights
 
-- **One place for every download.** Videos and playlists, image galleries, MEGA folders and plain files: dl-ui picks the right tool for each link, and the one you prefer where two would do.
+- **One place for every download.** Videos and playlists, image galleries, MEGA folders, plain files and whole open directories (a web server's *Index of /* pages, or an S3 bucket): dl-ui picks the right tool for each link, and the one you prefer where two would do.
 - **A proxy for each download.** Save your SOCKS and HTTP proxies as profiles, see where each one exits, set how much each does at once, and pick one per download, or spread links across them all.
 - **Leak-proof.** Downloads reach the internet only through their proxy, enforced by the Linux kernel, not just by settings ([more](#proxy-profiles-security-and-privacy)).
-- **Choose what to download.** Pick the videos of a playlist, the pictures of a gallery or the files of a MEGA folder or collection (folder by folder), with their sizes, thumbnails and video previews (hover over a video, or swipe across it on a phone): before it starts (**Add paused**), or even mid-download. How many previews are fetched, how fast, and which parts of a video they show are yours to set. A job can look for new files on its link now and then.
+- **Choose what to download.** Pick the videos of a playlist, the pictures of a gallery or the files of a MEGA folder or collection, or of an open directory (folder by folder), with their sizes, thumbnails and video previews (hover over a video, or swipe across it on a phone): before it starts (**Add paused**), or even mid-download. How many previews are fetched, how fast, and which parts of a video they show are yours to set. A job can look for new files on its link now and then.
 - **Your downloads, at hand.** Look through the downloads folder from any browser: videos and music play (even mid-download), and pictures, PDFs, pages and text open right there. What you delete waits in a trash for 30 days.
 - **Hands-off.** Downloads retry and resume by themselves, survive restarts, and wait when the disk runs low. A file that fails or crawls doesn't hold up the rest: it's tried again by itself. Over MEGA's transfer quota, MEGA downloads wait until it lets them go on.
 - **Made for phones too.** Add it to your home screen and it opens like an app, in light or dark.
@@ -135,8 +135,15 @@ On a port of its own (`https://example.com:8443`), the `Host` header must keep t
 How many downloads run at once, and how fast, is set at the top of **Settings**.
 
 **Folders.** Mount both: without a folder of yours, Docker keeps them in a hidden volume that's easily lost (dl-ui warns about it).
-- `/downloads` holds your downloads in one tree: yt-dlp's by site and uploader, gallery-dl's by site, curl's by host, megatools' under `mega/`; and in a hidden `.dl-ui` folder, the thumbnails and previews of listed files.
-- `/config` holds dl-ui's database, logs and caches. Add `cookies/*.txt` there to pick cookies per download, and `yt-dlp/config`, `gallery-dl/config.json`, `curl/curlrc` or `megatools/megarc` for tool options that the page doesn't have. Plugins go in `yt-dlp/plugins` (yt-dlp's layout: `<package>/yt_dlp_plugins/extractor/*.py`) and `gallery-dl/plugins` (`*.py`); gallery-dl's yt-dlp, for the videos it hands it, loads yt-dlp's too. Settings lists those it finds under each tool.
+- `/downloads` holds your downloads in one tree: yt-dlp's by site and uploader, gallery-dl's by site, curl's by host, megatools' under `mega/`, open directories' by host and path (`<host>/<path on the server>`); and in a hidden `.dl-ui` folder, the thumbnails and previews of listed files.
+- `/config` holds dl-ui's database, logs and caches. Add `cookies/*.txt` there to pick cookies per download, and `yt-dlp/config`, `gallery-dl/config.json`, `curl/curlrc` (open directories' too) or `megatools/megarc` for tool options that the page doesn't have. Plugins go in `yt-dlp/plugins` (yt-dlp's layout: `<package>/yt_dlp_plugins/extractor/*.py`) and `gallery-dl/plugins` (`*.py`); gallery-dl's yt-dlp, for the videos it hands it, loads yt-dlp's too. Settings lists those it finds under each tool.
+
+## Open directories
+
+- **Auto tries a link to a folder** (ending with `/`) that no site's tool claims as an open directory, *open-dir*: if its page isn't a folder's listing, the download goes to yt-dlp, with yt-dlp's options from the form. Picked by hand, a page that isn't one fails.
+- **Listings it reads:** *Index of /…* pages (Apache, nginx, lighttpd, LiteSpeed, Python's and Node's servers, rclone, Tomcat, Jetty, IIS), Caddy's and miniserve's, pages of a template of their own whose links read as the files' names, and S3 buckets (MinIO, R2, B2, Google Cloud Storage too: the bucket's link, or with `?prefix=` for a folder of it). A link's credentials (`https://user:password@host/…`) are sent to its host alone, never on a command line.
+- **Only the folder's own files and folders** are followed, never its parent, a sort order's link or another site; a folder listed as one above it (a link back) is skipped. Listing stops at 20 folders deep, 100,000 files or 5,000 folders, which *More* raises: a listing they stopped says so (*100,000+ files*).
+- **One file at a time,** each to a part of the job's own (`<name>.<id>.part`), renamed once it's whole, never over a file: one there already counts as downloaded, unless its listed size says it's another, which stays (the new one is numbered).
 
 ## Proxy profiles, security and privacy
 
