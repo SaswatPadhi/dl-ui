@@ -2253,6 +2253,24 @@ def test_curl_counts_what_a_resumed_file_had(tmp_path):
     assert (state.progress, stats["bytes_done"], stats["bytes_total"]) == (70, 700, 1000)
 
 
+def test_curl_s_file_once_saved_isnt_the_one_it_writes(tmp_path):
+    """Its result (out) may come before the meter's last line (err), as they're read apart: the
+    file it saved isn't taken for the one it's writing then (which a removal would hold, as
+    unfinished, and hide)."""
+    c, state = ctx(tmp_path, url="https://ex.com/f.zip"), JobState()
+    (tmp_path / "dl" / "ex.com").mkdir(parents=True)
+    (tmp_path / "dl" / "ex.com" / "f.zip").write_bytes(b"x" * 1000)
+    for line in ("HTTP/1.1 200 OK", "Accept-Ranges: bytes"):
+        CURL.parse_line(line, "out", state, c)
+    result = '[dlui-result] {"http_code": 200, "filename_effective": "f.zip", "exitcode": 0}'
+    CURL.parse_line(result, "out", state, c)
+    meter = "100  1000  100  1000    0     0   287k      0 --:--:-- --:--:-- --:--:--  287k"
+    CURL.parse_line(meter, "err", state, c)
+    assert state.stats.get("partial") is None and state.stats["ranges"] is True
+    saved = str(tmp_path / "dl" / "ex.com" / "f.zip")
+    assert CURL.leftovers(replace(c, files=[saved]), [], {"partial": saved}) == {}
+
+
 @pytest.mark.parametrize(
     ("headers", "ranges"),
     [

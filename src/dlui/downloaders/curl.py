@@ -375,6 +375,8 @@ class Curl(Downloader):
         that starting over set aside (``<file>.partial.<when>``)."""
         if not isinstance(left := stats.get("partial"), str) or not os.path.isabs(left):
             return {}
+        if left in ctx.files:  # (saved: never held as unfinished)
+            return {}
         folder, name = os.path.split(left)  # (in the downloads alone)
         found = [left] if safefs.is_file(Path(left), ctx.download_dir) else []
         with contextlib.suppress(OSError):
@@ -397,7 +399,11 @@ class Curl(Downloader):
                 # curl reports -J names relative to --output-dir
                 if not os.path.isabs(path):
                     path = str(ctx.download_dir / host_folder(ctx.url) / path)
-                state.update(partial=None)  # finished
+                # Finished: the meter's last line may come after this (its own stream), and
+                # takes it for the file being written no more
+                if "ranges" in state.notes:
+                    state.update(ranges=state.notes.pop("ranges"))
+                state.update(partial=None)
                 state.add_file(path)
                 state.set_title(os.path.basename(path))
                 size = info.get("size_download", 0)
