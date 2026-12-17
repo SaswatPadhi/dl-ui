@@ -874,7 +874,7 @@ def test_the_download_folder_looked_through(client, settings):
         "gallery": None, "blob": None, "doc.pdf": "pdf", "notes": None, "old.srt": "text",
         "page.html": "page", "pic.svg": "image", "same.txt": "text",
     }  # fmt: skip
-    assert entries["notes"]["size"] == 7 and "size" not in entries["gallery"]
+    assert entries["notes"]["size"] == 7 and {"size", "files"} <= entries["gallery"].keys()
     assert entries["notes"]["modified"].endswith("+00:00")
     inner = client.get("/api/files", params={"path": "site//gallery/"}).json()
     assert inner["path"] == "site/gallery"

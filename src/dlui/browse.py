@@ -11,15 +11,21 @@ by its file descriptor; never the path again.
 
 from __future__ import annotations
 
+import asyncio
+import collections
 import contextlib
+import logging
 import os
 import stat
+import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from dlui import safefs
+
+log = logging.getLogger(__name__)
 
 # What a file is shown as, by its extension: pictures, videos, music, PDFs and pages, which
 # browsers show as they are. Other files that read as text are shown as text.
@@ -190,22 +196,160 @@ def folder(base: Path, rel: str) -> list[dict[str, Any]] | None:
                     continue
                 if info is None:
                     continue
-                is_dir = stat.S_ISDIR(info.st_mode)
-                if not is_dir and not stat.S_ISREG(info.st_mode):
-                    continue  # (no pipes, sockets or devices)
-                modified = datetime.fromtimestamp(info.st_mtime, UTC).isoformat(timespec="seconds")
-                entries.append(
-                    {"name": name, "folder": True, "modified": modified}
-                    if is_dir
-                    else {
-                        "name": name,
-                        "size": info.st_size,
-                        "modified": modified,
-                        "kind": kind(name),
-                    }
-                )
+                if stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode):
+                    entries.append(described(name, info))  # (no pipes, sockets or devices)
     entries.sort(key=lambda entry: (not entry.get("folder"), entry["name"].casefold()))
     return entries
+
+
+def stamp(info: os.stat_result) -> str:
+    """When a file last changed, as listings say: "2026-12-16T10:00:00+00:00"."""
+    return datetime.fromtimestamp(info.st_mtime, UTC).isoformat(timespec="seconds")
+
+
+def described(name: str, info: os.stat_result) -> dict[str, Any]:
+    """A folder or a file (``info``: what it is) as listings give it."""
+    if stat.S_ISDIR(info.st_mode):
+        return {"name": name, "folder": True, "modified": stamp(info)}
+    return {"name": name, "size": info.st_size, "modified": stamp(info), "kind": kind(name)}
+
+
+_LISTED = os.O_RDONLY | os.O_DIRECTORY | os.O_NONBLOCK
+
+
+def totals(base: Path) -> dict[str, tuple[int, int]]:
+    """How big each folder of ``base`` (a real path) is, and how many files it has, all the way
+    down: by its path there ("a/b"; "" for ``base`` itself). Hidden names aren't counted, nor
+    anything through a link (a link's own folder is counted where it is), nor what's in a
+    folder that can't be read."""
+    own: dict[str, list[int]] = {}
+    order: list[str] = []  # each folder before those in it
+    stack = [""]
+    while stack:
+        rel = stack.pop()
+        order.append(rel)
+        own[rel] = counted = [0, 0]
+        try:
+            fd = safefs.opened(base / rel if rel else base, base, _LISTED)
+        except (OSError, ValueError):  # (gone meanwhile, or not to be read)
+            continue
+        try:
+            with os.scandir(fd) as listed:
+                for entry in listed:
+                    name = entry.name
+                    if name.startswith(".") or not _named(name):
+                        continue
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(f"{rel}/{name}" if rel else name)
+                        elif entry.is_file(follow_symlinks=False):
+                            counted[0] += entry.stat(follow_symlinks=False).st_size
+                            counted[1] += 1
+                    except OSError:  # (gone meanwhile)
+                        continue
+        except OSError:
+            pass
+        finally:
+            os.close(fd)
+    for rel in reversed(order):  # (a folder's after those in it: theirs are its own by then)
+        if rel:
+            up = own[rel.rpartition("/")[0]]
+            up[0] += own[rel][0]
+            up[1] += own[rel][1]
+    return {rel: (size, files) for rel, (size, files) in own.items()}
+
+
+SEARCHED = 1000  # names found at most
+SEARCH_TIME = 3.0  # s spent looking at most
+
+
+def search(base: Path, rel: str, needle: str) -> tuple[list[dict[str, Any]], bool] | None:
+    """The names that hold ``needle`` (whatever its case) in the folder at ``rel`` in ``base``
+    (a real path) and in its folders, all the way down, the nearest first: up to SEARCHED
+    of them, each as ``folder()`` lists it, with ``path``, the folder it's in from ``rel``
+    ("" for that one); and whether there were more (or looking took too long). None if there's
+    no such folder. Hidden names aren't looked in, nor anything through a link."""
+    limit = SEARCHED
+    with _opened(base, rel, _LISTED) as found:
+        if found is None:
+            return None
+        top = found[1]
+    needle = needle.casefold()
+    hits: list[dict[str, Any]] = []
+    until = time.monotonic() + SEARCH_TIME
+    queue: collections.deque[str] = collections.deque([""])
+    while queue:
+        sub = queue.popleft()
+        try:  # (no link on its way from the download folder: ``top`` is where it really is)
+            fd = safefs.opened(top / sub if sub else top, base, _LISTED)
+        except (OSError, ValueError):
+            continue
+        try:
+            with os.scandir(fd) as listed:
+                for entry in sorted(listed, key=lambda e: e.name.casefold()):
+                    name = entry.name
+                    if name.startswith(".") or not _named(name):
+                        continue
+                    try:
+                        info = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if stat.S_ISDIR(info.st_mode):
+                        queue.append(f"{sub}/{name}" if sub else name)
+                    elif not stat.S_ISREG(info.st_mode):
+                        continue
+                    if needle in name.casefold():
+                        if len(hits) == limit:
+                            return hits, True
+                        hits.append({**described(name, info), "path": sub})
+        except OSError:
+            pass
+        finally:
+            os.close(fd)
+        if time.monotonic() > until:
+            return hits, bool(queue)
+    return hits, False
+
+
+TOTALS_FRESH = 10.0  # s a walk's totals are kept at least (or five times as long as it took)
+
+
+class Totals:
+    """Each folder's size and number of files (``totals``), from one walk of the download
+    folder in a thread, kept a while and walked again in the background once they're asked for
+    after that, or after ``changed``. Asked for, they're the last walk's, at once: none at
+    first, until the first walk is done."""
+
+    def __init__(self, base: Path) -> None:
+        self.base = base  # (a real path)
+        self._found: dict[str, tuple[int, int]] = {}
+        self._next = 0.0  # when they're to be walked again (monotonic)
+        self._walk: asyncio.Task[None] | None = None
+
+    def get(self) -> dict[str, tuple[int, int]]:
+        if self._walk is None and time.monotonic() >= self._next:
+            self._walk = asyncio.create_task(self._walked())
+        return self._found
+
+    def changed(self) -> None:
+        """Something in the download folder was moved or deleted: walk it again, next time."""
+        self._next = 0.0
+
+    async def _walked(self) -> None:
+        began = time.monotonic()
+        try:
+            self._found = await asyncio.to_thread(totals, self.base)
+        except Exception:  # (a bug: logged; the last ones meanwhile)
+            log.exception("couldn't count what the download folder's folders hold")
+        finally:
+            self._next = time.monotonic() + max(TOTALS_FRESH, 5 * (time.monotonic() - began))
+            self._walk = None
+
+    async def stop(self) -> None:
+        if self._walk:
+            self._walk.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._walk
 
 
 def _entry(base: Path, real: Path, name: str) -> os.stat_result | None:

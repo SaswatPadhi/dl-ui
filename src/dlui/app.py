@@ -29,12 +29,14 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from dlui import __version__, sandbox
 from dlui.api import publish_tools, router, set_session_cookie
 from dlui.auth import SESSION_COOKIE, Authenticator
+from dlui.browse import Totals
 from dlui.config import ConfigError, Settings, get_settings
 from dlui.db import Database
 from dlui.downloaders import Registry, default_registry
 from dlui.downloaders.matchers import warm_up
 from dlui.errors import UserError
 from dlui.events import EventBus
+from dlui.peeks import Peeks
 from dlui.proxies import remote_dns
 from dlui.queue import JobManager
 from dlui.serverlog import ServerLog
@@ -214,13 +216,27 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
                 )
         trash = Trash(manager)
         upstream = Upstream(registry, store, settings.config_dir)
+        base = settings.download_dir.resolve()
+        totals = Totals(base)
+        peeks = Peeks(base, settings.download_dir, settings.previews_dir)
         svc = app.state.services = Services(
-            settings, store, registry, bus, manager, auth, server_log, trash, upstream
+            settings,
+            store,
+            registry,
+            bus,
+            manager,
+            auth,
+            server_log,
+            trash,
+            upstream,
+            totals,
+            peeks,
         )
         upstream.changed = functools.partial(publish_tools, svc)
         await manager.start()
         await trash.start()
         await upstream.start()
+        await peeks.start()
         for coro in (registry.detect_versions(), asyncio.to_thread(warm_up)):
             task = asyncio.create_task(coro)
             background.add(task)
@@ -230,6 +246,8 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         try:
             yield
         finally:
+            await peeks.stop()
+            await totals.stop()
             await upstream.stop()
             await trash.stop()
             await manager.stop()

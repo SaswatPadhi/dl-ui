@@ -1,0 +1,201 @@
+"""The Downloads window's server side: each folder's size, searching through folders, pictures
+and clips of downloaded files by their paths, and moving many to the trash (and back) at once."""
+
+import asyncio
+import time
+
+import pytest
+
+from dlui import browse, peeks
+from tests.support.servers import picture, video
+
+
+def wait_for(check, timeout=10.0):
+    end = time.monotonic() + timeout
+    while not (found := check()):
+        assert time.monotonic() < end, "timed out"
+        time.sleep(0.05)
+    return found
+
+
+def listing(client, path="", **params):
+    answer = client.get("/api/files", params={"path": path, **params})
+    assert answer.status_code == 200, answer.text
+    return answer.json()
+
+
+def folders(client, path=""):
+    return {e["name"]: e for e in listing(client, path)["entries"] if e.get("folder")}
+
+
+def test_a_folders_size_is_all_that_is_in_it(client, settings):
+    """Each folder is listed with its size and number of files, all the way down: neither hidden
+    files nor anything through a link counted. Counted again once something's moved to the
+    trash (and every few seconds)."""
+    root = settings.download_dir
+    deep = root / "site" / "a" / "b"
+    deep.mkdir(parents=True)
+    (root / "site" / "one.bin").write_bytes(b"x" * 100)
+    (root / "site" / "a" / "two.bin").write_bytes(b"x" * 20)
+    (deep / "three.bin").write_bytes(b"x" * 3)
+    (deep / ".hidden").write_bytes(b"x" * 1000)
+    (root / "site" / "link").symlink_to(root / "site" / "a")  # (not counted twice)
+    (root / "other").mkdir()
+    counted = wait_for(lambda: (f := folders(client)) and f["site"]["size"] is not None and f)
+    assert (counted["site"]["size"], counted["site"]["files"]) == (123, 3)
+    assert (counted["other"]["size"], counted["other"]["files"]) == (0, 0)
+    inner = folders(client, "site/a")
+    assert (inner["b"]["size"], inner["b"]["files"]) == (3, 1)
+
+    assert client.delete("/api/files/site/a/two.bin").status_code == 200
+    wait_for(lambda: folders(client)["site"]["size"] == 103)
+
+
+def test_totals_are_walked_once_at_a_time_and_kept_a_while(tmp_path, monkeypatch):
+    """The walk runs in the background: asked for again meanwhile, the last totals come back
+    at once (none at first), and no second walk starts until they're stale."""
+    (tmp_path / "f").mkdir()
+    (tmp_path / "f" / "x").write_bytes(b"12345")
+    walks = []
+    real = browse.totals
+    monkeypatch.setattr(browse, "totals", lambda base: walks.append(base) or real(base))
+
+    async def run():
+        totals = browse.Totals(tmp_path)
+        assert totals.get() == {}  # (the first walk under way)
+        assert totals.get() == {}
+        await totals._walk
+        assert totals.get()["f"] == (5, 1)
+        assert len(walks) == 1  # fresh: not walked again
+        totals.changed()
+        totals.get()
+        await totals._walk
+        assert len(walks) == 2
+        await totals.stop()
+
+    asyncio.run(run())
+
+
+def test_searching_looks_through_every_folder_below(client, settings, monkeypatch):
+    """A search finds names holding the text, whatever its case, in the folder and every folder
+    in it (folders too), the nearest first, each with the folder it's in; never in hidden ones,
+    nor through links; at most so many, saying there were more."""
+    root = settings.download_dir
+    (root / "site" / "Lunar Module" / "inside").mkdir(parents=True)
+    (root / "site" / "EVA").mkdir()
+    (root / "site" / "lunar map.png").write_bytes(b"1")
+    (root / "site" / "EVA" / "Lunar panorama.jpg").write_bytes(b"12")
+    (root / "site" / "Lunar Module" / "inside" / "lunar seat.jpg").write_bytes(b"123")
+    (root / "site" / "EVA" / "flag.jpg").write_bytes(b"x")
+    (root / ".dl-ui").mkdir(exist_ok=True)
+    (root / ".dl-ui" / "lunar.txt").write_text("hidden")
+    (root / "site" / "EVA" / "lunar link").symlink_to(root / "site" / "Lunar Module")
+
+    found = listing(client, "site", search=" LUNAR ")
+    assert found["search"] == "LUNAR" and found["more"] is False
+    assert [(e["path"], e["name"]) for e in found["entries"]] == [
+        ("", "lunar map.png"),
+        ("", "Lunar Module"),
+        ("EVA", "Lunar panorama.jpg"),
+        ("Lunar Module/inside", "lunar seat.jpg"),
+    ]  # (not "lunar link", a link: nor what's through it again)
+    by_name = {e["name"]: e for e in found["entries"]}
+    assert by_name["Lunar Module"]["folder"] is True
+    assert (
+        by_name["Lunar panorama.jpg"]["size"] == 2 and by_name["lunar map.png"]["kind"] == "image"
+    )
+    assert [e["name"] for e in listing(client, "site/EVA", search="lunar")["entries"]] == [
+        "Lunar panorama.jpg"
+    ]  # (from there down alone)
+
+    monkeypatch.setattr(browse, "SEARCHED", 2)
+    cut = listing(client, "site", search="lunar")
+    assert len(cut["entries"]) == 2 and cut["more"] is True
+    assert client.get("/api/files", params={"path": "nowhere", "search": "x"}).status_code == 404
+    assert client.get("/api/files", params={"path": "site", "search": "x" * 201}).status_code == 422
+
+
+def test_a_downloaded_files_picture_and_clips_by_its_path(client, settings):
+    """A picture's or a video's picture, and a video's clips, are made from the file as they're
+    first asked for, by its path; listings name them (a name that changes with the file), and
+    say a video's length and which clips are cut once they're known."""
+    root = settings.download_dir
+    (root / "site").mkdir()
+    (root / "site" / "photo.png").write_bytes(picture("red"))
+    (root / "site" / "clip.mp4").write_bytes(video(20))
+    (root / "site" / "notes.txt").write_text("not a picture")
+    (root / "site" / "broken.jpg").write_bytes(b"not really")
+
+    entries = {e["name"]: e for e in listing(client, "site")["entries"]}
+    assert entries["notes.txt"].keys().isdisjoint({"thumb", "preview"})
+    photo, clip = entries["photo.png"], entries["clip.mp4"]
+    assert photo["thumb"] and "preview" not in photo
+    assert clip["thumb"] == clip["preview"] and clip["clips"] == [] and clip["duration"] is None
+
+    shot = client.get(f"/api/thumbs/site/photo.png?v={photo['thumb']}")
+    assert shot.status_code == 200 and shot.headers["content-type"] == "image/webp"
+    frame = client.get("/api/thumbs/site/clip.mp4")
+    assert frame.status_code == 200 and frame.headers["content-type"] == "image/webp"
+    first = client.get("/api/clips/0/site/clip.mp4")
+    assert first.status_code == 200 and first.headers["content-type"] == "video/mp4"
+    again = {e["name"]: e for e in listing(client, "site")["entries"]}["clip.mp4"]
+    assert again["clips"] == [0] and 19 < again["duration"] < 21
+
+    assert client.get("/api/thumbs/site/notes.txt").status_code == 404
+    assert client.get("/api/thumbs/site/broken.jpg").status_code == 404  # (none to be made)
+    gone = {e["name"]: e for e in listing(client, "site")["entries"]}["broken.jpg"]
+    assert gone["thumb"] is None  # (not asked for again)
+    assert client.get("/api/thumbs/site/nothing.png").status_code == 404
+    assert client.get("/api/thumbs/.dl-ui/x.png").status_code == 404
+    assert client.get("/api/clips/0/site/photo.png").status_code == 404
+    assert client.get("/api/clips/99/site/clip.mp4").status_code == 422
+
+    (root / "site" / "photo.png").write_bytes(picture("blue", (640, 480)))
+    changed = {e["name"]: e for e in listing(client, "site")["entries"]}["photo.png"]
+    assert changed["thumb"] != photo["thumb"]  # (a new picture for the file as it is now)
+
+
+def test_the_files_pictures_and_clips_outlive_the_jobs_cleanup(client, settings):
+    """Kept beside each job's own folder in .dl-ui, they're no job's: not taken for a gone
+    job's leftovers."""
+    kept = settings.download_dir / ".dl-ui" / peeks.FILES
+    kept.mkdir(parents=True)
+    (kept / "0123.webp").write_bytes(b"x")
+    client.portal.call(client.app.state.services.manager._remove_orphans)
+    assert (kept / "0123.webp").exists()
+
+
+def test_many_moved_to_the_trash_and_back_at_once(client, settings):
+    """Files and folders go to the trash in one request (each that can't, said why), and come
+    back, or are deleted for good, in one too."""
+    root = settings.download_dir
+    (root / "site" / "album").mkdir(parents=True)
+    (root / "site" / "album" / "1.jpg").write_bytes(b"1")
+    (root / "site" / "2.jpg").write_bytes(b"22")
+    (root / "site" / "3.jpg").write_bytes(b"333")
+
+    sent = {"paths": ["site/album", "site/2.jpg", "site/3.jpg", "site/missing.jpg", "site/2.jpg"]}
+    moved = client.post("/api/files/delete", json=sent).json()
+    assert [e["name"] for e in moved["moved"]] == ["album", "2.jpg", "3.jpg"]
+    assert [(f["path"], f["status"]) for f in moved["failed"]] == [("site/missing.jpg", 404)]
+    assert not (root / "site" / "2.jpg").exists()
+
+    ids = [e["id"] for e in moved["moved"]]
+    back = client.post("/api/trash/restore", json={"ids": [ids[0], ids[1], "0" * 12]}).json()
+    assert [r["path"] for r in back["restored"]] == ["site/album", "site/2.jpg"]
+    assert [(f["id"], f["status"]) for f in back["failed"]] == [("0" * 12, 404)]
+    assert (root / "site" / "album" / "1.jpg").exists() and (root / "site" / "2.jpg").exists()
+
+    purged = client.post("/api/trash/purge", json={"ids": [ids[2], ids[0]]}).json()
+    assert purged["purged"] == 1 and [f["id"] for f in purged["failed"]] == [ids[0]]
+    assert client.get("/api/trash").json()["entries"] == []
+    assert client.post("/api/files/delete", json={"paths": []}).status_code == 422
+    assert client.post("/api/trash/purge", json={"ids": ["nope"]}).status_code == 422
+
+
+@pytest.mark.parametrize("name", ["a", "a/b"])
+def test_totals_name_the_folders_as_listings_do(tmp_path, name):
+    (tmp_path / name).mkdir(parents=True)
+    (tmp_path / name / "f").write_bytes(b"xy")
+    found = browse.totals(tmp_path)
+    assert found[name] == (2, 1) and found[""] == (2, 1)

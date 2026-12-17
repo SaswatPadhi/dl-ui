@@ -5,9 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from dlui.auth import Authenticator
+from dlui.browse import Totals
 from dlui.config import Settings
 from dlui.downloaders import Registry
 from dlui.events import EventBus
+from dlui.peeks import Peeks
 from dlui.queue import JobManager
 from dlui.serverlog import ServerLog
 from dlui.store import Store
@@ -26,3 +28,5 @@ class Services:
     log: ServerLog
     trash: Trash
     upstream: Upstream
+    totals: Totals  # each folder's size, for the Downloads window
+    peeks: Peeks  # the downloaded files' pictures and clips, by path

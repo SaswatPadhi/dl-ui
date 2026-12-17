@@ -27,6 +27,7 @@ from dlui.agents import AGENTS
 from dlui.auth import SESSION_COOKIE
 from dlui.downloaders import AUTO, Downloader
 from dlui.downloaders.registry import BOTH, MAX_EXCEPTIONS, Preference
+from dlui.errors import UserError
 from dlui.events import CLOSED
 from dlui.previews import MOST_CLIPS, preview_id
 from dlui.proxies import (
@@ -160,6 +161,21 @@ class ProxyIn(BaseModel):
     color: Literal[COLORS] | None = None  # None: the first color not in use
     icon: Literal[ICONS] = ICONS[0]
     make_default: bool = False
+
+
+MOST_AT_ONCE = 100_000  # files, folders or trash entries in one request
+
+
+class PathsIn(BaseModel):
+    paths: list[Annotated[str, StringConstraints(min_length=1, max_length=4096)]] = Field(
+        min_length=1, max_length=MOST_AT_ONCE
+    )
+
+
+class TrashIdsIn(BaseModel):
+    ids: list[Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{12}$")]] = Field(
+        min_length=1, max_length=MOST_AT_ONCE
+    )
 
 
 class SelectionIn(BaseModel):
@@ -810,18 +826,73 @@ async def shown(
 
 
 @router.get("/files")
-async def list_folder(svc: Svc, path: str = "") -> dict[str, Any]:
+async def list_folder(
+    svc: Svc, path: str = "", search: Annotated[str, Query(max_length=200)] = ""
+) -> dict[str, Any]:
     """A folder of the download folder (``path`` in it, e.g. "site/gallery"; its top by
     default): its folders, then its files, by name. Each file with its size, when it last
     changed, and what it is by its name ("image", "video", "audio", "pdf", "page", "text";
-    null: something else, maybe text). Hidden ones (a name starting with "."), dl-ui's own
-    folder among them, aren't listed, nor reached; nor is anything out of the download
-    folder (a link that points out of it)."""
+    null: something else, maybe text); a picture or a video with its picture's name
+    (``thumb``, for ``GET /thumbs/{path}?v=``: null once it's found to have none), a video
+    with its clips' (``preview``, for ``GET /clips/{n}/{path}?v=``), those cut (``clips``)
+    and its length (``duration``) once they're known. Each folder with its ``size`` and the
+    number of ``files`` in it, all the way down (null until they're counted, which they are
+    again every few seconds). Hidden ones (a name starting with "."), dl-ui's own folder
+    among them, aren't listed, nor reached; nor is anything out of the download folder (a
+    link that points out of it).
+
+    With ``search``, the names that hold it (whatever its case) in the folder and in its
+    folders, all the way down, the nearest first, each with ``path``, the folder it's in
+    from ``path`` ("" for that one): at most a thousand, and ``more`` says whether there were
+    others (or looking took too long)."""
     base = svc.settings.download_dir.resolve()
-    if (entries := await asyncio.to_thread(browse.folder, base, path)) is None:
+    needle = search.strip()
+    if needle:
+        found = await asyncio.to_thread(browse.search, base, path, needle)
+        if found is None:
+            raise HTTPException(404, "No such folder")
+        entries, more = found
+    elif (entries := await asyncio.to_thread(browse.folder, base, path)) is None:
         raise HTTPException(404, "No such folder")
     svc.trash.warm()  # (ahead of a deletion)
-    return {"path": "/".join(Path(path).parts), "entries": entries}
+    rel = "/".join(Path(path).parts)
+    sizes = svc.totals.get()
+    await svc.peeks.known()
+    for entry in entries:
+        here = "/".join(part for part in (rel, entry.get("path"), entry["name"]) if part)
+        if entry.get("folder"):
+            entry["size"], entry["files"] = sizes.get(here, (None, None))
+        else:
+            entry |= svc.peeks.about(here, entry)
+    answer: dict[str, Any] = {"path": rel, "entries": entries}
+    if needle:
+        answer |= {"search": needle, "more": more}
+    return answer
+
+
+@router.get("/thumbs/{path:path}")
+async def get_download_thumb(path: str, svc: Svc) -> FileResponse:
+    """A small picture of a downloaded file (``path`` in the download folder, e.g.
+    "site/gallery/1.jpg"): a picture's, or a frame of a video's, made from the file as it's
+    first asked for (nothing fetched); 404 for a file that has none. Clients add ``?v=<thumb>``
+    (as ``GET /files`` names it: it changes with the file)."""
+    if not (made := await svc.peeks.picture(path)):
+        raise HTTPException(404, "No picture of this file")
+    return await kept(made, svc, "image/webp")
+
+
+@router.get("/clips/{n}/{path:path}")
+async def get_download_clip(
+    n: Annotated[int, PathParam(ge=0, lt=MOST_CLIPS)], path: str, svc: Svc
+) -> FileResponse:
+    """A short clip of a downloaded video (``path`` in the download folder), the ``n``th from
+    across it, as a job's listed videos have (``GET /jobs/{id}/items/{idx}/preview/{n}``), cut
+    from the file as it's first asked for; 404 for none. Clients add ``?v=<preview>``."""
+    if n >= (count := len(previews.chosen.clip_places)):
+        raise HTTPException(422, f"A video has {count} clips")
+    if not (made := await svc.peeks.clip(path, n)):
+        raise HTTPException(404, "No such clip")
+    return await kept(made, svc, "video/mp4")
 
 
 @router.head("/files/{path:path}", include_in_schema=False)  # (its type alone)
@@ -845,7 +916,26 @@ async def delete_download(path: str, svc: Svc) -> dict[str, Any]:
     409 where a download that isn't finished (completed or cancelled) has files, or saves
     them (a folder it has files in, and what's in it); and for what's on another drive than
     the trash (a folder mounted in the downloads), or holds one."""
-    return await svc.trash.delete(path)
+    entry = await svc.trash.delete(path)
+    svc.totals.changed()
+    return entry
+
+
+@router.post("/files/delete")
+async def delete_downloads(body: PathsIn, svc: Svc) -> dict[str, Any]:
+    """Move files and folders of the download folder to the trash, each as
+    ``DELETE /files/{path}`` moves one: ``moved``, their entries there (as it answers), and
+    ``failed``, those that weren't (``path``, ``status``, ``error``: why)."""
+    moved: list[dict[str, Any]] = []
+    failed: list[dict[str, Any]] = []
+    for path in dict.fromkeys(body.paths):
+        try:
+            moved.append(await svc.trash.delete(path))
+        except UserError as exc:
+            failed.append({"path": path, "status": exc.status, "error": str(exc)})
+    if moved:
+        svc.totals.changed()
+    return {"moved": moved, "failed": failed}
 
 
 @router.delete("/jobs/{job_id}/items/{idx}/file")
@@ -874,7 +964,40 @@ async def restore_from_trash(trash_id: TrashId, svc: Svc) -> dict[str, Any]:
     """Put an entry back where it was: the folders on its way made again, and into a folder
     of the same name that's there now; beside anything else there, named anew ("a (2).jpg").
     ``path``: where it went. A job's files in it are downloaded again, and chosen."""
-    return await svc.trash.restore(trash_id)
+    restored = await svc.trash.restore(trash_id)
+    svc.totals.changed()
+    return restored
+
+
+@router.post("/trash/restore")
+async def restore_many(body: TrashIdsIn, svc: Svc) -> dict[str, Any]:
+    """Put entries back, each as ``POST /trash/{id}/restore`` does one: ``restored``, as it
+    answers each, and ``failed``, those that weren't (``id``, ``status``, ``error``: why)."""
+    restored: list[dict[str, Any]] = []
+    failed: list[dict[str, Any]] = []
+    for trash_id in dict.fromkeys(body.ids):
+        try:
+            restored.append(await svc.trash.restore(trash_id))
+        except UserError as exc:
+            failed.append({"id": trash_id, "status": exc.status, "error": str(exc)})
+    if restored:
+        svc.totals.changed()
+    return {"restored": restored, "failed": failed}
+
+
+@router.post("/trash/purge")
+async def purge(body: TrashIdsIn, svc: Svc) -> dict[str, Any]:
+    """Delete entries of the trash for good, each as ``DELETE /trash/{id}`` does one: how many
+    were (``purged``), and ``failed``, those that weren't (``id``, ``status``, ``error``)."""
+    purged = 0
+    failed: list[dict[str, Any]] = []
+    for trash_id in dict.fromkeys(body.ids):
+        try:
+            await svc.trash.remove(trash_id)
+            purged += 1
+        except UserError as exc:
+            failed.append({"id": trash_id, "status": exc.status, "error": str(exc)})
+    return {"purged": purged, "failed": failed}
 
 
 @router.delete("/trash/{trash_id}", status_code=204)

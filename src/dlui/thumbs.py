@@ -157,6 +157,13 @@ async def _keep(
     return False
 
 
+async def from_file(file: Path, path: Path, duration: float | None, root: Path) -> bool:
+    """Keep a small picture of a downloaded file in ``path`` (dl-ui's, in the downloads:
+    ``root``), its folder made first: as ``_make`` does for a job's."""
+    makedirs(path.parent, root)
+    return await _make(file, path, duration, root)
+
+
 async def _make(file: Path, path: Path, duration: float | None, root: Path) -> bool:
     """Keep a small copy of a downloaded file's picture in ``path``: the file itself, if it's a
     picture, or a frame a tenth of the way into it (its first clip's), else from its start, if

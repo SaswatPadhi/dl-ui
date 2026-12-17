@@ -1,0 +1,229 @@
+"""Pictures and clips of the download folder's files, by their paths, for the Downloads window:
+each made as it's first asked for (a tile coming into view, a video's hovered or swiped across),
+from the file itself (nothing fetched), and kept with the pictures and clips of the jobs' files
+(``.dl-ui/files``), named for the file's path, size and time, so that a file that changes gets
+new ones. What's known of each (a video's length, which of its clips are cut, that it has no
+picture) is kept here too, for listings to say. Those made more than PRUNE days ago are deleted
+(and made again if they're asked for again).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hashlib
+import logging
+import os
+import stat
+import time
+from collections.abc import Awaitable, Callable
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+from dlui import browse, previews, safefs, thumbs
+
+log = logging.getLogger(__name__)
+
+FILES = "files"  # in .dl-ui, beside each job's own folder
+PRUNE = 30 * 86400
+PRUNE_INTERVAL = 86400.0
+SHOWN = frozenset({"image", "video"})  # the kinds with pictures
+
+
+def key_of(rel: str, size: int, modified: str) -> str:
+    """A file's name for its pictures and clips: of its path (as listings name it), size and
+    time (as they say it)."""
+    return hashlib.sha256(f"{rel}\0{size}\0{modified}".encode()).hexdigest()[:24]
+
+
+class Peeks:
+    def __init__(self, base: Path, root: Path, previews_dir: Path) -> None:
+        self.base = base  # the download folder, a real path (browse's)
+        self.root = root  # the same, as dl-ui names it (safefs')
+        self.folder = previews_dir / FILES
+        self._lengths: dict[str, float | None] = {}  # a video's (None: it doesn't say)
+        self._clips: dict[str, set[int]] = {}  # those cut
+        self._unpictured: set[str] = set()  # those found to have no picture
+        self._known = False  # (what's kept, found once)
+        self._work: dict[tuple[str, ...], asyncio.Task[Any]] = {}
+        self._pictures = asyncio.Semaphore(4)  # made at once (by FFmpeg)
+        self._cuts = asyncio.Semaphore(2)
+        self._pruner: asyncio.Task[None] | None = None
+
+    async def start(self) -> None:
+        self._pruner = asyncio.create_task(self._prune_daily())
+
+    async def stop(self) -> None:
+        for task in [self._pruner, *self._work.values()]:
+            if task:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+
+    async def known(self) -> None:
+        """What's kept found (once, in a thread), before ``about`` is asked."""
+        if not self._known:
+            await asyncio.to_thread(self._know)
+
+    def about(self, rel: str, entry: dict[str, Any]) -> dict[str, Any]:
+        """What a listing says of a file's (``entry``, at ``rel``) picture and clips: ``thumb``,
+        a picture's or a video's (a name that changes with the file), unless it was found to
+        have none; and a video's ``preview`` (the same), the ``clips`` cut so far, and its
+        ``duration`` once it's known."""
+        if entry.get("kind") not in SHOWN:
+            return {}
+        key = key_of(rel, entry["size"], entry["modified"])
+        about: dict[str, Any] = {"thumb": None if key in self._unpictured else key}
+        if entry["kind"] == "video":
+            about |= {
+                "preview": key,
+                "clips": sorted(self._clips.get(key, ())),
+                "duration": self._lengths.get(key),
+            }
+        return about
+
+    async def picture(self, rel: str) -> Path | None:
+        """A small picture of the file at ``rel`` (in the download folder, as the page names
+        it): a picture's, or a frame of a video's, made first if need be. None if there's none
+        (no such file, nor one of those)."""
+        if not (found := await asyncio.to_thread(self._file, rel)):
+            return None
+        real, key, kind = found
+        path = self.folder / f"{key}.webp"
+        if await asyncio.to_thread(safefs.exists, path, self.root):
+            return path
+        if key in self._unpictured:
+            return None
+        return await self._once(("picture", key), lambda: self._picture(real, key, kind, path))
+
+    async def clip(self, rel: str, n: int) -> Path | None:
+        """Clip ``n`` of the video at ``rel`` (as a job's are: from across it, a short one's
+        alone), cut first if need be. None if there's none."""
+        if not (found := await asyncio.to_thread(self._file, rel)) or found[2] != "video":
+            return None
+        real, key, _ = found
+        path = self.folder / f"{key}-{n}.mp4"
+        if await asyncio.to_thread(safefs.exists, path, self.root):
+            return path
+        return await self._once(("clip", key, str(n)), lambda: self._cut(real, key, n, path))
+
+    def _file(self, rel: str) -> tuple[Path, str, str] | None:
+        """The file at ``rel``: where it really is, its name here, and its kind (a picture or a
+        video); None if there's no such file, or it's neither."""
+        rel = "/".join(PurePosixPath(rel).parts)
+        if browse.kind(rel) not in SHOWN or not (real := browse.resolve(self.base, rel)):
+            return None
+        try:
+            info = os.stat(real)
+        except OSError:
+            return None
+        if not stat.S_ISREG(info.st_mode):
+            return None
+        return real, key_of(rel, info.st_size, browse.stamp(info)), browse.kind(rel) or ""
+
+    async def _once(
+        self, what: tuple[str, ...], make: Callable[[], Awaitable[Path | None]]
+    ) -> Path | None:
+        """One made at a time, however often it's asked for: on, if the asking goes away."""
+        if not (task := self._work.get(what)):
+            task = self._work[what] = asyncio.create_task(make())
+            task.add_done_callback(lambda _: self._work.pop(what, None))
+        return await asyncio.shield(task)
+
+    async def _picture(self, real: Path, key: str, kind: str, path: Path) -> Path | None:
+        async with self._pictures:
+            duration = await self._length(real, key) if kind == "video" else None
+            try:
+                made = await thumbs.from_file(real, path, duration, self.root)
+            except OSError as exc:  # (the disk, say: maybe next time)
+                log.warning("no picture of %s for now: %s", real.name, exc)
+                return None
+        if made:
+            return path
+        self._unpictured.add(key)
+        with contextlib.suppress(OSError):
+            safefs.create(self.folder / f"{key}.none", self.root)
+        return None
+
+    async def _length(self, real: Path, key: str) -> float | None:
+        """A video's length, found once (kept beside its pictures)."""
+        if key in self._lengths:
+            return self._lengths[key]
+        try:
+            seconds = await previews.length(f"file:{real}", self.root)
+        except OSError as exc:  # (not one FFmpeg reads)
+            log.warning("couldn't tell how long %s is: %s", real.name, exc)
+            seconds = None
+        self._lengths[key] = seconds
+        with contextlib.suppress(OSError):
+            thumbs.makedirs(self.folder, self.root)
+            said = "" if seconds is None else str(seconds)
+            safefs.write(self.folder / f"{key}.len", self.root, said)
+        return seconds
+
+    async def _cut(self, real: Path, key: str, n: int, path: Path) -> Path | None:
+        async with self._cuts:
+            at = previews.starts(await self._length(real, key) or 0.0)
+            if n >= len(at):
+                return None
+            try:
+                thumbs.makedirs(self.folder, self.root)
+                cut = await previews.cut(f"file:{real}", at[n], path, self.root)
+            except OSError as exc:
+                log.warning("couldn't cut clip %d of %s: %s", n + 1, real.name, exc)
+                return None
+        if not cut:
+            return None
+        self._clips.setdefault(key, set()).add(n)
+        return path
+
+    def _know(self) -> None:
+        """What's kept, found once: the lengths, clips and pictures not to be made."""
+        if self._known:
+            return
+        self._known = True
+        try:
+            names = safefs.names(self.folder, self.root)
+        except OSError:  # (none kept yet)
+            return
+        for name in names:
+            stem, _, ext = name.partition(".")
+            if ext == "len":
+                said = safefs.read(self.folder / name, self.root) or b""
+                with contextlib.suppress(ValueError):
+                    self._lengths[stem] = float(said) if said else None
+            elif ext == "none":
+                self._unpictured.add(stem)
+            elif ext == "mp4" and "-" in stem:
+                key, _, n = stem.rpartition("-")
+                if n.isdigit():
+                    self._clips.setdefault(key, set()).add(int(n))
+
+    async def _prune_daily(self) -> None:
+        while True:
+            try:
+                await asyncio.to_thread(self.prune)
+            except Exception:  # (a bug: logged, and tried again tomorrow)
+                log.exception("couldn't delete old pictures and clips of downloaded files")
+            await asyncio.sleep(PRUNE_INTERVAL)
+
+    def prune(self) -> None:
+        """Delete the pictures and clips made more than PRUNE days ago (never through a link)."""
+        old = time.time() - PRUNE
+        gone = False
+        with contextlib.suppress(OSError), safefs.folder(self.folder, self.root) as kept:
+            fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY, dir_fd=kept)
+            try:
+                with os.scandir(fd) as listed:
+                    for entry in listed:
+                        with contextlib.suppress(OSError):
+                            if entry.stat(follow_symlinks=False).st_mtime < old:
+                                os.unlink(entry.name, dir_fd=fd)
+                                gone = True
+            finally:
+                os.close(fd)
+        if gone:  # (found again as it's next asked of)
+            self._lengths.clear()
+            self._clips.clear()
+            self._unpictured.clear()
+            self._known = False

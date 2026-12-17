@@ -25,7 +25,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from dlui import mega, previews, safefs, sandbox
+from dlui import mega, peeks, previews, safefs, sandbox
 from dlui.agents import user_agent
 from dlui.config import Settings
 from dlui.downloaders import AUTO, Downloader, Item, JobState, Media, Outcome, Registry, RunContext
@@ -1851,6 +1851,7 @@ class JobManager:
         # (never through a link: a tool could make .dl-ui one, to the user's files, say)
         with contextlib.suppress(OSError):  # none kept yet, or no download folder
             found |= safefs.names(self.settings.previews_dir, self.settings.download_dir)
+        found.discard(peeks.FILES)  # (no job's: the Downloads window's, by path)
         for job_id in found - known:
             await self._forget(job_id)
 
