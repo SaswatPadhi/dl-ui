@@ -3,7 +3,6 @@
 import { dismissAll } from "./ask.js";
 import "./auto.js";
 import "./back.js";
-import "./explorer.js";
 import "./form.js";
 import "./limits.js";
 import "./prefetch.js";

@@ -136,6 +136,7 @@ async function show(n) {
   const ask = ++asked;
   stop();
   $("#viewer-name").textContent = it.partial ? `${it.name} · downloading` : it.name; // (as far as it's there)
+  bin.hidden = !changed;
   place();
   stage.innerHTML = '<span class="spinner-border" role="status" aria-label="Loading"></span>';
   tab.hidden = true; // (until it's known to be one the browser shows)

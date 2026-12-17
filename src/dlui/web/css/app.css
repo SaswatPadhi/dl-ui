@@ -271,32 +271,22 @@ a.job-open:hover .title { text-decoration: underline; text-decoration-color: var
 .files-tagline .badge { font-size: .7rem; }
 .files-tagline .proxy { border: 1px solid var(--proxy); }
 .files-cut { flex: 1 0 100%; margin-top: .15rem; font-size: .78rem; color: var(--bs-warning-text-emphasis); }
-/* The download folder: the way up wraps as it must; a row each, its name as long as it is, what it is
-   and when it changed under it */
-.explorer-path { font-size: .875rem; row-gap: .15rem; }
-.explorer-path .btn-link { padding: 0; border: 0; font-size: inherit; vertical-align: baseline; text-decoration: none; }
-.explorer-path .btn-link:hover { text-decoration: underline; }
-.explorer-path .active { overflow-wrap: anywhere; }
-.explorer-refresh { color: var(--bs-secondary-color); }
-.explorer-bin { position: relative; }
-.explorer-bin.active { color: var(--bs-link-color); }
-.explorer-bin-count { position: absolute; top: 0; right: -.1rem; min-width: 1rem; padding: 0 .2rem; border-radius: .5rem;
-  font-size: .6rem; line-height: 1rem; color: #fff; background: var(--bs-secondary); }
-.explorer-bin-count:empty { display: none; }
-/* A row: what's tapped to open it, then its buttons (to the trash; in it, put back or delete for good) */
-.explorer-row { display: flex; align-items: stretch; padding: 0; }
-.explorer-open { display: flex; flex: 1 1 auto; align-items: center; gap: .75rem; min-width: 0; padding: .4rem 0 .4rem var(--bs-list-group-item-padding-x);
-  border: 0; color: inherit; background: none; text-align: start; }
-.explorer-open > .bi:first-child { flex-shrink: 0; font-size: 1.25rem; color: var(--bs-secondary-color); }
-.explorer-open > .explorer-folder:first-child { color: #e0a526; }
-.explorer-open > .bi-chevron-right { margin-left: auto; flex-shrink: 0; color: var(--bs-secondary-color); }
-.explorer-act { flex-shrink: 0; padding-inline: .7rem; border: 0; border-radius: 0; color: var(--bs-secondary-color); }
-.explorer-act:hover, .explorer-act:focus-visible { color: var(--bs-link-color); }
-.explorer-act-delete:hover, .explorer-act-delete:focus-visible { color: var(--bs-danger-text-emphasis); }
-.explorer-text { display: flex; flex-direction: column; min-width: 0; }
-.explorer-name { overflow-wrap: anywhere; }
-.explorer-about { font-size: .75rem; color: var(--bs-secondary-color); }
-.explorer-foot:has(#explorer-sum:empty):has(#explorer-empty.d-none) { display: none; }
+/* The title, the way to the folder shown (files.js): its first, the root's icon (centered on the
+   line) or a job's title, then each folder on the way. The first folder (a host's) and the one
+   shown are cut short where they must be, the host's first; those between are "..", merged into
+   one "…" (a menu of them) while they don't all fit. */
+.crumbs { display: flex; flex: 1 1 0; align-items: center; gap: .35rem; min-width: 0; white-space: nowrap; }
+.crumbs > * { flex-shrink: 0; }
+.crumbs button { padding: 0; border: 0; background: none; font: inherit; color: var(--bs-link-color); }
+.crumbs button:hover { text-decoration: underline; }
+.crumbs .root { display: inline-flex; align-items: center; color: var(--bs-body-color); }
+.crumbs .root-now { display: inline-flex; align-items: center; gap: .45rem; }
+.crumbs .root .bi, .crumbs .root-now .bi { display: block; font-size: 1.15rem; line-height: 1; }
+.crumbs .sep { color: var(--bs-secondary-color); }
+.crumbs .up { letter-spacing: .06em; }
+.crumbs .host { flex-shrink: 100; min-width: 3rem; overflow: hidden; text-overflow: ellipsis; }
+.crumbs .here { max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
+.crumbs .here:first-child { max-width: 100%; } /* (a job's title, alone) */
 /* A toast's button (Undo): as its text */
 .toast-action { flex-shrink: 0; align-self: center; padding-inline: .5rem; font-weight: 600; color: inherit; border: 0; text-decoration: underline; }
 /* A downloaded file plays when it's tapped (or reached with keys, and Enter or Space pressed) */
@@ -353,20 +343,24 @@ dialog.viewer::backdrop { background: #000; }
 @media (max-width: 359.98px) { /* the narrowest phones: the filter on a row of its own, each row filled, smaller labels */
   .files-filter { flex-basis: 100%; } .files-filter ~ .btn-group { flex-grow: 1; } #files-sort .btn { font-size: .75rem; line-height: 1.75; } }
 .file-row { padding: .4rem .75rem; }
-/* A folder's heading (files.js): above its files, staying in view while they scroll (in its
-   folder's box); in the grid, across it. Tapped, its files fold away (its chevron turned). */
-.folder-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: .5rem; min-width: 0;
-  padding: .3rem .75rem .3rem .25rem; font-weight: 500; cursor: pointer;
-  background: var(--bs-tertiary-bg); border-bottom: var(--bs-border-width) solid var(--bs-border-color); }
-.folder-head .fold { padding: 0 .25rem; color: var(--bs-secondary-color); border: 0; }
-.folder-head .fold i { display: inline-block; transition: transform .15s; }
-.folder-head .fold[aria-expanded="false"] i { transform: rotate(-90deg); }
-.folder-head .form-check-input { flex-shrink: 0; margin: 0; }
-.folder-head .folder-name { flex: 1 1 auto; min-width: 0; }
-.folder-head .folder-meta { font-size: .75rem; font-weight: 400; }
-.files-grid .folder-head { margin: 0 -.75rem .5rem; }
-.files-grid .files-folder + .files-folder { margin-top: .75rem; }
-.files-folder.folded > .files-block { display: none; }
+/* A folder among the files: its icon (in the grid, as its picture), what's in it under its name, and
+   a chevron (a list's) where it's opened; "..", the folder above, by name, with no box */
+.folder-row .folder-icon { margin-right: .4rem; color: #e0a526; }
+.folder-row .chev { align-self: center; flex-shrink: 0; color: var(--bs-secondary-color); }
+.up-row, .file-tile.up-tile, .file-tile.folder-tile { cursor: pointer; }
+.up-row .up-icon { flex-shrink: 0; width: 1em; text-align: center; color: var(--bs-secondary-color); }
+.up-tile .pic, .folder-tile .pic { font-size: 2.75rem; }
+.folder-tile .pic { color: #e0a526; }
+/* The download folder's, nothing chosen: tapped, things open; their boxes show where the mouse rests
+   (or the focus is), or, on a touch screen, once a long press chooses one (none of the browser's own
+   menus or text selection then) */
+@media (hover: hover) {
+  .files-viewing #files-list [data-idx]:not(:hover):not(:focus-within) > .form-check-input { visibility: hidden; }
+}
+@media (hover: none) { .files-viewing #files-list .form-check-input { display: none; } }
+#files-modal[data-window="downloads"] #files-list [data-idx] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+/* A search's find: the folder it's in, before what's said of it */
+.meta .where { color: var(--bs-body-color); }
 /* Thousands of files: in blocks of 240 shown (files.js), each of which the browser skips while it's
    out of view (lays out and paints none of it, nor watches its files as the list scrolls: for
    thousands of files, that took a phone's every frame), as high as its rows (--rows, of --file-h: a
@@ -387,8 +381,9 @@ dialog.viewer::backdrop { background: #000; }
 .file-row .now { padding: 0 .35rem; color: var(--bs-warning-text-emphasis); }
 .file-row .now.bin, .file-tile .now.bin { color: var(--bs-secondary-color); }
 .file-row .now.bin:hover, .file-tile .now.bin:hover, .now.bin:focus-visible { color: var(--bs-danger-text-emphasis); }
-.file-row.trashed, .file-tile.trashed { opacity: .6; } /* not here: in the trash, to be put back */
-.file-row.trashed:has(input:checked), .file-tile.trashed:has(input:checked) { opacity: 1; }
+/* not here: in the trash, to be put back; or deleted, to be downloaded again */
+.file-row:is(.trashed, .deleted), .file-tile:is(.trashed, .deleted) { opacity: .6; }
+.file-row:is(.trashed, .deleted):has(input:checked), .file-tile:is(.trashed, .deleted):has(input:checked) { opacity: 1; }
 /* How far a file being downloaded is: a ring in the place of its ⚡ and as big as it (a small
    button), sliding on between updates as bars do; Bootstrap's spinner, as big, while that isn't known. */
 .ring { display: inline-block; font-size: .875rem; line-height: 1.5; border: var(--bs-border-width) solid transparent; }

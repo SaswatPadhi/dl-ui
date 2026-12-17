@@ -58,7 +58,7 @@
       <button class="btn btn-sm btn-outline-secondary position-relative" type="button" id="hidden-btn" aria-pressed="false"
         title="Show hidden downloads" aria-label="Show hidden downloads"><i class="bi bi-eye-slash"></i><span
         id="hidden-count" class="badge rounded-pill text-bg-secondary d-none"></span></button>
-      <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#explorer-modal" title="Downloads" aria-label="Downloads"><i class="bi bi-folder2-open"></i></button>
+      <button class="btn btn-sm btn-outline-secondary" type="button" id="open-downloads" title="Downloads" aria-label="Downloads"><i class="bi bi-folder2-open"></i></button>
       <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#settings-modal" title="Settings" aria-label="Settings"><i class="bi bi-gear"></i></button>
     </div>
   </nav>
@@ -193,36 +193,39 @@
     </div>
   </div>
 
-  <!-- Choosing which files of a job to download -->
+  <!-- Files, a folder at a time: a job's, choosing which to download; the download folder's, choosing
+       what to delete; and the trash's (files.js). What's a window's alone says which (data-mode) -->
   <div class="modal fade" id="files-modal" tabindex="-1" aria-labelledby="files-title" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-fullscreen-md-down modal-dialog-scrollable">
       <div class="modal-content">
+        <!-- Its title is the way to the folder shown (files.js); a job's has its buttons before it, and
+             its tag line under it; the trash's says how long it keeps things -->
         <div class="modal-header py-2 flex-wrap">
-          <button type="button" class="btn-close" id="files-refresh" title="Refresh now"
+          <button type="button" class="btn-close" id="files-refresh" data-mode="job" title="Refresh now"
             aria-label="Refresh now"><svg viewBox="0 0 16 16" aria-hidden="true"><path
             d="M2.2 5.3A6.4 6.4 0 0 1 13.8 5.3M13.8 10.7A6.4 6.4 0 0 1 2.2 10.7"/><path
             d="M15.79 4.37 15.03 7.92 11.81 6.23zM.21 11.63 .97 8.08 4.19 9.77z"/></svg><span
             class="spinner-border spinner-border-sm" aria-hidden="true"></span></button>
           <!-- How often its files are listed again, by themselves, for new ones: a menu (never, at first),
                under when they last were; blue while they are -->
-          <div class="dropdown">
+          <div class="dropdown" data-mode="job">
             <button type="button" class="btn-close" id="files-auto" data-bs-toggle="dropdown" aria-expanded="false"
               data-bs-popper-config='{"strategy": "fixed"}' aria-label="Refresh"><svg viewBox="0 0 16 16"
               aria-hidden="true"><circle cx="8" cy="8" r="6.4"/><path d="M8 4.4V8l2.5 1.6"/></svg></button>
             <ul class="dropdown-menu" id="files-auto-menu"></ul>
           </div>
-          <h2 class="modal-title h6 min-w-0" id="files-title"><button type="button" class="copy-link job-copy"
-            title="Copy the link" aria-label="Copy the link"><i class="bi bi-copy small" aria-hidden="true"></i></button><span
-            class="text-truncate min-w-0">Files</span></h2>
+          <h2 class="modal-title h6 min-w-0" id="files-title"><button type="button" class="copy-link job-copy" id="files-copy"
+            data-mode="job" title="Copy the link" aria-label="Copy the link"><i class="bi bi-copy small" aria-hidden="true"></i></button><span
+            class="crumbs" id="files-path"></span></h2>
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
           <!-- A tag line: with which tool, from which site, on which profile -->
-          <div class="files-tagline" id="files-via"></div>
+          <div class="files-tagline" id="files-via" data-mode="job trash"></div>
           <!-- Where its listing's limits stopped it (an open directory's): more files are there -->
           <div class="files-cut d-none" id="files-cut"></div>
         </div>
         <div class="d-flex flex-wrap gap-2 align-items-center px-3 py-2 border-bottom">
           <input id="files-filter" class="form-control form-control-sm files-filter" type="search"
-            placeholder="Filter by name" aria-label="Filter files by name">
+            placeholder="Search" aria-label="Search names here and in every folder below">
           <div class="btn-group btn-group-sm" role="group" aria-label="Select">
             <button type="button" class="btn btn-outline-secondary" data-select="all" title="Select all"
               aria-label="Select all"><i class="bi bi-check2-square"></i></button>
@@ -248,9 +251,6 @@
               </ul>
             </div>
           </div>
-          <!-- Every folder collapsed, or, once all are, expanded again: there only with folders -->
-          <button type="button" class="btn btn-sm btn-outline-secondary d-none" id="files-fold-all"
-            title="Collapse all folders" aria-label="Collapse all folders"><i class="bi bi-arrows-collapse"></i></button>
           <!-- The order: the chosen key, pressed again, turns it round; a row of its own but on a desktop -->
           <div id="files-sort" class="btn-group btn-group-sm" role="group" aria-label="Order">
             <button type="button" class="btn btn-outline-secondary" data-sort="listed">Listed <i class="bi"></i></button>
@@ -270,7 +270,7 @@
           <!-- What's shown: a button that says so opens an eye for each kind of file (for every job's files),
                in pairs, each with how many files are of its kind; the menu stays open as they're toggled.
                Before it, joined to it, a button that shows them all again (greyed out while they are) -->
-          <div class="btn-group dropup me-auto">
+          <div class="btn-group dropup me-auto" data-mode="job">
             <button id="files-show-all" type="button" class="btn btn-sm btn-outline-secondary"
               title="Reset: show all" aria-label="Reset: show all"><i class="bi bi-eye-fill"></i></button>
             <button id="files-shown" type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle"
@@ -286,44 +286,14 @@
               <li><button id="files-show-nopreview" type="button" class="dropdown-item files-eye"><i class="bi"></i> No Preview <span id="files-nopreview-count"></span></button></li>
             </ul>
           </div>
-          <button id="files-save" type="button" class="btn btn-sm btn-primary">Save</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- The download folder, looked through: a folder at a time, the way back up above it; a file tapped is
-       shown in the viewer, as the file picker's are -->
-  <div class="modal fade" id="explorer-modal" tabindex="-1" aria-labelledby="explorer-title" aria-hidden="true">
-    <div class="modal-dialog modal-lg modal-fullscreen-md-down modal-dialog-scrollable">
-      <div class="modal-content">
-        <div class="modal-header py-2">
-          <h2 class="modal-title h6" id="explorer-title"><i class="bi bi-folder2-open"></i> Downloads</h2>
-          <button type="button" class="btn btn-sm btn-link explorer-refresh ms-auto" id="explorer-refresh" title="Refresh"
-            aria-label="Refresh"><i class="bi bi-arrow-clockwise"></i></button>
-          <button type="button" class="btn btn-sm btn-link explorer-refresh explorer-bin" id="explorer-trash" title="Trash"
-            aria-label="Trash"><i class="bi bi-trash3"></i><span class="explorer-bin-count"></span></button>
-          <button type="button" class="btn-close ms-1" data-bs-dismiss="modal" aria-label="Close"></button>
-        </div>
-        <div class="px-3 pt-2 border-bottom">
-          <nav aria-label="Folder"><ol class="breadcrumb explorer-path mb-0" id="explorer-path"></ol></nav>
-          <div class="d-flex flex-wrap gap-2 align-items-center py-2">
-            <input id="explorer-filter" class="form-control form-control-sm files-filter" type="search"
-              placeholder="Filter by name" aria-label="Filter by name">
-            <div id="explorer-sort" class="btn-group btn-group-sm" role="group" aria-label="Order">
-              <button type="button" class="btn btn-outline-secondary" data-sort="name">Name <i class="bi"></i></button>
-              <button type="button" class="btn btn-outline-secondary" data-sort="size">Size <i class="bi"></i></button>
-              <button type="button" class="btn btn-outline-secondary" data-sort="modified">Date <i class="bi"></i></button>
-            </div>
-          </div>
-        </div>
-        <div class="modal-body p-0">
-          <div id="explorer-list" class="list-group list-group-flush"></div>
-          <div id="explorer-none" class="p-3 small text-body-secondary d-none"></div>
-        </div>
-        <div class="modal-footer py-1 small text-body-secondary justify-content-start explorer-foot">
-          <span id="explorer-sum"></span>
-          <button type="button" class="btn btn-sm btn-outline-danger ms-auto d-none" id="explorer-empty">Empty trash</button>
+          <button id="files-save" type="button" class="btn btn-sm btn-primary" data-mode="job">Save</button>
+          <!-- The download folder's: its trash (a recycling sign, not a bin, as Delete is no button to
+               it), and Delete, what's chosen to the trash; the trash's: Restore and Purge -->
+          <button id="files-trash" type="button" class="btn btn-sm btn-outline-secondary me-auto" data-mode="downloads trash"
+            aria-pressed="false"><i class="bi bi-recycle" aria-hidden="true"></i> Trash</button>
+          <button id="files-delete" type="button" class="btn btn-sm btn-danger" data-mode="downloads" disabled>Delete</button>
+          <button id="files-restore" type="button" class="btn btn-sm btn-outline-primary" data-mode="trash" disabled>Restore</button>
+          <button id="files-purge" type="button" class="btn btn-sm btn-danger" data-mode="trash" disabled>Purge</button>
         </div>
       </div>
     </div>
