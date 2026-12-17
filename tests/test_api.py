@@ -55,11 +55,11 @@ def rewind(db: sqlite3.Connection, version: int) -> None:
     (columns, tables, indexes) taken away where it's there, and its version; its data as it is.
     Then dl-ui migrates it again as it starts."""
     for script in reversed(MIGRATIONS[version:]):
+        for index in re.findall(r"CREATE INDEX (\w+)", script):
+            db.execute(f"DROP INDEX IF EXISTS {index}")
         for table, column in re.findall(r"ALTER TABLE (\w+) ADD COLUMN (\w+)", script):
             if column in {row[1] for row in db.execute(f"PRAGMA table_info({table})")}:
                 db.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
-        for index in re.findall(r"CREATE INDEX (\w+)", script):
-            db.execute(f"DROP INDEX IF EXISTS {index}")
         for table in reversed(re.findall(r"CREATE TABLE (\w+)", script)):
             db.execute(f"DROP TABLE IF EXISTS {table}")
     db.execute(f"PRAGMA user_version = {version}")
