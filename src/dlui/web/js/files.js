@@ -1234,6 +1234,7 @@ list.addEventListener("change", (ev) => {
   const idx = Number(ev.target.closest("[data-idx]").dataset.idx);
   if (ev.target.checked) chosen.add(idx);
   else chosen.delete(idx);
+  shown.delete(idx); // (ticked as the box is, not as drawn: drawn anew as the choice changes next)
   dirty = true;
   summarize();
   filter([idx]); // e.g. chosen, while chosen files are hidden
