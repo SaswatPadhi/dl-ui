@@ -24,6 +24,7 @@
 // A downloaded file, tapped, plays (viewer.js).
 
 import { ask } from "./ask.js";
+import { onBack, step, trim } from "./back.js";
 import { on, profile, proxyBadge, state, toolBadge, UNTITLED } from "./state.js";
 import { $, api, byName, bytes, copyLink, day, deletes, duration, esc, format, storage, toast } from "./util.js";
 import { closeViewer, openViewer } from "./viewer.js";
@@ -42,6 +43,9 @@ let one = false; // its listing is the one file it saved (curl's): nothing to ch
 let items = [];
 let chosen = new Set(); // idx of the files to download (downloaded ones included), or to delete
 let here = ""; // the folder shown ("": the top), as its files' names (a job's) or the server name it
+let going = null; // folder being fetched while navigating, so rapid back steps don't repeat
+const at = () => going ?? here;
+const folderDepth = (path) => (path ? path.split("/").length : 0);
 // Shown among the files: a job's folders (made of its files' names) and "..", numbered past them
 let extra = new Map();
 const EXTRA = 2 ** 30;
@@ -145,6 +149,7 @@ const noPreview = (it) => !it.preview || clipless.has(`${jobId ?? mode} ${it.pre
 /** The window as the one asked for: its title's way, its buttons, how it shows files. */
 function setMode(next) {
   mode = next;
+  going = null;
   modalEl.dataset.window = mode;
   loadPrefs();
   stopPolling();
@@ -322,24 +327,28 @@ export function openDownloads() {
 
 /** A folder of the download folder (the one shown, again, by default; a search's finds, while
  * there's one); one that's gone, the folder it was in. */
-async function listFolder(to = here) {
+async function listFolder(to = at()) {
   const ask = ++loads;
   const query = nameQuery();
+  if (to !== here) going = to;
   let answer;
   try {
     answer = await api(`/files?path=${encodeURIComponent(to)}${query ? `&search=${encodeURIComponent(query)}` : ""}`);
   } catch (e) {
     if (ask !== loads || mode !== "downloads") return;
     if (e.status === 404 && to) return listFolder(parentOf(to));
+    going = null;
     if (!failing) toast(e.message);
     failing = true;
     return;
   }
   if (ask !== loads || mode !== "downloads" || query !== nameQuery()) return;
   failing = false;
+  going = null;
   const moved = answer.path !== here;
   here = answer.path;
   storage.set("dlui.explorer.path", here);
+  trim(modalEl, folderDepth(here));
   if (moved) heading();
   take(answer.entries.map((e) => {
     const where = e.path || "";
@@ -383,8 +392,14 @@ function take(fresh, moved) {
 }
 
 /** Show a folder: the download folder's, or a job's (its files' names). */
-function go(to) {
+function go(to, fromBack = false) {
   if (mode === "trash") return;
+  const before = folderDepth(at());
+  const after = folderDepth(to);
+  if (!fromBack) {
+    if (after > before) step(modalEl);
+    else if (after < before) trim(modalEl, after);
+  }
   $("#files-filter").value = ""; // (a search is for the folder it was typed in)
   const lost = !modalEl.contains(document.activeElement) || !document.activeElement.isConnected;
   const done = mode === "downloads" ? listFolder(to) : Promise.resolve(((here = to), heading(job()), render(true)));
@@ -393,12 +408,16 @@ function go(to) {
 }
 
 /** The trash, or the download folder again (the folder it was at). */
-function openBin(open = mode !== "trash") {
+function openBin(open = mode !== "trash", fromBack = false) {
   setMode(open ? "trash" : "downloads");
   items = [];
   byIdx = new Map();
   chosen = new Set();
   if (!open) here = storage.get("dlui.explorer.path", "");
+  if (!fromBack) {
+    if (open) step(modalEl);
+    else trim(modalEl, folderDepth(here));
+  }
   render(true);
   heading();
   (open ? listBin() : listFolder()).finally(poll);
@@ -1922,6 +1941,7 @@ modalEl.addEventListener("hidden.bs.modal", () => {
   closeViewer(); // (signed out, say)
   stopClips();
   open = false;
+  going = null;
   stopPolling();
   clearTimeout(later);
   clearTimeout(searching);
@@ -1951,10 +1971,22 @@ document.addEventListener("keydown", (ev) => {
   if (!open || ev.defaultPrevented || (ev.target !== document.body && !modalEl.contains(ev.target))) return;
   if (ev.ctrlKey || ev.metaKey || ev.target.matches("input[type=search], input[type=text]")) return;
   if (!(ev.key === "Backspace" || (ev.altKey && ev.key === "ArrowUp"))) return;
-  if (mode !== "trash" && !here) return;
+  const cur = at();
+  if (mode !== "trash" && !cur) return;
   ev.preventDefault();
   if (mode === "trash") openBin(false);
-  else go(parentOf(here));
+  else go(parentOf(cur));
+});
+// Back gesture / button: step up a folder (or out of the trash), and close only at the top
+onBack(modalEl, () => {
+  if (mode === "trash") {
+    openBin(false, true);
+    return true;
+  }
+  const cur = at();
+  if (!cur) return false;
+  go(parentOf(cur), true);
+  return true;
 });
 // Something moved to the trash or out of it (here, or elsewhere): the trash's button says how much is
 // in it, and the trash shown is listed again
