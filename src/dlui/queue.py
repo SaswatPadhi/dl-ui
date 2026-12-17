@@ -49,6 +49,7 @@ from dlui.store import (
     Job,
     Store,
     arrived,
+    common_folder,
     new_job_id,
     now,
 )
@@ -1462,6 +1463,22 @@ class JobManager:
                 if dest := tool.destination(ctx, item):
                     found.setdefault(str(dest), [])
         return found
+
+    async def job_folder(self, job_id: str) -> str | None:
+        """The deepest folder in the downloads holding ``job_id``'s downloaded files ("" for the
+        top), or None if none are known yet."""
+        job = await self.get_job(job_id)
+        root = self.settings.download_dir
+        rels = [at for path in job.files if (at := downloads_path(path, root)) is not None]
+        tool = self.registry.get(job.tool) if job.tool in self.registry else None
+        if job.listing and job.listing["state"] == "ready":
+            done = await self.store.done_on_disk(job_id)
+            rels += [item.path for item in done if item.path]
+            missing = [item for item in done if not item.path]
+            if missing and tool and _finds_files(tool):
+                found = await self._located(job_id, tool, self._on_disk(job), missing)
+                rels += list(found.values())
+        return common_folder(rels)
 
     async def thumbnail(self, job_id: str, idx: int) -> Path:
         """A small picture of a listed file (see _picture), fetched or made once."""

@@ -103,13 +103,30 @@ class Job:
         data = asdict(self)
         data["proxy"] = data.pop("proxy_id")
         del data["fallback"]  # (dl-ui's own)
-        data["files"] = [_relative(p, download_dir) for p in self.files[:max_files]]
+        rels = [_relative(p, download_dir) for p in self.files]
+        data["files"] = rels[:max_files]
+        data["folder"] = common_folder(rels)
         return data
 
 
 def _relative(path: str, root: Path) -> str:
     rel = os.path.relpath(path, root)
     return path if rel.startswith("..") else rel
+
+
+def common_folder(paths: Iterable[str]) -> str | None:
+    """The deepest folder holding every relative path in ``paths`` ("" for the top), or None."""
+    dirs = [
+        os.path.dirname(p)
+        for p in paths
+        if p and not os.path.isabs(p) and p != ".." and not p.startswith("../")
+    ]
+    if not dirs:
+        return None
+    if "" in dirs:
+        return ""
+    common = os.path.commonpath(dirs)
+    return "" if common == "." else common
 
 
 def _encode(job: Job) -> dict[str, Any]:

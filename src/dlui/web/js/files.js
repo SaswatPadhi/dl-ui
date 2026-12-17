@@ -306,18 +306,26 @@ function poll() {
   }, nameQuery() && mode === "downloads" ? POLL_SEARCH : POLL);
 }
 
-/** Open the download folder, at the folder it was at last. */
-export function openDownloads() {
+/** Open the download folder, at ``to`` if given, else at the folder it was at last. */
+export function openDownloads(to) {
+  const target = typeof to === "string" ? to : null;
   if (mode !== "downloads" || !open) {
     setMode("downloads");
     jobId = null;
     one = false;
-    here = storage.get("dlui.explorer.path", "");
+    here = target ?? storage.get("dlui.explorer.path", "");
     for (const el of [$("#files-filter"), ...modalEl.querySelectorAll("[data-select]")]) el.disabled = false;
     items = [];
     byIdx = new Map();
     chosen = new Set();
     render();
+  } else if (target != null) {
+    here = target;
+    going = null;
+    items = [];
+    byIdx = new Map();
+    chosen = new Set();
+    render(true);
   }
   heading();
   open = true;
@@ -1953,7 +1961,7 @@ modalEl.addEventListener("shown.bs.modal", () => fitWay(undefined, true));
 addEventListener("resize", () => modalEl.classList.contains("show") && fitWay(undefined, true));
 
 // The download folder's Trash (pressed while it's shown), Delete, and the trash's Restore and Purge
-$("#open-downloads").addEventListener("click", openDownloads);
+$("#open-downloads").addEventListener("click", () => openDownloads());
 $("#files-trash").addEventListener("click", () => openBin());
 $("#files-delete").addEventListener("click", () => toTrash(items.filter((it) => chosen.has(it.idx))));
 $("#files-restore").addEventListener("click", restore);

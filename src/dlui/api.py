@@ -582,6 +582,15 @@ async def get_log(job_id: str, svc: Svc, tail: int = 500, whole: bool = False) -
     return PlainTextResponse(text + "\n", headers={"X-Log-Cut": "1"} if cut else None)
 
 
+@router.get("/jobs/{job_id}/folder")
+async def get_job_folder(job_id: str, svc: Svc) -> dict[str, str]:
+    """The download folder holding a job's downloaded files ("" for the top)."""
+    folder = await svc.manager.job_folder(job_id)
+    if folder is None:
+        raise HTTPException(404, "No downloaded files yet")
+    return {"path": folder}
+
+
 @router.get("/logs")
 async def get_logs(
     svc: Svc,

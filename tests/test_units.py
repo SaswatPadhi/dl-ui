@@ -3293,3 +3293,83 @@ def test_curls_clips_are_its_downloaded_files_alone():
     for good (its clips taken for none, they stayed none once it was back)."""
     video = Item("https://a.b/v.mp4", "v.mp4")
     assert not CURL.previews(video) and CURL.previews(replace(video, done=True))
+
+
+def test_common_folder_and_job_api_folder(tmp_path):
+    """A job's download folder is the deepest directory holding all of its files (including
+    those past the API's max_files slice), "" for files at the root, or None with none."""
+    from dlui.store import Job, common_folder
+
+    assert common_folder([]) is None
+    assert common_folder(["/outside/a.mp4", "../escape.mp4"]) is None
+    assert common_folder(["a.mp4"]) == ""
+    assert common_folder(["YouTube/v.mp4"]) == "YouTube"
+    assert common_folder(["mega/Pack/CD1/1.mp4", "mega/Pack/CD2/2.mp4"]) == "mega/Pack"
+    assert common_folder(["YouTube/a.mp4", "Vimeo/b.mp4"]) == ""
+
+    root = tmp_path / "downloads"
+    files = [str(root / f"mega/Pack/CD1/{i}.mp4") for i in range(25)]
+    files.append(str(root / "mega/Pack/CD2/26.mp4"))
+    job = Job(
+        id="j1",
+        url="https://mega.nz/folder/x",
+        requested_tool="mega",
+        tool="mega",
+        files=files,
+    )
+    api_view = job.to_api(root, max_files=20)
+    assert len(api_view["files"]) == 20
+    assert api_view["folder"] == "mega/Pack"
+
+    empty = Job(id="j2", url="https://example.com/a", requested_tool="curl", tool="curl")
+    assert empty.to_api(root)["folder"] is None
+
+
+async def test_job_folder_combines_files_and_located_items(tmp_path):
+    """job_folder unions job.files and done items' cached paths, returning None with none."""
+    from dlui.config import Settings
+    from dlui.db import Database
+    from dlui.downloaders import Registry
+    from dlui.events import EventBus
+    from dlui.queue import JobManager
+    from dlui.store import Job, Store
+
+    downloads = tmp_path / "downloads"
+    config = tmp_path / "config"
+    downloads.mkdir()
+    config.mkdir()
+    db = Database(config / "dlui.db")
+    await db.connect()
+    try:
+        store = Store(db)
+        mgr = JobManager(
+            Settings(download_dir=downloads, config_dir=config),
+            store,
+            Registry([]),
+            EventBus(),
+        )
+        empty = Job(id="j0", url="https://example.com/a", requested_tool="curl", tool="curl")
+        await store.add_job(empty)
+        assert await mgr.job_folder("j0") is None
+
+        job = Job(
+            id="j1",
+            url="https://mega.nz/folder/x",
+            requested_tool="mega",
+            tool="mega",
+            files=[str(downloads / "mega/Pack/CD1/1.mp4")],
+            listing={"state": "ready", "total": 2, "selected": 2, "done": 2},
+        )
+        await store.add_job(job)
+        await store.save_items(
+            "j1",
+            [
+                Item("k1", "CD1/1.mp4", done=True),
+                Item("k2", "CD2/2.mp4", done=True),
+            ],
+        )
+        await store.found_at("j1", {0: "mega/Pack/CD1/1.mp4", 1: "mega/Pack/CD2/2.mp4"})
+        assert await mgr.job_folder("j1") == "mega/Pack"
+    finally:
+        await db.close()
+

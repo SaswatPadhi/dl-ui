@@ -7,7 +7,7 @@
 // eyes shut, as it's open.
 
 import { ask } from "./ask.js";
-import { openFiles } from "./files.js";
+import { openDownloads, openFiles } from "./files.js";
 import { openLog } from "./log.js";
 import { ACTIVE, emit, on, profile, proxyBadge, sortedJobs, state, toolBadge, UNTITLED } from "./state.js";
 import { $, api, bytes, clock, copyLink, esc, eta, format, parseSpeed, speed, storage, toast } from "./util.js";
@@ -195,7 +195,11 @@ function exit(job) {
 
 function actions(job) {
   const id = esc(job.id);
-  const log = group(button("log", "bi-journal-text", "Log", id)); // last on every card
+  const hasFiles = job.folder != null || (job.listing?.done || 0) > 0;
+  const folderTitle = job.folder != null ? `Open folder: ${job.folder || "Downloads"}`
+    : hasFiles ? "Open folder" : "No downloaded files yet";
+  const folder = group(`<button type="button" class="btn btn-outline-secondary" data-action="folder" data-id="${id}"
+    title="${esc(folderTitle)}" aria-label="${esc(folderTitle)}"${hasFiles ? "" : " disabled"}><i class="bi bi-folder2-open"></i></button>`); // last on every card
   // Its eye: open, it hides the job from the queue; shut (a hidden job, shown as the eye above is open),
   // it shows it again.
   const eye = job.hidden ? button("hide", "bi-eye-slash", "Hidden: show it in the queue again", id)
@@ -204,13 +208,13 @@ function actions(job) {
     const pause = button("pause", "bi-pause-fill", "Pause (choose files, resume later)", id);
     const now = job.retry_at ? button("next", "bi-arrow-clockwise", "Retry now", id)
       : inLine.get(job.id)?.[0] > 1 ? button("next", "bi-chevron-double-up", "Start next", id) : "";
-    return group(now, pause, eye) + log;
+    return group(now, pause, eye) + folder;
   }
   if (job.status === "paused") {
-    return group(button("resume", "bi-play-fill", "Resume", id, "btn-outline-success"), eye) + log;
+    return group(button("resume", "bi-play-fill", "Resume", id, "btn-outline-success"), eye) + folder;
   }
   // Done, nothing to retry: but files that failed, or that the site didn't have, which a retry tries again.
-  if (job.status === "completed" && !unavailable(job) && !failedFiles(job)) return `${group(eye)}${log}`;
+  if (job.status === "completed" && !unavailable(job) && !failedFiles(job)) return `${group(eye)}${folder}`;
   const again = [failedFiles(job) && "the files that failed", unavailable(job) && "the unavailable files"].filter(Boolean).join(" and ");
   const toolItems = [{ id: "auto", name: "Auto" }, ...state.tools]
     .map((t) => `<li><button class="dropdown-item" type="button" data-action="retry" data-id="${id}" data-tool="${esc(t.id)}">
@@ -230,7 +234,7 @@ function actions(job) {
         <li><h6 class="dropdown-header">Retry via</h6></li>${proxyItems}
       </ul>
     </div>
-    ${group(eye)}${log}`;
+    ${group(eye)}${folder}`;
 }
 
 /** A card gone from the queue. */
@@ -339,10 +343,12 @@ function render(job) {
   const copy = `<button type="button" class="copy-link job-copy" data-action="copy" data-id="${job.id}"
     title="Copy the link" aria-label="Copy the link"><i class="bi bi-copy small"></i></button>`;
   put(el.querySelector(".head"), `<span class="job-name">${copy}${opens}${added}</span>`);
-  // Above it: its profile (Direct's too: red, your own address), when it was added, and its tool
+  // Above it: its profile (Direct's too: red, your own address), when it was added, its tool, and its log
   const via = proxyBadge(profile(job.proxy));
+  const log = `<button type="button" class="btn btn-outline-secondary job-log" data-action="log" data-id="${esc(job.id)}"
+    title="Log" aria-label="Log"><i class="bi bi-journal-text"></i></button>`;
   put(el.querySelector(".top"), `${via}<span class="added">Added: ${esc(addedAt(job.added_at || job.created_at))}</span>
-    ${toolBadge(job.tool)}`);
+    ${toolBadge(job.tool)}${log}`);
   const own = parseSpeed(job.options?.rate_limit); // its own speed limit
   const limit = own ? `<span class="badge rounded-pill site" title="This download's speed limit">
     <i class="bi bi-speedometer2"></i> ${speed(own)}</span>` : "";
@@ -546,7 +552,10 @@ list.addEventListener("click", async (ev) => {
     } else if (action === "remove") {
       if (await mayRemove([state.jobs.get(id)])) await api(`/jobs/${id}`, { method: "DELETE" });
     }
-    else if (action === "log") openLog(id);
+    else if (action === "folder") {
+      const { path } = await api(`/jobs/${id}/folder`);
+      openDownloads(path);
+    } else if (action === "log") openLog(id);
   } catch (e) {
     toast(e.message);
   }
