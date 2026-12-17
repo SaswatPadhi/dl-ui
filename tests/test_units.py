@@ -3372,4 +3372,3 @@ async def test_job_folder_combines_files_and_located_items(tmp_path):
         assert await mgr.job_folder("j1") == "mega/Pack"
     finally:
         await db.close()
-
