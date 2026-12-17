@@ -211,6 +211,7 @@
 .job .chips { grid-area: 1 / 2; display: flex; flex-wrap: wrap; gap: .25rem; }
 .job .progress { grid-area: 1 / 3; }
 .job .actions { grid-area: 1 / 4; display: flex; gap: .25rem; }
+.job .actions [data-action="folder"]:disabled { --bs-btn-disabled-opacity: .38; }
 .job .stats { grid-area: 2 / 2 / 3 / -1; font-variant-numeric: tabular-nums; } /* digits as wide as each other: no wobble */
 /* Yellow text: a darker gold on a light background, where Bootstrap's yellow is hard to read
    (the owner's pick); its own yellow on a dark one. Icons, bars and buttons keep the bright one. */
