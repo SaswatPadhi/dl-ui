@@ -16,6 +16,7 @@ import collections
 import contextlib
 import logging
 import os
+import re
 import stat
 import time
 from collections.abc import Iterator
@@ -177,9 +178,74 @@ def resolve(base: Path, rel: str) -> Path | None:
         return found and found[1]
 
 
+# In-progress and temporary files written by the tools while downloading or paused:
+#   - .part, .part-Frag<N>, .part-Frag<N>.part (yt-dlp, gallery-dl, opendir)
+#   - .ytdl (yt-dlp fragment resume state)
+#   - " [<id>].f<fmt>.<ext>" and " [<id>].temp.<ext>" (yt-dlp unmerged streams / FFmpeg remux)
+#   - .partial.<YYYYMMDD-HHMMSS> (curl -J retry backup)
+_PARTIAL = re.compile(
+    r"(?:\.part(?:-Frag\d+(?:\.part)?)?|\.ytdl|\.partial\.\d{8}-\d{6}"
+    r"| \[[^\]]+\]\.(?:f[\w+=-]+|temp)\.[A-Za-z0-9]+)$",
+    re.I,
+)
+_HIDDEN_PARTIAL = (".dl-ui-held-", ".megatmp.")
+
+
+def is_partial(name: str) -> bool:
+    """Whether ``name`` is an in-progress or temporary file left by a download tool."""
+    return bool(_PARTIAL.search(name))
+
+
+def _partial_only(base: Path, path: Path) -> bool:
+    """Whether ``path`` (a real folder in ``base``) holds only partial/temp files (or folders
+    that themselves hold only partial/temp files) and no completed files. A truly empty folder
+    returns False so user-created or emptied folders remain visible."""
+    saw_partial = False
+    stack = [path]
+    while stack:
+        cur = stack.pop()
+        try:
+            fd = safefs.opened(cur, base, _LISTED)
+        except (OSError, ValueError):
+            return False
+        has_any = False
+        try:
+            with os.scandir(fd) as listed:
+                for entry in listed:
+                    name = entry.name
+                    if not _named(name):
+                        continue
+                    if name.startswith("."):
+                        if name.startswith(_HIDDEN_PARTIAL):
+                            saw_partial = has_any = True
+                        continue
+                    try:
+                        info = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if stat.S_ISDIR(info.st_mode):
+                        has_any = True
+                        stack.append(cur / name)
+                    elif stat.S_ISREG(info.st_mode):
+                        has_any = True
+                        if is_partial(name):
+                            saw_partial = True
+                        else:
+                            return False
+                    elif stat.S_ISLNK(info.st_mode):
+                        return False
+        except OSError:
+            return False
+        finally:
+            os.close(fd)
+        if not has_any and cur != path:
+            return False
+    return saw_partial
+
+
 def folder(base: Path, rel: str) -> list[dict[str, Any]] | None:
-    """What the folder at ``rel`` in ``base`` (a real path) holds, but what's hidden: its
-    folders, then its files, by name; None if there's no such folder."""
+    """What the folder at ``rel`` in ``base`` (a real path) holds, but what's hidden or partial:
+    its folders, then its files, by name; None if there's no such folder."""
     with _opened(base, rel, os.O_RDONLY | os.O_DIRECTORY | os.O_NONBLOCK) as found:
         if found is None:
             return None
@@ -196,7 +262,16 @@ def folder(base: Path, rel: str) -> list[dict[str, Any]] | None:
                     continue
                 if info is None:
                     continue
-                if stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode):
+                if stat.S_ISDIR(info.st_mode):
+                    target = (
+                        resolve(base, f"{rel}/{name}" if rel else name)
+                        if entry.is_symlink()
+                        else real / name
+                    )
+                    if target is not None and _partial_only(base, target):
+                        continue
+                    entries.append(described(name, info))
+                elif stat.S_ISREG(info.st_mode) and not is_partial(name):
                     entries.append(described(name, info))  # (no pipes, sockets or devices)
     entries.sort(key=lambda entry: (not entry.get("folder"), entry["name"].casefold()))
     return entries
@@ -219,9 +294,9 @@ _LISTED = os.O_RDONLY | os.O_DIRECTORY | os.O_NONBLOCK
 
 def totals(base: Path) -> dict[str, tuple[int, int]]:
     """How big each folder of ``base`` (a real path) is, and how many files it has, all the way
-    down: by its path there ("a/b"; "" for ``base`` itself). Hidden names aren't counted, nor
-    anything through a link (a link's own folder is counted where it is), nor what's in a
-    folder that can't be read."""
+    down: by its path there ("a/b"; "" for ``base`` itself). Hidden and partial files aren't
+    counted, nor anything through a link (a link's own folder is counted where it is), nor
+    what's in a folder that can't be read."""
     own: dict[str, list[int]] = {}
     order: list[str] = []  # each folder before those in it
     stack = [""]
@@ -242,7 +317,7 @@ def totals(base: Path) -> dict[str, tuple[int, int]]:
                     try:
                         if entry.is_dir(follow_symlinks=False):
                             stack.append(f"{rel}/{name}" if rel else name)
-                        elif entry.is_file(follow_symlinks=False):
+                        elif entry.is_file(follow_symlinks=False) and not is_partial(name):
                             counted[0] += entry.stat(follow_symlinks=False).st_size
                             counted[1] += 1
                     except OSError:  # (gone meanwhile)
@@ -268,7 +343,8 @@ def search(base: Path, rel: str, needle: str) -> tuple[list[dict[str, Any]], boo
     (a real path) and in its folders, all the way down, the nearest first: up to SEARCHED
     of them, each as ``folder()`` lists it, with ``path``, the folder it's in from ``rel``
     ("" for that one); and whether there were more (or looking took too long). None if there's
-    no such folder. Hidden names aren't looked in, nor anything through a link."""
+    no such folder. Hidden and partial files (and partial-only folders) aren't listed, nor
+    anything through a link."""
     limit = SEARCHED
     with _opened(base, rel, _LISTED) as found:
         if found is None:
@@ -280,8 +356,9 @@ def search(base: Path, rel: str, needle: str) -> tuple[list[dict[str, Any]], boo
     queue: collections.deque[str] = collections.deque([""])
     while queue:
         sub = queue.popleft()
+        cur = top / sub if sub else top
         try:  # (no link on its way from the download folder: ``top`` is where it really is)
-            fd = safefs.opened(top / sub if sub else top, base, _LISTED)
+            fd = safefs.opened(cur, base, _LISTED)
         except (OSError, ValueError):
             continue
         try:
@@ -295,8 +372,10 @@ def search(base: Path, rel: str, needle: str) -> tuple[list[dict[str, Any]], boo
                     except OSError:
                         continue
                     if stat.S_ISDIR(info.st_mode):
+                        if _partial_only(base, cur / name):
+                            continue
                         queue.append(f"{sub}/{name}" if sub else name)
-                    elif not stat.S_ISREG(info.st_mode):
+                    elif not stat.S_ISREG(info.st_mode) or is_partial(name):
                         continue
                     if needle in name.casefold():
                         if len(hits) == limit:

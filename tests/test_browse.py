@@ -199,3 +199,78 @@ def test_totals_name_the_folders_as_listings_do(tmp_path, name):
     (tmp_path / name / "f").write_bytes(b"xy")
     found = browse.totals(tmp_path)
     assert found[name] == (2, 1) and found[""] == (2, 1)
+
+
+def test_partial_files_and_partial_only_folders_are_hidden_and_uncounted(tmp_path):
+    """In-progress and temp files (.part, .part-Frag*, .ytdl, yt-dlp unmerged .f<fmt>/.temp,
+    curl .partial.<ts>) don't show up in listings or searches, don't count toward folder sizes,
+    and folders containing only partial files stay hidden until something finishes."""
+    base = tmp_path.resolve()
+
+    # Completed download alongside yt-dlp / gallery-dl / opendir / curl partials
+    mixed = base / "YouTube" / "ChannelA"
+    mixed.mkdir(parents=True)
+    (mixed / "Done [abc].mp4").write_bytes(b"x" * 100)
+    (mixed / "Next [def].mp4.part").write_bytes(b"x" * 500)
+    (mixed / "Next [def].f137.mp4.part-Frag3").write_bytes(b"x" * 400)
+    (mixed / "Next [def].f137.mp4.part-Frag4.part").write_bytes(b"x" * 300)
+    (mixed / "Next [def].mp4.ytdl").write_bytes(b"x" * 200)
+    (mixed / "Next [def].f137.mp4").write_bytes(b"x" * 600)
+    (mixed / "Next [def].f140-drc.m4a").write_bytes(b"x" * 700)
+    (mixed / "Next [def].temp.mp4").write_bytes(b"x" * 800)
+    (mixed / "pic.jpg.part").write_bytes(b"x" * 50)
+    (mixed / "archive.zip.a1b2c3d4.part").write_bytes(b"x" * 50)
+    (mixed / "file.bin.partial.20261216-235000").write_bytes(b"x" * 50)
+
+    # Folder with ONLY partial files (nested under a site folder with nothing else completed)
+    in_progress = base / "OnlyPartial" / "Sub"
+    in_progress.mkdir(parents=True)
+    (in_progress / "Clip [xyz].mp4.part").write_bytes(b"x" * 999)
+
+    # Folder with only a sibling partial subfolder under YouTube (ChannelB hidden, ChannelA shown)
+    ch_b = base / "YouTube" / "ChannelB"
+    ch_b.mkdir()
+    (ch_b / "WIP [999].f251.webm").write_bytes(b"x" * 777)
+
+    # Folder with only a held/megatmp hidden partial stays hidden, while truly empty folder stays
+    held_only = base / "HeldOnly"
+    held_only.mkdir()
+    (held_only / ".dl-ui-held-abcdef").write_bytes(b"x" * 123)
+    mega_only = base / "MegaOnly"
+    mega_only.mkdir()
+    (mega_only / ".megatmp.handle1").write_bytes(b"x" * 123)
+    empty = base / "EmptyDir"
+    empty.mkdir()
+
+    # Non-partial names that look vaguely similar must NOT be filtered
+    (mixed / "part1.mp4").write_bytes(b"x" * 23)
+    (mixed / "draft.temp.txt").write_bytes(b"x" * 7)
+
+    assert [e["name"] for e in browse.folder(base, "")] == ["EmptyDir", "YouTube"]
+    assert [e["name"] for e in browse.folder(base, "YouTube")] == ["ChannelA"]
+    assert [e["name"] for e in browse.folder(base, "YouTube/ChannelA")] == [
+        "Done [abc].mp4",
+        "draft.temp.txt",
+        "part1.mp4",
+    ]
+
+    # Folder sizes and file counts exclude all partial files
+    counted = browse.totals(base)
+    assert counted["YouTube/ChannelA"] == (130, 3)
+    assert counted["YouTube/ChannelB"] == (0, 0)
+    assert counted["YouTube"] == (130, 3)
+    assert counted["OnlyPartial"] == (0, 0)
+    assert counted[""] == (130, 3)
+
+    # Search skips partial files and partial-only folders
+    hits, more = browse.search(base, "", "next")
+    assert hits == [] and more is False
+    hits, _ = browse.search(base, "", "channel")
+    assert [(h["path"], h["name"]) for h in hits] == [("YouTube", "ChannelA")]
+    hits, _ = browse.search(base, "", "onlypartial")
+    assert hits == []
+
+    # Once a file finishes inside OnlyPartial/Sub, the folder appears immediately
+    (in_progress / "Clip [xyz].mp4").write_bytes(b"x" * 42)
+    assert [e["name"] for e in browse.folder(base, "")] == ["EmptyDir", "OnlyPartial", "YouTube"]
+    assert browse.totals(base)["OnlyPartial"] == (42, 1)
