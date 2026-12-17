@@ -363,11 +363,14 @@ function renderHeader() {
   const shown = jobs.filter(inQueue);
   for (const job of shown) c[job.status] = (c[job.status] || 0) + 1;
   // Each in its status icon's color (queued and cancelled: gray, as the rest of the line; paused,
-  // a darker yellow, as text)
+  // a darker yellow, as text; on phones, its status icon stands in for the word)
   const words = { running: "running", queued: "queued", paused: "paused", completed: "done", failed: "failed", cancelled: "cancelled" };
   const ink = (status) => (status === "paused" ? "text-gold" : STATUS[status][1]);
   $("#queue-counts").innerHTML = Object.entries(words).filter(([status]) => c[status])
-    .map(([status, word]) => `<span class="${ink(status)}">${c[status]} ${word}</span>`).join(" · ");
+    .map(([status, word]) => {
+      const [icon, iconColor] = STATUS[status];
+      return `<span class="${ink(status)}" title="${c[status]} ${word}"><i class="bi ${icon} ${iconColor} d-sm-none me-1" aria-hidden="true"></i>${c[status]}<span class="d-none d-sm-inline"> ${word}</span><span class="visually-hidden d-sm-none"> ${word}</span></span>`;
+    }).join(" · ");
   $("#clear-btn").disabled = !jobs.some(clears);
   const hidden = jobs.length - jobs.filter((job) => !job.hidden).length;
   $("#empty").classList.toggle("d-none", shown.length > 0);
