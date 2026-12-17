@@ -19,7 +19,7 @@ import sqlite3
 import stat
 import time
 from collections import Counter, deque
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Coroutine, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -46,9 +46,11 @@ from dlui.store import (
     MAX_REFRESH_HOURS,
     PAUSED,
     QUEUED,
+    Group,
     Job,
     Store,
     arrived,
+    new_group_id,
     new_job_id,
     now,
 )
@@ -101,6 +103,14 @@ MAX_ACTIVE = 2  # downloads at once, unless set otherwise
 # nothing was mounted there. The name is 64 hex digits; a named volume's is its name.
 ANONYMOUS_VOLUME = re.compile(r"/volumes/[0-9a-f]{64}/_data$")
 MOUNTINFO = Path("/proc/self/mountinfo")
+
+
+def _clean_name(name: str | None) -> str | None:
+    """A group's name, trimmed, or None when left automatic."""
+    cleaned = name.strip() if name else ""
+    return cleaned or None
+
+
 STORAGE_CHECK_INTERVAL = 30.0  # seconds between checks of a queue paused for storage
 # Sorting the queue: downloading jobs first, then waiting, paused, failed, cancelled, completed
 SORT_ORDER = ("running", QUEUED, PAUSED, FAILED, CANCELLED, COMPLETED)
@@ -644,7 +654,8 @@ class JobManager:
         self._running: set[asyncio.Task] = set()  # one per running job
         self._space: asyncio.Task | None = None  # reports the free space
         self._turn = 0  # where round-robin proxies carry on
-        self.positions: dict[str, int] = {}  # where each job is in the queue, top first
+        self.positions: dict[str, int] = {}  # where each job is in the queue (or in its group)
+        self.group_positions: dict[str, int] = {}  # where each group is in the queue, top first
         self._listings: dict[str, asyncio.Task] = {}  # by job: listing, then lookup
         self._looking_up: set[str] = set()  # jobs whose sizes are being looked up
         self._refreshing: set[str] = set()  # jobs whose files are being listed again
@@ -696,6 +707,8 @@ class JobManager:
 
     async def start(self) -> None:
         self.positions = {job.id: job.position for job in await self.store.list_jobs()}
+        self.group_positions = {g.id: g.position for g in await self.store.list_groups()}
+        await self._prune_groups(list(self.group_positions))
         await self._remove_orphans()
         await asyncio.to_thread(self._move_kept)
         # Held files a run had put back as dl-ui stopped: hidden again, if they're as they were
@@ -1128,9 +1141,23 @@ class JobManager:
         self._turn += count
         return picks
 
-    async def add_jobs(self, jobs: list[Job]) -> list[Job]:
+    async def _top_position(self) -> int:
+        """Lowest position among ungrouped jobs and groups (top of the queue)."""
+        jobs = await self.store.list_jobs()
+        return min(
+            (*self.group_positions.values(), *(j.position for j in jobs if not j.group_id)),
+            default=1,
+        )
+
+    async def add_jobs(
+        self, jobs: list[Job], group: str | None = None, group_name: str | None = None
+    ) -> list[Job]:
         """Add jobs, leaving out links already in the queue with the same tool, also written
-        another way (``youtu.be/ID`` for ``youtube.com/watch?v=ID``), and repeats."""
+        another way (``youtu.be/ID`` for ``youtube.com/watch?v=ID``), and repeats. With ``group``,
+        add them into an existing group or (``"new"``) a new one (two or more links)."""
+        target: Group | None = None
+        if group and group != "new":
+            target = await self.get_group(group)
         unfinished = await self._unfinished_jobs()
 
         def look() -> tuple[list[str], list[str], set[tuple[str, str]]]:
@@ -1148,9 +1175,26 @@ class JobManager:
         jobs = kept
         if not jobs:
             raise JobError("Already in the queue")
-        top = min(self.positions.values(), default=1)
-        for n, job in enumerate(jobs):  # on top, in the order given
-            job.position = self.positions[job.id] = top - len(jobs) + n
+        if group == "new":
+            if len(jobs) < 2:
+                raise JobError("A group needs at least two downloads", 422)
+            top = await self._top_position()
+            target = Group(id=new_group_id(), name=_clean_name(group_name), position=top - 1)
+            await self.store.add_group(target)
+            self.group_positions[target.id] = target.position
+            self.bus.publish("group", target.to_api())
+            base = 1
+        elif target is not None:
+            member_ids = await self.store.group_job_ids(target.id)
+            member_top = min(
+                (self.positions[j] for j in member_ids if j in self.positions), default=1
+            )
+            base = member_top - len(jobs)
+        else:
+            base = (await self._top_position()) - len(jobs)
+        for n, job in enumerate(jobs):  # on top (of the queue or its group), in the order given
+            job.group_id = target.id if target else None
+            job.position = self.positions[job.id] = base + n
             await self.store.add_job(job)
             if job.status == PAUSED:
                 self._list(job)
@@ -1884,17 +1928,28 @@ class JobManager:
             raise JobError("No such job", 404)
         await self._tidy([(job, undone)])
         await self._forget(job_id)
+        if job.group_id:
+            await self._prune_groups([job.group_id])
 
-    async def clear(self) -> list[str]:
+    async def clear(self, group_id: str | None = None) -> list[str]:
+        if group_id is not None:
+            await self.get_group(group_id)
         jobs = {job.id: job for job in await self.list_jobs()}
         cleared = [
-            j.id for j in jobs.values() if j.status in (COMPLETED, CANCELLED) and not j.hidden
+            j.id
+            for j in jobs.values()
+            if j.status in (COMPLETED, CANCELLED)
+            and not j.hidden
+            and (group_id is None or j.group_id == group_id)
         ]
         undone = {job_id: await self._undone(job_id) for job_id in cleared}
-        removed = await self.store.delete_finished()
+        removed = await self.store.delete_finished(group_id)
         await self._tidy([(jobs[j], undone.get(j, [])) for j in removed if j in jobs])
+        affected = {jobs[j].group_id for j in removed if j in jobs and jobs[j].group_id}
         for job_id in removed:
             await self._forget(job_id)
+        if affected:
+            await self._prune_groups(affected)
         return removed
 
     async def _undone(self, job_id: str) -> list[Item]:
@@ -2044,25 +2099,211 @@ class JobManager:
                 log.exception("couldn't delete the partial files held long enough")
             await asyncio.sleep(HOLD_INTERVAL)
 
-    async def sort(self, by: str = "status", first: bool = True) -> dict[str, int]:
-        """Order the queue by SORT_ORDER (``first``: as it goes, downloading jobs first; else
-        the other way round), keeping the order jobs of a kind were in; ``by`` "added", by when
-        they were added, or "finished", by when they finished (those that haven't: as if just
-        now), the newest ``first``, or last. Nothing else moves a job: new ones go on top."""
+    async def sort(
+        self, by: str = "status", first: bool = True
+    ) -> tuple[dict[str, int], dict[str, int]]:
+        """Order each group's downloads, then the groups and ungrouped downloads together, by
+        SORT_ORDER (``first``: downloading first; else the other way round), ``added`` or
+        ``finished``. A group ranks by its first member under the chosen order. Ties keep order."""
         jobs = await self.list_jobs()
-        if by == "added":
-            jobs.sort(key=lambda job: job.added_at or job.created_at, reverse=first)
-        elif by == "finished":
-            jobs.sort(
-                key=lambda job: (job.finished_at is None, job.finished_at or ""), reverse=first
-            )
-        else:
-            jobs.sort(key=lambda job: SORT_ORDER.index(job.status), reverse=not first)
-        order = {job.id: n for n, job in enumerate(jobs, start=1)}
-        await self.store.set_positions(order)
-        self.positions.update(order)
-        self.bus.publish("order", {"positions": order})
-        return order
+        groups = await self.store.list_groups()
+
+        def key(job: Job) -> Any:
+            if by == "added":
+                return job.added_at or job.created_at
+            if by == "finished":
+                return (job.finished_at is None, job.finished_at or "")
+            return SORT_ORDER.index(job.status)
+
+        rev = first if by in ("added", "finished") else not first
+        by_group: dict[str, list[Job]] = {g.id: [] for g in groups}
+        ungrouped: list[Job] = []
+        for job in jobs:
+            if job.group_id in by_group:
+                by_group[job.group_id].append(job)
+            else:
+                ungrouped.append(job)
+
+        job_order: dict[str, int] = {}
+        for members in by_group.values():
+            members.sort(key=key, reverse=rev)
+            for n, job in enumerate(members, start=1):
+                job_order[job.id] = n
+
+        # Top-level items (groups + ungrouped jobs) sorted together; current position breaks ties.
+        top: list[tuple[int, str, str, Job]] = []
+        for g in groups:
+            if by_group[g.id]:
+                top.append((g.position, "group", g.id, by_group[g.id][0]))
+        for job in ungrouped:
+            top.append((job.position, "job", job.id, job))
+        top.sort(key=lambda entry: entry[0])
+        top.sort(key=lambda entry: key(entry[3]), reverse=rev)
+
+        group_order: dict[str, int] = {}
+        for n, (_, kind, item_id, _) in enumerate(top, start=1):
+            if kind == "group":
+                group_order[item_id] = n
+            else:
+                job_order[item_id] = n
+
+        async with self.store.db.transaction():
+            await self.store.set_positions(job_order)
+            if group_order:
+                await self.store.set_group_positions(group_order)
+        self.positions.update(job_order)
+        self.group_positions.update(group_order)
+        for job_id, pos in job_order.items():
+            if job_id in self.active:
+                self.active[job_id].job.position = pos
+        self.bus.publish("order", {"positions": job_order, "groups": group_order})
+        return job_order, group_order
+
+    # --- groups -------------------------------------------------------------
+
+    async def list_groups(self) -> list[Group]:
+        return await self.store.list_groups()
+
+    async def get_group(self, group_id: str) -> Group:
+        if group := await self.store.get_group(group_id):
+            return group
+        raise JobError("No such group", 404)
+
+    async def _assign_group(
+        self, job_ids: list[str], group_id: str | None, positions: dict[str, int]
+    ) -> None:
+        """Persist ``group_id`` and ``positions`` for ``job_ids``, sync active jobs, and emit."""
+        await self.store.set_jobs_group(job_ids, group_id, positions)
+        for job_id in job_ids:
+            pos = positions.get(job_id)
+            if pos is not None:
+                self.positions[job_id] = pos
+            if job_id in self.active:
+                self.active[job_id].job.group_id = group_id
+                if pos is not None:
+                    self.active[job_id].job.position = pos
+            with contextlib.suppress(JobError):
+                self.bus.publish("job", self.job_api(await self.get_job(job_id)))
+
+    async def _prune_groups(self, group_ids: Collection[str]) -> None:
+        """Dissolve any group in ``group_ids`` left with fewer than two downloads."""
+        for group_id in dict.fromkeys(group_ids):
+            group = await self.store.get_group(group_id)
+            if not group:
+                self.group_positions.pop(group_id, None)
+                continue
+            members = await self.store.group_job_ids(group_id)
+            if len(members) >= 2:
+                continue
+            if members:
+                await self._assign_group(members, None, {members[0]: group.position})
+            await self.store.delete_group(group_id)
+            self.group_positions.pop(group_id, None)
+            self.bus.publish("group_removed", {"id": group_id})
+
+    async def _require_jobs(self, job_ids: list[str]) -> list[Job]:
+        seen = list(dict.fromkeys(job_ids))
+        return [await self.get_job(job_id) for job_id in seen]
+
+    async def create_group(self, job_ids: list[str], name: str | None = None) -> Group:
+        """Group two or more downloads together (ungrouped or moved from other groups)."""
+        jobs = await self._require_jobs(job_ids)
+        if len(jobs) < 2:
+            raise JobError("A group needs at least two downloads", 422)
+        jobs.sort(key=lambda j: self.group_positions.get(j.group_id or "", j.position))
+        pos = min(self.group_positions.get(j.group_id or "", j.position) for j in jobs)
+        old_groups = {j.group_id for j in jobs if j.group_id}
+        group = Group(id=new_group_id(), name=_clean_name(name), position=pos)
+        await self.store.add_group(group)
+        self.group_positions[group.id] = group.position
+        self.bus.publish("group", group.to_api())
+        member_pos = {j.id: n for n, j in enumerate(jobs, start=1)}
+        await self._assign_group([j.id for j in jobs], group.id, member_pos)
+        if old_groups:
+            await self._prune_groups(old_groups)
+        return group
+
+    async def rename_group(self, group_id: str, name: str | None) -> Group:
+        group = await self.get_group(group_id)
+        group.name = _clean_name(name)
+        await self.store.set_group_name(group_id, group.name)
+        self.bus.publish("group", group.to_api())
+        return group
+
+    async def add_to_group(self, group_id: str, job_ids: list[str]) -> Group:
+        """Add or move downloads into ``group_id``."""
+        group = await self.get_group(group_id)
+        jobs = [j for j in await self._require_jobs(job_ids) if j.group_id != group_id]
+        if not jobs:
+            return group
+        old_groups = {j.group_id for j in jobs if j.group_id}
+        member_ids = await self.store.group_job_ids(group_id)
+        member_top = min((self.positions[j] for j in member_ids if j in self.positions), default=1)
+        new_pos = {j.id: member_top - len(jobs) + n for n, j in enumerate(jobs)}
+        await self._assign_group([j.id for j in jobs], group_id, new_pos)
+        if old_groups:
+            await self._prune_groups(old_groups)
+        return group
+
+    async def remove_from_group(self, group_id: str, job_ids: list[str]) -> list[str]:
+        """Remove one or more downloads from ``group_id`` (ungrouping them); dissolves the group
+        if fewer than two remain."""
+        group = await self.get_group(group_id)
+        jobs = [j for j in await self._require_jobs(job_ids) if j.group_id == group_id]
+        if not jobs:
+            return []
+        ids = [j.id for j in jobs]
+        await self._assign_group(ids, None, {jid: group.position for jid in ids})
+        await self._prune_groups([group_id])
+        return ids
+
+    async def ungroup(self, group_id: str) -> list[str]:
+        """Dissolve ``group_id``: all of its downloads stay in the queue, ungrouped."""
+        group = await self.get_group(group_id)
+        members = await self.store.group_job_ids(group_id)
+        if members:
+            await self._assign_group(members, None, {jid: group.position for jid in members})
+        await self.store.delete_group(group_id)
+        self.group_positions.pop(group_id, None)
+        self.bus.publish("group_removed", {"id": group_id})
+        return members
+
+    async def merge_group(self, source_id: str, target_id: str) -> Group:
+        """Move every download of ``source_id`` into ``target_id`` and remove ``source_id``."""
+        if source_id == target_id:
+            raise JobError("Cannot merge a group into itself", 422)
+        await self.get_group(source_id)
+        target = await self.get_group(target_id)
+        members = await self.store.group_job_ids(source_id)
+        target_members = await self.store.group_job_ids(target_id)
+        end = max((self.positions[j] for j in target_members if j in self.positions), default=0)
+        new_pos = {jid: end + n for n, jid in enumerate(members, start=1)}
+        if members:
+            await self._assign_group(members, target_id, new_pos)
+        await self.store.delete_group(source_id)
+        self.group_positions.pop(source_id, None)
+        self.bus.publish("group_removed", {"id": source_id})
+        return target
+
+    async def pause_group(self, group_id: str) -> list[Job]:
+        """Pause every active (queued or running) download in ``group_id``."""
+        await self.get_group(group_id)
+        paused: list[Job] = []
+        for jid in await self.store.group_job_ids(group_id):
+            job = await self.get_job(jid)
+            if job.status in (QUEUED, "running"):
+                paused.append(await self.pause_job(jid))
+        return paused
+
+    async def resume_group(self, group_id: str) -> list[Job]:
+        """Resume every paused download in ``group_id``."""
+        await self.get_group(group_id)
+        resumed: list[Job] = []
+        for jid in await self.store.group_job_ids(group_id):
+            job = await self.get_job(jid)
+            if job.status == PAUSED:
+                resumed.append(await self.resume_job(jid))
+        return resumed
 
     async def _remove_orphans(self) -> None:
         """Delete logs, scratch dirs, pictures and clips left behind by jobs that no longer

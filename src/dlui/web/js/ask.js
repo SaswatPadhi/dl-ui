@@ -40,6 +40,41 @@ export function ask(question, { ok = "OK", cancel = "Cancel", danger = false } =
   });
 }
 
+/** Ask for a short line of text (e.g. a group's name): trimmed string on OK (empty resets), or null
+ * on cancel/Esc. */
+export function promptText(question, { value = "", placeholder = "", ok = "Save", cancel = "Cancel", maxLength = 120 } = {}) {
+  return new Promise((resolve) => {
+    const dialog = document.createElement("dialog");
+    const id = `ask-${++asked}`;
+    dialog.className = "ask";
+    dialog.setAttribute("aria-labelledby", id);
+    dialog.innerHTML = `<form method="dialog">
+        <label id="${id}" for="${id}-in" class="d-block mb-2">${esc(question)}</label>
+        <input id="${id}-in" type="text" class="form-control form-control-sm mb-3"
+          value="${esc(value)}" placeholder="${esc(placeholder)}" maxlength="${maxLength}">
+        <div class="buttons">
+          <button type="submit" value="" class="btn btn-outline-secondary">${esc(cancel)}</button>
+          <button type="submit" value="ok" class="btn btn-primary">${esc(ok)}</button>
+        </div>
+      </form>`;
+    const input = dialog.querySelector("input");
+    dialog.addEventListener("click", (ev) => ev.target === dialog && dialog.close());
+    dialog.addEventListener("keydown", (ev) => ev.stopPropagation());
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      resolve(dialog.returnValue === "ok" ? input.value.trim() : null);
+    }, { once: true });
+    document.body.append(dialog);
+    setTimeout(() => {
+      if (!dialog.isConnected) return;
+      dialog.showModal();
+      input.focus();
+      input.select();
+      opened(dialog);
+    });
+  });
+}
+
 /** Questions open now are answered no (signed out, say). */
 export function dismissAll() {
   for (const dialog of document.querySelectorAll("dialog.ask")) {

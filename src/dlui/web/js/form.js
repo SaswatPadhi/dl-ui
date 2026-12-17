@@ -6,7 +6,7 @@
 // Links are found in what's pasted: one or more on a line, or amid words ("Watch this:
 // https://…!"); lines without one stay in the box as the links are queued.
 
-import { on, profile, proxyBadge, state } from "./state.js";
+import { groupTitle, on, profile, proxyBadge, state } from "./state.js";
 import { $, api, debounce, esc, storage, toast } from "./util.js";
 
 const KEY = "dlui.form.v1";
@@ -14,6 +14,7 @@ const saved = storage.get(KEY, {});
 const values = {}; // tool id -> { option key -> value }
 const expanded = new Set(saved.expanded || []);
 let selectedTool = "auto"; // the links' own
+let groupChosen = ""; // the links' own: "" (none), "new", or a group id
 let proxyChosen = saved.proxy || null; // explicit pick; null = follow the default
 let proxyShown = null; // as shown: the pick, else the default
 let cookiesChosen = saved.cookies || ""; // as picked, whether the list has it or not (yet)
@@ -116,7 +117,9 @@ function startOver() {
     for (const spec of tool.options) if (spec.per_link) values[tool.id][spec.key] = spec.default;
   }
   selectedTool = "auto";
+  groupChosen = "";
   renderToolPicker();
+  renderGroupPicker();
 }
 
 // --- rendering ------------------------------------------------------------------
@@ -135,6 +138,19 @@ const optionGroups = (groups, current) => groups.filter((group) => group.length)
   .map((group) => group.map(({ id, name }) =>
     `<option value="${esc(id)}" ${id === current ? "selected" : ""}>${esc(name)}</option>`).join(""))
   .join("<hr>");
+
+/** Download group picker ("into"): No group, New group (with 2+ links), or an existing group. */
+function renderGroupPicker() {
+  const uniqueCount = new Set(parse().urls).size;
+  const groups = [...state.groups.values()].sort((a, b) => a.position - b.position);
+  if (groupChosen === "new" && uniqueCount < 2) groupChosen = "";
+  if (groupChosen && groupChosen !== "new" && !state.groups.has(groupChosen)) groupChosen = "";
+  const existing = groups.map((g) => `<option value="${esc(g.id)}" ${g.id === groupChosen ? "selected" : ""}>${esc(groupTitle(g))}</option>`).join("");
+  const newLabel = uniqueCount >= 2 ? `New group (${uniqueCount} links)` : "New group (2+ links)";
+  $("#group-select").innerHTML = `<option value="" ${!groupChosen ? "selected" : ""}>No group</option>
+    <option value="new" ${groupChosen === "new" ? "selected" : ""} ${uniqueCount < 2 ? "disabled" : ""}>${esc(newLabel)}</option>${
+    existing ? `<hr>${existing}` : ""}`;
+}
 
 /** A choice's chip: a profile's, as it's shown everywhere; a way of taking turns, in outline
  * (it's no profile: each link gets one). */
@@ -303,9 +319,10 @@ async function submit(ev, paused = false) {
   $("#queue-btn").disabled = $("#paused-btn").disabled = true;
   try {
     const jobs = [];
+    let targetGroup = groupChosen || null;
     for (let i = 0; i < urls.length; i += AT_ONCE) { // (in parts, as the API takes them)
       try {
-        jobs.push(...await api("/jobs", {
+        const part = await api("/jobs", {
           method: "POST",
           body: {
             urls: urls.slice(i, i + AT_ONCE),
@@ -315,8 +332,11 @@ async function submit(ev, paused = false) {
             agent: $("#agent-select").value,
             options,
             paused,
+            group: targetGroup,
           },
-        }));
+        });
+        jobs.push(...part);
+        if (targetGroup === "new" && part[0]?.group) targetGroup = part[0].group;
       } catch (e) {
         if (e.status !== 409 || urls.length <= AT_ONCE) throw e; // (a part all in the queue: on)
       }
@@ -345,10 +365,11 @@ async function submit(ev, paused = false) {
 if (/Mac|iPhone|iPad/.test(navigator.platform)) $(".kbd-hint").textContent = "⌘ Enter";
 $("#add-form").addEventListener("submit", submit);
 $("#paused-btn").addEventListener("click", (ev) => submit(ev, true));
-$("#urls").addEventListener("input", detect);
+$("#urls").addEventListener("input", () => { renderGroupPicker(); detect(); });
 $("#urls").addEventListener("keydown", (ev) => {
   if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) submit(ev);
 });
+$("#group-select").addEventListener("change", (ev) => { groupChosen = ev.target.value; });
 
 $("#tool-picker").addEventListener("change", (ev) => {
   selectedTool = ev.target.value;
@@ -398,5 +419,7 @@ on("tools", () => {
   renderOptions();
   renderCookies();
   renderAgents();
+  renderGroupPicker();
 });
 on("proxies", renderProxyPicker);
+["groups", "group", "group_removed", "jobs", "job", "job_removed"].forEach((topic) => on(topic, renderGroupPicker));

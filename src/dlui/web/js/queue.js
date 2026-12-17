@@ -6,14 +6,20 @@
 // it was), on every device: the eye above (in the navbar, per browser) shows hidden ones again, their
 // eyes shut, as it's open.
 
-import { ask } from "./ask.js";
+import { ask, promptText } from "./ask.js";
 import { openFiles } from "./files.js";
 import { openLog } from "./log.js";
-import { ACTIVE, emit, on, profile, proxyBadge, sortedJobs, state, toolBadge, UNTITLED } from "./state.js";
+import {
+  ACTIVE, emit, groupMembers, groupTitle, on, profile, proxyBadge, sortedJobs, state, toolBadge, UNTITLED,
+} from "./state.js";
 import { $, api, bytes, clock, copyLink, esc, eta, format, parseSpeed, speed, storage, toast } from "./util.js";
 
 const list = $("#jobs");
 const nodes = new Map(); // job id -> element
+const frames = new Map(); // group id -> frame element
+const collapsed = new Set(storage.get("dlui.groups.collapsed", []));
+let selectMode = false;
+const selected = new Set(); // selected job ids in Select mode
 let showHidden = storage.get("dlui.queue.showHidden", false); // hidden jobs shown too (the eye above, open)
 /** Whether a job's card is in the queue. */
 const inQueue = (job) => showHidden || !job.hidden;
@@ -318,7 +324,8 @@ function render(job) {
     nodes.set(job.id, el);
   }
   const [icon, color, label] = STATUS[job.status] || STATUS.queued;
-  el.className = `list-group-item job status-${job.status}`;
+  const picked = selectMode && selected.has(job.id);
+  el.className = `list-group-item job status-${job.status}${picked ? " selected" : ""}`;
   el.dataset.id = job.id;
   const status = el.querySelector(".status-icon");
   status.className = `bi ${icon} ${color} status-icon`;
@@ -339,9 +346,11 @@ function render(job) {
   const copy = `<button type="button" class="copy-link job-copy" data-action="copy" data-id="${job.id}"
     title="Copy the link" aria-label="Copy the link"><i class="bi bi-copy small"></i></button>`;
   put(el.querySelector(".head"), `<span class="job-name">${copy}${opens}${added}</span>`);
-  // Above it: its profile (Direct's too: red, your own address), when it was added, and its tool
+  // Above it: optional selection checkbox, its profile, when it was added, and its tool
+  const check = `<input type="checkbox" class="form-check-input sel-check job-check" data-select-job="${esc(job.id)}"
+    aria-label="Select download"${selected.has(job.id) ? " checked" : ""}>`;
   const via = proxyBadge(profile(job.proxy));
-  put(el.querySelector(".top"), `${via}<span class="added">Added: ${esc(addedAt(job.added_at || job.created_at))}</span>
+  put(el.querySelector(".top"), `${check}${via}<span class="added">Added: ${esc(addedAt(job.added_at || job.created_at))}</span>
     ${toolBadge(job.tool)}`);
   const own = parseSpeed(job.options?.rate_limit); // its own speed limit
   const limit = own ? `<span class="badge rounded-pill site" title="This download's speed limit">
@@ -351,6 +360,117 @@ function render(job) {
   put(el.querySelector(".exit"), exit(job));
   put(el.querySelector(".actions"), actions(job));
   drawBar(el.querySelector(".progress"), job);
+  return el;
+}
+
+const GROUP_FRAME = `<div class="group-head">
+    <input type="checkbox" class="form-check-input sel-check group-check" aria-label="Select group">
+    <button type="button" class="group-toggle" data-group-action="toggle"></button>
+    <div class="group-meta"></div>
+    <div class="group-proxies d-none d-sm-inline-flex"></div>
+    <div class="dropdown">
+      <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" data-bs-toggle="dropdown"
+        aria-expanded="false" title="Group actions" aria-label="Group actions"><i class="bi bi-three-dots"></i></button>
+      <ul class="dropdown-menu dropdown-menu-end small group-menu"></ul>
+    </div>
+  </div>
+  <div class="progress group-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" hidden><div class="progress-bar"></div></div>
+  <div class="group-body"></div>`;
+
+/** Aggregate byte progress across a group's jobs (0..100), or null when none are unfinished. */
+function groupProgress(members) {
+  if (!members.some((j) => ACTIVE.has(j.status) || j.status === "paused")) return null;
+  let done = 0, total = 0, known = 0, pctSum = 0;
+  for (const job of members) {
+    const s = job.stats || {};
+    const l = job.listing?.state === "ready" && !oneFile(job) ? job.listing : null;
+    const size = s.bytes_total || l?.size || (job.status === "completed" ? s.saved || 0 : 0);
+    if (size > 0) {
+      total += size;
+      done += job.status === "completed" ? size : (s.bytes_done || l?.done_size || 0);
+    }
+    const g = job.status === "completed" ? 100 : grabbed(job);
+    if (g != null) { pctSum += g; known++; }
+  }
+  if (total > 0) return Math.min(100, Math.max(0, (100 * done) / total));
+  return known ? pctSum / members.length : null;
+}
+
+function renderGroup(grp, visible) {
+  let el = frames.get(grp.id);
+  if (!el) {
+    el = document.createElement("div");
+    el.innerHTML = GROUP_FRAME;
+    frames.set(grp.id, el);
+  }
+  const all = groupMembers(grp.id);
+  const fold = collapsed.has(grp.id);
+  el.className = `job-group${fold ? " collapsed" : ""}`;
+  el.dataset.groupId = grp.id;
+
+  const check = el.querySelector(".group-check");
+  check.dataset.selectGroup = grp.id;
+  const selCount = visible.filter((j) => selected.has(j.id)).length;
+  check.checked = visible.length > 0 && selCount === visible.length;
+  check.indeterminate = selCount > 0 && selCount < visible.length;
+
+  const title = groupTitle(grp, all);
+  const toggle = el.querySelector(".group-toggle");
+  toggle.dataset.group = grp.id;
+  toggle.setAttribute("aria-expanded", String(!fold));
+  put(toggle, `<i class="bi bi-chevron-${fold ? "right" : "down"} text-body-secondary"></i><span class="group-name" title="${esc(title)}">${esc(title)}</span>`);
+
+  // Counts by status, total size & active speed
+  const counts = {};
+  let totalSize = 0, rate = 0;
+  const proxies = new Map();
+  for (const j of visible) {
+    counts[j.status] = (counts[j.status] || 0) + 1;
+    const s = j.stats || {};
+    const l = j.listing?.state === "ready" && !oneFile(j) ? j.listing : null;
+    totalSize += s.bytes_total || l?.size || (j.status === "completed" ? s.saved || 0 : 0);
+    if (j.status === "running" && s.speed) rate += s.speed;
+    if (!proxies.has(j.proxy)) proxies.set(j.proxy, profile(j.proxy));
+  }
+  const metaParts = Object.entries(STATUS)
+    .filter(([st]) => counts[st])
+    .map(([st, [icon, cls, lbl]]) => `<span class="${st === "paused" ? "text-gold" : cls}" title="${counts[st]} ${lbl.toLowerCase()}"><i class="bi ${icon}"></i>${counts[st]}</span>`);
+  if (totalSize > 0) metaParts.push(esc(bytes(totalSize)));
+  if (rate > 0) metaParts.push(esc(`${bytes(rate)}/s`));
+  put(el.querySelector(".group-meta"), metaParts.join(" "));
+  put(el.querySelector(".group-proxies"), [...proxies.values()].map(proxyBadge).join(""));
+
+  const others = [...state.groups.values()].filter((g) => g.id !== grp.id).sort((a, b) => a.position - b.position);
+  const canPause = all.some((j) => ACTIVE.has(j.status));
+  const canResume = all.some((j) => j.status === "paused");
+  const canClear = all.some(clears);
+  const mergeItems = others.length
+    ? `<li><hr class="dropdown-divider"></li><li><h6 class="dropdown-header">Merge into</h6></li>` + others.map((o) =>
+      `<li><button type="button" class="dropdown-item text-truncate" data-group-action="merge" data-group="${esc(grp.id)}" data-into="${esc(o.id)}">${esc(groupTitle(o))}</button></li>`).join("")
+    : "";
+  put(el.querySelector(".group-menu"), `
+    <li><button type="button" class="dropdown-item" data-group-action="rename" data-group="${esc(grp.id)}"><i class="bi bi-pencil"></i> Rename</button></li>
+    ${mergeItems}
+    <li><hr class="dropdown-divider"></li>
+    <li><button type="button" class="dropdown-item" data-group-action="pause" data-group="${esc(grp.id)}" ${canPause ? "" : "disabled"}><i class="bi bi-pause-fill"></i> Pause</button></li>
+    <li><button type="button" class="dropdown-item" data-group-action="resume" data-group="${esc(grp.id)}" ${canResume ? "" : "disabled"}><i class="bi bi-play-fill"></i> Resume</button></li>
+    <li><button type="button" class="dropdown-item" data-group-action="clear" data-group="${esc(grp.id)}" ${canClear ? "" : "disabled"}><i class="bi bi-check2-all"></i> Clear done</button></li>
+    <li><hr class="dropdown-divider"></li>
+    <li><button type="button" class="dropdown-item" data-group-action="ungroup" data-group="${esc(grp.id)}"><i class="bi bi-box-arrow-up-right"></i> Ungroup</button></li>`);
+
+  const prog = groupProgress(visible);
+  const barWrap = el.querySelector(".group-progress");
+  barWrap.hidden = prog == null;
+  if (prog != null) {
+    const bar = barWrap.firstElementChild;
+    const running = visible.some((j) => j.status === "running");
+    bar.className = `progress-bar${running ? " flowing" : " bg-warning"}`;
+    bar.style.transform = `scaleX(${prog / 100})`;
+    barWrap.setAttribute("aria-valuenow", Math.round(prog));
+  }
+
+  const body = el.querySelector(".group-body");
+  body.hidden = fold;
   return el;
 }
 
@@ -475,21 +595,58 @@ function relined() {
   for (const id of lineUp()) if (state.jobs.has(id)) render(state.jobs.get(id));
 }
 
-/** Put cards in display order; drop cards of removed jobs, and take hidden ones' out of the list (kept,
- * to come back as they are; out of it, not hidden in it, so that the list's first and last cards are
- * those shown). */
+/** Reconcile child nodes of ``parent`` to match ``wanted`` without disturbing untouched elements. */
+function syncChildren(parent, wanted) {
+  const keep = new Set(wanted);
+  for (const child of [...parent.children]) if (!keep.has(child)) child.remove();
+  wanted.forEach((el, i) => {
+    if (parent.children[i] !== el) parent.insertBefore(el, parent.children[i] || null);
+  });
+}
+
+/** Refresh a group frame's header/progress without reordering the whole queue. */
+function refreshGroup(groupId) {
+  const grp = groupId && state.groups.get(groupId);
+  if (!grp) return;
+  const visible = groupMembers(grp.id).filter(inQueue);
+  if (visible.length) renderGroup(grp, visible);
+}
+
+/** Put cards and group frames in display order; drop removed items and hide hidden ones. */
 function reorder() {
-  for (const [id, el] of nodes) { // (first: those after them needn't move, which loses the focus)
+  for (const [id, el] of nodes) {
     if (!state.jobs.has(id)) {
       drop(el);
       nodes.delete(id);
+      selected.delete(id);
     } else if (!inQueue(state.jobs.get(id))) el.remove();
   }
-  sortedJobs().filter(inQueue).forEach((job, i) => {
-    const el = nodes.get(job.id) || render(job);
-    if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null);
-  });
+  for (const [gid, el] of frames) {
+    if (!state.groups.has(gid)) {
+      drop(el);
+      frames.delete(gid);
+    }
+  }
+  const top = []; // { pos, el }
+  for (const grp of state.groups.values()) {
+    const visible = groupMembers(grp.id).filter(inQueue);
+    if (!visible.length) {
+      frames.get(grp.id)?.remove();
+      continue;
+    }
+    const frame = renderGroup(grp, visible);
+    syncChildren(frame.querySelector(".group-body"), visible.map((j) => nodes.get(j.id) || render(j)));
+    top.push({ pos: grp.position, id: grp.id, el: frame });
+  }
+  for (const job of sortedJobs()) {
+    if (job.group && state.groups.has(job.group)) continue;
+    if (!inQueue(job)) continue;
+    top.push({ pos: job.position, id: job.id, el: nodes.get(job.id) || render(job) });
+  }
+  top.sort((a, b) => a.pos - b.pos);
+  syncChildren(list, top.map((t) => t.el));
   renderHeader();
+  if (selectMode) renderSelectBar();
 }
 
 function renderAll() {
@@ -497,6 +654,113 @@ function renderAll() {
   for (const job of state.jobs.values()) render(job);
   reorder();
 }
+
+// --- Select mode & bottom bar ---------------------------------------------------------
+
+function setSelectMode(onMode) {
+  selectMode = Boolean(onMode);
+  if (!selectMode) selected.clear();
+  list.classList.toggle("selecting", selectMode);
+  const btn = $("#select-btn");
+  btn.classList.toggle("active", selectMode);
+  btn.setAttribute("aria-pressed", String(selectMode));
+  $("#select-bar").classList.toggle("d-none", !selectMode);
+  for (const job of state.jobs.values()) render(job);
+  for (const grp of state.groups.values()) refreshGroup(grp.id);
+  renderSelectBar();
+}
+
+function renderSelectBar() {
+  if (!selectMode) return;
+  for (const id of [...selected]) if (!state.jobs.has(id)) selected.delete(id);
+  const jobs = [...selected].map((id) => state.jobs.get(id)).filter(Boolean);
+  const n = jobs.length;
+  $("#select-count").textContent = n ? `${n} selected` : "Select downloads";
+
+  const groupsOfSel = new Set(jobs.map((j) => j.group).filter(Boolean));
+  const sameGroup = n > 0 && groupsOfSel.size === 1 && jobs.every((j) => j.group);
+  $("#sel-group").disabled = n < 2 || sameGroup;
+
+  const allGroups = [...state.groups.values()].sort((a, b) => a.position - b.position);
+  const targets = allGroups.filter((g) => !(sameGroup && groupsOfSel.has(g.id)));
+  $("#sel-into-wrap").classList.toggle("d-none", !targets.length);
+  $("#sel-into-btn").disabled = n === 0;
+  $("#sel-into-menu").innerHTML = targets
+    .map((g) => `<li><button type="button" class="dropdown-item text-truncate" data-move-into="${esc(g.id)}">${esc(groupTitle(g))}</button></li>`)
+    .join("");
+
+  const hasGrouped = jobs.some((j) => j.group);
+  $("#sel-ungroup").classList.toggle("d-none", !hasGrouped);
+  $("#sel-pause").disabled = !jobs.some((j) => ACTIVE.has(j.status));
+  $("#sel-resume").disabled = !jobs.some((j) => j.status === "paused");
+  $("#sel-remove").disabled = !jobs.some((j) => !ACTIVE.has(j.status) && j.status !== "paused");
+}
+
+$("#select-btn").addEventListener("click", () => setSelectMode(!selectMode));
+$("#sel-close").addEventListener("click", () => setSelectMode(false));
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && selectMode && !document.querySelector(".modal.show, dialog[open]")) setSelectMode(false);
+});
+
+$("#sel-group").addEventListener("click", async () => {
+  const ids = [...selected].filter((id) => state.jobs.has(id));
+  if (ids.length < 2) return;
+  try {
+    await api("/groups", { method: "POST", body: { jobs: ids } });
+    setSelectMode(false);
+  } catch (e) { toast(e.message); }
+});
+
+$("#sel-into-menu").addEventListener("click", async (ev) => {
+  const target = ev.target.closest("[data-move-into]")?.dataset.moveInto;
+  const ids = [...selected].filter((id) => state.jobs.has(id));
+  if (!target || !ids.length) return;
+  try {
+    await api(`/groups/${target}/jobs`, { method: "POST", body: { jobs: ids } });
+    setSelectMode(false);
+  } catch (e) { toast(e.message); }
+});
+
+$("#sel-ungroup").addEventListener("click", async () => {
+  const byGroup = new Map();
+  for (const id of selected) {
+    const j = state.jobs.get(id);
+    if (j?.group) (byGroup.get(j.group) || byGroup.set(j.group, []).get(j.group)).push(id);
+  }
+  try {
+    for (const [gid, ids] of byGroup) {
+      if (ids.length >= groupMembers(gid).length) await api(`/groups/${gid}`, { method: "DELETE" });
+      else for (const jid of ids) await api(`/groups/${gid}/jobs/${jid}`, { method: "DELETE" });
+    }
+    setSelectMode(false);
+  } catch (e) { toast(e.message); }
+});
+
+$("#sel-pause").addEventListener("click", async () => {
+  const ids = [...selected].filter((id) => ACTIVE.has(state.jobs.get(id)?.status));
+  try {
+    await Promise.all(ids.map((id) => api(`/jobs/${id}/pause`, { method: "POST" })));
+    setSelectMode(false);
+  } catch (e) { toast(e.message); }
+});
+
+$("#sel-resume").addEventListener("click", async () => {
+  const ids = [...selected].filter((id) => state.jobs.get(id)?.status === "paused");
+  try {
+    await Promise.all(ids.map((id) => api(`/jobs/${id}/resume`, { method: "POST" })));
+    setSelectMode(false);
+  } catch (e) { toast(e.message); }
+});
+
+$("#sel-remove").addEventListener("click", async () => {
+  const finished = [...selected].map((id) => state.jobs.get(id))
+    .filter((j) => j && !ACTIVE.has(j.status) && j.status !== "paused");
+  if (!finished.length || !(await mayRemove(finished))) return;
+  try {
+    for (const j of finished) await api(`/jobs/${j.id}`, { method: "DELETE" });
+    setSelectMode(false);
+  } catch (e) { toast(e.message); }
+});
 
 // What can wait for the next frame, so that a burst of events (hundreds of links added at once,
 // many downloads' progress) costs one each: the cards' order, the header's counts and the totals,
@@ -515,7 +779,58 @@ function redraw() {
   else if (what & TOTALS) renderTotals();
 }
 
+list.addEventListener("change", (ev) => {
+  const jobCheck = ev.target.closest("[data-select-job]");
+  if (jobCheck) {
+    const id = jobCheck.dataset.selectJob;
+    if (jobCheck.checked) selected.add(id); else selected.delete(id);
+    const job = state.jobs.get(id);
+    if (job) { render(job); refreshGroup(job.group); }
+    renderSelectBar();
+    return;
+  }
+  const grpCheck = ev.target.closest("[data-select-group]");
+  if (grpCheck) {
+    const gid = grpCheck.dataset.selectGroup;
+    const members = groupMembers(gid).filter(inQueue);
+    for (const m of members) {
+      if (grpCheck.checked) selected.add(m.id); else selected.delete(m.id);
+      render(m);
+    }
+    refreshGroup(gid);
+    renderSelectBar();
+  }
+});
+
 list.addEventListener("click", async (ev) => {
+  const gbtn = ev.target.closest("[data-group-action]");
+  if (gbtn) {
+    const { groupAction: act, group: gid, into } = gbtn.dataset;
+    try {
+      if (act === "toggle") {
+        if (!collapsed.delete(gid)) collapsed.add(gid);
+        storage.set("dlui.groups.collapsed", [...collapsed]);
+        refreshGroup(gid);
+      } else if (act === "rename") {
+        const grp = state.groups.get(gid);
+        const name = await promptText("Rename group (leave blank for automatic name)", {
+          value: grp?.name || "", placeholder: grp ? groupTitle({ ...grp, name: null }) : "", ok: "Rename",
+        });
+        if (name !== null) await api(`/groups/${gid}`, { method: "PATCH", body: { name } });
+      } else if (act === "merge") {
+        await api(`/groups/${gid}/merge`, { method: "POST", body: { into } });
+      } else if (act === "pause" || act === "resume") {
+        await api(`/groups/${gid}/${act}`, { method: "POST" });
+      } else if (act === "clear") {
+        const done = groupMembers(gid).filter(clears);
+        if (done.length && await mayRemove(done)) await api(`/groups/${gid}/clear`, { method: "POST" });
+      } else if (act === "ungroup") {
+        await api(`/groups/${gid}`, { method: "DELETE" });
+      }
+    } catch (e) { toast(e.message); }
+    return;
+  }
+
   const btn = ev.target.closest("[data-action]");
   if (!btn) return;
   if (btn.tagName === "A") ev.preventDefault(); // (a title: no link, a button)
@@ -594,8 +909,8 @@ async function mayRemove(jobs) {
   const named = (job) => `“${job.title || UNTITLED}”`;
   let what = named(jobs[0]);
   if (jobs.length > 1) {
-    const n = { completed: 0, cancelled: 0 };
-    for (const job of jobs) n[job.status] += 1;
+    const n = { completed: 0, cancelled: 0, failed: 0 };
+    for (const job of jobs) if (job.status in n) n[job.status] += 1;
     what = `${Object.entries(n).filter(([, k]) => k).map(([status, k]) => `${k} ${status}`).join(" and ")} jobs`;
   }
   const who = jobs.length === 1 ? "It looks" : watched.length === 1 ? `${named(watched[0])} looks` : `${watched.length} of them look`;
@@ -615,21 +930,37 @@ $("#sort-menu").addEventListener("click", (ev) => {
 on("jobs", () => {
   for (const el of nodes.values()) drop(el);
   nodes.clear();
+  for (const el of frames.values()) drop(el);
+  frames.clear();
   renderAll();
 });
 on("job", ({ job, prev }) => {
   const moved = !prev || prev.status !== job.status || prev.retry_at !== job.retry_at || prev.created_at !== job.created_at;
   if (moved) relined(); // (others' places in line, and its own)
   render(job);
-  if (!prev || prev.hidden !== job.hidden) soon(ORDER); // a new job: on top; one hidden: out of the list
-  else if (prev.status !== job.status) soon(HEADER); // it stays where it is
-  else soon(TOTALS); // its speed
+  if (!prev || prev.hidden !== job.hidden || prev.group !== job.group || prev.position !== job.position) soon(ORDER);
+  else {
+    if (job.group) refreshGroup(job.group);
+    if (prev.status !== job.status) soon(HEADER); // it stays where it is
+    else soon(TOTALS); // its speed
+  }
 });
 on("job_removed", (id) => { // that card alone: the others stay as they are (a menu open in one, say)
-  if (nodes.has(id)) drop(nodes.get(id));
+  const el = nodes.get(id);
+  const gid = el?.closest(".job-group")?.dataset.groupId;
+  if (el) drop(el);
   nodes.delete(id);
+  selected.delete(id);
+  if (gid) refreshGroup(gid);
   relined();
   soon(HEADER);
+  if (selectMode) renderSelectBar();
+});
+on("groups", () => soon(ORDER));
+on("group", () => soon(ORDER));
+on("group_removed", (id) => {
+  collapsed.delete(id);
+  soon(ORDER);
 });
 on("order", () => {
   relined(); // (jobs added in the same second: in line as shown)

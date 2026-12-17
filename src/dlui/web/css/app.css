@@ -611,3 +611,51 @@ dialog.ask form { padding: 1.25rem; }
 dialog.ask p { margin: 0 0 1.25rem; overflow-wrap: anywhere; }
 dialog.ask .buttons { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; }
 [data-bs-theme="dark"] dialog.ask { background: var(--bs-tertiary-bg); }
+
+/* Add form's "into" group picker: one slim line, matching .route above. */
+.into-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: .375rem; font-size: .75rem; }
+.into-row .form-select { font-size: inherit; padding: .25rem 1.6em .25rem .5em; background-position: right .45em center;
+  background-size: 10px 8px; text-overflow: ellipsis; }
+
+/* Queue list: ungrouped cards keep the contiguous list-group look; group frames sit cleanly beside them. */
+.queue-list > .job { border: var(--bs-border-width) solid var(--bs-border-color); background: var(--bs-body-bg); }
+.queue-list > .job + .job { border-top: 0; }
+.queue-list > .job:first-child, .queue-list > .job-group + .job { border-top-left-radius: var(--bs-border-radius); border-top-right-radius: var(--bs-border-radius); }
+.queue-list > .job:last-child, .queue-list > .job:has(+ .job-group) { border-bottom-left-radius: var(--bs-border-radius); border-bottom-right-radius: var(--bs-border-radius); }
+
+/* Group frame: full-width border around its member cards, collapsible to one compact header line. */
+.job-group { border: var(--bs-border-width) solid var(--bs-border-color); border-radius: var(--bs-border-radius);
+  background: var(--bs-body-bg); box-shadow: var(--bs-box-shadow-sm); }
+.job-group + .job-group, .job-group + .job, .job + .job-group { margin-top: .5rem; }
+.group-head { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .45rem; padding: .4rem .6rem;
+  background: var(--bs-tertiary-bg); border-top-left-radius: calc(var(--bs-border-radius) - 1px);
+  border-top-right-radius: calc(var(--bs-border-radius) - 1px); font-size: .8rem; }
+.job-group.collapsed .group-head { border-bottom-left-radius: calc(var(--bs-border-radius) - 1px);
+  border-bottom-right-radius: calc(var(--bs-border-radius) - 1px); }
+.group-toggle { display: inline-flex; align-items: center; gap: .35rem; min-width: 0; flex: 1 1 8rem;
+  padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-align: start; }
+.group-toggle .group-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-meta { display: inline-flex; align-items: center; flex-wrap: wrap; gap: .3rem .45rem; font-size: .75rem;
+  color: var(--bs-secondary-color); font-variant-numeric: tabular-nums; }
+.group-proxies { display: inline-flex; flex-wrap: wrap; gap: .2rem; }
+.group-proxies .badge { font-size: .68rem; line-height: 1; padding: .2em .4em; }
+.group-progress { height: 3px; border-radius: 0; }
+.group-body { border-top: var(--bs-border-width) solid var(--bs-border-color); }
+.group-body > .job { border-inline: 0; }
+.group-body > .job:first-child { border-top: 0; }
+.group-body > .job:last-child { border-bottom: 0; border-bottom-left-radius: calc(var(--bs-border-radius) - 1px);
+  border-bottom-right-radius: calc(var(--bs-border-radius) - 1px); }
+
+/* Select mode checkboxes: hidden until Select mode is active, zero clutter otherwise. */
+.sel-check { display: none; margin: 0; flex-shrink: 0; cursor: pointer; }
+.queue-list.selecting .sel-check { display: inline-block; }
+.job.selected { background: rgba(var(--bs-primary-rgb), .06); }
+.queue-list.selecting { padding-bottom: 4.5rem; }
+
+/* Fixed bottom selection bar (Select mode). */
+.select-bar { position: fixed; left: 50%; bottom: .75rem; transform: translateX(-50%); z-index: 1030;
+  width: min(44rem, calc(100vw - 1.5rem)); display: flex; flex-wrap: wrap; align-items: center; gap: .5rem;
+  padding: .5rem .75rem; border: 1px solid var(--bs-primary-border-subtle); border-radius: var(--bs-border-radius-lg);
+  background: var(--bs-body-bg); box-shadow: var(--bs-box-shadow-lg); }
+[data-bs-theme="dark"] .select-bar { background: var(--bs-tertiary-bg); }
+

@@ -130,12 +130,32 @@ class JobCreate(BaseModel):
     paused: bool = False  # add without starting; the job's files are listed to choose from
     # Its files listed again every so many hours, for new ones; 0: never
     refresh_hours: float = Field(default=0, ge=0, le=MAX_REFRESH_HOURS)
+    # Optional download group: an existing group id, or "new" (requires two or more links).
+    group: str | None = None
+    group_name: Annotated[str, StringConstraints(max_length=120)] | None = None
 
 
 class JobUpdate(BaseModel):
     # Its files listed again every so many hours, for new ones; 0: never
     refresh_hours: float | None = Field(default=None, ge=0, le=MAX_REFRESH_HOURS)
     hidden: bool | None = None  # from the queue (it goes on as it was)
+
+
+class GroupCreate(BaseModel):
+    jobs: list[str] = Field(min_length=2, max_length=MAX_URLS)
+    name: Annotated[str, StringConstraints(max_length=120)] | None = None
+
+
+class GroupUpdate(BaseModel):
+    name: Annotated[str, StringConstraints(max_length=120)] | None = None
+
+
+class GroupJobsIn(BaseModel):
+    jobs: list[str] = Field(min_length=1, max_length=MAX_URLS)
+
+
+class GroupMergeIn(BaseModel):
+    into: str = Field(min_length=1, max_length=60)
 
 
 class ResolveRequest(BaseModel):
@@ -376,6 +396,7 @@ async def state_payload(svc: Services) -> dict[str, Any]:
     return {
         "version": __version__,
         "jobs": [svc.manager.job_api(j) for j in await svc.manager.list_jobs()],
+        "groups": [g.to_api() for g in await svc.manager.list_groups()],
         "queue": svc.manager.queue_state(),
         "proxies": await proxies_payload(svc),
         "tools": await asyncio.to_thread(tools_payload, svc),
@@ -516,7 +537,8 @@ async def create_jobs(body: JobCreate, svc: Svc) -> list[dict[str, Any]]:
         )
     if sum(1 for j in jobs if j.options.get("filename")) > 1:
         raise HTTPException(422, "A file name can only be used with a single link")
-    return [svc.manager.job_api(j) for j in await svc.manager.add_jobs(jobs)]
+    added = await svc.manager.add_jobs(jobs, group=body.group, group_name=body.group_name)
+    return [svc.manager.job_api(j) for j in added]
 
 
 @router.post("/jobs/clear")
@@ -532,7 +554,70 @@ async def sort_jobs(svc: Svc, body: SortRequest | None = None) -> dict[str, Any]
     when they were added or finished (those that haven't: as if just now), the newest first
     (``"asc"``: the oldest). Otherwise jobs keep their place, and new ones go on top."""
     body = body or SortRequest()
-    return {"positions": await svc.manager.sort(body.by, body.order == "desc")}
+    positions, groups = await svc.manager.sort(body.by, body.order == "desc")
+    return {"positions": positions, "groups": groups}
+
+
+# --- groups ----------------------------------------------------------------------------
+
+
+@router.get("/groups")
+async def list_groups(svc: Svc) -> list[dict[str, Any]]:
+    return [g.to_api() for g in await svc.manager.list_groups()]
+
+
+@router.post("/groups", status_code=201)
+async def create_group(body: GroupCreate, svc: Svc) -> dict[str, Any]:
+    """Group two or more downloads together."""
+    return (await svc.manager.create_group(body.jobs, body.name)).to_api()
+
+
+@router.patch("/groups/{group_id}")
+async def update_group(group_id: str, body: GroupUpdate, svc: Svc) -> dict[str, Any]:
+    """Rename a group (empty or null resets to its automatic title)."""
+    return (await svc.manager.rename_group(group_id, body.name)).to_api()
+
+
+@router.delete("/groups/{group_id}")
+async def delete_group(group_id: str, svc: Svc) -> dict[str, Any]:
+    """Dissolve a group: its downloads stay in the queue, ungrouped."""
+    return {"ungrouped": await svc.manager.ungroup(group_id)}
+
+
+@router.post("/groups/{group_id}/jobs")
+async def add_group_jobs(group_id: str, body: GroupJobsIn, svc: Svc) -> dict[str, Any]:
+    """Add or move downloads into a group."""
+    return (await svc.manager.add_to_group(group_id, body.jobs)).to_api()
+
+
+@router.delete("/groups/{group_id}/jobs/{job_id}")
+async def remove_group_job(group_id: str, job_id: str, svc: Svc) -> dict[str, Any]:
+    """Remove a download from a group (dissolves the group if only one remains)."""
+    return {"removed": await svc.manager.remove_from_group(group_id, [job_id])}
+
+
+@router.post("/groups/{group_id}/merge")
+async def merge_group(group_id: str, body: GroupMergeIn, svc: Svc) -> dict[str, Any]:
+    """Merge a group into another group."""
+    return (await svc.manager.merge_group(group_id, body.into)).to_api()
+
+
+@router.post("/groups/{group_id}/pause")
+async def pause_group(group_id: str, svc: Svc) -> list[dict[str, Any]]:
+    """Pause every active download in a group."""
+    return [svc.manager.job_api(j) for j in await svc.manager.pause_group(group_id)]
+
+
+@router.post("/groups/{group_id}/resume")
+async def resume_group(group_id: str, svc: Svc) -> list[dict[str, Any]]:
+    """Resume every paused download in a group."""
+    return [svc.manager.job_api(j) for j in await svc.manager.resume_group(group_id)]
+
+
+@router.post("/groups/{group_id}/clear")
+async def clear_group(group_id: str, svc: Svc) -> dict[str, Any]:
+    """Remove completed and cancelled downloads in a group."""
+    return {"removed": await svc.manager.clear(group_id)}
 
 
 @router.get("/jobs/{job_id}")

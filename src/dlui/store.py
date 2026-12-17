@@ -48,6 +48,25 @@ def new_job_id() -> str:
     return secrets.token_hex(5)
 
 
+def new_group_id() -> str:
+    return secrets.token_hex(5)
+
+
+@dataclass
+class Group:
+    id: str
+    name: str | None = None
+    position: int = 0
+    created_at: str = field(default_factory=arrived)
+
+    @classmethod
+    def from_row(cls, row: Any) -> Group:
+        return cls(**dict(row))
+
+    def to_api(self) -> dict[str, Any]:
+        return asdict(self)
+
+
 @dataclass
 class Job:
     id: str
@@ -86,6 +105,7 @@ class Job:
     # to a folder): {"tool", "options"}. It takes the job over if the link isn't that tool's kind
     # after all (Unsuited); None: none.
     fallback: dict[str, Any] | None = None
+    group_id: str | None = None  # download group, if any (never save_job)
 
     def __post_init__(self) -> None:
         if self.added_at is None:
@@ -102,6 +122,7 @@ class Job:
     def to_api(self, download_dir: Path, max_files: int | None = 20) -> dict[str, Any]:
         data = asdict(self)
         data["proxy"] = data.pop("proxy_id")
+        data["group"] = data.pop("group_id")
         del data["fallback"]  # (dl-ui's own)
         data["files"] = [_relative(p, download_dir) for p in self.files[:max_files]]
         return data
@@ -130,7 +151,9 @@ class Store:
     async def save_job(self, job: Job) -> None:
         data = _encode(job)
         sets = ", ".join(
-            f"{k} = :{k}" for k in data if k not in ("id", "position", "refresh_hours", "hidden")
+            f"{k} = :{k}"
+            for k in data
+            if k not in ("id", "position", "refresh_hours", "hidden", "group_id")
         )
         await self.db.execute(f"UPDATE jobs SET {sets} WHERE id = :id", data)
 
@@ -232,12 +255,69 @@ class Store:
     async def delete_job(self, job_id: str) -> bool:
         return await self.db.execute("DELETE FROM jobs WHERE id = ?", (job_id,)) > 0
 
-    async def delete_finished(self) -> list[str]:
-        """Remove completed and cancelled jobs; failed ones stay, and hidden ones (kept, out of
-        sight)."""
+    async def delete_finished(self, group_id: str | None = None) -> list[str]:
+        """Remove completed and cancelled jobs (or only those in ``group_id``); failed ones stay,
+        and hidden ones (kept, out of sight)."""
+        where = "status IN ('completed', 'cancelled') AND NOT hidden"
+        params: tuple[Any, ...] = ()
+        if group_id is not None:
+            where += " AND group_id = ?"
+            params = (group_id,)
+        rows = await self.db.fetchall(f"DELETE FROM jobs WHERE {where} RETURNING id", params)
+        return [r[0] for r in rows]
+
+    # --- groups -------------------------------------------------------------
+
+    async def list_groups(self) -> list[Group]:
+        """In the queue's order, top first."""
+        rows = await self.db.fetchall("SELECT * FROM groups ORDER BY position, created_at DESC")
+        return [Group.from_row(r) for r in rows]
+
+    async def get_group(self, group_id: str) -> Group | None:
+        row = await self.db.fetchone("SELECT * FROM groups WHERE id = ?", (group_id,))
+        return Group.from_row(row) if row else None
+
+    async def add_group(self, group: Group) -> None:
+        await self.db.execute(
+            "INSERT INTO groups (id, name, position, created_at) VALUES (?, ?, ?, ?)",
+            (group.id, group.name, group.position, group.created_at),
+        )
+
+    async def set_group_name(self, group_id: str, name: str | None) -> None:
+        await self.db.execute("UPDATE groups SET name = ? WHERE id = ?", (name, group_id))
+
+    async def set_group_positions(self, positions: dict[str, int]) -> None:
+        await self.db.executemany(
+            "UPDATE groups SET position = ? WHERE id = ?", [(n, i) for i, n in positions.items()]
+        )
+
+    async def set_jobs_group(
+        self,
+        job_ids: Collection[str],
+        group_id: str | None,
+        positions: dict[str, int] | None = None,
+    ) -> None:
+        """Assign ``job_ids`` to ``group_id`` (None: ungroup) and optionally update positions."""
+        if not job_ids:
+            return
+        async with self.db.transaction():
+            await self.db.execute(
+                f"UPDATE jobs SET group_id = ? WHERE id IN {_EACH}",
+                (group_id, json.dumps(list(job_ids))),
+            )
+            if positions:
+                await self.db.executemany(
+                    "UPDATE jobs SET position = ? WHERE id = ?",
+                    [(n, i) for i, n in positions.items()],
+                )
+
+    async def delete_group(self, group_id: str) -> bool:
+        return await self.db.execute("DELETE FROM groups WHERE id = ?", (group_id,)) > 0
+
+    async def group_job_ids(self, group_id: str) -> list[str]:
         rows = await self.db.fetchall(
-            "DELETE FROM jobs WHERE status IN ('completed', 'cancelled') AND NOT hidden"
-            " RETURNING id"
+            "SELECT id FROM jobs WHERE group_id = ? ORDER BY position, created_at DESC",
+            (group_id,),
         )
         return [r[0] for r in rows]
 

@@ -260,6 +260,19 @@ MIGRATIONS: list[str] = [
     ALTER TABLE items ADD COLUMN path TEXT;
     ALTER TABLE items ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
     """,
+    """
+    -- Groups of two or more downloads: optionally named (else titled after their first download),
+    -- sharing queue order (position) with ungrouped downloads; a grouped download's own position
+    -- is its place inside its group.
+    CREATE TABLE groups (
+        id TEXT PRIMARY KEY,
+        name TEXT,
+        position INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+    );
+    ALTER TABLE jobs ADD COLUMN group_id TEXT REFERENCES groups (id) ON DELETE SET NULL;
+    CREATE INDEX jobs_group ON jobs (group_id);
+    """,
 ]
 
 

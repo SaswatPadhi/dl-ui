@@ -36,8 +36,11 @@ function setConnected(ok, now = false) {
 
 const HANDLERS = {
   state(s) {
-    Object.assign(state, s, { jobs: new Map(s.jobs.map((j) => [j.id, j])) });
-    ["tools", "proxies", "queue", "jobs", "auto", "trash"].forEach((topic) => emit(topic));
+    Object.assign(state, s, {
+      jobs: new Map(s.jobs.map((j) => [j.id, j])),
+      groups: new Map((s.groups || []).map((g) => [g.id, g])),
+    });
+    ["tools", "proxies", "queue", "groups", "jobs", "auto", "trash"].forEach((topic) => emit(topic));
     setConnected(true);
   },
   job(job) {
@@ -49,10 +52,23 @@ const HANDLERS = {
     state.jobs.delete(id);
     emit("job_removed", id);
   },
-  order({ positions }) {
-    for (const [id, position] of Object.entries(positions)) {
+  group(group) {
+    const prev = state.groups.get(group.id);
+    state.groups.set(group.id, group);
+    emit("group", { group, prev });
+  },
+  group_removed({ id }) {
+    state.groups.delete(id);
+    emit("group_removed", id);
+  },
+  order({ positions, groups }) {
+    for (const [id, position] of Object.entries(positions || {})) {
       const job = state.jobs.get(id);
       if (job) job.position = position;
+    }
+    for (const [id, position] of Object.entries(groups || {})) {
+      const group = state.groups.get(id);
+      if (group) group.position = position;
     }
     emit("order");
   },

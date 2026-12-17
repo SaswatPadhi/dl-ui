@@ -95,6 +95,12 @@
 
             <div id="tool-options" class="vstack gap-2"></div>
 
+            <!-- Optional download group: "No group", "New group" (with 2+ links), or an existing one -->
+            <div id="group-wrap" class="into-row">
+              <span class="text-body-secondary" aria-hidden="true">into</span>
+              <select id="group-select" class="form-select form-select-sm" aria-label="Download group"></select>
+            </div>
+
             <div class="d-flex gap-2">
               <button id="queue-btn" class="btn btn-primary flex-grow-1" type="submit">
                 <i class="bi bi-download"></i> <span>Queue</span>
@@ -133,6 +139,8 @@
                   title="The first to finish first, those not finished last"><i class="bi bi-arrow-up"></i> Oldest first</button></li>
               </ul>
             </div>
+            <button id="select-btn" class="btn btn-sm btn-outline-secondary" type="button" aria-pressed="false"
+              title="Select downloads to group or act on"><i class="bi bi-check2-square"></i> Select</button>
             <button id="pause-btn" class="btn btn-sm btn-outline-secondary" type="button"></button>
             <button id="clear-btn" class="btn btn-sm btn-outline-secondary" type="button" title="Remove completed and cancelled jobs"><i class="bi bi-check2-all"></i> Clear<span class="d-none d-sm-inline"> done</span></button>
           </div>
@@ -146,13 +154,29 @@
           <span class="text"></span>
           <button type="button" class="btn-close" aria-label="Don't show this again"></button>
         </div>
-        <div id="jobs" class="list-group shadow-sm"></div>
+        <div id="jobs" class="queue-list"></div>
         <div id="empty" class="text-center text-body-secondary small py-5 d-none">
           <i class="bi bi-inbox fs-3 d-block mb-1"></i><span id="empty-text">Nothing here yet. Paste a link to get started.</span>
         </div>
       </section>
     </div>
   </main>
+  <div id="select-bar" class="select-bar d-none" role="region" aria-label="Selection actions">
+    <span id="select-count" class="small fw-semibold text-nowrap"></span>
+    <div class="d-flex flex-wrap align-items-center gap-1 ms-auto">
+      <button id="sel-group" type="button" class="btn btn-sm btn-primary"><i class="bi bi-collection"></i> Group</button>
+      <div id="sel-into-wrap" class="dropup d-none">
+        <button id="sel-into-btn" type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle"
+          data-bs-toggle="dropdown" aria-expanded="false">Move into</button>
+        <ul id="sel-into-menu" class="dropdown-menu dropdown-menu-end small"></ul>
+      </div>
+      <button id="sel-ungroup" type="button" class="btn btn-sm btn-outline-secondary d-none">Ungroup</button>
+      <button id="sel-pause" type="button" class="btn btn-sm btn-outline-secondary" title="Pause selected"><i class="bi bi-pause-fill"></i><span class="d-none d-sm-inline"> Pause</span></button>
+      <button id="sel-resume" type="button" class="btn btn-sm btn-outline-secondary" title="Resume selected"><i class="bi bi-play-fill"></i><span class="d-none d-sm-inline"> Resume</span></button>
+      <button id="sel-remove" type="button" class="btn btn-sm btn-outline-danger" title="Remove finished selected jobs"><i class="bi bi-trash3"></i><span class="d-none d-sm-inline"> Remove</span></button>
+      <button id="sel-close" type="button" class="btn-close ms-1" aria-label="Done selecting"></button>
+    </div>
+  </div>
   </div>
 
   <!-- Log viewer -->

@@ -5,6 +5,7 @@ import { esc } from "./util.js";
 export const state = {
   version: "",
   jobs: new Map(), // id -> job
+  groups: new Map(), // id -> group
   queue: { paused: false, reason: null, running: 0, max_active: 2, speed_limit: null, previews: null },
   proxies: { default: "direct", profiles: [], colors: [], icons: [] },
   tools: [],
@@ -18,7 +19,7 @@ export const state = {
 
 const listeners = new Map(); // topic -> Set(fn)
 
-/** Subscribe to "jobs" | "job" | "job_removed" | "order" | "queue" | "proxies" | "tools" | "auth" | "auto" | "trash". */
+/** Subscribe to "jobs" | "job" | "job_removed" | "groups" | "group" | "group_removed" | "order" | "queue" | "proxies" | "tools" | "auth" | "auto" | "trash". */
 export function on(topic, fn) {
   if (!listeners.has(topic)) listeners.set(topic, new Set());
   listeners.get(topic).add(fn);
@@ -70,3 +71,14 @@ export const ACTIVE = new Set(["queued", "running"]);
 
 /** Jobs in the queue's order, top first: new ones go on top, and only sorting moves them. */
 export const sortedJobs = () => [...state.jobs.values()].sort((a, b) => a.position - b.position);
+
+/** A group's member jobs, ordered by their position inside the group. */
+export const groupMembers = (groupId) =>
+  [...state.jobs.values()].filter((j) => j.group === groupId).sort((a, b) => a.position - b.position);
+
+/** A group's display title: its explicit name, or its first download's title + remaining count. */
+export function groupTitle(group, members = groupMembers(group.id)) {
+  if (group.name) return group.name;
+  const first = members[0]?.title || UNTITLED;
+  return members.length > 1 ? `${first} + ${members.length - 1}` : first;
+}
