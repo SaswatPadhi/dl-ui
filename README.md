@@ -17,8 +17,8 @@ A self-hosted web app for downloading videos, galleries, files and open director
 - **One place for every download.** Videos and playlists, image galleries, MEGA folders, plain files and whole open directories (a web server's *Index of /* pages, or an S3 bucket): dl-ui picks the right tool for each link, and the one you prefer where two would do.
 - **A proxy for each download.** Save your SOCKS and HTTP proxies as profiles, see where each one exits, set how much each does at once, and pick one per download, or spread links across them all.
 - **Leak-proof.** Downloads reach the internet only through their proxy, enforced by the Linux kernel, not just by settings ([more](#proxy-profiles-security-and-privacy)).
-- **Choose what to download.** Pick the videos of a playlist, the pictures of a gallery or the files of a MEGA folder or collection, or of an open directory (folder by folder), with their sizes, thumbnails and video previews (hover over a video, or swipe across it on a phone): before it starts (**Add paused**), or even mid-download. How many previews are fetched, how fast, and which parts of a video they show are yours to set. A job can look for new files on its link now and then.
-- **Your downloads, at hand.** Look through the downloads folder from any browser: videos and music play (even mid-download), and pictures, PDFs, pages and text open right there. What you delete waits in a trash for 30 days.
+- **Choose what to download.** Pick the videos of a playlist, the pictures of a gallery or the files of a MEGA folder or collection, or of an open directory (folder by folder, or searching all of it), with their sizes, thumbnails and video previews (hover over a video, or swipe across it on a phone): before it starts (**Add paused**), or even mid-download. How many previews are fetched, how fast, and which parts of a video they show are yours to set. A job can look for new files on its link now and then.
+- **Your downloads, at hand.** Look through the downloads folder from any browser, as you choose files to download: folder by folder, as a list or as pictures (made as they come into view), each folder with its size; search all of it. Videos and music play (even mid-download), and pictures, PDFs, pages and text open right there. Choose what to delete (a long press, or a box): it waits in a trash for 30 days, then it's purged. Delete anything, from here, a download's file picker, or your own file manager: its download sees it go at once (and come back, if you put it back).
 - **Hands-off.** Downloads retry and resume by themselves, survive restarts, and wait when the disk runs low. A file that fails or crawls doesn't hold up the rest: it's tried again by itself. Over MEGA's transfer quota, MEGA downloads wait until it lets them go on. Removed and added again, a download carries on where it stopped (its partial files are kept, hidden, for 30 days), and one that finished has its file, nothing fetched.
 - **Made for phones too.** Add it to your home screen and it opens like an app, in light or dark.
 - **Scriptable.** Everything the page does, a JSON [API](docs/API.md) does too.
@@ -35,7 +35,7 @@ A self-hosted web app for downloading videos, galleries, files and open director
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/explorer.png" alt="The downloads folder on a phone: a gallery's pictures and a video, with their sizes and dates" width="153">
+  <img src="docs/screenshots/explorer.png" alt="The downloads folder on a phone: a gallery's pictures and a video, as tiles, the way there its title" width="153">
   &nbsp;&nbsp;
   <img src="docs/screenshots/viewer.png" alt="One of its pictures, in the viewer" width="153">
   &nbsp;&nbsp;

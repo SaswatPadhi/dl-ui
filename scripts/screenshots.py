@@ -214,6 +214,7 @@ async def seed(settings: Settings, proxy_port: int) -> None:
         for n in range(POSTS)
     ]
     await store.save_items(failed.id, posts)
+    await on_no_disk(db, failed.id)
     counts = await store.item_counts(failed.id)
     listed = (datetime.now(UTC) - timedelta(minutes=20)).isoformat(timespec="seconds")
     await store.set_listing(
@@ -274,10 +275,18 @@ async def seed(settings: Settings, proxy_port: int) -> None:
     for job, items in ((CHANNEL, videos), (ALBUM, photos)):
         await store.add_job(job)
         await store.save_items(job.id, items)
+        if job is CHANNEL:
+            await on_no_disk(db, job.id)
         counts = await store.item_counts(job.id)
         listing = {"state": "ready", **counts, "looked_up": True, "listed_at": listed}
         await store.set_listing(job.id, listing)
     await db.close()
+
+
+async def on_no_disk(db: Database, job_id: str) -> None:
+    """A job's downloaded files that aren't on disk here (illustrative): as if their tool moved
+    them away (``moved``), never looked for, else dl-ui would find them deleted."""
+    await db.execute("UPDATE items SET moved = 1 WHERE job_id = ? AND done", (job_id,))
 
 
 def local_proxy() -> Socks5Proxy:
@@ -475,23 +484,34 @@ def main() -> None:
             mobile.wait_for_timeout(1500)
             mobile.screenshot(path=OUT / "mobile.png")
 
-            # The downloads folder on a phone, at the album's, and one of its pictures shown
+            # The downloads folder on a phone, at the album's (its pictures, two to a row, made
+            # as they come into view), and one of its pictures shown
             pocket = browser.new_context(
                 viewport={"width": 390, "height": 844},
                 device_scale_factor=3,
                 is_mobile=True,
                 has_touch=True,  # (no arrows beside the picture: a swipe)
+                bypass_csp=True,  # (to wait for the pictures, below)
             )
             where = json.dumps(json.dumps(ALBUM_DIR))
-            pocket.add_init_script(f"localStorage.setItem('dlui.explorer.path', {where})")
+            pocket.add_init_script(
+                f"localStorage.setItem('dlui.explorer.path', {where});"
+                "localStorage.setItem('dlui.explorer.view', '\"grid\"');"
+                "localStorage.setItem('dlui.explorer.cols', '2');"
+            )
             page = pocket.new_page()
             sign_in(page, base)
-            page.click("[data-bs-target='#explorer-modal']")
-            page.wait_for_selector("#explorer-list .explorer-row:has-text('IMG_4033.jpg')")
+            page.click("#open-downloads")
+            page.wait_for_selector("#files-list .file-tile:has-text('IMG_4033.jpg')")
+            page.wait_for_function(
+                "[...document.querySelectorAll('#files-list .file-tile img')]"
+                ".filter((img) => img.complete && img.naturalWidth).length >= 6",
+                timeout=60000,
+            )
             page.mouse.move(1, 1)  # (off the header's buttons, where the navbar's was)
             page.wait_for_timeout(400)
             page.screenshot(path=OUT / "explorer.png")
-            page.click("#explorer-list .explorer-row:has-text('IMG_4033.jpg')")
+            page.click("#files-list .file-tile:has-text('IMG_4033.jpg') .pic")
             page.wait_for_selector("#viewer .viewer-stage > img")  # (put there once it's in)
             page.wait_for_timeout(400)
             page.screenshot(path=OUT / "viewer.png")
