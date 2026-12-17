@@ -74,6 +74,8 @@ class Item:
     # Its name is its title (not a stand-in for one, from its link, which listing it again
     # doesn't put back over the title found since)
     titled: bool = True
+    path: str | None = None  # where its file was found, downloaded (as the downloads name it)
+    deleted: bool = False  # its file was deleted since (not into dl-ui's trash): not downloaded
 
 
 @dataclass

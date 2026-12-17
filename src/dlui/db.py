@@ -179,8 +179,8 @@ MIGRATIONS: list[str] = [
     """,
     """
     -- What's in the trash (the downloads' .trash): each file or folder deleted, kept in a
-    -- folder of its own there (.trash/<id>/<its name>) until it's put back, deleted for good,
-    -- or 30 days have passed; its size and files once they're counted.
+    -- folder of its own there (.trash/<id>/<its name>) until it's put back, purged, or 30
+    -- days have passed (purged then); its size and files once they're counted.
     CREATE TABLE trash (
         id TEXT PRIMARY KEY,
         path TEXT NOT NULL,
@@ -251,6 +251,14 @@ MIGRATIONS: list[str] = [
         mtime INTEGER NOT NULL,
         PRIMARY KEY (tool, link)
     );
+    """,
+    """
+    -- Where a downloaded file was found (as the downloads name it: "a/b.jpg"), and whether it's
+    -- been deleted since, by anything but dl-ui's trash (a file manager, a shell; or purged from
+    -- the trash): not downloaded then, nor chosen, its path kept to find it again if it's put
+    -- back.
+    ALTER TABLE items ADD COLUMN path TEXT;
+    ALTER TABLE items ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
     """,
 ]
 

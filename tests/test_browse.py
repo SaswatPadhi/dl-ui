@@ -167,7 +167,7 @@ def test_the_files_pictures_and_clips_outlive_the_jobs_cleanup(client, settings)
 
 def test_many_moved_to_the_trash_and_back_at_once(client, settings):
     """Files and folders go to the trash in one request (each that can't, said why), and come
-    back, or are deleted for good, in one too."""
+    back, or are purged, in one too."""
     root = settings.download_dir
     (root / "site" / "album").mkdir(parents=True)
     (root / "site" / "album" / "1.jpg").write_bytes(b"1")

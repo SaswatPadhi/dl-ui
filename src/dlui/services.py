@@ -15,6 +15,7 @@ from dlui.serverlog import ServerLog
 from dlui.store import Store
 from dlui.trash import Trash
 from dlui.upstream import Upstream
+from dlui.watch import Watcher
 
 
 @dataclass
@@ -30,3 +31,4 @@ class Services:
     upstream: Upstream
     totals: Totals  # each folder's size, for the Downloads window
     peeks: Peeks  # the downloaded files' pictures and clips, by path
+    watcher: Watcher  # the downloads' changes, for the jobs' files to follow

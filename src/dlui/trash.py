@@ -1,5 +1,5 @@
 """The trash: files and folders deleted from the downloads, kept in their ``.trash`` (hidden, as
-``.dl-ui`` is) for 30 days, until they're put back or deleted for good.
+``.dl-ui`` is) for 30 days, until they're put back or purged.
 
 Each deletion is a folder of its own there, ``.trash/<id>/<name>``: what was deleted, moved
 whole under its own name (a rename on the same file system: at once, nothing copied), so that
@@ -7,11 +7,12 @@ two of the same name never meet. The database says where each was, and which of 
 downloaded files are in it: those are no longer downloaded, nor chosen, so that no job
 downloads them again; chosen again, each is put back.
 
-Only what no unfinished download writes is deleted (see ``Trash._taken``): a completed or
-cancelled download's files and folders, and others where no other download has files, or is
-to save some. Nothing is moved from another file system (a folder mounted in the downloads),
-nor a folder holding one: it would be copied, and the files of a mount in the trash would be
-deleted with it.
+Anything shown can be deleted, downloads' files too (``Trash._taken``): those in it are no
+longer downloaded, nor chosen, as their downloads have them (in the trash); and a file a running
+download's tool is writing is no longer chosen, its tool running again without it, before it
+goes (``JobManager.stop_writing``). Nothing is moved from another file system (a folder mounted
+in the downloads), nor a folder holding one: it would be copied, and the files of a mount in the
+trash would be deleted with it.
 
 The tools write the downloads, ``.trash`` too: so dl-ui goes through no link there at all. Where
 the explorer follows links (in the downloads, never out of them, nor into what's hidden), what
@@ -36,15 +37,14 @@ from typing import Any
 
 from dlui import browse, safefs
 from dlui.errors import UserError
-from dlui.queue import JobManager, mount_points
-from dlui.store import CANCELLED, COMPLETED, Job
+from dlui.queue import JobError, JobManager, downloads_path, mount_points
+from dlui.store import Job
 
 log = logging.getLogger(__name__)
 
 TRASH = ".trash"  # in the downloads: hidden, as .dl-ui is
 KEEP = timedelta(days=30)  # how long what's in the trash stays there
 PURGE_INTERVAL = 3600.0  # seconds between looks for what's been there that long
-DELETABLE = (COMPLETED, CANCELLED)  # downloads whose files and folders can be deleted
 _READ = os.O_RDONLY | os.O_DIRECTORY  # a folder, to list
 _PATH = os.O_PATH | os.O_DIRECTORY  # a folder, for the *at calls
 
@@ -233,7 +233,7 @@ def _measure(base: Path, trash_id: str, name: str) -> tuple[int, int]:
 
 
 def _destroy(base: Path, name: str) -> None:
-    """What the trash's ``name`` holds, deleted for good: never through a link (one there: the
+    """What the trash's ``name`` holds, purged: never through a link (one there: the
     link alone), nor a file system mounted in it (never moved there)."""
     with safefs.folder(base / TRASH, base) as top:
         try:
@@ -280,8 +280,8 @@ def _refused(exc: OSError) -> UserError:
 
 
 class Trash:
-    """The trash, for the API: deleting, putting back, deleting for good, and what's there.
-    One change at a time; what's been there for KEEP is deleted for good every hour."""
+    """The trash, for the API: deleting, putting back, purging, and what's there. One change
+    at a time; what's been there for KEEP is purged every hour."""
 
     def __init__(self, manager: JobManager) -> None:
         self.manager = manager
@@ -291,9 +291,9 @@ class Trash:
         self._lock = asyncio.Lock()
         self._purger: asyncio.Task | None = None
         self._counting: set[asyncio.Task] = set()  # sizes being counted
-        # Where each finished job's downloaded files are (as the downloads name them), as of
-        # what the job was then: found once, as they rarely move (a library's thousands, found
-        # for every deletion, took seconds)
+        # Where each job's downloaded files are (as the downloads name them), as of what the
+        # job was then: found once, as they rarely move (a library's thousands, found for every
+        # deletion, took seconds)
         self._where: dict[str, tuple[tuple[Any, ...], dict[str, list[int]]]] = {}
         self._warming: asyncio.Task | None = None
 
@@ -357,7 +357,7 @@ class Trash:
         return None
 
     async def _files_of(self, job: Job) -> dict[str, list[int]]:
-        """Where a finished job's downloaded files are, as the downloads name them: ``{path:
+        """Where a job's downloaded files are, as the downloads name them: ``{path:
         [idx]}``. As found before, while the job is as it was then (its state, and how many of
         its files are downloaded, of how many); the trash forgets those of a job whose files
         it takes or puts back (``_changed``)."""
@@ -374,58 +374,39 @@ class Trash:
         return found
 
     def warm(self) -> None:
-        """Find where finished jobs' files are ahead of a deletion, in the background (as the
-        downloads are looked through): the first one then takes no longer than the others."""
+        """Find where jobs' files are ahead of a deletion, in the background (as the downloads
+        are looked through): the first one then takes no longer than the others."""
         if self._warming is None or self._warming.done():
             self._warming = asyncio.create_task(self._warm())
 
     async def _warm(self) -> None:
         for job in await self.manager.list_jobs():
-            if job.status in DELETABLE:
-                with contextlib.suppress(Exception):  # (removed meanwhile, say: as it's deleted)
-                    await self._files_of(job)
+            with contextlib.suppress(Exception):  # (removed meanwhile, say: as it's deleted)
+                await self._files_of(job)
 
     def _changed(self, job_ids: Iterable[str]) -> None:
         """Jobs whose files went to the trash, or came back: where they are, found again."""
         for job_id in job_ids:
             self._where.pop(job_id, None)
 
-    async def _taken(self, path: str, folder: bool) -> list[tuple[str, int, str]]:
-        """The jobs' downloaded files that deleting ``path`` takes away, ``(job_id, idx, where)``:
-        every finished job's that has a file there (one deleted from a job's files is any other
-        job's too, that downloaded it); a UserError (409) if a download that isn't finished
-        (completed or cancelled) has a file there, or is to save one there; or, a folder (or a
-        file not a finished download's), if it's in a folder such a download has files in (it
-        may save more there)."""
+    async def _taken(self, path: str) -> list[tuple[str, int, str]]:
+        """The jobs' downloaded files that deleting ``path`` takes away, ``(job_id, idx,
+        where)``: any job's that has a file there (one that two jobs downloaded is both's)."""
         jobs = await self.manager.list_jobs()
-        finished = {job.id for job in jobs if job.status in DELETABLE}
-        self._where = {key: kept for key, kept in self._where.items() if key in finished}
+        known = {job.id for job in jobs}
+        self._where = {key: kept for key, kept in self._where.items() if key in known}
         taken = []
         for job in jobs:
-            if job.status in DELETABLE:
-                for at, idxs in (await self._files_of(job)).items():
-                    if _within(at, path):
-                        taken += [(job.id, idx, at) for idx in idxs]
-        for job in jobs:
-            if job.status in DELETABLE:
-                continue
-            for where in await self.manager.where(job, pending=True):
-                if not (at := self._rel(where)):
-                    continue
-                beside = (above := os.path.dirname(at)) and _within(path, above)
-                if _within(at, path) or (beside and (folder or not taken)):
-                    title = job.title or job.url
-                    raise UserError(
-                        f"{title} isn't finished and saves files here. You can delete this"
-                        " once that download is completed or cancelled.",
-                        409,
-                    )
+            for at, idxs in (await self._files_of(job)).items():
+                if _within(at, path):
+                    taken += [(job.id, idx, at) for idx in idxs]
         return taken
 
     async def delete(self, rel: str) -> dict[str, Any]:
         """Move a file or folder of the downloads (``rel``, as the page names it: "a/b.jpg") to
-        the trash, as an entry of its own; the jobs' downloaded files in it aren't downloaded
-        anymore, nor chosen."""
+        the trash, as an entry of its own: the jobs' downloaded files in it aren't downloaded
+        anymore, nor chosen; a file a running download is writing in it, no longer chosen, its
+        tool stopped first (``JobManager.stop_writing``)."""
         base = self.base
         try:
             real, name, folder = await asyncio.to_thread(_named, base, rel)
@@ -435,7 +416,8 @@ class Trash:
             raise _refused(exc) from exc
         path = (real / name).relative_to(base).as_posix()
         async with self._lock:
-            taken = await self._taken(path, folder)
+            await self.manager.stop_writing(path)
+            taken = await self._taken(path)
             trash_id = secrets.token_hex(6)
             entry = await self.store.add_trash(trash_id, path, folder)
             try:
@@ -455,14 +437,17 @@ class Trash:
         return self._api(entry)
 
     async def delete_item(self, job_id: str, idx: int) -> dict[str, Any]:
-        """Move a job's downloaded file to the trash: a completed or cancelled job's."""
-        job = await self.manager.get_job(job_id)
-        if job.status not in DELETABLE:
-            raise UserError(
-                "A download's files can be deleted once it's completed or cancelled", 409
-            )
-        found = await self.manager.downloaded_file(job_id, idx)  # (404 if it isn't there)
-        return await self.delete(found.relative_to(self.base).as_posix())
+        """Move a job's downloaded file to the trash; or the one it's downloading, as far as it
+        has it (no longer chosen: its tool runs again without it)."""
+        try:
+            found = await self.manager.downloaded_file(job_id, idx)
+        except JobError:  # (404, unless it's downloading it)
+            if not (writing := await self.manager.downloading_file(job_id, idx)):
+                raise
+            found = writing[0]
+        if (at := downloads_path(str(found), self.settings.download_dir)) is None:
+            raise UserError("This file isn't in the downloads", 404)
+        return await self.delete(at)
 
     def _count(self, trash_id: str, name: str) -> None:
         """Count how big an entry is, and its files, in the background (a folder's thousands)."""
@@ -501,7 +486,9 @@ class Trash:
                 if await asyncio.to_thread(_is_file, self.base, path)
             ]
             await self.store.untrash_items(back, done=True)
-            await self.store.delete_trash(trash_id)  # (the rest: not downloaded, as they are)
+            kept = set(back)  # (the rest: deleted, as they're not where they were, put beside)
+            await self.store.purged_items([i for i in items if (i[0], i[1]) not in kept])
+            await self.store.delete_trash(trash_id)
             self._changed(job_id for job_id, _, _ in items)
         log.info("put %s back from the trash, as %s", entry["path"], went)
         for job_id in {job_id for job_id, _, _ in items}:
@@ -511,7 +498,7 @@ class Trash:
 
     async def bring_back(self, job_id: str, chosen: Collection[int]) -> None:
         """Files of a job in the trash that are chosen again: put back where they were (see
-        _put_one_back), downloaded (and chosen) again; those no longer there (deleted for good
+        _put_one_back), downloaded (and chosen) again; those no longer there (purged
         meanwhile) are left to be downloaded again, as chosen."""
         trashed = await self.store.trashed(job_id)
         if not (wanted := {idx: trashed[idx] for idx in chosen if idx in trashed}):
@@ -542,10 +529,10 @@ class Trash:
                     self._count(trash_id, name)
         await self._publish()
 
-    # --- deleting for good -------------------------------------------------------
+    # --- purging ------------------------------------------------------------------
 
     async def remove(self, trash_id: str) -> None:
-        """Delete an entry for good; the jobs' files in it stay not downloaded, nor chosen."""
+        """Purge an entry; the jobs' files in it are deleted (not downloaded, nor chosen)."""
         async with self._lock:
             if not (entry := await self.store.get_trash(trash_id)):
                 raise UserError("It isn't in the trash", 404)
@@ -560,12 +547,13 @@ class Trash:
         except OSError as exc:
             raise _refused(exc) from exc
         items = await self.store.in_trash(entry["id"])
+        await self.store.purged_items(items)
         await self.store.delete_trash(entry["id"])
-        log.info("deleted %s for good (%s)", entry["path"], entry["id"])
+        log.info("purged %s (%s)", entry["path"], entry["id"])
         return items
 
     async def empty(self) -> None:
-        """Delete everything in the trash for good: what dl-ui put there, and anything else."""
+        """Purge everything in the trash: what dl-ui put there, and anything else."""
         async with self._lock:
             items = []
             for entry in await self.store.trash_entries():
@@ -580,7 +568,7 @@ class Trash:
         await self._publish()
 
     async def purge(self) -> None:
-        """What's been in the trash for KEEP, deleted for good; and what was taken out of it
+        """What's been in the trash for KEEP, purged; and what was taken out of it
         by hand, forgotten. Not while the trash isn't there (the downloads' drive isn't
         mounted, say: everything would seem gone). What's there that dl-ui didn't put there (or
         didn't note, stopped as it did), deleted KEEP after it last changed."""
@@ -591,9 +579,11 @@ class Trash:
             items, known = [], set()
             for entry in await self.store.trash_entries():
                 known.add(entry["id"])
-                if entry["id"] not in held:
-                    items += await self.store.in_trash(entry["id"])
+                if entry["id"] not in held:  # (taken out of it, as dl-ui didn't: deleted)
+                    gone = await self.store.in_trash(entry["id"])
+                    await self.store.purged_items(gone)
                     await self.store.delete_trash(entry["id"])
+                    items += gone
                 elif datetime.fromisoformat(entry["deleted_at"]) <= long_ago:
                     try:
                         items += await self._destroy(entry)

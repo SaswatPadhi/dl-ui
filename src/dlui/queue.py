@@ -29,7 +29,7 @@ from dlui import mega, peeks, previews, safefs, sandbox
 from dlui.agents import user_agent
 from dlui.config import Settings
 from dlui.downloaders import AUTO, Downloader, Item, JobState, Media, Outcome, Registry, RunContext
-from dlui.downloaders.base import Unsuited, forget_failed, forget_gone, size_in
+from dlui.downloaders.base import Folders, Unsuited, forget_failed, forget_gone, size_in
 from dlui.downloaders.matchers import same_key, site_label
 from dlui.downloaders.registry import Preference
 from dlui.errors import OverQuota, UserError
@@ -57,6 +57,8 @@ from dlui.thumbs import fetching, makedirs, stop_fetching, thumb_id, thumbnail
 log = logging.getLogger(__name__)
 
 EMIT_INTERVAL = 0.5  # seconds between live updates per job
+STOP_WAIT = 15.0  # s: for a tool to stop writing a file that's being deleted (its grace is 10 s)
+NOTE_AGAIN = 3.0  # s: where a running tool writes, asked again so often while it says nowhere
 SAVE_INTERVAL = 5.0  # seconds between progress writes to SQLite
 # A failure that isn't permanent (see Downloader.is_permanent) is retried after
 # these delays, so a job runs at most len(RETRY_DELAYS) + 1 times by itself.
@@ -276,6 +278,13 @@ class _Active:
     # asked of it meanwhile waits for that (``_settled``)
     finishing: bool = False
     settled: asyncio.Event = field(default_factory=asyncio.Event)
+    tool_running: bool = False  # its tool's process is (a run of it)
+    runs: int = 0  # runs of its tool that have ended (its processes gone)
+    # What its tool writes, as noted while it's there (``_deleted_under``): each file's real path,
+    # with its item (None: a job not listed), and the keys of the files it was on then
+    writing: dict[str, int | None] = field(default_factory=dict)
+    writing_keys: tuple[str, ...] = ()
+    noted: float = 0.0  # when (monotonic): asked again every NOTE_AGAIN s while there's none
 
 
 # A side command's lines for the job's log, as _job_log keeps them: what it is, when it began,
@@ -339,6 +348,67 @@ def _empty(folder: Path) -> bool:
             return next(entries, None) is None
     except OSError:
         return True
+
+
+def downloads_path(path: str, root: Path) -> str | None:
+    """A tool's word for where a file is, as the downloads name it ("a/b.jpg"), if it's in them
+    (as it's written; the downloads as they're named, or as they really are); else None."""
+    for top in (os.path.normpath(root), os.path.realpath(root)):
+        full = os.path.normpath(os.path.join(top, path))
+        if full.startswith(os.path.join(top, "")):
+            return os.path.relpath(full, top)
+    return None
+
+
+def within(path: str, folder: str) -> bool:
+    """Whether ``path`` is ``folder`` or in it (both as the downloads name them: "a/b")."""
+    return path == folder or path.startswith(f"{folder}/")
+
+
+def _files_there(root: Path, paths: list[str]) -> set[str]:
+    """Which of ``paths`` (as the downloads name them) are files there (``Folders``: a folder of
+    many listed once)."""
+    folders = Folders([str(root / path) for path in paths], root)
+    return {path for path in paths if folders.is_file(str(root / path))}
+
+
+def _logged(log_path: Path, line: str) -> None:
+    """A line added to a job's log (as its run writes its own)."""
+    with contextlib.suppress(OSError), open(log_path, "a", encoding="utf-8") as logged:
+        logged.write(line)
+
+
+def _vanished(writing: dict[str, int | None]) -> dict[str, int | None]:
+    """Those of the files a tool was writing that aren't there anymore."""
+    return {path: idx for path, idx in writing.items() if not os.path.lexists(path)}
+
+
+def _really(writing: dict[str, int | None]) -> dict[str, int | None]:
+    """The files a tool writes that are there, by where they really are (as /proc names them)."""
+    return {os.path.realpath(p): idx for p, idx in writing.items() if os.path.lexists(p)}
+
+
+def _open_deleted(group: int) -> set[str]:
+    """The files that the processes of a process group (a tool's) have open, deleted since:
+    where each was, as /proc says (really)."""
+    found = set()
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{name}/stat", "rb") as stat_file:
+                said = stat_file.read()
+            # pid (comm) state ppid pgrp ...: its name may have spaces and parentheses
+            if int(said[said.rfind(b")") + 2 :].split()[2]) != group:
+                continue
+            fds = os.listdir(f"/proc/{name}/fd")
+        except (OSError, ValueError, IndexError):  # (gone meanwhile)
+            continue
+        for fd in fds:
+            with contextlib.suppress(OSError):
+                if (target := os.readlink(f"/proc/{name}/fd/{fd}")).endswith(" (deleted)"):
+                    found.add(target.removesuffix(" (deleted)"))
+    return found
 
 
 def lists(downloader: Downloader) -> bool:
@@ -423,7 +493,7 @@ def _as_it_was(path: str, size: int, mtime: int, root: Path) -> bool:
 
 
 def _drop_held(hidden: str, root: Path) -> None:
-    """A held file deleted for good: a regular file alone (never through a link)."""
+    """A held file purged: a regular file alone (never through a link)."""
     try:
         info = safefs.lstat(Path(hidden), root, safefs.LINKS)
         if info is not None and stat.S_ISREG(info.st_mode):
@@ -555,6 +625,9 @@ class JobManager:
         self.active: dict[str, _Active] = {}
         self.paused = False
         self.pause_reason: str | None = None
+        # Told of a job whose files may be elsewhere now (downloaded, or the job removed): by the
+        # watcher (``watch``), to look again where they are
+        self.on_files: Callable[[str], None] = lambda job_id: None
         self.anonymous_volumes: list[str] = []  # where Docker made them: /downloads, say
         self.max_active = MAX_ACTIVE  # downloads at once
         self.profile_max_active: dict[str, int] = {}  # and per proxy profile, where set
@@ -1132,12 +1205,9 @@ class JobManager:
         return job
 
     async def check_downloaded(self, job_id: str) -> None:
-        """Files marked downloaded that are no longer on disk (deleted, or moved away) aren't:
-        nor chosen, so that they can be chosen again. Not while the job runs (its tool may be
-        moving them), nor while the download folder looks away (missing or empty: a share
-        that isn't mounted, whose files would all seem gone). And those listed without their
-        titles that weren't named by their files as they were downloaded (by dl-ui 2.0 or
-        older) are now."""
+        """A job's files as they are, before they're shown (its file picker's ``check``): those
+        listed without their titles that weren't named by their files as they were downloaded
+        (by dl-ui 2.0 or older) are now; and those downloaded are as on disk (``reconcile``)."""
         job = await self.get_job(job_id)
         listed = job.listing and job.listing["state"] == "ready"
         downloader = self.registry.get(job.tool) if job.tool in self.registry else None
@@ -1147,19 +1217,170 @@ class JobManager:
                 await self.store.update_items(
                     job_id, {i.idx: {"name": names[i.key]} for i in done if i.key in names}
                 )
-        if not (listed and downloader and _finds_files(downloader)) or job_id in self.active:
+        await self.reconcile(job_id)
+
+    async def reconcile(self, job_id: str, check: bool = True) -> set[str] | None:
+        """A job's files as they are on disk (but with ``check`` false: where those downloaded
+        since are, alone): those marked downloaded that aren't there anymore (deleted, or moved
+        away, by anything: dl-ui's trash marks its own first) are deleted, not downloaded nor
+        chosen, so that they can be chosen again; those deleted that are back where they were
+        (as big as they were, where that's known), downloaded again. A running job's too: its
+        tool is done with those it has downloaded (those its own post-processing moved away
+        aside, never looked for), and the one it's on isn't one. Not while the download folder
+        looks away (missing or empty: a share that isn't mounted, whose files would all seem
+        gone). Where its files are, and those deleted were (as the downloads name them), to be
+        watched (``watch``); None if there's nothing to say: not listed, or by a tool that
+        doesn't say where its files are, or gone."""
+        try:
+            job = await self.get_job(job_id)
+        except JobError:
+            return None
+        tool = self.registry.get(job.tool) if job.tool in self.registry else None
+        if not (job.listing and job.listing["state"] == "ready" and tool and _finds_files(tool)):
+            return None
+        root, ctx = self.settings.download_dir, self._on_disk(job)
+        done = await self.store.done_on_disk(job_id)  # (not those moved away)
+        await self._located(job_id, tool, ctx, [item for item in done if not item.path])
+        deleted = await self.store.deleted_items(job_id)
+        if check and not await asyncio.to_thread(_empty, root):
+            paths = [item.path for item in (*done, *deleted) if item.path]
+            there = await asyncio.to_thread(_files_there, root, paths)
+            gone = [item for item in done if item.path not in there]
+            # Not where they were found: where their tool finds them now, if it does (moved by
+            # it since); else deleted
+            elsewhere = await self._located(job_id, tool, ctx, [i for i in gone if i.path])
+            gone = [item for item in gone if item.idx not in elsewhere]
+            back = [item for item in deleted if item.path in there]
+            if back:
+                sizes = await asyncio.to_thread(
+                    lambda: {i.idx: size_in(str(root / i.path), root) for i in back}
+                )
+                back = [item for item in back if item.size in (None, sizes[item.idx])]
+            if gone:
+                log.info("job %s: %d downloaded file(s) deleted", job_id, len(gone))
+                await self.store.mark_deleted(job_id, [item.idx for item in gone])
+            if back:
+                log.info("job %s: %d deleted file(s) back", job_id, len(back))
+                await self.store.mark_back(job_id, [item.idx for item in back])
+            if gone or back:
+                with contextlib.suppress(JobError):  # (removed meanwhile)
+                    await self._counted(job_id)  # (its listing alone: it may have changed)
+        return {item.path for item in (*done, *deleted) if item.path}
+
+    async def _located(
+        self, job_id: str, tool: Downloader, ctx: RunContext, items: list[Item]
+    ) -> dict[int, str]:
+        """Where downloaded ``items`` are, as their tool finds them, by idx (as the downloads
+        name them): set on them, and noted where it's new."""
+        if not items:
+            return {}
+        paths = await asyncio.to_thread(tool.paths, ctx, items)
+        found, new = {}, {}
+        for item in items:
+            if (path := paths.get(item.key)) and (
+                at := downloads_path(path, ctx.download_dir)
+            ) is not None:
+                found[item.idx] = at
+                if at != item.path:
+                    new[item.idx] = item.path = at
+        if new:
+            await self.store.found_at(job_id, new)
+        return found
+
+    async def stop_writing(self, rel: str) -> None:
+        """Running downloads whose tools are writing a file in ``rel`` (a file or folder of the
+        downloads, as the page names it), as it's about to be deleted: no longer (``_drop``),
+        once their tools have stopped, so that none writes into what's deleted. A UserError
+        (409) if one didn't stop in time."""
+        root = self.settings.download_dir
+        for active in list(self.active.values()):
+            if active.finishing or not active.tool_running:
+                continue
+            writing = await self._writing(active)
+            hit = {
+                idx
+                for path, idx in writing.items()
+                if (at := downloads_path(path, root)) is not None and within(at, rel)
+            }
+            if hit:
+                ran = active.runs
+                await self._drop(active, hit, f"{rel}: deleted from the downloads")
+                await self._stopped(active, ran)
+
+    async def _writing(self, active: _Active) -> dict[str, int | None]:
+        """The files a running job's tool is writing now (as it writes them: their partial
+        files), each with its item; None for a job not listed (its one file's, as its tool
+        notes it), or a file not listed yet."""
+        state, job = active.state, active.job
+        tool = self.registry.get(job.tool) if job.tool in self.registry else None
+        if not tool:
+            return {}
+        ctx = self._on_disk(job)
+        keys = [key for key in state.stats.get("downloading") or () if isinstance(key, str)]
+        found: dict[str, int | None] = {}
+        if not keys:
+            if isinstance(partial := state.stats.get("partial"), str):
+                found[partial] = None  # (curl's)
+            return found
+        items = await self.store.not_done(job.id, set(keys))
+        for item in items or [Item(key=keys[0], name="")]:  # (a file not listed yet: by its key)
+            if path := await asyncio.to_thread(tool.partial, ctx, item, state):
+                found[path] = item.idx if items else None
+        return found
+
+    async def _drop(self, active: _Active, idxs: set[int | None], why: str) -> None:
+        """Files a running job's tool is writing, deleted (or about to be): no longer chosen,
+        and its tool runs again without them; a job not listed (or whose file isn't listed
+        yet), cancelled. As its log says."""
+        job_id = active.job.id
+        line = f"[dl-ui] {redact(why)}: no longer chosen\n"
+        await asyncio.to_thread(_logged, self.settings.logs_dir / f"{job_id}.log", line)
+        log.info("job %s: %s", job_id, why)
+        if None in idxs:
+            with contextlib.suppress(JobError):
+                await self.cancel(job_id)
             return
-        if await asyncio.to_thread(_empty, self.settings.download_dir):
+        items = await self.store.list_items(job_id)
+        chosen = {item.idx for item in items if item.selected and not item.done}
+        await self.store.select_items(job_id, chosen - idxs)
+        self._restart(active)
+        with contextlib.suppress(JobError):
+            await self._counted(job_id)
+
+    async def _stopped(self, active: _Active, ran: int) -> None:
+        """Wait for a running job's tool, told to stop (to run again, or cancelled), to have:
+        its run after ``ran`` ended (its processes gone), or the job. UserError (409) if it
+        didn't within STOP_WAIT."""
+        deadline = time.monotonic() + STOP_WAIT
+        while active.tool_running and active.runs == ran:
+            if time.monotonic() > deadline:
+                raise UserError("Its download didn't stop writing it: try again in a moment", 409)
+            await asyncio.sleep(0.05)
+
+    async def _deleted_under(self, active: _Active) -> None:
+        """A running job's files deleted as its tool writes them (by anything: a shell, a file
+        manager): no longer chosen (``_drop``). Where it writes is noted while it's there; once
+        it isn't, whether the tool has it open still, deleted (/proc says), tells deleted from
+        done (renamed as it's whole), or left (a format merged, say)."""
+        keys = tuple(k for k in active.state.stats.get("downloading") or () if isinstance(k, str))
+        vanished = await asyncio.to_thread(_vanished, active.writing)
+        if (
+            keys == active.writing_keys
+            and not vanished
+            and (active.writing or time.monotonic() - active.noted < NOTE_AGAIN)
+        ):
             return
-        if not (done := await self.store.done_on_disk(job_id)):  # (not those moved away)
+        lost = set()
+        if vanished and (pid := getattr(active.state, "pid", None)):
+            deleted = await asyncio.to_thread(_open_deleted, pid)
+            lost = {idx for path, idx in vanished.items() if path in deleted}
+        if lost and not active.cancel.is_set():
+            gone = ", ".join(sorted(os.path.basename(p) for p in vanished))
+            await self._drop(active, lost, f"{gone}: deleted as it was being downloaded")
+            active.writing, active.writing_keys = {}, ()
             return
-        on_disk = await asyncio.to_thread(downloader.paths, self._on_disk(job), done)
-        missing = [item.idx for item in done if item.key not in on_disk]
-        if not missing or job_id in self.active:  # (started meanwhile: its run marks them)
-            return
-        log.info("job %s: %d downloaded file(s) no longer on disk", job_id, len(missing))
-        await self.store.unmark_done(job_id, missing)
-        await self._counted(job_id)  # (its listing alone: the job may have changed meanwhile)
+        active.writing = await asyncio.to_thread(_really, await self._writing(active))
+        active.writing_keys, active.noted = keys, time.monotonic()
 
     async def start_next(self, job_id: str) -> Job:
         """A waiting job goes first in line (one waiting to be retried, now): the next to
@@ -1534,7 +1755,8 @@ class JobManager:
 
     async def counted(self, job_id: str) -> None:
         """Show a job with its listing's counts as they are now (its files put in the trash, or
-        back, say), unless it's gone."""
+        back, say), unless it's gone; and where its files are, found again (``on_files``)."""
+        self.on_files(job_id)
         with contextlib.suppress(JobError):
             await self._counted(job_id)
 
@@ -1799,7 +2021,7 @@ class JobManager:
                     await self.store.unhold([path])
 
     async def purge_held(self) -> None:
-        """The partial files held for HOLD, deleted for good. Not while the downloads aren't there
+        """The partial files held for HOLD, purged. Not while the downloads aren't there
         (their drive isn't mounted, say: they'd seem gone)."""
         root, long_ago = self.settings.download_dir, now(-HOLD)
         if await asyncio.to_thread(_empty, root):
@@ -1886,6 +2108,7 @@ class JobManager:
         self._refresh_failed.pop(job_id, None)
         for kind in (PICTURES, CLIPS):
             self._turns.pop((job_id, kind), None)
+        self.on_files(job_id)  # (no longer watched)
         self.bus.publish("job_removed", {"id": job_id})
         await asyncio.to_thread(self._delete, job_id)  # (thousands of pictures, on a NAS)
 
@@ -2447,6 +2670,7 @@ class JobManager:
             moved = missing - recorded
             done -= missing - moved
         if new := await self.store.mark_done(job.id, done, moved):
+            self.on_files(job.id)  # (where they are: to be watched)
             sizes, names = downloader.sizes(ctx, new), downloader.names(ctx, new)
             await self.store.update_items(
                 job.id,
@@ -3465,6 +3689,11 @@ class JobManager:
                     downloader.poll(state, ctx)
                 except Exception:  # the download goes on regardless
                     log.exception("polling job %s failed", job.id)
+                if not active.cancel.is_set():
+                    try:
+                        await self._deleted_under(active)
+                    except Exception:  # the download goes on regardless
+                        log.exception("looking at what job %s writes failed", job.id)
                 # A new speed limit: the tool takes it as it starts over, if it can resume.
                 new_limit = self._limit(job) != active.limit
                 if new_limit and downloader.resumable(job.url, job.options, state.stats):
@@ -3513,6 +3742,7 @@ class JobManager:
 
             jail = sandbox.tools_jail(ctx, f"job {job.id}'s download", refused=refused)
             updates = asyncio.create_task(publish())
+            active.writing, active.writing_keys, active.tool_running = {}, (), True
             try:
                 returncode = await run_process(
                     argv,
@@ -3524,6 +3754,8 @@ class JobManager:
                     started=lambda pid: setattr(state, "pid", pid),
                 )
             finally:
+                active.tool_running = False
+                active.runs += 1
                 updates.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await updates

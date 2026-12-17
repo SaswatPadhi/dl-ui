@@ -44,6 +44,7 @@ from dlui.services import Services
 from dlui.store import Store
 from dlui.trash import Trash
 from dlui.upstream import Upstream
+from dlui.watch import Watcher
 
 log = logging.getLogger("dlui")
 
@@ -219,6 +220,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         base = settings.download_dir.resolve()
         totals = Totals(base)
         peeks = Peeks(base, settings.download_dir, settings.previews_dir)
+        watcher = Watcher(manager)
         svc = app.state.services = Services(
             settings,
             store,
@@ -231,12 +233,14 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
             upstream,
             totals,
             peeks,
+            watcher,
         )
         upstream.changed = functools.partial(publish_tools, svc)
         await manager.start()
         await trash.start()
         await upstream.start()
         await peeks.start()
+        await watcher.start()
         for coro in (registry.detect_versions(), asyncio.to_thread(warm_up)):
             task = asyncio.create_task(coro)
             background.add(task)
@@ -246,6 +250,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         try:
             yield
         finally:
+            await watcher.stop()
             await peeks.stop()
             await totals.stop()
             await upstream.stop()

@@ -943,7 +943,7 @@ def test_the_users_plugins_are_named_as_the_tools_find_them(tmp_path):
 def test_a_held_file_is_hidden_beside_where_it_was(tmp_path):
     """A removed download's partial file is held by renaming it beside itself, hidden (never a
     link, nor anything out of the downloads), and put back where it was, never over anything
-    there; deleted for good, a link is left alone."""
+    there; purged, a link is left alone."""
     root = tmp_path / "downloads"
     (root / "site").mkdir(parents=True)
     part = root / "site" / "a.mp4.part"
@@ -3220,7 +3220,7 @@ async def test_a_listing_bigger_than_sqlites_variables_limit(tmp_path):
     await store.mark_failed("j", {"site/0": "429"})  # (the others' cleared)
     assert [item.key for item in await store.list_items("j") if item.failed] == ["site/0"]
     assert len(await store.mark_done("j", keys, moved=["site/1"])) == n
-    await store.unmark_done("j", list(range(n)))
+    await store.mark_deleted("j", list(range(n)))
     assert not [item for item in await store.list_items("j") if item.done or item.selected]
     assert time.monotonic() - began < 30  # (each found by its key at once: minutes, else)
     await db.close()

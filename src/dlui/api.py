@@ -667,8 +667,11 @@ async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str
     null too for a file not chosen whose picture is the file itself (fetched, it would be
     downloaded: tools' ``whole``). A running
     job's ``stats.downloading`` holds the ``key`` of the file it is on. ``check``: first,
-    files marked downloaded that are no longer on disk aren't (nor chosen). ``trashed``: its
-    file is in the trash (not downloaded, nor chosen: chosen again, it's put back)."""
+    files marked downloaded that are no longer on disk aren't (nor chosen), as dl-ui finds them
+    by itself as they're deleted (``deleted``: its file was deleted, other than to the trash,
+    or purged from it; not downloaded, nor chosen: chosen again, it's downloaded again).
+    ``trashed``: its file is in the trash (not downloaded, nor chosen: chosen again, it's put
+    back)."""
     if check:
         await svc.manager.check_downloaded(job_id)
     job = await svc.manager.get_job(job_id)
@@ -693,7 +696,7 @@ async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str
         preview = None if f"{preview}.none" in clips else preview
         cut = [n for n in range(count) if f"{preview}-{n}.mp4" in clips] if preview else []
         items.append(
-            {k: v for k, v in asdict(item).items() if k not in ("url", "data")}
+            {k: v for k, v in asdict(item).items() if k not in ("url", "data", "path")}
             | {"thumb": thumb, "pictured": bool(thumb) and f"{thumb}.webp" in pictures}
             | {"preview": preview, "clips": cut, "trashed": item.idx in trashed}
         )
@@ -911,11 +914,12 @@ async def get_download(path: str, request: Request, svc: Svc) -> FileResponse:
 async def delete_download(path: str, svc: Svc) -> dict[str, Any]:
     """Move a file or folder of the download folder (``path`` in it, e.g. "site/gallery") to the
     trash: an entry of its own there (as ``GET /trash`` lists them), for 30 days, until it's
-    put back (``POST /trash/{id}/restore``) or deleted for good. A link is moved itself, never
-    what it points to. A job's downloaded files in it are no longer downloaded, nor chosen.
-    409 where a download that isn't finished (completed or cancelled) has files, or saves
-    them (a folder it has files in, and what's in it); and for what's on another drive than
-    the trash (a folder mounted in the downloads), or holds one."""
+    put back (``POST /trash/{id}/restore``) or purged. A link is moved itself, never
+    what it points to. A job's downloaded files in it are no longer downloaded, nor chosen
+    (``trashed``); a file a running download is writing in it, no longer chosen, its tool
+    running again without it (a download not listed: cancelled), once that tool has stopped
+    (409 if it didn't in time). 409 for what's on another drive than the trash (a folder
+    mounted in the downloads), or holds one."""
     entry = await svc.trash.delete(path)
     svc.totals.changed()
     return entry
@@ -940,8 +944,7 @@ async def delete_downloads(body: PathsIn, svc: Svc) -> dict[str, Any]:
 
 @router.delete("/jobs/{job_id}/items/{idx}/file")
 async def delete_file(job_id: str, idx: IndexParam, svc: Svc) -> dict[str, Any]:
-    """Move a downloaded file of a completed or cancelled job to the trash, as
-    ``DELETE /files/{path}`` does."""
+    """Move a job's downloaded file to the trash, as ``DELETE /files/{path}`` does."""
     return await svc.trash.delete_item(job_id, idx)
 
 
@@ -953,7 +956,7 @@ async def list_trash(svc: Svc) -> dict[str, Any]:
     """What's in the trash, the last deleted first: each entry's ``name``, where it was
     (``path``), whether it's a ``folder`` (else its ``kind``, as ``GET /files`` says), its
     ``size`` and ``files`` (null until they're counted), when it was deleted, and when it's
-    deleted for good (``expires_at``). And how many entries there are, and their size (theirs:
+    purged (``expires_at``). And how many entries there are, and their size (theirs:
     counted as they're listed)."""
     entries = await svc.trash.entries()
     return {"entries": entries, "count": len(entries), "size": sum(e["size"] or 0 for e in entries)}
@@ -987,7 +990,7 @@ async def restore_many(body: TrashIdsIn, svc: Svc) -> dict[str, Any]:
 
 @router.post("/trash/purge")
 async def purge(body: TrashIdsIn, svc: Svc) -> dict[str, Any]:
-    """Delete entries of the trash for good, each as ``DELETE /trash/{id}`` does one: how many
+    """Purge entries of the trash, each as ``DELETE /trash/{id}`` does one: how many
     were (``purged``), and ``failed``, those that weren't (``id``, ``status``, ``error``)."""
     purged = 0
     failed: list[dict[str, Any]] = []
@@ -1002,13 +1005,13 @@ async def purge(body: TrashIdsIn, svc: Svc) -> dict[str, Any]:
 
 @router.delete("/trash/{trash_id}", status_code=204)
 async def delete_forever(trash_id: TrashId, svc: Svc) -> None:
-    """Delete an entry of the trash for good."""
+    """Purge an entry of the trash."""
     await svc.trash.remove(trash_id)
 
 
 @router.delete("/trash", status_code=204)
 async def empty_trash(svc: Svc) -> None:
-    """Delete everything in the trash for good."""
+    """Purge everything in the trash (empty it)."""
     await svc.trash.empty()
 
 

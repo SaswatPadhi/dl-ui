@@ -23,7 +23,7 @@ _PROXY_COLUMNS = "id, name, url, color, icon"
 _ITEM_COLUMNS = (
     "idx, key, name, size, duration, date, url, thumb, data, selected, done, gone, failed, new"
 )
-_SELECT_ITEMS = f"SELECT {_ITEM_COLUMNS} FROM items"
+_SELECT_ITEMS = f"SELECT {_ITEM_COLUMNS}, path, deleted FROM items"
 # A list given as JSON, one variable, however long (one each would be SQLite's limit: 32,766)
 _EACH = "(SELECT value FROM json_each(?))"
 
@@ -365,6 +365,8 @@ class Store:
                     "selected": bool(row["selected"]),
                     "done": bool(row["done"]),
                     "new": bool(row["new"]),
+                    # (an aiosqlite row: ``in`` looks through its values)
+                    **({"deleted": bool(row["deleted"])} if "deleted" in row.keys() else {}),  # noqa: SIM118
                 }
             )
             for row in rows
@@ -395,12 +397,14 @@ class Store:
 
     async def select_items(self, job_id: str, selected: set[int], add: bool = False) -> None:
         """Choose which items to download (``add``: these as well); downloaded ones stay
-        as they are."""
+        as they are. One deleted, chosen again, is to be downloaded again: no longer deleted."""
         chosen = f"idx IN {_EACH}"
+        picked = json.dumps(sorted(selected))
         await self.db.execute(
-            f"UPDATE items SET selected = {f'selected OR {chosen}' if add else chosen}"
+            f"UPDATE items SET selected = {f'selected OR {chosen}' if add else chosen},"
+            f" deleted = deleted AND NOT {chosen}"
             " WHERE job_id = ? AND NOT done",
-            (json.dumps(sorted(selected)), job_id),
+            (picked, picked, job_id),
         )
 
     async def mark_done(
@@ -411,7 +415,7 @@ class Store:
         those that weren't yet, and those downloaded without a size known (by dl-ui 1.3 or
         older), to be measured."""
         return await self._items(
-            f"UPDATE items SET done = 1, selected = 1, failed = NULL,"
+            f"UPDATE items SET done = 1, selected = 1, failed = NULL, deleted = 0,"
             f" moved = CASE WHEN done THEN moved ELSE key IN {_EACH} END WHERE job_id = ?"
             f" AND (key IN {_EACH} AND NOT done OR done AND size IS NULL)"
             f" RETURNING {_ITEM_COLUMNS}",
@@ -426,17 +430,43 @@ class Store:
         )
 
     async def not_done(self, job_id: str, keys: set[str]) -> list[Item]:
-        """The items of ``keys`` that aren't marked downloaded yet."""
+        """The items of ``keys`` that aren't marked downloaded yet: not those deleted, nor those
+        in the trash (gone as their tool had them: until they're chosen again)."""
         return await self._items(
-            f"{_SELECT_ITEMS} WHERE job_id = ? AND key IN {_EACH} AND NOT done",
-            (job_id, json.dumps(list(keys))),
+            f"{_SELECT_ITEMS} WHERE job_id = ? AND key IN {_EACH} AND NOT done AND NOT deleted"
+            " AND idx NOT IN (SELECT idx FROM trashed_items WHERE job_id = ?)",
+            (job_id, json.dumps(list(keys)), job_id),
         )
 
-    async def unmark_done(self, job_id: str, idxs: list[int]) -> None:
-        """Items no longer on disk: not downloaded, nor chosen, to be chosen again."""
+    async def found_at(self, job_id: str, paths: dict[int, str]) -> None:
+        """Where downloaded items' files were found: ``{idx: path}`` (as the downloads name
+        them)."""
+        await self.db.executemany(
+            "UPDATE items SET path = ? WHERE job_id = ? AND idx = ?",
+            [(path, job_id, idx) for idx, path in paths.items()],
+        )
+
+    async def mark_deleted(self, job_id: str, idxs: Collection[int]) -> None:
+        """Downloaded items whose files are no longer there: deleted, not downloaded, nor
+        chosen, to be chosen again (their paths kept)."""
         await self.db.execute(
-            "UPDATE items SET done = 0, selected = 0, moved = 0"
-            f" WHERE job_id = ? AND idx IN {_EACH}",
+            "UPDATE items SET done = 0, selected = 0, moved = 0, new = 0, deleted = 1"
+            f" WHERE job_id = ? AND done AND idx IN {_EACH}",
+            (job_id, json.dumps(list(idxs))),
+        )
+
+    async def deleted_items(self, job_id: str) -> list[Item]:
+        """A job's items whose files were deleted, where they were known to be."""
+        return await self._items(
+            f"{_SELECT_ITEMS} WHERE job_id = ? AND deleted AND path IS NOT NULL ORDER BY idx",
+            (job_id,),
+        )
+
+    async def mark_back(self, job_id: str, idxs: Collection[int]) -> None:
+        """Deleted items whose files are back where they were: downloaded (and chosen) again."""
+        await self.db.execute(
+            "UPDATE items SET done = 1, selected = 1, deleted = 0, failed = NULL"
+            f" WHERE job_id = ? AND deleted AND idx IN {_EACH}",
             (job_id, json.dumps(list(idxs))),
         )
 
@@ -515,7 +545,7 @@ class Store:
         downloaded, nor chosen (no job downloads them again), each where it was."""
         async with self.db.transaction():
             await self.db.executemany(
-                "UPDATE items SET done = 0, selected = 0, moved = 0, new = 0"
+                "UPDATE items SET done = 0, selected = 0, moved = 0, new = 0, deleted = 0"
                 " WHERE job_id = ? AND idx = ?",
                 [(job_id, idx) for job_id, idx, _ in items],
             )
@@ -540,15 +570,31 @@ class Store:
         return [(row["job_id"], row["idx"], row["path"]) for row in rows]
 
     async def untrash_items(self, items: Collection[tuple[str, int]], done: bool) -> None:
-        """Jobs' files out of the trash: put back (``done``: downloaded, and chosen), or gone
-        for good (not downloaded, nor chosen, as they are)."""
+        """Jobs' files out of the trash: put back (``done``: downloaded, and chosen), or not
+        there anymore, to be downloaded again (not downloaded, as they are)."""
         async with self.db.transaction():
             if done:
                 await self.db.executemany(
-                    "UPDATE items SET done = 1, selected = 1 WHERE job_id = ? AND idx = ?", items
+                    "UPDATE items SET done = 1, selected = 1, deleted = 0"
+                    " WHERE job_id = ? AND idx = ?",
+                    items,
                 )
             await self.db.executemany(
                 "DELETE FROM trashed_items WHERE job_id = ? AND idx = ?", items
+            )
+
+    async def purged_items(self, items: Collection[tuple[str, int, str]]) -> None:
+        """Jobs' files in the trash purged (or taken out of it, as dl-ui didn't): deleted,
+        where they were (``(job_id, idx, path)``), but those chosen again meanwhile."""
+        async with self.db.transaction():
+            await self.db.executemany(
+                "UPDATE items SET deleted = 1, path = ?"
+                " WHERE job_id = ? AND idx = ? AND NOT done AND NOT selected",
+                [(path, job_id, idx) for job_id, idx, path in items],
+            )
+            await self.db.executemany(
+                "DELETE FROM trashed_items WHERE job_id = ? AND idx = ?",
+                [(job_id, idx) for job_id, idx, _ in items],
             )
 
     # --- partial files held, and files saved -------------------------------
