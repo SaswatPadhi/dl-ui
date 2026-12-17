@@ -1,12 +1,13 @@
 name: Docker
 
 # Images on GHCR and Docker Hub, tagged like the other padhi-homelab images:
-#   main  -> testing
-#   vX.Y  -> X.Y (and latest, if it's the newest release), and a GitHub release with the tag's message as its notes
+#   main    -> testing
+#   feat/X  -> testing-feat-X
+#   vX.Y    -> X.Y (and latest, if it's the newest release), and a GitHub release with the tag's message as its notes
 # Daily, the latest release is rebuilt if yt-dlp or gallery-dl released something new.
 on:
   push:
-    branches: [main]
+    branches: [main, "feat/**"]
     tags: ["v*"]
   pull_request:
   schedule:
@@ -18,7 +19,7 @@ permissions:
 
 concurrency:
   group: docker-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/feat/') }}
 
 env:
   IMAGE: ghcr.io/saswatpadhi/dl-ui
@@ -55,6 +56,10 @@ jobs:
           if [[ -n $tag ]]; then
             git checkout -q "$tag"
             version=${tag#v}
+          elif [[ $GITHUB_REF == refs/heads/feat/* ]]; then
+            suffix=${GITHUB_REF#refs/heads/feat/}
+            suffix=$(printf '%s' "$suffix" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9._-]+/-/g; s/^-+|-+$//g')
+            version="testing-feat-${suffix}"
           fi
           names=("$version")
           # latest is the newest release's alone: not a pre-release such as 1.1-rc1, nor an older
@@ -239,7 +244,7 @@ jobs:
       # Known vulnerabilities, reported in the repository's Security tab (not a failure).
       - name: Scan for vulnerabilities
         id: scan
-        if: github.event_name != 'pull_request' && steps.check.outputs.skip != 'true'
+        if: github.event_name != 'pull_request' && steps.check.outputs.skip != 'true' && !startsWith(github.ref, 'refs/heads/feat/')
         uses: anchore/scan-action@v7
         with:
           image: dl-ui:test
@@ -247,7 +252,7 @@ jobs:
           severity-cutoff: critical
 
       - name: Report vulnerabilities
-        if: github.event_name != 'pull_request' && steps.check.outputs.skip != 'true'
+        if: github.event_name != 'pull_request' && steps.check.outputs.skip != 'true' && !startsWith(github.ref, 'refs/heads/feat/')
         uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: ${{ steps.scan.outputs.sarif }}
@@ -286,7 +291,7 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Update the Docker Hub description
-        if: github.event_name != 'pull_request' && steps.check.outputs.skip != 'true' && env.DOCKER_HUB_USERNAME != ''
+        if: github.event_name != 'pull_request' && steps.check.outputs.skip != 'true' && env.DOCKER_HUB_USERNAME != '' && !startsWith(github.ref, 'refs/heads/feat/')
         continue-on-error: true # cosmetic: it must not hold up a release
         uses: peter-evans/dockerhub-description@v5
         with:
