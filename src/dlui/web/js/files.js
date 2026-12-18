@@ -729,7 +729,8 @@ function pending() {
 }
 
 function pump() {
-  if (clipping || loading >= LOADING || !list.offsetParent) return; // (then the pictures; none while shut)
+  const cap = clipping ? 1 : LOADING;
+  if (loading >= cap || !list.offsetParent) return; // (1 picture slot kept while clips load; none while shut)
   measure();
   const { all, seen, blocks } = pending();
   const left = (pic) => pic.img.dataset.src && pic.img.isConnected; // (not under way, nor drawn anew)
@@ -759,8 +760,8 @@ function pump() {
   }
   const first = at < seen.length ? seen[at].at : 0;
   const next = []; // from there on down (those awaiting their pictures too), then those shown above
-  for (let i = first; i < all.length && next.length < LOADING - loading; i++) if (left(all[i])) next.push(all[i].img);
-  for (let i = 0; i < first && next.length < LOADING - loading; i++) if (all[i].seen && left(all[i])) next.push(all[i].img);
+  for (let i = first; i < all.length && next.length < cap - loading; i++) if (left(all[i])) next.push(all[i].img);
+  for (let i = 0; i < first && next.length < cap - loading; i++) if (all[i].seen && left(all[i])) next.push(all[i].img);
   for (const img of next) {
     const src = img.dataset.src;
     const settle = () => {
@@ -1071,7 +1072,7 @@ list.addEventListener("click", (ev) => {
 
 list.addEventListener("pointerover", (ev) => {
   const tile = ev.target.closest(".file-tile[data-preview]");
-  if (ev.pointerType === "mouse" && tile) preview(tile, 300); // resting on it
+  if (ev.pointerType === "mouse" && tile) preview(tile, 800); // resting on it
 });
 list.addEventListener("pointerout", (ev) => {
   if (ev.pointerType === "mouse" && clips && !clips.tile.contains(ev.relatedTarget)) stopClips();

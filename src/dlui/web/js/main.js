@@ -188,5 +188,28 @@ $("#theme-picker").addEventListener("change", (ev) => {
 });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme(themeMode()));
 
+// --- keyboard scrolling (any open modal's body, else the queue) ------------------
+
+const SCROLL_KEYS = new Set(["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End"]);
+const KEY_OWNERS = 'textarea, select, [contenteditable], [role="slider"], [role="listbox"], [role="menu"], [role="menuitem"], [role="combobox"], input:not([type="checkbox"])';
+
+document.addEventListener("keydown", (ev) => {
+  if (ev.defaultPrevented || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+  if (!SCROLL_KEYS.has(ev.key)) return;
+  if (document.querySelector("dialog[open], .dropdown-menu.show")) return;
+  if (document.activeElement?.closest(KEY_OWNERS)) return;
+  const modal = [...document.querySelectorAll(".modal.show")].at(-1);
+  const el = modal ? (modal.querySelector(".modal-body") || modal) : (document.scrollingElement || document.documentElement);
+  if (!el) return;
+  const page = Math.max(100, Math.round((modal ? el.clientHeight : window.innerHeight) * 0.85));
+  ev.preventDefault();
+  if (ev.key === "Home") el.scrollTo({ top: 0, behavior: "instant" });
+  else if (ev.key === "End") el.scrollTo({ top: el.scrollHeight, behavior: "instant" });
+  else {
+    const step = ev.key === "ArrowDown" ? 64 : ev.key === "ArrowUp" ? -64 : ev.key === "PageDown" ? page : -page;
+    el.scrollBy({ top: step, behavior: "instant" });
+  }
+});
+
 applyTheme(storage.get("dlui.theme", "auto"));
 resume();
