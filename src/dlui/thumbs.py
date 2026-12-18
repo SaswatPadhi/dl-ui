@@ -86,22 +86,25 @@ async def thumbnail(
     whole: Path | None = None,
     rate: int | None = None,
     get: Callable[[], Awaitable[bytes | None]] | None = None,
+    fallback: Callable[[Path], Awaitable[bool]] | None = None,
 ) -> Path | None:
     """The picture of ``url`` (of the file ``name``) kept in ``folder``, fetched first if need be
     (holding one of ``slots`` meanwhile), or made from ``file``, the file itself, downloaded
     (``url``: ``file:<key>``; a video's ``duration`` says where its frame is), or got by ``get``,
-    its tool's own way (MEGA's, decrypted; ``url`` names it); None if there is none. A picture
-    that's the file itself is kept at ``whole`` too, as its download, at most ``rate`` bytes a
-    second."""
+    its tool's own way (MEGA's, decrypted; ``url`` names it), or extracted by ``fallback`` (a
+    single frame of a remote video when no thumbnail exists or its fetch fails permanently); None
+    if there is none. A picture that's the file itself is kept at ``whole`` too, as its download,
+    at most ``rate`` bytes a second."""
     path = folder / f"{thumb_id(url)}.webp"
     failed = path.with_suffix(".none")  # tried before: no picture
     root = ctx.download_dir
     if safefs.exists(path, root) or safefs.exists(failed, root):
         return path if safefs.exists(path, root) else None
-    if not (file or get) and not url.startswith(("http://", "https://")):  # never a local file
+    video_only = url.startswith("video:") and fallback is not None
+    if not (file or get or video_only) and not url.startswith(("http://", "https://")):
         return None
     if not (fetch := _fetching.get(path)):
-        work = _keep(url, ctx, path, slots, file, duration, whole, rate, get)
+        work = _keep(url, ctx, path, slots, file, duration, whole, rate, get, fallback)
         fetch = _fetching[path] = Fetch(asyncio.create_task(work), name, whole=whole is not None)
         fetch.task.add_done_callback(lambda _: _fetching.pop(path, None))
     try:
@@ -136,6 +139,7 @@ async def _keep(
     whole: Path | None = None,
     rate: int | None = None,
     get: Callable[[], Awaitable[bytes | None]] | None = None,
+    fallback: Callable[[Path], Awaitable[bool]] | None = None,
 ) -> bool:
     try:
         root = ctx.download_dir
@@ -144,11 +148,15 @@ async def _keep(
             if fetch := _fetching.get(path):
                 fetch.began = time.time()
             if file:
-                made = _make(file, path, duration, root)
+                made = await _make(file, path, duration, root)
+            elif url.startswith("video:") and fallback:
+                made = await fallback(path)
             else:  # (asking its site: a while after the last, as Settings has it)
                 await previews.rest()
-                made = _got(get, path, root) if get else _fetch(url, ctx, path, whole, rate)
-            if await made:
+                made = await (_got(get, path, root) if get else _fetch(url, ctx, path, whole, rate))
+                if not made and fallback:
+                    made = await fallback(path)
+            if made:
                 return True
         safefs.create(path.with_suffix(".none"), root)
     except OSError as exc:  # the network, the server or the disk: maybe next time
@@ -164,20 +172,28 @@ async def from_file(file: Path, path: Path, duration: float | None, root: Path) 
     return await _make(file, path, duration, root)
 
 
+async def from_url(url: str, path: Path, duration: float | None, root: Path) -> bool:
+    """Keep a small picture from a video at ``url`` (a local ``file:`` or the relay's HTTP URL)
+    in ``path`` (dl-ui's, in the downloads: ``root``): a frame at the first clip place (default
+    10% into it), else from its start; False if none could be extracted."""
+    shot = path.with_name(f"{path.stem}-{secrets.token_hex(4)}.png")
+    places = [previews.chosen.clip_places[0] * duration, 0.0] if duration else [0.0]
+    try:
+        for at in places:
+            if await frame(url, at, shot, SIZE, root):
+                return await _shrink(shot, path, root)
+        return False
+    finally:
+        safefs.unlink(shot, root)
+
+
 async def _make(file: Path, path: Path, duration: float | None, root: Path) -> bool:
     """Keep a small copy of a downloaded file's picture in ``path``: the file itself, if it's a
     picture, or a frame a tenth of the way into it (its first clip's), else from its start, if
     it's a video; False if it's neither. Nothing is fetched."""
     if await _shrink(file, path, root, links=True):
         return True
-    shot = path.with_name(f"{path.stem}-{secrets.token_hex(4)}.png")
-    try:
-        for at in [previews.chosen.clip_places[0] * duration, 0.0] if duration else [0.0]:
-            if await frame(f"file:{file}", at, shot, SIZE, root):
-                return await _shrink(shot, path, root)
-        return False
-    finally:
-        safefs.unlink(shot, root)
+    return await from_url(f"file:{file}", path, duration, root)
 
 
 async def _got(get: Callable[[], Awaitable[bytes | None]], path: Path, root: Path) -> bool:
@@ -196,10 +212,10 @@ async def _got(get: Callable[[], Awaitable[bytes | None]], path: Path, root: Pat
 async def _fetch(
     url: str, ctx: RunContext, path: Path, whole: Path | None = None, rate: int | None = None
 ) -> bool:
-    """Keep a small copy of the picture at ``url`` in ``path``; False if it isn't one. A picture
-    that's the file itself is its download: kept at ``whole`` too (unless a file is there
-    already, which stays), fetched as a download is (``rate``: its speed limit; the file's
-    time, the server's)."""
+    """Keep a small copy of the picture at ``url`` in ``path``; False if it isn't one (or the
+    server says 404/410: gone). A picture that's the file itself is its download: kept at
+    ``whole`` too (unless a file is there already, which stays), fetched as a download is
+    (``rate``: its speed limit; the file's time, the server's)."""
     root = ctx.download_dir
     if whole:
         makedirs(whole.parent, root, own=False)
@@ -225,7 +241,7 @@ async def _fetch(
             *fetch_args(ctx),
             *downloading,
             *("--fail", "--max-filesize", MAX_DOWNLOAD, "--output", str(download)),
-            *("--write-out", "%{content_type}", "--", url),
+            *("--write-out", "%{http_code}\t%{content_type}", "--", url),
         ],
         jail,
         env=scrubbed_env(dict(os.environ)),
@@ -235,9 +251,12 @@ async def _fetch(
     )
     try:
         out, err = await proc.communicate()
+        status, _, kind = out.decode(errors="replace").partition("\t")
         if proc.returncode == 63:  # bigger than MAX_DOWNLOAD
             return False
         if proc.returncode:
+            if status.strip() in ("404", "410"):  # missing thumbnail: permanent (allow fallback)
+                return False
             raise OSError(
                 redact(err.decode(errors="replace")).strip() or f"curl: {proc.returncode}"
             )
@@ -245,7 +264,7 @@ async def _fetch(
             if whole:  # where its download goes, unless a file is there already (which stays)
                 await asyncio.to_thread(safefs.link, download, whole, root, safefs.LINKS)
             return True
-        kind = out.decode(errors="replace").strip()
+        kind = kind.strip()
         if not kind.startswith("image/"):  # e.g. an error page: maybe next time
             raise OSError(f"got {kind or 'something'} instead of a picture")
         return False

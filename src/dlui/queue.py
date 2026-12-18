@@ -53,7 +53,7 @@ from dlui.store import (
     new_job_id,
     now,
 )
-from dlui.thumbs import fetching, makedirs, stop_fetching, thumb_id, thumbnail
+from dlui.thumbs import fetching, from_url, makedirs, stop_fetching, thumb_id, thumbnail
 
 log = logging.getLogger(__name__)
 
@@ -1504,10 +1504,10 @@ class JobManager:
         """A small picture of a listed file (see _picture), fetched or made once."""
         job = await self.get_job(job_id)
         item = await self.store.get_item(job_id, idx)
-        if not item or not (item.thumb or item.done):
+        tool = self.registry.get(job.tool) if job.tool in self.registry else None
+        if not item or not (item.thumb or item.done or (tool and tool.previews(item))):
             raise JobError("No picture of this file", 404)
         _, ctx = await self._context(job)
-        tool = self.registry.get(job.tool) if job.tool in self.registry else None
         turn = self._turns_of(job_id, PICTURES)(lambda: 0)  # (before those prefetched)
         if not (path := await self._picture(job, tool, ctx, item, turn)):
             raise JobError("Couldn't get a picture of this file", 404)
@@ -1520,13 +1520,20 @@ class JobManager:
         ctx: RunContext,
         item: Item,
         slots: asyncio.Semaphore | None = None,
+        allow_frame: bool = True,
     ) -> Path | None:
         """A small picture of a listed file, kept with the downloads: one fetched before, as it
         is; else a downloaded file's, made from the file itself, with nothing fetched; else
-        fetched from its site, through the job's proxy. None if it has none."""
+        fetched from its site, through the job's proxy; else (when a video has no thumbnail or
+        its fetch fails permanently) a single frame grabbed from the video via the relay. None if
+        it has none."""
         folder, root = self._previews_dir(job.id) / "thumbs", ctx.download_dir
         if item.thumb and safefs.exists(kept := folder / f"{thumb_id(item.thumb)}.webp", root):
             return kept
+        if not item.thumb and safefs.exists(
+            grabbed := folder / f"{thumb_id(f'video:{item.key}')}.webp", root
+        ):
+            return grabbed
         made = folder / f"{thumb_id(f'file:{item.key}')}.webp"  # (from the file, downloaded)
         if not item.done and safefs.exists(made, root):  # (in the trash now, say)
             return made
@@ -1534,13 +1541,31 @@ class JobManager:
             mine = f"file:{item.key}"  # (the items' thumb names it so too)
             if path := await thumbnail(mine, ctx, folder, slots, item.name, here, item.duration):
                 return path
+
+        async def _defer_quota(_path: Path) -> bool:
+            raise OSError("video frame deferred by quota setting")
+
+        can_frame = bool(tool and not item.done and tool.previews(item))
+        fallback = (
+            functools.partial(self._video_frame, job, tool, ctx, item)
+            if can_frame and allow_frame
+            else _defer_quota
+            if can_frame
+            else None
+        )
         if not item.thumb:
-            return None
+            if not (can_frame and allow_frame):
+                return None
+            return await thumbnail(
+                f"video:{item.key}", ctx, folder, slots, item.name, fallback=fallback
+            )
         if tool and tool.own_picture(item):  # (MEGA's: encrypted)
             get = functools.partial(tool.fetch_picture, item, ctx)
-            return await thumbnail(item.thumb, ctx, folder, slots, item.name, get=get)
+            return await thumbnail(
+                item.thumb, ctx, folder, slots, item.name, get=get, fallback=fallback
+            )
         if not (tool and not item.done and tool.whole(item)):
-            return await thumbnail(item.thumb, ctx, folder, slots, item.name)
+            return await thumbnail(item.thumb, ctx, folder, slots, item.name, fallback=fallback)
         # The picture is the file itself: fetching it is downloading it, so it's kept as the
         # download (never fetched again), only a chosen file's, and not while the queue holds
         # downloads (Pause All, low disk space).
@@ -1552,6 +1577,40 @@ class JobManager:
         if path and await asyncio.to_thread(safefs.exists, whole, root, safefs.LINKS):
             await self._kept_whole(job.id, tool, ctx, item, whole)
         return path
+
+    async def _video_frame(
+        self, job: Job, tool: Downloader, ctx: RunContext, item: Item, path: Path
+    ) -> bool:
+        """Grab a single frame from a remote video (at ``clip_places[0]`` into it, else 0.0s)
+        into ``path``. Reuses clip 0 locally if already cut. Returns False when no frame can be
+        extracted permanently; raises OSError on transient failures so it can be tried again."""
+        root = ctx.download_dir
+        clip0 = self._previews_dir(job.id) / "previews" / f"{preview_id(item)}-0.mp4"
+        if await asyncio.to_thread(safefs.exists, clip0, root) and await from_url(
+            f"file:{clip0}", path, None, root
+        ):
+            return True
+        if tool.quota and (until := self.quota_until(job.proxy_id)):
+            raise OSError(f"{mega.OVER_QUOTA} (until {int(until)})")
+        await previews.rest()
+        try:
+            video = await self._source(job, tool, ctx, item)
+            if video is None:
+                return False
+            async with self.relay.serving(video, ctx) as url:
+                duration = item.duration or video.duration
+                if duration is None:
+                    video.duration = duration = await length(url, root) or 0.0
+                return await from_url(url, path, duration or None, root)
+        except Unseekable:
+            return False
+        except OverQuota as exc:
+            await self.note_quota(job.proxy_id, mega.quota_until(exc.wait))
+            raise OSError(str(exc)) from exc
+        except OSError:
+            raise
+        except Exception as exc:
+            raise OSError(str(exc)) from exc
 
     async def _kept_whole(
         self, job_id: str, tool: Downloader, ctx: RunContext, item: Item, whole: Path
@@ -3107,14 +3166,19 @@ class JobManager:
             job = await self.get_job(job_id)
             _, ctx = await self._context(job)
             files = await asyncio.to_thread(firsts, await self.store.list_items(job_id))
+            # Clips (and video-frame thumbnails), if Settings prefetches them: not of a site that
+            # counts what it sends against a quota (MEGA's) unless it says so too, but those of
+            # downloaded files (from them)
+            costs = downloader.quota and not chosen.prefetch_quota
             # (not a picture that's the file itself, of one not downloaded: fetching it would
             # download the file, which only the file picker asks for, or a run)
             pictures = deque(
-                item for item in files if item.done or (item.thumb and not downloader.whole(item))
+                item
+                for item in files
+                if item.done
+                or (item.thumb and not downloader.whole(item))
+                or (downloader.previews(item) and not costs)
             )
-            # Clips, if Settings prefetches them: not of a site that counts what it sends against
-            # a quota (MEGA's) unless it says so too, but those of downloaded files (from them)
-            costs = downloader.quota and not chosen.prefetch_quota
             clipped = [i for i in files if downloader.previews(i) and (i.done or not costs)]
             videos = deque(clipped if chosen.prefetch_clips else [])
             began = time.monotonic()
@@ -3125,7 +3189,7 @@ class JobManager:
                     if pictures:  # (unless another took the last)
                         item = pictures.popleft()
                         turn = self._turns_of(job_id, PICTURES)(lambda: 1)
-                        await self._picture(job, downloader, ctx, item, turn)
+                        await self._picture(job, downloader, ctx, item, turn, allow_frame=not costs)
 
             async def cut() -> None:
                 while videos:

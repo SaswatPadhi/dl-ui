@@ -1369,6 +1369,132 @@ def test_files_with_no_picture_or_clips_are_listed_without(client, file_server, 
     assert client.get(f"/api/jobs/{pic['id']}/items").json()[0]["pictured"]
 
 
+def test_video_frame_thumbnail_fallback(client, file_server, settings, monkeypatch):
+    """Videos without thumbnails (e.g. open directories) or whose remote thumbnail fails
+    permanently (404) fall back to grabbing a single frame via the relay at clip_places[0] *
+    duration (reusing clip 0 locally if already cut). Transient 503 thumbnail errors stay
+    transient without pulling video bytes, unseekable servers are marked .none, and quota tools
+    skip video-frame prefetch unless prefetch_quota is enabled."""
+    from dlui.previews import preview_id
+
+    frames: list[tuple[str, float]] = []
+    sources: list[str] = []
+
+    async def source(self, item, options, ctx, run):
+        sources.append(item.key)
+        if item.key == "unseekable.mp4":
+            return previews.Media("http://127.0.0.1:9/unseekable.mp4")
+        return previews.Media(f"http://127.0.0.1:9/{item.key}")
+
+    @contextlib.asynccontextmanager
+    async def serving(self, media, ctx):
+        if media.url.endswith("/unseekable.mp4"):
+            raise previews.Unseekable("no range support")
+        yield media.url
+
+    async def fake_length(url, root):
+        return 100.0
+
+    async def fake_frame(url, at, path, size, root):
+        frames.append((url, at))
+        path.write_bytes(picture("blue"))
+        return True
+
+    monkeypatch.setattr(Dummy, "previews", lambda self, item: item.key.endswith(".mp4"))
+    monkeypatch.setattr(Dummy, "preview_source", source)
+    monkeypatch.setattr(previews.Relay, "serving", serving)
+    monkeypatch.setattr(queue, "length", fake_length)
+    monkeypatch.setattr(thumbs, "frame", fake_frame)
+    monkeypatch.setattr(previews, "chosen", previews.Choice(prefetch=0))
+
+    client.post("/api/queue/pause")
+
+    # 1. Open-dir-like job: video (no thumb) gets synthetic thumb & frame at 10% (10.0s);
+    #    non-video (notes.txt) stays without thumb.
+    no_thumb = add(client, "https://a.b/v1", files="clip.mp4,notes.txt,unseekable.mp4")
+    # 2. Video whose remote thumbnail returns 404 -> falls back to video frame
+    gone_thumb = add(
+        client,
+        "https://a.b/v2",
+        files="vid404.mp4",
+        thumb=file_server.url("/pics/red/missing.png?status=404"),
+    )
+    # 3. Video whose remote thumbnail returns 503 -> transient, must NOT pull video frame
+    busy_thumb = add(
+        client,
+        "https://a.b/v3",
+        files="vid503.mp4",
+        thumb=file_server.url("/pics/red/busy.png?status=503"),
+    )
+    # 4. Video with clip 0 already on disk -> extracts frame locally, zero preview_source calls
+    cached_clip = add(client, "https://a.b/v4", files="already.mp4")
+
+    for job in (no_thumb, gone_thumb, busy_thumb, cached_clip):
+        client.post(f"/api/jobs/{job['id']}/pause")
+        wait_listed(client, job["id"])
+
+    # Case 1: video without remote thumb vs non-video
+    listed = client.get(f"/api/jobs/{no_thumb['id']}/items").json()
+    assert listed[0]["thumb"] and not listed[0]["pictured"]
+    assert listed[1]["thumb"] is None  # notes.txt: not a video
+    assert listed[2]["thumb"] and not listed[2]["pictured"]
+
+    res = client.get(f"/api/jobs/{no_thumb['id']}/items/0/thumb")
+    assert res.status_code == 200 and res.headers["content-type"] == "image/webp"
+    with Image.open(io.BytesIO(res.content)) as img:
+        assert img.convert("RGB").getpixel((5, 5))[2] > 200  # blue frame
+    assert frames[-1] == ("http://127.0.0.1:9/clip.mp4", 10.0)  # 10% of 100s
+    assert client.get(f"/api/jobs/{no_thumb['id']}/items").json()[0]["pictured"] is True
+    assert client.get(f"/api/jobs/{no_thumb['id']}/items/1/thumb").status_code == 404
+
+    # Unseekable server -> 404 + marked .none (thumb becomes None, not retried)
+    assert client.get(f"/api/jobs/{no_thumb['id']}/items/2/thumb").status_code == 404
+    assert client.get(f"/api/jobs/{no_thumb['id']}/items").json()[2]["thumb"] is None
+
+    # Case 2: 404 remote thumbnail falls back to video frame
+    res404 = client.get(f"/api/jobs/{gone_thumb['id']}/items/0/thumb")
+    assert res404.status_code == 200 and res404.headers["content-type"] == "image/webp"
+    assert frames[-1] == ("http://127.0.0.1:9/vid404.mp4", 10.0)
+
+    # Case 3: 503 remote thumbnail stays transient and does NOT invoke video frame fallback
+    before_frames = len(frames)
+    assert client.get(f"/api/jobs/{busy_thumb['id']}/items/0/thumb").status_code == 404
+    assert len(frames) == before_frames
+    assert client.get(f"/api/jobs/{busy_thumb['id']}/items").json()[0]["thumb"] is not None
+
+    # Case 4: clip 0 already on disk -> extracted locally with zero preview_source calls
+    clip_item = client.get(f"/api/jobs/{cached_clip['id']}/items").json()[0]
+    pdir = settings.previews_dir / cached_clip["id"] / "previews"
+    pdir.mkdir(parents=True, exist_ok=True)
+    clip0 = pdir / f"{preview_id(previews.Item(clip_item['key'], clip_item['name']))}-0.mp4"
+    clip0.write_bytes(b"fake-clip")
+    before_sources = len(sources)
+    res_local = client.get(f"/api/jobs/{cached_clip['id']}/items/0/thumb")
+    assert res_local.status_code == 200
+    assert len(sources) == before_sources  # never called preview_source
+    assert frames[-1] == (f"file:{clip0}", 0.0)
+
+    # Case 5: quota tool with prefetch_quota=False defers video-frame during prefetch,
+    #         never writes .none, and still succeeds on demand
+    monkeypatch.setattr(Dummy, "quota", True)
+    monkeypatch.setattr(previews, "chosen", previews.Choice(prefetch=4, prefetch_quota=False))
+    quota_job = add(
+        client,
+        "https://a.b/v5",
+        files="mega.mp4",
+        thumb=file_server.url("/pics/red/mega404.png?status=404"),
+    )
+    client.post(f"/api/jobs/{quota_job['id']}/pause")
+    wait_listed(client, quota_job["id"])
+    # Wait briefly for _ahead prefetch to complete its picture stage
+    wait_until(lambda: quota_job["id"] not in client.app.state.services.manager._prefetching)
+    assert "mega.mp4" not in sources  # prefetch did NOT pull video frame over quota
+    assert client.get(f"/api/jobs/{quota_job['id']}/items").json()[0]["thumb"] is not None
+    # On-demand request DOES grab the frame
+    assert client.get(f"/api/jobs/{quota_job['id']}/items/0/thumb").status_code == 200
+    assert "mega.mp4" in sources
+
+
 def test_pictures_only_ever_come_from_the_web_and_whole(client, file_server, tmp_path, monkeypatch):
     """Whatever a site says a file's picture is, it's only fetched over http(s); pictures too
     big, or too big once decoded, are given up on, unread."""

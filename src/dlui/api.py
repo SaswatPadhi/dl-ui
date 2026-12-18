@@ -693,14 +693,19 @@ async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str
     for item in await svc.manager.items(job_id):
         remote = item.thumb and thumb_id(item.thumb)
         local = thumb_id(f"file:{item.key}")  # made from the file itself, downloaded
+        video = thumb_id(f"video:{item.key}") if tool and tool.previews(item) else None
         if remote and f"{remote}.webp" in pictures:  # fetched before: as it is
             thumb = remote
+        elif video and f"{video}.webp" in pictures:  # grabbed from remote video before: as it is
+            thumb = video
         elif f"{local}.none" not in pictures if item.done else f"{local}.webp" in pictures:
             thumb = local  # (made before, of a file not downloaded now: in the trash, say)
         elif tool and not item.selected and tool.whole(item):  # fetched, it'd be downloaded
             thumb = None
-        else:
+        elif remote:
             thumb = remote if f"{remote}.none" not in pictures else None
+        else:
+            thumb = video if video and f"{video}.none" not in pictures else None
         preview = preview_id(item) if tool and tool.previews(item) else None
         preview = None if f"{preview}.none" in clips else preview
         cut = [n for n in range(count) if f"{preview}-{n}.mp4" in clips] if preview else []
