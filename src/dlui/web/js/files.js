@@ -26,7 +26,7 @@
 import { ask } from "./ask.js";
 import { onBack, step, trim } from "./back.js";
 import { on, profile, proxyBadge, state, toolBadge, UNTITLED } from "./state.js";
-import { $, api, byName, bytes, copyLink, day, deletes, duration, esc, format, storage, toast } from "./util.js";
+import { $, api, byName, bytes, clock, copyLink, day, deletes, duration, esc, format, storage, toast } from "./util.js";
 import { closeViewer, openViewer } from "./viewer.js";
 
 const FINISHED = new Set(["completed", "failed", "cancelled"]);
@@ -88,8 +88,10 @@ function loadPrefs() {
   view = storage.get(`${prefs()}.view`, "list").replace("big", "grid"); // ("big": 1.5's first builds)
   cols = storage.get(`${prefs()}.cols`, narrow ? 2 : 4);
   const was = storage.get(`${prefs()}.order`, mode === "job" ? "listed" : "name").replace("modified", "date"); // (3.3's)
-  order = drawn = TITLES[was] && (mode === "job" || !["listed", "-listed", "duration", "-duration"].includes(was))
-    ? was : mode === "job" ? "listed" : "name";
+  const ok = mode === "job" ? !["saved", "-saved"].includes(was)
+    : mode === "downloads" ? !["listed", "-listed", "duration", "-duration"].includes(was)
+    : !["listed", "-listed", "duration", "-duration", "saved", "-saved"].includes(was);
+  order = drawn = TITLES[was] && ok ? was : mode === "job" ? "listed" : "name";
 }
 // Files found while the dialog is open come at the end: they're drawn as listed meanwhile (and
 // after, until an order is chosen), so that nothing drawn moves as they come.
@@ -101,10 +103,11 @@ let lastLoad = 0;
 let later = null; // a fetch of the files, due once RELOAD has passed
 let measured = ""; // the view and number per row whose files' height is known (--file-h)
 // A key chosen anew starts the way most wanted: names A to Z, the largest, newest, longest first.
-const START = { listed: "listed", name: "name", size: "-size", date: "-date", duration: "-duration" };
+const START = { listed: "listed", name: "name", size: "-size", date: "-date", saved: "-saved", duration: "-duration" };
 const TITLES = {
   listed: "As listed", "-listed": "As listed, reversed", name: "Name, A to Z", "-name": "Name, Z to A",
   size: "Smallest first", "-size": "Largest first", date: "Oldest first", "-date": "Newest first",
+  saved: "Saved earliest", "-saved": "Recently saved",
   duration: "Shortest first", "-duration": "Longest first",
 };
 // Whether downloaded files, those the site no longer has, chosen and unchosen ones, and those
@@ -123,10 +126,10 @@ const SHOWN = {
 };
 
 const job = () => state.jobs.get(jobId);
-/** Whether the files can be sorted by a key: as listed, and by length, a job's alone; by the
- * others, once some file has it. */
-const has = (key) => (mode === "job" ? key === "listed" || key === "name" || items.some((it) => it[key] != null)
-  : key === "name" || ((key === "size" || key === "date") && items.some((it) => it[key] != null)));
+/** Whether the files can be sorted by a key: as listed, and by length, a job's alone; saved,
+ * the download folder's alone; by the others, once some file has it. */
+const has = (key) => (mode === "job" ? key === "listed" || key === "name" || (key !== "saved" && items.some((it) => it[key] != null))
+  : key === "name" || ((key === "size" || key === "date" || (mode === "downloads" && key === "saved")) && items.some((it) => it[key] != null)));
 /** Whether the running job is on this file now. */
 const busy = (it) => mode === "job" && !it.folder && job()?.status === "running"
   && (job().stats?.downloading || []).includes(it.key);
@@ -391,11 +394,15 @@ let kept = 0; // days things stay in the trash (as the server keeps them)
 function take(fresh, moved) {
   got = true;
   const same = !moved && fresh.length === items.length && fresh.every((it) => byIdx.has(it.idx));
+  const key = drawn.replace("-", "");
+  const changed = same && (key === "size" || key === "saved")
+    && fresh.some((it) => byIdx.get(it.idx)?.[key] !== it[key]);
   items = fresh;
   byIdx = new Map(fresh.map((it) => [it.idx, it]));
   if (moved) chosen.clear();
   for (const idx of chosen) if (!byIdx.has(idx)) chosen.delete(idx); // (gone)
-  if (!same) render(moved);
+  const want = !asListed && has(order.replace("-", "")) ? order : mode === "job" ? "listed" : "name";
+  if (!same || changed || drawn !== want) render(moved);
   else update();
 }
 
@@ -1102,9 +1109,10 @@ list.addEventListener("click", (ev) => {
 }, true);
 
 /** What's shown in the folder, in the chosen order: "..", then its folders, then its files (by
- * size, folders and files together: the biggest first, whatever it is). A job's: those in the
- * folder shown, or, searching, those under it whose names have the text; the download folder's
- * (or a search's finds) as listed; the trash's, those whose names have it. Unknown last. */
+ * size or saved time, folders and files together: the biggest or latest first, whatever it is). A
+ * job's: those in the folder shown, or, searching, those under it whose names have the text; the
+ * download folder's (or a search's finds) as listed; the trash's, those whose names have it.
+ * Unknown last. */
 function sorted() {
   const query = nameQuery();
   const files = mode === "job" ? items.filter(query ? (it) => under(folderOf(it)) && baseOf(it).toLowerCase().includes(query)
@@ -1115,7 +1123,7 @@ function sorted() {
   const dir = drawn.startsWith("-") ? -1 : 1;
   const value = (it) => (key === "listed" ? (it.folder ? it.first : it.idx) : it[key]);
   all.sort((a, b) => {
-    if (key !== "size" && Boolean(a.folder) !== Boolean(b.folder)) return a.folder ? -1 : 1;
+    if (key !== "size" && key !== "saved" && Boolean(a.folder) !== Boolean(b.folder)) return a.folder ? -1 : 1;
     const x = value(a), y = value(b);
     if (x == null || y == null) return (x == null) - (y == null) || byName(a.name, b.name);
     const diff = key === "name" ? byName(x, y) : (x > y) - (x < y);
@@ -1271,10 +1279,26 @@ function drawFolder(it) {
     </label>`;
 }
 
+/** When a file finished downloading, as a time today ("4:48 PM"), month/day/time this year
+ * ("Dec 14, 12:15 AM"), or calendar date in prior years ("Nov 2, 2025"). */
+function savedAt(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return d.getFullYear() === new Date().getFullYear() ? clock(iso, true) : day(iso);
+}
+
+/** The date shown on a file or folder: its saved time when ordered by Saved, else its date. */
+function dateLabel(it) {
+  if (mode === "downloads" && drawn.replace("-", "") === "saved") {
+    return it.saved ? esc(`Saved: ${savedAt(it.saved)}`) : "";
+  }
+  return it.date ? esc(mode === "trash" ? `Deleted: ${day(it.date)}` : day(it.date)) : "";
+}
+
 /** "12 files · 96 MB · Mar 3, 2024"; a job's folder partly chosen, "2 / 12 files · 18 MB / 96 MB". */
 function folderMeta(it) {
   const where = placeOf(it);
-  const date = it.date ? esc(mode === "trash" ? `Deleted: ${day(it.date)}` : day(it.date)) : "";
+  const date = dateLabel(it);
   if (mode === "job") {
     const partly = it.picked > 0 && it.picked < it.files;
     const of = (part, all) => (partly ? `${part} / ${all}` : all);
@@ -1291,7 +1315,7 @@ function folderMeta(it) {
 function meta(it) {
   const where = placeOf(it);
   const parts = [where, ...[duration(it.duration), bytes(it.size)].filter(Boolean).map(esc)].filter(Boolean);
-  const date = esc(mode === "trash" ? `Deleted: ${day(it.date)}` : day(it.date));
+  const date = dateLabel(it);
   const [mark, label, tone] = mode !== "job" ? []
     : it.done ? ['<i class="bi bi-check-circle-fill text-success"></i>', "downloaded", "text-success"]
     : it.gone ? ['<i class="bi bi-slash-circle"></i>', `unavailable: ${esc(it.gone)}`, ""]
@@ -1419,8 +1443,9 @@ function showOrder() {
     const key = btn.dataset.sort;
     const value = key === drawn.replace("-", "") ? drawn : START[key];
     const listing = mode === "job" ? job()?.listing : null;
-    // Sizes on their way: their button there already, so that nothing moves as it comes
-    const coming = key === "size" && !has(key) && Boolean(listing?.looking_up || listing?.state === "listing");
+    // Sizes / saved times on their way: their button there already, so that nothing moves as it comes
+    const counting = mode === "downloads" && (key === "size" || key === "saved") && items.some((it) => it.folder && it.files == null);
+    const coming = !has(key) && ((key === "size" && Boolean(listing?.looking_up || listing?.state === "listing")) || counting);
     btn.hidden = !has(key) && !coming;
     btn.disabled = one || listing?.state === "listing" || coming; // (until all are found: see asListed)
     btn.classList.toggle("active", value === drawn);

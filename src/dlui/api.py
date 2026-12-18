@@ -873,7 +873,13 @@ async def list_folder(
     for entry in entries:
         here = "/".join(part for part in (rel, entry.get("path"), entry["name"]) if part)
         if entry.get("folder"):
-            entry["size"], entry["files"] = sizes.get(here, (None, None))
+            if (counted := sizes.get(here)) is not None:
+                entry["size"], entry["files"] = counted.size, counted.files
+                entry["saved"] = (
+                    browse.stamp_at(counted.saved) if counted.saved is not None else None
+                )
+            else:
+                entry["size"] = entry["files"] = entry["saved"] = None
         else:
             entry |= svc.peeks.about(here, entry)
     answer: dict[str, Any] = {"path": rel, "entries": entries}

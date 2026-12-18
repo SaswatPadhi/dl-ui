@@ -65,7 +65,8 @@ def test_totals_are_walked_once_at_a_time_and_kept_a_while(tmp_path, monkeypatch
         assert totals.get() == {}  # (the first walk under way)
         assert totals.get() == {}
         await totals._walk
-        assert totals.get()["f"] == (5, 1)
+        assert totals.get()["f"][:2] == (5, 1)
+        assert totals.get()["f"].saved is not None
         assert len(walks) == 1  # fresh: not walked again
         totals.changed()
         totals.get()
@@ -198,7 +199,8 @@ def test_totals_name_the_folders_as_listings_do(tmp_path, name):
     (tmp_path / name).mkdir(parents=True)
     (tmp_path / name / "f").write_bytes(b"xy")
     found = browse.totals(tmp_path)
-    assert found[name] == (2, 1) and found[""] == (2, 1)
+    assert found[name][:2] == (2, 1) and found[""][:2] == (2, 1)
+    assert found[name].saved == found[""].saved and found[name].saved is not None
 
 
 def test_partial_files_and_partial_only_folders_are_hidden_and_uncounted(tmp_path):
@@ -256,11 +258,11 @@ def test_partial_files_and_partial_only_folders_are_hidden_and_uncounted(tmp_pat
 
     # Folder sizes and file counts exclude all partial files
     counted = browse.totals(base)
-    assert counted["YouTube/ChannelA"] == (130, 3)
-    assert counted["YouTube/ChannelB"] == (0, 0)
-    assert counted["YouTube"] == (130, 3)
-    assert counted["OnlyPartial"] == (0, 0)
-    assert counted[""] == (130, 3)
+    assert counted["YouTube/ChannelA"][:2] == (130, 3)
+    assert counted["YouTube/ChannelB"] == (0, 0, None)
+    assert counted["YouTube"][:2] == (130, 3)
+    assert counted["OnlyPartial"] == (0, 0, None)
+    assert counted[""][:2] == (130, 3)
 
     # Search skips partial files and partial-only folders
     hits, more = browse.search(base, "", "next")
@@ -273,4 +275,51 @@ def test_partial_files_and_partial_only_folders_are_hidden_and_uncounted(tmp_pat
     # Once a file finishes inside OnlyPartial/Sub, the folder appears immediately
     (in_progress / "Clip [xyz].mp4").write_bytes(b"x" * 42)
     assert [e["name"] for e in browse.folder(base, "")] == ["EmptyDir", "OnlyPartial", "YouTube"]
-    assert browse.totals(base)["OnlyPartial"] == (42, 1)
+    assert browse.totals(base)["OnlyPartial"][:2] == (42, 1)
+
+
+def test_saved_timestamp_tracks_finish_time_and_propagates_to_folders(client, settings):
+    """Files expose their completion timestamp (st_ctime, unaffected when tools backdate mtime to
+    an upload/post date), and every folder's saved timestamp is the latest across all its
+    subfolders and completed files (ignoring partial/hidden files; empty folders are None)."""
+    import os
+
+    root = settings.download_dir
+    older_dir = root / "older"
+    newer_dir = root / "newer" / "deep" / "sub"
+    empty_dir = root / "empty"
+    older_dir.mkdir(parents=True)
+    newer_dir.mkdir(parents=True)
+    empty_dir.mkdir()
+
+    # 1. File downloaded first (newer upload mtime, older download ctime)
+    first = older_dir / "first.mp4"
+    first.write_bytes(b"111")
+    time.sleep(0.02)
+
+    # 2. File downloaded later deep inside newer/deep/sub, with mtime backdated to 2018
+    second = newer_dir / "second.mp4"
+    second.write_bytes(b"222")
+    os.utime(second, (1514764800, 1514764800))  # 2018-01-01T00:00:00Z
+    time.sleep(0.02)
+
+    # 3. Partial and hidden files written even later must NOT advance older/'s saved timestamp
+    (older_dir / "wip.mp4.part").write_bytes(b"999")
+    (older_dir / ".hidden").write_bytes(b"999")
+
+    top = wait_for(lambda: (f := folders(client)) and f["newer"]["saved"] is not None and f)
+    assert top["empty"]["saved"] is None
+    assert top["newer"]["saved"] > top["older"]["saved"]
+
+    # Folder saved timestamp equals its deepest latest file's saved timestamp
+    deep_files = {e["name"]: e for e in listing(client, "newer/deep/sub")["entries"]}
+    assert deep_files["second.mp4"]["modified"].startswith("2018-01-01")
+    assert deep_files["second.mp4"]["saved"] == top["newer"]["saved"]
+    assert folders(client, "newer")["deep"]["saved"] == top["newer"]["saved"]
+    assert folders(client, "newer/deep")["sub"]["saved"] == top["newer"]["saved"]
+
+    # Search hits include saved timestamps for both files and folders
+    hits = {e["name"]: e for e in listing(client, "", search="e")["entries"]}
+    assert hits["second.mp4"]["saved"] == top["newer"]["saved"]
+    assert hits["newer"]["saved"] == top["newer"]["saved"]
+    assert hits["empty"]["saved"] is None

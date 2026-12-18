@@ -22,7 +22,7 @@ import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, NamedTuple
 
 from dlui import safefs
 
@@ -282,28 +282,48 @@ def stamp(info: os.stat_result) -> str:
     return datetime.fromtimestamp(info.st_mtime, UTC).isoformat(timespec="seconds")
 
 
+def stamp_at(ts: float) -> str:
+    """A POSIX timestamp in UTC with microsecond precision (for download completion ordering)."""
+    return datetime.fromtimestamp(ts, UTC).isoformat(timespec="microseconds")
+
+
 def described(name: str, info: os.stat_result) -> dict[str, Any]:
     """A folder or a file (``info``: what it is) as listings give it."""
     if stat.S_ISDIR(info.st_mode):
         return {"name": name, "folder": True, "modified": stamp(info)}
-    return {"name": name, "size": info.st_size, "modified": stamp(info), "kind": kind(name)}
+    return {
+        "name": name,
+        "size": info.st_size,
+        "modified": stamp(info),
+        "saved": stamp_at(info.st_ctime),
+        "kind": kind(name),
+    }
 
 
 _LISTED = os.O_RDONLY | os.O_DIRECTORY | os.O_NONBLOCK
 
 
-def totals(base: Path) -> dict[str, tuple[int, int]]:
-    """How big each folder of ``base`` (a real path) is, and how many files it has, all the way
-    down: by its path there ("a/b"; "" for ``base`` itself). Hidden and partial files aren't
-    counted, nor anything through a link (a link's own folder is counted where it is), nor
-    what's in a folder that can't be read."""
-    own: dict[str, list[int]] = {}
+class FolderTotal(NamedTuple):
+    """A folder's recursive byte size, file count, and latest file completion timestamp."""
+
+    size: int
+    files: int
+    saved: float | None = None
+
+
+def totals(base: Path) -> dict[str, FolderTotal]:
+    """How big each folder of ``base`` (a real path) is, how many files it has, and the latest
+    completion timestamp (``st_ctime``) across all its subfolders and files: by its path there
+    ("a/b"; "" for ``base`` itself). Hidden and partial files aren't counted, nor anything
+    through a link (a link's own folder is counted where it is), nor what's in a folder that
+    can't be read."""
+    own: dict[str, list[Any]] = {}
     order: list[str] = []  # each folder before those in it
     stack = [""]
     while stack:
         rel = stack.pop()
         order.append(rel)
-        own[rel] = counted = [0, 0]
+        own[rel] = counted = [0, 0, None]
         try:
             fd = safefs.opened(base / rel if rel else base, base, _LISTED)
         except (OSError, ValueError):  # (gone meanwhile, or not to be read)
@@ -318,8 +338,11 @@ def totals(base: Path) -> dict[str, tuple[int, int]]:
                         if entry.is_dir(follow_symlinks=False):
                             stack.append(f"{rel}/{name}" if rel else name)
                         elif entry.is_file(follow_symlinks=False) and not is_partial(name):
-                            counted[0] += entry.stat(follow_symlinks=False).st_size
+                            info = entry.stat(follow_symlinks=False)
+                            counted[0] += info.st_size
                             counted[1] += 1
+                            if counted[2] is None or info.st_ctime > counted[2]:
+                                counted[2] = info.st_ctime
                     except OSError:  # (gone meanwhile)
                         continue
         except OSError:
@@ -331,7 +354,9 @@ def totals(base: Path) -> dict[str, tuple[int, int]]:
             up = own[rel.rpartition("/")[0]]
             up[0] += own[rel][0]
             up[1] += own[rel][1]
-    return {rel: (size, files) for rel, (size, files) in own.items()}
+            if (child_saved := own[rel][2]) is not None and (up[2] is None or child_saved > up[2]):
+                up[2] = child_saved
+    return {rel: FolderTotal(size, files, saved) for rel, (size, files, saved) in own.items()}
 
 
 SEARCHED = 1000  # names found at most
@@ -401,11 +426,11 @@ class Totals:
 
     def __init__(self, base: Path) -> None:
         self.base = base  # (a real path)
-        self._found: dict[str, tuple[int, int]] = {}
+        self._found: dict[str, FolderTotal] = {}
         self._next = 0.0  # when they're to be walked again (monotonic)
         self._walk: asyncio.Task[None] | None = None
 
-    def get(self) -> dict[str, tuple[int, int]]:
+    def get(self) -> dict[str, FolderTotal]:
         if self._walk is None and time.monotonic() >= self._next:
             self._walk = asyncio.create_task(self._walked())
         return self._found
