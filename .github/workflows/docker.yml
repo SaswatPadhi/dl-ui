@@ -26,16 +26,22 @@ env:
   DOCKER_HUB_IMAGE: padhi/dl-ui
 
 jobs:
-  image:
+  prepare:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      packages: write
-      security-events: write # the vulnerability scan's report
-    env:
-      # Docker Hub is used once these secrets are set (Settings > Secrets and variables > Actions).
-      DOCKER_HUB_USERNAME: ${{ secrets.DOCKER_HUB_USERNAME }}
-      DOCKER_HUB_PASSWORD: ${{ secrets.DOCKER_HUB_PASSWORD }}
+      packages: read
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      revision: ${{ steps.release.outputs.revision }}
+      checkout_ref: ${{ steps.release.outputs.checkout_ref }}
+      created: ${{ steps.release.outputs.created }}
+      ghcr_tags: ${{ steps.release.outputs.ghcr_tags }}
+      hub_tags: ${{ steps.release.outputs.hub_tags }}
+      has_test: ${{ steps.release.outputs.has_test }}
+      ytdlp: ${{ steps.versions.outputs.ytdlp }}
+      gallerydl: ${{ steps.versions.outputs.gallerydl }}
+      skip: ${{ steps.check.outputs.skip }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -53,8 +59,10 @@ jobs:
             tag=$newest
           fi
           version=testing
+          checkout_ref=""
           if [[ -n $tag ]]; then
             git checkout -q "$tag"
+            checkout_ref="refs/tags/$tag"
             version=${tag#v}
           elif [[ $GITHUB_REF == refs/heads/feat/* ]]; then
             suffix=${GITHUB_REF#refs/heads/feat/}
@@ -68,24 +76,30 @@ jobs:
           if [[ -n $tag && $tag == "$newest" ]]; then
             names+=(latest)
           fi
-          images=("$IMAGE")
-          if [[ -n $DOCKER_HUB_USERNAME ]]; then
-            images+=("$DOCKER_HUB_IMAGE")
-          fi
-          tags=()
-          for image in "${images[@]}"; do
-            for name in "${names[@]}"; do tags+=("$image:$name"); done
+          revision=$(git rev-parse HEAD)
+          ghcr_tags=()
+          hub_tags=()
+          for name in "${names[@]}"; do
+            ghcr_tags+=("$IMAGE:$name")
+            hub_tags+=("$DOCKER_HUB_IMAGE:$name")
           done
           if [[ $version == testing ]]; then
-            tags+=("$IMAGE:sha-${GITHUB_SHA::7}")
+            ghcr_tags+=("$IMAGE:sha-${revision::7}")
+          fi
+          has_test=false
+          if grep -qE '^FROM runtime AS test$' Dockerfile; then
+            has_test=true
           fi
           {
             echo "version=$version"
-            echo "revision=$(git rev-parse HEAD)"
+            echo "revision=$revision"
+            echo "checkout_ref=$checkout_ref"
             echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-            echo "tags=$(IFS=,; echo "${tags[*]}")"
+            echo "ghcr_tags=${ghcr_tags[*]}"
+            echo "hub_tags=${hub_tags[*]}"
+            echo "has_test=$has_test"
           } >> "$GITHUB_OUTPUT"
-          echo "dl-ui $version: ${tags[*]}"
+          echo "dl-ui $version ($revision): ${ghcr_tags[*]}"
 
       - name: Resolve downloader versions on PyPI
         id: versions
@@ -113,27 +127,42 @@ jobs:
             echo "Image is up to date (yt-dlp $old_ytdlp, gallery-dl $old_gallerydl)"
           fi
 
-      - uses: docker/setup-qemu-action@v4
-        if: steps.check.outputs.skip != 'true'
+  # Build and smoke-test both architectures natively in parallel, warming each arch's BuildKit cache.
+  smoke:
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_ref }}
 
       - uses: docker/setup-buildx-action@v4
-        if: steps.check.outputs.skip != 'true'
 
-      - name: Build amd64 image for the smoke test
-        if: steps.check.outputs.skip != 'true'
+      - name: Build ${{ matrix.arch }} image for the smoke test
         uses: docker/build-push-action@v7
         with:
           context: .
+          platforms: ${{ matrix.platform }}
           load: true
           tags: dl-ui:test
           build-args: |
-            YTDLP_VERSION=${{ steps.versions.outputs.ytdlp }}
-            GALLERYDL_VERSION=${{ steps.versions.outputs.gallerydl }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+            YTDLP_VERSION=${{ needs.prepare.outputs.ytdlp }}
+            GALLERYDL_VERSION=${{ needs.prepare.outputs.gallerydl }}
+          cache-from: type=gha,scope=build-${{ matrix.arch }}
+          cache-to: type=gha,scope=build-${{ matrix.arch }},mode=max
 
       - name: Smoke test
-        if: steps.check.outputs.skip != 'true'
         run: |
           set -eu
           base=http://127.0.0.1:8080/dl-ui
@@ -214,17 +243,21 @@ jobs:
           ! docker logs dlui 2>&1 | grep -F "killswitch" || fail "the killswitch refused a connection"
           echo "Smoke test passed"
 
-      # The whole test suite in the image as it's published (its musl, its tools' builds, Docker's
-      # seccomp and AppArmor): the Dockerfile's test stage, which only CI builds, on top of the
-      # image. A release from before it had one is rebuilt without.
-      - name: Whether the source has its tests' stage
-        id: stages
-        if: steps.check.outputs.skip != 'true'
-        run: |
-          if grep -qE '^FROM runtime AS test$' Dockerfile; then echo "test=true" >> "$GITHUB_OUTPUT"; fi
+  # The whole test suite in the image as it's published (its musl, its tools' builds, Docker's
+  # seccomp and AppArmor): the Dockerfile's test stage, which only CI builds, on top of the
+  # image. A release from before it had one is rebuilt without.
+  test:
+    needs: [prepare, smoke]
+    if: needs.prepare.outputs.skip != 'true' && needs.prepare.outputs.has_test == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_ref }}
+
+      - uses: docker/setup-buildx-action@v4
 
       - name: Build the image with its tests
-        if: steps.stages.outputs.test == 'true'
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -232,19 +265,45 @@ jobs:
           load: true
           tags: dl-ui:tests
           build-args: |
-            YTDLP_VERSION=${{ steps.versions.outputs.ytdlp }}
-            GALLERYDL_VERSION=${{ steps.versions.outputs.gallerydl }}
-          cache-from: type=gha
+            YTDLP_VERSION=${{ needs.prepare.outputs.ytdlp }}
+            GALLERYDL_VERSION=${{ needs.prepare.outputs.gallerydl }}
+          cache-from: |
+            type=gha,scope=build-amd64
+            type=gha,scope=test-amd64
+          cache-to: type=gha,scope=test-amd64,mode=max
 
       - name: Tests in the image
-        if: steps.stages.outputs.test == 'true'
         timeout-minutes: 30
         run: docker run --rm dl-ui:tests
 
-      # Known vulnerabilities, reported in the repository's Security tab (not a failure).
+  # Known vulnerabilities, reported in the repository's Security tab (not a failure).
+  scan:
+    needs: [prepare, smoke]
+    if: github.event_name != 'pull_request' && needs.prepare.outputs.skip != 'true' && !startsWith(github.ref, 'refs/heads/feat/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write # the vulnerability scan's report
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_ref }}
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build amd64 image for vulnerability scan
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: dl-ui:test
+          build-args: |
+            YTDLP_VERSION=${{ needs.prepare.outputs.ytdlp }}
+            GALLERYDL_VERSION=${{ needs.prepare.outputs.gallerydl }}
+          cache-from: type=gha,scope=build-amd64
+
       - name: Scan for vulnerabilities
         id: scan
-        if: github.event_name != 'pull_request' && steps.check.outputs.skip != 'true' && !startsWith(github.ref, 'refs/heads/feat/')
         uses: anchore/scan-action@v7
         with:
           image: dl-ui:test
@@ -252,13 +311,47 @@ jobs:
           severity-cutoff: critical
 
       - name: Report vulnerabilities
-        if: github.event_name != 'pull_request' && steps.check.outputs.skip != 'true' && !startsWith(github.ref, 'refs/heads/feat/')
         uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: ${{ steps.scan.outputs.sarif }}
 
+  # Push each architecture natively by digest from the warm per-arch BuildKit cache.
+  publish:
+    needs: [prepare, smoke, test]
+    if: >-
+      always()
+      && !cancelled()
+      && github.event_name != 'pull_request'
+      && needs.prepare.result == 'success'
+      && needs.prepare.outputs.skip != 'true'
+      && needs.smoke.result == 'success'
+      && (needs.test.result == 'success' || needs.test.result == 'skipped')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    env:
+      # Docker Hub is used once these secrets are set (Settings > Secrets and variables > Actions).
+      DOCKER_HUB_USERNAME: ${{ secrets.DOCKER_HUB_USERNAME }}
+      DOCKER_HUB_PASSWORD: ${{ secrets.DOCKER_HUB_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_ref }}
+
+      - uses: docker/setup-buildx-action@v4
+
       - name: Log in to GHCR
-        if: github.event_name != 'pull_request' && steps.check.outputs.skip != 'true'
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -266,32 +359,139 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Log in to Docker Hub
-        if: github.event_name != 'pull_request' && steps.check.outputs.skip != 'true' && env.DOCKER_HUB_USERNAME != ''
+        if: env.DOCKER_HUB_USERNAME != ''
         uses: docker/login-action@v4
         with:
           username: ${{ env.DOCKER_HUB_USERNAME }}
           password: ${{ env.DOCKER_HUB_PASSWORD }}
 
-      - name: Build and push amd64 + arm64
-        if: github.event_name != 'pull_request' && steps.check.outputs.skip != 'true'
+      - name: Push ${{ matrix.arch }} to GHCR by digest
+        id: ghcr
         uses: docker/build-push-action@v7
         with:
           context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.release.outputs.tags }}
+          platforms: ${{ matrix.platform }}
           labels: |
-            org.opencontainers.image.version=${{ steps.release.outputs.version }}
-            org.opencontainers.image.revision=${{ steps.release.outputs.revision }}
-            org.opencontainers.image.created=${{ steps.release.outputs.created }}
+            org.opencontainers.image.version=${{ needs.prepare.outputs.version }}
+            org.opencontainers.image.revision=${{ needs.prepare.outputs.revision }}
+            org.opencontainers.image.created=${{ needs.prepare.outputs.created }}
           build-args: |
-            YTDLP_VERSION=${{ steps.versions.outputs.ytdlp }}
-            GALLERYDL_VERSION=${{ steps.versions.outputs.gallerydl }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+            YTDLP_VERSION=${{ needs.prepare.outputs.ytdlp }}
+            GALLERYDL_VERSION=${{ needs.prepare.outputs.gallerydl }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=true
+          cache-from: type=gha,scope=build-${{ matrix.arch }}
+
+      - name: Push ${{ matrix.arch }} to Docker Hub by digest
+        id: hub
+        if: env.DOCKER_HUB_USERNAME != ''
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          labels: |
+            org.opencontainers.image.version=${{ needs.prepare.outputs.version }}
+            org.opencontainers.image.revision=${{ needs.prepare.outputs.revision }}
+            org.opencontainers.image.created=${{ needs.prepare.outputs.created }}
+          build-args: |
+            YTDLP_VERSION=${{ needs.prepare.outputs.ytdlp }}
+            GALLERYDL_VERSION=${{ needs.prepare.outputs.gallerydl }}
+          outputs: type=image,name=${{ env.DOCKER_HUB_IMAGE }},push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=true
+          cache-from: type=gha,scope=build-${{ matrix.arch }}
+
+      - name: Export digests
+        env:
+          GHCR_DIGEST: ${{ steps.ghcr.outputs.digest }}
+          HUB_DIGEST: ${{ steps.hub.outputs.digest }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/digests/ghcr
+          [ -n "$GHCR_DIGEST" ]
+          echo "$GHCR_DIGEST" > "/tmp/digests/ghcr/${{ matrix.arch }}"
+          if [ -n "$HUB_DIGEST" ]; then
+            mkdir -p /tmp/digests/hub
+            echo "$HUB_DIGEST" > "/tmp/digests/hub/${{ matrix.arch }}"
+          fi
+
+      - name: Upload digests
+        uses: actions/upload-artifact@v7
+        with:
+          name: digests-${{ matrix.arch }}
+          path: /tmp/digests
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  # Combine the per-arch digests into multi-arch manifests on GHCR (and Docker Hub).
+  merge:
+    needs: [prepare, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      DOCKER_HUB_USERNAME: ${{ secrets.DOCKER_HUB_USERNAME }}
+      DOCKER_HUB_PASSWORD: ${{ secrets.DOCKER_HUB_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_ref }}
+
+      - name: Download digests
+        uses: actions/download-artifact@v8
+        with:
+          path: /tmp/digests
+          pattern: digests-*
+          merge-multiple: true
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Log in to Docker Hub
+        if: env.DOCKER_HUB_USERNAME != ''
+        uses: docker/login-action@v4
+        with:
+          username: ${{ env.DOCKER_HUB_USERNAME }}
+          password: ${{ env.DOCKER_HUB_PASSWORD }}
+
+      - name: Create and push GHCR manifest
+        env:
+          TAGS: ${{ needs.prepare.outputs.ghcr_tags }}
+        run: |
+          set -euo pipefail
+          read -ra tags <<< "$TAGS"
+          args=()
+          for t in "${tags[@]}"; do args+=(-t "$t"); done
+          sources=()
+          for arch in amd64 arm64; do
+            sources+=("${IMAGE}@$(cat "/tmp/digests/ghcr/$arch")")
+          done
+          docker buildx imagetools create "${args[@]}" "${sources[@]}"
+          docker buildx imagetools inspect "${tags[0]}"
+
+      - name: Create and push Docker Hub manifest
+        if: env.DOCKER_HUB_USERNAME != ''
+        env:
+          TAGS: ${{ needs.prepare.outputs.hub_tags }}
+        run: |
+          set -euo pipefail
+          read -ra tags <<< "$TAGS"
+          args=()
+          for t in "${tags[@]}"; do args+=(-t "$t"); done
+          sources=()
+          for arch in amd64 arm64; do
+            sources+=("${DOCKER_HUB_IMAGE}@$(cat "/tmp/digests/hub/$arch")")
+          done
+          docker buildx imagetools create "${args[@]}" "${sources[@]}"
+          docker buildx imagetools inspect "${tags[0]}"
 
       - name: Update the Docker Hub description
-        if: github.event_name != 'pull_request' && steps.check.outputs.skip != 'true' && env.DOCKER_HUB_USERNAME != '' && !startsWith(github.ref, 'refs/heads/feat/')
+        if: env.DOCKER_HUB_USERNAME != '' && !startsWith(github.ref, 'refs/heads/feat/')
         continue-on-error: true # cosmetic: it must not hold up a release
         uses: peter-evans/dockerhub-description@v5
         with:
@@ -302,7 +502,7 @@ jobs:
           enable-url-completion: true
 
   release:
-    needs: image
+    needs: merge
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
