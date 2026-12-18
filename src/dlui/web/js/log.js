@@ -1,4 +1,4 @@
-// Log viewer modal; refreshes every 2 s while the job runs, or its files are listed or their sizes
+// Log viewer modal; refreshes every second while the job runs, or its files are listed or their sizes
 // looked up. Each run of a tool (an attempt, a listing, a lookup) folds away, all but the latest,
 // under what it was, then when it started and ended and its exit code; command lines show their
 // tool, proxy, speed limit and link in color. First, folded, where its files were saved. Text
@@ -251,10 +251,9 @@ async function refresh(scrollToEnd) {
   } catch (e) {
     box.textContent = e.message;
   }
-  $("#log-live").textContent = held ? "New lines wait while text is selected"
-    : live ? "Live: refreshing every 2 s" : "";
+  $("#log-live").textContent = held ? "New lines wait while text is selected" : "";
   clearTimeout(timer);
-  if (live || held) timer = setTimeout(() => refresh(false), 2000); // (held: once it's let go of)
+  if (live || held) timer = setTimeout(() => refresh(false), 1000); // (held: once it's let go of)
 }
 
 // Folded or opened by hand: kept so, as the log grows.

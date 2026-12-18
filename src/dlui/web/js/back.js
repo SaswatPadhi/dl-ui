@@ -57,10 +57,9 @@ window.addEventListener("popstate", () => {
     const handle = handlers.get(el);
     if (open && handle) {
       const n = trails.get(el) || 0;
-      if (n > 1) trails.set(el, n - 1);
-      else trails.delete(el);
-      if (handle()) {
-        if (depth() < needed()) history.pushState({ dialog: depth() + 1 }, "");
+      if (n > 0 && handle()) {
+        if (n > 1) trails.set(el, n - 1);
+        else trails.delete(el);
         return;
       }
       trails.delete(el);
@@ -78,9 +77,10 @@ export function onBack(el, fn) {
 
 /** A step deeper inside an open modal (into a folder, or the trash): an entry of its own when tapped. */
 export function step(el) {
-  if (!dialogs.has(el) || unwinding || !depth() || !navigator.userActivation?.isActive) return;
+  if (!dialogs.has(el) || unwinding || !depth() || !navigator.userActivation?.isActive) return false;
   trails.set(el, (trails.get(el) || 0) + 1);
   history.pushState({ dialog: depth() + 1 }, "");
+  return true;
 }
 
 /** Trim a modal's trail to at most ``max`` steps (after jumping up via breadcrumbs, "..", or keys). */

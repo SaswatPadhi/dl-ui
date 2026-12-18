@@ -44,6 +44,8 @@ let items = [];
 let chosen = new Set(); // idx of the files to download (downloaded ones included), or to delete
 let here = ""; // the folder shown ("": the top), as its files' names (a job's) or the server name it
 let going = null; // folder being fetched while navigating, so rapid back steps don't repeat
+let remember = true; // whether the download folder remembers the path shown (false when opened for a job)
+let trail = []; // [{mode, path}, ...] stepped into during this open modal, 1-to-1 with back.js
 const at = () => going ?? here;
 const folderDepth = (path) => (path ? path.split("/").length : 0);
 // Shown among the files: a job's folders (made of its files' names) and "..", numbered past them
@@ -173,6 +175,8 @@ export async function openFiles(id) {
   setMode("job");
   jobId = id;
   here = "";
+  trail = [];
+  trim(modalEl, 0);
   const tool = state.tools.find((t) => t.id === target.tool);
   one = Boolean(tool?.one_file);
   byFolders = Boolean(tool?.folders);
@@ -312,6 +316,9 @@ function poll() {
 /** Open the download folder, at ``to`` if given, else at the folder it was at last. */
 export function openDownloads(to) {
   const target = typeof to === "string" ? to : null;
+  remember = target == null;
+  trail = [];
+  trim(modalEl, 0);
   if (mode !== "downloads" || !open) {
     setMode("downloads");
     jobId = null;
@@ -358,8 +365,12 @@ async function listFolder(to = at()) {
   going = null;
   const moved = answer.path !== here;
   here = answer.path;
-  storage.set("dlui.explorer.path", here);
-  trim(modalEl, folderDepth(here));
+  if (remember) storage.set("dlui.explorer.path", here);
+  const backTo = trail.findLastIndex((t) => t.mode === "downloads" && t.path === here);
+  if (backTo !== -1) {
+    trail.length = backTo;
+    trim(modalEl, trail.length);
+  }
   if (moved) heading();
   take(answer.entries.map((e) => {
     const where = e.path || "";
@@ -409,11 +420,20 @@ function take(fresh, moved) {
 /** Show a folder: the download folder's, or a job's (its files' names). */
 function go(to, fromBack = false) {
   if (mode === "trash") return;
-  const before = folderDepth(at());
-  const after = folderDepth(to);
+  const cur = at();
   if (!fromBack) {
-    if (after > before) step(modalEl);
-    else if (after < before) trim(modalEl, after);
+    const backTo = trail.findLastIndex((t) => t.mode === mode && t.path === to);
+    if (backTo !== -1) {
+      trail.length = backTo;
+      trim(modalEl, trail.length);
+    } else if (folderDepth(to) > folderDepth(cur)) {
+      if (step(modalEl)) trail.push({ mode, path: cur });
+    } else if (folderDepth(to) < folderDepth(cur)) {
+      while (trail.length && trail.at(-1).mode === mode && folderDepth(trail.at(-1).path) >= folderDepth(to)) {
+        trail.pop();
+      }
+      trim(modalEl, trail.length);
+    }
   }
   $("#files-filter").value = ""; // (a search is for the folder it was typed in)
   const lost = !modalEl.contains(document.activeElement) || !document.activeElement.isConnected;
@@ -423,15 +443,20 @@ function go(to, fromBack = false) {
 }
 
 /** The trash, or the download folder again (the folder it was at). */
-function openBin(open = mode !== "trash", fromBack = false) {
+function openBin(open = mode !== "trash", fromBack = false, backTo = null) {
+  const from = at();
   setMode(open ? "trash" : "downloads");
   items = [];
   byIdx = new Map();
   chosen = new Set();
-  if (!open) here = storage.get("dlui.explorer.path", "");
-  if (!fromBack) {
-    if (open) step(modalEl);
-    else trim(modalEl, folderDepth(here));
+  if (open) {
+    if (!fromBack && step(modalEl)) trail.push({ mode: "downloads", path: from });
+  } else if (backTo != null) {
+    here = backTo;
+  } else {
+    const prev = trail.at(-1)?.mode === "downloads" ? trail.pop() : null;
+    here = prev ? prev.path : remember ? storage.get("dlui.explorer.path", "") : here;
+    if (!fromBack) trim(modalEl, trail.length);
   }
   render(true);
   heading();
@@ -1976,6 +2001,7 @@ modalEl.addEventListener("hidden.bs.modal", () => {
   stopClips();
   open = false;
   going = null;
+  trail = [];
   stopPolling();
   clearTimeout(later);
   clearTimeout(searching);
@@ -2011,15 +2037,12 @@ document.addEventListener("keydown", (ev) => {
   if (mode === "trash") openBin(false);
   else go(parentOf(cur));
 });
-// Back gesture / button: step up a folder (or out of the trash), and close only at the top
+// Back gesture / button: unwind steps taken inside the modal, and close once back where it opened
 onBack(modalEl, () => {
-  if (mode === "trash") {
-    openBin(false, true);
-    return true;
-  }
-  const cur = at();
-  if (!cur) return false;
-  go(parentOf(cur), true);
+  const prev = trail.pop();
+  if (!prev) return false;
+  if (mode === "trash" && prev.mode !== "trash") openBin(false, true, prev.path);
+  else go(prev.path, true);
   return true;
 });
 // Something moved to the trash or out of it (here, or elsewhere): the trash's button says how much is
