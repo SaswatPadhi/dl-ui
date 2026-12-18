@@ -372,6 +372,11 @@ class Downloader:
         """Where the tool would save a listed file whose picture is ``whole``."""
         return None
 
+    def folder(self, ctx: RunContext, items: list[Item], saved: list[str]) -> str | None:
+        """The download's own folder in ``download_dir`` ("" for the top), from its listed
+        ``items`` (if any) and already-``saved`` relative paths."""
+        return common_folder(saved)
+
     def note_done(self, ctx: RunContext, keys: list[str]) -> None:
         """Record files dl-ui saved for the tool (whole pictures) as it records those it
         downloads, for ``done_keys`` and ``downloaded_items``."""
@@ -796,3 +801,18 @@ def host_folder(url: str) -> str:
     host = (urlsplit(url).hostname or "").lower()
     host = host.removeprefix("www.")
     return safe_segment(host)
+
+
+def common_folder(paths: Iterable[str]) -> str | None:
+    """The deepest folder holding every relative path in ``paths`` ("" for the top), or None."""
+    dirs = [
+        os.path.dirname(p)
+        for p in paths
+        if p and not os.path.isabs(p) and p != ".." and not p.startswith("../")
+    ]
+    if not dirs:
+        return None
+    if "" in dirs:
+        return ""
+    common = os.path.commonpath(dirs)
+    return "" if common == "." else common

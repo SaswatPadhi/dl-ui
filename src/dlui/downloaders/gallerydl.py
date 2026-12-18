@@ -25,6 +25,7 @@ from dlui.downloaders.base import (
     Media,
     Outcome,
     RunContext,
+    common_folder,
     fetch_args,
     find_binary,
     given_plugins,
@@ -399,6 +400,9 @@ class GalleryDl(Downloader):
 
     def destination(self, ctx: RunContext, item: Item) -> Path:
         return Path(f"{ctx.download_dir / item.key}{os.path.splitext(item.name)[1]}")
+
+    def folder(self, ctx: RunContext, items: list[Item], saved: list[str]) -> str | None:
+        return common_folder([*(item.key for item in items), *_done(ctx), *saved])
 
     def note_done(self, ctx: RunContext, keys: list[str]) -> None:
         safefs.append(ctx.job_dir / _DONE, ctx.job_dir, "".join(f"{key}\n" for key in keys))

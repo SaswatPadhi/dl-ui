@@ -14,6 +14,7 @@ from typing import Any
 
 from dlui.db import Database
 from dlui.downloaders import Item
+from dlui.downloaders.base import common_folder
 from dlui.proxies import DIRECT_ID, RESERVED_IDS, ProxyProfile, slugify
 
 QUEUED, PAUSED = "queued", "paused"
@@ -112,21 +113,6 @@ class Job:
 def _relative(path: str, root: Path) -> str:
     rel = os.path.relpath(path, root)
     return path if rel.startswith("..") else rel
-
-
-def common_folder(paths: Iterable[str]) -> str | None:
-    """The deepest folder holding every relative path in ``paths`` ("" for the top), or None."""
-    dirs = [
-        os.path.dirname(p)
-        for p in paths
-        if p and not os.path.isabs(p) and p != ".." and not p.startswith("../")
-    ]
-    if not dirs:
-        return None
-    if "" in dirs:
-        return ""
-    common = os.path.commonpath(dirs)
-    return "" if common == "." else common
 
 
 def _encode(job: Job) -> dict[str, Any]:

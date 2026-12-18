@@ -25,6 +25,7 @@ from dlui.downloaders.base import (
     Media,
     Outcome,
     RunContext,
+    common_folder,
     find_binary,
     given_plugins,
     host_folder,
@@ -419,6 +420,17 @@ class YtDlp(Downloader):
                     return title
             return items[0].name if len(items) == 1 and items[0].titled else None
         return items[0].name if len(items) == 1 else None  # a single video's
+
+    def folder(self, ctx: RunContext, items: list[Item], saved: list[str]) -> str | None:
+        roots = (os.path.normpath(ctx.download_dir), os.path.realpath(ctx.download_dir))
+        paths = list(saved)
+        for *_, path in _lines(ctx):
+            for top in roots:
+                full = os.path.normpath(os.path.join(top, path))
+                if full.startswith(os.path.join(top, "")):
+                    paths.append(os.path.relpath(full, top))
+                    break
+        return common_folder(paths)
 
     def done_keys(self, ctx: RunContext) -> set[str]:
         return {key for line in _lines(ctx) for key in line[:2]}

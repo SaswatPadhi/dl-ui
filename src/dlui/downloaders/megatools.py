@@ -236,6 +236,22 @@ class Megatools(Downloader):
         path = (items[0].data or {}).get("path") if items else None
         return path.split("/", 1)[0] if path else None
 
+    def folder(self, ctx: RunContext, items: list[Item], saved: list[str]) -> str | None:
+        paths = [p for item in items if (p := (item.data or {}).get("path"))]
+        if not paths:
+            prefix = f"{FOLDER}/"
+            paths = [p[len(prefix) :] for p in saved if p.startswith(prefix)]
+        if not paths:
+            return super().folder(ctx, items, saved)
+        tops = {
+            p.split("/", 1)[0] if "/" in p else ""
+            for p in paths
+            if p and not os.path.isabs(p) and p != ".." and not p.startswith("../")
+        }
+        if len(tops) == 1 and (top := next(iter(tops))) and top not in (".", ".."):
+            return f"{FOLDER}/{top}"
+        return FOLDER
+
     def done_keys(self, ctx: RunContext) -> set[str]:
         return set(_record(ctx))
 

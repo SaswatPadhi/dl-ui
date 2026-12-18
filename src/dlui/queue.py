@@ -1477,20 +1477,28 @@ class JobManager:
         return found
 
     async def job_folder(self, job_id: str) -> str | None:
-        """The deepest folder in the downloads holding ``job_id``'s downloaded files ("" for the
-        top), or None if none are known yet."""
+        """The download's own folder in the downloads ("" for the top), or None if no files
+        have finished downloading yet."""
         job = await self.get_job(job_id)
         root = self.settings.download_dir
-        rels = [at for path in job.files if (at := downloads_path(path, root)) is not None]
+        saved = [at for path in job.files if (at := downloads_path(path, root)) is not None]
         tool = self.registry.get(job.tool) if job.tool in self.registry else None
-        if job.listing and job.listing["state"] == "ready":
+        items: list[Item] = []
+        if job.listing and job.listing["state"] in ("ready", "listing"):
+            items = await self.store.list_items(job_id)
             done = await self.store.done_on_disk(job_id)
-            rels += [item.path for item in done if item.path]
+            saved += [item.path for item in done if item.path]
             missing = [item for item in done if not item.path]
             if missing and tool and _finds_files(tool):
                 found = await self._located(job_id, tool, self._on_disk(job), missing)
-                rels += list(found.values())
-        return common_folder(rels)
+                saved += list(found.values())
+        if not saved:
+            return None
+        if tool:
+            ctx = self._on_disk(job)
+            if (folder := await asyncio.to_thread(tool.folder, ctx, items, saved)) is not None:
+                return folder
+        return common_folder(saved)
 
     async def thumbnail(self, job_id: str, idx: int) -> Path:
         """A small picture of a listed file (see _picture), fetched or made once."""

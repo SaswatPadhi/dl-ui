@@ -29,6 +29,7 @@ from dlui.downloaders.base import (
     RunContext,
     Unsuited,
     bare_url,
+    common_folder,
     fetch_args,
     find_binary,
     host_folder,
@@ -427,6 +428,31 @@ class OpenDirectory(Downloader):
     def destination(self, ctx: RunContext, item: Item) -> Path | None:
         path = (item.data or {}).get("path")
         return ctx.download_dir / path if path and safe_path(path) else None
+
+    def folder(self, ctx: RunContext, items: list[Item], saved: list[str]) -> str | None:
+        all_paths = [
+            p for item in items if (p := (item.data or {}).get("path")) and safe_path(p)
+        ] or saved
+        root = canonical(ctx.url)
+        if root:
+            prefix = dict(parse_qsl(urlsplit(ctx.url.strip()).query)).get("prefix", "")
+            if prefix:
+                sub = quote(prefix[: prefix.rfind("/") + 1], safe="/")
+                root = canonical(folder_of(root) + sub) or root
+            base = local_path(root) or host_folder(root)
+            if all_paths and base and all(p == base or p.startswith(f"{base}/") for p in all_paths):
+                return base
+        bases = {
+            p[: -len(item.name) - 1]
+            for item in items
+            if (p := (item.data or {}).get("path"))
+            and safe_path(p)
+            and item.name
+            and p.endswith(f"/{item.name}")
+        }
+        if len(bases) == 1 and (found := next(iter(bases))) and safe_path(found):
+            return found
+        return common_folder(all_paths)
 
     def note_done(self, ctx: RunContext, keys: list[str]) -> None:
         lines = "".join(

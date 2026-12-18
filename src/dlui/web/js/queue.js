@@ -196,10 +196,9 @@ function exit(job) {
 function actions(job) {
   const id = esc(job.id);
   const hasFiles = job.folder != null || (job.listing?.done || 0) > 0;
-  const folderTitle = job.folder != null ? `Open folder: ${job.folder || "Downloads"}`
-    : hasFiles ? "Open folder" : "No downloaded files yet";
+  const folderTitle = hasFiles ? "Open folder" : "No downloaded files yet";
   const folder = group(`<button type="button" class="btn btn-outline-secondary" data-action="folder" data-id="${id}"
-    title="${esc(folderTitle)}" aria-label="${esc(folderTitle)}"${hasFiles ? "" : " disabled"}><i class="bi bi-folder2-open"></i></button>`); // last on every card
+    title="${folderTitle}" aria-label="${folderTitle}"${hasFiles ? "" : " disabled"}><i class="bi bi-folder2-open"></i></button>`); // last on every card
   // Its eye: open, it hides the job from the queue; shut (a hidden job, shown as the eye above is open),
   // it shows it again.
   const eye = job.hidden ? button("hide", "bi-eye-slash", "Hidden: show it in the queue again", id)

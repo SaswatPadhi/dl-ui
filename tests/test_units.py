@@ -3452,3 +3452,197 @@ async def test_title_never_reverts_to_none_on_stale_save_or_active_update(tmp_pa
         assert (await store.get_job("j1")).title == "My Playlist"
     finally:
         await db.close()
+
+
+async def test_downloader_folders_open_root_not_nested_subfolders(tmp_path):
+    """Opening a download's folder lands on the download's own root (X), never too deep
+    inside a nested subfolder (X/Y/Z) when only some files are done or nested in a chain."""
+    from dlui.config import Settings
+    from dlui.db import Database
+    from dlui.downloaders import Registry
+    from dlui.downloaders.opendir import OpenDirectory
+    from dlui.events import EventBus
+    from dlui.queue import JobManager
+    from dlui.store import Job, Store
+
+    downloads = tmp_path / "downloads"
+    config = tmp_path / "config"
+    downloads.mkdir()
+    config.mkdir()
+    od = OpenDirectory()
+    db = Database(config / "dlui.db")
+    await db.connect()
+    try:
+        store = Store(db)
+        mgr = JobManager(
+            Settings(download_dir=downloads, config_dir=config),
+            store,
+            Registry([MEGA, GDL, od, YT, CURL]),
+            EventBus(),
+        )
+
+        # 1. MEGA folder X where only X/Y/Z/1.mp4 downloaded (and even as a single nested chain)
+        mega_job = Job(
+            id="m1",
+            url="https://mega.nz/folder/abc#key",
+            requested_tool="megatools",
+            tool="megatools",
+            files=[str(downloads / "mega/X/Y/Z/1.mp4")],
+            listing={"state": "ready", "total": 2, "selected": 2, "done": 1},
+        )
+        await store.add_job(mega_job)
+        await store.save_items(
+            "m1",
+            [
+                Item("h1", "Y/Z/1.mp4", done=True, data={"path": "X/Y/Z/1.mp4"}),
+                Item("h2", "Y/Z/2.mp4", done=False, data={"path": "X/Y/Z/2.mp4"}),
+            ],
+        )
+        assert await mgr.job_folder("m1") == "mega/X"
+
+        # Single MEGA file lives directly in mega/
+        mega_file = Job(
+            id="m2",
+            url="https://mega.nz/file/abc#key",
+            requested_tool="megatools",
+            tool="megatools",
+            files=[str(downloads / "mega/solo.mp4")],
+        )
+        await store.add_job(mega_file)
+        assert await mgr.job_folder("m2") == "mega"
+
+        # 2. Open directory https://example.org/X/?C=M;O=A with nested X/Y/Z/1.bin downloaded
+        od_job = Job(
+            id="o1",
+            url="https://example.org/X/?C=M;O=A",
+            requested_tool="opendir",
+            tool="opendir",
+            files=[str(downloads / "example.org/X/Y/Z/1.bin")],
+            listing={"state": "ready", "total": 2, "selected": 2, "done": 1},
+        )
+        await store.add_job(od_job)
+        await store.save_items(
+            "o1",
+            [
+                Item("u1", "Y/Z/1.bin", done=True, data={"path": "example.org/X/Y/Z/1.bin"}),
+                Item("u2", "Y/Z/2.bin", done=False, data={"path": "example.org/X/Y/Z/2.bin"}),
+            ],
+        )
+        assert await mgr.job_folder("o1") == "example.org/X"
+
+        # S3 bucket open directory with ?prefix=X/
+        s3_job = Job(
+            id="o2",
+            url="https://my-bucket.s3.amazonaws.com/?prefix=X/",
+            requested_tool="opendir",
+            tool="opendir",
+            files=[str(downloads / "my-bucket.s3.amazonaws.com/X/Y/Z/1.bin")],
+            listing={"state": "ready", "total": 1, "selected": 1, "done": 1},
+        )
+        await store.add_job(s3_job)
+        await store.save_items(
+            "o2",
+            [
+                Item(
+                    "s1",
+                    "Y/Z/1.bin",
+                    done=True,
+                    data={"path": "my-bucket.s3.amazonaws.com/X/Y/Z/1.bin"},
+                )
+            ],
+        )
+        assert await mgr.job_folder("o2") == "my-bucket.s3.amazonaws.com/X"
+
+        # Redirected open directory derives root from listed item path minus relative name
+        redir_job = Job(
+            id="o3",
+            url="https://example.org/old/",
+            requested_tool="opendir",
+            tool="opendir",
+            files=[str(downloads / "cdn.example.org/new/X/Y/Z/1.bin")],
+            listing={"state": "ready", "total": 1, "selected": 1, "done": 1},
+        )
+        await store.add_job(redir_job)
+        await store.save_items(
+            "o3",
+            [
+                Item(
+                    "r1",
+                    "Y/Z/1.bin",
+                    done=True,
+                    data={"path": "cdn.example.org/new/X/Y/Z/1.bin"},
+                )
+            ],
+        )
+        assert await mgr.job_folder("o3") == "cdn.example.org/new/X"
+
+        # 3. gallery-dl creator with posts in Y/Z (done) and A (not yet done) -> opens creator X
+        gdl_job = Job(
+            id="g1",
+            url="https://example.com/creator",
+            requested_tool="gallerydl",
+            tool="gallerydl",
+            files=[str(downloads / "site/X/Y/Z/1.jpg")],
+            listing={"state": "ready", "total": 2, "selected": 2, "done": 1},
+        )
+        await store.add_job(gdl_job)
+        await store.save_items(
+            "g1",
+            [
+                Item("site/X/Y/Z/1", "Y/Z/1.jpg", done=True),
+                Item("site/X/A/2", "A/2.jpg", done=False),
+            ],
+        )
+        assert await mgr.job_folder("g1") == "site/X"
+
+        # Single gallery-dl album opens that album folder
+        gdl_album = Job(
+            id="g2",
+            url="https://flickr.com/photos/u/albums/1",
+            requested_tool="gallerydl",
+            tool="gallerydl",
+            files=[str(downloads / "flickr/u/Album/1.jpg")],
+            listing={"state": "ready", "total": 2, "selected": 2, "done": 1},
+        )
+        await store.add_job(gdl_album)
+        await store.save_items(
+            "g2",
+            [
+                Item("flickr/u/Album/1", "1.jpg", done=True),
+                Item("flickr/u/Album/2", "2.jpg", done=False),
+            ],
+        )
+        assert await mgr.job_folder("g2") == "flickr/u/Album"
+
+        # Unlisted gallery-dl job uses done.txt even when job.files only kept recent subfolder
+        gdl_unlisted = Job(
+            id="g3",
+            url="https://example.com/creator",
+            requested_tool="gallerydl",
+            tool="gallerydl",
+            files=[str(downloads / "site/X/post2/sub/500.jpg")],
+        )
+        await store.add_job(gdl_unlisted)
+        g3dir = config / "jobs" / "g3"
+        g3dir.mkdir(parents=True)
+        (g3dir / "done.txt").write_text("site/X/post1/1\nsite/X/post2/sub/500\n")
+        assert await mgr.job_folder("g3") == "site/X"
+
+        # 4. yt-dlp uses files.tsv past job.files if spanning multiple uploaders
+        yt_job = Job(
+            id="y1",
+            url="https://youtube.com/playlist?list=1",
+            requested_tool="ytdlp",
+            tool="ytdlp",
+            files=[str(downloads / "YouTube/ChannelA/v1 [1].mp4")],
+        )
+        await store.add_job(yt_job)
+        jdir = config / "jobs" / "y1"
+        jdir.mkdir(parents=True)
+        (jdir / "files.tsv").write_text(
+            f"1\thttps://y/1\t{downloads / 'YouTube/ChannelA/v1 [1].mp4'}\n"
+            f"2\thttps://y/2\t{downloads / 'YouTube/ChannelB/v2 [2].mp4'}\n"
+        )
+        assert await mgr.job_folder("y1") == "YouTube"
+    finally:
+        await db.close()
