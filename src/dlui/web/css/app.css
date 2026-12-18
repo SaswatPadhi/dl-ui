@@ -285,7 +285,7 @@ a.job-open:hover .title { text-decoration: underline; text-decoration-color: var
 .crumbs button:hover { text-decoration: underline; }
 .crumbs .root { display: inline-flex; align-items: center; color: var(--bs-body-color); }
 .crumbs .root-now { display: inline-flex; align-items: center; gap: .45rem; }
-.crumbs .root .bi, .crumbs .root-now .bi { display: block; font-size: 1.15rem; line-height: 1; }
+.crumbs .root .bi, .crumbs .root-now .bi { display: block; font-size: 1.15rem; line-height: 1; transform: translateY(-.125em); }
 .crumbs .root .bi::before, .crumbs .root-now .bi::before { display: block; vertical-align: 0; }
 .crumbs .sep { color: var(--bs-secondary-color); }
 .crumbs .up { letter-spacing: .06em; }
