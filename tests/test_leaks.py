@@ -297,7 +297,7 @@ def test_every_request_goes_through_its_own_profile(client, settings, file_serve
                 res = client.get(f"/api/jobs/{job['id']}/items/{item['idx']}/preview/1")
                 assert res.status_code == 200, log(client, job)
                 clips += 1
-    assert pictures == 2  # the gallery's (its pictures share a name: one file), and the picture
+    assert pictures == 6  # the 2 image files, plus grabbed frames of the 4 videos
     assert clips == 4  # the gallery's video, and the feed's three
     client.post("/api/queue/pause")
     # Waiting in line, so they look up their titles first:

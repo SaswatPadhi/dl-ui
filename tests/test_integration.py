@@ -818,7 +818,10 @@ def test_previews_of_a_gallerys_video(client, settings, file_server, tmp_path):
                 break
             time.sleep(0.1)
         log = client.get(f"/api/jobs/{job['id']}/log").text
-        assert not list((folder / "thumbs").glob("*.webp")), log  # (the picture: the file)
+        # The video's frame thumbnail is prefetched; the image (whole file) is not downloaded.
+        assert [p.name for p in (folder / "thumbs").glob("*.webp")] == [f"{video['thumb']}.webp"], (
+            log
+        )
         assert (folder / "previews" / f"{video['preview']}-0.mp4").exists(), log
 
         items = f"/api/jobs/{job['id']}/items"

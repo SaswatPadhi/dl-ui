@@ -482,7 +482,8 @@ def test_megas_requests_send_the_jobs_browser(client, mega, monkeypatch, agent):
     job = queue(client, share.link, paused=True, agent=agent)
     wait_listed(client, job["id"])
     files = {item["name"]: item for item in items(client, job)}
-    eventually(lambda: all(i["pictured"] for i in items(client, job) if i["thumb"]))
+    # red.jpg's MEGA picture is prefetched; film.mp4's video-frame fallback is deferred for quota
+    eventually(lambda: next(i for i in items(client, job) if i["name"] == "red.jpg")["pictured"])
     res = client.get(f"/api/jobs/{job['id']}/items/{files['film.mp4']['idx']}/preview/0")
     assert res.headers["content-type"] == "video/mp4", res.text
     client.post(f"/api/jobs/{job['id']}/resume")
