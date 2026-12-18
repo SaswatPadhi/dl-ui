@@ -112,10 +112,11 @@ const TITLES = {
   saved: "Saved earliest", "-saved": "Recently saved",
   duration: "Shortest first", "-duration": "Longest first",
 };
-// Whether downloaded files, those the site no longer has, chosen and unchosen ones, and those
-// with no picture or no clips are shown: for every job's files.
+// Whether downloaded files, deleted ones (including in the trash), those the site no longer has,
+// chosen and unchosen ones, and those with no picture or no clips are shown: for every job's files.
 const show = {
   done: storage.get("dlui.files.show-done", true),
+  deleted: storage.get("dlui.files.show-deleted", true),
   gone: storage.get("dlui.files.show-gone", true),
   selected: storage.get("dlui.files.show-selected", true),
   unselected: storage.get("dlui.files.show-unselected", true),
@@ -123,9 +124,11 @@ const show = {
   nopreview: storage.get("dlui.files.show-nopreview", true),
 };
 const SHOWN = {
-  done: "downloaded files", gone: "unavailable files", selected: "selected files", unselected: "unselected files",
+  done: "downloaded files", deleted: "deleted files", gone: "unavailable files",
+  selected: "selected files", unselected: "unselected files",
   nothumb: "files with no thumbnail", nopreview: "files with no preview",
 };
+const isDeleted = (it) => !it.done && Boolean(it.deleted || it.trashed);
 
 const job = () => state.jobs.get(jobId);
 /** Whether the files can be sorted by a key: as listed, and by length, a job's alone; saved,
@@ -1381,8 +1384,9 @@ function summarize() {
   save.textContent = [label, sizeOf(files)].filter(Boolean).join(" · ");
   save.disabled = one || !items.length;
   const counts = {
-    done: count((it) => it.done), gone: count((it) => it.gone), selected: picked.length,
-    unselected: items.length - picked.length, nothumb: count(noThumb), nopreview: count(noPreview),
+    done: count((it) => it.done), deleted: count(isDeleted), gone: count((it) => it.gone),
+    selected: picked.length, unselected: items.length - picked.length,
+    nothumb: count(noThumb), nopreview: count(noPreview),
   };
   for (const [kind, n] of Object.entries(counts)) $(`#files-${kind}-count`).textContent = items.length ? n.toLocaleString() : "";
 }
@@ -1412,8 +1416,8 @@ const nameQuery = () => $("#files-filter").value.trim().toLowerCase();
 function hides(it) {
   if (mode !== "job" || one || it.up) return [false, false];
   if (it.folder) return [!it.shown, !it.shown];
-  const other = (it.done && !show.done) || (it.gone && !show.gone) || !show[chosen.has(it.idx) ? "selected" : "unselected"]
-    || (noPreview(it) && !show.nopreview);
+  const other = (it.done && !show.done) || (isDeleted(it) && !show.deleted) || (it.gone && !show.gone)
+    || !show[chosen.has(it.idx) ? "selected" : "unselected"] || (noPreview(it) && !show.nopreview);
   return [other, other || (noThumb(it) && !show.nothumb)];
 }
 
@@ -1875,12 +1879,14 @@ for (const kind of Object.keys(show)) {
   $(`#files-show-${kind}`).addEventListener("click", () => {
     setShown(kind, !show[kind]);
     showEyes();
+    if (byFolders) extra = gather();
     filter();
   });
 }
 $("#files-show-all").addEventListener("click", () => {
   for (const kind of Object.keys(show)) setShown(kind, true);
   showEyes();
+  if (byFolders) extra = gather();
   filter();
 });
 showEyes();
