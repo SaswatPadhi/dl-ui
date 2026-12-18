@@ -201,6 +201,8 @@ async def seed(settings: Settings, proxy_port: int) -> None:
     await store.set_setting("speed_limit", str(20 << 20))  # 20 MB/s for each download
     await store.set_setting("profile_max_active", json.dumps({"vps-frankfurt": 1}))
     for job in HISTORY:
+        if job.status == "completed" and not job.files:
+            job.files = [str(settings.download_dir / "deviantart/skyline-nights/1.jpg")]
         await store.add_job(job)
     failed = HISTORY[0]
     posts = [
