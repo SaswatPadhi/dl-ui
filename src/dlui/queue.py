@@ -1062,8 +1062,6 @@ class JobManager:
 
     async def _save(self, job: Job) -> None:
         await self.store.save_job(job)
-        if job.title is None and (saved := await self.store.get_job(job.id)) and saved.title:
-            job.title = saved.title
         self.bus.publish("job", self.job_api(job))
 
     async def _set_title(self, job_id: str, title: str, publish: bool = False) -> None:
@@ -2895,7 +2893,7 @@ class JobManager:
             group["tasks"].append({"id": task_id, "what": what, "began": began_at})
 
         for job in await self.list_jobs():  # downloads
-            if active := self.active.get(job.id):
+            if (active := self.active.get(job.id)) and job.status == "running":
                 add(job.id, DOWNLOAD, f"{DOWNLOAD}:{job.id}", _downloading(job), active.began)
             elif job.status == QUEUED:
                 add(job.id, DOWNLOAD, f"{DOWNLOAD}:{job.id}", _downloading(job), None)

@@ -151,7 +151,9 @@ class Store:
             for k in data
             if k not in ("id", "position", "refresh_hours", "hidden")
         )
-        await self.db.execute(f"UPDATE jobs SET {sets} WHERE id = :id", data)
+        row = await self.db.fetchone(f"UPDATE jobs SET {sets} WHERE id = :id RETURNING title", data)
+        if row and job.title is None and row["title"]:
+            job.title = row["title"]
 
     async def set_title(self, job_id: str, title: str | None) -> None:
         await self.db.execute("UPDATE jobs SET title = ? WHERE id = ?", (title, job_id))
