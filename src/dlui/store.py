@@ -147,11 +147,13 @@ class Store:
     async def save_job(self, job: Job) -> None:
         data = _encode(job)
         sets = ", ".join(
-            f"{k} = :{k}" for k in data if k not in ("id", "position", "refresh_hours", "hidden")
+            "title = coalesce(:title, title)" if k == "title" else f"{k} = :{k}"
+            for k in data
+            if k not in ("id", "position", "refresh_hours", "hidden")
         )
         await self.db.execute(f"UPDATE jobs SET {sets} WHERE id = :id", data)
 
-    async def set_title(self, job_id: str, title: str) -> None:
+    async def set_title(self, job_id: str, title: str | None) -> None:
         await self.db.execute("UPDATE jobs SET title = ? WHERE id = ?", (title, job_id))
 
     async def set_refresh(self, job_id: str, hours: float) -> None:

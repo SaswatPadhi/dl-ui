@@ -3372,3 +3372,83 @@ async def test_job_folder_combines_files_and_located_items(tmp_path):
         assert await mgr.job_folder("j1") == "mega/Pack"
     finally:
         await db.close()
+
+
+async def test_ytdlp_title_from_flat_items_nested_and_details(tmp_path):
+    """Untitled flat playlists still get a title from flat entry metadata, expanded nested
+    playlists, a single titled item, or background details_command lookups."""
+    c = ctx(tmp_path)
+    (c.job_dir / "playlist.json").write_text('{"id": "x"}')
+    entries = [Item("a", "V1", data={"id": "a", "uploader": "Creator"}), Item("b", "V2", data={})]
+    assert YT.listing_title(entries, c) == "Creator"
+    assert YT.listing_title([Item("a", "Only video", titled=True, data={"id": "a"})], c) == (
+        "Only video"
+    )
+
+    _, read = YT.details_command(YT.validate({}), c, entries)
+    line = {"playlist_index": 1, "filesize": 100, "uploader": "Full Creator"}
+    assert read(json.dumps(line)) == (
+        entries[0],
+        {"size": 100, "duration": None, "date": None, "job_title": "Full Creator"},
+    )
+
+    outer = {
+        "id": "u",
+        "extractor_key": "YoutubeTab",
+        "entries": [{"_type": "url", "ie_key": "YoutubeTab", "url": "https://y/tab"}],
+    }
+    inner = {"id": "t", "uploader": "Nested Channel", "entries": [{"id": "v1", "title": "V1"}]}
+
+    async def run(argv: list[str]) -> str:
+        return json.dumps(inner if argv[-1] == "https://y/tab" else outer)
+
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    c2 = ctx(nested)
+    items = await YT.list_items("https://y/u", YT.validate({}), c2, run)
+    assert YT.listing_title(items, c2) == "Nested Channel"
+
+
+async def test_title_never_reverts_to_none_on_stale_save_or_active_update(tmp_path):
+    """A stale Job(title=None) saved concurrently (e.g. on pause) never wipes a title set in
+    DB, and _set_title keeps an active job and its JobState in sync."""
+    from dlui.config import Settings
+    from dlui.db import Database
+    from dlui.downloaders import JobState, Registry
+    from dlui.events import EventBus
+    from dlui.queue import JobManager, _Active
+    from dlui.store import Job, Store
+
+    downloads = tmp_path / "downloads"
+    config = tmp_path / "config"
+    downloads.mkdir()
+    config.mkdir()
+    db = Database(config / "dlui.db")
+    await db.connect()
+    try:
+        store = Store(db)
+        bus = EventBus()
+        mgr = JobManager(
+            Settings(download_dir=downloads, config_dir=config),
+            store,
+            Registry([]),
+            bus,
+        )
+        job = Job(id="j1", url="https://y/p", requested_tool="ytdlp", tool="ytdlp")
+        await store.add_job(job)
+
+        # Simulate a running job whose active copy started with title=None while listing sets title
+        active_job = await store.get_job("j1")
+        assert active_job is not None and active_job.title is None
+        mgr.active["j1"] = _Active(active_job, JobState())
+        await mgr._set_title("j1", "My Playlist")
+        assert mgr.active["j1"].job.title == "My Playlist"
+        assert mgr.active["j1"].state.title == "My Playlist"
+
+        # A stale copy with title=None saved afterwards must preserve the DB title
+        stale = Job(id="j1", url="https://y/p", requested_tool="ytdlp", tool="ytdlp", title=None)
+        await mgr._save(stale)
+        assert stale.title == "My Playlist"
+        assert (await store.get_job("j1")).title == "My Playlist"
+    finally:
+        await db.close()

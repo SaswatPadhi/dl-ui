@@ -1062,7 +1062,20 @@ class JobManager:
 
     async def _save(self, job: Job) -> None:
         await self.store.save_job(job)
+        if job.title is None and (saved := await self.store.get_job(job.id)) and saved.title:
+            job.title = saved.title
         self.bus.publish("job", self.job_api(job))
+
+    async def _set_title(self, job_id: str, title: str, publish: bool = False) -> None:
+        """Save a job's title, keeping any running copy and its state in sync."""
+        title = title[:300]
+        await self.store.set_title(job_id, title)
+        if active := self.active.get(job_id):
+            active.job.title = title
+            active.state.set_title(title)
+        if publish:
+            with contextlib.suppress(JobError):
+                self.bus.publish("job", self.job_api(await self.get_job(job_id)))
 
     async def list_jobs(self) -> list[Job]:
         # Running jobs: their live state may not be saved yet.
@@ -1202,6 +1215,7 @@ class JobManager:
             job.listing = None  # the job downloads everything
         job.status, job.error, job.attempts = QUEUED, None, 0
         await self._save(job)
+        self._name(job)
         self._wakeup.set()
         return job
 
@@ -2803,9 +2817,7 @@ class JobManager:
                         log.exception("finding the title of job %s failed", job_id)
                     return
         if title and not job.title:
-            await self.store.set_title(job_id, title)
-            job.title = title
-            self.bus.publish("job", self.job_api(job))
+            await self._set_title(job_id, title, publish=True)
 
     def _stop_naming(self, job_id: str) -> None:
         if task := self._naming.pop(job_id, None):
@@ -3162,7 +3174,7 @@ class JobManager:
             await self.store.update_items(job_id, sizes)
             await self.store.mark_gone(job_id, {item.key: item.gone for item in items if item.gone})
             if not job.title and (title := downloader.listing_title(items, ctx)):
-                await self.store.set_title(job_id, title)
+                await self._set_title(job_id, title)
         except JobError:  # (removed meanwhile)
             return None
         except Exception:  # (listed as before, then)
@@ -3197,7 +3209,7 @@ class JobManager:
             log.info(
                 "job %s: listing its files%s with %s: %s", job_id, again, downloader.name, job.url
             )
-            self.bus.publish("job", self.job_api(job))  # its turn: no longer in line
+            self.bus.publish("job", self.job_api(await self.get_job(job_id)))  # no longer in line
             done, gone = downloader.done_keys(ctx), downloader.gone_keys(ctx)
             # Files listed from disk, which the site may know by other keys: as they are.
             aliases = downloader.aliases(ctx)
@@ -3269,8 +3281,7 @@ class JobManager:
                 await self.store.mark_done(job_id, {i.key for i in items if i.done})
                 await self.store.mark_gone(job_id, {i.key: i.gone for i in items if i.gone})
             if title := downloader.listing_title(items, ctx):  # e.g. the playlist's
-                await self.store.set_title(job_id, title)
-                job.title = title  # if it's running, the live copy too
+                await self._set_title(job_id, title)
             took = time.monotonic() - began
             new = f", {len(added)} new," if refresh else ""
             log.info("job %s: %d files listed%s%s in %.0f s", job_id, len(items), again, new, took)
@@ -3326,6 +3337,9 @@ class JobManager:
         log.info("job %s: %s: %s takes it over", job_id, why, other.name)
         job.tool, job.options, job.fallback = other.id, options, None
         job.title, job.listing = other.initial_title(job.url, options), None
+        if active := self.active.get(job_id):
+            active.state.title = job.title
+        await self.store.set_title(job_id, job.title)
         await self.store.save_items(job_id, [])
         await self._save(job)
         return other
@@ -3356,17 +3370,24 @@ class JobManager:
         as they come."""
         found: dict[int, dict[str, Any]] = {}
         sized, began, saved = 0, time.monotonic(), time.monotonic()
+        job_title: str | None = None
+        single_name: str | None = None
 
         async def save(**extra: Any) -> None:
             sizes = found.copy()  # (other parts find more meanwhile)
             found.clear()
             await self.store.update_items(job_id, sizes, undone_only=True)  # (it may be running)
-            await self._patch_listing(job_id, await self.store.item_counts(job_id) | extra)
+            counts = await self.store.item_counts(job_id)
+            if (
+                found_title := job_title or (single_name if counts["total"] == 1 else None)
+            ) and not (await self.get_job(job_id)).title:
+                await self._set_title(job_id, found_title)
+            await self._patch_listing(job_id, counts | extra)
 
         async def ask(job: Job, ctx: RunContext, files: list[Item], what: str) -> list[Item]:
             """Look up ``files``; return those whose server didn't answer (or said it's busy),
             and all the rest if it stopped answering (``LOOKUP_STREAK`` files in a row)."""
-            nonlocal sized, saved
+            nonlocal sized, saved, job_title, single_name
             again: list[Item] = []
             answered: set[int] = set()
             streak, stop = 0, asyncio.Event()  # (cancelling the task stops it too)
@@ -3377,7 +3398,7 @@ class JobManager:
             with self._job_log(job_id, what, argv) as logged:
 
                 async def on_line(line: str, stream: str) -> None:
-                    nonlocal saved, sized, streak
+                    nonlocal saved, sized, streak, job_title, single_name
                     if stream == "err":
                         logged.append(redact(line))
                     elif result := read(line):
@@ -3390,6 +3411,10 @@ class JobManager:
                                 stop.set()
                             return
                         streak = 0
+                        if title := details.pop("job_title", None):
+                            job_title = job_title or title
+                        if name := details.get("name"):
+                            single_name = single_name or name
                         found[item.idx] = details
                         sized += 1
                         if time.monotonic() - saved >= LOOKUP_SAVE_INTERVAL:
@@ -3432,7 +3457,7 @@ class JobManager:
             )
             items.sort(key=lambda i: not i.new)  # (listed again: the rest after the new ones)
             self._looking_up.add(job_id)
-            self.bus.publish("job", self.job_api(job))
+            self.bus.publish("job", self.job_api(await self.get_job(job_id)))
             # (yt-dlp's: as many videos as its profile has)
             chunk = self.lookup_videos_of(job.proxy_id) if downloader.lookup_videos else None
             size = max(1, chunk or downloader.details_chunk)
@@ -3730,8 +3755,9 @@ class JobManager:
                         if marks != marked:
                             marked = marks
                             active.done = await self._mark(job, downloader, ctx, active.recorded)
+                    titled = job.title
                     self._apply_state(job, active)
-                    if time.monotonic() - last_save >= SAVE_INTERVAL:
+                    if job.title != titled or time.monotonic() - last_save >= SAVE_INTERVAL:
                         last_save = time.monotonic()
                         await self._save(job)
                     else:

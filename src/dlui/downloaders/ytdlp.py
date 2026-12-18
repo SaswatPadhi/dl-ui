@@ -329,6 +329,8 @@ class YtDlp(Downloader):
             return [_item(info)]
         turns = asyncio.Semaphore(max(ctx.lookups, 1))
 
+        expanded: list[dict[str, Any]] = []
+
         async def expand(entry: dict[str, Any]) -> list[dict[str, Any]]:
             ie_key = entry.get("ie_key")
             nested = ie_key and (
@@ -337,6 +339,7 @@ class YtDlp(Downloader):
             if nested and entry.get("_type") in ("url", "url_transparent"):
                 async with turns:
                     listed = await flat(entry["url"])
+                expanded.append(listed)
                 return list(filter(None, listed.get("entries") or ()))
             return [entry]
 
@@ -346,6 +349,11 @@ class YtDlp(Downloader):
         skip = ("entries", "requested_entries", "webpage_url", "original_url")
         # Without webpage_url, a failure can't make yt-dlp fall back to the whole playlist.
         header = {key: value for key, value in info.items() if key not in skip}
+        if not header.get("title") and not _channel(header):
+            for sub in expanded:
+                if found_ch := _channel(sub):
+                    header["channel"] = found_ch
+                    break
         safefs.write(ctx.job_dir / _PLAYLIST, ctx.job_dir, json.dumps(header))
         return [_item(entry, data=entry) for entry in entries]
 
@@ -358,7 +366,10 @@ class YtDlp(Downloader):
         videos = [item for item in items if item.data is not None]
         if not videos or not (ctx.job_dir / _PLAYLIST).is_file():
             return None
-        fields = "playlist_index,filesize,filesize_approx,duration,timestamp,upload_date,title"
+        fields = (
+            "playlist_index,filesize,filesize_approx,duration,timestamp,upload_date,title,"
+            "playlist_title,playlist_channel,playlist_uploader,channel,uploader"
+        )
         if any(not item.thumb for item in videos):  # (YouTube's have theirs: dozens each)
             fields += ",thumbnail,thumbnails"
         argv = [*self._shared(options, ctx), "--print", f"%(.{{{fields}}})j"]
@@ -375,6 +386,8 @@ class YtDlp(Downloader):
                 details["name"] = found.name
             if found.thumb and not item.thumb:  # (listed without its picture)
                 details["thumb"] = found.thumb
+            if title := info.get("playlist_title") or _channel(info):
+                details["job_title"] = title
             return item, details
 
         return [*argv, *_playlist_of(videos, ctx, f"details-{videos[0].idx}.json")], read
@@ -399,7 +412,12 @@ class YtDlp(Downloader):
 
     def listing_title(self, items: list[Item], ctx: RunContext) -> str | None:
         if (playlist := _playlist(ctx)) is not None:  # a playlist's or channel's
-            return playlist.get("title") or _channel(playlist)
+            if title := playlist.get("title") or _channel(playlist):
+                return title
+            for item in items:
+                if item.data and (title := item.data.get("playlist_title") or _channel(item.data)):
+                    return title
+            return items[0].name if len(items) == 1 and items[0].titled else None
         return items[0].name if len(items) == 1 else None  # a single video's
 
     def done_keys(self, ctx: RunContext) -> set[str]:
