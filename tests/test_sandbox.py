@@ -779,11 +779,14 @@ def test_each_tool_reads_its_own_config_files(tmp_path):
     assert tmp_path / "config" / "megatools" in jail.read
     # (and no other profile's cache: Deno's is its own); the download archives, theirs alone
     assert set(jail.write) == {ctx.download_dir, ctx.job_dir, ctx.cache_dir}
+    archive_dir = tmp_path / "config" / "archive"
+    assert archive_dir not in sandbox.tools_jail(ctx, "a test", archive=True).write
     assert jail.to == frozenset()  # (nowhere, by default)
     ctx.tool = "ytdlp"
     jail = sandbox.tools_jail(ctx, "a test")
     assert not [p for p in jail.read if "megatools" in p.name]
-    assert tmp_path / "config" / "archive" in jail.write
+    assert tmp_path / "config" / "archive" not in jail.write
+    assert tmp_path / "config" / "archive" in sandbox.tools_jail(ctx, "a test", archive=True).write
 
 
 @jailed

@@ -130,10 +130,10 @@ def submitted_url(url: str, saved_url: str | None = None) -> str:
             raise ProxyError("Enter the full proxy URL, including any password")
         new, old = urlsplit(url.strip()), urlsplit(saved_url)
         try:
-            where = new.hostname, new.port, unquote(new.username or "")
+            where = new.scheme.lower(), new.hostname, new.port, unquote(new.username or "")
         except ValueError:
             return normalize_proxy_url(url)  # it says what's wrong
-        if where != (old.hostname, old.port, unquote(old.username or "")):
+        if where != (old.scheme.lower(), old.hostname, old.port, unquote(old.username or "")):
             raise ProxyError("Enter the password again: a saved one only goes to its own proxy")
         password = quote(unquote(old.password or ""), safe="")
         url = url.replace(MASK, password, 1)
@@ -244,6 +244,7 @@ async def fetch(
     argv += curl_proxy_args(proxy and proxy.url)
     argv += [arg for header in headers for arg in ("-H", header)]
     argv += ["--write-out", "\n%{json}", "--", url]
+    proc = None
     try:
         proc = await sandbox.spawn(
             argv,
@@ -255,7 +256,11 @@ async def fetch(
         )
         out, err = await asyncio.wait_for(proc.communicate(), 25)
     except (OSError, TimeoutError) as exc:
-        return {**failed, "error": str(exc)}
+        return {**failed, "error": redact(str(exc))}
+    finally:
+        if proc and proc.returncode is None:
+            proc.kill()
+            await proc.wait()
     body, _, meta = out.decode("utf-8", "replace").rpartition("\n")
     try:
         info = json.loads(meta)

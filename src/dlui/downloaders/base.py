@@ -29,7 +29,7 @@ from dlui import safefs, sandbox
 from dlui.agents import user_agent
 from dlui.errors import UserError
 from dlui.options import OptionError, OptionSpec, validate_options
-from dlui.proxies import ProxyProfile, curl_proxy_args, scrubbed_env
+from dlui.proxies import ProxyProfile, curl_proxy_args, redact, scrubbed_env
 from dlui.rates import kept_rate, parse_rate
 
 MAX_FILES_KEPT = 500  # paths stored per job; the count is always exact
@@ -178,7 +178,7 @@ class JobState:
         self.dirty = True
 
     def add_error(self, message: str) -> None:
-        message = message.strip()
+        message = redact(message.strip())
         if message:
             self.errors = [*self.errors[-9:], message[:1000]]
             self.dirty = True
@@ -415,7 +415,7 @@ class Downloader:
 
     def note_gone(self, state: JobState, ctx: RunContext, key: str, why: str) -> None:
         """Record that a file failed because its site no longer has it (for parse_line)."""
-        state.gone[key] = why = " ".join(why.split())
+        state.gone[key] = why = redact(" ".join(why.split()))
         with contextlib.suppress(OSError):  # (a link where the record goes: not kept, then)
             safefs.append(ctx.job_dir / _GONE, ctx.job_dir, f"{key}\t{why}\n")
 
@@ -436,7 +436,7 @@ class Downloader:
         (for parse_line). A run counts once for a file, however often it failed in it; not at
         all (``tried`` false) where its site said to wait for all of them (MEGA's transfer
         quota): it's tried again then, however often that comes."""
-        why = " ".join(why.split()) or "Failed"
+        why = redact(" ".join(why.split())) or "Failed"
         first = key not in state.failed_files and tried
         state.failed_files[key] = why
         record = self.failed_keys(ctx)
@@ -525,9 +525,13 @@ class Downloader:
             if self.done_keys(ctx):
                 return Outcome(ok=True)  # the job has others: done, but those
             if not state.failed_files:  # all of them gone
-                error = state.errors[-1] if state.errors else next(iter(state.gone.values()))
+                error = redact(
+                    state.errors[-1] if state.errors else next(iter(state.gone.values()))
+                )
                 return Outcome(ok=False, error=error, permanent=True)
-        error = state.errors[-1] if state.errors else f"{self.name} exited with code {returncode}"
+        error = redact(
+            state.errors[-1] if state.errors else f"{self.name} exited with code {returncode}"
+        )
         return Outcome(ok=False, error=error, permanent=self.is_permanent(error))
 
     def is_permanent(self, error: str) -> bool:
@@ -538,6 +542,7 @@ class Downloader:
 
     async def version(self) -> str | None:
         """The tool's version string, or None if it isn't installed."""
+        proc = None
         try:
             proc = await sandbox.spawn(
                 [find_binary(self.binary), *self.version_args],
@@ -550,6 +555,10 @@ class Downloader:
             out, _ = await asyncio.wait_for(proc.communicate(), 30)
         except (OSError, TimeoutError):
             return None
+        finally:
+            if proc and proc.returncode is None:
+                proc.kill()
+                await proc.wait()
         first = out.decode("utf-8", "replace").strip().splitlines()
         return self.parse_version(first[0]) if first else None
 

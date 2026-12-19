@@ -684,6 +684,7 @@ class JobManager:
         self._shown: tuple[str, int] | None = None  # (job id, idx) of that file
         self._clips: dict[tuple[str, str, int], asyncio.Task] = {}  # being cut
         self._sources: dict[tuple[str, str], tuple[float, Media | None]] = {}  # videos, as found
+        self._profile_gen: dict[str, int] = {}  # bumped when a profile's proxy changes
         self._stopping = False
         # The running tasks window: a job's background work under way (or waiting its turn; but
         # pictures, which thumbs keeps), its stages that can stop alone (the stages after them
@@ -1507,7 +1508,12 @@ class JobManager:
         tool = self.registry.get(job.tool) if job.tool in self.registry else None
         if not item or not (item.thumb or item.done or (tool and tool.previews(item))):
             raise JobError("No picture of this file", 404)
-        _, ctx = await self._context(job)
+        while True:
+            gen = self._profile_gen.get(job.proxy_id, 0)
+            _, ctx = await self._context(job)
+            if self._profile_gen.get(job.proxy_id, 0) == gen:
+                break
+            job = await self.get_job(job_id)
         turn = self._turns_of(job_id, PICTURES)(lambda: 0)  # (before those prefetched)
         if not (path := await self._picture(job, tool, ctx, item, turn)):
             raise JobError("Couldn't get a picture of this file", 404)
@@ -1591,7 +1597,7 @@ class JobManager:
         ):
             return True
         if tool.quota and (until := self.quota_until(job.proxy_id)):
-            raise OSError(f"{mega.OVER_QUOTA} (until {int(until)})")
+            raise OSError(f"{mega.OVER_QUOTA} (until {until})")
         await previews.rest()
         try:
             video = await self._source(job, tool, ctx, item)
@@ -1639,7 +1645,12 @@ class JobManager:
         if not (item and tool and tool.previews(item)):
             raise JobError("No preview of this file", 404)
         self._shown = job_id, idx
-        _, ctx = await self._context(job)
+        while True:
+            gen = self._profile_gen.get(job.proxy_id, 0)
+            _, ctx = await self._context(job)
+            if self._profile_gen.get(job.proxy_id, 0) == gen:
+                break
+            job = await self.get_job(job_id)
         try:
             with self._finding():  # (ahead of time: after it)
                 path = await self._clip(job, tool, ctx, item, n, shown=True)
@@ -1949,11 +1960,18 @@ class JobManager:
     async def proxy_moved(self, old: ProxyProfile) -> None:
         """A profile goes to another proxy now: what goes through it starts over that way
         (downloads resume), so that nothing more goes the old way, and its old cache goes."""
+        self._profile_gen[old.id] = self._profile_gen.get(old.id, 0) + 1
         for active in self.active.values():
             if active.job.proxy_id == old.id:
                 self._restart(active)
         pictures = {path.parent.parent.name for path in fetching()}  # e.g. for the file picker
-        for job_id in {*self._listings, *self._naming, *(key[0] for key in self._clips), *pictures}:
+        for job_id in {
+            *self._listings,
+            *self._naming,
+            *(key[0] for key in self._clips),
+            *(key[0] for key in self._sources),
+            *pictures,
+        }:
             job = await self.store.get_job(job_id)
             if job and job.proxy_id == old.id:
                 listing, naming = job_id in self._listings, job_id in self._naming
@@ -2414,9 +2432,11 @@ class JobManager:
             env["PATH"] = f"{ctx.ffmpeg}{os.pathsep}{env.get('PATH', '')}"
         (tmp := ctx.job_dir / "tmp").mkdir(exist_ok=True)
         env["TMPDIR"] = str(tmp)  # its own: the only one its jail writes to
-        # Deno's (yt-dlp's, for YouTube), the profile's: what one job leaves there (packages it
-        # would run) never reaches a job of another profile
-        env["DENO_DIR"] = str((ctx.cache_dir or ctx.job_dir) / "deno")
+        # Deno's (yt-dlp's, for YouTube) and XDG caches, the profile's: what one job leaves
+        # there never reaches a job of another profile
+        cache = ctx.cache_dir or ctx.job_dir
+        env["XDG_CACHE_HOME"] = str(cache)
+        env["DENO_DIR"] = str(cache / "deno")
         if ctx.tool in self.registry:
             env.update(self.registry.get(ctx.tool).environment(ctx))
         return env
@@ -3277,7 +3297,11 @@ class JobManager:
             _, ctx = await self._context(job)
             again = " again" if refresh else ""
             log.info(
-                "job %s: listing its files%s with %s: %s", job_id, again, downloader.name, job.url
+                "job %s: listing its files%s with %s: %s",
+                job_id,
+                again,
+                downloader.name,
+                redact(job.url),
             )
             self.bus.publish("job", self.job_api(await self.get_job(job_id)))  # no longer in line
             done, gone = downloader.done_keys(ctx), downloader.gone_keys(ctx)
@@ -3853,7 +3877,12 @@ class JobManager:
                 if not log_file.closed:
                     log_file.write(f"[killswitch] refused {text}\n")
 
-            jail = sandbox.tools_jail(ctx, f"job {job.id}'s download", refused=refused)
+            jail = sandbox.tools_jail(
+                ctx,
+                f"job {job.id}'s download",
+                archive=bool(job.options.get("archive")),
+                refused=refused,
+            )
             updates = asyncio.create_task(publish())
             active.writing, active.writing_keys, active.tool_running = {}, (), True
             try:
@@ -3876,8 +3905,10 @@ class JobManager:
             if jail.refusals:  # it would only be refused again
                 error = f"The killswitch refused {jail.refusals[0]}"
                 outcome = Outcome(ok=False, error=error, permanent=True)
+            if outcome.error:
+                outcome.error = redact(outcome.error)
             stopped = active.cancel.is_set()  # by dl-ui: no failure
-            why = "stopped by dl-ui" if stopped else redact(outcome.error or "failed")
+            why = "stopped by dl-ui" if stopped else (outcome.error or "failed")
             ended = f"=== exit code {returncode} · {now()}"
             log_file.write(f"{ended}\n" if outcome.ok else f"{ended} · {why}\n")
         return outcome, returncode

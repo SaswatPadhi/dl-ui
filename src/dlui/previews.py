@@ -320,6 +320,8 @@ async def _curl(
     """curl, fetching (part of) ``media`` (at ``url``, if given: a part's own) as the job
     fetches its files: through its proxy, with its cookies, and the headers that the video
     needs (in a config file of their own: a command line is anyone's to read)."""
+    if media.ctr is not None:  # MEGA storage: no cookies or job-URL referer (mega.media sets UA)
+        ctx = replace(ctx, cookies=None, url="https://mega.nz/")
     argv = [*fetch_args(ctx), "--fail", *args]
     headers = [
         f"header = {curl_quoted(f'{name}: {value}')}\n"
@@ -346,7 +348,12 @@ async def probe(media: Media, ctx: RunContext) -> None:
     is used up where they're asked from (how long to wait, where it says), OSError if they don't
     come otherwise."""
     proc = await _curl(media, ctx, *_SAYS_TIME_LEFT, url=f"{media.url}/0-15")
-    _, err = await proc.communicate()
+    try:
+        _, err = await proc.communicate()
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
     if proc.returncode:
         why = _why(proc.returncode, err)
         raise why if isinstance(why, OverQuota) else OSError(why)
@@ -358,7 +365,12 @@ async def _size(media: Media, ctx: RunContext) -> int:
     OSError saying what it answered if it turned that down, or Unseekable if it sends all
     of it (FFmpeg couldn't seek in it)."""
     proc = await _curl(media, ctx, "-r", "0-0", "-I", "-X", "GET")  # (-I: no body)
-    out, err = await proc.communicate()
+    try:
+        out, err = await proc.communicate()
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
     if proc.returncode:
         why = _why(proc.returncode, err)
         raise why if isinstance(why, OverQuota) else OSError(why)

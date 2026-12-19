@@ -196,12 +196,14 @@ class GalleryDl(Downloader):
         # and its FFmpeg keep to it too, whatever the config file says, and it presents
         # itself as the job's browser (gallery-dl gives it cookies alone).
         proxy = ctx.proxy.url if ctx.proxy else None
-        raw = {"geo_verification_proxy": proxy or ""}
+        raw = {"proxy": proxy or "", "geo_verification_proxy": proxy or ""}
         settings = {"proxy": proxy, "downloader": {"ytdl": {"raw-options": raw}}}
         argv += ["-c", Secret("proxy.json", json.dumps(settings))]
         ytdl = {}
         if ctx.user_agent:
             ytdl["http_headers"] = json.dumps({"User-Agent": ctx.user_agent})
+        if ctx.cache_dir:
+            ytdl["cachedir"] = str(ctx.cache_dir / "yt-dlp")
         if ctx.ffmpeg:
             ytdl["ffmpeg_location"] = str(ctx.ffmpeg)
         if ctx.proxy and not ctx.proxy.ffmpeg_can_use:

@@ -231,7 +231,7 @@ async def _fetch(
         read=(sandbox.Beneath(ctx.cache_dir, ctx.cookies),)
         if ctx.cookies and ctx.cache_dir
         else (),
-        what=f"a picture's fetch for {ctx.url}",
+        what=f"a picture's fetch for {redact(ctx.url)}",
     )
     downloading = ["--remote-time", "--max-time", "900"] if whole else []  # (the last time wins)
     if whole and rate:

@@ -195,14 +195,20 @@ def test_masking_and_redaction():
     url = "socks5h://user:secret@h:1080"
     assert redact(url) == "socks5h://user:••••@h:1080"
     assert submitted_url("socks5h://user:••••@H:1080", url) == "socks5h://user:secret@h:1080"
-    assert submitted_url("http://user:••••@h:1080", url) == "http://user:secret@h:1080"
     assert submitted_url("socks5h://h:1080", url) == "socks5h://h:1080"
     with pytest.raises(ProxyError, match="full proxy URL"):
         submitted_url("socks5h://user:••••@h:1081")  # nothing saved to fill in
-    # The saved password only goes to its own proxy (host and port), as its own user.
-    for elsewhere in ("user:••••@evil:1080", "user:••••@h:1081", "other:••••@h:1080"):
+    # The saved password only goes to its own proxy (scheme, host and port), as its own user.
+    for elsewhere in (
+        "http://user:••••@h:1080",
+        "socks5h://user:••••@evil:1080",
+        "socks5h://user:••••@h:1081",
+        "socks5h://other:••••@h:1080",
+    ):
         with pytest.raises(ProxyError, match="password again"):
-            submitted_url(f"socks5h://{elsewhere}", url)
+            submitted_url(elsewhere, url)
+    with pytest.raises(ProxyError, match="password again"):
+        submitted_url("http://user:••••@h:8443", "https://user:secret@h:8443")
     with pytest.raises(ProxyError, match="Invalid port"):
         submitted_url("socks5h://user:••••@h:99999", url)
     line = "$ yt-dlp --proxy socks5h://user:secret@h:1080 -- 'https://a/b'"
@@ -779,7 +785,10 @@ def test_every_command_goes_only_through_its_profile(tmp_path, proxy):
             assert flag(argv, "--ffmpeg-location") == str(c.ffmpeg)
             assert (flag(argv, "--downloader") == "dash,m3u8:native") is native
         elif tool == "gallery-dl":
-            ytdl = {"geo_verification_proxy": url or ""}  # the yt-dlp it hands videos to
+            ytdl = {
+                "proxy": url or "",
+                "geo_verification_proxy": url or "",
+            }  # the yt-dlp it hands videos to
             settings = {"proxy": url, "downloader": {"ytdl": {"raw-options": ytdl}}}
             assert json.loads(secret(argv, "-c")) == settings
             configs = values(argv, "-c")
@@ -3644,5 +3653,170 @@ async def test_downloader_folders_open_root_not_nested_subfolders(tmp_path):
             f"2\thttps://y/2\t{downloads / 'YouTube/ChannelB/v2 [2].mp4'}\n"
         )
         assert await mgr.job_folder("y1") == "YouTube"
+    finally:
+        await db.close()
+
+
+def test_error_and_item_failure_redaction(tmp_path):
+    """Proxy credentials in tool errors and per-file failure records are always redacted."""
+    from dlui.downloaders.base import Downloader, JobState, RunContext
+
+    class _Dummy(Downloader):
+        id = "dummy"
+        name = "Dummy"
+
+    tool = _Dummy()
+    ctx = RunContext(
+        url="https://example.com",
+        download_dir=tmp_path / "dl",
+        config_dir=tmp_path / "cfg",
+        job_dir=tmp_path / "job",
+        proxy=None,
+    )
+    ctx.job_dir.mkdir()
+    state = JobState()
+    raw = "ProxyError: http://alice:supersecret@10.0.0.5:8080 refused connection"
+    state.add_error(raw)
+    assert "supersecret" not in state.errors[-1]
+    assert "alice:••••@10.0.0.5:8080" in state.errors[-1]
+
+    tool.note_gone(state, ctx, "k1", f"404 via {raw}")
+    assert "supersecret" not in state.gone["k1"]
+    assert "supersecret" not in tool.gone_keys(ctx)["k1"]
+
+    tool.note_failed(state, ctx, "k2", f"502 via {raw}")
+    assert "supersecret" not in state.failed_files["k2"]
+    assert "supersecret" not in tool.failed_keys(ctx)["k2"][1]
+
+    state.errors = [raw]  # even if appended directly, finish() redacts
+    outcome = tool.finish(1, state, ctx)
+    assert outcome.error and "supersecret" not in outcome.error
+
+
+def test_gallerydl_pins_embedded_ytdl_proxy_and_cachedir(tmp_path):
+    """gallery-dl pins embedded yt-dlp proxy (even in Direct) and profile cachedir."""
+    gdl = default_registry().get("gallerydl")
+    opts = validate_options(gdl.options, {})
+    cache = tmp_path / "cache" / "p1"
+    for proxy, expected in (
+        (ProxyProfile("p1", "P1", "socks5h://10.0.0.1:1080"), "socks5h://10.0.0.1:1080"),
+        (None, ""),
+    ):
+        ctx = RunContext(
+            url="https://example.com/g",
+            download_dir=tmp_path / "dl",
+            config_dir=tmp_path / "cfg",
+            job_dir=tmp_path / "job",
+            proxy=proxy,
+            cache_dir=cache,
+        )
+        argv = gdl._shared(opts, ctx)
+        secret = next(a for a in argv if isinstance(a, sandbox.Secret) and a == "<proxy.json>")
+        data = json.loads(secret.text)
+        raw = data["downloader"]["ytdl"]["raw-options"]
+        assert raw["proxy"] == expected
+        assert raw["geo_verification_proxy"] == expected
+        assert f"downloader.ytdl.raw-options.cachedir={cache / 'yt-dlp'}" in argv
+
+
+def test_job_manager_env_isolates_xdg_cache_home(tmp_path):
+    """JobManager._env overrides XDG_CACHE_HOME per profile so tools never share /config/cache."""
+    settings = Settings(download_dir=tmp_path / "dl", config_dir=tmp_path / "cfg")
+    mgr = queue.JobManager(settings, store=None, registry=default_registry(), bus=None)  # type: ignore[arg-type]
+    job_dir = tmp_path / "job"
+    job_dir.mkdir()
+    cache = tmp_path / "cfg" / "cache" / "profiles" / "p1"
+    ctx = RunContext(
+        url="https://example.com",
+        download_dir=settings.download_dir,
+        config_dir=settings.config_dir,
+        job_dir=job_dir,
+        proxy=None,
+        cache_dir=cache,
+    )
+    env = mgr._env(ctx)
+    assert env["XDG_CACHE_HOME"] == str(cache)
+    assert env["DENO_DIR"] == str(cache / "deno")
+
+
+@pytest.mark.asyncio
+async def test_mega_preview_curl_strips_cookies_and_job_referer(tmp_path, monkeypatch):
+    """MEGA media fetches (media.ctr set) must not pass ctx.cookies or job URL to curl."""
+    captured: dict = {}
+
+    async def fake_spawn(argv, jail, **kwargs):
+        captured["argv"] = argv
+        captured["jail"] = jail
+        return object()
+
+    monkeypatch.setattr(sandbox, "spawn", fake_spawn)
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    cookies = cache / "cookies.txt"
+    cookies.write_text("# Netscape HTTP Cookie File\n")
+    ctx = RunContext(
+        url="https://mega.nz/file/abc#secretkey",
+        download_dir=tmp_path / "dl",
+        config_dir=tmp_path / "cfg",
+        job_dir=tmp_path / "job",
+        proxy=None,
+        cookies=cookies,
+        cache_dir=cache,
+    )
+    media = Media(
+        url="https://gfs.mega.co.nz/dl/xyz",
+        headers={"User-Agent": "TestUA", "Referer": "https://mega.nz/"},
+        size=1024,
+        ctr=(b"\x00" * 16, b"\x00" * 8),
+    )
+    await previews._curl(media, ctx, url=f"{media.url}/0-15")
+    assert "--cookie" not in captured["argv"]
+    assert captured["jail"].read == ()
+    ref_idx = captured["argv"].index("--referer")
+    assert captured["argv"][ref_idx + 1] == "https://mega.nz/"
+
+
+@pytest.mark.asyncio
+async def test_proxy_moved_evicts_cached_sources_and_video_frame_quota_msg(tmp_path):
+    """proxy_moved evicts idle _sources, bumps _profile_gen; _video_frame formats ISO quota."""
+    from dlui.events import EventBus
+    from dlui.store import Job, Store
+
+    downloads = tmp_path / "downloads"
+    config = tmp_path / "config"
+    downloads.mkdir()
+    config.mkdir()
+    db = Database(config / "dlui.db")
+    await db.connect()
+    try:
+        store = Store(db)
+        settings = Settings(download_dir=downloads, config_dir=config)
+        mgr = queue.JobManager(settings, store, default_registry(), EventBus())
+        old = ProxyProfile("p1", "P1", "http://10.0.0.1:8080")
+        job = Job(
+            id="j1",
+            url="https://example.com/v",
+            requested_tool="ytdlp",
+            tool="ytdlp",
+            proxy_id="p1",
+        )
+        await store.add_job(job)
+        mgr._sources[("j1", "k1")] = (9999999999.0, Media("https://cdn.example/old-ip"))
+        await mgr.proxy_moved(old)
+        assert ("j1", "k1") not in mgr._sources
+        assert mgr._profile_gen["p1"] == 1
+
+        # _video_frame raises OSError (not ValueError) when quota_until is an ISO timestamp
+        await mgr.note_quota("p1", "2099-01-01T00:00:00+00:00")
+        mega_tool = mgr.registry.get("megatools")
+        ctx = RunContext(
+            url="https://mega.nz/file/abc#key",
+            download_dir=downloads,
+            config_dir=config,
+            job_dir=config / "jobs" / "j1",
+            proxy=old,
+        )
+        with pytest.raises(OSError, match="2099-01-01T00:00:00"):
+            await mgr._video_frame(job, mega_tool, ctx, Item("k1", "v.mp4"), downloads / "x.webp")
     finally:
         await db.close()
