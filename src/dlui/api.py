@@ -20,7 +20,7 @@ from fastapi import Path as PathParam
 from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.routing import APIRoute
 from fastapi.sse import EventSourceResponse, ServerSentEvent
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from dlui import __version__, browse, previews, safefs
 from dlui.agents import AGENTS
@@ -142,10 +142,26 @@ class ResolveRequest(BaseModel):
     urls: list[str] = Field(default_factory=list, max_length=MAX_URLS)
 
 
+class SortWithin(BaseModel):
+    by: Literal["status", "added", "saved", "finished", "name", "size"]
+    order: Literal["desc", "asc"] | None = None
+
+
 class SortRequest(BaseModel):
-    by: Literal["status", "added", "finished"] = "status"
-    # "desc": downloading first (by status), or the newest first; "asc": the other way round
-    order: Literal["desc", "asc"] = "desc"
+    # ("finished": "saved", as it was called before 3.4)
+    by: Literal["status", "added", "saved", "finished", "name", "size", "tool"] = "status"
+    # "desc": downloading first (by status), the newest (by when added or saved) or the largest
+    # first; "asc": the other way round; none: the way that one is first done (by name and by
+    # tool, A to Z: "asc"; the others "desc")
+    order: Literal["desc", "asc"] | None = None
+    # By tool: the sort within each (else the one chosen before, else by name)
+    then: SortWithin | None = None
+
+    @model_validator(mode="after")
+    def _within_tools(self) -> SortRequest:
+        if self.then is not None and self.by != "tool":
+            raise ValueError("then: only a sort by tool has one")
+        return self
 
 
 class RetryRequest(BaseModel):
@@ -535,12 +551,13 @@ async def clear_jobs(svc: Svc) -> dict[str, Any]:
 
 @router.post("/jobs/sort")
 async def sort_jobs(svc: Svc, body: SortRequest | None = None) -> dict[str, Any]:
-    """Order the queue: downloading, waiting, paused, failed, cancelled, then completed jobs
-    (``"order": "asc"``: the other way round); or, ``{"by": "added"}`` or ``"finished"``, by
-    when they were added or finished (those that haven't: as if just now), the newest first
-    (``"asc"``: the oldest). Otherwise jobs keep their place, and new ones go on top."""
+    """Order the queue (``JobManager.sort``): by status, by when jobs were added or saved, by
+    name, by size or by tool, either way round. Otherwise jobs keep their place, and new ones
+    go on top. The sort is the queue's now (``sort``: ``queue.sort`` in the state)."""
     body = body or SortRequest()
-    return {"positions": await svc.manager.sort(body.by, body.order == "desc")}
+    then = body.then.model_dump() if body.then else None
+    positions = await svc.manager.sort(body.by, body.order, then)
+    return {"positions": positions, "sort": svc.manager.sorted_by}
 
 
 @router.get("/jobs/{job_id}")
