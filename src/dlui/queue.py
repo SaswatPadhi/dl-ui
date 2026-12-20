@@ -29,7 +29,14 @@ from dlui import mega, peeks, previews, safefs, sandbox
 from dlui.agents import user_agent
 from dlui.config import Settings
 from dlui.downloaders import AUTO, Downloader, Item, JobState, Media, Outcome, Registry, RunContext
-from dlui.downloaders.base import Folders, Unsuited, forget_failed, forget_gone, size_in
+from dlui.downloaders.base import (
+    Folders,
+    Unsuited,
+    common_folder,
+    forget_failed,
+    forget_gone,
+    size_in,
+)
 from dlui.downloaders.matchers import same_key, site_label
 from dlui.downloaders.registry import Preference
 from dlui.errors import OverQuota, UserError
@@ -49,7 +56,6 @@ from dlui.store import (
     Job,
     Store,
     arrived,
-    common_folder,
     new_job_id,
     now,
 )

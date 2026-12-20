@@ -3304,10 +3304,12 @@ def test_curls_clips_are_its_downloaded_files_alone():
     assert not CURL.previews(video) and CURL.previews(replace(video, done=True))
 
 
-def test_common_folder_and_job_api_folder(tmp_path):
-    """A job's download folder is the deepest directory holding all of its files (including
-    those past the API's max_files slice), "" for files at the root, or None with none."""
-    from dlui.store import Job, common_folder
+def test_common_folder_and_job_api_files(tmp_path):
+    """A job's download folder is the deepest directory holding all of its files, "" for files
+    at the root, or None with none; the API's job has its first few files, from the downloads
+    (its folder: GET /jobs/{id}/folder, looked up as it's opened)."""
+    from dlui.downloaders.base import common_folder
+    from dlui.store import Job
 
     assert common_folder([]) is None
     assert common_folder(["/outside/a.mp4", "../escape.mp4"]) is None
@@ -3327,11 +3329,9 @@ def test_common_folder_and_job_api_folder(tmp_path):
         files=files,
     )
     api_view = job.to_api(root, max_files=20)
-    assert len(api_view["files"]) == 20
-    assert api_view["folder"] == "mega/Pack"
-
-    empty = Job(id="j2", url="https://example.com/a", requested_tool="curl", tool="curl")
-    assert empty.to_api(root)["folder"] is None
+    assert api_view["files"] == [f"mega/Pack/CD1/{i}.mp4" for i in range(20)]
+    assert "folder" not in api_view
+    assert len(job.to_api(root, max_files=None)["files"]) == 26
 
 
 async def test_job_folder_combines_files_and_located_items(tmp_path):

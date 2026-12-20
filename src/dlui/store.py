@@ -14,7 +14,6 @@ from typing import Any
 
 from dlui.db import Database
 from dlui.downloaders import Item
-from dlui.downloaders.base import common_folder
 from dlui.proxies import DIRECT_ID, RESERVED_IDS, ProxyProfile, slugify
 
 QUEUED, PAUSED = "queued", "paused"
@@ -104,9 +103,7 @@ class Job:
         data = asdict(self)
         data["proxy"] = data.pop("proxy_id")
         del data["fallback"]  # (dl-ui's own)
-        rels = [_relative(p, download_dir) for p in self.files]
-        data["files"] = rels[:max_files]
-        data["folder"] = common_folder(rels)
+        data["files"] = [_relative(p, download_dir) for p in self.files[:max_files]]
         return data
 
 

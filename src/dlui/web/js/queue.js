@@ -195,7 +195,7 @@ function exit(job) {
 
 function actions(job) {
   const id = esc(job.id);
-  const hasFiles = job.folder != null || (job.listing?.done || 0) > 0;
+  const hasFiles = job.file_count > 0 || job.files?.length > 0 || job.listing?.done > 0;
   const folderTitle = hasFiles ? "Open folder" : "No downloaded files yet";
   const folder = group(`<button type="button" class="btn btn-outline-secondary" data-action="folder" data-id="${id}"
     title="${folderTitle}" aria-label="${folderTitle}"${hasFiles ? "" : " disabled"}><i class="bi bi-folder2-open"></i></button>`); // last on every card
