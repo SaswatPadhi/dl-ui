@@ -869,10 +869,11 @@ class JobManager:
             or choice.clip_places != was.clip_places
             or choice.clip_seconds != was.clip_seconds
         )
+        megas = choice.prefetch_quota and choice.clips_quota  # (MEGA's prefetched: both)
         if (
             choice.prefetch > was.prefetch
             or clips
-            or (choice.prefetch_quota and not was.prefetch_quota)
+            or (megas and not (was.prefetch_quota and was.clips_quota))
         ):
             for job in await self.list_jobs():
                 self._prefetch_again(job)
@@ -1558,6 +1559,8 @@ class JobManager:
             raise OSError("video frame deferred by quota setting")
 
         can_frame = bool(tool and not item.done and tool.previews(item))
+        if tool and previews.spared(tool.quota, item.done):
+            allow_frame = False  # (not even on demand)
         fallback = (
             functools.partial(self._video_frame, job, tool, ctx, item)
             if can_frame and allow_frame
@@ -1648,7 +1651,7 @@ class JobManager:
         job = await self.get_job(job_id)
         item = await self.store.get_item(job_id, idx)
         tool = self.registry.get(job.tool) if job.tool in self.registry else None
-        if not (item and tool and tool.previews(item)):
+        if not (item and tool and tool.previews(item)) or previews.spared(tool.quota, item.done):
             raise JobError("No preview of this file", 404)
         self._shown = job_id, idx
         while True:
@@ -1724,6 +1727,8 @@ class JobManager:
                         at = starts(item.duration or await length(file, root) or 0.0)
                         cutting = n < len(at) and await cut(file, at[n], path, root)
                         return path if cutting else None
+                    if previews.spared(tool.quota, done=False):  # (Settings: not MEGA's)
+                        return None
                     if tool.quota and (until := self.quota_until(job.proxy_id)):
                         raise ClipLater(mega.OVER_QUOTA, until)  # (none asked of MEGA till then)
                     await previews.rest()  # (asking its site: a while after the last)
@@ -3193,9 +3198,9 @@ class JobManager:
             _, ctx = await self._context(job)
             files = await asyncio.to_thread(firsts, await self.store.list_items(job_id))
             # Clips (and video-frame thumbnails), if Settings prefetches them: not of a site that
-            # counts what it sends against a quota (MEGA's) unless it says so too, but those of
-            # downloaded files (from them)
-            costs = downloader.quota and not chosen.prefetch_quota
+            # counts what it sends against a quota (MEGA's) unless it says so too (its clips
+            # too), but those of downloaded files (from them)
+            costs = downloader.quota and not (chosen.prefetch_quota and chosen.clips_quota)
             # (not a picture that's the file itself, of one not downloaded: fetching it would
             # download the file, which only the file picker asks for, or a run)
             pictures = deque(

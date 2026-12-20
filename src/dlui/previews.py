@@ -84,13 +84,16 @@ class Choice:
     pictures and cuts ``clips_at_once`` clips at once, as the picker asks for them (first) and
     prefetched, each a while after the last (up to ``sleep`` seconds, at random: ``rest``), so
     that no site is hammered, by prefetching or by scrolling. A video has a clip of
-    ``clip_seconds`` from each of ``clip_places``, fractions of it, in order."""
+    ``clip_seconds`` from each of ``clip_places``, fractions of it, in order: of a file not
+    downloaded from a site with a quota, none at all without ``clips_quota`` (``spared``), nor
+    is a frame of it grabbed for a picture, nor anything of it prefetched."""
 
     prefetch: int = 24
     pictures_at_once: int = 4
     prefetch_clips: bool = True
     prefetch_quota: bool = False  # (MEGA's: what it sends counts against its transfer quota)
     clips_at_once: int = 2
+    clips_quota: bool = True  # (MEGA's too, of files not downloaded)
     clip_seconds: int = 2
     clip_places: tuple[float, ...] = field(default_factory=lambda: spread(5))
     sleep: float = 0.5
@@ -153,6 +156,13 @@ chosen = Choice()  # (JobManager sets it, as Settings has it)
 def choose(choice: Choice) -> None:
     global chosen
     chosen = choice
+
+
+def spared(quota: bool, done: bool) -> bool:
+    """Whether a video's clips, and a frame of it, aren't to be fetched, as Settings has it: of
+    a site that counts what it sends against a quota (``quota``: MEGA's), of a file not
+    downloaded (``done``: they're cut from it then), without Settings' clips "MEGA too"."""
+    return quota and not done and not chosen.clips_quota
 
 
 async def rest() -> None:

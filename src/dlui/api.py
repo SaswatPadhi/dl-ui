@@ -218,6 +218,7 @@ class PreviewsIn(BaseModel):
     prefetch_clips: bool | None = None  # their videos' first clips too
     prefetch_quota: bool | None = None  # and of sites with a transfer quota (MEGA's)
     clips_at_once: int | None = None  # each download's
+    clips_quota: bool | None = None  # of sites with a transfer quota (MEGA's) too, not downloaded
     clip_seconds: int | None = None
     clip_count: int | None = None
     clip_places: list[float] | None = None  # fractions of a video, in order
@@ -694,6 +695,7 @@ async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str
         remote = item.thumb and thumb_id(item.thumb)
         local = thumb_id(f"file:{item.key}")  # made from the file itself, downloaded
         video = thumb_id(f"video:{item.key}") if tool and tool.previews(item) else None
+        spared = bool(tool and previews.spared(tool.quota, item.done))  # (but those made)
         if remote and f"{remote}.webp" in pictures:  # fetched before: as it is
             thumb = remote
         elif video and f"{video}.webp" in pictures:  # grabbed from remote video before: as it is
@@ -705,8 +707,8 @@ async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str
         elif remote:
             thumb = remote if f"{remote}.none" not in pictures else None
         else:
-            thumb = video if video and f"{video}.none" not in pictures else None
-        preview = preview_id(item) if tool and tool.previews(item) else None
+            thumb = video if video and not spared and f"{video}.none" not in pictures else None
+        preview = preview_id(item) if tool and tool.previews(item) and not spared else None
         preview = None if f"{preview}.none" in clips else preview
         cut = [n for n in range(count) if f"{preview}-{n}.mp4" in clips] if preview else []
         items.append(

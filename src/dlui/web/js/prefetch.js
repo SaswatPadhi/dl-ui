@@ -2,8 +2,9 @@
 // change is saved at once (PUT /settings {previews}), and what the server has comes with the
 // queue's state (another page's change too). The clips' track is a video, each of its clips where
 // it's cut from: dragged by a pointer or a finger (a tap on the track takes the nearest clip
-// there), or moved by keys, and saved as it's let go; Reset spreads them evenly again, as a new
-// count of clips does.
+// there), or moved by keys, and saved as it's let go. − takes the clip last moved away (else the
+// last one), + adds one in the middle of the widest gap (the others stay where they are); Reset
+// spreads them evenly again.
 
 import { on, state } from "./state.js";
 import { $, api, esc, toast } from "./util.js";
@@ -11,7 +12,7 @@ import { $, api, esc, toast } from "./util.js";
 const PREFETCH = [0, 6, 12, 24, 48, 96]; // files of each sort (0: none)
 const PICTURES = [1, 2, 3, 4, 6, 8]; // at once, each download's
 const CUTS = [1, 2, 3, 4]; // clips cut at once, each download's
-const COUNTS = [1, 2, 3, 4, 5, 6, 8, 10]; // a video's clips
+const MOST = 10; // a video's clips, at most (previews.MOST_CLIPS)
 const SECONDS = [1, 2, 3, 4, 5]; // each clip's
 const SLEEPS = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]; // at most, before a request
 const GAP = 0.02; // between two clips' places, at least
@@ -24,6 +25,7 @@ let drawn = ""; // the choice as drawn (JSON): drawn again only when it changes
 let places = []; // the clips' places, as shown (dragged, but not saved yet)
 let dragging = null; // {n, handle}: the clip under a pointer
 let keyed = null; // a save after keys moved a clip, once they stop
+let touched = null; // the clip last moved (or added): − takes it away
 
 const choice = () => state.queue.previews;
 const pct = (at) => `${Math.round(at * 100)}%`;
@@ -63,23 +65,30 @@ function draw(force = false) {
   $("#pv-prefetch-note").hidden = !now.prefetch;
   pick($("#pv-pictures"), now.pictures_at_once, PICTURES, "Pictures at once, each download's", "bi-image");
   pick($("#pv-cuts"), now.clips_at_once, CUTS, "Clips cut at once, each download's", "bi-film");
-  pick($("#pv-count"), places.length, COUNTS, "Clips of each video", "bi-collection-play");
+  $("#pv-mega").checked = now.clips_quota;
   pick($("#pv-seconds"), now.clip_seconds, SECONDS, "Seconds of each clip", "bi-stopwatch", (n) => `${n} s`);
   pick($("#pv-sleep"), now.sleep, SLEEPS, "Before each request to a site, at most", "bi-hourglass-split",
     (n) => (n ? `${n.toFixed(1)} s` : "None"));
-  // Clips are prefetched only if files are, and MEGA's only if clips are: shown off meanwhile (as
-  // saved, once they are again)
+  // Clips are prefetched only if files are, and MEGA's only if clips are, and only if they're cut
+  // at all: shown off meanwhile (as saved, once they are again)
   const clips = now.prefetch > 0 && now.prefetch_clips;
   $("#pv-clips").checked = clips;
   $("#pv-clips").disabled = !now.prefetch;
-  $("#pv-quota").checked = clips && now.prefetch_quota;
-  $("#pv-quota").disabled = !clips;
+  $("#pv-quota").checked = clips && now.clips_quota && now.prefetch_quota;
+  $("#pv-quota").disabled = !clips || !now.clips_quota;
   drawTrack();
 }
 
-/** The track: a handle for each clip where it's cut from (those there kept: focus stays). */
+/** The track: a handle for each clip where it's cut from (those there kept: focus stays); − and
+ * + as there can be one fewer, or one more. */
 function drawTrack() {
   const seconds = choice()?.clip_seconds ?? 2;
+  if (touched !== null && touched >= places.length) touched = null;
+  const fewer = $("#pv-fewer");
+  fewer.disabled = places.length <= 1;
+  fewer.title = `One clip fewer: ${touched === null ? "the last" : `clip ${touched + 1}`}`;
+  fewer.setAttribute("aria-label", fewer.title);
+  $("#pv-more").disabled = places.length >= MOST;
   if (track.children.length !== places.length) {
     track.innerHTML = places.map((_, n) => `<button type="button" class="clip-handle" data-n="${n}"
       role="slider" aria-valuemin="0" aria-valuemax="${Math.round(LAST * 100)}"><span class="num">${n + 1}</span><span
@@ -130,6 +139,8 @@ track.addEventListener("pointerdown", (ev) => {
   handle.setPointerCapture(ev.pointerId);
   handle.classList.add("dragging");
   dragging = { n: Number(handle.dataset.n), handle };
+  touched = dragging.n;
+  drawTrack();
 });
 track.addEventListener("pointermove", (ev) => {
   if (dragging) move(dragging.n, along(ev));
@@ -151,6 +162,10 @@ track.addEventListener("keydown", (ev) => {
   const by = KEYS[ev.key];
   if (by === undefined && ev.key !== "Home" && ev.key !== "End") return;
   ev.preventDefault();
+  if (touched !== n) {
+    touched = n;
+    drawTrack();
+  }
   if (ev.key === "Home") move(n, 0);
   else if (ev.key === "End") move(n, LAST);
   else move(n, places[n] + (ev.shiftKey ? by * 5 : by));
@@ -163,6 +178,28 @@ track.addEventListener("keydown", (ev) => {
 
 $("#pv-spread").addEventListener("click", () => save({ clip_count: places.length }));
 
+/** A clip more or fewer: drawn at once, saved (drawn again as the server has it). */
+function recount(next, last) {
+  places = next;
+  touched = last;
+  drawTrack();
+  save({ clip_places: places });
+}
+$("#pv-fewer").addEventListener("click", () => {
+  if (places.length <= 1 || dragging) return;
+  const n = touched !== null && touched < places.length ? touched : places.length - 1;
+  recount(places.filter((_, i) => i !== n), null);
+});
+$("#pv-more").addEventListener("click", () => {
+  if (places.length >= MOST || dragging) return;
+  const edges = [0, ...places, LAST]; // (the gaps: between each two of these; the first of the widest)
+  const gap = (i) => Math.round((edges[i + 1] - edges[i]) * 1000); // (places: to the thousandth)
+  let widest = 0;
+  for (let i = 1; i < edges.length - 1; i++) if (gap(i) > gap(widest)) widest = i;
+  const at = Math.round(((edges[widest] + edges[widest + 1]) / 2) * 1000) / 1000;
+  recount([...places.slice(0, widest), at, ...places.slice(widest)], widest);
+});
+
 box.addEventListener("click", (ev) => {
   const item = ev.target.closest("[data-value]");
   if (!item) return;
@@ -171,7 +208,6 @@ box.addEventListener("click", (ev) => {
     "pv-prefetch": "prefetch",
     "pv-pictures": "pictures_at_once",
     "pv-cuts": "clips_at_once",
-    "pv-count": "clip_count",
     "pv-seconds": "clip_seconds",
     "pv-sleep": "sleep",
   }[item.closest(".dropdown")?.id];
@@ -182,6 +218,10 @@ const toggled = (ev) => ev.target.matches(":focus-visible") || ev.target.blur();
 $("#pv-clips").addEventListener("change", (ev) => {
   toggled(ev);
   save({ prefetch_clips: ev.target.checked });
+});
+$("#pv-mega").addEventListener("change", (ev) => {
+  toggled(ev);
+  save({ clips_quota: ev.target.checked });
 });
 $("#pv-quota").addEventListener("change", (ev) => {
   toggled(ev);

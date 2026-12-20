@@ -1569,6 +1569,10 @@ def test_previews_choices():
             choice.changed(wrong)
     saved = json.dumps({"prefetch": 6, "clip_places": [0.5, 0.2], "gone": True})
     assert previews.Choice.loaded(saved) == previews.Choice(prefetch=6)
+    assert choice.clips_quota and not choice.changed({"clips_quota": False}).clips_quota
+    assert (
+        previews.Choice.loaded(json.dumps({"clips_quota": False})).public()["clips_quota"] is False
+    )
     assert previews.Choice.loaded("not JSON") == previews.Choice.loaded(None) == choice
     # A video's clips' name changes with their places or length (not with the others)
     item = Item("k", "v.mp4")

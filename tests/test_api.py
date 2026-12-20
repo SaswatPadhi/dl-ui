@@ -1494,6 +1494,24 @@ def test_video_frame_thumbnail_fallback(client, file_server, settings, monkeypat
     assert client.get(f"/api/jobs/{quota_job['id']}/items/0/thumb").status_code == 200
     assert "mega.mp4" in sources
 
+    # Case 6: Settings' clips without "MEGA too": none of a quota tool's videos not downloaded,
+    #         nor a frame of one, on demand either (prefetching them on: as off); those made
+    #         before are still shown
+    monkeypatch.setattr(
+        previews, "chosen", previews.Choice(prefetch=4, prefetch_quota=True, clips_quota=False)
+    )
+    spared = add(client, "https://a.b/v6", files="spared.mp4")
+    client.post(f"/api/jobs/{spared['id']}/pause")
+    wait_listed(client, spared["id"])
+    wait_until(lambda: spared["id"] not in client.app.state.services.manager._prefetching)
+    listed = client.get(f"/api/jobs/{spared['id']}/items").json()[0]
+    assert (listed["thumb"], listed["preview"]) == (None, None)
+    assert client.get(f"/api/jobs/{spared['id']}/items/0/thumb").status_code == 404
+    assert client.get(f"/api/jobs/{spared['id']}/items/0/preview/0").status_code == 404
+    assert "spared.mp4" not in sources
+    grabbed = client.get(f"/api/jobs/{quota_job['id']}/items").json()[0]
+    assert grabbed["thumb"] and grabbed["pictured"] and grabbed["preview"] is None
+
 
 def test_pictures_only_ever_come_from_the_web_and_whole(client, file_server, tmp_path, monkeypatch):
     """Whatever a site says a file's picture is, it's only fetched over http(s); pictures too
@@ -2773,7 +2791,9 @@ def test_previews_settings(settings, registry):
             return client.put("/api/settings", json={"previews": changes})
 
         assert put(clip_count=3).json()["previews"]["clip_places"] == [0.167, 0.5, 0.833]
-        res = put(prefetch=0, pictures_at_once=1, prefetch_quota=True, sleep=0.25)
+        res = put(
+            prefetch=0, pictures_at_once=1, prefetch_quota=True, clips_quota=False, sleep=0.25
+        )
         assert res.status_code == 200, res.text
         assert (
             res.json()["previews"]
@@ -2781,6 +2801,7 @@ def test_previews_settings(settings, registry):
                 prefetch=0,
                 pictures_at_once=1,
                 prefetch_quota=True,
+                clips_quota=False,
                 sleep=0.25,
                 clip_places=(0.167, 0.5, 0.833),
             ).public()
@@ -2796,6 +2817,7 @@ def test_previews_settings(settings, registry):
     with TestClient(create_app(settings, registry)) as again:  # (a restart)
         choice = again.put("/api/settings", json={}).json()["previews"]
         assert choice["sleep"] == 0.25 and len(choice["clip_places"]) == 3
+        assert choice["clips_quota"] is False
 
 
 def test_a_sites_requests_rest(client, file_server, monkeypatch):
