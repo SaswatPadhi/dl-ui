@@ -400,6 +400,52 @@ def test_what_the_tools_are_still_writing(names, theirs):
     assert browse.partials(reversed(names)) == theirs  # (whatever order they're listed in)
 
 
+def test_a_folder_with_a_finished_file_still_there_isnt_looked_through(tmp_path, monkeypatch):
+    """Listed (or searched), a folder isn't looked through for a finished file where the one
+    the downloads' last walk noted in it (``totals``' ``finished``) is still there; where it's
+    gone, or there was none, it is: so it's listed (or not) just as if it were looked through."""
+    base = tmp_path.resolve()
+    (base / "a" / "deep").mkdir(parents=True)
+    (base / "a" / "deep" / "x.mp4").write_bytes(b"x")
+    (base / "a" / "y.mp4.part").write_bytes(b"x")
+    (base / "b").mkdir()
+    (base / "b" / "z.mp4.part").write_bytes(b"x")
+    (base / "c").mkdir()
+    (base / "c" / "post_1.f137.mp4").write_bytes(b"x")  # (finished, by what's beside it)
+    looked: list[str] = []
+    walk = browse._partial_only
+    monkeypatch.setattr(browse, "_partial_only", lambda b, p: looked.append(p.name) or walk(b, p))
+    sizes = browse.totals(base)
+    finished = sizes.finished
+    assert sizes["a"][:2] == (1, 1) and sizes["c"][:2] == (1, 1)
+    assert finished == {"a/deep": "a/deep/x.mp4", "a": "a/deep/x.mp4", "": "a/deep/x.mp4"}
+    assert [e["name"] for e in browse.folder(base, "", finished)] == ["a", "c"]
+    assert sorted(looked) == ["b", "c"]  # (none noted in them)
+    looked.clear()
+    assert [e["name"] for e in browse.folder(base, "")] == ["a", "c"]
+    assert sorted(looked) == ["a", "b", "c"]
+    hits, _ = browse.search(base, "", "x", finished)
+    assert [h["name"] for h in hits] == ["x.mp4"]
+    # The file noted, deleted since: looked through, so a folder of partial files alone goes
+    (base / "a" / "deep" / "x.mp4").unlink()
+    (base / "a" / "deep").rmdir()
+    looked.clear()
+    assert [e["name"] for e in browse.folder(base, "", finished)] == ["c"]
+    assert sorted(looked) == ["a", "b", "c"]
+    # Nor is a link followed to the file noted (a folder on its way swapped for one): looked
+    # through instead (a folder with a link in it is listed, as ever)
+    (base / "d" / "e").mkdir(parents=True)
+    (base / "d" / "e" / "w.mp4").write_bytes(b"x")
+    finished = browse.totals(base).finished
+    assert finished["d"] == "d/e/w.mp4"
+    (base / "d" / "e" / "w.mp4").rename(base / "w.mp4")
+    (base / "d" / "e").rmdir()
+    (base / "d" / "e").symlink_to(base, target_is_directory=True)
+    looked.clear()
+    assert "d" in [e["name"] for e in browse.folder(base, "", finished)]
+    assert "d" in looked
+
+
 def test_saved_timestamp_tracks_finish_time_and_propagates_to_folders(client, settings):
     """Files expose their completion timestamp (st_ctime, unaffected when tools backdate mtime to
     an upload/post date), and every folder's saved timestamp is the latest across all its

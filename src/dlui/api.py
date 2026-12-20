@@ -866,12 +866,13 @@ async def list_folder(
     others (or looking took too long)."""
     base = svc.settings.download_dir.resolve()
     needle = search.strip()
+    finished = svc.totals.finished()  # (a finished file in each folder, as last walked)
     if needle:
-        found = await asyncio.to_thread(browse.search, base, path, needle)
+        found = await asyncio.to_thread(browse.search, base, path, needle, finished)
         if found is None:
             raise HTTPException(404, "No such folder")
         entries, more = found
-    elif (entries := await asyncio.to_thread(browse.folder, base, path)) is None:
+    elif (entries := await asyncio.to_thread(browse.folder, base, path, finished)) is None:
         raise HTTPException(404, "No such folder")
     svc.trash.warm()  # (ahead of a deletion)
     rel = "/".join(Path(path).parts)

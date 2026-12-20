@@ -413,10 +413,24 @@ def _partial_only(base: Path, path: Path) -> bool:
     return saw
 
 
-def folder(base: Path, rel: str) -> list[dict[str, Any]] | None:
+def _unfinished(base: Path, path: Path, rel: str, finished: dict[str, str] | None) -> bool:
+    """Whether a folder holds only what the tools are still writing (``_partial_only``): not
+    looked in where a finished file the downloads' last walk found in it (``finished``: by the
+    folders' paths in ``base``, ``rel`` this one's) is still there."""
+    if finished and (file := finished.get(rel)):
+        with contextlib.suppress(OSError, ValueError):
+            if safefs.exists(base / file, base):
+                return False
+    return _partial_only(base, path)
+
+
+def folder(
+    base: Path, rel: str, finished: dict[str, str] | None = None
+) -> list[dict[str, Any]] | None:
     """What the folder at ``rel`` in ``base`` (a real path) holds, but what's hidden, or what the
-    tools are still writing (``partials``; a folder of only that too): its folders, then its
-    files, by name; None if there's no such folder."""
+    tools are still writing (``partials``; a folder of only that too: one where ``finished``,
+    from the downloads' last walk, ``Walked``, has a finished file still there isn't looked
+    through): its folders, then its files, by name; None if there's no such folder."""
     with _opened(base, rel, os.O_RDONLY | os.O_DIRECTORY | os.O_NONBLOCK) as found:
         if found is None:
             return None
@@ -426,6 +440,7 @@ def folder(base: Path, rel: str) -> list[dict[str, Any]] | None:
         others: list[str] = []
         seen: list[tuple[str, _Work]] = []
         maybe: list[tuple[str, os.stat_result]] = []
+        walked = "" if real == base else real.relative_to(base).as_posix()  # (as walks name it)
         with os.scandir(fd) as listed:
             for entry in listed:
                 name = entry.name
@@ -438,12 +453,13 @@ def folder(base: Path, rel: str) -> list[dict[str, Any]] | None:
                 if info is None:
                     continue
                 if stat.S_ISDIR(info.st_mode):
+                    linked = entry.is_symlink()
                     target = (
-                        resolve(base, f"{rel}/{name}" if rel else name)
-                        if entry.is_symlink()
-                        else real / name
+                        resolve(base, f"{rel}/{name}" if rel else name) if linked else real / name
                     )
-                    if target is not None and _partial_only(base, target):
+                    known = None if linked else finished  # (the walk goes through no link)
+                    inner = f"{walked}/{name}" if walked else name
+                    if target is not None and _unfinished(base, target, inner, known):
                         continue
                     entries.append(described(name, info))
                 elif stat.S_ISREG(info.st_mode):  # (no pipes, sockets or devices)
@@ -512,13 +528,21 @@ def _is_file(entry: os.DirEntry[str]) -> bool:
         return False
 
 
-def totals(base: Path) -> dict[str, FolderTotal]:
+class Walked(dict[str, FolderTotal]):
+    """``totals``, and with them, for each folder with a file in it (or in its folders) that's
+    finished whatever's beside it, that file's path in the folder walked (``finished``)."""
+
+    finished: dict[str, str]
+
+
+def totals(base: Path) -> Walked:
     """How big each folder of ``base`` (a real path) is, how many files it has, and the latest
     completion timestamp (``st_ctime``) across all its subfolders and files: by its path there
     ("a/b"; "" for ``base`` itself). Hidden files aren't counted, nor what the tools are still
     writing (``partials``), nor anything through a link (a link's own folder is counted where it
     is), nor what's in a folder that can't be read."""
     own: dict[str, list[Any]] = {}
+    noted: dict[str, str] = {}  # (a finished file in each folder: Walked.finished)
     order: list[str] = []  # each folder before those in it
     stack = [""]
     while stack:
@@ -530,6 +554,7 @@ def totals(base: Path) -> dict[str, FolderTotal]:
         except (OSError, ValueError):  # (gone meanwhile, or not to be read)
             continue
         maybe: list[os.DirEntry[str]] = []
+        sure = None
         try:
             with os.scandir(fd) as listed:
                 for entry in listed:
@@ -546,6 +571,7 @@ def totals(base: Path) -> dict[str, FolderTotal]:
                                 counted[1] += 1
                                 if counted[2] is None or info.st_ctime > counted[2]:
                                     counted[2] = info.st_ctime
+                                sure = name
                             elif sort != OWN:
                                 maybe.append(entry)
                     except OSError:  # (gone meanwhile)
@@ -558,6 +584,8 @@ def totals(base: Path) -> dict[str, FolderTotal]:
                     if entry.name not in work:
                         with contextlib.suppress(OSError):  # (gone meanwhile)
                             _count(counted, entry.stat(follow_symlinks=False))
+            if sure is not None:
+                noted[rel] = f"{rel}/{sure}" if rel else sure
         except OSError:
             pass
         finally:
@@ -570,25 +598,32 @@ def totals(base: Path) -> dict[str, FolderTotal]:
             up[1] += own[rel][1]
             if (child_saved := own[rel][2]) is not None and (up[2] is None or child_saved > up[2]):
                 up[2] = child_saved
-    return {rel: FolderTotal(*counted) for rel, counted in own.items()}
+            if rel in noted:
+                noted.setdefault(up_rel, noted[rel])
+    found = Walked({rel: FolderTotal(*counted) for rel, counted in own.items()})
+    found.finished = noted
+    return found
 
 
 SEARCHED = 1000  # names found at most
 SEARCH_TIME = 3.0  # s spent looking at most
 
 
-def search(base: Path, rel: str, needle: str) -> tuple[list[dict[str, Any]], bool] | None:
+def search(
+    base: Path, rel: str, needle: str, finished: dict[str, str] | None = None
+) -> tuple[list[dict[str, Any]], bool] | None:
     """The names that hold ``needle`` (whatever its case) in the folder at ``rel`` in ``base``
     (a real path) and in its folders, all the way down, the nearest first: up to SEARCHED
     of them, each as ``folder()`` lists it, with ``path``, the folder it's in from ``rel``
     ("" for that one); and whether there were more (or looking took too long). None if there's
     no such folder. Hidden names aren't listed, nor what the tools are still writing (nor a
-    folder of only that), nor anything through a link."""
+    folder of only that: ``finished`` as for ``folder``), nor anything through a link."""
     limit = SEARCHED
     with _opened(base, rel, _LISTED) as found:
         if found is None:
             return None
         top = found[1]
+    walked = "" if top == base else top.relative_to(base).as_posix()  # (as walks name it)
     needle = needle.casefold()
     hits: list[dict[str, Any]] = []
     until = time.monotonic() + SEARCH_TIME
@@ -611,9 +646,11 @@ def search(base: Path, rel: str, needle: str) -> tuple[list[dict[str, Any]], boo
                 name = entry.name
                 try:
                     if entry.is_dir(follow_symlinks=False):
-                        if _partial_only(base, cur / name):
+                        inner = f"{sub}/{name}" if sub else name
+                        whole = f"{walked}/{inner}" if walked else inner
+                        if _unfinished(base, cur / name, whole, finished):
                             continue
-                        queue.append(f"{sub}/{name}" if sub else name)
+                        queue.append(inner)
                     elif (
                         not entry.is_file(follow_symlinks=False)
                         or (sort := _by_itself(name)) == OWN
@@ -660,6 +697,11 @@ class Totals:
         if self._walk is None and time.monotonic() >= self._next:
             self._walk = asyncio.create_task(self._walked())
         return self._found
+
+    def finished(self) -> dict[str, str]:
+        """A finished file in each folder that has one, as the last walk found it (``Walked``):
+        none at first. (Asking for these walks nothing again.)"""
+        return getattr(self._found, "finished", {})
 
     def changed(self) -> None:
         """Something in the download folder was moved or deleted: walk it again, next time."""
