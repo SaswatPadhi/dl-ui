@@ -157,7 +157,8 @@ def test_a_web_page_isnt_a_listing():
 
 def test_auto_tries_a_link_to_a_folder_as_an_open_directory(client, file_server):
     """A link to a folder that no site's tool claims goes to Open directory; one to a known site's
-    page, or to a file, doesn't."""
+    page, or to a file, doesn't; nor one without its folder's slash: curl's, on a hunch (where
+    its server sends it on to the folder's page, Open directory takes it)."""
     urls = [
         file_server.url("/od/nginx/"),
         "https://www.youtube.com/@someone/",
@@ -165,7 +166,8 @@ def test_auto_tries_a_link_to_a_folder_as_an_open_directory(client, file_server)
         file_server.url("/od/nginx"),
     ]
     found = client.post("/api/resolve", json={"urls": urls}).json()
-    assert [r["tool"] for r in found] == ["opendir", "ytdlp", "curl", "ytdlp"]
+    assert [r["tool"] for r in found] == ["opendir", "ytdlp", "curl", "curl"]
+    assert [r.get("fallback") for r in found] == ["ytdlp", None, None, "ytdlp"]
 
 
 def test_a_web_page_at_a_folders_link_goes_to_yt_dlp(client, settings, file_server):

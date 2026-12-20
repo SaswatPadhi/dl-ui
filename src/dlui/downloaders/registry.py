@@ -26,6 +26,7 @@ ENTRY_POINT_GROUP = "dlui.downloaders"
 # The two tools that both know many sites (X, Reddit, TikTok, …), each by an extractor of its
 # own: Auto picks the one the settings prefer, but the other on the sites they name.
 BOTH = ("gallerydl", "ytdlp")
+FOLDERS = "opendir"  # the tool that lists a folder's files (a page at a folder's link may be one)
 PREFERRED = "gallerydl"  # (galleries' pictures as well as their videos, which it hands yt-dlp)
 # yt-dlp's on video sites, by default (where gallery-dl knows one only by its posts, say)
 EXCEPTIONS = (
@@ -134,7 +135,9 @@ class Registry:
         """The best tool for ``url`` (but ``without``): the one that scores it highest (ties: the
         earlier registered), but where that's yt-dlp or gallery-dl and both know its site, the
         one the preference picks."""
-        tools = [tool for tool in self._tools.values() if tool.id != without]
+        return self._best(url, [tool for tool in self._tools.values() if tool.id != without])
+
+    def _best(self, url: str, tools: list[Downloader]) -> Downloader:
         best = max(tools, key=lambda downloader: downloader.score(url))
         pair = [self._tools.get(tool) for tool in BOTH]
         if best.id in BOTH and all(t is not None and t.knows_site(url) for t in pair):
@@ -144,22 +147,35 @@ class Registry:
     def fallback(
         self, url: str, tool: Downloader, given: dict[str, Any] | None = None
     ) -> dict[str, Any] | None:
-        """Where Auto picked ``tool`` on a hunch (``Downloader.tentative``): the tool it would pick
-        next, with its options as ``given`` (by tool: the form's; its defaults where they aren't
-        valid), to take the link over if it isn't ``tool``'s kind after all. None otherwise."""
-        if not tool.tentative:
+        """Where Auto picked ``tool`` on a hunch (``Downloader.on_a_hunch``): the tool it would
+        pick next, but none it would have on a hunch too (open-dir's next is yt-dlp, not curl),
+        with its options as ``given`` (by tool: the form's; its defaults where they aren't
+        valid), to take the link over if it isn't ``tool``'s kind after all; and the one that
+        lists folders, for a page at a folder's link (``"folder"``: open-dir's, but its own).
+        None otherwise."""
+        if not tool.on_a_hunch(url):
             return None
-        other = self.resolve(url, without=tool.id)
-        raw = (given or {}).get(other.id)
-        try:
-            options = other.validate(raw if isinstance(raw, dict) else None)
-        except UserError:  # (as they'd be by default instead)
-            options = other.validate(None)
-        return {"tool": other.id, "options": options}
+        others = [t for t in self._tools.values() if t is not tool and not t.on_a_hunch(url)]
+        if not others:
+            return None
+        other = self._best(url, others)
+        found: dict[str, Any] = {"tool": other.id, "options": _options(other, given)}
+        if (folders := self._tools.get(FOLDERS)) and folders is not tool:
+            found["folder"] = {"tool": folders.id, "options": _options(folders, given)}
+        return found
 
     async def detect_versions(self) -> None:
         for downloader in self._tools.values():
             self.versions[downloader.id] = await downloader.version()
+
+
+def _options(tool: Downloader, given: dict[str, Any] | None) -> dict[str, Any]:
+    """``tool``'s options as ``given`` (by tool); its defaults where they aren't valid."""
+    raw = (given or {}).get(tool.id)
+    try:
+        return tool.validate(raw if isinstance(raw, dict) else None)
+    except UserError:  # (as they'd be by default instead)
+        return tool.validate(None)
 
 
 def default_registry() -> Registry:

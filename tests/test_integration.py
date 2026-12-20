@@ -460,6 +460,114 @@ def test_files_the_server_names_alike_are_kept_apart(client, file_server, settin
     )
 
 
+# --- Auto's hunch: curl, for a link that no site claims ------------------------------------------
+
+
+def auto(client: TestClient, url: str, **extra) -> dict:
+    body = {"url": url, "tool": "auto", "proxy": "direct", "options": NO_EMBED, **extra}
+    res = client.post("/api/jobs", json=body)
+    assert res.status_code == 201, res.text
+    return res.json()[0]
+
+
+def test_auto_keeps_a_file_no_site_claims_with_curl(client, settings, file_server):
+    """A download link without a file's name: curl's on a hunch. As it waits, its server says it's
+    a file to save: curl keeps it, titled as the server names it, and isn't asked again."""
+    client.post("/api/queue/pause")
+    job = auto(client, file_server.url("/cd/download?size=5000"))
+    assert (job["tool"], job["title"]) == ("curl", "download") and "fallback" not in job
+    for _ in range(300):
+        if (found := client.get(f"/api/jobs/{job['id']}").json())["title"] == "served-download":
+            break
+        time.sleep(0.1)
+    assert (found["status"], found["tool"], found["title"]) == ("queued", "curl", "served-download")
+    log = client.get(f"/api/jobs/{job['id']}/log").text
+    assert "=== asking its site what it is" in log and "[dl-ui] A file: served-download" in log
+    client.post("/api/queue/resume")
+    done = wait_job(client, job["id"], timeout=60)
+    assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
+    saved = settings.download_dir / "127.0.0.1" / "served-download"
+    assert saved.read_bytes() == make_payload("download", 5000)
+    assert client.get(f"/api/jobs/{job['id']}/log").text.count("=== asking its site") == 1
+
+
+def test_auto_gives_a_web_page_no_site_claims_to_yt_dlp(client, settings, file_server):
+    """Its server says it's a web page: yt-dlp takes it over at once, with the options given for
+    it, and downloads the video the page has; that isn't one of its tries."""
+    job = auto(client, file_server.url("/episode.html?n=1"))
+    assert job["tool"] == "curl"
+    done = wait_job(client, job["id"], timeout=60)
+    assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
+    assert (done["tool"], done["options"]["embed"], done["attempts"]) == ("ytdlp", False, 1)
+    assert list(settings.download_dir.rglob("*.mp4")), list(settings.download_dir.rglob("*"))
+    log = client.get(f"/api/jobs/{job['id']}/log").text
+    assert "[dl-ui] A web page, not a file: yt-dlp takes it over" in log
+
+
+def test_auto_gives_a_paused_feed_to_yt_dlp_to_list(client, file_server):
+    """Added paused, its server is asked at once: a feed, yt-dlp's, which lists its episodes."""
+    job = auto(client, file_server.url("/feed.xml"), paused=True)
+    listed = wait_listed(client, job["id"], looked_up=False)
+    assert (listed["tool"], listed["listing"]["state"]) == ("ytdlp", "ready"), listed
+    assert (listed["listing"]["total"], listed["title"]) == (3, "Test feed")
+
+
+def test_auto_gives_a_folders_page_no_site_claims_to_open_dir(client, file_server):
+    """A link that leads to a folder's page (the server adds its slash): open-dir takes it over,
+    and lists it."""
+    job = auto(client, file_server.url("/od/nginx/pics"), paused=True)
+    listed = wait_listed(client, job["id"], looked_up=False)
+    assert (listed["tool"], listed["listing"]["state"]) == ("opendir", "ready"), listed
+    assert listed["listing"]["total"] == 2  # (its two pictures)
+    log = client.get(f"/api/jobs/{job['id']}/log").text
+    assert "A web page at a folder's link, not a file: open-dir takes it over" in log
+
+
+def test_auto_gives_a_folders_page_that_isnt_a_listing_to_yt_dlp(client, settings, file_server):
+    """Open-dir takes a folder's page over from curl; it's no listing: yt-dlp takes it then, as
+    Auto would have picked it next, and downloads the video the page has."""
+    job = auto(client, file_server.url("/blog?redirect=/blog/"))
+    done = wait_job(client, job["id"], timeout=60)
+    assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
+    assert (done["tool"], done["attempts"]) == ("ytdlp", 1)
+    assert list(settings.download_dir.rglob("*.mp4")), list(settings.download_dir.rglob("*"))
+    log = client.get(f"/api/jobs/{job['id']}/log").text
+    assert "A web page at a folder's link, not a file: open-dir takes it over" in log
+    assert "yt-dlp takes it over" in log
+
+
+def test_a_web_page_whose_next_tool_has_its_link_already_fails(client, settings, file_server):
+    """A web page that yt-dlp has in another download already isn't saved as a file: it fails,
+    saying why."""
+    url = file_server.url("/episode.html?n=1")
+    first = auto(client, url, paused=True)
+    for _ in range(300):
+        if client.get(f"/api/jobs/{first['id']}").json()["tool"] == "ytdlp":
+            break
+        time.sleep(0.1)
+    second = auto(client, url)
+    assert second["tool"] == "curl"
+    done = wait_job(client, second["id"], timeout=60)
+    assert (done["status"], done["tool"], done["attempts"]) == ("failed", "curl", 1), done
+    why = (
+        "A web page, not a file; another download of the link has the tool that would take it over"
+    )
+    assert done["error"] == why
+    assert not (settings.download_dir / "127.0.0.1").exists()  # (nothing saved)
+
+
+def test_auto_asks_with_a_get_where_head_is_turned_down(client, settings, file_server):
+    """A server that turns down HEAD requests is asked with a GET of the file's first byte: a
+    file, curl's."""
+    job = auto(client, file_server.url("/files/data?nohead=1&size=3000"))
+    done = wait_job(client, job["id"], timeout=60)
+    assert (done["status"], done["tool"]) == ("completed", "curl"), done
+    asked = [(method, headers.get("Range")) for method, path, headers in file_server.requests]
+    assert asked[:3] == [("HEAD", None), ("GET", "bytes=0-0"), ("GET", None)], asked
+    saved = settings.download_dir / "127.0.0.1" / "data"
+    assert saved.read_bytes() == make_payload("data", 3000)
+
+
 def test_waiting_jobs_find_their_titles(client, file_server):
     client.post("/api/queue/pause")
     job = queue(client, file_server.url("/feed.xml"), "ytdlp")

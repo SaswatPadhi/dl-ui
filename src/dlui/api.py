@@ -428,10 +428,17 @@ async def get_cookies(svc: Svc) -> list[str]:
 
 @router.post("/resolve")
 async def resolve(body: ResolveRequest, svc: Svc) -> list[dict[str, Any]]:
-    """The tool that automatic selection picks for each URL (offline, no network)."""
+    """The tool that automatic selection picks for each URL (offline, no network); where it
+    picks it on a hunch, the one that takes the link over if it's a web page (``fallback``)."""
 
     def pick(url: str) -> dict[str, Any]:
-        return {"url": url, "tool": svc.registry.resolve(url).id if is_http_url(url) else None}
+        if not is_http_url(url):
+            return {"url": url, "tool": None}
+        tool = svc.registry.resolve(url)
+        found: dict[str, Any] = {"url": url, "tool": tool.id}
+        if fallback := svc.registry.fallback(url, tool):
+            found["fallback"] = fallback["tool"]
+        return found
 
     return await asyncio.to_thread(lambda: [pick(url.strip()) for url in body.urls])
 

@@ -2973,9 +2973,12 @@ def test_state_and_resolve(client, settings):
     ]
     assert state["proxies"]["profiles"][0]["id"] == "direct"
     assert state["cookies"] == ["site.txt"]
-    res = client.post("/api/resolve", json={"urls": ["https://example.com/a.zip", "nonsense"]})
-    assert res.json() == [
+    urls = ["https://example.com/a.zip", "https://example.com/get?id=7", "https://x.y/", "nonsense"]
+    assert client.post("/api/resolve", json={"urls": urls}).json() == [
         {"url": "https://example.com/a.zip", "tool": "curl"},
+        # Auto's hunches: the tool that takes the link over if it's a web page
+        {"url": "https://example.com/get?id=7", "tool": "curl", "fallback": "ytdlp"},
+        {"url": "https://x.y/", "tool": "opendir", "fallback": "ytdlp"},
         {"url": "nonsense", "tool": None},
     ]
     bad = client.post("/api/jobs", json={"url": "https://a.b", "cookies": "../dlui.db"})

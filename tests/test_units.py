@@ -32,6 +32,8 @@ from dlui.downloaders import Item, Media, RunContext, default_registry, galleryd
 from dlui.downloaders.base import (
     Downloader,
     JobState,
+    Probed,
+    Unsuited,
     fetch_args,
     fit_name,
     limit_rate,
@@ -2335,8 +2337,10 @@ def test_curl_finds_whether_the_server_can_resume(tmp_path, headers, ranges):
         ("https://danbooru.donmai.us/posts/123", "gallerydl"),
         ("https://example.com/files/archive.zip", "curl"),
         ("https://i.imgur.com/abc.jpg", "curl"),
-        ("https://example.com/some/page", "ytdlp"),
-        ("https://example.com/podcast/feed.xml", "ytdlp"),  # its episodes, not the feed
+        # No site's, nor a file's or a folder's by its name: curl's on a hunch, as its server
+        # says (a feed's: yt-dlp's, for its episodes, not the feed)
+        ("https://example.com/some/page", "curl"),
+        ("https://example.com/podcast/feed.xml", "curl"),
         (MEGA_FILE, "megatools"),
         (MEGA_FOLDER, "megatools"),
         (f"{MEGA_FOLDER}/file/hhhhhhhn", "megatools"),  # a folder's file
@@ -2352,11 +2356,134 @@ def test_curl_finds_whether_the_server_can_resume(tmp_path, headers, ranges):
             "megatools",
         ),  # (dl-ui lists)
         ("https://www.mega.app/", "megatools"),
-        ("https://mega.nz.example.com/folder/x", "ytdlp"),
+        ("https://mega.nz.example.com/folder/x", "curl"),  # (not MEGA's: on a hunch)
     ],
 )
 def test_auto_resolution(url, tool):
     assert REG.resolve(url).id == tool
+
+
+def test_auto_has_curl_on_a_hunch_for_a_link_no_site_claims():
+    """A web link no site's tool claims, nor a file's or a folder's by its name: curl's, on a
+    hunch, taken over by yt-dlp if its server says it's a web page (by open-dir, a page at a
+    folder's link), with the options given for them. Open-dir's hunch goes to yt-dlp, not to
+    curl (on a hunch too). No hunch where a tool knows the link."""
+    reg = default_registry()
+    given = {"ytdlp": {"embed": False}, "opendir": {"depth": "5"}, "curl": {"filename": "x"}}
+    page = "https://example.com/download?id=7"
+    assert reg.resolve(page).id == "curl" and CURL.on_a_hunch(page)
+    fallback = reg.fallback(page, CURL, given)
+    assert (fallback["tool"], fallback["options"]["embed"]) == ("ytdlp", False)
+    assert (fallback["folder"]["tool"], fallback["folder"]["options"]["depth"]) == ("opendir", "5")
+    folder = "https://example.com/pub/"
+    assert reg.resolve(folder).id == "opendir"
+    fallback = reg.fallback(folder, reg.get("opendir"), given)
+    assert fallback["tool"] == "ytdlp" and "folder" not in fallback
+    for sure in ("https://example.com/a.zip", "https://www.youtube.com/watch?v=x", MEGA_FILE):
+        assert reg.fallback(sure, reg.resolve(sure)) is None, sure
+    assert not CURL.on_a_hunch("https://example.com/a.zip")
+    assert not CURL.on_a_hunch("ftp://example.com/x") and CURL.score("ftp://example.com/x") == 1
+
+
+def _said(code: int, kind: str = "", disposition: str = "", at: str = "") -> str:
+    """What curl's probe prints of its server's answer (``Curl.probe``)."""
+    info = {
+        "http_code": code,
+        "content_type": kind or None,
+        "url_effective": at or "https://ex.com/d",
+    }
+    return f"[dlui-result] {json.dumps(info)}\n[dlui-result] {disposition}\n"
+
+
+@pytest.mark.parametrize(
+    ("answers", "found"),
+    [
+        (
+            [_said(200, "application/zip", 'attachment; filename="report 2026.zip"')],
+            "report 2026.zip",
+        ),
+        ([_said(200, "application/octet-stream")], None),
+        ([_said(200, "text/plain; charset=utf-8")], None),
+        # One to save, whatever it is; named as -J names it (its folders left out)
+        ([_said(200, "text/html", "attachment")], None),
+        ([_said(200, "text/html", "inline; filename=../../etc/notes.html")], "notes.html"),
+        # HEAD turned down: a GET of its first byte
+        ([_said(405), _said(206, "video/mp4")], None),
+        ([_said(403), _said(200, "application/pdf", "attachment; filename=a.pdf")], "a.pdf"),
+    ],
+)
+async def test_curl_asks_whether_a_link_on_a_hunch_is_a_file(tmp_path, answers, found):
+    asked = []
+
+    async def run(argv: list[str]) -> str:
+        asked.append(argv)
+        return answers[len(asked) - 1]
+
+    options = CURL.validate({"referer": "https://ex.com/", "user_agent": "Mine/1.0"})
+    context = ctx(tmp_path, url="https://ex.com/d", cookies=tmp_path / "cookies.txt")
+    assert await CURL.probe("https://ex.com/d", options, context, run) == Probed(found)
+    assert len(asked) == len(answers)
+    head = asked[0]
+    assert (
+        "--head" in head
+        and flag(head, "-o") == "/dev/null"
+        and head[-2:] == ["--", "https://ex.com/d"]
+    )
+    assert (flag(head, "--referer"), flag(head, "--user-agent")) == ("https://ex.com/", "Mine/1.0")
+    assert flag(head, "--cookie") == str(context.cookies)
+    assert flag(head, "--proto-redir") == "=http,https" and "--location" in head
+    assert "--globoff" in head  # (the link as it is, its brackets too)
+    if len(asked) > 1:  # (cut short at the headers: curl's exit 63)
+        assert "--head" not in asked[1] and flag(asked[1], "--range") == "0-0"
+        assert flag(asked[1], "--max-filesize") == "1"
+
+
+@pytest.mark.parametrize(
+    ("answers", "why", "kind"),
+    [
+        ([_said(200, "text/html; charset=utf-8")], "A web page, not a file", ""),
+        ([_said(200, "application/xhtml+xml")], "A web page, not a file", ""),
+        (
+            [_said(200, "text/html", at="https://ex.com/pub/")],
+            "A web page at a folder's link",
+            "folder",
+        ),
+        ([_said(200, "application/rss+xml")], "A feed or a manifest", ""),
+        ([_said(200, "text/xml")], "A feed or a manifest", ""),
+        ([_said(200, "application/dash+xml")], "A feed or a manifest", ""),
+        ([_said(200, "application/vnd.apple.mpegurl")], "A stream's playlist", ""),
+        ([_said(405), _said(200, "text/html")], "A web page, not a file", ""),
+    ],
+)
+async def test_curl_finds_a_link_on_a_hunch_isnt_a_file(tmp_path, answers, why, kind):
+    async def run(argv: list[str]) -> str:
+        return answers.pop(0)
+
+    with pytest.raises(Unsuited, match=why) as raised:
+        await CURL.probe("https://ex.com/d", CURL.validate({}), ctx(tmp_path), run)
+    assert raised.value.kind == kind
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        [_said(0)],  # no answer: nor would a GET have one
+        ["curl: (6) Could not resolve host: ex.com\n"],
+        [_said(404), _said(404)],
+        [_said(503), _said(503)],
+        [_said(302)],  # (more redirects than it follows)
+    ],
+)
+async def test_curl_cant_tell_what_a_link_on_a_hunch_is(tmp_path, answers):
+    """Its server didn't say: it stays as it is (asked again as it runs)."""
+    asked = []
+
+    async def run(argv: list[str]) -> str:
+        asked.append(argv)
+        return answers[len(asked) - 1]
+
+    assert await CURL.probe("https://ex.com/d", CURL.validate({}), ctx(tmp_path), run) is None
+    assert len(asked) == len(answers)
 
 
 def test_megas_links_megatools_cant_take_are_refused_as_theyre_added(client):
@@ -2401,7 +2528,7 @@ def test_auto_prefers_as_the_settings_say():
         "https://www.youtube.com/watch?v=dQw4w9WgXcQ": "ytdlp",
         "https://www.pixiv.net/en/artworks/12345": "gallerydl",
         "https://example.com/files/archive.zip": "curl",
-        "https://example.com/some/page": "ytdlp",
+        "https://example.com/some/page": "curl",
         MEGA_FILE: "megatools",
     }
     for preference in (Preference.made("gallerydl", []), Preference.made("ytdlp", ["x.com"])):

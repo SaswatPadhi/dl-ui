@@ -141,6 +141,11 @@ class Store:
     async def set_title(self, job_id: str, title: str | None) -> None:
         await self.db.execute("UPDATE jobs SET title = ? WHERE id = ?", (title, job_id))
 
+    async def set_fallback(self, job_id: str, fallback: dict[str, Any] | None) -> None:
+        await self.db.execute(
+            "UPDATE jobs SET fallback = ? WHERE id = ?", (json.dumps(fallback), job_id)
+        )
+
     async def set_refresh(self, job_id: str, hours: float) -> None:
         await self.db.execute("UPDATE jobs SET refresh_hours = ? WHERE id = ?", (hours, job_id))
 
