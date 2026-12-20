@@ -130,12 +130,14 @@ function sizes(done, total, more, whole) {
 // Where each waiting job is in line: they start oldest first, as downloads end, but a profile
 // held to fewer at once has its jobs wait for its own (those before them in line, and running).
 let inLine = new Map(); // id -> [place, profile] (profile: the full one it waits for, else null)
-/** Each waiting job's place (those waiting to be retried later aside), as the server takes them: by
- * when they came, to the microsecond (to the second for jobs from before 1.7, which tie by where
- * they're shown); the ids of those whose place changed. */
+/** Each waiting job's place (those waiting to be retried later aside), as the server takes them: those
+ * for files asked for now first, then by when they came, to the microsecond (to the second for jobs
+ * from before 1.7, which tie by where they're shown); the ids of those whose place changed. */
 function lineUp() {
+  const grabs = (job) => (job.stats?.grab?.length > 0 ? 0 : 1); // (files asked for now: first)
   const waiting = [...state.jobs.values()].filter((job) => job.status === "queued" && !job.retry_at)
-    .sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : a.position - b.position));
+    .sort((a, b) => grabs(a) - grabs(b)
+      || (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : a.position - b.position));
   const going = new Map(); // profile -> its downloads running, and those before in line to
   for (const job of state.jobs.values()) if (job.status === "running") going.set(job.proxy, (going.get(job.proxy) || 0) + 1);
   const behind = new Map(); // profile -> how many wait for it
