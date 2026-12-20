@@ -19,7 +19,7 @@ from collections import Counter
 from collections.abc import Callable
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import quote, unquote, urljoin
 
 import httpx2
 import pytest
@@ -29,7 +29,7 @@ from PIL import Image
 from dlui import browse, previews, queue, thumbs
 from dlui.app import create_app, host_allowed
 from dlui.db import MIGRATIONS
-from dlui.downloaders import JobState, Media
+from dlui.downloaders import JobState, Media, default_registry
 from dlui.downloaders.registry import EXCEPTIONS
 from dlui.store import now
 from tests.conftest import wait_job, wait_listed
@@ -2596,17 +2596,109 @@ def test_queue_order(client):
     assert names(client) == added[::-1]
     # By when they finished (those that haven't: as if now), and by status the other way round
     # (finished_at is to the second: those that finished in one, as they were)
+    # ("finished": "saved", as it was called before 3.4)
     finished = {"running", "cancelled", "done"}  # (running: cancelled)
-    client.post("/api/jobs/sort", json={"by": "finished"})
+    sorted_by = client.post("/api/jobs/sort", json={"by": "finished"}).json()["sort"]
+    assert sorted_by == {"by": "saved", "order": "desc"}
     unfinished = ["failed", "waiting", "p1", "p2", "new"]  # (as they were: stable)
     assert names(client)[:5] == unfinished and set(names(client)[5:]) == finished
-    client.post("/api/jobs/sort", json={"by": "finished", "order": "asc"})
+    client.post("/api/jobs/sort", json={"by": "saved", "order": "asc"})
     assert set(names(client)[:3]) == finished and names(client)[3:] == unfinished
     client.post("/api/jobs/sort", json={"order": "asc"})  # completed first, downloading last
     assert names(client)[0] == "done" and set(names(client)[1:3]) == {"cancelled", "running"}
     assert names(client)[3:] == ["p1", "p2", "failed", "new", "waiting"]
     for job in client.get("/api/jobs").json():
         client.post(f"/api/jobs/{job['id']}/cancel")
+
+
+class Named(Dummy):
+    """Titled as its link's last part says (none for "-"), as a file's link is."""
+
+    id = name = "named"
+
+    def initial_title(self, url, options):  # type: ignore[no-untyped-def]
+        last = unquote(url.rsplit("/", 1)[1])
+        return None if last == "-" else last
+
+
+class Another(Named):
+    id, name = "another", "another"
+
+
+def test_sort_by_name_size_or_tool(settings):
+    """By name (A to Z first: numbers by value, accents and case aside, those with none last), by
+    size as each card says (the largest first: none last), by tool (A to Z first; within each,
+    the sort chosen before, by name if none was, or as given). The sort is the queue's, kept
+    across restarts; those that tie as they were."""
+    registry = default_registry()
+    for tool in (Dummy(), Named(), Another()):
+        registry.add(tool)
+    with TestClient(create_app(settings, registry)) as c:
+
+        def put(title: str, tool: str, files: str = "") -> str:
+            body = {"url": f"https://a.b/{quote(title)}", "tool": tool, "paused": True}
+            res = c.post("/api/jobs", json=body | {"options": {"files": files}})
+            assert res.status_code == 201, res.text
+            return res.json()[0]["id"]
+
+        ids = {
+            "j1": put("Part 10", "named", "a,b,c"),  # 600 B
+            "j2": put("part 2", "another", "a"),  # 100 B
+            "j3": put("Éclair", "named", "a,b"),  # 300 B
+            "j4": put("-", "another"),  # no title, no files: no size
+            "j5": put("five", "dummy", "a,b,c,d"),  # (dummy: no title) 1 kB
+            "j6": put("banana", "another", "a,b"),  # 300 B
+        }
+        for key, job_id in ids.items():
+            if key != "j4":
+                wait_listed(c, job_id, looked_up=False)
+        names = {job_id: key for key, job_id in ids.items()}
+
+        def shown() -> list[str]:
+            return [names[job["id"]] for job in c.get("/api/jobs").json()]
+
+        def sort(**body) -> dict:
+            res = c.post("/api/jobs/sort", json=body)
+            assert res.status_code == 200, res.text
+            assert c.get("/api/state").json()["queue"]["sort"] == res.json()["sort"]
+            return res.json()["sort"]
+
+        assert c.get("/api/state").json()["queue"]["sort"] is None  # (none chosen yet)
+        assert shown() == ["j6", "j5", "j4", "j3", "j2", "j1"]  # (new ones on top)
+        # By tool, none chosen before: each by name
+        within_names = {"by": "name", "order": "asc"}
+        assert sort(by="tool") == {"by": "tool", "order": "asc", "then": within_names}
+        assert shown() == ["j6", "j2", "j4", "j5", "j3", "j1"]
+        assert sort(by="name") == within_names
+        assert shown() == ["j6", "j3", "j2", "j1", "j4", "j5"]
+        assert sort(by="name", order="desc") == {"by": "name", "order": "desc"}
+        assert shown() == ["j1", "j2", "j3", "j6", "j4", "j5"]
+        by_size = {"by": "size", "order": "desc"}
+        assert sort(by="size") == by_size
+        assert shown() == ["j5", "j1", "j3", "j6", "j2", "j4"]
+        # By tool after by size: each tool's the largest first; again, the other way round
+        assert sort(by="tool") == {"by": "tool", "order": "asc", "then": by_size}
+        assert shown() == ["j6", "j2", "j4", "j5", "j1", "j3"]
+        assert sort(by="tool", order="desc") == {"by": "tool", "order": "desc", "then": by_size}
+        assert shown() == ["j1", "j3", "j5", "j6", "j2", "j4"]
+        assert sort(by="tool", then={"by": "name"})["then"] == within_names
+        assert shown() == ["j6", "j2", "j4", "j5", "j3", "j1"]
+        assert sort(by="added") == {"by": "added", "order": "desc"}
+        assert shown() == ["j6", "j5", "j4", "j3", "j2", "j1"]
+        assert sort(by="tool")["then"] == {"by": "added", "order": "desc"}
+        assert shown() == ["j6", "j4", "j2", "j5", "j3", "j1"]
+        for wrong in (
+            {"by": "name", "then": {"by": "size"}},  # (only by tool)
+            {"by": "tool", "then": {"by": "tool"}},
+            {"by": "colour"},
+            {"by": "name", "order": "up"},
+        ):
+            assert c.post("/api/jobs/sort", json=wrong).status_code == 422, wrong
+        assert shown() == ["j6", "j4", "j2", "j5", "j3", "j1"]  # (as it was)
+    with TestClient(create_app(settings, registry)) as c:
+        kept = {"by": "tool", "order": "asc", "then": {"by": "added", "order": "desc"}}
+        assert c.get("/api/state").json()["queue"]["sort"] == kept
+        assert shown() == ["j6", "j4", "j2", "j5", "j3", "j1"]
 
 
 def test_queue_order_survives_restarts_and_upgrades(settings, registry):
