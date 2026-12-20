@@ -1885,10 +1885,13 @@ def test_gallerydl_looks_up_sizes(tmp_path):
     assert flag(argv, "--cookie") == str(c.cookies)
     assert flag(argv, "-K") == str(c.job_dir / "sizes-0.curlrc")  # (its URLs alone)
     assert flag(argv, "--rate") == "2/s" and "--parallel" not in argv and "--retry" not in argv
-    assert read("1\t200\t5120") == (items[2], {"size": 5120})
+    assert read("1\t200\t5120") == read("1\t200\t5120\timage/jpeg") == (items[2], {"size": 5120})
     assert read("1\t000\t") == read("1\t503\t") == (items[2], None)  # to ask again
     for noise in ("0\t404\t12", "0\t200\t", "2\t200\t1", "curl: (6) Could not resolve host"):
         assert read(noise) is None
+    # A web page, not the picture (a viewer, a sign-in or age check): no size, and none later
+    for page in ("1\t200\t3379\ttext/html; charset=utf-8", "1\t200\t3379\tText/HTML"):
+        assert read(page) is None
     assert GDL.details_command(GDL.validate({}), c, items[1:2]) is None
 
 
@@ -1903,9 +1906,13 @@ def test_gallerydl_lookups_say_which_to_ask_again(tmp_path, file_server):
         "b": file_server.url("/files/b.bin?status=503"),
         "c": f"http://127.0.0.1:{port}/c.bin",
         "d": file_server.url("/files/d.bin?status=404"),
+        "e": file_server.url("/page"),  # a web page where a picture was looked for
+        "f": file_server.url("/files/f.jpg?redirect=/page"),  # sent to one (a sign-in, say)
+        "g.html": file_server.url("/page"),  # one that is the file
     }
     items = [
-        Item(key, f"{key}.bin", url=url, idx=idx) for idx, (key, url) in enumerate(urls.items())
+        Item(key, key if "." in key else f"{key}.bin", url=url, idx=idx)
+        for idx, (key, url) in enumerate(urls.items())
     ]
     argv, read = GDL.details_command(GDL.validate({}), ctx(tmp_path), items)
 
@@ -1917,7 +1924,13 @@ def test_gallerydl_lookups_say_which_to_ask_again(tmp_path, file_server):
         return out.decode()
 
     found = [found for line in asyncio.run(run()).splitlines() if (found := read(line))]
-    assert {item.key: info for item, info in found} == {"a": {"size": 5120}, "b": None, "c": None}
+    page = len(b"<!doctype html><title>Hello</title>")
+    assert {item.key: info for item, info in found} == {
+        "a": {"size": 5120},
+        "b": None,
+        "c": None,
+        "g.html": {"size": page},
+    }
 
 
 def test_gallerydl_listing_takes_each_files_own_size():
