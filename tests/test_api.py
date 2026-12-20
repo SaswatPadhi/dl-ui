@@ -1021,6 +1021,87 @@ def test_download_a_file_now(client, settings):
     assert done["status"] == "completed"
 
 
+def test_download_a_paused_jobs_file_now(client, settings):
+    """A paused job's file asked for now is downloaded by itself (with another asked for meanwhile),
+    and the job is paused again, its other files chosen as they were."""
+    job = add_paused(client, files="a,b,c,d", delay="0.3")
+    wait_listed(client, job["id"], looked_up=False)
+    client.put(f"/api/jobs/{job['id']}/items", json={"selected": [0, 1]})  # (c and d: not chosen)
+    res = client.post(f"/api/jobs/{job['id']}/items/2/now")
+    assert res.status_code == 200, res.text
+    assert res.json()["status"] in ("queued", "running")  # (as a download may start)
+    assert res.json()["listing"]["selected"] == 3  # (chosen too)
+    assert (
+        client.post(f"/api/jobs/{job['id']}/items/3/now").status_code == 200
+    )  # (as it waits or runs)
+    done = wait_job(client, job["id"], until=("paused",))
+    assert sorted((settings.jobs_dir / job["id"] / "done.txt").read_text().split()) == ["c", "d"]
+    items = client.get(f"/api/jobs/{job['id']}/items").json()
+    assert [(i["key"], i["selected"], i["done"]) for i in items] == [
+        ("a", True, False),
+        ("b", True, False),
+        ("c", True, True),
+        ("d", True, True),
+    ]
+    assert "grab" not in done["stats"] and done["error"] is None
+    assert client.post(f"/api/jobs/{job['id']}/items/2/now").status_code == 409  # (downloaded)
+    client.post(f"/api/jobs/{job['id']}/resume")  # the rest, as chosen
+    assert wait_job(client, job["id"])["status"] == "completed"
+    saved = (settings.jobs_dir / job["id"] / "done.txt").read_text().split()
+    assert sorted(saved) == ["a", "b", "c", "d"]
+
+
+def test_a_paused_jobs_file_asked_for_now_goes_before_those_waiting(client, settings):
+    """It waits for a download to end, as the others do, but goes first."""
+    assert client.put("/api/settings", json={"max_active": 1}).status_code == 200
+    busy = add(client, url="https://a.b/1", files="x", delay="30")
+    wait_job(client, busy["id"], until=("running",))
+    waiting = add(client, url="https://a.b/2", files="y")
+    job = add_paused(client, files="a,b")
+    wait_listed(client, job["id"], looked_up=False)
+    client.post(f"/api/jobs/{job['id']}/items/1/now")
+    assert client.get(f"/api/jobs/{waiting['id']}").json()["status"] == "queued"
+    client.post(f"/api/jobs/{busy['id']}/cancel")
+    wait_job(client, job["id"], until=("paused",))
+    assert client.get(f"/api/jobs/{waiting['id']}").json()["status"] in ("queued", "running")
+    assert wait_job(client, waiting["id"])["status"] == "completed"
+    assert (settings.jobs_dir / job["id"] / "done.txt").read_text().split() == ["b"]
+
+
+def test_a_paused_jobs_file_asked_for_now_waits_out_pause_all(client, settings):
+    """Held by Pause All as it runs, it's back in line for those files alone; and paused again by
+    hand before it runs, it's as it was: resumed, it gets all of its chosen files."""
+    job = add_paused(client, files="a,b,c", delay="0.5")
+    wait_listed(client, job["id"], looked_up=False)
+    client.post(f"/api/jobs/{job['id']}/items/1/now")
+    wait_job(client, job["id"], until=("running",))
+    client.post("/api/queue/pause")
+    held = wait_job(client, job["id"], until=("queued",))
+    assert held["stats"]["grab"] == [1]
+    client.post("/api/queue/resume")
+    wait_job(client, job["id"], until=("paused",))
+    assert (settings.jobs_dir / job["id"] / "done.txt").read_text().split() == ["b"]
+    client.post("/api/queue/pause")
+    assert client.post(f"/api/jobs/{job['id']}/items/0/now").json()["status"] == "queued"
+    client.post(f"/api/jobs/{job['id']}/pause")
+    paused = client.get(f"/api/jobs/{job['id']}").json()
+    assert paused["status"] == "paused" and "grab" not in paused["stats"]
+    client.post(f"/api/jobs/{job['id']}/resume")
+    client.post("/api/queue/resume")
+    assert wait_job(client, job["id"])["status"] == "completed"
+    assert sorted((settings.jobs_dir / job["id"] / "done.txt").read_text().split()) == list("abc")
+
+
+def test_only_a_running_or_paused_jobs_file_can_be_downloaded_now(client):
+    client.post("/api/queue/pause")
+    job = add_paused(client, files="a,b")
+    wait_listed(client, job["id"], looked_up=False)
+    client.post(f"/api/jobs/{job['id']}/resume")  # (waiting in line for all of its files)
+    res = client.post(f"/api/jobs/{job['id']}/items/1/now")
+    assert res.status_code == 409 and "running or paused" in res.text
+    assert client.post(f"/api/jobs/{job['id']}/items/9/now").status_code == 404
+
+
 def test_a_file_asked_for_first_waits_until_it_is_chosen(client):
     """Asked for while the files for the tool's next run were being read (just after a new
     choice, say), a file comes first in the run after, rather than last."""

@@ -72,6 +72,9 @@ SAVE_INTERVAL = 5.0  # seconds between progress writes to SQLite
 RETRY_DELAYS = (60, 300, 1800)
 # In a completed job's stats: its files that failed are tried again by themselves, as it runs next
 RETRY_FILES = "retry_files"
+# In a paused job's stats: its listed files asked for now (Download now), by index: it runs for
+# those alone, ahead of the jobs waiting, and is paused again once they're done (or failed)
+GRAB = "grab"
 # A run's stat: until when its site said to wait (MEGA's transfer quota, used up): the job, or its
 # files that failed, are tried again then, not after RETRY_DELAYS, and as often as it comes (the
 # run isn't a failed try)
@@ -273,6 +276,7 @@ class _Active:
     # on with)
     partly: dict[tuple[str, ...], tuple[int, int | None]] = field(default_factory=dict)
     retrying: bool = False  # a completed job's run for its files that failed (RETRY_FILES)
+    grab: set[int] | None = None  # a paused job's run for its files asked for now (GRAB)
     # Too slow (_trickling): the file a run is on, since when and with how much then; files
     # skipped for now (by their keys), those given their last try (a tool that skips), and
     # those too slow again (failed)
@@ -1207,6 +1211,7 @@ class JobManager:
         if job.status in FINISHED:
             await self._check_unfinished(job)
         job.status, job.progress, job.retry_at, job.finished_at = PAUSED, None, None, None
+        job.stats.pop(GRAB, None)  # (files asked for now, not yet: no longer)
         if not quiet:
             self._list(job)
         await self._save(job)
@@ -1220,6 +1225,7 @@ class JobManager:
         if job.listing and job.listing["state"] == "error":
             job.listing = None  # the job downloads everything
         job.status, job.error, job.attempts = QUEUED, None, 0
+        job.stats.pop(GRAB, None)  # (all of its chosen files, then)
         await self._save(job)
         self._name(job)
         self._wakeup.set()
@@ -1855,9 +1861,13 @@ class JobManager:
         return await self._counted(job_id)
 
     async def download_now(self, job_id: str, idx: int) -> Job:
-        """Download a listed file of a running job next, then the others as before."""
-        if not (active := self.active.get(job_id)) or active.finishing:
-            raise JobError("Only a running job can download a file now")
+        """Download a listed file now: a running job's next, then the others as before; a paused
+        job's (and one waiting for files asked for so) alone, once a download may start, ahead
+        of the jobs waiting, the job paused again once it's done (``GRAB``), its other files
+        chosen as they were."""
+        if (active := self.active.get(job_id)) and active.finishing:
+            await self._settled(job_id)
+            active = self.active.get(job_id)
         item = await self.store.get_item(job_id, idx)
         if not item:
             raise JobError("No such file", 404)
@@ -1865,10 +1875,24 @@ class JobManager:
             raise JobError("That file is downloaded already")
         if item.gone:
             raise JobError("The site no longer has that file")
+        if active:
+            await self.store.select_items(job_id, {idx}, add=True)
+            if active.grab is not None:  # (another of a paused job's: it's done before the rest)
+                active.grab.add(idx)
+                active.state.update(**{GRAB: sorted(active.grab)})
+            if item.key not in active.state.stats.get("downloading", ()):
+                active.first = idx
+                self._restart(active)
+            return await self._counted(job_id)
+        job = await self.get_job(job_id)
+        grab = job.stats.get(GRAB)
+        if not (job.status == PAUSED or (job.status == QUEUED and grab)):
+            raise JobError("Only a running or paused download can download a file now")
         await self.store.select_items(job_id, {idx}, add=True)
-        if item.key not in active.state.stats.get("downloading", ()):
-            active.first = idx
-            self._restart(active)
+        job.stats[GRAB] = sorted({*(grab or ()), idx})
+        job.status, job.error = QUEUED, None
+        await self._save(job)
+        self._wakeup.set()
         return await self._counted(job_id)
 
     async def counted(self, job_id: str) -> None:
@@ -1905,6 +1929,7 @@ class JobManager:
             raise JobError("Only queued, paused or running jobs can be cancelled")
         self._stop_listing(job_id, clips=False)  # (its pictures and clips under way: kept)
         job.status, job.retry_at, job.finished_at = CANCELLED, None, now()
+        job.stats.pop(GRAB, None)
         await self._save(job)
         return job
 
@@ -2315,8 +2340,13 @@ class JobManager:
 
     def _start(self, job: Job) -> None:
         """Run a claimed job in the background: from how far it was, until its tool says."""
-        state = JobState(title=job.title, progress=job.progress, stats=_kept(job.stats))
-        self.active[job.id] = _Active(job, state, retrying=bool(job.stats.get(RETRY_FILES)))
+        stats = _kept(job.stats)
+        if grab := job.stats.get(GRAB):  # (kept till they're done: through a restart, say)
+            stats[GRAB] = grab
+        state = JobState(title=job.title, progress=job.progress, stats=stats)
+        self.active[job.id] = _Active(
+            job, state, retrying=bool(job.stats.get(RETRY_FILES)), grab=set(grab) if grab else None
+        )
         task = asyncio.create_task(self._run(job), name=f"dlui-job-{job.id}")
         self._running.add(task)
         task.add_done_callback(self._ended)
@@ -2485,16 +2515,24 @@ class JobManager:
             job.exit_code, job.error = returncode, None
             if active.paused:
                 job.status = PAUSED
+                job.stats.pop(GRAB, None)
                 if not active.quiet:
                     self._list(job)
             elif active.user_cancelled or active.held or self._stopping:
                 # Jobs held by Pause All (or for storage) run again once the queue resumes, and
-                # jobs interrupted by a shutdown on the next start.
+                # jobs interrupted by a shutdown on the next start (those for files asked for now,
+                # for those).
                 job.status = CANCELLED if active.user_cancelled else QUEUED
                 if job.status == QUEUED:
                     job.attempts = max(job.attempts - 1, 0)  # not a failed try
+                else:
+                    job.stats.pop(GRAB, None)
             elif outcome.again:  # another tool took its link over: with that, at once
                 job.status, job.attempts = QUEUED, max(job.attempts - 1, 0)
+            elif active.grab is not None:  # its files asked for now, got (or failed): paused again
+                job.status, job.error = PAUSED, None if outcome.ok else outcome.error
+                job.stats.pop(GRAB, None)
+                self._list(job)
             elif outcome.ok or (
                 active.retrying
                 and downloader
@@ -2653,9 +2691,11 @@ class JobManager:
         """The files for the tool's next run, in order; None: everything (no listing; or one
         under way, or cut short, with all of the files found so far chosen: the rest are too)."""
         listed = job.listing and job.listing["state"] == "ready"
-        if not listed and await self.store.all_chosen(job.id):
+        if active.grab is None and not listed and await self.store.all_chosen(job.id):
             return None
         pending = await self.store.list_items(job.id, pending=True)
+        if active.grab is not None:  # (a paused job's files asked for now: those alone)
+            pending = [i for i in pending if i.idx in active.grab]
         keys = {item.key for item in pending}  # (a file no longer chosen doesn't count: _overall)
         active.partly = {of: size for of, size in active.partly.items() if keys.intersection(of)}
         # A file asked for first, once it's among them: asked for as they were read, it waits.
@@ -4037,3 +4077,5 @@ class JobManager:
         if job.listing and job.listing["state"] == "ready":
             _overall(job, active.done, active.partly)
         _steady_eta(job.stats, active)
+        if active.grab is not None:  # (its files asked for now: not all of those chosen)
+            job.stats["eta"] = None
