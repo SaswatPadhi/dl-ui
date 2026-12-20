@@ -1056,15 +1056,16 @@ def test_a_paused_jobs_file_asked_for_now_goes_before_those_waiting(client, sett
     assert client.put("/api/settings", json={"max_active": 1}).status_code == 200
     busy = add(client, url="https://a.b/1", files="x", delay="30")
     wait_job(client, busy["id"], until=("running",))
-    waiting = add(client, url="https://a.b/2", files="y")
+    waiting = add(client, url="https://a.b/2", files="y", delay="5")  # (not done in a moment)
     job = add_paused(client, files="a,b")
     wait_listed(client, job["id"], looked_up=False)
     client.post(f"/api/jobs/{job['id']}/items/1/now")
     assert client.get(f"/api/jobs/{waiting['id']}").json()["status"] == "queued"
     client.post(f"/api/jobs/{busy['id']}/cancel")
     wait_job(client, job["id"], until=("paused",))
-    assert client.get(f"/api/jobs/{waiting['id']}").json()["status"] in ("queued", "running")
-    assert wait_job(client, waiting["id"])["status"] == "completed"
+    after = client.get(f"/api/jobs/{waiting['id']}").json()
+    assert after["status"] in ("queued", "running"), after  # (it'd be done, had it gone first)
+    client.post(f"/api/jobs/{waiting['id']}/cancel")
     assert (settings.jobs_dir / job["id"] / "done.txt").read_text().split() == ["b"]
 
 
@@ -1090,6 +1091,31 @@ def test_a_paused_jobs_file_asked_for_now_waits_out_pause_all(client, settings):
     client.post("/api/queue/resume")
     assert wait_job(client, job["id"])["status"] == "completed"
     assert sorted((settings.jobs_dir / job["id"] / "done.txt").read_text().split()) == list("abc")
+
+
+def test_a_file_asked_for_now_as_a_paused_jobs_run_ends_is_downloaded_too(
+    client, settings, monkeypatch
+):
+    """Asked for as the run for another ends (too late for its tool), it's downloaded all the same,
+    by a run of its own; then the job is paused again."""
+    held_again = queue.JobManager._held_again
+
+    async def slowly(self, back):  # (the run's end, held open a while)
+        await asyncio.sleep(1.0)
+        await held_again(self, back)
+
+    monkeypatch.setattr(queue.JobManager, "_held_again", slowly)
+    job = add_paused(client, files="a,b,c")
+    wait_listed(client, job["id"], looked_up=False)
+    client.post(f"/api/jobs/{job['id']}/items/0/now")
+    done = settings.jobs_dir / job["id"] / "done.txt"
+    for _ in range(100):
+        if done.exists() and "a" in done.read_text().split():
+            break
+        time.sleep(0.05)
+    assert client.post(f"/api/jobs/{job['id']}/items/2/now").json()["status"] == "running"
+    assert wait_job(client, job["id"], until=("paused",))["status"] == "paused"
+    assert sorted(done.read_text().split()) == ["a", "c"]
 
 
 def test_only_a_running_or_paused_jobs_file_can_be_downloaded_now(client):

@@ -277,6 +277,7 @@ class _Active:
     partly: dict[tuple[str, ...], tuple[int, int | None]] = field(default_factory=dict)
     retrying: bool = False  # a completed job's run for its files that failed (RETRY_FILES)
     grab: set[int] | None = None  # a paused job's run for its files asked for now (GRAB)
+    grabbed: set[int] = field(default_factory=set)  # of those, the ones its tool was given
     # Too slow (_trickling): the file a run is on, since when and with how much then; files
     # skipped for now (by their keys), those given their last try (a tool that skips), and
     # those too slow again (failed)
@@ -2529,6 +2530,9 @@ class JobManager:
                     job.stats.pop(GRAB, None)
             elif outcome.again:  # another tool took its link over: with that, at once
                 job.status, job.attempts = QUEUED, max(job.attempts - 1, 0)
+            elif active.grab is not None and (late := await self._late(job, active)):
+                job.status, job.stats[GRAB] = QUEUED, sorted(late)  # (asked for as it ended)
+                job.attempts = max(job.attempts - 1, 0)  # not a failed try
             elif active.grab is not None:  # its files asked for now, got (or failed): paused again
                 job.status, job.error = PAUSED, None if outcome.ok else outcome.error
                 job.stats.pop(GRAB, None)
@@ -2645,6 +2649,7 @@ class JobManager:
             if ctx.selection == []:  # all chosen files are downloaded (or too slow again)
                 return self._slow_outcome(active, downloader, ctx, Outcome(ok=True)), returncode
             active.batch = None if ctx.selection is None else {i.idx for i in ctx.selection}
+            active.grabbed |= active.batch or set()
             active.can_skip = ctx.selection is not None or downloader.skips
             try:
                 outcome, returncode = await self._execute(job, active, downloader, ctx)
@@ -2686,6 +2691,12 @@ class JobManager:
         why = (job.listing or {}).get("error") if not active.cancel.is_set() else None
         why = why or "Its files weren't listed"
         return Outcome(ok=False, error=why, permanent=downloader.is_permanent(why))
+
+    async def _late(self, job: Job, active: _Active) -> set[int]:
+        """Of a paused job's files asked for now, those asked for as its run ended, too late for
+        its tool: still to be downloaded."""
+        late = (active.grab or set()) - active.grabbed
+        return {i.idx for i in await self.store.list_items(job.id, pending=True) if i.idx in late}
 
     async def _batch(self, job: Job, active: _Active, tried: set[int]) -> list[Item] | None:
         """The files for the tool's next run, in order; None: everything (no listing; or one
