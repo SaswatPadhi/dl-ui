@@ -146,7 +146,7 @@ const chip = (id) => TURNS[id]
  * its chip; the one chosen, checked, and in the button. */
 function renderProxyPicker() {
   const { profiles, default: fallback } = state.proxies;
-  const turns = profiles.length > 1 ? Object.keys(TURNS) : []; // with only Direct, nothing to spread
+  const turns = [profiles.length > 1 && "round-robin", profiles.length > 2 && "round-robin-proxied"].filter(Boolean);
   proxyShown = profiles.some((p) => p.id === proxyChosen) || turns.includes(proxyChosen) ? proxyChosen : fallback;
   const [direct, ...others] = profiles.map((p) => p.id);
   const item = (id) => `<li role="none"><button type="button" class="dropdown-item" role="menuitemradio"

@@ -258,6 +258,7 @@
             <button type="button" class="btn btn-outline-secondary" data-sort="size">Size <i class="bi"></i></button>
             <button type="button" class="btn btn-outline-secondary" data-sort="date">Date <i class="bi"></i></button>
             <button type="button" class="btn btn-outline-secondary" data-sort="saved">Saved <i class="bi"></i></button>
+            <button type="button" class="btn btn-outline-secondary" data-sort="deleted">Deleted <i class="bi"></i></button>
             <button type="button" class="btn btn-outline-secondary" data-sort="duration">Length <i class="bi"></i></button>
           </div>
         </div>
@@ -291,8 +292,11 @@
           <button id="files-save" type="button" class="btn btn-sm btn-primary" data-mode="job">Save</button>
           <!-- The download folder's: its trash (a recycling sign, not a bin, as Delete is no button to
                it), and Delete, what's chosen to the trash; the trash's: Restore and Purge -->
-          <button id="files-trash" type="button" class="btn btn-sm btn-outline-secondary me-auto" data-mode="downloads trash"
-            aria-pressed="false"><i class="bi bi-recycle" aria-hidden="true"></i> Trash</button>
+          <div class="d-flex align-items-center gap-2 me-auto" data-mode="downloads trash">
+            <button id="files-trash" type="button" class="btn btn-sm btn-outline-secondary"
+              aria-pressed="false"><i class="bi bi-recycle" aria-hidden="true"></i> Trash</button>
+            <span id="files-count" class="small text-body-secondary"></span>
+          </div>
           <button id="files-delete" type="button" class="btn btn-sm btn-danger" data-mode="downloads" disabled>Delete</button>
           <button id="files-restore" type="button" class="btn btn-sm btn-outline-primary" data-mode="trash" disabled>Restore</button>
           <button id="files-purge" type="button" class="btn btn-sm btn-danger" data-mode="trash" disabled>Purge</button>

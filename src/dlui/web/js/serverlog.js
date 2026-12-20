@@ -78,13 +78,19 @@ function levels(counts, logged) {
     const n = (counts[badge.dataset.count] || 0) + (badge.dataset.count === "ERROR" ? counts.CRITICAL || 0 : 0);
     badge.textContent = n ? n.toLocaleString() : "";
   }
-  const from = Object.keys(NAMES).indexOf(logged);
-  Object.keys(NAMES).forEach((name, i) => {
+  const names = Object.keys(NAMES);
+  const from = names.indexOf(logged);
+  names.forEach((name, i) => {
     const off = i < from;
-    $(`#log-level-${name.toLowerCase()}`).disabled = off;
+    const radio = $(`#log-level-${name.toLowerCase()}`);
+    radio.disabled = off;
+    if (off && radio.checked) radio.checked = false;
     $(`label[for="log-level-${name.toLowerCase()}"]`).title = off
       ? `dl-ui logs from ${NAMES[logged]} up (DLUI_LOG_LEVEL)` : "";
   });
+  if (from > 0 && names.indexOf(level) < from) {
+    $(`#log-level-${logged.toLowerCase()}`).checked = true;
+  }
 }
 
 /** Let the oldest lines go, past as many as chosen: at the top only, so that what's being read
@@ -99,6 +105,7 @@ function trim() {
 function status() {
   const n = shown.length;
   $("#server-log-status").textContent = n ? `${n.toLocaleString()} line${n === 1 ? "" : "s"}` : "";
+  $("#server-log-copy").disabled = !n;
   if (n) return;
   const why = text ? `No lines with “${esc(text)}”`
     : { WARNING: "No warnings or errors yet", ERROR: "No errors yet" }[level] || "No lines yet";
@@ -142,6 +149,7 @@ modalEl.addEventListener("show.bs.modal", () => {
   open = true;
   $(`#log-level-${level.toLowerCase()}`).checked = true;
   $("#server-log-limit").value = String(limit);
+  $("#server-log-copy").disabled = true;
   box.innerHTML = `<div class="log-empty"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span><div>Loading…</div></div>`;
   shown = [];
   look(true);
@@ -185,6 +193,7 @@ more.addEventListener("click", () => {
 });
 
 $("#server-log-copy").addEventListener("click", async () => {
+  if (!shown.length) return;
   // (oldest first, as logs read)
   const lines = shown.map((l) => `${when(l.time)}  ${(SHORT[l.level] || l.level).padEnd(5)}  ${source(l.source)}  ${l.message}`);
   if (await copyText(lines.join("\n"), modalEl)) toast(`${lines.length.toLocaleString()} lines copied`, "success");

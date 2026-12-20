@@ -204,7 +204,7 @@ tree.addEventListener("click", async (ev) => {
   const el = button.closest(".task-node");
   el.classList.add("stopping");
   button.disabled = true;
-  setTimeout(() => { // (one that goes on, or starts again: that can be stopped again)
+  const reset = setTimeout(() => { // (one that goes on, or starts again: that can be stopped again)
     el.classList.remove("stopping");
     button.disabled = false;
   }, 4000);
@@ -213,6 +213,9 @@ tree.addEventListener("click", async (ev) => {
     await api("/tasks/stop", { method: "POST", body: { profile, job, kind, task } });
     if (open) look(); // (at once)
   } catch (e) {
+    clearTimeout(reset);
+    el.classList.remove("stopping");
+    button.disabled = false;
     toast(e.message);
   }
 });

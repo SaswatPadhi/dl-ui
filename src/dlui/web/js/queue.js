@@ -321,8 +321,19 @@ function render(job) {
     nodes.set(job.id, el);
   }
   const [icon, color, label] = STATUS[job.status] || STATUS.queued;
-  el.className = `list-group-item job status-${job.status}`;
+  const how = pick(job);
+  el.className = `list-group-item job status-${job.status}${how ? " job-clickable" : ""}`;
   el.dataset.id = job.id;
+  if (how) {
+    el.dataset.open = how;
+    el.tabIndex = 0;
+    if (how === "why") el.dataset.why = job.listing.error;
+    else delete el.dataset.why;
+  } else {
+    delete el.dataset.open;
+    delete el.dataset.why;
+    el.removeAttribute("tabindex");
+  }
   const status = el.querySelector(".status-icon");
   status.className = `bi ${icon} ${color} status-icon`;
   status.title = label;
@@ -333,12 +344,8 @@ function render(job) {
   const added = job.status === "completed" && job.listing?.new
     ? `<span class="badge rounded-pill text-bg-info" title="New files: choose them in the file picker">${job.listing.new}&nbsp;new</span>` : "";
   const title = job.title; // (no link: those are for logs)
-  // Its title opens its file picker (or says why it has none); the icon before it copies its link.
   const name = `<span class="title${title ? "" : " untitled"}"${title ? ` title="${esc(title)}"` : ""}>${esc(title || UNTITLED)}</span>`;
-  const how = pick(job);
-  const opens = !how ? `<span class="job-open">${name}</span>`
-    : `<a href="#" role="button" class="job-open" data-action="${how}" data-id="${job.id}"${how === "why"
-      ? ` data-why="${esc(job.listing.error)}"` : ""}>${name}</a>`;
+  const opens = `<span class="job-open">${name}</span>`;
   const copy = `<button type="button" class="copy-link job-copy" data-action="copy" data-id="${job.id}"
     title="Copy the link" aria-label="Copy the link"><i class="bi bi-copy small"></i></button>`;
   put(el.querySelector(".head"), `<span class="job-name">${copy}${opens}${added}</span>`);
@@ -525,8 +532,15 @@ function redraw() {
 
 list.addEventListener("click", async (ev) => {
   const btn = ev.target.closest("[data-action]");
-  if (!btn) return;
-  if (btn.tagName === "A") ev.preventDefault(); // (a title: no link, a button)
+  if (!btn) {
+    if (ev.target.closest("button, a, input, select, textarea, .dropdown-menu")) return;
+    if (window.getSelection?.()?.toString()) return;
+    const card = ev.target.closest(".job[data-open]");
+    if (!card) return;
+    if (card.dataset.open === "files") openFiles(card.dataset.id);
+    else if (card.dataset.open === "why") toast(card.dataset.why);
+    return;
+  }
   const buttons = btn.closest(BUTTONS.map((c) => `.${c}`).join(", "));
   if (buttons && ev.detail > 0) { // (a key's "click" is no tap)
     const last = tapped.get(buttons);
@@ -560,11 +574,12 @@ list.addEventListener("click", async (ev) => {
   }
 });
 
-// A title is a button to keys too: Space, as Enter (a link's own), opens its file picker.
+// Keyboard activation on openable job cards: Enter or Space opens its file picker.
 list.addEventListener("keydown", (ev) => {
-  if (ev.key !== " " || !ev.target.matches?.("a.job-open")) return;
-  ev.preventDefault(); // (not scrolling the page)
-  ev.target.click();
+  if ((ev.key !== "Enter" && ev.key !== " ") || !ev.target.matches?.(".job[data-open]")) return;
+  ev.preventDefault();
+  if (ev.target.dataset.open === "files") openFiles(ev.target.dataset.id);
+  else if (ev.target.dataset.open === "why") toast(ev.target.dataset.why);
 });
 
 /** Hide a job from the queue, or show it there again. Its card goes at once, as the eye above is shut;

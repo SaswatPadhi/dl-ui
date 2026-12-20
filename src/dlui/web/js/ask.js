@@ -22,7 +22,12 @@ export function ask(question, { ok = "OK", cancel = "Cancel", danger = false } =
           <button type="submit" value="ok" class="btn ${danger ? "btn-danger" : "btn-primary"}">${esc(ok)}</button>
         </div>
       </form>`;
-    dialog.addEventListener("click", (ev) => ev.target === dialog && dialog.close()); // beside it
+    let downOnBackdrop = false;
+    dialog.addEventListener("pointerdown", (ev) => { downOnBackdrop = ev.target === dialog; });
+    dialog.addEventListener("click", (ev) => {
+      if (ev.target === dialog && downOnBackdrop) dialog.close();
+      downOnBackdrop = false;
+    }); // beside it
     dialog.addEventListener("keydown", (ev) => ev.stopPropagation()); // (its keys: not a dialog's under it)
     dialog.addEventListener("close", () => {
       dialog.remove();

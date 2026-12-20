@@ -6,7 +6,7 @@
 // eye for each kind of run hides them, or shows them again (remembered), as the file picker's
 // do its files: those that went well, title, file and size lookups; Copy copies those shown.
 
-import { ACTIVE, jobTitle, state } from "./state.js";
+import { ACTIVE, jobTitle, on, state } from "./state.js";
 import { $, api, copyText, esc, format, storage, toast } from "./util.js";
 
 const modalEl = $("#log-modal");
@@ -28,20 +28,29 @@ const KINDS = { title: /^finding the title\b/, files: /^listing files\b/, sizes:
 const kindOf = (run) => Object.keys(KINDS).find((kind) => KINDS[kind].test(run.what)) || null;
 const went = (run) => run.end?.[1] === "0"; // (well)
 const shows = (run) => !run.head || ((show.ok || !went(run)) && (!kindOf(run) || show[kindOf(run)]));
+const copyable = () => (Object.values(show).includes(false) ? shownText : (raw || "").trim());
+
+function setHeader(job) {
+  $("#log-title").textContent = job ? jobTitle(job) : (current || "");
+  $("#log-site").textContent = job?.site || "";
+}
+
+function updateCopy() {
+  $("#log-copy").disabled = !copyable();
+}
 
 export function openLog(id) {
   current = id;
-  raw = "";
+  raw = null;
   cut = false;
   drawnFiles = "[]";
   folds = new Map();
   shownText = "";
   showShown([]);
-  const job = state.jobs.get(id);
-  $("#log-title").textContent = job ? jobTitle(job) : id;
-  $("#log-site").textContent = job?.site || "";
+  setHeader(state.jobs.get(id));
   $("#log-id").textContent = `job ${id}`;
   box.textContent = "Loading…";
+  updateCopy();
   modal.show();
   refresh(true);
 }
@@ -144,15 +153,18 @@ function draw(text) {
   shownText = shown.map((run) => [run.head ? `=== ${run.head}` : "", ...run.lines].filter(Boolean).join("\n"))
     .filter(Boolean).join("\n\n");
   showShown(runs);
+  updateCopy();
   // Its earlier lines, left out: the whole log, as a file
   const earlier = cut ? `<p class="log-cut">Only its last ${TAIL.toLocaleString()} lines are shown.
     <a href="api/jobs/${encodeURIComponent(current)}/log?whole=true" download>Download the whole log</a></p>` : "";
+  const hiddenCount = runs.filter((r) => r.head).length;
+  const empty = hiddenCount ? `<p class="text-body-secondary">All ${hiddenCount.toLocaleString()} run${hiddenCount === 1 ? "" : "s"} hidden by filters — <button type="button" class="btn btn-link btn-sm p-0 align-baseline" data-show-all>Show all</button></p>` : "";
   box.innerHTML = files() + earlier + shown.map((run) => {
     if (!run.head) return run.lines.length ? `<pre>${body(run.lines)}</pre>` : "";
     const open = folds.get(run.head) ?? run === last;
     return `<details data-head="${esc(run.head)}"${open ? " open" : ""}>
       <summary>${esc(run.what)}<span class="log-when">${ending(run, live && going.includes(run))}</span></summary><pre>${body(run.lines)}</pre></details>`;
-  }).join("") || (runs.length > 1 ? '<p class="text-body-secondary">(no runs shown)</p>' : "");
+  }).join("") || empty;
 }
 
 /** The eyes: how many runs are of each kind, and on the button that opens them, how many are shown
@@ -189,13 +201,15 @@ for (const kind of Object.keys(show)) {
   $(`#log-show-${kind}`).addEventListener("click", () => {
     setShown(kind, !show[kind]);
     showEyes();
-    if (raw.trim()) draw(raw);
+    if (raw?.trim()) draw(raw);
+    else updateCopy();
   });
 }
 $("#log-show-all").addEventListener("click", () => {
   for (const kind of Object.keys(show)) setShown(kind, true);
   showEyes();
-  if (raw.trim()) draw(raw);
+  if (raw?.trim()) draw(raw);
+  else updateCopy();
 });
 showEyes();
 
@@ -243,13 +257,21 @@ async function refresh(scrollToEnd) {
       cut = headers.get("X-Log-Cut") === "1";
       drawnFiles = saved;
       if (text.trim()) draw(text);
-      else box.innerHTML = `${files()}(no output yet)`;
+      else {
+        shownText = "";
+        showShown([]);
+        updateCopy();
+        box.innerHTML = `${files()}(no output yet)`;
+      }
     } else if (live) { // how long runs have been running, in place
       for (const el of box.querySelectorAll("[data-since]")) el.textContent = took(el.dataset.since, new Date());
     }
     if ((scrollToEnd || atEnd) && !selecting()) scroller.scrollTop = scroller.scrollHeight;
   } catch (e) {
+    if (id !== current) return;
+    raw = null; // next successful poll restores the log even if text didn't change
     box.textContent = e.message;
+    updateCopy();
   }
   $("#log-live").textContent = held ? "New lines wait while text is selected" : "";
   clearTimeout(timer);
@@ -258,6 +280,10 @@ async function refresh(scrollToEnd) {
 
 // Folded or opened by hand: kept so, as the log grows.
 box.addEventListener("click", (ev) => {
+  if (ev.target.closest("[data-show-all]")) {
+    $("#log-show-all").click();
+    return;
+  }
   const run = ev.target.closest("summary")?.parentElement;
   if (run) folds.set(run.dataset.head, !run.open);
 });
@@ -267,10 +293,16 @@ modalEl.addEventListener("hidden.bs.modal", () => {
   clearTimeout(timer);
 });
 
+on("job", ({ job }) => {
+  if (current && job.id === current) setHeader(job);
+});
+
 // What's shown: all of it, as it is, or the runs shown
 $("#log-copy").addEventListener("click", async () => {
+  const text = copyable();
+  if (!text) return;
   const hiding = Object.values(show).includes(false);
   const done = hiding ? "Runs shown copied" : cut ? `Its last ${TAIL.toLocaleString()} lines copied` : "Log copied";
-  if (await copyText(hiding ? shownText : raw.trim(), modalEl)) toast(done, "success");
+  if (await copyText(text, modalEl)) toast(done, "success");
   else toast("Couldn't copy the log", "secondary");
 });

@@ -76,10 +76,11 @@ const parentOf = (path) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 const join = (folder, name) => (folder && name ? `${folder}/${name}` : folder || name);
 /** Whether a folder (a job's file's) is the one shown or in it, all the way down. */
 const under = (folder) => !here || folder === here || folder.startsWith(`${here}/`);
-// How each window shows its files (a job's, or the download folder's and the trash's): as a list
+// How each window shows its files (a job's, the download folder's, or the trash's): as a list
 // or a grid, so many per row, in which order
-const PREFS = { job: "dlui.files", downloads: "dlui.explorer", trash: "dlui.explorer" };
+const PREFS = { job: "dlui.files", downloads: "dlui.explorer", trash: "dlui.trash" };
 const prefs = () => PREFS[mode];
+const defaultOrder = () => (mode === "job" ? "listed" : mode === "trash" ? "-deleted" : "name");
 const narrow = matchMedia("(max-width: 575.98px)").matches;
 let view = "list";
 let cols = 4;
@@ -89,27 +90,31 @@ let drawn = order; // the order the files are in: the chosen one, or as listed w
 function loadPrefs() {
   view = storage.get(`${prefs()}.view`, "list").replace("big", "grid"); // ("big": 1.5's first builds)
   cols = storage.get(`${prefs()}.cols`, narrow ? 2 : 4);
-  const was = storage.get(`${prefs()}.order`, mode === "job" ? "listed" : "name").replace("modified", "date"); // (3.3's)
-  const ok = mode === "job" ? !["saved", "-saved"].includes(was)
-    : mode === "downloads" ? !["listed", "-listed", "duration", "-duration"].includes(was)
-    : !["listed", "-listed", "duration", "-duration", "saved", "-saved"].includes(was);
-  order = drawn = TITLES[was] && ok ? was : mode === "job" ? "listed" : "name";
+  const def = defaultOrder();
+  const was = storage.get(`${prefs()}.order`, def).replace("modified", "date"); // (3.3's)
+  const ok = mode === "job" ? !["saved", "-saved", "deleted", "-deleted"].includes(was)
+    : mode === "downloads" ? !["listed", "-listed", "duration", "-duration", "deleted", "-deleted"].includes(was)
+    : !["listed", "-listed", "duration", "-duration", "saved", "-saved", "date", "-date"].includes(was);
+  order = drawn = TITLES[was] && ok ? was : def;
 }
 // Files found while the dialog is open come at the end: they're drawn as listed meanwhile (and
 // after, until an order is chosen), so that nothing drawn moves as they come.
 let asListed = false;
 let dirty = false; // files chosen or not by hand, since it opened or was saved
 let saving = false;
+const binning = new Set(); // keys of currently-downloading items just trashed, waiting for SSE
+const knownItems = new Map(); // idx -> item in downloads/trash, preserved across search queries
 const RELOAD = 4000; // ms: the files fetched again at most so often as the job finds sizes, say
 let lastLoad = 0;
 let later = null; // a fetch of the files, due once RELOAD has passed
 let measured = ""; // the view and number per row whose files' height is known (--file-h)
 // A key chosen anew starts the way most wanted: names A to Z, the largest, newest, longest first.
-const START = { listed: "listed", name: "name", size: "-size", date: "-date", saved: "-saved", duration: "-duration" };
+const START = { listed: "listed", name: "name", size: "-size", date: "-date", saved: "-saved", deleted: "-deleted", duration: "-duration" };
 const TITLES = {
   listed: "As listed", "-listed": "As listed, reversed", name: "Name, A to Z", "-name": "Name, Z to A",
   size: "Smallest first", "-size": "Largest first", date: "Oldest first", "-date": "Newest first",
   saved: "Saved earliest", "-saved": "Recently saved",
+  deleted: "Deleted earliest", "-deleted": "Recently deleted",
   duration: "Shortest first", "-duration": "Longest first",
 };
 // Whether downloaded files, deleted ones (including in the trash), those the site no longer has,
@@ -132,9 +137,10 @@ const isDeleted = (it) => !it.done && Boolean(it.deleted || it.trashed);
 
 const job = () => state.jobs.get(jobId);
 /** Whether the files can be sorted by a key: as listed, and by length, a job's alone; saved,
- * the download folder's alone; by the others, once some file has it. */
-const has = (key) => (mode === "job" ? key === "listed" || key === "name" || (key !== "saved" && items.some((it) => it[key] != null))
-  : key === "name" || ((key === "size" || key === "date" || (mode === "downloads" && key === "saved")) && items.some((it) => it[key] != null)));
+ * the download folder's alone; deleted, the trash's alone; by the others, once some file has it. */
+const has = (key) => (mode === "job" ? key === "listed" || key === "name" || (!["saved", "deleted"].includes(key) && items.some((it) => it[key] != null))
+  : mode === "trash" ? key === "name" || ((key === "size" || key === "deleted") && items.some((it) => it[key] != null))
+  : key === "name" || ((key === "size" || key === "date" || key === "saved") && items.some((it) => it[key] != null)));
 /** Whether the running job is on this file now. */
 const busy = (it) => mode === "job" && !it.folder && job()?.status === "running"
   && (job().stats?.downloading || []).includes(it.key);
@@ -180,13 +186,17 @@ export async function openFiles(id) {
   here = "";
   trail = [];
   trim(modalEl, 0);
+  binning.clear();
+  knownItems.clear();
   const tool = state.tools.find((t) => t.id === target.tool);
   one = Boolean(tool?.one_file);
   byFolders = Boolean(tool?.folders);
   folderNumbers.clear();
   for (const el of [$("#files-filter"), $("#files-shown"), ...modalEl.querySelectorAll("[data-select]")]) el.disabled = one;
+  showEyes();
   items = [];
   asListed = false;
+  open = true;
   render(); // no files of the last job meanwhile
   more(target.listing);
   // As tall as it gets while its files are being listed (and until it's closed): nothing moves
@@ -330,6 +340,7 @@ export function openDownloads(to) {
     for (const el of [$("#files-filter"), ...modalEl.querySelectorAll("[data-select]")]) el.disabled = false;
     items = [];
     byIdx = new Map();
+    knownItems.clear();
     chosen = new Set();
     render();
   } else if (target != null) {
@@ -337,6 +348,7 @@ export function openDownloads(to) {
     going = null;
     items = [];
     byIdx = new Map();
+    knownItems.clear();
     chosen = new Set();
     render(true);
   }
@@ -348,7 +360,7 @@ export function openDownloads(to) {
 
 /** A folder of the download folder (the one shown, again, by default; a search's finds, while
  * there's one); one that's gone, the folder it was in. */
-async function listFolder(to = at()) {
+async function listFolder(to = at(), top = false) {
   const ask = ++loads;
   const query = nameQuery();
   if (to !== here) going = to;
@@ -357,7 +369,7 @@ async function listFolder(to = at()) {
     answer = await api(`/files?path=${encodeURIComponent(to)}${query ? `&search=${encodeURIComponent(query)}` : ""}`);
   } catch (e) {
     if (ask !== loads || mode !== "downloads") return;
-    if (e.status === 404 && to) return listFolder(parentOf(to));
+    if (e.status === 404 && to) return listFolder(parentOf(to), top);
     going = null;
     if (!failing) toast(e.message);
     failing = true;
@@ -379,10 +391,10 @@ async function listFolder(to = at()) {
     const where = e.path || "";
     const rel = join(join(here, where), e.name);
     return { ...e, idx: numberOf(rel), rel, key: rel, where, date: e.modified };
-  }), moved);
+  }), moved, top);
 }
 
-/** What's in the trash, the last deleted first (each one's date: when it was). */
+/** What's in the trash, the last deleted first (each one's deleted time: when it was). */
 async function listBin() {
   const ask = ++loads;
   let answer;
@@ -398,25 +410,32 @@ async function listBin() {
   kept = answer.entries[0] && Math.round((Date.parse(answer.entries[0].expires_at) - Date.parse(answer.entries[0].deleted_at)) / 864e5);
   heading();
   take(answer.entries.map((e) => ({
-    ...e, idx: numberOf(`trash:${e.id}`), key: e.id, where: parentOf(e.path) || "Downloads", date: e.deleted_at,
+    ...e, idx: numberOf(`trash:${e.id}`), key: e.id, where: parentOf(e.path) || "Downloads", deleted: e.deleted_at,
   })), false);
 }
 let kept = 0; // days things stay in the trash (as the server keeps them)
 
 /** The download folder's files (or the trash's), as listed now: drawn anew if others are there
  * (or it's another folder: ``moved``), else in place; those chosen that are gone, not anymore. */
-function take(fresh, moved) {
+function take(fresh, moved, top = false) {
   got = true;
   const same = !moved && fresh.length === items.length && fresh.every((it) => byIdx.has(it.idx));
   const key = drawn.replace("-", "");
-  const changed = same && (key === "size" || key === "saved")
+  const changed = same && (key === "size" || key === "saved" || key === "deleted")
     && fresh.some((it) => byIdx.get(it.idx)?.[key] !== it[key]);
   items = fresh;
   byIdx = new Map(fresh.map((it) => [it.idx, it]));
-  if (moved) chosen.clear();
-  for (const idx of chosen) if (!byIdx.has(idx)) chosen.delete(idx); // (gone)
-  const want = !asListed && has(order.replace("-", "")) ? order : mode === "job" ? "listed" : "name";
-  if (!same || changed || drawn !== want) render(moved);
+  if (moved) {
+    chosen.clear();
+    knownItems.clear();
+  }
+  for (const it of fresh) knownItems.set(it.idx, it);
+  if (!nameQuery() || mode !== "downloads") { // keep checkmarks outside search results in Downloads
+    for (const idx of chosen) if (!byIdx.has(idx)) chosen.delete(idx); // (gone)
+    for (const idx of knownItems.keys()) if (!byIdx.has(idx)) knownItems.delete(idx);
+  }
+  const want = !asListed && has(order.replace("-", "")) ? order : defaultOrder();
+  if (!same || changed || drawn !== want || top) render(moved || top);
   else update();
 }
 
@@ -451,6 +470,7 @@ function openBin(open = mode !== "trash", fromBack = false, backTo = null) {
   setMode(open ? "trash" : "downloads");
   items = [];
   byIdx = new Map();
+  knownItems.clear();
   chosen = new Set();
   if (open) {
     if (!fromBack && step(modalEl)) trail.push({ mode: "downloads", path: from });
@@ -603,7 +623,7 @@ function more(listing) {
  * (another folder). */
 function render(top = false) {
   stopClips();
-  drawn = !asListed && has(order.replace("-", "")) ? order : mode === "job" ? "listed" : "name";
+  drawn = !asListed && has(order.replace("-", "")) ? order : defaultOrder();
   if (top) body.scrollTop = 0;
   list.className = view === "list" ? "list-group list-group-flush" : "files-grid";
   list.style.setProperty("--cols", cols);
@@ -634,7 +654,8 @@ function render(top = false) {
 function update() {
   if (mode === "job") {
     for (const it of items) {
-      if (it.done || busy(it)) chosen.add(it.idx);
+      if (!busy(it)) binning.delete(it.key);
+      if (it.done || (busy(it) && !binning.has(it.key))) chosen.add(it.idx);
       else if (it.gone) chosen.delete(it.idx);
     }
     extra = gather(); // (each folder's counts, as its files are now)
@@ -649,11 +670,13 @@ function update() {
     tmp.innerHTML = html;
     const fresh = tmp.content.firstElementChild;
     for (const cls of ["d-none", "awaiting"]) fresh.classList.toggle(cls, el.classList.contains(cls)); // (as it was, till filter says)
-    const focused = el.contains(document.activeElement); // (its checkbox, chosen with a key: still)
+    const focusedInput = el.querySelector("input") === document.activeElement;
+    const focusedRow = !focusedInput && el.contains(document.activeElement);
     el.replaceWith(fresh);
     some(fresh);
     tiles.set(idx, fresh); // (in its place in the map's order too)
-    if (focused) document.getElementById(`file-${idx}`)?.focus({ preventScroll: true });
+    if (focusedInput) document.getElementById(`file-${idx}`)?.focus({ preventScroll: true });
+    else if (focusedRow) fresh.focus({ preventScroll: true });
   }
   if (clips && !clips.tile.isConnected) stopClips(); // its tile was drawn anew
   showOrder(); // e.g. sizes found: Size offered
@@ -1152,7 +1175,7 @@ function sorted() {
   const dir = drawn.startsWith("-") ? -1 : 1;
   const value = (it) => (key === "listed" ? (it.folder ? it.first : it.idx) : it[key]);
   all.sort((a, b) => {
-    if (key !== "size" && key !== "saved" && Boolean(a.folder) !== Boolean(b.folder)) return a.folder ? -1 : 1;
+    if (key !== "size" && key !== "saved" && key !== "deleted" && Boolean(a.folder) !== Boolean(b.folder)) return a.folder ? -1 : 1;
     const x = value(a), y = value(b);
     if (x == null || y == null) return (x == null) - (y == null) || byName(a.name, b.name);
     const diff = key === "name" ? byName(x, y) : (x > y) - (x < y);
@@ -1219,7 +1242,7 @@ function placeOf(it) {
 function draw(it) {
   if (it.up) return drawUp(it);
   if (it.folder) return drawFolder(it);
-  const now = busy(it);
+  const now = busy(it) && !binning.has(it.key);
   const jobs = mode === "job";
   const box = (cls = "") => (`<input class="form-check-input ${cls}" type="checkbox" id="file-${it.idx}"
     ${chosen.has(it.idx) || now ? "checked" : ""} ${jobs && (it.done || now || it.gone || one) ? "disabled" : ""}>`);
@@ -1231,8 +1254,9 @@ function draw(it) {
   const cls = !jobs ? "" : it.done ? " done" : now ? " busy" : it.gone ? " gone" : it.trashed ? " trashed"
     : it.deleted ? " deleted" : "";
   // Tapped (or Enter), it plays: a downloaded file (any of the download folder's), or the one being
-  // downloaded, as far as it's there
-  const play = (jobs ? it.done || now : mode === "downloads") ? ' data-play tabindex="0"' : "";
+  // downloaded, as far as it's there; Trash rows are focusable for Space/Delete too.
+  const play = (jobs ? it.done || now : mode === "downloads") ? ' data-play tabindex="0"'
+    : mode === "trash" ? ' tabindex="0"' : "";
   const name = esc(jobs ? baseOf(it) : it.name);
   if (view !== "list") {
     const src = picture(it);
@@ -1290,7 +1314,7 @@ function drawFolder(it) {
   const label = esc(jobs ? `Choose all of ${it.name}` : `Choose ${it.name}`);
   const box = (cls = "") => (`<input class="form-check-input ${cls}" type="checkbox" id="file-${it.idx}"
     aria-label="${label}"${on ? " checked" : ""}${partly ? " data-some" : ""}${off ? " disabled" : ""}>`);
-  const open = mode === "trash" ? "" : ' data-open tabindex="0"';
+  const open = mode === "trash" ? ' tabindex="0"' : ' data-open tabindex="0"';
   if (view !== "list") {
     return `<label class="file-tile folder-tile" for="file-${it.idx}" data-idx="${it.idx}"${open} title="${esc(it.name)}">
       <span class="pic"><i class="bi bi-folder-fill" aria-hidden="true"></i></span>
@@ -1308,20 +1332,24 @@ function drawFolder(it) {
     </label>`;
 }
 
-/** When a file finished downloading, as a time today ("4:48 PM"), month/day/time this year
- * ("Dec 14, 12:15 AM"), or calendar date in prior years ("Nov 2, 2025"). */
+/** When a file finished downloading or was deleted, as a time today ("4:48 PM"), month/day/time
+ * this year ("Dec 14, 12:15 AM"), or calendar date in prior years ("Nov 2, 2025"). */
 function savedAt(iso) {
   if (!iso) return "";
   const d = new Date(iso);
   return d.getFullYear() === new Date().getFullYear() ? clock(iso, true) : day(iso);
 }
 
-/** The date shown on a file or folder: its saved time when ordered by Saved, else its date. */
+/** The date shown on a file or folder: its saved time when ordered by Saved, its deleted time in
+ * Trash, else its date. */
 function dateLabel(it) {
+  if (mode === "trash") {
+    return it.deleted ? esc(`Deleted: ${savedAt(it.deleted)}`) : "";
+  }
   if (mode === "downloads" && drawn.replace("-", "") === "saved") {
     return it.saved ? esc(`Saved: ${savedAt(it.saved)}`) : "";
   }
-  return it.date ? esc(mode === "trash" ? `Deleted: ${day(it.date)}` : day(it.date)) : "";
+  return it.date ? esc(day(it.date)) : "";
 }
 
 /** "12 files · 96 MB · Mar 3, 2024"; a job's folder partly chosen, "2 / 12 files · 18 MB / 96 MB". */
@@ -1364,6 +1392,9 @@ const sizeOf = (files) => {
   return size ? `${bytes(size)}${files.some((it) => it.size == null) ? "+" : ""}` : "";
 };
 
+/** Selected items in Downloads/Trash (preserving selections outside the active Downloads search). */
+const pickedItems = () => [...chosen].map((idx) => byIdx.get(idx) || knownItems.get(idx)).filter(Boolean);
+
 /** "Save 37 files · 4.2 GB": how many are chosen and how big they are, downloaded ones included;
  * a finished job's new choice, "Download 3 more · 1.2 GB". And how many files are downloaded,
  * unavailable, chosen and not, and have no picture or no clips, on the eyes that show them. */
@@ -1394,7 +1425,14 @@ function summarize() {
 /** "Delete 1 folder, 2 files · 1.1 GB" (what's chosen of the download folder's, to the trash); in
  * the trash, "Restore 2" and "Purge 2". */
 function summarizeDeletes() {
-  const picked = items.filter((it) => chosen.has(it.idx));
+  const picked = pickedItems();
+  const shownCount = mode === "trash" && nameQuery()
+    ? placed.filter((idx) => { const it = entryOf(idx); return it && !it.up; }).length
+    : items.length;
+  $("#files-count").textContent = !got ? "" : !shownCount ? ""
+    : mode === "trash" && nameQuery() && shownCount < items.length
+      ? `${shownCount.toLocaleString()} of ${items.length.toLocaleString()} items`
+      : plural(shownCount, "item");
   if (mode === "trash") {
     const n = picked.length ? ` ${picked.length.toLocaleString()}` : "";
     $("#files-restore").textContent = `Restore${n}`;
@@ -1446,8 +1484,12 @@ function filter(only) {
   // Nothing in the folder shown (but ".."), or none the eyes leave, or that the search finds
   const none = $("#files-none");
   const empty = placed.every((idx) => { const it = entryOf(idx); return !it || it.up || hides(it)[1]; });
-  none.textContent = mode === "trash" ? (nameQuery() && items.length ? "No names match." : "The trash is empty.")
-    : nameQuery() ? "No names match." : mode === "downloads" ? "This folder is empty." : "No files to show.";
+  if (mode === "job" && empty && items.length && !nameQuery() && Object.values(show).includes(false)) {
+    none.innerHTML = `All ${items.length.toLocaleString()} file${items.length === 1 ? "" : "s"} hidden by filters — <button type="button" class="btn btn-link btn-sm p-0 align-baseline" data-show-all>Show all</button>`;
+  } else {
+    none.textContent = mode === "trash" ? (nameQuery() && items.length ? "No names match." : "The trash is empty.")
+      : nameQuery() ? "No names match." : mode === "downloads" ? "This folder is empty." : "No files to show.";
+  }
   none.classList.toggle("d-none", !empty || (mode === "job" ? !items.length : !got));
   showShown(visible);
   pump(); // the pictures of the files shown
@@ -1568,14 +1610,28 @@ list.addEventListener("click", (ev) => {
 });
 list.addEventListener("keydown", (ev) => {
   const el = ev.target.closest("#files-list [data-idx]");
-  const it = el && el === ev.target && entryOf(el.dataset.idx);
+  const onRow = el && (el === ev.target || el.querySelector("input") === ev.target);
+  const it = onRow && entryOf(el.dataset.idx);
   if (!it) return;
-  if (deletes(ev) && (mode === "downloads" ? !it.up : mode === "job" && el.matches("[data-play]"))) {
-    ev.preventDefault(); // (Delete: to the trash)
-    if (!ev.repeat) (mode === "job" ? bin(it) : toTrash([it]));
-    return;
+  if (deletes(ev)) {
+    if (mode === "downloads" && (chosen.size || !it.up)) {
+      ev.preventDefault();
+      if (!ev.repeat) toTrash(chosen.size ? pickedItems() : [it]);
+      return;
+    }
+    if (mode === "trash") {
+      ev.preventDefault();
+      if (!ev.repeat) purge(chosen.size ? pickedItems() : [it]);
+      return;
+    }
+    if (mode === "job" && el.matches("[data-play]")) {
+      ev.preventDefault();
+      if (!ev.repeat) bin(it);
+      return;
+    }
   }
-  if (ev.key === " " && mode === "downloads" && !it.up) {
+  if (el !== ev.target) return;
+  if (ev.key === " " && (mode === "downloads" || mode === "trash") && !it.up) {
     ev.preventDefault();
     if (chosen.has(it.idx)) chosen.delete(it.idx);
     else chosen.add(it.idx);
@@ -1601,11 +1657,10 @@ list.addEventListener("click", (ev) => {
   if (it) go(it.up ? it.to : it.path ?? it.rel);
 });
 
-// The download folder's, as it's looked through: tapped, a file plays and a folder opens, their boxes
-// hidden but where the mouse rests (or the focus is). Once something's chosen (its box ticked, a long
-// press on a touch screen, Ctrl or ⌘ and a click, Select all), it's chosen from: a tap ticks a box or
-// not, Shift and a click ticks those from the last one chosen, Esc unticks all; once none is,
-// tapping opens again.
+// The download folder's, as it's looked through: tapped, a file plays and a folder opens; checkboxes
+// are available on hover/focus on desktop and always on touch, alongside long-press on touch. Once
+// something's chosen, a tap ticks a box or not, Shift+click selects a range (in all modes), Esc
+// clears selection in Downloads & Trash; once none is chosen, tapping opens again.
 const LONG = 450; // ms held still: a long press
 /** Whether a click chooses (or unchooses) rather than plays or opens: the download folder's, while
  * something's chosen or with Ctrl or ⌘. */
@@ -1614,7 +1669,7 @@ let lastPicked = null; // (Shift and a click: from there)
 let pressing = null; // {x, y, timer}: a touch held, maybe long
 let pressed = false; // a long press chose something: the click its lifting brings (if any) is none
 list.addEventListener("pointerdown", (ev) => {
-  if (ev.pointerType !== "touch" || mode !== "downloads" || ev.target.closest(".clip-dot")) return;
+  if (ev.pointerType !== "touch" || mode !== "downloads" || ev.target.closest(".clip-dot, input")) return;
   const el = ev.target.closest("#files-list [data-idx]");
   const it = el && entryOf(el.dataset.idx);
   pressed = false; // (a new touch)
@@ -1646,8 +1701,7 @@ list.addEventListener("contextmenu", (ev) => {
   if (mode === "downloads" && (pressing || pressed)) ev.preventDefault(); // (not the browser's menu)
 });
 list.addEventListener("click", (ev) => {
-  if (mode !== "downloads") return;
-  if (pressed) { // the long press's own click: nothing more
+  if (mode === "downloads" && pressed) { // the long press's own click: nothing more
     pressed = false;
     ev.preventDefault();
     ev.stopPropagation();
@@ -1656,16 +1710,23 @@ list.addEventListener("click", (ev) => {
   const el = ev.target.closest("#files-list [data-idx]");
   const it = el && entryOf(el.dataset.idx);
   if (!ev.shiftKey || !it || it.up || lastPicked == null || !placed.includes(lastPicked)) return;
+  if (mode === "job" && (one || it.folder)) return;
   ev.preventDefault(); // Shift: those from the last one chosen to this one
   ev.stopPropagation();
   const [from, to] = [placed.indexOf(lastPicked), placed.indexOf(it.idx)].sort((a, b) => a - b);
-  for (const idx of placed.slice(from, to + 1)) if (!entryOf(idx)?.up) chosen.add(idx);
+  for (const idx of placed.slice(from, to + 1)) {
+    const f = entryOf(idx);
+    if (!f || f.up) continue;
+    if (mode === "job" && (f.folder || f.done || busy(f) || f.gone || hides(f)[1])) continue;
+    chosen.add(idx);
+  }
+  if (mode === "job") dirty = true;
   lastPicked = it.idx;
   update();
 }, true);
-// Esc, while something's chosen: none is (the window stays)
+// Esc in Downloads & Trash while something's chosen: none is (the window stays)
 document.addEventListener("keydown", (ev) => {
-  if (ev.key !== "Escape" || !open || mode !== "downloads" || !chosen.size || document.querySelector("dialog[open]")) return;
+  if (ev.key !== "Escape" || !open || mode === "job" || !chosen.size || document.querySelector("dialog[open]")) return;
   ev.preventDefault();
   ev.stopPropagation();
   chosen.clear();
@@ -1701,6 +1762,7 @@ async function bin(it) {
     return;
   }
   if (id === jobId && items[it.idx]?.key === it.key) {
+    if (!was) binning.add(it.key);
     chosen.delete(it.idx);
     items[it.idx] = { ...items[it.idx], done: false, selected: false, trashed: was }; // (as the server has it now)
     update();
@@ -1708,7 +1770,10 @@ async function bin(it) {
   toast(`${it.name}: moved to the trash`, "dark", { label: "Undo", run: async () => {
     try {
       await api(`/trash/${entry.id}/restore`, { method: "POST" });
-      if (!was) await api(`/jobs/${id}/items/${it.idx}/now`, { method: "POST" }).catch(() => {});
+      if (!was) {
+        binning.delete(it.key);
+        await api(`/jobs/${id}/items/${it.idx}/now`, { method: "POST" }).catch(() => {});
+      }
     } catch (e) {
       toast(e.message);
     }
@@ -1727,37 +1792,44 @@ list.addEventListener("click", (ev) => {
 async function toTrash(picked) {
   if (!picked.length) return;
   $("#files-delete").disabled = true;
-  let answer;
   try {
-    answer = await api("/files/delete", { method: "POST", body: { paths: picked.map((it) => it.rel) } });
-  } catch (e) {
-    toast(e.message);
+    let answer;
+    try {
+      answer = await api("/files/delete", { method: "POST", body: { paths: picked.map((it) => it.rel) } });
+    } catch (e) {
+      toast(e.message);
+      return;
+    }
+    for (const failed of answer.failed) toast(`${failed.path.split("/").pop()}: ${failed.error}`);
+    const { moved } = answer;
+    for (const entry of moved) {
+      const idx = numberOf(entry.path);
+      chosen.delete(idx);
+      knownItems.delete(idx);
+    }
+    if (moved.length) {
+      const folders = moved.filter((entry) => entry.folder).length;
+      const what = moved.length === 1 ? moved[0].name
+        : [folders && plural(folders, "folder"), moved.length - folders && plural(moved.length - folders, "file")].filter(Boolean).join(", ");
+      toast(`${what}: moved to the trash`, "dark", { label: "Undo", run: async () => {
+        try {
+          await api("/trash/restore", { method: "POST", body: { ids: moved.map((entry) => entry.id) } });
+        } catch (e) {
+          toast(e.message);
+        }
+        if (mode === "downloads") listFolder();
+      } });
+    }
+    await listFolder();
+  } finally {
     summarize();
-    return;
   }
-  for (const failed of answer.failed) toast(`${failed.path.split("/").pop()}: ${failed.error}`);
-  const { moved } = answer;
-  for (const entry of moved) chosen.delete(numberOf(entry.path));
-  if (moved.length) {
-    const folders = moved.filter((entry) => entry.folder).length;
-    const what = moved.length === 1 ? moved[0].name
-      : [folders && plural(folders, "folder"), moved.length - folders && plural(moved.length - folders, "file")].filter(Boolean).join(", ");
-    toast(`${what}: moved to the trash`, "dark", { label: "Undo", run: async () => {
-      try {
-        await api("/trash/restore", { method: "POST", body: { ids: moved.map((entry) => entry.id) } });
-      } catch (e) {
-        toast(e.message);
-      }
-      if (mode === "downloads") listFolder();
-    } });
-  }
-  await listFolder();
 }
 
 /** What's chosen in the trash, put back where it was (beside what's there now, named anew, if need
- * be): Show goes to one's folder. */
+ * be). */
 async function restore() {
-  const picked = items.filter((it) => chosen.has(it.idx));
+  const picked = pickedItems();
   if (!picked.length) return;
   let answer;
   try {
@@ -1768,22 +1840,13 @@ async function restore() {
   }
   for (const failed of answer.failed) toast(`${picked.find((it) => it.id === failed.id)?.name ?? failed.id}: ${failed.error}`);
   chosen.clear();
-  const back = answer.restored;
-  if (back.length === 1) {
-    const [entry] = picked.filter((it) => !answer.failed.some((f) => f.id === it.id));
-    const named = back[0].path.split("/").pop();
-    toast(`${entry?.name ?? named}: restored${entry && named !== entry.name ? `, as ${named}` : ""}`, "success",
-      { label: "Show", run: () => { openBin(false); go(parentOf(back[0].path)); } });
-  } else if (back.length) {
-    toast(`${plural(back.length, "item")} restored`, "success");
-  }
   listBin();
 }
 
-/** What's chosen in the trash, purged, once that's confirmed (all of it: the trash
- * emptied). */
-async function purge() {
-  const picked = items.filter((it) => chosen.has(it.idx));
+/** What's chosen in the trash (or ``explicit``), purged, once that's confirmed (all of it: the
+ * trash emptied). */
+async function purge(explicit = null) {
+  const picked = Array.isArray(explicit) ? explicit : pickedItems();
   if (!picked.length) return;
   const size = picked.reduce((sum, it) => sum + (it.size || 0), 0);
   const what = `${plural(picked.length, "item")}${size ? `, ${bytes(size)}` : ""}`;
@@ -1806,11 +1869,6 @@ list.addEventListener("click", (ev) => {
   if (!ev.target.closest("[data-now]")) return;
   ev.preventDefault();
   downloadNow(Number(ev.target.closest("[data-idx]").dataset.idx));
-});
-list.addEventListener("dblclick", (ev) => {
-  if (ev.target.closest(".clip-dot")) return; // dots tapped in turn
-  const el = ev.target.closest("[data-idx]");
-  if (el?.querySelector("[data-now]")) downloadNow(Number(el.dataset.idx));
 });
 // A picture that can't be had: a plain icon instead.
 list.addEventListener("error", (ev) => {
@@ -1845,11 +1903,11 @@ $("#files-filter").addEventListener("input", () => {
   clearTimeout(searching);
   searching = setTimeout(() => {
     if (mode !== "downloads") return render(true);
-    listFolder().finally(poll);
+    listFolder(at(), true).finally(poll);
   }, mode === "downloads" ? 300 : mode === "job" && items.length > 5000 ? 150 : 0);
 });
 /** What's shown, on the button that opens the eyes: "All 120 files", or "25 of 120 shown" (and its eye
- * shut) while a kind of file is hidden, or the name filter hides some. */
+ * shut) while a kind of file is hidden by the eye filters. */
 function showShown(visible) {
   const btn = $("#files-shown");
   const hiding = Object.values(show).includes(false);
@@ -1860,7 +1918,7 @@ function showShown(visible) {
     : items.length === 1 ? "1 file" : `All ${all} files`;
 }
 /** Each eye: open while its files are shown, shut while they're hidden; the button that opens them
- * all again, greyed out while they are. */
+ * all again, greyed out while they are (or on single-file jobs). */
 function showEyes() {
   for (const [kind, shown] of Object.entries(show)) {
     const eye = $(`#files-show-${kind}`);
@@ -1868,7 +1926,7 @@ function showEyes() {
     eye.firstElementChild.className = `bi bi-eye${shown ? "" : "-slash"}`;
     eye.title = `${shown ? "Hide" : "Show"} ${SHOWN[kind]}`;
   }
-  $("#files-show-all").disabled = !Object.values(show).includes(false);
+  $("#files-show-all").disabled = one || !Object.values(show).includes(false);
 }
 /** Show the files of a kind (``kind``), or hide them. */
 function setShown(kind, shown) {
@@ -1888,6 +1946,9 @@ $("#files-show-all").addEventListener("click", () => {
   showEyes();
   if (byFolders) extra = gather();
   filter();
+});
+$("#files-none").addEventListener("click", (ev) => {
+  if (ev.target.closest("[data-show-all]")) $("#files-show-all").click();
 });
 showEyes();
 modalEl.querySelector('[aria-label="Select"]').addEventListener("click", (ev) => {
@@ -2008,6 +2069,8 @@ modalEl.addEventListener("hidden.bs.modal", () => {
   open = false;
   going = null;
   trail = [];
+  binning.clear();
+  knownItems.clear();
   stopPolling();
   clearTimeout(later);
   clearTimeout(searching);
@@ -2015,16 +2078,15 @@ modalEl.addEventListener("hidden.bs.modal", () => {
   modalEl.classList.remove("listing");
   jobId = null;
 });
-modalEl.addEventListener("shown.bs.modal", () => fitWay(undefined, true));
-addEventListener("resize", () => modalEl.classList.contains("show") && fitWay(undefined, true));
+modalEl.addEventListener("shown.bs.modal", () => way(state.jobs.get(jobId)));
 
 // The download folder's Trash (pressed while it's shown), Delete, and the trash's Restore and Purge
 $("#open-downloads").addEventListener("click", () => openDownloads());
 $("#files-trash").addEventListener("click", () => openBin());
-$("#files-delete").addEventListener("click", () => toTrash(items.filter((it) => chosen.has(it.idx))));
+$("#files-delete").addEventListener("click", () => toTrash(pickedItems()));
 $("#files-restore").addEventListener("click", restore);
-$("#files-purge").addEventListener("click", purge);
-// The way there, tapped: the folder on it ("..", the one it stands for; "…", those in its menu)
+$("#files-purge").addEventListener("click", () => purge());
+// The way there, tapped: the folder on it ("…", those in its menu)
 $("#files-path").addEventListener("click", (ev) => {
   const to = ev.target.closest("[data-to]")?.dataset.to;
   if (to == null) return;
@@ -2078,16 +2140,16 @@ function put(selector, html) {
 // A listing's limits, as its note says where they stopped it (an open directory's)
 const CUT = { files: "files", folders: "folders", depth: "folders deep" };
 
-/** The title: the way to the folder shown. A job's, its title, then those on the way as "..", then
- * the one shown; the download folder's, its icon (Downloads, at its top), then its first folder's
- * name (a host's), those after it as "..", then the one shown; the trash's, the icon, then Trash.
- * Each one before the last, tapped, goes there; their names show as you hover them. */
-function way(job, merged = false) {
+/** The title: the way to the folder shown. A job's, its title, then those between as one "…" menu,
+ * then the one shown; the download folder's, its icon (Downloads, at its top), then its first
+ * folder's name (a host's), those between as one "…" menu, then the one shown; the trash's, the
+ * icon, then Trash. */
+function way(job) {
   const el = $("#files-path");
   const names = mode === "trash" ? ["Trash"] : here ? here.split("/") : [];
   // As it is (a job's changes come every second as it runs): not drawn again, nor a "…" menu shut
   const key = JSON.stringify([mode, names, mode === "job" ? job?.title || "" : ""]);
-  if (!merged && el.dataset.key === key) return;
+  if (el.dataset.key === key) return;
   const parts = [];
   if (mode === "job") {
     const title = esc(job?.title || UNTITLED);
@@ -2106,10 +2168,9 @@ function way(job, merged = false) {
       parts.push('<span class="sep">/</span>', `<button type="button" class="host" data-to="${esc(to)}" title="${esc(name)}">${esc(name)}</button>`);
     } else {
       between.push({ to, name });
-      if (!merged) parts.push('<span class="sep">/</span>', `<button type="button" class="up" data-to="${esc(to)}" title="${esc(name)}">..</button>`);
     }
   });
-  if (merged && between.length) { // "…": a menu of those between
+  if (between.length) { // "…": a single tappable menu of every folder in between
     const menu = between.map(({ to, name }) => `<li><button type="button" class="dropdown-item" data-to="${esc(to)}">${esc(name)}</button></li>`).join("");
     const at = parts.length - 2; // (before the one shown)
     parts.splice(at, 0, '<span class="sep">/</span>', `<span class="dropdown"><button type="button" class="up" data-bs-toggle="dropdown"
@@ -2118,18 +2179,6 @@ function way(job, merged = false) {
   }
   el.innerHTML = parts.join("");
   el.dataset.key = key;
-  if (!merged) fitWay(job);
-}
-
-/** The way, "..": merged into one "…" while they don't all fit (``again``: as wide as it is now, all of
- * them first: wider, they may fit). */
-function fitWay(job = state.jobs.get(jobId), again = false) {
-  const el = $("#files-path");
-  if (again && el.querySelector("[data-bs-toggle]")) {
-    delete el.dataset.key;
-    return way(job);
-  }
-  if (el.scrollWidth > el.clientWidth + 1 && el.querySelectorAll(".up").length > 1) way(job, true);
 }
 
 /** The title as the way to the folder shown, and what goes with it: a job's tag line and how often its

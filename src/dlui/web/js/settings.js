@@ -11,6 +11,7 @@ const settingsEl = $("#settings-modal");
 let editing = null; // id of the profile being edited, or null when adding
 let picked = false; // a color or icon picked for the profile being added
 const tested = new Map(); // profile id -> its last test's result, shown again as the list is redrawn
+const testing = new Set(); // profile ids currently running a proxy test
 
 /** Emoji flag for a two-letter country code, e.g. "DE". */
 const flag = (code) => (/^[A-Z]{2}$/i.test(code || "")
@@ -32,11 +33,12 @@ function testResult(r) {
 /** Bootstrap's spinner stands in for the icon while testing, and the result then takes the last
  * one's place (a saved profile's: kept, as the list is redrawn meanwhile or later). */
 async function runTest(btn, out, body, id = null) {
+  if (id) testing.add(id);
   const icon = btn.querySelector("i");
   const spinner = Object.assign(document.createElement("span"), { className: "spinner-border spinner-border-sm" });
   spinner.setAttribute("aria-hidden", "true");
   btn.disabled = true;
-  icon.replaceWith(spinner);
+  if (icon) icon.replaceWith(spinner);
   out.classList.add("opacity-50");
   let result;
   try {
@@ -44,19 +46,32 @@ async function runTest(btn, out, body, id = null) {
   } catch (e) {
     result = testResult({ ok: false, error: e.message });
   } finally {
-    btn.disabled = false;
-    spinner.replaceWith(icon);
-    out.classList.remove("opacity-50");
+    if (id) testing.delete(id);
+    if (btn.isConnected) {
+      btn.disabled = false;
+      if (icon && spinner.isConnected) spinner.replaceWith(icon);
+      out.classList.remove("opacity-50");
+    }
   }
   if (id) {
     tested.set(id, result);
-    out = $(`#proxy-list [data-id="${CSS.escape(id)}"] [data-result]`) || out; // (its row, drawn anew)
+    const row = $(`#proxy-list [data-id="${CSS.escape(id)}"]`);
+    if (row) {
+      const liveBtn = row.querySelector('[data-act="test"]');
+      if (liveBtn) {
+        liveBtn.disabled = false;
+        liveBtn.innerHTML = '<i class="bi bi-activity"></i>';
+      }
+      out = row.querySelector("[data-result]") || out;
+      out.classList.remove("opacity-50");
+    }
   }
   out.innerHTML = result;
 }
 
-const tool = (act, icon, title, tone = "secondary") => `<button type="button" class="btn btn-sm btn-outline-${tone}"
-  data-act="${act}" title="${title}" aria-label="${title}"><i class="bi bi-${icon}"></i></button>`;
+const tool = (act, icon, title, tone = "secondary", busy = false) => `<button type="button" class="btn btn-sm btn-outline-${tone}"
+  data-act="${act}" title="${title}" aria-label="${title}"${busy ? " disabled" : ""}>${
+  busy ? '<span class="spinner-border spinner-border-sm" aria-hidden="true"></span>' : `<i class="bi bi-${icon}"></i>`}</button>`;
 
 /** The focus, lost with what had it (a list drawn again: a token revoked, a profile made the
  * default): back on Settings, so that keys work there still (Esc, Tab). */
@@ -84,6 +99,7 @@ function renderProxies() {
   if (Number.isFinite(first)) quotaEnds = setTimeout(renderProxies, first + 1000);
   $("#proxy-list").innerHTML = state.proxies.profiles.map((p) => {
     const star = p.id === state.proxies.default;
+    const busy = testing.has(p.id);
     const quota = held[p.id] ? `<div class="mega-quota text-warning-emphasis">MEGA quota used up until ${esc(clock(held[p.id], true))}
       <button type="button" class="btn btn-link p-0" data-act="mega" title="Check again" aria-label="Check again"><i class="bi bi-arrow-clockwise"></i></button></div>` : "";
     return `<div class="list-group-item proxy-row" data-id="${esc(p.id)}">
@@ -92,7 +108,7 @@ function renderProxies() {
         aria-pressed="${star}"><i class="bi bi-star${star ? "-fill" : ""}"></i></button>
       <div class="name">${proxyBadge(p)}</div>
       <div class="tools">
-        ${tool("test", "activity", "Test: exit IP and location")}
+        ${tool("test", "activity", "Test: exit IP and location", "secondary", busy)}
         ${p.id === "direct" ? "" : tool("edit", "pencil", "Edit") + tool("delete", "trash3", "Delete", "danger")}
       </div>
       <div class="url text-body-secondary">${p.id === "direct" ? "No proxy" : `<span class="font-monospace">${breakable(p.url)}</span>`}</div>
@@ -103,7 +119,7 @@ function renderProxies() {
         <div class="dropdown" data-limit="lookups">${atOnce(p.lookups, `Lookups of sizes at once via ${p.name}`, false, { icon: "search" })}</div>
         <span class="op" aria-hidden="true">×</span>
         <div class="dropdown" data-limit="videos">${atOnce(p.lookup_videos, `Videos a yt-dlp lookup via ${p.name} extracts in a run`, false, { icon: "film", counts: LOOKUP_VIDEOS })}</div>
-      </div><div class="proxy-test" data-result>${tested.get(p.id) || ""}</div>
+      </div><div class="proxy-test${busy ? " opacity-50" : ""}" data-result>${tested.get(p.id) || ""}</div>
     </div>`;
   }).join("");
   refocus();
@@ -219,6 +235,8 @@ $("#proxy-list").addEventListener("click", async (ev) => {
 
 $("#proxy-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
+  const saveBtn = $("#proxy-save");
+  if (saveBtn.disabled) return;
   const body = {
     name: $("#proxy-name").value.trim(),
     url: $("#proxy-url").value.trim(),
@@ -229,6 +247,7 @@ $("#proxy-form").addEventListener("submit", async (ev) => {
     $("#proxy-form-result").innerHTML = `<span class="text-danger">Name and URL are required</span>`;
     return;
   }
+  saveBtn.disabled = true;
   try {
     if (editing) {
       await api(`/proxies/${editing}`, { method: "PUT", body });
@@ -238,6 +257,8 @@ $("#proxy-form").addEventListener("submit", async (ev) => {
     resetForm(true);
   } catch (e) {
     $("#proxy-form-result").innerHTML = `<span class="text-danger">${esc(e.message)}</span>`;
+  } finally {
+    saveBtn.disabled = false;
   }
 });
 
@@ -290,11 +311,14 @@ async function loadTokens() {
 
 $("#token-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
+  const submitBtn = $("#token-form button[type='submit']");
+  if (submitBtn?.disabled) return;
   const name = $("#token-name").value.trim();
   if (!name) {
     $("#token-name").focus();
     return;
   }
+  if (submitBtn) submitBtn.disabled = true;
   try {
     const created = await api("/auth/tokens", { method: "POST", body: { name } });
     $("#token-name").value = "";
@@ -314,6 +338,8 @@ $("#token-form").addEventListener("submit", async (ev) => {
     await loadTokens();
   } catch (e) {
     toast(e.message);
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
   }
 });
 
@@ -429,6 +455,10 @@ settingsEl.addEventListener("show.bs.modal", async () => {
     state.tools = await api("/tools"); // versions are detected after startup
     renderTools();
   } catch { /* keep what we have */ }
+});
+
+settingsEl.addEventListener("hidden.bs.modal", () => {
+  if (editing) resetForm(true);
 });
 
 

@@ -265,6 +265,23 @@ async function page(src, name, ask) {
     if (!shown || shown.URL !== "about:blank" || filled.has(shown)) return;
     filled.add(shown);
     shown.replaceChild(shown.importNode(doc.documentElement, true), shown.documentElement);
+    shown.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        dialog.close();
+        return;
+      }
+      if (deletes(ev) && changed) {
+        ev.preventDefault();
+        if (!ev.repeat) remove();
+        return;
+      }
+      if (ev.altKey || ev.ctrlKey || ev.metaKey || !["ArrowLeft", "ArrowRight"].includes(ev.key)) return;
+      const canScrollX = shown.documentElement.scrollWidth > shown.documentElement.clientWidth + 1;
+      if (!ev.shiftKey && canScrollX) return;
+      ev.preventDefault();
+      go(ev.key === "ArrowLeft" ? -1 : 1);
+    });
   };
   el.addEventListener("load", fill);
   stage.replaceChildren(el);
@@ -344,14 +361,30 @@ dialog.addEventListener("keydown", (ev) => {
     return;
   }
   if (ev.altKey || ev.ctrlKey || ev.metaKey || !["ArrowLeft", "ArrowRight"].includes(ev.key)) return;
-  ev.preventDefault(); // (not a video's own seeking)
-  go(ev.key === "ArrowLeft" ? -1 : 1);
+  const dir = ev.key === "ArrowLeft" ? -1 : 1;
+  if (ev.shiftKey) { // Shift+←/→: always switch files
+    ev.preventDefault();
+    go(dir);
+    return;
+  }
+  const media = stage.querySelector("video, audio");
+  if (media) { // ←/→ seeks video/audio; never switches files
+    if (ev.target === media) return; // let the browser's player seek natively
+    ev.preventDefault();
+    const end = Number.isFinite(media.duration) ? media.duration : Infinity;
+    media.currentTime = Math.max(0, Math.min(end, media.currentTime + dir * 5));
+    return;
+  }
+  if (stage.querySelector(".viewer-doc:not(.viewer-page)")) return; // PDF: let native viewer paginate
+  ev.preventDefault();
+  go(dir);
 });
-// A swipe sideways (one finger, not on a player's controls, at its bottom): the next or last file.
-// Pinching still zooms.
+// A swipe sideways (one finger, not zoomed in, not on a player's controls, at its bottom): the next
+// or last file. Pinching still zooms.
 let touch = null; // where the finger came down
+const zoomed = () => (window.visualViewport?.scale ?? 1) > 1.05;
 stage.addEventListener("pointerdown", (ev) => {
-  if (ev.pointerType !== "touch") return;
+  if (ev.pointerType !== "touch" || zoomed()) return;
   if (touch) { // a second finger: a pinch, not a swipe
     touch = null;
     return;
@@ -364,7 +397,7 @@ stage.addEventListener("pointerup", (ev) => {
   if (ev.pointerId !== touch?.id) return;
   const [dx, dy] = [ev.clientX - touch.x, ev.clientY - touch.y];
   touch = null;
-  if (Math.abs(dx) > 50 && Math.abs(dx) > 2 * Math.abs(dy)) go(dx < 0 ? 1 : -1);
+  if (!zoomed() && Math.abs(dx) > 50 && Math.abs(dx) > 2 * Math.abs(dy)) go(dx < 0 ? 1 : -1);
 });
 stage.addEventListener("pointercancel", () => { touch = null; });
 dialog.addEventListener("close", () => {
