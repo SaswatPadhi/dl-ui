@@ -24,6 +24,7 @@ const TURNS = {
   "round-robin-proxied": { name: "Proxy round robin", icon: "arrow-repeat" },
 };
 let links = {}; // tool id -> the links that will use it
+let maybe = {}; // tool id -> the links it takes over if they're web pages (Auto's hunches)
 let invalid = 0; // lines without a link
 let resolveSeq = 0;
 let shownKey = "";
@@ -206,10 +207,12 @@ function control(tool, spec) {
       value="${esc(v)}" placeholder="${esc(spec.placeholder)}" autocapitalize="off" autocorrect="off"></div>`;
 }
 
-/** Tools whose options are shown: the chosen one, or (Auto) the detected ones. */
+/** Tools whose options are shown: the chosen one, or (Auto) the detected ones, then those that
+ * only take links over if they're web pages. */
 function shownTools() {
-  return state.tools.filter((t) => t.options.length
-    && (selectedTool === "auto" ? links[t.id]?.length > 0 : t.id === selectedTool));
+  if (selectedTool !== "auto") return state.tools.filter((t) => t.options.length && t.id === selectedTool);
+  const shown = state.tools.filter((t) => t.options.length && (links[t.id]?.length > 0 || maybe[t.id]?.length > 0));
+  return [...shown.filter((t) => links[t.id]?.length > 0), ...shown.filter((t) => !links[t.id]?.length)];
 }
 
 function renderOptions() {
@@ -232,6 +235,7 @@ function renderOptions() {
         <span class="badge rounded-pill tool tool-${esc(t.id)} d-none" data-count></span>${more}
       </div>
       <div class="tool-links small text-body-secondary text-truncate mb-1" data-links></div>
+      <div class="tool-links small text-body-secondary text-truncate mb-1" data-maybe></div>
       <div class="d-flex flex-wrap gap-2 align-items-center">${essentials}</div>
       ${advanced ? `<div class="d-flex flex-wrap gap-2 align-items-center mt-2 ${open ? "" : "d-none"}">${advanced}</div>` : ""}
     </div>`;
@@ -245,10 +249,19 @@ function applyCounts() {
     const badge = group.querySelector("[data-count]");
     badge.textContent = plural(mine.length, "link");
     badge.classList.toggle("d-none", !mine.length);
-    // Which links go to it: the first few, then how many more
+    // Which links go to it: the first few, then how many more; and those it takes if they're
+    // web pages (not files, nor a folder's listing), once their servers are asked
+    const few = (urls) => urls.slice(0, 3).map(short).join(" · ") + (urls.length > 3 ? ` · +${urls.length - 3} more` : "");
+    const all = (urls) => urls.slice(0, 20).join("\n") + (urls.length > 20 ? `\n… and ${urls.length - 20} more` : "");
     const listed = group.querySelector("[data-links]");
-    listed.textContent = mine.slice(0, 3).map(short).join(" · ") + (mine.length > 3 ? ` · +${mine.length - 3} more` : "");
-    listed.title = mine.slice(0, 20).join("\n") + (mine.length > 20 ? `\n… and ${mine.length - 20} more` : "");
+    listed.textContent = few(mine);
+    listed.title = all(mine);
+    listed.classList.toggle("d-none", !mine.length);
+    const theirs = maybe[group.dataset.tool] || [];
+    const unsure = group.querySelector("[data-maybe]");
+    unsure.textContent = theirs.length ? `If it's a web page: ${few(theirs)}` : "";
+    unsure.title = all(theirs);
+    unsure.classList.toggle("d-none", !theirs.length);
   }
   // A file name only makes sense for a single curl download.
   const filename = document.querySelector('[data-tool="curl"][data-key="filename"]');
@@ -267,6 +280,7 @@ const detect = debounce(async () => {
   const unique = [...new Set(urls)];
   const seq = ++resolveSeq;
   let tools = [];
+  const fallbacks = [];
   if (selectedTool !== "auto") {
     tools = unique.map(() => selectedTool);
   } else if (unique.length) {
@@ -275,12 +289,15 @@ const detect = debounce(async () => {
         const part = await api("/resolve", { method: "POST", body: { urls: unique.slice(i, i + AT_ONCE) } });
         if (seq !== resolveSeq) return; // a newer edit superseded this one
         tools.push(...part.map((r) => r.tool));
+        fallbacks.push(...part.map((r) => r.fallback));
       }
     } catch { /* detection is only a hint */ }
   }
   if (seq !== resolveSeq) return; // a newer edit superseded this one
   links = {};
+  maybe = {};
   tools.forEach((tool, i) => tool && (links[tool] ||= []).push(unique[i]));
+  fallbacks.forEach((tool, i) => tool && (maybe[tool] ||= []).push(unique[i]));
   invalid = other.length;
   if (shownTools().map((t) => t.id).join(",") !== shownKey) renderOptions();
   else applyCounts();
@@ -329,6 +346,7 @@ async function submit(ev, paused = false) {
       notes.length ? "secondary" : "success");
     $("#urls").value = other.join("\n");
     links = {};
+    maybe = {};
     invalid = other.length;
     startOver();
     renderOptions();
