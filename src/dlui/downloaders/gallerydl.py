@@ -289,7 +289,10 @@ class GalleryDl(Downloader):
         other part), over a connection kept alive: few requests and connections for a server to
         count. A file whose server didn't answer (a connection refused or dropped, by a busy
         server or proxy; a timeout) or said it's busy (408, 429, 5xx) is to be asked about
-        again. (Not by curl itself: its --retry can hang it in --parallel mode.)"""
+        again. (Not by curl itself: its --retry can hang it in --parallel mode.) One it answered
+        with a web page has none: that's no file of its (a viewer, or a sign-in or age check it
+        was sent to, for curl's request rather than gallery-dl's), and gallery-dl downloads none
+        but a page that is one."""
         files = [item for item in items if (item.url or "").startswith(("http://", "https://"))]
         if not files:
             return None
@@ -300,16 +303,23 @@ class GalleryDl(Downloader):
         config = ctx.job_dir / f"sizes-{files[0].idx}.curlrc"  # (a part's: others run too)
         safefs.write(config, ctx.job_dir, urls)
         argv = [*fetch_args(ctx), "--head", "--rate", "2/s", "--connect-timeout", "10"]
-        argv += ["--write-out", "%{urlnum}\t%{http_code}\t%header{content-length}\n"]
+        argv += [
+            "--write-out",
+            "%{urlnum}\t%{http_code}\t%header{content-length}\t%{content_type}\n",
+        ]
 
         def read(line: str) -> tuple[Item, dict[str, Any] | None] | None:
-            num, status, length = [*line.split("\t"), "", ""][:3]
+            num, status, length, kind = [*line.split("\t"), "", "", ""][:4]
             if not num.isdigit() or int(num) >= len(files):
                 return None
+            item = files[int(num)]
             if status in _BUSY:  # (000: no answer)
-                return files[int(num)], None
+                return item, None
+            page = kind.strip().lower().startswith("text/html")  # (as gallery-dl's validate-html)
+            if page and os.path.splitext(item.name)[1].lower() not in (".html", ".htm"):
+                return None
             if status[:1] == "2" and length.isdigit():
-                return files[int(num)], {"size": int(length)}
+                return item, {"size": int(length)}
             return None
 
         return [*argv, "-K", str(config)], read

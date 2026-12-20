@@ -37,7 +37,7 @@ A job is a link, a tool, its options, a proxy profile (and cookies, and a browse
 ### A job's files
 
 - **Listing:** the tool tells what a job would download (yt-dlp's flat playlist, gallery-dl's `--print`, megatools through a driver, open-dir's crawler, curl's one file once saved), shown as they're found. A completed job's files are listed from its tool's record and the disk: nothing run or fetched.
-- **Lookups:** then their sizes (yt-dlp extracts each video; gallery-dl and open-dir send HEAD requests, one at a time, two a second, over one connection), in parts, each profile with its own limits.
+- **Lookups:** then their sizes (yt-dlp extracts each video; gallery-dl and open-dir send HEAD requests, one at a time, two a second, over one connection; a web page that answers for a gallery-dl file, such as a viewer or a sign-in, gives it no size), in parts, each profile with its own limits.
 - **Stages:** files, sizes, pictures, clips, a job's in that order; a running job's first, then paused jobs'.
 - **Choosing:** every file is chosen at first. The choice can change at any time: a running tool that would still get an unchosen file is stopped and run again with the new choice (partial files resume). **Download now** runs one file, then the rest in their order.
 - **Gone files** (404, 410, removed, private, a placeholder) are left out of later runs; Retry tries them again. **Failed files** don't fail their download: they're tried again once the rest are in, as is a file too slow (under 10 KB/s for a minute).
