@@ -56,7 +56,7 @@ Each tool is a `Downloader` (`downloaders/`): its options (`OptionSpec`, from wh
 2. A site both yt-dlp and gallery-dl know goes to the one Settings prefers (gallery-dl), or the other on the sites Settings lists for it (video sites, at first).
 3. Else gallery-dl if it knows the site, else yt-dlp if it does.
 4. A link to a folder goes to open-dir, on a hunch: if its page isn't a listing, the job goes to yt-dlp.
-5. Anything else goes to yt-dlp, whose generic extractor finds embedded media.
+5. Any other link goes to curl, on a hunch. As it's added (or, failing that, as it runs), its server is asked for the headers alone (HEAD; where that's turned down, a GET of the first byte, cut short). A file stays curl's, titled as the server names it; a web page goes to yt-dlp, whose generic extractor finds embedded media (a page at a folder's link, to open-dir first), as do a feed and a stream's manifest or playlist. The form shows those links under yt-dlp too, *If it's a web page*.
 
 | Tool | Files go to | Notes |
 |---|---|---|

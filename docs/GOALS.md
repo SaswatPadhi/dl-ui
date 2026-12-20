@@ -87,7 +87,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **Clear done** removes completed and cancelled jobs; failed ones stay.
 
 **The tools**
-- **Auto.** Direct file links go to curl, MEGA's to megatools; sites both yt-dlp and gallery-dl know, to the one Settings prefers (gallery-dl), the other on the sites it lists; then whichever knows the site; a folder's link to open-dir on a hunch, yt-dlp if it isn't a listing.
+- **Auto.** Direct file links go to curl, MEGA's to megatools; sites both yt-dlp and gallery-dl know, to the one Settings prefers (gallery-dl), the other on the sites it lists; then whichever knows the site; a folder's link to open-dir on a hunch, yt-dlp if it isn't a listing; any other link to curl on a hunch, yt-dlp if its server says it's a web page (open-dir, a folder's), so that a download link without a file's name is saved as a file, not handed to yt-dlp's generic extractor.
 - **Best is the biggest.** yt-dlp merges the best video and audio up to the size chosen, whatever their codecs.
 - **gallery-dl's files are their paths**, without the extension, in listings, filters and records alike.
 - **curl: one file a job**, its name claimed as it starts (`name (1)` if taken), resumed where the server allows; a link's file saved before completes at once.

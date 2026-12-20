@@ -14,7 +14,7 @@ A self-hosted web app for downloading videos, galleries, files and open director
 
 ## Highlights
 
-- **One place for every download.** Videos and playlists, image galleries, MEGA folders, plain files and whole open directories (a web server's *Index of /* pages, or an S3 bucket): dl-ui picks the right tool for each link, and the one you prefer where two would do.
+- **One place for every download.** Videos and playlists, image galleries, MEGA folders, plain files and whole open directories (a web server's *Index of /* pages, or an S3 bucket): dl-ui picks the right tool for each link, and the one you prefer where two would do; a link no site claims, by asking its server whether it's a file or a page.
 - **A proxy for each download.** Save your SOCKS and HTTP proxies as profiles, see where each one exits, set how much each does at once, and pick one per download, or spread links across them all.
 - **Leak-proof.** Downloads reach the internet only through their proxy, enforced by the Linux kernel, not just by settings ([more](#proxy-profiles-security-and-privacy)).
 - **Choose what to download.** Pick the videos of a playlist, the pictures of a gallery or the files of a MEGA folder or collection, or of an open directory (folder by folder, or searching all of it), with their sizes, thumbnails and video previews (hover over a video, or swipe across it on a phone): before it starts (**Add paused**), or even mid-download. How many previews are fetched, how fast, which parts of a video they show, and whether MEGA's are (they count against its transfer quota) are yours to set. A job can look for new files on its link now and then.
@@ -140,7 +140,7 @@ How many downloads run at once, and how fast, is set at the top of **Settings**.
 
 ## Open directories
 
-- **Auto tries a link to a folder** (ending with `/`) that no site's tool claims as an open directory, *open-dir*: if its page isn't a folder's listing, the download goes to yt-dlp, with yt-dlp's options from the form. Picked by hand, a page that isn't one fails.
+- **Auto tries a link to a folder** (ending with `/`) that no site's tool claims as an open directory, *open-dir*: if its page isn't a folder's listing, the download goes to yt-dlp, with yt-dlp's options from the form. Picked by hand, a page that isn't one fails. Another link that no site claims goes to curl, whose server is asked as it's added: a page at a folder's link (`/pub` sent on to `/pub/`) goes to open-dir.
 - **Listings it reads:** *Index of /…* pages (Apache, nginx, lighttpd, LiteSpeed, Python's and Node's servers, rclone, Tomcat, Jetty, IIS), Caddy's and miniserve's, pages of a template of their own whose links read as the files' names, and S3 buckets (MinIO, R2, B2, Google Cloud Storage too: the bucket's link, or with `?prefix=` for a folder of it). A link's credentials (`https://user:password@host/…`) are sent to its host alone, never on a command line.
 - **Only the folder's own files and folders** are followed, never its parent, a sort order's link or another site; a folder listed as one above it (a link back) is skipped. Listing stops at 20 folders deep, 100,000 files or 5,000 folders, which *More* raises: a listing they stopped says so (*100,000+ files*).
 - **One file at a time,** each to a part of the job's link (`<name>.<tag>.part`: the same link, added again, carries on from it), renamed once it's whole, never over a file: one there already counts as downloaded, unless its listed size says it's another, which stays (the new one is numbered).
