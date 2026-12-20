@@ -405,7 +405,8 @@ function renderEye(hidden) {
   badge.classList.toggle("d-none", !hidden);
 }
 
-/** Free space in /downloads, and while downloads run, their speed together: each after its icon. */
+/** Free space in /downloads, and while downloads run, their speed together: each after its icon. And,
+ * unseen, as wide as they get while downloads run or wait: with the speed at its widest. */
 function renderTotals() {
   const { free, total } = state.queue;
   const parts = [];
@@ -413,39 +414,36 @@ function renderTotals() {
   if (free != null && total) {
     parts.push(shown("bi-hdd", "Free space", `${bytes(free)} (${Math.round((100 * free) / total)}%) free`));
   }
-  const running = [...state.jobs.values()].filter((job) => job.status === "running");
+  const jobs = [...state.jobs.values()];
+  const running = jobs.filter((job) => job.status === "running");
   const rate = running.reduce((sum, job) => sum + (job.stats?.speed || 0), 0);
-  if (rate > 0) parts.push(shown("bi-arrow-down", "Overall speed", `${bytes(rate)}/s`)); // (none while they start)
-  $("#queue-totals").innerHTML = parts.join(" · ");
+  const speed = (text) => shown("bi-arrow-down", "Overall speed", `${text}/s`);
+  $("#queue-totals").innerHTML = [...parts, ...(rate > 0 ? [speed(bytes(rate))] : [])].join(" · "); // (none while they start)
+  const busy = running.length > 0 || (!state.queue.paused && jobs.some((job) => job.status === "queued"));
+  $("#queue-widest").innerHTML = busy ? [...parts, speed("0000\u00a0MB")].join(" · ") : ""; // (bytes()'s widest)
   fitInfo();
 }
 
-/** The counts and the free space on one line when they fit, else on two. Back on one only once
- *  they've fit for a moment with no download running (or right away, as the queue is resized), so
- *  that nothing below jumps as one download ends and the next starts. */
-let together = null;
-function fitInfo(now = false) {
+/** The counts and the free space on one line when they fit, else on two: with room for the speed
+ *  while downloads run or wait, so that it doesn't move what's below as it comes and goes and its
+ *  digits change; back on one once there's room to spare (a letter or two), so that a count's
+ *  growing a digit doesn't either. Each as wide as it shows: on phones, a count's word is there for
+ *  screen readers alone. */
+function fitInfo() {
   const info = $(".queue-info");
-  const wide = (el) => {
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    return range.getBoundingClientRect().width;
-  };
-  const gap = parseFloat(getComputedStyle(info).columnGap) || 0;
-  const fits = wide($("#queue-counts")) + gap + wide($("#queue-totals")) <= info.getBoundingClientRect().width;
-  const running = [...state.jobs.values()].some((job) => job.status === "running");
-  if (!fits) info.classList.add("apart");
-  else if (now) info.classList.remove("apart");
-  if (!fits || running || now) {
-    clearTimeout(together);
-    together = null;
-  } else if (info.classList.contains("apart") && !together) together = setTimeout(() => fitInfo(true), 2000);
+  const wide = (el) => (el.firstElementChild
+    ? el.lastElementChild.getBoundingClientRect().right - el.firstElementChild.getBoundingClientRect().left : 0);
+  const style = getComputedStyle(info);
+  const totals = Math.max(wide($("#queue-totals")), wide($("#queue-widest")));
+  const room = info.getBoundingClientRect().width - wide($("#queue-counts")) - (parseFloat(style.columnGap) || 0) - totals;
+  if (room < 0) info.classList.add("apart");
+  else if (room >= parseFloat(style.fontSize)) info.classList.remove("apart");
 }
 let infoWidth = 0;
 new ResizeObserver(([entry]) => {
   if (entry.contentRect.width === infoWidth) return; // (its height changes with its lines)
   infoWidth = entry.contentRect.width;
-  fitInfo(true);
+  fitInfo();
 }).observe($(".queue-info"));
 
 function renderQueueState() {

@@ -170,6 +170,9 @@
 .queue-info.apart { display: block; }
 .queue-info > div { min-height: 1.5em; }
 #queue-totals { margin-left: auto; flex-shrink: 0; }
+/* The totals as wide as they get, measured and never seen: in a box of no width (what's outside it
+   is laid out, but widens nothing) */
+#queue-widest { position: absolute; width: 0; overflow: hidden; visibility: hidden; white-space: nowrap; }
 
 /* A job: its status icon beside its title; under the icon, the job's way out (Cancel, or Remove once
    it's finished), on the line of its other buttons but apart from them: beside them, a tap meant for
