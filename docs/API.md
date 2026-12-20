@@ -52,7 +52,7 @@ curl -H "Authorization: Bearer $DLUI_TOKEN" -H 'Content-Type: application/json' 
 | Field | Default | What it is |
 |---|---|---|
 | `url` or `urls` | | a link, or a list of up to 500; links on one line with spaces between them are each one, and a link with spaces in it has them as `%20` |
-| `tool` | `auto` | `ytdlp`, `gallerydl`, `megatools`, `curl` or `opendir`; `auto` picks one for each link (for a link to a folder that no site's tool claims, `opendir`: if its page isn't a listing, the tool it would pick next takes the job over, with its options as given, and the job's `tool` says so) |
+| `tool` | `auto` | `ytdlp`, `gallerydl`, `megatools`, `curl` or `opendir`; `auto` picks one for each link (for a link to a folder that no site's tool claims, `opendir`: if its page isn't a listing, the tool it would pick next takes the job over, with its options as given, and the job's `tool` says so; for another link no site claims, `curl`, whose server is asked as the job is added: if it's a web page, `ytdlp` takes it over, or `opendir` for a page at a folder's link) |
 | `options` | | each tool's, by its id: `{"ytdlp": {"quality": "720"}}`; with a `tool` given, its own alone: `{"quality": "720"}` |
 | `proxy` | the default profile | a profile's id, `direct`, `round-robin` (every profile in turn, Direct first) or `round-robin-proxied` (all but Direct) |
 | `cookies` | none | the name of a cookies file in `/config/cookies` |
@@ -154,7 +154,7 @@ What's deleted stays in the trash for 30 days, then it's purged (every hour, dl-
 | `GET /api/state` | everything at once: jobs, the queue, profiles, tools, cookies files, browsers, `auto` as it is and as it is to begin with (`auto_defaults`), and how much is in the trash (`trash`: `{"count", "size"}`) |
 | `GET /api/cookies` | the cookies files in `/config/cookies`, as they are now |
 | `GET /api/tools` | the tools, their versions and their options; `can_list`: its jobs' files can be listed, `one_file`: a job's is the one file it saved, once saved (curl), `folders`: its files are named by their paths from the folder they all share (`photos/1.jpg`: megatools, gallery-dl, opendir), `plugins`: the names of the user's plugins, as they're in `/config` now, and `plugin_notes`: of those that name bugs of the tool they work around (`# dl-ui: until <issue>`), by name, those issues (`issues`: `url`, `number`) and the version installed if it has them all fixed (`fixed_in`: the plugin isn't loaded then; else null). Plugins' issues not looked at yet are, as it's asked; a `tools` event sends the tools again if that changes them |
-| `POST /api/resolve` | `{"urls": [...]}`: the tool `auto` would pick for each |
+| `POST /api/resolve` | `{"urls": [...]}`: the tool `auto` would pick for each; where it picks it on a hunch, `fallback`: the tool that takes the link over if it's a web page |
 
 ## Proxy profiles
 
