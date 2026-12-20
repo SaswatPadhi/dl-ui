@@ -450,7 +450,7 @@ def main() -> None:
 
             page.click("#settings-modal .btn-close")
             page.wait_for_selector("#settings-modal", state="hidden")
-            page.click(f".job[data-id='{ALBUM.id}'] [data-action='files']")
+            page.click(f".job[data-id='{ALBUM.id}'] .job-open")
             page.wait_for_selector("#files-list input")
             page.click("#files-modal [data-view='grid']")
             downloading(page, ALBUM.id, f"{ALBUM_DIR}/IMG_4033", 4_100_000, 6_848_000)
@@ -469,7 +469,7 @@ def main() -> None:
             )
             page = small.new_page()
             sign_in(page, base)
-            page.click(f".job[data-id='{CHANNEL.id}'] [data-action='files']")
+            page.click(f".job[data-id='{CHANNEL.id}'] .job-open")
             page.wait_for_selector("#files-list input")
             size = VIDEOS[5][1] * 537_000  # Cosmos Laundromat, under way
             downloading(page, CHANNEL.id, "v5", size * 43 // 100, size)
