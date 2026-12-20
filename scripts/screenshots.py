@@ -423,7 +423,7 @@ def main() -> None:
             wait_for(lambda: len(progress()) == 2 and min(progress()) > 30)
             # By status: running ones first, then paused, failed, completed
             page.click("#sort-btn")
-            page.click("#sort-menu [data-sort='status'][data-order='desc']")
+            page.click("#sort-menu [data-sort='status']")  # (first: downloading first)
             page.wait_for_selector("#jobs .job:first-child.status-running")
             page.evaluate("document.activeElement.blur()")
             page.evaluate("document.querySelector('#urls').scrollTop = 0")  # from the first link

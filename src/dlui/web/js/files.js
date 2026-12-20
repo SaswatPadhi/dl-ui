@@ -1522,7 +1522,7 @@ function showOrder() {
     btn.disabled = one || listing?.state === "listing" || coming; // (until all are found: see asListed)
     btn.classList.toggle("active", value === drawn);
     btn.setAttribute("aria-pressed", value === drawn);
-    btn.lastElementChild.className = `bi bi-caret-${value.startsWith("-") ? "down" : "up"}-fill`;
+    btn.firstElementChild.className = `bi bi-arrow-${value.startsWith("-") ? "down" : "up"}`; // (no caret: a menu's)
     btn.title = TITLES[value];
   }
 }
