@@ -1246,7 +1246,7 @@ function draw(it) {
   const jobs = mode === "job";
   const box = (cls = "") => (`<input class="form-check-input ${cls}" type="checkbox" id="file-${it.idx}"
     ${chosen.has(it.idx) || now ? "checked" : ""} ${jobs && (it.done || now || it.gone || one) ? "disabled" : ""}>`);
-  const next = !jobs ? "" : job()?.status === "running" && !it.done && !now && !it.gone
+  const next = !jobs ? "" : nowable(job()) && !it.done && !now && !it.gone
     ? '<button type="button" class="btn btn-sm now" data-now title="Download now" aria-label="Download now"><i class="bi bi-lightning-charge-fill"></i></button>'
     : it.done
       ? '<button type="button" class="btn btn-sm now bin" data-bin title="Move to the trash" aria-label="Move to the trash"><i class="bi bi-trash3"></i></button>'
@@ -1556,7 +1556,12 @@ async function save() {
   }
 }
 
-/** A running job gets this file next, then carries on with the others. */
+/** Whether a job's files can be downloaded now: a running one's (next, then the others), a paused
+ * one's (those alone, it paused again after them), and one's waiting for those. */
+const nowable = (j) => j?.status === "running" || j?.status === "paused" || (j?.status === "queued" && j.stats?.grab?.length > 0);
+
+/** A running job gets this file next, then carries on with the others; a paused one, this file
+ * alone (with any others asked for so), then it's paused again. */
 async function downloadNow(idx) {
   try {
     await api(`/jobs/${jobId}/items/${idx}/now`, { method: "POST" });
@@ -2225,7 +2230,8 @@ on("job", ({ job: changed, prev }) => {
   heading(changed); // e.g. titled by its listing
   const [now, before] = [changed.stats || {}, prev?.stats || {}];
   if (JSON.stringify(changed.listing) !== JSON.stringify(prev?.listing)) {
-    if (changed.listing?.state === prev?.listing?.state) reload(); // (sizes found, files downloaded)
+    // (sizes found, files downloaded: soon; at once as a run ends, or starts)
+    if (changed.listing?.state === prev?.listing?.state && changed.status === prev?.status) reload();
     else load();
   }
   else if (changed.status !== prev?.status
