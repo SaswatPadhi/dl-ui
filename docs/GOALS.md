@@ -1,497 +1,133 @@
 # dl-ui goals
 
-A living checklist: items are ticked off as they land on `main`. Ideas of any size are welcome under **Ideas**. The design is described in [PLAN.md](PLAN.md).
+What dl-ui is for, the rules it keeps, and the decisions behind it, a line each. How it works is in [PLAN.md](PLAN.md), the API in [API.md](API.md); the story behind each decision is in git's history.
 
-## Principles
+## What it's for
+
+Downloading from the web to a home server, from a phone as easily as from a desktop, without leaking who's asking.
+
+- Paste links: dl-ui picks the tool (yt-dlp, gallery-dl, megatools, curl, open-dir) and a proxy profile, and a live queue follows.
+- Choose a playlist's, gallery's or folder's files, before or while they download; pause anything; get a channel's new files as they come.
+- Look through the downloads, play them, delete and restore them, in the same window as a download's files.
+- Nothing leaks: every connection a download makes goes through its profile, as the kernel keeps it.
+
+## Rules
 
 - **Simple to run.** One container, two volumes, sensible defaults.
-- **Few taps.** Essentials are visible with defaults; only exceptions take a tap. No pagination.
-- **Modular.** A downloader is one Python class, and every proxy profile works with every downloader.
-- **Secure by default.** Sign-in is required unless explicitly turned off, and the app runs unprivileged.
+- **Few taps.** Essentials visible with their defaults, exceptions a tap away, no pagination.
+- **Precise and concise.** Each control says what it does, in as few words as it takes.
+- **Secure by default.** Sign-in required, unprivileged, every tool jailed.
+- **Modular.** A tool is one Python class; every profile works with every tool.
+- **dl-ui itself connects nowhere.** What goes on the network goes through a jailed process (a tool, curl, the relay FFmpeg reads from), through the job's profile.
+- **No wasted work.** Nothing fetched twice, or unasked. A picture or clip begun is finished, unless its file is deleted, its job's route changes or it's stopped.
+- **The disk is the truth.** Nothing is locked: a file deleted anywhere is deleted for its download.
+- **Nothing deleted unasked.** Deleting moves to the trash (30 days); a removed download's partial files are held (30 days).
+- **Groups, when they come:** no drag-and-drop, never "ungroup", no group of one.
+- **Plugins stay outside.** The tools' plugins live in `/config`, not the repo, unless one is big.
+- **One branch.** Commits go to `main`, split by what they do; the owner tags releases.
 
-## Milestones
+## Releases
 
-### M0 · Scaffold
-- [x] uv project, `src/dlui` package and `dlui` entry point
-- [x] ruff and pytest
-- [x] GitHub Actions CI
+| | |
+|---|---|
+| 1.0 | The queue, proxy profiles, the page, Docker, sign-in, retries, choosing files |
+| 1.1 | Pause All holds downloads; free space; a form and cards sized for a phone |
+| 1.2 | Pictures from sites' previews; finished jobs' files; browsers to present as; round robin; speed limits |
+| 1.3 | Steadier downloads: ones that can't resume say so; limits kept by the tools |
+| 1.4 | Progress over every run; pictures ahead of time; videos' clips |
+| 1.5 | A stage at a time; the file picker on a phone; new files on the same link |
+| 1.6 | The server log and running tasks; gentler lookups; files shown as they're found |
+| 1.7 | New files by choice, each job its own interval |
+| 2.0 | Playing what's downloaded |
+| 2.1 | Rough edges |
+| 2.2 | MEGA |
+| 2.5 | The killswitch: the tools' jail |
+| 2.6 | The download folder; the viewer shows PDFs, pages and text |
+| 2.7 | The tools your way: Auto's preference, the user's plugins |
+| 2.8 | The queue your way: hidden jobs; a title opens its files |
+| 2.9 | The trash |
+| 3.0 | Files that fail on their own; MEGA's previews; Settings' Previews |
+| 3.1 | Big galleries |
+| 3.2 | A security review and a functional one, fixed |
+| 3.3 | Open directories; downloads added again; plugins that bow out |
+| 3.4 | The download folder and the file picker, one window; downloads follow the disk |
 
-### M1 · Backend and proxy profiles
-- [x] SQLite store with migrations
-- [x] Downloader plugin interface, option specs and registry
-- [x] yt-dlp, gallery-dl and curl plugins
-- [x] Automatic tool selection with the tools' own (offline) URL matchers
-- [x] Proxy profiles:
-  - [x] Direct plus saved SOCKS5h/HTTP(S) profiles, with a default (SOCKS5 turned down since 2026-12-14: it resolved names locally)
-  - [x] Mapped to each tool's own proxy option
-  - [x] Proxy environment variables removed from child processes
-- [x] Profile **Test**: exit IP and latency
-- [x] Runner: subprocesses, live progress parsing, logs and cancellation
-- [x] Worker pool: pause and resume, restart recovery, disk-space guard
-- [x] REST API and Server-Sent Events
-- [x] Integration tests: every tool through a local SOCKS5 proxy (remote DNS, credentials)
+## Next
 
-### M2 · Web UI
-- [x] Single page: form and queue side by side on desktop, stacked on a phone
-- [x] Detected tools shown as you paste; their essential options inline with defaults; advanced options behind one tap
-- [x] Last choices remembered (tool, proxy, options)
-- [x] Live queue: progress, cancel, retry with another tool or proxy, remove, clear done
-- [x] Log viewer
-- [x] Settings: proxy profiles (add, edit, delete, default, test) and tool versions
-- [x] Light, dark and automatic theme
+- **3.5:** download groups and duplicate review.
+- **Ideas** (nothing promised): per-site proxy rules; a profile's health, and a queue held while it's down; fallback profiles; presets (*Music: m4a, Direct*); subscriptions; a share target, an iOS Shortcut, a bookmarklet; notifications (ntfy, Apprise, a webhook); more tools as plugins (aria2c, spotdl, gdown, wget); cookie files uploaded in Settings.
 
-### M3 · Docker
-- [x] Image on [padhihomelab/alpine-base](https://github.com/padhi-homelab/docker_alpine-base) with Python 3.14, Deno, FFmpeg and curl
-- [x] Runs as `DOCKER_UID`/`DOCKER_GID` via the base image; `UMASK` support
-- [x] Compose and reverse-proxy examples in the README
-- [x] GHCR publishing for amd64 and arm64
-- [x] Daily rebuild when yt-dlp or gallery-dl release
-- [x] Container smoke test in CI (sign-in, subpath, a real download, file ownership)
+## Decisions
 
-### M4 · Sign-in and reverse proxies
-- [x] Sign-in page with server-side sessions (HttpOnly, SameSite cookies); sign-out
-- [x] API tokens for scripts: created and revoked in Settings, stored hashed
-- [x] Sign-in throttling
-- [x] Serving under a subpath (`DLUI_BASE_PATH`), whether the proxy keeps or strips the prefix
-- [x] Trusted `X-Forwarded-*` headers from reverse proxies
-- [x] README screenshots, generated by `scripts/screenshots.py`
+**Running it**
+- **Stack.** Python and FastAPI, a SQLite queue, one subprocess per run, Server-Sent Events, Bootstrap 5.3 and plain ES modules with no build step.
+- **Image.** `padhihomelab/alpine-base` (tini, su-exec, `DOCKER_UID`/`DOCKER_GID`), amd64 and arm64, on GHCR and Docker Hub.
+- **Releases.** `main` publishes `testing`; a tag `vX.Y` publishes `X.Y` and `latest`, and a GitHub release with the tag's message; rebuilt daily as yt-dlp or gallery-dl change.
+- **Volumes are the user's.** `/downloads` is mounted, never made: dl-ui warns about a volume Docker made instead.
+- **Fully local pages.** Everything the page loads is vendored (Swagger UI too), under `default-src 'self'`; nothing calls home.
+- **One dl-ui per `/config`.** A lock; a second refuses to start.
 
-### M5 · Retries, colors and polish
-- [x] Automatic retries after 1, 5 and 30 minutes; permanent errors (HTTP 404/410, removed or private videos, unsupported URLs…) fail at once
-- [x] Proxy profiles with a color and an icon; tools as black-on-pastel badges
-- [x] Profile **Test** reports the exit IP, place and network (GeoJS), whatever the test URL
-- [x] Project icon: favicon, navbar, sign-in page, iOS touch icon, README
-- [x] Traefik example; README screenshot cropped to its content
-- [x] Trim and dedup pass over the code
+**The queue**
+- **Retries.** After 1, 5 and 30 minutes, unless the error is permanent; 403 is temporary (rate limits); an interrupted run isn't a try.
+- **Pause All** holds running downloads too; they carry on where they were.
+- **Queue order.** Jobs stay where they are, new ones on top; only Sort moves them.
+- **Downloads at once.** A setting, overall and per profile, changed while dl-ui runs.
+- **One job per link and tool.** Links are the same by the ids yt-dlp's extractors find in them, else by host, path and query without trackers.
+- **A new choice restarts the tool**, partial files resuming, rather than a run per file.
+- **Stages.** A job's files, then their sizes, then pictures, then clips; a running job's first.
+- **Lookups as gentle as a browser.** Sizes asked one at a time, two a second, over one connection; each profile has its own limits.
+- **Files as they're found.** A listing's files are shown as it goes.
+- **New files by choice.** Each job lists its link again at its own interval (never, by default), set in its file picker.
+- **Gone files** (404, 410, removed, a placeholder) fail on their own and aren't tried again; Retry tries them.
+- **Failed files** don't fail their download: they're tried again after the rest; one too slow (under 10 KB/s for a minute) waits its turn.
+- **Speed limits kept by the tools**, each download's; moving the overall one moves theirs in proportion.
+- **A completed job's files come from disk**, its tool's record of them: nothing fetched.
+- **Titles, not links.** A job is named for its playlist, gallery, folder or file; its site for its domain.
+- **The links' own options** (a file name, a range, a Referer) start over after queueing.
+- **Clear done** removes completed and cancelled jobs; failed ones stay.
 
-### M6 · Paused jobs and choosing files
-- [x] **Add paused**, next to Queue; pause and resume any job (a running one keeps its partial files)
-- [x] Paused jobs list their files in the background: names, sizes, durations and dates where known
-- [x] Choose files in a dialog; all are chosen at first; downloaded ones can't be deselected
-- [x] Resuming downloads only the chosen files (yt-dlp: a cut-down playlist; gallery-dl: a filter)
-- [x] Channels: their tabs are expanded into videos
-- [x] gallery-dl files identified by where they are saved: same-named files of different posts are told apart
-- [x] Sizes looked up after listing (yt-dlp: each video in the chosen quality; gallery-dl: HEAD requests)
-- [x] Grid view with pictures, fetched through the job's proxy and kept small
-- [x] Finished jobs re-open, paused, to download more of their files; gallery-dl marks files already on disk
-- [x] Sort files by name, size, date or length
-- [x] Choose files of queued and running jobs; a running job's picker follows it live
-- [x] Download a file now, then the rest in their original order
+**The tools**
+- **Auto.** Direct file links go to curl, MEGA's to megatools; sites both yt-dlp and gallery-dl know, to the one Settings prefers (gallery-dl), the other on the sites it lists; then whichever knows the site; a folder's link to open-dir on a hunch, yt-dlp if it isn't a listing.
+- **Best is the biggest.** yt-dlp merges the best video and audio up to the size chosen, whatever their codecs.
+- **gallery-dl's files are their paths**, without the extension, in listings, filters and records alike.
+- **curl: one file a job**, its name claimed as it starts (`name (1)` if taken), resumed where the server allows; a link's file saved before completes at once.
+- **MEGA with megatools**, built from its signed source with dl-ui's patches (the job's browser, MEGA's quota); keys, pictures and clips through MEGA's API, in Python.
+- **Open directories** with curl and a crawler of dl-ui's own, not wget2: 20 folders deep, 100,000 files, 5,000 folders.
+- **Plugins from `/config`**, run in their tools' jails, never in dl-ui; one whose upstream bug is fixed isn't loaded.
 
-### M7 · Hardening
-- [x] Failure testing: networks that fail, stall or break off; tools that are missing, crash or hang; restarts and crashes; full, missing or unwritable storage; names too long for the file system
-- [x] One job per link and tool at a time, and one dl-ui per `/config`
-- [x] The storage guard resumes the queue by itself; **Retry now** for jobs waiting to be retried
-- [ ] Per-tool concurrency limits
-- [ ] Log retention (today, logs are deleted with their job, and orphans at startup)
-- [x] Pass proxy credentials through per-job config files instead of command-line arguments (M29)
-- [ ] Remove a job together with its files (with confirmation)
+**Proxies and security**
+- **Sign-in by default.** Session cookies for the page, hashed Bearer tokens for scripts; `DLUI_AUTH=none` only behind a proxy that signs in; a new password signs everyone out.
+- **No leaks between profiles.** Each profile has its own caches and cookies; never Direct by mistake (the default, or one in use, can't be deleted).
+- **A killswitch the kernel keeps.** Every process dl-ui starts is jailed (Landlock, seccomp), its connections made by dl-ui to its proxy alone; Linux 6.0 or later.
+- **Direct reaches the Internet alone**: not dl-ui, the LAN or a cloud's metadata, but a link's own local host.
+- **socks5h, never socks5**, so no name is looked up around the proxy.
+- **Never through the tools' links.** dl-ui opens what the tools could swap beneath a folder (`openat2`), never through a link.
+- **Pages rebuilt.** A downloaded page or SVG is never served as one; the viewer rebuilds it with nothing that fetches or runs.
+- **Forwarded headers** are trusted from this machine alone by default; sign-ins are throttled per client and overall.
+- **Colors.** Profiles white on vivid colors (Direct red), tools black on pastel: the route matters more.
 
-### M8 · Polish (1.1)
-- [x] **Pause All** holds running downloads, which carry on where they left off once the queue resumes
-- [x] Free space in `/downloads` and the overall speed above the queue
-- [x] An add form without labels on lines of their own, and job cards that read well on a phone
-- [x] Proxy tests show where the exit is, and stay still while they run
+**Files**
+- **One `/downloads` tree.** gallery-dl's layout; yt-dlp's `<site>/<uploader>/<title> [<id>]`; curl's and open-dir's under the host; MEGA's under `mega/`.
+- **Pictures and clips with the downloads** (`.dl-ui/<job>`), not in `/config`.
+- **A picture that's the file is its download**: fetched only for a chosen file, and kept as it.
+- **The trash.** Delete moves to `.trash` for 30 days; Restore puts it back; Purge is for good.
+- **Partial files held.** A removed download's, for 30 days, hidden beside themselves: the same link carries on from them.
+- **Downloads follow the disk.** Watched (inotify, and a sweep for shares): a file deleted anywhere is deleted for its download; put back, it's downloaded again. Nothing is locked.
+- **Unfinished files hidden.** What the tools are still writing isn't listed or counted, told by name and by what's beside it, so a finished file is never taken for one.
+- **Saved** is when a file came (its change time); deleting and restoring it count.
 
-### M9 · More control (1.2)
-- [x] Grid pictures from the sites' own previews (videos too), shown whole
-- [x] A finished job's files can be seen without re-opening it
-- [x] Browsers to present downloads as (or one at random); round robin over proxy profiles
-- [x] Speed limits: overall (a slider at the top) and per download, moving together
-- [x] Downloads at once, overall and per proxy profile, set in the UI
-- [x] Files a site no longer has: shown as unavailable, not tried again, not failing the rest
-- [x] The file picker shows how far the current file is
-- [x] The navbar holds the speed limit and downloads at once; theme and signing out live in Settings
-- [x] No leaks between profiles, tested end to end: every request through its own profile (FFmpeg's too), caches and cookies kept per profile, never Direct by mistake
-- [x] Pages load nothing from other sites: Swagger UI vendored for the API docs, and a Content-Security-Policy that says so
-- [x] Icons and dropdown arrows level with the text beside them, everywhere
-- [x] The file picker can hide downloaded and unavailable files, remembered for every job
-- [x] A queue that stays put: new jobs on top, **Sort** to order it; a header that never moves; a links box that scrolls
-- [x] A plainer file picker: sort buttons, **Save** with the chosen count, *Show:* with counts, and a title that copies the link
+**Previews**
+- **Through a relay.** FFmpeg reads a video from a relay of dl-ui's on 127.0.0.1, which fetches parts through the job's profile.
+- **Pictures from what the tools tell of**: no site's URLs built in. Kept at 720 px, clips at 480 lines.
+- **One limit for each download**: pictures and clips at once, and a random sleep before each request, prefetched or browsed.
+- **MEGA's quota.** Clips and frames of MEGA's files not downloaded only with Clips' *MEGA too* (on); ahead of time only with Prefetch's too (off).
+- **A frame for a video without a picture**, grabbed through the relay.
 
-### M10 · Steadier downloads (1.3)
-- [x] curl downloads that can't resume say so (⚠ under the status icon), and pausing starts them over rather than fail; a file the server names keeps what it had as `<name>.partial.<time>`
-- [x] Speed limits kept by the tools, for each download: no relay, which made downloads crawl to start or fail
-- [x] What a starting yt-dlp download does (extracting, solving YouTube's challenge) shown on its card
-- [x] Nothing calls home: Deno's update check off, as Swagger UI's validator already was
-- [x] "on" before the proxy picker (and on a phone, "on" and "with" beside the pickers); free space beside the counts on tablets; a smaller links box without a paste button; one filled triangle per sort button; eyes that show or hide completed and unavailable files; a log whose runs fold away, with the tool, proxy and link in color
-
-### M11 · Progress over every run (1.4)
-- [x] A job's card shows how far it is with all of its chosen files, over all of its runs (*3 / 8 files*, their bytes, an ETA), from the moment it starts: no "starting…" while gallery-dl downloads a file, and no old 100% when a job re-opens for more files
-- [x] A finished job says how many of its chosen files it has and how much they take, over all of its runs (*8 / 8 files · 1.9 GB*); downloaded files count as big as they are on disk
-- [x] A smooth bar: cards change in place instead of being rebuilt twice a second; yt-dlp's goes on from a video to its audio; a resumed curl download counts what its file had
-- [x] gallery-dl's speed, from how fast its files grow
-- [x] ⚡ right after a new choice: the file comes first, not last
-
-### M12 · Pictures ahead, and previews (1.4)
-- [x] The files shown first in every order get their pictures as soon as they're listed; the rest load ahead of the scrolling, each fetched once
-- [x] Resting the mouse on a video plays short clips from across it, one after another; the first files' first clips are cut as they're listed
-- [x] Previews keep to the job's profile: FFmpeg only reads from a local relay that fetches through it
-- [x] Pictures and clips kept with the downloads, in a hidden `.dl-ui` folder (those kept in `/config` move there), and deleted with their job
-- [x] Pictures waiting their turn stop with their job, and follow a profile that moves; clips that can't be cut never hold up the size lookup
-
-### M13 · Quieter cards (1.4)
-- [x] No "waiting" on a card: its icon says so, as a paused job's does
-- [x] A listing that failed grays out the files button, which says why (hovered, or tapped on a phone), instead of a warning on the card
-- [x] The file picker shows how far a file is with a ring where ⚡ would be, so that its name stays in line with the others
-- [x] The log shows a command's speed limit in color, as its tool, proxy and link
-
-### M14 · A stage at a time (1.5)
-- [x] A job's files, then their sizes (as in 1.2: each job's right after its files), then pictures, then previews, each shown as it comes; pictures and previews ahead of time wait while any job's files or sizes are being found
-- [x] A job in line for its listing says so; a run dl-ui stopped says *stopped* in the log, not exit code -15
-- [x] What the file picker asks for (pictures as you scroll, previews you hover) comes first, never behind what's fetched ahead of time; three pictures at a time, so the page always has connections to spare
-- [x] The server log (`docker compose logs`) says what each job is doing: listing its files, finding their sizes, fetching pictures and previews ahead of time
-- [x] The log shows a command's user agent in color too
-
-### M15 · The file picker on a phone (1.5)
-- [x] Swiping sideways across a video plays its previews, as hovering does with a mouse; a swipe doesn't choose the file
-- [x] Pictures one to six per row, chosen in a menu beside the grid's button (one button for the grid, not one per size); wide tiles have bigger words, and dates
-- [x] Select all and none as icons, leaving the name filter more room
-- [x] The back button (Android's, or its gesture) closes an open dialog, as its ✕ does, rather than leave dl-ui
-- [x] A clip that couldn't be cut just now (its site didn't answer) is asked for again, less often each time and after the clips asked for before it, while those there loop; before, the first one looped as if it were the only one
-- [x] Pictures kept at 720 px and clips at 480 lines, so that big pictures are sharp: from the previews the tools tell of (the smallest of 720 px or more, else the biggest), with no site's sizes built in; those kept smaller are fetched again
-- [x] A dot over a video's picture for each clip that's there, spinning while one is on its way (no spinner in the corner); a tapped dot plays that clip alone, over and over
-- [x] Eyes for **Selected** and **Unselected** files, beside Completed and Unavailable; **Save** says how big the chosen files are (*Save 4.2 GB*), as the count is beside its eye
-- [x] The ▾ close beside the grid's icon, in the same box; the menu just numbers, with no heading
-- [x] The queue's counts and free space on one line wherever they fit, phones too; on two only where they don't, without jumping between downloads
-- [x] A running job's files and sizes are found before a paused job's, and its sizes go on being looked up as it runs
-- [x] A downloaded video's previews are cut from the file itself, with nothing fetched
-
-### M16 · New files on the same link (1.5)
-- [x] Listed jobs' files listed again every few hours (`DLUI_REFRESH_HOURS`), after everything else; a button in the file picker does it at once
-- [x] New files at the end of the listing, marked new, their sizes looked up; chosen as the job has them, and a finished job's card says how many (*3 new*)
-- [x] Sizes looked up a part of the files at a time, two parts of a job at once and four in all, other jobs' between a big job's; gallery-dl's sixteen HEAD requests at once; four listings at a time; a channel's tabs listed at the same time
-- [x] What the file picker waits for (a listing, sizes) goes first
-- [x] Grid pictures and clips whole, scaled to fit on gray bars, never cut off; five clips a video; ↻ made as ✕ is
-- [x] Listing again is done once the new files are shown (their sizes come after), and looks up only the new files' sizes, not all of them again; it doesn't wait for a lookup under way, which goes on after it
-- [x] The button that lists files again is two arrows chasing round, unlike retry's one, made as ✕ is; it and ✕ keep their size and place beside a long title (they were squeezed and moved), and only the arrows turn
-- [x] A dot for each clip cut so far over a video's picture, before any swipe too; tapped, it plays that clip over and over at once
-- [x] Each run in the log says when it started and ended (and how long it took) and its exit code; a listing's and a lookup's lines are written whole as they end, so that runs going at once don't mix
-- [x] The free space (*… free*) and overall speed in the queue's header after icons rather than words
-- [x] A video hovered or swiped across has all of its clips fetched at once, before anything else: the server cuts its clips first (four at a time), and the pictures and the clips fetched ahead of time wait until they're in
-- [x] The README's grid shows a gallery's videos too, with their clips' dots
-- [x] The button that lists files again first in the file picker's header
-- [x] Bootstrap's spinners for everything busy (listing files again, a clip being cut, a proxy test, a file whose progress isn't known), as big as what they stand in for; and each clip's dot in a place of its own, so that dots don't move as others come and go
-
-### M17 · Previews that say why (1.6)
-- [x] A clip whose video's server turns it down says in the server log what that server answered (*the video's server answered 429 Too Many Requests*), not what FFmpeg made of dl-ui's relay (*Server returned 5XX*)
-- [x] A part turned down as FFmpeg seeks gets the clip tried again, as other failures do, rather than taken for one from past the video's end (which the file picker took for one past the last)
-- [x] A video's size is asked for once, not for each of its clips, reading the answer's headers alone: a server that sends all of a video when asked for a part isn't downloaded each time (for up to 30 s)
-
-### M18 · Links to copy (1.6)
-- [x] A job's title in the queue copies its link, its icon after it, as the file picker's title does
-
-### M19 · The server log and running tasks (1.6)
-- [x] Settings opens two windows of its own, the server log and running tasks; its proxy tips are in the README alone (folded), and adding a profile is folded until it's opened (or a profile is edited)
-- [x] The server log: what dl-ui logs, live (the last 5,000 lines, kept in memory; never a request's line), from a level up, as many lines as asked for, filtered; warnings and errors stand out, and are counted. A picture or clip that couldn't be had is a warning, naming its file
-- [x] The server log shows the newest lines first; scrolled down, the line being read stays put, and a button in its title bar counts the new ones
-- [x] Running tasks: jobs' background work as a tree, by profile, job, kind (file list, file sizes, thumbnails, previews, title) and task, each with how long it has run or how many more wait; any of it stops at any level, and what's stopped is done again when it's needed
-- [x] Downloads among the running tasks, under way or in line: stopped, alone or with all that goes through their profile, they pause (those in line first, so that none starts as the others stop), with nothing a pause sets off going through the profile
-
-### M20 · Gentler lookups (1.6)
-- [x] A gallery's sizes are looked up a file at a time, at most two a second per part (four for a job), over a connection kept alive, not sixteen at once
-- [x] Files whose server didn't answer (refused, dropped, timed out) or said it's busy (408, 429, 5xx) go back in line and are asked about again 30 s later at the earliest, three times in all; a server that stops answering stops the run, and pauses the job's lookup (30 s, doubling up to 5 min) without holding a turn; the server log says so, and warns of files left without sizes
-- [x] ExHentai's images get their own sizes, not the gallery's total
-
-### M21 · Files with no thumbnail or preview (1.6)
-- [x] Eyes for **No Thumbnail** and **No Preview** files: files with no picture yet (none known, given up on, or not fetched yet: fewer as pictures come, and hidden ones show up as theirs do), and files with no clips (not videos, or videos found to have none); files are listed with whether their picture is there already, and those dl-ui found none of without them, so that they're counted from the start
-- [x] A downloaded file's picture made from the file itself (the picture, or a frame of a video), with nothing fetched, unless one was fetched before; a downloaded video's clips already were
-- [x] The eyes in a menu, opened from a button beside **Save** that says what's shown (*All 120 files*, *25 of 120 shown*): in pairs, each with how many files are of its kind; the footer is one row on every screen
-
-### M22 · Files as they're found (1.6)
-- [x] While a job's files are being listed, how many are found so far: on its card, in the file picker, and on its task
-- [x] gallery-dl's files come into the file picker as they're found, to choose from and save at once; nothing drawn moves as more come, and files found after a choice that leaves some out come unchosen
-- [x] Their sizes are looked up as they're found, those found close together in a part; the card says how big the chosen files are so far (*1.2 GB+ and counting*) rather than *finding sizes…*
-- [x] A video's clip dots stay in their row, whatever the order its clips come in
-
-### M23 · Rough edges (1.6)
-- [x] curl saves only inside its host's folder, whatever a link's name says (`..%2F`), and a name taken already gets `(1)`, `(2)`…: a job claims its file as it first starts and keeps it, so that two links of the same name never write (or resume into) one file; one that fails for good with none of its file gives the name up. An error page while curl tries again is never shown as the file
-- [x] The same link written another way (`youtu.be/ID`, `?si=` share links, `m.` sites) is the same link, in a batch and in the queue; what's left out is said, not dropped quietly
-- [x] Links are found in what's pasted: several on a line, or amid words; lines without one stay in the box. The form shows which links go to which tool
-- [x] The links' own choices (a tool, a file name, a range) aren't kept for the next links; **More** says how many advanced options are changed; the cookies and browser pickers keep what was picked when the page reconnects
-- [x] A tap on the phone's speed slider doesn't change it (it's slid), keys are saved once they stop, and the page says how many running downloads start over for a new limit
-- [x] Unsaved choices in the file picker ask before they're lost (✕, Esc, a tap beside it, back); saving none asks first; **Save 37 files · 4.2 GB**; a finished job's new choice is **Download 3 more**, at once
-- [x] A file deleted from disk since it was downloaded can be chosen again; files are marked downloaded only when they're on disk
-- [x] A changed password signs everyone out; Settings lists signed-in browsers to sign out
-- [x] Low disk space holds downloads under way too, not only new ones
-- [x] Videos whose server can't send a part have no clips, for good, rather than being tried at each hover
-- [x] Waiting jobs say where they are in line; any can start next (**Retry now** too, rather than going to the back)
-- [x] Restarts and crashes aren't failed tries; podcast feeds (`.xml`) go to yt-dlp; subtitles take a site's automatic ones where there are no others; yt-dlp's speed limit takes `5m`
-- [x] Stopping (`docker stop`) with pages open is quick and quiet: their live updates end as stopping begins; requests that only read and went well stay out of the access log
-- [x] An unmounted `/downloads` isn't made in the container: the queue waits for it, saying so; one Docker made as an anonymous volume (as `/config`) is warned about, in a banner and the server log
-- [x] Behind nginx's `$host` (no port), a refused request says which host it saw, and `X-Forwarded-Port` is taken; the README uses `$http_host`
-- [x] Lists of files, logs and scripts go compressed; the file picker fetches its files at most every 4 s as sizes come
-- [x] Finished jobs with nothing new are listed again less often (each time half as often, down to once a week)
-- [x] A double tap doesn't land on the button that took the first tap's place; **Clear done** asks first; toasts stay off dialogs' buttons; a job's log keeps selected text, lists where its files went and shows its id, which the server log follows with the job's title
-- [x] A banner when dl-ui can't be reached (and a clear error rather than *Failed to fetch*); a web app manifest, for a home screen icon
-- [x] Hundreds of links added to a long queue show at once (the queue is drawn once a frame, not once a job), and downloads' bars slide without laying out every card again; a file picker of thousands of files lays out only those in view, and finds downloaded ones by listing their folders (where many are in one)
-- [x] A job's log says when it shows only its last 2,000 lines, with the whole of it to download
-- [x] Two curl downloads that their server names alike each know their own file; a link whose file's name has spaces (as a listing shows it) keeps them
-- [x] Places in line count profiles held to fewer downloads at once (*next for Home SSH*); files moved away by a tool's own post-processing (`--exec`) stay downloaded; a double tap's second is ignored, never a first tap
-- [x] Questions in a dialog of the page's own, not the browser's; a profile being added keeps its color and icon as Settings closes; the server log's filter finds a job by its title; sign-ins beyond the first four are folded; on a phone, a long title's copy icon follows its last word; the keyboard's place stays as a list is redrawn
-- [x] Jobs are shown by their titles only (*No title yet* until one is known); links are for logs
-- [x] Best is the biggest video there is, merged with the best audio, its format (mp4, webm) chosen only between streams of a size
-- [x] Smaller things: cancelled jobs counted; the server log's clock as the device's; the sign-in card doesn't jump; the Size button there while sizes come; clips not cut yet as rings; no *0 B/s*; downloads at once up to 32; status icons named for screen readers; one card removed, not all redrawn; the tasks count live; gallery-dl's dates as UTC; one User-Agent field labeled as such; new cookie files without a reload; the token example wrapped; proxy tests kept as the list is redrawn, a pulse icon rather than ↻
-
-### M24 · New files by choice (1.7)
-- [x] A job looks for new files (its files listed again) as often as chosen for it, with the clock's menu in its file picker's header: never (at first, for every job, those there were too), every 6 or 12 hours, every day or every week, whether it finds anything or not; `DLUI_REFRESH_HOURS` is gone
-- [x] The file picker's header has a tag line (with which tool, from which site, on which profile), and its clock's menu says when the files were last listed
-- [x] Removing jobs (a card's **Remove**, **Clear done**) asks first only if some of them look for new files; the files stay either way
-- [x] No arrow to open a job's link, on its card or in the file picker: the title copies it
-
-### M25 · Rough edges (1.7)
-- [x] A card's **Cancel**, or **Remove** once it's finished, is under its status icon, apart from its other buttons: beside them, a tap meant for the files button stopped downloads. A double tap on Cancel, or its key pressed twice, doesn't remove the job
-- [x] The file picker's arrows and clock show their focus ring for keys alone, not where they're tapped
-- [x] Jobs added one by one within a second start in the order they came, as their cards say
-
-### M26 · Playing what's downloaded (2.0)
-- [x] A curl download, once saved, has a file picker with its one file; its order, filter, eyes, choice, refresh and clock are off
-- [x] Downloaded files are served to play as they are (pictures, videos and music), in parts (seeking), from the download folder only, sandboxed
-- [x] A downloaded file, tapped in the file picker (or Enter), plays over it as the browser does it: a video or music in its own player, a picture as big as fits; the others downloaded, as shown, come with ←/→, a swipe or the arrows at its sides; ✕, Esc and back close it
-
-### M27 · Rough edges (2.1)
-- [x] The player keeps a video's controls on screen, on a phone held sideways too
-- [x] **Retry** is on failed and cancelled jobs, and on completed ones only if their site lacked some files (to try them again)
-- [x] A card's stats are the same parts, in the same order and words, whatever its state: what it's doing or waiting for, its files (*184 / 615 files*; *13+ files* while there may be more than are known), how far, how big (*300 MB / 1.2 GB*; *+* while there's more than is known), speed and ETA
-- [x] A completed job's files are listed from disk, at once, with nothing fetched: as big as they are, and those its site didn't have
-- [x] yt-dlp and gallery-dl downloads warn that they can't resume (⚠) once a file of theirs had to start over
-- [x] On a phone, a title cut short has its copy icon past its ellipsis
-- [x] Settings: "Sign out everywhere else" beside the sign-ins' title and the line under it
-- [x] Settings: a profile's tools on its first line, beside its badge, on a phone too
-- [x] The queue's counts in their status icons' colors: running blue, paused yellow, done green, failed red
-- [x] Sites named by their domains rather than yt-dlp's extractors (*Rumble*, not *Rumblechannel*); jobs added before named again
-- [x] A yt-dlp playlist's job keeps its own title (its channel's, if it has none), never the video it's on's; its card no longer names that video (*2 / 10 files*)
-- [x] Videos listed by their links alone named by their links' ends till their titles are found, with their sizes or from their files; never by whole links
-- [x] The file picker's header on one line, a long title cut short beside its buttons
-
-### M28 · MEGA (2.2)
-- [x] megatools, built in the image from its source, checked against its hash and its author's signature; MEGA's file and folder links (all the forms it takes) go to it, named *MEGA* (*Mega* in 2.x and 3.0)
-- [x] A folder's files listed at once, with their sizes (about, as MEGA's apps show them), chosen and downloaded into its folders; two of the same name kept apart, each on its own item
-- [x] A stopped file carries on; files there already aren't downloaded again; files a folder no longer has, or that MEGA took down, are unavailable; a link that's gone fails at once
-- [x] MEGA's transfer quota on the card while megatools waits to try again
-- [x] Through the job's profile whatever megatools' config file says, never asking for a password; tested with the real megatools against a stand-in for MEGA, which encrypts as MEGA does
-
-### M29 · The killswitch (2.5)
-- [x] The tools get only what they need of dl-ui's environment (not its password), and dl-ui's memory is its own (not dumpable)
-- [x] `socks5://` profiles turned down (the tools looked up names around the proxy); saved ones become `socks5h://`
-- [x] Every process dl-ui starts runs in a jail the kernel keeps: connections to its job's proxy alone, made by dl-ui's broker (nothing a tool does with the address after can change where it goes), no UDP, raw or other sockets, no DNS of its own; only its own files; no reaching dl-ui. A download that goes around its proxy fails for good, saying so
-- [x] dl-ui starts only where the jail works (Linux 6.0+, Landlock on), with no switch; tested against every system call, and by processes trying to get out
-- [x] Proxy credentials off the tools' command lines, which every process in the container can read: in config files in memory alone, which no other jail can read
-- [x] Pictures decoded, and FFmpeg run, in the jail: nothing from the web decoded in dl-ui
-- [x] Direct's chip red, a color no profile can have: no proxy, your own address
-- [x] The proxy picker a menu of the profiles' chips, as they're shown everywhere else, not a list of names
-- [x] The whole suite run in the image too, as it's published (CI, before publishing it), and on arm64
-- [x] The README for everyone: what dl-ui is, its highlights, its security and privacy, setting it up; the details in the plan
-
-### M30 · Downloads at hand (2.6)
-- [x] A picture that's the file itself (gallery-dl's, where it knows no smaller one) is its download: kept where the file goes, never fetched again; a chosen file's alone (an unchosen one shows none until it's chosen), at the speed limit, never under Pause All nor ahead of time
-- [x] The viewer shows PDFs (in the browser's own viewer, where it has one that shows them in a page), pages (their scripts off) and text too; other files say they can't be shown; ↗ opens a file it shows in a tab of its own
-- [x] The download folder, looked through from a button beside Settings: its folders, then its files, the way back up, a filter and an order; a file tapped is shown in the viewer, with the folder's others; nothing hidden (dl-ui's own folder) or out of it is listed or served
-- [x] The speed limit and downloads at once on one line at the top of Settings, each label at its control's left; any speed typed beside the slider; dl-ui's name in the navbar on a phone too
-- [x] The server log and running tasks in the navbar, out of Settings, as icons (the tasks' count on its corner), beside the download folder and Settings
-
-### M31 · The tools your way (2.7)
-- [x] The user's plugins: yt-dlp's from `/config/yt-dlp/plugins`, gallery-dl's from `/config/gallery-dl/plugins`, each in its tool's jail; gallery-dl's yt-dlp (the videos it hands it) loads yt-dlp's too
-- [x] gallery-dl's yt-dlp presents itself as the job's browser, as gallery-dl does (it had yt-dlp's own)
-- [x] Links a tool puts where it writes (the downloads, `.dl-ui`, its job's folder, its profile's cache) never lead dl-ui anywhere: nothing written, read, deleted, served or jailed through one; sizes taken only of files in the downloads
-- [x] A picture that's the file itself (its download), under way, stops with Pause All and as its file is no longer chosen
-- [x] A job whose files can't be listed again is tried again as long after, not every minute
-- [x] A job looks for new files a year apart at most: longer (or Infinity, as Python's JSON writes it) is turned down, where it stopped every job's; a request with Infinity or NaN is answered 422, not 500
-- [x] Speed limits up to 1024G: a longer number was taken, and given to the tools, or failed (a 500)
-- [x] Text that isn't Unicode (a lone surrogate) and file numbers past SQLite's are turned down (422), where they failed (a 500), after part of a request was saved
-- [x] Auto's sites in Settings are site chips, each with × to take it away, and a field to add one or several (a box as wide as Settings was, on a desktop), as the owner chose
-- [x] A shorter README, as the owner asked: choosing files is a highlight, not a section, and the screenshots are folded away under Highlights (*Screenshots*), smaller, each row as tall (`scripts/screenshots.py`); a reverse proxy is the quick start's last paragraph, and security and privacy go with proxy profiles, after their paragraph, before their tips and recipes
-- [x] A downloaded page, viewed, reaches nothing: Chrome fetched what its links name to prerender, from the browser's own address, sandboxed and whatever its policy said; pages and SVG pages are sent as their text, the viewer shows a page rebuilt without them
-- [x] Nothing open crosses into a tool but stdio and its config files in memory: the jailer's Python kept the Python binary open (libffi, in Python 3.14's own builds), and every tool had it
-- [x] Deno's cache is each profile's own (it was every job's): what a job leaves there never runs in a job of another profile
-- [x] Where yt-dlp and gallery-dl both know a site, Settings says which one Auto picks, and the sites where it picks the other (domains, each with its subdomains): gallery-dl, but yt-dlp on video sites, to begin with; TikTok's short links go to yt-dlp, as its others do
-
-### M32 · The queue your way (2.8)
-- [x] Settings names the plugins it finds under each tool ("Detected plugins: …"), as the tool finds them: yt-dlp's packages, gallery-dl's modules
-- [x] A job's title opens its file picker, as the owner asked (it copied the link); a copy icon after it copies the link
-- [x] A card's eye hides its job from the queue, on every device, where its files button was; the navbar's eye shows hidden jobs again (their eyes shut, to show them in the queue again), with how many there are; Clear leaves them
-- [x] Direct's red chip on job cards, as everywhere else (cards had none for Direct)
-
-### M33 · The trash (2.9)
-- [x] A trash in the downloads (`.trash`, hidden), as the owner asked: files and folders moved there from the viewer (🗑 in its bar, and Delete), the file picker and the downloads folder, at once, Undo putting them back; a Trash view to put back or delete for good, and to empty; emptied of what's been there 30 days, every hour
-- [x] Only a completed or cancelled download's files and folders (not one waiting to be retried), and others where no unfinished download has files; never what's on another drive, nor a link's target, nor anything out of or hidden in the downloads
-- [x] A downloaded file in the trash isn't downloaded, nor chosen: chosen again, it's put back, not downloaded again
-- [x] The file a running job is on plays from its file picker, as far as its tool has it; in the downloads folder, a `.part` file is what its name before that says
-- [x] ETAs by a steadied speed: a stall for a moment took them to years ("435633:08:37"); a day or more, in days
-- [x] Toasts above a dialog's buttons on a phone, as they were meant to be (Bootstrap's `!important` kept them at the bottom, over Save)
-
-### M34 · Files that fail, and previews your way (3.0)
-- [x] A file that fails, not for good, doesn't fail its download: it completes, *N failed* on its card, each marked in the file picker with why; tried again by itself after 1, 5 and 30 min, then by hand (Retry, or the picker's Save: *Retry 1*)
-- [x] yt-dlp's videos and MEGA's files that fail, as gallery-dl's; chosen files a tool passed by, saying nothing, failed too (*Not downloaded*)
-- [x] A file that trickles (under 10 KB/s for a minute) is skipped for now: the others go on, and it's tried again once they're in; too slow again, it failed (tried again by itself)
-- [x] After a site's error, gallery-dl goes on from where it stopped, where it can (its cursor: X/Twitter, Instagram, Pixiv, Patreon)
-- [x] Download now keeps the bytes of the file it left: a gallery's 226 MB of 1.5 GB went back to 34 MB, its bar with it
-- [x] A running job's bar between its chips and buttons, its stats on the line under them
-- [x] Long titles on one line on a phone too, the log with what a title's lookup found
-- [x] A line atop each card: its profile, when it was added, its tool; the queue sorted by when jobs were added, either way (Added, beside Sort)
-- [x] The log says what each listing and lookup found (`[dl-ui] 615 files listed`); a card's copy icon before its title
-- [x] Sort, a menu: by status, or by when jobs were added or finished, each either way; a finished card's time says *Finished:*, first while its files that failed wait (*Finished: 4:48 PM (Retrying: 4:53 PM)*)
-- [x] The navbar's buttons never look left on once their windows close: only the eye looks on, while hidden jobs are shown
-- [x] MEGA's pictures and clips before its files are downloaded: MEGA's own previews (else thumbnails), decrypted; clips from the parts FFmpeg seeks to, a piece at a time (a MiB, then twice the last, up to 16), decrypted (megatools does neither: dl-ui asks MEGA's API itself)
-- [x] Settings' *Previews*: how many files of each sort are prefetched, pictures and clips at once (each download's, prefetched or browsed), clips prefetched or not (MEGA's off by default), each video's clips (how many, how long, and where: a track of draggable clips) and a random sleep before each request to a site
-
-### M35 · Big galleries (3.1)
-- [x] A gallery of thousands of files no longer holds up the page as its file picker opens, sorts or changes view: each file's date was written with a formatter made for it (a third of a second for 5,000), each picture that came went over every file again (all of a gallery's pictures: quadratic), and each file shown or hidden again checked them all. Its files are drawn a part at a time (240), as many first as reach where it's scrolled to; only the files that changed are shown or hidden again
-- [x] Over MEGA's transfer quota, megatools stops at once (dl-ui's third change to it), saying how long MEGA says to wait (as MEGA's own apps read it), rather than try again by itself for hours: the files left are tried again then, as the owner asked (*Finished: 4:48 PM (Retrying: 5:09 PM)*); and the profile's other MEGA downloads and clips wait for it too, asking MEGA nothing (listings and pictures go on), as Settings says, with ↻ to ask MEGA again (*MEGA quota used up until 5:09 PM ↻*)
-- [x] A paused job's card has a yellow bar, a failed one's a red one and a cancelled one's a gray one, still: as much of it as is downloaded (empty, if nothing is); a running one's sweeps softly along, as the owner asked
-- [x] A cancelled job's card says *Cancelled: 1:23 AM*, not *Finished*, as the owner asked
-- [x] Yellow text (the paused count, *Retrying:*) is a darker gold on a light background, which Bootstrap's yellow is hard to read on, as the owner chose
-- [x] A removed job's partial files go with it (**Remove**, **Clear done**), as its tool names them: never a finished file, nor those another job may use yet, as the owner asked
-- [x] The file picker's copy icon is before its title, as a card's is, as the owner asked
-- [x] In the file picker, folders come before the files at the top, which hid them, and a button collapses or expands them all, as the owner asked
-- [x] Videos that a playlist lists without pictures (some sites' list only links) get theirs as their sizes are found, from the same extraction
-- [x] Each profile has its own lookups of sizes at once and videos a yt-dlp lookup extracts in a run, in Settings beside its downloads at once (Downloads + Lookups × Per yt-dlp job), as the owner asked
-- [x] Thousands of files scroll smoothly on a phone: the browser skips them a block of 240 at a time while out of view, rather than file by file (at 5,000 files, watching each as the list scrolled took a phone's every frame: 30 frames over 100 ms in 30 scrolls; none now), as the owner chose 240: blocks of a multiple of 60 fill their rows at one to six per row
-- [x] Pictures and clips under way finish (kept for the picker) when their download starts, is cancelled, or is retried the same way, as the owner asked: only a download removed, its route changed, or the running tasks window stops them
-- [x] Every request of a MEGA job sends one User-Agent, its browser's, else megatools' own: megatools' too, patched to take one from its config file (it had none to choose: Firefox 137's, built in)
-- [x] MEGA's collections (shared albums), which megatools can't read: dl-ui lists them through MEGA's API, and megatools downloads their files, each named to it with its key (dl-ui's second change to it), as the owner proposed; every MEGA link goes to megatools, never yt-dlp (which has a name for MEGA but no way to its files), and one it can't take is refused as it's added
-- [x] megatools' build and dl-ui's changes to it in `scripts/megatools/`, not `docker/`: dl-ui runs without the image too
-- [x] A folder's files in the file picker under a heading for each folder (MEGA's, and gallery-dl's: a host's folders, a manga's chapters), as the owner chose: its path, a box for all of its files, how many of them are chosen and how big they are; tapped, its files fold away. A file is named by its own name under it
-
-### M40 · Open directories (3.3)
-- [x] A folder's files as its web server lists them (*Index of /…*: Apache's, nginx's, lighttpd's, Python's, Caddy's, miniserve's…) or an S3 bucket's: a new tool, open-dir (curl, with dl-ui's own crawler and runner in the job's jail: no new dependency), as the owner asked. Auto tries a link to a folder that no site's tool claims; if its page isn't a listing, yt-dlp takes it, at once
-- [x] Saved where they are on the server, under its host (`<host>/<path>`), as the owner chose; one at a time, each to a part of the job's own, carried on where it stopped and renamed once whole, never over a file
-- [x] Only a folder's own files and folders: never its parent, a sort order's link or another site; a link back to a folder above, once; names that can't be saved, left out
-- [x] Limits of 20 folders deep, 100,000 files and 5,000 folders (raised in *More*), as the owner chose: a listing they stopped says so, in the file picker and on its card (*100,000+ files*)
-
-### M41 · Downloads added again, and plugins that bow out (3.3)
-- [x] A removed job's partial files (**Remove**, **Clear done**) are held for 30 days, hidden beside where they were, as the owner chose: a job of the same link and tool carries on from them, whatever its tool (curl told which is its own); then they're deleted
-- [x] curl has a link's file, saved before and still there as it was: added again, the link's download completes at once, nothing fetched, as the owner chose (it was saved again as `name (1)`)
-- [x] A plugin of the user's names the bug of its tool it works around (`# dl-ui: until <issue>`, GitHub's or Codeberg's): once the tool installed has that fixed, it isn't loaded, and Settings strikes it through with an amber triangle (why, on hover; the issue linked), as the owner asked; asked daily, Direct, as the owner chose
-- [x] The eyes of the file picker and of the log have a reset just before them, joined to them: a filled eye that shows all again, greyed out while all is shown, as the owner asked
-
-### M42 · The download folder and the file picker, alike (3.4)
-- [x] One dialog for both, as alike as can be, as the owner asked: a folder at a time (the picker's flat, folding folders gone), the way there the title (the first folder whole, those between as `..`, merged into a `…` menu where they don't fit), `..` first in a folder; the same list and grid, Search (through every folder below; until 3.4, a name filter), select all and none, and orders (by size, folders and files together, each folder as big as all that's in it)
-- [x] The download folder looked through: pictures and clips made from its files as they come into view, listed again every second (no refresh button), as the owner asked; a file tapped plays, a folder opens; boxes show where the mouse rests, or once a long press chooses something, as the owner chose; then taps choose, Shift and a click a range, Esc none
-- [x] **Delete** for what's chosen (*Delete 1 folder, 2 files · 1.1 GB*), **Trash** at the footer's left (a recycling sign, and the word), as the owner asked; the trash's **Restore** and **Purge** for what's chosen there (*Kept 30 days, then purged*; *Deleted:* when), as the owner chose
-- [x] Nothing locked: a download's files deleted by anything (the download folder, its file picker, a file manager, a shell, Samba) are *deleted* for it at once (Linux's inotify; a sweep every minute on a network share), and downloaded again once they're put back, as the owner asked; the file a running download writes, deleted, is no longer chosen (its tool goes on without it), as the owner chose; *purged* where *deleted for good* was, as the owner asked
-- [x] A finished curl download's file stays as it's removed: under load, its last progress line could come after its result and take the file for one unfinished, which the removal held (hidden, then deleted 30 days on: 3.3's)
-
-## Ideas
-
-Nothing here is committed to yet.
-
-**Proxies**
-- Per-site proxy rules, e.g. `instagram.com → Home SSH`, with an "Auto" choice in the proxy picker.
-- A health indicator per profile (periodic test), and an option to hold the queue while a profile is unreachable.
-- Fallback chains: try one profile, then another.
-
-**Presets and automation**
-- Presets, e.g. "Music: audio-only m4a, Direct".
-- Subscriptions: re-check a channel, playlist or gallery on a schedule (download archives keep this cheap).
-
-**Access from elsewhere**
-- "Share to dl-ui" on Android (PWA share target), an iOS Shortcut, and a bookmarklet.
-- The download folder's pictures as a grid, as the file picker shows a job's.
-
-**Tools and settings**
-- Notifications via ntfy, Apprise or a webhook.
-- More tools as plugins: aria2c, spotdl, gdown, wget.
-- Upload cookie files in Settings.
-- Per-domain tool rules for automatic selection.
-
-## Decision log
-
-- **2026-11-30 · Stack.** Python and FastAPI, a SQLite queue, one subprocess per job, Server-Sent Events, Bootstrap 5.3 with plain JavaScript, Docker images on GHCR.
-- **2026-11-30 · File layout.** One shared `/downloads` tree. gallery-dl keeps its own layout; yt-dlp follows it with `<site>/<uploader>/`, and curl uses `<host>/`.
-- **2026-11-30 · Workflow.** Commits go straight to `main`; this file tracks progress.
-- **2026-11-30 · UI.** Essentials are visible, and exceptions take a tap. In automatic mode the form shows options only for the tools detected in the pasted links, which keeps the queue visible on a phone.
-- **2026-11-30 · Clear done.** Removes completed and cancelled jobs; failed ones stay until they are retried or removed.
-- **2026-11-30 · Base image.** [padhihomelab/alpine-base](https://github.com/padhi-homelab/docker_alpine-base), for consistency with the other homelab images: tini, su-exec, and `DOCKER_UID`/`DOCKER_GID`.
-- **2026-11-30 · Authentication.** Sign-in is required by default: a session cookie for the UI and Bearer tokens for scripts. `DLUI_AUTH=none` is available for deployments behind an authenticating proxy. This replaces the earlier optional Basic auth.
-- **2026-11-30 · Retries.** Failed jobs are retried after 1, 5 and 30 minutes unless the error is permanent. HTTP 403 counts as temporary: sites also use it for rate limits and expired links.
-- **2026-11-30 · Colors.** Proxy profiles are white on vivid colors and tools black on pastel: the route matters more than the tool.
-- **2026-11-30 · Exit IP and location.** Looked up with GeoJS (HTTPS, no API key), through the profile being tested.
-- **2026-11-30 · Choosing files.** Listed with the tools themselves (yt-dlp's flat playlists, gallery-dl's `--print`), so they match what the tools download; sizes only where a listing provides them. Chosen yt-dlp entries are downloaded from the cut-down listed playlist rather than by index, so new uploads can't shift the choice.
-- **2026-11-30 · gallery-dl keys.** Files are identified by their path under `/downloads` without the extension, computed by gallery-dl's own path formatter in the listing, the filter and the done records alike. Matching by name failed for the many galleries whose files share names (`1.jpg` of every post).
-- **2026-11-30 · Sizes and pictures.** Looked up in the background after listing rather than during it, so that the list shows up at once. Pictures go through the job's proxy like the downloads, and are re-encoded by Pillow before reaching the browser.
-- **2026-11-30 · Choosing while running.** A new choice, or a file wanted now, stops the tool and runs it again (partial files resume) rather than running it once per file: one gallery-dl run per file would walk the gallery each time, and neither tool can change its choice in mid-run.
-- **2026-11-30 · Reverse proxies.** Served at a host's root or under a subpath via `DLUI_BASE_PATH`; the page sets `<base href>` so that every relative URL follows the prefix.
-- **2026-11-30 · Failures.** A failure is temporary unless retrying can't help: a missing tool, a permanent HTTP error, a name the file system can't hold. Database errors are temporary too, since disks get freed. Running the same link twice at once, or two dl-ui on one `/config`, would write the same files, so both are refused.
-- **2026-11-30 · Job names.** Jobs show their title, with the site as a quiet chip; a `[Site]` prefix to the title was easy to miss. The site comes from the tools' own names for the link, or the host's domain. The title is what the link is (a channel, playlist, gallery or file, not the file being downloaded), looked up while the job waits rather than showing the link.
-- **2026-11-30 · Pause All.** Holds running downloads too, rather than letting them finish: they go back in line with their partial files and carry on when the queue resumes, so the button does what it says. Jobs paused one by one stay paused.
-- **2026-11-30 · Labels.** Controls say what they are (*via*, *Quality* inside its box, *No cookies*) instead of having labels on lines of their own, which cost a phone screen several lines.
-- **2026-11-30 · Previews.** (Replaced on 2026-12-01, below.) Grid pictures come from what sites already offer (smaller sizes at a file's URL, previews in gallery-dl's metadata); fetching the whole file is the last resort, for pictures only.
-- **2026-11-30 · Speed limits.** (Replaced on 2026-12-01, below.) The overall limit is shared by many downloads, which no tool can do: downloads under it go through a SOCKS5 relay inside dl-ui with a token bucket, rather than per-tool limits divided up, which couldn't follow downloads as they start and finish. A download's own limit applies instead, kept by the relay too, so that it can move with the overall one in proportion, at once. Per-profile limits were dropped: a profile's downloads at once does that job more simply.
-- **2026-11-30 · Downloads at once.** A setting in the UI rather than an environment variable, so that it can change while dl-ui runs, overall and per proxy profile. A dispatcher starts jobs as slots free up, instead of a fixed pool of workers.
-- **2026-11-30 · Gone files.** A file that a gallery or playlist no longer has fails on its own, without failing the rest, and isn't tried again: told by what the tools report for it (404 or 410, a site's placeholder, a removed or private video). A retry by hand tries again, since some of these are only for a while.
-- **2026-11-30 · Finished jobs.** Their cards no longer show where the files went: that line made them taller than the other cards and set their buttons off-center. The log says where each file went, and the file picker lists a playlist's or gallery's files.
-- **2026-12-01 · No leaks between profiles.** Everything a job sends goes through its own profile, as a matter of tests: each profile's jobs use a host of their own that every test proxy can reach, so a request that goes the wrong way succeeds and shows; a hook in the Python tools shows they never resolve hosts themselves. The tools' caches and cookies are kept per profile, since what a site hands out (a guest token, a visitor cookie) ties together whatever shows it. Never Direct by mistake: neither the default profile nor one in use can be deleted, and a job whose profile is gone fails. FFmpeg, which yt-dlp hands live streams, goes around any proxy but an `http://` one; through others it is stopped, and the download fails rather than leak.
-- **2026-12-01 · Queue order.** Jobs stay where they are: new ones go on top, and only **Sort** moves them, instead of the queue reordering itself by status, which made jobs jump around (a paused one added under the others). The server keeps the order, so that every device shows the same.
-- **2026-12-01 · Fully local pages.** The API docs use dl-ui's own copy of Swagger UI, not FastAPI's default from a CDN, so they work offline and tell no other site about dl-ui. A Content-Security-Policy (`default-src 'self'`) has browsers refuse anything else, whatever a script tries; pages have no inline scripts, so it needs no exceptions for them.
-- **2026-11-30 · Releases.** Versions start at 1.0. As for the other padhi-homelab images, `main` publishes `testing` and a tag `vX.Y` publishes `X.Y` and `latest`, on GHCR and Docker Hub. Releases are rebuilt daily when yt-dlp or gallery-dl change, so `latest` never falls behind the sites.
-- **2026-12-01 · Speed limits, kept by the tools.** The relay made every request of a limited download wait its turn, pages and API requests too, so downloads crawled to start, or failed. Now each tool keeps the limit itself (`--limit-rate`), for each download rather than all together, and only for files. A running download takes a new limit by starting over, if it can resume.
-- **2026-12-01 · Previews through a relay.** FFmpeg, which cuts a video's clips, can't go through SOCKS or `https://` proxies, so it reads the video from a relay on 127.0.0.1 that fetches each part it asks for with curl, through the job's profile. FFmpeg may only speak HTTP to it and read plain video files, so nothing it reads can send it elsewhere. Clips are cut on the server, small and in H.264, rather than the browser playing the site's video: they play everywhere, cost a few parts of the video, and can be had ahead of time.
-- **2026-12-01 · Pictures and clips with the downloads.** They can take room (a channel's pictures, its videos' clips), so they're kept on the downloads' disk rather than in `/config`, which holds the database and is best kept small and local. A hidden folder, `.dl-ui`, keeps them out of sight of media servers, and each job's folder goes with it. It is made below the download folder only: never the download folder itself, which would hide a volume that isn't mounted.
-- **2026-12-01 · A stage at a time.** 1.4 fetched pictures and previews ahead of time right after listing, before the sizes. For a playlist, each video is extracted to find its preview, so its sizes waited many minutes; and the file picker's own pictures queued behind hundreds fetched ahead of time, holding the browser's connections, so nothing else came through. Now the stages go in order (files, sizes, pictures, previews), the last ones gently, and what the picker asks for comes first.
-- **2026-12-02 · Sizes as in 1.2.** Holding every job's sizes back until no job's files were being listed kept them back for long with many jobs (two listings at a time): each job's sizes are found right after its files again, as in 1.2, and only pictures and previews ahead of time wait for all files and sizes.
-- **2026-12-01 · Bigger pictures and clips.** Kept at 720 px and 480 lines (from 360 and 240), and taken from bigger previews, so that the file picker's big pictures are sharp on a phone. They take about three times the room, but they go with their job.
-- **2026-12-01 · Pictures from what the tools tell of.** No site's sizes or URLs are built in any more (Twitter's `name=small`, Tumblr's `s400x600`, Flickr's `_n`, Bluesky's and Kemono's thumbnail servers, …): sites change them, and the tools keep up. A picture is the smallest preview in gallery-dl's metadata (or yt-dlp's thumbnails) of 720 px or more, else the biggest, else the picture itself, fetched whole where the metadata tells of no smaller one.
-- **2026-12-01 · Progress of listed jobs.** A tool only knows its own run (the files it was given, gallery-dl not even how far it is with one), so a job with a listing takes its progress from the listing instead: the downloaded files' sizes on disk and the bytes of the one under way, of all the chosen files. It holds across pauses, re-opened jobs and restarts, and it is the same for every tool.
-- **2026-12-02 · Running jobs first.** Listings and size lookups wait their turn (two of each at a time); a running job's go first, also one that started running as it waited, then paused jobs'. A job's lookup no longer stops when it starts downloading (its sizes are what the file picker shows while it runs), only when it finishes: the rest are looked up once its files are shown.
-- **2026-12-02 · The queue's header, fitted.** A breakpoint (32rem) put the free space on a line of its own on every phone, however short the counts. Now it goes beside the counts wherever both fit, and under them only where they don't; it goes back beside them once they've fit for 2 s with nothing downloading, so that the queue doesn't jump as one download ends and the next starts.
-- **2026-12-02 · Listing again.** Channels and galleries get new files on the same link, so listed jobs are listed again now and then, after everything else, and new files are marked rather than downloaded unasked: a waiting job that gets all of its files gets the new ones too, but a finished job stays finished, saying how many are new.
-- **2026-12-02 · Lookups in parts.** A big job's lookup (a channel's videos, extracted one by one) held its turn for many minutes, and other jobs' sizes waited behind it. Lookups now go a part of the files at a time, two parts of a job at once, each part waiting its turn, and there are four turns, as for listings.
-- **2026-12-02 · Listing again, quickly.** Listing a job's files again went on until the sizes it then looked up were found (the new files', and every one not found before), a few seconds a video for yt-dlp: a 700-file job took about ten minutes. Now it's done once the new files are shown, and only theirs are looked up; files whose sizes couldn't be found aren't tried again each time.
-- **2026-12-02 · Side runs written whole.** A listing's and a lookup's lines went into the job's log as they came, between other runs' (two lookup parts at once, a download), so an exit code could be read as another run's. Each is now written whole as it ends, with when it began and ended.
-- **2026-12-02 · Bootstrap's spinners.** Hand-made ones (icons turned with CSS or the Web Animations API, an SVG ring turned while a file's progress wasn't known) wobbled, and the clips' dots moved over as others came and went in a centered row. Bootstrap's `spinner-border` now stands in for whatever is busy, and each clip has a place of its own.
-- **2026-12-05 · Seeing and stopping background work.** What went wrong in the background (FFmpeg's errors, pictures that couldn't be fetched) was only in the container's output, and a job's listing, lookup, pictures and clips couldn't be stopped short of removing it. dl-ui now keeps its own log in memory for a window in Settings, and lists its background work by profile, job and kind, each stage running as a task of its own: one task stopped, the next goes on; a kind stopped, the job's later stages go on; and what's stopped is done again when it's needed, rather than lost.
-- **2026-12-05 · Lookups as gentle as a browser.** gallery-dl pauses between its own requests on many sites, but a gallery's sizes come from HEAD requests with curl: sixteen at a time per part, two parts of a job at once and four in all, up to 64 connections to one site through one proxy, and none tried again. Busy servers and proxies refused many (`curl: (7) Failed to connect`), and their files stayed without sizes. Now three at a time per part, six for a job, and dl-ui asks again about the files it got no answer for, after a growing pause: not curl, whose `--retry` hung in `--parallel` mode (on CI's newer curl).
-- **2026-12-05 · Lookups paced by rate, not only by how many at once.** Three HEAD requests at a time still came as fast as a server answered: dozens a second, each perhaps on a new connection, for a 4,000-file gallery; servers kept refusing them (on Direct most of all), and asking again 2 s and 8 s later couldn't outlast that. Now a file at a time, two a second per part, on one connection kept alive; a server that doesn't answer stops the run and is let be, up to 5 min, before its files are asked about again.
-- **2026-12-05 · Eyes in a menu.** Six eyes beside Save, each with its count, took two rows on a desktop and three on a phone, where Save went under them: a busy footer, for what's set once in a while. One button now says what's shown and opens them as a menu, in pairs, with their counts.
-- **2026-12-05 · No Thumbnail: not fetched yet.** Counting the pictures that couldn't be loaded made the count climb as the file picker went through a gallery whose server refused them. It now counts the files whose picture isn't fetched yet, which goes down as pictures come; hidden, they're fetched all the same, and each shows up as its picture does.
-- **2026-12-06 · Files as they're found.** Some sites' gallery pages don't link the files, so gallery-dl fetches a page for each: a second or so apiece, and eight minutes for a 500-file folder, with nothing shown but *Listing files…*. gallery-dl prints each file as it comes to it, so the file picker now shows them as they come, to choose from at once. Files found after a choice that leaves some out come unchosen, as new files of a job listed again do: a choice made from the first files mustn't download the rest unasked.
-- **2026-12-06 · Sizes as files are found.** A slow listing's sizes waited for it to end. Now the files it finds are looked up meanwhile, in parts of those found within 5 s of each other (10 s at first, which showed sizes too late): one lookup run (and connection) per file would have followed a site that has a page fetched for each file. Saved counts are merged into the listing in one statement, so that a lookup saving as the listing ends can't put it back as under way.
-- **2026-12-12 · One file per curl job.** curl wrote to `<host>/<name>` and resumed with `-C -`, so two links of the same name made one file of both (or the second was taken for done with nothing downloaded), and a link's name could point outside the folder. A job now claims a free name as it first starts (`name (1).ext` if that's taken; creating it, so that two can't claim one) and keeps it for its later runs, as its resume point. Names from links are their last part, decoded, never a path.
-- **2026-12-12 · The same link, written another way.** Two jobs of one video (`youtu.be/ID`, `youtube.com/watch?v=ID&si=…`) wrote the same files. Links are compared by the ids yt-dlp's extractors find in them (every one whose pattern matches: a playlist's link with a video in it is both, so two videos of a playlist stay two) and what the path has after them, else by host, path and query without tracking parameters.
-- **2026-12-12 · The links' own choices.** A file name, a range or a tool chosen for some links was kept for the next ones, and a page's name or a tool forced on the wrong link went unnoticed. Options marked as the links' own (`per_link`) start over after queueing, and so does the tool (Auto); the rest are kept, as before.
-- **2026-12-12 · Signing everyone out.** Sessions lasted 30 days whatever happened to the password. dl-ui keeps a slow salted hash of the username and password (never either), and signs everyone out as it starts with others. Settings lists the browsers signed in, to sign out one or all others.
-- **2026-12-12 · `/downloads` is mounted, not made.** A missing mount meant downloads in an anonymous volume that the host's media server never saw, and that `docker volume prune` deletes. Dropping `VOLUME /downloads` would have stranded the files of installs that never mounted it, in their old volume, as they updated: it stays, and dl-ui warns instead when a folder of its own is an anonymous volume. Where no volume was made at all, nothing makes the folder in the container: the queue waits, saying it isn't mounted.
-- **2026-12-12 · Best is the biggest.** yt-dlp merges the best video and audio streams either way, but with the format first in its sort, Best in mp4 took a 1080p H.264 over a 2160p VP9, which 2160p itself took (into an mp4, which holds VP9). The size comes first now; the format only chooses between streams of a size.
-- **2026-12-12 · Titles, not links.** A card showed its link until its title was known. Links are for logs: elsewhere a job without a title says so.
-- **2026-12-12 · Questions of the page's own.** The browser's `confirm()` named the site and looked out of place on a phone. A `<dialog>` opened modally is over everything (other dialogs too) and keeps keys and taps to itself; it's shown after the event that asked has ended, as Esc, which asks first in the file picker, would close it as it ended. It has a history entry of its own when it's tapped open, so back answers it (no) rather than leave dl-ui.
-- **2026-12-12 · Saved, then moved.** Files are marked downloaded only when their tool's record is borne out on disk, so that a deleted one can be had again; but a file a tool's own post-processing moves (`--exec`) isn't where it said. The keys a run records are trusted (marked `moved` when not found, and never looked for again); those recorded before it, or skipped for a download archive, need their files.
-- **2026-12-12 · Which file curl writes.** A file the server names (`-J`) was found as the one written to last, which another job's of the same name could be. curl's process has it open: `/proc/<pid>/fd` says which, where there is one.
-- **2026-12-12 · Interrupted isn't failed.** A run cut short by a restart, a crash or Pause All went back in line counted as a try, so jobs ran out of automatic retries for nothing.
-- **2026-12-13 · New files by choice.** Every listed job's link was listed again every 6 hours (`DLUI_REFRESH_HOURS`; less often while nothing new came), for good, whereas only some links get new files (a channel, a gallery that grows), each at its own pace. It's a job's own interval now, never at first, chosen in its file picker (every 6 or 12 hours, every day or every week) rather than on its card, so that the queue stays as it is; and it's kept to, as one chosen is meant to be, whether anything new came last time or not. Removing a job that looks for new files asks first, as that stops; removing others doesn't, as their files stay.
-- **2026-12-13 · No arrow to open a link.** The arrow after a job's title, on its card and in the file picker, opened its link in a new tab; it's gone, as the owner asked. The title still copies the link.
-- **2026-12-13 · Cancel apart.** Cancel was last among a card's buttons, right after the files button, and a tap meant for that stopped downloads. It's under the status icon now, on the buttons' line but across the card, Remove in its place once the job is finished; the icon went up beside the title, and the ⚠ of a download that can't resume to its corner. Removing stays a step away from cancelling: a double tap's second is ignored, as before, and the keyboard's focus goes to the other buttons, not to Remove.
-- **2026-12-13 · In line to the microsecond.** Jobs came in line to the second: added one by one within a second (a script's, say), they tied, and the server took them in the order they came while their cards, which go by when they came and where they're shown, put the newest first. They come in line to the microsecond now; older jobs keep their seconds, which sort first within them.
-- **2026-12-13 · Playing, the browser's own.** Downloaded files play in the browser's own players (`<video>`, `<audio>`, `<img>`), over the file picker: no player of dl-ui's own, nor converting; what a browser can't play says so. What a file is comes from the server (a `HEAD` request), from the file on disk, as yt-dlp's names are titles, without an extension. Files are served as they are only if they're pictures, videos or music, sandboxed, so that a downloaded page or SVG can't run as dl-ui. Nothing else for now, as the owner asked: no downloading to the device, no opening in a new tab.
-- **2026-12-13 · curl's one file, once saved.** curl's downloads had no file picker. Its listing is now its one file, once a run has saved it, not before: listed earlier, a download's progress and card would be a listing's (*0 / 1 file*). Retried, its listing goes, to come again once the file is saved anew.
-- **2026-12-13 · Controls on screen.** The player's video took the screen's width, its row growing with it: on a phone held sideways, its controls were below the screen, out of reach. The dialog is pinned to the screen's edges (`inset: 0`, rather than `100dvh`, which some browsers lack), and what plays fits in the room under its bar.
-- **2026-12-13 · Retry where it helps.** Retry was on every finished job, completed ones too, where there's nothing to get again. It's on failed and cancelled jobs, and on completed ones whose site lacked some files: a retry tries those again, as nothing else does.
-- **2026-12-13 · One way to say it.** A card said a running job's size first and its files last (*137 MB · 1.4 MB/s · 13 files*), and a paused one's files first, in other words (*615 of 615 chosen · 184 downloaded · 29.7 MB+ and counting*). Every state has the same parts in the same order and words now: what it's doing or waiting for, its files, how far, how big, its speed and ETA, its attempts and when it ended. *13+ files* while there may be more than are known, as *+* says of sizes; how many of all of a listing's files are chosen is the file picker's to say.
-- **2026-12-13 · A completed job's files, from disk.** A completed job's files were listed from its site (a run of its tool, through its profile), though it has them all. They're listed from its tool's record of them and the disk now, at once, with nothing fetched. yt-dlp's are named from their files (its record has no titles), and keyed by their ids; a listing that knows a video by its link instead (a feed's) takes it for the same file. Unavailable files are listed by their keys (gallery-dl's, without extensions: a failure doesn't say them), and yt-dlp's not at all: its record has their ids alone, which a feed's listing lacks. Failed and cancelled jobs' are listed from their sites, as before: some of their files are missing. ⟳ asks the site, as before.
-- **2026-12-13 · Starting over, said.** ⚠ marked curl downloads alone, whose server's headers say whether it sends part of a file. yt-dlp and gallery-dl were taken to resume always: they carry on a file where its server sends the rest, and start it over where it sends all of it again, saying nothing on the card. They can't tell up front, nor can dl-ui without asking the server again for each file, so the job is marked once a file has started over (yt-dlp says so; gallery-dl's file shrinks), and keeps it. A link that stops working after a while, as its server decides (nothing in it says when), can't be told either.
-- **2026-12-13 · The icon past the ellipsis.** On a phone, a long title and its copy icon flow as one text, two lines at most, so that the icon follows its last word; cut short, the icon was cut off with the rest. A second icon past the ellipsis stands in for it then: whether a title is cut short shows once it's laid out (a `ResizeObserver`, as it's drawn and as its card's width changes). With the icon past it, the title is narrower: one cut short stays so, and it settles at once.
-- **2026-12-14 · Sites by their domains.** A site's name was gallery-dl's for it, else yt-dlp's extractor's, which is mostly named for what it gets on the site (*RumbleChannel*, *BilibiliSpaceVideo*, *NhkForSchoolBangumi*): *Rumblechannel*. yt-dlp's are named by their domains now (*Rumble*, *Bilibili*, *NHK*), or by their extractors where those are one of the hosts' parts (*ESPN* of `espn.go.com`), and by the domains themselves where their names say nothing (`t.me`, `music.163.com`) or are the extractors' own (`vid.ly`). gallery-dl's categories are sites' names already. Download folders keep yt-dlp's extractor names, as before: a new name would split a site's files in two.
-- **2026-12-14 · Videos without titles.** Some sites' playlists, and feeds without titles, list videos by their links alone: they were named by their whole links, and a playlist without a title took the title of each video as it came to it. Such a video is named by what follows its link's last `/` now, till its title is found with its size, or from its file once downloaded; listed again, it keeps the title found. A job of a playlist keeps its own title, else its channel's, else none; the video it's on is the running tasks window's to say, no longer the card's.
-- **2026-12-14 · megatools for MEGA.** MEGA's files are encrypted, with their keys in their links: none of the tools could get them. megatools can, and it's built in the image from its source rather than taken prebuilt, as the owner asked: its release's tarball, checked against its SHA-256 and its author's signature (by the key of a pinned fingerprint), then compiled; CI builds it the same way, to run its tests. It chooses a folder's files only by numbers typed at its prompt, in a tree it prints first, and says which file it's on by local path alone, which can't tell two files of the same name apart (it numbers them by age, which nothing lists). So a driver of dl-ui's runs it: it lists the folder with each file's handle, checks the tree is of the same files (the folder may change in between), answers with the chosen ones' numbers, and follows its output, in which each file's lines come in a known order (the tree's, but same-named files the other way round, as megatools sorts them), its errors in the same pipe. Files are keyed by their handles, which survive a rename, and recorded with where megatools saved them. Sizes are MEGA's apps' (*48.8 KiB*): megatools prints none exactly.
-- **2026-12-14 · A killswitch the kernel keeps.** The tools kept to their profile by their flags and environment, as the leak tests showed for what they tried: nothing kept a tool from going around its proxy, by a bug, a new version, a child process or a site's odd path. The owner asked for more than that, with no switches and secure by default: every process dl-ui starts runs in a jail of the kernel's (Landlock for its files and for reaching other processes, seccomp for its sockets), on Linux 6.0 or later, which dl-ui checks as it starts, refusing to start without it. Its connections are made by dl-ui itself (seccomp's user notification, then `SECCOMP_IOCTL_NOTIF_ADDFD`): letting the kernel go on with the tool's own call after checking its address left a race (another thread swapping the address in between, which malicious code could win), and taking the tool's socket to connect it (`pidfd_getfd`) needs `CAP_SYS_PTRACE` under Docker's defaults. The tools set almost nothing on their sockets before connecting (`TCP_NODELAY`, keepalive), which the broker sets itself. Landlock rather than a separate user for the tools: no privileged helper, the downloads stay the user's, and each job is jailed apart, not all of them as one user. `socks5://` went with it: its lookups are the DNS leak the jail refuses.
-- **2026-12-14 · Three releases at once.** What came since 2.0 is released as it was done, each up to where it ends: the rough edges as 2.1 (up to `c3ec080`), MEGA as 2.2 (up to `da86f3b`), the killswitch as 2.5. `main` had moved past the first two, so their versions' commits, and their tags, are on commits of their own off it. Tags pushed together build side by side, and the last to finish took `latest`: pushed again together, v1.6, v1.7 and v2.0 had left it on 1.6. `latest`, and GitHub's *Latest*, are the newest release's alone now; 2.1's and 2.2's runs, from before that, still take them, so 2.5 is pushed once theirs are done.
-- **2026-12-14 · A picture is the download.** Where gallery-dl knows no smaller picture of a file than the file (many sites), its picture was the whole file, fetched, shrunk and dropped, and the run downloaded the file again: twice, as the owner pointed out. Such a picture is kept as the file now, where the file goes, as its download (marked downloaded as gallery-dl would have it). So it's fetched only for a chosen file: an unchosen one has no picture until it's chosen, as fetching it would download it (and a downloaded file can't be unchosen). At the speed limit, and not while Pause All or low disk space holds downloads. Pictures fetched ahead of time leave them out, as the owner asked: else a listing's first chosen files would download as soon as it's listed, a paused job's too.
-- **2026-12-14 · What a browser shows.** The viewer played pictures, videos and music. It shows what the browser shows now, as the owner asked: PDFs in the browser's own viewer, pages with their scripts off (a sandboxed frame, and served sandboxed), text as text, read in part (its first MiB) and decoded by the page, in UTF-8, else as Windows-1252, as the web reads old text. Still no downloading to the device; but ↗ opens a file the browser shows in a tab of its own, as the owner asked (to zoom into a picture, say), which is how Chrome on Android shows a PDF (one in a frame, it might save to the device). Served files stay sandboxed, but PDFs, which Safari won't show sandboxed (Chrome 158 does): a PDF never runs as a page, and its scripts run in the PDF viewer's own sandbox. Chrome 158 was seen to run them, and to let none of `submitForm`, `launchURL` and `getURL` send anything, to dl-ui or elsewhere, as a PDF opened.
-- **2026-12-14 · The download folder, looked through.** A window of its own for `/downloads`, as the owner asked, kept simple: a folder at a time, an icon for what each file is rather than a picture of it (made from the file, as a job's downloaded files' are: an idea for later). Nothing hidden is listed or served (`.dl-ui` holds logs and pictures), nor anything out of the folder: a path is resolved, its links too, then checked again.
-- **2026-12-14 · Limits in Settings.** The speed slider and downloads at once left the navbar for the top of Settings, as the owner asked, on one line as they were, each label at its control's left, with any speed typed beside the slider: a number alone is MB/s, as the tools' bytes a second would make a speed typed without its unit a crawl. The navbar has, in their place, the server log's and running tasks' buttons (out of Settings, as the owner asked, icons alone) and the download folder's, beside Settings. The tasks' count, which Settings counted every 3 s while it was open, is counted every 5 s while the page is shown: the whole tree of tasks is asked for, so no more often.
-- **2026-12-14 · The tools' plugins, from /config.** As the owner asked, yt-dlp's plugins come from `/config/yt-dlp/plugins` and gallery-dl's from `/config/gallery-dl/plugins`, each read in its tool's jail. gallery-dl runs yt-dlp itself for the videos it hands it, as a library, which no command line reaches: it loads yt-dlp's plugins from yt-dlp's default folder, `$XDG_CONFIG_HOME/yt-dlp/plugins`, so gallery-dl's runs get `XDG_CONFIG_HOME=/config` (gallery-dl's own config files aren't read, and no browser's cookies are in the jail to find). Not by naming a module of dl-ui's as gallery-dl's yt-dlp (`downloader.ytdl.module`): that takes gallery-dl importing a file as it does now, and three settings of it, two of them extractors'. Plugins run in the tools' jails alone, never in dl-ui: Auto and sites' names know the tools' own extractors, so a site only a plugin knows is downloaded with the tool picked for it. That yt-dlp presented itself as yt-dlp's own browser, not the job's (gallery-dl passes it its proxy and cookies alone): it's given the job's too now.
-- **2026-12-14 · Which tool, where both would do.** yt-dlp and gallery-dl both know some thirty sites (X, Reddit, Instagram, TikTok, …), and Auto went by a list of yt-dlp's extractors' names (`VIDEO_SITES`): yt-dlp for those, gallery-dl for the rest. The owner asked for a setting: the tool Auto prefers, and the sites where it picks the other, one a line. Domains rather than the tools' names for sites: they're what's in a link, and take in their subdomains (`vm.tiktok.com` of `tiktok.com`, whose extractor's name the list missed, so TikTok's short links went to gallery-dl). The defaults are the list's sites' domains, which pick as it did for every example and test link of both tools' extractors (6880), but those short links; not `bilibili.com`, where gallery-dl knows only posts and articles, which it got before. Auto alone: a tool picked by hand is that tool, and jobs queued keep theirs.
-- **2026-12-14 · Links the tools make.** Auditing what came since 1.6 for 2.7, as the owner asked: the jail keeps a tool from dl-ui's files, but dl-ui itself does a lot where the tools write, and went through any link they put there. A tool could have had dl-ui write its job's chosen files, or a profile's cookies, over dl-ui's database (through a link where those go), append to it, serve it as a picture (to anyone, with sign-in off), give a picture's decoder or FFmpeg a rule for it (a link where their files go, as their jail was made), and delete the user's config folders as dl-ui started (`.dl-ui` a link to `/config`: its folders taken for gone jobs'). So dl-ui opens paths there from a folder the tools can't replace, with `openat2` (`RESOLVE_BENEATH`, and `RESOLVE_NO_SYMLINKS` in its own folders), then uses the descriptor alone. In the downloads, links that stay in them are gone through, as the tools can write all of it anyway: a user's own (an absolute one too) still works. Not by checking a path, then using it: a tool could swap a folder on its way for a link in between, which it can do as often as it likes. Linux 5.6's `openat2`: dl-ui needs 6.0 for its jail.
-- **2026-12-15 · Pages, rebuilt.** Still auditing for 2.7: a downloaded page, shown in the viewer, made Chrome fetch what its `<link rel=prerender>` named, from the browser's own address, around every proxy, though it was sandboxed and its policy said `default-src 'none'` (Chrome 158 does it from a page in a tab, in a sandboxed frame, and from an SVG opened as a page). Nothing a server sends with a page stops it. So no page is sent as one, nor an SVG but as a picture (an `<img>`'s, as `Sec-Fetch-Dest` says): as their text. The viewer still shows a page as it looks, as the owner asked: it reads the text into a page that does nothing (DOMParser's), leaves out what would fetch or run anything (links, metas, bases, scripts, frames, plugins), and copies the rest into a frame in which nothing runs (`sandbox="allow-same-origin"`, for dl-ui to fill it), whose policy is dl-ui's own. Not by writing the page out again for a frame to read (`srcdoc`): what a browser writes out it may read back differently (mutation XSS), a link among it; a copy of what it read is what it read.
-- **2026-12-15 · 3.0, then groups.** 3.0 is files that fail, MEGA's previews and Settings' *Previews*; download groups and duplicate review (M36 to M38, as their plan now numbers them) come after it, as the owner chose.
-- **2026-12-15 · MEGA's previews, in Python.** MEGA's files are encrypted, their pictures too, and megatools fetches neither pictures nor parts of a file: dl-ui asks MEGA's API for them itself (`dlui.mega`, with the AES of pycryptodomex, which yt-dlp brings), through the job's profile with curl in a jail, rather than a second tool (MEGAcmd, megajs) or patches to megatools, as the owner chose. What MEGA sends counts against its transfer quota: a clip's parts come a piece at a time, and clips aren't prefetched unless Settings says so (off by default).
-- **2026-12-15 · One limit for each download.** Pictures and clips at once are one number each, for each download, prefetched or browsed (what the picker asks for goes first), as the owner asked: prefetching had gentler slots of its own. A random sleep before each request to a site, browsing included, so that scrolling a big gallery doesn't hammer it either.
-- **2026-12-15 · megatools, patched.** megatools has no way to send another User-Agent (its own is built in), so a job's browser reached MEGA from dl-ui's requests but not from megatools'. The image (and CI) builds it with dl-ui's change, `scripts/megatools/user-agent.patch`, applied to its signed source: a `UserAgent` in its config file's `[Network]`, which dl-ui writes there with the job's proxy. The first of dl-ui's changes to a tool's source, as the owner allowed.
-- **2026-12-16 · Lookups, each profile's own.** A yt-dlp lookup extracts each video in full, a few seconds each, mostly waiting on its site: ten took about 30 s, and a 1,000-video profile's sizes almost half an hour, two parts at a time. Sites slow down or turn away requests by IP, and a profile is one, so as the owner chose, each profile has its own limits in Settings, beside its downloads at once: lookups at once (4), and the videos a yt-dlp lookup extracts in a run (10), read as *Downloads + Lookups × Per yt-dlp job*. A job's yt-dlp lookup takes as many turns as its profile has; parts stay small, so that other jobs' lookups (one whose file picker was just opened, too) get turns between them: fifty videos a run would save only yt-dlp's start each run, a second or two. gallery-dl's lookups take two turns at most: its HEAD requests are paced for servers that refused more.
-- **2026-12-16 · Two reviews, as 3.2.** A security review of 3.1 and a functional one, every finding of which held up in the code (some smaller than they said, one not as it said: a plain click in a page shown was already kept in its frame): their fixes are 3.2, committed by kind across both, as the owner asked, a release of their own for the defaults it changes; groups (M36 to M38) come after it. Direct jobs reach public addresses alone, their link's own host too if it's a local one (a LAN server's), and DNS, as the owner chose: no page can send a tool to dl-ui itself, a VPN client's control server or the LAN. Forwarded headers are trusted from this machine alone, a reverse proxy elsewhere listed, and failed sign-ins are limited overall too, as the owner chose: any machine on a trusted network could say it was any client. What's asked of a job as its run ends waits for how it ended to be saved, then is done as just after, rather than as if in between (the review's fix alone, keeping it running longer, would have let a cancel or pause made then do nothing). An empty file says so, as the owner chose.
-- **2026-12-16 · Open directories, as 3.3.** Open directories are 3.3, and groups (M36 to M38) wait for 3.5 or so, as the owner chose (open directories are numbered M40, after groups'). curl, and a crawler and runner of dl-ui's own, as the owner asked, rather than wget2, which wins only at mirroring whole sites (a page's assets, its links rewritten). A link to a folder that no site's tool claims is tried as one first, then goes to yt-dlp with yt-dlp's options from the form, as the owner chose; its files go under `<host>/<full path>`, one at a time, and listings stop at 20 folders deep, 100,000 files and 5,000 folders, as the owner chose. A page counts as a listing by its title, its server's marks or its shape, never by its links alone, so a web page isn't crawled. Sizes are as listings have them: about (Apache's *1.4M*, as MEGA's are) rather than a HEAD request a file, which only Python's sizeless listings get. The tool is *open-dir*, in amber, its limits behind *More*; a listing its limits stopped says so in the file picker and on its card (*100,000+ files*), as the owner chose.
-- **2026-12-16 · Vimeo, outside.** Vimeo's pages no longer tell yt-dlp (2026.11.23 to 2026.12.12) of a video unless it's signed in, though its player still plays it for anyone (yt-dlp#17631, open). A plugin of the user's, not dl-ui's, reads a video's link from its player: as the owner chose, plugins stay outside the repo unless one is big enough that keeping it outside is a lot of work. Other popular sites were looked at (YouTube's bot checks by IP, Facebook's impersonation, fixed in 2026.12.06, Reddit's blocks, Instagram's rate limits): none needs one.
-- **2026-12-16 · Partial files held, not deleted.** A removed download's partial files were deleted (3.1, as asked then); now, as the owner chose, they're held for 30 days, renamed beside themselves (hidden: the downloads look as they did, and media servers skip them), not moved to the trash (it's the user's, and its Empty would take them) nor kept as they are (seen, and a curl download's file is its final name). A run of the same link puts them back first and hides again those it left as they were, so that none is left in sight by a job that never got to them; open-dir's parts are named by their link, not their job, so that a new job finds them. curl, which knows no file it saved, has dl-ui note each link's: a link added again has its file, not a copy.
-- **2026-12-16 · Plugins that bow out.** A plugin names the issue it works around; dl-ui asks the issue's state and the installed release's commit date (GitHub's or Codeberg's API, daily, by curl in a jail, Direct, as the owner chose: dl-ui itself still connects nowhere), and leaves out a plugin whose issues are all closed as completed by then, by giving the tool a folder of links to the others that dl-ui makes where the tools can't write: nothing of the user's moves, and a reopened issue brings it back. The date of the release's commit, not of its publishing: a fix merged after the cut but before it's published isn't in it.
-- **2026-12-16 · The download folder and the file picker, one dialog.** As the owner asked, the download folder is looked through as files are chosen to download, in the same dialog (`files.js`, three ways: a job's files, the download folder's, the trash's), folders a level at a time, the way there the title. Pictures and clips of downloaded files are made from them, by their paths (`.dl-ui/files`), as their tiles come into view; each folder's size is all that's in it, from one walk of the downloads kept a while. Looking through it, taps open, as the owner chose; boxes show where the mouse rests or once a long press chooses one (Google Photos' way), rather than a Select button or a box always there. Sorted by size, folders and files go together, as the owner chose.
-- **2026-12-16 · Jobs follow the disk, nothing locked.** A download's files were first to be locked until it was removed (the owner's choice, as 3.4 was made); but locks are never in step with what's done elsewhere (a file manager, a shell, a share's other machines), so, as the owner chose, the downloads are watched instead (inotify: a change from anything on the machine, at once; a sweep every minute where it can't see them all, a network share), and a download's files follow them, deleted, then back. A file a running download writes, deleted, is no longer chosen (its tool restarted without it), rather than kept, as the owner chose.
+**The page**
+- **Essentials visible.** Labels inside controls; options only for the tools of the links pasted.
+- **One window for files.** A download's files, the download folder and the trash: a folder at a time, listed again every second.
+- **Playing, the browser's own**: its players and PDF viewer; what it can't show says so.
+- **Questions of the page's own** (a `<dialog>`), never `confirm()`.
+- **Cancel apart** from a card's other buttons; Retry only where it can help.
+- **Back closes a dialog**, rather than leave dl-ui.
+- **Bootstrap's spinners**, nothing turned by hand.

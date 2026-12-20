@@ -17,8 +17,8 @@ A self-hosted web app for downloading videos, galleries, files and open director
 - **One place for every download.** Videos and playlists, image galleries, MEGA folders, plain files and whole open directories (a web server's *Index of /* pages, or an S3 bucket): dl-ui picks the right tool for each link, and the one you prefer where two would do.
 - **A proxy for each download.** Save your SOCKS and HTTP proxies as profiles, see where each one exits, set how much each does at once, and pick one per download, or spread links across them all.
 - **Leak-proof.** Downloads reach the internet only through their proxy, enforced by the Linux kernel, not just by settings ([more](#proxy-profiles-security-and-privacy)).
-- **Choose what to download.** Pick the videos of a playlist, the pictures of a gallery or the files of a MEGA folder or collection, or of an open directory (folder by folder, or searching all of it), with their sizes, thumbnails and video previews (hover over a video, or swipe across it on a phone): before it starts (**Add paused**), or even mid-download. How many previews are fetched, how fast, and which parts of a video they show are yours to set. A job can look for new files on its link now and then.
-- **Your downloads, at hand.** Look through the downloads folder from any browser, as you choose files to download: folder by folder, as a list or as pictures (made as they come into view), each folder with its size; search all of it. Videos and music play (even mid-download), and pictures, PDFs, pages and text open right there. Choose what to delete (a long press, or a box): it waits in a trash for 30 days, then it's purged. Delete anything, from here, a download's file picker, or your own file manager: its download sees it go at once (and come back, if you put it back).
+- **Choose what to download.** Pick the videos of a playlist, the pictures of a gallery or the files of a MEGA folder or collection, or of an open directory (folder by folder, or searching all of it), with their sizes, thumbnails and video previews (hover over a video, or swipe across it on a phone): before it starts (**Add paused**), or even mid-download. How many previews are fetched, how fast, which parts of a video they show, and whether MEGA's are (they count against its transfer quota) are yours to set. A job can look for new files on its link now and then.
+- **Your downloads, at hand.** Look through the downloads folder from any browser, as you choose files to download: folder by folder, as a list or as pictures (made as they come into view), each folder with its size, by name, size, date or when it came (what's still downloading left out); search all of it. Videos and music play (even mid-download), and pictures, PDFs, pages and text open right there. Choose what to delete (a long press, or a box): it waits in a trash for 30 days, then it's purged. Delete anything, from here, a download's file picker, or your own file manager: its download sees it go at once (and come back, if you put it back).
 - **Hands-off.** Downloads retry and resume by themselves, survive restarts, and wait when the disk runs low. A file that fails or crawls doesn't hold up the rest: it's tried again by itself. Over MEGA's transfer quota, MEGA downloads wait until it lets them go on. Removed and added again, a download carries on where it stopped (its partial files are kept, hidden, for 30 days), and one that finished has its file, nothing fetched.
 - **Made for phones too.** Add it to your home screen and it opens like an app, in light or dark.
 - **Scriptable.** Everything the page does, a JSON [API](docs/API.md) does too.
@@ -35,11 +35,11 @@ A self-hosted web app for downloading videos, galleries, files and open director
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/explorer.png" alt="The downloads folder on a phone: a gallery's pictures and a video, as tiles, the way there its title" width="153">
+  <img src="docs/screenshots/explorer.png" alt="The downloads folder on a phone: a gallery's pictures and a video, as tiles, the way there its title" width="154">
   &nbsp;&nbsp;
-  <img src="docs/screenshots/viewer.png" alt="One of its pictures, in the viewer" width="153">
+  <img src="docs/screenshots/viewer.png" alt="One of its pictures, in the viewer" width="154">
   &nbsp;&nbsp;
-  <img src="docs/screenshots/settings.png" alt="Settings: the speed limit and downloads at once, how previews are fetched, the tool Auto prefers, proxy profiles with a successful test, and API tokens" width="202">
+  <img src="docs/screenshots/settings.png" alt="Settings: the speed limit and downloads at once, how previews are fetched, the tool Auto prefers, proxy profiles with a successful test, and API tokens" width="200">
 </p>
 
 </details>
@@ -241,7 +241,7 @@ The tests run the real tools against local servers, through a local proxy that a
 
 **Adding a downloader.** Subclass `dlui.downloaders.Downloader` (`src/dlui/downloaders/curl.py` is a compact example) and register it in `registry.py`, or ship it as a package of its own under the `dlui.downloaders` entry-point group.
 
-How dl-ui works is in [docs/PLAN.md](docs/PLAN.md); progress and ideas are in [docs/GOALS.md](docs/GOALS.md).
+How dl-ui works is in [docs/PLAN.md](docs/PLAN.md); what it's for, the rules it keeps and the decisions behind it, in [docs/GOALS.md](docs/GOALS.md).
 
 ## License
 
