@@ -117,20 +117,14 @@
             <div class="dropdown">
               <button id="sort-btn" class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button"
                 data-bs-toggle="dropdown" aria-expanded="false" title="Sort the queue"><i class="bi bi-sort-down"></i> Sort</button>
+              <!-- Each sort's arrow before it, the chosen one's: the way it sorts (chosen again, the other way round) -->
               <ul id="sort-menu" class="dropdown-menu dropdown-menu-end">
-                <li><h6 class="dropdown-header">By status</h6></li>
-                <li><button type="button" class="dropdown-item" data-sort="status" data-order="desc"
-                  title="Downloading, then waiting, paused, failed, cancelled and completed"><i class="bi bi-arrow-down"></i> Downloading first</button></li>
-                <li><button type="button" class="dropdown-item" data-sort="status" data-order="asc"
-                  title="Completed, then cancelled, failed, paused, waiting and downloading"><i class="bi bi-arrow-up"></i> Completed first</button></li>
-                <li><h6 class="dropdown-header">By when added</h6></li>
-                <li><button type="button" class="dropdown-item" data-sort="added" data-order="desc"><i class="bi bi-arrow-down"></i> Newest first</button></li>
-                <li><button type="button" class="dropdown-item" data-sort="added" data-order="asc"><i class="bi bi-arrow-up"></i> Oldest first</button></li>
-                <li><h6 class="dropdown-header">By when finished</h6></li>
-                <li><button type="button" class="dropdown-item" data-sort="finished" data-order="desc"
-                  title="Those not finished first, then the last to finish"><i class="bi bi-arrow-down"></i> Newest first</button></li>
-                <li><button type="button" class="dropdown-item" data-sort="finished" data-order="asc"
-                  title="The first to finish first, those not finished last"><i class="bi bi-arrow-up"></i> Oldest first</button></li>
+                <li><button type="button" class="dropdown-item" data-sort="status"><i class="bi" aria-hidden="true"></i> Status</button></li>
+                <li><button type="button" class="dropdown-item" data-sort="added"><i class="bi" aria-hidden="true"></i> Added</button></li>
+                <li><button type="button" class="dropdown-item" data-sort="saved"><i class="bi" aria-hidden="true"></i> Saved</button></li>
+                <li><button type="button" class="dropdown-item" data-sort="name"><i class="bi" aria-hidden="true"></i> Name</button></li>
+                <li><button type="button" class="dropdown-item" data-sort="size"><i class="bi" aria-hidden="true"></i> Size</button></li>
+                <li><button type="button" class="dropdown-item" data-sort="tool"><i class="bi" aria-hidden="true"></i> Tool</button></li>
               </ul>
             </div>
             <button id="pause-btn" class="btn btn-sm btn-outline-secondary" type="button"></button>
@@ -254,13 +248,13 @@
           </div>
           <!-- The order: the chosen key, pressed again, turns it round; a row of its own but on a desktop -->
           <div id="files-sort" class="btn-group btn-group-sm" role="group" aria-label="Order">
-            <button type="button" class="btn btn-outline-secondary" data-sort="listed">Listed <i class="bi"></i></button>
-            <button type="button" class="btn btn-outline-secondary" data-sort="name">Name <i class="bi"></i></button>
-            <button type="button" class="btn btn-outline-secondary" data-sort="size">Size <i class="bi"></i></button>
-            <button type="button" class="btn btn-outline-secondary" data-sort="date">Date <i class="bi"></i></button>
-            <button type="button" class="btn btn-outline-secondary" data-sort="saved">Saved <i class="bi"></i></button>
-            <button type="button" class="btn btn-outline-secondary" data-sort="deleted">Deleted <i class="bi"></i></button>
-            <button type="button" class="btn btn-outline-secondary" data-sort="duration">Length <i class="bi"></i></button>
+            <button type="button" class="btn btn-outline-secondary" data-sort="listed"><i class="bi" aria-hidden="true"></i> Listed</button>
+            <button type="button" class="btn btn-outline-secondary" data-sort="name"><i class="bi" aria-hidden="true"></i> Name</button>
+            <button type="button" class="btn btn-outline-secondary" data-sort="size"><i class="bi" aria-hidden="true"></i> Size</button>
+            <button type="button" class="btn btn-outline-secondary" data-sort="date"><i class="bi" aria-hidden="true"></i> Date</button>
+            <button type="button" class="btn btn-outline-secondary" data-sort="saved"><i class="bi" aria-hidden="true"></i> Saved</button>
+            <button type="button" class="btn btn-outline-secondary" data-sort="deleted"><i class="bi" aria-hidden="true"></i> Deleted</button>
+            <button type="button" class="btn btn-outline-secondary" data-sort="duration"><i class="bi" aria-hidden="true"></i> Length</button>
           </div>
         </div>
         <div class="modal-body p-0">

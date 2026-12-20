@@ -348,6 +348,12 @@ dialog.viewer::backdrop { background: #000; }
 .files-eye span { margin-left: auto; padding-left: 1.5rem; color: var(--bs-secondary-color); font-variant-numeric: tabular-nums; }
 .files-eye[aria-pressed="false"] { color: var(--bs-secondary-color); } /* those files hidden */
 #files-sort .btn:not(.active) .bi { display: none; }
+/* The queue's Sort menu, as the file picker's sort buttons: the chosen sort pressed, its arrow alone
+   shown (the others' places kept: the sorts' names line up); as wide as they need (Bootstrap's 10rem
+   left a third of it empty) */
+#sort-menu { --bs-dropdown-min-width: 0; --bs-dropdown-link-active-bg: var(--bs-secondary);
+  --bs-dropdown-link-active-color: #fff; }
+#sort-menu .dropdown-item:not(.active) .bi { visibility: hidden; }
 #files-sort > :not(:has(~ :not([hidden]))) { /* keys no file has are hidden: the last one shown ends the group */
   border-top-right-radius: var(--bs-btn-border-radius); border-bottom-right-radius: var(--bs-btn-border-radius); }
 @media (max-width: 991.98px) { #files-sort { flex-basis: 100%; } #files-sort .btn { padding-inline: .25rem; } } /* filling a row */

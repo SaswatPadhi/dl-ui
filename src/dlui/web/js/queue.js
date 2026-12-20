@@ -463,6 +463,7 @@ function renderQueueState() {
     ? `<i class="bi bi-pause-circle"></i> ${q.reason ? `Queue paused: ${esc(q.reason)}` : "Queue paused. Downloads carry on when you resume."}`
     : "";
   volumeWarning(q.anonymous_volumes || []);
+  showSort();
 }
 
 /** dl-ui's folders on volumes Docker made as nothing was mounted there: easily lost. Shown until
@@ -629,12 +630,40 @@ async function mayRemove(jobs) {
     { ok: "Remove", danger: true });
 }
 
-// Sort: a menu of orders, by status, or by when jobs were added or finished, either way. Each sorts the
-// queue once (new jobs still come on top), so none is marked as the queue's.
+// Sort: a menu of sorts, as the file picker's buttons are. Each orders the queue as it's chosen (what
+// happens to the jobs after doesn't move them, and new ones come on top), the way it's first done:
+// A to Z by name or by tool, else downloading, the newest or the largest first. The one chosen last,
+// the queue's (on every device), is marked, its arrow the way it sorts: chosen again, the other way
+// round. By tool, each tool's are sorted as the sort chosen before had them (by name if none was).
+const SORTS = { status: "desc", added: "desc", saved: "desc", name: "asc", size: "desc", tool: "asc" };
+const SORT_TITLES = {
+  status: { desc: "Downloading, then waiting, paused, failed, cancelled and completed", asc: "Completed, then cancelled, failed, paused, waiting and downloading" },
+  added: { desc: "Newest first", asc: "Oldest first" },
+  saved: { desc: "Recently saved, those not finished first", asc: "Saved earliest, those not finished last" },
+  name: { asc: "Name, A to Z", desc: "Name, Z to A" },
+  size: { desc: "Largest first", asc: "Smallest first" },
+  tool: { asc: "Tool, A to Z", desc: "Tool, Z to A" },
+};
+/** The sorts in their menu: the queue's marked, each's arrow the way it sorts (or would, chosen). */
+function showSort() {
+  const sort = state.queue.sort;
+  for (const item of $("#sort-menu").querySelectorAll("[data-sort]")) {
+    const key = item.dataset.sort;
+    const on = sort?.by === key;
+    const order = on ? sort.order : SORTS[key];
+    item.classList.toggle("active", on);
+    if (on) item.setAttribute("aria-current", "true");
+    else item.removeAttribute("aria-current");
+    item.firstElementChild.className = `bi bi-arrow-${order === "desc" ? "down" : "up"}`; // (no caret: a menu's)
+    item.title = SORT_TITLES[key][order];
+  }
+}
 $("#sort-menu").addEventListener("click", (ev) => {
   const item = ev.target.closest("[data-sort]");
   if (!item) return;
-  const { sort: by, order } = item.dataset;
+  const by = item.dataset.sort;
+  const sort = state.queue.sort;
+  const order = sort?.by !== by ? SORTS[by] : sort.order === "desc" ? "asc" : "desc";
   api("/jobs/sort", { method: "POST", body: { by, order } }).catch((e) => toast(e.message));
 });
 
