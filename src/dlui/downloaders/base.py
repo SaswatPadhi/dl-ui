@@ -49,8 +49,21 @@ _FAILED = "failed.tsv"
 
 class Unsuited(UserError):
     """A link that turned out not to be its tool's kind, though it looked so (an open
-    directory's: its page isn't a listing): the tool Auto would have chosen next takes it, where
-    Auto chose."""
+    directory's: its page isn't a listing; curl's: a web page, not a file): the tool Auto would
+    have chosen next takes it, where Auto chose. ``kind``: what it is instead, where Auto has a
+    tool of its own for that ("folder": a page at a folder's link, a listing perhaps)."""
+
+    def __init__(self, message: str, kind: str = "") -> None:
+        super().__init__(message)
+        self.kind = kind
+
+
+@dataclass
+class Probed:
+    """What a link's site said it is, asked before the link is downloaded (``Downloader.probe``):
+    its tool's kind, which the site names ``name`` (if it does)."""
+
+    name: str | None = None
 
 
 @dataclass
@@ -216,6 +229,9 @@ class Downloader:
     # Auto picks it on a hunch (an open directory, for a link to a folder): it may find that the
     # link isn't its kind after all (``Unsuited``), and give it to the tool Auto would pick next.
     tentative = False
+    # Its site is asked what a link it has on a hunch is (``probe``), before it's downloaded,
+    # rather than its files being listed (an open directory's)
+    probes = False
     # Its site counts what it sends against a transfer quota (MEGA's): its videos' clips aren't
     # cut ahead of time, only as the file picker asks for them (a downloaded one's are, from it).
     quota = False
@@ -251,6 +267,23 @@ class Downloader:
         """Whether its files are listed before it downloads them (it downloads only those it's
         named: a MEGA collection's, say), else when they're chosen."""
         return False
+
+    def on_a_hunch(self, url: str) -> bool:
+        """Whether Auto picks it for ``url`` on a hunch (``tentative``): the link may turn out not
+        to be its kind, and then the tool Auto would pick next takes it (``Registry.fallback``)."""
+        return self.tentative
+
+    async def probe(
+        self,
+        url: str,
+        options: dict[str, Any],
+        ctx: RunContext,
+        run: Callable[[list[str]], Awaitable[str]],
+    ) -> Probed | None:
+        """Ask the site of a link it has on a hunch (``probes``) what it is: ``Probed`` if it's
+        its kind, ``Unsuited`` if it isn't, None if the site didn't say. ``run`` is as for
+        ``list_items``."""
+        return None
 
     def refuses(self, url: str) -> str | None:
         """Why it can't take ``url`` at all (said as the job's added, rather than once it runs);

@@ -1174,7 +1174,7 @@ class JobManager:
             await self.store.add_job(job)
             if job.status == PAUSED:
                 self._list(job)
-            else:
+            if job.status != PAUSED or self._probes(job):  # (asked what it is, paused too)
                 self._name(job)
             self.bus.publish("job", self.job_api(job))
         self._wakeup.set()
@@ -2579,6 +2579,17 @@ class JobManager:
         first, or files chosen while it ran."""
         tried: set[int] = set()  # files of runs that ended by themselves
         returncode = None
+        if self._probes(job):  # Auto's pick on a hunch, its link's site not asked yet: now
+            active.state.update(stage="asking its site what it is")
+            try:
+                if await self._ask_site(job, downloader):  # another tool took it over: with that
+                    return Outcome(ok=False, again=True), returncode
+            except Unsuited as exc:  # (and none can take it over)
+                return Outcome(ok=False, error=str(exc), permanent=True), returncode
+            except Exception:  # (unasked, it's downloaded as it is)
+                log.warning("asking the site of job %s's link failed", job.id, exc_info=True)
+            finally:
+                active.state.update(stage=None)
         if downloader.lists_first(job.url) and (
             outcome := await self._listed_first(job, active, downloader)
         ):
@@ -2879,10 +2890,92 @@ class JobManager:
 
     def _name(self, job: Job) -> None:
         """Find the title of a job that waits in the queue, unless it has one: the tool
-        reports one only once the job runs."""
+        reports one only once the job runs. One whose tool Auto picked on a hunch that asks
+        its link's site what it is (curl, for a file), waiting or paused, asks first
+        (``_probe``)."""
         tool = self.registry.get(job.tool) if job.tool in self.registry else None
-        if not job.title and tool and job.id not in self._naming:
+        if not tool or job.id in self._naming:
+            return
+        if self._probes(job):
+            _track(self._naming, job.id, self._probe(job.id, tool))
+        elif not job.title:
             _track(self._naming, job.id, self._find_title(job.id, tool))
+
+    def _probes(self, job: Job) -> bool:
+        """Whether a job's tool is Auto's pick on a hunch that its link's site is asked about
+        before it's downloaded (``Downloader.probes``), and that hasn't been yet."""
+        return (
+            bool(job.fallback) and job.tool in self.registry and self.registry.get(job.tool).probes
+        )
+
+    async def _probe(self, job_id: str, downloader: Downloader) -> None:
+        """Ask the site of a waiting (or paused) job's link that Auto gave its tool on a hunch
+        what it is (``_ask_site``); a tool that takes it over goes on with it (``_go_on``). Where
+        the site didn't say, its run asks."""
+        stop = functools.partial(self._stop_naming, job_id)
+        me = asyncio.current_task()
+        with self._doing(job_id, TITLE, "Asking its site what it is", stop) as task:
+            async with self._naming_slots:
+                task.began = time.time()
+                try:
+                    job = await self.get_job(job_id)
+                    if job.status not in (QUEUED, PAUSED) or not self._probes(job):
+                        return
+                    other = await self._ask_site(job, downloader)
+                except Exception as exc:  # e.g. removed meanwhile: its run asks, if it runs
+                    if not isinstance(exc, UserError):
+                        log.exception("asking the site of job %s's link failed", job_id)
+                    return
+        if other:
+            if self._naming.get(job_id) is me:
+                del self._naming[job_id]  # (its title's to be found with the new tool: _go_on)
+            with contextlib.suppress(JobError):
+                self._go_on(await self.get_job(job_id))
+
+    async def _ask_site(self, job: Job, downloader: Downloader) -> Downloader | None:
+        """Ask the site of a job's link that Auto gave its tool on a hunch what it is
+        (``Downloader.probe``). Its tool's kind: it's no hunch anymore, and its title is what
+        the site names it (unless one was given). Not: Auto's next pick takes it over
+        (``_fall_back``), and that tool is returned; ``Unsuited`` where it can't (another
+        download has the link with it). Where the site didn't say, it's asked again as the job
+        runs."""
+        _, ctx = await self._context(job)
+        held: list[_Logged] = []
+        said = None
+        try:
+            found = await downloader.probe(
+                job.url,
+                job.options,
+                ctx,
+                lambda argv: self._capture(
+                    job.id, argv, ctx, "asking its site what it is", held=held
+                ),
+            )
+        except Unsuited as exc:
+            if other := await self._fall_back(job.id, downloader, str(exc), exc.kind):
+                said = f"{exc}: {other.name} takes it over"
+                return other
+            if (now := await self.get_job(job.id)).tool != downloader.id:  # (taken over meanwhile)
+                return self.registry.get(now.tool) if now.tool in self.registry else None
+            said = f"{exc}; another download of the link has the tool that would take it over"
+            raise Unsuited(said) from None
+        else:
+            if found:
+                said = f"A file: {found.name}" if found.name else "A file"
+        finally:
+            self._write_log(job.id, held, said)
+        if found is None:
+            return None
+        job = await self.get_job(job.id)  # (as it is now)
+        if job.tool != downloader.id:
+            return None
+        if found.name and not job.options.get("filename"):
+            await self._set_title(job.id, found.name)
+        await self.store.set_fallback(job.id, None)  # (that alone: it may be paused meanwhile)
+        job = await self.get_job(job.id)
+        job.fallback = None  # (a running one's own)
+        self.bus.publish("job", self.job_api(job))
+        return None
 
     async def _find_title(self, job_id: str, downloader: Downloader) -> None:
         stop = functools.partial(self._stop_naming, job_id)
@@ -3417,30 +3510,38 @@ class JobManager:
         finally:
             self._write_log(job_id, held, said)
 
-    async def _fall_back(self, job_id: str, downloader: Downloader, why: str) -> Downloader | None:
-        """A job whose tool Auto picked on a hunch (``Downloader.tentative``), its link not that
-        tool's kind after all (an open directory's: a web page, not a listing): the tool Auto would
-        pick next takes it over (``Job.fallback``), with the options it was given for that, its
-        listing and title starting over (``_go_on``). None where there's none (a tool picked by
-        hand), or another download has the link with that tool."""
+    async def _fall_back(
+        self, job_id: str, downloader: Downloader, why: str, kind: str = ""
+    ) -> Downloader | None:
+        """A job whose tool Auto picked on a hunch (``Downloader.on_a_hunch``), its link not that
+        tool's kind after all (an open directory's: a web page, not a listing; curl's: a web
+        page, not a file): the tool Auto would pick next takes it over (``Job.fallback``), or the
+        one it has for what the link is (``kind``: "folder", open-dir's), with the options it was
+        given for that, its listing and title starting over (``_go_on``); where that one has it on
+        a hunch too, the next one is left to take it after that. None where there's none (a tool
+        picked by hand), or another download has the link with that tool."""
         try:
             job = await self.get_job(job_id)
         except JobError:  # (removed meanwhile)
             return None
         fallback = job.fallback or {}
-        if job.tool != downloader.id or fallback.get("tool") not in self.registry:
+        target = fallback.get(kind) if kind and isinstance(fallback.get(kind), dict) else fallback
+        if job.tool != downloader.id or target.get("tool") not in self.registry:
             return None
-        other = self.registry.get(fallback["tool"])
+        other = self.registry.get(target["tool"])
         try:
             await self._check_unfinished(replace(job, tool=other.id))
         except JobError:
             return None
         try:
-            options = other.validate(fallback.get("options"))
+            options = other.validate(target.get("options"))
         except UserError:  # (a tool's options changed meanwhile: as by default)
             options = other.validate(None)
         log.info("job %s: %s: %s takes it over", job_id, why, other.name)
-        job.tool, job.options, job.fallback = other.id, options, None
+        rest = None  # (open-dir's, for a page that isn't a listing: yt-dlp's, as Auto picked it)
+        if target is not fallback and other.on_a_hunch(job.url):
+            rest = {"tool": fallback.get("tool"), "options": fallback.get("options")}
+        job.tool, job.options, job.fallback = other.id, options, rest
         job.title, job.listing = other.initial_title(job.url, options), None
         if active := self.active.get(job_id):
             active.state.title = job.title

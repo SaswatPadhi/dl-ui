@@ -19,7 +19,9 @@ from dlui.downloaders.base import (
     Item,
     JobState,
     Outcome,
+    Probed,
     RunContext,
+    Unsuited,
     find_binary,
     fit_name,
     host_folder,
@@ -52,6 +54,16 @@ _PART = re.compile(r"content-range:\s*bytes\s+(\d+)-", re.I)  # where the part s
 _DISPOSITION = re.compile(
     r"content-disposition:.*?;\s*filename=(?:\"([^\"]*)|'([^']*)|([^;]*))", re.I
 )
+# A server's name for a file, of its Content-Disposition, as -J takes it (see _DISPOSITION)
+_FILENAME = re.compile(r";\s*filename=(?:\"([^\"]*)|'([^']*)|([^;]*))", re.I)
+# What a link no site claims may be instead of a file: a web page, at a folder's link a listing
+# perhaps; a feed (a podcast's episodes, RSS or Atom), a stream's manifest (DASH's, HDS's) or
+# its playlist (HLS's): yt-dlp's, which downloads what they're of
+_PAGES = frozenset({"text/html", "application/xhtml+xml"})
+_PLAYLISTS = frozenset(
+    {"application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl", "audio/x-mpegurl"}
+)
+_XML = frozenset({"text/xml", "application/xml"})
 # A pre-proxy in curl's config file, which a profile's proxy would be reached through.
 _PREPROXY = re.compile(r"^[ \t]*(?:--)?preproxy\b.*\n?", re.M)
 # A file's extensions that say it may be a video, which clips of can preview (gallery-dl's).
@@ -141,6 +153,42 @@ def _claim(folder: Path, name: str, root: Path) -> str:
     raise OSError(f"no free name for {name} in {folder}")
 
 
+def _web(url: str) -> bool:
+    """Whether ``url`` is a web (http or https) link."""
+    try:
+        parts = urlsplit(url.strip())
+    except ValueError:
+        return False
+    return parts.scheme.lower() in ("http", "https") and bool(parts.hostname)
+
+
+def _served(disposition: str) -> str | None:
+    """The name a Content-Disposition gives its file, as -J takes it: ``filename=`` (not
+    ``filename*=``), without any folders; None if it gives none."""
+    if not (match := _FILENAME.search(disposition)):
+        return None
+    return re.split(r"[/\\]", next(filter(None, match.groups()), ""))[-1].strip() or None
+
+
+def _answer(out: str) -> tuple[dict[str, Any], str] | None:
+    """What a probe's server answered (``Curl.probe``): its transfer's info (``%{json}``) and
+    its Content-Disposition; None if it printed none."""
+    said = [line[len(_RESULT) :] for line in out.splitlines() if line.startswith(_RESULT)]
+    try:
+        info = json.loads(said[0]) if len(said) == 2 else None
+    except ValueError:
+        return None
+    return (info, said[1]) if isinstance(info, dict) else None
+
+
+def _status(answer: tuple[dict[str, Any], str] | None) -> int:
+    """The HTTP status of an ``_answer`` (its last response's); 0 if there was none."""
+    try:
+        return int(answer[0].get("http_code") or 0) if answer else 0
+    except (TypeError, ValueError):
+        return 0
+
+
 def user_config(ctx: RunContext) -> list[str]:
     """curl's options for the user's config file (``curl/curlrc``), if there's one; a copy of it
     without a pre-proxy where the job has a proxy, which it would be reached through."""
@@ -165,6 +213,8 @@ class Curl(Downloader):
     # Listed once saved: its one file, to see and play in the file picker (keyed by the link).
     can_list = True
     one_file = True
+    # Auto's for a link no site claims, on a hunch: its server says whether it's a file
+    probes = True
     options = (
         OptionSpec(
             "filename",
@@ -211,7 +261,73 @@ class Curl(Downloader):
     )
 
     def score(self, url: str) -> int:
-        return 100 if is_direct_file_url(url) else 1
+        """A link to a file (by its name): 100. Another web link no site's tool claims: 15, over
+        yt-dlp's generic extractor (10), under open-dir for a folder's (20), on a hunch: its
+        server says whether it's a file (``probe``)."""
+        if is_direct_file_url(url):
+            return 100
+        return 15 if _web(url) else 1
+
+    def on_a_hunch(self, url: str) -> bool:
+        return _web(url) and not is_direct_file_url(url)
+
+    async def probe(
+        self,
+        url: str,
+        options: dict[str, Any],
+        ctx: RunContext,
+        run: Callable[[list[str]], Awaitable[str]],
+    ) -> Probed | None:
+        """Whether a link no site claims is a file, as its server answers a HEAD request as the
+        download would send it (where it turns that down, a GET of its first byte, cut short
+        there: the answer's headers alone): a file if it says it's one to save
+        (Content-Disposition), or if it isn't a web page, a feed or a stream's manifest or
+        playlist; those are ``Unsuited`` (a page at a folder's link a "folder": open-dir lists it,
+        if it's a listing). None if the server didn't say (no answer, an error)."""
+        answer = _answer(await run(self._probe_command(url, options, ctx, get=False)))
+        if _status(answer) >= 400:  # HEAD turned down (as some servers do): a GET, then
+            answer = _answer(await run(self._probe_command(url, options, ctx, get=True)))
+        if not answer or not 200 <= _status(answer) < 300:
+            return None
+        info, disposition = answer
+        name = _served(disposition)
+        if name or disposition.strip().lower().startswith("attachment"):
+            return Probed(name)  # to be saved, whatever it is
+        kind = str(info.get("content_type") or "").split(";")[0].strip().lower()
+        if kind in _PAGES:
+            try:
+                at = urlsplit(str(info.get("url_effective") or url)).path or "/"
+            except ValueError:
+                at = ""
+            if at.endswith("/"):
+                raise Unsuited("A web page at a folder's link, not a file", "folder")
+            raise Unsuited("A web page, not a file")
+        if kind in _XML or kind.endswith("+xml"):
+            raise Unsuited("A feed or a manifest, not a file")
+        if kind in _PLAYLISTS:
+            raise Unsuited("A stream's playlist, not a file")
+        return Probed()
+
+    def _probe_command(
+        self, url: str, options: dict[str, Any], ctx: RunContext, get: bool
+    ) -> list[str]:
+        """curl, asking the server of ``url`` what it is as the download would (``probe``):
+        the headers of its answer, with no file written; ``get``: a GET of its first byte, cut
+        short once the answer says there's more (exit code 63, its write-out written all the
+        same)."""
+        argv = [find_binary(self.binary), "-q", *user_config(ctx), "-sS", "--location"]
+        argv += ["--globoff", "--max-redirs", "10", "--connect-timeout", "30", "--max-time", "60"]
+        argv += ["--proto", "=http,https", "--proto-redir", "=http,https", "-o", "/dev/null"]
+        argv += ["--range", "0-0", "--max-filesize", "1"] if get else ["--head"]
+        argv += ["--write-out", f"{_RESULT}%{{json}}\n{_RESULT}%header{{content-disposition}}\n"]
+        if options.get("referer"):
+            argv += ["--referer", options["referer"]]
+        if agent := options.get("user_agent") or ctx.user_agent:  # the option is more specific
+            argv += ["--user-agent", agent]
+        if ctx.cookies:
+            argv += ["--cookie", str(ctx.cookies)]
+        argv += curl_proxy_args(ctx.proxy and ctx.proxy.url)  # after any config file
+        return [*argv, "--", url]
 
     def parse_version(self, first_line: str) -> str:
         parts = first_line.split()  # "curl 8.14.1 (x86_64-pc-linux-gnu) libcurl/..."
