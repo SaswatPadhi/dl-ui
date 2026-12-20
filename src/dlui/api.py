@@ -856,7 +856,9 @@ async def list_folder(
     number of ``files`` in it, all the way down (null until they're counted, which they are
     again every few seconds). Hidden ones (a name starting with "."), dl-ui's own folder
     among them, aren't listed, nor reached; nor is anything out of the download folder (a
-    link that points out of it).
+    link that points out of it). Nor are the files the tools are still writing or working on
+    ("x.mp4.part"; yt-dlp's streams, till they're merged: ``browse.partials``), nor a folder
+    holding only those.
 
     With ``search``, the names that hold it (whatever its case) in the folder and in its
     folders, all the way down, the nearest first, each with ``path``, the folder it's in

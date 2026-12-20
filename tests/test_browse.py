@@ -278,6 +278,128 @@ def test_partial_files_and_partial_only_folders_are_hidden_and_uncounted(tmp_pat
     assert browse.totals(base)["OnlyPartial"][:2] == (42, 1)
 
 
+# A folder's files, as the tools leave them at each step (their own names), and those of them that
+# are theirs, still being written or worked on (all others: finished files, to be listed)
+FOLDERS = [
+    # yt-dlp: a video and its audio, downloaded to be merged, the picture to embed beside them
+    # (listed: a whole file)
+    (["T [id].f137.mp4.part", "T [id].webp"], {"T [id].f137.mp4.part"}),
+    (
+        ["T [id].f137.mp4", "T [id].f140.m4a.part", "T [id].webp"],
+        {"T [id].f137.mp4", "T [id].f140.m4a.part"},
+    ),
+    (
+        ["T [id].f137.mp4", "T [id].f140.m4a", "T [id].temp.mp4", "T [id].webp"],
+        {"T [id].f137.mp4", "T [id].f140.m4a", "T [id].temp.mp4"},
+    ),
+    (  # merged: the picture embedded, the streams deleted once it's all done
+        ["T [id].mp4", "T [id].f137.mp4", "T [id].f140.m4a", "T [id].temp.mp4", "T [id].webp"],
+        {"T [id].f137.mp4", "T [id].f140.m4a", "T [id].temp.mp4"},
+    ),
+    (["T [id].mp4"], set()),
+    # ... a format of its own (no merge), in fragments, their progress beside it
+    (
+        [
+            "T [id].mp4.part",
+            "T [id].mp4.part-Frag3",
+            "T [id].mp4.part-Frag4.part",
+            "T [id].mp4.ytdl",
+        ],
+        {
+            "T [id].mp4.part",
+            "T [id].mp4.part-Frag3",
+            "T [id].mp4.part-Frag4.part",
+            "T [id].mp4.ytdl",
+        },
+    ),
+    (  # format ids as sites name them (a dash, letters, dots)
+        ["T [id].fhls-1080p.mp4", "T [id].fdash-audio_eng=128000.m4a"],
+        {"T [id].fhls-1080p.mp4", "T [id].fdash-audio_eng=128000.m4a"},
+    ),
+    (
+        ["T [id].fhls-2.5M.mp4", "T [id].fhls-2.5M.mp4.ytdl"],
+        {"T [id].fhls-2.5M.mp4", "T [id].fhls-2.5M.mp4.ytdl"},
+    ),
+    # ... FFmpeg's work on the file: metadata, its chapters, an embedded info.json
+    (
+        ["T [id].mkv", "T [id].temp.mkv", "T [id].meta", "T [id].info.json.temp"],
+        {"T [id].temp.mkv", "T [id].meta", "T [id].info.json.temp"},
+    ),
+    (["T [id].mp4", "T [id].keyframes.temp.mp4"], {"T [id].keyframes.temp.mp4"}),
+    # ... SponsorBlock's cuts: the uncut video set aside, deleted once it's all done
+    (
+        ["T [id].mp4", "T [id].uncut.mp4", "T [id].temp.mp4"],
+        {"T [id].uncut.mp4", "T [id].temp.mp4"},
+    ),
+    (["T [id].mp4", "T [id].uncut.mp4"], set()),  # (kept, as yt-dlp's -k keeps it)
+    # ... audio converted to its own format: the original set aside
+    (["T [id].mp3", "T [id].orig.mp3", "T [id].temp.mp3"], {"T [id].orig.mp3", "T [id].temp.mp3"}),
+    (["T [id].mp3", "T [id].orig.mp3"], set()),
+    # ... subtitles to embed, written before the video; cut as it is
+    (
+        ["T [id].f137.mp4.part", "T [id].en.vtt", "T [id].en-US.srt", "T [id].en.vtt.part"],
+        {"T [id].f137.mp4.part", "T [id].en.vtt.part"},
+    ),
+    (["T [id].mp4", "T [id].en.vtt", "T [id].temp.mp4"], {"T [id].temp.mp4"}),
+    (["T [id].en.vtt", "T [id].en.temp.vtt"], {"T [id].en.temp.vtt"}),
+    (["T [id].en.uncut.vtt", "T [id].en.temp.vtt"], {"T [id].en.uncut.vtt", "T [id].en.temp.vtt"}),
+    (["T [id].mp4", "T [id].en.vtt"], set()),
+    # ... FFmpeg's work on a file without an extension
+    (["T [id]", "T [id].temp"], {"T [id].temp"}),
+    # ... handed a video by gallery-dl, named its way (no "[id]")
+    (["post_1.f137.mp4", "post_1.f140.m4a.part"], {"post_1.f137.mp4", "post_1.f140.m4a.part"}),
+    (
+        ["post_1.f137.mp4", "post_1.f140.m4a", "post_1.temp.mp4"],
+        {"post_1.f137.mp4", "post_1.f140.m4a", "post_1.temp.mp4"},
+    ),
+    # gallery-dl: a file being written, one whose extension isn't known yet
+    (["img_01.jpg", "img_02.png.part", "img_03.part"], {"img_02.png.part", "img_03.part"}),
+    # an open directory's, curl's set aside as it starts over (its file written as itself)
+    (["film.mkv.4f3a2b1c.part", "notes.txt"], {"film.mkv.4f3a2b1c.part"}),
+    (["file.zip", "file.zip.partial.20261219-101500"], {"file.zip.partial.20261219-101500"}),
+    # megatools', and dl-ui's held for a removed download (hidden)
+    (
+        [".megatmp.AbCdEfGh", ".dl-ui-held-0a1b2c3d4e5f"],
+        {".megatmp.AbCdEfGh", ".dl-ui-held-0a1b2c3d4e5f"},
+    ),
+    # Finished files named as yt-dlp's work may be: alone, or beside the like of a person's own
+    (["Holiday [2019].final.jpg"], set()),
+    (["Album [Live].flac", "Album [Live].flac.cue"], set()),
+    (["Movie [1080p].mkv", "Movie [1080p].fixed.mkv"], set()),
+    (["Movie [1080p].fixed.mkv"], set()),
+    (["Wedding [2019].final-cut.mp4", "Wedding [2019].first.mp4"], set()),  # (no format's id)
+    (["X.final.jpg", "X.final.png"], set()),  # (one "format": not two streams)
+    # ... a stream alone, as a merge that failed leaves it: as dl-ui names it, a format's id
+    (["WIP [999].f251.webm"], {"WIP [999].f251.webm"}),
+    (
+        ["V [x].fhls-1080p.mp4", "A [y].fdash-audio_eng=1.m4a"],
+        {"V [x].fhls-1080p.mp4", "A [y].fdash-audio_eng=1.m4a"},
+    ),
+    (["Wedding [2019].final-cut.mp4"], set()),
+    (["post_1.f137.mp4"], set()),  # (gallery-dl's name for it: told from a person's by nothing)
+    (["T [id].temp.mp4"], {"T [id].temp.mp4"}),  # (FFmpeg's, as dl-ui names yt-dlp's)
+    (["notes.temp.txt"], set()),
+    (["notes.txt", "notes.temp.txt"], set()),  # (not a video's)
+    (["readme.temp"], set()),
+    (["Asset.png", "Asset.png.meta"], set()),  # (a game engine's)
+    (["Film.mkv", "Film.uncut.mkv"], set()),  # (not named as dl-ui names yt-dlp's)
+    (["photo.jpg", "photo.orig.jpg"], set()),
+    (["T [id].mp4", "T [id].webp"], set()),
+    (["post.mp4.part", "post.jpg"], {"post.mp4.part"}),
+    (["Talk 2.0 [abc].mp4", "Mr.foo [x].mp4", "part1.mp4", "partial.txt", "Temp.mp4"], set()),
+    (["Notes.PART", "a.Part", "b.YTDL"], {"Notes.PART", "a.Part", "b.YTDL"}),  # (any case)
+]
+
+
+@pytest.mark.parametrize(("names", "theirs"), FOLDERS)
+def test_what_the_tools_are_still_writing(names, theirs):
+    """Each tool's own names for what it's writing, or working on (from their code: yt-dlp's
+    prepend_extension, temp_name and fragments, gallery-dl's part files, an open directory's,
+    curl's, megatools'), and finished files that are named like them, which stay listed."""
+    assert browse.partials(names) == theirs
+    assert browse.partials(reversed(names)) == theirs  # (whatever order they're listed in)
+
+
 def test_saved_timestamp_tracks_finish_time_and_propagates_to_folders(client, settings):
     """Files expose their completion timestamp (st_ctime, unaffected when tools backdate mtime to
     an upload/post date), and every folder's saved timestamp is the latest across all its

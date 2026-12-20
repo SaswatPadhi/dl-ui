@@ -19,7 +19,7 @@ import os
 import re
 import stat
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
@@ -178,29 +178,191 @@ def resolve(base: Path, rel: str) -> Path | None:
         return found and found[1]
 
 
-# In-progress and temporary files written by the tools while downloading or paused:
-#   - .part, .part-Frag<N>, .part-Frag<N>.part (yt-dlp, gallery-dl, opendir)
-#   - .ytdl (yt-dlp fragment resume state)
-#   - " [<id>].f<fmt>.<ext>" and " [<id>].temp.<ext>" (yt-dlp unmerged streams / FFmpeg remux)
-#   - .partial.<YYYYMMDD-HHMMSS> (curl -J retry backup)
-_PARTIAL = re.compile(
-    r"(?:\.part(?:-Frag\d+(?:\.part)?)?|\.ytdl|\.partial\.\d{8}-\d{6}"
-    r"| \[[^\]]+\]\.(?:f[\w+=-]+|temp)\.[A-Za-z0-9]+)$",
-    re.I,
+# What the tools are still writing, or working on, hidden from listings and not counted. By
+# their names alone (whatever their case):
+#   <file>.part, <file>.part-Frag<N>, <file>.part-Frag<N>.part   being written: yt-dlp's (its
+#       fragments too), gallery-dl's ("<name>.part" if its extension isn't known yet), an open
+#       directory's ("<file>.<tag>.part")
+#   <file>.ytdl          yt-dlp's progress through a file's fragments
+#   <file>.partial.<YYYYMMDD-HHMMSS>   curl's, set aside as it starts over
+#   .megatmp.<handle>    megatools'; and ".dl-ui-held-<token>", dl-ui's, a removed download's
+#                        (hidden anyway: they keep a folder holding nothing else from listing)
+# And yt-dlp's work on a video, "<S>.<ext>", which a finished file may be named like (say,
+# "Album [Live].flac.cue"): by its name alone where <S> is as dl-ui names yt-dlp's files
+# ("<title> [<id>]"), else only beside more of the same work, as yt-dlp leaves it (the first
+# that fits):
+#   <S>.temp.<ext>, <S>.keyframes.temp.<ext>   FFmpeg's, a video's or its subtitles': beside
+#                        <S>.<ext>, <S>'s download, its streams or <S>.uncut/.orig
+#   <S>.temp, <S>.info.json.temp   FFmpeg's on a file without an extension, the info to embed:
+#                        beside anything of <S>'s
+#   <S>.uncut.<ext>, <S>.orig.<ext>   set aside, before SponsorBlock's cuts and before audio is
+#                        converted: beside FFmpeg's <S>.temp.<ext>
+#   <S>.meta             chapters, for FFmpeg to embed: beside FFmpeg's <S>.temp.<ext>
+#   <S>.f<format>.<ext>  a stream to be merged, its format an id as sites' are (a number first,
+#                        or "hls-", "dash-", "http_", ...; else a finished file): beside another
+#                        of <S>'s, <S>'s download or FFmpeg's <S>.temp.<ext> (as dl-ui names it:
+#                        alone too, as a merge that failed leaves it)
+# (a video's picture and subtitles, to be embedded, are listed: they're whole files)
+# (yt-dlp: utils.prepend_extension, downloader/common.py and fragment.py, postprocessor/; a
+# format id has no spaces, ",", "/", "+", brackets or parentheses: YoutubeDL._sanitize_format)
+_OWN = re.compile(r"(?:\.part(?:-Frag\d+(?:\.part)?)?|\.ytdl|\.partial\.\d{8}-\d{6})$", re.I)
+_OWN_TAIL = 32  # (its longest name: the end of a name, at most)
+_OWN_HIDDEN = (".dl-ui-held-", ".megatmp.")
+_MEDIA = frozenset(
+    [ext for ext, shown in SHOWN.items() if shown.startswith(("video/", "audio/"))]
+    + ".flv .f4v .3gp .ts .m2ts .avi .wmv .wma .mka .mpg .mpeg .alac .ac3 .mp2".split()
 )
-_HIDDEN_PARTIAL = (".dl-ui-held-", ".megatmp.")
+_SUBTITLES = frozenset(".vtt .srt .ass .ssa .lrc .ttml .dfxp .sbv .srv1 .srv2 .srv3 .json3".split())
+_WORK = (  # (what; in its name; its name; its extension, one of: the first that fits)
+    ("temp", ".temp.", r"(?P<stem>.+?)(?:\.keyframes)?\.temp(?P<ext>\.\w+)", _MEDIA | _SUBTITLES),
+    ("info", ".temp", r"(?P<stem>.+?)(?:\.info\.json)?\.temp", {".temp"}),
+    ("aside", ".uncut.", r"(?P<stem>.+)\.uncut(?P<ext>\.\w+)", _MEDIA | _SUBTITLES),
+    ("aside", ".orig.", r"(?P<stem>.+)\.orig(?P<ext>\.\w+)", _MEDIA | _SUBTITLES),
+    ("meta", ".meta", r"(?P<stem>.+)\.meta", {".meta"}),
+    ("stream", ".f", r"(?P<stem>.+)\.f(?P<form>[^\s,/\\+\[\]()]+)(?P<ext>\.\w+)", _MEDIA),
+)
+_BY_EXT: dict[str, list[tuple[str, str, re.Pattern[str]]]] = {}  # (those a last extension allows)
+for what_, mark_, named_, exts_ in _WORK:
+    for ext_ in exts_:
+        _BY_EXT.setdefault(ext_, []).append((what_, mark_, re.compile(named_, re.A)))
+# By a name's last extension: whether it may be one of _OWN's, and what of yt-dlp's work it may be
+_LASTS = {  # (and one pattern for all the marks of what it may be)
+    last: (
+        last in (".part", ".ytdl"),
+        re.compile("|".join(sorted({re.escape(m) for _, m, _ in _BY_EXT.get(last, [])})) or "$^"),
+        _BY_EXT.get(last, []),
+    )
+    for last in {*_BY_EXT, ".part", ".ytdl"}
+}
+del what_, mark_, named_, exts_, ext_
+_NAMED = re.compile(r" \[[^\]]+\]$")  # (as dl-ui names yt-dlp's files: "<title> [<id>]")
+_FORMAT = re.compile(  # (a site's format id, as most are: a number first, or a protocol's)
+    r"\d|(?:hls|dash|https?|mp4|webm|m4a|m3u8|rtmp|video|audio|h26[45]|hevc|vp9|av1)[-_]", re.I
+)
 
 
-def is_partial(name: str) -> bool:
-    """Whether ``name`` is an in-progress or temporary file left by a download tool."""
-    return bool(_PARTIAL.search(name))
+class _Work(NamedTuple):
+    what: str
+    stem: str  # (the video's name, without its extension)
+    ext: str  # (".mp4"; "" for none)
+    form: str  # (a stream's format)
+
+
+def _matched(name: str, work: list[tuple[str, str, re.Pattern[str]]]) -> _Work | None:
+    for what, mark, pattern in work:
+        if mark in name and (found := pattern.fullmatch(name)):
+            parts = found.groupdict()
+            return _Work(what, parts["stem"], parts.get("ext") or "", parts.get("form") or "")
+    return None
+
+
+def _work(name: str) -> _Work | None:
+    """What of yt-dlp's work on a video a name may be (``_WORK``); None if it's none."""
+    return _matched(name, _BY_EXT.get(name[name.rfind(".") :].lower(), []))
+
+
+OWN, SURE = 0, 1  # (a name by itself: one of the tools' own partial files'; a finished file's)
+
+
+def _by_itself(name: str) -> int | _Work:
+    """What a name is by itself: the tools' work, whatever's beside it (``OWN``: their own
+    partial files, and yt-dlp's streams and FFmpeg's as dl-ui names them), a finished file's
+    whatever's beside it (``SURE``), or what of yt-dlp's work on a video it may be."""
+    if name[0] == "." and name.startswith(_OWN_HIDDEN):
+        return OWN
+    last = name[name.rfind(".") :].lower()
+    if (known := _LASTS.get(last)) is None:  # (but _OWN's .part-FragN, and curl's time)
+        if (last[9:10] == "-" or last.startswith(".part-frag")) and _OWN.search(
+            name, max(0, len(name) - _OWN_TAIL)
+        ):
+            return OWN
+        return SURE
+    own, marks, kinds = known
+    if own and _OWN.search(name, max(0, len(name) - _OWN_TAIL)):
+        return OWN
+    if not marks.search(name) or (work := _matched(name, kinds)) is None:
+        return SURE
+    if work.what == "stream" and not _FORMAT.match(work.form):
+        return SURE  # (no site's format)
+    if work.what in ("stream", "temp") and _NAMED.search(work.stem):
+        return OWN
+    return work
+
+
+def partials(names: Iterable[str]) -> set[str]:
+    """Those of a folder's ``names`` (its files, hidden ones too) that the tools are still
+    writing, or working on, as the comment above says: all at once, as some are told by what's
+    beside them."""
+    own: list[str] = []
+    others: list[str] = []
+    seen: list[tuple[str, _Work]] = []
+    for name in names:
+        if (sort := _by_itself(name)) == OWN:
+            own.append(name)
+        else:
+            others.append(name)
+            if sort != SURE:
+                seen.append((name, sort))
+    return _judged(own, others, seen)
+
+
+def _judged(own: list[str], others: list[str], seen: list[tuple[str, _Work]]) -> set[str]:
+    """``partials``, of a folder's files sorted out by themselves (``_by_itself``): the tools'
+    ``own``, the ``others``, and of those, what may be yt-dlp's work, as ``seen``."""
+    found = set(own)
+    if not seen:  # (the tools' own, and finished files: nothing to tell by what's beside it)
+        return found
+    if not own and all(work.what in ("aside", "meta") for _, work in seen):
+        return found  # (beside no FFmpeg's work: finished files)
+    there = set(others)
+    busy: set[str] = set()  # videos (named without their extensions) being written
+    for name in own:
+        if name.startswith(_OWN_HIDDEN):
+            continue
+        whole = _OWN.sub("", name)  # (the file it's being written as; or yt-dlp's, by its name)
+        work = _work(whole)
+        busy.add(work.stem if work else whole.rpartition(".")[0] or whole)
+        if work:
+            seen.append((whole, work))  # (more of a video's work: another stream, FFmpeg's)
+    streams: dict[str, set[str]] = collections.defaultdict(set)  # each video's, by format
+    doing: dict[str, set[str]] = collections.defaultdict(set)  # what's done to each one
+    for _, work in seen:
+        doing[work.stem].add(work.what)
+        if work.what == "stream" and _FORMAT.match(work.form):
+            streams[work.stem].add(work.form)
+    temps = {(work.stem, work.ext) for _, work in seen if work.what == "temp"}
+    for name, work in seen:
+        if name not in there:
+            continue
+        stem, ext = work.stem, work.ext
+        if work.what == "temp":
+            ours = (
+                f"{stem}{ext}" in there or stem in busy or bool(doing[stem] & {"stream", "aside"})
+            )
+        elif work.what == "info":
+            ours = (
+                stem in busy
+                or bool(doing[stem] - {"info"})
+                or any(
+                    other == stem or (other != name and other.startswith(f"{stem}."))
+                    for other in there
+                )
+            )
+        elif work.what in ("aside", "meta"):
+            ours = (stem, ext) in temps if work.what == "aside" else "temp" in doing[stem]
+        else:  # (a stream: its format an id, as sites' are)
+            ours = len(streams[stem]) > 1 or stem in busy or "temp" in doing[stem]
+        if ours:
+            found.add(name)
+    return found
 
 
 def _partial_only(base: Path, path: Path) -> bool:
-    """Whether ``path`` (a real folder in ``base``) holds only partial/temp files (or folders
-    that themselves hold only partial/temp files) and no completed files. A truly empty folder
-    returns False so user-created or emptied folders remain visible."""
-    saw_partial = False
+    """Whether ``path`` (a real folder in ``base``) holds only what the tools are still writing
+    (``partials``), in it and in its folders all the way down: something, and no finished file
+    (looked for no further than the first that's surely one). A truly empty one is listed (made
+    or emptied by hand), as is one with a link in it."""
+    saw = False
     stack = [path]
     while stack:
         cur = stack.pop()
@@ -208,7 +370,10 @@ def _partial_only(base: Path, path: Path) -> bool:
             fd = safefs.opened(cur, base, _LISTED)
         except (OSError, ValueError):
             return False
-        has_any = False
+        own: list[str] = []
+        others: list[str] = []
+        seen: list[tuple[str, _Work]] = []
+        anything = False
         try:
             with os.scandir(fd) as listed:
                 for entry in listed:
@@ -216,41 +381,51 @@ def _partial_only(base: Path, path: Path) -> bool:
                     if not _named(name):
                         continue
                     if name.startswith("."):
-                        if name.startswith(_HIDDEN_PARTIAL):
-                            saw_partial = has_any = True
+                        if name.startswith(_OWN_HIDDEN):
+                            saw = anything = True
                         continue
                     try:
-                        info = entry.stat(follow_symlinks=False)
-                    except OSError:
-                        continue
-                    if stat.S_ISDIR(info.st_mode):
-                        has_any = True
-                        stack.append(cur / name)
-                    elif stat.S_ISREG(info.st_mode):
-                        has_any = True
-                        if is_partial(name):
-                            saw_partial = True
-                        else:
+                        if entry.is_dir(follow_symlinks=False):
+                            anything = True
+                            stack.append(cur / name)
+                        elif entry.is_file(follow_symlinks=False):
+                            anything = True
+                            if (sort := _by_itself(name)) == SURE:
+                                return False
+                            if sort == OWN:
+                                own.append(name)
+                            else:
+                                others.append(name)
+                                seen.append((name, sort))
+                        elif entry.is_symlink():
                             return False
-                    elif stat.S_ISLNK(info.st_mode):
-                        return False
+                    except OSError:  # (gone meanwhile)
+                        continue
         except OSError:
             return False
         finally:
             os.close(fd)
-        if not has_any and cur != path:
+        if not anything and cur != path:
             return False
-    return saw_partial
+        if seen and len(_judged(own, others, seen)) < len(own) + len(others):
+            return False  # (finished, by what's beside it)
+        saw = saw or bool(own or others)
+    return saw
 
 
 def folder(base: Path, rel: str) -> list[dict[str, Any]] | None:
-    """What the folder at ``rel`` in ``base`` (a real path) holds, but what's hidden or partial:
-    its folders, then its files, by name; None if there's no such folder."""
+    """What the folder at ``rel`` in ``base`` (a real path) holds, but what's hidden, or what the
+    tools are still writing (``partials``; a folder of only that too): its folders, then its
+    files, by name; None if there's no such folder."""
     with _opened(base, rel, os.O_RDONLY | os.O_DIRECTORY | os.O_NONBLOCK) as found:
         if found is None:
             return None
         fd, real = found
-        entries = []
+        entries: list[dict[str, Any]] = []
+        own: list[str] = []
+        others: list[str] = []
+        seen: list[tuple[str, _Work]] = []
+        maybe: list[tuple[str, os.stat_result]] = []
         with os.scandir(fd) as listed:
             for entry in listed:
                 name = entry.name
@@ -271,8 +446,19 @@ def folder(base: Path, rel: str) -> list[dict[str, Any]] | None:
                     if target is not None and _partial_only(base, target):
                         continue
                     entries.append(described(name, info))
-                elif stat.S_ISREG(info.st_mode) and not is_partial(name):
-                    entries.append(described(name, info))  # (no pipes, sockets or devices)
+                elif stat.S_ISREG(info.st_mode):  # (no pipes, sockets or devices)
+                    if (sort := _by_itself(name)) == OWN:
+                        own.append(name)
+                        continue
+                    others.append(name)
+                    if sort == SURE:
+                        entries.append(described(name, info))
+                    else:
+                        seen.append((name, sort))
+                        maybe.append((name, info))
+    if maybe:  # (finished, or not, by what's beside them)
+        work = _judged(own, others, seen)
+        entries += [described(name, info) for name, info in maybe if name not in work]
     entries.sort(key=lambda entry: (not entry.get("folder"), entry["name"].casefold()))
     return entries
 
@@ -311,12 +497,27 @@ class FolderTotal(NamedTuple):
     saved: float | None = None
 
 
+def _count(counted: list[Any], info: os.stat_result) -> None:
+    """A file counted in its folder's ``[size, files, saved]``."""
+    counted[0] += info.st_size
+    counted[1] += 1
+    if counted[2] is None or info.st_ctime > counted[2]:
+        counted[2] = info.st_ctime
+
+
+def _is_file(entry: os.DirEntry[str]) -> bool:
+    try:
+        return entry.is_file(follow_symlinks=False)
+    except OSError:  # (gone meanwhile)
+        return False
+
+
 def totals(base: Path) -> dict[str, FolderTotal]:
     """How big each folder of ``base`` (a real path) is, how many files it has, and the latest
     completion timestamp (``st_ctime``) across all its subfolders and files: by its path there
-    ("a/b"; "" for ``base`` itself). Hidden and partial files aren't counted, nor anything
-    through a link (a link's own folder is counted where it is), nor what's in a folder that
-    can't be read."""
+    ("a/b"; "" for ``base`` itself). Hidden files aren't counted, nor what the tools are still
+    writing (``partials``), nor anything through a link (a link's own folder is counted where it
+    is), nor what's in a folder that can't be read."""
     own: dict[str, list[Any]] = {}
     order: list[str] = []  # each folder before those in it
     stack = [""]
@@ -328,6 +529,7 @@ def totals(base: Path) -> dict[str, FolderTotal]:
             fd = safefs.opened(base / rel if rel else base, base, _LISTED)
         except (OSError, ValueError):  # (gone meanwhile, or not to be read)
             continue
+        maybe: list[os.DirEntry[str]] = []
         try:
             with os.scandir(fd) as listed:
                 for entry in listed:
@@ -337,26 +539,38 @@ def totals(base: Path) -> dict[str, FolderTotal]:
                     try:
                         if entry.is_dir(follow_symlinks=False):
                             stack.append(f"{rel}/{name}" if rel else name)
-                        elif entry.is_file(follow_symlinks=False) and not is_partial(name):
-                            info = entry.stat(follow_symlinks=False)
-                            counted[0] += info.st_size
-                            counted[1] += 1
-                            if counted[2] is None or info.st_ctime > counted[2]:
-                                counted[2] = info.st_ctime
+                        elif entry.is_file(follow_symlinks=False):
+                            if (sort := _by_itself(name)) == SURE:
+                                info = entry.stat(follow_symlinks=False)
+                                counted[0] += info.st_size
+                                counted[1] += 1
+                                if counted[2] is None or info.st_ctime > counted[2]:
+                                    counted[2] = info.st_ctime
+                            elif sort != OWN:
+                                maybe.append(entry)
                     except OSError:  # (gone meanwhile)
                         continue
+            if maybe:  # (finished, or not, by what's beside them: the folder's files, again)
+                with os.scandir(fd) as listed:
+                    names = [e.name for e in listed if e.name[0] != "." and _is_file(e)]
+                work = partials(name for name in names if _named(name))
+                for entry in maybe:
+                    if entry.name not in work:
+                        with contextlib.suppress(OSError):  # (gone meanwhile)
+                            _count(counted, entry.stat(follow_symlinks=False))
         except OSError:
             pass
         finally:
             os.close(fd)
     for rel in reversed(order):  # (a folder's after those in it: theirs are its own by then)
         if rel:
-            up = own[rel.rpartition("/")[0]]
+            up_rel = rel.rpartition("/")[0]
+            up = own[up_rel]
             up[0] += own[rel][0]
             up[1] += own[rel][1]
             if (child_saved := own[rel][2]) is not None and (up[2] is None or child_saved > up[2]):
                 up[2] = child_saved
-    return {rel: FolderTotal(size, files, saved) for rel, (size, files, saved) in own.items()}
+    return {rel: FolderTotal(*counted) for rel, counted in own.items()}
 
 
 SEARCHED = 1000  # names found at most
@@ -368,8 +582,8 @@ def search(base: Path, rel: str, needle: str) -> tuple[list[dict[str, Any]], boo
     (a real path) and in its folders, all the way down, the nearest first: up to SEARCHED
     of them, each as ``folder()`` lists it, with ``path``, the folder it's in from ``rel``
     ("" for that one); and whether there were more (or looking took too long). None if there's
-    no such folder. Hidden and partial files (and partial-only folders) aren't listed, nor
-    anything through a link."""
+    no such folder. Hidden names aren't listed, nor what the tools are still writing (nor a
+    folder of only that), nor anything through a link."""
     limit = SEARCHED
     with _opened(base, rel, _LISTED) as found:
         if found is None:
@@ -387,25 +601,37 @@ def search(base: Path, rel: str, needle: str) -> tuple[list[dict[str, Any]], boo
         except (OSError, ValueError):
             continue
         try:
-            with os.scandir(fd) as listed:
-                for entry in sorted(listed, key=lambda e: e.name.casefold()):
-                    name = entry.name
-                    if name.startswith(".") or not _named(name):
-                        continue
-                    try:
-                        info = entry.stat(follow_symlinks=False)
-                    except OSError:
-                        continue
-                    if stat.S_ISDIR(info.st_mode):
+            with os.scandir(fd) as listed:  # (each stat'ed only if it's found: d_type tells)
+                here = sorted(
+                    (e for e in listed if not e.name.startswith(".") and _named(e.name)),
+                    key=lambda e: e.name.casefold(),
+                )
+            work: set[str] | None = None  # (those of yt-dlp's work, if any's named so)
+            for entry in here:
+                name = entry.name
+                try:
+                    if entry.is_dir(follow_symlinks=False):
                         if _partial_only(base, cur / name):
                             continue
                         queue.append(f"{sub}/{name}" if sub else name)
-                    elif not stat.S_ISREG(info.st_mode) or is_partial(name):
+                    elif (
+                        not entry.is_file(follow_symlinks=False)
+                        or (sort := _by_itself(name)) == OWN
+                    ):
                         continue
-                    if needle in name.casefold():
-                        if len(hits) == limit:
-                            return hits, True
-                        hits.append({**described(name, info), "path": sub})
+                    elif sort != SURE:  # (yt-dlp's work, or a finished file?)
+                        if work is None:
+                            work = partials(e.name for e in here if _is_file(e))
+                        if name in work:
+                            continue
+                    if needle not in name.casefold():
+                        continue
+                    info = entry.stat(follow_symlinks=False)
+                except OSError:  # (gone meanwhile)
+                    continue
+                if len(hits) == limit:
+                    return hits, True
+                hits.append({**described(name, info), "path": sub})
         except OSError:
             pass
         finally:
