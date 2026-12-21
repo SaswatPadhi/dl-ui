@@ -721,7 +721,7 @@ function gather() {
         found.set(idx, f = {
           idx, folder: true, path, name: path.slice(path.lastIndexOf("/") + 1), first: it.idx,
           where: where === here ? "" : here ? where.slice(here.length + 1) : where,
-          files: 0, size: 0, sized: true, date: null, picked: 0, pickedSize: 0, shown: 0, open: 0, on: 0,
+          files: 0, size: 0, sized: true, date: null, picked: 0, pickedSize: 0, shown: 0, open: 0, on: 0, done: 0,
         });
       }
       f.files += 1;
@@ -733,6 +733,7 @@ function gather() {
       f.shown += !hidden;
       f.open += open;
       f.on += open && picked;
+      f.done += it.done; // (its 🗑: any of it downloaded)
     }
   }
   return found;
@@ -1239,6 +1240,15 @@ function placeOf(it) {
   return where ? `<span class="where"><i class="bi bi-folder2" aria-hidden="true"></i> ${esc(where)}</span>` : "";
 }
 
+// A job's file's (or folder's) buttons: 🗑, to the trash; ⚡, downloaded now (or, being downloaded,
+// how far it is). A tile's: 🗑 at its top right, ⚡ at its picture's bottom right. A row's: at its
+// right, side by side, 🗑 the last (a tap off the name, on the nearer: ⚡, not 🗑).
+const NOW = '<button type="button" class="btn btn-sm now" data-now title="Download now" aria-label="Download now"><i class="bi bi-lightning-charge-fill"></i></button>';
+const NOW_CHOSEN = NOW.replaceAll("Download now", "Download its chosen files now"); // (a folder's)
+const BIN = '<button type="button" class="btn btn-sm now bin" data-bin title="Move to the trash" aria-label="Move to the trash"><i class="bi bi-trash3"></i></button>';
+/** A row's buttons, at its right: the bottom one (⚡, or a ring), then the top one (🗑). */
+const acts = (top, bottom) => (top || bottom ? `<span class="acts">${bottom}${top}</span>` : "");
+
 function draw(it) {
   if (it.up) return drawUp(it);
   if (it.folder) return drawFolder(it);
@@ -1246,11 +1256,8 @@ function draw(it) {
   const jobs = mode === "job";
   const box = (cls = "") => (`<input class="form-check-input ${cls}" type="checkbox" id="file-${it.idx}"
     ${chosen.has(it.idx) || now ? "checked" : ""} ${jobs && (it.done || now || it.gone || one) ? "disabled" : ""}>`);
-  const next = !jobs ? "" : nowable(job()) && !it.done && !now && !it.gone
-    ? '<button type="button" class="btn btn-sm now" data-now title="Download now" aria-label="Download now"><i class="bi bi-lightning-charge-fill"></i></button>'
-    : it.done
-      ? '<button type="button" class="btn btn-sm now bin" data-bin title="Move to the trash" aria-label="Move to the trash"><i class="bi bi-trash3"></i></button>'
-      : "";
+  const top = jobs && it.done ? BIN : "";
+  const bottom = now ? ring(it) : jobs && nowable(job()) && !it.done && !it.gone ? NOW : "";
   const cls = !jobs ? "" : it.done ? " done" : now ? " busy" : it.gone ? " gone" : it.trashed ? " trashed"
     : it.deleted ? " deleted" : "";
   // Tapped (or Enter), it plays: a downloaded file (any of the download folder's), or the one being
@@ -1266,8 +1273,8 @@ function draw(it) {
       title="${esc(it.gone ? `${it.name}: ${it.gone}` : it.name)}">
       <span class="pic">${src
         ? `<img ${loaded.has(src) ? "src" : "data-src"}="${src}" alt="">`
-        : `<i class="bi ${iconOf(it)}"></i>`}</span>${dots}
-      ${box()}${now ? ring(it) : next}
+        : `<i class="bi ${iconOf(it)}"></i>`}${bottom}</span>${dots}
+      ${box()}${top}
       <span class="name text-truncate">${name}</span>
       <span class="meta text-body-secondary text-truncate">${meta(it)}</span>
     </label>`;
@@ -1277,7 +1284,7 @@ function draw(it) {
       <span class="min-w-0 flex-grow-1">
         <span class="name-clamp" title="${esc(it.name)}">${name}</span>
         <span class="d-block meta text-body-secondary">${meta(it)}</span>
-      </span>${now ? ring(it) : next}
+      </span>${acts(top, bottom)}
     </label>`;
 }
 
@@ -1306,9 +1313,13 @@ function drawUp(it) {
 }
 
 /** A folder: tapped (or Enter), it's shown (but the trash's); its box, a job's, chooses all of its
- * files that can be (ticked while they are, neither while some are), else the folder itself. */
+ * files that can be (ticked while they are, neither while some are), else the folder itself. A
+ * job's has its files' buttons too: ⚡, those of it chosen and left to download, now; 🗑, it to the
+ * trash, where any of it is downloaded. */
 function drawFolder(it) {
   const jobs = mode === "job";
+  const top = jobs && it.done ? BIN : "";
+  const bottom = jobs && nowable(job()) && it.on ? NOW_CHOSEN : "";
   const [on, partly, off] = jobs ? [it.open ? it.on === it.open : it.picked === it.files, it.on > 0 && it.on < it.open, !it.open]
     : [chosen.has(it.idx), false, false];
   const label = esc(jobs ? `Choose all of ${it.name}` : `Choose ${it.name}`);
@@ -1317,8 +1328,8 @@ function drawFolder(it) {
   const open = mode === "trash" ? ' tabindex="0"' : ' data-open tabindex="0"';
   if (view !== "list") {
     return `<label class="file-tile folder-tile" for="file-${it.idx}" data-idx="${it.idx}"${open} title="${esc(it.name)}">
-      <span class="pic"><i class="bi bi-folder-fill" aria-hidden="true"></i></span>
-      ${box()}
+      <span class="pic"><i class="bi bi-folder-fill" aria-hidden="true"></i>${bottom}</span>
+      ${box()}${top}
       <span class="name text-truncate">${esc(it.name)}</span>
       <span class="meta text-body-secondary text-truncate">${folderMeta(it)}</span>
     </label>`;
@@ -1328,7 +1339,7 @@ function drawFolder(it) {
       <span class="min-w-0 flex-grow-1">
         <span class="name-clamp" title="${esc(it.name)}"><i class="bi bi-folder-fill folder-icon" aria-hidden="true"></i>${esc(it.name)}</span>
         <span class="d-block meta text-body-secondary">${folderMeta(it)}</span>
-      </span>${mode === "trash" ? "" : '<i class="bi bi-chevron-right chev" aria-hidden="true"></i>'}
+      </span>${acts(top, bottom)}${mode === "trash" ? "" : '<i class="bi bi-chevron-right chev" aria-hidden="true"></i>'}
     </label>`;
 }
 
@@ -1572,6 +1583,20 @@ async function downloadNow(idx) {
   }
 }
 
+/** A job's folder's chosen files left to download (as its ⚡ counts them, ``on``: chosen, and not
+ * downloaded, nor the one being downloaded, nor gone, and shown), now, at once: a running job's
+ * next, a paused one's alone, then it's paused again. Those not chosen stay as they are. */
+async function downloadFolderNow(folder) {
+  const idxs = filesIn(folder).filter((f) => chosen.has(f.idx) && !(f.done || busy(f) || f.gone || hides(f)[1]))
+    .map((f) => f.idx);
+  if (!idxs.length) return;
+  try {
+    await api(`/jobs/${jobId}/now`, { method: "POST", body: { items: idxs } });
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
 /** A job's folder's box, ticked or not: all of its files (all the way down) that can be chosen
  * and are shown, chosen, or none. */
 function chooseFolder(ev) {
@@ -1639,6 +1664,11 @@ list.addEventListener("keydown", (ev) => {
       if (!ev.repeat) bin(it);
       return;
     }
+    if (mode === "job" && it.folder && it.done) { // (as its 🗑)
+      ev.preventDefault();
+      if (!ev.repeat) binFolder(it);
+      return;
+    }
   }
   if (el !== ev.target) return;
   if (ev.key === " " && (mode === "downloads" || mode === "trash") && !it.up) {
@@ -1658,10 +1688,10 @@ list.addEventListener("keydown", (ev) => {
     play(it);
   }
 });
-// A folder tapped (but on its box), or "..": it's shown.
+// A folder tapped (but on its box, or its buttons), or "..": it's shown.
 list.addEventListener("click", (ev) => {
   const el = ev.target.closest("[data-open], [data-up]");
-  if (!el || ev.target.closest("input") || (el.matches("[data-open]") && choosing(ev))) return;
+  if (!el || ev.target.closest("input, [data-now], [data-bin]") || (el.matches("[data-open]") && choosing(ev))) return;
   ev.preventDefault(); // (its box stays as it is)
   const it = entryOf(el.dataset.idx);
   if (it) go(it.up ? it.to : it.path ?? it.rel);
@@ -1799,11 +1829,45 @@ async function bin(it) {
   } });
 }
 
+/** A job's folder to the trash, all of it (its partial files too, which the download folder's Delete
+ * leaves), none of its files chosen anymore; Undo puts it back, its files chosen as they were. */
+async function binFolder(folder) {
+  const id = jobId;
+  let answer;
+  try {
+    answer = await api(`/jobs/${id}/folders/${address(folder.path)}`, { method: "DELETE" });
+  } catch (e) {
+    toast(e.message);
+    return;
+  }
+  for (const failed of answer.failed) toast(`${failed.path.split("/").pop()}: ${failed.error}`);
+  if (id === jobId) {
+    for (const idx of answer.unchosen) chosen.delete(idx);
+    load(); // (its downloaded files in the trash, as the server has them now: not chosen either)
+  }
+  const ids = answer.entries.map((entry) => entry.id);
+  toast(`${folder.name}: moved to the trash`, "dark", { label: "Undo", run: async () => {
+    try {
+      const back = await api("/trash/restore", { method: "POST", body: { ids } });
+      for (const failed of back.failed) toast(failed.error);
+      if (answer.unchosen.length) {
+        await api(`/jobs/${id}/items/choose`, { method: "POST", body: { items: answer.unchosen } });
+        if (id === jobId) for (const idx of answer.unchosen) chosen.add(idx);
+      }
+    } catch (e) {
+      toast(e.message);
+    }
+    if (id === jobId) load();
+  } });
+}
+
 list.addEventListener("click", (ev) => {
   const btn = ev.target.closest("[data-bin]");
   if (!btn) return;
-  ev.preventDefault(); // (it doesn't play)
-  bin(entryOf(btn.closest("[data-idx]").dataset.idx));
+  ev.preventDefault(); // (it doesn't play, nor open)
+  const it = entryOf(btn.closest("[data-idx]").dataset.idx);
+  if (it?.folder) binFolder(it);
+  else if (it) bin(it);
 });
 
 /** Files and folders of the download folder to the trash; Undo puts them back. */
@@ -1886,7 +1950,9 @@ async function purge(explicit = null) {
 list.addEventListener("click", (ev) => {
   if (!ev.target.closest("[data-now]")) return;
   ev.preventDefault();
-  downloadNow(Number(ev.target.closest("[data-idx]").dataset.idx));
+  const it = entryOf(ev.target.closest("[data-idx]").dataset.idx);
+  if (it?.folder) downloadFolderNow(it);
+  else if (it) downloadNow(it.idx);
 });
 // A picture that can't be had: a plain icon instead.
 list.addEventListener("error", (ev) => {
