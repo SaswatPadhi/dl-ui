@@ -60,7 +60,7 @@ function draw(force = false) {
   if (json === drawn && !force) return;
   drawn = json;
   places = [...now.clip_places];
-  pick($("#pv-prefetch"), now.prefetch, PREFETCH, "Files of each sort, prefetched", "bi-collection",
+  pick($("#pv-prefetch"), now.prefetch, PREFETCH, "Previews per sort", "bi-collection",
     (n) => (n ? String(n) : "Off"));
   $("#pv-prefetch-note").hidden = !now.prefetch;
   pick($("#pv-pictures"), now.pictures_at_once, PICTURES, "Per download", "bi-image"); // (fetched at once)
