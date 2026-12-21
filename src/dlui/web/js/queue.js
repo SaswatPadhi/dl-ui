@@ -644,12 +644,13 @@ async function mayRemove(jobs) {
     { ok: "Remove", danger: true });
 }
 
-// Sort: a menu of sorts, as the file picker's buttons are. Each orders the queue as it's chosen (what
-// happens to the jobs after doesn't move them, and new ones come on top), the way it's first done:
-// A to Z by name or by tool, else downloading, the newest or the largest first. The one chosen last,
-// the queue's (on every device), is marked, its arrow the way it sorts: chosen again, the other way
-// round. By tool, each tool's are sorted as the sort chosen before had them (by name if none was).
-const SORTS = { status: "desc", added: "desc", saved: "desc", name: "asc", size: "desc", tool: "asc" };
+// Sort: a menu of sorts (by name in it), as the file picker's buttons are. Each orders the queue as
+// it's chosen (what happens to the jobs after doesn't move them, and new ones come on top), the way
+// it's first done: A to Z by name, by tool or by profile, else downloading, the newest or the largest
+// first. The one chosen last, the queue's (on every device), is marked, its arrow the way it sorts:
+// chosen again, the other way round. By tool or by profile, each one's are sorted as the sort chosen
+// before had them (by name if none was).
+const SORTS = { status: "desc", added: "desc", saved: "desc", name: "asc", size: "desc", tool: "asc", profile: "asc" };
 const SORT_TITLES = {
   status: { desc: "Downloading, then waiting, paused, failed, cancelled and completed", asc: "Completed, then cancelled, failed, paused, waiting and downloading" },
   added: { desc: "Newest first", asc: "Oldest first" },
@@ -657,6 +658,7 @@ const SORT_TITLES = {
   name: { asc: "Name, A to Z", desc: "Name, Z to A" },
   size: { desc: "Largest first", asc: "Smallest first" },
   tool: { asc: "Tool, A to Z", desc: "Tool, Z to A" },
+  profile: { asc: "Proxy profile, A to Z", desc: "Proxy profile, Z to A" },
 };
 /** The sorts in their menu: the queue's marked, each's arrow the way it sorts (or would, chosen). */
 function showSort() {

@@ -149,18 +149,20 @@ class SortWithin(BaseModel):
 
 class SortRequest(BaseModel):
     # ("finished": "saved", as it was called before 3.4)
-    by: Literal["status", "added", "saved", "finished", "name", "size", "tool"] = "status"
+    by: Literal["status", "added", "saved", "finished", "name", "size", "tool", "profile"] = (
+        "status"
+    )
     # "desc": downloading first (by status), the newest (by when added or saved) or the largest
-    # first; "asc": the other way round; none: the way that one is first done (by name and by
-    # tool, A to Z: "asc"; the others "desc")
+    # first; "asc": the other way round; none: the way that one is first done (by name, by tool
+    # and by profile, A to Z: "asc"; the others "desc")
     order: Literal["desc", "asc"] | None = None
-    # By tool: the sort within each (else the one chosen before, else by name)
+    # By tool or by profile: the sort within each (else the one chosen before, else by name)
     then: SortWithin | None = None
 
     @model_validator(mode="after")
-    def _within_tools(self) -> SortRequest:
-        if self.then is not None and self.by != "tool":
-            raise ValueError("then: only a sort by tool has one")
+    def _within_groups(self) -> SortRequest:
+        if self.then is not None and self.by not in ("tool", "profile"):
+            raise ValueError("then: only a sort by tool or by profile has one")
         return self
 
 
@@ -556,8 +558,9 @@ async def clear_jobs(svc: Svc) -> dict[str, Any]:
 @router.post("/jobs/sort")
 async def sort_jobs(svc: Svc, body: SortRequest | None = None) -> dict[str, Any]:
     """Order the queue (``JobManager.sort``): by status, by when jobs were added or saved, by
-    name, by size or by tool, either way round. Otherwise jobs keep their place, and new ones
-    go on top. The sort is the queue's now (``sort``: ``queue.sort`` in the state)."""
+    name, by size, by tool or by proxy profile, either way round. Otherwise jobs keep their
+    place, and new ones go on top. The sort is the queue's now (``sort``: ``queue.sort`` in the
+    state)."""
     body = body or SortRequest()
     then = body.then.model_dump() if body.then else None
     positions = await svc.manager.sort(body.by, body.order, then)
