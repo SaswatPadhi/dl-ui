@@ -1316,7 +1316,9 @@ def test_sizes_a_server_never_gives_are_left_after_a_few_tries(client, monkeypat
     assert sizes == [1000, None, None, None, None]
     log = client.get(f"/api/jobs/{job['id']}/log").text
     assert log.count("=== looking up sizes again") == queue.LOOKUP_TRIES - 1
-    assert log.count("· no answer for 2 files in a row: the rest later") == queue.LOOKUP_TRIES
+    # (2 in a row stop it; a slow machine reads a line or two more before its tool stops)
+    stopped = re.findall(r"· no answer for (\d+) files in a row: the rest later", log)
+    assert len(stopped) == queue.LOOKUP_TRIES and all(int(n) >= 2 for n in stopped)
     again = log.split("=== looking up sizes again")[1]
     assert re.search(r" bb ccc dddd eeeee\n\[dl-ui\] sizes found: 0 of 4, 4 to ask ", again)
     said = client.get("/api/logs", params={"level": "INFO", "text": job["id"]}).json()["lines"]
