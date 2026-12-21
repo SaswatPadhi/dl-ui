@@ -445,13 +445,13 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 .file-tile .pic:has(+ .clip-dots) { margin-bottom: 0; }
 .clip-dots { display: grid; grid-template-columns: repeat(var(--slots), minmax(0, 1fr)); gap: 2px; height: var(--strip); margin-top: var(--strip-gap); }
 /* (grid-row: in its place whatever the order they come in: placed after a later one, one went to a second row) */
-.clip-dot { grid-row: 1; position: relative; min-width: 0; height: 100%; padding: 0; border: 0; border-radius: 1px; background: rgba(var(--bs-primary-rgb), .4); }
+.clip-dot { grid-row: 1; position: relative; min-width: 0; height: 100%; padding: 0; border: 0; border-radius: calc(var(--strip) / 3); background: rgba(var(--bs-primary-rgb), .4); }
 .clip-dot::after { content: ""; position: absolute; inset: -.55rem 0 -.6rem; }
 .clip-dot.on { background: var(--bs-primary); }
 .clip-dot.ghost { background: var(--bs-secondary-bg); box-shadow: inset 0 0 0 1px var(--bs-border-color); }
 .clip-dot.wait { background-color: rgba(var(--bs-primary-rgb), .4); background-image: linear-gradient(45deg, rgba(255, 255, 255, .45) 25%, transparent 25%, transparent 50%, rgba(255, 255, 255, .45) 50%, rgba(255, 255, 255, .45) 75%, transparent 75%, transparent);
   background-size: .5rem .5rem; animation: clip-cutting .6s linear infinite; }
-@keyframes clip-cutting { from { background-position-x: .5rem; } } /* (one stripe's width: seamless) */
+@keyframes clip-cutting { from { background-position-x: -.5rem; } } /* (rightward; a stripe's width: seamless) */
 @media (prefers-reduced-motion: reduce) { .clip-dot.wait { animation: none; } }
 @media (pointer: coarse) { .file-tile { --strip: .6rem; } .clip-dot::after { inset: -.7rem 0 -.8rem; } } /* (a finger's) */
 .file-tile input { position: absolute; top: .55rem; left: .55rem; margin: 0; }
