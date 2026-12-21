@@ -132,10 +132,10 @@ class Peeks:
 
     async def _picture(self, real: Path, key: str, kind: str, path: Path) -> Path | None:
         async with self._pictures:
-            duration = await self._length(real, key) if kind == "video" else None
             try:
+                duration = await self._length(real, key) if kind == "video" else None
                 made = await thumbs.from_file(real, path, duration, self.root)
-            except OSError as exc:  # (the disk, say: maybe next time)
+            except OSError as exc:  # (the disk, say, or no CPU to spare in time: maybe next time)
                 log.warning("no picture of %s for now: %s", real.name, exc)
                 return None
         if made:
@@ -146,11 +146,14 @@ class Peeks:
         return None
 
     async def _length(self, real: Path, key: str) -> float | None:
-        """A video's length, found once (kept beside its pictures)."""
+        """A video's length, found once (kept beside its pictures); TimeoutError, not kept, if
+        ffprobe had no CPU to spare in time (at the lowest priority, as downloads run)."""
         if key in self._lengths:
             return self._lengths[key]
         try:
             seconds = await previews.length(f"file:{real}", self.root)
+        except TimeoutError:  # (no CPU to spare for it in time, as downloads run: next time)
+            raise
         except OSError as exc:  # (not one FFmpeg reads)
             log.warning("couldn't tell how long %s is: %s", real.name, exc)
             seconds = None
@@ -163,10 +166,10 @@ class Peeks:
 
     async def _cut(self, real: Path, key: str, n: int, path: Path) -> Path | None:
         async with self._cuts:
-            at = previews.starts(await self._length(real, key) or 0.0)
-            if n >= len(at):
-                return None
             try:
+                at = previews.starts(await self._length(real, key) or 0.0)
+                if n >= len(at):
+                    return None
                 thumbs.makedirs(self.folder, self.root)
                 cut = await previews.cut(f"file:{real}", at[n], path, self.root)
             except OSError as exc:

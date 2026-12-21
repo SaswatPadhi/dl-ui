@@ -632,6 +632,32 @@ print(json.dumps(found))
     assert proxy.taken == 0
 
 
+PRIORITIES = """
+import ctypes, json, os, platform, threading
+libc = ctypes.CDLL(None, use_errno=True)
+get = {"x86_64": 252, "aarch64": 31}[platform.machine()]  # ioprio_get
+found = {}
+def mine(who):  # its policy, and its disk's class (3: idle)
+    found[who] = [os.sched_getscheduler(0), libc.syscall(get, 1, 0) >> 13]
+mine("process")
+thread = threading.Thread(target=mine, args=("thread",))
+thread.start()
+thread.join()
+print(json.dumps(found))
+"""
+
+
+@jailed
+def test_viewings_work_has_the_lowest_priorities():
+    """A jail for viewing's work (a preview's FFmpeg, a picture's decoder): it, and all it starts
+    (each thread too), have only what CPU and disk nothing else wants; a download's, as it was."""
+    idle = run(PRIORITIES, sandbox.Jail(to=frozenset(), what="the jail's tests", idle=True))
+    assert idle == {"process": [os.SCHED_IDLE, 3], "thread": [os.SCHED_IDLE, 3]}
+    plain = run(PRIORITIES, sandbox.Jail(to=frozenset(), what="the jail's tests"))
+    assert plain["process"][0] == plain["thread"][0] == os.SCHED_OTHER
+    assert plain["process"][1] != 3 and plain["thread"][1] != 3
+
+
 @jailed
 def test_a_secret_is_its_process_own_to_read():
     """A ``Secret`` (a proxy's password, in a tool's config file) is a file in memory, which

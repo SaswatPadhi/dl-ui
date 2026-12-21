@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from dlui import browse, peeks
+from dlui import browse, peeks, previews
 from tests.support.servers import picture, video
 
 
@@ -154,6 +154,28 @@ def test_a_downloaded_files_picture_and_clips_by_its_path(client, settings):
     (root / "site" / "photo.png").write_bytes(picture("blue", (640, 480)))
     changed = {e["name"]: e for e in listing(client, "site")["entries"]}["photo.png"]
     assert changed["thumb"] != photo["thumb"]  # (a new picture for the file as it is now)
+
+
+def test_a_preview_that_took_too_long_is_made_next_time(client, settings, monkeypatch):
+    """FFmpeg, at the lowest priority, may have no CPU to spare in time as downloads run: a
+    video's length, picture or clip isn't made then, nor taken to be none (as one that FFmpeg
+    can't read is): it's made as it's asked for next."""
+    root = settings.download_dir
+    (root / "site").mkdir()
+    (root / "site" / "clip.mp4").write_bytes(video(20))
+    monkeypatch.setattr(previews, "_TIMEOUT_HERE", 0.001)  # (none could, in that)
+    assert client.get("/api/thumbs/site/clip.mp4").status_code == 404
+    assert client.get("/api/clips/0/site/clip.mp4").status_code == 404
+    clip = {e["name"]: e for e in listing(client, "site")["entries"]}["clip.mp4"]
+    assert clip["thumb"] and clip["duration"] is None and clip["clips"] == []  # (not none)
+    kept = root / ".dl-ui" / "files"
+    assert not list(kept.glob("*.none")) and not list(kept.glob("*.len"))
+    monkeypatch.setattr(previews, "_TIMEOUT_HERE", 600)
+    assert client.get("/api/thumbs/site/clip.mp4").status_code == 200
+    assert client.get("/api/clips/0/site/clip.mp4").status_code == 200
+    again = {e["name"]: e for e in listing(client, "site")["entries"]}["clip.mp4"]
+    assert again["clips"] == [0] and 19 < again["duration"] < 21
+    assert list(kept.glob("*.len"))  # (kept there once known: none was, above)
 
 
 def test_the_files_pictures_and_clips_outlive_the_jobs_cleanup(client, settings):

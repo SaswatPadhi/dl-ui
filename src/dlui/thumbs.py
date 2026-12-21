@@ -260,7 +260,7 @@ async def _fetch(
             raise OSError(
                 redact(err.decode(errors="replace")).strip() or f"curl: {proc.returncode}"
             )
-        if await _shrink(download, path, root, links=whole is not None):
+        if await _shrink(download, path, root, links=whole is not None, idle=whole is None):
             if whole:  # where its download goes, unless a file is there already (which stays)
                 await asyncio.to_thread(safefs.link, download, whole, root, safefs.LINKS)
             return True
@@ -275,16 +275,21 @@ async def _fetch(
         safefs.unlink(download, root, safefs.LINKS if whole else safefs.STRICT)
 
 
-async def _shrink(source: Path, dest: Path, root: Path, links: bool = False) -> bool:
+async def _shrink(
+    source: Path, dest: Path, root: Path, links: bool = False, idle: bool = True
+) -> bool:
     """Save a small copy of the picture in ``source`` (in the downloads, ``root``: a downloaded
     file's, or one fetched for it), in dl-ui's own ``dest``; False if it isn't one (or its
     decoder died of it). Decoded in a jail that reaches nothing (``shrink.py``), and reads that
-    file alone (``links``: a downloaded file's way, its links in the downloads too)."""
+    file alone (``links``: a downloaded file's way, its links in the downloads too); at the
+    lowest priorities (``idle``), but where the picture is a download too (whole: it's kept as
+    the download once it's found to be a picture here)."""
     jail = sandbox.Jail(
         to=frozenset(),
         read=(sandbox.Beneath(root, source, links),),
         write=(sandbox.Beneath(root, dest.parent),),
         what="a picture's decoder",
+        idle=idle,  # (viewing's: what downloads leave of the CPU and the disk; but a download's)
     )
     argv = [sys.executable, "-I", str(_SHRINK), str(source), str(dest), str(SIZE), str(MAX_PIXELS)]
     proc = await sandbox.spawn(

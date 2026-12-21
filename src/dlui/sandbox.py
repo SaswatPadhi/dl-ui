@@ -148,6 +148,9 @@ class Jail:
     what: str = "a tool"  # for the server log
     refused: Callable[[str], None] | None = None  # told of each refusal, in the loop's thread
     quiet: bool = False  # refusals not logged (expected ones)
+    # Viewing's work (a preview's FFmpeg, a picture's decoder): the lowest priorities, for the
+    # CPU and the disk (jailer.idle), so that downloads have what they would without it
+    idle: bool = False
     refusals: list[str] = field(default_factory=list)
     loop: asyncio.AbstractEventLoop | None = None
     datagrams: set[int] = field(default_factory=set)  # its UDP sockets (the broker's): inodes
@@ -567,6 +570,7 @@ async def spawn(
             "write": [rule(p) for p in writable(jail.write)],
             "net": "direct" if isinstance(jail.to, Direct) else "proxy",
             "keep": secrets,  # (all else the jailer has is closed as the tool starts)
+            "idle": jail.idle,
         }
         ours, theirs = socket.socketpair()
         stack.enter_context(ours)
