@@ -188,7 +188,8 @@ class Store:
         """Atomically mark the next due queued job as running and return it (or a completed
         one whose files that failed are due to be tried again), skipping the jobs of the proxy
         profiles that are ``full``, and those of ``held``'s tools on its profiles (MEGA's, on
-        those whose transfer quota is used up); one for files asked for now (``grab``) first."""
+        those whose transfer quota is used up); one for files asked for now first (``grab``, or
+        ``first``: resumed as it waited for them)."""
         tools, profiles = held
         row = await self.db.fetchone(
             f"""
@@ -201,7 +202,8 @@ class Store:
                             AND proxy_id NOT IN ({", ".join("?" * len(full))})
                             AND NOT (tool IN ({", ".join("?" * len(tools))})
                                      AND proxy_id IN ({", ".join("?" * len(profiles))}))
-                          ORDER BY json_extract(stats, '$.grab') IS NULL, created_at, rowid
+                          ORDER BY json_extract(stats, '$.grab') IS NULL
+                                   AND json_extract(stats, '$.first') IS NULL, created_at, rowid
                           LIMIT 1)
             RETURNING *
             """,
