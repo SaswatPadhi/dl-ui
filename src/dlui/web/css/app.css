@@ -363,10 +363,9 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 @media (max-width: 359.98px) { /* the narrowest phones: the filter on a row of its own, each row filled, smaller labels */
   .files-filter { flex-basis: 100%; } .files-filter ~ .btn-group { flex-grow: 1; } #files-sort .btn { font-size: .75rem; line-height: 1.75; } }
 .file-row { padding: .4rem .75rem; }
-/* A folder among the files: its icon (in the grid, as its picture), what's in it under its name, and
-   a chevron (a list's) where it's opened; "..", the folder above, by name, with no box */
+/* A folder among the files: its icon (in the grid, as its picture), what's in it under its name;
+   "..", the folder above, by name, with no box */
 .folder-row .folder-icon { margin-right: .4rem; color: #e0a526; }
-.folder-row .chev { align-self: center; flex-shrink: 0; color: var(--bs-secondary-color); }
 .up-row, .file-tile.up-tile, .file-tile.folder-tile { cursor: pointer; }
 .up-row .up-icon { flex-shrink: 0; width: 1em; text-align: center; color: var(--bs-secondary-color); }
 .file-tile:is(.up-tile, .folder-tile) .pic { font-size: 2.75rem; }
