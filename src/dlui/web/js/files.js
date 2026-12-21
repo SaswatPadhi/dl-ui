@@ -1395,17 +1395,18 @@ function folderMeta(it) {
 }
 
 /** "4:12 · 12.3 MB · Nov 2, 2026 · downloaded" (a search's finds, their folder first); a tile's mark
- * comes first, and its date and the mark's word show where it's wide enough (.roomy). */
+ * comes first, and its date and the mark's word show where it's wide enough (.roomy). A file that
+ * failed, or is unavailable, says so alone: why is its job's log's. */
 function meta(it) {
   const where = placeOf(it);
   const parts = [where, ...[duration(it.duration), bytes(it.size)].filter(Boolean).map(esc)].filter(Boolean);
   const date = dateLabel(it);
   const [mark, label, tone] = mode !== "job" ? []
     : it.done ? ['<i class="bi bi-check-circle-fill text-success"></i>', "downloaded", "text-success"]
-    : it.gone ? ['<i class="bi bi-slash-circle"></i>', `unavailable: ${esc(it.gone)}`, ""]
+    : it.gone ? ['<i class="bi bi-slash-circle"></i>', "unavailable", ""]
     : it.trashed ? ['<i class="bi bi-trash3"></i>', "in the trash", ""]
     : it.deleted ? ['<i class="bi bi-file-earmark-x"></i>', "deleted", ""]
-    : it.failed ? ['<i class="bi bi-exclamation-triangle-fill"></i>', `failed: ${esc(it.failed)}`, "text-danger-emphasis"]
+    : it.failed ? ['<i class="bi bi-exclamation-triangle-fill"></i>', "failed", "text-danger-emphasis"]
     : it.new ? ['<i class="bi bi-stars text-info"></i>', "new", "text-info-emphasis"] : [];
   if (view === "list") return [...parts, date, mark && `<span class="${tone}">${mark} ${label}</span>`].filter(Boolean).join(" · ");
   const more = [date, mark && `<span class="${tone}">${label}</span>`].filter(Boolean);
