@@ -387,8 +387,10 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 .files-block:last-child { contain-intrinsic-height: calc(var(--rows, 0) * var(--file-h, 3.5rem)); }
 .file-row, .file-tile { content-visibility: auto; contain-intrinsic-height: auto var(--file-h, 3.5rem); }
 .files-grid .file-tile { contain-intrinsic-height: auto var(--file-h, 12rem); }
-#files-list .files-block > .file-row { border-width: 0 0 var(--bs-list-group-border-width); border-radius: 0; }
-#files-list > :last-child > .file-row:last-child, #files-list > :last-child > :last-child > .file-row:last-child { border-bottom-width: 0; }
+/* A line between rows: each one's own, at its top (one at a row's bottom went missing under the
+   next row where rows sit at fractions of a pixel: each is painted apart, content-visibility) */
+#files-list .files-block > .file-row { border-width: var(--bs-list-group-border-width) 0 0; border-radius: 0; }
+#files-list > :first-child > .file-row:first-child, #files-list > :first-child > :first-child > .file-row:first-child { border-top-width: 0; }
 .file-row .meta { font-size: .75rem; }
 /* A long name: two lines, then cut short */
 .name-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
