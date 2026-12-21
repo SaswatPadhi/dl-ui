@@ -64,6 +64,7 @@ ARCHES = {
             "process_vm_readv": 310,
             "process_vm_writev": 311,
             "seccomp": 317,
+            "sched_setscheduler": 144,
             "ioprio_set": 251,
         },
         0x40000000,
@@ -81,6 +82,7 @@ ARCHES = {
             "process_vm_readv": 270,
             "process_vm_writev": 271,
             "seccomp": 277,
+            "sched_setscheduler": 119,
             "ioprio_set": 30,
         },
         None,
@@ -103,7 +105,9 @@ MSG_FASTOPEN = 0x20000000
 SECCOMP_SET_MODE_FILTER, FILTER_FLAG_NEW_LISTENER = 1, 1 << 3
 PR_SET_NO_NEW_PRIVS = 38
 
-# Priorities: the disk's idle class (ioprio_set, as <linux/ioprio.h> has it)
+# Priorities: the CPU's lowest policy, and the disk's idle class (ioprio_set, as
+# <linux/ioprio.h> has it)
+SCHED_IDLE = 5
 IOPRIO_WHO_PROCESS, IOPRIO_CLASS_IDLE, IOPRIO_CLASS_SHIFT = 1, 3, 13
 
 # Landlock
@@ -294,11 +298,14 @@ def seccomp(net: str, truncate: bool) -> int:
 
 def idle() -> None:
     """The lowest priorities there are, for the CPU and the disk: this process's, and all it
-    starts (each thread's, as it's made). As far as they're had: else as they were."""
-    with contextlib.suppress(OSError, AttributeError):
-        os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0))
-    nr = ARCHES[platform.machine()][1]["ioprio_set"]
-    _libc.syscall(nr, IOPRIO_WHO_PROCESS, 0, IOPRIO_CLASS_IDLE << IOPRIO_CLASS_SHIFT)  # (-1: not)
+    starts (each thread's, as it's made). As far as they're had: else as they were (-1). By
+    the system calls themselves: musl's sched_setscheduler() (the image's) is a stub, ENOSYS."""
+    numbers = ARCHES[platform.machine()][1]
+    lowest = ctypes.c_int(0)  # (its struct sched_param: the priority, none but 0 for SCHED_IDLE)
+    _libc.syscall(numbers["sched_setscheduler"], 0, SCHED_IDLE, ctypes.byref(lowest))
+    _libc.syscall(
+        numbers["ioprio_set"], IOPRIO_WHO_PROCESS, 0, IOPRIO_CLASS_IDLE << IOPRIO_CLASS_SHIFT
+    )
 
 
 def main(argv: list[str]) -> int:
