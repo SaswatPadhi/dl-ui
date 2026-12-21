@@ -1506,19 +1506,21 @@ function filter(only) {
     el.classList.toggle("awaiting", !other && hidden && !!it.thumb); // its picture's fetched all the same
   }
   for (const [box, { blocks, n }] of changed) rebalance(box, blocks, n > BLOCK);
-  const visible = mode === "job" ? items.reduce((n, it) => n + !hides(it)[1], 0) : items.length; // (drawn or still to be)
+  // The files of the folder shown, all the way down (a job's: the eye button's count is theirs)
+  const mine = mode === "job" && here ? items.filter((it) => it.name.startsWith(`${here}/`)) : items;
+  const visible = mode === "job" ? mine.reduce((n, it) => n + !hides(it)[1], 0) : items.length; // (drawn or still to be)
   waiting = null; // (those shown, or awaiting their pictures, may have changed)
   // Nothing in the folder shown (but ".."), or none the eyes leave, or that the search finds
   const none = $("#files-none");
   const empty = placed.every((idx) => { const it = entryOf(idx); return !it || it.up || hides(it)[1]; });
-  if (mode === "job" && empty && items.length && !nameQuery() && Object.values(show).includes(false)) {
-    none.innerHTML = `All ${items.length.toLocaleString()} file${items.length === 1 ? "" : "s"} hidden by filters — <button type="button" class="btn btn-link btn-sm p-0 align-baseline" data-show-all>Show all</button>`;
+  if (mode === "job" && empty && mine.length && !nameQuery() && Object.values(show).includes(false)) {
+    none.innerHTML = `All ${mine.length.toLocaleString()} file${mine.length === 1 ? "" : "s"} hidden by filters — <button type="button" class="btn btn-link btn-sm p-0 align-baseline" data-show-all>Show all</button>`;
   } else {
     none.textContent = mode === "trash" ? (nameQuery() && items.length ? "No names match." : "The trash is empty.")
       : nameQuery() ? "No names match." : mode === "downloads" ? "This folder is empty." : "No files to show.";
   }
   none.classList.toggle("d-none", !empty || (mode === "job" ? !items.length : !got));
-  showShown(visible);
+  showShown(visible, mine.length);
   pump(); // the pictures of the files shown
 }
 let got = false; // (the download folder's, or the trash's: listed since the window showed it)
@@ -2012,16 +2014,17 @@ $("#files-filter").addEventListener("input", () => {
     listFolder(at(), true).finally(poll);
   }, mode === "downloads" ? 300 : mode === "job" && items.length > 5000 ? 150 : 0);
 });
-/** What's shown, on the button that opens the eyes: "All 120 files", or "25 of 120 shown" (and its eye
- * shut) while a kind of file is hidden by the eye filters. */
-function showShown(visible) {
+/** What's shown of the folder shown (all the way down: ``total`` files, ``visible`` of them shown), on
+ * the button that opens the eyes: "All 120 files", or "25 of 120 shown" (and its eye shut) while a
+ * kind of file is hidden by the eye filters. */
+function showShown(visible, total) {
   const btn = $("#files-shown");
   const hiding = Object.values(show).includes(false);
-  const all = items.length.toLocaleString();
+  const all = total.toLocaleString();
   btn.firstElementChild.className = `bi bi-eye${hiding ? "-slash" : ""}`;
-  btn.lastElementChild.textContent = !items.length ? "All files"
-    : hiding || visible < items.length ? `${visible.toLocaleString()} of ${all} shown`
-    : items.length === 1 ? "1 file" : `All ${all} files`;
+  btn.lastElementChild.textContent = !total ? "All files"
+    : hiding || visible < total ? `${visible.toLocaleString()} of ${all} shown`
+    : total === 1 ? "1 file" : `All ${all} files`;
 }
 /** Each eye: open while its files are shown, shut while they're hidden; the button that opens them
  * all again, greyed out while they are (or on single-file jobs). */
