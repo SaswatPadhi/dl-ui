@@ -12,7 +12,7 @@ import { $, api, esc, toast } from "./util.js";
 const PREFETCH = [0, 6, 12, 24, 48, 96]; // files of each sort (0: none)
 const PICTURES = [1, 2, 3, 4, 6, 8]; // at once, each download's
 const CUTS = [1, 2, 3, 4]; // clips cut at once, each download's
-const MOST = 10; // a video's clips, at most (previews.MOST_CLIPS)
+const MOST = 8; // a video's clips, at most (previews.MOST_CLIPS)
 const SECONDS = [1, 2, 3, 4, 5]; // each clip's
 const SLEEPS = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]; // at most, before a request
 const GAP = 0.02; // between two clips' places, at least
@@ -63,10 +63,10 @@ function draw(force = false) {
   pick($("#pv-prefetch"), now.prefetch, PREFETCH, "Files of each sort, prefetched", "bi-collection",
     (n) => (n ? String(n) : "Off"));
   $("#pv-prefetch-note").hidden = !now.prefetch;
-  pick($("#pv-pictures"), now.pictures_at_once, PICTURES, "Pictures at once, each download's", "bi-image");
-  pick($("#pv-cuts"), now.clips_at_once, CUTS, "Clips cut at once, each download's", "bi-film");
+  pick($("#pv-pictures"), now.pictures_at_once, PICTURES, "Per download", "bi-image"); // (fetched at once)
+  pick($("#pv-cuts"), now.clips_at_once, CUTS, "Per download", "bi-film"); // (clips cut at once)
   $("#pv-mega").checked = now.clips_quota;
-  pick($("#pv-seconds"), now.clip_seconds, SECONDS, "Seconds of each clip", "bi-stopwatch", (n) => `${n} s`);
+  pick($("#pv-seconds"), now.clip_seconds, SECONDS, "Per clip", "bi-stopwatch", (n) => `${n} s`); // (its seconds)
   pick($("#pv-sleep"), now.sleep, SLEEPS, "Before each request to a site, at most", "bi-hourglass-split",
     (n) => (n ? `${n.toFixed(1)} s` : "None"));
   // Clips are prefetched only if files are, and MEGA's only if clips are, and only if they're cut

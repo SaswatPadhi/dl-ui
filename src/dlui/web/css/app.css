@@ -115,7 +115,7 @@
 .pv-row .form-switch { display: flex; align-items: center; gap: .4rem; padding-left: 0; min-height: 0; }
 .pv-row .form-switch .form-check-input { float: none; margin: 0; }
 .pv-row .form-check-input:disabled ~ .form-check-label, .pv-row:has(:disabled) .pv-note { opacity: .5; }
-/* Clips too, and MEGA's beside it: one line on a phone too */
+/* Videos too, and MEGA's beside it: one line on a phone too */
 .pv-switches { column-gap: .75rem; }
 .pv-row .dropdown-toggle .bi { margin-right: .1rem; }
 .pv-menu { --bs-dropdown-min-width: 6rem; max-height: 50vh; overflow-y: auto; }
@@ -424,17 +424,25 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
    of the grid (which grew to a tall picture's height, cutting it off) and filling the tile's 4:3 */
 .file-tile .pic img, .file-tile .pic video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .file-tile .pic video { background: inherit; } /* its own bars: no picture of another shape round it */
-/* Over the bottom of a video's picture, a dot for each of its clips that's here (the playing one's lit) */
-/* Over the clips, a place for each clip the video has, so that no dot moves as others come and go */
-.clip-dots { position: absolute; inset: auto 0 .25rem; z-index: 1; display: grid; grid-template-columns: repeat(var(--slots), minmax(0, 1.75rem)); justify-content: center; }
-/* (grid-row: in its place whatever the order they come in: placed after a later one, a dot went to a second row) */
-.clip-dot { grid-row: 1; display: grid; place-items: center; min-width: 0; height: 1.75rem; padding: 0; border: 0; background: none; }
-.clip-dot::before { content: ""; width: .875rem; height: .875rem; border-radius: 50%; background: rgba(255, 255, 255, .5); box-shadow: 0 0 3px rgba(0, 0, 0, .8); }
-.clip-dot.on::before { background: #fff; }
-/* Not cut yet: its place, a smaller ring */
-.clip-dot.ghost::before { background: none; box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .6), 0 0 2px rgba(0, 0, 0, .45); transform: scale(.7); }
-.clip-dot.wait::before { display: none; } /* being cut: Bootstrap's spinner in its place, as big */
-.clip-dot .spinner-border { --bs-spinner-width: .875rem; --bs-spinner-height: .875rem; --bs-spinner-border-width: .15rem; color: #fff; box-shadow: 0 0 3px rgba(0, 0, 0, .8); }
+/* Under a video's picture, its clips as a timeline: a segment for each clip it may have, back to back
+   (each in its place: none moves as others come and go), the playing one's lit, those cut a paler
+   blue, one being cut striped, those not cut yet faint. A finger's target, each, taller than it
+   looks (over the gaps above and below it). Every tile keeps the strip's room, a video's before
+   any is cut too: the names line up, and nothing moves as a strip comes or goes. */
+.file-tile { --strip: .45rem; --strip-gap: .3rem; }
+.file-tile .pic { margin-bottom: calc(var(--strip) + var(--strip-gap)); }
+.file-tile .pic:has(+ .clip-dots) { margin-bottom: 0; }
+.clip-dots { display: grid; grid-template-columns: repeat(var(--slots), minmax(0, 1fr)); gap: 2px; height: var(--strip); margin-top: var(--strip-gap); }
+/* (grid-row: in its place whatever the order they come in: placed after a later one, one went to a second row) */
+.clip-dot { grid-row: 1; position: relative; min-width: 0; height: 100%; padding: 0; border: 0; border-radius: 1px; background: rgba(var(--bs-primary-rgb), .4); }
+.clip-dot::after { content: ""; position: absolute; inset: -.55rem 0 -.6rem; }
+.clip-dot.on { background: var(--bs-primary); }
+.clip-dot.ghost { background: var(--bs-secondary-bg); box-shadow: inset 0 0 0 1px var(--bs-border-color); }
+.clip-dot.wait { background-color: rgba(var(--bs-primary-rgb), .4); background-image: linear-gradient(45deg, rgba(255, 255, 255, .45) 25%, transparent 25%, transparent 50%, rgba(255, 255, 255, .45) 50%, rgba(255, 255, 255, .45) 75%, transparent 75%, transparent);
+  background-size: .5rem .5rem; animation: clip-cutting .6s linear infinite; }
+@keyframes clip-cutting { from { background-position-x: .5rem; } } /* (one stripe's width: seamless) */
+@media (prefers-reduced-motion: reduce) { .clip-dot.wait { animation: none; } }
+@media (pointer: coarse) { .file-tile { --strip: .6rem; } .clip-dot::after { inset: -.7rem 0 -.8rem; } } /* (a finger's) */
 .file-tile input { position: absolute; top: .55rem; left: .55rem; margin: 0; }
 .file-tile .now { position: absolute; top: .4rem; right: .4rem; padding: 0 .3rem; border-radius: 50%; background: rgba(var(--bs-body-bg-rgb), .85); color: var(--bs-warning-text-emphasis); }
 .file-tile.busy { border-color: var(--bs-primary-border-subtle); }
@@ -445,10 +453,6 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 .file-tile .roomy { display: none; }
 @container (min-width: 15rem) {
   .file-tile .pic { font-size: 3rem; }
-  .clip-dots { grid-template-columns: repeat(var(--slots), minmax(0, 2.25rem)); }
-  .clip-dot { height: 2.25rem; }
-  .clip-dot::before { width: 1.125rem; height: 1.125rem; }
-  .clip-dot .spinner-border { --bs-spinner-width: 1.125rem; --bs-spinner-height: 1.125rem; }
   .file-tile .name { font-size: .875rem; }
   .file-tile .meta { font-size: .75rem; }
   .file-tile .roomy { display: inline; }

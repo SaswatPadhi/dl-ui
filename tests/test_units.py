@@ -1562,7 +1562,7 @@ def test_previews_choices():
         {"clip_places": [1.0]},
         {"clip_places": []},
         {"clip_count": 2, "clip_places": [0.1]},
-        {"clip_count": 11},
+        {"clip_count": 9},  # (8 at most; 10 before 3.4)
         {"pictures_at_once": 0},
         {"sleep": -1},
         {"prefetch": 501},
@@ -1571,6 +1571,11 @@ def test_previews_choices():
             choice.changed(wrong)
     saved = json.dumps({"prefetch": 6, "clip_places": [0.5, 0.2], "gone": True})
     assert previews.Choice.loaded(saved) == previews.Choice(prefetch=6)
+    # More clips than there can be now (10, before 3.4): as many as can be, spread evenly
+    ten = json.dumps({"clip_places": list(previews.spread(10)), "clip_seconds": 3})
+    assert previews.Choice.loaded(ten) == previews.Choice(
+        clip_places=previews.spread(8), clip_seconds=3
+    )
     assert choice.clips_quota and not choice.changed({"clips_quota": False}).clips_quota
     assert (
         previews.Choice.loaded(json.dumps({"clips_quota": False})).public()["clips_quota"] is False
