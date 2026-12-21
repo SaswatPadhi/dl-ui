@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from dlui import browse, peeks, previews
+from dlui import api, browse, peeks, previews
 from tests.support.servers import picture, video
 
 
@@ -176,6 +176,29 @@ def test_a_preview_that_took_too_long_is_made_next_time(client, settings, monkey
     again = {e["name"]: e for e in listing(client, "site")["entries"]}["clip.mp4"]
     assert again["clips"] == [0] and 19 < again["duration"] < 21
     assert list(kept.glob("*.len"))  # (kept there once known: none was, above)
+
+
+def test_the_downloads_files_are_sent_as_they_are(client, settings):
+    """The downloads' files (a PDF), their pictures and clips go as they are, a MiB at a time:
+    compressing them would take CPU from downloading for little (most are compressed already).
+    dl-ui's own answers (a listing) and its page are compressed still."""
+    root = settings.download_dir
+    (root / "site").mkdir()
+    (root / "site" / "paper.pdf").write_bytes(b"%PDF-1.4 " + b"x" * 300_000)  # (compressible)
+    for n in range(40):
+        (root / "site" / f"page {n:02}.txt").write_text("text")
+    gzip = {"Accept-Encoding": "gzip"}
+    sent = client.get("/api/files/site/paper.pdf", headers=gzip)
+    assert sent.status_code == 200 and "content-encoding" not in sent.headers
+    assert len(sent.content) == 300_009
+    assert (
+        client.get("/api/files", params={"path": "site"}, headers=gzip).headers["content-encoding"]
+        == "gzip"
+    )
+    assert client.get("/js/files.js", headers=gzip).headers["content-encoding"] == "gzip"
+    part = client.get("/api/files/site/paper.pdf", headers={**gzip, "Range": "bytes=9-12"})
+    assert part.status_code == 206 and part.content == b"xxxx"
+    assert api.Opened.chunk_size == 1 << 20
 
 
 def test_the_files_pictures_and_clips_outlive_the_jobs_cleanup(client, settings):

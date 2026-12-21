@@ -16,6 +16,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
@@ -116,6 +117,26 @@ class BasePath:
                 scope["path"] = self.prefix + scope["path"]
                 scope["raw_path"] = self.prefix.encode() + scope.get("raw_path", b"")
         await self.app(scope, receive, send)
+
+
+# What's sent as it is, never compressed: the downloads' files (as the viewer shows them, or a tab
+# does), and their pictures and clips. Most are compressed already (gzip spends some 20 s of CPU on
+# a GiB of a PDF, say), and viewing is to take as little as can be from downloading.
+AS_IS = re.compile(r"/api/(?:files/|thumbs/|clips/|jobs/[^/]+/items/\d+/(?:file|thumb|preview/))")
+
+
+class GZipSome(GZipMiddleware):
+    """Starlette's gzip, but for what's sent as it is (``AS_IS``, under ``base_path``)."""
+
+    def __init__(self, app: ASGIApp, base_path: str = "", **kwargs: Any) -> None:
+        super().__init__(app, **kwargs)
+        self.base_path = base_path
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and AS_IS.match(scope["path"].removeprefix(self.base_path)):
+            await self.app(scope, receive, send)
+            return
+        await super().__call__(scope, receive, send)
 
 
 _PORT = re.compile(r":\d+$")  # a host's port, if it says one
@@ -290,10 +311,11 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         detail = f"Couldn't use the database in {settings.config_dir}: {exc}"
         return JSONResponse({"detail": detail}, status_code=503)
 
-    # Lists of files (a channel's thousands), logs and the page's scripts, smaller: not
-    # pictures, clips, or the live updates (Starlette leaves those as they are). Inside the
-    # guard, which streams what it passes on: it sees how long an answer is.
-    app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
+    # Lists of files (a channel's thousands), logs and the page's scripts, smaller: not the
+    # downloads' files, their pictures and clips (AS_IS), or the live updates (Starlette leaves
+    # those as they are). Inside the guard, which streams what it passes on: it sees how long
+    # an answer is.
+    app.add_middleware(GZipSome, base_path=settings.base_path, minimum_size=1024, compresslevel=5)
 
     @app.middleware("http")
     async def guard(request: Request, call_next):  # type: ignore[no-untyped-def]

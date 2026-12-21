@@ -752,7 +752,10 @@ async def download_now(job_id: str, idx: IndexParam, svc: Svc) -> dict[str, Any]
 class Opened(FileResponse):
     """A file dl-ui opened already, sent from its descriptor, whatever its path is by then
     (the tools write the downloads: a folder on its way could be a link by now); closed once
-    it's sent, or not."""
+    it's sent, or not. A MiB at a time: Starlette's 64 KiB took dl-ui 3.2 s of CPU per GiB
+    sent, this 0.55 s (a video played, say; a read of its own each, in a thread)."""
+
+    chunk_size = 1 << 20
 
     def __init__(self, fd: int, info: os.stat_result, **kwargs: Any) -> None:
         self.fd: int | None = fd
