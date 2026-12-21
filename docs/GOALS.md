@@ -110,7 +110,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **One `/downloads` tree.** gallery-dl's layout; yt-dlp's `<site>/<uploader>/<title> [<id>]`; curl's and open-dir's under the host; MEGA's under `mega/`.
 - **Pictures and clips with the downloads** (`.dl-ui/<job>`), not in `/config`.
 - **A picture that's the file is its download**: fetched only for a chosen file, and kept as it.
-- **The trash.** Delete moves to `.trash` for 30 days; Restore puts it back; Purge is for good.
+- **The trash.** Delete moves to `.trash` for 30 days; Restore puts it back; Purge is for good. The download folder's Delete takes what's downloaded alone, downloads going on; a download's own, all of it.
 - **Partial files held.** A removed download's, for 30 days, hidden beside themselves: the same link carries on from them.
 - **Downloads follow the disk.** Watched (inotify, and a sweep for shares): a file deleted anywhere is deleted for its download; put back, it's downloaded again. Nothing is locked.
 - **Unfinished files hidden.** What the tools are still writing isn't listed or counted, told by name and by what's beside it, so a finished file is never taken for one.
@@ -120,7 +120,8 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **Through a relay.** FFmpeg reads a video from a relay of dl-ui's on 127.0.0.1, which fetches parts through the job's profile.
 - **Pictures from what the tools tell of**: no site's URLs built in. Kept at 720 px, clips at 480 lines.
 - **One limit for each download**: pictures and clips at once, and a random sleep before each request, prefetched or browsed.
-- **MEGA's quota.** Clips and frames of MEGA's files not downloaded only with Clips' *MEGA too* (on); ahead of time only with Prefetch's too (off).
+- **MEGA's quota.** Clips and frames of MEGA's files not downloaded only with Videos' *MEGA too* (on); ahead of time only with Prefetch's too (off).
+- **Viewing takes what downloading leaves**: previews' FFmpeg and decoders at the lowest CPU and disk priorities, on one thread; the downloads' files sent as they are, never compressed.
 - **A frame for a video without a picture**, grabbed through the relay.
 
 **The page**
@@ -132,3 +133,5 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **Back closes a dialog**, rather than leave dl-ui.
 - **Bootstrap's spinners**, nothing turned by hand.
 - **Arrows for which way a sort goes**, before its name; a caret only opens a menu.
+- **A file's buttons apart**: a tile's in its corners, 🗑 at the top right, ⚡ (or how far it is) at the bottom right; a row's side by side, 🗑 the last, a finger's width apart on a phone; a folder's: 🗑 all of it, ⚡ those chosen in it.
+- **Lightning is paused**: a paused download getting files now is a paused one (a yellow ⚡, counted as paused); ▶ resumes all of it, the running tasks' pause stops it.
