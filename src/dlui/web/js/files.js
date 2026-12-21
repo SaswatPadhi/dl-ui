@@ -1745,7 +1745,8 @@ function play(it) {
   const playable = placed.map(entryOf).filter((f) => f && !f.folder && !f.up
     && (mode !== "job" || ((f.done || busy(f)) && !hides(f)[1])));
   const files = playable.map((f) => ({
-    idx: f.idx, name: f.name, picture: f.thumb ? picture(f) : null,
+    idx: f.idx, name: f.name.slice(f.name.lastIndexOf("/") + 1), // (a job's: its name alone, not its folders)
+    picture: f.thumb ? picture(f) : null,
     src: mode === "job" ? `/jobs/${jobId}/items/${f.idx}/file` : `/files/${address(f.rel)}`,
     partial: mode === "job" && !f.done, // (being downloaded)
   }));
