@@ -12,6 +12,7 @@ import os
 import re
 import shlex
 import sys
+import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -61,6 +62,9 @@ _VIDEOS = frozenset("mp4 m4v mov webm mkv ogv flv avi wmv".split())  # (gallery-
 # Pictures a browser shows (and dl-ui's jail decodes): fetched whole, they're downloads.
 _PICTURES = frozenset("jpg jpeg png gif webp avif bmp".split())
 _BUSY = frozenset({"000", "408", "429", "500", "502", "503", "504"})  # (gallery-dl's lookups')
+# Seconds a file may come to nothing yet (curl's meter, anew at each file: "0 0 0 …") before its
+# download's speed is taken for none: a file starting, its last file's speed, as most do at once
+_QUIET = 5.0
 
 
 def _choices(*values: int) -> tuple[tuple[str, str], ...]:
@@ -296,7 +300,13 @@ class OpenDirectory(Downloader):
                 state.update(file_bytes=had + done, stage="downloading")
                 if total:
                     state.update(file_size=had + total)
-                state.update(speed=_size(match["speed"]), eta=_seconds(match["t_left"]))
+                now = time.monotonic()
+                if done:  # (its speed now; one too quick for curl to say one: its average)
+                    state.notes["flowed"] = now
+                    speed = _size(match["speed"]) or _size(match["avg"])
+                    state.update(speed=speed, eta=_seconds(match["t_left"]))
+                elif now - state.notes.get("flowed", now - _QUIET) >= _QUIET:  # (a stall)
+                    state.update(speed=0, eta=None)
                 self._how_far(state)
             return True
         if "% Total" in line or line.lstrip().startswith("Dload") or line.startswith("** "):

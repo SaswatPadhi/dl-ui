@@ -131,6 +131,7 @@ HOLD_INTERVAL = 3600.0
 SPACE_INTERVAL = 5.0  # seconds between checks of the free space shown
 SHOWN_LINES = 20  # of a lookup's output that goes to the log (a title's), at most
 ETA_PACE = 10.0  # seconds: a running download's ETA is of its speed over about this long
+SPEED_HOLD = 5.0  # seconds a download's speed and ETA are shown as they were, its tool saying none
 # A file a run has had for TRICKLE_TIME seconds at under TRICKLE_RATE bytes/s is too slow: skipped
 # for now, tried again once the rest are in; too slow again, it failed (tried again by itself).
 TRICKLE_RATE, TRICKLE_TIME = 10_000, 60.0
@@ -273,6 +274,7 @@ class _Active:
     done: set[str] = field(default_factory=set)  # keys of the listed files downloaded
     recorded: set[str] = field(default_factory=set)  # those its tool said so before this run
     pace: tuple[float, float] | None = None  # its speed, steadied (_steady_eta), and when
+    said: tuple[float, float | None, float] | None = None  # its tool's last speed, ETA, and when
     # Of the chosen files it has been on and isn't done with, by their keys: how much it has,
     # of how much (the one it is on, and one it left for a file asked for first: there, to go
     # on with)
@@ -575,6 +577,21 @@ def _overall(
         done_part = listing.get("done", 0) + part
         job.progress = round(min(100 * done_part / listing["selected"], 100), 1)
         stats.update(bytes_done=have or None, bytes_total=None, eta=None)
+
+
+def _held_speed(stats: dict[str, Any], active: _Active, now: float | None = None) -> None:
+    """A running download's speed and ETA as its tool last said them, where it says none for a
+    moment, for SPEED_HOLD s at most: a file of several starting (curl's meter, anew, at
+    nothing: an open directory's, every second or so) left its card without either, now and
+    again. Once that's past, none (a stall)."""
+    now = time.monotonic() if now is None else now
+    if speed := stats.get("speed"):
+        active.said = speed, stats.get("eta"), now
+    elif active.said is not None and now - active.said[2] < SPEED_HOLD:
+        speed, eta, then = active.said
+        stats["speed"] = speed
+        if stats.get("eta") is None and eta is not None:
+            stats["eta"] = max(round(eta - (now - then)), 0)
 
 
 def _steady_eta(stats: dict[str, Any], active: _Active) -> None:
@@ -4223,6 +4240,7 @@ class JobManager:
         job.stats = dict(state.stats)
         job.files = list(state.files) or job.files
         job.file_count = state.file_count or job.file_count
+        _held_speed(job.stats, active)  # (before a listed job's ETA, of its speed)
         if job.listing and job.listing["state"] == "ready":
             _overall(job, active.done, active.partly)
         _steady_eta(job.stats, active)

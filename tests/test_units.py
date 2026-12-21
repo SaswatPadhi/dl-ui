@@ -28,7 +28,16 @@ from dlui import mega, previews, queue, safefs, sandbox, thumbs
 from dlui.agents import user_agent
 from dlui.config import Settings
 from dlui.db import Database
-from dlui.downloaders import Item, Media, RunContext, default_registry, gallerydl, megatools, ytdlp
+from dlui.downloaders import (
+    Item,
+    Media,
+    RunContext,
+    default_registry,
+    gallerydl,
+    megatools,
+    opendir,
+    ytdlp,
+)
 from dlui.downloaders.base import (
     Downloader,
     JobState,
@@ -1120,6 +1129,62 @@ def test_an_eta_is_of_a_steady_speed(monkeypatch):
     unknown = {"speed": None, "eta": 50}
     queue._steady_eta(unknown, active)
     assert unknown["eta"] == 50
+
+
+def test_a_downloads_speed_holds_as_each_of_its_files_starts():
+    """Its tool saying no speed for a moment (a file of several starting: curl's meter, anew, at
+    nothing), its card's speed and ETA stay as they were, for SPEED_HOLD s at most: a stall
+    shows as none once that's past, and a speed said again is shown at once."""
+    active = SimpleNamespace(said=None)
+    said = {"speed": 8_000_000, "eta": 30}
+    queue._held_speed(said, active, now=100.0)
+    assert said == {"speed": 8_000_000, "eta": 30}
+    starting = {"speed": 0, "eta": None, "file_bytes": 0}
+    queue._held_speed(starting, active, now=102.0)
+    assert starting == {"speed": 8_000_000, "eta": 28, "file_bytes": 0}
+    told = {"speed": 0, "eta": 40}  # (an ETA of its own: as it is)
+    queue._held_speed(told, active, now=103.0)
+    assert told == {"speed": 8_000_000, "eta": 40}
+    stalled = {"speed": 0, "eta": None}
+    queue._held_speed(stalled, active, now=100.0 + queue.SPEED_HOLD)
+    assert stalled == {"speed": 0, "eta": None}
+    again = {"speed": 9_000_000, "eta": 20}
+    queue._held_speed(again, active, now=200.0)
+    assert again == {"speed": 9_000_000, "eta": 20} and active.said == (9_000_000, 20, 200.0)
+    never = SimpleNamespace(said=None)  # (none said yet: none shown)
+    unknown = {"speed": None, "eta": None}
+    queue._held_speed(unknown, never, now=1.0)
+    assert unknown == {"speed": None, "eta": None}
+
+
+def test_an_open_directorys_speed_holds_as_each_of_its_files_starts(monkeypatch):
+    """curl's meter starts anew at each file, at nothing ("0 0 0 …"): its download's speed is
+    the last file's still, for a moment (else its card's speed came and went every second), and
+    none once nothing has come for 5 s (a stall). A file too quick for curl to say a speed as it
+    ends: its average."""
+    clock = [100.0]
+    monkeypatch.setattr(opendir.time, "monotonic", lambda: clock[0])
+    tool, state = opendir.OpenDirectory(), JobState()
+    state.update(downloading=["https://a.b/1.jpg"])
+
+    def meter(at: float, got: str, average: str, now: str) -> int | None:
+        clock[0] = at
+        pct = "100" if got != "0" else "0"
+        times = "--:--:-- --:--:-- --:--:--"
+        line = f"{pct:>3} 5957k {pct:>4} {got:>5}    0     0 {average:>6}      0 {times} {now:>5}"
+        assert tool.parse_line(line, "out", state, None) is True
+        return state.stats.get("speed")
+
+    assert meter(100.0, "5957k", "8481k", "8473k") == 8473 * 1024
+    assert meter(100.2, "0", "0", "0") == 8473 * 1024  # (the next file, nothing of it yet)
+    assert meter(104.9, "0", "0", "0") == 8473 * 1024
+    assert meter(105.0, "0", "0", "0") == 0  # (nothing for 5 s: none)
+    assert meter(106.0, "5957k", "8481k", "0") == 8481 * 1024  # (too quick: its average)
+    fresh = JobState()  # (nothing come yet at all: none)
+    fresh.update(downloading=["https://a.b/2.jpg"])
+    clock[0] = 1.0
+    zero = "  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0"
+    assert tool.parse_line(zero, "out", fresh, None) is True and fresh.stats["speed"] == 0
 
 
 def test_speed_limits_read_as_the_tools_do():

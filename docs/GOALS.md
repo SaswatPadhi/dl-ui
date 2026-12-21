@@ -135,3 +135,4 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **Arrows for which way a sort goes**, before its name; a caret only opens a menu.
 - **A file's buttons apart**: a tile's in its corners, 🗑 at the top right, ⚡ (or how far it is) at the bottom right; a row's side by side, 🗑 the last, a finger's width apart on a phone; a folder's: 🗑 all of it, ⚡ those chosen in it.
 - **Lightning is paused**: a paused download getting files now is a paused one (a yellow ⚡, counted as paused); ▶ resumes all of it, the running tasks' pause stops it.
+- **Speeds hold steady**: a download's card keeps its last speed and ETA while a file of it starts (an open directory's, every second or so), 5 s at most; a stall shows none.
