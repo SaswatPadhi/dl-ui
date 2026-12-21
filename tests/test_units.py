@@ -2737,6 +2737,68 @@ def test_permanent_errors(downloader, error, permanent):
     assert downloader.is_permanent(error) is permanent
 
 
+LISTED = {"state": "ready", "total": 40}
+
+
+@pytest.mark.parametrize(
+    ("status", "title", "listing", "stats", "progress", "said"),
+    [
+        ("queued", None, None, {}, None, "In line"),
+        ("running", "Album", LISTED, {"stage": "Extracting URL"}, 12.5, "Extracting URL · 12%"),
+        # A file of several, by its name (open-dir's, MEGA's, gallery-dl's): how far it is,
+        # not the download (whose 12% would read as the file's)
+        (
+            "running",
+            "Album",
+            LISTED,
+            {"current": "IMG_0423.jpg", "file_bytes": 750, "file_size": 1000},
+            12.5,
+            "IMG_0423.jpg · 75%",
+        ),
+        (
+            "running",
+            "Album",
+            LISTED,
+            {"current": "a.jpg", "file_bytes": 9, "file_size": 0},
+            12.5,
+            "a.jpg",
+        ),
+        (
+            "running",
+            "Album",
+            LISTED,
+            {"current": "a.jpg", "file_bytes": 12, "file_size": 10},
+            1,
+            "a.jpg · 100%",
+        ),
+        # yt-dlp's playlist, before it's listed: the video, by its title
+        (
+            "running",
+            "List",
+            None,
+            {"items": 9, "item": 2, "current": "AC/DC - Live", "file_bytes": 1, "file_size": 4},
+            3,
+            "AC/DC - Live · 25%",
+        ),
+        # Its file not named yet: the download's title
+        ("running", "Album", LISTED, {}, 12.5, "Album"),
+        # A download of one file (curl's, a video's): its title, and how far it is
+        ("running", "debian.iso", {"state": "ready", "total": 1}, {}, 45.6, "debian.iso · 45%"),
+        ("running", "A video", None, {"file_bytes": 1, "file_size": 2}, 45.6, "A video · 45%"),
+        ("running", None, None, {}, None, "Downloading"),
+    ],
+)
+def test_downloads_running_task_names_the_file_it_is_on(
+    status, title, listing, stats, progress, said
+):
+    """A download in the running tasks: what it's doing, rather than that it's downloading."""
+    job = Job("j", "https://a.b/c", "auto", "dummy", status=status, title=title, listing=listing)
+    job.stats, job.progress = stats, progress
+    assert queue._downloading(job) == said
+    job.retry_at = "2026-12-20T00:00:00+00:00"
+    assert queue._downloading(job) == ("Retrying later" if status == "queued" else said)
+
+
 def test_anonymous_volumes_told_apart(tmp_path, monkeypatch):
     """Docker's (or Podman's) anonymous volumes, by their source: 64 hex digits, not a name."""
     hexid = "3f" * 32
