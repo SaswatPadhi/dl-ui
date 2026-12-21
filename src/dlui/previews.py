@@ -42,7 +42,7 @@ log = logging.getLogger(__name__)
 
 SHORT = 12  # seconds: a shorter video (or one of unknown length) has one clip, from its start
 HEIGHT = 480  # pixels, at most: sharp in the file picker's big pictures
-MOST_CLIPS = 10  # a video's clips, at most (Settings' choices)
+MOST_CLIPS = 8  # a video's clips, at most (Settings' choices; 10 before 3.4)
 _TIMEOUT = 90  # seconds for a clip (of a video fetched through the relay: its site may stall)
 # Of a downloaded file's: nothing to wait for but the CPU, which FFmpeg has at the lowest priority
 # (what downloads leave): more, so that it's seldom started again for want of it, all of what it
@@ -150,6 +150,10 @@ class Choice:
         except ValueError:
             return choice
         for name, value in saved.items() if isinstance(saved, dict) else ():
+            if name == "clip_places" and isinstance(value, list) and len(value) > MOST_CLIPS:
+                value = spread(
+                    MOST_CLIPS
+                )  # (more, as there could be before 3.4: as many as can be)
             try:
                 choice = choice.changed({name: value})
             except (TypeError, ValueError):  # (an older dl-ui's, or not one)

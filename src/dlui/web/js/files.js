@@ -871,10 +871,12 @@ const RETRY = 3000; // ms before a clip is asked for again; twice as long each t
 const atOnce = () => state.queue.previews?.clips_at_once || 2; // fetched at once (as cut)
 let clips = null; // {tile, timer, player: {loop, stop}}
 
-/** Clip ``n``'s dot (faint, ``ghost``, while it isn't cut): tapped, that clip plays over and over. */
+/** Clip ``n``'s segment of its video's strip (faint, ``ghost``, while it isn't cut): tapped, that
+ * clip plays over and over. */
 const dot = (n, ghost = false) => `<button type="button" class="clip-dot${ghost ? " ghost" : ""}" data-n="${n}" style="grid-column: ${n + 1}"
   title="Play clip ${n + 1} over and over" aria-label="Play clip ${n + 1} over and over"></button>`;
-/** A video's dots, once a clip of it is cut: one for each, the others faint in their places. */
+/** A video's strip, under its picture, once a clip of it is cut: a segment for each clip, back to back
+ * as a timeline's, the others faint in their places. */
 const dotsOf = (it) => `<span class="clip-dots" style="--slots: ${slots(it)}">${
   Array.from({ length: slots(it) }, (_, n) => dot(n, !it.clips.includes(n))).join("")}</span>`;
 /** The places for a video's dots: one for each clip it may have (a length unknown here may be found). */
@@ -931,9 +933,10 @@ function playClips(tile, first = -1) {
     }
     return blobs.get(n);
   };
-  let dots = pic.querySelector(".clip-dots"); // (those cut before)
+  let dots = tile.querySelector(".clip-dots"); // (those cut before)
   if (!dots) {
-    dots = pic.appendChild(Object.assign(document.createElement("span"), { className: "clip-dots" }));
+    dots = Object.assign(document.createElement("span"), { className: "clip-dots" });
+    pic.after(dots); // (under its picture, in the room its tile keeps for it)
     dots.style.setProperty("--slots", slots(it));
   }
   const start = Math.max(first, 0);
@@ -958,7 +961,7 @@ function playClips(tile, first = -1) {
       .catch((status) => video === next && !stopped && missing(n, status)); // (or the network's error)
     return video;
   }
-  /** A dot for each clip that's cut, the playing one's lit, a spinning one for each being cut,
+  /** A segment for each clip that's cut, the playing one's lit, a striped one for each being cut,
    * and while any is either, a faint one in the place of each other one it may have. */
   function paint() {
     const places = Math.min(count, Number(dots.style.getPropertyValue("--slots")) || clipsOf);
@@ -974,11 +977,8 @@ function playClips(tile, first = -1) {
         dots.insertAdjacentHTML("beforeend", dot(n)); // (in its own place)
         el = dots.lastElementChild;
       }
-      const waiting = !had.has(n) && asked.has(n);
       el.classList.toggle("ghost", ghost);
-      el.classList.toggle("wait", waiting);
-      if (waiting && !el.firstElementChild) el.innerHTML = '<span class="spinner-border" aria-hidden="true"></span>';
-      else if (!waiting) el.replaceChildren();
+      el.classList.toggle("wait", !had.has(n) && asked.has(n));
       el.classList.toggle("on", playing?.dataset.n === String(n));
     }
   }
@@ -1079,8 +1079,8 @@ function playClips(tile, first = -1) {
       drop(next);
       playing = next = null;
       asked.clear();
-      paint(); // the dots of the clips that are cut, none lit
-      if (!dots.children.length) dots.remove();
+      paint(); // the segments of the clips that are cut, none lit
+      if (!dots.children.length) dots.remove(); // (its room kept: nothing moves)
     },
   };
 }
@@ -1110,7 +1110,7 @@ function preview(tile, wait) {
   clips = played;
 }
 
-// A dot tapped: its clip plays over and over, at once.
+// A segment tapped: its clip plays over and over, at once.
 list.addEventListener("click", (ev) => {
   const el = ev.target.closest(".clip-dot");
   if (!el) return;
@@ -1266,7 +1266,7 @@ function draw(it) {
       title="${esc(it.gone ? `${it.name}: ${it.gone}` : it.name)}">
       <span class="pic">${src
         ? `<img ${loaded.has(src) ? "src" : "data-src"}="${src}" alt="">`
-        : `<i class="bi ${iconOf(it)}"></i>`}${dots}</span>
+        : `<i class="bi ${iconOf(it)}"></i>`}</span>${dots}
       ${box()}${now ? ring(it) : next}
       <span class="name text-truncate">${name}</span>
       <span class="meta text-body-secondary text-truncate">${meta(it)}</span>
