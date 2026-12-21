@@ -609,15 +609,28 @@ def _downloaded(tool: Downloader, ctx: RunContext, item: Item) -> Path | None:
 
 
 def _downloading(job: Job) -> str:
-    """What a download is on, for the running tasks: its step before files come (yt-dlp's),
-    else the video it's on in a playlist, and how far it is; or, in line, that it is."""
+    """What a download is on, for the running tasks: its step before files come (yt-dlp's), and
+    how far the download is; else the file it's on, as its tool names it (a video in a playlist,
+    by its title; a download of one file, by its title, where its tool doesn't name it), and how
+    far that file is; or, in line, that it is."""
     if job.status == QUEUED:
         return "Retrying later" if job.retry_at else "In line"
     stats = job.stats or {}
     stage = stats.get("stage")
-    what = stage if stage not in (None, "downloading", "downloaded") else None
-    what = what or (stats.get("items") and stats.get("current")) or "Downloading"
-    return f"{what} · {int(job.progress)}%" if job.progress is not None else what
+    if stage not in (None, "downloading", "downloaded"):
+        return f"{stage} · {int(job.progress)}%" if job.progress is not None else stage
+    what = stats.get("current") or job.title or "Downloading"
+    # A download of several files: how far the one it's on is, where that's known (the job's
+    # own, beside a file's name, would read as the file's); of one, the download's
+    several = (job.listing or {}).get("total", 0) > 1 or (stats.get("items") or 0) > 1
+    got, size = stats.get("file_bytes"), stats.get("file_size")
+    if not several:
+        done = job.progress
+    elif got is not None and size:
+        done = min(100 * got / size, 100)
+    else:
+        done = None
+    return f"{what} · {int(done)}%" if done is not None else what
 
 
 async def _read(
