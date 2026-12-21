@@ -1529,6 +1529,9 @@ function showView() {
     btn.setAttribute("aria-pressed", btn.dataset.view === view);
   }
   $("#files-cols-menu").classList.toggle("active", view === "grid"); // the grid's own
+  const grid = modalEl.querySelector('[data-view="grid"]'); // (in the grid, it opens its menu)
+  grid.title = view === "grid" ? "Pictures per row" : "Pictures";
+  grid.setAttribute("aria-label", grid.title);
   for (const item of modalEl.querySelectorAll("[data-cols]")) {
     item.classList.toggle("active", Number(item.dataset.cols) === cols);
     item.setAttribute("aria-current", Number(item.dataset.cols) === cols);
@@ -2077,6 +2080,19 @@ modalEl.querySelector('[aria-label="Select"]').addEventListener("click", (ev) =>
 modalEl.querySelector('[aria-label="View"]').addEventListener("click", (ev) => {
   const n = Number(ev.target.closest("[data-cols]")?.dataset.cols);
   const next = n ? "grid" : ev.target.closest("[data-view]")?.dataset.view; // so many per row: the grid
+  if (next === "grid" && !n && view === "grid") {
+    // The grid's button, in the grid: its menu (how many to a row), as its chevron opens it, once
+    // Bootstrap has shut the menus open (a tap elsewhere than a menu's own: this one's too, so a
+    // second tap shuts it)
+    const toggle = $("#files-cols-menu");
+    if (!toggle.classList.contains("show")) {
+      setTimeout(() => {
+        toggle.focus({ preventScroll: true }); // (its keys then, as its chevron's: Escape shuts it alone)
+        bootstrap.Dropdown.getOrCreateInstance(toggle).show();
+      });
+    }
+    return;
+  }
   if (n && n !== cols) {
     cols = n;
     storage.set(`${prefs()}.cols`, cols);
