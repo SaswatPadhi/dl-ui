@@ -334,6 +334,9 @@ dialog.viewer::backdrop { background: #000; }
 .viewer-text { align-self: stretch; justify-self: stretch; margin: 0; padding: 1rem 1.25rem; overflow: auto; outline: 0;
   font-size: .8125rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4;
   color: rgba(255, 255, 255, .85); touch-action: pan-y pinch-zoom; }
+/* Zoomed in (pinched), a finger pans what's shown, every way (viewer.js: .zoomed); swipes wait till
+   it's zoomed out */
+dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-action: manipulation; }
 .viewer-cut { display: block; margin-top: 1rem; font-family: var(--bs-body-font-family); font-style: italic;
   color: rgba(255, 255, 255, .55); }
 .viewer-go { position: absolute; top: 50%; translate: 0 -50%; display: grid; place-items: center; width: 3rem; height: 4.5rem;

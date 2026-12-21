@@ -50,6 +50,7 @@ export function openViewer(list, start, onClose, onChange = null) {
   if (!dialog.open) {
     dialog.showModal();
     opened(dialog);
+    pans(); // (the page zoomed in already)
   }
   show(start);
 }
@@ -400,6 +401,10 @@ stage.addEventListener("pointerup", (ev) => {
   if (!zoomed() && Math.abs(dx) > 50 && Math.abs(dx) > 2 * Math.abs(dy)) go(dx < 0 ? 1 : -1);
 });
 stage.addEventListener("pointercancel", () => { touch = null; });
+// Zoomed in, a finger pans what's shown, as the browser does it; else one finger is the viewer's,
+// for the swipes above, and the browser takes pinches alone (touch-action: see app.css).
+const pans = () => dialog.classList.toggle("zoomed", zoomed());
+window.visualViewport?.addEventListener("resize", pans);
 dialog.addEventListener("close", () => {
   asked++; // (what's on its way is no longer wanted)
   stop();
