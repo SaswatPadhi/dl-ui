@@ -65,6 +65,24 @@ def _within(path: str, folder: str) -> bool:
     return path == folder or path.startswith(f"{folder}/")
 
 
+def _folder_of(folder: str, files: dict[str, str]) -> str | None:
+    """The folder of the downloads that a job's listing's ``folder`` ("Album/Disc 1") is, as
+    its downloaded files there say (``{name: path}``: as the listing names each, and as the
+    downloads do): the one they're all in, as the listing has them in it ("…/Album/Disc 1");
+    None if there's none such (their tool doesn't keep the listing's folders), or it would be
+    the downloads' own."""
+    found = set()
+    for name, path in files.items():
+        rel = name[len(folder) + 1 :]
+        if not (name.startswith(f"{folder}/") and rel and path.endswith(f"/{rel}")):
+            return None
+        found.add(path[: -len(rel) - 1])
+    if len(found) != 1:
+        return None
+    (at,) = found
+    return at if at == folder or at.endswith(f"/{folder}") else None
+
+
 def _parts(rel: str) -> tuple[str, ...]:
     """The names on the way to ``rel`` (as the page names a file or folder of the downloads);
     ValueError for the downloads' top, or what's hidden in them (a name that starts with ".",
@@ -585,6 +603,44 @@ class Trash:
         if (at := downloads_path(str(found), self.settings.download_dir)) is None:
             raise UserError("This file isn't in the downloads", 404)
         return await self.delete(at)
+
+    async def delete_folder(self, job_id: str, folder: str) -> dict[str, Any]:
+        """Move a job's folder (as its listing names it: "Album/Disc 1") to the trash, all of it
+        (``delete``'s ``whole``): the folder its downloaded files are in, as an entry of its own
+        (its partial files too), none of its files chosen anymore (those that were first, so
+        that its tool writes none of them there meanwhile). Where its downloaded
+        files aren't in a folder of their own (their tool doesn't keep the listing's folders),
+        each of them, as ``delete_item`` moves one. The entries (``entries``; ``failed``: those
+        that couldn't be moved, ``path``, ``status`` and ``error``), and those of its files that
+        were chosen (not downloaded: ``unchosen``), to choose again as it's put back (Undo).
+        Nothing moved: as it was, its files chosen again (a UserError, as the first said)."""
+        job = await self.manager.get_job(job_id)
+        items = [i for i in await self.store.list_items(job_id) if i.name.startswith(f"{folder}/")]
+        if not items:
+            raise UserError("No such folder", 404)
+        done = {item.idx: item for item in items if item.done}
+        paths = {
+            idx: at
+            for at, idxs in (await self._files_of(job)).items()
+            for idx in idxs
+            if idx in done
+        }
+        if not paths:
+            raise UserError("Nothing of it is in the downloads", 404)
+        at = _folder_of(folder, {done[idx].name: path for idx, path in paths.items()})
+        unchosen = await self.manager.unchoose(job_id, [item.idx for item in items])
+        entries: list[dict[str, Any]] = []
+        failed: list[dict[str, Any]] = []
+        for path in [at] if at is not None else sorted(set(paths.values())):
+            try:
+                entries.append(await self.delete(path))
+            except UserError as exc:
+                failed.append({"path": path, "status": exc.status, "error": str(exc)})
+        if not entries:
+            with contextlib.suppress(UserError):  # (removed meanwhile)
+                await self.manager.rechoose(job_id, unchosen)
+            raise UserError(failed[0]["error"], failed[0]["status"])
+        return {"entries": entries, "unchosen": unchosen, "failed": failed}
 
     def _count(self, trash_id: str, name: str) -> None:
         """Count how big an entry is, and its files, in the background (a folder's thousands)."""

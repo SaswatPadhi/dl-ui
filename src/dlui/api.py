@@ -194,6 +194,10 @@ class TrashIdsIn(BaseModel):
     )
 
 
+class ItemsIn(BaseModel):
+    items: list[Index] = Field(min_length=1, max_length=MOST_AT_ONCE)  # listed files' indexes
+
+
 class SelectionIn(BaseModel):
     selected: list[Index] = Field(max_length=1_000_000)  # indexes of the items to download
     # How many files the choice was made from: those after them (found meanwhile, while the
@@ -745,8 +749,19 @@ async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str
 
 @router.post("/jobs/{job_id}/items/{idx}/now")
 async def download_now(job_id: str, idx: IndexParam, svc: Svc) -> dict[str, Any]:
-    """A running job downloads this file next, then carries on with the others."""
-    return svc.manager.job_api(await svc.manager.download_now(job_id, idx))
+    """Download a listed file now: a running job's next, then the others as before; a paused
+    job's alone, ahead of the jobs waiting, then it's paused again (``POST /jobs/{id}/now``)."""
+    return svc.manager.job_api(await svc.manager.download_now(job_id, [idx]))
+
+
+@router.post("/jobs/{job_id}/now")
+async def download_many_now(job_id: str, body: ItemsIn, svc: Svc) -> dict[str, Any]:
+    """Download listed files now (``items``: a folder's, say), as ``POST
+    /jobs/{id}/items/{idx}/now`` does one: a running job's next, at once, then the others as
+    before; a paused job's alone, ahead of the jobs waiting, then it's paused again, its other
+    files chosen as they were. Those downloaded already, or that the site no longer has, aren't
+    asked for (409 if none is left)."""
+    return svc.manager.job_api(await svc.manager.download_now(job_id, body.items))
 
 
 class Opened(FileResponse):
@@ -1001,6 +1016,31 @@ async def delete_file(job_id: str, idx: IndexParam, svc: Svc) -> dict[str, Any]:
     it's downloading, as far as it has it: no longer chosen, its tool running again without it,
     once that tool has stopped (409 if it didn't in time)."""
     return await svc.trash.delete_item(job_id, idx)
+
+
+@router.delete("/jobs/{job_id}/folders/{folder:path}")
+async def delete_job_folder(job_id: str, folder: str, svc: Svc) -> dict[str, Any]:
+    """Move a job's folder (``folder``, as its listing names it: "Album/Disc 1") to the trash,
+    all of it: the folder its downloaded files are in, an entry of its own, partial files too
+    (``DELETE /files/{path}`` leaves those); none of its files are chosen anymore. Where its
+    tool doesn't keep its listing's folders, each of its downloaded files instead, as
+    ``DELETE /jobs/{id}/items/{idx}/file`` moves one. It answers the trash's
+    ``entries`` (as ``GET /trash`` lists them), ``failed`` (those that weren't moved: ``path``,
+    ``status``, ``error``), and ``unchosen``: those of its files that were chosen (and weren't
+    downloaded), to choose again as it's put back (``POST /jobs/{id}/items/choose``). 404 for a
+    folder it doesn't have, or with nothing of it downloaded; nothing moved, its files are
+    chosen again, and it says why, as ``DELETE /files/{path}`` would."""
+    answer = await svc.trash.delete_folder(job_id, folder.strip("/"))
+    svc.totals.changed()
+    return answer
+
+
+@router.post("/jobs/{job_id}/items/choose")
+async def choose_again(job_id: str, body: ItemsIn, svc: Svc) -> dict[str, Any]:
+    """Choose a job's files again (``items``: a folder's that were, put back from the trash),
+    the job as it is: a finished one isn't re-opened, as ``PUT /jobs/{id}/items`` re-opens it;
+    a running one gets them once it's done with those it's on."""
+    return svc.manager.job_api(await svc.manager.rechoose(job_id, body.items))
 
 
 TrashId = Annotated[str, PathParam(pattern=r"^[0-9a-f]{12}$")]

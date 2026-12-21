@@ -1051,6 +1051,58 @@ def test_download_a_paused_jobs_file_now(client, settings):
     assert sorted(saved) == ["a", "b", "c", "d"]
 
 
+def test_a_paused_jobs_files_asked_for_now_at_once(client, settings):
+    """A folder's files asked for now (at once): those alone, in one run, then it's paused again,
+    its other files chosen as they were. Those downloaded already (or gone) aren't asked for."""
+    job = add_paused(client, files="a,b,c,d,e", delay="0.2")
+    jobs = f"/api/jobs/{job['id']}"
+    wait_listed(client, job["id"], looked_up=False)
+    client.put(f"{jobs}/items", json={"selected": [0]})  # (b to e: not chosen)
+    assert client.post(f"{jobs}/now", json={"items": []}).status_code == 422
+    assert client.post(f"{jobs}/now", json={"items": [1, 9]}).status_code == 404  # (no 9)
+    res = client.post(f"{jobs}/now", json={"items": [3, 1, 2]})
+    assert res.status_code == 200, res.text
+    assert res.json()["stats"]["grab"] == [1, 2, 3] and res.json()["listing"]["selected"] == 4
+    done = wait_job(client, job["id"], until=("paused",))
+    assert (settings.jobs_dir / job["id"] / "done.txt").read_text().split() == ["b", "c", "d"]
+    assert "grab" not in done["stats"] and done["attempts"] == 1  # (one run)
+    items = client.get(f"{jobs}/items").json()
+    assert [(i["key"], i["selected"], i["done"]) for i in items] == [
+        ("a", True, False),
+        ("b", True, True),
+        ("c", True, True),
+        ("d", True, True),
+        ("e", False, False),
+    ]
+    # Downloaded already: none left to ask for (one alone: as it says)
+    res = client.post(f"{jobs}/now", json={"items": [1, 2]})
+    assert res.status_code == 409 and "downloaded already" in res.json()["detail"]
+    assert client.post(f"{jobs}/now", json={"items": [1]}).json()["detail"] == (
+        "That file is downloaded already"
+    )
+    # Those that are left of a folder's: e alone
+    client.post(f"{jobs}/now", json={"items": [3, 4]})
+    wait_job(client, job["id"], until=("paused",))
+    assert (settings.jobs_dir / job["id"] / "done.txt").read_text().split() == ["b", "c", "d", "e"]
+
+
+def test_a_running_jobs_files_asked_for_now_go_next_at_once(client, settings):
+    """A running job's files asked for now (a folder's) are next, in their order, then the
+    others in theirs."""
+    job = add_paused(client, files="a,b,c,d,e,f", delay="0.4")
+    jobs = f"/api/jobs/{job['id']}"
+    wait_listed(client, job["id"], looked_up=False)
+    client.post(f"{jobs}/resume")
+    wait_job(client, job["id"], until=("running",))
+    assert client.post(f"{jobs}/now", json={"items": [5, 4]}).status_code == 200
+    assert wait_job(client, job["id"])["status"] == "completed"
+    saved = (settings.jobs_dir / job["id"] / "done.txt").read_text().split()
+    assert sorted(saved) == list("abcdef")
+    first = saved.index("e")
+    assert saved[first : first + 2] == ["e", "f"]  # next, at once
+    assert saved[first + 2 :] == [k for k in "abcd" if k not in saved[:first]]  # then the rest
+
+
 def test_a_paused_jobs_file_asked_for_now_goes_before_those_waiting(client, settings):
     """It waits for a download to end, as the others do, but goes first."""
     assert client.put("/api/settings", json={"max_active": 1}).status_code == 200
@@ -1136,12 +1188,17 @@ def test_a_file_asked_for_first_waits_until_it_is_chosen(client):
     job_id = wait_listed(client, client.post("/api/jobs", json=body).json()[0]["id"])["id"]
     client.put(f"/api/jobs/{job_id}/items", json={"selected": [0, 1]})
     job = client.portal.call(manager.get_job, job_id)
-    active = queue._Active(job, JobState(), first=2)  # "c", not chosen yet as the files are read
+    active = queue._Active(job, JobState(), first={2})  # "c", not chosen yet as files are read
     batch = client.portal.call(manager._batch, job, active, set())
-    assert ([i.key for i in batch], active.first) == (["a", "b"], 2)
+    assert ([i.key for i in batch], active.first) == (["a", "b"], {2})
     client.put(f"/api/jobs/{job_id}/items", json={"selected": [0, 1, 2]})
     batch = client.portal.call(manager._batch, job, active, set())
-    assert ([i.key for i in batch], active.first) == (["c"], None)
+    assert ([i.key for i in batch], active.first) == (["c"], set())
+    # Several asked for first (a folder's): those chosen, at once, in their order; the others wait
+    client.put(f"/api/jobs/{job_id}/items", json={"selected": [0, 1]})
+    active = queue._Active(job, JobState(), first={2, 1, 0})
+    batch = client.portal.call(manager._batch, job, active, set())
+    assert ([i.key for i in batch], active.first) == (["a", "b"], {2})
 
 
 def test_each_profile_has_its_own_deno_cache(client):
