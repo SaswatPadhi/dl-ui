@@ -432,17 +432,17 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 .file-tile .pic { position: relative; display: grid; place-items: center; aspect-ratio: 4 / 3; overflow: hidden; border-radius: .375rem; background: var(--bs-secondary-bg); color: var(--bs-secondary-color); font-size: 1.75rem; }
 .file-tile .pic > * { grid-area: 1 / 1; } /* a video's clips play over its picture */
 /* A picture or clip whole, scaled to fit the tile and centered, gray bars beside or above it: out
-   of the grid (which grew to a tall picture's height, cutting it off) and filling the tile's 4:3 */
+   of the grid (which grew to a tall picture's height, cutting it off) and filling its box (4:3, or
+   as tall as a video's and its strip: below) */
 .file-tile .pic img, .file-tile .pic video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .file-tile .pic video { background: inherit; } /* its own bars: no picture of another shape round it */
 /* Under a video's picture, its clips as a timeline: a segment for each clip it may have, back to back
-   (each in its place: none moves as others come and go), the playing one's lit, those cut a paler
-   blue, one being cut striped, those not cut yet faint. A finger's target, each, taller than it
-   looks (over the gaps above and below it). Every tile keeps the strip's room, a video's before
-   any is cut too: the names line up, and nothing moves as a strip comes or goes. */
+   (each in its place: none moves as others come and go), from the first, before any is cut: the
+   playing one's lit, those cut a paler blue, one being cut striped, those not cut yet faint. A
+   finger's target, each, taller than it looks (over the gaps above and below it). Any other tile's
+   picture is as tall as a video's and its strip: no gap under either, and the names line up. */
 .file-tile { --strip: .45rem; --strip-gap: .3rem; }
-.file-tile .pic { margin-bottom: calc(var(--strip) + var(--strip-gap)); }
-.file-tile .pic:has(+ .clip-dots) { margin-bottom: 0; }
+.file-tile .pic:not(:has(+ .clip-dots)) { aspect-ratio: auto; height: calc(75cqi + var(--strip) + var(--strip-gap)); }
 .clip-dots { display: grid; grid-template-columns: repeat(var(--slots), minmax(0, 1fr)); gap: 2px; height: var(--strip); margin-top: var(--strip-gap); }
 /* (grid-row: in its place whatever the order they come in: placed after a later one, one went to a second row) */
 .clip-dot { grid-row: 1; position: relative; min-width: 0; height: 100%; padding: 0; border: 0; border-radius: calc(var(--strip) / 3); background: rgba(var(--bs-primary-rgb), .4); }
