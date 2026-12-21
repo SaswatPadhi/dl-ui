@@ -3,7 +3,8 @@
     python -I jailer.py SPEC -- COMMAND [ARG...]
 
 SPEC is JSON: ``{"read": [paths], "write": [paths], "net": "proxy" | "direct", "fd": N,
-"keep": [fds]}``. The standard library alone (``-I``): it runs before anything of the tool's.
+"keep": [fds], "idle": bool}``. The standard library alone (``-I``): it runs before anything of
+the tool's.
 
 - **Files** (Landlock): ``read`` to read and run, ``write`` to read and write, nothing
   else. A jailed process can't trace (or read the memory or environment of) a process
@@ -26,6 +27,10 @@ SPEC is JSON: ``{"read": [paths], "write": [paths], "net": "proxy" | "direct", "
 - Always: no io_uring (its connections go around seccomp), no ``ptrace`` or
   ``process_vm_*``, and another architecture's system calls kill the process. Where
   Landlock can't stop ``truncate()`` (before 6.2), seccomp refuses it.
+- **Priorities** (``idle``: viewing's work, such as a preview's FFmpeg): the lowest there are,
+  for the CPU (``SCHED_IDLE``: only what nothing else wants) and the disk (the idle class), for
+  all it starts too, so that downloads go as fast as they would without it. As far as they're
+  had (a container's seccomp, say, may refuse them): it runs as it would anyway.
 
 Anything that can't be put in place: the tool isn't run (exit code 126).
 """
@@ -59,6 +64,7 @@ ARCHES = {
             "process_vm_readv": 310,
             "process_vm_writev": 311,
             "seccomp": 317,
+            "ioprio_set": 251,
         },
         0x40000000,
     ),
@@ -75,6 +81,7 @@ ARCHES = {
             "process_vm_readv": 270,
             "process_vm_writev": 271,
             "seccomp": 277,
+            "ioprio_set": 30,
         },
         None,
     ),
@@ -95,6 +102,9 @@ LD_ABS, JEQ, JGE, JSET, AND, RET = 0x20, 0x15, 0x35, 0x45, 0x54, 0x06
 MSG_FASTOPEN = 0x20000000
 SECCOMP_SET_MODE_FILTER, FILTER_FLAG_NEW_LISTENER = 1, 1 << 3
 PR_SET_NO_NEW_PRIVS = 38
+
+# Priorities: the disk's idle class (ioprio_set, as <linux/ioprio.h> has it)
+IOPRIO_WHO_PROCESS, IOPRIO_CLASS_IDLE, IOPRIO_CLASS_SHIFT = 1, 3, 13
 
 # Landlock
 FS_EXECUTE, FS_WRITE_FILE, FS_READ_FILE, FS_READ_DIR = 1 << 0, 1 << 1, 1 << 2, 1 << 3
@@ -282,6 +292,15 @@ def seccomp(net: str, truncate: bool) -> int:
     return _call("seccomp", nr, SECCOMP_SET_MODE_FILTER, FILTER_FLAG_NEW_LISTENER, prog)
 
 
+def idle() -> None:
+    """The lowest priorities there are, for the CPU and the disk: this process's, and all it
+    starts (each thread's, as it's made). As far as they're had: else as they were."""
+    with contextlib.suppress(OSError, AttributeError):
+        os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0))
+    nr = ARCHES[platform.machine()][1]["ioprio_set"]
+    _libc.syscall(nr, IOPRIO_WHO_PROCESS, 0, IOPRIO_CLASS_IDLE << IOPRIO_CLASS_SHIFT)  # (-1: not)
+
+
 def main(argv: list[str]) -> int:
     if len(argv) < 3 or argv[1] != "--":
         print("usage: jailer.py SPEC -- COMMAND [ARG...]", file=sys.stderr)
@@ -308,6 +327,8 @@ def main(argv: list[str]) -> int:
     except Exception as exc:  # never run the tool outside the jail
         print(f"dl-ui: couldn't jail {command[0]}: {exc}", file=sys.stderr)
         return 126
+    if spec.get("idle"):
+        idle()
     try:
         os.execvp(command[0], command)
     except OSError as exc:

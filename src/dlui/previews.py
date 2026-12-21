@@ -43,7 +43,14 @@ log = logging.getLogger(__name__)
 SHORT = 12  # seconds: a shorter video (or one of unknown length) has one clip, from its start
 HEIGHT = 480  # pixels, at most: sharp in the file picker's big pictures
 MOST_CLIPS = 10  # a video's clips, at most (Settings' choices)
-_TIMEOUT = 90  # seconds for a clip
+_TIMEOUT = 90  # seconds for a clip (of a video fetched through the relay: its site may stall)
+# Of a downloaded file's: nothing to wait for but the CPU, which FFmpeg has at the lowest priority
+# (what downloads leave): more, so that it's seldom started again for want of it, all of what it
+# did lost
+_TIMEOUT_HERE = 600
+# One thread each (decoding, filtering, encoding): no faster for all of them, and far less memory
+# (a 4K video's frame: 141 MB rather than 203, on 2 cores; more cores, more threads, more frames)
+_ONE_THREAD = ["-threads", "1"]
 # MEGA's parts are fetched a piece at a time, so as to fetch little more than FFmpeg reads (it
 # asks for the rest of a file from where it seeks, and reads a little of it): what MEGA sends
 # counts against its transfer quota. Each piece is twice the last, up to _PIECES: a long read
@@ -413,10 +420,11 @@ async def _run(
     name: str, *args: str, url: str, root: Path, output: Path | None = None
 ) -> tuple[int | None, str, str]:
     """FFmpeg or ffprobe, on the relay's URL (which its jail lets it reach alone) or a
-    downloaded file (its jail reaches nothing): its exit code (None: it timed out), what it
-    printed, and its errors. It writes ``output`` alone, in dl-ui's own folder in the
-    downloads (``root``): its jail's rules are on what dl-ui opens of them, never through a
-    link (a downloaded file's, through one that stays in the downloads)."""
+    downloaded file (its jail reaches nothing): its exit code, what it printed, and its
+    errors; TimeoutError if it took too long (as downloads run, it has what CPU and disk they
+    leave: maybe next time). It writes ``output`` alone, in dl-ui's own folder in the downloads
+    (``root``): its jail's rules are on what dl-ui opens of them, never through a link (a
+    downloaded file's, through one that stays in the downloads)."""
     if url.startswith("file:"):
         file = sandbox.Beneath(root, Path(url.removeprefix("file:")), links=True)
         reach, read = frozenset[sandbox.Address](), (file,)
@@ -424,7 +432,7 @@ async def _run(
         where = urlsplit(url)
         reach, read = frozenset({sandbox.address(where.hostname or "", where.port or 0)}), ()
     write = (sandbox.Beneath(root, output.parent),) if output else ()
-    jail = sandbox.Jail(to=reach, read=read, write=write, what=f"{name}, for a preview")
+    jail = sandbox.Jail(to=reach, read=read, write=write, what=f"{name}, for a preview", idle=True)
     proc = await sandbox.spawn(
         [shutil.which(name) or name, *args],
         jail,
@@ -434,10 +442,11 @@ async def _run(
         stderr=asyncio.subprocess.PIPE,
         start_new_session=True,
     )
+    timeout = _TIMEOUT_HERE if url.startswith("file:") else _TIMEOUT
     try:
-        out, err = await asyncio.wait_for(proc.communicate(), _TIMEOUT)
+        out, err = await asyncio.wait_for(proc.communicate(), timeout)
     except TimeoutError:
-        return None, "", "timed out"
+        raise TimeoutError(f"{name} took more than {timeout} s") from None
     finally:
         if proc.returncode is None:
             proc.kill()
@@ -473,9 +482,10 @@ async def frame(url: str, at: float, path: Path, size: int, root: Path) -> bool:
     ``path`` (dl-ui's, in the downloads: ``root``), as PNG, its sides at most ``size``; False
     if there's none (not a video, or nothing there)."""
     fit = f"scale=min({size}\\,iw):min({size}\\,ih):force_original_aspect_ratio=decrease"
-    args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", *_only(url)]
+    args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", *_only(url), *_ONE_THREAD]
     args += ["-ss", f"{at:.2f}", "-i", url, "-map", "0:v:0", "-frames:v", "1", "-an", "-sn"]
-    args += ["-vf", fit, "-f", "image2", "-c:v", "png", "-progress", "pipe:1", "-nostats"]
+    args += ["-vf", fit, *_ONE_THREAD, "-filter_threads", "1"]
+    args += ["-f", "image2", "-c:v", "png", "-progress", "pipe:1", "-nostats"]
     code, out, _ = await _run("ffmpeg", *args, str(path), url=url, root=root, output=path)
     return code == 0 and max(map(int, re.findall(r"^frame=(\d+)", out, re.M)), default=0) > 0
 
@@ -487,10 +497,11 @@ async def cut(url: str, start: float, path: Path, root: Path) -> bool:
     end). Raises OSError if FFmpeg couldn't (its site refused, say), which may be for now
     only."""
     part = path.with_name(f"{path.stem}-{secrets.token_hex(4)}.part")
-    args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", *_only(url)]
+    args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", *_only(url), *_ONE_THREAD]
     seconds = str(chosen.clip_seconds)
     args += ["-ss", f"{start:.2f}", "-i", url, "-t", seconds, "-map", "0:v:0", "-an", "-sn"]
-    args += ["-vf", f"scale=-2:min({HEIGHT}\\,ih)", "-c:v", "libx264", "-preset", "veryfast"]
+    args += ["-vf", f"scale=-2:min({HEIGHT}\\,ih)", *_ONE_THREAD, "-filter_threads", "1"]
+    args += ["-c:v", "libx264", "-preset", "veryfast"]
     args += ["-crf", "30", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4"]
     args += [
         "-progress",
