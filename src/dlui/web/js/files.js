@@ -660,9 +660,29 @@ function update() {
     }
     extra = gather(); // (each folder's counts, as its files are now)
   }
-  for (const [idx, el] of tileMap()) {
-    const it = entryOf(idx);
-    if (!it) continue; // (gone: drawn anew next)
+  redraw();
+  if (clips && !clips.tile.isConnected) stopClips(); // its tile was drawn anew
+  showOrder(); // e.g. sizes found: Size offered
+  filter();
+  summarize();
+}
+
+/** A job's folders (and ".."), counted again as their files are shown or hidden now (by the eyes,
+ * or as pictures come), and those whose boxes or buttons changed drawn anew; then each shown or
+ * hidden, as the eyes leave them. */
+function refolder(only) {
+  if (mode === "job") {
+    extra = gather();
+    redraw([...extra.keys()]);
+  }
+  filter(only && [...only, ...extra.keys()]);
+}
+
+/** Draw anew those drawn that changed (those numbered ``only``, else all of them), in their place. */
+function redraw(only) {
+  for (const [idx, el] of only ? only.map((n) => [n, tileMap().get(n)]) : tileMap()) {
+    const it = el && entryOf(idx);
+    if (!it) continue; // (still to be drawn, as it is then; or gone: drawn anew next)
     const html = draw(it);
     if (shown.get(idx) === html) continue;
     shown.set(idx, html);
@@ -678,10 +698,6 @@ function update() {
     if (focusedInput) document.getElementById(`file-${idx}`)?.focus({ preventScroll: true });
     else if (focusedRow) fresh.focus({ preventScroll: true });
   }
-  if (clips && !clips.tile.isConnected) stopClips(); // its tile was drawn anew
-  showOrder(); // e.g. sizes found: Size offered
-  filter();
-  summarize();
 }
 
 /** A folder's box, some of whose files are chosen: neither ticked nor not (markup can't say). */
@@ -1979,7 +1995,8 @@ function recount(idx) {
     const only = changed.has(undefined) ? undefined : [...changed];
     changed.clear();
     summarize();
-    filter(only);
+    if (mode === "job" && nameQuery() && extra.size) refolder(only); // (a search's folders, which they may be in)
+    else filter(only);
   });
 }
 // Searching: a job's files (and the trash's) at once, as they're typed; the download folder's, once
@@ -2023,15 +2040,13 @@ for (const kind of Object.keys(show)) {
   $(`#files-show-${kind}`).addEventListener("click", () => {
     setShown(kind, !show[kind]);
     showEyes();
-    if (byFolders) extra = gather();
-    filter();
+    refolder(); // (a folder some of whose files are hidden now: its box, as those shown are)
   });
 }
 $("#files-show-all").addEventListener("click", () => {
   for (const kind of Object.keys(show)) setShown(kind, true);
   showEyes();
-  if (byFolders) extra = gather();
-  filter();
+  refolder();
 });
 $("#files-none").addEventListener("click", (ev) => {
   if (ev.target.closest("[data-show-all]")) $("#files-show-all").click();
