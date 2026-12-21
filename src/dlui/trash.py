@@ -8,11 +8,14 @@ downloaded files are in it: those are no longer downloaded, nor chosen, so that 
 downloads them again; chosen again, each is put back.
 
 Anything shown can be deleted, downloads' files too (``Trash._taken``): those in it are no
-longer downloaded, nor chosen, as their downloads have them (in the trash); and a file a running
-download's tool is writing is no longer chosen, its tool running again without it, before it
-goes (``JobManager.stop_writing``). Nothing is moved from another file system (a folder mounted
-in the downloads), nor a folder holding one: it would be copied, and the files of a mount in the
-trash would be deleted with it.
+longer downloaded, nor chosen, as their downloads have them (in the trash). The download
+folder's Delete takes what's downloaded alone: what the tools are still writing, or working on
+(their partial files, which it hides), stays where it is, their downloads going on, nothing of
+them unchosen (``_still_written``). A download's own (its files', a folder of its listing's)
+takes all of it: a file its tool is writing is no longer chosen, its tool running again without
+it, before it goes (``JobManager.stop_writing``). Nothing is moved from another file system (a
+folder mounted in the downloads), nor a folder holding one: it would be copied, and the files of
+a mount in the trash would be deleted with it.
 
 The tools write the downloads, ``.trash`` too: so dl-ui goes through no link there at all. Where
 the explorer follows links (in the downloads, never out of them, nor into what's hidden), what
@@ -116,6 +119,117 @@ def _move_in(base: Path, real: Path, name: str, trash_id: str) -> None:
                 raise OSError(errno.EBUSY, "holds another file system", name)
             safefs.rename_new(src, name, dst, name)
     except BaseException:
+        with contextlib.suppress(OSError), safefs.folder(base / TRASH, base) as top:
+            os.rmdir(trash_id, dir_fd=top)
+        raise
+
+
+def _listed(fd: int) -> tuple[list[str], list[str]]:
+    """What's in a folder (``fd``, opened to be read): its files (links, and whatever else
+    isn't a folder, too) and its folders, by name."""
+    files: list[str] = []
+    folders: list[str] = []
+    with os.scandir(fd) as found:
+        for entry in found:
+            with contextlib.suppress(OSError):  # (gone meanwhile)
+                (folders if entry.is_dir(follow_symlinks=False) else files).append(entry.name)
+    return files, folders
+
+
+def _still_written(
+    base: Path, real: Path, name: str, folder: bool, writing: Collection[str]
+) -> tuple[set[str], bool]:
+    """What of ``name`` (a file or folder in the folder at ``real``: a real path) the tools are
+    still writing, or working on, all the way down: their partial files, as the explorer tells
+    them (``browse.partials``: it hides them), and ``writing`` (those running tools are writing
+    now: curl's goes by its finished file's name); as paths from ``real``, as ``writing`` is
+    too ("name/a/b.jpg.part"; a file's own, its name). And whether anything else is there: a
+    file, all the way down. Never through a link; a folder that can't be read, as it is (nothing
+    of it kept: there's something)."""
+    kept: set[str] = set()
+    other = False
+    with _closing(safefs.opened(real, base, _READ)) as top:
+        if not folder:
+            files, _ = _listed(top)
+            if name in writing or name in browse.partials(files):
+                return {name}, False
+            return kept, True
+        levels = [[safefs.openat2(top, name, _READ), name, None]]  # (each: a folder open, its
+        try:  # path, and its folders left to look in, once it's looked through)
+            while levels:
+                level = levels[-1]
+                here, path, left = level
+                if left is None:
+                    files, level[2] = _listed(here)
+                    left = level[2]
+                    own = browse.partials(files)
+                    own |= {each for each in files if f"{path}/{each}" in writing}
+                    kept.update(f"{path}/{each}" for each in own)
+                    other = other or len(own) < len(files)
+                if left:
+                    each = left.pop()
+                    try:
+                        inner = safefs.openat2(here, each, _READ)
+                    except OSError:  # (gone meanwhile; or not to be read: moved as it is)
+                        other = True
+                        continue
+                    levels.append([inner, f"{path}/{each}", None])
+                else:
+                    os.close(levels.pop()[0])
+        finally:
+            for level in levels:
+                os.close(level[0])
+    return kept, other
+
+
+def _moved_but(src: int, dst: int, name: str, path: str, kept: set[str], ways: set[str]) -> None:
+    """The folder ``name`` (in the folder ``src``; ``path``, its path, as ``kept`` and ``ways``
+    have theirs) made again in ``dst``, and what's in it moved there, all the way down, but
+    ``kept``, and what the tools started writing since beside it (``browse.partials``), which
+    stay; and the folders on their way (``ways``), each made again there the same way.
+    FileNotFoundError, nothing made, if it's gone."""
+    with _closing(safefs.openat2(src, name, _READ)) as here:
+        os.mkdir(name, dir_fd=dst)
+        with _closing(safefs.openat2(dst, name, _PATH)) as there:
+            files, folders = _listed(here)
+            started = browse.partials(files)
+            for each in files:
+                if each not in started and f"{path}/{each}" not in kept:
+                    with contextlib.suppress(FileNotFoundError):  # (gone meanwhile)
+                        safefs.rename_new(here, each, there, each)
+            for each in folders:
+                with contextlib.suppress(FileNotFoundError):
+                    if (inner := f"{path}/{each}") in ways:
+                        _moved_but(here, there, each, inner, kept, ways)
+                    else:
+                        safefs.rename_new(here, each, there, each)
+
+
+def _move_except(
+    base: Path, real: Path, name: str, trash_id: str, kept: Collection[str], path: str
+) -> None:
+    """The folder ``name`` (in the folder at ``real``: a real path) moved to a folder of its own
+    in the trash, ``.trash/<trash_id>/<name>``, as ``_move_in`` moves one, but what of it is
+    ``kept`` (as ``_still_written`` has them: "name/a/b.jpg.part"), which stays, with the
+    folders on its way (each of those made again in the trash, what else is in it moved there).
+    Something that couldn't be moved: what was, put back (``path``: the folder's, as the
+    downloads name it), and the error."""
+    ways = set()  # (the folders on the way to what's kept: "name", "name/a"…)
+    for each in kept:
+        parts = each.split("/")
+        ways.update("/".join(parts[:n]) for n in range(1, len(parts)))
+    entry = base / TRASH / trash_id
+    safefs.makedirs(entry, base, own=True)  # (a link a tool put there: taken away)
+    try:
+        with safefs.folder(real, base) as src, safefs.folder(entry, base) as dst:
+            if os.fstat(src).st_dev != os.fstat(dst).st_dev:
+                raise OSError(errno.EXDEV, "on another file system", name)
+            if _holds_mount(real / name):
+                raise OSError(errno.EBUSY, "holds another file system", name)
+            _moved_but(src, dst, name, name, set(kept), ways)
+    except BaseException:
+        with contextlib.suppress(Exception):  # (none of it moved: nothing to put back)
+            _put_back(base, trash_id, path)
         with contextlib.suppress(OSError), safefs.folder(base / TRASH, base) as top:
             os.rmdir(trash_id, dir_fd=top)
         raise
@@ -402,11 +516,15 @@ class Trash:
                     taken += [(job.id, idx, at) for idx in idxs]
         return taken
 
-    async def delete(self, rel: str) -> dict[str, Any]:
+    async def delete(self, rel: str, whole: bool = True) -> dict[str, Any]:
         """Move a file or folder of the downloads (``rel``, as the page names it: "a/b.jpg") to
         the trash, as an entry of its own: the jobs' downloaded files in it aren't downloaded
-        anymore, nor chosen; a file a running download is writing in it, no longer chosen, its
-        tool stopped first (``JobManager.stop_writing``)."""
+        anymore, nor chosen. ``whole`` (a download's own deletions): all of it, a file a running
+        download is writing in it too, no longer chosen, its tool stopped first
+        (``JobManager.stop_writing``). Else (the download folder's Delete), what's downloaded of
+        it alone: what the tools are still writing, or working on (``_still_written``), stays
+        where it is, with the folders on its way, their downloads going on (409 if that's all
+        of it)."""
         base = self.base
         try:
             real, name, folder = await asyncio.to_thread(_named, base, rel)
@@ -415,13 +533,32 @@ class Trash:
         except OSError as exc:
             raise _refused(exc) from exc
         path = (real / name).relative_to(base).as_posix()
+        up = path.rpartition("/")[0]  # (the folder it's in, as the downloads name it)
         async with self._lock:
-            await self.manager.stop_writing(path)
+            kept: set[str] = set()
+            if whole:
+                await self.manager.stop_writing(path)
+            else:
+                writing = {at.removeprefix(f"{up}/") for at in await self.manager.writing_in(path)}
+                try:
+                    kept, other = await asyncio.to_thread(
+                        _still_written, base, real, name, folder, writing
+                    )
+                except OSError as exc:
+                    raise _refused(exc) from exc
+                if kept and not other:
+                    raise UserError("It's still being downloaded", 409)
             taken = await self._taken(path)
+            if kept:  # (a file a job has downloaded, being written again: it stays theirs too)
+                there = {f"{up}/{each}" if up else each for each in kept}
+                taken = [each for each in taken if each[2] not in there]
             trash_id = secrets.token_hex(6)
             entry = await self.store.add_trash(trash_id, path, folder)
             try:
-                await asyncio.to_thread(_move_in, base, real, name, trash_id)
+                if kept:
+                    await asyncio.to_thread(_move_except, base, real, name, trash_id, kept, path)
+                else:
+                    await asyncio.to_thread(_move_in, base, real, name, trash_id)
             except BaseException as exc:
                 await self.store.delete_trash(trash_id)
                 if isinstance(exc, OSError):

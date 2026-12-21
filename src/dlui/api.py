@@ -967,12 +967,13 @@ async def delete_download(path: str, svc: Svc) -> dict[str, Any]:
     """Move a file or folder of the download folder (``path`` in it, e.g. "site/gallery") to the
     trash: an entry of its own there (as ``GET /trash`` lists them), for 30 days, until it's
     put back (``POST /trash/{id}/restore``) or purged. A link is moved itself, never
-    what it points to. A job's downloaded files in it are no longer downloaded, nor chosen
-    (``trashed``); a file a running download is writing in it, no longer chosen, its tool
-    running again without it (a download not listed: cancelled), once that tool has stopped
-    (409 if it didn't in time). 409 for what's on another drive than the trash (a folder
-    mounted in the downloads), or holds one."""
-    entry = await svc.trash.delete(path)
+    what it points to. What's downloaded alone: a job's downloaded files in it are no longer
+    downloaded, nor chosen (``trashed``); what the tools are still writing, or working on (their
+    partial files, which the folder's listing hides, and a file a running download is writing),
+    stays where it is, with the folders on its way, and their downloads go on, nothing of them
+    unchosen (409 if that's all there is of it). 409 for what's on another drive than the trash
+    (a folder mounted in the downloads), or holds one."""
+    entry = await svc.trash.delete(path, whole=False)
     svc.totals.changed()
     return entry
 
@@ -986,7 +987,7 @@ async def delete_downloads(body: PathsIn, svc: Svc) -> dict[str, Any]:
     failed: list[dict[str, Any]] = []
     for path in dict.fromkeys(body.paths):
         try:
-            moved.append(await svc.trash.delete(path))
+            moved.append(await svc.trash.delete(path, whole=False))
         except UserError as exc:
             failed.append({"path": path, "status": exc.status, "error": str(exc)})
     if moved:
@@ -996,7 +997,9 @@ async def delete_downloads(body: PathsIn, svc: Svc) -> dict[str, Any]:
 
 @router.delete("/jobs/{job_id}/items/{idx}/file")
 async def delete_file(job_id: str, idx: IndexParam, svc: Svc) -> dict[str, Any]:
-    """Move a job's downloaded file to the trash, as ``DELETE /files/{path}`` does."""
+    """Move a job's downloaded file to the trash, as ``DELETE /files/{path}`` does; or the one
+    it's downloading, as far as it has it: no longer chosen, its tool running again without it,
+    once that tool has stopped (409 if it didn't in time)."""
     return await svc.trash.delete_item(job_id, idx)
 
 

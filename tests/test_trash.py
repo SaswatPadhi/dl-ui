@@ -5,6 +5,7 @@ the downloads, hidden in them, through a link, or on another drive."""
 
 from __future__ import annotations
 
+import errno
 import os
 import time
 from datetime import timedelta
@@ -13,7 +14,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from dlui import trash
+from dlui import safefs, trash
 from dlui.store import now
 from tests.conftest import wait_job, wait_listed
 from tests.support.dummy import Dummy
@@ -161,6 +162,83 @@ def test_only_whats_shown_in_the_downloads_goes(client, settings, tmp_path):
     assert client.delete(f"/api/trash/{entry['id']}").status_code == 204
     assert (elsewhere / "precious").read_text() == "p"
     assert not os.path.lexists(root / ".trash" / entry["id"])
+
+
+def held(folder: Path) -> list[str]:
+    """What's in a folder, all the way down: its files' paths in it."""
+    return sorted(
+        os.path.relpath(os.path.join(at, name), folder)
+        for at, _, files in os.walk(folder)
+        for name in files
+    )
+
+
+def test_the_download_folders_delete_takes_whats_downloaded_alone(client, settings):
+    """What the tools are still writing, or working on (their partial files, which listings
+    hide), stays where it is, with the folders on its way, its folder hidden then (nothing in it
+    finished); the rest goes, each as it was in it (one entry); put back, beside it again. All
+    of it unfinished, or a partial file by itself: 409, nothing moved."""
+    root = settings.download_dir
+    gallery = root / "site" / "gallery"
+    (gallery / "sub" / "deep").mkdir(parents=True)
+    (gallery / "done" / "empty").mkdir(parents=True)
+    going = ["1.jpg", ".hidden", "sub/3.jpg", "done/5.jpg"]
+    staying = [
+        "2.jpg.part",  # (gallery-dl's, yt-dlp's)
+        "v [x1].f137.mp4",  # (yt-dlp's streams, to be merged)
+        "v [x1].f140.m4a",
+        "sub/deep/4.mp4.part",
+        "sub/deep/.megatmp.AbCd",  # (megatools')
+    ]
+    for name in going + staying:
+        (gallery / name).write_text(name)
+    entry = client.delete("/api/files/site/gallery").json()
+    assert (entry["path"], entry["folder"]) == ("site/gallery", True)
+    moved = root / ".trash" / entry["id"] / "gallery"
+    assert held(moved) == sorted(going) and (moved / "done" / "empty").is_dir()
+    assert held(gallery) == sorted(staying)
+    assert not (gallery / "done").exists() and (gallery / "sub" / "deep").is_dir()
+    assert names(client, "site") == []  # (what's left in it: unfinished)
+    assert counted(client, sum(len(n) for n in going))["count"] == 1
+    # Put back: beside what stayed
+    assert client.post(f"/api/trash/{entry['id']}/restore").json()["path"] == "site/gallery"
+    assert held(gallery) == sorted(going + staying) and not (root / ".trash" / entry["id"]).exists()
+    assert names(client, "site") == ["gallery"]
+
+    # All of it unfinished, or a partial file by itself: nothing to take
+    for name in going:
+        os.remove(gallery / name)
+    for path in ("site/gallery", "site/gallery/2.jpg.part", "site/gallery/sub"):
+        res = client.delete(f"/api/files/{path}")
+        assert (res.status_code, res.json()["detail"]) == (409, "It's still being downloaded"), path
+    assert held(gallery) == sorted(staying) and client.get("/api/trash").json()["count"] == 0
+    # (several at once: the same, each)
+    res = client.post("/api/files/delete", json={"paths": ["site/gallery", "site"]}).json()
+    assert [f["status"] for f in res["failed"]] == [409, 409] and res["moved"] == []
+
+
+def test_a_folder_that_couldnt_all_go_is_as_it_was(client, settings, monkeypatch):
+    """Something of it that couldn't be moved as the rest of it was (its permissions, say): what
+    was moved, put back; nothing in the trash, and why."""
+    gallery = settings.download_dir / "site" / "gallery"
+    (gallery / "sub").mkdir(parents=True)
+    names_ = ["1.jpg", "2.jpg", "3.jpg.part", "sub/4.jpg"]
+    for name in names_:
+        (gallery / name).write_text(name)
+    rename, calls = safefs.rename_new, []
+
+    def refused(*args):
+        calls.append(args)
+        if len(calls) == 2:
+            raise PermissionError(errno.EACCES, "Permission denied", args[1])
+        return rename(*args)
+
+    monkeypatch.setattr(safefs, "rename_new", refused)
+    res = client.delete("/api/files/site/gallery")
+    assert (res.status_code, "permissions" in res.json()["detail"]) == (403, True)
+    assert len(calls) > 2 and held(gallery) == sorted(names_)
+    assert os.listdir(settings.download_dir / ".trash") == []
+    assert client.get("/api/trash").json()["count"] == 0
 
 
 def test_a_drive_mounted_in_the_downloads_stays(client, settings, monkeypatch):
