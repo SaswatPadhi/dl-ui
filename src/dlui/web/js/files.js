@@ -892,10 +892,10 @@ let clips = null; // {tile, timer, player: {loop, stop}}
  * clip plays over and over. */
 const dot = (n, ghost = false) => `<button type="button" class="clip-dot${ghost ? " ghost" : ""}" data-n="${n}" style="grid-column: ${n + 1}"
   title="Play clip ${n + 1} over and over" aria-label="Play clip ${n + 1} over and over"></button>`;
-/** A video's strip, under its picture, once a clip of it is cut: a segment for each clip, back to back
- * as a timeline's, the others faint in their places. */
+/** A video's strip, under its picture, from the first: a segment for each clip it may have, back to
+ * back as a timeline's, those not cut yet faint in their places. */
 const dotsOf = (it) => `<span class="clip-dots" style="--slots: ${slots(it)}">${
-  Array.from({ length: slots(it) }, (_, n) => dot(n, !it.clips.includes(n))).join("")}</span>`;
+  Array.from({ length: slots(it) }, (_, n) => dot(n, !(it.clips || []).includes(n))).join("")}</span>`;
 /** The places for a video's dots: one for each clip it may have (a length unknown here may be found). */
 const slots = (it) => (it.duration && it.duration < SHORT ? 1 : clipCount());
 
@@ -950,10 +950,10 @@ function playClips(tile, first = -1) {
     }
     return blobs.get(n);
   };
-  let dots = tile.querySelector(".clip-dots"); // (those cut before)
+  let dots = tile.querySelector(".clip-dots"); // (drawn with its tile)
   if (!dots) {
     dots = Object.assign(document.createElement("span"), { className: "clip-dots" });
-    pic.after(dots); // (under its picture, in the room its tile keeps for it)
+    pic.after(dots); // (under its picture)
     dots.style.setProperty("--slots", slots(it));
   }
   const start = Math.max(first, 0);
@@ -978,15 +978,14 @@ function playClips(tile, first = -1) {
       .catch((status) => video === next && !stopped && missing(n, status)); // (or the network's error)
     return video;
   }
-  /** A segment for each clip that's cut, the playing one's lit, a striped one for each being cut,
-   * and while any is either, a faint one in the place of each other one it may have. */
+  /** A segment for each clip it may have: those cut, the playing one's lit, a striped one for each
+   * being cut, a faint one for each other. */
   function paint() {
     const places = Math.min(count, Number(dots.style.getPropertyValue("--slots")) || clipsOf);
-    const any = had.size > 0 || asked.size > 0;
     for (let n = 0; n < clipsOf; n++) {
       let el = dots.querySelector(`[data-n="${n}"]`);
       const ghost = !had.has(n) && !asked.has(n);
-      if (n >= places || (ghost && !any)) {
+      if (n >= places) {
         el?.remove();
         continue;
       }
@@ -1046,9 +1045,11 @@ function playClips(tile, first = -1) {
     const m = after(playing ? Number(playing.dataset.n) : n);
     next = m >= 0 ? load(m) : null;
   }
-  /** None at all: not a video after all, so its file has no preview. */
+  /** None at all: not a video after all, so its file has no preview, nor a strip (its picture as
+   * tall as any other's then). */
   function none() {
     tile.removeAttribute("data-preview");
+    dots.remove();
     clipless.add(key);
     recount(Number(tile.dataset.idx));
     stopClips();
@@ -1096,8 +1097,7 @@ function playClips(tile, first = -1) {
       drop(next);
       playing = next = null;
       asked.clear();
-      paint(); // the segments of the clips that are cut, none lit
-      if (!dots.children.length) dots.remove(); // (its room kept: nothing moves)
+      paint(); // the segments of the clips that are cut, none lit, the others faint
     },
   };
 }
@@ -1283,7 +1283,7 @@ function draw(it) {
   const name = esc(jobs ? baseOf(it) : it.name);
   if (view !== "list") {
     const src = picture(it);
-    const dots = it.preview && it.clips?.length ? dotsOf(it) : "";
+    const dots = noPreview(it) ? "" : dotsOf(it); // (a video's, from the first)
     // (for: its checkbox, not the clips' dots before it, though they're buttons too)
     return `<label class="file-tile${cls}" for="file-${it.idx}" data-idx="${it.idx}"${play}${noPreview(it) ? "" : " data-preview"}
       title="${esc(it.gone ? `${it.name}: ${it.gone}` : it.name)}">
