@@ -1339,7 +1339,7 @@ function drawFolder(it) {
       <span class="min-w-0 flex-grow-1">
         <span class="name-clamp" title="${esc(it.name)}"><i class="bi bi-folder-fill folder-icon" aria-hidden="true"></i>${esc(it.name)}</span>
         <span class="d-block meta text-body-secondary">${folderMeta(it)}</span>
-      </span>${acts(top, bottom)}${mode === "trash" ? "" : '<i class="bi bi-chevron-right chev" aria-hidden="true"></i>'}
+      </span>${acts(top, bottom)}
     </label>`;
 }
 
