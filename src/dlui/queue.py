@@ -19,7 +19,7 @@ import sqlite3
 import stat
 import time
 from collections import Counter, deque
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Coroutine, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -265,7 +265,7 @@ class _Active:
     restart: bool = False  # stopped to carry on with a new choice of files
     began: float = field(default_factory=time.time)  # this run's start
     batch: set[int] | None = None  # the listed files the tool is getting; None: all
-    first: int | None = None  # a listed file to download before the others
+    first: set[int] = field(default_factory=set)  # listed files to download before the others
     limit: int | None = None  # the speed limit the tool's current run keeps, bytes/s
     done: set[str] = field(default_factory=set)  # keys of the listed files downloaded
     recorded: set[str] = field(default_factory=set)  # those its tool said so before this run
@@ -1911,36 +1911,80 @@ class JobManager:
             self._restart(active)  # the tool would get files no longer chosen
         return await self._counted(job_id)
 
-    async def download_now(self, job_id: str, idx: int) -> Job:
-        """Download a listed file now: a running job's next, then the others as before; a paused
-        job's (and one waiting for files asked for so) alone, once a download may start, ahead
-        of the jobs waiting, the job paused again once it's done (``GRAB``), its other files
-        chosen as they were."""
+    async def unchoose(self, job_id: str, idxs: Collection[int]) -> list[int]:
+        """Files of a job no longer chosen (a folder of it put in the trash), the job as it is
+        (a finished one isn't re-opened, as ``select`` re-opens it): those of them that were
+        (downloaded ones are as they are). A running job's tool runs again without them, if it
+        was to get them; a picture that's one of them, fetched as it's chosen, no longer is."""
+        await self._settled(job_id)
+        items = await self.store.get_items(job_id, set(idxs))
+        was = [item for item in items if item.selected and not item.done]
+        if not was:
+            return []
+        dropped = {item.idx for item in was}
+        await self.store.unselect_items(job_id, dropped)
+        thumbs = self._previews_dir(job_id) / "thumbs"
+        for item in was:
+            if item.thumb:
+                stop_fetching(thumbs, thumbs / f"{thumb_id(item.thumb)}.webp", wholes=True)
+        if (active := self.active.get(job_id)) and (active.batch is None or active.batch & dropped):
+            self._restart(active)  # the tool would get files no longer chosen
+        await self._counted(job_id)
+        return sorted(dropped)
+
+    async def rechoose(self, job_id: str, idxs: Collection[int]) -> Job:
+        """Files of a job chosen again (a folder of it put back from the trash: Undo), the job as
+        it is (a finished one isn't re-opened, as ``select`` re-opens it): a running one gets
+        them once it's done with those it's on. Downloaded ones are as they are."""
+        await self._settled(job_id)
+        await self.store.select_items(job_id, set(idxs), add=True)
+        if active := self.active.get(job_id):  # (files chosen before where it stopped: from
+            active.state.stats.pop("cursor", None)  # the start)
+        else:
+            job = await self.get_job(job_id)
+            if job.stats.pop("cursor", None):
+                await self._save(job)
+        return await self._counted(job_id)
+
+    async def download_now(self, job_id: str, idxs: Collection[int]) -> Job:
+        """Download listed files now (a folder's, say): a running job's next, at once, then the
+        others as before; a paused job's (and one waiting for files asked for so) alone, once a
+        download may start, ahead of the jobs waiting, the job paused again once they're done
+        (``GRAB``), its other files chosen as they were. Those downloaded already, or that the
+        site no longer has, aren't asked for (JobError: if none is left, or one alone was)."""
         if (active := self.active.get(job_id)) and active.finishing:
             await self._settled(job_id)
             active = self.active.get(job_id)
-        item = await self.store.get_item(job_id, idx)
-        if not item:
+        asked = set(idxs)
+        found = await self.store.get_items(job_id, asked)
+        if not asked or len(found) < len(asked):
             raise JobError("No such file", 404)
-        if item.done:
-            raise JobError("That file is downloaded already")
-        if item.gone:
-            raise JobError("The site no longer has that file")
+        items = [item for item in found if not (item.done or item.gone)]
+        if len(found) == 1 and not items:
+            raise JobError(
+                "That file is downloaded already"
+                if found[0].done
+                else "The site no longer has that file"
+            )
+        if not items:
+            raise JobError("Those files are downloaded already, or the site no longer has them")
+        now = {item.idx for item in items}
         if active:
-            await self.store.select_items(job_id, {idx}, add=True)
-            if active.grab is not None:  # (another of a paused job's: it's done before the rest)
-                active.grab.add(idx)
+            await self.store.select_items(job_id, now, add=True)
+            if active.grab is not None:  # (more of a paused job's: they're done before the rest)
+                active.grab |= now
                 active.state.update(**{GRAB: sorted(active.grab)})
-            if item.key not in active.state.stats.get("downloading", ()):
-                active.first = idx
+            writing = active.state.stats.get("downloading") or ()
+            if any(item.key not in writing for item in items):  # (the one it's on: it carries on)
+                active.first |= now
                 self._restart(active)
             return await self._counted(job_id)
         job = await self.get_job(job_id)
         grab = job.stats.get(GRAB)
         if not (job.status == PAUSED or (job.status == QUEUED and grab)):
             raise JobError("Only a running or paused download can download a file now")
-        await self.store.select_items(job_id, {idx}, add=True)
-        job.stats[GRAB] = sorted({*(grab or ()), idx})
+        await self.store.select_items(job_id, now, add=True)
+        job.stats[GRAB] = sorted({*(grab or ()), *now})
         job.status, job.error = QUEUED, None
         await self._save(job)
         self._wakeup.set()
@@ -2772,9 +2816,10 @@ class JobManager:
             pending = [i for i in pending if i.idx in active.grab]
         keys = {item.key for item in pending}  # (a file no longer chosen doesn't count: _overall)
         active.partly = {of: size for of, size in active.partly.items() if keys.intersection(of)}
-        # A file asked for first, once it's among them: asked for as they were read, it waits.
-        if first := [i for i in pending if i.idx == active.first]:
-            active.first = None
+        # Files asked for first, those among them (in their order), at once: asked for as they
+        # were read, the others wait.
+        if first := [i for i in pending if i.idx in active.first]:
+            active.first -= {i.idx for i in first}
             return first
         # Those too slow: once the rest are in, tried again (those too slow again, failed: not)
         out, slow = _keys(active.slow_out), _keys(active.slow)

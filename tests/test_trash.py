@@ -414,6 +414,135 @@ def test_an_unfinished_jobs_files_go_from_its_file_picker(client, settings, on_d
     assert client.delete(f"{jobs}/items/99/file").status_code == 404
 
 
+@pytest.fixture
+def in_folders(settings, monkeypatch) -> Path:
+    """Dummy's downloaded files on disk as its listing names them, in its folders:
+    site/g/<name> ("A/a.bin"), made by the tests."""
+    folder = settings.download_dir / "site" / "g"
+
+    def where(self, ctx, items):
+        found = {item.key: folder / item.name for item in items}
+        return {key: str(path) for key, path in found.items() if path.is_file()}
+
+    monkeypatch.setattr(Dummy, "paths", where)
+    return folder
+
+
+def folder_job(client: TestClient, folder: Path) -> tuple[dict, dict[str, int]]:
+    """A job with folders, A (a and b downloaded, c chosen, its partial file there, and e not
+    chosen) and B (d downloaded): paused, to download c."""
+    job = add_paused(client, files="A/a,A/b,A/c,B/d,A/e")
+    jobs = f"/api/jobs/{job['id']}"
+    wait_listed(client, job["id"])
+    idx = {i["key"]: i["idx"] for i in client.get(f"{jobs}/items").json()}
+    client.put(f"{jobs}/items", json={"selected": [idx["A/a"], idx["A/b"], idx["B/d"]]})
+    for name in ("A/a.bin", "A/b.bin", "B/d.bin"):
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(name)
+    client.post(f"{jobs}/resume")
+    assert wait_job(client, job["id"])["status"] == "completed"
+    reopened = client.put(f"{jobs}/items", json={"selected": [idx["A/c"]]}).json()
+    assert reopened["status"] == "paused"  # (c: chosen, to be downloaded)
+    (folder / "A" / "c.bin.part").write_text("c, half")
+    return job, idx
+
+
+def test_a_jobs_folder_goes_to_the_trash_and_back(client, settings, in_folders):
+    """A job's folder, from its file picker: as the downloads' Delete moves the folder (its
+    partial files too), one entry; none of its files chosen; the job as it was (paused). Undo:
+    put back, its files chosen as they were."""
+    job, idx = folder_job(client, in_folders)
+    jobs = f"/api/jobs/{job['id']}"
+    answer = client.delete(f"{jobs}/folders/A").json()
+    (entry,) = answer["entries"]
+    assert (entry["path"], entry["folder"], answer["failed"]) == ("site/g/A", True, [])
+    assert answer["unchosen"] == [idx["A/c"]]  # (chosen, not downloaded: to choose again)
+    assert sorted(os.listdir(settings.download_dir / ".trash" / entry["id"] / "A")) == [
+        "a.bin",
+        "b.bin",
+        "c.bin.part",
+    ]
+    assert not (in_folders / "A").exists() and (in_folders / "B" / "d.bin").is_file()
+    assert states(client, job["id"]) == {
+        "A/a": (False, False, True),
+        "A/b": (False, False, True),
+        "A/c": (False, False, False),
+        "B/d": (True, True, False),
+        "A/e": (False, False, False),
+    }
+    assert client.get(jobs).json()["status"] == "paused"  # (nothing else of it changed)
+    # Undo: the folder put back, and what was chosen of it chosen again
+    assert client.post("/api/trash/restore", json={"ids": [entry["id"]]}).json()["failed"] == []
+    back = client.post(f"{jobs}/items/choose", json={"items": answer["unchosen"]}).json()
+    assert back["status"] == "paused" and back["listing"]["selected"] == 4
+    assert states(client, job["id"]) == {
+        "A/a": (True, True, False),
+        "A/b": (True, True, False),
+        "A/c": (False, True, False),
+        "B/d": (True, True, False),
+        "A/e": (False, False, False),
+    }
+    assert sorted(os.listdir(in_folders / "A")) == ["a.bin", "b.bin", "c.bin.part"]
+
+
+def test_a_finished_jobs_folder_stays_finished(client, settings, in_folders):
+    """A cancelled job's folder to the trash and back: cancelled all along (choosing its files
+    by hand would re-open it)."""
+    job, idx = folder_job(client, in_folders)
+    jobs = f"/api/jobs/{job['id']}"
+    client.post(f"{jobs}/cancel")
+    answer = client.delete(f"{jobs}/folders/A").json()
+    assert answer["unchosen"] == [idx["A/c"]] and client.get(jobs).json()["status"] == "cancelled"
+    client.post("/api/trash/restore", json={"ids": [e["id"] for e in answer["entries"]]})
+    back = client.post(f"{jobs}/items/choose", json={"items": answer["unchosen"]}).json()
+    assert back["status"] == "cancelled" and states(client, job["id"])["A/c"] == (
+        False,
+        True,
+        False,
+    )
+
+
+def test_a_jobs_folder_its_tool_doesnt_keep(client, settings, monkeypatch):
+    """Its downloaded files not in a folder of their own (their tool keeps none of the listing's
+    folders): each goes, as from the file picker; the rest as for a folder."""
+    flat = settings.download_dir / "site" / "g"
+
+    def where(self, ctx, items):  # site/g/<its name>, without its folders
+        found = {item.key: flat / item.name.rsplit("/", 1)[-1] for item in items}
+        return {key: str(path) for key, path in found.items() if path.is_file()}
+
+    monkeypatch.setattr(Dummy, "paths", where)
+    job = add_paused(client, files="A/a,A/b,B/d")
+    jobs = f"/api/jobs/{job['id']}"
+    wait_listed(client, job["id"])
+    flat.mkdir(parents=True)
+    for name in ("a.bin", "b.bin", "d.bin"):
+        (flat / name).write_text(name)
+    client.post(f"{jobs}/resume")
+    assert wait_job(client, job["id"])["status"] == "completed"
+    answer = client.delete(f"{jobs}/folders/A").json()
+    assert sorted(e["path"] for e in answer["entries"]) == ["site/g/a.bin", "site/g/b.bin"]
+    assert (answer["unchosen"], answer["failed"]) == ([], [])
+    assert sorted(os.listdir(flat)) == ["d.bin"]
+    assert states(client, job["id"]) == {
+        "A/a": (False, False, True),
+        "A/b": (False, False, True),
+        "B/d": (True, True, False),
+    }
+
+
+def test_a_jobs_folder_that_isnt_or_has_nothing_downloaded(client, settings, in_folders):
+    job, _ = folder_job(client, in_folders)
+    jobs = f"/api/jobs/{job['id']}"
+    assert client.delete(f"{jobs}/folders/Z").status_code == 404
+    assert client.delete(f"{jobs}/folders/A/a.bin").status_code == 404  # (a file: no folder)
+    (in_folders / "B" / "d.bin").unlink()  # (deleted by hand: nothing of it downloaded)
+    res = client.delete(f"{jobs}/folders/B")
+    assert res.status_code == 404 and states(client, job["id"])["A/c"] == (False, True, False)
+    assert client.delete("/api/jobs/nope/folders/A").status_code == 404
+    assert client.post(f"{jobs}/items/choose", json={"items": []}).status_code == 422
+
+
 def test_the_trash_empties_itself_after_30_days(client, settings, on_disk):
     root = settings.download_dir
     svc = client.app.state.services

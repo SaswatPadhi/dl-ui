@@ -386,6 +386,13 @@ class Store:
         items = await self._items(f"{_SELECT_ITEMS} WHERE job_id = ? AND idx = ?", (job_id, idx))
         return items[0] if items else None
 
+    async def get_items(self, job_id: str, idxs: Collection[int]) -> list[Item]:
+        """A job's items of ``idxs`` (those it has), in their order."""
+        return await self._items(
+            f"{_SELECT_ITEMS} WHERE job_id = ? AND idx IN {_EACH} ORDER BY idx",
+            (job_id, json.dumps(sorted(idxs))),
+        )
+
     async def update_items(
         self, job_id: str, details: dict[int, dict[str, Any]], undone_only: bool = False
     ) -> None:
@@ -415,6 +422,14 @@ class Store:
             f" deleted = deleted AND NOT {chosen}"
             " WHERE job_id = ? AND NOT done",
             (picked, picked, job_id),
+        )
+
+    async def unselect_items(self, job_id: str, idxs: Collection[int]) -> None:
+        """Those of ``idxs`` not chosen anymore (the others as they are); downloaded ones stay
+        as they are."""
+        await self.db.execute(
+            f"UPDATE items SET selected = 0 WHERE job_id = ? AND idx IN {_EACH} AND NOT done",
+            (job_id, json.dumps(sorted(idxs))),
         )
 
     async def mark_done(
