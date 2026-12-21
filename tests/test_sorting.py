@@ -152,6 +152,39 @@ def test_by_tool_then_within_each_by_another_sort():
     ]
 
 
+def test_by_profile_then_within_each_by_another_sort():
+    """Proxy profiles by name as their cards' badges have them (Direct's, an unknown one's id), A
+    to Z (or Z to A), each one's jobs as the sort within has them."""
+    names = {"direct": "Direct", "p1": "Home SSH", "p2": "away"}
+    jobs = [
+        sized("h1", 100, proxy_id="p1"),
+        sized("d1", 300, proxy_id="direct"),
+        sized("a1", 50, proxy_id="p2"),
+        sized("h2", 200, proxy_id="p1"),
+        sized("d2", None, proxy_id="direct"),
+        sized("a2", 500, proxy_id="p2"),
+        sized("g1", 10, proxy_id="gone"),  # (a profile deleted since: by its id)
+    ]
+
+    def by(sort: dict[str, Any]) -> list[str]:
+        name = lambda j: names.get(j.proxy_id, j.proxy_id)  # noqa: E731
+        return [j.id for j in sort_jobs(jobs, sort, str, lambda j: False, name)]
+
+    within = {"by": "size", "order": "desc"}
+    by_profile = {"by": "profile", "order": "asc", "then": within}
+    assert by(by_profile) == ["a2", "a1", "d1", "d2", "g1", "h2", "h1"]
+    assert by(by_profile | {"order": "desc"}) == ["h2", "h1", "g1", "d1", "d2", "a2", "a1"]
+    assert by(by_profile | {"then": {"by": "size", "order": "asc"}}) == [
+        "a1",
+        "a2",
+        "d1",
+        "d2",
+        "g1",
+        "h1",
+        "h2",
+    ]
+
+
 def test_each_sort_is_first_done_the_way_most_wanted():
     assert SORTS == {
         "status": "desc",
@@ -160,4 +193,5 @@ def test_each_sort_is_first_done_the_way_most_wanted():
         "name": "asc",
         "size": "desc",
         "tool": "asc",
+        "profile": "asc",
     }

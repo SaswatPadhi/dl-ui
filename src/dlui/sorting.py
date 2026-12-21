@@ -1,5 +1,5 @@
 """The queue's sorts (its Sort menu): by status, by when jobs were added or saved, by name, by
-size or by tool, either way round, by what their cards show."""
+size, by tool or by proxy profile, either way round, by what their cards show."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from typing import Any
 from dlui.store import CANCELLED, COMPLETED, FAILED, PAUSED, QUEUED, Job
 
 # Each sort, the way it's first done: downloading, the newest, the latest saved or the largest
-# first ("desc"); by name or by tool, A to Z ("asc")
+# first ("desc"); by name, by tool or by profile, A to Z ("asc")
 SORTS = {
     "status": "desc",
     "added": "desc",
@@ -19,7 +19,10 @@ SORTS = {
     "name": "asc",
     "size": "desc",
     "tool": "asc",
+    "profile": "asc",
 }
+# The sorts that group jobs (by tool, by profile): within each group, as another sort has them
+GROUPS = ("tool", "profile")
 STATUSES = ("running", QUEUED, PAUSED, FAILED, CANCELLED, COMPLETED)  # downloading first
 _DIGITS = re.compile(r"(\d+)")
 
@@ -77,9 +80,10 @@ def sort_jobs(
     sort: dict[str, Any],
     tool_name: Callable[[Job], str],
     one_file: Callable[[Job], bool],
+    profile_name: Callable[[Job], str] = lambda job: job.proxy_id,
 ) -> list[Job]:
     """``jobs`` in the order of ``sort`` ({"by": a SORTS key, "order": "desc" or "asc"}; by
-    "tool", its "then": the sort within each tool), those that tie as they were:
+    "tool" or "profile", its "then": the sort within each), those that tie as they were:
 
     - "status": downloading, waiting, paused, failed, cancelled, then completed ("asc": the
       other way round);
@@ -87,12 +91,14 @@ def sort_jobs(
       as if just now), the newest first;
     - "name": by title, A to Z; "size": as its card says (``shown_size``), the largest first;
       those with none last, either way;
-    - "tool": by its tool's name (``tool_name``), A to Z, then by "then".
+    - "tool": by its tool's name (``tool_name``), A to Z, then by "then";
+    - "profile": by its proxy profile's name (``profile_name``), A to Z, then by "then".
     """
     by, desc = sort["by"], sort["order"] == "desc"
-    if by == "tool":
-        within = sort_jobs(jobs, sort["then"], tool_name, one_file)
-        return sorted(within, key=lambda job: natural(tool_name(job)), reverse=desc)
+    if by in GROUPS:
+        within = sort_jobs(jobs, sort["then"], tool_name, one_file, profile_name)
+        name = tool_name if by == "tool" else profile_name
+        return sorted(within, key=lambda job: natural(name(job)), reverse=desc)
     if by == "status":
         return sorted(jobs, key=lambda job: STATUSES.index(job.status), reverse=not desc)
     if by == "added":

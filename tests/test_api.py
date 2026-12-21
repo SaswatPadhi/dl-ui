@@ -2814,6 +2814,64 @@ def test_sort_by_name_size_or_tool(settings):
         assert shown() == ["j6", "j4", "j2", "j5", "j3", "j1"]
 
 
+def test_sort_by_profile(settings):
+    """By proxy profile, as each card's badge names it (Direct too), A to Z first; within each,
+    as the sort chosen before had them (as within each tool, if that was by tool), else by name.
+    Neither by tool nor by profile within either (422)."""
+    registry = default_registry()
+    registry.add(Named())
+    with TestClient(create_app(settings, registry)) as c:
+        made = [
+            c.post("/api/proxies", json={"name": name, "url": f"socks5h://127.0.0.1:{port}"})
+            for name, port in (("Home SSH", 9), ("away", 10))
+        ]
+        assert [res.status_code for res in made] == [201, 201]
+        home, away = (res.json()["id"] for res in made)
+
+        def put(n: int, title: str, proxy: str) -> str:
+            body = {"url": f"https://a.b/{n}/{title}", "tool": "named", "paused": True}
+            res = c.post("/api/jobs", json=body | {"proxy": proxy})
+            assert res.status_code == 201, res.text
+            return res.json()[0]["id"]
+
+        ids = {  # (added in this order)
+            "h1": put(1, "a", home),
+            "d1": put(2, "a", "direct"),
+            "a1": put(3, "a", away),
+            "h2": put(4, "b", home),
+            "d2": put(5, "c", "direct"),
+        }
+        names = {job_id: key for key, job_id in ids.items()}
+
+        def shown() -> list[str]:
+            return [names[job["id"]] for job in c.get("/api/jobs").json()]
+
+        def sort(**body) -> dict:
+            res = c.post("/api/jobs/sort", json=body)
+            assert res.status_code == 200, res.text
+            return res.json()["sort"]
+
+        by_name, by_added = {"by": "name", "order": "asc"}, {"by": "added", "order": "desc"}
+        assert sort(by="profile") == {"by": "profile", "order": "asc", "then": by_name}
+        assert shown() == ["a1", "d1", "d2", "h1", "h2"]  # (away, Direct, Home SSH)
+        assert sort(by="profile", order="desc")["order"] == "desc"
+        assert shown() == ["h1", "h2", "d1", "d2", "a1"]
+        assert sort(by="added") == by_added
+        assert sort(by="profile")["then"] == by_added
+        assert shown() == ["a1", "d2", "d1", "h2", "h1"]
+        # By tool after by profile, and the other way: within each, as within each of the other
+        assert sort(by="tool")["then"] == by_added
+        assert shown() == ["d2", "h2", "a1", "d1", "h1"]  # (one tool)
+        assert sort(by="profile")["then"] == by_added
+        for wrong in (
+            {"by": "profile", "then": {"by": "tool"}},
+            {"by": "profile", "then": {"by": "profile"}},
+            {"by": "tool", "then": {"by": "profile"}},
+            {"by": "name", "then": {"by": "size"}},
+        ):
+            assert c.post("/api/jobs/sort", json=wrong).status_code == 422, wrong
+
+
 def test_queue_order_survives_restarts_and_upgrades(settings, registry):
     with TestClient(create_app(settings, registry)) as c:
         for name in ("a", "b"):

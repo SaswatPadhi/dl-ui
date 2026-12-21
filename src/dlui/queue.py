@@ -43,10 +43,10 @@ from dlui.errors import OverQuota, UserError
 from dlui.events import EventBus
 from dlui.ffmpeg import folder
 from dlui.previews import Choice, Relay, Unseekable, cut, firsts, length, preview_id, starts
-from dlui.proxies import DIRECT_ID, ProxyProfile, cache_key, redact, scrubbed_env
+from dlui.proxies import DIRECT, DIRECT_ID, ProxyProfile, cache_key, redact, scrubbed_env
 from dlui.rates import MOST, format_rate, kept_rate
 from dlui.runner import run_process
-from dlui.sorting import SORTS, sort_jobs
+from dlui.sorting import GROUPS, SORTS, sort_jobs
 from dlui.store import (
     CANCELLED,
     COMPLETED,
@@ -450,9 +450,9 @@ def _finds_files(downloader: Downloader) -> bool:
 
 
 def _sort(sort: Any) -> dict[str, Any]:
-    """A sort of the queue's ({"by", "order"}, by tool with its "then") as kept: its order the
-    way it's first done where none is given; "finished" as "saved" (3.3's). ValueError for
-    none (or a by-tool one within a sort by tool)."""
+    """A sort of the queue's ({"by", "order"}, by tool or profile with its "then") as kept: its
+    order the way it's first done where none is given; "finished" as "saved" (3.3's).
+    ValueError for none (or one by tool or profile within a sort by either)."""
     if not isinstance(sort, dict):
         raise ValueError("no sort")
     by = "saved" if sort.get("by") == "finished" else sort.get("by")
@@ -460,10 +460,10 @@ def _sort(sort: Any) -> dict[str, Any]:
         raise ValueError(f"no sort by {by!r}")
     order = sort.get("order") if sort.get("order") in ("desc", "asc") else SORTS[by]
     kept: dict[str, Any] = {"by": by, "order": order}
-    if by == "tool":
+    if by in GROUPS:
         within = _sort(sort.get("then") or {"by": "name"})
-        if within["by"] == "tool":
-            raise ValueError("a sort by tool within one")
+        if within["by"] in GROUPS:
+            raise ValueError(f"a sort by {within['by']} within one by {by}")
         kept["then"] = within
     return kept
 
@@ -2337,16 +2337,27 @@ class JobManager:
     ) -> dict[str, int]:
         """Order the queue by ``by`` (a SORTS key; "finished": "saved", as it was called before
         3.4), ``order`` "desc" or "asc" (None: the way that one is first done), as
-        ``sorting.sort_jobs`` does, those that tie as they were. By tool, within each by
-        ``then`` ({"by", "order"}), else by the sort chosen before (as it was within each tool,
-        if that was by tool too), else by name. It's the queue's sort now (``sorted_by``), which
-        its Sort menu marks; nothing else moves a job: new ones go on top."""
+        ``sorting.sort_jobs`` does, those that tie as they were. By tool or by profile, within
+        each by ``then`` ({"by", "order"}), else by the sort chosen before (as it was within each
+        group, if that was by tool or profile too), else by name. It's the queue's sort now
+        (``sorted_by``), which its Sort menu marks; nothing else moves a job: new ones go on
+        top."""
         chosen = _sort({"by": by, "order": order})
-        if chosen["by"] == "tool":
+        if chosen["by"] in GROUPS:
             was = self.sorted_by
-            within = then or (was and (was["then"] if was["by"] == "tool" else was))
+            within = then or (was and (was["then"] if was["by"] in GROUPS else was))
             chosen["then"] = _sort(within or {"by": "name"})
-        jobs = sort_jobs(await self.list_jobs(), chosen, self._tool_name, self._one_file)
+        names = {
+            DIRECT_ID: DIRECT["name"],
+            **{p.id: p.name for p in await self.store.list_proxies()},
+        }
+        jobs = sort_jobs(
+            await self.list_jobs(),
+            chosen,
+            self._tool_name,
+            self._one_file,
+            lambda job: names.get(job.proxy_id, job.proxy_id),  # (as its card's badge has it)
+        )
         order_of = {job.id: n for n, job in enumerate(jobs, start=1)}
         await self.store.set_positions(order_of)
         self.positions.update(order_of)
