@@ -25,7 +25,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from dlui import mega, peeks, previews, safefs, sandbox
+from dlui import browse, mega, peeks, previews, safefs, sandbox
 from dlui.agents import user_agent
 from dlui.config import Settings
 from dlui.downloaders import AUTO, Downloader, Item, JobState, Media, Outcome, Registry, RunContext
@@ -618,6 +618,14 @@ def _saved(job: Job, downloads: Path) -> int:
     if job.listing and job.listing["state"] == "ready":
         return job.listing.get("done_size", 0)
     return sum(size_in(path, downloads) or 0 for path in job.files)
+
+
+def pictured(tool: Downloader, item: Item) -> bool:
+    """Whether a downloaded file's picture is made from the file itself: a picture's or a
+    video's, by its name (as the download folder's files' are), or a video's as its tool has it
+    (yt-dlp's, named by their titles). No other file's (an archive's, say): there's nothing in
+    it to make one of, and trying reads it."""
+    return browse.kind(item.name) in peeks.SHOWN or tool.previews(item)
 
 
 def _downloaded(tool: Downloader, ctx: RunContext, item: Item) -> Path | None:
@@ -1642,9 +1650,14 @@ class JobManager:
         ):
             return grabbed
         made = folder / f"{thumb_id(f'file:{item.key}')}.webp"  # (from the file, downloaded)
-        if not item.done and safefs.exists(made, root):  # (in the trash now, say)
+        if safefs.exists(made, root):  # (made before: of a file in the trash now, say)
             return made
-        if item.done and tool and (here := await asyncio.to_thread(_downloaded, tool, ctx, item)):
+        if (
+            item.done
+            and tool
+            and pictured(tool, item)  # (else none's made of it)
+            and (here := await asyncio.to_thread(_downloaded, tool, ctx, item))
+        ):
             mine = f"file:{item.key}"  # (the items' thumb names it so too)
             if path := await thumbnail(mine, ctx, folder, slots, item.name, here, item.duration):
                 return path
@@ -3516,7 +3529,7 @@ class JobManager:
             pictures = deque(
                 item
                 for item in files
-                if item.done
+                if (item.done and pictured(downloader, item))  # (made from it: see pictured)
                 or (item.thumb and not downloader.whole(item))
                 or (downloader.previews(item) and not costs)
             )

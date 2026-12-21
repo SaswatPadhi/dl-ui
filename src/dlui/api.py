@@ -40,7 +40,7 @@ from dlui.proxies import (
     check_proxy,
     submitted_url,
 )
-from dlui.queue import JobError
+from dlui.queue import JobError, pictured
 from dlui.rates import parse_rate
 from dlui.serverlog import SIZE
 from dlui.services import Services
@@ -700,8 +700,8 @@ async def refresh_files(job_id: str, svc: Svc) -> dict[str, Any]:
 @router.get("/jobs/{job_id}/items")
 async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str, Any]]:
     """The job's listed files, to choose which to download. ``thumb`` names the
-    file's picture, if it has one (one fetched before, else a downloaded file's own, made
-    from the file, else its site's), and ``pictured`` says whether it's there already;
+    file's picture, if it has one (one fetched before, else a downloaded picture's or video's
+    own, made from the file, else its site's), and ``pictured`` says whether it's there already;
     ``preview`` names its clips, if it may be a video (see below), and ``clips`` which
     of them are cut already. ``thumb`` and ``preview`` are null once dl-ui has found
     there's none (a picture it gave up on, a file its tool finds no video in); ``thumb`` is
@@ -725,14 +725,15 @@ async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str
     for item in await svc.manager.items(job_id):
         remote = item.thumb and thumb_id(item.thumb)
         local = thumb_id(f"file:{item.key}")  # made from the file itself, downloaded
+        own = item.done and tool is not None and pictured(tool, item)  # (else none's made)
         video = thumb_id(f"video:{item.key}") if tool and tool.previews(item) else None
         spared = bool(tool and previews.spared(tool.quota, item.done))  # (but those made)
         if remote and f"{remote}.webp" in pictures:  # fetched before: as it is
             thumb = remote
         elif video and f"{video}.webp" in pictures:  # grabbed from remote video before: as it is
             thumb = video
-        elif f"{local}.none" not in pictures if item.done else f"{local}.webp" in pictures:
-            thumb = local  # (made before, of a file not downloaded now: in the trash, say)
+        elif f"{local}.webp" in pictures or (own and f"{local}.none" not in pictures):
+            thumb = local  # (or made before, of a file not downloaded now: in the trash, say)
         elif tool and not item.selected and tool.whole(item):  # fetched, it'd be downloaded
             thumb = None
         elif remote:

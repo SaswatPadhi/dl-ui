@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import subprocess
 import sys
 import time
@@ -15,7 +16,7 @@ from fastapi.testclient import TestClient
 
 from dlui.downloaders import opendir_run as run
 from dlui.downloaders.opendir import _tag
-from tests.conftest import wait_job, wait_listed
+from tests.conftest import wait_job, wait_listed, wait_tasks
 from tests.support import listings
 from tests.support.servers import FAKE_HOST, make_payload
 
@@ -337,6 +338,40 @@ def test_a_pictures_picture_is_its_download(client, settings, file_server):
     assert saved.read_bytes() == listings.content("picture:red")
     red = next(item for item in items(client, job["id"]) if item["name"] == "red.png")
     assert red["done"]
+
+
+def test_only_a_downloaded_pictures_or_videos_picture_is_made(
+    client, settings, file_server, caplog
+):
+    """Downloaded, a picture's picture is made from the file itself; no other file's is tried
+    (an archive's, say: there's no picture in it), ahead of time or asked for: it's listed
+    without one."""
+    caplog.set_level(logging.INFO, logger="dlui")  # (that says when those ahead are fetched)
+    pics = queue(client, file_server.url("/od/nginx/pics/"))
+    other = queue(client, file_server.url("/od/nginx/sub/deep/"))
+    for job in (pics, other):
+        assert wait_job(client, job["id"], timeout=60)["status"] == "completed"
+        said = f"job {job['id']}: pictures and previews"
+        before = caplog.text.count(said)
+        client.post(f"/api/jobs/{job['id']}/refresh")  # (listed again: then those ahead)
+        for _ in range(600):
+            if caplog.text.count(said) > before:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError(caplog.text)
+    wait_tasks(client)
+    files = items(client, other["id"])
+    named = [(f["name"], f["done"], f["thumb"]) for f in files]
+    assert named == [("x.bin", True, None), ("d3/d4/d5/d6/leaf.bin", True, None)]
+    for f in files:
+        assert client.get(f"/api/jobs/{other['id']}/items/{f['idx']}/thumb").status_code == 404
+    thumbs = settings.previews_dir / other["id"] / "thumbs"
+    assert not (thumbs.exists() and list(thumbs.iterdir()))  # none tried (none found: ".none")
+    pictured = items(client, pics["id"])
+    assert len(pictured) == 2 and all(f["done"] and f["thumb"] for f in pictured)
+    for f in pictured:
+        assert client.get(f"/api/jobs/{pics['id']}/items/{f['idx']}/thumb").status_code == 200
 
 
 def test_a_links_credentials_stay_off_command_lines(client, settings, file_server):
