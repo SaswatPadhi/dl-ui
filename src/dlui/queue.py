@@ -1372,6 +1372,19 @@ class JobManager:
                 await self._drop(active, hit, f"{rel}: deleted from the downloads")
                 await self._stopped(active, ran)
 
+    async def writing_in(self, rel: str) -> set[str]:
+        """The files running downloads' tools are writing now in ``rel`` (a file or folder of
+        the downloads, as the page names it), as the downloads name them: left as they are as
+        the download folder's Delete takes what's downloaded there (``Trash.delete``)."""
+        root, found = self.settings.download_dir, set()
+        for active in list(self.active.values()):
+            if active.finishing or not active.tool_running:
+                continue
+            for path in await self._writing(active):
+                if (at := downloads_path(path, root)) is not None and within(at, rel):
+                    found.add(at)
+        return found
+
     async def _writing(self, active: _Active) -> dict[str, int | None]:
         """The files a running job's tool is writing now (as it writes them: their partial
         files), each with its item; None for a job not listed (its one file's, as its tool

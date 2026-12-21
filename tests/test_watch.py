@@ -1,8 +1,9 @@
 """The downloads, watched (``dlui.watch``): a job's file deleted on disk, by anything, is deleted
 for the job at once (not downloaded, nor chosen); put back as it was, it's downloaded again; a
 folder of them moved away takes them along; nothing while the downloads are away; and what
-inotify can't see is swept for. A file a running download is writing, deleted (from the
-downloads, or under its tool), is no longer chosen, its tool running again without it."""
+inotify can't see is swept for. A file a running download is writing, deleted under its tool,
+or from its file picker, is no longer chosen, its tool running again without it; the download
+folder's Delete leaves it (and takes what's downloaded beside it), its download going on."""
 
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ from dlui import watch
 from dlui.app import create_app
 from tests.conftest import wait_job, wait_listed
 from tests.support.dummy import Dummy, _names
-from tests.test_trash import add_paused, deleted, downloaded, on_disk, states
+from tests.test_trash import add_paused, deleted, downloaded, held, on_disk, states
 
 __all__ = ["on_disk"]  # (a fixture, for the tests here)
 
@@ -106,37 +107,40 @@ def test_whats_unseen_is_swept_for(swept, on_disk):
 
 
 # A tool that writes its files where Dummy saves them (dummy/<name>.bin), each as a partial file
-# first (<name>.bin.part), held open as it's written: "a" for 15 s, unless it's stopped; the
-# others at once.
+# first (<name>.bin.part; or, with no suffix, under its own name, as curl does), held open as
+# it's written: "a" for 15 s, unless it's stopped; the others at once.
 _WRITER = """
 import os, sys, time
-done, folder, *files = sys.argv[1:]
+done, folder, suffix, *files = sys.argv[1:]
 os.makedirs(folder, exist_ok=True)
 for name in files:
     print(f"FILE {name}", flush=True)
-    part = os.path.join(folder, name + ".bin.part")
+    part = os.path.join(folder, name + ".bin" + suffix)
     with open(part, "ab") as out:
         for n in range(150 if name == "a" else 1):
             out.write(b"x" * 100)
             out.flush()
             print(f"BYTES {100 * (n + 1)}", flush=True)
             time.sleep(0.1)
-    os.rename(part, os.path.join(folder, name + ".bin"))
+    if suffix:
+        os.rename(part, os.path.join(folder, name + ".bin"))
     with open(done, "a") as record:
         record.write(name + "\\n")
 print("DONE", flush=True)
 """
 
 
-@pytest.fixture
-def writer(monkeypatch) -> None:
+def writes(monkeypatch, suffix: str = ".part") -> None:
+    """Dummy, as that tool (``_WRITER``), its files' partial files named with ``suffix``."""
+
     def build_command(self, url: str, options: dict[str, Any], ctx: Any) -> list[str]:
         files = [i.key for i in ctx.selection] if ctx.selection is not None else _names(options)
         folder = str(ctx.download_dir / "dummy")
-        return [sys.executable, "-c", _WRITER, str(ctx.job_dir / "done.txt"), folder, *files]
+        done = str(ctx.job_dir / "done.txt")
+        return [sys.executable, "-c", _WRITER, done, folder, suffix, *files]
 
     def partial(self, ctx: Any, item: Any, state: Any) -> str | None:
-        part = ctx.download_dir / "dummy" / f"{item.key}.bin.part"
+        part = ctx.download_dir / "dummy" / f"{item.key}.bin{suffix}"
         return str(part) if part.is_file() else None
 
     def paths(self, ctx: Any, items: list) -> dict[str, str]:
@@ -146,6 +150,11 @@ def writer(monkeypatch) -> None:
     monkeypatch.setattr(Dummy, "build_command", build_command)
     monkeypatch.setattr(Dummy, "partial", partial)
     monkeypatch.setattr(Dummy, "paths", paths)
+
+
+@pytest.fixture
+def writer(monkeypatch) -> None:
+    writes(monkeypatch)
 
 
 def writing(client: TestClient, settings) -> tuple[dict, Path]:
@@ -161,17 +170,37 @@ def writing(client: TestClient, settings) -> tuple[dict, Path]:
     return job, part
 
 
-def test_a_file_being_downloaded_deleted_from_the_downloads(client, settings, writer):
-    """No longer chosen, its tool stopped before it goes (nothing written into the trash), and
-    run again without it."""
-    job, _ = writing(client, settings)
-    res = client.delete("/api/files/dummy/a.bin.part")
-    assert res.status_code == 200
-    moved = settings.download_dir / ".trash" / res.json()["id"] / "a.bin.part"
-    size = moved.stat().st_size
-    assert wait_job(client, job["id"])["status"] == "completed"
-    assert moved.stat().st_size == size
-    assert states(client, job["id"]) == {"a": (False, False, False), "b": (True, True, False)}
+@pytest.mark.parametrize("suffix", [".part", ""], ids=["partial-file", "own-name"])
+def test_a_file_being_downloaded_stays_as_the_downloads_go(client, settings, monkeypatch, suffix):
+    """The download folder's Delete takes what's downloaded alone: the file a running download
+    is writing (a partial file, as most tools write it; or under its own name, as curl does),
+    by itself, not at all (409); its folder, what's downloaded in it (b), that file staying
+    where it is, its tool writing on, nothing of it unchosen. Put back, beside it again."""
+    writes(monkeypatch, suffix)
+    root = settings.download_dir
+    job = add_paused(client, files="b,a")
+    wait_listed(client, job["id"])
+    client.post(f"/api/jobs/{job['id']}/resume")
+    being = root / "dummy" / f"a.bin{suffix}"
+    active = client.app.state.services.manager.active
+    until(lambda: job["id"] in active and active[job["id"]].writing and being.is_file())
+    until(lambda: states(client, job["id"])["b"] == (True, True, False))
+    res = client.delete(f"/api/files/dummy/{being.name}")
+    assert (res.status_code, res.json()["detail"]) == (409, "It's still being downloaded")
+    entry = client.delete("/api/files/dummy").json()
+    assert held(root / ".trash" / entry["id"] / "dummy") == ["b.bin"]
+    assert os.listdir(root / "dummy") == [being.name]
+    assert states(client, job["id"]) == {"a": (False, True, False), "b": (False, False, True)}
+    size = being.stat().st_size
+    until(lambda: being.stat().st_size > size)  # (written on, as it was)
+    assert client.get(f"/api/jobs/{job['id']}").json()["status"] == "running"
+    assert "deleted" not in (settings.logs_dir / f"{job['id']}.log").read_text()
+    # Put back: beside it, downloaded again
+    client.post(f"/api/trash/{entry['id']}/restore")
+    assert sorted(os.listdir(root / "dummy")) == sorted([being.name, "b.bin"])
+    assert states(client, job["id"]) == {"a": (False, True, False), "b": (True, True, False)}
+    client.post(f"/api/jobs/{job['id']}/pause")  # (rather than wait for a: 15 s)
+    assert wait_job(client, job["id"], until={"paused"})["status"] == "paused"
 
 
 def test_a_file_deleted_under_its_tool_isnt_chosen(client, settings, writer):
