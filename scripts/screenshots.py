@@ -299,6 +299,19 @@ def local_proxy() -> Socks5Proxy:
         return Socks5Proxy(hosts=HOSTS)
 
 
+def moving(page: Page, timeout: float = 30.0) -> None:
+    """Once each running download's card shows its speed: an open directory's goes to nothing
+    as each of its files starts (curl's meter, anew), for a moment. (Looked at from here: the
+    phones' pages keep their policy, which turns down Playwright's own waits.)"""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        said = page.locator("#jobs .job.status-running .stats").all_inner_texts()
+        if said and all("/s" in each for each in said):
+            return
+        page.wait_for_timeout(50)
+    raise TimeoutError("the running downloads' speeds never all showed")
+
+
 def wait_for(predicate, timeout: float = 60.0) -> None:
     deadline = time.monotonic() + timeout
     while not predicate():
@@ -421,6 +434,7 @@ def main() -> None:
                 return [j["progress"] or 0 for j in jobs if j["status"] == "running"]
 
             wait_for(lambda: len(progress()) == 2 and min(progress()) > 30)
+            moving(page)
             # By status: running ones first, then paused, failed, completed
             page.click("#sort-btn")
             page.click("#sort-menu [data-sort='status']")  # (first: downloading first)
@@ -484,6 +498,7 @@ def main() -> None:
             mobile = phone.new_page()
             sign_in(mobile, base)
             mobile.wait_for_timeout(1500)
+            moving(mobile)
             mobile.screenshot(path=OUT / "mobile.png")
 
             # The downloads folder on a phone, at the album's (its pictures, two to a row, made
