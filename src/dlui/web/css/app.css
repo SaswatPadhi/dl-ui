@@ -372,8 +372,10 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 .file-tile:is(.up-tile, .folder-tile) .pic { font-size: 2.75rem; }
 .file-tile.folder-tile .pic { color: #e0a526; }
 /* The download folder's: tapped, things open; tapping a checkbox (or long-pressing on touch) selects
-   them, matching Trash and Job File Picker consistently. */
-#files-modal[data-window="downloads"] #files-list [data-idx] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+   them, matching Trash and Job File Picker consistently. A job's folders, long-pressed: all of their
+   files chosen, or none (no text of theirs selected, nor the browser's menu) */
+#files-modal[data-window="downloads"] #files-list [data-idx],
+#files-modal[data-window="job"] #files-list [data-open] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 /* A search's find: the folder it's in, before what's said of it */
 .meta .where { color: var(--bs-body-color); }
 /* Thousands of files: in blocks of 240 shown (files.js), each of which the browser skips while it's
