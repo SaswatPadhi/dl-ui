@@ -1578,15 +1578,20 @@ function chooseFolder(ev) {
   const el = ev.target.closest("[data-idx]");
   const it = el && entryOf(el.dataset.idx);
   if (mode !== "job" || !it?.folder) return false;
-  const on = ev.target.checked;
-  for (const f of filesIn(it)) {
+  chooseAll(it, ev.target.checked);
+  return true;
+}
+
+/** A job's folder: all of its files (all the way down) that can be chosen and are shown, chosen
+ * (``on``), or none. */
+function chooseAll(folder, on) {
+  for (const f of filesIn(folder)) {
     if (one || f.done || busy(f) || f.gone || hides(f)[1]) continue;
     if (on) chosen.add(f.idx);
     else chosen.delete(f.idx);
   }
   dirty = true;
   update(); // (its box, and those of the files of it shown: a search's)
-  return true;
 }
 
 /** A job's folder's files, all the way down. */
@@ -1665,7 +1670,9 @@ list.addEventListener("click", (ev) => {
 // The download folder's, as it's looked through: tapped, a file plays and a folder opens; checkboxes
 // are available on hover/focus on desktop and always on touch, alongside long-press on touch. Once
 // something's chosen, a tap ticks a box or not, Shift+click selects a range (in all modes), Esc
-// clears selection in Downloads & Trash; once none is chosen, tapping opens again.
+// clears selection in Downloads & Trash; once none is chosen, tapping opens again. A job's folder,
+// tapped, opens too; long-pressed, all of its files are chosen (as its box chooses them), or none if
+// they all are.
 const LONG = 450; // ms held still: a long press
 /** Whether a click chooses (or unchooses) rather than plays or opens: the download folder's, while
  * something's chosen or with Ctrl or ⌘. */
@@ -1674,15 +1681,20 @@ let lastPicked = null; // (Shift and a click: from there)
 let pressing = null; // {x, y, timer}: a touch held, maybe long
 let pressed = false; // a long press chose something: the click its lifting brings (if any) is none
 list.addEventListener("pointerdown", (ev) => {
-  if (ev.pointerType !== "touch" || mode !== "downloads" || ev.target.closest(".clip-dot, input")) return;
+  pressed = false; // (a new touch, or a click: none of a long press's)
+  if (ev.pointerType !== "touch" || ev.target.closest(".clip-dot, input, [data-now], [data-bin]")) return;
   const el = ev.target.closest("#files-list [data-idx]");
   const it = el && entryOf(el.dataset.idx);
-  pressed = false; // (a new touch)
-  if (!it || it.up) return;
+  if (!it || it.up || mode === "trash" || (mode === "job" && !it.folder)) return;
   clearTimeout(pressing?.timer);
   pressing = { x: ev.clientX, y: ev.clientY, timer: setTimeout(() => {
     pressing = null;
     pressed = true;
+    if (mode === "job") { // (as it is now: its files may have changed meanwhile)
+      const folder = entryOf(it.idx);
+      if (folder?.open) chooseAll(folder, folder.on !== folder.open); // (else, as its box: nothing)
+      return;
+    }
     stopClips();
     if (chosen.has(it.idx)) chosen.delete(it.idx);
     else chosen.add(it.idx);
@@ -1703,10 +1715,10 @@ for (const type of ["pointerup", "pointercancel"]) {
   });
 }
 list.addEventListener("contextmenu", (ev) => {
-  if (mode === "downloads" && (pressing || pressed)) ev.preventDefault(); // (not the browser's menu)
+  if (pressing || pressed) ev.preventDefault(); // (not the browser's menu)
 });
 list.addEventListener("click", (ev) => {
-  if (mode === "downloads" && pressed) { // the long press's own click: nothing more
+  if (pressed) { // the long press's own click: nothing more (a folder isn't opened, nor ticked)
     pressed = false;
     ev.preventDefault();
     ev.stopPropagation();
