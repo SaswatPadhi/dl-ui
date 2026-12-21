@@ -76,6 +76,9 @@ RETRY_FILES = "retry_files"
 # In a paused job's stats: its listed files asked for now (Download now), by index: it runs for
 # those alone, ahead of the jobs waiting, and is paused again once they're done (or failed)
 GRAB = "grab"
+# Such a job resumed as it waits for them: those first as it runs (still ahead of the jobs
+# waiting), then the others
+FIRST = "first"
 # A run's stat: until when its site said to wait (MEGA's transfer quota, used up): the job, or its
 # files that failed, are tried again then, not after RETRY_DELAYS, and as often as it comes (the
 # run isn't a failed try)
@@ -1250,14 +1253,31 @@ class JobManager:
             await self._check_unfinished(job)
         job.status, job.progress, job.retry_at, job.finished_at = PAUSED, None, None, None
         job.stats.pop(GRAB, None)  # (files asked for now, not yet: no longer)
+        job.stats.pop(FIRST, None)
         if not quiet:
             self._list(job)
         await self._save(job)
         return job
 
     async def resume_job(self, job_id: str) -> Job:
+        """Resume a paused job: all of its chosen files. One getting files asked for now
+        (``GRAB``, a paused job's) goes on with the others once they're in: as it runs, at once
+        (nothing stops, nothing's paused after them); as it waits, with them first as it runs,
+        ahead of the jobs waiting still (``FIRST``)."""
+        if (active := self.active.get(job_id)) and not active.finishing and active.grab is not None:
+            active.grab = None
+            active.state.stats.pop(GRAB, None)
+            active.state.dirty = True  # (shown as running: at its next update)
+            self._apply_state(active.job, active)
+            self.bus.publish("job", self.job_api(active.job))
+            return active.job
         await self._settled(job_id)
         job = await self.get_job(job_id)
+        if job.status == QUEUED and (grab := job.stats.pop(GRAB, None)):
+            job.stats[FIRST] = grab
+            await self._save(job)
+            self._wakeup.set()
+            return job
         if job.status != PAUSED:
             raise JobError("Only paused jobs can be resumed")
         if job.listing and job.listing["state"] == "error":
@@ -1980,6 +2000,11 @@ class JobManager:
                 self._restart(active)
             return await self._counted(job_id)
         job = await self.get_job(job_id)
+        if job.status == QUEUED and (first := job.stats.get(FIRST)):  # (these first too)
+            await self.store.select_items(job_id, now, add=True)
+            job.stats[FIRST] = sorted({*first, *now})
+            await self._save(job)
+            return await self._counted(job_id)
         grab = job.stats.get(GRAB)
         if not (job.status == PAUSED or (job.status == QUEUED and grab)):
             raise JobError("Only a running or paused download can download a file now")
@@ -2025,6 +2050,7 @@ class JobManager:
         self._stop_listing(job_id, clips=False)  # (its pictures and clips under way: kept)
         job.status, job.retry_at, job.finished_at = CANCELLED, None, now()
         job.stats.pop(GRAB, None)
+        job.stats.pop(FIRST, None)
         await self._save(job)
         return job
 
@@ -2453,7 +2479,11 @@ class JobManager:
             stats[GRAB] = grab
         state = JobState(title=job.title, progress=job.progress, stats=stats)
         self.active[job.id] = _Active(
-            job, state, retrying=bool(job.stats.get(RETRY_FILES)), grab=set(grab) if grab else None
+            job,
+            state,
+            retrying=bool(job.stats.get(RETRY_FILES)),
+            grab=set(grab) if grab else None,
+            first=set(job.stats.get(FIRST) or ()),  # (resumed as it waited for them: first)
         )
         task = asyncio.create_task(self._run(job), name=f"dlui-job-{job.id}")
         self._running.add(task)
