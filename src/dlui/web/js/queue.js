@@ -26,6 +26,11 @@ const STATUS = {
   failed: ["bi-x-octagon-fill", "text-danger", "Failed"],
   cancelled: ["bi-slash-circle", "text-body-secondary", "Cancelled"],
 };
+/** A paused download getting files asked for now (its ⚡), or waiting its turn to: paused, as the
+ * queue counts it, its bar yellow (a paused one's), sweeping while they come; ▶ resumes it all, and
+ * the running tasks' pause stops them. */
+const lightning = (job) => (job.status === "running" || job.status === "queued") && job.stats?.grab?.length > 0;
+const LIGHTNING = ["bi-lightning-charge-fill", "text-warning", "Paused, getting files now"];
 
 /** A value that never breaks across lines, e.g. "ETA 3:33". */
 const tight = (text) => text.replaceAll(" ", "\u00a0");
@@ -134,7 +139,7 @@ let inLine = new Map(); // id -> [place, profile] (profile: the full one it wait
  * for files asked for now first, then by when they came, to the microsecond (to the second for jobs
  * from before 1.7, which tie by where they're shown); the ids of those whose place changed. */
 function lineUp() {
-  const grabs = (job) => (job.stats?.grab?.length > 0 ? 0 : 1); // (files asked for now: first)
+  const grabs = (job) => (job.stats?.grab?.length > 0 || job.stats?.first?.length > 0 ? 0 : 1); // (files asked for now: first)
   const waiting = [...state.jobs.values()].filter((job) => job.status === "queued" && !job.retry_at)
     .sort((a, b) => grabs(a) - grabs(b)
       || (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : a.position - b.position));
@@ -205,6 +210,9 @@ function actions(job) {
   // it shows it again.
   const eye = job.hidden ? button("hide", "bi-eye-slash", "Hidden: show it in the queue again", id)
     : button("hide", "bi-eye", "Hide from the queue", id);
+  if (lightning(job)) {
+    return group(button("resume", "bi-play-fill", "Resume: the rest too, once these are in", id, "btn-outline-success"), eye) + folder;
+  }
   if (ACTIVE.has(job.status)) {
     const pause = button("pause", "bi-pause-fill", "Pause (choose files, resume later)", id);
     const now = job.retry_at ? button("next", "bi-arrow-clockwise", "Retry now", id)
@@ -291,15 +299,18 @@ function grabbed(job) {
 
 /** A job's bar: a running one's, blue, a soft light sweeping along it (striped while how far it is
  * isn't known); a paused one's, yellow, a failed one's, red, and a cancelled one's, gray, still:
- * how much of it is downloaded (empty where nothing is, or that isn't known). */
+ * how much of it is downloaded (empty where nothing is, or that isn't known). A paused one getting
+ * files now: yellow, sweeping as they come (still as it waits its turn). */
 const STILL = { paused: "bg-warning", failed: "bg-danger", cancelled: "bg-secondary" };
 function drawBar(el, job) {
-  const still = job.status in STILL;
+  const grab = lightning(job);
+  const tone = grab ? "paused" : job.status;
+  const still = grab ? job.status !== "running" : job.status in STILL;
   el.hidden = job.status !== "running" && !still;
   if (el.hidden) return;
   const value = still ? grabbed(job) ?? 0 : grabbed(job);
   const bar = el.firstElementChild;
-  for (const [status, color] of Object.entries(STILL)) bar.classList.toggle(color, job.status === status);
+  for (const [status, color] of Object.entries(STILL)) bar.classList.toggle(color, tone === status);
   const known = value != null;
   bar.classList.toggle("flowing", !still && known);
   const scale = `scaleX(${known ? Math.min(Math.max(value, 0), 100) / 100 : 1})`;
@@ -322,7 +333,7 @@ function render(job) {
     el.innerHTML = CARD;
     nodes.set(job.id, el);
   }
-  const [icon, color, label] = STATUS[job.status] || STATUS.queued;
+  const [icon, color, label] = lightning(job) ? LIGHTNING : STATUS[job.status] || STATUS.queued;
   const how = pick(job);
   el.className = `list-group-item job status-${job.status}${how ? " job-clickable" : ""}`;
   el.dataset.id = job.id;
@@ -375,7 +386,10 @@ function renderHeader() {
   const c = { running: 0, queued: 0, paused: 0, completed: 0, failed: 0, cancelled: 0 };
   const jobs = [...state.jobs.values()];
   const shown = jobs.filter(inQueue);
-  for (const job of shown) c[job.status] = (c[job.status] || 0) + 1;
+  for (const job of shown) {
+    const status = lightning(job) ? "paused" : job.status;
+    c[status] = (c[status] || 0) + 1;
+  }
   // Each in its status icon's color (queued and cancelled: gray, as the rest of the line; paused,
   // a darker yellow, as text; on phones, its status icon stands in for the word)
   const words = { running: "running", queued: "queued", paused: "paused", completed: "done", failed: "failed", cancelled: "cancelled" };
@@ -677,7 +691,7 @@ on("job", ({ job, prev }) => {
   if (moved) relined(); // (others' places in line, and its own)
   render(job);
   if (!prev || prev.hidden !== job.hidden) soon(ORDER); // a new job: on top; one hidden: out of the list
-  else if (prev.status !== job.status) soon(HEADER); // it stays where it is
+  else if (prev.status !== job.status || lightning(prev) !== lightning(job)) soon(HEADER); // it stays where it is
   else soon(TOTALS); // its speed
 });
 on("job_removed", (id) => { // that card alone: the others stay as they are (a menu open in one, say)

@@ -1568,8 +1568,10 @@ async function save() {
 }
 
 /** Whether a job's files can be downloaded now: a running one's (next, then the others), a paused
- * one's (those alone, it paused again after them), and one's waiting for those. */
-const nowable = (j) => j?.status === "running" || j?.status === "paused" || (j?.status === "queued" && j.stats?.grab?.length > 0);
+ * one's (those alone, it paused again after them), and one's waiting for those (or resumed as it
+ * waited for them: those first, then the others). */
+const nowable = (j) => j?.status === "running" || j?.status === "paused"
+  || (j?.status === "queued" && (j.stats?.grab?.length > 0 || j.stats?.first?.length > 0));
 
 /** A running job gets this file next, then carries on with the others; a paused one, this file
  * alone (with any others asked for so), then it's paused again. */
