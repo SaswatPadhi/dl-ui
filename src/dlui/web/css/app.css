@@ -28,7 +28,10 @@
 #detected:empty, #tool-counts:empty { display: none; }
 /* Which tools take the links: each its chip and how many ("yt-dlp ×2"), on a line, in small type */
 .tool-counts { display: flex; flex-wrap: wrap; gap: .25rem .75rem; font-size: .8rem; color: var(--bs-secondary-color); }
-.tool-count { white-space: nowrap; }
+/* A tool's chip and its count: the count's digits (from their baseline to cap height, where the
+   browser can trim its text to them) beside the chip's middle */
+.tool-count { display: inline-flex; align-items: center; gap: .3em; white-space: nowrap; }
+.tool-count .count { text-box: trim-both cap alphabetic; }
 /* "on" a proxy "with" a browser: one line, on a phone too, in 12px type (as the links box's), the
    lists' arrows nearer their ends; the proxy's a little wider, as its chip's padding takes some of it */
 .route { display: grid; grid-template-columns: auto minmax(0, 1.15fr) auto minmax(0, 1fr); align-items: center;
