@@ -1613,10 +1613,6 @@ class JobManager:
             return safefs.names(self._previews_dir(job_id) / kind, self.settings.download_dir)
         return set()
 
-    def _one_file(self, job: Job) -> bool:
-        """Whether a job's listing is the one file it saved (curl's)."""
-        return job.tool in self.registry and self.registry.get(job.tool).one_file
-
     async def downloaded_file(self, job_id: str, idx: int) -> Path:
         """Where a listed file the job downloaded is, to play or view: in the download folder."""
         job = await self.get_job(job_id)
@@ -1643,11 +1639,10 @@ class JobManager:
         found = await asyncio.to_thread(tool.partial, ctx, item, active.state)
         return (Path(found), item.name) if found and _in(found, ctx.download_dir) else None
 
-    async def where(self, job: Job, pending: bool = False) -> dict[str, list[int]]:
+    async def where(self, job: Job) -> dict[str, list[int]]:
         """Where a job's files are in the downloads, as its tool writes them: its downloaded
         files', each with the items it is (those its tool's post-processing moved away aside),
-        and those its last run saved (with none: a job not listed); with ``pending``, where
-        its tool will save those it hasn't yet too, where it knows that (gallery-dl's)."""
+        and those its last run saved (with none: a job not listed)."""
         found: dict[str, list[int]] = {path: [] for path in job.files}
         tool = self.registry.get(job.tool) if job.tool in self.registry else None
         if not (tool and job.listing):
@@ -1659,10 +1654,6 @@ class JobManager:
             for item in done:
                 if path := paths.get(item.key):
                     found.setdefault(path, []).append(item.idx)
-        if pending:
-            for item in await self.store.list_items(job.id, pending=True):
-                if dest := tool.destination(ctx, item):
-                    found.setdefault(str(dest), [])
         return found
 
     async def job_folder(self, job_id: str) -> str | None:

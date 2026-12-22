@@ -701,9 +701,6 @@ class Store:
         )
         return dict(row) if row else None
 
-    async def all_saved(self) -> list[dict[str, Any]]:
-        return [dict(row) for row in await self.db.fetchall("SELECT * FROM saved")]
-
     async def forget_saved(self, tool: str, link: str) -> None:
         await self.db.execute("DELETE FROM saved WHERE tool = ? AND link = ?", (tool, link))
 

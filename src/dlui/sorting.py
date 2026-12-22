@@ -102,7 +102,7 @@ def sort_jobs(
     if by == "status":
         return sorted(jobs, key=lambda job: STATUSES.index(job.status), reverse=not desc)
     if by == "added":
-        return sorted(jobs, key=lambda job: job.added_at or job.created_at, reverse=desc)
+        return sorted(jobs, key=lambda job: job.added_at, reverse=desc)
     if by == "saved":
         return sorted(
             jobs, key=lambda job: (not job.finished_at, job.finished_at or ""), reverse=desc
