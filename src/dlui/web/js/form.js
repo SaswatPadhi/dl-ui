@@ -202,8 +202,11 @@ function control(tool, spec) {
       .join("");
     return `<div class="opt input-group input-group-sm"${title}>${label}<select class="form-select" id="${id}" ${data}>${opts}</select></div>`;
   }
+  // A password: unseen, as dots, but not a password field (the browser would fill in dl-ui's own, or
+  // offer to keep this one as dl-ui's), nor kept among what the browser suggests
+  const secret = spec.secret ? ' class="form-control secret" autocomplete="off" spellcheck="false"' : ' class="form-control"';
   return `<div class="opt input-group input-group-sm ${spec.max_length > 250 ? "wide" : "narrow"}"${title}>${label}
-    <input class="form-control" id="${id}" ${data} type="text" maxlength="${spec.max_length}"
+    <input${secret} id="${id}" ${data} type="text" maxlength="${spec.max_length}"
       value="${esc(v)}" placeholder="${esc(spec.placeholder)}" autocapitalize="off" autocorrect="off"></div>`;
 }
 

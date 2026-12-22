@@ -42,6 +42,9 @@ class OptionSpec:
     # Shown on a line of its own with the others of its group, after the group's name: toggles
     # one after another ("Embed: Subtitles, Metadata, Thumbnail")
     group: str = ""
+    # A password: typed unseen (and never filled in by the browser); its tool takes it in a
+    # file of its own, never on its command line (any process can read that) nor in its log
+    secret: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         choices = [{"value": value, "label": label} for value, label in self.choices]

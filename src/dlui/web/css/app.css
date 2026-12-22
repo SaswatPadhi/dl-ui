@@ -55,6 +55,8 @@
 .opt.narrow > .form-control { width: 7rem; flex: none; }
 .opt.wide { flex: 1 1 14rem; }
 .opt.form-check { min-height: 0; margin: 0; }
+/* A password (gallery-dl's): as dots, in a text field (see form.js) */
+.opt input.secret { -webkit-text-security: disc; }
 /* A group of toggles, on a line of its own after its name ("Embed: Subtitles Metadata Thumbnail") */
 .opt-line { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .9rem; }
 .opt-line-name { font-size: .875rem; color: var(--bs-secondary-color); }

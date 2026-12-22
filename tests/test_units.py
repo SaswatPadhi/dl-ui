@@ -78,7 +78,7 @@ from dlui.proxies import (
     scrubbed_env,
     submitted_url,
 )
-from dlui.queue import _overall, anonymous_volume
+from dlui.queue import _command, _overall, anonymous_volume
 from dlui.rates import MOST, format_rate, kept_rate, parse_rate
 from dlui.sandbox import Secret
 from dlui.store import Job, Store
@@ -1825,6 +1825,35 @@ async def test_ytdlp_lists_a_single_video(tmp_path):
         "--",
         "https://vimeo.com/1",
     ]
+
+
+async def test_gallerydl_takes_a_password_in_a_file_of_its_own(tmp_path):
+    """A protected folder's password, as gallery-dl's --password gives it (top-level: it beats
+    any extractor's), in a file in memory of its own, after the user's config: never on its
+    command line (any process can read that), nor in the job's log; listing its files too.
+    Changed, its files are listed again, and a running download's tool runs again with it."""
+    c = ctx(tmp_path)
+    (c.config_dir / "gallery-dl").mkdir(parents=True)
+    (c.config_dir / "gallery-dl" / "config.json").write_text("{}")
+    url = "https://gofile.io/d/AbC123"
+    opts = GDL.validate({"password": " hunter2 x "})
+    run, calls = runner({url: line_of("gofile/AbC123/a.jpg")})
+    assert await GDL.list_items(url, opts, c, run)
+    for argv in (GDL.build_command(url, opts, c), calls[0]):
+        assert not any("hunter2" in arg for arg in argv) and "hunter2" not in _command(argv)
+        user = str(c.config_dir / "gallery-dl" / "config.json")
+        assert values(argv, "-c") == [user, "<proxy.json>", "<password.json>"]
+        given = next(arg for arg in values(argv, "-c") if arg == "<password.json>")
+        assert isinstance(given, Secret) and json.loads(given.text) == {"password": "hunter2 x"}
+    assert "<password.json>" not in GDL.build_command(url, GDL.validate({}), c)
+    spec = next(o for o in GDL.options if o.key == "password")
+    assert (spec.secret, spec.per_link, spec.advanced) == (True, True, True)
+
+
+def line_of(path: str) -> str:
+    """A file as gallery-dl's listing prints it."""
+    info = {"path": path, "url": f"https://x/{path}", "size": 1, "date": None, "duration": None}
+    return json.dumps(info | {"image": True}) + "\n"
 
 
 async def test_gallerydl_lists_and_chooses(tmp_path):
