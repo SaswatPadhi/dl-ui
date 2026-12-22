@@ -182,13 +182,13 @@ function button(action, icon, title, id, cls = "btn-outline-secondary") {
   return `<button type="button" class="btn ${cls}" data-action="${action}" data-id="${id}" title="${title}" aria-label="${title}"><i class="bi ${icon}"></i></button>`;
 }
 
-/** What tapping a job's title does: open its file picker ("files"), or say why it has none ("why": its
- * files couldn't be listed; not a completed job's, whose files come from disk); null where it has none
- * (a tool that lists nothing; a curl download's, until its file is saved). */
+/** What tapping a job's title does: open its file picker ("files"; one whose files couldn't be listed
+ * says why there, and lists them again with Refresh now); null where it has none (a tool that lists
+ * nothing; a curl download's, until its file is saved). */
 function pick(job) {
   const tool = state.tools.find((t) => t.id === job.tool);
   if (!tool?.can_list || (tool.one_file && !job.files?.length)) return null;
-  return job.listing?.state === "error" && job.status !== "completed" ? "why" : "files";
+  return "files";
 }
 
 const group = (...buttons) => `<div class="btn-group btn-group-sm">${buttons.join("")}</div>`;
@@ -337,11 +337,8 @@ function render(job) {
   if (how) {
     el.dataset.open = how;
     el.tabIndex = 0;
-    if (how === "why") el.dataset.why = job.listing.error;
-    else delete el.dataset.why;
   } else {
     delete el.dataset.open;
-    delete el.dataset.why;
     el.removeAttribute("tabindex");
   }
   const status = el.querySelector(".status-icon");
@@ -555,7 +552,6 @@ list.addEventListener("click", async (ev) => {
     const card = ev.target.closest(".job[data-open]");
     if (!card) return;
     if (card.dataset.open === "files") openFiles(card.dataset.id);
-    else if (card.dataset.open === "why") toast(card.dataset.why);
     return;
   }
   const buttons = btn.closest(BUTTONS.map((c) => `.${c}`).join(", "));
@@ -575,7 +571,6 @@ list.addEventListener("click", async (ev) => {
     if (action === "next") waitsForProfile(state.jobs.get(id));
     else if (action === "files") openFiles(id);
     else if (action === "copy") await copyLink(state.jobs.get(id)?.url);
-    else if (action === "why") toast(btn.dataset.why); // why its files couldn't be listed
     else if (action === "hide") await hide(state.jobs.get(id), ev.detail === 0);
     else if (action === "retry") {
       await api(`/jobs/${id}/retry`, { method: "POST", body: { tool: tool || null, proxy: proxy || null } });
@@ -596,7 +591,6 @@ list.addEventListener("keydown", (ev) => {
   if ((ev.key !== "Enter" && ev.key !== " ") || !ev.target.matches?.(".job[data-open]")) return;
   ev.preventDefault();
   if (ev.target.dataset.open === "files") openFiles(ev.target.dataset.id);
-  else if (ev.target.dataset.open === "why") toast(ev.target.dataset.why);
 });
 
 /** Hide a job from the queue, or show it there again. Its card goes at once, as the eye above is shut;
