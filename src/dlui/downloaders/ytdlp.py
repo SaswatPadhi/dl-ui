@@ -58,6 +58,17 @@ _PROGRESS = (
     "n_entries,playlist_count,playlist_channel,playlist_uploader,channel,uploader})j"
 )
 _POSTPROCESS = "postprocess:[dlui-pp] %(progress.{status,postprocessor})j"
+# yt-dlp saves no file of an extension it doesn't know (it fails the video: "The extracted
+# extension ('v1694136009') is unusual"), and takes one from the end of a link's path, which
+# some sites end with a version or a time (".v1694136009", ".1694136009"). Such a video's is
+# MP4 (the file is named so); such a picture of it to embed is left out (the video goes without
+# it). Each regex matches whatever it's given: nothing is said where nothing changes.
+_VERSIONED = r"v?\d+"
+_EXT_FIXED = f"video:%(ext)s mp4:^(?:{_VERSIONED} (?P<ext>mp4)|.*)$"
+_THUMB_LEFT = (
+    "video:%(thumbnails.-1.ext,thumbnails.-1.url)s:"
+    f"^(?:(?:{_VERSIONED}|[^?]*/[^/?]*\\.{_VERSIONED}(?:\\?.*)?)$(?P<thumbnails>)|.*)$"
+)
 # Before a video downloads: the size expected of all of its formats (a video's and its audio's).
 _EXPECTED = "before_dl:[dlui-size] %(id)s %(filesize,filesize_approx)s"
 # A preview's video: the smallest of 480 lines or more (as many as clips are cut at:
@@ -307,8 +318,10 @@ class YtDlp(Downloader):
                     argv.append("--write-auto-subs")
         if options["embed_metadata"]:
             argv.append("--embed-metadata")
+        argv += ["--parse-metadata", _EXT_FIXED]
         if options["embed_thumbnail"] and (audio or options["container"] != "webm"):
             argv.append("--embed-thumbnail")  # (webm can't hold one)
+            argv += ["--parse-metadata", _THUMB_LEFT]
         if cuts := [category for category, *_ in _CUTS if options[f"cut_{category}"]]:
             argv += ["--sponsorblock-remove", ",".join(cuts)]
         argv += limit_rate(options["rate_limit"])

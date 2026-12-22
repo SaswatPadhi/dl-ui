@@ -155,6 +155,15 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
             )
             self._send_bytes(page.encode(), "text/html", head)
             return
+        if parts.path == "/versioned.html":  # a video at a link ending in a version, as some
+            # sites' do (".v1694136009"); its picture's too, with ?picture=1
+            picture_at = "/pics/red/clip." + ("v1694136009" if "picture" in query else "png")
+            page = (
+                f'<title>Versioned</title><video src="/videos/clip.v1694136009?seconds=2" '
+                f'poster="{picture_at}"></video>'
+            )
+            self._send_bytes(page.encode(), "text/html", head)
+            return
         if parts.path == "/gallery.html":  # two pictures with the same file name
             gone = "?status=404" if "gone" in query else ""  # the second one removed
             page = f'<img src="/pics/red/pic.png"> <img src="/pics/blue/pic.png{gone}">'
@@ -165,7 +174,7 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
                 page += ' <video src="/videos/clip.mp4?seconds=20"></video>'
             self._send_bytes(page.encode(), "text/html", head)
             return
-        if match := re.fullmatch(r"/pics/(\w+)/\w+\.png", parts.path):  # in that color
+        if match := re.fullmatch(r"/pics/(\w+)/\w+\.(?:png|v\d+)", parts.path):  # in that color
             self._send_bytes(picture(match[1]), "image/png", head)
             return
         if parts.path.startswith(("/od/", "/s3/")):  # open directories (listings.py)

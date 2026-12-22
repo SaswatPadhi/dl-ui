@@ -511,6 +511,24 @@ def test_auto_gives_a_web_page_no_site_claims_to_yt_dlp(client, settings, file_s
     assert "[dl-ui] A web page, not a file: yt-dlp takes it over" in log
 
 
+@pytest.mark.parametrize("picture", [False, True])
+def test_a_video_at_a_link_ending_in_a_version_is_an_mp4(client, settings, file_server, picture):
+    """A video whose link ends in a version (".v1694136009"), as some sites' do: yt-dlp saves no
+    file of an extension it doesn't know (it failed the video), so it's saved as an MP4, its
+    picture in it. Its picture's link ending so too, the video downloads without it."""
+    url = file_server.url("/versioned.html" + ("?picture=1" if picture else ""))
+    options = {"ytdlp": {"embed_metadata": False, "embed_thumbnail": True}}
+    job = queue(client, url, "ytdlp", options=options)
+    done = wait_job(client, job["id"], timeout=60)
+    log = client.get(f"/api/jobs/{job['id']}/log").text
+    assert done["status"] == "completed", log
+    saved = [p.name for p in settings.download_dir.rglob("*") if p.is_file()]
+    assert saved == ["Versioned (1) [versioned-1].mp4"], saved  # (no picture left beside it)
+    assert "Parsed ext from '%(ext)s mp4': 'mp4'" in log
+    assert ("Parsed thumbnails from" in log) == picture
+    assert ("Adding thumbnail to" in log) != picture, log
+
+
 def test_auto_gives_a_paused_feed_to_yt_dlp_to_list(client, file_server):
     """Added paused, its server is asked at once: a feed, yt-dlp's, which lists its episodes."""
     job = auto(client, file_server.url("/feed.xml"), paused=True)

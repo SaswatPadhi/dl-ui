@@ -404,6 +404,44 @@ def test_speed_limits_in_either_case(tmp_path):
         assert not {"--limit-rate", "--limit-speed"} & set(argv)
 
 
+def test_ytdlp_saves_no_video_of_a_versions_extension(tmp_path):
+    """A video's extension that's a version or a time (from its link: ".v1694136009") is MP4's,
+    and its picture to embed, at such a link, is left out: yt-dlp saves neither (it failed the
+    video). Other extensions and links are left as they are, with nothing said."""
+    url = "https://example.com/v/1"
+
+    def parsing(**options) -> list[str]:
+        return values(
+            YT.build_command(url, YT.validate(options), ctx(tmp_path)), "--parse-metadata"
+        )
+
+    def parse(given: str, rule: str) -> dict[str, str]:  # as yt-dlp's MetadataParser does
+        when, _, rest = rule.partition(":")
+        template, _, regex = rest.partition(":")
+        assert when == "video" and "%(" in template
+        found = re.search(regex, given)
+        assert found  # (always: else yt-dlp says it couldn't)
+        return {key: value for key, value in found.groupdict().items() if value is not None}
+
+    ext, thumbnails = parsing()
+    assert parsing(embed_thumbnail=False) == [ext]  # (no picture to embed)
+    for odd in ("v1694136009", "1694136009", "v2"):
+        assert parse(f"{odd} mp4", ext) == {"ext": "mp4"}
+    for kept in ("mp4", "webm", "m4a", "3gp", "mp3", "unknown_video", "NA"):
+        assert parse(f"{kept} mp4", ext) == {}
+    for odd in ("v1694136009", "https://cdn.example.com/t/1.v1694136009?w=720"):
+        assert parse(odd, thumbnails) == {"thumbnails": ""}
+    for kept in (
+        "jpg",
+        "NA",
+        "https://cdn.example.com/t/1.jpg?v=1694136009",
+        "https://cdn.example.com/t/1694136009",  # (no extension: yt-dlp's jpg)
+        "https://cdn.example.v2/t/x",
+        "https://cdn.example.com/t/1.v2#x",  # (not one yt-dlp takes for an extension)
+    ):
+        assert parse(kept, thumbnails) == {}
+
+
 def test_ytdlp_command_audio_and_socks(tmp_path):
     opts = validate_options(YT.options, {"quality": "audio", "audio_format": "mp3"})
     argv = YT.build_command("https://vimeo.com/1", opts, ctx(tmp_path, SOCKS))
