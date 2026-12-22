@@ -6,7 +6,7 @@
 
 import { ask } from "./ask.js";
 import { setOption, toolDefaults } from "./form.js";
-import { atOnce, LOOKUP_VIDEOS, on, proxyBadge, state } from "./state.js";
+import { atOnce, LOOKUP_VIDEOS, on, proxyBadge, state, toolBadge } from "./state.js";
 import { $, api, clock, copyText, esc, toast } from "./util.js";
 
 const settingsEl = $("#settings-modal");
@@ -155,7 +155,7 @@ function plugin(t, name) {
 
 let defaultsOpen = null; // the tool whose options' defaults are open: one at a time
 
-/** A tool: its name, what it does and its plugins; at the right, its version, and under it the button
+/** A tool: its chip, what it does and its plugins; at the right, its version, and under it the button
  * that opens its options' defaults (new downloads', as this device remembers them), saying how many of
  * them are changed while they're folded. */
 function toolRow(t) {
@@ -170,7 +170,7 @@ function toolRow(t) {
       aria-label="${esc(t.name)}'s default options${changed}"><i class="bi bi-sliders" aria-hidden="true"></i>${defaults.changed && !open
         ? `<span class="badge rounded-pill text-bg-secondary" aria-hidden="true">${defaults.changed}</span>` : ""}</button>` : "";
   return `<div class="list-group-item px-0 tool-row">
-      <div><a class="fw-medium" href="${esc(t.homepage)}" target="_blank" rel="noopener">${esc(t.name)}</a>
+      <div><div class="tool-head">${toolBadge(t.id)}</div>
         <div class="text-body-secondary">${esc(t.description)}</div>${plugins}</div>
       <div class="tool-side"><span class="text-body-secondary">${version}</span>${button}</div>
       ${defaults ? `<div id="defaults-${esc(t.id)}" class="tool-options"${open ? "" : " hidden"}>${defaults.html}</div>` : ""}
