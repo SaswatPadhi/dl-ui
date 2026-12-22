@@ -505,6 +505,8 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 
 /* Settings' lists: rows padded .5rem all round, like the form under the profiles. */
 #settings-modal .list-group { --bs-list-group-item-padding-x: .5rem; }
+/* The theme, in Settings' title bar: icons alone, as small as ✕ beside them lets them be */
+#theme-picker .btn { --bs-btn-padding-y: .125rem; --bs-btn-padding-x: .4rem; }
 /* A proxy profile: its star (all in a column), badge and the same tools in every row (so that they
    line up) on one line, centered on each other, on a phone too; then its URL, its limits and a test's
    result under the badge. A badge too long for what's left is cut short (the edit form has its name).

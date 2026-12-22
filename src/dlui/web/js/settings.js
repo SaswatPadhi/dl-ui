@@ -1,6 +1,7 @@
 // Settings modal: proxy profiles (add, edit, delete, default, downloads at once, test), where dl-ui
-// is signed in, API tokens and installed tool versions. (The speed limit and downloads at once, at
-// its top: limits.js. The server log and running tasks are the navbar's: serverlog.js, tasks.js.)
+// is signed in (and signing out here), API tokens and installed tool versions. (The speed limit and
+// downloads at once, at its top: limits.js. Auto's pick: auto.js. The theme, in its title bar: main.js.
+// The server log and running tasks are the navbar's: serverlog.js, tasks.js.)
 
 import { ask } from "./ask.js";
 import { atOnce, LOOKUP_VIDEOS, on, proxyBadge, state } from "./state.js";
@@ -380,8 +381,9 @@ function device(agent) {
 
 const deviceIcon = (agent) => (/iPhone|Android.*Mobile/.test(agent) ? "phone" : /iPad|Android/.test(agent) ? "tablet" : "laptop");
 
-// Where dl-ui is signed in: this browser first, then the others, last seen first; those beyond the
-// first few, folded (a private window's sign-in stays until it's unused for DLUI_SESSION_DAYS).
+// Where dl-ui is signed in: this browser first (signing out here at its right), then the others, last
+// seen first, each with its own sign-out; those beyond the first few, folded (a private window's sign-in
+// stays until it's unused for DLUI_SESSION_DAYS).
 const SESSIONS_SHOWN = 4;
 let allSessions = false; // the folded ones shown too
 
@@ -395,10 +397,11 @@ function renderSessions(sessions) {
       <div class="flex-grow-1 min-w-0">
         <div class="fw-medium text-truncate" title="${esc(s.user_agent)}">${esc(device(s.user_agent))}${s.current
           ? ' <span class="badge rounded-pill text-bg-success">This device</span>' : ""}</div>
-        <div class="small text-body-secondary">signed in ${esc(clock(s.created_at))} · last seen ${esc(clock(s.last_seen_at))}</div>
+        ${s.created_at ? `<div class="small text-body-secondary">signed in ${esc(clock(s.created_at))} · last seen ${esc(clock(s.last_seen_at))}</div>` : ""}
       </div>
-      ${s.current ? "" : `<button type="button" class="btn btn-sm btn-outline-danger" data-end title="Sign out"
-        aria-label="Sign out ${esc(device(s.user_agent))}"><i class="bi bi-box-arrow-right"></i></button>`}
+      ${s.current ? `<button type="button" class="btn btn-sm btn-outline-secondary text-nowrap" data-logout><i
+        class="bi bi-box-arrow-right"></i> Sign out</button>` : `<button type="button" class="btn btn-sm btn-outline-danger" data-end
+        title="Sign out" aria-label="Sign out ${esc(device(s.user_agent))}"><i class="bi bi-box-arrow-right"></i></button>`}
     </div>`).join("") + more;
   $("#sessions-end").classList.toggle("d-none", !sessions.some((s) => !s.current));
   refocus();
@@ -412,10 +415,13 @@ async function loadSessions() {
     renderSessions(await api("/auth/sessions"));
   } catch (e) {
     toast(e.message);
+    // (signing out here, still: this browser alone)
+    if (!$("#session-list [data-logout]")) renderSessions([{ id: "", current: true, user_agent: navigator.userAgent }]);
   }
 }
 
 $("#session-list").addEventListener("click", async (ev) => {
+  if (ev.target.closest("[data-logout]")) return document.dispatchEvent(new CustomEvent("dlui:logout")); // (main.js)
   if (ev.target.closest("[data-more]")) {
     allSessions = true;
     return loadSessions();

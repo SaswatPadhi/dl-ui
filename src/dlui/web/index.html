@@ -329,7 +329,19 @@
       <div class="modal-content">
         <div class="modal-header py-2">
           <h2 class="modal-title h6" id="settings-title"><i class="bi bi-gear"></i> Settings</h2>
-          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+          <!-- The theme: as the system's, light or dark (main.js) -->
+          <div id="theme-picker" class="btn-group btn-group-sm ms-auto" role="radiogroup" aria-label="Theme">
+            <input type="radio" class="btn-check" name="theme" id="theme-auto" value="auto">
+            <label class="btn btn-outline-secondary" for="theme-auto" title="Auto theme (as the system's)"><i class="bi bi-circle-half"
+              aria-hidden="true"></i><span class="visually-hidden">Auto</span></label>
+            <input type="radio" class="btn-check" name="theme" id="theme-light" value="light">
+            <label class="btn btn-outline-secondary" for="theme-light" title="Light theme"><i class="bi bi-sun"
+              aria-hidden="true"></i><span class="visually-hidden">Light</span></label>
+            <input type="radio" class="btn-check" name="theme" id="theme-dark" value="dark">
+            <label class="btn btn-outline-secondary" for="theme-dark" title="Dark theme"><i class="bi bi-moon-stars"
+              aria-hidden="true"></i><span class="visually-hidden">Dark</span></label>
+          </div>
+          <button type="button" class="btn-close ms-3" data-bs-dismiss="modal" aria-label="Close"></button>
         </div>
         <div class="modal-body vstack gap-3">
           <!-- How fast each download goes (a slider, or any speed typed) and how many run at once -->
@@ -459,18 +471,6 @@
               <button class="btn btn-sm btn-primary text-nowrap" type="submit">Create token</button>
             </form>
             <div id="token-created" class="alert alert-success small mt-2 mb-0 d-none" role="status"></div>
-          </section>
-
-          <section class="d-flex flex-wrap align-items-center gap-2">
-            <div id="theme-picker" class="btn-group btn-group-sm" role="radiogroup" aria-label="Theme">
-              <input type="radio" class="btn-check" name="theme" id="theme-auto" value="auto">
-              <label class="btn btn-outline-secondary" for="theme-auto"><i class="bi bi-circle-half"></i> Auto</label>
-              <input type="radio" class="btn-check" name="theme" id="theme-light" value="light">
-              <label class="btn btn-outline-secondary" for="theme-light"><i class="bi bi-sun"></i> Light</label>
-              <input type="radio" class="btn-check" name="theme" id="theme-dark" value="dark">
-              <label class="btn btn-outline-secondary" for="theme-dark"><i class="bi bi-moon-stars"></i> Dark</label>
-            </div>
-            <button id="logout-btn" class="btn btn-sm btn-outline-secondary ms-auto d-none" type="button"><i class="bi bi-box-arrow-right"></i> Sign out</button>
           </section>
 
           <section class="small text-body-secondary">

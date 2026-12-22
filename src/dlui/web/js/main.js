@@ -112,7 +112,6 @@ function showApp() {
   setConnected(true); // (until the stream says otherwise)
   $("#login-view").classList.add("d-none");
   $("#app-view").classList.remove("d-none");
-  $("#logout-btn").classList.toggle("d-none", !state.auth.enabled);
   emit("auth");
   connect();
 }
@@ -160,7 +159,8 @@ $("#login-form").addEventListener("submit", async (ev) => {
   }
 });
 
-$("#logout-btn").addEventListener("click", async () => {
+// Signing out, from Settings (this device's sign-in: settings.js)
+document.addEventListener("dlui:logout", async () => {
   try {
     await api("/auth/logout", { method: "POST" });
   } finally {
