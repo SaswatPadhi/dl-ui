@@ -6,8 +6,6 @@
 // the player, viewer.js) has one too when it's tapped open: back closes it (a question's answer: no),
 // and nothing else.
 
-import { $ } from "./util.js";
-
 const dialogs = new Map(); // those open (true) or opening (false)
 const handlers = new Map(); // modal -> () => boolean (true: handled back without closing)
 const trails = new Map(); // modal -> extra history entries pushed for steps inside it

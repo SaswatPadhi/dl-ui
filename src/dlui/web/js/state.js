@@ -28,7 +28,7 @@ export function emit(topic, detail) {
   for (const fn of listeners.get(topic) || []) fn(detail);
 }
 
-export const toolName = (id) => state.tools.find((t) => t.id === id)?.name || id;
+const toolName = (id) => state.tools.find((t) => t.id === id)?.name || id;
 
 export const profile = (id) =>
   state.proxies.profiles.find((p) => p.id === id) || { id, name: id, color: "gray", icon: "question-circle" };
@@ -57,14 +57,13 @@ export function atOnce(value, header, any = false, { icon = "arrow-down-circle",
     </ul>`;
 }
 
-/** A job's title, or its link until the title is known. */
 /** A job as logs name it: its title, else its link (without the scheme and www.). Elsewhere, a job
  * without a title yet says so (UNTITLED): links are shown only in logs. */
 export const jobTitle = (job) => job.title || job.url.replace(/^https?:\/\/(www\.)?/, "");
 export const UNTITLED = "No title yet";
 
-export const toolBadge = (id, text = toolName(id)) =>
-  `<span class="badge rounded-pill tool tool-${esc(id)}">${esc(text)}</span>`;
+export const toolBadge = (id) =>
+  `<span class="badge rounded-pill tool tool-${esc(id)}">${esc(toolName(id))}</span>`;
 
 export const ACTIVE = new Set(["queued", "running"]);
 

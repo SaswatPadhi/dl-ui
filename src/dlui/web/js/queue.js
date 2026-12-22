@@ -364,7 +364,7 @@ function render(job) {
     data-action="${action}" data-id="${esc(job.id)}" title="${title}" aria-label="${title}"><i class="bi ${icon}"></i></button>`;
   const eye = job.hidden ? small("hide", "bi-eye-slash", "Hidden: show it in the queue again", "job-eye")
     : small("hide", "bi-eye", "Hide from the queue", "job-eye");
-  const when = esc(addedAt(job.added_at || job.created_at));
+  const when = esc(addedAt(job.added_at));
   put(el.querySelector(".top"), `${eye}${via}${small("log", "bi-journal-text", "Log", "job-log")}${toolBadge(job.tool)}
     <span class="added" title="Added ${when}"><span class="visually-hidden">Added </span>${when}</span>`);
   const own = parseSpeed(job.options?.rate_limit); // its own speed limit

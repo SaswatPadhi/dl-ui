@@ -7,7 +7,7 @@ export function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, (c) => ESC[c]);
 }
 
-export const $ = (sel, root = document) => root.querySelector(sel);
+export const $ = (sel) => document.querySelector(sel);
 
 /**
  * JSON API call. Throws Error(message) on HTTP errors (its `status` too). A 401 also dispatches
@@ -201,10 +201,9 @@ export function clock(iso, timed = false) {
   return format(d, timed ? { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" } : { month: "short", day: "numeric" });
 }
 
-/** Names in the order people read them ("2" before "10"; ``base``: "a" and "A" alike): a collator
- * made once, as localeCompare's options made one each comparison. */
+/** Names in the order people read them ("2" before "10"): a collator made once, as localeCompare's
+ * options made one each comparison. */
 export const byName = new Intl.Collator(undefined, { numeric: true }).compare;
-export const byNameBase = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
 
 export function debounce(fn, ms) {
   let timer;

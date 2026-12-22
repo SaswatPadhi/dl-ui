@@ -35,7 +35,7 @@ let files = []; // the files to go through, as shown: {name, src (its address in
 let at = 0; // the one shown
 let asked = 0; // the file asked for last: an answer to an earlier one that comes later is old
 let closed = null; // called with the file shown last, as it closes
-let reading = null; // a text file's fetch, under way
+let reading = null; // a page's or text's fetch, under way (firstBytes)
 let changed = null; // called as a file is moved to the trash, or put back: null, where none can be
 let deleting = false;
 
@@ -212,6 +212,30 @@ function pdf(src, name) {
   stage.replaceChildren(el);
 }
 
+/** A file's first ``max`` bytes (a page's or text's), asked for in part: ``data``, and the answer and
+ * all it got; null if they're not to be shown (another file asked for, or the viewer closed), or there
+ * are none (it says why). */
+async function firstBytes(src, max, ask) {
+  const read = new AbortController();
+  reading = read;
+  let res, got;
+  try {
+    res = await fetch(src, { headers: { Range: `bytes=0-${max - 1}` }, signal: read.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    got = await res.arrayBuffer();
+  } catch (e) {
+    if (ask === asked && e.name !== "AbortError") say(e.message);
+    return null;
+  }
+  if (ask !== asked || !dialog.open) return null;
+  reading = null;
+  if (!got.byteLength) {
+    say("Empty file");
+    return null;
+  }
+  return { res, got, data: new Uint8Array(got, 0, Math.min(got.byteLength, max)) };
+}
+
 /** A page as it looks (its first 4 MiB), on white, as pages expect. Its server sends it as its text,
  * never as a page: Chrome fetches what a page's links name to prerender, whatever its policy says,
  * sandboxed or not (Chrome 158 was seen to), from the browser's own address, around every proxy. So
@@ -220,21 +244,9 @@ function pdf(src, name) {
  * frame in which nothing runs (sandboxed: its scripts off), whose policy is dl-ui's own (pictures,
  * media and styles from dl-ui alone; those it names beside it, as it's in the download folder). */
 async function page(src, name, ask) {
-  const read = new AbortController();
-  reading = read;
-  let res, got;
-  try {
-    res = await fetch(src, { headers: { Range: `bytes=0-${PAGE_MAX - 1}` }, signal: read.signal });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    got = await res.arrayBuffer();
-  } catch (e) {
-    if (ask === asked && e.name !== "AbortError") say(e.message);
-    return;
-  }
-  if (ask !== asked || !dialog.open) return;
-  reading = null;
-  if (!got.byteLength) return say("Empty file");
-  const data = new Uint8Array(got, 0, Math.min(got.byteLength, PAGE_MAX));
+  const read = await firstBytes(src, PAGE_MAX, ask);
+  if (!read) return;
+  const { res, got, data } = read;
   const doc = new DOMParser().parseFromString(markup(data, got.byteLength > data.length || res.status === 206), "text/html");
   for (const el of doc.querySelectorAll(UNSAFE)) el.remove();
   for (const el of doc.querySelectorAll("[ping]")) el.removeAttribute("ping");
@@ -312,21 +324,9 @@ function markup(data, cut) {
 /** Text, as text: its first MiB (more is too much for a phone), in UTF-8 if it reads as that, else as
  * the web reads old text (Windows-1252). */
 async function text(src, ask) {
-  const read = new AbortController();
-  reading = read;
-  let res, got;
-  try {
-    res = await fetch(src, { headers: { Range: `bytes=0-${TEXT_MAX - 1}` }, signal: read.signal });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    got = await res.arrayBuffer();
-  } catch (e) {
-    if (ask === asked && e.name !== "AbortError") say(e.message);
-    return;
-  }
-  if (ask !== asked || !dialog.open) return;
-  reading = null;
-  if (!got.byteLength) return say("Empty file");
-  const data = new Uint8Array(got, 0, Math.min(got.byteLength, TEXT_MAX)); // (all of it, if not in part)
+  const read = await firstBytes(src, TEXT_MAX, ask);
+  if (!read) return;
+  const { res, got, data } = read; // (all of it, if not in part)
   const total = (res.status === 206 && Number(res.headers.get("content-range")?.split("/")[1])) || got.byteLength;
   let words;
   try { // (a character cut short at its end isn't a mistake: it's left out)
