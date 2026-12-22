@@ -1883,7 +1883,7 @@ class JobManager:
         """A video's clip ``n``, kept with the downloads; None if there is none (no video, or no
         such clip). One the file picker asked for (``shown``) is cut in its turn; one ahead of
         time, at once (they go one at a time). Raises ClipLater if it couldn't be cut just now
-        (its site didn't answer, say)."""
+        (its site didn't answer, say), or its cut was stopped (its job's route changed, say)."""
         folder = self._previews_dir(job.id) / "previews"
         path, none = folder / f"{preview_id(item)}-{n}.mp4", folder / f"{preview_id(item)}.none"
         root = self.settings.download_dir
@@ -1898,7 +1898,7 @@ class JobManager:
         except asyncio.CancelledError:
             if (me := asyncio.current_task()) and me.cancelling():
                 raise
-            return None  # stopped: the job's route changed, say
+            raise ClipLater("stopped") from None  # (its job's route changed, say: not none)
 
     async def _cut(
         self,

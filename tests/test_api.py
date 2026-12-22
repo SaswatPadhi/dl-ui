@@ -2798,6 +2798,39 @@ def test_a_clip_whose_part_didnt_come_is_for_later(client, monkeypatch):
     assert client.get(clip).status_code == 200 and asked == ["a", "a"]  # (its link again)
 
 
+def test_a_clip_whose_cut_was_stopped_is_for_later(client, monkeypatch):
+    """A cut stopped as the file picker waits for it (from the running tasks, or its job's
+    route changed) is for later (503), not none: cut when it's asked for again."""
+    cuts = []
+
+    async def source(self, item, options, ctx, run):
+        return previews.Media(f"http://127.0.0.1:9/{item.key}.mp4", duration=30.0)
+
+    async def cut(url, start, path, root):
+        cuts.append(start)
+        if len(cuts) == 1:
+            await asyncio.sleep(30)  # (till it's stopped)
+        path.write_bytes(b"clip")
+        return True
+
+    monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
+    monkeypatch.setattr(Dummy, "preview_source", source)
+    monkeypatch.setattr(previews.Relay, "serving", _serving)
+    monkeypatch.setattr(queue, "cut", cut)
+    monkeypatch.setattr(queue, "firsts", lambda items, count=None: [])  # none ahead of time
+    client.post("/api/queue/pause")
+    job = add(client, files="a", look_up=True)
+    client.post(f"/api/jobs/{job['id']}/pause")
+    wait_listed(client, job["id"])
+    clip = f"/api/jobs/{job['id']}/items/0/preview/0"
+    thread, done = _meanwhile(lambda: client.get(clip))
+    wait_until(lambda: cuts)
+    client.post("/api/tasks/stop", json={"job": job["id"], "kind": "clips"})
+    thread.join(15)
+    assert done and done[0].status_code == 503  # (not 404: none)
+    assert client.get(clip).status_code == 200 and len(cuts) == 2
+
+
 @contextlib.asynccontextmanager
 async def _serving(self, media, ctx):
     """The relay's URL of a video: here, the video's own."""

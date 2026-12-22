@@ -98,7 +98,8 @@ class Peeks:
 
     async def clip(self, rel: str, n: int) -> Path | None:
         """Clip ``n`` of the video at ``rel`` (as a job's are: from across it, a short one's
-        alone), cut first if need be. None if there's none."""
+        alone), cut first if need be. None if there's none; TimeoutError if it couldn't be cut
+        in time (no CPU to spare, as downloads run), for now."""
         if not (found := await asyncio.to_thread(self._file, rel)) or found[2] != "video":
             return None
         real, key, _ = found
@@ -172,6 +173,9 @@ class Peeks:
                     return None
                 thumbs.makedirs(self.folder, self.root)
                 cut = await previews.cut(f"file:{real}", at[n], path, self.root)
+            except TimeoutError as exc:  # (no CPU to spare for it in time, as downloads run)
+                log.warning("no clip %d of %s for now: %s", n + 1, real.name, exc)
+                raise
             except OSError as exc:
                 log.warning("couldn't cut clip %d of %s: %s", n + 1, real.name, exc)
                 return None

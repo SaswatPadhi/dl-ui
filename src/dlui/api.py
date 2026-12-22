@@ -980,10 +980,15 @@ async def get_download_clip(
 ) -> FileResponse:
     """A short clip of a downloaded video (``path`` in the download folder), the ``n``th from
     across it, as a job's listed videos have (``GET /jobs/{id}/items/{idx}/preview/{n}``), cut
-    from the file as it's first asked for; 404 for none. Clients add ``?v=<preview>``."""
+    from the file as it's first asked for; 404 for none, 503 if it couldn't be cut in time (no
+    CPU to spare, as downloads run): asked for again. Clients add ``?v=<preview>``."""
     if n >= (count := len(previews.chosen.clip_places)):
         raise HTTPException(422, f"A video has {count} clips")
-    if not (made := await svc.peeks.clip(path, n)):
+    try:
+        made = await svc.peeks.clip(path, n)
+    except TimeoutError:
+        raise HTTPException(503, "Couldn't cut this clip just now") from None
+    if not made:
         raise HTTPException(404, "No such clip")
     return await kept(made, svc, "video/mp4")
 
