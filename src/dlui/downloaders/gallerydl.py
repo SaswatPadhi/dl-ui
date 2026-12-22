@@ -17,6 +17,7 @@ from typing import Any
 
 from dlui import safefs
 from dlui.downloaders.base import (
+    RATE_LIMIT,
     Details,
     Downloader,
     Folders,
@@ -113,15 +114,7 @@ class GalleryDl(Downloader):
             per_link=True,
             secret=True,
         ),
-        OptionSpec(
-            "rate_limit",
-            "Max speed",
-            "text",
-            "",
-            advanced=True,
-            placeholder="e.g. 5M",
-            pattern=r"\d+(\.\d+)?[KMGkmg]?",
-        ),
+        RATE_LIMIT,
     )
     # Which of its files: those chosen in its file picker (all, videos too, unless chosen
     # otherwise); a file already on disk isn't downloaded again (gallery-dl's own way).

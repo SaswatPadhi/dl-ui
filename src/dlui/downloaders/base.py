@@ -628,6 +628,15 @@ class Downloader:
 # --- helpers shared by plugins -------------------------------------------
 
 
+def shared_names(paths: list[str]) -> dict[str, str]:
+    """Files' names, from the folder they all share: "photos/1.jpg" of "Trip/photos/1.jpg",
+    "1.jpg" of all of them in "Trip/photos" (megatools' and open-dir's records' paths)."""
+    folders = [os.path.dirname(path) for path in paths]
+    common = os.path.commonpath(folders) if folders and all(folders) else ""
+    start = len(common) + 1 if common else 0
+    return {path: path[start:] or path for path in paths}
+
+
 def size_in(path: str | Path, folder: Path) -> int | None:
     """The size of the regular file at ``path`` (a tool's word for where it saved one), if it's in
     ``folder`` (the downloads) as it's written and as it's found (through links that stay in it
@@ -673,6 +682,18 @@ def find_binary(name: str) -> str:
     if os.path.isfile(local) and os.access(local, os.X_OK):
         return local
     return shutil.which(name) or name
+
+
+# Every tool's speed limit of its own, as the tools take it (validate checks it: parse_rate)
+RATE_LIMIT = OptionSpec(
+    "rate_limit",
+    "Max speed",
+    "text",
+    "",
+    advanced=True,
+    placeholder="e.g. 5M",
+    pattern=r"\d+(\.\d+)?[KMGkmg]?",
+)
 
 
 def limit_rate(rate: str) -> list[str]:

@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 from dlui import safefs
 from dlui.downloaders.base import (
+    RATE_LIMIT,
     Downloader,
     Item,
     JobState,
@@ -181,6 +182,17 @@ def _answer(out: str) -> tuple[dict[str, Any], str] | None:
     return (info, said[1]) if isinstance(info, dict) else None
 
 
+def _asked_as(options: dict[str, Any], ctx: RunContext) -> list[str]:
+    """How the job's requests go, as its download's and its server's questions alike: their
+    Referer, user agent and cookies, and its proxy (after any config file)."""
+    argv = ["--referer", options["referer"]] if options.get("referer") else []
+    if ctx.user_agent:
+        argv += ["--user-agent", ctx.user_agent]
+    if ctx.cookies:
+        argv += ["--cookie", str(ctx.cookies)]
+    return argv + curl_proxy_args(ctx.proxy and ctx.proxy.url)
+
+
 def _status(answer: tuple[dict[str, Any], str] | None) -> int:
     """The HTTP status of an ``_answer`` (its last response's); 0 if there was none."""
     try:
@@ -228,15 +240,7 @@ class Curl(Downloader):
             max_length=255,
             per_link=True,
         ),
-        OptionSpec(
-            "rate_limit",
-            "Max speed",
-            "text",
-            "",
-            advanced=True,
-            placeholder="e.g. 5M",
-            pattern=r"\d+(\.\d+)?[KMGkmg]?",
-        ),
+        RATE_LIMIT,
         OptionSpec(
             "referer",
             "Referer",
@@ -311,14 +315,7 @@ class Curl(Downloader):
         argv += ["--proto", "=http,https", "--proto-redir", "=http,https", "-o", "/dev/null"]
         argv += ["--range", "0-0", "--max-filesize", "1"] if get else ["--head"]
         argv += ["--write-out", f"{_RESULT}%{{json}}\n{_RESULT}%header{{content-disposition}}\n"]
-        if options.get("referer"):
-            argv += ["--referer", options["referer"]]
-        if ctx.user_agent:
-            argv += ["--user-agent", ctx.user_agent]
-        if ctx.cookies:
-            argv += ["--cookie", str(ctx.cookies)]
-        argv += curl_proxy_args(ctx.proxy and ctx.proxy.url)  # after any config file
-        return [*argv, "--", url]
+        return [*argv, *_asked_as(options, ctx), "--", url]
 
     def parse_version(self, first_line: str) -> str:
         parts = first_line.split()  # "curl 8.14.1 (x86_64-pc-linux-gnu) libcurl/..."
@@ -377,15 +374,7 @@ class Curl(Downloader):
                 safefs.rename(Path(left), aside, ctx.download_dir, safefs.LINKS)
             argv += ["-O", "-J", "--no-clobber", "--remove-on-error"]
         argv += limit_rate(options["rate_limit"])
-        if options.get("referer"):
-            argv += ["--referer", options["referer"]]
-        if ctx.user_agent:
-            argv += ["--user-agent", ctx.user_agent]
-        if ctx.cookies:
-            argv += ["--cookie", str(ctx.cookies)]
-        argv += curl_proxy_args(ctx.proxy and ctx.proxy.url)  # after any config file
-        argv += ["--", url]
-        return argv
+        return [*argv, *_asked_as(options, ctx), "--", url]
 
     @staticmethod
     def _writing(state: JobState, ctx: RunContext) -> str | None:

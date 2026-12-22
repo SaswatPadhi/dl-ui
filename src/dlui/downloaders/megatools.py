@@ -20,6 +20,7 @@ from typing import Any
 
 from dlui import mega, safefs
 from dlui.downloaders.base import (
+    RATE_LIMIT,
     Downloader,
     Folders,
     Item,
@@ -27,6 +28,7 @@ from dlui.downloaders.base import (
     Media,
     RunContext,
     find_binary,
+    shared_names,
     size_in,
 )
 from dlui.downloaders.megatools_run import (
@@ -39,7 +41,6 @@ from dlui.downloaders.megatools_run import (
     size_of,
 )
 from dlui.errors import UserError
-from dlui.options import OptionSpec
 from dlui.rates import kept_rate
 from dlui.sandbox import Secret
 
@@ -126,17 +127,7 @@ class Megatools(Downloader):
         r"\b(?:ENOENT|EBLOCKED|EKEY|EACCESS|EARGS|EEXPIRED)\b|invalid Mega download link"
         r"|wrong key in the link|Node not found|: Invalid key$"
     )
-    options = (
-        OptionSpec(
-            "rate_limit",
-            "Max speed",
-            "text",
-            "",
-            advanced=True,
-            placeholder="e.g. 5M",
-            pattern=r"\d+(\.\d+)?[KMGkmg]?",
-        ),
-    )
+    options = (RATE_LIMIT,)
 
     def score(self, url: str) -> int:
         # Every MEGA link, of those it can't take too (which it says, as they're added): yt-dlp,
@@ -262,7 +253,7 @@ class Megatools(Downloader):
         there = {key: path for key, path in record.items() if folders.is_file(str(folder / path))}
         if not there:
             return None
-        names = _names(list(there.values()))
+        names = shared_names(list(there.values()))
         items = []
         for key, path in there.items():
             if (size := _size_on_disk(path, folder)) is not None:
@@ -583,7 +574,7 @@ def _key(item: Item) -> bytes | None:
 def _items(files: list[dict[str, Any]], folder: Path) -> list[Item]:
     """The listed files (those already in the downloads folder, as such), named from the
     folder they all share."""
-    names = _names([info["path"] for info in files])
+    names = shared_names([info["path"] for info in files])
     there = Folders((str(folder / info["path"]) for info in files if info.get("local")), folder)
     items = []
     for info in files:
@@ -600,15 +591,6 @@ def _size_on_disk(path: str, folder: Path) -> int | None:
     """The size of the file at ``path`` in ``folder``; None if it isn't there (deleted meanwhile,
     say), or isn't in it (a record's word for where it is, a tool's)."""
     return size_in(path, folder)
-
-
-def _names(paths: list[str]) -> dict[str, str]:
-    """The files' names, from the folder they all share: "photos/1.jpg" of "Trip/photos/1.jpg",
-    "1.jpg" of all of them in "Trip/photos"."""
-    folders = [os.path.dirname(path) for path in paths]
-    common = os.path.commonpath(folders) if folders and all(folders) else ""
-    start = len(common) + 1 if common else 0
-    return {path: path[start:] or path for path in paths}
 
 
 def _record(ctx: RunContext) -> dict[str, str]:

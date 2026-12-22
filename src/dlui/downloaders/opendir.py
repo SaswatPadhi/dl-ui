@@ -21,6 +21,7 @@ from urllib.parse import parse_qsl, quote, unquote, urlsplit
 from dlui import safefs
 from dlui.downloaders.base import (
     BROWSER_AGENT,
+    RATE_LIMIT,
     Details,
     Downloader,
     Folders,
@@ -35,6 +36,7 @@ from dlui.downloaders.base import (
     find_binary,
     host_folder,
     limit_rate,
+    shared_names,
     size_in,
 )
 from dlui.downloaders.curl import _METER, _RETRYING, _seconds, _size, user_config
@@ -86,15 +88,7 @@ class OpenDirectory(Downloader):
     # Not a listing, or not there: no retry changes that. (A 403 may: a server's rate limit.)
     permanent_errors = re.compile(r"Not an open directory|Not a bucket's listing")
     options = (
-        OptionSpec(
-            "rate_limit",
-            "Max speed",
-            "text",
-            "",
-            advanced=True,
-            placeholder="e.g. 5M",
-            pattern=r"\d+(\.\d+)?[KMGkmg]?",
-        ),
+        RATE_LIMIT,
         OptionSpec(
             "depth",
             "Depth",
@@ -392,7 +386,7 @@ class OpenDirectory(Downloader):
         there = {k: p for k, p in record.items() if folders.is_file(str(ctx.download_dir / p))}
         if not there:
             return None
-        names = _names(list(there.values()))
+        names = shared_names(list(there.values()))
         items = []
         for key, path in there.items():
             if (size := size_in(path, ctx.download_dir)) is not None:
@@ -595,14 +589,6 @@ def _record(ctx: RunContext) -> dict[str, str]:
         ):
             found[str(entry.get("key"))] = entry["path"]
     return found
-
-
-def _names(paths: list[str]) -> dict[str, str]:
-    """The files' names, from the folder they all share (as megatools' are)."""
-    folders = [os.path.dirname(path) for path in paths]
-    common = os.path.commonpath(folders) if folders and all(folders) else ""
-    start = len(common) + 1 if common else 0
-    return {path: path[start:] or path for path in paths}
 
 
 def _name_of(key: str, ctx: RunContext) -> str:

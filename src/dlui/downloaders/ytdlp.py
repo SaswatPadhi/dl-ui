@@ -17,6 +17,7 @@ from urllib.parse import unquote, urlparse
 
 from dlui import safefs
 from dlui.downloaders.base import (
+    RATE_LIMIT,
     Details,
     Downloader,
     Folders,
@@ -215,15 +216,7 @@ class YtDlp(Downloader):
             )
             for category, label, what in _CUTS
         ),
-        OptionSpec(
-            "rate_limit",
-            "Max speed",
-            "text",
-            "",
-            advanced=True,
-            placeholder="e.g. 5M",
-            pattern=r"\d+(\.\d+)?[KMGkmg]?",
-        ),
+        RATE_LIMIT,
     )
     # A playlist's link gets the playlist, a video's the video (one inside a playlist too); a
     # video already on disk isn't downloaded again (the tools' own way), however it was before.
