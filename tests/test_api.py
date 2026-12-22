@@ -3413,6 +3413,67 @@ def test_flat_options_for_explicit_tool(client):
     assert res.json()[0]["options"]["steps"] == "2"
 
 
+def test_a_links_own_tool_and_options(client):
+    """Each link with its own tool and options (the add form's, from its sheet): over the
+    request's, option by option; the rest as the request has them, in one request, in order."""
+    client.post("/api/queue/pause")
+    a, b, c = "https://a.b/1", "https://a.b/2", "https://a.b/3"
+    body = {"urls": [a, b, c], "tool": "dummy", "options": {"dummy": {"steps": "2"}}}
+    own = {
+        a: {"options": {"dummy": {"delay": "0.5"}}},  # its tool as the request's
+        f"  {c}  ": {"tool": "curl", "options": {"curl": {"filename": "c.bin"}}},  # (cleaned)
+    }
+    jobs = client.post("/api/jobs", json={**body, "own": own}).json()
+    assert [j["url"] for j in jobs] == [a, b, c]
+    assert [(j["tool"], j["requested_tool"]) for j in jobs] == [
+        ("dummy", "dummy"),
+        ("dummy", "dummy"),
+        ("curl", "curl"),
+    ]
+    assert [(j["options"]["steps"], j["options"]["delay"]) for j in jobs[:2]] == [
+        ("2", "0.5"),
+        ("2", "0.01"),
+    ]
+    assert jobs[2]["options"]["filename"] == "c.bin"
+    # Flat, for its own tool; Auto's pick for one, the request's tool given; one not added: none.
+    d, e = "https://a.b/4", "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    own = {
+        d: {"tool": "dummy", "options": {"steps": "7"}},
+        e: {"tool": "auto"},
+        "https://a.b/none": {"tool": "curl"},
+    }
+    jobs = client.post("/api/jobs", json={"urls": [d, e], "tool": "curl", "own": own}).json()
+    assert [(j["tool"], j["requested_tool"]) for j in jobs] == [
+        ("dummy", "dummy"),
+        ("ytdlp", "auto"),
+    ]
+    assert jobs[0]["options"]["steps"] == "7"
+
+    def refused(own: dict) -> str:
+        res = client.post("/api/jobs", json={"urls": ["https://a.b/5"], "own": own})
+        assert res.status_code == 422
+        return res.text
+
+    assert "Unknown tool 'nope'" in refused({"https://a.b/5": {"tool": "nope"}})
+    assert "Not an http(s) URL" in refused({"not a link": {"tool": "curl"}})
+    assert "options.dummy must be an object" in refused(
+        {"https://a.b/5": {"tool": "dummy", "options": {"dummy": 1}}}
+    )
+    # A file name: each link its own, but not one for several.
+    named = {"tool": "curl", "options": {"filename": "x.bin"}}
+    res = client.post(
+        "/api/jobs",
+        json={
+            "urls": ["https://a.b/6", "https://a.b/7"],
+            "own": dict.fromkeys(("https://a.b/6", "https://a.b/7"), named),
+        },
+    )
+    assert res.status_code == 422 and "single link" in res.text
+    own = {"https://a.b/6": named, "https://a.b/7": {**named, "options": {"filename": "y.bin"}}}
+    res = client.post("/api/jobs", json={"urls": list(own), "own": own})
+    assert [j["options"]["filename"] for j in res.json()] == ["x.bin", "y.bin"]
+
+
 def test_browsers_and_round_robin(client):
     agents = {a["id"]: a["name"] for a in client.get("/api/state").json()["agents"]}
     assert agents["samsung-android"] == "Samsung Browser (Android)" and len(agents) == 9

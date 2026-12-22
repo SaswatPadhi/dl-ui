@@ -113,6 +113,15 @@ Svc = Annotated[Services, Depends(services)]
 # --- request models ------------------------------------------------------------
 
 
+class LinkOwn(BaseModel):
+    """A link's own tool and options, over the request's (the add form's, from its sheet)."""
+
+    tool: str | None = None  # None: the request's
+    # Keyed by tool id, each over the request's, option by option; with a tool given, its own
+    # alone are accepted too.
+    options: dict[str, Any] = Field(default_factory=dict)
+
+
 class JobCreate(BaseModel):
     urls: list[str] = Field(default_factory=list, max_length=MAX_URLS)
     url: str | None = None  # convenience for scripts and shortcuts
@@ -130,6 +139,7 @@ class JobCreate(BaseModel):
     paused: bool = False  # add without starting; the job's files are listed to choose from
     # Its files listed again every so many hours, for new ones; 0: never
     refresh_hours: float = Field(default=0, ge=0, le=MAX_REFRESH_HOURS)
+    own: dict[str, LinkOwn] = Field(default_factory=dict, max_length=MAX_URLS)  # by link
 
 
 class JobUpdate(BaseModel):
@@ -501,11 +511,30 @@ async def list_jobs(svc: Svc) -> list[dict[str, Any]]:
 @router.post("/jobs", status_code=201)
 async def create_jobs(body: JobCreate, svc: Svc) -> list[dict[str, Any]]:
     urls = clean_urls([*body.urls, body.url or ""])
-    if body.tool != AUTO and body.tool not in svc.registry:
-        raise HTTPException(422, f"Unknown tool {body.tool!r}")
-    options = body.options
-    if body.tool != AUTO and options and not set(options) & {d.id for d in svc.registry.all()}:
-        options = {body.tool: options}  # flat options for an explicit tool
+    tools = {d.id for d in svc.registry.all()}
+
+    def tool_of(tool: str) -> str:
+        if tool != AUTO and tool not in svc.registry:
+            raise HTTPException(422, f"Unknown tool {tool!r}")
+        return tool
+
+    def keyed(tool: str, options: dict[str, Any]) -> dict[str, Any]:
+        """Options by tool id: flat ones, for an explicit tool, its own."""
+        if tool != AUTO and options and not set(options) & tools:
+            return {tool: options}  # flat options for an explicit tool
+        return options
+
+    def over(theirs: Any, mine: Any) -> Any:
+        """A tool's options of a link's own, over the request's, option by option."""
+        return {**theirs, **mine} if isinstance(theirs, dict) and isinstance(mine, dict) else mine
+
+    options = keyed(tool_of(body.tool), body.options)
+    own: dict[str, tuple[str, dict[str, Any]]] = {}  # by link: its tool, its options by tool id
+    for given, link in body.own.items():
+        tool = tool_of(link.tool or body.tool)
+        mine = keyed(tool, link.options)
+        mine = options | {t: over(options.get(t, {}), opts) for t, opts in mine.items()}
+        own |= dict.fromkeys(clean_urls([given]), (tool, mine))  # (as urls are cleaned)
     if body.proxy in ROUND_ROBIN:
         turns = [p.id for p in await svc.store.list_proxies()]
         if body.proxy == "round-robin":
@@ -520,26 +549,30 @@ async def create_jobs(body: JobCreate, svc: Svc) -> list[dict[str, Any]]:
         raise HTTPException(422, f"Unknown browser {body.agent!r}")
     agents = [random.choice(list(AGENTS)) if body.agent == RANDOM else body.agent for _ in urls]
 
-    def pick(url: str) -> tuple[str, Downloader, dict[str, Any] | None]:
-        """A link's tool, and where Auto picked it on a hunch, the one it would pick next."""
-        if body.tool != AUTO:
-            return url, svc.registry.get(body.tool), None
+    def pick(url: str) -> tuple[str, str, Downloader, dict[str, Any], dict[str, Any] | None]:
+        """A link's tool as asked for, its tool, and its options by tool id; and where Auto
+        picked it on a hunch, the one it would pick next."""
+        asked, given = own.get(url, (body.tool, options))
+        if asked != AUTO:
+            return url, asked, svc.registry.get(asked), given, None
         tool = svc.registry.resolve(url)
-        return url, tool, svc.registry.fallback(url, tool, options)
+        return url, asked, tool, given, svc.registry.fallback(url, tool, given)
 
     picked = await asyncio.to_thread(lambda: [pick(url) for url in urls])
-    for url, downloader, _ in picked:
+    for url, _, downloader, _, _ in picked:
         if why := downloader.refuses(url):
             raise HTTPException(422, f"{url}: {why}")
     jobs = []
-    for (url, downloader, fallback), proxy_id, agent in zip(picked, proxy_ids, agents, strict=True):
-        raw = options.get(downloader.id)
+    for (url, asked, downloader, given, fallback), proxy_id, agent in zip(
+        picked, proxy_ids, agents, strict=True
+    ):
+        raw = given.get(downloader.id)
         if raw is not None and not isinstance(raw, dict):
             raise HTTPException(422, f"options.{downloader.id} must be an object")
         jobs.append(
             svc.manager.make_job(
                 url,
-                body.tool,
+                asked,
                 downloader,
                 raw,
                 proxy_id,
@@ -550,7 +583,8 @@ async def create_jobs(body: JobCreate, svc: Svc) -> list[dict[str, Any]]:
                 fallback,
             )
         )
-    if sum(1 for j in jobs if j.options.get("filename")) > 1:
+    names = [name for j in jobs if (name := j.options.get("filename"))]
+    if len(set(names)) < len(names):  # (one for several links: each its own, or none)
         raise HTTPException(422, "A file name can only be used with a single link")
     return [svc.manager.job_api(j) for j in await svc.manager.add_jobs(jobs)]
 

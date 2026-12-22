@@ -59,6 +59,7 @@ curl -H "Authorization: Bearer $DLUI_TOKEN" -H 'Content-Type: application/json' 
 | `agent` | the tool's own | a browser to present as (`GET /api/state` lists them), or `random` |
 | `paused` | `false` | add them paused: their files are listed, to choose from, and they start once resumed |
 | `refresh_hours` | `0` | look for new files: their files are listed again so many hours apart (as `PATCH /api/jobs/{id}` sets), a year (8760) at most; `0`: never |
+| `own` | | a link's own `tool` and `options`, by link, over the request's (as the add form's sheet for a link sets them): `{"https://…": {"tool": "gallerydl", "options": {"gallerydl": {"range": "1-5"}}}}`; its options over the request's, option by option, flat for its own tool too; without a `tool`, the request's. A file name (curl's `filename`) goes with one link: each its own, never one for several |
 
 Each tool's options, as `GET /api/tools` lists them:
 
