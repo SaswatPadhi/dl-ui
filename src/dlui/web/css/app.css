@@ -26,12 +26,20 @@
 
 .urls { resize: vertical; font-size: .75rem; } /* as tall as the tool column (flex); scrolls */
 #detected:empty, #tool-counts:empty { display: none; }
-/* Which tools take the links: each its chip and how many ("yt-dlp ×2"), on a line, in small type */
+/* Which tools take the links: each its chip and how many ("yt-dlp ×&thinsp;2"), on a line, in small type */
 .tool-counts { display: flex; flex-wrap: wrap; gap: .25rem .75rem; font-size: .8rem; color: var(--bs-secondary-color); }
 /* A tool's chip and its count: the count's digits (from their baseline to cap height, where the
    browser can trim its text to them) beside the chip's middle */
 .tool-count { display: inline-flex; align-items: center; gap: .3em; white-space: nowrap; }
 .tool-count .count { text-box: trim-both cap alphabetic; }
+/* Its "×", drawn (as big and bold as Inter's), centered on the digits: half their cap height up. A
+   font's own sits where it will, above or below them (Inter lifts it beside a figure, others leave it
+   lower, on their math axis). A box masked rather than an inline SVG, which Chrome puts on a whole
+   pixel. In forced colors (Windows' high contrast), the text's color, not the page's (Canvas). */
+.tool-count .times { display: inline-block; width: .6em; height: .6em; vertical-align: calc(.5cap - .3em);
+  background: currentColor; forced-color-adjust: none;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1.5 1.5l7 7m0-7-7 7' stroke='%23000' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat; }
+@media (forced-colors: active) { .tool-count .times { background: CanvasText; } }
 /* "on" a proxy "with" a browser: one line, on a phone too, in 12px type (as the links box's), the
    lists' arrows nearer their ends; the proxy's a little wider, as its chip's padding takes some of it */
 .route { display: grid; grid-template-columns: auto minmax(0, 1.15fr) auto minmax(0, 1fr); align-items: center;
