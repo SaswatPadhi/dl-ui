@@ -164,6 +164,20 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
             )
             self._send_bytes(page.encode(), "text/html", head)
             return
+        if parts.path == "/streamed.html":  # a video streamed in parts alone (HLS), as some
+            # sites' are for now; with ?sound=1, its sound alone
+            page = (
+                '<title>Sound</title><audio src="/files/sound.mp3"></audio>'
+                if "sound" in query
+                else '<title>Streamed</title><video src="/streamed.m3u8"></video>'
+            )
+            self._send_bytes(page.encode(), "text/html", head)
+            return
+        if parts.path == "/streamed.m3u8":  # its parts' playlist (one part)
+            playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\n/videos/part.ts\n"
+            playlist += "#EXT-X-ENDLIST\n"
+            self._send_bytes(playlist.encode(), "application/vnd.apple.mpegurl", head)
+            return
         if parts.path == "/gallery.html":  # two pictures with the same file name
             gone = "?status=404" if "gone" in query else ""  # the second one removed
             page = f'<img src="/pics/red/pic.png"> <img src="/pics/blue/pic.png{gone}">'

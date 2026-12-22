@@ -15,6 +15,11 @@ class UserError(Exception):
         self.headers = headers
 
 
+class NoSourceNow(UserError):
+    """A video that its tool finds no source of one file for just now (one streamed in parts,
+    or its site's answer for now): not "no video", but none of its clips for a while."""
+
+
 class OverQuota(OSError):
     """MEGA's transfer quota is used up (where its requests come from: their proxy profile's):
     nothing of a file comes for ``wait`` seconds, as MEGA says (None: it didn't say)."""

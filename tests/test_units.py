@@ -62,7 +62,7 @@ from dlui.downloaders.megatools_run import (
     size_of,
 )
 from dlui.downloaders.registry import EXCEPTIONS, Preference, domain
-from dlui.errors import OverQuota
+from dlui.errors import NoSourceNow, OverQuota, UserError
 from dlui.ffmpeg import around
 from dlui.options import OptionError, OptionSpec, validate_options
 from dlui.previews import rest as REST  # (the tests' own does nothing: conftest)
@@ -1616,13 +1616,26 @@ async def test_where_videos_are_for_previews(tmp_path):
     found = await GDL.preview_source(video, GDL.validate({}), c, runner({})[0])
     assert found == Media("https://x/1.mp4")
     # yt-dlp: the smallest format of the video, as one file over HTTP, from extracting it
-    run, calls = runner({c.url: 'https://v/a.mp4\t212.0\t{"User-Agent": "UA"}'})
+    run, calls = runner({c.url: 'https://v/a.mp4\t212.0\thttps\tavc1\t{"User-Agent": "UA"}'})
     found = await YT.preview_source(Item("a", "A"), YT.validate({}), c, run)
     assert found == Media("https://v/a.mp4", {"User-Agent": "UA"}, 212)
     assert flag(calls[0], "-f").startswith("wv*[height>=480][protocol^=http]")
+    assert flag(calls[0], "-f").endswith("/wv*/w*")  # (else: what it has)
     assert "-S" not in calls[0]  # not the job's quality
-    run, _ = runner({c.url: "NA\tNA\tNA"})  # an audio file, say
-    assert await YT.preview_source(Item("a", "A"), YT.validate({}), c, run) is None
+    run, _ = runner({c.url: "https://v/a\tNA\thttp\tNA\tnull"})  # (what it is not said)
+    assert await YT.preview_source(Item("a", "A"), YT.validate({}), c, run) == Media("https://v/a")
+    for none in ("https://v/a.mp3\t30.0\thttps\tnone\t{}", "NA\tNA\thttps\tNA\tNA"):
+        run, _ = runner({c.url: none})  # its sound alone; no link of it
+        assert await YT.preview_source(Item("a", "A"), YT.validate({}), c, run) is None
+
+    async def nothing(argv: list[str]) -> str:  # no format of a video, nor of its sound
+        raise UserError("ERROR: [x] a: Requested format is not available. Use --list-formats")
+
+    assert await YT.preview_source(Item("a", "A"), YT.validate({}), c, nothing) is None
+    for parts in ("m3u8_native", "http_dash_segments"):  # none of one file: later, not none
+        run, _ = runner({c.url: f"https://v/a.m3u8\t30.0\t{parts}\tavc1\t{{}}"})
+        with pytest.raises(NoSourceNow, match=rf"just now \(streamed in parts: {parts}\)$"):
+            await YT.preview_source(Item("a", "A"), YT.validate({}), c, run)
 
 
 async def test_looked_up_sizes_leave_downloaded_files_as_on_disk(tmp_path):

@@ -36,7 +36,7 @@ from dlui.downloaders.base import (
     size_in,
 )
 from dlui.downloaders.matchers import site_name, ytdlp_returns_playlist
-from dlui.errors import UserError
+from dlui.errors import NoSourceNow, UserError
 from dlui.options import OptionSpec
 from dlui.sandbox import Secret
 
@@ -74,10 +74,12 @@ _EXPECTED = "before_dl:[dlui-size] %(id)s %(filesize,filesize_approx)s"
 # A preview's video: the smallest of 480 lines or more (as many as clips are cut at:
 # previews.HEIGHT), else the biggest below that, else (its lines unknown) the smallest, as one
 # file over HTTP(S) (which dl-ui's relay hands FFmpeg part by part), not a playlist of parts.
+# Else the smallest video of any kind (streamed in parts: none for now), else its sound (no
+# video): what it is says whether its clips are tried again later.
 _PLAIN = "[protocol^=http][protocol!*=dash]"
-_PREVIEW = f"wv*[height>=480]{_PLAIN}/bv*[height<480]{_PLAIN}/wv*{_PLAIN}"
+_PREVIEW = f"wv*[height>=480]{_PLAIN}/bv*[height<480]{_PLAIN}/wv*{_PLAIN}/wv*/w*"
 _FIT = 720  # pixels on the longer side: a picture as big as pictures are kept (thumbs.SIZE)
-_SOURCE = "%(url)s\t%(duration)s\t%(http_headers)j"
+_SOURCE = "%(url)s\t%(duration)s\t%(protocol)s\t%(vcodec)s\t%(http_headers)j"
 
 _PP_STAGES = {
     "Merger": "merging",
@@ -550,7 +552,9 @@ class YtDlp(Downloader):
         ctx: RunContext,
         run: Callable[[list[str]], Awaitable[str]],
     ) -> Media | None:
-        """The video's smallest format, from extracting it."""
+        """The video's smallest format, from extracting it: None if it has no video (no
+        format, or its sound alone); NoSourceNow if it has none of one file (streamed in parts
+        alone, as its site has it for now), for its clips to be tried again later."""
         argv = [*self._shared(options, ctx, quality=False), "-f", _PREVIEW, "--print", _SOURCE]
         if item.data is None:  # the job's only video
             argv += ["--", ctx.url]
@@ -560,9 +564,14 @@ class YtDlp(Downloader):
             out = await run(argv)
         except UserError as exc:
             if "Requested format is not available" in str(exc):
-                return None  # no video, or none that is one file
+                return None  # no format of a video, nor of its sound
             raise
-        url, duration, headers = [*out.strip().split("\n")[-1].split("\t", 2), "", ""][:3]
+        last = out.strip().split("\n")[-1]
+        url, duration, protocol, vcodec, headers = [*last.split("\t", 4), "", "", "", ""][:5]
+        if vcodec == "none":  # its sound alone: it has no video (else wv* had it)
+            return None
+        if not (protocol.startswith("http") and "dash" not in protocol):  # (as _PLAIN)
+            raise NoSourceNow(f"no video of one file just now (streamed in parts: {protocol})")
         if not url.startswith(("http://", "https://")):
             return None
         try:

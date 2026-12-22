@@ -31,6 +31,7 @@ from dlui.app import create_app, host_allowed
 from dlui.db import MIGRATIONS
 from dlui.downloaders import JobState, Media, default_registry
 from dlui.downloaders.registry import EXCEPTIONS
+from dlui.errors import NoSourceNow
 from dlui.proxies import ProxyProfile
 from dlui.store import now
 from tests.conftest import wait_job, wait_listed
@@ -2756,6 +2757,42 @@ def test_a_clip_that_couldnt_be_cut_just_now_isnt_taken_for_none(client, monkeyp
     assert client.get(clip.format(0, 1)).status_code == 503  # its site didn't answer
     assert [client.get(clip.format(0, n)).status_code for n in range(5)] == [200] * 5
     assert [client.get(clip.format(1, n)).status_code for n in range(2)] == [200, 404]
+
+
+def test_a_video_with_no_source_of_one_file_just_now_is_asked_again(client, monkeypatch):
+    """Its tool finding no source of one file for it just now (NoSourceNow: streamed in parts,
+    or its site's answer for now), its clips are for later (503, after a while), not none (its
+    video stays one): asked again then, they're cut."""
+    found = [NoSourceNow("no video of one file just now")]
+    asked = []
+
+    async def source(self, item, options, ctx, run):
+        asked.append(item.key)
+        if isinstance(answer := found[0], Exception):
+            raise answer
+        return answer
+
+    async def cut(url, start, path, root):
+        path.write_bytes(b"clip")
+        return True
+
+    monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
+    monkeypatch.setattr(Dummy, "preview_source", source)
+    monkeypatch.setattr(previews.Relay, "serving", _serving)
+    monkeypatch.setattr(queue, "cut", cut)
+    monkeypatch.setattr(queue, "firsts", lambda items, count=None: [])  # none ahead of time
+    client.post("/api/queue/pause")
+    job = add(client, files="a", look_up=True)
+    client.post(f"/api/jobs/{job['id']}/pause")
+    wait_listed(client, job["id"])
+    clip = f"/api/jobs/{job['id']}/items/0/preview/0"
+    later = client.get(clip)
+    assert later.status_code == 503 and 590 <= int(later.headers["Retry-After"]) <= 600
+    assert client.get(clip).status_code == 503 and asked == ["a"]  # (not asked again till then)
+    assert client.get(f"/api/jobs/{job['id']}/items").json()[0]["preview"]  # (a video still)
+    found[0] = previews.Media("http://127.0.0.1:9/a.mp4", duration=30.0)
+    monkeypatch.setattr(queue, "NO_SOURCE_TTL", 0.0)
+    assert client.get(clip).status_code == 200 and asked == ["a", "a"]
 
 
 def test_a_clip_whose_part_didnt_come_is_for_later(client, monkeypatch):

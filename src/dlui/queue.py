@@ -39,7 +39,7 @@ from dlui.downloaders.base import (
 )
 from dlui.downloaders.matchers import same_key, site_label
 from dlui.downloaders.registry import Preference
-from dlui.errors import OverQuota, UserError
+from dlui.errors import NoSourceNow, OverQuota, UserError
 from dlui.events import EventBus
 from dlui.ffmpeg import folder
 from dlui.previews import (
@@ -122,6 +122,9 @@ LOOKUP_PAUSE = (30.0, 300.0)
 # Seconds a video's source is used for its clips (sites' links expire: one its server turns down
 # as if it had, Refused.stale, is found again at once)
 SOURCE_TTL = 3600.0
+# Seconds a video whose tool finds no source of one file for it just now (NoSourceNow: streamed in
+# parts, as its site has it for now) goes without clips, till it's asked again
+NO_SOURCE_TTL = 600.0
 FINISHED = (COMPLETED, FAILED, CANCELLED)
 MIN_CONFIG_FREE = 50 * 1024**2  # bytes free in /config (database, logs) to start jobs
 MAX_ACTIVE = 2  # downloads at once, unless set otherwise
@@ -783,7 +786,8 @@ class JobManager:
         # first, then others' asked for before, then those prefetched.
         self._shown: tuple[str, int] | None = None  # (job id, idx) of that file
         self._clips: dict[tuple[str, str, int], asyncio.Task] = {}  # being cut
-        self._sources: dict[tuple[str, str], tuple[float, Media | None]] = {}  # videos, as found
+        # Videos, as found (or that none of one file was, just now)
+        self._sources: dict[tuple[str, str], tuple[float, Media | NoSourceNow | None]] = {}
         self._profile_gen: dict[str, int] = {}  # bumped when a profile's proxy changes
         self._stopping = False
         # The running tasks window: a job's background work under way (or waiting its turn; but
@@ -1970,16 +1974,28 @@ class JobManager:
     async def _source(
         self, job: Job, tool: Downloader, ctx: RunContext, item: Item
     ) -> Media | None:
-        """Where a listed video is, as its tool finds it (kept a while for its other clips)."""
+        """Where a listed video is, as its tool finds it (kept a while for its other clips).
+        Raises ClipLater if it found none of one file just now (NoSourceNow), till it's asked
+        again (after NO_SOURCE_TTL)."""
         key = (job.id, preview_id(item))
-        if (found := self._sources.get(key)) and time.monotonic() - found[0] < SOURCE_TTL:
-            return found[1]
-        video = await tool.preview_source(
-            item,
-            job.options,
-            ctx,
-            lambda argv: self._capture(job.id, argv, ctx, "finding a preview", quiet=True),
-        )
+        if found := self._sources.get(key):
+            at, video = found
+            age = time.monotonic() - at
+            if isinstance(video, NoSourceNow):
+                if age < NO_SOURCE_TTL:
+                    raise ClipLater(str(video), now(NO_SOURCE_TTL - age))  # (asked again then)
+            elif age < SOURCE_TTL:
+                return video
+        try:
+            video = await tool.preview_source(
+                item,
+                job.options,
+                ctx,
+                lambda argv: self._capture(job.id, argv, ctx, "finding a preview", quiet=True),
+            )
+        except NoSourceNow as exc:  # none of one file just now: its clips, asked again later
+            self._sources[key] = time.monotonic(), exc
+            raise ClipLater(str(exc), now(NO_SOURCE_TTL)) from exc
         self._sources[key] = time.monotonic(), video
         return video
 

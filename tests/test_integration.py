@@ -1274,6 +1274,21 @@ def test_previews_of_a_feeds_videos(client, file_server, tmp_path):
     assert probe(res.content, tmp_path)["seconds"] == 2
 
 
+def test_a_video_streamed_in_parts_alone_has_its_clips_later(client, file_server):
+    """yt-dlp finding a video streamed in parts alone (HLS), as its site may have it for now:
+    its clips are for later (503, asked again after a while), not none, and it's listed with
+    them; one of its sound alone has none, for good."""
+    for page, status in (("/streamed.html", 503), ("/streamed.html?sound=1", 404)):
+        body = {"url": file_server.url(page), "tool": "ytdlp", "paused": True}
+        job = wait_listed(client, client.post("/api/jobs", json=body).json()[0]["id"])
+        items = f"/api/jobs/{job['id']}/items"
+        res = client.get(f"{items}/0/preview/0")
+        assert res.status_code == status, client.get(f"/api/jobs/{job['id']}/log").text
+        if status == 503:
+            assert 0 < int(res.headers["Retry-After"]) <= 600
+        assert bool(client.get(items).json()[0]["preview"]) == (status == 503)
+
+
 def test_a_video_whose_server_cant_send_a_part_has_no_clips(client, file_server):
     """FFmpeg can't seek in it: it has no clips, for good (not tried again and again)."""
     body = {"url": file_server.url("/feed.xml?video=1&noranges=1"), "tool": "ytdlp"}
