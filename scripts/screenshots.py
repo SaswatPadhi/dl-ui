@@ -452,7 +452,7 @@ def main() -> None:
             clip = {"x": 0, "y": 0, "width": 1280, "height": height}
             page.screenshot(path=OUT / "overview.png", clip=clip, full_page=True)
 
-            page.set_viewport_size({"width": 1280, "height": 1400})
+            page.set_viewport_size({"width": 1280, "height": 1600})  # (all of Settings)
             page.click("[data-bs-target='#settings-modal']")
             page.wait_for_selector("#settings-modal.show")
             page.click("[data-id='home-ssh'] [data-act='test']")
@@ -464,6 +464,7 @@ def main() -> None:
 
             page.click("#settings-modal .btn-close")
             page.wait_for_selector("#settings-modal", state="hidden")
+            page.set_viewport_size({"width": 1280, "height": 1400})
             page.click(f".job[data-id='{ALBUM.id}'] .job-open")
             page.wait_for_selector("#files-list input")
             page.click("#files-modal [data-view='grid']")
