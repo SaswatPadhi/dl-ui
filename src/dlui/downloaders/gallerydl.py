@@ -175,6 +175,9 @@ class GalleryDl(Downloader):
         argv += ["--no-colors", "-d", str(ctx.download_dir)]
         # gallery-dl's defaults, which the keys and the listing rely on
         argv += ["-o", "metadata-path=_path", "-o", "metadata-url=_url"]
+        # A folder's subfolders too, always (Gofile's, Koofr's, Pixeldrain's, Cyberfile's: their
+        # default, top-level here, which no config file nor plugin turns off)
+        argv += ["-o", "recursive=true"]
         if ctx.cookies:
             argv += ["--cookies", str(ctx.cookies)]
         if ctx.user_agent:

@@ -442,6 +442,7 @@ def test_gallerydl_command(tmp_path):
     assert flag(argv, "-d") == str(tmp_path / "dl")
     assert "--range" not in argv and "--download-archive" not in argv
     assert not (tmp_path / "job" / "selection.json").exists()  # (no filter: all of them)
+    assert "recursive=true" in values(argv, "-o")  # (a folder's subfolders, always)
     assert gallerydl_proxy(argv) is None  # Direct overrides config files
     assert "metadata-path=_path" in argv  # the files' keys need it
     argv = GDL.build_command("https://x.com/u", opts, ctx(tmp_path, SOCKS))
@@ -1879,6 +1880,7 @@ async def test_gallerydl_lists_and_chooses(tmp_path):
     assert (items[0].url, items[0].thumb) == ("https://k.party/data/kemono/u/1/01.jpg",) * 2
     assert items[2].thumb is None  # not a picture
     assert "--filter" not in calls[0]  # (videos too)
+    assert "recursive=true" in values(calls[0], "-o")  # (a folder's subfolders, as its run)
     assert flag(calls[0], "--print").startswith(r"\fE ")
 
     c.selection = [Item("it's", "x.jpg"), items[1]]
