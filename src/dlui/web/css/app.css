@@ -147,6 +147,8 @@
   white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .12s;
 }
 .clip-handle.dragging .clip-at, .clip-handle:focus-visible .clip-at { opacity: 1; }
+/* Auto, under the tools: folded, at first; folded, no room under its heading */
+#auto-fold:not([open]) > summary { margin-bottom: 0; }
 /* Auto's pick, and the sites where it picks the other tool: each with its label to its left */
 .settings-auto { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: .5rem; font-size: .875rem; }
 .settings-auto > label { color: var(--bs-secondary-color); white-space: nowrap; }
