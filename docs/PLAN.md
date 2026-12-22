@@ -49,7 +49,7 @@ Modules: `queue.py`, `downloaders/base.py`.
 
 ## The tools
 
-Each tool is a `Downloader` (`downloaders/`): its options (`OptionSpec`, from which the page draws its controls, essential ones inline and the rest behind **More**), its command line, a parser for its output, and, if it lists files, how to list them, look them up, and find what it downloaded. A new tool is one class.
+Each tool is a `Downloader` (`downloaders/`): its options (`OptionSpec`, from which the page draws its controls, essential ones first), its command line, a parser for its output, and, if it lists files, how to list them, look them up, and find what it downloaded. A new tool is one class.
 
 **Auto** picks a link's tool as it's queued (`registry.py`, `matchers.py`), by the tools' own offline matchers:
 1. A direct file link goes to curl; MEGA's links to megatools.
@@ -103,7 +103,7 @@ A profile is a name, a proxy URL (`socks5h://`, `http://`, `https://`; never `so
 
 Static files with no build step: Bootstrap 5.3, Bootstrap Icons and plain ES modules (`web/js/`), all vendored.
 
-- **Add form:** links, then the tools they go to, each with its essential options inline (with defaults) and **More**; the profile, cookies and browser on one line; **Queue** and **Add paused**. Choices are remembered per browser, but the links' own (a file name, a password).
+- **Add form:** links, then the tools they go to (each tool's chip and how many: *yt-dlp ×2*); the profile, cookies and browser on one line; **Queue**, and **Add paused**, to choose their files and options from their cards first; each tool's options from Settings. Choices are remembered per browser, but the tool chosen for the links.
 - **Queue:** one list of cards, new ones on top, staying where they are until **Sort**: by status, by when added or saved, by name, by size, by tool or by proxy profile (each tool's or profile's as the sort before had them, else by name), a menu of them by name, as the file picker's buttons are, the one chosen last marked with its arrow on every device (chosen again, the other way round). A card: its status, title (tap: its files), site, profile and tool; its progress and stats in the same words whatever its state; its buttons (pause or resume, retry, hide, its files' folder; cancel apart).
 - **Files** (`files.js`): one window three ways: a job's files (to choose, as a list or a grid of pictures), the download folder, and the trash. A folder at a time, the way there in the title; Search through every folder below; orders as fit (as listed, name, size, date, saved, deleted, length). A video's clips play as the mouse rests on it (800 ms, moving 4 px at most: none as it moves across one, however slowly), a strip under its picture from the first, a segment for each (faint till it's cut; tapped: that one, over and over); any other tile's picture is as tall as a video's and its strip. A job's folders have its files' buttons: 🗑 (all of the folder to the trash, its partial files too, its files no longer chosen; Undo), ⚡ (those chosen and left, now), a tile's in its corners (🗑 at the top right, ⚡ at the bottom right), a row's side by side (🗑 the last); a long press chooses all of a folder, or none. A file tapped plays in the viewer (`viewer.js`: titled by its name alone; the browser's own players, PDFs, pages rebuilt with nothing that runs, text).
 - **Settings:** speed limit and downloads at once; Auto's preference; Previews; proxy profiles (test: exit IP, place, latency); sign-ins and API tokens; the tools' versions and plugins.

@@ -25,7 +25,10 @@
 @media (min-width: 992px) { .add-card { top: 1rem; z-index: 10; } }
 
 .urls { resize: vertical; font-size: .75rem; } /* as tall as the tool column (flex); scrolls */
-#detected:empty, #tool-options:empty, .tool-links:empty { display: none; }
+#detected:empty, #tool-counts:empty { display: none; }
+/* Which tools take the links: each its chip and how many ("yt-dlp ×2"), on a line, in small type */
+.tool-counts { display: flex; flex-wrap: wrap; gap: .25rem .75rem; font-size: .8rem; color: var(--bs-secondary-color); }
+.tool-count { white-space: nowrap; }
 /* "on" a proxy "with" a browser: one line, on a phone too, in 12px type (as the links box's), the
    lists' arrows nearer their ends; the proxy's a little wider, as its chip's padding takes some of it */
 .route { display: grid; grid-template-columns: auto minmax(0, 1.15fr) auto minmax(0, 1fr); align-items: center;
@@ -73,7 +76,6 @@
 .tool-curl { --tool: #cde6ff; }
 .tool-megatools { --tool: #e6dcff; }
 .tool-opendir { --tool: #ffe4b3; }
-.tool-group { border-left: 3px solid var(--tool, var(--bs-border-color)); padding-left: .6rem; }
 
 .proxy { background: var(--proxy); color: #fff; font-weight: 500; border-color: var(--proxy); }
 .proxy-blue { --proxy: #2563eb; }
@@ -154,7 +156,7 @@
 .clip-handle.dragging .clip-at, .clip-handle:focus-visible .clip-at { opacity: 1; }
 /* The tools: each one's name, what it does and its plugins; at the right, its version, and under it the
    button that opens its options' defaults (one tool's at a time), saying how many of them are changed
-   while they're folded, as More does in the add form; open, they're under it all. The version is small,
+   while they're folded; open, they're under it all. The version is small,
    so that the two are no taller than a name and a line under it: no gap under the tool. */
 .tool-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: .75rem; }
 .tool-side { display: flex; flex-direction: column; align-items: flex-end; gap: .2rem; padding-top: .1rem; text-align: end; }

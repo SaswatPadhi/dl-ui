@@ -93,15 +93,19 @@
               <select id="cookies-select" class="form-select form-select-sm" aria-label="Cookies"></select>
             </div>
 
-            <div id="tool-options" class="vstack gap-2"></div>
+            <!-- Which tools take the links, each its chip and how many: "yt-dlp ×2" (form.js) -->
+            <div id="tool-counts" class="tool-counts"></div>
 
+            <!-- Queue: they start as their turn comes; Add paused: their files and options chosen first,
+                 from their cards (each tool's options, as new downloads get them, are Settings') -->
             <div class="d-flex gap-2">
-              <button id="queue-btn" class="btn btn-primary flex-grow-1" type="submit">
+              <button id="queue-btn" class="btn btn-primary flex-grow-1" type="submit"
+                title="Start them as their turn comes, with each tool's options from Settings">
                 <i class="bi bi-download"></i> <span>Queue</span>
                 <span class="kbd-hint d-none d-md-inline small opacity-75 ms-1">Ctrl+Enter</span>
               </button>
               <button id="paused-btn" class="btn btn-warning text-nowrap" type="button"
-                title="Add without starting, to choose its files first. Resume it to download.">
+                title="Add them without starting: choose their files and options from their cards, then resume them">
                 <i class="bi bi-pause-fill"></i> Add paused
               </button>
             </div>
@@ -430,8 +434,8 @@
             </div>
           </section>
 
-          <!-- The tools: each one's version, and its options' defaults (the add form's, as it remembers
-               them on this device: form.js), one tool's open at a time (settings.js); then, folded,
+          <!-- The tools: each one's version, and its options' defaults (new downloads', as this device
+               remembers them: form.js), one tool's open at a time (settings.js); then, folded,
                where yt-dlp and gallery-dl both know a site, the one Auto picks, but the other on the
                sites listed (auto.js) -->
           <section>

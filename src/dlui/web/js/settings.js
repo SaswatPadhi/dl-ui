@@ -156,8 +156,8 @@ function plugin(t, name) {
 let defaultsOpen = null; // the tool whose options' defaults are open: one at a time
 
 /** A tool: its name, what it does and its plugins; at the right, its version, and under it the button
- * that opens its options' defaults (the add form's, as it remembers them), saying how many of them are
- * changed while they're folded, as More does there. */
+ * that opens its options' defaults (new downloads', as this device remembers them), saying how many of
+ * them are changed while they're folded. */
 function toolRow(t) {
   const version = t.version ? esc(t.version) : t.checked ? '<span class="text-danger">not installed</span>' : "checking…";
   const plugins = t.plugins?.length

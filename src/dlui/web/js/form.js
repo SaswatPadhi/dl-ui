@@ -1,19 +1,17 @@
-// The add form: URLs, tool, proxy profile, cookies and per-tool options.
-// Essentials are always visible with defaults; advanced options sit behind one
-// "More" tap (which says how many of them are changed). Choices are remembered in
-// localStorage, but the links' own: a tool chosen for them, a file name, a range. The next
-// links start from Auto, and those options' defaults. Settings shows each tool's options as
-// they're remembered, to set there too (toolDefaults, setOption).
+// The add form: links, a tool (or Auto), a proxy profile, a browser and cookies; which tools take the
+// links, each its chip and how many. Queue starts them as their turn comes; Add paused waits, for their
+// files and options to be chosen from their cards first. Choices are remembered in localStorage, but the
+// tool chosen for the links (the next start from Auto). Each tool's options, as new downloads get them,
+// are set in Settings (toolDefaults, setOption); a download's own are its own.
 // Links are found in what's pasted: one or more on a line, or amid words ("Watch this:
 // https://…!"); lines without one stay in the box as the links are queued.
 
-import { on, profile, proxyBadge, state } from "./state.js";
+import { on, profile, proxyBadge, state, toolBadge } from "./state.js";
 import { $, api, debounce, esc, storage, toast } from "./util.js";
 
 const KEY = "dlui.form.v1";
 const saved = storage.get(KEY, {});
-const values = {}; // tool id -> { option key -> value }
-const expanded = new Set(saved.expanded || []);
+const values = {}; // tool id -> { option key -> value }: new downloads' (Settings')
 let selectedTool = "auto"; // the links' own
 let proxyChosen = saved.proxy || null; // explicit pick; null = follow the default
 let proxyShown = null; // as shown: the pick, else the default
@@ -25,10 +23,8 @@ const TURNS = {
   "round-robin-proxied": { name: "Proxy round robin", icon: "arrow-repeat" },
 };
 let links = {}; // tool id -> the links that will use it
-let maybe = {}; // tool id -> the links it takes over if they're web pages (Auto's hunches)
 let invalid = 0; // lines without a link
 let resolveSeq = 0;
-let shownKey = "";
 
 const LINK = /https?:\/\/[^\s<>"'`]+/gi;
 const AT_ONCE = 500; // links a request takes at most (the API's): more go in parts
@@ -79,15 +75,6 @@ function parse() {
   return { urls, other };
 }
 
-/** A link, short: "youtube.com/watch?v=dQw4w…", its spaces and such as they read ("My Video.mp4"). */
-const short = (url) => {
-  let bare = url.replace(/^https?:\/\/(www\.)?/i, "");
-  try {
-    bare = decodeURI(bare);
-  } catch { /* not encoded as it should be: as it is */ }
-  return bare.length > 28 ? `${bare.slice(0, 27)}…` : bare;
-};
-
 function remember() {
   const options = Object.fromEntries(state.tools.map((tool) => [tool.id, Object.fromEntries(
     tool.options.filter((spec) => !spec.per_link).map((spec) => [spec.key, values[tool.id]?.[spec.key]]))]));
@@ -96,7 +83,6 @@ function remember() {
     cookies: cookiesChosen || null,
     agent: agentChosen,
     options: state.tools.length ? options : saved.options,
-    expanded: [...expanded],
   });
 }
 
@@ -112,11 +98,8 @@ function initValues() {
   }
 }
 
-/** The links' own options back to their defaults, and Auto: for the next links. */
+/** Auto again: for the next links. */
 function startOver() {
-  for (const tool of state.tools) {
-    for (const spec of tool.options) if (spec.per_link) values[tool.id][spec.key] = spec.default;
-  }
   selectedTool = "auto";
   renderToolPicker();
 }
@@ -183,13 +166,14 @@ async function lookForCookies() {
   } catch { /* as they were */ }
 }
 
-const visible = (tool, spec) =>
-  Object.entries(spec.show_if).every(([k, allowed]) => allowed.includes(values[tool.id][k]));
+const visible = (tool, spec, vals = values[tool.id]) =>
+  Object.entries(spec.show_if).every(([k, allowed]) => allowed.includes(vals[k]));
 
-/** An option's control, its id under ``prefix`` (Settings' are its own). */
-function control(tool, spec, prefix = "opt") {
+/** An option's control, its id under ``prefix`` (Settings' and a download's own are theirs), as
+ * ``vals`` has it. */
+function control(tool, spec, prefix, vals) {
   const id = `${prefix}-${tool.id}-${spec.key}`;
-  const v = values[tool.id][spec.key];
+  const v = vals[spec.key];
   const title = spec.help ? ` title="${esc(spec.help)}"` : "";
   const data = `data-tool="${esc(tool.id)}" data-key="${esc(spec.key)}" data-type="${spec.type}"`;
   if (spec.type === "bool") {
@@ -213,103 +197,49 @@ function control(tool, spec, prefix = "opt") {
 }
 
 /** Options' controls, in their order: a group's (toggles) on a line of its own, after its name
- * ("Embed: Subtitles Metadata Thumbnail"); their ids under ``prefix``. */
-function controls(tool, specs, prefix = "opt") {
+ * ("Embed: Subtitles Metadata Thumbnail"). */
+function controls(tool, specs, prefix, vals) {
   const drawn = new Set();
   return specs.map((spec) => {
-    if (!spec.group) return control(tool, spec, prefix);
+    if (!spec.group) return control(tool, spec, prefix, vals);
     if (drawn.has(spec.group)) return "";
     drawn.add(spec.group);
-    const members = specs.filter((o) => o.group === spec.group).map((o) => control(tool, o, prefix)).join("");
+    const members = specs.filter((o) => o.group === spec.group).map((o) => control(tool, o, prefix, vals)).join("");
     return `<div class="opt-line" role="group" aria-label="${esc(spec.group)}"><span class="opt-line-name">${
       esc(spec.group)}:</span>${members}</div>`;
   }).join("");
 }
 
-/** Tools whose options are shown: the chosen one, or (Auto) the detected ones, then those that
- * only take links over if they're web pages. */
-function shownTools() {
-  if (selectedTool !== "auto") return state.tools.filter((t) => t.options.length && t.id === selectedTool);
-  const shown = state.tools.filter((t) => t.options.length && (links[t.id]?.length > 0 || maybe[t.id]?.length > 0));
-  return [...shown.filter((t) => links[t.id]?.length > 0), ...shown.filter((t) => !links[t.id]?.length)];
-}
-
-function renderOptions() {
-  const tools = shownTools();
-  shownKey = tools.map((t) => t.id).join(",");
-  $("#tool-options").innerHTML = tools.map((t) => {
-    const [essentials, advanced] = [false, true].map((adv) =>
-      controls(t, t.options.filter((o) => o.advanced === adv && visible(t, o))));
-    const open = expanded.has(t.id);
-    // Folded, it says how many of them aren't as they'd be by default
-    const changed = t.options.filter((o) => o.advanced && visible(t, o) && values[t.id][o.key] !== o.default).length;
-    const marked = !open && changed ? ` <span class="badge rounded-pill text-bg-secondary" title="${plural(changed, "option")} changed">${changed}</span>` : "";
-    const more = t.options.some((o) => o.advanced)
-      ? `<button type="button" class="btn btn-link btn-sm p-0 ms-auto small text-decoration-none" data-more="${esc(t.id)}"
-           aria-expanded="${open}">${open ? "Less" : "More"}${marked} <i class="bi bi-chevron-${open ? "up" : "down"}"></i></button>`
-      : "";
-    return `<div class="tool-group tool-${esc(t.id)}" data-tool="${esc(t.id)}">
-      <div class="d-flex align-items-center gap-2 mb-1">
-        <span class="small fw-semibold">${esc(t.name)}</span>
-        <span class="badge rounded-pill tool tool-${esc(t.id)} d-none" data-count></span>${more}
-      </div>
-      <div class="tool-links small text-body-secondary text-truncate mb-1" data-links></div>
-      <div class="tool-links small text-body-secondary text-truncate mb-1" data-maybe></div>
-      <div class="d-flex flex-wrap gap-2 align-items-center">${essentials}</div>
-      ${advanced ? `<div class="d-flex flex-wrap gap-2 align-items-center mt-2 ${open ? "" : "d-none"}">${advanced}</div>` : ""}
-    </div>`;
-  }).join("");
-  applyCounts();
-}
-
-function applyCounts() {
-  for (const group of document.querySelectorAll(".tool-group")) {
-    const mine = links[group.dataset.tool] || [];
-    const badge = group.querySelector("[data-count]");
-    badge.textContent = plural(mine.length, "link");
-    badge.classList.toggle("d-none", !mine.length);
-    // Which links go to it: the first few, then how many more; and those it takes if they're
-    // web pages (not files, nor a folder's listing), once their servers are asked
-    const few = (urls) => urls.slice(0, 3).map(short).join(" · ") + (urls.length > 3 ? ` · +${urls.length - 3} more` : "");
-    const all = (urls) => urls.slice(0, 20).join("\n") + (urls.length > 20 ? `\n… and ${urls.length - 20} more` : "");
-    const listed = group.querySelector("[data-links]");
-    listed.textContent = few(mine);
-    listed.title = all(mine);
-    listed.classList.toggle("d-none", !mine.length);
-    const theirs = maybe[group.dataset.tool] || [];
-    const unsure = group.querySelector("[data-maybe]");
-    unsure.textContent = theirs.length ? `If it's a web page: ${few(theirs)}` : "";
-    unsure.title = all(theirs);
-    unsure.classList.toggle("d-none", !theirs.length);
-  }
-  // A file name only makes sense for a single curl download.
-  const filename = $("#tool-options").querySelector('[data-tool="curl"][data-key="filename"]');
-  if (filename) {
-    filename.disabled = links.curl?.length > 1;
-    filename.placeholder = links.curl?.length > 1 ? "auto (several links)" : "auto";
-  }
+/** Which tools take the links, each its chip and how many ("yt-dlp ×2"), the links on hover; and the
+ * lines without one. */
+function renderCounts() {
+  const all = (urls) => urls.slice(0, 20).join("\n") + (urls.length > 20 ? `\n… and ${urls.length - 20} more` : "");
+  $("#tool-counts").innerHTML = state.tools.filter((t) => links[t.id]?.length).map((t) =>
+    `<span class="tool-count" title="${esc(all(links[t.id]))}">${toolBadge(t.id)} ×${links[t.id].length}</span>`).join("");
   $("#detected").innerHTML = invalid
     ? `<i class="bi bi-exclamation-triangle"></i> ${plural(invalid, "line")} without a link: left in the box` : "";
 }
 
-// --- Settings: each tool's options as the form starts with them (as remembered) ----------------
+// --- Settings: each tool's options as new downloads get them (as remembered) --------------------
+
+/** A tool's options as ``vals`` has them (all shown, essentials first): their controls, ids under
+ * ``prefix``; with ``own``, the links' own too (a download's). */
+export function optionControls(tool, vals, prefix, own = true) {
+  const shown = tool.options.filter((o) => (own || !o.per_link) && visible(tool, o, vals));
+  return controls(tool, [...shown.filter((o) => !o.advanced), ...shown.filter((o) => o.advanced)], prefix, vals);
+}
 
 /** A tool's options that are remembered (not the links' own), essentials first, each one's control
  * (its id under ``prefix``), and how many of them aren't as they'd be by default. */
 export function toolDefaults(tool, prefix) {
   if (!values[tool.id]) initValues(); // (a tool new to the form)
-  const shown = tool.options.filter((o) => !o.per_link && visible(tool, o));
-  const ordered = [...shown.filter((o) => !o.advanced), ...shown.filter((o) => o.advanced)];
-  return {
-    html: controls(tool, ordered, prefix),
-    changed: shown.filter((o) => values[tool.id][o.key] !== o.default).length,
-  };
+  const changed = tool.options.filter((o) => !o.per_link && visible(tool, o) && values[tool.id][o.key] !== o.default);
+  return { html: optionControls(tool, values[tool.id], prefix, false), changed: changed.length };
 }
 
-/** One of a tool's options, set in Settings: the form's too, remembered. */
+/** One of a tool's options, set in Settings: new downloads', remembered. */
 export function setOption(tool, key, value) {
   values[tool][key] = value;
-  renderOptions();
   remember();
 }
 
@@ -320,7 +250,6 @@ const detect = debounce(async () => {
   const unique = [...new Set(urls)];
   const seq = ++resolveSeq;
   let tools = [];
-  const fallbacks = [];
   if (selectedTool !== "auto") {
     tools = unique.map(() => selectedTool);
   } else if (unique.length) {
@@ -329,18 +258,14 @@ const detect = debounce(async () => {
         const part = await api("/resolve", { method: "POST", body: { urls: unique.slice(i, i + AT_ONCE) } });
         if (seq !== resolveSeq) return; // a newer edit superseded this one
         tools.push(...part.map((r) => r.tool));
-        fallbacks.push(...part.map((r) => r.fallback));
       }
     } catch { /* detection is only a hint */ }
   }
   if (seq !== resolveSeq) return; // a newer edit superseded this one
   links = {};
-  maybe = {};
   tools.forEach((tool, i) => tool && (links[tool] ||= []).push(unique[i]));
-  fallbacks.forEach((tool, i) => tool && (maybe[tool] ||= []).push(unique[i]));
   invalid = other.length;
-  if (shownTools().map((t) => t.id).join(",") !== shownKey) renderOptions();
-  else applyCounts();
+  renderCounts();
 }, 250);
 
 // --- submit --------------------------------------------------------------------------
@@ -354,9 +279,6 @@ async function submit(ev, paused = false) {
     $("#urls").focus();
     return;
   }
-  const options = structuredClone(values);
-  const toCurl = selectedTool === "curl" ? urls.length : links.curl?.length || 0;
-  if (options.curl && toCurl > 1) options.curl.filename = ""; // (a file name is one link's)
   $("#queue-btn").disabled = $("#paused-btn").disabled = true;
   try {
     const jobs = [];
@@ -370,7 +292,7 @@ async function submit(ev, paused = false) {
             proxy: proxyShown,
             cookies: $("#cookies-select").value || null,
             agent: $("#agent-select").value,
-            options,
+            options: values, // (each tool's, as Settings has them)
             paused,
           },
         }));
@@ -386,10 +308,9 @@ async function submit(ev, paused = false) {
       notes.length ? "secondary" : "success");
     $("#urls").value = other.join("\n");
     links = {};
-    maybe = {};
     invalid = other.length;
     startOver();
-    renderOptions();
+    renderCounts();
     remember();
   } catch (e) {
     toast(e.message);
@@ -410,7 +331,6 @@ $("#urls").addEventListener("keydown", (ev) => {
 
 $("#tool-picker").addEventListener("change", (ev) => {
   selectedTool = ev.target.value;
-  renderOptions();
   detect();
   remember();
 });
@@ -435,25 +355,10 @@ $("#agent-select").addEventListener("change", (ev) => {
 document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && lookForCookies());
 $("#cookies-select").addEventListener("focus", lookForCookies);
 
-$("#tool-options").addEventListener("click", (ev) => {
-  const id = ev.target.closest("[data-more]")?.dataset.more;
-  if (!id) return;
-  if (!expanded.delete(id)) expanded.add(id);
-  renderOptions();
-  remember();
-});
-$("#tool-options").addEventListener("input", (ev) => {
-  const { tool, key, type } = ev.target.dataset;
-  if (!key) return;
-  values[tool][key] = type === "bool" ? ev.target.checked : ev.target.value;
-  if (type !== "text") renderOptions(); // may change which options show
-  remember();
-});
-
 on("tools", () => {
   initValues();
   renderToolPicker();
-  renderOptions();
+  renderCounts();
   renderCookies();
   renderAgents();
 });

@@ -153,10 +153,10 @@ class Registry:
     ) -> dict[str, Any] | None:
         """Where Auto picked ``tool`` on a hunch (``Downloader.on_a_hunch``): the tool it would
         pick next, but none it would have on a hunch too (open-dir's next is yt-dlp, not curl),
-        with its options as ``given`` (by tool: the form's; its defaults where they aren't
-        valid), to take the link over if it isn't ``tool``'s kind after all; and the one that
-        lists folders, for a page at a folder's link (``"folder"``: open-dir's, but its own).
-        None otherwise."""
+        with its options as ``given`` (by tool, as the link was added with them; its
+        defaults where they aren't valid), to take the link over if it isn't ``tool``'s kind
+        after all; and the one that lists folders, for a page at a folder's link
+        (``"folder"``: open-dir's, but its own). None otherwise."""
         if not tool.on_a_hunch(url):
             return None
         others = [t for t in self._tools.values() if t is not tool and not t.on_a_hunch(url)]

@@ -1,8 +1,8 @@
 """Declarative per-tool options.
 
 A downloader lists its options as ``OptionSpec`` objects. The same specs drive
-the web form (via ``GET /api/tools``) and server-side validation, so adding an
-option never needs frontend changes.
+the page's controls (Settings', a download's own; via ``GET /api/tools``) and
+server-side validation, so adding an option never needs frontend changes.
 """
 
 from __future__ import annotations
@@ -29,15 +29,15 @@ class OptionSpec:
     default: Any = None
     choices: tuple[tuple[str, str], ...] = ()  # (value, label)
     help: str = ""
-    advanced: bool = False  # behind one "More" tap in the UI
+    advanced: bool = False  # after the essential ones in the UI
     placeholder: str = ""
     pattern: str | None = None  # regex for non-empty text values
     max_length: int = 200
     # Shown (and applied) only while other options have these values,
     # e.g. {"quality": ("audio",)}.
     show_if: dict[str, tuple[Any, ...]] = field(default_factory=dict)
-    # The links' own (a file name): the form starts it over for the next links rather than
-    # keep it, as it keeps the other choices.
+    # A link's own (a file name): set for a download alone (its card's options), never for
+    # new downloads (Settings).
     per_link: bool = False
     # Shown on a line of its own with the others of its group, after the group's name: toggles
     # one after another ("Embed: Subtitles, Metadata, Thumbnail")

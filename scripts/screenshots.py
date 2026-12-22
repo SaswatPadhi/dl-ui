@@ -425,7 +425,7 @@ def main() -> None:
                 "https://download.blender.org/release/",
             )
             page.dispatch_event("#urls", "input")
-            page.wait_for_selector(".tool-group[data-tool='opendir']")
+            page.wait_for_selector("#tool-counts .tool-opendir")
 
             def progress() -> list[float]:
                 jobs = page.request.get(f"{base}api/jobs").json()
