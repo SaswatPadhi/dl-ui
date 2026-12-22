@@ -227,6 +227,30 @@ class Store:
         )
         return Job.from_row(row) if row else None
 
+    async def finish_waiting(self, job_id: str) -> Job | None:
+        """Mark a job that waits or is paused, and never ran, finished: its files listed and all
+        of those chosen downloaded (but unavailable ones), any chosen. Atomically, so not one
+        claimed meanwhile. Its stats as a run's end has them (``saved``; nothing asked for now).
+        The job as it is then, or None if it isn't so."""
+        row = await self.db.fetchone(
+            """
+            UPDATE jobs
+               SET status = 'completed', progress = 100, retry_at = NULL, error = NULL,
+                   finished_at = ?,
+                   stats = json_remove(json_set(stats, '$.saved',
+                                                coalesce(json_extract(listing, '$.done_size'), 0)),
+                                       '$.grab', '$.first')
+             WHERE id = ? AND status IN ('queued', 'paused') AND attempts = 0
+               AND json_extract(listing, '$.state') = 'ready'
+               AND EXISTS (SELECT 1 FROM items WHERE job_id = jobs.id AND selected AND gone IS NULL)
+               AND NOT EXISTS (SELECT 1 FROM items WHERE job_id = jobs.id
+                                  AND selected AND NOT done AND gone IS NULL)
+            RETURNING *
+            """,
+            (now(), job_id),
+        )
+        return Job.from_row(row) if row else None
+
     async def next_retry(
         self, full: Collection[str] = (), held: tuple[Collection[str], Collection[str]] = ((), ())
     ) -> str | None:

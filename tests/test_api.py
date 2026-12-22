@@ -488,6 +488,47 @@ def test_files_that_keep_failing_wait_for_a_retry_by_hand(client, monkeypatch, t
     assert done["stats"].get("files_failed", 0) == 0 and done["retry_at"] is None
 
 
+def test_a_download_whose_files_are_there_already_is_finished(client, settings, monkeypatch):
+    """A download whose chosen files are all downloaded as it's listed (its link added again,
+    its files there from before), unavailable ones aside: finished, paused or waiting, with no
+    run of its tool. One with a file to fetch still waits, as it was."""
+    monkeypatch.setattr(Dummy, "done_keys", lambda self, ctx: {"a", "b"})
+    monkeypatch.setattr(Dummy, "gone_keys", lambda self, ctx: {"c": "Removed by its site"})
+    client.post("/api/queue/pause")  # (held: one that waits isn't run)
+
+    def added(url: str, files: str, paused: bool) -> dict:
+        body = {"url": url, "tool": "dummy", "options": {"files": files}, "paused": paused}
+        res = client.post("/api/jobs", json=body)
+        assert res.status_code == 201, res.text
+        return res.json()[0]
+
+    paused = added("https://a.b/paused", "a,b,c", paused=True)
+    waiting = added("https://a.b/waiting", "a,b", paused=False)
+    left = added("https://a.b/left", "a,b,x", paused=True)
+    for job, gone in ((paused, 1), (waiting, 0)):
+        done = wait_job(client, job["id"], until={"completed"})
+        assert done["progress"] == 100 and done["finished_at"] and done["error"] is None
+        assert (done["listing"]["done"], done["listing"]["gone"]) == (2, gone)
+        assert done["stats"]["saved"] == done["listing"]["done_size"]
+        assert "run" not in [step for step, *_ in routes(settings.jobs_dir / job["id"])]
+    assert wait_listed(client, left["id"])["status"] == "paused"  # (x isn't there: to fetch)
+
+
+def test_a_download_left_paused_with_all_its_files_is_finished_as_dl_ui_starts(settings, registry):
+    """One an older dl-ui left paused or waiting, all of its chosen files downloaded (at 100%):
+    finished as dl-ui starts again."""
+    with TestClient(create_app(settings, registry)) as c:
+        body = {"url": "https://a.b/c", "tool": "dummy", "options": {"files": "a,b"}}
+        job = c.post("/api/jobs", json={**body, "paused": True}).json()[0]
+        assert wait_listed(c, job["id"])["status"] == "paused"
+    db = sqlite3.connect(settings.db_path)
+    db.execute("UPDATE items SET done = 1 WHERE job_id = ?", (job["id"],))  # (as it was)
+    db.commit()
+    db.close()
+    with TestClient(create_app(settings, registry)) as c:
+        assert wait_job(c, job["id"], until={"completed"})["progress"] == 100
+
+
 def test_a_download_failed_for_its_files_is_kept_till_theyre_in(client, monkeypatch, tmp_path):
     """Failed for its files alone, a download stays as Clear done goes by (it clears completed
     and cancelled ones); none of those files chosen any more, it's completed, with the rest."""

@@ -3654,6 +3654,7 @@ class JobManager:
                 if not listing or listing["state"] != "ready":
                     return
                 looked_up = bool(listing.get("looked_up"))  # listed again: nothing new
+            await self._done_already(job_id)
             if feed:  # those found last, and those a listing cut short found (once it's shown)
                 rest = await self.store.list_items(job_id)
                 feed.add([item for item in rest if item.size is None and not item.done], end=True)
@@ -3670,6 +3671,17 @@ class JobManager:
             if self._listings.get(job_id) is me:  # (else stopped: what comes next is its own)
                 self._asked.discard(job_id)
         await self._ahead(job_id, downloader, asked)
+
+    async def _done_already(self, job_id: str) -> None:
+        """A job that waits or is paused, never run, listed, its chosen files all downloaded (but
+        unavailable ones): its link added again, its files there from before. Finished, as its
+        run would end, finding nothing to fetch, with none run. Not one running (its run ends so
+        itself), nor one that ran: paused, a finished job re-opens, for files to be chosen."""
+        if job_id in self.active:
+            return
+        if job := await self.store.finish_waiting(job_id):
+            log.info("job %s: its files are all downloaded already: finished", job_id)
+            self.bus.publish("job", self.job_api(job))
 
     def _listed(self, job_id: str, listing: asyncio.Task | None) -> None:
         """A job's files are listed, or their listing ended otherwise: a run waiting for them
