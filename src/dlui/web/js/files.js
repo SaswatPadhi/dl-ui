@@ -886,7 +886,7 @@ const clipCount = () => state.queue.previews?.clip_places?.length || 5;
 const SHORT = 12; // s: shorter, a video has one (previews.SHORT)
 const RETRY = 3000; // ms before a clip is asked for again; twice as long each time, up to a minute
 const atOnce = () => state.queue.previews?.clips_at_once || 2; // fetched at once (as cut)
-let clips = null; // {tile, timer, player: {loop, stop}}
+let clips = null; // {tile, timer, wait, at, player: {loop, stop}}
 
 /** Clip ``n``'s segment of its video's strip (faint, ``ghost``, while it isn't cut): tapped, that
  * clip plays over and over. */
@@ -1118,13 +1118,19 @@ function stopClips() {
   clips = null;
 }
 
-/** Play a tile's clips once it has been under the pointer for ``wait`` ms. */
-function preview(tile, wait) {
+/** Play a tile's clips once it has been under the pointer for ``wait`` ms: a mouse's resting there
+ * (``at``, where it is: each move further than REST_PX starts the wait over). */
+function preview(tile, wait, at = null) {
   if (tile === clips?.tile) return;
   stopClips();
-  const played = { tile, player: null };
-  played.timer = setTimeout(() => { played.player = playClips(tile); }, wait);
-  clips = played;
+  clips = { tile, player: null, wait, at };
+  startWait(clips);
+}
+
+/** Start the wait for a tile's clips (over, if it was under way). */
+function startWait(played) {
+  clearTimeout(played.timer);
+  played.timer = setTimeout(() => { played.player = playClips(played.tile); }, played.wait);
 }
 
 // A segment tapped: its clip plays over and over, at once.
@@ -1138,9 +1144,20 @@ list.addEventListener("click", (ev) => {
   clips = { tile, timer: null, player: playClips(tile, Number(el.dataset.n)) };
 });
 
+// A mouse plays a video's clips once it rests on it, REST ms moving REST_PX at most (a hand's
+// tremor): moved across files, however slowly, it plays none.
+const REST = 800;
+const REST_PX = 4;
 list.addEventListener("pointerover", (ev) => {
   const tile = ev.target.closest(".file-tile[data-preview]");
-  if (ev.pointerType === "mouse" && tile) preview(tile, 800); // resting on it
+  if (ev.pointerType === "mouse" && tile) preview(tile, REST, { x: ev.clientX, y: ev.clientY });
+});
+list.addEventListener("pointermove", (ev) => {
+  const played = clips;
+  if (ev.pointerType !== "mouse" || !played?.at || played.player) return;
+  if (Math.max(Math.abs(ev.clientX - played.at.x), Math.abs(ev.clientY - played.at.y)) <= REST_PX) return;
+  played.at = { x: ev.clientX, y: ev.clientY }; // still moving: its wait starts over
+  startWait(played);
 });
 list.addEventListener("pointerout", (ev) => {
   if (ev.pointerType === "mouse" && clips && !clips.tile.contains(ev.relatedTarget)) stopClips();
