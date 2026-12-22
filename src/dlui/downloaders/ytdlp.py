@@ -239,6 +239,7 @@ class YtDlp(Downloader):
         "embed": ("embed_metadata", "embed_thumbnail"),
         "sponsorblock": ("cut_sponsor",),
     }
+    sized_by = frozenset({"quality", "container"})  # (the format chosen: -S)
 
     def score(self, url: str) -> int:
         if is_direct_file_url(url):

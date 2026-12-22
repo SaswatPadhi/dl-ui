@@ -117,6 +117,7 @@ class OpenDirectory(Downloader):
             help="Folders listed, at most: a page each",
         ),
     )
+    lists_by = lists_alone = frozenset(_LIMITS)  # (how far its listing goes)
 
     def score(self, url: str) -> int:
         """A link to a folder (its path ends with "/", or it has none) that no site's tool

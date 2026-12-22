@@ -136,6 +136,7 @@ class JobUpdate(BaseModel):
     # Its files listed again every so many hours, for new ones; 0: never
     refresh_hours: float | None = Field(default=None, ge=0, le=MAX_REFRESH_HOURS)
     hidden: bool | None = None  # from the queue (it goes on as it was)
+    options: dict[str, Any] | None = None  # its tool's, all of them (as its add had them)
 
 
 class JobsChosen(BaseModel):
@@ -595,6 +596,8 @@ async def get_job(job_id: str, svc: Svc) -> dict[str, Any]:
 async def update_job(job_id: str, body: JobUpdate, svc: Svc) -> dict[str, Any]:
     """Change a job's own settings: those given."""
     job = await svc.manager.get_job(job_id)
+    if body.options is not None:  # (first: checked, before anything changes)
+        job = await svc.manager.set_options(job_id, body.options)
     if body.refresh_hours is not None:
         job = await svc.manager.set_refresh(job_id, body.refresh_hours)
     if body.hidden is not None:

@@ -119,6 +119,7 @@ class GalleryDl(Downloader):
     # Which of its files: those chosen in its file picker (all, videos too, unless chosen
     # otherwise); a file already on disk isn't downloaded again (gallery-dl's own way).
     retired = {"range": (), "images_only": (), "archive": ()}
+    lists_by = frozenset({"password"})  # (a protected folder's files: listed with it)
 
     def score(self, url: str) -> int:
         return 80 if gallerydl_category(url) else 0

@@ -2030,6 +2030,50 @@ class JobManager:
         self.bus.publish("job", self.job_api(job))
         return job
 
+    async def set_options(self, job_id: str, raw: dict[str, Any]) -> Job:
+        """A job's own options (its tool's, as its file picker has them), checked by its tool:
+        its runs' from now on. A running job's tool runs again with them, keeping what it has
+        (but for those of its listing alone). Its files are listed again if its listing goes by
+        them (an open directory's limits), and their sizes looked up again if those do
+        (yt-dlp's quality)."""
+        await self._settled(job_id)  # (a run ending: as it ends, then these)
+        job = await self.get_job(job_id)
+        if job.tool not in self.registry:
+            raise JobError("Its tool isn't there anymore", 409)
+        downloader = self.registry.get(job.tool)
+        options = downloader.validate(raw)
+        changed = {key for key, value in options.items() if job.options.get(key) != value}
+        if not changed:
+            return job
+        job.options = options  # (if it's running, the live copy too)
+        await self.store.set_options(job_id, options)
+        if (active := self.active.get(job_id)) and changed - downloader.lists_alone:
+            self._restart(active)
+        listing = job.listing and job.listing["state"]
+        sized = listing in ("listing", "ready") and changed & downloader.sized_by
+        if listing == "ready" and changed & downloader.lists_by:
+            self._stop_listing(job_id, clips=False)  # (one listing again by the old: by these)
+            if sized:
+                await self._sized_again(job)
+            return await self.refresh(job_id)
+        if listing and (changed & downloader.lists_by or sized):
+            self._stop_listing(job_id, clips=False)  # (by the old ones: again, by these)
+            if listing == "ready":  # (its sizes alone)
+                job = await self._sized_again(job)
+                self._stop_listing(job_id, clips=False)  # (one begun meanwhile: by these too)
+            was = job.listing
+            self._list(job)
+            if job.listing is not was:  # (listed again from the first)
+                return await self._set_listing(job_id, job.listing)
+        self.bus.publish("job", self.job_api(job))
+        return job
+
+    async def _sized_again(self, job: Job) -> Job:
+        """Forget the sizes of a listed job's files not downloaded yet: looked up again."""
+        await self.store.forget_sizes(job.id)
+        counts = await self.store.item_counts(job.id)
+        return await self._set_listing(job.id, (job.listing or {}) | counts | {"looked_up": False})
+
     async def set_hidden(self, job_id: str, hidden: bool) -> Job:
         """Hide a job from the queue (it goes on as it was), or show it there again."""
         job = await self.get_job(job_id)

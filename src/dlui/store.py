@@ -454,6 +454,13 @@ class Store:
             ],
         )
 
+    async def forget_sizes(self, job_id: str) -> None:
+        """Its files' sizes as not known, but those downloaded (theirs are as on disk): to be
+        looked up again (by its new options)."""
+        await self.db.execute(
+            "UPDATE items SET size = NULL WHERE job_id = ? AND NOT done", (job_id,)
+        )
+
     async def select_items(self, job_id: str, selected: set[int], add: bool = False) -> None:
         """Choose which items to download (``add``: these as well); downloaded ones stay
         as they are. One deleted, chosen again, is to be downloaded again: no longer deleted."""

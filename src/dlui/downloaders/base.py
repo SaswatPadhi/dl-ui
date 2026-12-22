@@ -219,6 +219,13 @@ class Downloader:
     # Options it no longer has, each with those it has now that take its value (none: it's
     # dropped): a request's, or a download's saved before, are as they would be now (upgrade).
     retired: dict[str, tuple[str, ...]] = {}
+    # Options its listing goes by (an open directory's limits, a gallery's password): changed
+    # for a download, its files are listed again; of those, the ones its runs don't go by (an
+    # open directory's limits): a running one's tool goes on. And those its files' sizes go by
+    # (yt-dlp's quality): looked up again (``JobManager.set_options``)
+    lists_by: frozenset[str] = frozenset()
+    lists_alone: frozenset[str] = frozenset()
+    sized_by: frozenset[str] = frozenset()
     # Errors (besides HTTP statuses) that retrying can't fix, e.g. removed videos.
     permanent_errors: re.Pattern[str] | None = None
     can_list = False  # implements list_items()

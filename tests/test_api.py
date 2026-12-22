@@ -1167,6 +1167,83 @@ def test_a_listing_that_failed_is_shown_so(client, tmp_path):
     assert seen[-1] == {"state": "error", "error": "No files found"}, seen
 
 
+def test_a_downloads_own_options(client, tmp_path):
+    """Changed (from its file picker), they're its runs' from now on, as its tool checks them:
+    its files' sizes looked up again if they go by them, its files listed again if its listing
+    does (those it had, chosen as they were). A running one's tool runs again with them."""
+    job = add_paused(client, files="a,bb", look_up=True)
+    assert wait_listed(client, job["id"])["listing"]["size"] == 3000  # (1000 bytes a letter)
+    url = f"/api/jobs/{job['id']}"
+
+    def wait_for(test):
+        for _ in range(300):
+            if test(listing := client.get(url).json()["listing"]):
+                return listing
+            time.sleep(0.05)
+        return listing
+
+    res = client.patch(url, json={"options": {**job["options"], "per_letter": "10"}})
+    assert (res.status_code, res.json()["options"]["per_letter"]) == (200, "10")
+    listing = wait_for(lambda listing: listing.get("looked_up") and listing["size"] == 30)
+    assert (listing["size"], listing["unsized"]) == (30, 0)
+    client.put(f"{url}/items", json={"selected": [1]})
+    options = {**job["options"], "per_letter": "10", "files": "a,bb,ccc"}
+    saved = client.patch(url, json={"options": options})
+    assert (saved.status_code, saved.json()["options"]["files"]) == (200, "a,bb,ccc")
+    listing = wait_for(lambda listing: listing["total"] == 3 and listing.get("looked_up"))
+    items = client.get(f"{url}/items").json()
+    assert [(i["name"], i["selected"], i["size"]) for i in items] == [
+        ("a.bin", False, 10),
+        ("bb.bin", True, 20),
+        ("ccc.bin", False, 30),  # (new: not chosen, as not all of them were)
+    ]
+    # Not as its tool takes them: nothing changes
+    bad = client.patch(url, json={"options": {**options, "steps": "x"}})
+    assert bad.status_code == 422 and "Steps" in bad.text
+    unknown = client.patch(url, json={"options": {**options, "nope": True}})
+    assert unknown.status_code == 422 and "unknown option" in unknown.text
+    assert client.get(url).json()["options"] == saved.json()["options"]
+
+    # Being listed by the old ones: listed again, by these
+    body = {"url": "https://a.b/slow", "tool": "dummy", "paused": True}
+    slow = client.post("/api/jobs", json=body | {"options": {"files": "a,b", "list_delay": "1"}})
+    slow = slow.json()[0]
+    url = f"/api/jobs/{slow['id']}"
+    assert client.get(url).json()["listing"]["state"] == "listing"
+    assert client.patch(url, json={"options": {**slow["options"], "files": "x,y,z"}}).is_success
+    assert wait_listed(client, slow["id"])["listing"]["total"] == 3
+    assert [i["name"] for i in client.get(f"{url}/items").json()] == ["x.bin", "y.bin", "z.bin"]
+
+    # Its listing failed: listed again if those it goes by changed (not for its sizes alone)
+    none, two = tmp_path / "none.txt", tmp_path / "two.txt"
+    none.write_text("")
+    two.write_text("a,b")
+    body = {"url": "https://a.b/none", "tool": "dummy", "paused": True}
+    failed = client.post("/api/jobs", json=body | {"options": {"files": f"@{none}"}}).json()[0]
+    url = f"/api/jobs/{failed['id']}"
+    assert wait_listed(client, failed["id"])["listing"]["state"] == "error"
+    resized = {**failed["options"], "per_letter": "1"}
+    assert client.patch(url, json={"options": resized}).json()["listing"]["state"] == "error"
+    again = client.patch(url, json={"options": {**resized, "files": f"@{two}"}})
+    assert again.json()["listing"] == {"state": "listing"}
+    assert wait_listed(client, failed["id"])["listing"]["total"] == 2
+
+    # Running, its tool runs again with them (keeping what it has); but with those its listing
+    # alone goes by (its files listed again: the same ones), it goes on
+    running = add(client, "https://a.b/run", files="a,b,c,d", delay="0.4")
+    url = f"/api/jobs/{running['id']}"
+    wait_until(lambda: client.get(url).json()["stats"].get("downloading"))
+    listed = {**running["options"], "files": "d,c,b,a"}
+    assert client.patch(url, json={"options": listed}).status_code == 200
+    wait_until(lambda: "4 files listed again" in client.get(f"{url}/log").text)
+    time.sleep(0.5)  # (by now, a tool stopped to run again would have)
+    assert client.get(f"{url}/log").text.count("=== attempt") == 1
+    faster = client.patch(url, json={"options": {**listed, "delay": "0.01"}})
+    assert (faster.status_code, faster.json()["options"]["delay"]) == (200, "0.01")
+    assert wait_job(client, running["id"])["status"] == "completed"
+    assert client.get(f"{url}/log").text.count("=== attempt") == 2
+
+
 def test_a_job_resumed_while_its_files_are_found_gets_those_chosen(client, settings, monkeypatch):
     monkeypatch.setattr(queue, "LISTING_SHOW_INTERVAL", 0.1)
     job = add_paused(client, files="a,b,c,d,e,f", list_each="0.4")

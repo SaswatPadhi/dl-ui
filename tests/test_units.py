@@ -1900,6 +1900,7 @@ async def test_gallerydl_takes_a_password_in_a_file_of_its_own(tmp_path):
     assert "<password.json>" not in GDL.build_command(url, GDL.validate({}), c)
     spec = next(o for o in GDL.options if o.key == "password")
     assert (spec.secret, spec.per_link, spec.advanced) == (True, True, True)
+    assert (GDL.lists_by, GDL.lists_alone) == ({"password"}, frozenset())
 
 
 def line_of(path: str) -> str:

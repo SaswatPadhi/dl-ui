@@ -82,6 +82,9 @@ class Dummy(Downloader):
         OptionSpec("broken", "Broken", "text", default=""),
         OptionSpec("slow", "Slow", "text", default=""),  # files that trickle in; @path: as above
         OptionSpec("look_up", "Look up sizes", "bool", default=False),  # 1000 bytes per letter
+        OptionSpec(
+            "per_letter", "Bytes a letter", "text", default="1000", pattern=r"\d+"
+        ),  # (as looked up)
         OptionSpec("thumb", "Picture", "text", default=""),  # each file's picture: {name} in it
         OptionSpec("whole", "Pictures whole", "bool", default=False),  # each its picture: whole
         OptionSpec("list_delay", "Listing takes", "text", default="0", pattern=r"\d+(\.\d+)?"),
@@ -94,6 +97,8 @@ class Dummy(Downloader):
         OptionSpec("connect", "Connects to", "text", default=""),  # host:port, around its proxy
         OptionSpec("unlisted", "Unlisted", "bool", default=False),  # its site lists nothing
     )
+    lists_by = lists_alone = frozenset({"files"})  # (its files, listed again as they change)
+    sized_by = frozenset({"per_letter"})  # (their sizes, looked up again)
 
     def build_command(self, url: str, options: dict[str, Any], ctx: RunContext) -> list[str]:
         note_route(ctx, "run")
@@ -164,7 +169,8 @@ class Dummy(Downloader):
             return None
         note_route(ctx, "look up")
         delay = options["look_delay"] or options["delay"]
-        argv = [sys.executable, "-c", _LOOK_UP, delay, options["busy"], *(i.key for i in items)]
+        script = _LOOK_UP.replace("1000", options["per_letter"])  # (digits)
+        argv = [sys.executable, "-c", script, delay, options["busy"], *(i.key for i in items)]
 
         def read(line: str) -> tuple[Item, dict[str, Any] | None]:
             i, size = line.split()
