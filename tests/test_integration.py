@@ -1250,6 +1250,7 @@ def test_a_feed_with_a_missing_episode(client, file_server):
     done = wait_job(client, job["id"], timeout=60)
     assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
     assert (done["listing"]["done"], done["stats"]["files_gone"]) == (2, 1)
+    assert done["listing"]["gone"] == 1  # (listed by its link: yt-dlp names it by an id)
 
 
 def test_gallery_file_gone_fails_for_good(client, file_server):

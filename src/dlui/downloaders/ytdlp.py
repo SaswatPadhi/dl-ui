@@ -13,7 +13,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import unquote, urlparse
 
 from dlui import safefs
 from dlui.downloaders.base import (
@@ -443,8 +443,8 @@ class YtDlp(Downloader):
         """Those its record has (files.tsv: the last file of each video, if it's there),
         keyed by their ids, as listings mostly have them (else by their links: ``aliases``),
         named from their files' names ("<title> [<id>].<ext>"); each can be downloaded again
-        by its link alone. Those gone, by their ids, the only names they have here: a retry
-        tries them again (the whole link)."""
+        by its link alone. Those gone, by their ids (or links: chosen by them), the only names
+        they have here: a retry tries them again (the whole link)."""
         lines = _lines(ctx)
         last = {video: (page, path) for video, page, path in lines}
         folders, items = Folders((path for *_, path in lines), ctx.download_dir), []
@@ -458,7 +458,7 @@ class YtDlp(Downloader):
         if not items:
             return None
         gone = {key: why for key, why in self.gone_keys(ctx).items() if key not in last}
-        return items + [Item(key, key, gone=why) for key, why in gone.items()]
+        return items + [Item(key, _gone_name(key), gone=why) for key, why in gone.items()]
 
     def aliases(self, ctx: RunContext) -> dict[str, str]:
         return {page: video for video, page, _ in _lines(ctx) if page != video}
@@ -591,7 +591,7 @@ class YtDlp(Downloader):
             state.failed += 1
             video = _VIDEO_ERROR.match(error)
             if video and _GONE.search(video["why"]) and not _NOT_GONE.search(video["why"]):
-                self.note_gone(state, ctx, video["id"], video["why"])
+                self.note_gone(state, ctx, _listed_key(video["id"], ctx), video["why"])
             elif key := _failed_video(video, state, ctx):  # this time: tried again
                 self.note_failed(state, ctx, key, video["why"] if video else error)
         return None
@@ -691,10 +691,29 @@ def _failed_video(video: re.Match[str] | None, state: JobState, ctx: RunContext)
     only the one it's on: another named may be the playlist's (its site's error), as may one
     no listed video has."""
     on = [str(key) for key in state.stats.get("downloading") or ()]
-    keys = on if video is None or video["id"] in on else [video["id"]]
+    keys = on if video is None or video["id"] in on else [_listed_key(video["id"], ctx)]
     if ctx.selection is not None:
         return next((item.key for item in ctx.selection if item.key in keys), None)
     return keys[0] if keys and keys[0] in on else None
+
+
+def _listed_key(video: str, ctx: RunContext) -> str:
+    """The key, as the run's chosen files have it, of the video an error names by its id: one
+    chosen by its link (a feed's, say, listed without ids) by the id yt-dlp gives it then (its
+    generic extractor's, as most sites' links end too). Else (of a run of everything) as named."""
+    if ctx.selection is None or any(item.key == video for item in ctx.selection):
+        return video
+    for item in ctx.selection:
+        if _generic_id((item.data or {}).get("url") or item.key) == video:
+            return item.key
+    return video
+
+
+def _generic_id(link: str) -> str:
+    """The id yt-dlp gives a video known only by its link: its last part, decoded, without
+    its extension ("ep2" of ".../videos/ep2.mp4")."""
+    name = urlparse(link).path.strip("/").split("/")[-1]
+    return unquote(os.path.splitext(name)[0])
 
 
 def _named_id(video: str) -> str:
@@ -759,6 +778,12 @@ def _stand_in(info: dict[str, Any], key: str) -> str:
     if info.get("id"):
         return key
     return unquote(key.rstrip("/").rsplit("/", 1)[-1]) or key
+
+
+def _gone_name(key: str) -> str:
+    """A name for a video its site no longer had, by its key: its id, or (one chosen by its
+    link) its link's last part."""
+    return _stand_in({}, key) if "://" in key else key
 
 
 def _untitled(item: Item) -> bool:

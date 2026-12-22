@@ -2211,13 +2211,18 @@ def test_ytdlp_videos_that_fail_this_time(tmp_path):
     assert state.failed_files == {"v1": "unable to download video data: HTTP Error 403: Forbidden"}
     assert state.failed == 2 and not YT.finish(1, state, c).ok  # (its site's error too)
     listed = JobState()
-    c.selection = [Item("https://y/v2", "v2"), Item("v3", "v3")]  # (keyed by link, or by id)
+    link = "https://f/videos/%C3%A9p4.mp4"  # ("ép4", to yt-dlp)
+    feed = Item(link, "ép4.mp4", data={"url": link})
+    c.selection = [Item("https://y/v2", "v2"), Item("v3", "v3"), feed]  # (by link, or by id)
     YT.parse_line(f'[dlui] {on} {{"id": "v2", "original_url": "https://y/v2"}}', "out", listed, c)
     YT.parse_line("ERROR: [generic] v2: Unable to extract the video", "err", listed, c)
     YT.parse_line("ERROR: [youtube] v3: The page needs to be reloaded", "err", listed, c)
+    # One it isn't on yet, named by the id yt-dlp gives one known by its link alone
+    YT.parse_line("ERROR: [generic] ép4: HTTP Error 503: Service Unavailable", "err", listed, c)
     assert listed.failed_files == {
         "https://y/v2": "Unable to extract the video",
         "v3": "The page needs to be reloaded",
+        link: "HTTP Error 503: Service Unavailable",
     }
 
 
@@ -2244,6 +2249,17 @@ def test_ytdlp_videos_that_are_gone(tmp_path):
         "ep2": "Unable to download webpage: HTTP Error 404: Not Found",
     }
     assert state.failed == 7
+    # Of a run of chosen videos, as they were listed: a feed's by their links
+    listed, link = JobState(), "https://f/videos/ep2.mp4?t=1"
+    c.selection = [Item("gone1", "a"), Item(link, "ep2.mp4", data={"url": link})]
+    for line in (
+        "ERROR: [youtube] gone1: Video unavailable. This video has been removed by the uploader",
+        "ERROR: [generic] ep2: Unable to download webpage: HTTP Error 404: Not Found",
+        "ERROR: [generic] ep9: Unable to download webpage: HTTP Error 404: Not Found",
+    ):
+        YT.parse_line(line, "err", listed, c)
+    assert list(listed.gone) == ["gone1", link, "ep9"]  # (one not chosen: as named)
+    assert YT.gone_keys(c) == {key: why for key, why in (state.gone | listed.gone).items()}
 
 
 def test_pictures_that_cant_be_made(tmp_path, monkeypatch):
