@@ -1017,6 +1017,41 @@ def test_a_job_lists_its_files_before_it_downloads(client, settings):
         )
 
 
+def test_a_listing_that_failed_is_shown_so(client, tmp_path):
+    """Its files couldn't be listed: open pages are told so, not that they're being listed (as
+    they are, till then, for a run waiting on them)."""
+    bus = client.app.state.services.bus
+    events = client.portal.call(bus.subscribe)
+    none = tmp_path / "none.txt"
+    none.write_text("")
+    body = {
+        "url": "https://a.b/none",
+        "tool": "dummy",
+        "paused": True,
+        "options": {"files": f"@{none}"},
+    }
+    job = client.post("/api/jobs", json=body).json()[0]
+    assert wait_listed(client, job["id"])["listing"]["state"] == "error"
+    seen: list = []
+
+    def drain() -> None:
+        while not events.empty():
+            name, data = events.get_nowait()
+            if name == "job" and data["id"] == job["id"]:
+                seen.append(data["listing"])
+
+    try:
+        for _ in range(100):
+            client.portal.call(drain)
+            if seen and seen[-1]["state"] == "error":
+                break
+            time.sleep(0.05)
+    finally:
+        client.portal.call(bus.unsubscribe, events)
+    assert seen[0]["state"] == "listing"
+    assert seen[-1] == {"state": "error", "error": "No files found"}, seen
+
+
 def test_a_job_resumed_while_its_files_are_found_gets_those_chosen(client, settings, monkeypatch):
     monkeypatch.setattr(queue, "LISTING_SHOW_INTERVAL", 0.1)
     job = add_paused(client, files="a,b,c,d,e,f", list_each="0.4")

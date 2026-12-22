@@ -3512,6 +3512,9 @@ class JobManager:
                             listing = (await self.get_job(job_id)).listing  # would get all)
                         await self._set_listing(job_id, None if listing is _FELL_BACK else listing)
                     self._listed(job_id, me)  # (its run goes on: its sizes, as it does)
+                    if listing and listing["state"] == "error":  # shown as it is, now it's over
+                        with contextlib.suppress(JobError):  # (till then: as being listed)
+                            self.bus.publish("job", self.job_api(await self.get_job(job_id)))
                 if listing is _FELL_BACK:  # another tool took its link over: it goes on with it
                     if self._listings.get(job_id) is me:
                         del self._listings[job_id]  # (its listing's its own: _go_on)
