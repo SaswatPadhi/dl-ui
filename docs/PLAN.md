@@ -27,7 +27,7 @@ Modules: `app.py` (the app, request guard), `api.py`, `queue.py` (`JobManager`),
 A job is a link, a tool, its options, a proxy profile (and cookies, and a browser to present as) and, where its tool lists them, its files.
 
 - **States:** `queued → running → completed | failed | cancelled`, and `paused`. A paused job keeps its partial files; a finished one re-opens, paused, to download more of its files.
-- **The queue:** a dispatcher starts waiting jobs as slots free up: at most `max_active` (overall), and each profile's own number where it has one; oldest first, but **Start next** and **Retry now**. Pause All stops running jobs and sends them back in line with their partial files.
+- **The queue:** a dispatcher starts waiting jobs as slots free up: at most `max_active` (overall), and each profile's own number where it has one; oldest first, but **Start next** and **Retry now**. The queue's **Pause All** pauses every download it shows, **Resume All** resumes them; the queue itself is held as the disk fills (or by the API), running jobs back in line with their partial files.
 - **Retries:** a failed job goes back in line after 1, 5 and 30 minutes, unless its error is permanent (HTTP 400, 401, 404, 405, 410, 451, or the tool's own: a removed video, an unsupported link). An interrupted run (a restart, a crash, Pause All) isn't a try.
 - **One unfinished job per link and tool**, as two runs would write the same files. Links are the same by the ids yt-dlp's extractors find in them, else by host, path and query without tracking parameters.
 - **Restarts:** jobs left running are queued again, to resume. One dl-ui per `/config` (`flock`).

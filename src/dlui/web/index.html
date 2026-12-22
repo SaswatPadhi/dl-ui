@@ -110,27 +110,40 @@
       </section>
 
       <section class="col-lg-7 queue-col">
-        <!-- On a phone the buttons' labels are shorter, so that they fit beside the title -->
+        <!-- Pause and Resume every download it shows; Clear the done ones, and Sort them. On a phone, the
+             buttons' icons alone, so that they fit beside the title -->
         <div class="d-flex flex-wrap align-items-center justify-content-between row-gap-2 mb-2">
           <h2 class="h5 mb-0">Queue</h2>
           <div class="d-flex gap-2">
-            <div class="dropdown">
-              <button id="sort-btn" class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button"
-                data-bs-toggle="dropdown" aria-expanded="false" title="Sort the queue"><i class="bi bi-sort-down"></i> Sort</button>
-              <!-- Each sort's arrow before it, the chosen one's: the way it sorts (chosen again, the other way
-                   round); the sorts by name -->
-              <ul id="sort-menu" class="dropdown-menu dropdown-menu-end">
-                <li><button type="button" class="dropdown-item" data-sort="added"><i class="bi" aria-hidden="true"></i> Added</button></li>
-                <li><button type="button" class="dropdown-item" data-sort="name"><i class="bi" aria-hidden="true"></i> Name</button></li>
-                <li><button type="button" class="dropdown-item" data-sort="profile"><i class="bi" aria-hidden="true"></i> Profile</button></li>
-                <li><button type="button" class="dropdown-item" data-sort="saved"><i class="bi" aria-hidden="true"></i> Saved</button></li>
-                <li><button type="button" class="dropdown-item" data-sort="size"><i class="bi" aria-hidden="true"></i> Size</button></li>
-                <li><button type="button" class="dropdown-item" data-sort="status"><i class="bi" aria-hidden="true"></i> Status</button></li>
-                <li><button type="button" class="dropdown-item" data-sort="tool"><i class="bi" aria-hidden="true"></i> Tool</button></li>
-              </ul>
+            <div class="btn-group btn-group-sm" role="group" aria-label="Every download">
+              <button id="pause-btn" class="btn btn-outline-secondary" type="button" aria-label="Pause all"
+                title="Pause every download: each keeps what it has"><i class="bi bi-pause-fill" aria-hidden="true"></i><span
+                class="d-none d-sm-inline"> Pause All</span></button>
+              <button id="resume-btn" class="btn btn-outline-secondary" type="button" aria-label="Resume all"
+                title="Resume every paused download"><i class="bi bi-play-fill" aria-hidden="true"></i><span
+                class="d-none d-sm-inline"> Resume All</span></button>
             </div>
-            <button id="pause-btn" class="btn btn-sm btn-outline-secondary" type="button"></button>
-            <button id="clear-btn" class="btn btn-sm btn-outline-secondary" type="button" title="Remove completed and cancelled jobs"><i class="bi bi-check2-all"></i> Clear<span class="d-none d-sm-inline"> done</span></button>
+            <div class="btn-group btn-group-sm" role="group" aria-label="The queue">
+              <button id="clear-btn" class="btn btn-outline-secondary" type="button" aria-label="Clear done"
+                title="Remove completed and cancelled jobs"><i class="bi bi-check2-all" aria-hidden="true"></i><span
+                class="d-none d-sm-inline"> Clear done</span></button>
+              <div class="btn-group btn-group-sm" role="group">
+                <button id="sort-btn" class="btn btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown"
+                  aria-expanded="false" aria-label="Sort" title="Sort the queue"><i class="bi bi-sort-down" aria-hidden="true"></i><span
+                  class="d-none d-sm-inline"> Sort</span></button>
+                <!-- Each sort's arrow before it, the chosen one's: the way it sorts (chosen again, the other way
+                     round); the sorts by name -->
+                <ul id="sort-menu" class="dropdown-menu dropdown-menu-end">
+                  <li><button type="button" class="dropdown-item" data-sort="added"><i class="bi" aria-hidden="true"></i> Added</button></li>
+                  <li><button type="button" class="dropdown-item" data-sort="name"><i class="bi" aria-hidden="true"></i> Name</button></li>
+                  <li><button type="button" class="dropdown-item" data-sort="profile"><i class="bi" aria-hidden="true"></i> Profile</button></li>
+                  <li><button type="button" class="dropdown-item" data-sort="saved"><i class="bi" aria-hidden="true"></i> Saved</button></li>
+                  <li><button type="button" class="dropdown-item" data-sort="size"><i class="bi" aria-hidden="true"></i> Size</button></li>
+                  <li><button type="button" class="dropdown-item" data-sort="status"><i class="bi" aria-hidden="true"></i> Status</button></li>
+                  <li><button type="button" class="dropdown-item" data-sort="tool"><i class="bi" aria-hidden="true"></i> Tool</button></li>
+                </ul>
+              </div>
+            </div>
           </div>
           <div class="queue-info w-100 small text-body-secondary">
             <div id="queue-counts" class="text-truncate"></div>

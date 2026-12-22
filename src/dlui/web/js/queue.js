@@ -380,6 +380,16 @@ function render(job) {
 
 /** Whether Clear removes a job: a completed or cancelled one, not hidden (kept, out of sight). */
 const clears = (job) => (job.status === "completed" || job.status === "cancelled") && !job.hidden;
+/** Whether Pause All pauses a job, and Resume All resumes it (one getting files now: counted as paused). */
+const pauses = (job) => ACTIVE.has(job.status) && !lightning(job);
+const resumes = (job) => job.status === "paused" || lightning(job);
+
+/** Pause All and Resume All, as there's anything to pause or resume among the jobs ``shown`` (the queue,
+ * held: Resume, to carry on). */
+function allButtons(shown = [...state.jobs.values()].filter(inQueue)) {
+  $("#pause-btn").disabled = !shown.some(pauses);
+  $("#resume-btn").disabled = !shown.some(resumes) && !state.queue.paused;
+}
 
 function renderHeader() {
   const c = { running: 0, queued: 0, paused: 0, completed: 0, failed: 0, cancelled: 0 };
@@ -399,6 +409,7 @@ function renderHeader() {
       return `<span class="${ink(status)}" title="${c[status]} ${word}"><i class="bi ${icon} ${iconColor} d-sm-none me-1" aria-hidden="true"></i>${c[status]}<span class="d-none d-sm-inline"> ${word}</span><span class="visually-hidden d-sm-none"> ${word}</span></span>`;
     }).join(" · ");
   $("#clear-btn").disabled = !jobs.some(clears);
+  allButtons(shown);
   const hidden = jobs.length - jobs.filter((job) => !job.hidden).length;
   $("#empty").classList.toggle("d-none", shown.length > 0);
   $("#empty-text").textContent = jobs.length ? `${hidden === 1 ? "The one download is" : `All ${hidden} downloads are`} hidden: the eye above shows ${hidden === 1 ? "it" : "them"}.`
@@ -463,13 +474,7 @@ new ResizeObserver(([entry]) => {
 
 function renderQueueState() {
   const q = state.queue;
-  const btn = $("#pause-btn");
-  const all = '<span class="d-none d-sm-inline"> All</span>'; // too long for a phone
-  btn.innerHTML = q.paused ? `<i class="bi bi-play-fill"></i> Resume${all}` : `<i class="bi bi-pause-fill"></i> Pause${all}`;
-  btn.className = `btn btn-sm ${q.paused ? "btn-warning" : "btn-outline-secondary"}`;
-  btn.title = q.paused
-    ? "Carry on with the queue, and the downloads it held where they left off"
-    : "Hold running downloads (they carry on where they left off) and start nothing new";
+  allButtons();
   const banner = $("#paused-banner");
   banner.classList.toggle("d-none", !q.paused);
   banner.innerHTML = q.paused
@@ -614,9 +619,13 @@ $("#hidden-btn").addEventListener("click", () => {
   reorder();
 });
 
-$("#pause-btn").addEventListener("click", () => {
-  api(state.queue.paused ? "/queue/resume" : "/queue/pause", { method: "POST" }).catch((e) => toast(e.message));
-});
+// Pause All, Resume All: every download the queue shows (hidden ones too, while they're shown)
+for (const [button, what] of [["#pause-btn", "pause"], ["#resume-btn", "resume"]]) {
+  $(button).addEventListener("click", () => {
+    const ids = [...state.jobs.values()].filter(inQueue).map((job) => job.id);
+    api(`/jobs/${what}`, { method: "POST", body: { ids } }).catch((e) => toast(e.message));
+  });
+}
 
 $("#clear-btn").addEventListener("click", async () => {
   const done = [...state.jobs.values()].filter(clears);
