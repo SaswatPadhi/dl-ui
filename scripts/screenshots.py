@@ -85,7 +85,7 @@ HISTORY = [
         "gallerydl",
         status="failed",
         title="skyline.nights",
-        proxy_id="vps-frankfurt",
+        proxy_id="vps-fra",
         attempts=4,
         error="HttpError: '429 Too Many Requests' for 'https://www.instagram.com/api/v1/media/…'",
     ),
@@ -111,7 +111,7 @@ CHANNEL = finished(
     status="paused",
     title="Blender Studio - Videos",
     finished_at=None,
-    proxy_id="vps-frankfurt",
+    proxy_id="vps-fra",
     refresh_hours=24,
 )
 VIDEOS = [  # title, seconds, date, chosen, downloaded
@@ -196,10 +196,10 @@ async def seed(settings: Settings, proxy_port: int) -> None:
     url = f"socks5h://127.0.0.1:{proxy_port}"
     await store.add_proxy(ProxyProfile("", "Home SSH", url, "teal", "house-door"))
     vps = "socks5h://alice:secret@vps.example.net:1080"
-    await store.add_proxy(ProxyProfile("", "VPS (Frankfurt)", vps, "violet", "cloud"))
+    await store.add_proxy(ProxyProfile("", "VPS FRA", vps, "violet", "cloud"))
     await store.set_setting("default_proxy", "home-ssh")
     await store.set_setting("speed_limit", str(20 << 20))  # 20 MB/s for each download
-    await store.set_setting("profile_max_active", json.dumps({"vps-frankfurt": 1}))
+    await store.set_setting("profile_max_active", json.dumps({"vps-fra": 1}))
     for job in HISTORY:
         if job.status == "completed" and not job.files:
             job.files = [str(settings.download_dir / "deviantart/skyline-nights/1.jpg")]

@@ -173,8 +173,9 @@ class RetryRequest(BaseModel):
 
 
 class ProxyIn(BaseModel):
-    # (spaces alone are no name: one shown as an empty badge)
-    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+    # (spaces alone are no name: one shown as an empty badge; and a short one, that its chip fits
+    # beside the rest on a download's card, on a phone too)
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8)]
     url: str = Field(min_length=1, max_length=500)
     color: Literal[COLORS] | None = None  # None: the first color not in use
     icon: Literal[ICONS] = ICONS[0]

@@ -209,9 +209,17 @@ def test_a_missing_profile_never_means_direct(client, settings, monkeypatch):
 
 
 def test_profile_ids_never_stand_for_something_else(client):
-    # "Round robin" would be the round-robin choice, which can go Direct.
-    assert add_proxy(client, "Round robin", ALPHA) == "round-robin-2"
-    assert add_proxy(client, "Round robin proxied", BRAVO) == "round-robin-proxied-2"
+    # "Round robin" would be the round-robin choice, which can go Direct. (A name that long, of
+    # a profile from before names were 8 characters at most.)
+    store = client.app.state.services.store
+
+    def older(name: str, url: str) -> str:
+        return client.portal.call(
+            store.add_proxy, dlui.proxies.ProxyProfile("", name, url, "teal")
+        ).id
+
+    assert older("Round robin", ALPHA) == "round-robin-2"
+    assert older("Round robin proxied", BRAVO) == "round-robin-proxied-2"
     assert client.post("/api/proxies", json={"name": "direct", "url": ALPHA}).status_code == 409
     client.post("/api/queue/pause")
     jobs = client.post(

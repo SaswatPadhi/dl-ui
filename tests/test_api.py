@@ -31,6 +31,7 @@ from dlui.app import create_app, host_allowed
 from dlui.db import MIGRATIONS
 from dlui.downloaders import JobState, Media, default_registry
 from dlui.downloaders.registry import EXCEPTIONS
+from dlui.proxies import ProxyProfile
 from dlui.store import now
 from tests.conftest import wait_job, wait_listed
 from tests.support.dummy import Dummy, routes
@@ -3200,6 +3201,19 @@ def test_proxy_profiles_crud(client):
     assert blank.status_code == 422  # spaces alone are no name
     padded = client.post("/api/proxies", json={"name": "  Padded ", "url": "socks5h://h:2"})
     assert padded.json()["name"] == "Padded"
+    # 8 characters at most, that its chip fits on a card: one named longer before is kept, but
+    # it's saved again only with a name as short
+    long = client.post("/api/proxies", json={"name": "Frankfurt", "url": "socks5h://h:3"})
+    assert long.status_code == 422 and "8 characters" in long.text
+    store = client.app.state.services.store
+    older = client.portal.call(
+        store.add_proxy, ProxyProfile("", "VPS (Frankfurt)", "socks5h://h:4")
+    )
+    assert client.get("/api/proxies").json()["profiles"][-1]["name"] == "VPS (Frankfurt)"
+    again = {"name": "VPS (Frankfurt)", "url": "socks5h://h:4"}
+    assert client.put(f"/api/proxies/{older.id}", json=again).status_code == 422
+    renamed = client.put(f"/api/proxies/{older.id}", json={**again, "name": "VPS FRA"})
+    assert (renamed.status_code, renamed.json()["name"]) == (200, "VPS FRA")
 
     # editing with the masked URL keeps the stored password, for the same proxy and user
     edit = {"name": "Home", "url": "socks5h://me:••••@host:1080", "color": "teal"}

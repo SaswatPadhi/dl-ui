@@ -234,6 +234,7 @@ $("#proxy-list").addEventListener("click", async (ev) => {
   }
 });
 
+const NAME_MAX = 8; // a profile's name's characters, so that its chip fits beside the rest (as the API has it)
 $("#proxy-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const saveBtn = $("#proxy-save");
@@ -246,6 +247,11 @@ $("#proxy-form").addEventListener("submit", async (ev) => {
   };
   if (!body.name || !body.url) {
     $("#proxy-form-result").innerHTML = `<span class="text-danger">Name and URL are required</span>`;
+    return;
+  }
+  if ([...body.name].length > NAME_MAX) { // (one named before names were this short)
+    $("#proxy-form-result").innerHTML = `<span class="text-danger">A name has ${NAME_MAX} characters at most</span>`;
+    $("#proxy-name").focus();
     return;
   }
   saveBtn.disabled = true;

@@ -166,8 +166,8 @@ What's deleted stays in the trash for 30 days, then it's purged (every hour, dl-
 | Endpoint | What it does |
 |---|---|
 | `GET /api/proxies` | the profiles (Direct first, passwords masked), each with its limits (`max_active`: downloads at once, `null` for as many as overall; `lookups`: lookups of sizes at once; `lookup_videos`: videos a yt-dlp lookup extracts in a run), the default one, and the colors and icons to choose from |
-| `POST /api/proxies` | add one: `{"name": "Home SSH", "url": "socks5h://host:1080", "color": "teal", "icon": "house-door", "make_default": false}` |
-| `PUT /api/proxies/{id}` | change one; a masked password stands for the saved one, for the same host, port and user |
+| `POST /api/proxies` | add one: `{"name": "Home SSH", "url": "socks5h://host:1080", "color": "teal", "icon": "house-door", "make_default": false}`; its name has 8 characters at most (a card's chip, on a phone too) |
+| `PUT /api/proxies/{id}` | change one; a masked password stands for the saved one, for the same host, port and user (a name longer than 8 characters, from before 3.4, is to be shortened) |
 | `DELETE /api/proxies/{id}` | delete one: not the default, nor one that unfinished jobs (waiting, running or paused) use |
 | `POST /api/proxies/test` | `{"id": "home-ssh"}`, or `{"url": "socks5h://…"}` before saving: status, latency, exit IP and location |
 | `POST /api/proxies/{id}/mega-quota/check` | ask MEGA again, through a profile, whether its transfer quota is used up there (about a file of one of its MEGA jobs: its download answer, then its first 16 bytes): `{"until"}`, when it lets them come if so, else null, and its MEGA downloads and clips that waited go on now (`502`: MEGA couldn't be asked) |
