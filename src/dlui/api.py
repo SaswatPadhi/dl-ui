@@ -760,7 +760,7 @@ async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str
         else:
             thumb = video if video and not spared and f"{video}.none" not in pictures else None
         preview = preview_id(item) if tool and tool.previews(item) and not spared else None
-        preview = None if f"{preview}.none" in clips else preview
+        preview = None if f"{preview}{previews.NO_CLIPS}" in clips else preview
         cut = [n for n in range(count) if f"{preview}-{n}.mp4" in clips] if preview else []
         items.append(
             {k: v for k, v in asdict(item).items() if k not in ("url", "data", "path")}

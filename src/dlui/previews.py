@@ -77,6 +77,10 @@ _TIME_LEFT = "x-mega-time-left: "
 _SAYS_TIME_LEFT = ["-w", f"%{{stderr}}\n{_TIME_LEFT}%header{{x-mega-time-left}}\n"]
 _LEFT = re.compile(rf"^{_TIME_LEFT}(\d*)\s*$", re.M)
 _WHOLE = "the video's server sends all of it, not a part: FFmpeg couldn't seek in it"
+# A video whose clips are given up on, for good (its tool finds no video in it, or its server
+# sends all of it): ``<preview_id>.noclips``, kept with them. An older dl-ui's (``.none``) is
+# asked again, as it may have been for a failure for now.
+NO_CLIPS = ".noclips"
 
 
 class Unseekable(OSError):

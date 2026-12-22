@@ -43,6 +43,7 @@ from dlui.errors import NoSourceNow, OverQuota, UserError
 from dlui.events import EventBus
 from dlui.ffmpeg import folder
 from dlui.previews import (
+    NO_CLIPS,
     Choice,
     Refused,
     Relay,
@@ -1630,8 +1631,9 @@ class JobManager:
 
     def kept(self, job_id: str, kind: str) -> set[str]:
         """The names of what's kept of a job's files' pictures or clips (``kind``: thumbs,
-        previews): ``<thumb_id>.webp``, ``<preview_id>-<n>.mp4``, and ``.none`` for those
-        there are none of (a picture given up on, a file its tool finds no video in)."""
+        previews): ``<thumb_id>.webp``, ``<preview_id>-<n>.mp4``, and markers of those there
+        are none of: ``<thumb_id>.none``, a picture given up on, and ``<preview_id>.noclips``,
+        a video whose clips are (previews.NO_CLIPS)."""
         with contextlib.suppress(OSError):  # none yet (or no download folder)
             return safefs.names(self._previews_dir(job_id) / kind, self.settings.download_dir)
         return set()
@@ -1889,7 +1891,10 @@ class JobManager:
         time, at once (they go one at a time). Raises ClipLater if it couldn't be cut just now
         (its site didn't answer, say), or its cut was stopped (its job's route changed, say)."""
         folder = self._previews_dir(job.id) / "previews"
-        path, none = folder / f"{preview_id(item)}-{n}.mp4", folder / f"{preview_id(item)}.none"
+        path, none = (
+            folder / f"{preview_id(item)}-{n}.mp4",
+            folder / f"{preview_id(item)}{NO_CLIPS}",
+        )
         root = self.settings.download_dir
         if safefs.exists(path, root) or safefs.exists(none, root):
             return path if safefs.exists(path, root) else None
@@ -1940,7 +1945,8 @@ class JobManager:
                     video = await self._source(job, tool, ctx, item)
                     makedirs(folder, root)
                     if video is None:  # not one, for good
-                        safefs.create(folder / f"{preview_id(item)}.none", root)
+                        log.info("no clips of job %s's %s: no video in it", job.id, item.name)
+                        safefs.create(folder / f"{preview_id(item)}{NO_CLIPS}", root)
                         return None
                     try:
                         async with self.relay.serving(video, ctx) as url:
@@ -1957,7 +1963,7 @@ class JobManager:
                         raise
                 except Unseekable as exc:  # none, for good: not asked for again and again
                     log.info("no clips of job %s's %s: %s", job.id, item.name, exc)
-                    safefs.create(folder / f"{preview_id(item)}.none", root)
+                    safefs.create(folder / f"{preview_id(item)}{NO_CLIPS}", root)
                     return None
                 except OverQuota as exc:  # its profile's: its MEGA clips and downloads wait
                     until = mega.quota_until(exc.wait)

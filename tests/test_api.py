@@ -2868,6 +2868,38 @@ def test_a_clip_whose_cut_was_stopped_is_for_later(client, monkeypatch):
     assert client.get(clip).status_code == 200 and len(cuts) == 2
 
 
+def test_clips_an_older_dl_ui_gave_up_on_are_asked_again(client, settings, monkeypatch):
+    """A video an older dl-ui gave its clips up on (``.none``), maybe for a failure for now, is
+    listed with them, and asked again; one given up on now (``.noclips``) is listed without."""
+    asked = []
+
+    async def source(self, item, options, ctx, run):
+        asked.append(item.key)
+        return previews.Media(f"http://127.0.0.1:9/{item.key}.mp4", duration=30.0)
+
+    async def cut(url, start, path, root):
+        path.write_bytes(b"clip")
+        return True
+
+    monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
+    monkeypatch.setattr(Dummy, "preview_source", source)
+    monkeypatch.setattr(previews.Relay, "serving", _serving)
+    monkeypatch.setattr(queue, "cut", cut)
+    monkeypatch.setattr(queue, "firsts", lambda items, count=None: [])  # none ahead of time
+    client.post("/api/queue/pause")
+    job = add(client, files="a,b", look_up=True)
+    client.post(f"/api/jobs/{job['id']}/pause")
+    wait_listed(client, job["id"])
+    items = f"/api/jobs/{job['id']}/items"
+    kept = settings.previews_dir / job["id"] / "previews"
+    kept.mkdir(parents=True, exist_ok=True)
+    for i, marker in zip(client.get(items).json(), (".none", ".noclips"), strict=True):
+        (kept / f"{i['preview']}{marker}").touch()
+    assert [bool(i["preview"]) for i in client.get(items).json()] == [True, False]
+    assert client.get(f"{items}/0/preview/0").status_code == 200 and asked == ["a"]
+    assert client.get(f"{items}/1/preview/0").status_code == 404 and asked == ["a"]
+
+
 @contextlib.asynccontextmanager
 async def _serving(self, media, ctx):
     """The relay's URL of a video: here, the video's own."""
