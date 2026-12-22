@@ -1247,6 +1247,50 @@ def test_a_paused_job_waiting_to_get_files_now_resumed(client, settings):
     client.post(f"/api/jobs/{waiting['id']}/cancel")
 
 
+def test_the_queues_pause_and_resume(client, settings):
+    """The queue's Pause: every download waiting or running pauses, as each one's own pause does
+    (those waiting first, so that none starts as the others stop), but those hidden, and one
+    getting files asked for now (counted as paused: it goes on); or those named. Resume: every
+    paused one (one getting files now too, the rest with them), and the queue, if it was held."""
+    assert client.put("/api/settings", json={"max_active": 1}).status_code == 200
+
+    def queued(url: str, **body) -> str:  # (ten seconds long)
+        body = {"url": url, "tool": "dummy", "options": {"steps": "200", "delay": "0.05"}} | body
+        res = client.post("/api/jobs", json=body)
+        assert res.status_code == 201, res.text
+        return res.json()[0]["id"]
+
+    def status(job_id: str) -> str:
+        return client.get(f"/api/jobs/{job_id}").json()["status"]
+
+    first = queued("https://a.b/first")
+    wait_until(lambda: status(first) == "running")
+    second, hidden = queued("https://a.b/second"), queued("https://a.b/hidden")
+    client.patch(f"/api/jobs/{hidden}", json={"hidden": True})
+    added = queued("https://a.b/added", paused=True)
+    grab = queued("https://a.b/grab", paused=True, options={"files": "a,b", "delay": "0.3"})
+    wait_listed(client, grab, looked_up=False)
+    client.post(f"/api/jobs/{grab}/items/1/now")  # (waiting its turn, to get b now)
+    res = client.post("/api/jobs/pause")
+    assert res.status_code == 200 and res.json() == {"paused": [second, first]}  # (waiting first)
+    wait_until(lambda: status(first) == "paused")
+    assert (status(second), status(added)) == ("paused", "paused")
+    assert status(hidden) in ("queued", "running")  # (not shown: as it was)
+    assert client.get(f"/api/jobs/{grab}").json()["stats"]["grab"] == [1]  # (as it was)
+    assert client.post("/api/jobs/pause", json={"ids": [hidden]}).json() == {"paused": [hidden]}
+    wait_until(lambda: status(hidden) == "paused")
+
+    client.post("/api/queue/pause")  # (held, as before 3.4 by hand, or as the disk filled)
+    resumed = client.post("/api/jobs/resume").json()["resumed"]
+    assert sorted(resumed) == sorted([first, second, added, grab])
+    assert client.get("/api/state").json()["queue"]["paused"] is False
+    assert {status(j) for j in (first, second, added)} <= {"queued", "running"}
+    assert status(hidden) == "paused"
+    assert client.post("/api/jobs/resume", json={"ids": []}).json() == {"resumed": []}
+    for job_id in (first, second, hidden, added, grab):
+        client.post(f"/api/jobs/{job_id}/cancel")
+
+
 def test_a_paused_jobs_file_asked_for_now_waits_out_pause_all(client, settings):
     """Held by Pause All as it runs, it's back in line for those files alone; and paused again by
     hand before it runs, it's as it was: resumed, it gets all of its chosen files."""

@@ -138,6 +138,10 @@ class JobUpdate(BaseModel):
     hidden: bool | None = None  # from the queue (it goes on as it was)
 
 
+class JobsChosen(BaseModel):
+    ids: list[str] | None = Field(default=None, max_length=10_000)  # (none: all the queue shows)
+
+
 class ResolveRequest(BaseModel):
     urls: list[str] = Field(default_factory=list, max_length=MAX_URLS)
 
@@ -554,6 +558,20 @@ async def create_jobs(body: JobCreate, svc: Svc) -> list[dict[str, Any]]:
 async def clear_jobs(svc: Svc) -> dict[str, Any]:
     """Remove completed and cancelled jobs (failed ones stay)."""
     return {"removed": await svc.manager.clear()}
+
+
+@router.post("/jobs/pause")
+async def pause_jobs(svc: Svc, body: JobsChosen | None = None) -> dict[str, Any]:
+    """Pause the downloads waiting or running (all but hidden ones, or ``ids``): the queue's
+    Pause. One getting files asked for now goes on."""
+    return {"paused": await svc.manager.pause_jobs((body or JobsChosen()).ids)}
+
+
+@router.post("/jobs/resume")
+async def resume_jobs(svc: Svc, body: JobsChosen | None = None) -> dict[str, Any]:
+    """Resume the paused downloads (all but hidden ones, or ``ids``), and the queue if it was
+    held: the queue's Resume."""
+    return {"resumed": await svc.manager.resume_jobs((body or JobsChosen()).ids)}
 
 
 @router.post("/jobs/sort")

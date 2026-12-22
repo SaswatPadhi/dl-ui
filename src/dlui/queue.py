@@ -1071,6 +1071,46 @@ class JobManager:
         self._wakeup.set()
         self.bus.publish("queue", self.queue_state())
 
+    async def _in_view(self, ids: Collection[str] | None) -> list[Job]:
+        """The jobs ``ids`` names (all those the queue shows: none hidden), in its order."""
+        jobs = await self.list_jobs()
+        jobs = (
+            [j for j in jobs if j.id in ids]
+            if ids is not None
+            else [j for j in jobs if not j.hidden]
+        )
+        return sorted(jobs, key=lambda j: self.positions.get(j.id, j.position))
+
+    async def pause_jobs(self, ids: Collection[str] | None = None) -> list[str]:
+        """Pause downloads waiting or running (the queue's Pause: all it shows, or ``ids``), each
+        as its own pause does; those waiting first, so that none starts as the others stop. One
+        getting files asked for now (counted as paused) goes on."""
+        jobs = [
+            j
+            for j in await self._in_view(ids)
+            if j.status in (QUEUED, RUNNING) and GRAB not in j.stats
+        ]
+        paused = []
+        for job in sorted(jobs, key=lambda j: j.status == RUNNING):
+            with contextlib.suppress(JobError):  # (one finished, or removed, meanwhile)
+                await self.pause_job(job.id)
+                paused.append(job.id)
+        return paused
+
+    async def resume_jobs(self, ids: Collection[str] | None = None) -> list[str]:
+        """Resume paused downloads (the queue's Resume: all it shows, or ``ids``), those getting
+        files asked for now too (the rest with them), each as its own resume does; and the
+        queue, if it was held."""
+        jobs = [j for j in await self._in_view(ids) if j.status == PAUSED or GRAB in j.stats]
+        resumed = []
+        for job in jobs:
+            with contextlib.suppress(JobError):  # (one resumed, or removed, meanwhile)
+                await self.resume_job(job.id)
+                resumed.append(job.id)
+        if self.paused:
+            await self.resume_queue()
+        return resumed
+
     # --- jobs API --------------------------------------------------------------
 
     def job_api(self, job: Job, max_files: int | None = 20) -> dict[str, Any]:
