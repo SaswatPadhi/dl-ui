@@ -464,7 +464,9 @@ def test_files_that_keep_failing_wait_for_a_retry_by_hand(client, monkeypatch, t
 def test_failed_files_tried_again_meet_a_site_error(client, monkeypatch, tmp_path):
     """A completed job's files that failed, tried again by themselves, as its site fails before
     them (a 429, say): each failed again, why that is; the job stays completed, as it was."""
-    monkeypatch.setattr(queue, "RETRY_DELAYS", (1, 1))
+    # (the first, long enough to see it completed and make its site fail, before they're tried
+    # again: a second was missed on a slow machine, whose GETs took longer)
+    monkeypatch.setattr(queue, "RETRY_DELAYS", (5, 1))
     broken, fail = tmp_path / "broken.txt", tmp_path / "fail.txt"
     broken.write_text("b")
     fail.write_text("")
