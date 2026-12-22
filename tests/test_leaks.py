@@ -121,26 +121,20 @@ def test_each_step_goes_its_jobs_way(client, settings):
 
 def test_retrying_through_another_profile_leaves_the_old_way(client, settings):
     alpha, bravo = add_proxy(client, "Alpha", ALPHA), add_proxy(client, "Bravo", BRAVO)
-    job = dummy(client, "r", alpha, files="x,y", look_up="1", list_delay="1")
-    assert wait_job(client, job["id"])["status"] == "completed"
-    client.post(f"/api/jobs/{job['id']}/list")  # listed through Alpha, slowly
-    eventually(lambda: len(routes(settings.jobs_dir / job["id"])) == 2)
+    job = dummy(client, "r", alpha, True, files="x,y", look_up="1", list_delay="1")
+    eventually(lambda: routes(settings.jobs_dir / job["id"]))  # listed through Alpha, slowly
+    client.post(f"/api/jobs/{job['id']}/cancel")
     assert client.post(f"/api/jobs/{job['id']}/retry", json={"proxy": bravo}).status_code == 200
     assert wait_job(client, job["id"])["status"] == "completed"
     time.sleep(1.5)  # past the listing's end: left going, it would look up sizes via Alpha
-    steps = routes(settings.jobs_dir / job["id"])
-    assert [(step, way) for step, way, _ in steps] == [
-        ("run", ALPHA),
-        ("list", ALPHA),  # stopped by the retry
-        ("run", BRAVO),
-    ]
-    assert client.get(f"/api/jobs/{job['id']}").json()["listing"] is None
+    steps = [(step, way) for step, way, _ in routes(settings.jobs_dir / job["id"])]
+    assert steps[0] == ("list", ALPHA)  # stopped by the retry
+    assert sorted(steps[1:]) == [("list", BRAVO), ("look up", BRAVO), ("run", BRAVO)]
 
     # Nor does a listing for the old tool land after the job changed tools.
-    job = dummy(client, "t", alpha, files="x,y", list_delay="1")
-    assert wait_job(client, job["id"])["status"] == "completed"
-    client.post(f"/api/jobs/{job['id']}/list")
-    eventually(lambda: len(routes(settings.jobs_dir / job["id"])) == 2)
+    job = dummy(client, "t", alpha, True, files="x,y", list_delay="1")
+    eventually(lambda: routes(settings.jobs_dir / job["id"]))
+    client.post(f"/api/jobs/{job['id']}/cancel")
     client.post("/api/queue/pause")
     assert client.post(f"/api/jobs/{job['id']}/retry", json={"tool": "curl"}).status_code == 200
     time.sleep(1.5)
@@ -177,12 +171,16 @@ def test_a_missing_profile_never_means_direct(client, settings, monkeypatch):
     assert res.status_code == 409 and "default" in res.text  # new jobs would go Direct
 
     # Finished jobs whose profile was then deleted: a listed one's pictures aren't fetched,
-    # nor is it run, and another isn't listed, some other way.
+    # nor is it run, and another isn't listed, some other way (one listed before dl-ui listed
+    # them first: as an older one is).
     listed = dummy(client, "g", alpha, True, files="x", thumb="http://pics.lan/x.png")
     assert wait_listed(client, listed["id"])["listing"]["state"] == "ready"
     client.post(f"/api/jobs/{listed['id']}/cancel")
     plain = dummy(client, "h", alpha, files="x")
     assert wait_job(client, plain["id"])["status"] == "completed"
+    store = client.app.state.services.store
+    client.portal.call(store.set_listing, plain["id"], None)
+    client.portal.call(store.save_items, plain["id"], [])
     client.put("/api/settings", json={"default_proxy": "direct"})
     assert client.delete(f"/api/proxies/{alpha}").status_code == 204
     res = client.get(f"/api/jobs/{listed['id']}/items/0/thumb")
@@ -198,7 +196,7 @@ def test_a_missing_profile_never_means_direct(client, settings, monkeypatch):
         return found if found and found["state"] != "listing" else None
 
     assert "no longer exists" in eventually(listing)["error"]
-    for job, steps in ((listed, ["list"]), (plain, ["run"])):  # nothing more, any way
+    for job, steps in ((listed, ["list"]), (plain, ["list", "run"])):  # nothing more, any way
         assert [step for step, _, _ in routes(settings.jobs_dir / job["id"])] == steps
 
     # A default profile gone behind dl-ui's back (an old database): new jobs are turned

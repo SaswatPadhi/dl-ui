@@ -853,7 +853,7 @@ def test_a_gallery_with_a_removed_picture(client, settings, file_server):
         items = client.get(f"/api/jobs/{job['id']}/items").json()
         assert [(i["name"], i["done"], i["gone"]) for i in items] == [
             ("1_pic.png", True, None),
-            ("2_pic", False, "404 Not Found"),  # (listed from disk: by its key alone)
+            ("2_pic.png", False, "404 Not Found"),  # (listed first, as its site has it)
         ]
 
 
@@ -1037,12 +1037,21 @@ def test_downloaded_files_play_from_disk(client, settings, file_server, tool):
         assert file_server.requests[sent:] == []
 
 
+def forget_listing(client: TestClient, job_id: str) -> None:
+    """A job's listing gone, as an older dl-ui's jobs have none (its files weren't listed first)."""
+    store = client.app.state.services.store
+    client.portal.call(store.set_listing, job_id, None)
+    client.portal.call(store.save_items, job_id, [])
+
+
 @pytest.mark.parametrize("tool", ["gallerydl", "ytdlp"])
 def test_a_completed_download_lists_its_files_from_disk(client, settings, file_server, tool):
-    """A completed download's files are listed from disk, at once: nothing is fetched, nor is
-    its profile needed (deleted since). Those downloaded are as big as they are, and the one the
-    site no longer had is unavailable. Listed from the site again (⟳), they're the same files:
-    none new (a feed's episodes, known by their links), those downloaded named as they were."""
+    """A completed download not listed (one from before dl-ui listed files first, or whose
+    listing failed: here, one forgotten) has its files listed from disk, at once: nothing is
+    fetched, nor is its profile needed (deleted since). Those downloaded are as big as they are,
+    and the one the site no longer had is unavailable. Listed from the site again (⟳), they're
+    the same files: none new (a feed's episodes, known by their links), those downloaded named
+    as they were."""
     config = settings.config_dir / "gallery-dl" / "config.json"
     config.parent.mkdir(parents=True, exist_ok=True)
     generic = {"enabled": True, "filename": "{num}_{filename}.{extension}"}  # (pics alike)
@@ -1053,8 +1062,9 @@ def test_a_completed_download_lists_its_files_from_disk(client, settings, file_s
         job = queue(client, url, tool, proxy=proxy_id)
         done = wait_job(client, job["id"], timeout=60)
         log = client.get(f"/api/jobs/{job['id']}/log").text
-        assert done["status"] == "completed" and done["listing"] is None, log
+        assert done["status"] == "completed", log
         assert done["stats"].get("files_gone") == (1 if tool == "gallerydl" else None), log
+        forget_listing(client, job["id"])
         assert client.delete(f"/api/proxies/{proxy_id}").status_code == 204
         sent, items = len(file_server.requests), f"/api/jobs/{job['id']}/items"
         client.post(f"/api/jobs/{job['id']}/list")
@@ -1099,7 +1109,11 @@ def test_a_job_listed_from_disk_retries_its_unavailable_files(client, settings, 
             page, gone = ("feed.xml?video=1&gone=2", "/videos/ep2.mp4")
         url, proxy_id = f"http://{FAKE_HOST}/{page}", add_proxy(client, proxy)
         job = queue(client, url, tool, proxy=proxy_id)
-        assert wait_job(client, job["id"], timeout=60)["status"] == "completed"
+        done = wait_job(client, job["id"], timeout=60)
+        log = client.get(f"/api/jobs/{job['id']}/log").text
+        assert done["status"] == "completed", log
+        assert done["listing"]["gone"] == 1, log  # (listed first: a feed's videos by their links)
+        forget_listing(client, job["id"])  # (listed from disk, then)
         client.post(f"/api/jobs/{job['id']}/list")
         listing = wait_listed(client, job["id"])["listing"]
         assert (listing["total"] - listing["done"], listing["gone"]) == (1, 1), listing

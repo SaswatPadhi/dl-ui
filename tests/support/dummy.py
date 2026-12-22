@@ -1,10 +1,10 @@
 """A fake downloader for queue tests: prints progress, can fail, run slowly, and
-list "files" (the ``files`` option) that it then downloads one per step, unless
-they are ``gone``, or ``broken`` (they fail, this time), or ``slow`` (they trickle
-in until they're stopped; left out of a run of everything as dl-ui asks). Their
-sizes can come from a lookup after listing, and their pictures from a URL. Each
-listing, lookup and run notes the way it would go (its proxy, or "direct", and its
-cache) in ``routes.txt`` in the job's folder."""
+list "files" (the ``files`` option, unless they're ``unlisted``: a run of everything) that
+it then downloads one per step, unless they are ``gone``, or ``broken`` (they fail, this
+time), or ``slow`` (they trickle in until they're stopped; left out of a run of everything
+as dl-ui asks). Their sizes can come from a lookup after listing, and their pictures from
+a URL. Each listing, lookup and run notes the way it would go (its proxy, or "direct", and
+its cache) in ``routes.txt`` in the job's folder."""
 
 from __future__ import annotations
 
@@ -92,6 +92,7 @@ class Dummy(Downloader):
         OptionSpec("busy", "Busy", "text", default=""),  # files the first lookup gets no size
         # of; "!name": none ever does
         OptionSpec("connect", "Connects to", "text", default=""),  # host:port, around its proxy
+        OptionSpec("unlisted", "Unlisted", "bool", default=False),  # its site lists nothing
     )
 
     def build_command(self, url: str, options: dict[str, Any], ctx: RunContext) -> list[str]:
@@ -123,7 +124,7 @@ class Dummy(Downloader):
         run: Callable[..., Awaitable[str]],
         found: Callable[[list[Item]], Awaitable[None]] | None = None,
     ) -> list[Item] | None:
-        if not options["files"]:
+        if not options["files"] or options["unlisted"]:
             return None
         note_route(ctx, "list")
 

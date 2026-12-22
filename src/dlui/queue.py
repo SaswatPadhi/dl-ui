@@ -746,6 +746,7 @@ class JobManager:
         # being cut; they go a job at a time, and what the file picker asks for goes first (the
         # job's turns).
         self._in_line: set[str] = set()  # jobs whose files wait their turn to be listed
+        self._listing_files: set[str] = set()  # jobs whose files are being listed (a run waits)
         self._finding_now = 0
         self._found = asyncio.Event()  # no files or sizes being found
         self._found.set()
@@ -1042,7 +1043,12 @@ class JobManager:
         data = job.to_api(self.settings.download_dir, max_files=max_files)
         data["position"] = self.positions.get(job.id, job.position)  # copies may be older
         # What its listing is doing (a copy of the job may have none yet: one whose listing
-        # is just starting, before that's saved)
+        # is just starting, before that's saved, or that was added and listed at once)
+        if job.id in self._listing_files and (data["listing"] or {}).get("state") in (
+            None,
+            "error",
+        ):
+            data["listing"] = {"state": "listing"}
         if data["listing"] is not None:
             if job.id in self._looking_up:
                 data["listing"] = {**data["listing"], "looking_up": True}
@@ -1205,8 +1211,8 @@ class JobManager:
             agent=agent,
             title=downloader.initial_title(url, options),
             status=PAUSED if paused else QUEUED,
-            # Added paused: listed at once (but a single file, which is once it's saved)
-            listing={"state": "listing"} if paused and lists(downloader) else None,
+            # Listed at once, whether it waits or not (but a single file, once it's saved)
+            listing={"state": "listing"} if lists(downloader) else None,
             refresh_hours=refresh_hours,
             fallback=fallback,
         )
@@ -1242,8 +1248,7 @@ class JobManager:
         for n, job in enumerate(jobs):  # on top, in the order given
             job.position = self.positions[job.id] = top - len(jobs) + n
             await self.store.add_job(job)
-            if job.status == PAUSED:
-                self._list(job)
+            self._list(job)  # its files at once, waiting or not (a run waits for them)
             if job.status != PAUSED or self._probes(job):  # (asked what it is, paused too)
                 self._name(job)
             self.bus.publish("job", self.job_api(job))
@@ -1306,7 +1311,7 @@ class JobManager:
         if job.status != PAUSED:
             raise JobError("Only paused jobs can be resumed")
         if job.listing and job.listing["state"] == "error":
-            job.listing = None  # the job downloads everything
+            job.listing = None  # listed first again (else it downloads everything)
         job.status, job.error, job.attempts = QUEUED, None, 0
         job.stats.pop(GRAB, None)  # (all of its chosen files, then)
         await self._save(job)
@@ -1886,9 +1891,13 @@ class JobManager:
         picker waits: its files, or its sizes, go first."""
         job = await self.get_job(job_id)
         self._asked.add(job_id)
+        was = job.listing
         self._list(job)
         if job_id not in self._listings:  # (nothing to wait for)
             self._asked.discard(job_id)
+        if job.listing is was:  # (as it was: listed, or under way, and that says so itself)
+            self.bus.publish("job", self.job_api(job))
+            return job
         return await self._set_listing(job_id, job.listing)
 
     async def set_refresh(self, job_id: str, hours: float) -> Job:
@@ -2664,7 +2673,8 @@ class JobManager:
     async def _run(self, job: Job) -> None:
         active = self.active[job.id]
         self._stop_ahead(job.id)  # pictures and clips ahead of time: not while it downloads
-        self._stop_naming(job.id)  # the tool reports the title
+        if self._probes(job):  # (its run asks its link's site itself: _download)
+            self._stop_naming(job.id)
         if job.listing and job.listing["state"] == "ready" and not job.listing.get("looked_up"):
             self._list(job)  # its sizes, before paused jobs' (unless they're being found)
         self._apply_state(job, active)  # how far it is already, e.g. with its chosen files
@@ -2801,6 +2811,7 @@ class JobManager:
         returncode = None
         if self._probes(job):  # Auto's pick on a hunch, its link's site not asked yet: now
             active.state.update(stage="asking its site what it is")
+            self._show(job, active)
             try:
                 if await self._ask_site(job, downloader):  # another tool took it over: with that
                     return Outcome(ok=False, again=True), returncode
@@ -2810,10 +2821,10 @@ class JobManager:
                 log.warning("asking the site of job %s's link failed", job.id, exc_info=True)
             finally:
                 active.state.update(stage=None)
-        if downloader.lists_first(job.url) and (
-            outcome := await self._listed_first(job, active, downloader)
-        ):
+                self._show(job, active)
+        if outcome := await self._listed_first(job, active, downloader):
             return outcome, returncode
+        self._stop_naming(job.id)  # (the tool reports the title from now on)
         while True:
             ctx.proxy, ctx.cache_dir, ctx.reach = await self._profile(job)  # as it is now
             ctx.cookies = self._cookies(job, ctx.cache_dir)
@@ -2853,22 +2864,52 @@ class JobManager:
     async def _listed_first(
         self, job: Job, active: _Active, downloader: Downloader
     ) -> Outcome | None:
-        """A job whose tool downloads only the files it's named (a MEGA collection's, an open
-        directory's): its files listed first, now if they weren't. None once they are; else how
-        its run ends (stopped meanwhile, or they couldn't be listed: tried again later, unless
-        that won't help; or another tool took its link over: it runs again, with that)."""
+        """A job's files listed before its tool runs, now if they weren't (its title with them,
+        and its picker's list), their sizes looked up meanwhile, as it runs. None once they are
+        (or there's nothing to list: curl's one file); or if they couldn't be, where its tool
+        downloads all of a link's files anyway (gallery-dl, yt-dlp): it does so. Else how its
+        run ends: stopped meanwhile; or its tool downloads only the files it's named (a MEGA
+        collection's, an open directory's), and they couldn't be listed: tried again later,
+        unless that won't help; or another tool took its link over: it runs again, with that."""
+        if not downloader.can_list or downloader.one_file:  # (curl's: its file, once saved)
+            return None
         if not (job.listing and job.listing["state"] == "ready"):
-            self._list(job)
-        # (as its listing goes, or it's stopped: either one, now and then)
-        while job.listing and job.listing["state"] == "listing" and not active.cancel.is_set():  # noqa: ASYNC110
-            await asyncio.sleep(0.2)
+            self._list(job)  # (unless under way: since it was added, say)
+        if job.id in self._listing_files:
+            active.state.update(stage="listing its files")
+            self._show(job, active)
+            try:  # (as its listing goes, or it's stopped: either one, now and then)
+                while job.id in self._listing_files and not self._stops(active):  # noqa: ASYNC110
+                    await asyncio.sleep(0.2)
+            finally:
+                active.state.update(stage=None)
+                self._show(job, active)
+        if (saved := await self.store.get_job(job.id)) and saved.listing != job.listing:
+            job.listing = saved.listing  # (listed as the run was claimed: its copy's older)
+        if self._stops(active):  # (before its tool ran: how it ends is _run's to say)
+            return Outcome(ok=False)
         if job.tool != downloader.id:  # (Auto's next pick, its link not this tool's kind)
             return Outcome(ok=False, again=True)
         if job.listing and job.listing["state"] == "ready":
             return None
-        why = (job.listing or {}).get("error") if not active.cancel.is_set() else None
-        why = why or "Its files weren't listed"
+        if not downloader.lists_first(job.url):
+            return None  # (all of its link's files, as they come: unlisted)
+        why = (job.listing or {}).get("error") or "Its files weren't listed"
         return Outcome(ok=False, error=why, permanent=downloader.is_permanent(why))
+
+    def _show(self, job: Job, active: _Active) -> None:
+        """A run's state, shown as it is now: before its tool runs, nothing else shows it."""
+        self._apply_state(job, active)
+        self.bus.publish("job", self.job_api(job))
+
+    def _stops(self, active: _Active) -> bool:
+        """Whether a run whose tool hasn't started yet is to end (paused, cancelled, held, or
+        dl-ui stopping). Not for a new choice of files alone: its tool gets that as it starts."""
+        stopped = active.paused or active.held or active.user_cancelled or self._stopping
+        if active.cancel.is_set() and active.restart and not stopped:
+            active.restart = False
+            active.cancel.clear()
+        return active.cancel.is_set()
 
     async def _late(self, job: Job, active: _Active) -> set[int]:
         """Of a paused job's files asked for now, those asked for as its run ended, too late for
@@ -2931,7 +2972,7 @@ class JobManager:
         if not (keys and got is not None and active.can_skip) or held:
             active.watch = None
             return None
-        if stats.get("stage", "downloading") != "downloading":
+        if stats.get("stage") not in (None, "downloading"):  # (None: no step of its own)
             active.watch = None
             return None
         at = time.monotonic()
@@ -3070,6 +3111,7 @@ class JobManager:
         if not listed:
             job.listing = {"state": "listing"}
             self._in_line.add(job.id)  # until its turn
+            self._listing_files.add(job.id)  # until they're listed (or that ends otherwise)
         looked_up = bool(listed and job.listing.get("looked_up"))
         _track(self._listings, job.id, self._listing(job.id, tool, listed, looked_up))
 
@@ -3119,10 +3161,10 @@ class JobManager:
         )
 
     def _name(self, job: Job) -> None:
-        """Find the title of a job that waits in the queue, unless it has one: the tool
-        reports one only once the job runs. One whose tool Auto picked on a hunch that asks
-        its link's site what it is (curl, for a file), waiting or paused, asks first
-        (``_probe``)."""
+        """Find the title of a job that waits, in the queue or (its run) for its files, unless
+        it has one: its tool reports one only once it runs. One whose tool Auto picked on a
+        hunch that asks its link's site what it is (curl, for a file), waiting or paused, asks
+        first (``_probe``)."""
         tool = self.registry.get(job.tool) if job.tool in self.registry else None
         if not tool or job.id in self._naming:
             return
@@ -3214,7 +3256,8 @@ class JobManager:
                 task.began = time.time()
                 try:
                     job = await self.get_job(job_id)
-                    if job.status != QUEUED or job.title:
+                    waits = job.status == QUEUED or job_id in self.active  # (for its files)
+                    if not waits or job.title:
                         return
                     _, ctx = await self._context(job)
                     held: list[_Logged] = []  # (written with what it found)
@@ -3249,7 +3292,13 @@ class JobManager:
         tasks window asks."""
         if task := self._listings.pop(job_id, None):
             task.cancel()
-        for jobs in (self._in_line, self._looking_up, self._prefetching, self._refreshing):
+        for jobs in (
+            self._in_line,
+            self._listing_files,
+            self._looking_up,
+            self._prefetching,
+            self._refreshing,
+        ):
             jobs.discard(job_id)
         self._asked.discard(job_id)
         if clips:
@@ -3434,6 +3483,7 @@ class JobManager:
                 feed, looked_up = None, True
                 with contextlib.suppress(JobError):  # unless the job was removed meanwhile
                     await self._set_listing(job_id, disk)
+                self._listed(job_id, me)
             elif not listed:
                 what = f"Listing{' again' * refresh} with {downloader.name}"
                 stop = functools.partial(self._stop_listing, job_id, clips=False)
@@ -3456,6 +3506,7 @@ class JobManager:
                         if refresh and not listing:  # that failed: as it was (a running job
                             listing = (await self.get_job(job_id)).listing  # would get all)
                         await self._set_listing(job_id, None if listing is _FELL_BACK else listing)
+                    self._listed(job_id, me)  # (its run goes on: its sizes, as it does)
                 if listing is _FELL_BACK:  # another tool took its link over: it goes on with it
                     if self._listings.get(job_id) is me:
                         del self._listings[job_id]  # (its listing's its own: _go_on)
@@ -3476,9 +3527,17 @@ class JobManager:
         finally:
             if feed and feed.task:  # (stopped, or the listing failed)
                 feed.task.cancel()
+            self._listed(job_id, me)  # (stopped, say)
+            asked = job_id in self._asked
             if self._listings.get(job_id) is me:  # (else stopped: what comes next is its own)
                 self._asked.discard(job_id)
-        await self._ahead(job_id, downloader)
+        await self._ahead(job_id, downloader, asked)
+
+    def _listed(self, job_id: str, listing: asyncio.Task | None) -> None:
+        """A job's files are listed, or their listing ended otherwise: a run waiting for them
+        goes on (``_listed_first``). Unless that was stopped, and another listing is its own."""
+        if self._listings.get(job_id) is listing:
+            self._listing_files.discard(job_id)
 
     def _rank(self, job_id: str, background: bool = False) -> Callable[[], int]:
         """A job's place among those whose files or sizes wait their turn: those its file
@@ -3505,16 +3564,20 @@ class JobManager:
             if not self._finding_now:
                 self._found.set()
 
-    async def _ahead(self, job_id: str, downloader: Downloader) -> None:
+    async def _ahead(self, job_id: str, downloader: Downloader, asked: bool = False) -> None:
         """Prefetch the pictures, then the first clips, of the files the file picker shows first,
         whichever its order, before it's opened, as Settings has it (``previews.chosen``): last,
         in the background, a job at a time, as many at once as the job's turns let (what the
         file picker asks for goes first), each a while after the last (``previews.rest``); none
         while files or sizes are being found, or a clip the file picker asked for is cut; and
-        not while the job downloads."""
+        not while the job downloads, nor while it waits to (it gets them: its file picker asks
+        for those it shows), unless its file picker asked for its files (``asked``)."""
         chosen = previews.chosen
         if job_id in self.active or not chosen.prefetch:
             return
+        with contextlib.suppress(JobError):  # (removed: as below)
+            if (await self.get_job(job_id)).status == QUEUED and not asked:
+                return
         self._prefetching.add(job_id)  # (from here, a run that starts stops it)
         try:
             job = await self.get_job(job_id)
@@ -3781,10 +3844,10 @@ class JobManager:
         return other
 
     def _go_on(self, job: Job) -> None:
-        """A job another tool took over (``_fall_back``) goes on with it: listed, if it's paused or
-        its file picker waits for its files; its title found, as it waits in line. A running one
-        runs again (``_listed_first``)."""
-        if job.status == PAUSED or job.id in self._asked:
+        """A job another tool took over (``_fall_back``) goes on with it: listed, if it waits (in
+        line or paused) or its file picker waits for its files; its title found, as it waits in
+        line. A running one runs again (``_listed_first``)."""
+        if job.status in (QUEUED, PAUSED) or job.id in self._asked:
             self._list(job)
         if job.status == QUEUED:
             self._name(job)

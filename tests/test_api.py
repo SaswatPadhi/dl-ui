@@ -506,14 +506,15 @@ def test_a_file_too_slow_is_skipped_for_now(client, settings, monkeypatch, tmp_p
 
 
 def test_a_file_too_slow_in_a_run_of_everything(client, settings, monkeypatch):
-    """A job not listed: the tool leaves the file out (gallery-dl's filter), then gets it alone."""
+    """A job whose site lists nothing (a run of everything): the tool leaves the file out
+    (gallery-dl's filter), then gets it alone."""
     monkeypatch.setattr(queue, "TRICKLE_TIME", 1.0)
-    job = add(client, files="a,b,c", slow="b")
+    job = add(client, files="a,b,c", slow="b", unlisted=True)
     done = finished(client, job["id"], status="completed")
     assert done["stats"]["files_failed"] == 1
     # (each run of everything gets a and c again: the dummy doesn't skip what's there)
     assert set((settings.jobs_dir / job["id"] / "done.txt").read_text().split()) == {"a", "c"}
-    alone = add(client, "https://a.b/one", files="b", slow="b")  # nothing else: it failed
+    alone = add(client, "https://a.b/one", files="b", slow="b", unlisted=True)  # it failed
     waits = finished(client, alone["id"], status="queued", error=queue.TOO_SLOW)
     assert waits["retry_at"]
     client.post(f"/api/jobs/{alone['id']}/cancel")
@@ -662,7 +663,10 @@ def test_pause_a_running_job(client):
         "/api/jobs", json={"url": "https://a.b/p", "tool": "dummy", "options": options}
     ).json()[0]
     wait_job(client, job["id"], until=("running",))
-    time.sleep(0.5)
+    for _ in range(200):  # (its files listed first: then the first of them in)
+        if (client.get(f"/api/jobs/{job['id']}").json()["listing"] or {}).get("done"):
+            break
+        time.sleep(0.05)
     client.post(f"/api/jobs/{job['id']}/pause")
     job = wait_job(client, job["id"], until=("paused",))
     job = wait_listed(client, job["id"])
@@ -689,10 +693,9 @@ def test_pause_rules(client):
 
 
 def test_reopen_a_finished_job(client):
-    # It failed after two files: re-opened, its files are listed with those two done.
-    job = add(client, files="a,b,c", fail="HTTP Error 404: Not Found")
+    # It failed after two files (its third too): re-opened, its files are those two done.
+    job = add(client, files="a,b,c", broken="c", fail="HTTP Error 404: Not Found")
     assert wait_job(client, job["id"])["status"] == "failed"
-    (client.app.state.services.settings.jobs_dir / job["id"] / "done.txt").write_text("a\nb\n")
     assert client.post(f"/api/jobs/{job['id']}/pause").json()["status"] == "paused"
     job = wait_listed(client, job["id"])
     assert (job["listing"]["total"], job["listing"]["done"]) == (3, 2)
@@ -724,8 +727,7 @@ def test_choose_files_of_a_queued_job(client, settings):
 def test_choose_files_while_running(client, settings):
     job = add(client, files="a,b,c,d,e,f,g,h", delay="0.5")
     wait_job(client, job["id"], until=("running",))
-    assert client.post(f"/api/jobs/{job['id']}/list").json()["listing"]["state"] == "listing"
-    wait_listed(client, job["id"], looked_up=False)  # no lookups while it downloads
+    wait_listed(client, job["id"], looked_up=False)  # (first, as it was added)
     for _ in range(100):  # files done, and the one it is on, as it goes
         running = client.get(f"/api/jobs/{job['id']}").json()
         if running["listing"]["done"] >= 1:
@@ -984,6 +986,37 @@ def test_sizes_are_looked_up_as_files_are_found(client, monkeypatch):
     assert log.count("looking up sizes") >= 2  # a part at a time, as they came
 
 
+def test_a_job_lists_its_files_before_it_downloads(client, settings):
+    """A job added (not paused) has its files listed at once: its run waits for them, not
+    for their sizes (looked up meanwhile), then downloads them. Paused as it waits, its tool
+    never runs, and its files are listed still."""
+    for paused in (False, True):
+        slowly = "" if paused else "2"  # (its sizes: long after its files are in)
+        options = {"files": "a,b,c,d", "list_delay": "1", "look_up": True, "look_delay": slowly}
+        job = add(client, f"https://a.b/{paused}", **options)
+        assert job["listing"]["state"] == "listing"
+        for _ in range(400):
+            waiting = client.get(f"/api/jobs/{job['id']}").json()
+            if waiting["stats"].get("stage") == "listing its files":
+                break
+            time.sleep(0.01)
+        assert (waiting["status"], waiting["listing"]["state"]) == ("running", "listing")
+        if paused:
+            client.post(f"/api/jobs/{job['id']}/pause")
+            assert wait_job(client, job["id"], until=("paused",))["stats"].get("stage") is None
+            listing = wait_listed(client, job["id"])["listing"]
+            assert (listing["total"], listing["size"], listing["done"]) == (4, 4000, 0)
+            assert "run" not in [step for step, *_ in routes(settings.jobs_dir / job["id"])]
+            continue
+        done = wait_job(client, job["id"])
+        assert done["status"] == "completed" and not done["listing"].get("looked_up")
+        assert (done["listing"]["total"], done["listing"]["done"]) == (4, 4)
+        steps = [step for step, *_ in routes(settings.jobs_dir / job["id"])]
+        assert steps.index("list") < steps.index("look up") and steps.index("list") < steps.index(
+            "run"
+        )
+
+
 def test_a_job_resumed_while_its_files_are_found_gets_those_chosen(client, settings, monkeypatch):
     monkeypatch.setattr(queue, "LISTING_SHOW_INTERVAL", 0.1)
     job = add_paused(client, files="a,b,c,d,e,f", list_each="0.4")
@@ -1001,12 +1034,13 @@ def test_a_job_resumed_while_its_files_are_found_gets_those_chosen(client, setti
 
 
 def test_download_a_file_now(client, settings):
-    job = add(client, files="a,b,c,d,e,f,g,h", delay="0.8")
-    wait_job(client, job["id"], until=("running",))
-    assert client.post(f"/api/jobs/{job['id']}/items/7/now").status_code == 404  # not listed
-    # Listed and chosen while it's paused, so that it's on its first files as one is asked for
-    # (listed as it ran, it was past them all on a slow runner).
-    client.post(f"/api/jobs/{job['id']}/pause")
+    unlisted = add(client, "https://a.b/u", files="a,b", delay="0.8", unlisted=True)
+    wait_job(client, unlisted["id"], until=("running",))
+    assert client.post(f"/api/jobs/{unlisted['id']}/items/1/now").status_code == 404
+    client.post(f"/api/jobs/{unlisted['id']}/cancel")
+    # Chosen while it's paused, so that it's on its first files as one is asked for (as it ran,
+    # it was past them all on a slow runner).
+    job = add_paused(client, files="a,b,c,d,e,f,g,h", delay="0.8")
     wait_listed(client, job["id"], looked_up=False)
     client.put(f"/api/jobs/{job['id']}/items", json={"selected": [0, 1, 2, 3, 4, 5, 6]})
     client.post(f"/api/jobs/{job['id']}/resume")
@@ -1872,6 +1906,26 @@ def test_a_jobs_files_then_their_sizes_then_pictures(client, file_server):
         time.sleep(0.05)
     else:
         raise AssertionError(file_server.requests)
+
+
+def test_a_job_waiting_to_download_gets_no_pictures_ahead_of_time(client, file_server):
+    """Its files are listed, but it downloads them: no pictures are fetched ahead of time (its
+    file picker, opened, asks for those it shows). Paused, they are."""
+    client.post("/api/queue/pause")  # (it waits in line)
+    job = add(client, files="a,b", thumb=file_server.url("/pics/red/{name}.png"))
+    wait_listed(client, job["id"])
+    time.sleep(1)
+
+    def pictures() -> list[str]:
+        return [path for _, path, _ in file_server.requests if path.startswith("/pics/")]
+
+    assert pictures() == []
+    client.post(f"/api/jobs/{job['id']}/pause")
+    for _ in range(200):
+        if len(pictures()) == 2:
+            break
+        time.sleep(0.05)
+    assert sorted(pictures()) == ["/pics/red/a.png", "/pics/red/b.png"]
 
 
 def test_pictures_ahead_of_time_arent_whole_files(client, file_server, settings, caplog):

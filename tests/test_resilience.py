@@ -250,10 +250,11 @@ def test_failed_listings(client):
         "error": "Couldn't list the files: Unable to list it",
     }
     assert wait_listed(client, empty["id"])["listing"]["error"] == "No files found"
-    # Resumed anyway, the job downloads everything.
+    # Resumed anyway, its files are listed first again (in vain: it says why), and the job
+    # downloads everything.
     client.post(f"/api/jobs/{failed['id']}/resume")
     done = wait_job(client, failed["id"])
-    assert (done["status"], done["listing"]) == ("completed", None)
+    assert (done["status"], done["listing"]["state"]) == ("completed", "error")
 
 
 def test_large_listing_and_a_failing_lookup(client):
