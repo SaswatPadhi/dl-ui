@@ -27,11 +27,11 @@ A self-hosted web app for downloading videos, galleries, files and open director
 <summary><b>Screenshots</b></summary>
 
 <p align="center">
-  <img src="docs/screenshots/mobile.png" alt="The queue on a phone, in dark mode" width="143">
+  <img src="docs/screenshots/mobile.png" alt="The queue on a phone, in dark mode" width="142">
   &nbsp;&nbsp;
-  <img src="docs/screenshots/files.png" alt="Choosing the videos of a channel, as a list, on a phone" width="154">
+  <img src="docs/screenshots/files.png" alt="Choosing the videos of a channel, as a list, on a phone" width="153">
   &nbsp;&nbsp;
-  <img src="docs/screenshots/files-grid.png" alt="Choosing the pictures and videos of a gallery, as a grid" width="243">
+  <img src="docs/screenshots/files-grid.png" alt="Choosing the pictures and videos of a gallery, as a grid" width="245">
 </p>
 
 <p align="center">
