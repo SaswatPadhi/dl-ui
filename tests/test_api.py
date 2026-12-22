@@ -1291,9 +1291,9 @@ def test_the_queues_pause_and_resume(client, settings):
         client.post(f"/api/jobs/{job_id}/cancel")
 
 
-def test_a_paused_jobs_file_asked_for_now_waits_out_pause_all(client, settings):
-    """Held by Pause All as it runs, it's back in line for those files alone; and paused again by
-    hand before it runs, it's as it was: resumed, it gets all of its chosen files."""
+def test_a_paused_jobs_file_asked_for_now_waits_out_the_queue_held(client, settings):
+    """Held with the queue as it runs, it's back in line for those files alone; and paused again
+    by hand before it runs, it's as it was: resumed, it gets all of its chosen files."""
     job = add_paused(client, files="a,b,c", delay="0.5")
     wait_listed(client, job["id"], looked_up=False)
     client.post(f"/api/jobs/{job['id']}/items/1/now")
@@ -1609,7 +1609,7 @@ def test_a_picture_thats_the_whole_file_is_its_download(client, file_server, set
 
 def test_a_picture_thats_the_whole_file_stops_with_its_download(client, file_server, settings):
     """Being fetched, a picture that's the file itself (its download) stops as the queue holds
-    downloads (Pause All), or as its file is no longer chosen: nothing of it is kept."""
+    downloads, or as its file is no longer chosen: nothing of it is kept."""
     slow = file_server.url("/pics/red/{name}.png?delay=2")
     options = {"files": "a,b", "thumb": slow, "whole": True}
     body = {"url": "https://a.b/w", "tool": "dummy", "paused": True, "options": options}
@@ -2791,7 +2791,7 @@ def test_pause_holds_queue(client):
     assert wait_job(client, job["id"])["status"] == "completed"
 
 
-def test_pause_all_holds_running_downloads(client):
+def test_the_queue_held_holds_running_downloads(client):
     job = add(client, steps="1000", delay="0.05")
     wait_job(client, job["id"], until=("running",))
     client.post("/api/queue/pause")

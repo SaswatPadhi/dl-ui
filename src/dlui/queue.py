@@ -266,7 +266,7 @@ class _Active:
     user_cancelled: bool = False
     paused: bool = False  # stopped by a pause, not a cancel
     quiet: bool = False  # paused from the running tasks: nothing set off through its profile
-    held: bool = False  # stopped by Pause All: back in line, to carry on with the queue
+    held: bool = False  # stopped as the queue is held: back in line, to carry on with it
     restart: bool = False  # stopped to carry on with a new choice of files
     began: float = field(default_factory=time.time)  # this run's start
     batch: set[int] | None = None  # the listed files the tool is getting; None: all
@@ -915,8 +915,8 @@ class JobManager:
 
     async def _hold_for_storage(self, problem: str) -> None:
         """Pause the queue for a storage problem: downloads under way go back in line with
-        what they have, as with Pause All, to carry on once it's solved (the queue then
-        resumes by itself)."""
+        what they have, as when it's held by hand, to carry on once it's solved (the queue
+        then resumes by itself)."""
         if self.active:
             log.warning("paused %d download(s): %s", len(self.active), problem)
         await self.pause_queue(problem)
@@ -1056,9 +1056,9 @@ class JobManager:
             await self.store.set_setting("paused", "1")
         self.bus.publish("queue", self.queue_state())
 
-    async def pause_all(self) -> None:
-        """Pause the queue by hand, and put running jobs back in line: they carry on
-        where they left off once the queue resumes."""
+    async def hold_queue(self) -> None:
+        """Hold the queue by hand (the API's), and put running jobs back in line: they carry
+        on where they left off once the queue resumes."""
         await self.pause_queue()
         for active in self.active.values():
             active.held = True
@@ -1769,7 +1769,7 @@ class JobManager:
             return await thumbnail(item.thumb, ctx, folder, slots, item.name, fallback=fallback)
         # The picture is the file itself: fetching it is downloading it, so it's kept as the
         # download (never fetched again), only a chosen file's, and not while the queue holds
-        # downloads (Pause All, low disk space).
+        # downloads (held by hand, or for disk space).
         whole = tool.destination(ctx, item)
         if not (item.selected and whole and not self.paused and _inside(whole, ctx.download_dir)):
             return None
@@ -2782,7 +2782,7 @@ class JobManager:
                 if not active.quiet:
                     self._list(job)
             elif active.user_cancelled or active.held or self._stopping:
-                # Jobs held by Pause All (or for storage) run again once the queue resumes, and
+                # Jobs held with the queue (by hand, or for storage) run again once it resumes, and
                 # jobs interrupted by a shutdown on the next start (those for files asked for now,
                 # for those).
                 job.status = CANCELLED if active.user_cancelled else QUEUED

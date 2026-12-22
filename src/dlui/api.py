@@ -1162,8 +1162,8 @@ async def delete_job(job_id: str, svc: Svc) -> None:
 
 @router.post("/queue/pause")
 async def pause_queue(svc: Svc) -> dict[str, Any]:
-    """Pause All: nothing new starts, and running downloads wait to carry on."""
-    await svc.manager.pause_all()
+    """Hold the queue: nothing new starts, and running downloads wait to carry on."""
+    await svc.manager.hold_queue()
     return svc.manager.queue_state()
 
 

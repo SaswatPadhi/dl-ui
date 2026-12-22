@@ -330,8 +330,8 @@ def test_storage_trouble_pauses_and_resumes_the_queue(settings, registry, monkey
 
 
 def test_storage_trouble_holds_downloads_under_way(settings, registry, monkeypatch):
-    """Running out of room mid-download, the queue pauses with what they have, as Pause All
-    does (not a failed try), and they carry on once there's room again."""
+    """Running out of room mid-download, the queue pauses with what they have, as it does held
+    by hand (not a failed try), and they carry on once there's room again."""
     monkeypatch.setattr(queue, "STORAGE_CHECK_INTERVAL", 0.2)
     monkeypatch.setattr(queue, "SPACE_INTERVAL", 0.1)
     with TestClient(create_app(settings, registry)) as client:
