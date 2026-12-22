@@ -1202,12 +1202,31 @@ async def test_the_relay_says_what_the_videos_server_answered(file_server, tmp_p
         with pytest.raises(OSError, match=r"^the video's server answered 429 Too Many Requests$"):
             async with relay.serving(refused, ctx):
                 pass
+        expired = previews.Media(file_server.url("/videos/v.mp4?status=403"))
+        with pytest.raises(previews.Refused, match=r"answered 403 Forbidden$") as answered:
+            async with relay.serving(expired, ctx):
+                pass
+        assert answered.value.stale  # (its link may have expired: not so for a 429)
         quarter = len(video(20)) // 4  # the index is before it, 10 s past it
         seeking = previews.Media(file_server.url(f"/videos/v.mp4?seconds=20&refuse={quarter}"))
         with pytest.raises(OSError, match=r"^the video's server answered 429 Too Many Requests$"):
             async with relay.serving(seeking, ctx) as url:
                 await previews.cut(url, 10, tmp_path / "clip.mp4", tmp_path)
         assert seeking.size == len(video(20))  # (it said how big the video is)
+        # FFmpeg making nothing of a part that didn't come, and saying nothing (as if the video
+        # ended there): the relay says what came of it, rather than none
+        with pytest.raises(previews.Refused, match=r"answered 429 Too Many Requests$") as later:
+            async with relay.serving(seeking, ctx) as url:
+                with contextlib.suppress(OSError):  # (as if FFmpeg said nothing)
+                    await previews.cut(url, 10, tmp_path / "clip.mp4", tmp_path)
+                relay.check(url)
+        assert later.value.status == 429 and not later.value.stale  # (for now alone)
+        # A page for the video (an error's, a check's), not the video sent whole: for now
+        page = previews.Media(file_server.url("/page"))
+        with pytest.raises(previews.Refused, match=r"a page \(text/html\), not the video$") as it:
+            async with relay.serving(page, ctx):
+                pass
+        assert it.value.stale  # (its link may lead to the video, found again)
         big = "/files/v.mp4?noranges=1&size=50000000&rate=2000000"
         whole, began = previews.Media(file_server.url(big)), time.monotonic()
         with pytest.raises(OSError, match="sends all of it, not a part"):

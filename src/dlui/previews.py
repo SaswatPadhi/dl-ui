@@ -63,6 +63,13 @@ _ONLY = ["-protocol_whitelist", "http,tcp", *_FORMATS]
 _HERE = ["-protocol_whitelist", "file", *_FORMATS]
 _RANGE = re.compile(r"^range:\s*bytes=(\d+)-(\d*)\s*$", re.I | re.M)
 _TOTAL = re.compile(r"^content-range:\s*bytes\s+\d+-\d+/(\d+)", re.I | re.M)
+_TYPE = re.compile(r"^content-type:\s*([^;\s]+)", re.I | re.M)
+# What a server answers for a video it doesn't send just now (an error's page, a check's): not a
+# video sent whole (Unseekable), which it is for good
+_PAGES = ("text/", "application/json", "application/xml", "application/xhtml")
+# What a server answers for now alone, whatever link it's asked for: too many requests, a
+# timeout, its own trouble (5XX). Other refusals may be its link's, expired (Refused.stale).
+_FOR_NOW = (408, 425, 429)
 _REFUSED = re.compile(r"returned error: (\d{3})")  # curl's, with --fail
 # MEGA's answer over the transfer quota (509) says how long to wait, in seconds: curl says so too,
 # on a line of its own after its error (--write-out)
@@ -75,6 +82,17 @@ _WHOLE = "the video's server sends all of it, not a part: FFmpeg couldn't seek i
 class Unseekable(OSError):
     """The video's server sends all of it when asked for a part: it has no clips, for good
     (FFmpeg couldn't seek in it, and it isn't downloaded to find out)."""
+
+
+class Refused(OSError):
+    """What the video's server answered when it didn't send (a part of) it: ``status``, or a
+    page (200: an error's, a check's). ``stale``: its link may have expired (found again, it
+    may lead to the video), unless the answer is one for now alone."""
+
+    def __init__(self, message: str, status: int) -> None:
+        super().__init__(message)
+        self.status = status
+        self.stale = status < 500 and status not in _FOR_NOW
 
 
 def spread(count: int) -> tuple[float, ...]:
@@ -234,7 +252,7 @@ class Relay:
 
     def __init__(self) -> None:
         self._files: dict[str, tuple[Media, RunContext]] = {}
-        self._failed: dict[str, str | OverQuota] = {}  # why a part FFmpeg asked for didn't come
+        self._failed: dict[str, OSError] = {}  # why a part FFmpeg asked for didn't come
         self._server: asyncio.Server | None = None
         self.port = 0
 
@@ -251,7 +269,8 @@ class Relay:
         """A local URL of ``media`` for FFmpeg, while in the block; its server is asked how
         big it is first (once: ``media.size``). Raises OSError saying what that server
         answered if it turned the relay down, asked that or for a part FFmpeg needed (rather
-        than what FFmpeg made of the relay's answer): OverQuota, over MEGA's transfer quota."""
+        than what FFmpeg made of the relay's answer): Refused, OverQuota (over MEGA's transfer
+        quota), or OSError, as ``_why`` has it."""
         if media.size is None:
             media.size = await _size(media, ctx)
         token = secrets.token_urlsafe(16)
@@ -259,14 +278,19 @@ class Relay:
         try:
             yield f"http://127.0.0.1:{self.port}/{token}"
         except OSError as exc:
-            if isinstance(why := self._failed.get(token), OverQuota):
-                raise why from exc
-            if why:
-                raise OSError(why) from exc
-            raise
+            if (why := self._failed.get(token)) is None or why is exc:  # (check()'s: as it is)
+                raise
+            raise why from exc
         finally:
             self._files.pop(token, None)
             self._failed.pop(token, None)
+
+    def check(self, url: str) -> None:
+        """Raise why a part FFmpeg asked for at ``url`` (``serving``'s) didn't come, if one
+        didn't (as ``serving`` does): FFmpeg can make nothing of a part cut short and say
+        nothing of it, as if the video ended there."""
+        if why := self._failed.get(url.rsplit("/", 1)[-1]):
+            raise why
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         proc = None
@@ -376,15 +400,14 @@ async def probe(media: Media, ctx: RunContext) -> None:
             proc.kill()
             await proc.wait()
     if proc.returncode:
-        why = _why(proc.returncode, err)
-        raise why if isinstance(why, OverQuota) else OSError(why)
+        raise _why(proc.returncode, err)
 
 
 async def _size(media: Media, ctx: RunContext) -> int:
     """How big the video is, as its server says when asked for a part: its answer's headers
     alone are read, so that a server that sends all of it instead isn't downloaded. Raises
-    OSError saying what it answered if it turned that down, or Unseekable if it sends all
-    of it (FFmpeg couldn't seek in it)."""
+    OSError saying what it answered if it turned that down (as ``_why`` has it) or answered a
+    page (Refused, 200), or Unseekable if it sends all of it (FFmpeg couldn't seek in it)."""
     proc = await _curl(media, ctx, "-r", "0-0", "-I", "-X", "GET")  # (-I: no body)
     try:
         out, err = await proc.communicate()
@@ -393,17 +416,19 @@ async def _size(media: Media, ctx: RunContext) -> int:
             proc.kill()
             await proc.wait()
     if proc.returncode:
-        why = _why(proc.returncode, err)
-        raise why if isinstance(why, OverQuota) else OSError(why)
+        raise _why(proc.returncode, err)
     last = re.split(r"\r?\n\r?\n", out.decode("latin-1").strip())[-1]  # after redirects
     if total := _TOTAL.search(last):
         return int(total[1])
+    if (kind := _TYPE.search(last)) and kind[1].lower().startswith(_PAGES):
+        raise Refused(f"the video's server answered a page ({kind[1]}), not the video", 200)
     raise Unseekable(_WHOLE)
 
 
-def _why(code: int, err: bytes) -> str | OverQuota:
-    """Why curl didn't fetch (a part of) a video: what its server answered, if it did; over
-    MEGA's transfer quota (509), how long it says to wait."""
+def _why(code: int, err: bytes) -> OSError:
+    """Why curl didn't fetch (a part of) a video: Refused, saying what its server answered, if
+    it did (OverQuota over MEGA's transfer quota, 509: how long it says to wait); else OSError,
+    saying what curl said."""
     said = redact(err.decode(errors="replace"))
     left = _LEFT.search(said)
     error = _LEFT.sub("", said).strip().removeprefix("curl: ")
@@ -414,10 +439,11 @@ def _why(code: int, err: bytes) -> str | OverQuota:
                 f"the video's server answered {status}: over MEGA's transfer quota",
                 int(left[1]) if left[1] else None,
             )
+        answer = f"the video's server answered {status}"
         with contextlib.suppress(ValueError):  # (one of its own: no name)
-            return f"the video's server answered {status} {HTTPStatus(status).phrase}"
-        return f"the video's server answered {status}"
-    return f"couldn't fetch the video: {error or f'curl failed ({code})'}"
+            answer = f"{answer} {HTTPStatus(status).phrase}"
+        return Refused(answer, status)
+    return OSError(f"couldn't fetch the video: {error or f'curl failed ({code})'}")
 
 
 async def _run(

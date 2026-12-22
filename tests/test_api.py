@@ -2758,6 +2758,46 @@ def test_a_clip_that_couldnt_be_cut_just_now_isnt_taken_for_none(client, monkeyp
     assert [client.get(clip.format(1, n)).status_code for n in range(2)] == [200, 404]
 
 
+def test_a_clip_whose_part_didnt_come_is_for_later(client, monkeypatch):
+    """A part of a video that didn't come, which FFmpeg made nothing of and said nothing of,
+    as if the video ended there: its clip is for later (503), not none. Its link is found again
+    if it may have expired (a 403), not for an answer for now alone (too many requests)."""
+    failed = [  # (the last first)
+        previews.Refused("the video's server answered 403 Forbidden", 403),
+        previews.Refused("the video's server answered 429 Too Many Requests", 429),
+    ]
+    asked = []
+
+    async def source(self, item, options, ctx, run):
+        asked.append(item.key)
+        return previews.Media(f"http://127.0.0.1:9/{item.key}-{len(asked)}.mp4", duration=30.0)
+
+    async def cut(url, start, path, root):
+        if failed:
+            return False  # (nothing, and nothing said)
+        path.write_bytes(b"clip")
+        return True
+
+    def check(self, url):
+        if failed:
+            raise failed.pop()
+
+    monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
+    monkeypatch.setattr(Dummy, "preview_source", source)
+    monkeypatch.setattr(previews.Relay, "serving", _serving)
+    monkeypatch.setattr(previews.Relay, "check", check)
+    monkeypatch.setattr(queue, "cut", cut)
+    monkeypatch.setattr(queue, "firsts", lambda items, count=None: [])  # none ahead of time
+    client.post("/api/queue/pause")
+    job = add(client, files="a", look_up=True)
+    client.post(f"/api/jobs/{job['id']}/pause")
+    wait_listed(client, job["id"])
+    clip = f"/api/jobs/{job['id']}/items/0/preview/0"
+    assert client.get(clip).status_code == 503 and asked == ["a"]  # (not 404: none)
+    assert client.get(clip).status_code == 503 and asked == ["a"]  # (its link, as it was)
+    assert client.get(clip).status_code == 200 and asked == ["a", "a"]  # (its link again)
+
+
 @contextlib.asynccontextmanager
 async def _serving(self, media, ctx):
     """The relay's URL of a video: here, the video's own."""

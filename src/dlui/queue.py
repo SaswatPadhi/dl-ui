@@ -42,7 +42,17 @@ from dlui.downloaders.registry import Preference
 from dlui.errors import OverQuota, UserError
 from dlui.events import EventBus
 from dlui.ffmpeg import folder
-from dlui.previews import Choice, Relay, Unseekable, cut, firsts, length, preview_id, starts
+from dlui.previews import (
+    Choice,
+    Refused,
+    Relay,
+    Unseekable,
+    cut,
+    firsts,
+    length,
+    preview_id,
+    starts,
+)
 from dlui.proxies import DIRECT, DIRECT_ID, ProxyProfile, cache_key, redact, scrubbed_env
 from dlui.rates import MOST, format_rate, kept_rate
 from dlui.runner import run_process
@@ -109,7 +119,9 @@ LINE_LIMIT = 1 << 24  # bytes in a line of a listing's output, at most
 LOOKUP_STREAK = 10
 LOOKUP_TRIES = 3
 LOOKUP_PAUSE = (30.0, 300.0)
-SOURCE_TTL = 3600.0  # seconds a video's source is used for its clips (sites' links expire)
+# Seconds a video's source is used for its clips (sites' links expire: one its server turns down
+# as if it had, Refused.stale, is found again at once)
+SOURCE_TTL = 3600.0
 FINISHED = (COMPLETED, FAILED, CANCELLED)
 MIN_CONFIG_FREE = 50 * 1024**2  # bytes free in /config (database, logs) to start jobs
 MAX_ACTIVE = 2  # downloads at once, unless set otherwise
@@ -1800,13 +1812,18 @@ class JobManager:
                 duration = item.duration or video.duration
                 if duration is None:
                     video.duration = duration = await length(url, root) or 0.0
-                return await from_url(url, path, duration or None, root)
+                if await from_url(url, path, duration or None, root):
+                    return True
+                self.relay.check(url)  # (a part that didn't come: not none, for now)
+                return False
         except Unseekable:
             return False
         except OverQuota as exc:
             await self.note_quota(job.proxy_id, mega.quota_until(exc.wait))
             raise OSError(str(exc)) from exc
-        except OSError:
+        except OSError as exc:
+            if isinstance(exc, Refused) and exc.stale:  # (its link may have expired: found again)
+                self._sources.pop((job.id, preview_id(item)), None)
             raise
         except Exception as exc:
             raise OSError(str(exc)) from exc
@@ -1921,11 +1938,19 @@ class JobManager:
                     if video is None:  # not one, for good
                         safefs.create(folder / f"{preview_id(item)}.none", root)
                         return None
-                    async with self.relay.serving(video, ctx) as url:
-                        if video.duration is None:  # 0: it doesn't say (one clip, from its start)
-                            video.duration = await length(url, root) or 0.0
-                        at = starts(video.duration)
-                        return path if n < len(at) and await cut(url, at[n], path, root) else None
+                    try:
+                        async with self.relay.serving(video, ctx) as url:
+                            if video.duration is None:  # (0: it doesn't say: from its start)
+                                video.duration = await length(url, root) or 0.0
+                            at = starts(video.duration)
+                            if n < len(at) and await cut(url, at[n], path, root):
+                                return path
+                            self.relay.check(url)  # (a part that didn't come: not none, for now)
+                            return None  # (none from past its end)
+                    except Refused as exc:  # (its link may have expired: found again next time)
+                        if exc.stale:
+                            self._sources.pop((job.id, preview_id(item)), None)
+                        raise
                 except Unseekable as exc:  # none, for good: not asked for again and again
                     log.info("no clips of job %s's %s: %s", job.id, item.name, exc)
                     safefs.create(folder / f"{preview_id(item)}.none", root)

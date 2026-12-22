@@ -3389,7 +3389,8 @@ def test_megas_answers_over_the_transfer_quota(tmp_path):
     other = previews._why(
         22, b"curl: (22) The requested URL returned error: 503\nx-mega-time-left: \n"
     )
-    assert other == "the video's server answered 503 Service Unavailable"
+    assert str(other) == "the video's server answered 503 Service Unavailable"
+    assert isinstance(other, previews.Refused) and other.status == 503 and not other.stale
 
 
 def test_no_referer_carries_whats_after_a_links_hash(tmp_path):
