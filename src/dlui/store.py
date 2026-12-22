@@ -19,6 +19,9 @@ from dlui.proxies import DIRECT_ID, RESERVED_IDS, ProxyProfile, slugify
 QUEUED, PAUSED = "queued", "paused"
 COMPLETED, FAILED, CANCELLED = "completed", "failed", "cancelled"
 _JSON_FIELDS = ("options", "stats", "files", "listing", "fallback")
+# Set by themselves too (set_listing, set_options, set_fallback): a copy of a job saves them only
+# if it changed them since it was read (see save_job)
+_SET_ALONE = ("listing", "options", "fallback")
 _PROXY_COLUMNS = "id, name, url, color, icon"
 _ITEM_COLUMNS = (
     "idx, key, name, size, duration, date, url, thumb, data, selected, done, gone, failed, new"
@@ -72,7 +75,8 @@ class Job:
     # The job's files, listed so that some can be skipped: {"state": "listing" |
     # "ready" | "error", "error", "total", "selected", "done", "size", "done_size",
     # "unsized", "size_all", ...} (see Store.item_counts), or None. (A copy read from the
-    # database also has ``listing_read``, not a field: its text as read, or as last saved.)
+    # database also has ``as_read``, not a field: its fields set alone, as they were read, or as
+    # it last saved them: see Store.save_job.)
     listing: dict[str, Any] | None = None
     created_at: str = field(default_factory=arrived)  # when it came in line
     started_at: str | None = None
@@ -95,12 +99,12 @@ class Job:
     @classmethod
     def from_row(cls, row: Any) -> Job:
         data = dict(row)
-        listing = data["listing"]  # (as read: see save_job)
+        read = {key: data[key] for key in _SET_ALONE}  # (as read: see save_job)
         for key in _JSON_FIELDS:
             data[key] = json.loads(data[key])
         data["hidden"] = bool(data["hidden"])
         job = cls(**data)
-        job.listing_read = listing
+        job.as_read = read
         return job
 
     def to_api(self, download_dir: Path, max_files: int | None = 20) -> dict[str, Any]:
@@ -132,19 +136,21 @@ class Store:
         await self.db.execute(f"INSERT INTO jobs ({', '.join(data)}) VALUES ({marks})", data)
 
     async def save_job(self, job: Job) -> None:
-        """Save a job: its listing only if this copy changed it since it was read (a copy read
-        as its listing went, and saved once that ended, paused say, would undo it)."""
+        """Save a job: its listing, options and next tool (Auto's) only if this copy changed
+        them since it was read (a copy read as its listing went, and saved once that ended,
+        paused say, would undo it; or options set meanwhile)."""
         data = _encode(job)
+        read = getattr(job, "as_read", {})
         kept = {"id", "position", "refresh_hours", "hidden"}
-        if data["listing"] == getattr(job, "listing_read", None):
-            kept.add("listing")
+        # (as values: SQLite's json_patch writes them without spaces, json.dumps with)
+        kept |= {k for k in _SET_ALONE if k in read and json.loads(read[k]) == getattr(job, k)}
         sets = ", ".join(
             "title = coalesce(:title, title)" if k == "title" else f"{k} = :{k}"
             for k in data
             if k not in kept
         )
         row = await self.db.fetchone(f"UPDATE jobs SET {sets} WHERE id = :id RETURNING title", data)
-        job.listing_read = data["listing"]  # (saved, or as it was)
+        job.as_read = {key: data[key] for key in _SET_ALONE}  # (saved, or as they were)
         if row and job.title is None and row["title"]:
             job.title = row["title"]
 

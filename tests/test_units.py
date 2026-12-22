@@ -3508,7 +3508,8 @@ async def test_a_transaction_is_all_or_nothing_and_nothing_else_gets_in(tmp_path
 
 async def test_a_job_saved_keeps_its_files_listed_meanwhile(tmp_path):
     """A copy of a job read as its files were being listed, saved once they were (paused, say),
-    doesn't undo their listing; a listing that copy changed itself is saved."""
+    doesn't undo their listing, nor options or a next tool set meanwhile; those that copy
+    changed itself are saved."""
     db = Database(tmp_path / "db.sqlite")
     await db.connect()
     try:  # (closed however it ends: else its thread keeps the tests from ending)
@@ -3529,6 +3530,27 @@ async def test_a_job_saved_keeps_its_files_listed_meanwhile(tmp_path):
         await store.save_job(copy)  # (its listing as it last saved it: the one since stays)
         saved = await store.get_job("j")
         assert (saved.title, saved.listing) == ("Saved again", None)
+        # Its options too, and its next tool; each as a value (a listing patched by SQLite
+        # reads back without spaces: the same one)
+        await store.set_listing("j", {"state": "ready", "total": 3})
+        await store.patch_listing("j", {"looked_up": True})
+        copy = await store.get_job("j")
+        await store.set_options("j", {"embed_metadata": False})
+        await store.set_fallback("j", {"tool": "curl"})
+        await store.set_listing("j", {"state": "ready", "total": 4})
+        copy.status = "queued"
+        await store.save_job(copy)
+        saved = await store.get_job("j")
+        assert (saved.status, saved.options, saved.fallback) == (
+            "queued",
+            {"embed_metadata": False},
+            {"tool": "curl"},
+        )
+        assert saved.listing == {"state": "ready", "total": 4}
+        copy.options = {"embed_metadata": True}  # (changed by the copy: saved)
+        await store.save_job(copy)
+        saved = await store.get_job("j")
+        assert (saved.options, saved.fallback) == ({"embed_metadata": True}, {"tool": "curl"})
     finally:
         await db.close()
 
