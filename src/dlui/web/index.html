@@ -219,12 +219,8 @@
             data-mode="job" title="Copy the link" aria-label="Copy the link"><i class="bi bi-copy small" aria-hidden="true"></i></button><span
             class="crumbs" id="files-path"></span></h2>
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-          <!-- A tag line: with which tool, from which site, on which profile; on a line of its own -->
-          <div class="files-break" data-mode="job trash" aria-hidden="true"></div>
+          <!-- A tag line: with which tool, from which site, on which profile -->
           <div class="files-tagline" id="files-via" data-mode="job trash"></div>
-          <!-- Under ✕, a job's own options, and how its files are listed again for new ones (#files-sheet) -->
-          <button type="button" class="btn-close" id="files-options" data-mode="job" title="Options" aria-label="Its options"
-            aria-haspopup="dialog"><i class="bi bi-sliders" aria-hidden="true"></i></button>
           <!-- Where its listing's limits stopped it (an open directory's): more files are there -->
           <div class="files-cut d-none" id="files-cut"></div>
         </div>
@@ -331,31 +327,31 @@
     <div class="toast-container toasts viewer-toasts p-3"></div>
   </dialog>
 
-  <!-- A download's own options, over its file picker: its tool's, saved together, and how often its
-       files are listed again by themselves, for new ones; Refresh lists them again now (files.js) -->
-  <dialog id="files-sheet" class="sheet" aria-labelledby="files-sheet-title">
+  <!-- A download's own options, from its card: its tool's, saved together, and how often its files
+       are listed again by themselves, for new ones; Refresh lists them again now (jobsheet.js) -->
+  <dialog id="job-sheet" class="sheet" aria-labelledby="job-sheet-title">
     <form method="dialog" autocomplete="off">
       <div class="sheet-head">
-        <h2 class="h6 m-0" id="files-sheet-title">Options</h2>
-        <span id="files-sheet-tool"></span>
+        <h2 class="h6 m-0 text-truncate" id="job-sheet-title"></h2>
+        <span id="job-sheet-tool"></span>
         <button type="submit" class="btn-close" value="" aria-label="Close"></button>
       </div>
       <div class="sheet-body">
-        <div id="files-sheet-options" class="d-flex flex-wrap gap-2 align-items-center"></div>
-        <div id="files-sheet-new">
+        <div id="job-sheet-options" class="d-flex flex-wrap gap-2 align-items-center"></div>
+        <div id="job-sheet-new">
           <h3 class="settings-sub">New files</h3>
           <div class="d-flex flex-wrap align-items-center gap-2">
-            <button type="button" class="btn btn-sm btn-outline-secondary" id="files-refresh"><i class="bi bi-arrow-repeat"
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="job-refresh"><i class="bi bi-arrow-repeat"
               aria-hidden="true"></i><span class="spinner-border spinner-border-sm" aria-hidden="true"></span> Refresh now</button>
-            <div class="opt input-group input-group-sm"><label class="input-group-text" for="files-every">Refresh</label><select
-              class="form-select" id="files-every"></select></div>
-            <span class="small text-body-secondary" id="files-synced"></span>
+            <div class="opt input-group input-group-sm"><label class="input-group-text" for="job-every">Refresh</label><select
+              class="form-select" id="job-every"></select></div>
+            <span class="small text-body-secondary" id="job-synced"></span>
           </div>
         </div>
       </div>
       <div class="sheet-foot">
         <button type="submit" class="btn btn-sm btn-outline-secondary" value="">Cancel</button>
-        <button type="submit" class="btn btn-sm btn-primary" value="save" id="files-sheet-save" disabled>Save</button>
+        <button type="submit" class="btn btn-sm btn-primary" value="save" id="job-sheet-save" disabled>Save</button>
       </div>
     </form>
   </dialog>

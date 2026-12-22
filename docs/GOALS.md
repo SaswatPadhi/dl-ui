@@ -77,7 +77,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **Stages.** A job's files, then their sizes, then pictures, then clips; a running job's first.
 - **Lookups as gentle as a browser.** Sizes asked one at a time, two a second, over one connection; each profile has its own limits.
 - **Files as they're found.** A listing's files are shown as it goes.
-- **New files by choice.** Each job lists its link again at its own interval (never, by default), set in its file picker.
+- **New files by choice.** Each job lists its link again at its own interval (never, by default), set in its card's options.
 - **Gone files** (404, 410, removed, a placeholder) fail on their own and aren't tried again; Retry tries them.
 - **Failed files** fail their download till they're in, but don't hold up the rest: they're tried again by themselves after it; one too slow (under 10 KB/s for a minute) waits its turn.
 - **Speed limits kept by the tools**, each download's; moving the overall one moves theirs in proportion.

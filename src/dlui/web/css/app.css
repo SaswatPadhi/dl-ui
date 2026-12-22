@@ -277,24 +277,16 @@
 @media (hover: hover) { .job.job-clickable:hover { background-color: var(--bs-tertiary-bg); } }
 .job-copy { flex-shrink: 0; color: var(--bs-secondary-color); }
 .job-copy:hover, .job-copy:focus-visible { color: var(--bs-body-color); }
-/* Under ✕, a job's own options (#files-sheet): made as ✕ is (Bootstrap's close button: its size, color,
-   hover, focus and dark theme), its icon centered in it as ✕'s, its focus ring for keys alone */
-#files-options { --bs-btn-close-bg: none; display: flex; align-items: center; justify-content: center;
-  margin: .25rem calc(-.5 * var(--bs-modal-header-padding-x)) 0 0; }
-#files-options .bi::before { display: block; line-height: 1; vertical-align: 0; }
-#files-options:focus:not(:focus-visible) { box-shadow: none; opacity: var(--bs-btn-close-opacity); }
-#files-options:focus:not(:focus-visible):hover { opacity: var(--bs-btn-close-hover-opacity); }
-/* Refresh now: a spinner in place of its icon while the files are listed again */
-#files-refresh .spinner-border, #files-refresh:disabled .bi { display: none; }
-#files-refresh:disabled .spinner-border { display: inline-block; }
+/* A download's options (#job-sheet), Refresh now: a spinner in place of its icon while its files are
+   listed again */
+#job-refresh .spinner-border, #job-refresh:disabled .bi { display: none; }
+#job-refresh:disabled .spinner-border { display: inline-block; }
 /* Under the title, a tag line, as a card's: with which tool, from which site, on which profile (chips,
    as in the queue, gray words between them) */
 /* The title takes what's left of the first line, beside the buttons, cut short there: sized by its
    whole text instead, a long one went to a line of its own, and ✕ to another. */
 #files-title { flex: 1 1 0; display: flex; align-items: baseline; gap: .5rem; }
-/* (the tag line after it on the next line, beside its options: its basis 1px, as 0 fits beside it) */
-.files-break { flex: 0 0 100%; height: 0; }
-.files-tagline { flex: 1 1 1px; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .3rem;
+.files-tagline { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .3rem;
   margin-top: .25rem; font-size: .78rem; color: var(--bs-secondary-color); }
 .files-tagline .badge { font-size: .7rem; }
 .files-tagline .proxy { border: 1px solid var(--proxy); }

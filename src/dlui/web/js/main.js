@@ -4,6 +4,7 @@ import { dismissAll } from "./ask.js";
 import "./auto.js";
 import "./back.js";
 import "./form.js";
+import { closeOptions } from "./jobsheet.js";
 import "./limits.js";
 import "./prefetch.js";
 import "./queue.js";
@@ -122,6 +123,7 @@ function showLogin(message = "") {
   $("#app-view").classList.add("d-none"); // first: dialogs closing see it's gone (nothing to ask)
   dismissAll();
   closeViewer();
+  closeOptions();
   document.querySelectorAll(".modal.show").forEach((el) => bootstrap.Modal.getInstance(el)?.hide());
   $("#login-view").classList.remove("d-none");
   $("#login-error").textContent = message; // (its line kept, empty: the card doesn't move)

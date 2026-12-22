@@ -8,6 +8,7 @@
 
 import { ask } from "./ask.js";
 import { openDownloads, openFiles } from "./files.js";
+import { openOptions } from "./jobsheet.js";
 import { openLog } from "./log.js";
 import { ACTIVE, emit, on, profile, proxyBadge, sortedJobs, state, toolBadge, UNTITLED } from "./state.js";
 import { $, api, bytes, clock, copyLink, esc, eta, format, parseSpeed, speed, storage, toast } from "./util.js";
@@ -183,8 +184,8 @@ function button(action, icon, title, id, cls = "btn-outline-secondary") {
 }
 
 /** What tapping a job's title does: open its file picker ("files"; one whose files couldn't be listed
- * says why there, and lists them again with Refresh now); null where it has none (a tool that lists
- * nothing; a curl download's, until its file is saved). */
+ * says why there: its options, from its card, may be why, a password say); null where it has none (a
+ * tool that lists nothing; a curl download's, until its file is saved). */
 function pick(job) {
   const tool = state.tools.find((t) => t.id === job.tool);
   if (!tool?.can_list || (tool.one_file && !job.files?.length)) return null;
@@ -205,8 +206,12 @@ function actions(job) {
   const id = esc(job.id);
   const hasFiles = job.file_count > 0 || job.files?.length > 0 || job.listing?.done > 0;
   const folderTitle = hasFiles ? "Open folder" : "No downloaded files yet";
+  // Last on every card: its folder, then its own options (its tool's, if dl-ui has it still), apart
+  const options = state.tools.some((t) => t.id === job.tool)
+    ? group(`<button type="button" class="btn btn-outline-secondary" data-action="options" data-id="${id}"
+      title="Options" aria-label="Options" aria-haspopup="dialog"><i class="bi bi-sliders"></i></button>`) : "";
   const folder = group(`<button type="button" class="btn btn-outline-secondary" data-action="folder" data-id="${id}"
-    title="${folderTitle}" aria-label="${folderTitle}"${hasFiles ? "" : " disabled"}><i class="bi bi-folder2-open"></i></button>`); // last on every card
+    title="${folderTitle}" aria-label="${folderTitle}"${hasFiles ? "" : " disabled"}><i class="bi bi-folder2-open"></i></button>`) + options;
   if (lightning(job)) {
     return group(button("resume", "bi-play-fill", "Resume: the rest too, once these are in", id, "btn-outline-success")) + folder;
   }
@@ -587,7 +592,8 @@ list.addEventListener("click", async (ev) => {
     else if (action === "folder") {
       const { path } = await api(`/jobs/${id}/folder`);
       openDownloads(path);
-    } else if (action === "log") openLog(id);
+    } else if (action === "options") openOptions(id);
+    else if (action === "log") openLog(id);
   } catch (e) {
     toast(e.message);
   }
