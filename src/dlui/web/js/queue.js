@@ -359,16 +359,17 @@ function render(job) {
   const copy = `<button type="button" class="copy-link job-copy" data-action="copy" data-id="${job.id}"
     title="Copy the link" aria-label="Copy the link"><i class="bi bi-copy small"></i></button>`;
   put(el.querySelector(".head"), `<span class="job-name">${copy}${opens}${added}</span>`);
-  // Above it: its profile (Direct's too: red, your own address), when it was added, its eye, its tool, and
-  // its log. Its eye: open, it hides the job from the queue; shut (a hidden job, shown as the eye above is
-  // open), it shows it again.
+  // Above it: its eye and its profile (Direct's too: red, your own address); at the right, its log, its
+  // tool and when it was added. Its eye: open, it hides the job from the queue; shut (a hidden job, shown
+  // as the eye above is open), it shows it again.
   const via = proxyBadge(profile(job.proxy));
   const small = (action, icon, title, cls) => `<button type="button" class="btn btn-outline-secondary ${cls}"
     data-action="${action}" data-id="${esc(job.id)}" title="${title}" aria-label="${title}"><i class="bi ${icon}"></i></button>`;
   const eye = job.hidden ? small("hide", "bi-eye-slash", "Hidden: show it in the queue again", "job-eye")
     : small("hide", "bi-eye", "Hide from the queue", "job-eye");
-  put(el.querySelector(".top"), `${via}<span class="added">Added: ${esc(addedAt(job.added_at || job.created_at))}</span>
-    ${eye}${toolBadge(job.tool)}${small("log", "bi-journal-text", "Log", "job-log")}`);
+  const when = esc(addedAt(job.added_at || job.created_at));
+  put(el.querySelector(".top"), `${eye}${via}${small("log", "bi-journal-text", "Log", "job-log")}${toolBadge(job.tool)}
+    <span class="added" title="Added ${when}"><span class="visually-hidden">Added </span>${when}</span>`);
   const own = parseSpeed(job.options?.rate_limit); // its own speed limit
   const limit = own ? `<span class="badge rounded-pill site" title="This download's speed limit">
     <i class="bi bi-speedometer2"></i> ${speed(own)}</span>` : "";
