@@ -37,11 +37,11 @@ from dlui.config import Settings  # noqa: E402
 from dlui.db import Database  # noqa: E402
 from dlui.downloaders import Item  # noqa: E402
 from dlui.previews import preview_id  # noqa: E402
-from dlui.proxies import PROXY_ENV_VARS, ProxyProfile  # noqa: E402
+from dlui.proxies import ProxyProfile  # noqa: E402
 from dlui.store import Job, Store  # noqa: E402
 from dlui.thumbs import thumb_id  # noqa: E402
 from tests.support import listings  # noqa: E402
-from tests.support.servers import FileServer, Socks5Proxy, serve_app  # noqa: E402
+from tests.support.servers import PROXY_ENV, FileServer, Socks5Proxy, serve_app  # noqa: E402
 
 OUT = ROOT / "docs" / "screenshots"
 SHOTS = ("overview", "settings", "files", "files-grid", "mobile", "explorer", "viewer")
@@ -373,7 +373,7 @@ def balance(readme: Path) -> None:
 
 
 def main() -> None:
-    for name in [k for k in os.environ if k.lower() in PROXY_ENV_VARS]:
+    for name in [k for k in os.environ if k.lower() in PROXY_ENV]:
         del os.environ[name]
     OUT.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix="dlui-screenshots-"))

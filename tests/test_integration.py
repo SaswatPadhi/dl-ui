@@ -33,6 +33,7 @@ from tests.conftest import wait_job, wait_listed, wait_tasks
 from tests.support.servers import (
     FAKE_HOST,
     GEO,
+    PROXY_ENV,
     Socks5Proxy,
     make_payload,
     picture,
@@ -1331,7 +1332,7 @@ def test_chosen_entries_without_their_listing_file(client, settings, file_server
 def test_crash_mid_download_resumes(settings, file_server):
     """Like a container that is killed: the server and its tools die at once."""
     port = free_port()
-    env = {k: v for k, v in os.environ.items() if k.lower() not in proxies.PROXY_ENV_VARS}
+    env = {k: v for k, v in os.environ.items() if k.lower() not in PROXY_ENV}
     env |= {
         "DLUI_CONFIG_DIR": str(settings.config_dir),
         "DLUI_DOWNLOAD_DIR": str(settings.download_dir),
@@ -1383,7 +1384,7 @@ def test_the_server_stops_at_once_with_pages_open(settings):
     ends as stopping begins, with nothing cut off. Reading requests that went well stay out
     of the access log; the others are in it."""
     port = free_port()
-    env = {k: v for k, v in os.environ.items() if k.lower() not in proxies.PROXY_ENV_VARS}
+    env = {k: v for k, v in os.environ.items() if k.lower() not in PROXY_ENV}
     env |= {
         "DLUI_CONFIG_DIR": str(settings.config_dir),
         "DLUI_DOWNLOAD_DIR": str(settings.download_dir),

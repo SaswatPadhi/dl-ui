@@ -135,11 +135,6 @@ class Share:
     def link(self) -> str:
         return f"https://mega.nz/folder/{self.handle}#{b64(self.key)}"
 
-    def link_to(self, node: Node) -> str:
-        """A link to one file or folder of it."""
-        kind = "folder" if node.folder else "file"
-        return f"{self.link}/{kind}/{node.handle}"
-
     def node(self, path: str) -> Node:
         """Its file or folder at ``path`` ("folder/name", from its top), the first one."""
         for node in self.nodes:

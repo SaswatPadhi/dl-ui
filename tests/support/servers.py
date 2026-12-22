@@ -47,6 +47,11 @@ except ImportError:  # (copied alone, as the image's smoke test does for its pro
 
 FAKE_HOST = "media.test"
 TEST_IP = "203.0.113.7"  # TEST-NET-3, reserved for documentation
+# The environment variables that would take a dl-ui started by a test (or for the screenshots)
+# through a proxy of this machine's: theirs is left out (its tools get none: proxies.TOOL_ENV)
+PROXY_ENV = frozenset(
+    {"http_proxy", "https_proxy", "all_proxy", "no_proxy", "ftp_proxy", "socks_proxy"}
+)
 # What /ip returns, in the format of GeoJS (the default proxy test URL).
 GEO = {
     "ip": TEST_IP,

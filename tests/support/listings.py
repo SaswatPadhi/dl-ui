@@ -10,7 +10,7 @@ from __future__ import annotations
 import html
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import quote, unquote
+from urllib.parse import quote
 
 DATE = "17-Jan-2024 10:00"
 
@@ -318,7 +318,3 @@ def bucket_page(prefix: str, marker: str) -> bytes:
 def bucket_file(key: str) -> Any:
     """What's at ``key`` (escapes undone), or None."""
     return next((what for k, what in BUCKET if k == key and not k.endswith("/")), None)
-
-
-def unquoted(path: str) -> str:
-    return unquote(path)

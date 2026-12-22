@@ -43,10 +43,6 @@ DIRECT = {"id": DIRECT_ID, "name": "Direct", "url": None, "color": "red", "icon"
 # Looked up through a proxy for its exit IP and location (no API key needed).
 GEO_URL = "https://get.geojs.io/v1/ip/geo.json"
 
-# Environment variables that would silently route a tool through a proxy.
-PROXY_ENV_VARS = frozenset(
-    {"http_proxy", "https_proxy", "all_proxy", "no_proxy", "ftp_proxy", "socks_proxy"}
-)
 # All that the tools get of dl-ui's environment: never dl-ui's own settings (DLUI_PASSWORD),
 # nor anything else the container was given.
 TOOL_ENV = frozenset(
