@@ -558,7 +558,8 @@ def _overall(
     downloaded, and as far as it got with each one it has been on and isn't done with
     (``partly``, by the file's keys: its bytes and size, kept up here): the one it is on, and
     one it left for a file asked for first, whose partial file waits for it. By their sizes
-    when all are known, else by their number."""
+    when all are known (a job of one file listed without its size: as big as its tool says it
+    is), else by their number."""
     listing, stats = job.listing, job.stats
     if not listing.get("selected"):
         return
@@ -567,7 +568,11 @@ def _overall(
     begun = [got for of, got in partly.items() if not done.intersection(of)]
     have = listing.get("done_size", 0) + sum(size for size, _ in begun)
     total = listing.get("size", 0)
-    if listing.get("unsized") == 0 and total:
+    if listing["selected"] == listing.get("unsized") == len(begun) == 1 and begun[0][1]:
+        total = begun[0][1]  # (as its tool says)
+    elif listing.get("unsized") != 0:
+        total = 0
+    if total:
         job.progress = round(min(100 * have / total, 100), 1)
         speed = stats.get("speed")
         eta = round((total - have) / speed) if speed and total > have else None

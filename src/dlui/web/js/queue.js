@@ -81,7 +81,8 @@ function statsHtml(job) {
   else if (l?.total > 0) {
     const of = `${l.selected.toLocaleString()}${more || cut ? "+" : ""}`;
     const files = `${whole ? of : `${l.done.toLocaleString()} / ${of}`} file${l.selected === 1 && !more && !cut ? "" : "s"}`;
-    parts.push(tight(l.selected ? files : "no files chosen"));
+    const one = l.total === 1 && l.selected === 1 && !more && !cut; // (a download of one file: not counted)
+    if (!one) parts.push(tight(l.selected ? files : "no files chosen"));
   } else if (running && s.items) parts.push(tight(`${(s.item - 1).toLocaleString()} / ${s.items.toLocaleString()} files`)); // (those before the one it's on)
   else if (running && s.files_done) parts.push(tight(`${s.files_done.toLocaleString()}+ files`));
   else if (job.status === "completed" && job.file_count > 1) parts.push(count(job.file_count, "file"));

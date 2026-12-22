@@ -1456,6 +1456,12 @@ def test_how_far_a_listed_job_is():
     on.update(downloading=["c"], file_bytes=150)  # back on c, d downloaded meanwhile
     assert overall({"a", "b", "d"}, partly, done=3, done_size=500, unsized=0)[:2] == (65, 650)
     assert overall({"a", "b", "c", "d"}, partly, done=4, done_size=1000)[:2] == (100, 1000)
+    # A job of one file listed without its size: as big as its tool says (not by number)
+    job.listing = {"state": "ready", "selected": 1, "done": 0, "size": 0, "done_size": 0}
+    on.update(downloading=["v"], file_bytes=100, file_size=400)
+    assert overall(set(), unsized=1) == (25, 100, 400, 6)
+    on.update(file_size=None)
+    assert overall(set(), unsized=1) == (0, 100, None, None)  # (nor its tool: by number)
 
 
 def test_a_file_too_slow(monkeypatch):
