@@ -2223,7 +2223,7 @@ def test_ytdlp_videos_that_fail_this_time(tmp_path):
 
 def test_ytdlp_videos_that_are_gone(tmp_path):
     """Removed, deleted, private or not found; not those that another proxy (a country),
-    cookies (members, age) or a later try could get."""
+    cookies (members, age) or a later try (its site down for now) could get."""
     c, state = ctx(tmp_path), JobState()
     for line in (
         "ERROR: [youtube] gone1: Video unavailable. This video has been removed by the uploader",
@@ -2234,6 +2234,7 @@ def test_ytdlp_videos_that_are_gone(tmp_path):
         "ERROR: [youtube] age1: Sign in to confirm your age. This video may be inappropriate",
         "ERROR: [generic] ep2: Unable to download webpage: HTTP Error 404: Not Found (caused by "
         "<HTTPError 404: Not Found>)",
+        "ERROR: [generic] ep3: Unable to download webpage: HTTP Error 503: Service Unavailable",
         "ERROR: unable to download video data: HTTP Error 403: Forbidden",
     ):
         YT.parse_line(line, "err", state, c)
@@ -2242,7 +2243,7 @@ def test_ytdlp_videos_that_are_gone(tmp_path):
         "priv1": "Private video. Sign in if you've been granted access to this video",
         "ep2": "Unable to download webpage: HTTP Error 404: Not Found",
     }
-    assert state.failed == 6
+    assert state.failed == 7
 
 
 def test_pictures_that_cant_be_made(tmp_path, monkeypatch):

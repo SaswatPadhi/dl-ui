@@ -95,7 +95,11 @@ _GONE = re.compile(
     r"|terminated|copyright",
     re.I,
 )
-_NOT_GONE = re.compile(r"country|region|location|members|confirm your age|try again", re.I)
+_NOT_GONE = re.compile(
+    r"country|region|location|members|confirm your age|try again"
+    r"|HTTP Error 5\d\d",  # (its site's down for now: "Service Unavailable")
+    re.I,
+)
 # What it does before a file comes, e.g. "[youtube] dQw4w9WgXcQ: Downloading player 0004de42"
 # or "[youtube] [jsc:deno] Solving JS challenges using deno": shown as the job's stage.
 _STEP = re.compile(
