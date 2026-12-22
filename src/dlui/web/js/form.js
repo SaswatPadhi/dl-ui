@@ -210,12 +210,12 @@ function controls(tool, specs, prefix, vals) {
   }).join("");
 }
 
-/** Which tools take the links, each its chip and how many ("yt-dlp ×2"), the links on hover; and the
- * lines without one. */
+/** Which tools take the links, each its chip and how many ("yt-dlp ×&thinsp;2": a thin space apart),
+ * the links on hover; and the lines without one. */
 function renderCounts() {
   const all = (urls) => urls.slice(0, 20).join("\n") + (urls.length > 20 ? `\n… and ${urls.length - 20} more` : "");
   $("#tool-counts").innerHTML = state.tools.filter((t) => links[t.id]?.length).map((t) =>
-    `<span class="tool-count" title="${esc(all(links[t.id]))}">${toolBadge(t.id)}<span class="count">×${links[t.id].length}</span></span>`).join("");
+    `<span class="tool-count" title="${esc(all(links[t.id]))}">${toolBadge(t.id)}<span class="count">×&thinsp;${links[t.id].length}</span></span>`).join("");
   $("#detected").innerHTML = invalid
     ? `<i class="bi bi-exclamation-triangle"></i> ${plural(invalid, "line")} without a link: left in the box` : "";
 }
