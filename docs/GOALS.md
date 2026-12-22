@@ -83,7 +83,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **Speed limits kept by the tools**, each download's; moving the overall one moves theirs in proportion.
 - **A completed job's files come from disk**, its tool's record of them: nothing fetched.
 - **Titles, not links.** A job is named for its playlist, gallery, folder or file; its site for its domain.
-- **The links' own options** (a file name, a password, a Referer) are only ever their download's, set from its card; never new downloads' (Settings).
+- **The links' own options** (a file name, a password, a Referer) are only ever their download's, set as its link is added (its sheet in the form) or from its card; never new downloads' (Settings).
 - **Clear done** removes completed and cancelled jobs; failed ones stay.
 
 **The tools**

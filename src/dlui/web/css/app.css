@@ -24,7 +24,36 @@
 /* Only while sticky: on narrow screens .card is position: relative, and top would push it onto the queue. */
 @media (min-width: 992px) { .add-card { top: 1rem; z-index: 10; } }
 
-.urls { resize: vertical; font-size: .75rem; } /* as tall as the tool column (flex); scrolls */
+/* The links, a row a line (linkbox.js): a link's lines, as it's wrapped, close; rows further apart, a
+   light rule between them, across the box's margin too; that, at their left, as wide as their buttons'
+   cells (its own color where there are none, below the rows too). As tall as the rows (3 at least, 12
+   at most, then it scrolls); the first and the last as tall as the others. */
+.urls-wrap { position: relative; --gutter: 1.75rem; --row: calc(.75rem * 1.4 + .6rem); }
+.urls { padding: 0; font-size: .75rem; line-height: 1.4; white-space: pre-wrap; overflow-wrap: break-word;
+  min-height: calc(3 * var(--row) + 2px + 2 * var(--bs-border-width));
+  max-height: calc(12 * var(--row) + 11px + 2 * var(--bs-border-width)); overflow-y: auto;
+  background-image: linear-gradient(to right, var(--bs-tertiary-bg) calc(var(--gutter) - var(--bs-border-width)),
+    var(--bs-border-color-translucent) 0 var(--gutter), transparent 0); }
+.urls > div { padding: .3rem .75rem .3rem calc(var(--gutter) + .45rem); }
+.urls > div + div { border-top: var(--bs-border-width) solid var(--bs-border-color-translucent); }
+.urls-wrap[data-empty]::after { content: attr(data-placeholder); position: absolute; top: calc(var(--bs-border-width) + .3rem);
+  left: calc(var(--bs-border-width) + var(--gutter) + .45rem); font: .75rem / 1.4 var(--bs-font-monospace);
+  color: var(--bs-secondary-color); pointer-events: none; }
+/* Over the box, inside its border: the buttons, scrolled as the box is */
+.urls-layer { position: absolute; inset: var(--bs-border-width); overflow: hidden; pointer-events: none;
+  border-radius: calc(var(--bs-border-radius) - var(--bs-border-width)); }
+.urls-track { position: absolute; left: 0; right: 0; top: 0; }
+/* A link's button: its cell in the margin, as tall as its row (under the rule above it), in its tool's
+   color (gray until Auto picks one), its icon centered on the link; a dot on the icon of one that has a
+   tool or options of its own */
+.link-opts { position: absolute; left: 0; width: calc(var(--gutter) - var(--bs-border-width)); display: flex; align-items: center;
+  justify-content: center; padding: 0; border: 0; border-radius: 0; font-size: .7rem; line-height: 1; pointer-events: auto;
+  cursor: pointer; }
+.link-opts:hover { filter: brightness(.94); }
+.link-opts > i { position: relative; }
+.link-opts.own > i::after { content: ""; position: absolute; top: -3px; right: -5px; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--bs-primary); box-shadow: 0 0 0 1.5px var(--tool, #e2e3e5); }
+@media (forced-colors: active) { .link-opts { border: 1px solid ButtonText; } .link-opts.own > i::after { background: Highlight; } }
 #detected:empty, #tool-counts:empty { display: none; }
 /* Which tools take the links: each its chip and how many ("yt-dlp ×&thinsp;2"), on a line, in small type */
 .tool-counts { display: flex; flex-wrap: wrap; gap: .25rem .75rem; font-size: .8rem; color: var(--bs-secondary-color); }
@@ -690,6 +719,16 @@ dialog.sheet > form { display: flex; flex-direction: column; min-height: 0; }
   dialog.sheet { width: 100%; max-width: 100%; max-height: 85dvh; margin: auto 0 0; border-radius: var(--bs-border-radius-lg) var(--bs-border-radius-lg) 0 0; }
 }
 [data-bs-theme="dark"] dialog.sheet { background: var(--bs-tertiary-bg); }
+/* A link's (linksheet.js): the link, in the box's type; its tools' chips, the one chosen as it is, the
+   others in outline */
+.link-title { font-family: var(--bs-font-monospace); font-size: .8rem; font-weight: 400; min-width: 0; }
+.link-tools { display: flex; flex-wrap: wrap; gap: .35rem .4rem; align-items: center; margin-bottom: .85rem; }
+.link-tools .contents { display: contents; }
+.link-tools .label { font-size: .8rem; color: var(--bs-secondary-color); margin-right: .1rem; }
+.link-tools .btn-check + label { cursor: pointer; line-height: 1; border-radius: var(--bs-border-radius-pill); }
+.link-tools .btn-check:not(:checked) + label .tool { background: transparent; color: var(--bs-secondary-color);
+  box-shadow: inset 0 0 0 1px var(--bs-border-color); font-weight: 400; }
+.link-tools .btn-check:not(:checked) + label:hover .tool { color: var(--bs-body-color); }
 dialog.ask form { padding: 1.25rem; }
 dialog.ask p { margin: 0 0 1.25rem; overflow-wrap: anywhere; }
 dialog.ask .buttons { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; }

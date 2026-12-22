@@ -28,7 +28,7 @@ export function emit(topic, detail) {
   for (const fn of listeners.get(topic) || []) fn(detail);
 }
 
-const toolName = (id) => state.tools.find((t) => t.id === id)?.name || id;
+export const toolName = (id) => state.tools.find((t) => t.id === id)?.name || id;
 
 export const profile = (id) =>
   state.proxies.profiles.find((p) => p.id === id) || { id, name: id, color: "gray", icon: "question-circle" };

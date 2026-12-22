@@ -1,19 +1,29 @@
-// The add form: links, a tool (or Auto), a proxy profile, a browser and cookies; which tools take the
-// links, each its chip and how many. Queue starts them as their turn comes; Add paused waits, for their
-// files and options to be chosen from their cards first. Choices are remembered in localStorage, but the
-// tool chosen for the links (the next start from Auto). Each tool's options, as new downloads get them,
-// are set in Settings (toolDefaults, setOption); a download's own are its own.
+// The add form: links, a proxy profile, a browser and cookies; which tools take the links, each its chip
+// and how many. A link goes to the tool Auto picks for it, or to its own: the button beside it, in the
+// box's margin (linkbox.js), in its tool's color, opens its sheet (linksheet.js), for a tool and options
+// of its own, until it's queued. Queue starts them as their turn comes; Add paused waits, for their files
+// and options to be chosen from their cards first. Choices are remembered in localStorage, but the links'
+// own. Each tool's options, as new downloads get them, are set in Settings (toolDefaults, setOption); a
+// download's own are its own.
 // Links are found in what's pasted: one or more on a line, or amid words ("Watch this:
-// https://…!"); lines without one stay in the box as the links are queued.
+// https://…!"), several pasted on a line each put on a line of its own; lines without one stay in the
+// box as the links are queued.
 
+import { linkBox } from "./linkbox.js";
+import { openLink } from "./linksheet.js";
 import { optionControls, visible } from "./options.js";
-import { on, profile, proxyBadge, state, toolBadge } from "./state.js";
+import { on, profile, proxyBadge, state, toolBadge, toolName } from "./state.js";
 import { $, api, debounce, esc, storage, toast } from "./util.js";
 
 const KEY = "dlui.form.v1";
 const saved = storage.get(KEY, {});
 const values = {}; // tool id -> { option key -> value }: new downloads' (Settings')
-let selectedTool = "auto"; // the links' own
+const picks = new Map(); // link -> the tool Auto picks for it, as the server says (those in the box)
+// link -> {tool, options}: its own, from its sheet; tool: null for Auto's pick; options: by tool id, those
+// that aren't as Settings has them (one tool's), or null
+const own = new Map();
+let stale = false; // Auto's choices changed since the picks were asked for: all asked again
+let epoch = 0; // how many times they have: picks asked for before then are dropped
 let proxyChosen = saved.proxy || null; // explicit pick; null = follow the default
 let proxyShown = null; // as shown: the pick, else the default
 let cookiesChosen = saved.cookies || ""; // as picked, whether the list has it or not (yet)
@@ -23,9 +33,9 @@ const TURNS = {
   "round-robin": { name: "Round robin", icon: "arrow-repeat" },
   "round-robin-proxied": { name: "Proxy round robin", icon: "arrow-repeat" },
 };
-let links = {}; // tool id -> the links that will use it
-let invalid = 0; // lines without a link
-let resolveSeq = 0;
+const box = $("#urls");
+const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+const ALT = MAC ? "⌥ Enter" : "Alt+Enter"; // a link's sheet, from its line
 
 const LINK = /https?:\/\/[^\s<>"'`]+/gi;
 const AT_ONCE = 500; // links a request takes at most (the API's): more go in parts
@@ -63,17 +73,23 @@ function linksIn(text) {
   return found.filter((url) => /^https?:\/\/[^\s/?#]+/i.test(url));
 }
 
+/** The links on each of the box's lines. */
+const linesNow = () => links.lines().map((line) => linksIn(line.trim()));
+
 /** The links in the box, as they come (repeats too), and its lines that have none. */
 function parse() {
-  const urls = [];
-  const other = [];
-  for (const line of $("#urls").value.split(/\r?\n/)) {
-    const text = line.trim();
-    const found = linksIn(text);
-    if (found.length) urls.push(...found);
-    else if (text) other.push(text);
-  }
-  return { urls, other };
+  const lines = links.lines().map((line) => line.trim());
+  const found = lines.map(linksIn);
+  return { urls: found.flat(), other: lines.filter((text, i) => text && !found[i].length) };
+}
+
+/** The tool a link goes to: its own, else Auto's pick (null: not known yet). */
+const toolOf = (url) => own.get(url)?.tool || picks.get(url) || null;
+
+/** Whether a link has a tool of its own, or options for its tool. */
+function hasOwn(url) {
+  const mine = own.get(url);
+  return Boolean(mine && (mine.tool || mine.options?.[toolOf(url)]));
 }
 
 function remember() {
@@ -99,22 +115,7 @@ function initValues() {
   }
 }
 
-/** Auto again: for the next links. */
-function startOver() {
-  selectedTool = "auto";
-  renderToolPicker();
-}
-
 // --- rendering ------------------------------------------------------------------
-
-function renderToolPicker() {
-  const tools = [{ id: "auto", name: "Auto" }, ...state.tools];
-  if (!tools.some((t) => t.id === selectedTool)) selectedTool = "auto";
-  $("#tool-picker").innerHTML = tools
-    .map((t) => `<input type="radio" class="btn-check" name="tool" id="tool-${esc(t.id)}" value="${esc(t.id)}"
-        ${t.id === selectedTool ? "checked" : ""}><label class="btn btn-outline-primary" for="tool-${esc(t.id)}">${esc(t.name)}</label>`)
-    .join("");
-}
 
 /** Options for a select, with lines between their groups. */
 const optionGroups = (groups, current) => groups.filter((group) => group.length)
@@ -172,8 +173,15 @@ async function lookForCookies() {
 const TIMES = '<span class="times" aria-hidden="true"></span><span class="visually-hidden">×</span>';
 
 /** Which tools take the links, each its chip and how many ("yt-dlp ×&thinsp;2": a thin space apart),
- * the links on hover; and the lines without one. */
+ * the links on hover (those Auto hasn't picked one for yet, not yet); and the lines without one. */
 function renderCounts() {
+  const { urls, other } = parse();
+  const links = {}; // tool id -> the links that will use it
+  for (const url of new Set(urls)) {
+    const tool = toolOf(url);
+    if (tool) (links[tool] ||= []).push(url);
+  }
+  const invalid = other.length;
   const all = (urls) => urls.slice(0, 20).join("\n") + (urls.length > 20 ? `\n… and ${urls.length - 20} more` : "");
   $("#tool-counts").innerHTML = state.tools.filter((t) => links[t.id]?.length).map((t) =>
     `<span class="tool-count" title="${esc(all(links[t.id]))}">${toolBadge(t.id)}<span class="count">${TIMES}&thinsp;${links[t.id].length}</span></span>`).join("");
@@ -198,30 +206,80 @@ export function setOption(tool, key, value) {
   remember();
 }
 
-// --- detection ---------------------------------------------------------------------
+// --- the links' tools ------------------------------------------------------------------
 
+/** Auto's pick for each link it hasn't been asked about (each one, as its choices have changed): its
+ * button in the margin and the counts, as they come. */
 const detect = debounce(async () => {
-  const { urls, other } = parse();
-  const unique = [...new Set(urls)];
-  const seq = ++resolveSeq;
-  let tools = [];
-  if (selectedTool !== "auto") {
-    tools = unique.map(() => selectedTool);
-  } else if (unique.length) {
-    try {
-      for (let i = 0; i < unique.length; i += AT_ONCE) {
-        const part = await api("/resolve", { method: "POST", body: { urls: unique.slice(i, i + AT_ONCE) } });
-        if (seq !== resolveSeq) return; // a newer edit superseded this one
-        tools.push(...part.map((r) => r.tool));
-      }
-    } catch { /* detection is only a hint */ }
+  const unique = new Set(parse().urls);
+  for (const url of picks.keys()) if (!unique.has(url)) picks.delete(url); // (those in the box)
+  const again = stale;
+  const asking = again ? [...unique] : [...unique].filter((url) => !picks.has(url));
+  const asked = epoch;
+  stale = false;
+  try {
+    for (let i = 0; i < asking.length; i += AT_ONCE) {
+      const part = await api("/resolve", { method: "POST", body: { urls: asking.slice(i, i + AT_ONCE) } });
+      if (asked !== epoch) return; // (its choices changed meanwhile: asked again)
+      part.forEach((found, j) => found.tool && picks.set(asking[i + j], found.tool));
+    }
+  } catch { // (only a hint: those not known yet, asked for as the box changes)
+    if (asked === epoch) stale ||= again;
   }
-  if (seq !== resolveSeq) return; // a newer edit superseded this one
-  links = {};
-  tools.forEach((tool, i) => tool && (links[tool] ||= []).push(unique[i]));
-  invalid = other.length;
   renderCounts();
+  links.paint();
 }, 250);
+
+/** What the button of a line of the box shows, in its margin: the tool its links go to (the first
+ * one's), whether they have their own; none for a line without a link. */
+function button(text) {
+  const found = linksIn(text.trim());
+  if (!found.length) return null;
+  const tool = toolOf(found[0]);
+  const mine = found.some(hasOwn);
+  const these = found.length > 1 ? `these ${found.length} links` : "this link";
+  return {
+    tool,
+    own: mine,
+    label: `Options for ${found[0]}${found.length > 1 ? ` and ${found.length - 1} more` : ""}`,
+    title: `${tool ? `${toolName(tool)}: options` : "Options"} for ${these}${
+      mine ? (found.length > 1 ? " (their own)" : " (its own)") : ""} · ${ALT}`,
+  };
+}
+
+/** A line's sheet: its links' tool and options (Auto's pick for the first, asked for first if it
+ * isn't known yet). Saved, each of them has them as its own, but where they're as its own already
+ * are: Auto's pick, Settings' options. */
+async function openLine(i) {
+  const found = linesNow()[i];
+  if (!found?.length || !state.tools.length) return;
+  const [first] = found;
+  if (!picks.has(first)) {
+    try {
+      const [{ tool }] = await api("/resolve", { method: "POST", body: { urls: [first] } });
+      picks.set(first, tool);
+    } catch (e) {
+      return toast(e.message);
+    }
+    renderCounts();
+    links.paint();
+  }
+  openLink(found, picks.get(first), own.get(first), values, (tool, options) => {
+    for (const url of found) {
+      const mine = { tool: tool === picks.get(url) ? null : tool, options: options && { [tool]: options } };
+      if (mine.tool || mine.options) own.set(url, mine);
+      else own.delete(url);
+    }
+    renderCounts();
+    links.paint();
+  });
+}
+
+/** A line's links, if it has several (pasted, each on a row of its own). */
+function apart(line) {
+  const found = linksIn(line.trim());
+  return found.length > 1 ? found : null;
+}
 
 // --- submit --------------------------------------------------------------------------
 
@@ -231,7 +289,7 @@ async function submit(ev, paused = false) {
   const urls = [...new Set(found)];
   if (!urls.length) {
     if (other.length) toast("No links to queue: they start with http:// or https://", "secondary");
-    $("#urls").focus();
+    box.focus();
     return;
   }
   $("#queue-btn").disabled = $("#paused-btn").disabled = true;
@@ -243,11 +301,14 @@ async function submit(ev, paused = false) {
           method: "POST",
           body: {
             urls: urls.slice(i, i + AT_ONCE),
-            tool: selectedTool,
             proxy: proxyShown,
             cookies: $("#cookies-select").value || null,
             agent: $("#agent-select").value,
             options: values, // (each tool's, as Settings has them)
+            own: Object.fromEntries(urls.slice(i, i + AT_ONCE).filter((url) => own.has(url)).map((url) => {
+              const { tool, options } = own.get(url);
+              return [url, { ...(tool && { tool }), ...(options && { options }) }];
+            })),
             paused,
           },
         }));
@@ -261,10 +322,8 @@ async function submit(ev, paused = false) {
       other.length && `${plural(other.length, "line")} without a link left in the box`].filter(Boolean);
     toast([`${paused ? "Added" : "Queued"} ${plural(jobs.length, "download")}${paused ? ", paused" : ""}`, ...notes].join(" · "),
       notes.length ? "secondary" : "success");
-    $("#urls").value = other.join("\n");
-    links = {};
-    invalid = other.length;
-    startOver();
+    links.set(other);
+    for (const url of urls) own.delete(url);
     renderCounts();
     remember();
   } catch (e) {
@@ -276,18 +335,19 @@ async function submit(ev, paused = false) {
 
 // --- wiring ---------------------------------------------------------------------------
 
-if (/Mac|iPhone|iPad/.test(navigator.platform)) $(".kbd-hint").textContent = "⌘ Enter";
+const links = linkBox(box, { button, open: openLine, apart });
+if (MAC) $(".kbd-hint").textContent = "⌘ Enter";
 $("#add-form").addEventListener("submit", submit);
 $("#paused-btn").addEventListener("click", (ev) => submit(ev, true));
-$("#urls").addEventListener("input", detect);
-$("#urls").addEventListener("keydown", (ev) => {
-  if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) submit(ev);
-});
-
-$("#tool-picker").addEventListener("change", (ev) => {
-  selectedTool = ev.target.value;
-  detect();
-  remember();
+box.addEventListener("input", detect);
+box.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Enter") return;
+  if (ev.ctrlKey || ev.metaKey) submit(ev);
+  else if (ev.altKey && !ev.shiftKey) { // its line's sheet
+    ev.preventDefault();
+    const line = links.caretLine();
+    if (line !== null) openLine(line);
+  }
 });
 
 $("#proxy-menu").addEventListener("click", (ev) => {
@@ -312,9 +372,14 @@ $("#cookies-select").addEventListener("focus", lookForCookies);
 
 on("tools", () => {
   initValues();
-  renderToolPicker();
   renderCounts();
   renderCookies();
   renderAgents();
+  links.paint();
+});
+on("auto", () => { // (its choices, as they are: each link's pick asked for again)
+  stale = true;
+  epoch++;
+  detect();
 });
 on("proxies", renderProxyPicker);

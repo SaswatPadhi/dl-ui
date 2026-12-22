@@ -1,4 +1,5 @@
-// A tool's options as controls: Settings' (new downloads', form.js) and a download's own (jobsheet.js).
+// A tool's options as controls: Settings' (new downloads', form.js), a download's own (jobsheet.js) and
+// a link's own, as it's added (linksheet.js).
 
 import { esc } from "./util.js";
 
@@ -48,7 +49,7 @@ function controls(tool, specs, prefix, vals) {
 }
 
 /** A tool's options as ``vals`` has them (all shown, essentials first): their controls, ids under
- * ``prefix``; with ``own``, the links' own too (a download's). */
+ * ``prefix``; with ``own``, the links' own too (a download's, a link's). */
 export function optionControls(tool, vals, prefix, own = true) {
   const shown = tool.options.filter((o) => (own || !o.per_link) && visible(tool, o, vals));
   return controls(tool, [...shown.filter((o) => !o.advanced), ...shown.filter((o) => o.advanced)], prefix, vals);

@@ -68,10 +68,12 @@
       <section class="col-lg-5">
         <form id="add-form" class="card shadow-sm sticky-lg-top add-card" autocomplete="off" novalidate>
           <div class="card-body p-2 p-sm-3 vstack gap-2">
-            <div class="d-flex gap-2">
-              <textarea id="urls" class="form-control font-monospace urls flex-grow-1 min-w-0" rows="3" spellcheck="false"
-                placeholder="Links, one per line" aria-label="URLs"></textarea>
-              <div id="tool-picker" class="btn-group-vertical btn-group-sm align-self-start flex-shrink-0" role="group" aria-label="Tool"></div>
+            <!-- The links, a row a line; in its margin, a button for each one's tool and options (linkbox.js,
+                 linksheet.js) -->
+            <div class="urls-wrap" data-placeholder="Links, one per line">
+              <div id="urls" class="form-control font-monospace urls" contenteditable="true" role="textbox"
+                aria-multiline="true" aria-label="URLs" aria-placeholder="Links, one per line" spellcheck="false"
+                autocorrect="off" autocapitalize="off" translate="no" data-gramm="false"><div><br></div></div>
             </div>
             <div id="detected" class="small text-warning-emphasis"></div>
 
@@ -93,14 +95,14 @@
               <select id="cookies-select" class="form-select form-select-sm" aria-label="Cookies"></select>
             </div>
 
-            <!-- Which tools take the links, each its chip and how many: "yt-dlp ×&thinsp;2" (form.js) -->
+            <!-- Which tools take the links (Auto's picks, or their own), each its chip and how many: "yt-dlp ×&thinsp;2" (form.js) -->
             <div id="tool-counts" class="tool-counts"></div>
 
             <!-- Queue: they start as their turn comes; Add paused: their files and options chosen first,
                  from their cards (each tool's options, as new downloads get them, are Settings') -->
             <div class="d-flex gap-2">
               <button id="queue-btn" class="btn btn-primary flex-grow-1" type="submit"
-                title="Start them as their turn comes, with each tool's options from Settings">
+                title="Start them as their turn comes, each with its tool's options from Settings, or its own">
                 <i class="bi bi-download"></i> <span>Queue</span>
                 <span class="kbd-hint d-none d-md-inline small opacity-75 ms-1">Ctrl+Enter</span>
               </button>
@@ -352,6 +354,29 @@
       <div class="sheet-foot">
         <button type="submit" class="btn btn-sm btn-outline-secondary" value="">Cancel</button>
         <button type="submit" class="btn btn-sm btn-primary" value="save" id="job-sheet-save" disabled>Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- A link's own tool and options, as it's added: from its button in the links box's margin, or Alt+Enter
+       on its line (linksheet.js); saved, its own until it's queued -->
+  <dialog id="link-sheet" class="sheet" aria-labelledby="link-sheet-title">
+    <form method="dialog" autocomplete="off">
+      <div class="sheet-head">
+        <h2 class="h6 m-0 text-truncate link-title" id="link-sheet-title"></h2>
+        <span id="link-sheet-more" class="small text-body-secondary"></span>
+        <button type="submit" class="btn-close" value="" aria-label="Close"></button>
+      </div>
+      <div class="sheet-body">
+        <div class="link-tools" role="radiogroup" aria-labelledby="link-sheet-tool"><span class="label"
+          id="link-sheet-tool">Tool</span><span id="link-sheet-tools" class="contents"></span></div>
+        <div id="link-sheet-options" class="d-flex flex-wrap gap-2 align-items-center"></div>
+      </div>
+      <div class="sheet-foot">
+        <button type="button" class="btn btn-sm btn-link px-0 me-auto" id="link-sheet-defaults"
+          title="Auto's pick, and the options as Settings has them">Defaults</button>
+        <button type="submit" class="btn btn-sm btn-outline-secondary" value="">Cancel</button>
+        <button type="submit" class="btn btn-sm btn-primary" value="save" id="link-sheet-save" disabled>Save</button>
       </div>
     </form>
   </dialog>

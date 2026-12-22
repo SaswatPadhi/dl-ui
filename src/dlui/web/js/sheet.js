@@ -1,4 +1,5 @@
-// What sheets (<dialog class="sheet">) have in common: a download's own options (jobsheet.js), for now.
+// What sheets (<dialog class="sheet">) have in common: a download's own options (jobsheet.js) and a link's
+// own, as it's added (linksheet.js).
 
 /** A tap beside ``sheet`` closes it, as Cancel does (one that began on it doesn't: a selection, say). */
 export function tapBesideCloses(sheet) {

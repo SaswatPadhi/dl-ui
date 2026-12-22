@@ -14,7 +14,7 @@ A self-hosted web app for downloading videos, galleries, files and open director
 
 ## Highlights
 
-- **One place for every download.** Videos and playlists, image galleries, MEGA folders, plain files and whole open directories (a web server's *Index of /* pages, or an S3 bucket): dl-ui picks the right tool for each link, and the one you prefer where two would do; a link no site claims, by asking its server whether it's a file or a page.
+- **One place for every download.** Videos and playlists, image galleries, MEGA folders, plain files and whole open directories (a web server's *Index of /* pages, or an S3 bucket): dl-ui picks the right tool for each link, and the one you prefer where two would do; a link no site claims, by asking its server whether it's a file or a page. Or choose a link's tool and options yourself, from its button beside it.
 - **A proxy for each download.** Save your SOCKS and HTTP proxies as profiles, see where each one exits, set how much each does at once, and pick one per download, or spread links across them all.
 - **Leak-proof.** Downloads reach the internet only through their proxy, enforced by the Linux kernel, not just by settings ([more](#proxy-profiles-security-and-privacy)).
 - **Choose what to download.** Pick the videos of a playlist, the pictures of a gallery or the files of a MEGA folder or collection, or of an open directory (folder by folder, or searching all of it), with their sizes, thumbnails and video previews (hover over a video, or swipe across it on a phone): before it starts (**Add paused**), or even mid-download. How many previews are fetched, how fast, which parts of a video they show, and whether MEGA's are (they count against its transfer quota) are yours to set. A job can look for new files on its link now and then, and its tool's options can be changed from its card.
@@ -35,11 +35,11 @@ A self-hosted web app for downloading videos, galleries, files and open director
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/explorer.png" alt="The downloads folder on a phone: a gallery's pictures and a video, as tiles, the way there its title" width="158">
+  <img src="docs/screenshots/explorer.png" alt="The downloads folder on a phone: a gallery's pictures and a video, as tiles, the way there its title" width="159">
   &nbsp;&nbsp;
-  <img src="docs/screenshots/viewer.png" alt="One of its pictures, in the viewer" width="158">
+  <img src="docs/screenshots/viewer.png" alt="One of its pictures, in the viewer" width="159">
   &nbsp;&nbsp;
-  <img src="docs/screenshots/settings.png" alt="Settings: the speed limit and downloads at once, how previews are fetched, the tools with their versions, proxy profiles with a successful test, this device's sign-in, and API tokens" width="191">
+  <img src="docs/screenshots/settings.png" alt="Settings: the speed limit and downloads at once, how previews are fetched, the tools with their versions and default options, proxy profiles with a successful test, this device's sign-in, and API tokens" width="189">
 </p>
 
 </details>

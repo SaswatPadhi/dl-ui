@@ -5,6 +5,7 @@ import "./auto.js";
 import "./back.js";
 import "./form.js";
 import { closeOptions } from "./jobsheet.js";
+import { closeLink } from "./linksheet.js";
 import "./limits.js";
 import "./prefetch.js";
 import "./queue.js";
@@ -124,6 +125,7 @@ function showLogin(message = "") {
   dismissAll();
   closeViewer();
   closeOptions();
+  closeLink();
   document.querySelectorAll(".modal.show").forEach((el) => bootstrap.Modal.getInstance(el)?.hide());
   $("#login-view").classList.remove("d-none");
   $("#login-error").textContent = message; // (its line kept, empty: the card doesn't move)
