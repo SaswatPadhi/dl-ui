@@ -3483,6 +3483,33 @@ async def test_a_transaction_is_all_or_nothing_and_nothing_else_gets_in(tmp_path
     await db.close()
 
 
+async def test_a_job_saved_keeps_its_files_listed_meanwhile(tmp_path):
+    """A copy of a job read as its files were being listed, saved once they were (paused, say),
+    doesn't undo their listing; a listing that copy changed itself is saved."""
+    db = Database(tmp_path / "db.sqlite")
+    await db.connect()
+    try:  # (closed however it ends: else its thread keeps the tests from ending)
+        store = Store(db)
+        job = Job("j", "https://a.b/g", "auto", "dummy", listing={"state": "listing"})
+        await store.add_job(job)
+        copy = await store.get_job("j")
+        await store.set_listing("j", {"state": "ready", "total": 3})
+        copy.status = "paused"
+        await store.save_job(copy)
+        saved = await store.get_job("j")
+        assert (saved.status, saved.listing) == ("paused", {"state": "ready", "total": 3})
+        copy.listing = {"state": "error", "error": "Gone"}
+        await store.save_job(copy)
+        assert (await store.get_job("j")).listing == {"state": "error", "error": "Gone"}
+        copy.title = "Saved again"
+        await store.set_listing("j", None)
+        await store.save_job(copy)  # (its listing as it last saved it: the one since stays)
+        saved = await store.get_job("j")
+        assert (saved.title, saved.listing) == ("Saved again", None)
+    finally:
+        await db.close()
+
+
 async def test_a_listing_bigger_than_sqlites_variables_limit(tmp_path):
     """Its files chosen, marked downloaded, failed or not, and looked for, each in one
     statement: a list of them is one variable (one each, past SQLite's limit, failed); saved
