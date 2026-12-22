@@ -420,15 +420,16 @@ def finished(client, job_id: str, **expect) -> dict:
 
 
 def test_a_file_that_fails_leaves_the_others_done(client, monkeypatch, tmp_path):
-    """A file that fails, not for good, doesn't fail its download: it completes with the
-    others, the file marked with why, and is tried again by itself (after 1, 5 and 30 min)."""
+    """A file that fails, not for good, leaves its download's others done: the download is
+    failed, for it alone, till it's in (no error of its own), the file marked with why, and is
+    tried again by itself (after 1, 5 and 30 min); in, the download is completed."""
     monkeypatch.setattr(queue, "RETRY_DELAYS", (2,))
     broken = tmp_path / "broken.txt"
     broken.write_text("b")
     job = add_paused(client, files="a,b,c", broken=f"@{broken}")
     wait_listed(client, job["id"])
     client.post(f"/api/jobs/{job['id']}/resume")
-    done = finished(client, job["id"], status="completed")
+    done = finished(client, job["id"], status="failed")
     assert (done["listing"]["done"], done["listing"]["failed"]) == (2, 1)
     assert done["stats"]["files_failed"] == 1 and done["error"] is None
     assert done["retry_at"] > done["finished_at"]  # (in 2 s)
@@ -448,12 +449,13 @@ def test_a_file_that_fails_leaves_the_others_done(client, monkeypatch, tmp_path)
 
 def test_files_that_keep_failing_wait_for_a_retry_by_hand(client, monkeypatch, tmp_path):
     """Tried again by themselves as often as RETRY_DELAYS says, files that keep failing are
-    left as they are (the job completed), until it's retried by hand. A job not listed too."""
+    left as they are (the job failed, for them), until it's retried by hand. A job not listed
+    too."""
     monkeypatch.setattr(queue, "RETRY_DELAYS", (0, 0))
     broken = tmp_path / "broken.txt"
     broken.write_text("b")
     job = add(client, files="a,b", broken=f"@{broken}")
-    done = finished(client, job["id"], status="completed", retry_at=None, attempts=3)
+    done = finished(client, job["id"], status="failed", retry_at=None, attempts=3)
     assert done["stats"]["files_failed"] == 1 and "retry_files" not in done["stats"]
     broken.write_text("")
     assert client.post(f"/api/jobs/{job['id']}/retry").status_code == 200
@@ -461,9 +463,52 @@ def test_files_that_keep_failing_wait_for_a_retry_by_hand(client, monkeypatch, t
     assert done["stats"].get("files_failed", 0) == 0 and done["retry_at"] is None
 
 
+def test_a_download_failed_for_its_files_is_kept_till_theyre_in(client, monkeypatch, tmp_path):
+    """Failed for its files alone, a download stays as Clear done goes by (it clears completed
+    and cancelled ones); none of those files chosen any more, it's completed, with the rest."""
+    monkeypatch.setattr(queue, "RETRY_DELAYS", ())  # (tried again by hand alone)
+    broken = tmp_path / "broken.txt"
+    broken.write_text("b")
+    job = add_paused(client, files="a,b,c", broken=f"@{broken}")
+    wait_listed(client, job["id"])
+    client.post(f"/api/jobs/{job['id']}/resume")
+    done = finished(client, job["id"], status="failed")
+    assert (done["error"], done["retry_at"], done["listing"]["failed"]) == (None, None, 1)
+    client.post("/api/jobs/clear")
+    assert client.get(f"/api/jobs/{job['id']}").status_code == 200  # (kept)
+    assert client.put(f"/api/jobs/{job['id']}/items", json={"selected": [0, 2]}).status_code == 200
+    done = client.get(f"/api/jobs/{job['id']}").json()
+    assert (done["status"], done["progress"], done["listing"]["failed"]) == ("completed", 100.0, 0)
+    assert done["stats"]["files_failed"] == 0 and done["retry_at"] is None
+    client.post("/api/jobs/clear")
+    assert client.get(f"/api/jobs/{job['id']}").status_code == 404
+
+
+def test_downloads_completed_with_failed_files_before_are_failed(settings, registry):
+    """Those that completed with files that failed, before (3.4), are failed as dl-ui starts:
+    a listed one by its chosen files', counted; one not listed, by its run's."""
+    with TestClient(create_app(settings, registry)) as c:
+        listed, unlisted, fine = (
+            add(c, f"https://a.b/{n}") for n in ("listed", "unlisted", "fine")
+        )
+        for job in (listed, unlisted, fine):
+            wait_job(c, job["id"])
+    db = sqlite3.connect(settings.db_path)
+    rewind(db, before("SET status = 'failed'"))
+    ready = json.dumps({"state": "ready", "failed": 2, "total": 5})
+    db.execute("UPDATE jobs SET listing = ? WHERE id = ?", (ready, listed["id"]))
+    stats = json.dumps({"files_failed": 1})
+    db.execute("UPDATE jobs SET listing = 'null', stats = ? WHERE id = ?", (stats, unlisted["id"]))
+    db.commit()
+    db.close()
+    with TestClient(create_app(settings, registry)) as c:
+        status = {j["id"]: j["status"] for j in c.get("/api/jobs").json()}
+    assert [status[j["id"]] for j in (listed, unlisted, fine)] == ["failed", "failed", "completed"]
+
+
 def test_failed_files_tried_again_meet_a_site_error(client, monkeypatch, tmp_path):
-    """A completed job's files that failed, tried again by themselves, as its site fails before
-    them (a 429, say): each failed again, why that is; the job stays completed, as it was."""
+    """A job's files that failed, tried again by themselves, as its site fails before them (a
+    429, say): each failed again, why that is; the job stays as it was (failed, for them)."""
     # (the first, long enough to see it completed and make its site fail, before they're tried
     # again: a second was missed on a slow machine, whose GETs took longer)
     monkeypatch.setattr(queue, "RETRY_DELAYS", (5, 1))
@@ -473,10 +518,10 @@ def test_failed_files_tried_again_meet_a_site_error(client, monkeypatch, tmp_pat
     job = add_paused(client, files="a,b,c", broken=f"@{broken}", fail=f"@{fail}")
     wait_listed(client, job["id"])
     client.post(f"/api/jobs/{job['id']}/resume")
-    done = finished(client, job["id"], status="completed", attempts=1)
+    done = finished(client, job["id"], status="failed", attempts=1)
     assert done["listing"]["failed"] == 1 and done["retry_at"]
     fail.write_text("!HTTP Error 429: Too Many Requests")
-    done = finished(client, job["id"], status="completed", retry_at=None, attempts=3)
+    done = finished(client, job["id"], status="failed", retry_at=None, attempts=3)
     assert done["error"] is None and done["listing"]["failed"] == 1
     items = client.get(f"/api/jobs/{job['id']}/items").json()
     assert items[1]["failed"] == "HTTP Error 429: Too Many Requests"
@@ -487,14 +532,14 @@ def test_failed_files_tried_again_meet_a_site_error(client, monkeypatch, tmp_pat
 def test_a_file_too_slow_is_skipped_for_now(client, settings, monkeypatch, tmp_path):
     """A file under 10 KB/s for a minute (here, a second) is skipped for now: the others come,
     then it's tried again; too slow again, it failed (tried again by itself, later), and the
-    job completed with the others. Its log says so."""
+    job failed, for it, the others done. Its log says so."""
     monkeypatch.setattr(queue, "TRICKLE_TIME", 1.0)
     slow = tmp_path / "slow.txt"
     slow.write_text("b")
     job = add_paused(client, files="a,b,c", slow=f"@{slow}")
     wait_listed(client, job["id"])
     client.post(f"/api/jobs/{job['id']}/resume")
-    done = finished(client, job["id"], status="completed")
+    done = finished(client, job["id"], status="failed")
     items = client.get(f"/api/jobs/{job['id']}/items").json()
     assert [(i["key"], i["done"], i["failed"]) for i in items] == [
         ("a", True, None),
@@ -513,8 +558,8 @@ def test_a_file_too_slow_in_a_run_of_everything(client, settings, monkeypatch):
     (gallery-dl's filter), then gets it alone."""
     monkeypatch.setattr(queue, "TRICKLE_TIME", 1.0)
     job = add(client, files="a,b,c", slow="b", unlisted=True)
-    done = finished(client, job["id"], status="completed")
-    assert done["stats"]["files_failed"] == 1
+    done = finished(client, job["id"], status="failed")
+    assert done["stats"]["files_failed"] == 1 and done["error"] is None
     # (each run of everything gets a and c again: the dummy doesn't skip what's there)
     assert set((settings.jobs_dir / job["id"] / "done.txt").read_text().split()) == {"a", "c"}
     alone = add(client, "https://a.b/one", files="b", slow="b", unlisted=True)  # it failed
@@ -535,8 +580,9 @@ class Passing(Dummy):
 
 
 def test_chosen_files_a_tool_passed_by_count_as_failed(settings, registry):
-    """A completed job's chosen files that its tool passed by, saying nothing of them, aren't
-    left out unsaid: they failed (not downloaded), and are tried again by themselves."""
+    """A job's chosen files that its tool passed by, saying nothing of them, aren't left out
+    unsaid: they failed (not downloaded; the job too, for them), and are tried again by
+    themselves."""
     registry.add(Passing())
     with TestClient(create_app(settings, registry)) as c:
         job = c.post(
@@ -550,7 +596,7 @@ def test_chosen_files_a_tool_passed_by_count_as_failed(settings, registry):
         ).json()[0]
         wait_listed(c, job["id"])
         c.post(f"/api/jobs/{job['id']}/resume")
-        done = finished(c, job["id"], status="completed")
+        done = finished(c, job["id"], status="failed")
         assert (done["listing"]["done"], done["listing"]["failed"]) == (1, 2) and done["retry_at"]
         items = c.get(f"/api/jobs/{job['id']}/items").json()
         assert [i["failed"] for i in items] == [None, queue.NOT_DOWNLOADED, queue.NOT_DOWNLOADED]

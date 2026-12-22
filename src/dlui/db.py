@@ -260,6 +260,16 @@ MIGRATIONS: list[str] = [
     ALTER TABLE items ADD COLUMN path TEXT;
     ALTER TABLE items ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;
     """,
+    """
+    -- A job whose run ended well but for its files that failed (not for good) is failed, not
+    -- completed, till they're in (3.4): those that ended so before. A listed job's are its
+    -- chosen files', as counted.
+    UPDATE jobs SET status = 'failed'
+     WHERE status = 'completed' AND error IS NULL
+       AND CASE WHEN json_extract(listing, '$.state') = 'ready'
+                THEN json_extract(listing, '$.failed') > 0
+                ELSE json_extract(stats, '$.files_failed') > 0 END;
+    """,
 ]
 
 

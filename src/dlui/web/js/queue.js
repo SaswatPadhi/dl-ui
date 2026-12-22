@@ -42,7 +42,7 @@ const oneFile = (job) => Boolean(state.tools.find((t) => t.id === job.tool)?.one
  * (those it has). What it's doing or waiting for: its step, its place in line ("Retrying: 4:19 PM",
  * in gold: one that failed for now, or that MEGA's quota holds), listing its files or finding
  * their sizes; or, finished, when it ended, first ("Finished: 4:48 PM"; "Failed: 4:48 PM", in red;
- * "Cancelled: 4:48 PM"), and when its files that failed are tried again: "Finished: 4:48 PM (Retrying: 4:53 PM)". Why it
+ * "Cancelled: 4:48 PM"), and when its files that failed are tried again: "Failed: 4:48 PM (Retrying: 4:53 PM)". Why it
  * failed is in its log, not here. Its files: "184 / 615 files"
  * (downloaded, of those chosen), "615 files" (all of them downloaded, or none yet of a job waiting
  * to), "5 / 10 files" (completed, downloaded of all that it has: some weren't chosen, or new ones
@@ -219,7 +219,9 @@ function actions(job) {
   if (job.status === "paused") {
     return group(button("resume", "bi-play-fill", "Resume", id, "btn-outline-success")) + folder;
   }
-  // Done, nothing to retry: but files that failed, or that the site didn't have, which a retry tries again.
+  // Done, nothing to retry: but files that failed, or that the site didn't have, which a retry tries again
+  // (failed for those alone: its run ended well, no error of its own).
+  const done = job.status === "completed" || (job.status === "failed" && !job.error);
   if (job.status === "completed" && !unavailable(job) && !failedFiles(job)) return folder;
   const again = [failedFiles(job) && "the files that failed", unavailable(job) && "the unavailable files"].filter(Boolean).join(" and ");
   const toolItems = [{ id: "auto", name: "Auto" }, ...state.tools]
@@ -231,7 +233,7 @@ function actions(job) {
         ${proxyBadge(p)}${p.id === job.proxy ? ' <span class="text-body-secondary">(same)</span>' : ""}</button></li>`)
     .join("");
   return `<div class="btn-group btn-group-sm">
-      ${button("retry", "bi-arrow-clockwise", job.status === "completed" ? `Retry: try ${again} again` : "Retry", id)}
+      ${button("retry", "bi-arrow-clockwise", done && again ? `Retry: try ${again} again` : "Retry", id)}
       <button type="button" class="btn btn-outline-secondary dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown"
         aria-expanded="false" title="Retry with another tool or proxy"><span class="visually-hidden">Retry with…</span></button>
       <ul class="dropdown-menu dropdown-menu-end small">

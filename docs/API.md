@@ -95,12 +95,12 @@ A job:
 | Field | What it is |
 |---|---|
 | `id`, `url`, `site`, `title` | `site` is the link's (*YouTube*); `title`, once known |
-| `status` | `queued`, `running`, `paused`, `completed`, `failed` or `cancelled` |
+| `status` | `queued`, `running`, `paused`, `completed`, `failed` or `cancelled`; `failed` with no `error`: its run ended well but for files of it that failed (not for good), till they're in |
 | `tool`, `requested_tool` | the tool it runs with, and the one asked for (`auto`, say) |
 | `proxy`, `cookies`, `agent`, `options` | how it downloads |
 | `progress`, `stats` | how far it is (0 to 100), and its bytes, speed, ETA and file counts (`files_failed`: how many of its files failed, not for good) |
 | `files` | its downloaded files, under `/downloads` (the first 20, but in `GET /api/jobs/{id}`) |
-| `error`, `exit_code`, `attempts`, `retry_at` | why it failed, and when it's tried again (a completed job's: when its files that failed are) |
+| `error`, `exit_code`, `attempts`, `retry_at` | why it failed, and when it's tried again (one failed for its files alone: when those are) |
 | `listing` | its files, once listed: `state` (`listing`, `ready` or `error`), how many there are, are chosen and are done (and of those chosen, have `failed`), and their sizes (`size_all`, of all of them still there, chosen or not: `unsized_all` have none); while they're being listed, how many are `found` so far (those are listed already); `cut`, where its listing's limits stopped it, with how far it went (an open directory's: `{"files": 100000}`, `depth`, `folders`), more files being there |
 | `position`, `resumable` | its place in the queue (smallest on top); `false` if pausing starts its download over |
 | `refresh_hours` | how many hours apart it looks for new files, its files listed again; `0`: never |

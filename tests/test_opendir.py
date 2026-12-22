@@ -564,13 +564,13 @@ def test_a_rows_cells_are_its_own():
 
 def test_a_file_where_a_folder_goes(client, settings, file_server):
     """A folder of the server's that can't be made (a file of that name is there): its files
-    fail, the rest are downloaded."""
+    fail (the download with them, till they're in), the rest are downloaded."""
     top = settings.download_dir / "127.0.0.1" / "od" / "nginx"
     top.mkdir(parents=True)
     (top / "pics").write_bytes(b"not a folder")
     job = queue(client, file_server.url("/od/nginx/"))
     done = wait_job(client, job["id"], timeout=60)
-    assert done["status"] == "completed", done
+    assert done["status"] == "failed" and done["error"] is None, done
     marks = {item["name"]: item for item in items(client, job["id"])}
     assert marks["pics/red.png"]["failed"].startswith("Couldn't make its folder")
     assert marks["a b.txt"]["done"] and marks["sub/v.mp4"]["done"]

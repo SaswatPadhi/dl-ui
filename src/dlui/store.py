@@ -201,7 +201,7 @@ class Store:
     async def claim_next(
         self, full: Collection[str] = (), held: tuple[Collection[str], Collection[str]] = ((), ())
     ) -> Job | None:
-        """Atomically mark the next due queued job as running and return it (or a completed
+        """Atomically mark the next due queued job as running and return it (or a finished
         one whose files that failed are due to be tried again), skipping the jobs of the proxy
         profiles that are ``full``, and those of ``held``'s tools on its profiles (MEGA's, on
         those whose transfer quota is used up); one for files asked for now first (``grab``, or
@@ -214,7 +214,7 @@ class Store:
                    retry_at = NULL, error = NULL, exit_code = NULL, finished_at = NULL
              WHERE id = (SELECT id FROM jobs
                           WHERE (status = 'queued' AND (retry_at IS NULL OR retry_at <= ?)
-                                 OR status = 'completed' AND retry_at <= ?)
+                                 OR status IN ('completed', 'failed') AND retry_at <= ?)
                             AND proxy_id NOT IN ({", ".join("?" * len(full))})
                             AND NOT (tool IN ({", ".join("?" * len(tools))})
                                      AND proxy_id IN ({", ".join("?" * len(profiles))}))
@@ -230,11 +230,11 @@ class Store:
     async def next_retry(
         self, full: Collection[str] = (), held: tuple[Collection[str], Collection[str]] = ((), ())
     ) -> str | None:
-        """When the next job waiting to be retried is due, or a completed job's files that
+        """When the next job waiting to be retried is due, or a finished job's files that
         failed (but those of ``full`` profiles, and those ``held``, as claim_next has them)."""
         tools, profiles = held
         row = await self.db.fetchone(
-            "SELECT MIN(retry_at) FROM jobs WHERE status IN ('queued', 'completed')"
+            "SELECT MIN(retry_at) FROM jobs WHERE status IN ('queued', 'completed', 'failed')"
             f" AND proxy_id NOT IN ({', '.join('?' * len(full))})"
             f" AND NOT (tool IN ({', '.join('?' * len(tools))})"
             f" AND proxy_id IN ({', '.join('?' * len(profiles))}))",

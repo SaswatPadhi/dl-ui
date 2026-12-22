@@ -72,7 +72,8 @@ SAVE_INTERVAL = 5.0  # seconds between progress writes to SQLite
 # A failure that isn't permanent (see Downloader.is_permanent) is retried after
 # these delays, so a job runs at most len(RETRY_DELAYS) + 1 times by itself.
 RETRY_DELAYS = (60, 300, 1800)
-# In a completed job's stats: its files that failed are tried again by themselves, as it runs next
+# In the stats of a job whose files failed (it ended well but for them: failed, till they're in):
+# they're tried again by themselves, as it runs next
 RETRY_FILES = "retry_files"
 # In a paused job's stats: its listed files asked for now (Download now), by index: it runs for
 # those alone, ahead of the jobs waiting, and is paused again once they're done (or failed)
@@ -280,7 +281,7 @@ class _Active:
     # of how much (the one it is on, and one it left for a file asked for first: there, to go
     # on with)
     partly: dict[tuple[str, ...], tuple[int, int | None]] = field(default_factory=dict)
-    retrying: bool = False  # a completed job's run for its files that failed (RETRY_FILES)
+    retrying: bool = False  # a run for its files that failed, alone (RETRY_FILES)
     grab: set[int] | None = None  # a paused job's run for its files asked for now (GRAB)
     grabbed: set[int] = field(default_factory=set)  # of those, the ones its tool was given
     # Too slow (_trickling): the file a run is on, since when and with how much then; files
@@ -544,6 +545,12 @@ def _retry_after(until: str | None) -> dict[str, str] | None:
         return None
     wait = (datetime.fromisoformat(until) - datetime.now(UTC)).total_seconds()
     return {"Retry-After": str(max(1, math.ceil(wait)))}
+
+
+def _failed_files(job: Job) -> bool:
+    """Whether a job failed for its files alone: its run ended well (no error of its own), but
+    files of it failed (not for good). It's failed till they're in, tried again by themselves."""
+    return job.status == FAILED and job.error is None
 
 
 def _waiting(job: Job) -> str | None:
@@ -1134,7 +1141,7 @@ class JobManager:
             tool = self.registry.get(job.tool)
             data["resumable"] = tool.resumable(job.url, job.options, job.stats)
             # Held by its profile's MEGA quota: tried when it lets it (but a paused one)
-            waits = job.status == QUEUED or (job.status == COMPLETED and job.retry_at)
+            waits = job.status == QUEUED or (job.status in (COMPLETED, FAILED) and job.retry_at)
             if tool.quota and waits and (until := self.quota_until(job.proxy_id)):
                 data["retry_at"] = max(job.retry_at or "", until)
         return data
@@ -2030,6 +2037,14 @@ class JobManager:
             forget_failed(self.settings.jobs_dir / job_id)  # chosen again: tried from the first
             await self.store.mark_failed(job_id, {})
             await self._save(job)
+        elif _failed_files(job) and not (await self.store.item_counts(job_id))["failed"]:
+            # Failed for its files alone, none of which is chosen now: completed, with the rest
+            job = await self.get_job(job_id)
+            if _failed_files(job) and job_id not in self.active:  # (not running them meanwhile)
+                job.status, job.progress, job.retry_at = COMPLETED, 100.0, None
+                job.stats.pop(RETRY_FILES, None)
+                job.stats["files_failed"] = 0
+                await self._save(job)
         active = self.active.get(job_id)
         if active and (undone if active.batch is None else active.batch & undone) - selected:
             self._restart(active)  # the tool would get files no longer chosen
@@ -2805,8 +2820,12 @@ class JobManager:
                 if downloader and downloader.remembers_saved:
                     await self._note_saved(job)
                 # Completed once its files that failed are counted and their retry set: never,
-                # as it's asked about meanwhile, without them.
-                job.status, job.progress = COMPLETED, 100.0
+                # as it's asked about meanwhile, without them. Any of them failed (not for
+                # good): failed, till they're in (_failed_files).
+                if job.stats.get("files_failed"):
+                    job.status = FAILED
+                else:
+                    job.status, job.progress = COMPLETED, 100.0
             elif not outcome.permanent and (until := _waiting(job)):  # (its site said when)
                 job.status, job.error, job.retry_at = QUEUED, outcome.error, until
                 job.attempts = max(job.attempts - 1, 0)  # not a failed try
@@ -2814,7 +2833,7 @@ class JobManager:
                 job.status, job.error = QUEUED, outcome.error
                 job.retry_at = now(RETRY_DELAYS[job.attempts - 1])
             else:
-                job.status, job.error = FAILED, outcome.error
+                job.status, job.error = FAILED, outcome.error or "Failed"  # (its own: why)
             if returncode is None and job.error:  # (no run of its tool ended saying why: its
                 await asyncio.to_thread(self._log_ended, job.id, job.error)  # log does)
             if downloader and downloader.quota and (until := job.stats.get(WAIT_UNTIL)):
@@ -3084,9 +3103,9 @@ class JobManager:
         ctx: RunContext,
         error: str | None,
     ) -> bool:
-        """Whether a completed job's run for its files that failed, which ended badly (its
-        site's error, say), was for those alone: then each of them failed again (once more,
-        those this run didn't see fail), and the job is completed, as it was."""
+        """Whether a run for a job's files that failed, which ended badly (its site's error,
+        say), was for those alone: then each of them failed again (once more, those this run
+        didn't see fail), and the job is as it was (failed, for them)."""
         if not (left := await self._failed_left(job, downloader, ctx)):
             return False
         if job.listing and job.listing["state"] == "ready":
@@ -3099,9 +3118,10 @@ class JobManager:
         return True
 
     async def _retry_failed(self, job: Job, downloader: Downloader, ctx: RunContext) -> None:
-        """A completed job's files that failed: tried again by themselves after 1, 5 and 30 min
-        (by how many runs they failed in, the fewest), then only by hand; or when their site
-        said (MEGA's transfer quota, used up), however often."""
+        """A job's files that failed, as its run ended well but for them: tried again by
+        themselves after 1, 5 and 30 min (by how many runs they failed in, the fewest), then
+        only by hand; or when their site said (MEGA's transfer quota, used up), however
+        often."""
         job.stats.pop(RETRY_FILES, None)
         if job.listing and job.listing["state"] == "ready":  # (never left out, unsaid)
             failed = await asyncio.to_thread(downloader.failed_keys, ctx)

@@ -217,7 +217,7 @@ def test_over_the_transfer_quota(client, settings, mega):
     """Over the quota, megatools stops at once (rather than try again by itself, for hours): the
     file it's on and those after it failed, without being asked for, and they're tried again when
     MEGA said (X-MEGA-Time-Left, and a little after), however often that comes. The files before
-    are downloaded: the job is completed, until then."""
+    are downloaded: the job is failed, for the others, until then."""
     share = mega.share_folder(
         "Popular", {"a.bin": b"a" * 1000, "b.bin": b"b" * 1000, "c.bin": b"c"}
     )
@@ -226,7 +226,7 @@ def test_over_the_transfer_quota(client, settings, mega):
     client.post(f"/api/jobs/{job['id']}/resume")
     started = time.time()
     done = wait_job(client, job["id"], timeout=60)
-    assert done["status"] == "completed", log(client, job)
+    assert (done["status"], done["error"]) == ("failed", None), log(client, job)
     assert time.time() - started < 30  # (no waiting)
     assert done["stats"]["files_failed"] == 2 and done["listing"]["failed"] == 2
     wait = datetime.fromisoformat(done["retry_at"]).timestamp() - time.time()
