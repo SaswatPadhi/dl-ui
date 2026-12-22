@@ -89,15 +89,13 @@ HISTORY = [
         attempts=4,
         error="HttpError: '429 Too Many Requests' for 'https://www.instagram.com/api/v1/media/…'",
     ),
-    # Completed, but for a few of its files that failed: tried again by itself, 30 min after
     finished(
         8,
         "https://www.deviantart.com/skyline-nights/gallery",
         "gallerydl",
         title="skyline-nights",
         file_count=212,
-        retry_at=(datetime.now(UTC) + timedelta(minutes=22)).isoformat(timespec="seconds"),
-        stats={"files_failed": 3, "saved": 1_873_000_000, "retry_files": True},
+        stats={"saved": 1_873_000_000},
     ),
 ]
 
