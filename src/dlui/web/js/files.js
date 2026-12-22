@@ -24,7 +24,8 @@
 // A downloaded file, tapped, plays (viewer.js).
 
 import { ask } from "./ask.js";
-import { onBack, step, trim } from "./back.js";
+import { onBack, opened, step, trim } from "./back.js";
+import { optionControls } from "./form.js";
 import { on, profile, proxyBadge, state, toolBadge, UNTITLED } from "./state.js";
 import { $, api, byName, bytes, clock, copyLink, day, deletes, duration, esc, format, storage, toast } from "./util.js";
 import { closeViewer, openViewer } from "./viewer.js";
@@ -2154,22 +2155,82 @@ $("#files-refresh").addEventListener("click", async () => {
   asking = false;
   if (id === jobId) heading(answer || job()); // (its updates may come after it)
 });
-// How often the job's files are listed again by themselves, for new ones (never, at first): so many
-// hours apart, after everything else. The clock's menu, under when they last were; the clock is blue
-// while they are.
+// A job's own options, under ✕: a sheet over the picker with its tool's options (as its add had them,
+// or as they were saved since), and how often its files are listed again by themselves, for new ones
+// (never, at first: so many hours apart, after everything else), saved together; Refresh lists them
+// again now. Closed otherwise (✕, Cancel, Esc, a tap beside it, back), nothing changes.
 const EVERY = [0, 6, 12, 24, 168]; // hours: never, every 6 or 12 hours, every day, every week
-$("#files-auto-menu").addEventListener("click", async (ev) => {
-  const item = ev.target.closest("[data-hours]");
-  if (!item) return;
-  const id = jobId;
-  $("#files-auto").focus(); // (not the item, hidden with its menu: keys go on to the dialog)
+const sheet = $("#files-sheet");
+let own = null; // {id, tool, vals, hours}: the job's options as they're being changed
+$("#files-options").addEventListener("click", () => {
+  const shown = job();
+  const tool = state.tools.find((t) => t.id === shown?.tool);
+  if (!tool) return;
+  const vals = Object.fromEntries(tool.options.map((o) => [o.key, shown.options?.[o.key] ?? o.default]));
+  own = { id: shown.id, tool, vals, was: JSON.stringify(vals), hours: shown.refresh_hours || 0 };
+  $("#files-sheet-tool").innerHTML = toolBadge(tool.id);
+  const every = [...new Set([...EVERY, own.hours])].sort((a, b) => a - b);
+  $("#files-every").innerHTML = every.map((n) => `<option value="${n}"${n === own.hours ? " selected" : ""}>${
+    n ? every_(n) : "Never"}</option>`).join("");
+  drawOwn();
+  newFiles(shown);
+  $("#files-sheet-save").disabled = true;
+  sheet.showModal();
+  opened(sheet);
+});
+const every_ = (hours) => every(hours).replace(/^e/, "E");
+/** The options as they're being changed (which of them show may change with them), the focus where
+ * it was (a field's caret too). */
+function drawOwn() {
+  const at = sheet.contains(document.activeElement) ? document.activeElement : null;
+  const caret = at?.type === "text" ? [at.selectionStart, at.selectionEnd] : null;
+  $("#files-sheet-options").innerHTML = optionControls(own.tool, own.vals, "own");
+  const el = at?.id && $("#files-sheet-options").querySelector(`#${CSS.escape(at.id)}`);
+  if (el) {
+    el.focus({ preventScroll: true });
+    if (caret) el.setSelectionRange(...caret);
+  }
+}
+/** Saving: once anything's changed. */
+const changedOwn = () => JSON.stringify(own.vals) !== own.was || Number($("#files-every").value) !== own.hours;
+$("#files-sheet-options").addEventListener("input", (ev) => {
+  const { key, type } = ev.target.dataset;
+  if (!own || !key) return;
+  own.vals[key] = type === "bool" ? ev.target.checked : ev.target.value;
+  if (type !== "text") drawOwn();
+  $("#files-sheet-save").disabled = !changedOwn();
+});
+$("#files-every").addEventListener("change", () => { $("#files-sheet-save").disabled = !changedOwn(); });
+sheet.addEventListener("keydown", (ev) => ev.stopPropagation()); // (its keys: not the picker's under it)
+// A tap beside it closes it, as Cancel does (one that began on it doesn't: a selection, say)
+let downBeside = false;
+sheet.addEventListener("pointerdown", (ev) => { downBeside = ev.target === sheet; });
+sheet.addEventListener("click", (ev) => {
+  if (ev.target === sheet && downBeside) sheet.close();
+  downBeside = false;
+});
+sheet.addEventListener("close", async () => {
+  const saving = own && sheet.returnValue === "save" && changedOwn();
+  const { id, vals } = own || {};
+  const hours = Number($("#files-every").value);
+  own = null;
+  sheet.returnValue = "";
+  if (!saving) return;
   try {
-    const changed = await api(`/jobs/${id}`, { method: "PATCH", body: { refresh_hours: Number(item.dataset.hours) } });
+    const changed = await api(`/jobs/${id}`, { method: "PATCH", body: { options: vals, refresh_hours: hours } });
     if (id === jobId) heading(changed); // (its update may come after it)
   } catch (e) {
     toast(e.message);
   }
 });
+/** How its files are listed again: when they last were (or that they are), and Refresh, a spinner while
+ * they are; none for a job of one file (nothing new to look for). */
+function newFiles(shown) {
+  $("#files-sheet-new").classList.toggle("d-none", one);
+  const listing = shown.listing || {};
+  put("#files-synced", esc(listing.refreshing ? "Syncing…" : `Synced: ${listing.listed_at ? stamp(listing.listed_at) : "not yet"}`));
+  $("#files-refresh").disabled = one || asking || Boolean(listing.refreshing) || listing.state === "listing";
+}
 /** How often, in words: "every 6 hours", "every day", "every 2 weeks". */
 function every(hours) {
   const [n, unit] = hours % 168 === 0 ? [hours / 168, "week"] : hours % 24 === 0 ? [hours / 24, "day"]
@@ -2203,6 +2264,7 @@ modalEl.addEventListener("hide.bs.modal", (ev) => {
 });
 modalEl.addEventListener("hidden.bs.modal", () => {
   closeViewer(); // (signed out, say)
+  if (sheet.open) sheet.close(); // (as it is: nothing saved)
   stopClips();
   open = false;
   going = null;
@@ -2329,20 +2391,7 @@ function heading(job = state.jobs.get(jobId)) {
   $("#files-cut").classList.add("d-none"); // (a job's alone: below)
   if (mode === "trash") put("#files-via", kept ? `Kept ${plural(kept, "day")}, then purged` : "");
   if (mode !== "job" || !job) return;
-  const hours = job.refresh_hours || 0;
-  const auto = $("#files-auto");
-  auto.classList.toggle("on", hours > 0);
-  auto.title = `Refresh: ${hours ? every(hours) : "never"}`;
-  auto.setAttribute("aria-label", auto.title);
-  // The menu: when its files were last listed (or that they're being listed again), on one line with
-  // "Refresh:" (the menu as wide as that needs), then the choices (and one set otherwise, through the
-  // API), the job's checked
-  const listing = job.listing || {};
-  const synced = listing.refreshing ? "Syncing…" : `Synced: ${listing.listed_at ? stamp(listing.listed_at) : "not yet"}`;
-  const menu = [...new Set([...EVERY, hours])].sort((a, b) => a - b).map((n) => `<li><button type="button"
-      class="dropdown-item${n === hours ? " active" : ""}"${n === hours ? ' aria-current="true"' : ""} data-hours="${n}">${
-      n ? every(n).replace(/^e/, "E") : "Never"}</button></li>`).join("");
-  put("#files-auto-menu", `<li><h6 class="dropdown-header">${esc(synced)} · Refresh:</h6></li>${menu}`);
+  if (own?.id === job.id) newFiles(job); // (its options open: as its files are listed again)
   // The tag line: with which tool, from which site, on which profile
   const site = job.site ? ` from <span class="badge rounded-pill site">${esc(job.site)}</span>` : "";
   put("#files-via", `with ${toolBadge(job.tool)}${site} on ${proxyBadge(profile(job.proxy))}`);
@@ -2351,9 +2400,6 @@ function heading(job = state.jobs.get(jobId)) {
   $("#files-cut").classList.toggle("d-none", !cut.length);
   put("#files-cut", cut.length ? `<i class="bi bi-exclamation-triangle" aria-hidden="true"></i> Listed up to its limit${
     cut.length > 1 ? "s" : ""}: ${esc(cut.join(", "))}` : "");
-  // (its spinner meanwhile, as while they're listed)
-  $("#files-refresh").disabled = one || asking || Boolean(job.listing?.refreshing) || job.listing?.state === "listing";
-  $("#files-auto").disabled = one; // (nothing new to look for)
 }
 
 // Follow the job: its files once listed, sizes as they are found, and while it runs,

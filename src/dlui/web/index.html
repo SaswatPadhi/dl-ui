@@ -208,28 +208,19 @@
   <div class="modal fade" id="files-modal" tabindex="-1" aria-labelledby="files-title" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-fullscreen-md-down modal-dialog-scrollable">
       <div class="modal-content">
-        <!-- Its title is the way to the folder shown (files.js); a job's has its buttons before it, and
-             its tag line under it; the trash's says how long it keeps things -->
+        <!-- Its title is the way to the folder shown (files.js), a job's after the button that copies its
+             link, with its tag line under it; the trash's says how long it keeps things -->
         <div class="modal-header py-2 flex-wrap">
-          <button type="button" class="btn-close" id="files-refresh" data-mode="job" title="Refresh now"
-            aria-label="Refresh now"><svg viewBox="0 0 16 16" aria-hidden="true"><path
-            d="M2.2 5.3A6.4 6.4 0 0 1 13.8 5.3M13.8 10.7A6.4 6.4 0 0 1 2.2 10.7"/><path
-            d="M15.79 4.37 15.03 7.92 11.81 6.23zM.21 11.63 .97 8.08 4.19 9.77z"/></svg><span
-            class="spinner-border spinner-border-sm" aria-hidden="true"></span></button>
-          <!-- How often its files are listed again, by themselves, for new ones: a menu (never, at first),
-               under when they last were; blue while they are -->
-          <div class="dropdown" data-mode="job">
-            <button type="button" class="btn-close" id="files-auto" data-bs-toggle="dropdown" aria-expanded="false"
-              data-bs-popper-config='{"strategy": "fixed"}' aria-label="Refresh"><svg viewBox="0 0 16 16"
-              aria-hidden="true"><circle cx="8" cy="8" r="6.4"/><path d="M8 4.4V8l2.5 1.6"/></svg></button>
-            <ul class="dropdown-menu" id="files-auto-menu"></ul>
-          </div>
           <h2 class="modal-title h6 min-w-0" id="files-title"><button type="button" class="copy-link job-copy" id="files-copy"
             data-mode="job" title="Copy the link" aria-label="Copy the link"><i class="bi bi-copy small" aria-hidden="true"></i></button><span
             class="crumbs" id="files-path"></span></h2>
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-          <!-- A tag line: with which tool, from which site, on which profile -->
+          <!-- A tag line: with which tool, from which site, on which profile; on a line of its own -->
+          <div class="files-break" data-mode="job trash" aria-hidden="true"></div>
           <div class="files-tagline" id="files-via" data-mode="job trash"></div>
+          <!-- Under ✕, a job's own options, and how its files are listed again for new ones (#files-sheet) -->
+          <button type="button" class="btn-close" id="files-options" data-mode="job" title="Options" aria-label="Its options"
+            aria-haspopup="dialog"><i class="bi bi-sliders" aria-hidden="true"></i></button>
           <!-- Where its listing's limits stopped it (an open directory's): more files are there -->
           <div class="files-cut d-none" id="files-cut"></div>
         </div>
@@ -334,6 +325,35 @@
     <button type="button" class="viewer-go" data-go="1" title="Next" aria-label="Next"><i
       class="bi bi-chevron-right"></i></button>
     <div class="toast-container toasts viewer-toasts p-3"></div>
+  </dialog>
+
+  <!-- A download's own options, over its file picker: its tool's, saved together, and how often its
+       files are listed again by themselves, for new ones; Refresh lists them again now (files.js) -->
+  <dialog id="files-sheet" class="sheet" aria-labelledby="files-sheet-title">
+    <form method="dialog" autocomplete="off">
+      <div class="sheet-head">
+        <h2 class="h6 m-0" id="files-sheet-title">Options</h2>
+        <span id="files-sheet-tool"></span>
+        <button type="submit" class="btn-close" value="" aria-label="Close"></button>
+      </div>
+      <div class="sheet-body">
+        <div id="files-sheet-options" class="d-flex flex-wrap gap-2 align-items-center"></div>
+        <div id="files-sheet-new">
+          <h3 class="settings-sub">New files</h3>
+          <div class="d-flex flex-wrap align-items-center gap-2">
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="files-refresh"><i class="bi bi-arrow-repeat"
+              aria-hidden="true"></i><span class="spinner-border spinner-border-sm" aria-hidden="true"></span> Refresh now</button>
+            <div class="opt input-group input-group-sm"><label class="input-group-text" for="files-every">Refresh</label><select
+              class="form-select" id="files-every"></select></div>
+            <span class="small text-body-secondary" id="files-synced"></span>
+          </div>
+        </div>
+      </div>
+      <div class="sheet-foot">
+        <button type="submit" class="btn btn-sm btn-outline-secondary" value="">Cancel</button>
+        <button type="submit" class="btn btn-sm btn-primary" value="save" id="files-sheet-save" disabled>Save</button>
+      </div>
+    </form>
   </dialog>
 
   <!-- Settings: proxy profiles, API tokens, tools, theme and signing out -->
