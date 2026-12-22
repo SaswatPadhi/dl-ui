@@ -75,7 +75,10 @@ class OpenDirectory(Downloader):
     id = "opendir"
     name = "open-dir"
     binary = "curl"
-    homepage = "https://curl.se"
+    # Its own version (dl-ui's, listing a folder's files and handing them to curl): bumped as it
+    # changes, not with dl-ui's.
+    VERSION = "1.0"
+    homepage = "https://github.com/SaswatPadhi/dl-ui#open-directories"
     description = "A folder's files, as its web server lists them (Index of /…), or an S3 bucket's."
     can_list = True
     folders = True  # (by their paths in the folder)
@@ -140,9 +143,9 @@ class OpenDirectory(Downloader):
         """Always: it downloads the files listed, by their links."""
         return True
 
-    def parse_version(self, first_line: str) -> str:
-        parts = first_line.split()  # "curl 8.14.1 (x86_64-pc-linux-gnu) libcurl/..."
-        return parts[1] if len(parts) > 1 else first_line
+    async def version(self) -> str | None:
+        """Its own, while curl is there to download its files (else it isn't installed)."""
+        return self.VERSION if await super().version() else None
 
     def initial_title(self, url: str, options: dict[str, Any]) -> str | None:
         """The folder's name ("movies" of ".../pub/movies/"), or its host's at the top."""

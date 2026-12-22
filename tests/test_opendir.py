@@ -3,6 +3,7 @@ can't be saved, and downloads through the queue (``opendir`` and its runner)."""
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
@@ -15,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from dlui.downloaders import opendir_run as run
-from dlui.downloaders.opendir import _tag
+from dlui.downloaders.opendir import OpenDirectory, _tag
 from tests.conftest import wait_job, wait_listed, wait_tasks
 from tests.support import listings
 from tests.support.servers import FAKE_HOST, make_payload
@@ -126,6 +127,14 @@ def test_lighttpd_1_4_74s_files_are_files():
     assert entries["http://h/big.bin"].folder is False
     assert entries["http://h/big.bin"].size == round(1.4 * 1024**2)
     assert entries["http://h/sub/"].folder is True
+
+
+def test_its_version_is_its_own():
+    """Its own version, not curl's (which downloads its files) nor dl-ui's: while curl's there."""
+    tool = OpenDirectory()
+    assert asyncio.run(tool.version()) == OpenDirectory.VERSION
+    tool.binary = "no-such-curl"
+    assert asyncio.run(tool.version()) is None  # (not installed)
 
 
 def test_sizes_as_listed():
