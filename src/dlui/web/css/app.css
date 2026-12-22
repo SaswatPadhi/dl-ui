@@ -467,7 +467,11 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 @media (prefers-reduced-motion: reduce) { .clip-dot.wait { animation: none; } }
 @media (pointer: coarse) { .file-tile { --strip: .6rem; } .clip-dot::after { inset: -.7rem 0 -.8rem; } } /* (a finger's) */
 .file-tile input { position: absolute; top: .55rem; left: .55rem; margin: 0; }
-.file-tile .now { position: absolute; top: .4rem; right: .4rem; padding: 0 .3rem; border-radius: 50%; background: rgba(var(--bs-body-bg-rgb), .85); color: var(--bs-warning-text-emphasis); }
+.file-tile .now { position: absolute; top: .4rem; right: .4rem; display: inline-flex; align-items: center; justify-content: center;
+  width: 1.625rem; height: 1.625rem; padding: 0; border-radius: 50%; background: rgba(var(--bs-body-bg-rgb), .85); color: var(--bs-warning-text-emphasis); }
+/* (its icon a 1em square in its middle, as the ring and the spinner are: not a line's height, off-center) */
+.file-tile .now > .bi { line-height: 1; }
+.file-tile .now > .bi::before { display: block; vertical-align: 0; }
 /* ⚡ (or the ring of the one being downloaded) at the picture's bottom right, over a clip playing
    (files.js: corners) */
 .file-tile .pic > .now { top: auto; bottom: .4rem; z-index: 2; }
