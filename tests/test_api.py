@@ -204,6 +204,7 @@ class Titled(Dummy):
     """Finds its title with a command, as yt-dlp and gallery-dl do; ``fail`` fails it."""
 
     id = name = "titled"
+    quick_title = True
 
     async def find_title(self, url, options, ctx, run):  # type: ignore[no-untyped-def]
         script = "import sys; sys.exit(sys.argv[1]) if sys.argv[1] else print('My channel')"
@@ -267,6 +268,29 @@ def test_waiting_jobs_find_their_titles(settings, registry):
                 break
             time.sleep(0.05)
         assert c.get(f"/api/jobs/{failing['id']}").json()["title"] is None
+
+
+def test_a_download_finds_its_title_before_its_files_paused_or_not(settings, registry):
+    """Added, paused or not, a download's title is looked up at once, as its files are listed:
+    it doesn't wait for its list (which names it too, and can take long), nor behind other
+    downloads' lists."""
+    registry.add(Titled())
+    with TestClient(create_app(settings, registry)) as c:
+        c.post("/api/queue/pause")  # (those not paused: waiting)
+        body = {"urls": [f"https://a.b/{n}" for n in range(6)], "tool": "titled"}
+        options = {"titled": {"files": "a,b", "list_delay": "4"}}
+        waiting = c.post("/api/jobs", json=body | {"options": options}).json()
+        body = {"urls": [f"https://a.b/p{n}" for n in range(6)], "tool": "titled"}
+        paused = c.post("/api/jobs", json=body | {"options": options, "paused": True}).json()
+        for _ in range(60):
+            jobs = [c.get(f"/api/jobs/{job['id']}").json() for job in waiting + paused]
+            if all(job["title"] for job in jobs):
+                break
+            time.sleep(0.05)
+        assert [job["title"] for job in jobs] == ["My channel"] * 12
+        assert all(job["listing"]["state"] == "listing" for job in jobs)  # (their lists: on)
+        for job in jobs:
+            c.delete(f"/api/jobs/{job['id']}")
 
 
 def test_job_validation(client):

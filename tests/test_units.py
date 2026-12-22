@@ -851,7 +851,7 @@ def test_every_command_goes_only_through_its_profile(tmp_path, proxy):
     commands.append(fetch_args(c))  # pictures
     tools = Counter(_tool(argv) for argv in commands)
     assert tools["yt-dlp"] >= 3 and tools["gallery-dl"] >= 3 and tools["curl"] >= 3, tools
-    assert tools["megatools"] >= 6, tools  # (its listing and downloads by megatools_run)
+    assert tools["megatools"] >= 4, tools  # (its listing and downloads by megatools_run)
     for argv in commands:
         tool = _tool(argv)
         native = proxy is SOCKS  # FFmpeg can't go through it
@@ -3567,13 +3567,8 @@ def test_megatools_lists_and_finds_its_files(tmp_path):
     (folder / "dup (1).txt").unlink()  # (deleted since)
     assert MEGA.downloaded_items(c) is None and "dddddddd" not in MEGA.paths(c, items)
 
-    # Its title, looked up quickly: the folder's name, or the file's
-    async def listing(argv: list[str]) -> str:
-        seen.append(argv)
-        return f"{MEGA_FOLDER} Trip/\n{MEGA_FOLDER}/file/aaaaaaaa Trip/a.txt\n"
-
-    assert asyncio.run(MEGA.find_title(MEGA_FOLDER, options, c, listing)) == "Trip"
-    assert seen[-1][-2:] == ["--list", MEGA_FOLDER] and Path(seen[-1][0]).name == "megatools"
+    # No title looked up apart: that would ask MEGA what its listing does, which names it
+    assert not MEGA.quick_title and YT.quick_title and GDL.quick_title
 
 
 # --- the database ------------------------------------------------------------------------------

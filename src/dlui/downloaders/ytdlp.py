@@ -420,6 +420,8 @@ class YtDlp(Downloader):
 
         return [*argv, *_playlist_of(videos, ctx, f"details-{videos[0].idx}.json")], read
 
+    quick_title = True
+
     async def find_title(
         self,
         url: str,

@@ -32,7 +32,7 @@ A job is a link, a tool, its options, a proxy profile (and cookies, and a browse
 - **One unfinished job per link and tool**, as two runs would write the same files. Links are the same by the ids yt-dlp's extractors find in them, else by host, path and query without tracking parameters.
 - **Restarts:** jobs left running are queued again, to resume. One dl-ui per `/config` (`flock`).
 - **The storage guard:** the queue pauses itself while `/downloads` is missing, unwritable or under `DLUI_MIN_FREE_GB` free (or `/config` under 50 MB), and resumes once there's room.
-- **Titles** are looked up while a job waits, one job at a time: a playlist's, gallery's, folder's or file's name.
+- **Titles** are looked up while a job waits, before its files are listed, four jobs at a time (as listings are): a playlist's or gallery's name, from its first file. MEGA's comes with its listing, which asks MEGA no more than a lookup would.
 
 ### A job's files
 

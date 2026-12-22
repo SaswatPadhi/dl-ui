@@ -37,7 +37,6 @@ from dlui.downloaders.megatools_run import (
     OVER_QUOTA,
     link_kind,
     on_mega,
-    parse_list,
     size_of,
 )
 from dlui.errors import UserError
@@ -208,20 +207,6 @@ class Megatools(Downloader):
         items = await asyncio.to_thread(_items, files, ctx.download_dir / FOLDER)
         await _known(url, ctx, run, items)
         return items
-
-    async def find_title(
-        self,
-        url: str,
-        options: dict[str, Any],
-        ctx: RunContext,
-        run: Callable[[list[str]], Awaitable[str]],
-    ) -> str | None:
-        """The folder's name, the file's, or the collection's."""
-        if (link := mega.link(url)) and link.kind == "collection":
-            return (await _album(link, ctx, run)).name
-        for entry in parse_list(await run([*self._megatools(options, ctx), "--list", url])):
-            return entry.path.split("/", 1)[0]
-        return None
 
     def listing_title(self, items: list[Item], ctx: RunContext) -> str | None:
         path = (items[0].data or {}).get("path") if items else None

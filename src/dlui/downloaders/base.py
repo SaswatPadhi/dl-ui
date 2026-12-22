@@ -235,6 +235,9 @@ class Downloader:
     # Its site is asked what a link it has on a hunch is (``probe``), before it's downloaded,
     # rather than its files being listed (an open directory's)
     probes = False
+    # Its title is looked up as it waits (``find_title``), from its first file: before a listing
+    # of all of them names it. Not where a listing asks its site no more (MEGA's).
+    quick_title = False
     # Its site counts what it sends against a transfer quota (MEGA's): its videos' clips aren't
     # cut ahead of time, only as the file picker asks for them (a downloaded one's are, from it).
     quota = False

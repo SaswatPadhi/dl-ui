@@ -743,7 +743,8 @@ class JobManager:
         self._holding = asyncio.Lock()
         self._purger: asyncio.Task | None = None  # deletes what's been held long enough
         self._naming: dict[str, asyncio.Task] = {}  # by job: finding its title
-        self._naming_slots = asyncio.Semaphore(1)  # one at a time: few extra requests
+        # Titles found as many at once as files are listed: a title never waits behind lists
+        self._naming_slots = asyncio.Semaphore(MAX_LISTINGS)
         # What the file picker waits for and running jobs' first, then the others', then
         # files listed again in the background (_rank).
         self._listing_slots = _Turns(MAX_LISTINGS)
@@ -833,10 +834,10 @@ class JobManager:
         self._refresher = asyncio.create_task(self._refresh_due())
         self._purger = asyncio.create_task(self._purge_held_hourly())
         for job in await self.store.list_jobs():  # what a restart cut short
+            if job.status in (QUEUED, PAUSED):
+                self._name(job)  # (unless it has its title)
             if job.status in (QUEUED, PAUSED) and job.listing and job.listing["state"] != "error":
                 self._list(job)
-            if job.status == QUEUED:
-                self._name(job)
 
     async def _upgrade(self, job: Job) -> None:
         """A job's options (and its next tool's, Auto's) as its tool has them now: those it no
@@ -1329,9 +1330,8 @@ class JobManager:
         for n, job in enumerate(jobs):  # on top, in the order given
             job.position = self.positions[job.id] = top - len(jobs) + n
             await self.store.add_job(job)
+            self._name(job)  # its title first (or what its site says it is), paused or not;
             self._list(job)  # its files at once, waiting or not (a run waits for them)
-            if job.status != PAUSED or self._probes(job):  # (asked what it is, paused too)
-                self._name(job)
             self.bus.publish("job", self.job_api(job))
         self._wakeup.set()
         return jobs
@@ -3246,16 +3246,17 @@ class JobManager:
         )
 
     def _name(self, job: Job) -> None:
-        """Find the title of a job that waits, in the queue or (its run) for its files, unless
-        it has one: its tool reports one only once it runs. One whose tool Auto picked on a
-        hunch that asks its link's site what it is (curl, for a file), waiting or paused, asks
-        first (``_probe``)."""
+        """Find the title of a job that waits (in the queue, paused, or its run for its files),
+        unless it has one, where its tool looks one up quickly (``quick_title``): it reports one
+        only once it runs, and its list of files (which names it too) can take long. One whose
+        tool Auto picked on a hunch that asks its link's site what it is (curl, for a file),
+        waiting or paused, asks first (``_probe``)."""
         tool = self.registry.find(job.tool)
         if not tool or job.id in self._naming:
             return
         if self._probes(job):
             _track(self._naming, job.id, self._probe(job.id, tool))
-        elif not job.title:
+        elif not job.title and tool.quick_title:  # (else its listing names it, as soon)
             _track(self._naming, job.id, self._find_title(job.id, tool))
 
     def _probes(self, job: Job) -> bool:
@@ -3343,7 +3344,7 @@ class JobManager:
                 task.began = time.time()
                 try:
                     job = await self.get_job(job_id)
-                    waits = job.status == QUEUED or job_id in self.active  # (for its files)
+                    waits = job.status in (QUEUED, PAUSED) or job_id in self.active  # (files)
                     if not waits or job.title:
                         return
                     _, ctx = await self._context(job)
@@ -3934,13 +3935,13 @@ class JobManager:
         return other
 
     def _go_on(self, job: Job) -> None:
-        """A job another tool took over (``_fall_back``) goes on with it: listed, if it waits (in
-        line or paused) or its file picker waits for its files; its title found, as it waits in
-        line. A running one runs again (``_listed_first``)."""
+        """A job another tool took over (``_fall_back``) goes on with it: its title found, and
+        listed, if it waits (in line or paused; listed too if its file picker waits for its
+        files). A running one runs again (``_listed_first``)."""
+        if job.status in (QUEUED, PAUSED):
+            self._name(job)
         if job.status in (QUEUED, PAUSED) or job.id in self._asked:
             self._list(job)
-        if job.status == QUEUED:
-            self._name(job)
         self._wakeup.set()
 
     async def _look_up(
