@@ -207,24 +207,20 @@ function actions(job) {
   const folderTitle = hasFiles ? "Open folder" : "No downloaded files yet";
   const folder = group(`<button type="button" class="btn btn-outline-secondary" data-action="folder" data-id="${id}"
     title="${folderTitle}" aria-label="${folderTitle}"${hasFiles ? "" : " disabled"}><i class="bi bi-folder2-open"></i></button>`); // last on every card
-  // Its eye: open, it hides the job from the queue; shut (a hidden job, shown as the eye above is open),
-  // it shows it again.
-  const eye = job.hidden ? button("hide", "bi-eye-slash", "Hidden: show it in the queue again", id)
-    : button("hide", "bi-eye", "Hide from the queue", id);
   if (lightning(job)) {
-    return group(button("resume", "bi-play-fill", "Resume: the rest too, once these are in", id, "btn-outline-success"), eye) + folder;
+    return group(button("resume", "bi-play-fill", "Resume: the rest too, once these are in", id, "btn-outline-success")) + folder;
   }
   if (ACTIVE.has(job.status)) {
     const pause = button("pause", "bi-pause-fill", "Pause (choose files, resume later)", id);
     const now = job.retry_at ? button("next", "bi-arrow-clockwise", "Retry now", id)
       : inLine.get(job.id)?.[0] > 1 ? button("next", "bi-chevron-double-up", "Start next", id) : "";
-    return group(now, pause, eye) + folder;
+    return group(now, pause) + folder;
   }
   if (job.status === "paused") {
-    return group(button("resume", "bi-play-fill", "Resume", id, "btn-outline-success"), eye) + folder;
+    return group(button("resume", "bi-play-fill", "Resume", id, "btn-outline-success")) + folder;
   }
   // Done, nothing to retry: but files that failed, or that the site didn't have, which a retry tries again.
-  if (job.status === "completed" && !unavailable(job) && !failedFiles(job)) return `${group(eye)}${folder}`;
+  if (job.status === "completed" && !unavailable(job) && !failedFiles(job)) return folder;
   const again = [failedFiles(job) && "the files that failed", unavailable(job) && "the unavailable files"].filter(Boolean).join(" and ");
   const toolItems = [{ id: "auto", name: "Auto" }, ...state.tools]
     .map((t) => `<li><button class="dropdown-item" type="button" data-action="retry" data-id="${id}" data-tool="${esc(t.id)}">
@@ -244,7 +240,7 @@ function actions(job) {
         <li><h6 class="dropdown-header">Retry via</h6></li>${proxyItems}
       </ul>
     </div>
-    ${group(eye)}${folder}`;
+    ${folder}`;
 }
 
 /** A card gone from the queue. */
@@ -267,7 +263,7 @@ const drawn = new WeakMap(); // element -> the markup in it
 const changed = new WeakMap(); // a card's buttons (its way out, or the others) -> when they last changed
 const tapped = new WeakMap(); // a card's buttons (its way out, or the others) -> when they were last tapped, and which
 const SETTLE = 600; // ms: a tap this soon after one on them is a double tap's second, if they changed since or it's the same
-const BUTTONS = ["exit", "actions"]; // a card's buttons: its way out, under its status icon, and the others
+const BUTTONS = ["exit", "actions", "top"]; // a card's buttons: its way out, under its status icon, the others, and its eye and log
 
 /** Set an element's markup, unless it has it already. The focus, if it was in there, goes to what's
  * in its place (the button for the same action, else the first), not lost (keys would start over);
@@ -363,12 +359,16 @@ function render(job) {
   const copy = `<button type="button" class="copy-link job-copy" data-action="copy" data-id="${job.id}"
     title="Copy the link" aria-label="Copy the link"><i class="bi bi-copy small"></i></button>`;
   put(el.querySelector(".head"), `<span class="job-name">${copy}${opens}${added}</span>`);
-  // Above it: its profile (Direct's too: red, your own address), when it was added, its tool, and its log
+  // Above it: its profile (Direct's too: red, your own address), when it was added, its eye, its tool, and
+  // its log. Its eye: open, it hides the job from the queue; shut (a hidden job, shown as the eye above is
+  // open), it shows it again.
   const via = proxyBadge(profile(job.proxy));
-  const log = `<button type="button" class="btn btn-outline-secondary job-log" data-action="log" data-id="${esc(job.id)}"
-    title="Log" aria-label="Log"><i class="bi bi-journal-text"></i></button>`;
+  const small = (action, icon, title, cls) => `<button type="button" class="btn btn-outline-secondary ${cls}"
+    data-action="${action}" data-id="${esc(job.id)}" title="${title}" aria-label="${title}"><i class="bi ${icon}"></i></button>`;
+  const eye = job.hidden ? small("hide", "bi-eye-slash", "Hidden: show it in the queue again", "job-eye")
+    : small("hide", "bi-eye", "Hide from the queue", "job-eye");
   put(el.querySelector(".top"), `${via}<span class="added">Added: ${esc(addedAt(job.added_at || job.created_at))}</span>
-    ${toolBadge(job.tool)}${log}`);
+    ${eye}${toolBadge(job.tool)}${small("log", "bi-journal-text", "Log", "job-log")}`);
   const own = parseSpeed(job.options?.rate_limit); // its own speed limit
   const limit = own ? `<span class="badge rounded-pill site" title="This download's speed limit">
     <i class="bi bi-speedometer2"></i> ${speed(own)}</span>` : "";

@@ -183,16 +183,19 @@
 .job { --exit: calc(1.875rem + 2px); display: grid; grid-template-columns: var(--exit) minmax(0, 1fr); column-gap: .5rem; padding: .45rem .6rem; }
 @media (min-width: 576px) { .job { --exit: calc(1.675rem + 2px); } }
 /* On top, across the card in small type (as the add form's "on … with …"): its profile, when it was
-   added, and its tool and log button at the right; then its title beside its icon, then the rest. */
+   added, and its eye, tool and log button at the right; then its title beside its icon, then the rest. */
 .job .top { grid-area: 1 / 1 / 2 / -1; display: flex; align-items: center; gap: .4rem; min-width: 0; margin-bottom: .3rem;
   font-size: .75rem; color: var(--bs-secondary-color); }
 .job .top .badge { font-size: inherit; line-height: 1; padding: .2em .45em; }
 .job .top .proxy { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .job .top .added { flex-shrink: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.job .top .tool { flex-shrink: 0; margin-left: auto; }
-.job .top .job-log { position: relative; flex-shrink: 0; font-size: inherit; line-height: 1; padding: .2em .35em; border-radius: var(--bs-border-radius-sm); }
-.job .top .job-log .bi::before { display: block; vertical-align: 0; }
-.job .top .job-log::after { content: ""; position: absolute; inset: -.35rem -.35rem -.2rem -.25rem; }
+.job .top .tool { flex-shrink: 0; }
+/* Its eye (hide it, or show it again) and its log: small buttons, each side of its tool (the eye first,
+   at the right), each tappable a little beyond its edges */
+.job .top :is(.job-eye, .job-log) { position: relative; flex-shrink: 0; font-size: inherit; line-height: 1; padding: .2em .35em; border-radius: var(--bs-border-radius-sm); }
+.job .top .job-eye { margin-left: auto; }
+.job .top :is(.job-eye, .job-log) .bi::before { display: block; vertical-align: 0; }
+.job .top :is(.job-eye, .job-log)::after { content: ""; position: absolute; inset: -.35rem -.35rem -.2rem -.25rem; }
 .job .status-icon, .job .restarts { grid-area: 2 / 1; align-self: center; line-height: 1; text-align: center; }
 .job .status-icon { font-size: 1.05rem; }
 /* A download that pausing starts over, as it can't resume: a warning at the icon's corner, ringed in
