@@ -125,6 +125,10 @@ class Registry:
     def get(self, tool_id: str) -> Downloader:
         return self._tools[tool_id]
 
+    def find(self, tool_id: str) -> Downloader | None:
+        """The tool, or None if dl-ui has no such tool (a job's that's no longer here)."""
+        return self._tools.get(tool_id)
+
     def __contains__(self, tool_id: str) -> bool:
         return tool_id in self._tools
 

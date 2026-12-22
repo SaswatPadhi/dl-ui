@@ -735,7 +735,7 @@ async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str
     if check:
         await svc.manager.check_downloaded(job_id)
     job = await svc.manager.get_job(job_id)
-    tool = svc.registry.get(job.tool) if job.tool in svc.registry else None
+    tool = svc.registry.find(job.tool)
     pictures = await asyncio.to_thread(svc.manager.kept, job_id, "thumbs")
     clips = await asyncio.to_thread(svc.manager.kept, job_id, "previews")
     trashed = await svc.trash.trashed(job_id)

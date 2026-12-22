@@ -986,7 +986,7 @@ class JobManager:
     def _prefetch_again(self, job: Job) -> None:
         """Prefetch a listed job's files' pictures and clips again (those there stay), unless
         it's running or has other background work under way."""
-        tool = self.registry.get(job.tool) if job.tool in self.registry else None
+        tool = self.registry.find(job.tool)
         listed = job.listing and job.listing.get("state") == "ready"
         if tool and listed and job.id not in self.active and job.id not in self._listings:
             _track(self._listings, job.id, self._ahead(job.id, tool))
@@ -1399,7 +1399,7 @@ class JobManager:
         (by dl-ui 2.0 or older) are now; and those downloaded are as on disk (``reconcile``)."""
         job = await self.get_job(job_id)
         listed = job.listing and job.listing["state"] == "ready"
-        downloader = self.registry.get(job.tool) if job.tool in self.registry else None
+        downloader = self.registry.find(job.tool)
         if listed and downloader:
             done = [item for item in await self.store.list_items(job_id) if item.done]
             if names := await asyncio.to_thread(downloader.names, self._on_disk(job), done):
@@ -1424,7 +1424,7 @@ class JobManager:
             job = await self.get_job(job_id)
         except JobError:
             return None
-        tool = self.registry.get(job.tool) if job.tool in self.registry else None
+        tool = self.registry.find(job.tool)
         if not (job.listing and job.listing["state"] == "ready" and tool and _finds_files(tool)):
             return None
         root, ctx = self.settings.download_dir, self._on_disk(job)
@@ -1514,7 +1514,7 @@ class JobManager:
         files), each with its item; None for a job not listed (its one file's, as its tool
         notes it), or a file not listed yet."""
         state, job = active.state, active.job
-        tool = self.registry.get(job.tool) if job.tool in self.registry else None
+        tool = self.registry.find(job.tool)
         if not tool:
             return {}
         ctx = self._on_disk(job)
@@ -1617,7 +1617,7 @@ class JobManager:
         """Where a listed file the job downloaded is, to play or view: in the download folder."""
         job = await self.get_job(job_id)
         item = await self.store.get_item(job_id, idx)
-        tool = self.registry.get(job.tool) if job.tool in self.registry else None
+        tool = self.registry.find(job.tool)
         if not (item and item.done and tool):
             raise JobError("This file isn't downloaded", 404)
         if not (path := await asyncio.to_thread(_downloaded, tool, self._on_disk(job), item)):
@@ -1644,7 +1644,7 @@ class JobManager:
         files', each with the items it is (those its tool's post-processing moved away aside),
         and those its last run saved (with none: a job not listed)."""
         found: dict[str, list[int]] = {path: [] for path in job.files}
-        tool = self.registry.get(job.tool) if job.tool in self.registry else None
+        tool = self.registry.find(job.tool)
         if not (tool and job.listing):
             return found
         ctx = self._on_disk(job)
@@ -1662,7 +1662,7 @@ class JobManager:
         job = await self.get_job(job_id)
         root = self.settings.download_dir
         saved = [at for path in job.files if (at := downloads_path(path, root)) is not None]
-        tool = self.registry.get(job.tool) if job.tool in self.registry else None
+        tool = self.registry.find(job.tool)
         items: list[Item] = []
         if job.listing and job.listing["state"] in ("ready", "listing"):
             items = await self.store.list_items(job_id)
@@ -1684,7 +1684,7 @@ class JobManager:
         """A small picture of a listed file (see _picture), fetched or made once."""
         job = await self.get_job(job_id)
         item = await self.store.get_item(job_id, idx)
-        tool = self.registry.get(job.tool) if job.tool in self.registry else None
+        tool = self.registry.find(job.tool)
         if not item or not (item.thumb or item.done or (tool and tool.previews(item))):
             raise JobError("No picture of this file", 404)
         while True:
@@ -1827,7 +1827,7 @@ class JobManager:
         time wait."""
         job = await self.get_job(job_id)
         item = await self.store.get_item(job_id, idx)
-        tool = self.registry.get(job.tool) if job.tool in self.registry else None
+        tool = self.registry.find(job.tool)
         if not (item and tool and tool.previews(item)) or previews.spared(tool.quota, item.done):
             raise JobError("No preview of this file", 404)
         self._shown = job_id, idx
@@ -2456,12 +2456,12 @@ class JobManager:
 
     def _tool_name(self, job: Job) -> str:
         """A job's tool's name, as its card's badge shows it (its id, of a tool not here now)."""
-        return self.registry.get(job.tool).name if job.tool in self.registry else job.tool
+        return tool.name if (tool := self.registry.find(job.tool)) else job.tool
 
     def _one_file(self, job: Job) -> bool:
         """Whether a job's tool's listing is its one file (curl's), of which its card says
         nothing."""
-        return job.tool in self.registry and self.registry.get(job.tool).one_file
+        return bool((tool := self.registry.find(job.tool)) and tool.one_file)
 
     async def _remove_orphans(self) -> None:
         """Delete logs, scratch dirs, pictures and clips left behind by jobs that no longer
@@ -3167,7 +3167,7 @@ class JobManager:
         """In the background (a running job's first): list its files, then look up what the
         listing lacked (sizes), then fetch pictures and clips ahead of time; each stage that
         isn't done already, unless they're under way."""
-        tool = self.registry.get(job.tool) if job.tool in self.registry else None
+        tool = self.registry.find(job.tool)
         listed = bool(job.listing and job.listing["state"] == "ready")
         if not tool or not tool.can_list or job.id in self._listings:
             return
@@ -3183,7 +3183,7 @@ class JobManager:
     def _refresh(self, job: Job, background: bool = False) -> None:
         """List a listed job's files again, adding new ones, then look up their sizes; in the
         ``background``, after everything else. Its listing stays as it is meanwhile."""
-        tool = self.registry.get(job.tool) if job.tool in self.registry else None
+        tool = self.registry.find(job.tool)
         if not tool or not tool.can_list or job.id in self._listings:
             return
         self._refreshing.add(job.id)
@@ -3230,7 +3230,7 @@ class JobManager:
         it has one: its tool reports one only once it runs. One whose tool Auto picked on a
         hunch that asks its link's site what it is (curl, for a file), waiting or paused, asks
         first (``_probe``)."""
-        tool = self.registry.get(job.tool) if job.tool in self.registry else None
+        tool = self.registry.find(job.tool)
         if not tool or job.id in self._naming:
             return
         if self._probes(job):
@@ -3242,7 +3242,9 @@ class JobManager:
         """Whether a job's tool is Auto's pick on a hunch that its link's site is asked about
         before it's downloaded (``Downloader.probes``), and that hasn't been yet."""
         return (
-            bool(job.fallback) and job.tool in self.registry and self.registry.get(job.tool).probes
+            bool(job.fallback)
+            and (tool := self.registry.find(job.tool)) is not None
+            and tool.probes
         )
 
     async def _probe(self, job_id: str, downloader: Downloader) -> None:
@@ -3293,7 +3295,7 @@ class JobManager:
                 said = f"{exc}: {other.name} takes it over"
                 return other
             if (now := await self.get_job(job.id)).tool != downloader.id:  # (taken over meanwhile)
-                return self.registry.get(now.tool) if now.tool in self.registry else None
+                return self.registry.find(now.tool)
             said = f"{exc}; another download of the link has the tool that would take it over"
             raise Unsuited(said) from None
         else:
