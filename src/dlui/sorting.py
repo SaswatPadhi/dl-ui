@@ -8,7 +8,7 @@ import unicodedata
 from collections.abc import Callable
 from typing import Any
 
-from dlui.store import CANCELLED, COMPLETED, FAILED, PAUSED, QUEUED, Job
+from dlui.store import CANCELLED, COMPLETED, FAILED, PAUSED, QUEUED, RUNNING, Job
 
 # Each sort, the way it's first done: downloading, the newest, the latest saved or the largest
 # first ("desc"); by name, by tool or by profile, A to Z ("asc")
@@ -23,7 +23,7 @@ SORTS = {
 }
 # The sorts that group jobs (by tool, by profile): within each group, as another sort has them
 GROUPS = ("tool", "profile")
-STATUSES = ("running", QUEUED, PAUSED, FAILED, CANCELLED, COMPLETED)  # downloading first
+STATUSES = (RUNNING, QUEUED, PAUSED, FAILED, CANCELLED, COMPLETED)  # downloading first
 _DIGITS = re.compile(r"(\d+)")
 
 
@@ -53,7 +53,7 @@ def shown_size(job: Job, one_file: bool) -> int | None:
     waiting = job.status in (QUEUED, PAUSED)
     listed = listing.get("state") == "ready" or (waiting and listing.get("state") == "listing")
     shown = listing if listed and not one_file else None
-    if job.status == "running":
+    if job.status == RUNNING:
         done = s.get("bytes_done")
         total = s.get("bytes_total") or (shown or {}).get("size")
     elif shown is not None:

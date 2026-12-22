@@ -54,6 +54,7 @@ from dlui.store import (
     MAX_REFRESH_HOURS,
     PAUSED,
     QUEUED,
+    RUNNING,
     Job,
     Store,
     arrived,
@@ -3396,7 +3397,7 @@ class JobManager:
             group["tasks"].append({"id": task_id, "what": what, "began": began_at})
 
         for job in await self.list_jobs():  # downloads
-            if (active := self.active.get(job.id)) and job.status == "running":
+            if (active := self.active.get(job.id)) and job.status == RUNNING:
                 add(job.id, DOWNLOAD, f"{DOWNLOAD}:{job.id}", _downloading(job), active.began)
             elif job.status == QUEUED:
                 add(job.id, DOWNLOAD, f"{DOWNLOAD}:{job.id}", _downloading(job), None)
