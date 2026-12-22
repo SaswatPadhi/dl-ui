@@ -5,7 +5,8 @@
 // comes up from the bottom, the queue still in view above it.
 
 import { opened } from "./back.js";
-import { optionControls } from "./form.js";
+import { optionControls, valueOf } from "./options.js";
+import { redraw, tapBesideCloses } from "./sheet.js";
 import { jobTitle, on, state, toolBadge, UNTITLED } from "./state.js";
 import { $, api, format, toast } from "./util.js";
 
@@ -38,18 +39,8 @@ export function openOptions(id) {
   opened(sheet);
 }
 
-/** The options as they're being changed (which of them show may change with them), the focus where it
- * was (a field's caret too). */
-function draw() {
-  const at = sheet.contains(document.activeElement) ? document.activeElement : null;
-  const caret = at?.type === "text" ? [at.selectionStart, at.selectionEnd] : null;
-  $("#job-sheet-options").innerHTML = optionControls(own.tool, own.vals, "own");
-  const el = at?.id && $("#job-sheet-options").querySelector(`#${CSS.escape(at.id)}`);
-  if (el) {
-    el.focus({ preventScroll: true });
-    if (caret) el.setSelectionRange(...caret);
-  }
-}
+/** The options as they're being changed (which of them show may change with them). */
+const draw = () => redraw($("#job-sheet-options"), optionControls(own.tool, own.vals, "own"));
 
 /** Saving: once anything's changed. */
 const changed = () => JSON.stringify(own.vals) !== own.was || Number($("#job-every").value) !== own.hours;
@@ -85,7 +76,7 @@ function stamp(iso) {
 $("#job-sheet-options").addEventListener("input", (ev) => {
   const { key, type } = ev.target.dataset;
   if (!own || !key) return;
-  own.vals[key] = type === "bool" ? ev.target.checked : ev.target.value;
+  own.vals[key] = valueOf(ev.target);
   if (type !== "text") draw();
   $("#job-sheet-save").disabled = !changed();
 });
@@ -103,13 +94,7 @@ $("#job-refresh").addEventListener("click", async () => {
   const job = state.jobs.get(id);
   if (own?.id === id && job) newFiles(job); // (its updates may come after it)
 });
-// A tap beside it closes it, as Cancel does (one that began on it doesn't: a selection, say)
-let downBeside = false;
-sheet.addEventListener("pointerdown", (ev) => { downBeside = ev.target === sheet; });
-sheet.addEventListener("click", (ev) => {
-  if (ev.target === sheet && downBeside) sheet.close();
-  downBeside = false;
-});
+tapBesideCloses(sheet);
 sheet.addEventListener("close", async () => {
   const saving = own && sheet.returnValue === "save" && changed();
   const { id, vals } = own || {};

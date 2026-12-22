@@ -6,6 +6,7 @@
 
 import { ask } from "./ask.js";
 import { setOption, toolDefaults } from "./form.js";
+import { valueOf } from "./options.js";
 import { atOnce, LOOKUP_VIDEOS, on, proxyBadge, state, toolBadge } from "./state.js";
 import { $, api, clock, copyText, esc, toast } from "./util.js";
 
@@ -201,7 +202,7 @@ $("#tool-list").addEventListener("click", (ev) => {
 $("#tool-list").addEventListener("input", (ev) => {
   const { tool, key, type } = ev.target.dataset;
   if (!key) return;
-  setOption(tool, key, type === "bool" ? ev.target.checked : ev.target.value);
+  setOption(tool, key, valueOf(ev.target));
   if (type !== "text") renderTools(); // may change which options show
 });
 
