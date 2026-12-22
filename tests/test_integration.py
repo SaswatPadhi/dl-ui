@@ -41,7 +41,9 @@ from tests.support.servers import (
 
 pytestmark = pytest.mark.integration
 
-NO_EMBED = {"ytdlp": {"embed": False}}  # our fake mp4 bytes can't be remuxed
+NO_EMBED = {
+    "ytdlp": {"embed_metadata": False, "embed_thumbnail": False}
+}  # our fake mp4 bytes can't be remuxed
 
 
 def add_proxy(client: TestClient, proxy: Socks5Proxy, name: str = "Test") -> str:
@@ -211,7 +213,7 @@ def test_each_tool_keeps_its_speed_limit(client, file_server):
     client.put("/api/settings", json={"speed_limit": "50M"})
     tools = (("curl", "bin", "1.5M"), ("ytdlp", "mp4", "0"), ("gallerydl", "jpg", ""))
     for tool, ext, limit in tools:
-        options = {tool: {"rate_limit": limit} | ({"embed": False} if tool == "ytdlp" else {})}
+        options = {tool: {"rate_limit": limit} | (NO_EMBED["ytdlp"] if tool == "ytdlp" else {})}
         url = file_server.url(f"/files/own-{tool}.{ext}?size=20000")
         _, log = timed(client, url, tool, "direct", options=options)
         assert flag(log, "--limit-rate") == str({"1.5M": 3 << 19}.get(limit, 50 << 20)), log
@@ -498,7 +500,11 @@ def test_auto_gives_a_web_page_no_site_claims_to_yt_dlp(client, settings, file_s
     assert job["tool"] == "curl"
     done = wait_job(client, job["id"], timeout=60)
     assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
-    assert (done["tool"], done["options"]["embed"], done["attempts"]) == ("ytdlp", False, 1)
+    assert (done["tool"], done["options"]["embed_metadata"], done["attempts"]) == (
+        "ytdlp",
+        False,
+        1,
+    )
     assert list(settings.download_dir.rglob("*.mp4")), list(settings.download_dir.rglob("*"))
     log = client.get(f"/api/jobs/{job['id']}/log").text
     assert "[dl-ui] A web page, not a file: yt-dlp takes it over" in log

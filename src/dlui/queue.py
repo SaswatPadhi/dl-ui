@@ -795,6 +795,7 @@ class JobManager:
             if job.listing and "total" in job.listing and "size_all" not in job.listing:
                 # (counted before 3.1, without the size of all of its files)
                 await self.store.patch_listing(job.id, await self.store.item_counts(job.id))
+            await self._upgrade(job)
         self.paused = await self.store.get_setting("paused") == "1"
         if not self.paused:
             self._resumed.set()
@@ -828,6 +829,33 @@ class JobManager:
                 self._list(job)
             if job.status == QUEUED:
                 self._name(job)
+
+    async def _upgrade(self, job: Job) -> None:
+        """A job's options (and its next tool's, Auto's) as its tool has them now: those it no
+        longer has, as those it has (``Downloader.upgrade``), and new ones as by default."""
+        if (options := self._upgraded(job, job.tool, job.options)) is not None:
+            await self.store.set_options(job.id, options)
+        if (
+            job.fallback
+            and (options := self._upgraded(job, job.fallback["tool"], job.fallback["options"]))
+            is not None
+        ):
+            await self.store.set_fallback(job.id, {**job.fallback, "options": options})
+
+    def _upgraded(self, job: Job, tool: str, options: dict[str, Any]) -> dict[str, Any] | None:
+        """``options`` as ``tool`` has them now, unless they're so already; a value it doesn't
+        take now (a speed an older dl-ui took) as it was, its runs taking it as they did."""
+        if tool not in self.registry:  # (a tool there's no more)
+            return None
+        downloader = self.registry.get(tool)
+        try:
+            new = downloader.validate(options)
+        except UserError as exc:
+            log.warning(
+                "job %s: its %s options as they were, as far as now's (%s)", job.id, tool, exc
+            )
+            new = downloader.validate({}) | downloader.upgrade(options)
+        return new if new != options else None
 
     async def stop(self) -> None:
         """Start nothing more; running jobs are interrupted and stay queued."""
@@ -4290,12 +4318,7 @@ class JobManager:
                 if not log_file.closed:
                     log_file.write(f"[killswitch] refused {text}\n")
 
-            jail = sandbox.tools_jail(
-                ctx,
-                f"job {job.id}'s download",
-                archive=bool(job.options.get("archive")),
-                refused=refused,
-            )
+            jail = sandbox.tools_jail(ctx, f"job {job.id}'s download", refused=refused)
             updates = asyncio.create_task(publish())
             active.writing, active.writing_keys, active.tool_running = {}, (), True
             try:

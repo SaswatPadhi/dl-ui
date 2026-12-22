@@ -83,10 +83,6 @@ class Settings(BaseSettings):
     def cookies_dir(self) -> Path:
         return self.config_dir / "cookies"
 
-    @property
-    def archive_dir(self) -> Path:
-        return self.config_dir / "archive"
-
     def allowed_host_list(self) -> list[str]:
         return [h.strip().lower() for h in self.allowed_hosts.split(",") if h.strip()]
 
@@ -116,7 +112,6 @@ class Settings(BaseSettings):
             self.logs_dir,
             self.jobs_dir,
             self.cookies_dir,
-            self.archive_dir,
         ):
             path.mkdir(parents=True, exist_ok=True)
         if self.download_dir != MOUNTED_DOWNLOADS:

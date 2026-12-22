@@ -207,6 +207,20 @@ function control(tool, spec) {
       value="${esc(v)}" placeholder="${esc(spec.placeholder)}" autocapitalize="off" autocorrect="off"></div>`;
 }
 
+/** Options' controls, in their order: a group's (toggles) on a line of its own, after its name
+ * ("Embed: Subtitles Metadata Thumbnail"). */
+function controls(tool, specs) {
+  const drawn = new Set();
+  return specs.map((spec) => {
+    if (!spec.group) return control(tool, spec);
+    if (drawn.has(spec.group)) return "";
+    drawn.add(spec.group);
+    const members = specs.filter((o) => o.group === spec.group).map((o) => control(tool, o)).join("");
+    return `<div class="opt-line" role="group" aria-label="${esc(spec.group)}"><span class="opt-line-name">${
+      esc(spec.group)}:</span>${members}</div>`;
+  }).join("");
+}
+
 /** Tools whose options are shown: the chosen one, or (Auto) the detected ones, then those that
  * only take links over if they're web pages. */
 function shownTools() {
@@ -220,7 +234,7 @@ function renderOptions() {
   shownKey = tools.map((t) => t.id).join(",");
   $("#tool-options").innerHTML = tools.map((t) => {
     const [essentials, advanced] = [false, true].map((adv) =>
-      t.options.filter((o) => o.advanced === adv && visible(t, o)).map((o) => control(t, o)).join(""));
+      controls(t, t.options.filter((o) => o.advanced === adv && visible(t, o))));
     const open = expanded.has(t.id);
     // Folded, it says how many of them aren't as they'd be by default
     const changed = t.options.filter((o) => o.advanced && visible(t, o) && values[t.id][o.key] !== o.default).length;
@@ -264,7 +278,7 @@ function applyCounts() {
     unsure.classList.toggle("d-none", !theirs.length);
   }
   // A file name only makes sense for a single curl download.
-  const filename = document.querySelector('[data-tool="curl"][data-key="filename"]');
+  const filename = $("#tool-options").querySelector('[data-tool="curl"][data-key="filename"]');
   if (filename) {
     filename.disabled = links.curl?.length > 1;
     filename.placeholder = links.curl?.length > 1 ? "auto (several links)" : "auto";

@@ -40,6 +40,13 @@ from dlui.options import OptionSpec
 from dlui.sandbox import Secret
 
 _VIDEO_QUALITIES = ("best", "2160", "1440", "1080", "720", "480")
+# SponsorBlock's categories a video's segments can be cut out of it for: each its toggle's name,
+# and what it cuts
+_CUTS = (
+    ("sponsor", "Sponsor", "paid promotions"),
+    ("selfpromo", "Self-promo", "unpaid self-promotion"),
+    ("interaction", "Reminder", "reminders to like, subscribe or follow"),
+)
 _PLUGINS = "yt_dlp_plugins"  # (the namespace a plugin package holds)
 
 _PROGRESS = (
@@ -153,19 +160,29 @@ class YtDlp(Downloader):
             show_if={"quality": ("audio",)},
         ),
         OptionSpec(
-            "playlist",
-            "Full playlist",
-            "bool",
-            False,
-            help="For a video inside a playlist, download the whole playlist",
-        ),
-        OptionSpec(
             "subtitles",
             "Subtitles",
             "bool",
             False,
             help="Download and embed subtitles",
             show_if={"quality": _VIDEO_QUALITIES},
+            group="Embed",
+        ),
+        OptionSpec(
+            "embed_metadata",
+            "Metadata",
+            "bool",
+            True,
+            help="Its title, artist, date and chapters, in the file",
+            group="Embed",
+        ),
+        OptionSpec(
+            "embed_thumbnail",
+            "Thumbnail",
+            "bool",
+            True,
+            help="Its picture, in the file (not in webm, which can't hold one)",
+            group="Embed",
         ),
         OptionSpec(
             "sub_langs",
@@ -186,22 +203,17 @@ class YtDlp(Downloader):
             help="The site's own (YouTube's), for languages a video has no others in",
             show_if={"subtitles": (True,)},
         ),
-        OptionSpec("embed", "Embed metadata & thumbnail", "bool", True, advanced=True),
-        OptionSpec(
-            "sponsorblock",
-            "Cut sponsor segments",
-            "bool",
-            False,
-            advanced=True,
-            help="YouTube only, using SponsorBlock",
-        ),
-        OptionSpec(
-            "archive",
-            "Skip if downloaded before",
-            "bool",
-            False,
-            advanced=True,
-            help="Remember downloaded IDs in /config/archive/yt-dlp.txt",
+        *(
+            OptionSpec(
+                f"cut_{category}",
+                label,
+                "bool",
+                False,
+                advanced=True,
+                help=f"Cut {what} out (YouTube's videos, as SponsorBlock has them)",
+                group="SponsorBlock",
+            )
+            for category, label, what in _CUTS
         ),
         OptionSpec(
             "rate_limit",
@@ -213,6 +225,14 @@ class YtDlp(Downloader):
             pattern=r"\d+(\.\d+)?[KMGkmg]?",
         ),
     )
+    # A playlist's link gets the playlist, a video's the video (one inside a playlist too); a
+    # video already on disk isn't downloaded again (the tools' own way), however it was before.
+    retired = {
+        "playlist": (),
+        "archive": (),
+        "embed": ("embed_metadata", "embed_thumbnail"),
+        "sponsorblock": ("cut_sponsor",),
+    }
 
     def score(self, url: str) -> int:
         if is_direct_file_url(url):
@@ -247,7 +267,7 @@ class YtDlp(Downloader):
         user_config = ctx.config_dir / "yt-dlp" / "config"
         if user_config.is_file():
             argv += ["--config-locations", str(user_config)]
-        argv.append("--yes-playlist" if options["playlist"] else "--no-playlist")
+        argv.append("--no-playlist")  # (a video's link inside a playlist: the video)
         if quality and options["quality"] == "audio":
             argv += ["-f", "ba/b"]
         elif quality:
@@ -292,15 +312,12 @@ class YtDlp(Downloader):
                 argv += ["--write-subs", "--sub-langs", langs, "--embed-subs"]
                 if options.get("auto_subs", True):  # (jobs from before it: as its default)
                     argv.append("--write-auto-subs")
-        if options["embed"]:
+        if options["embed_metadata"]:
             argv.append("--embed-metadata")
-            # webm can't hold an embedded thumbnail
-            if audio or options["container"] != "webm":
-                argv.append("--embed-thumbnail")
-        if options["sponsorblock"]:
-            argv += ["--sponsorblock-remove", "sponsor"]
-        if options["archive"]:
-            argv += ["--download-archive", str(ctx.config_dir / "archive" / "yt-dlp.txt")]
+        if options["embed_thumbnail"] and (audio or options["container"] != "webm"):
+            argv.append("--embed-thumbnail")  # (webm can't hold one)
+        if cuts := [category for category, *_ in _CUTS if options[f"cut_{category}"]]:
+            argv += ["--sponsorblock-remove", ",".join(cuts)]
         argv += limit_rate(options["rate_limit"])
 
         site = safe_segment(site_name(url) or host_folder(url))

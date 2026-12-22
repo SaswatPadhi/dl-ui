@@ -216,10 +216,9 @@ async def _local_host(link: str | None) -> frozenset[str]:
     return frozenset() if ipaddress.ip_address(ip).is_global else frozenset({ip})
 
 
-def tools_jail(ctx: RunContext, what: str, *, archive: bool = False, **kwargs) -> Jail:
+def tools_jail(ctx: RunContext, what: str, **kwargs) -> Jail:
     """The jail of a job's tools: they write the downloads, the job's own folder and its
-    profile's cache (Deno's too: ``JobManager._env``), and yt-dlp and gallery-dl their
-    download archives (when ``archive`` is enabled); read their own config files; and connect
+    profile's cache (Deno's too: ``JobManager._env``); read their own config files; and connect
     where the job's profile lets them (``pinned``)."""
     config = {
         "ytdlp": ("yt-dlp",),
@@ -236,8 +235,6 @@ def tools_jail(ctx: RunContext, what: str, *, archive: bool = False, **kwargs) -
     if plugins:
         read.append(ctx.config_dir / "cache" / "plugins")
     write = [ctx.download_dir, ctx.job_dir]
-    if archive and ctx.tool in ("ytdlp", "gallerydl"):  # (the others keep none)
-        write.append(ctx.config_dir / "archive")
     if ctx.cache_dir:
         write.append(ctx.cache_dir)
     if ctx.ffmpeg:

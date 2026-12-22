@@ -2984,6 +2984,46 @@ def test_queue_order_survives_restarts_and_upgrades(settings, registry):
         assert names(c) == ["c", "d", "b", "a"]  # paused, then finished (newest first)
 
 
+def test_downloads_options_from_before_as_they_are_now(settings, registry):
+    """Saved by an older dl-ui, a download's options (and its next tool's) are as its tool has
+    them now, once dl-ui starts: those it no longer has as those that took their place, new
+    ones as by default; a value it doesn't take now, as it was."""
+    with TestClient(create_app(settings, registry)) as c:
+        job = wait_job(c, add(c)["id"])
+    older = {"quality": "720", "embed": False, "playlist": True, "archive": True}
+    older |= {"sponsorblock": True, "rate_limit": "99999999999999G"}  # (as 3.3 took it)
+    fallback = {"tool": "gallerydl", "options": {"range": "1-5", "images_only": True}}
+    db = sqlite3.connect(settings.db_path)
+    db.execute(
+        "UPDATE jobs SET tool = 'ytdlp', options = ?, fallback = ? WHERE id = ?",
+        (json.dumps(older), json.dumps(fallback), job["id"]),
+    )
+    db.commit()
+    db.close()
+    with TestClient(create_app(settings, registry)) as c:
+        options = c.get(f"/api/jobs/{job['id']}").json()["options"]
+    db = sqlite3.connect(settings.db_path)
+    saved, next_tool = db.execute(
+        "SELECT options, fallback FROM jobs WHERE id = ?", (job["id"],)
+    ).fetchone()
+    db.close()
+    assert json.loads(saved) == options
+    assert {k: options[k] for k in ("quality", "embed_metadata", "embed_thumbnail")} == {
+        "quality": "720",
+        "embed_metadata": False,
+        "embed_thumbnail": False,
+    }
+    assert (options["cut_sponsor"], options["cut_selfpromo"], options["subtitles"]) == (
+        True,
+        False,
+        False,
+    )
+    assert options["rate_limit"] == "99999999999999G"  # (its runs: no limit, as before)
+    assert not {"embed", "playlist", "archive", "sponsorblock"} & set(options)
+    gallery = registry.get("gallerydl").validate({})
+    assert json.loads(next_tool) == {"tool": "gallerydl", "options": gallery}
+
+
 def test_free_space(client, settings):
     queue = client.get("/api/state").json()["queue"]
     usage = shutil.disk_usage(settings.download_dir)

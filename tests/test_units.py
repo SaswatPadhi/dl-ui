@@ -332,6 +332,44 @@ def test_ytdlp_command_defaults(tmp_path):
     assert argv[-2:] == ["--", url]
 
 
+def test_ytdlp_embeds_and_cuts_as_chosen(tmp_path):
+    """Embed: subtitles, metadata and the thumbnail (not into webm), each its own; SponsorBlock:
+    a video's segments of the categories chosen, cut out. A video inside a playlist is the video
+    alone; nothing is kept of what was downloaded but the files (no archive)."""
+    url = "https://www.youtube.com/watch?v=abc&list=PL1"
+
+    def command(**options) -> list[str]:
+        return YT.build_command(url, YT.validate(options), ctx(tmp_path))
+
+    argv = command()
+    assert "--embed-metadata" in argv and "--embed-thumbnail" in argv and "--write-subs" not in argv
+    assert "--sponsorblock-remove" not in argv and "--download-archive" not in argv
+    assert "--no-playlist" in argv and "--yes-playlist" not in argv
+    assert "--embed-metadata" not in command(embed_metadata=False)
+    assert "--embed-thumbnail" not in command(embed_thumbnail=False)
+    assert "--embed-thumbnail" not in command(container="webm")  # (it can't hold one)
+    assert "--embed-thumbnail" in command(container="webm", quality="audio")
+    cut = command(cut_sponsor=True, cut_interaction=True)
+    assert flag(cut, "--sponsorblock-remove") == "sponsor,interaction"
+    groups = {(o.group, o.label) for o in YT.options if o.group}
+    assert groups == {("Embed", "Subtitles"), ("Embed", "Metadata"), ("Embed", "Thumbnail")} | {
+        ("SponsorBlock", "Sponsor"),
+        ("SponsorBlock", "Self-promo"),
+        ("SponsorBlock", "Reminder"),
+    }
+    # A download's options from before 3.4: as they are now
+    older = {"playlist": True, "archive": True, "embed": False, "sponsorblock": True}
+    assert YT.validate(older) == YT.validate(
+        {"embed_metadata": False, "embed_thumbnail": False, "cut_sponsor": True}
+    )
+    assert YT.validate({"embed": False, "embed_thumbnail": True})[
+        "embed_thumbnail"
+    ]  # (now's, first)
+    assert "--yes-playlist" not in YT.build_command(url, YT.validate(older), ctx(tmp_path))
+    with pytest.raises(OptionError, match="unknown option"):
+        YT.validate({"no_such": True})
+
+
 def test_ytdlp_subtitles_take_automatic_ones_too(tmp_path):
     """A video with none in the languages asked for gets its site's automatic ones, unless
     they're turned off; a job from before that choice gets them too."""
@@ -395,14 +433,15 @@ def test_ytdlp_user_config(tmp_path):
 
 
 def test_gallerydl_command(tmp_path):
-    opts = validate_options(GDL.options, {"range": "1-5", "images_only": True})
+    # (a range, and Skip videos, as before 3.4: gone, as the file picker chooses files instead;
+    # and a download archive: a file on disk is skipped, as gallery-dl does by itself)
+    opts = GDL.validate({"range": "1-5", "images_only": True, "archive": True})
+    assert opts == validate_options(GDL.options, {})
     argv = GDL.build_command("https://x.com/u", opts, ctx(tmp_path))
     assert argv[1] == "--config-ignore"
     assert flag(argv, "-d") == str(tmp_path / "dl")
-    assert flag(argv, "--range") == "1-5"
-    assert flag(argv, "-c") == str(tmp_path / "job" / "selection.json")
-    filters = json.loads((tmp_path / "job" / "selection.json").read_text())
-    assert filters == {"image-filter": "extension not in exts_video"}
+    assert "--range" not in argv and "--download-archive" not in argv
+    assert not (tmp_path / "job" / "selection.json").exists()  # (no filter: all of them)
     assert gallerydl_proxy(argv) is None  # Direct overrides config files
     assert "metadata-path=_path" in argv  # the files' keys need it
     argv = GDL.build_command("https://x.com/u", opts, ctx(tmp_path, SOCKS))
@@ -885,8 +924,10 @@ def test_tools_present_the_chosen_browser(tmp_path):
     assert ytdl_option(argv, "http_headers") == {"User-Agent": c.user_agent}
     argv = CURL.build_command("https://ex.com/a.zip", validate_options(CURL.options, {}), c)
     assert flag(argv, "--user-agent") == c.user_agent
-    custom = validate_options(CURL.options, {"user_agent": "Mine/1.0"})  # more specific
-    assert flag(CURL.build_command("https://ex.com/a.zip", custom, c), "--user-agent") == "Mine/1.0"
+    retired = CURL.validate({"user_agent": "Mine/1.0"})  # (curl's own, before 3.4: gone)
+    assert (
+        flag(CURL.build_command("https://ex.com/a.zip", retired, c), "--user-agent") == c.user_agent
+    )
     assert user_agent("") is None and user_agent("netscape") is None  # the tools' own
     c.user_agent = None
     argv = GDL.build_command("https://x.com/u", validate_options(GDL.options, {}), c)
@@ -1796,7 +1837,7 @@ async def test_gallerydl_lists_and_chooses(tmp_path):
     listed = line("kemono/u/1/01.jpg", 2048, "2026-11-02 10:00:00") + line("kemono/u/2/01.jpg")
     listed += line("kemono/u/2/01.png", 5) + line("kemono/u/2/c.mp4", "big", None, 9.5, False)
     run, calls = runner({"https://k.party/u": listed})
-    options = GDL.validate({"images_only": True})
+    options = GDL.validate({})
     c = ctx(tmp_path)
     (c.download_dir / "kemono/u/2").mkdir(parents=True)
     (c.download_dir / "kemono/u/2/01.jpeg").write_bytes(b"x" * 77)  # downloaded before
@@ -1808,15 +1849,15 @@ async def test_gallerydl_lists_and_chooses(tmp_path):
     ]
     assert (items[0].url, items[0].thumb) == ("https://k.party/data/kemono/u/1/01.jpg",) * 2
     assert items[2].thumb is None  # not a picture
-    assert flag(calls[0], "--filter") == "extension not in exts_video"
+    assert "--filter" not in calls[0]  # (videos too)
     assert flag(calls[0], "--print").startswith(r"\fE ")
 
     c.selection = [Item("it's", "x.jpg"), items[1]]
     argv = GDL.build_command("https://k.party/u", options, c)
     assert flag(argv, "-c") == str(c.job_dir / "selection.json")
-    assert "--filter" not in argv  # combined into the selection's filter
+    assert "--filter" not in argv  # (the selection's filter, alone)
     expr = json.loads((c.job_dir / "selection.json").read_text())["image-filter"]
-    assert expr.startswith("extension not in exts_video and std.os.path.splitext(")
+    assert expr.startswith("std.os.path.splitext(")
     assert expr.endswith(""" in {"it's", 'kemono/u/2/01'}""")
     assert flag(argv, "--Print-to-file").startswith(r"skip:\fE std.os.path.splitext(")
     prints = [argv[i + 1] for i, arg in enumerate(argv) if arg == "--Print"]
@@ -2182,8 +2223,6 @@ def test_gallerydl_goes_on_from_where_its_site_failed(tmp_path):
     c.last = {"cursor": "DAAB-Cg=="}
     argv = GDL.build_command("https://x.com/u/media", GDL.validate({}), c)
     assert argv[argv.index("cursor=DAAB-Cg==") - 1] == "-o"
-    ranged = GDL.build_command("https://x.com/u/media", GDL.validate({"range": "1-5"}), c)
-    assert not any(arg.startswith("cursor=") for arg in ranged)
     done = JobState()
     for stream, line in (
         ("err", "[downloader.http][warning] '503 Service Unavailable' for 'https://x/1.jpg'"),
@@ -2462,11 +2501,15 @@ def test_auto_has_curl_on_a_hunch_for_a_link_no_site_claims():
     folder's link), with the options given for them. Open-dir's hunch goes to yt-dlp, not to
     curl (on a hunch too). No hunch where a tool knows the link."""
     reg = default_registry()
-    given = {"ytdlp": {"embed": False}, "opendir": {"depth": "5"}, "curl": {"filename": "x"}}
+    given = {
+        "ytdlp": {"embed_metadata": False},
+        "opendir": {"depth": "5"},
+        "curl": {"filename": "x"},
+    }
     page = "https://example.com/download?id=7"
     assert reg.resolve(page).id == "curl" and CURL.on_a_hunch(page)
     fallback = reg.fallback(page, CURL, given)
-    assert (fallback["tool"], fallback["options"]["embed"]) == ("ytdlp", False)
+    assert (fallback["tool"], fallback["options"]["embed_metadata"]) == ("ytdlp", False)
     assert (fallback["folder"]["tool"], fallback["folder"]["options"]["depth"]) == ("opendir", "5")
     folder = "https://example.com/pub/"
     assert reg.resolve(folder).id == "opendir"
@@ -2512,8 +2555,9 @@ async def test_curl_asks_whether_a_link_on_a_hunch_is_a_file(tmp_path, answers, 
         asked.append(argv)
         return answers[len(asked) - 1]
 
-    options = CURL.validate({"referer": "https://ex.com/", "user_agent": "Mine/1.0"})
+    options = CURL.validate({"referer": "https://ex.com/"})
     context = ctx(tmp_path, url="https://ex.com/d", cookies=tmp_path / "cookies.txt")
+    context.user_agent = "Mine/1.0"
     assert await CURL.probe("https://ex.com/d", options, context, run) == Probed(found)
     assert len(asked) == len(answers)
     head = asked[0]

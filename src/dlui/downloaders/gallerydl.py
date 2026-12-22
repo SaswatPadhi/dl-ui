@@ -104,18 +104,6 @@ class GalleryDl(Downloader):
     )
     options = (
         OptionSpec(
-            "range",
-            "Range",
-            "text",
-            "",
-            placeholder="all files",
-            pattern=r"[\d\s,:\-]+",
-            help="Which files to get, e.g. 1-50 or 5,10-20",
-            max_length=60,
-            per_link=True,
-        ),
-        OptionSpec("images_only", "Skip videos", "bool", False, advanced=True),
-        OptionSpec(
             "rate_limit",
             "Max speed",
             "text",
@@ -124,15 +112,10 @@ class GalleryDl(Downloader):
             placeholder="e.g. 5M",
             pattern=r"\d+(\.\d+)?[KMGkmg]?",
         ),
-        OptionSpec(
-            "archive",
-            "Skip if downloaded before",
-            "bool",
-            False,
-            advanced=True,
-            help="Remember downloaded files in /config/archive/gallery-dl.sqlite3",
-        ),
     )
+    # Which of its files: those chosen in its file picker (all, videos too, unless chosen
+    # otherwise); a file already on disk isn't downloaded again (gallery-dl's own way).
+    retired = {"range": (), "images_only": (), "archive": ()}
 
     def score(self, url: str) -> int:
         return 80 if gallerydl_category(url) else 0
@@ -182,8 +165,6 @@ class GalleryDl(Downloader):
         argv += ["--no-colors", "-d", str(ctx.download_dir)]
         # gallery-dl's defaults, which the keys and the listing rely on
         argv += ["-o", "metadata-path=_path", "-o", "metadata-url=_url"]
-        if options["range"]:
-            argv += ["--range", options["range"].replace(" ", "")]
         if ctx.cookies:
             argv += ["--cookies", str(ctx.cookies)]
         if ctx.user_agent:
@@ -218,13 +199,10 @@ class GalleryDl(Downloader):
         argv += ["--Print-to-file", f"after:{key}", done, "--Print-to-file", f"skip:{key}", done]
         argv += ["--Print", rf"prepare:\fE '[dlui] ' + {_KEY} + chr(10)"]  # the file it is on
         argv += ["--Print", rf"error:\fE '{_FAILED_KEY}' + {_KEY} + chr(10)"]
-        if options["archive"]:
-            argv += ["--download-archive", str(ctx.config_dir / "archive" / "gallery-dl.sqlite3")]
-        # From where the last run stopped, as its site failed (a range counts from the start)
-        if (cursor := ctx.last.get("cursor")) and not options["range"]:
+        if cursor := ctx.last.get("cursor"):  # (from where the last run stopped, its site failing)
             argv += ["-o", f"cursor={cursor}"]
         argv += limit_rate(options["rate_limit"])
-        conditions = ["extension not in exts_video"] if options["images_only"] else []
+        conditions = []
         if ctx.selection is not None:
             conditions.append(f"{_KEY} in {_literal({item.key for item in ctx.selection})}")
         elif gone := self.gone_keys(ctx):  # (the chosen files leave them out already)
@@ -250,10 +228,7 @@ class GalleryDl(Downloader):
         """A line of JSON for each file, as gallery-dl comes to it: those it has to fetch a
         page of each for (FurAffinity's, ExHentai's) come a request apart, so they're
         ``found`` one at a time."""
-        argv = self._shared(options, ctx)
-        if options["images_only"]:
-            argv += ["--filter", "extension not in exts_video"]
-        argv += ["--print", _LISTING, "--", url]
+        argv = [*self._shared(options, ctx), "--print", _LISTING, "--", url]
         files: dict[str, dict[str, Any]] = {}  # by key: the first of the files saved alike
 
         def add(line: str) -> str | None:

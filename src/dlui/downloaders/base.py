@@ -216,6 +216,9 @@ class Downloader:
     homepage: str = ""
     description: str = ""
     options: tuple[OptionSpec, ...] = ()
+    # Options it no longer has, each with those it has now that take its value (none: it's
+    # dropped): a request's, or a download's saved before, are as they would be now (upgrade).
+    retired: dict[str, tuple[str, ...]] = {}
     # Errors (besides HTTP statuses) that retrying can't fix, e.g. removed videos.
     permanent_errors: re.Pattern[str] | None = None
     can_list = False  # implements list_items()
@@ -248,10 +251,21 @@ class Downloader:
     details_at_once: int | None = 2
     version_args: tuple[str, ...] = ("--version",)  # what makes it print its version
 
+    def upgrade(self, raw: dict[str, Any]) -> dict[str, Any]:
+        """``raw`` with the options it no longer has (``retired``) as those it has now: one of
+        those given too goes first."""
+        options = {key: value for key, value in raw.items() if key not in self.retired}
+        for key, now in self.retired.items():
+            if key in raw:
+                for new in now:
+                    options.setdefault(new, raw[key])
+        return options
+
     def validate(self, raw: dict[str, Any] | None) -> dict[str, Any]:
-        """Complete, checked options for this tool (see ``validate_options``); a speed limit
-        (``rate_limit``) one the tools can take."""
-        options = validate_options(self.options, raw, self.name)
+        """Complete, checked options for this tool (see ``validate_options``), those it no
+        longer has as it has them now (``upgrade``); a speed limit (``rate_limit``) one the
+        tools can take."""
+        options = validate_options(self.options, self.upgrade(raw or {}), self.name)
         try:
             parse_rate(options.get("rate_limit"))
         except ValueError as exc:

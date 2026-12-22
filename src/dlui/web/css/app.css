@@ -55,6 +55,9 @@
 .opt.narrow > .form-control { width: 7rem; flex: none; }
 .opt.wide { flex: 1 1 14rem; }
 .opt.form-check { min-height: 0; margin: 0; }
+/* A group of toggles, on a line of its own after its name ("Embed: Subtitles Metadata Thumbnail") */
+.opt-line { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .9rem; }
+.opt-line-name { font-size: .875rem; color: var(--bs-secondary-color); }
 /* iOS zooms into a field with text under 16px when it's tapped. Fields get 16px there, all but the
    links box and the proxy's and browser's lists, for which the page doesn't zoom on iOS (index.html);
    pinching still does. */

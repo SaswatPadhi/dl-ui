@@ -187,14 +187,21 @@ def test_a_web_page_at_a_folders_link_goes_to_yt_dlp(client, settings, file_serv
         "url": file_server.url("/blog/"),
         "tool": "auto",
         "proxy": "direct",
-        "options": {"ytdlp": {"embed": False}, "opendir": {"depth": "5"}},
+        "options": {
+            "ytdlp": {"embed_metadata": False, "embed_thumbnail": False},
+            "opendir": {"depth": "5"},
+        },
     }
     job = client.post("/api/jobs", json=body).json()[0]
     assert job["tool"] == "opendir"
     assert "fallback" not in job
     done = wait_job(client, job["id"], timeout=60)
     assert done["status"] == "completed", done
-    assert (done["tool"], done["options"]["embed"], done["attempts"]) == ("ytdlp", False, 1)
+    assert (done["tool"], done["options"]["embed_metadata"], done["attempts"]) == (
+        "ytdlp",
+        False,
+        1,
+    )
     assert list(settings.download_dir.rglob("*.mp4")), list(settings.download_dir.rglob("*"))
     log = client.get(f"/api/jobs/{job['id']}/log").text
     assert "Not an open directory: Not a folder's listing: a web page: yt-dlp takes it over" in log

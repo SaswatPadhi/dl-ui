@@ -248,17 +248,8 @@ class Curl(Downloader):
             max_length=2000,
             per_link=True,
         ),
-        OptionSpec(
-            "user_agent",
-            "Custom User-Agent",
-            "text",
-            "",
-            advanced=True,
-            placeholder="instead of the browser above",
-            help="Sent instead of the browser chosen beside the proxy",
-            max_length=300,
-        ),
     )
+    retired = {"user_agent": ()}  # (the browser chosen beside the proxy, as every tool's)
 
     def score(self, url: str) -> int:
         """A link to a file (by its name): 100. Another web link no site's tool claims: 15, over
@@ -322,8 +313,8 @@ class Curl(Downloader):
         argv += ["--write-out", f"{_RESULT}%{{json}}\n{_RESULT}%header{{content-disposition}}\n"]
         if options.get("referer"):
             argv += ["--referer", options["referer"]]
-        if agent := options.get("user_agent") or ctx.user_agent:  # the option is more specific
-            argv += ["--user-agent", agent]
+        if ctx.user_agent:
+            argv += ["--user-agent", ctx.user_agent]
         if ctx.cookies:
             argv += ["--cookie", str(ctx.cookies)]
         argv += curl_proxy_args(ctx.proxy and ctx.proxy.url)  # after any config file
@@ -388,8 +379,8 @@ class Curl(Downloader):
         argv += limit_rate(options["rate_limit"])
         if options.get("referer"):
             argv += ["--referer", options["referer"]]
-        if agent := options.get("user_agent") or ctx.user_agent:  # the option is more specific
-            argv += ["--user-agent", agent]
+        if ctx.user_agent:
+            argv += ["--user-agent", ctx.user_agent]
         if ctx.cookies:
             argv += ["--cookie", str(ctx.cookies)]
         argv += curl_proxy_args(ctx.proxy and ctx.proxy.url)  # after any config file

@@ -38,7 +38,9 @@ ALPHA, BRAVO, MOVED = (
     "socks5h://new.lan:1080",
 )
 HOOK = Path(__file__).parent / "support" / "nethook"
-NO_EMBED = {"ytdlp": {"embed": False}}  # our fake mp4 bytes can't be remuxed
+NO_EMBED = {
+    "ytdlp": {"embed_metadata": False, "embed_thumbnail": False}
+}  # our fake mp4 bytes can't be remuxed
 
 
 def add_proxy(client: TestClient, name: str, url: str) -> str:
@@ -343,7 +345,7 @@ def test_speed_limited_runs_keep_their_profiles(client, file_server, proxies, ne
     a, b = proxies
     alpha, bravo = add_proxy(client, "Alpha", a.url()), add_proxy(client, "Bravo", b.url())
     client.put("/api/settings", json={"speed_limit": "50M", "max_active": 4})
-    own = {"ytdlp": {"embed": False, "rate_limit": "20M"}}
+    own = {"ytdlp": {**NO_EMBED["ytdlp"], "rate_limit": "20M"}}
     jobs = [
         queue(
             client,
