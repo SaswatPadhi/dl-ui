@@ -152,6 +152,20 @@
   white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .12s;
 }
 .clip-handle.dragging .clip-at, .clip-handle:focus-visible .clip-at { opacity: 1; }
+/* The tools: each one's name, what it does and its plugins; at the right, its version, and under it the
+   button that opens its options' defaults (one tool's at a time), saying how many of them are changed
+   while they're folded, as More does in the add form; open, they're under it all. The version is small,
+   so that the two are no taller than a name and a line under it: no gap under the tool. */
+.tool-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: .75rem; }
+.tool-side { display: flex; flex-direction: column; align-items: flex-end; gap: .2rem; padding-top: .1rem; text-align: end; }
+.tool-side > span { font-size: .75rem; line-height: 1.25; }
+.tool-defaults { position: relative; display: inline-flex; align-items: center; gap: .25rem; font-size: inherit; line-height: 1;
+  padding: .2em .35em; border-radius: var(--bs-border-radius-sm); }
+.tool-defaults::after { content: ""; position: absolute; inset: -.3rem; } /* (a little more to tap) */
+.tool-defaults .bi::before { display: block; vertical-align: 0; }
+.tool-defaults .badge { font-size: .65rem; }
+.tool-options { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .5rem; }
+.tool-options[hidden] { display: none; }
 /* Auto, under the tools: folded, at first; folded, no room under its heading */
 #auto-fold:not([open]) > summary { margin-bottom: 0; }
 /* Auto's pick, and the sites where it picks the other tool: each with its label to its left */

@@ -1,9 +1,11 @@
-// Settings modal: proxy profiles (add, edit, delete, default, downloads at once, test), where dl-ui
-// is signed in (and signing out here), API tokens and installed tool versions. (The speed limit and
-// downloads at once, at its top: limits.js. Auto's pick: auto.js. The theme, in its title bar: main.js.
-// The server log and running tasks are the navbar's: serverlog.js, tasks.js.)
+// Settings modal: installed tool versions and their options' defaults, proxy profiles (add, edit,
+// delete, default, downloads at once, test), where dl-ui is signed in (and signing out here) and API
+// tokens. (The speed limit and downloads at once, at its top: limits.js. Auto's pick: auto.js. The
+// theme, in its title bar: main.js. The server log and running tasks are the navbar's: serverlog.js,
+// tasks.js.)
 
 import { ask } from "./ask.js";
+import { setOption, toolDefaults } from "./form.js";
 import { atOnce, LOOKUP_VIDEOS, on, proxyBadge, state } from "./state.js";
 import { $, api, clock, copyText, esc, toast } from "./util.js";
 
@@ -151,18 +153,57 @@ function plugin(t, name) {
     aria-label="${esc(why)}"></i> <s>${esc(name)}</s></span>${issues}`;
 }
 
+let defaultsOpen = null; // the tool whose options' defaults are open: one at a time
+
+/** A tool: its name, what it does and its plugins; at the right, its version, and under it the button
+ * that opens its options' defaults (the add form's, as it remembers them), saying how many of them are
+ * changed while they're folded, as More does there. */
+function toolRow(t) {
+  const version = t.version ? esc(t.version) : t.checked ? '<span class="text-danger">not installed</span>' : "checking…";
+  const plugins = t.plugins?.length
+    ? `<div class="text-body-secondary">Detected plugins: ${t.plugins.map((name) => plugin(t, name)).join(", ")}</div>` : "";
+  const defaults = t.options.some((o) => !o.per_link) ? toolDefaults(t, "def") : null;
+  const open = defaults !== null && defaultsOpen === t.id;
+  const changed = defaults?.changed ? ` (${defaults.changed} changed)` : "";
+  const button = defaults ? `<button type="button" class="btn btn-outline-secondary tool-defaults${open ? " active" : ""}" data-defaults="${esc(t.id)}"
+      aria-expanded="${open}" aria-controls="defaults-${esc(t.id)}" title="Default options${changed}"
+      aria-label="${esc(t.name)}'s default options${changed}"><i class="bi bi-sliders" aria-hidden="true"></i>${defaults.changed && !open
+        ? `<span class="badge rounded-pill text-bg-secondary" aria-hidden="true">${defaults.changed}</span>` : ""}</button>` : "";
+  return `<div class="list-group-item px-0 tool-row">
+      <div><a class="fw-medium" href="${esc(t.homepage)}" target="_blank" rel="noopener">${esc(t.name)}</a>
+        <div class="text-body-secondary">${esc(t.description)}</div>${plugins}</div>
+      <div class="tool-side"><span class="text-body-secondary">${version}</span>${button}</div>
+      ${defaults ? `<div id="defaults-${esc(t.id)}" class="tool-options"${open ? "" : " hidden"}>${defaults.html}</div>` : ""}
+    </div>`;
+}
+
+/** The tools, drawn again: the focus, if it was in there, where it was (a field's caret too). */
 function renderTools() {
-  $("#tool-list").innerHTML = state.tools.map((t) => `<div class="list-group-item px-0">
-      <div class="d-flex justify-content-between gap-2">
-        <a class="fw-medium" href="${esc(t.homepage)}" target="_blank" rel="noopener">${esc(t.name)}</a>
-        <span class="text-body-secondary">${t.version ? esc(t.version)
-          : t.checked ? '<span class="text-danger">not installed</span>' : "checking…"}</span>
-      </div>
-      <div class="text-body-secondary">${esc(t.description)}</div>${t.plugins?.length
-        ? `<div class="text-body-secondary">Detected plugins: ${t.plugins.map((name) => plugin(t, name)).join(", ")}</div>` : ""}
-    </div>`).join("");
+  const list = $("#tool-list");
+  const at = list.contains(document.activeElement) ? document.activeElement : null;
+  const again = at?.id ? `#${CSS.escape(at.id)}` : at?.dataset.defaults ? `[data-defaults="${CSS.escape(at.dataset.defaults)}"]` : null;
+  const caret = at?.type === "text" ? [at.selectionStart, at.selectionEnd] : null;
+  list.innerHTML = state.tools.map(toolRow).join("");
+  const el = again && list.querySelector(again);
+  if (el) {
+    el.focus({ preventScroll: true });
+    if (caret) el.setSelectionRange(...caret);
+  } else if (at) refocus();
   $("#app-version").textContent = state.version;
 }
+
+$("#tool-list").addEventListener("click", (ev) => {
+  const tool = ev.target.closest("[data-defaults]")?.dataset.defaults;
+  if (!tool) return;
+  defaultsOpen = defaultsOpen === tool ? null : tool; // (the others' fold)
+  renderTools();
+});
+$("#tool-list").addEventListener("input", (ev) => {
+  const { tool, key, type } = ev.target.dataset;
+  if (!key) return;
+  setOption(tool, key, type === "bool" ? ev.target.checked : ev.target.value);
+  if (type !== "text") renderTools(); // may change which options show
+});
 
 /** Adding a profile again, rather than editing one; folded away with ``fold``. */
 function resetForm(fold = false) {

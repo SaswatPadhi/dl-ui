@@ -2,7 +2,8 @@
 // Essentials are always visible with defaults; advanced options sit behind one
 // "More" tap (which says how many of them are changed). Choices are remembered in
 // localStorage, but the links' own: a tool chosen for them, a file name, a range. The next
-// links start from Auto, and those options' defaults.
+// links start from Auto, and those options' defaults. Settings shows each tool's options as
+// they're remembered, to set there too (toolDefaults, setOption).
 // Links are found in what's pasted: one or more on a line, or amid words ("Watch this:
 // https://…!"); lines without one stay in the box as the links are queued.
 
@@ -185,8 +186,9 @@ async function lookForCookies() {
 const visible = (tool, spec) =>
   Object.entries(spec.show_if).every(([k, allowed]) => allowed.includes(values[tool.id][k]));
 
-function control(tool, spec) {
-  const id = `opt-${tool.id}-${spec.key}`;
+/** An option's control, its id under ``prefix`` (Settings' are its own). */
+function control(tool, spec, prefix = "opt") {
+  const id = `${prefix}-${tool.id}-${spec.key}`;
   const v = values[tool.id][spec.key];
   const title = spec.help ? ` title="${esc(spec.help)}"` : "";
   const data = `data-tool="${esc(tool.id)}" data-key="${esc(spec.key)}" data-type="${spec.type}"`;
@@ -211,14 +213,14 @@ function control(tool, spec) {
 }
 
 /** Options' controls, in their order: a group's (toggles) on a line of its own, after its name
- * ("Embed: Subtitles Metadata Thumbnail"). */
-function controls(tool, specs) {
+ * ("Embed: Subtitles Metadata Thumbnail"); their ids under ``prefix``. */
+function controls(tool, specs, prefix = "opt") {
   const drawn = new Set();
   return specs.map((spec) => {
-    if (!spec.group) return control(tool, spec);
+    if (!spec.group) return control(tool, spec, prefix);
     if (drawn.has(spec.group)) return "";
     drawn.add(spec.group);
-    const members = specs.filter((o) => o.group === spec.group).map((o) => control(tool, o)).join("");
+    const members = specs.filter((o) => o.group === spec.group).map((o) => control(tool, o, prefix)).join("");
     return `<div class="opt-line" role="group" aria-label="${esc(spec.group)}"><span class="opt-line-name">${
       esc(spec.group)}:</span>${members}</div>`;
   }).join("");
@@ -288,6 +290,27 @@ function applyCounts() {
   }
   $("#detected").innerHTML = invalid
     ? `<i class="bi bi-exclamation-triangle"></i> ${plural(invalid, "line")} without a link: left in the box` : "";
+}
+
+// --- Settings: each tool's options as the form starts with them (as remembered) ----------------
+
+/** A tool's options that are remembered (not the links' own), essentials first, each one's control
+ * (its id under ``prefix``), and how many of them aren't as they'd be by default. */
+export function toolDefaults(tool, prefix) {
+  if (!values[tool.id]) initValues(); // (a tool new to the form)
+  const shown = tool.options.filter((o) => !o.per_link && visible(tool, o));
+  const ordered = [...shown.filter((o) => !o.advanced), ...shown.filter((o) => o.advanced)];
+  return {
+    html: controls(tool, ordered, prefix),
+    changed: shown.filter((o) => values[tool.id][o.key] !== o.default).length,
+  };
+}
+
+/** One of a tool's options, set in Settings: the form's too, remembered. */
+export function setOption(tool, key, value) {
+  values[tool][key] = value;
+  renderOptions();
+  remember();
 }
 
 // --- detection ---------------------------------------------------------------------
