@@ -125,8 +125,9 @@ LOOKUP_PAUSE = (30.0, 300.0)
 SOURCE_TTL = 3600.0
 # Seconds since a job's files were listed (or that was tried) after which their links, as its
 # listing found them, may have expired (sites sign theirs): one turned down as if it had (a
-# video's, a picture's: previews.stale) has them listed again, first in line. Not sooner: so
-# fresh, they hadn't (a file gone from its site is turned down so too)
+# video's, a picture's: previews.stale) has them listed again, first in line, as does a run that
+# downloads from them (yt-dlp's, of a playlist listed with its formats) before its tool runs. Not
+# sooner: so fresh, they hadn't (a file gone from its site is turned down so too)
 RELIST_AFTER = 3600.0
 # Seconds a video whose tool finds no source of one file for it just now (NoSourceNow: streamed in
 # parts, as its site has it for now) goes without clips, till it's asked again
@@ -3143,11 +3144,22 @@ class JobManager:
             return None
         if not (job.listing and job.listing["state"] == "ready"):
             self._list(job)  # (unless under way: since it was added, say)
-        if job.id in self._listing_files:
+        again = self._links_old(job) and any(  # (the links it downloads from: as they're now)
+            map(downloader.downloads_listed, await self.store.list_items(job.id, pending=True))
+        )
+        if again:
+            log.info("job %s: its files listed again before it runs, for their links", job.id)
+            self._stop_listing(job.id, clips=False)
+            self._refresh(job)
+
+        def listing() -> bool:
+            return job.id in self._listing_files or (again and job.id in self._refreshing)
+
+        if listing():
             active.state.update(stage=LISTING_FIRST)
             self._show(job, active)
             try:  # (as its listing goes, or it's stopped: either one, now and then)
-                while job.id in self._listing_files and not self._stops(active):  # noqa: ASYNC110
+                while listing() and not self._stops(active):  # noqa: ASYNC110
                     await asyncio.sleep(0.2)
             finally:
                 active.state.update(stage=None)

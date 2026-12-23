@@ -471,6 +471,12 @@ class Downloader:
         anew each time (a playlist's listed as a link to it: yt-dlp extracts it again)."""
         return False
 
+    def downloads_listed(self, item: Item) -> bool:
+        """Whether a run downloads a file from the links its listing found, which may expire:
+        found again by listing the job's files again before it runs, once they're old. Not
+        where it reads the file's page again as it runs (gallery-dl's), finding them anew."""
+        return False
+
     def gone_keys(self, ctx: RunContext) -> dict[str, str]:
         """Keys of the items whose site no longer has them, with why: they aren't
         downloaded again (until the job is retried by hand)."""

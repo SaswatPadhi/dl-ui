@@ -3190,6 +3190,41 @@ def test_pictures_fetched_stay_as_their_files_links_change(client, file_server, 
     assert fetched() == before + 1  # (b's alone)
 
 
+def test_a_run_from_links_listed_a_while_ago_lists_them_again_first(client, monkeypatch):
+    """A job whose tool downloads its files from the links its listing found (a yt-dlp
+    playlist's videos listed with their formats), listed a while ago: its files are listed
+    again before its tool runs (their links may have expired). Not if they were listed lately,
+    nor where its tool reads its files' page again as it runs (gallery-dl)."""
+    listed = []
+    real = Dummy.list_items
+
+    async def list_items(self, url, options, ctx, run, found=None):
+        listed.append(url)
+        return await real(self, url, options, ctx, run, found)
+
+    db = client.app.state.services.store.db
+    sql = "UPDATE jobs SET listing = json_set(listing, '$.listed_at', ?) WHERE id = ?"
+
+    def run(n, old):
+        options = {"files": "a,b"}
+        body = {"url": f"https://a.b/{n}", "tool": "dummy", "paused": True, "options": options}
+        job = client.post("/api/jobs", json=body).json()[0]
+        wait_listed(client, job["id"], looked_up=False)
+        if old:
+            client.portal.call(db.execute, sql, (now(-queue.RELIST_AFTER - 1), job["id"]))
+        client.post(f"/api/jobs/{job['id']}/resume")
+        assert wait_job(client, job["id"])["status"] == "completed"
+        log = client.get(f"/api/jobs/{job['id']}/log").text
+        assert log.rindex("=== listing files") < log.index("=== attempt 1")
+        return listed.count(body["url"])
+
+    monkeypatch.setattr(Dummy, "list_items", list_items)
+    assert run(1, old=True) == 1  # (its tool reads them again)
+    monkeypatch.setattr(Dummy, "downloads_listed", lambda self, item: True)
+    assert run(2, old=False) == 1
+    assert run(3, old=True) == 2
+
+
 def test_a_clip_whose_cut_was_stopped_is_for_later(client, monkeypatch):
     """A cut stopped as the file picker waits for it (from the running tasks, or its job's
     route changed) is for later (503), not none: cut when it's asked for again."""

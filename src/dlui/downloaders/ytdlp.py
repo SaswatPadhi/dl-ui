@@ -590,6 +590,9 @@ class YtDlp(Downloader):
         # as a link to it (url, url_transparent: extracted anew each time)
         return item.data is not None and item.data.get("_type", "video") == "video"
 
+    def downloads_listed(self, item: Item) -> bool:
+        return self.listed_source(item)  # (its listing's entries are what it's given to run)
+
     def parse_line(
         self, line: str, stream: str, state: JobState, ctx: RunContext
     ) -> bool | str | None:
