@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterator
+from datetime import datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -83,6 +84,20 @@ def wait_listed(client: TestClient, job_id: str, looked_up: bool = True) -> dict
             return job
         time.sleep(0.05)
     raise AssertionError(f"job {job_id} was never listed: {job}")
+
+
+def refresh_listing(client: TestClient, job_id: str, listing: dict) -> dict:
+    """List a job's link again (⟳) and wait for its new listing, once the second its last one was
+    stamped with is over: a listing's time is to the second, and tells the new one apart."""
+    listed = datetime.fromisoformat(listing["listed_at"]).timestamp()
+    time.sleep(max(0.0, listed + 1 - time.time()))
+    client.post(f"/api/jobs/{job_id}/refresh")
+    for _ in range(600):
+        again = client.get(f"/api/jobs/{job_id}").json()["listing"]
+        if again["listed_at"] != listing["listed_at"] and not again.get("refreshing"):
+            return again
+        time.sleep(0.05)
+    raise AssertionError(f"job {job_id} was never listed again: {again}")
 
 
 def wait_tasks(client: TestClient, timeout: float = 30) -> None:

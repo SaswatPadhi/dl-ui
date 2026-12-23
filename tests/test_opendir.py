@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 from dlui.downloaders import opendir_run as run
 from dlui.downloaders.opendir import OpenDirectory, _tag
-from tests.conftest import wait_job, wait_listed, wait_tasks
+from tests.conftest import refresh_listing, wait_job, wait_listed, wait_tasks
 from tests.support import listings
 from tests.support.servers import FAKE_HOST, make_payload
 
@@ -518,13 +518,7 @@ def test_listed_again_a_completed_download_has_nothing_new(client, file_server):
     job = queue(client, file_server.url("/od/nginx/pics/"))
     done = wait_job(client, job["id"], timeout=60)
     assert done["status"] == "completed"
-    listing = done["listing"]
-    client.post(f"/api/jobs/{job['id']}/refresh")
-    for _ in range(600):
-        again = client.get(f"/api/jobs/{job['id']}").json()["listing"]
-        if again["listed_at"] != listing["listed_at"] and not again.get("refreshing"):
-            break
-        time.sleep(0.05)
+    again = refresh_listing(client, job["id"], done["listing"])
     assert (again["total"], again["new"], again["done"]) == (2, 0, 2), again
 
 

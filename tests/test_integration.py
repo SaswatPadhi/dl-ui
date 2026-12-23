@@ -29,7 +29,7 @@ from dlui import previews, proxies, sandbox
 from dlui.agents import user_agent
 from dlui.app import create_app
 from dlui.downloaders import RunContext
-from tests.conftest import wait_job, wait_listed, wait_tasks
+from tests.conftest import refresh_listing, wait_job, wait_listed, wait_tasks
 from tests.support.servers import (
     FAKE_HOST,
     GEO,
@@ -1107,12 +1107,7 @@ def test_a_completed_download_lists_its_files_from_disk(client, settings, file_s
                 assert f["gone"], f
         assert listing["size"] == listing["done_size"] == sum(f["size"] for f in files if f["done"])
         add_proxy(client, proxy)  # (the same name: its id again)
-        client.post(f"/api/jobs/{job['id']}/refresh")
-        for _ in range(600):
-            again = client.get(f"/api/jobs/{job['id']}").json()["listing"]
-            if again["listed_at"] != listing["listed_at"] and not again.get("refreshing"):
-                break
-            time.sleep(0.05)
+        again = refresh_listing(client, job["id"], listing)
         log = client.get(f"/api/jobs/{job['id']}/log").text
         keys = [(f["key"], f["name"], f["done"], f["gone"]) for f in client.get(items).json()]
         assert (again["total"], again["new"]) == (3, 0), f"{keys}"
