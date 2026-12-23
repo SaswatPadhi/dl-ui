@@ -214,6 +214,30 @@ def test_a_cards_chip_opens_its_sheet_and_its_log(page):
     until(page, "() => !history.state?.dialog")
 
 
+def test_a_log_with_every_run_hidden(page):
+    """A log whose every run is hidden by the eyes: "No runs to show.", and Show all (how many,
+    the eyes' button says: "0 of 2 runs"); shown all, they're there again."""
+    added = add(page)  # (its title and files looked for at once, and not found: nothing's there)
+    until(
+        page,
+        "async (id) => (await (await fetch(`api/jobs/${id}/log`)).text()).includes('=== ')",
+        added,
+    )
+    page.click(f"{card(added)} .job-tool")
+    page.wait_for_selector("#job-sheet[open]")
+    page.click("#job-sheet-log")
+    page.wait_for_selector("#log-modal.show #log-text details")
+    page.click("#log-shown")
+    for kind in ("title", "files", "sizes"):  # (the menu stays open)
+        page.click(f"#log-show-{kind}")
+    until(page, "() => !document.querySelector('#log-text details')")
+    assert page.inner_text("#log-text") == "No runs to show. Show all"
+    assert re.fullmatch(r"0 of \d+ runs?", page.inner_text("#log-shown").strip())
+    page.click("#log-text [data-show-all]")
+    page.wait_for_selector("#log-text details")
+    assert re.fullmatch(r"All \d+ runs|1 run", page.inner_text("#log-shown").strip())
+
+
 def test_a_cards_sheet_opened_again_before_its_close_event(page):
     """Saved, then opened again at once (by a script: sooner than its close event, which comes as a
     task of its own): saved first, then opened as ever; that close event, as it comes, changes

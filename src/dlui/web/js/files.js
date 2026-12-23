@@ -1534,7 +1534,8 @@ function filter(only) {
   const empty = placed.every((idx) => { const it = entryOf(idx); return !it || it.up || hides(it)[1]; });
   const up = placed.some((idx) => entryOf(idx)?.up);
   if (mode === "job" && empty && mine.length && !nameQuery() && Object.values(show).includes(false)) {
-    none.innerHTML = `All ${mine.length.toLocaleString()} file${mine.length === 1 ? "" : "s"} hidden by filters — <button type="button" class="btn btn-link btn-sm p-0 align-baseline" data-show-all>Show all</button>`;
+    // (how many, the eyes' button says: "0 of 15 shown")
+    none.innerHTML = 'No files to show. <button type="button" class="btn btn-link btn-sm p-0 align-baseline" data-show-all>Show all</button>';
   } else {
     none.textContent = mode === "trash" ? (nameQuery() && items.length ? "No names match." : "The trash is empty.")
       : nameQuery() ? "No names match." : mode === "downloads" ? "This folder is empty." : "No files to show.";

@@ -157,8 +157,9 @@ function draw(text) {
   // Its earlier lines, left out: the whole log, as a file
   const earlier = cut ? `<p class="log-cut">Only its last ${TAIL.toLocaleString()} lines are shown.
     <a href="api/jobs/${encodeURIComponent(current)}/log?whole=true" download>Download the whole log</a></p>` : "";
-  const hiddenCount = runs.filter((r) => r.head).length;
-  const empty = hiddenCount ? `<p class="text-body-secondary">All ${hiddenCount.toLocaleString()} run${hiddenCount === 1 ? "" : "s"} hidden by filters — <button type="button" class="btn btn-link btn-sm p-0 align-baseline" data-show-all>Show all</button></p>` : "";
+  // Every run hidden by the eyes (how many, their button says: "0 of 9 runs")
+  const empty = runs.some((r) => r.head) ? `<p class="text-body-secondary">No runs to show. <button type="button"
+    class="btn btn-link btn-sm p-0 align-baseline" data-show-all>Show all</button></p>` : "";
   box.innerHTML = files() + earlier + shown.map((run) => {
     if (!run.head) return run.lines.length ? `<pre>${body(run.lines)}</pre>` : "";
     const open = folds.get(run.head) ?? run === last;
