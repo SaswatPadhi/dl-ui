@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import os
 import tempfile
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
@@ -19,7 +19,7 @@ import pytest
 from dlui.app import create_app
 from dlui.config import Settings
 from dlui.db import Database
-from dlui.downloaders import Item, default_registry
+from dlui.downloaders import default_registry
 from dlui.store import Job, Store, now
 from tests.support.servers import serve_app
 
@@ -69,11 +69,8 @@ class Site(NamedTuple):
 
 
 @contextmanager
-def serve(
-    finished: int = 0, jobs: Iterable[Job] = (), files: Mapping[str, list[Item]] | None = None
-) -> Iterator[Site]:
-    """dl-ui, served from a folder of its own, with so many finished downloads (and ``jobs``,
-    and ``files``: some of theirs, listed, by job)."""
+def serve(finished: int = 0, jobs: Iterable[Job] = ()) -> Iterator[Site]:
+    """dl-ui, served from a folder of its own, with so many finished downloads (and ``jobs``)."""
     with tempfile.TemporaryDirectory(prefix="dlui-web-") as tmp:
         settings = Settings(
             config_dir=Path(tmp) / "config",
@@ -85,7 +82,7 @@ def serve(
         if seeded:  # (in a thread of its own: Playwright's loop runs in this one)
             settings.ensure_dirs()
             with ThreadPoolExecutor(1) as seeding:
-                seeding.submit(lambda: asyncio.run(_seed(settings, seeded, files or {}))).result()
+                seeding.submit(lambda: asyncio.run(_seed(settings, seeded))).result()
         with serve_app(create_app(settings, default_registry())) as port:
             yield Site(f"http://127.0.0.1:{port}/", settings.download_dir)
 
@@ -105,16 +102,12 @@ def finished_job(i: int) -> Job:
     )
 
 
-async def _seed(settings: Settings, jobs: list[Job], files: Mapping[str, list[Item]]) -> None:
+async def _seed(settings: Settings, jobs: list[Job]) -> None:
     db = Database(settings.db_path)
     await db.connect()
     store = Store(db)
     for job in jobs:
         await store.add_job(job)
-    for job_id, items in files.items():
-        await store.save_items(job_id, items)
-        counts = await store.item_counts(job_id)
-        await store.set_listing(job_id, {"state": "ready", **counts, "looked_up": True})
     await db.close()
 
 
