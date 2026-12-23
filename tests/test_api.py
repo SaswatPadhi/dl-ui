@@ -1262,7 +1262,7 @@ def test_a_downloads_own_options(client, tmp_path):
 
     # Running, its tool runs again with them (keeping what it has); but with those its listing
     # alone goes by (its files listed again: the same ones), it goes on
-    running = add(client, "https://a.b/run", files="a,b,c,d", delay="0.4")
+    running = add(client, "https://a.b/run", files="a,b,c,d", delay="2")  # (not done meanwhile)
     url = f"/api/jobs/{running['id']}"
     wait_until(lambda: client.get(url).json()["stats"].get("downloading"))
     listed = {**running["options"], "files": "d,c,b,a"}

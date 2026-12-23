@@ -103,13 +103,15 @@ def test_todays_time_alone_its_day_after_midnight(browser, base):
     at = page.evaluate(
         "async (id) => (await (await fetch(`api/jobs/${id}`)).json()).added_at", added
     )
-    # Two seconds before the end of the day it was added on, here (the page's time zone)
+    # Two seconds before the end of the day it was added on, here (the page's time zone): held
+    # there once the page is shown again (its time going on till then, from a minute before)
     late = page.evaluate(
         "(iso) => { const d = new Date(iso); d.setHours(23, 59, 58, 0); return +d; }", at
     )
-    page.clock.install(time=datetime.fromtimestamp(late / 1000, tz=UTC))
+    page.clock.install(time=datetime.fromtimestamp(late / 1000 - 60, tz=UTC))
     page.reload()
     page.wait_for_selector(f"{card(added)} .added")
+    page.clock.pause_at(datetime.fromtimestamp(late / 1000, tz=UTC))
     shown = "(sel) => document.querySelector(sel).lastChild.textContent"  # (not "Added ", unseen)
     time = r"\d{1,2}:\d{2}\s?[AP]M"
     assert re.fullmatch(time, page.evaluate(shown, f"{card(added)} .added"))
