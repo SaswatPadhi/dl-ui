@@ -1562,8 +1562,11 @@ function showView() {
 }
 
 /** The order on its buttons: one for each key some file has, the files' order pressed, and
- * each key's icon the way it sorts (or would, chosen). */
+ * each key's icon the way it sorts (or would, chosen); none where nothing's listed (a folder of the
+ * download folder's with nothing in it, the trash emptied), but while the words searched for are
+ * typed (they stay, as they find nothing, or something again). */
 function showOrder() {
+  sortEl.hidden = mode !== "job" && got && !items.length && !nameQuery();
   for (const btn of sortEl.children) {
     const key = btn.dataset.sort;
     const value = key === drawn.replace("-", "") ? drawn : START[key];
