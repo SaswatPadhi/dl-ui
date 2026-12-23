@@ -3106,8 +3106,10 @@ def test_a_video_whose_listed_link_expired_has_its_files_listed_again(client, mo
     """A video whose clips come from the link its listing found (a gallery's file's): that link
     turned down as if it had expired (a 403), the job's files are listed again, first in line,
     if they were listed a while ago, and its clips come from its link as it is now. Not if they
-    were listed lately: so fresh, it hadn't expired (the video's gone, say)."""
-    listed, expired = [], {"listing=1"}
+    were listed lately: so fresh, it hadn't expired (the video's gone, say); nor once more as
+    they were just listed again, their listing not saved yet (a clip asked for meanwhile)."""
+    listed, expired, turned = [], {"listing=1"}, []
+    real = queue.JobManager._set_listing
 
     async def list_items(self, url, options, ctx, run, found=None):
         listed.append(url)
@@ -3126,6 +3128,12 @@ def test_a_video_whose_listed_link_expired_has_its_files_listed_again(client, mo
         if url.rsplit("?", 1)[1] in expired:
             raise previews.Refused("the video's server answered 403 Forbidden", 403)
 
+    async def set_listing(self, job_id, listing):
+        if len(listed) == 2 and not turned:  # (listed again, not saved yet: its old link,
+            turned.append(job_id)  # turned down meanwhile)
+            await self._relist(job_id)
+        return await real(self, job_id, listing)
+
     monkeypatch.setattr(Dummy, "list_items", list_items)
     monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
     monkeypatch.setattr(Dummy, "preview_source", source)
@@ -3134,6 +3142,7 @@ def test_a_video_whose_listed_link_expired_has_its_files_listed_again(client, mo
     monkeypatch.setattr(previews.Relay, "check", check)
     monkeypatch.setattr(queue, "cut", cut)
     monkeypatch.setattr(queue, "firsts", lambda items, count=None: [])  # none ahead of time
+    monkeypatch.setattr(queue.JobManager, "_set_listing", set_listing)
     db = client.app.state.services.store.db
     sql = "UPDATE jobs SET listing = json_set(listing, '$.listed_at', ?) WHERE id = ?"
     client.post("/api/queue/pause")
@@ -3147,7 +3156,7 @@ def test_a_video_whose_listed_link_expired_has_its_files_listed_again(client, mo
     client.portal.call(db.execute, sql, (now(-queue.RELIST_AFTER - 1), job["id"]))  # a while ago
     assert client.get(clip.format(0)).status_code == 503
     wait_until(lambda: client.get(clip.format(0)).status_code == 200)  # (listed again)
-    assert len(listed) == 2
+    assert len(listed) == 2 and turned
     expired.add("listing=2")
     assert client.get(clip.format(1)).status_code == 503
     time.sleep(0.5)

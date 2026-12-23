@@ -760,7 +760,8 @@ class JobManager:
         self._listings: dict[str, asyncio.Task] = {}  # by job: listing, then lookup
         self._looking_up: set[str] = set()  # jobs whose sizes are being looked up
         self._refreshing: set[str] = set()  # jobs whose files are being listed again
-        self._refresh_failed: dict[str, float] = {}  # by job: when listing it again last failed
+        # By job: when its files were last listed again, or that was tried (saved after: _listing)
+        self._refreshed: dict[str, float] = {}
         self._asked: set[str] = set()  # jobs whose file picker waits for their files or sizes
         self._refresher: asyncio.Task | None = None  # lists jobs' files again, now and then
         # Removed downloads' partial files, held (_hold): hidden, put back for a run, hidden again
@@ -2042,14 +2043,14 @@ class JobManager:
                 self._refresh(job)
 
     def _links_old(self, job: Job) -> bool:
-        """Whether a job's listed files' links may have expired: listed RELIST_AFTER s ago or more
-        (or that was tried, in vain), and not being listed again now."""
+        """Whether a job's listed files' links may have expired: listed RELIST_AFTER s ago or more,
+        and not listed again since (or tried, in vain), nor being listed again now."""
         return (
             bool(job.listing)
             and job.listing["state"] == "ready"
             and job.id not in self._refreshing
             and job.listing.get("listed_at", "") <= now(-RELIST_AFTER)
-            and self._refresh_failed.get(job.id, 0) <= time.time() - RELIST_AFTER
+            and self._refreshed.get(job.id, 0) <= time.time() - RELIST_AFTER
         )
 
     async def _pictured(self, job_id: str) -> dict[str, str]:
@@ -2703,7 +2704,7 @@ class JobManager:
         self._stop_listing(job_id)  # its listing, lookup, pictures and clips
         self._stop_naming(job_id)
         self.positions.pop(job_id, None)
-        self._refresh_failed.pop(job_id, None)
+        self._refreshed.pop(job_id, None)
         for kind in (PICTURES, CLIPS):
             self._turns.pop((job_id, kind), None)
         self.on_files(job_id)  # (no longer watched)
@@ -3439,7 +3440,7 @@ class JobManager:
             and bool(job.listing)
             and job.listing["state"] == "ready"
             and job.listing.get("listed_at", "") < now(-hours * 3600)
-            and self._refresh_failed.get(job.id, 0) < time.time() - hours * 3600
+            and self._refreshed.get(job.id, 0) < time.time() - hours * 3600
             and job.id not in self._listings
         )
 
@@ -3789,10 +3790,8 @@ class JobManager:
                     finally:
                         self._in_line.discard(job_id)
                     self._refreshing.discard(job_id)  # listed again: done (shown just below)
-                    if refresh and not listing:
-                        self._refresh_failed[job_id] = time.time()
-                    else:
-                        self._refresh_failed.pop(job_id, None)
+                    if refresh:  # (or tried; as its new listing's time is saved: _links_old)
+                        self._refreshed[job_id] = time.time()
                     with contextlib.suppress(JobError):  # unless the job was removed meanwhile
                         if refresh and not listing:  # that failed: as it was (a running job
                             listing = (await self.get_job(job_id)).listing  # would get all)
