@@ -646,6 +646,19 @@ summary { cursor: pointer; }
     color: var(--bs-btn-color); background-color: var(--bs-btn-bg); border-color: var(--bs-btn-border-color);
   }
 }
+/* The file window's toggles (the trash, the views, the orders) look on, filled, only while they're on:
+   hovered with a mouse, one that's off is tinted (Bootstrap fills it, as if it were on); focused from
+   the keys, a ring and that tint; a phone keeps the button last tapped hovered: as it is. */
+#files-modal .btn-outline-secondary[aria-pressed] {
+  --bs-btn-hover-color: var(--bs-body-color);
+  --bs-btn-hover-bg: var(--bs-secondary-bg);
+  --bs-btn-hover-border-color: var(--bs-btn-border-color);
+}
+@media (hover: none) {
+  #files-modal .btn-outline-secondary[aria-pressed]:hover:not(.active) {
+    color: var(--bs-btn-color); background-color: var(--bs-btn-bg); border-color: var(--bs-btn-border-color);
+  }
+}
 /* How many tasks are under way or wait, on the corner of the navbar's button for them */
 #tasks-count, #hidden-count { position: absolute; top: 0; right: 0; transform: translate(40%, -35%); font-size: .625rem; }
 /* Adding a profile: folded under its heading (opened to edit one) */
