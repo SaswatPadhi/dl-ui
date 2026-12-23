@@ -59,9 +59,9 @@ def test_a_folder_in_the_trash_is_looked_through_and_a_part_put_back(page, site)
     until(page, f"() => ({COUNT})().startsWith('2 items · ')")  # (sub, b.txt)
     page.click("#files-list [data-open]")  # (sub)
     until(page, "() => document.querySelector('#files-path').textContent.includes('sub')")
-    page.click('#files-modal [data-view="grid"]')
-    loaded = "() => document.querySelector('#files-list img[src]')?.naturalWidth > 0"
-    until(page, loaded)  # (its picture)
+    with page.expect_request(lambda req: "/thumb?path=sub%2Fa.png" in req.url) as asked:
+        page.click('#files-modal [data-view="grid"]')  # (its picture: made by the server, as
+    assert "/api/trash/" in asked.value.url  # test_trash's test makes one, where it can)
     page.check("#files-list [data-idx]:not([data-up]) input")
     page.click("#files-restore")
     until(page, "() => !document.querySelector('#files-path').textContent.includes('sub')")
