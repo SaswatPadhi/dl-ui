@@ -39,7 +39,7 @@ A self-hosted web app for downloading videos, galleries, files and open director
   &nbsp;&nbsp;
   <img src="docs/screenshots/viewer.png" alt="One of its pictures, in the viewer" width="158">
   &nbsp;&nbsp;
-  <img src="docs/screenshots/settings.png" alt="Settings: the speed limit and downloads at once, how previews are fetched, the tools with their versions and default options, proxy profiles with a successful test, this device's sign-in, and API tokens" width="191">
+  <img src="docs/screenshots/settings.png" alt="Settings: the speed limit and downloads at once, how previews are fetched, the tools with their versions, proxy profiles with a successful test, this device's sign-in, and API tokens" width="191">
 </p>
 
 </details>
