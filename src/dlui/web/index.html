@@ -331,8 +331,8 @@
   </dialog>
 
   <!-- A download's own options, and its log, from its card (its tool's chip): its tool's options, saved
-       together, and how often its files are listed again by themselves, for new ones; Refresh lists them
-       again now; Log, at its foot, its log (jobsheet.js) -->
+       together, and how often its files are listed again by themselves, for new ones (when they last
+       were, and a button that lists them again now); Log, at its foot, its log (jobsheet.js) -->
   <dialog id="job-sheet" class="sheet" aria-labelledby="job-sheet-title">
     <form method="dialog" autocomplete="off">
       <div class="sheet-head">
@@ -342,14 +342,16 @@
       </div>
       <div class="sheet-body">
         <div id="job-sheet-options" class="d-flex flex-wrap gap-2 align-items-center"></div>
-        <div id="job-sheet-new">
-          <h3 class="settings-sub">New files</h3>
-          <div class="d-flex flex-wrap align-items-center gap-2">
-            <button type="button" class="btn btn-sm btn-outline-secondary" id="job-refresh"><i class="bi bi-arrow-repeat"
-              aria-hidden="true"></i><span class="spinner-border spinner-border-sm" aria-hidden="true"></span> Refresh now</button>
-            <div class="opt input-group input-group-sm"><label class="input-group-text" for="job-every">Refresh</label><select
-              class="form-select" id="job-every"></select></div>
-            <span class="small text-body-secondary" id="job-synced"></span>
+        <!-- New files: how often, as an option group's line; when they were last looked for, and the button
+             that looks now (a spinner while it does), together -->
+        <div id="job-sheet-new" class="opt-line">
+          <label class="opt-line-name" for="job-every">New files:</label>
+          <div class="opt-line-items">
+            <select class="form-select form-select-sm" id="job-every"></select>
+            <span class="job-checked"><span class="small text-body-secondary" id="job-synced"></span><button type="button"
+              class="btn btn-sm btn-outline-secondary" id="job-refresh" title="Check for new files now"
+              aria-label="Check for new files now"><i class="bi bi-arrow-repeat" aria-hidden="true"></i><span
+              class="spinner-border spinner-border-sm" aria-hidden="true"></span></button></span>
           </div>
         </div>
       </div>

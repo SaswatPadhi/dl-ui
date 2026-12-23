@@ -1,9 +1,9 @@
 // A download's own options, and its log, from its card (its tool's chip): a sheet with its tool's
 // options (as it was added with them, or saved since; none if dl-ui no longer has its tool), and how
 // often its files are listed again by themselves, for new ones (never, at first: so many hours apart,
-// after everything else), saved together; Refresh lists them again now; Log, its log (the sheet closed,
-// nothing saved). Closed otherwise (✕, Cancel, Esc, a tap beside it, back), nothing changes. On a phone,
-// it comes up from the bottom, the queue still in view above it.
+// after everything else), saved together; when they last were, and a button that lists them again now;
+// Log, its log (the sheet closed, nothing saved). Closed otherwise (✕, Cancel, Esc, a tap beside it,
+// back), nothing changes. On a phone, it comes up from the bottom, the queue still in view above it.
 
 import { opened } from "./back.js";
 import { openLog } from "./log.js";
@@ -49,13 +49,14 @@ const draw = () => redraw($("#job-sheet-options"), own.tool ? optionControls(own
 /** Saving: once anything's changed. */
 const changed = () => JSON.stringify(own.vals) !== own.was || Number($("#job-every").value) !== own.hours;
 
-/** How its files are listed again: when they last were (or that they are), and Refresh, a spinner while
- * they are; none for a job of one file (nothing new to look for). */
+/** Its new files: when they were last looked for ("Checked 4:19 PM"), or that they are being (its
+ * button a spinner meanwhile); none for a job of one file (nothing new to look for). */
 function newFiles(job) {
   $("#job-sheet-new").classList.toggle("d-none", !own.files);
   const listing = job.listing || {};
-  $("#job-synced").textContent = listing.refreshing ? "Syncing…" : `Synced: ${listing.listed_at ? stamp(listing.listed_at) : "not yet"}`;
-  $("#job-refresh").disabled = !own.files || asking || Boolean(listing.refreshing) || listing.state === "listing";
+  const looking = Boolean(listing.refreshing) || listing.state === "listing";
+  $("#job-synced").textContent = looking ? "Checking…" : listing.listed_at ? `Checked ${stamp(listing.listed_at)}` : "Not checked yet";
+  $("#job-refresh").disabled = !own.files || asking || looking;
 }
 
 /** How often, in words: "every 6 hours", "every day", "every 2 weeks". */

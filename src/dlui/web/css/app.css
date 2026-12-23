@@ -342,8 +342,11 @@ div.tool-head > .tool-marker { visibility: hidden; }
 @media (hover: hover) { .job.job-clickable:hover { background-color: var(--bs-tertiary-bg); } }
 .job-copy { flex-shrink: 0; color: var(--bs-secondary-color); }
 .job-copy:hover, .job-copy:focus-visible { color: var(--bs-body-color); }
-/* A download's options (#job-sheet), Refresh now: a spinner in place of its icon while its files are
-   listed again */
+/* A download's options (#job-sheet): under its tool's, a line of its own for new files (how often; when
+   last looked for, and a button to look now, a spinner in place of its icon while it does) */
+#job-sheet-new { margin-top: .75rem; }
+#job-every { width: auto; }
+.job-checked { display: inline-flex; align-items: center; gap: .5rem; }
 #job-refresh .spinner-border, #job-refresh:disabled .bi { display: none; }
 #job-refresh:disabled .spinner-border { display: inline-block; }
 /* Under the title, a tag line, as a card's: with which tool, from which site, on which profile (chips,
