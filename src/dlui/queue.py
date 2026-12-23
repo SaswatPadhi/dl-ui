@@ -738,13 +738,18 @@ def _downloaded(tool: Downloader, ctx: RunContext, item: Item) -> Path | None:
     return path if inside and path.is_file() else None
 
 
+def _in_line(retry_at: str | None) -> str:
+    """What a download that waits says, for the running tasks: that it's in line."""
+    return "Retrying later" if retry_at else "In line"
+
+
 def _downloading(job: Job) -> str:
     """What a download is on, for the running tasks: its step before files come (yt-dlp's), and
     how far the download is; else the file it's on, as its tool names it (a video in a playlist,
     by its title; a download of one file, by its title, where its tool doesn't name it), and how
     far that file is; or, in line, that it is."""
     if job.status == QUEUED:
-        return "Retrying later" if job.retry_at else "In line"
+        return _in_line(job.retry_at)
     stats = job.stats or {}
     stage = stats.get("stage")
     if stage not in (None, "downloading", "downloaded"):
@@ -848,14 +853,15 @@ class JobManager:
         # clips ahead of time take turns with their job's profile's lookups: one at a time while
         # files or sizes are being found through it, or wait their turn (but those listed again
         # in the background), else as many as it has (_Shared), the jobs whose came first first;
-        # none while a clip the file picker asked for is being cut (_cutting); what the file
-        # picker asks for goes first (the job's turns).
+        # none while a clip the file picker asked for is being cut, or a picture or clip the
+        # download folder's window asked for is made (viewing); what the file picker asks for
+        # goes first (the job's turns).
         self._in_line: set[str] = set()  # jobs whose files wait their turn to be listed
         self._listing_files: set[str] = set()  # jobs whose files are being listed (a run waits)
         self._finding_now: dict[str, int] = {}  # by profile: files or sizes being found
-        self._cuts_asked = 0  # clips the file picker asked for, being cut
-        self._no_cut_asked = asyncio.Event()  # set while there are none
-        self._no_cut_asked.set()
+        self._viewing_now = 0  # pictures and clips a window asked for, being made (viewing)
+        self._not_viewing = asyncio.Event()  # set while there are none
+        self._not_viewing.set()
         self._ahead_order = itertools.count()  # jobs' pictures and clips ahead of time: in turn
         self.relay = Relay()  # FFmpeg reads the videos it cuts clips of from here
         # The file the picker asked for clips of last (hovered, or swiped across last): its go
@@ -1812,6 +1818,7 @@ class JobManager:
         item: Item,
         slots: asyncio.Semaphore | None = None,
         allow_frame: bool = True,
+        idle: bool = False,
     ) -> Path | None:
         """A small picture of a listed file, kept with the downloads: one fetched before, as it
         is; else a downloaded file's, made from the file itself, with nothing fetched; else
@@ -1845,7 +1852,7 @@ class JobManager:
         if tool and previews.spared(tool.quota, item.done):
             allow_frame = False  # (not even on demand)
         fallback = (
-            functools.partial(self._video_frame, job, tool, ctx, item)
+            functools.partial(self._video_frame, job, tool, ctx, item, idle=idle)
             if can_frame and allow_frame
             else _defer_quota
             if can_frame
@@ -1886,11 +1893,18 @@ class JobManager:
         return path
 
     async def _video_frame(
-        self, job: Job, tool: Downloader, ctx: RunContext, item: Item, path: Path
+        self,
+        job: Job,
+        tool: Downloader,
+        ctx: RunContext,
+        item: Item,
+        path: Path,
+        idle: bool = False,
     ) -> bool:
         """Grab a single frame from a remote video (at ``clip_places[0]`` into it, else 0.0s)
         into ``path``. Reuses clip 0 locally if already cut. Returns False when no frame can be
-        extracted permanently; raises OSError on transient failures so it can be tried again."""
+        extracted permanently; raises OSError on transient failures so it can be tried again.
+        ``idle``: its tool finds the video at the lowest priorities (ahead of time)."""
         root = ctx.download_dir
         clip0 = self._previews_dir(job.id) / "previews" / f"{preview_id(item)}-0.mp4"
         if await asyncio.to_thread(safefs.exists, clip0, root) and await from_url(
@@ -1901,7 +1915,7 @@ class JobManager:
             raise OSError(f"{mega.OVER_QUOTA} (until {until})")
         await previews.rest()
         try:
-            video = await self._source(job, tool, ctx, item)
+            video = await self._source(job, tool, ctx, item, idle)
             if video is None:
                 return False
             async with self.relay.serving(video, ctx) as url:
@@ -1960,7 +1974,7 @@ class JobManager:
                 break
             job = await self.get_job(job_id)
         try:
-            with self._cutting():  # (ahead of time: after it)
+            with self.viewing():  # (ahead of time: after it)
                 path = await self._clip(job, tool, ctx, item, n, shown=True)
         except ClipLater as exc:  # not none: the file picker plays the others meanwhile
             later = _retry_after(exc.until)  # (not asked for before then)
@@ -2034,7 +2048,7 @@ class JobManager:
                     if tool.quota and (until := self.quota_until(job.proxy_id)):
                         raise ClipLater(mega.OVER_QUOTA, until)  # (none asked of MEGA till then)
                     await previews.rest()  # (asking its site: a while after the last)
-                    video = await self._source(job, tool, ctx, item)
+                    video = await self._source(job, tool, ctx, item, idle=not shown)
                     makedirs(folder, root)
                     if video is None:  # not one, for good
                         log.info("no clips of job %s's %s: no video in it", job.id, item.name)
@@ -2072,11 +2086,12 @@ class JobManager:
                     raise ClipLater(str(exc)) from exc
 
     async def _source(
-        self, job: Job, tool: Downloader, ctx: RunContext, item: Item
+        self, job: Job, tool: Downloader, ctx: RunContext, item: Item, idle: bool = False
     ) -> Media | None:
-        """Where a listed video is, as its tool finds it (kept a while for its other clips).
-        Raises ClipLater if it found none of one file just now (NoSourceNow), till it's asked
-        again (after NO_SOURCE_TTL)."""
+        """Where a listed video is, as its tool finds it (kept a while for its other clips;
+        ``idle``: at the lowest priorities, ahead of time, as FFmpeg cuts clips). Raises ClipLater
+        if it found none of one file just now (NoSourceNow), till it's asked again (after
+        NO_SOURCE_TTL)."""
         key = (job.id, preview_id(item))
         if found := self._sources.get(key):
             at, video = found
@@ -2091,7 +2106,9 @@ class JobManager:
                 item,
                 job.options,
                 ctx,
-                lambda argv: self._capture(job.id, argv, ctx, "finding a preview", quiet=True),
+                lambda argv: self._capture(
+                    job.id, argv, ctx, "finding a preview", quiet=True, idle=idle
+                ),
             )
         except NoSourceNow as exc:  # none of one file just now: its clips, asked again later
             self._sources[key] = time.monotonic(), exc
@@ -3717,12 +3734,19 @@ class JobManager:
             began_at = began and datetime.fromtimestamp(began, UTC).isoformat()
             group["tasks"].append({"id": task_id, "what": what, "began": began_at})
 
-        for job in await self.list_jobs():  # downloads (not one waiting for its file list)
-            if (active := self.active.get(job.id)) and job.status == RUNNING:
+        heads = await self.store.job_heads()  # (running ones: their live copies, below)
+        profiles_of = {job_id: profile for job_id, _, profile, _ in heads}
+        for job_id, status, _, retry_at in heads:  # downloads (not one waiting for its file list)
+            active = self.active.get(job_id)
+            if active:
+                status, profiles_of[job_id] = active.job.status, active.job.proxy_id
+            if active and status == RUNNING:
                 if active.state.stats.get("stage") != LISTING_FIRST:
-                    add(job.id, DOWNLOAD, f"{DOWNLOAD}:{job.id}", _downloading(job), active.began)
-            elif job.status == QUEUED:
-                add(job.id, DOWNLOAD, f"{DOWNLOAD}:{job.id}", _downloading(job), None)
+                    what = _downloading(active.job)
+                    add(job_id, DOWNLOAD, f"{DOWNLOAD}:{job_id}", what, active.began)
+            elif status == QUEUED:
+                what = _downloading(active.job) if active else _in_line(retry_at)
+                add(job_id, DOWNLOAD, f"{DOWNLOAD}:{job_id}", what, None)
         for task in self.tasks.values():
             add(task.job_id, task.kind, task.id, task.what, task.began)
         for path, fetch in fetching().items():  # pictures, kept by thumbs
@@ -3735,9 +3759,7 @@ class JobManager:
         order = (DOWNLOAD, FILES, SIZES, PICTURES, CLIPS, TITLE)
         profiles: dict[str, list[dict[str, Any]]] = {}
         for job_id, kinds in sorted(jobs.items(), key=lambda j: self.positions.get(j[0], 0)):
-            try:
-                profile = (await self.get_job(job_id)).proxy_id
-            except JobError:  # gone: what it had under way stops
+            if (profile := profiles_of.get(job_id)) is None:  # gone: what it had under way stops
                 continue
             groups = [
                 {
@@ -3939,17 +3961,18 @@ class JobManager:
                 self._lookup_turns(profile).find(False)
 
     @contextlib.contextmanager
-    def _cutting(self) -> Iterator[None]:
-        """A clip the file picker asked for is being cut: pictures and clips ahead of time wait
-        meanwhile, every profile's (theirs are FFmpeg's too)."""
-        self._cuts_asked += 1
-        self._no_cut_asked.clear()
+    def viewing(self) -> Iterator[None]:
+        """What a window is showing is being made: a clip the file picker asked for, or a picture
+        or clip of the download folder's (peeks): pictures and clips ahead of time wait
+        meanwhile, every profile's (theirs are FFmpeg's too, at the same lowest priorities)."""
+        self._viewing_now += 1
+        self._not_viewing.clear()
         try:
             yield
         finally:
-            self._cuts_asked -= 1
-            if not self._cuts_asked:
-                self._no_cut_asked.set()
+            self._viewing_now -= 1
+            if not self._viewing_now:
+                self._not_viewing.set()
 
     async def _ahead(self, job_id: str, downloader: Downloader, asked: bool = False) -> None:
         """Prefetch the pictures, then the first clips, of the files the file picker shows first,
@@ -3957,10 +3980,11 @@ class JobManager:
         background, as many at once as the job's turns let (what the file picker asks for goes
         first), each a while after the last (``previews.rest``), each in a turn of its profile's
         lookups': one at a time while files or sizes are being found through it, else as many as
-        it has, the jobs whose came first first (_Shared); none while a clip the file picker
-        asked for is cut (_cutting); and not while the job downloads, nor while it waits to (it
-        gets them: its file picker asks for those it shows), unless its file picker asked for
-        its files (``asked``)."""
+        it has, the jobs whose came first first (_Shared); none while what a window shows is
+        made (viewing: a clip the file picker asked for, the download folder's pictures and
+        clips); and not while the job downloads, nor while it waits to (it gets them: its file
+        picker asks for those it shows), unless its file picker asked for its files
+        (``asked``)."""
         chosen = previews.chosen
         if job_id in self.active or not chosen.prefetch:
             return
@@ -3992,7 +4016,9 @@ class JobManager:
 
             async def fetch(item: Item) -> None:
                 turn = self._turns_of(job_id, PICTURES)(lambda: 1)
-                await self._picture(job, downloader, ctx, item, turn, allow_frame=not costs)
+                await self._picture(
+                    job, downloader, ctx, item, turn, allow_frame=not costs, idle=True
+                )
 
             async def cut(item: Item) -> None:
                 with contextlib.suppress(ClipLater):  # when it's asked for, then
@@ -4001,9 +4027,9 @@ class JobManager:
             async def each(left: deque[Item], take: Callable[[Item], Awaitable[None]]) -> None:
                 """One after another, each in a turn of the profile's lookups'."""
                 while left:
-                    await self._no_cut_asked.wait()
+                    await self._not_viewing.wait()
                     async with shared(lambda: AHEAD, ahead=True, order=first):
-                        if left and self._no_cut_asked.is_set():  # (else after it, or none left)
+                        if left and self._not_viewing.is_set():  # (else after it, or none left)
                             await take(left.popleft())
 
             async def all_of(
@@ -4558,11 +4584,13 @@ class JobManager:
         lines: Callable[[str], Awaitable[None]] | None = None,
         shown: bool = False,
         held: list[_Logged] | None = None,
+        idle: bool = False,
     ) -> str:
         """Run a listing command; return its output (errors go to the job log), giving each
         line of it to ``lines`` as it comes, if given. ``quiet``: it goes to the log only if it
         fails (finding previews, often). ``shown``: its output goes to the log too (a title's
-        lookup: the whole title, as a card cuts it short), its first few lines."""
+        lookup: the whole title, as a card cuts it short), its first few lines. ``idle``: at the
+        lowest priorities there are (finding a video ahead of time)."""
         began = now()
         with contextlib.ExitStack() as stack:
             logged = (
@@ -4570,7 +4598,7 @@ class JobManager:
             )
             proc = await sandbox.spawn(
                 argv,
-                sandbox.tools_jail(ctx, f"job {job_id}, {what}"),
+                sandbox.tools_jail(ctx, f"job {job_id}, {what}", idle=idle),
                 cwd=ctx.job_dir,
                 env=self._env(ctx),
                 stdin=asyncio.subprocess.DEVNULL,

@@ -17,6 +17,7 @@ import os
 import stat
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractContextManager
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -37,10 +38,19 @@ def key_of(rel: str, size: int, modified: str) -> str:
 
 
 class Peeks:
-    def __init__(self, base: Path, root: Path, previews_dir: Path) -> None:
+    def __init__(
+        self,
+        base: Path,
+        root: Path,
+        previews_dir: Path,
+        viewing: Callable[[], AbstractContextManager[Any]] = contextlib.nullcontext,
+    ) -> None:
         self.base = base  # the download folder, a real path (browse's)
         self.root = root  # the same, as dl-ui names it (safefs')
         self.folder = previews_dir / FILES
+        # While one is made (asked for, as the window shows it): the jobs' pictures and clips
+        # ahead of time wait (JobManager.viewing)
+        self._viewing = viewing
         self._lengths: dict[str, float | None] = {}  # a video's (None: it doesn't say)
         self._clips: dict[str, set[int]] = {}  # those cut
         self._unpictured: set[str] = set()  # those found to have no picture
@@ -144,6 +154,10 @@ class Peeks:
         return await asyncio.shield(task)
 
     async def _picture(self, real: Path, key: str, kind: str, path: Path) -> Path | None:
+        with self._viewing():
+            return await self._picture_made(real, key, kind, path)
+
+    async def _picture_made(self, real: Path, key: str, kind: str, path: Path) -> Path | None:
         async with self._pictures:
             try:
                 duration = await self._length(real, key) if kind == "video" else None
@@ -178,6 +192,10 @@ class Peeks:
         return seconds
 
     async def _cut(self, real: Path, key: str, n: int, path: Path) -> Path | None:
+        with self._viewing():
+            return await self._cut_made(real, key, n, path)
+
+    async def _cut_made(self, real: Path, key: str, n: int, path: Path) -> Path | None:
         async with self._cuts:
             try:
                 at = previews.starts(await self._length(real, key) or 0.0)

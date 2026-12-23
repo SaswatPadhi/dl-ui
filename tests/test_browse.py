@@ -2,6 +2,7 @@
 and clips of downloaded files by their paths, and moving many to the trash (and back) at once."""
 
 import asyncio
+import contextlib
 import time
 
 import pytest
@@ -194,6 +195,24 @@ def test_the_trash_looks_for_where_jobs_files_are_at_most_every_minute(client, m
     monkeypatch.setattr(trash, "_warmed", -1e9)  # (a minute on)
     listing(client)
     wait_for(lambda: len(looks) == 2)
+
+
+def test_jobs_pictures_and_clips_ahead_of_time_wait_as_the_windows_are_made(tmp_path):
+    """The download folder's pictures and clips are made as the window shows them: meanwhile, the
+    jobs' pictures and clips ahead of time wait (JobManager.viewing)."""
+    (tmp_path / "photo.png").write_bytes(picture("red"))
+    seen = []
+
+    @contextlib.contextmanager
+    def viewing():
+        seen.append("began")
+        yield
+        seen.append("ended")
+
+    made = peeks.Peeks(tmp_path, tmp_path, tmp_path / ".dl-ui", viewing)
+    assert asyncio.run(made.picture("photo.png"))
+    assert seen == ["began", "ended"]
+    assert asyncio.run(made.picture("photo.png")) and len(seen) == 2  # (made already: no wait)
 
 
 def test_a_preview_that_took_too_long_is_made_next_time(client, settings, monkeypatch):

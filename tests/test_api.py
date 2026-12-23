@@ -3178,6 +3178,55 @@ def test_a_video_whose_listed_link_expired_has_its_files_listed_again(client, mo
     assert len(listed) == 2  # (listed again just now)
 
 
+def test_a_videos_source_ahead_of_time_is_found_at_the_lowest_priorities(client, monkeypatch):
+    """Where a video is (its tool run to find it) for its clips or its picture (a frame) ahead of
+    time is found at the lowest priorities there are, as FFmpeg cuts them: it takes the CPU no
+    window, nor download, wants; for one the file picker asks for, as any of the job's runs."""
+    jails = []
+    real = sandbox.spawn
+
+    async def spawn(argv, jail, **kwargs):
+        jails.append((jail.what, jail.idle))
+        return await real(argv, jail, **kwargs)
+
+    async def source(self, item, options, ctx, run):
+        await run([sys.executable, "-c", "print('found')"])
+        return previews.Media(f"http://127.0.0.1:9/{item.key}.mp4", duration=30.0)
+
+    async def cut(url, start, path, root):
+        path.write_bytes(b"clip")
+        return True
+
+    def finding(job):
+        return [idle for what, idle in jails if what == f"job {job['id']}, finding a preview"]
+
+    monkeypatch.setattr(sandbox, "spawn", spawn)
+    monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
+    monkeypatch.setattr(Dummy, "preview_source", source)
+    monkeypatch.setattr(previews.Relay, "serving", _serving)
+    monkeypatch.setattr(queue, "cut", cut)
+    monkeypatch.setattr(
+        queue, "firsts", lambda items, count=None: [i for i in items if i.key == "a"]
+    )
+    client.post("/api/queue/pause")
+
+    async def no_frame(self, job, tool, ctx, item, path, idle=False):
+        return False  # (none: a's clips alone find it)
+
+    with monkeypatch.context() as clipped:
+        clipped.setattr(queue.JobManager, "_video_frame", no_frame)
+        job = add(client, "https://a.b/clips", files="a,b")
+        client.post(f"/api/jobs/{job['id']}/pause")
+        wait_until(lambda: finding(job))  # (a's clip, ahead of time)
+        assert client.get(f"/api/jobs/{job['id']}/items/1/preview/0").status_code == 200  # (b's)
+        assert finding(job) == [True, False]
+    monkeypatch.setattr(previews, "chosen", previews.Choice(prefetch_clips=False))
+    job = add(client, "https://a.b/pictures", files="a")
+    client.post(f"/api/jobs/{job['id']}/pause")
+    wait_until(lambda: finding(job))  # (a's picture, a frame of it, ahead of time)
+    assert finding(job) == [True]
+
+
 def test_a_picture_whose_listed_link_expired_has_its_files_listed_again(
     client, file_server, monkeypatch
 ):
