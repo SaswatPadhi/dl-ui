@@ -10,7 +10,7 @@ import { ask } from "./ask.js";
 import { openDownloads, openFiles } from "./files.js";
 import { openOptions } from "./jobsheet.js";
 import { openLog } from "./log.js";
-import { ACTIVE, emit, on, profile, proxyBadge, sortedJobs, state, toolBadge, toolName, UNTITLED } from "./state.js";
+import { ACTIVE, emit, on, profile, proxyBadge, sortedJobs, state, toolName, UNTITLED } from "./state.js";
 import { $, api, bytes, clock, copyLink, esc, eta, format, parseSpeed, speed, storage, toast } from "./util.js";
 
 const list = $("#jobs");
@@ -194,37 +194,38 @@ function pick(job) {
 
 const group = (...buttons) => `<div class="btn-group btn-group-sm">${buttons.join("")}</div>`;
 
-/** A job's way out, under its status icon, apart from its other buttons (beside them, a tap meant for
- * the files button stopped downloads): Cancel while it's unfinished, Remove once it's finished. */
+/** A job's way out, the last of its buttons, a little apart from them (a tap meant for its folder stays
+ * clear of it): Cancel while it's unfinished, Remove (red) once it's finished. */
 function exit(job) {
   const id = esc(job.id);
-  return ACTIVE.has(job.status) || job.status === "paused" ? group(button("cancel", "bi-x-lg", "Cancel", id))
-    : group(button("remove", "bi-trash3", "Remove from list (files stay)", id));
+  const way = ACTIVE.has(job.status) || job.status === "paused" ? button("cancel", "bi-x-lg", "Cancel", id)
+    : button("remove", "bi-trash3", "Remove from list (files stay)", id, "btn-outline-danger");
+  return `<div class="btn-group btn-group-sm way">${way}</div>`;
 }
 
 function actions(job) {
   const id = esc(job.id);
   const hasFiles = job.file_count > 0 || job.files?.length > 0 || job.listing?.done > 0;
   const folderTitle = hasFiles ? "Open folder" : "No downloaded files yet";
-  // Last on every card: its folder, apart
-  const folder = group(`<button type="button" class="btn btn-outline-secondary" data-action="folder" data-id="${id}"
-    title="${folderTitle}" aria-label="${folderTitle}"${hasFiles ? "" : " disabled"}><i class="bi bi-folder2-open"></i></button>`);
+  // Last on every card: its folder, then its way out
+  const last = group(`<button type="button" class="btn btn-outline-secondary" data-action="folder" data-id="${id}"
+    title="${folderTitle}" aria-label="${folderTitle}"${hasFiles ? "" : " disabled"}><i class="bi bi-folder2-open"></i></button>`) + exit(job);
   if (lightning(job)) {
-    return group(button("resume", "bi-play-fill", "Resume: the rest too, once these are in", id, "btn-outline-success")) + folder;
+    return group(button("resume", "bi-play-fill", "Resume: the rest too, once these are in", id, "btn-outline-success")) + last;
   }
   if (ACTIVE.has(job.status)) {
     const pause = button("pause", "bi-pause-fill", "Pause (choose files, resume later)", id);
     const now = job.retry_at ? button("next", "bi-arrow-clockwise", "Retry now", id)
       : inLine.get(job.id)?.[0] > 1 ? button("next", "bi-chevron-double-up", "Start next", id) : "";
-    return group(now, pause) + folder;
+    return group(now, pause) + last;
   }
   if (job.status === "paused") {
-    return group(button("resume", "bi-play-fill", "Resume", id, "btn-outline-success")) + folder;
+    return group(button("resume", "bi-play-fill", "Resume", id, "btn-outline-success")) + last;
   }
   // Done, nothing to retry: but files that failed, or that the site didn't have, which a retry tries again
   // (failed for those alone: its run ended well, no error of its own).
   const done = job.status === "completed" || (job.status === "failed" && !job.error);
-  if (job.status === "completed" && !unavailable(job) && !failedFiles(job)) return folder;
+  if (job.status === "completed" && !unavailable(job) && !failedFiles(job)) return last;
   const again = [failedFiles(job) && "the files that failed", unavailable(job) && "the unavailable files"].filter(Boolean).join(" and ");
   const toolItems = [{ id: "auto", name: "Auto" }, ...state.tools]
     .map((t) => `<li><button class="dropdown-item" type="button" data-action="retry" data-id="${id}" data-tool="${esc(t.id)}">
@@ -244,7 +245,7 @@ function actions(job) {
         <li><h6 class="dropdown-header">Retry via</h6></li>${proxyItems}
       </ul>
     </div>
-    ${folder}`;
+    ${last}`;
 }
 
 /** A card gone from the queue. */
@@ -259,20 +260,19 @@ const CARD = `<div class="top"></div>
   <i class="bi bi-exclamation-triangle-fill text-warning restarts" title="Can't resume: paused, the file it's on starts over"></i>
   <div class="head d-flex align-items-center gap-2"></div>
   <div class="body text-body-secondary">
-    <div class="exit"></div><div class="chips"></div>
+    <div class="eye"></div><div class="chips"></div>
     <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="progress-bar"></div></div>
     <div class="actions"></div><div class="stats"></div>
   </div>`;
 const drawn = new WeakMap(); // element -> the markup in it
-const changed = new WeakMap(); // a card's buttons (its way out, or the others) -> when they last changed
-const tapped = new WeakMap(); // a card's buttons (its way out, or the others) -> when they were last tapped, and which
+const changed = new WeakMap(); // a card's buttons (its eye, the others, its chip) -> when they last changed
+const tapped = new WeakMap(); // a card's buttons (its eye, the others, its chip) -> when they were last tapped, and which
 const SETTLE = 600; // ms: a tap this soon after one on them is a double tap's second, if they changed since or it's the same
-const BUTTONS = ["exit", "actions", "top"]; // a card's buttons: its way out, under its status icon, the others, and its eye and log
+const BUTTONS = ["eye", "actions", "top"]; // a card's buttons: its eye, under its status icon, the others (its way out the last), its tool's chip
 
 /** Set an element's markup, unless it has it already. The focus, if it was in there, goes to what's
- * in its place (the button for the same action, else the first), not lost (keys would start over);
- * but not to Remove where Cancel was, whose key pressed again would remove the job it stopped: to the
- * card's other buttons' first instead. */
+ * in its place (the button for the same action, else the first: never Remove where Cancel was, the
+ * last, whose key pressed again would remove the job it stopped), not lost (keys would start over). */
 function put(el, html) {
   if (drawn.get(el) === html) return;
   const before = drawn.has(el); // (a card's first buttons: no taps to take for a double tap's)
@@ -281,8 +281,7 @@ function put(el, html) {
   el.innerHTML = html;
   if (focused !== null && !el.contains(document.activeElement)) {
     const same = el.querySelector(`[data-action="${CSS.escape(focused)}"]`);
-    const way = el.classList.contains("exit");
-    (same || (way ? el.closest(".job")?.querySelector(".actions button") : el.querySelector("button")))?.focus({ preventScroll: true });
+    (same || el.querySelector("button"))?.focus({ preventScroll: true });
   }
   if (before && BUTTONS.some((c) => el.classList.contains(c))) changed.set(el, performance.now()); // (events' timeStamp's clock)
 }
@@ -360,29 +359,26 @@ function render(job) {
   const copy = `<button type="button" class="copy-link job-copy" data-action="copy" data-id="${job.id}"
     title="Copy the link" aria-label="Copy the link"><i class="bi bi-copy small"></i></button>`;
   put(el.querySelector(".head"), `<span class="job-name">${copy}${opens}${added}</span>`);
-  // Above it: its eye and its profile (Direct's too: red, your own address); at the right, its log, its
-  // tool and when it was added. Its eye: open, it hides the job from the queue; shut (a hidden job, shown
-  // as the eye above is open), it shows it again. Its tool's chip opens its own options (the tool's, if
-  // dl-ui has it still: else just its chip).
+  // Above it: its profile (Direct's too: red, your own address); at the right, its tool's chip, which
+  // opens its own options and its log, and when it was added.
   const via = proxyBadge(profile(job.proxy));
-  const small = (action, icon, title, cls) => `<button type="button" class="btn btn-outline-secondary ${cls}"
-    data-action="${action}" data-id="${esc(job.id)}" title="${title}" aria-label="${title}"><i class="bi ${icon}"></i></button>`;
-  const eye = job.hidden ? small("hide", "bi-eye-slash", "Hidden: show it in the queue again", "job-eye")
-    : small("hide", "bi-eye", "Hide from the queue", "job-eye");
   const when = esc(addedAt(job.added_at));
   const toolText = esc(toolName(job.tool));
-  const tool = state.tools.some((t) => t.id === job.tool)
-    ? `<button type="button" class="badge rounded-pill tool tool-${esc(job.tool)} job-tool" data-action="options" data-id="${esc(job.id)}"
-      title="Options" aria-label="${toolText}: options" aria-haspopup="dialog"><i class="bi bi-sliders" aria-hidden="true"></i> ${toolText}</button>`
-    : toolBadge(job.tool);
-  put(el.querySelector(".top"), `${eye}${via}${small("log", "bi-journal-text", "Log", "job-log")}${tool}
+  const tool = `<button type="button" class="badge rounded-pill tool tool-${esc(job.tool)} job-tool" data-action="options"
+    data-id="${esc(job.id)}" title="Options and log" aria-label="${toolText}: options and log" aria-haspopup="dialog"><i
+    class="bi bi-sliders" aria-hidden="true"></i>${toolText}</button>`;
+  put(el.querySelector(".top"), `${via}${tool}
     <span class="added" title="Added ${when}"><span class="visually-hidden">Added </span>${when}</span>`);
+  // Under its status icon, its eye: open, it hides the job from the queue; shut (a hidden job, shown as
+  // the navbar's eye is open), it shows it again.
+  const eye = job.hidden ? button("hide", "bi-eye-slash", "Hidden: show it in the queue again", esc(job.id), "job-eye")
+    : button("hide", "bi-eye", "Hide from the queue", esc(job.id), "job-eye");
   const own = parseSpeed(job.options?.rate_limit); // its own speed limit
   const limit = own ? `<span class="badge rounded-pill site" title="This download's speed limit">
     <i class="bi bi-speedometer2"></i> ${speed(own)}</span>` : "";
   put(el.querySelector(".chips"), `${job.site ? `<span class="badge rounded-pill site">${esc(job.site)}</span>` : ""}${limit}`);
   put(el.querySelector(".stats"), statsHtml(job));
-  put(el.querySelector(".exit"), exit(job));
+  put(el.querySelector(".eye"), group(eye));
   put(el.querySelector(".actions"), actions(job));
   drawBar(el.querySelector(".progress"), job);
   return el;

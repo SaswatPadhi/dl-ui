@@ -248,34 +248,29 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
    is laid out, but widens nothing) */
 #queue-widest { position: absolute; width: 0; overflow: hidden; visibility: hidden; white-space: nowrap; }
 
-/* A job: its status icon beside its title; under the icon, the job's way out (Cancel, or Remove once
-   it's finished), on the line of its other buttons but apart from them: beside them, a tap meant for
-   the files button stopped downloads. The icon's column is as wide as that button (.875rem, its
+/* A job: its status icon beside its title; under the icon, its eye (hide it from the queue, or show
+   it again), on the line of its buttons. The icon's column is as wide as a button (.875rem, its
    padding and its border), and the body takes it in, in a column as wide (its gap is .1rem less). */
-.job { --exit: calc(1.875rem + 2px); display: grid; grid-template-columns: var(--exit) minmax(0, 1fr); column-gap: .5rem; padding: .45rem .6rem; }
-@media (min-width: 576px) { .job { --exit: calc(1.675rem + 2px); } }
-/* On top, across the card in small type (as the add form's "on … with …"): its eye and its profile;
-   at the right, its log button, its tool and when it was added; then its title beside its icon, then
-   the rest. */
+.job { --side: calc(1.875rem + 2px); display: grid; grid-template-columns: var(--side) minmax(0, 1fr); column-gap: .5rem; padding: .45rem .6rem; }
+@media (min-width: 576px) { .job { --side: calc(1.675rem + 2px); } }
+/* On top, across the card in small type (as the add form's "on … with …"): its profile; at the right,
+   its tool's chip and when it was added; then its title beside its icon, then the rest. */
 .job .top { grid-area: 1 / 1 / 2 / -1; display: flex; align-items: center; gap: .4rem; min-width: 0; margin-bottom: .3rem;
   font-size: .75rem; color: var(--bs-secondary-color); }
 .job .top .badge { font-size: inherit; line-height: 1; padding: .2em .45em; }
-.job .top .proxy { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.job .top .proxy { flex-shrink: 1; min-width: 0; margin-right: auto; overflow: hidden; text-overflow: ellipsis; }
 .job .top .added { flex-shrink: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .job .top .tool { flex-shrink: 0; }
-/* Its tool's chip, a button for its own options: tappable a little beyond its edges, but its left (the
-   log's, there) */
+/* Its tool's chip, a button for its own options and its log, tappable a little beyond its edges. Its
+   icon a little smaller than the tool's name, centered as it was (scaled: the space it had, kept,
+   counted in), a little apart from the name. */
 .job .top .job-tool { position: relative; border: 0; }
-.job .top .job-tool::after { content: ""; position: absolute; inset: -.35rem -.25rem -.2rem 0; }
+.job .top .job-tool::after { content: ""; position: absolute; inset: -.35rem -.25rem -.2rem; }
+.job .top .job-tool .bi { margin: 0 .3em 0 -.075em; }
+.job .top .job-tool .bi::before { transform: scale(.85); }
 .job .top .job-tool:focus-visible { outline: 0; box-shadow: 0 0 0 .25rem rgba(var(--bs-secondary-rgb), .5); }
 @media (hover: hover) { .job .top .job-tool:hover { filter: brightness(.94); } }
 @media (forced-colors: active) { .job .top .job-tool { border: 1px solid ButtonText; } }
-/* Its eye (hide it, or show it again), first, and its log, before its tool: small buttons, each
-   tappable a little beyond its edges */
-.job .top :is(.job-eye, .job-log) { position: relative; flex-shrink: 0; font-size: inherit; line-height: 1; padding: .2em .35em; border-radius: var(--bs-border-radius-sm); }
-.job .top .job-log { margin-left: auto; }
-.job .top :is(.job-eye, .job-log) .bi::before { display: block; vertical-align: 0; }
-.job .top :is(.job-eye, .job-log)::after { content: ""; position: absolute; inset: -.35rem -.35rem -.2rem -.25rem; }
 .job .status-icon, .job .restarts { grid-area: 2 / 1; align-self: center; line-height: 1; text-align: center; }
 .job .status-icon { font-size: 1.05rem; }
 /* A download that pausing starts over, as it can't resume: a warning at the icon's corner, ringed in
@@ -288,17 +283,21 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
 /* A job without a title yet (links are shown in logs only) */
 .untitled, .job .title.untitled { font-style: italic; font-weight: 400; color: var(--bs-secondary-color); }
 /* Under the title: the chips, a running job's progress bar and the actions on one line, each on its
-   middle (the buttons are the tallest), the way out under the icon; then the stats, and the error,
-   across the card. A running job's bar keeps a little room: its chips wrap first. */
+   middle (the buttons are the tallest), the eye under the icon; then the stats, and the error, across
+   the card. A running job's bar keeps a little room: its chips wrap first. */
 .job { --bar: 0px; }
 .job.status-running { --bar: 2.5rem; }
-.job .body { grid-area: 3 / 1 / 4 / -1; display: grid; grid-template-columns: calc(var(--exit) + .1rem) auto minmax(var(--bar), 1fr) auto;
+.job .body { grid-area: 3 / 1 / 4 / -1; display: grid; grid-template-columns: calc(var(--side) + .1rem) auto minmax(var(--bar), 1fr) auto;
   align-items: center; gap: .25rem .4rem; font-size: .78rem; }
-.job .exit { grid-area: 1 / 1; display: flex; }
-.job .exit .btn { width: var(--exit); }
+/* Its eye: quiet, a bare icon, as wide as the column */
+.job .eye { grid-area: 1 / 1; display: flex; }
+.job .eye .btn { width: var(--side); }
+.job .job-eye { --bs-btn-color: var(--bs-secondary-color); --bs-btn-hover-color: var(--bs-body-color);
+  --bs-btn-active-color: var(--bs-body-color); --bs-btn-focus-shadow-rgb: var(--bs-secondary-rgb); }
 .job .chips { grid-area: 1 / 2; display: flex; flex-wrap: wrap; gap: .25rem; }
 .job .progress { grid-area: 1 / 3; }
 .job .actions { grid-area: 1 / 4; display: flex; gap: .25rem; }
+.job .actions > .way { margin-left: .25rem; } /* its way out, the last: a little apart */
 .job .actions [data-action="folder"]:disabled { --bs-btn-disabled-opacity: .38; }
 .job .stats { grid-area: 2 / 2 / 3 / -1; font-variant-numeric: tabular-nums; } /* digits as wide as each other: no wobble */
 /* Yellow text: a darker gold on a light background, where Bootstrap's yellow is hard to read
@@ -319,7 +318,7 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
   background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .45), transparent); animation: bar-flow 2.4s ease-in-out infinite; }
 @keyframes bar-flow { to { transform: translateX(100%); } }
 @media (prefers-reduced-motion: reduce) { .job .progress-bar.flowing::after { display: none; } }
-@media (min-width: 576px) { .job :is(.exit, .actions) .btn { padding: .1rem .4rem; } } /* full size for fingers */
+@media (min-width: 576px) { .job :is(.eye, .actions) .btn { padding: .1rem .4rem; } } /* full size for fingers */
 /* A files button that can't be used, as the files couldn't be listed: it still says why, hovered or tapped. */
 .job.status-failed { box-shadow: inset 3px 0 0 var(--bs-danger); }
 .min-w-0 { min-width: 0; }
