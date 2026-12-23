@@ -1164,6 +1164,27 @@ def test_a_job_lists_its_files_before_it_downloads(client, settings):
         )
 
 
+def test_a_run_waiting_for_its_file_list_is_that_alone_in_the_tasks(client, monkeypatch, tmp_path):
+    """In the running tasks, a run waiting for its files to be listed shows as their listing, not
+    as a download too (which hasn't begun); once its tool runs, as its download."""
+    last = held_last(monkeypatch, tmp_path)
+    job = add(client, files="a,b", list_each="0.1", list_last=str(last), delay="0.5")
+    url = f"/api/jobs/{job['id']}"
+
+    def kinds() -> list[str]:
+        tree = client.get("/api/tasks").json()
+        return [
+            g["kind"] for p in tree for j in p["jobs"] if j["id"] == job["id"] for g in j["groups"]
+        ]
+
+    wait_until(lambda: client.get(url).json()["stats"].get("stage") == "listing its files")
+    assert "files" in kinds() and "download" not in kinds()
+    last.touch()
+    wait_until(lambda: client.get(url).json()["stats"].get("downloading"))
+    assert "download" in kinds()
+    assert wait_job(client, job["id"])["status"] == "completed"
+
+
 def test_a_listing_that_failed_is_shown_so(client, tmp_path):
     """Its files couldn't be listed: open pages are told so, not that they're being listed (as
     they are, till then, for a run waiting on them)."""
@@ -2532,7 +2553,7 @@ def test_running_tasks_downloads_pause_alone_or_by_profile(client):
             if group["kind"] == "download"
         }
 
-    wait_until(lambda: "%" in downloads()[first][1]["what"])
+    wait_until(lambda: first in (now := downloads()) and "%" in now[first][1]["what"])
     tasks = downloads()
     assert {job: (profile, bool(task["began"])) for job, (profile, task) in tasks.items()} == {
         first: ("direct", True),

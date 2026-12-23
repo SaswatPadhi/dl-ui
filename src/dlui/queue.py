@@ -159,6 +159,9 @@ NOT_DOWNLOADED = "Not downloaded"
 # A job's download, and its background work, by kind, as the running tasks window shows them
 DOWNLOAD = "download"
 FILES, SIZES, PICTURES, CLIPS, TITLE = "files", "sizes", "pictures", "clips", "title"
+# A run's stage as it waits for its files to be listed (_listed_first): in the running tasks, its
+# file list alone (FILES) shows, not a download, which hasn't begun
+LISTING_FIRST = "listing its files"
 
 
 class JobError(UserError):
@@ -3055,7 +3058,7 @@ class JobManager:
         if not (job.listing and job.listing["state"] == "ready"):
             self._list(job)  # (unless under way: since it was added, say)
         if job.id in self._listing_files:
-            active.state.update(stage="listing its files")
+            active.state.update(stage=LISTING_FIRST)
             self._show(job, active)
             try:  # (as its listing goes, or it's stopped: either one, now and then)
                 while job.id in self._listing_files and not self._stops(active):  # noqa: ASYNC110
@@ -3545,9 +3548,10 @@ class JobManager:
             began_at = began and datetime.fromtimestamp(began, UTC).isoformat()
             group["tasks"].append({"id": task_id, "what": what, "began": began_at})
 
-        for job in await self.list_jobs():  # downloads
+        for job in await self.list_jobs():  # downloads (not one waiting for its file list)
             if (active := self.active.get(job.id)) and job.status == RUNNING:
-                add(job.id, DOWNLOAD, f"{DOWNLOAD}:{job.id}", _downloading(job), active.began)
+                if active.state.stats.get("stage") != LISTING_FIRST:
+                    add(job.id, DOWNLOAD, f"{DOWNLOAD}:{job.id}", _downloading(job), active.began)
             elif job.status == QUEUED:
                 add(job.id, DOWNLOAD, f"{DOWNLOAD}:{job.id}", _downloading(job), None)
         for task in self.tasks.values():
