@@ -76,6 +76,32 @@ def test_the_eye_hides_a_card_and_shows_it_again(page):
     assert page.locator(job).count() == 1
 
 
+def test_quiet_buttons_stay_bare(page):
+    """A card's eye and a tool's options button in Settings: bare icons, no border nor fill, at
+    rest, hovered, pressed, or open."""
+    style = "(el) => [getComputedStyle(el).borderTopColor, getComputedStyle(el).backgroundColor]"
+    bare = ["rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)"]
+
+    def each_way(selector):
+        button = page.locator(selector).first
+        assert button.evaluate(style) == bare
+        box = button.bounding_box()
+        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        assert button.evaluate(style) == bare
+        page.mouse.down()
+        assert button.evaluate(style) == bare
+        page.mouse.move(1, 1)
+        page.mouse.up()
+
+    each_way("#jobs .job .eye [data-action='hide']")
+    page.click('[data-bs-target="#settings-modal"]')
+    page.wait_for_selector('#tool-list [data-defaults="ytdlp"]')
+    each_way('#tool-list [data-defaults="ytdlp"]')
+    page.click('#tool-list [data-defaults="ytdlp"]')
+    assert page.locator('#tool-list [data-defaults="ytdlp"].active').count() == 1
+    assert page.locator('#tool-list [data-defaults="ytdlp"]').evaluate(style) == bare
+
+
 def test_a_cards_chip_opens_its_sheet_and_its_log(page):
     """Its tool's chip opens its sheet, its options there; Log, at its foot, its log, the sheet
     closed; that closed, Back has nothing left to close."""

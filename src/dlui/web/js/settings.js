@@ -166,7 +166,7 @@ function toolRow(t) {
   const defaults = t.options.some((o) => !o.per_link) ? toolDefaults(t, "def") : null;
   const open = defaults !== null && defaultsOpen === t.id;
   const changed = defaults?.changed ? ` (${defaults.changed} changed)` : "";
-  const button = defaults ? `<button type="button" class="btn btn-outline-secondary tool-defaults${open ? " active" : ""}" data-defaults="${esc(t.id)}"
+  const button = defaults ? `<button type="button" class="btn quiet tool-defaults${open ? " active" : ""}" data-defaults="${esc(t.id)}"
       aria-expanded="${open}" aria-controls="defaults-${esc(t.id)}" title="Default options${changed}"
       aria-label="${esc(t.name)}'s default options${changed}"><i class="bi bi-sliders" aria-hidden="true"></i>${defaults.changed && !open
         ? `<span class="badge rounded-pill text-bg-secondary" aria-hidden="true">${defaults.changed}</span>` : ""}</button>` : "";

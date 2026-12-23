@@ -371,8 +371,8 @@ function render(job) {
     <span class="added" title="Added ${when}"><span class="visually-hidden">Added </span>${when}</span>`);
   // Under its status icon, its eye: open, it hides the job from the queue; shut (a hidden job, shown as
   // the navbar's eye is open), it shows it again.
-  const eye = job.hidden ? button("hide", "bi-eye-slash", "Hidden: show it in the queue again", esc(job.id), "job-eye")
-    : button("hide", "bi-eye", "Hide from the queue", esc(job.id), "job-eye");
+  const eye = job.hidden ? button("hide", "bi-eye-slash", "Hidden: show it in the queue again", esc(job.id), "quiet job-eye")
+    : button("hide", "bi-eye", "Hide from the queue", esc(job.id), "quiet job-eye");
   const own = parseSpeed(job.options?.rate_limit); // its own speed limit
   const limit = own ? `<span class="badge rounded-pill site" title="This download's speed limit">
     <i class="bi bi-speedometer2"></i> ${speed(own)}</span>` : "";
