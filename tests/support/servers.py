@@ -111,6 +111,8 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
         parts = urlsplit(self.path)
         query = parse_qs(parts.query)
         self.server.requests.append((self.command, self.path, dict(self.headers)))
+        if "hold" in query:  # one that answers once the test lets it (``held``)
+            self.server.held.wait(30)
         if delay := float(query.get("delay", ["0"])[0]):  # a slow server
             time.sleep(delay)
         if status := int(query.get("status", ["0"])[0]):  # a failing one
@@ -403,6 +405,7 @@ class _FileHTTPServer(http.server.ThreadingHTTPServer):
     daemon_threads = True
     requests: list
     dropped: set[str]
+    held: threading.Event
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         if not isinstance(sys.exc_info()[1], ConnectionError):  # clients that hung up
@@ -424,13 +427,19 @@ class _Threaded:
 
 
 class FileServer(_Threaded):
-    """Threaded HTTP file server on 127.0.0.1 with a random port."""
+    """Threaded HTTP file server on 127.0.0.1 with a random port. A request with ``hold`` in
+    its query is answered once ``held`` is set (30 s at most)."""
 
     def __init__(self) -> None:
         self._server = _FileHTTPServer(("127.0.0.1", 0), _FileHandler)
         self._server.requests = self.requests = []
         self._server.dropped = set()
+        self._server.held = self.held = threading.Event()
         self.port = self._server.server_address[1]
+
+    def __exit__(self, *exc: object) -> None:
+        self.held.set()  # (those still held answered)
+        super().__exit__(*exc)
 
     def url(self, path: str, host: str = "127.0.0.1") -> str:
         return f"http://{host}:{self.port}{path}"

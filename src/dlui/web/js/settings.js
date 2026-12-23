@@ -93,7 +93,8 @@ let quotaEnds = null; // (a timer: drawn again as the first ends)
  * is used up on it, until when, which ↻ asks MEGA again (through it): until when now, or gone, its
  * MEGA downloads and previews, which waited for it, going on. Beside them (under them, on a phone),
  * its limits, each named over its menu, to read as "2 downloads + 4 lookups × 10 per yt-dlp job":
- * downloads at once, lookups of sizes at once, and the videos a yt-dlp lookup extracts in a run. */
+ * downloads at once, lookups at once (of sizes, and pictures and clips ahead of time), and the
+ * videos a yt-dlp lookup extracts in a run. */
 function renderProxies() {
   const held = Object.fromEntries(Object.entries(state.queue.mega_quota || {})
     .filter(([, until]) => new Date(until) > Date.now()));
@@ -120,7 +121,7 @@ function renderProxies() {
         <span class="head">Downloads</span><span></span><span class="head">Lookups</span><span></span><span class="head">Per yt-dlp job</span>
         <div class="dropdown" data-limit="downloads">${atOnce(p.max_active, `Downloads at once via ${p.name}`, true)}</div>
         <span class="op" aria-hidden="true">+</span>
-        <div class="dropdown" data-limit="lookups">${atOnce(p.lookups, `Lookups of sizes at once via ${p.name}`, false, { icon: "search" })}</div>
+        <div class="dropdown" data-limit="lookups">${atOnce(p.lookups, `Lookups at once via ${p.name}: sizes, and previews ahead of time`, false, { icon: "search" })}</div>
         <span class="op" aria-hidden="true">×</span>
         <div class="dropdown" data-limit="videos">${atOnce(p.lookup_videos, `Videos a yt-dlp lookup via ${p.name} extracts in a run`, false, { icon: "film", counts: LOOKUP_VIDEOS })}</div>
       </div><div class="proxy-test${busy ? " opacity-50" : ""}" data-result>${tested.get(p.id) || ""}</div>

@@ -278,8 +278,8 @@ class SettingsIn(BaseModel):
     max_active: AtOnce | None = None  # downloads at once
     # And per proxy profile, e.g. {"direct": 1}; null: as many as overall.
     profile_max_active: dict[str, AtOnce | None] | None = None
-    # Per proxy profile: lookups of sizes at once, and the videos a yt-dlp lookup extracts in a
-    # run, e.g. {"direct": 8}; null: as by default (4, 10)
+    # Per proxy profile: lookups at once (of sizes, and pictures and clips ahead of time), and
+    # the videos a yt-dlp lookup extracts in a run, e.g. {"direct": 8}; null: as by default (4, 10)
     profile_lookups: dict[str, AtOnce | None] | None = None
     profile_lookup_videos: dict[str, LookupVideos | None] | None = None
     auto: AutoIn | None = None
@@ -397,8 +397,8 @@ def check_cookies(svc: Services, name: str | None) -> str | None:
 
 
 def limits(svc: Services, profile_id: str) -> dict[str, Any]:
-    """A profile's limits: downloads at once (where limited), lookups of sizes at once, and
-    the videos a yt-dlp lookup extracts in a run."""
+    """A profile's limits: downloads at once (where limited), lookups at once (of sizes, and
+    pictures and clips ahead of time), and the videos a yt-dlp lookup extracts in a run."""
     manager = svc.manager
     return {
         "max_active": manager.profile_max_active.get(profile_id),

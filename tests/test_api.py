@@ -2325,14 +2325,11 @@ def test_pictures_ahead_of_time_arent_whole_files(client, file_server, settings,
     assert (settings.download_dir / "dummy" / "a.bin").is_file()
 
 
-def test_a_jobs_sizes_dont_wait_for_other_jobs_files(client, file_server):
+def test_a_jobs_sizes_dont_wait_for_other_jobs_files(client):
     """A job's sizes are found once its files are listed, as other jobs' files are listed
-    (as in 1.2); pictures ahead of time wait until no job's files or sizes are being found
-    through their profile (here, all of them). A job whose files wait their turn (four jobs'
-    at a time) says so."""
+    (as in 1.2). A job whose files wait their turn (four jobs' at a time) says so."""
     client.post("/api/queue/pause")  # the jobs are paused before they could run and finish
-    pic = file_server.url("/pics/red/{name}.png")
-    quick = add(client, "https://a.b/quick", files="a,b", look_up=True, thumb=pic)
+    quick = add(client, "https://a.b/quick", files="a,b", look_up=True)
     slow = [add(client, f"https://a.b/slow{n}", files="c,d", list_delay="3") for n in range(5)]
     for job in [quick, *slow]:
         client.post(f"/api/jobs/{job['id']}/pause")
@@ -2340,41 +2337,59 @@ def test_a_jobs_sizes_dont_wait_for_other_jobs_files(client, file_server):
     listings = [client.get(f"/api/jobs/{job['id']}").json()["listing"] for job in slow]
     assert [listing["state"] for listing in listings] == ["listing"] * 5  # still
     assert sum(bool(listing.get("in_line")) for listing in listings) >= 1  # four at a time
-    assert not [path for _, path, _ in file_server.requests if path.startswith("/pics/")]
-    for job in slow:
-        wait_listed(client, job["id"])
-    for _ in range(100):  # then the pictures
-        if len([path for _, path, _ in file_server.requests if path.startswith("/pics/")]) == 2:
-            break
-        time.sleep(0.05)
-    else:
-        raise AssertionError(file_server.requests)
 
 
-def test_pictures_ahead_of_time_wait_for_their_own_profiles_listings_alone(client, file_server):
-    """Pictures ahead of time wait while files or sizes are being found through their job's
-    profile, not another's: a profile's work holds up no other's."""
+def paused_job(client: TestClient, url: str, proxy: str | None = None, **options) -> dict:
+    body = {"url": url, "tool": "dummy", "paused": True, "proxy": proxy, "options": options}
+    return client.post("/api/jobs", json=body).json()[0]
+
+
+def test_pictures_ahead_of_time_go_one_at_a_time_as_their_profiles_files_are_found(
+    client, file_server, monkeypatch, tmp_path
+):
+    """Pictures and clips ahead of time take turns with their profile's lookups: one at a time
+    while files or sizes are being found through it (another job's files, here), then as many
+    at once as it has lookups (4 at first; and the job's own turns, 4)."""
+    client.post("/api/queue/pause")  # (nothing downloads)
+    last = held_last(monkeypatch, tmp_path)
+    slow = paused_job(client, "https://a.b/slow", files="c,d", list_each="0.1", list_last=str(last))
+    held = file_server.url("/pics/red/{name}.png?hold=1")  # (answered once let go: held)
+    quick = paused_job(client, "https://a.b/quick", files="a,b,c,d,e", thumb=held)
+    wait_listed(client, quick["id"])
+    pictures = lambda: [path for _, path, _ in file_server.requests if path.startswith("/pics/")]  # noqa: E731
+    wait_until(lambda: len(pictures()) == 1)
+    time.sleep(0.5)  # (more would have been asked for by now)
+    assert len(pictures()) == 1
+    assert client.get(f"/api/jobs/{slow['id']}").json()["listing"]["state"] == "listing"
+    last.touch()  # its files listed: as many at once as there are turns
+    wait_until(lambda: len(pictures()) == 4)  # (the first one still held)
+    file_server.held.set()
+    wait_until(lambda: len(pictures()) == 5)
+
+
+def test_a_profiles_pictures_ahead_of_time_take_its_turns_as_anothers_files_are_found(
+    client, file_server
+):
+    """Files being found through another profile leave a profile's pictures ahead of time as
+    many at once as it has lookups: a profile's work holds up no other's."""
     client.post("/api/queue/pause")  # (nothing downloads)
     assert client.post(
         "/api/proxies", json={"name": "Far", "url": "socks5h://127.0.0.1:9"}
     ).is_success
-
-    def paused(url: str, proxy: str | None = None, **options) -> dict:
-        body = {"url": url, "tool": "dummy", "paused": True, "proxy": proxy, "options": options}
-        return client.post("/api/jobs", json=body).json()[0]
-
-    slow = paused("https://a.b/slow", "far", files="c", list_delay="30")
-    quick = paused("https://a.b/quick", files="a,b", thumb=file_server.url("/pics/red/{name}.png"))
+    slow = paused_job(client, "https://a.b/slow", "far", files="c", list_delay="30")
+    held = file_server.url("/pics/red/{name}.png?hold=1")
+    quick = paused_job(client, "https://a.b/quick", files="a,b,c,d", thumb=held)
     wait_listed(client, quick["id"])
     pictures = lambda: [path for _, path, _ in file_server.requests if path.startswith("/pics/")]  # noqa: E731
-    wait_until(lambda: len(pictures()) == 2)  # (as the other profile's job is still listed)
+    wait_until(lambda: len(pictures()) == 4)  # (all at once, as the other's are listed)
     assert client.get(f"/api/jobs/{slow['id']}").json()["listing"]["state"] == "listing"
+    file_server.held.set()
     client.delete(f"/api/jobs/{slow['id']}")
 
 
 def test_a_profiles_pictures_ahead_of_time_dont_wait_for_anothers(client, file_server):
-    """Pictures ahead of time go a job at a time on each profile: one profile's, slow to come,
-    holds up no other's."""
+    """Each profile's pictures ahead of time take its own turns: one profile's, slow to come,
+    hold up no other's."""
     client.post("/api/queue/pause")  # (nothing downloads)
     with Socks5Proxy(ports={80: file_server.port}) as proxy:
         res = client.post("/api/proxies", json={"name": "Far", "url": proxy.url("socks5h")})

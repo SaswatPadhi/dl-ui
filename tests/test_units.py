@@ -1706,6 +1706,64 @@ async def test_turns_take_a_new_limit():
     assert most == 3 and turns._busy == 0
 
 
+async def test_pictures_and_clips_ahead_of_time_take_turns_with_lookups():
+    """A profile's pictures and clips ahead of time take its lookups' turns, before lookups
+    waiting: while files or sizes are being found through it, one at a time, the lookups keeping
+    the rest (those waiting go on, though one ahead of time waits); else as many as there are.
+    With a single turn, none while they're found; one stopped as it waited holds none."""
+    shared, under_way, holds = queue._Shared(3), set(), {}
+
+    def take(name: str) -> asyncio.Task:
+        ahead, hold = name.startswith("ahead"), holds.setdefault(name, asyncio.Event())
+
+        async def run() -> None:
+            rank = queue.AHEAD if ahead else 0  # (a lookup's: 0 to 2)
+            async with shared(lambda: rank, ahead=ahead, order=0 if ahead else None):
+                under_way.add(name)
+                await hold.wait()
+                under_way.discard(name)
+
+        return asyncio.create_task(run())
+
+    async def end(name: str) -> None:
+        holds[name].set()
+        await asyncio.sleep(0.01)
+
+    shared.find(True)  # (files or sizes being found through it)
+    tasks = [take(name) for name in ("ahead0", "ahead1", "lookup0", "lookup1", "lookup2")]
+    await asyncio.sleep(0.01)
+    assert under_way == {"ahead0", "lookup0", "lookup1"}
+    await end("lookup0")
+    assert under_way == {"ahead0", "lookup1", "lookup2"}  # (still one ahead of time)
+    tasks.append(take("lookup3"))
+    stopped = take("ahead3")
+    await asyncio.sleep(0.01)
+    stopped.cancel()
+    await end("ahead0")
+    assert under_way == {"ahead1", "lookup1", "lookup2"}  # before the lookup waiting
+    tasks.append(take("ahead2"))
+    shared.find(False)  # nothing being found: as many as there are
+    await end("lookup1")
+    assert under_way == {"ahead1", "ahead2", "lookup2"}
+    for hold in holds.values():
+        hold.set()
+    await asyncio.gather(*tasks)
+    assert (shared._busy, shared._ahead, shared._waiting) == (0, 0, [])
+
+    single, went = queue._Shared(1), asyncio.Event()
+
+    async def ahead() -> None:
+        async with single(lambda: queue.AHEAD, ahead=True, order=0):
+            went.set()
+
+    single.find(True)
+    task = asyncio.create_task(ahead())
+    await asyncio.sleep(0.01)
+    assert not went.is_set()  # (its one turn, the lookups')
+    single.find(False)
+    await task
+
+
 async def test_a_rest_is_random_up_to_settings_sleep(monkeypatch):
     """Before asking a site for a picture or a clip, a while at random, up to Settings' sleep."""
     monkeypatch.setattr(previews, "chosen", previews.Choice(sleep=0.2))
