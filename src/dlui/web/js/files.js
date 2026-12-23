@@ -207,7 +207,7 @@ export async function openFiles(id) {
   dirty = false;
   modal.show();
   let { listing } = target;
-  try { // listed (or its sizes found) first; not again for one that couldn't be (Refresh: in its card's options)
+  try { // listed (or its sizes found) first; not again for one that couldn't be (Refresh files: in its card's options)
     if (listing?.state !== "error" && (listing?.state !== "ready" || !listing.looked_up)) {
       ({ listing } = await api(`/jobs/${id}/list`, { method: "POST" }));
     }
