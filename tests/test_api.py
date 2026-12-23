@@ -3182,16 +3182,19 @@ def test_queue_order(client):
     client.post(f"/api/jobs/{running['id']}/cancel")
     wait_job(client, running["id"])
     assert names(client) == ["new", *in_order]  # finished, it stays where it was
-    # By when they were added: the newest first, or the oldest; a retry doesn't change that
-    added = ["new", "p2", "p1", "cancelled", "waiting", "running", "failed", "done"]
+    # By when they were added: the newest first, or the oldest (links added at once, p1 and p2,
+    # as they were: in the order given, either way); a retry doesn't change that
+    added = ["new", "p1", "p2", "cancelled", "waiting", "running", "failed", "done"]
     assert client.post("/api/jobs/sort", json={"by": "added"}).status_code == 200
     assert names(client) == added
+    at = {j["url"].rsplit("/", 1)[1]: j["added_at"] for j in client.get("/api/jobs").json()}
+    assert at["p1"] == at["p2"] < at["new"]
     failed = next(j for j in client.get("/api/jobs").json() if j["url"].endswith("/failed"))
     client.post(f"/api/jobs/{failed['id']}/retry")  # (in line anew: created_at, not added_at)
     retried = client.get(f"/api/jobs/{failed['id']}").json()
     assert retried["created_at"] > retried["added_at"] == failed["added_at"]
     client.post("/api/jobs/sort", json={"by": "added", "order": "asc"})
-    assert names(client) == added[::-1]
+    assert names(client) == ["done", "failed", "running", "waiting", "cancelled", "p1", "p2", "new"]
     # By when they finished (those that haven't: as if now), and by status the other way round
     # (finished_at is to the second: those that finished in one, as they were)
     # ("finished": "saved", as it was called before 3.4)

@@ -87,8 +87,8 @@ def sort_jobs(
 
     - "status": downloading, waiting, paused, failed, cancelled, then completed ("asc": the
       other way round);
-    - "added": by when they were added; "saved": by when they finished (those that haven't:
-      as if just now), the newest first;
+    - "added": by when they were added (links added at once tie: as they were); "saved": by
+      when they finished (those that haven't: as if just now), the newest first;
     - "name": by title, A to Z; "size": as its card says (``shown_size``), the largest first;
       those with none last, either way;
     - "tool": by its tool's name (``tool_name``), A to Z, then by "then";

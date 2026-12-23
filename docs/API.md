@@ -108,7 +108,7 @@ A job:
 | `refresh_hours` | how many hours apart it looks for new files, its files listed again; `0`: never |
 | `hidden` | hidden from the queue (the page shows it again as asked); on every device |
 | `created_at`, `started_at`, `finished_at` | when it came in line (added, or retried; to the microsecond: waiting jobs start in that order), last started and finished |
-| `added_at` | when it was added (a retry doesn't change it) |
+| `added_at` | when it was added (a retry doesn't change it); links added at once have the same |
 
 ## Choosing files
 

@@ -1325,7 +1325,8 @@ class JobManager:
 
     async def add_jobs(self, jobs: list[Job]) -> list[Job]:
         """Add jobs, leaving out links already in the queue with the same tool, also written
-        another way (``youtu.be/ID`` for ``youtube.com/watch?v=ID``), and repeats."""
+        another way (``youtu.be/ID`` for ``youtube.com/watch?v=ID``), and repeats: on top, in the
+        order given, added at once (sorted by when added, they stay in that order)."""
         unfinished = await self._unfinished_jobs()
 
         def look() -> tuple[list[str], list[str], set[tuple[str, str]]]:
@@ -1344,8 +1345,10 @@ class JobManager:
         if not jobs:
             raise JobError("Already in the queue")
         top = min(self.positions.values(), default=1)
+        added = min(job.created_at for job in jobs)  # (all at once: by when added, they tie)
         for n, job in enumerate(jobs):  # on top, in the order given
             job.position = self.positions[job.id] = top - len(jobs) + n
+            job.added_at = added
             await self.store.add_job(job)
             self._name(job)  # its title first (or what its site says it is), paused or not;
             self._list(job)  # its files at once, waiting or not (a run waits for them)
