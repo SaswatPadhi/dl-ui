@@ -26,7 +26,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from dlui import browse, previews, queue, thumbs
+from dlui import browse, previews, queue, sandbox, thumbs
 from dlui.app import create_app, host_allowed
 from dlui.db import MIGRATIONS
 from dlui.downloaders import JobState, Media, default_registry
@@ -1067,6 +1067,13 @@ def test_the_download_folder_looked_through(client, settings):
         assert shown(path).status_code == 404, path
 
 
+def held_last(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Where a listing that comes a file at a time (``list_last``) has its last file once it's
+    there: till then, it's under way."""
+    monkeypatch.setattr(sandbox, "EXTRA_READ", [*sandbox.EXTRA_READ, tmp_path])
+    return tmp_path / "last"
+
+
 def found(client: TestClient, job_id: str, at_least: int) -> list[dict]:
     """A job's files found so far, once there are ``at_least`` that many, while it's listed."""
     for _ in range(200):
@@ -1079,12 +1086,13 @@ def found(client: TestClient, job_id: str, at_least: int) -> list[dict]:
 
 
 @pytest.mark.parametrize("pick", ["one", "all"])
-def test_files_are_shown_and_chosen_as_they_are_found(client, monkeypatch, pick):
+def test_files_are_shown_and_chosen_as_they_are_found(client, monkeypatch, tmp_path, pick):
     """A listing that comes a file at a time is shown as it comes, with how many files there
     are so far (its task too). Chosen meanwhile, the files found after the choice, and those
     the file picker hadn't, come chosen if all those it had are; else unchosen."""
     monkeypatch.setattr(queue, "LISTING_SHOW_INTERVAL", 0.1)
-    job = add_paused(client, files="a,b,c,d,e,f", list_each="0.3")
+    last = held_last(monkeypatch, tmp_path)
+    job = add_paused(client, files="a,b,c,d,e,f", list_each="0.1", list_last=str(last))
     items = found(client, job["id"], 2)
     assert 2 <= len(items) < 6 and all(i["selected"] for i in items)
     assert [i["key"] for i in items] == list("abcdef")[: len(items)]
@@ -1094,19 +1102,23 @@ def test_files_are_shown_and_chosen_as_they_are_found(client, monkeypatch, pick)
     chosen = [1] if pick == "one" else list(range(seen))
     res = client.put(f"/api/jobs/{job['id']}/items", json={"selected": chosen, "seen": seen})
     assert res.json()["listing"]["state"] == "listing"
+    last.touch()
     listed = wait_listed(client, job["id"])
     assert listed["listing"]["total"] == 6
     keys = [i["key"] for i in client.get(f"/api/jobs/{job['id']}/items").json() if i["selected"]]
     assert keys == (["b"] if pick == "one" else list("abcdef"))
 
 
-def test_sizes_are_looked_up_as_files_are_found(client, monkeypatch):
+def test_sizes_are_looked_up_as_files_are_found(client, monkeypatch, tmp_path):
     """A listing that comes a file at a time has its files' sizes looked up meanwhile, those
     found close together in a part, and shown with them; the rest once it's done."""
     monkeypatch.setattr(queue, "LISTING_SHOW_INTERVAL", 0.1)
     monkeypatch.setattr(queue, "LOOKUP_GATHER", 0.3)
-    job = add_paused(client, files="a,b,c,d,e,f,g,h", list_each="0.4", look_up=True)
-    for _ in range(200):
+    monkeypatch.setattr(queue, "LOOKUP_SAVE_INTERVAL", 0)  # (each size saved as it's found)
+    last = held_last(monkeypatch, tmp_path)
+    options = {"list_each": "0.1", "list_last": str(last), "look_up": True}
+    job = add_paused(client, files="a,b,c,d,e,f,g,h", **options)
+    for _ in range(600):
         listing = client.get(f"/api/jobs/{job['id']}").json()["listing"]
         if listing.get("state") == "listing" and listing.get("size"):
             break
@@ -1114,6 +1126,7 @@ def test_sizes_are_looked_up_as_files_are_found(client, monkeypatch):
     assert listing["state"] == "listing" and listing["size"] >= 1000, listing  # (counting)
     items = client.get(f"/api/jobs/{job['id']}/items").json()
     assert len(items) < 8 and any(i["size"] for i in items)
+    last.touch()
     listing = wait_listed(client, job["id"])["listing"]
     assert (listing["total"], listing["size"], listing["unsized"]) == (8, 8000, 0)
     log = client.get(f"/api/jobs/{job['id']}/log").text
@@ -1263,12 +1276,16 @@ def test_a_downloads_own_options(client, tmp_path):
     assert client.get(f"{url}/log").text.count("=== attempt") == 2
 
 
-def test_a_job_resumed_while_its_files_are_found_gets_those_chosen(client, settings, monkeypatch):
+def test_a_job_resumed_while_its_files_are_found_gets_those_chosen(
+    client, settings, monkeypatch, tmp_path
+):
     monkeypatch.setattr(queue, "LISTING_SHOW_INTERVAL", 0.1)
-    job = add_paused(client, files="a,b,c,d,e,f", list_each="0.4")
+    last = held_last(monkeypatch, tmp_path)
+    job = add_paused(client, files="a,b,c,d,e,f", list_each="0.1", list_last=str(last))
     found(client, job["id"], 2)
     client.put(f"/api/jobs/{job['id']}/items", json={"selected": [1], "seen": 2})
     client.post(f"/api/jobs/{job['id']}/resume")
+    last.touch()
     done = wait_job(client, job["id"])
     assert done["status"] == "completed"
     assert (settings.jobs_dir / job["id"] / "done.txt").read_text().split() == ["b"]

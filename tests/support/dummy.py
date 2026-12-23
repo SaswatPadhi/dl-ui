@@ -91,6 +91,8 @@ class Dummy(Downloader):
         # A file a line, this long apart (as gallery-dl's that fetch a page of each): found
         # one at a time; empty: all at once, once the listing ends.
         OptionSpec("list_each", "A file each", "text", default="", pattern=r"\d+(\.\d+)?"),
+        OptionSpec("list_last", "Last once", "text", default=""),  # a path: its last file, once
+        # it's there (the others found)
         OptionSpec("look_delay", "Lookup takes", "text", default=""),  # a file; empty: Delay
         OptionSpec("busy", "Busy", "text", default=""),  # files the first lookup gets no size
         # of; "!name": none ever does
@@ -143,9 +145,12 @@ class Dummy(Downloader):
             )
 
         if options["list_each"]:
-            script = "import sys, time\nfor name in sys.argv[2:]:\n"
-            script += "    time.sleep(float(sys.argv[1]))\n    print(name, flush=True)"
-            argv = [sys.executable, "-c", script, options["list_each"], *_names(options)]
+            script = "import os, sys, time\nlast, *names = sys.argv[2:]\n"
+            script += "for n, name in enumerate(names, 1):\n    time.sleep(float(sys.argv[1]))\n"
+            script += "    while last and n == len(names) and not os.path.exists(last):\n"
+            script += "        time.sleep(0.05)\n    print(name, flush=True)"
+            argv = [sys.executable, "-c", script, options["list_each"], options["list_last"]]
+            argv += _names(options)
             count = 0
 
             async def each(line: str) -> None:
