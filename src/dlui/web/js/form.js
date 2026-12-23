@@ -12,7 +12,7 @@
 import { linkBox } from "./linkbox.js";
 import { hasLink, LINK, withScheme } from "./links.js";
 import { openLink, settle } from "./linksheet.js";
-import { optionControls, visible } from "./options.js";
+import { optionControls } from "./options.js";
 import { on, profile, proxyBadge, state, toolBadge, toolName } from "./state.js";
 import { $, api, debounce, esc, storage, toast } from "./util.js";
 
@@ -194,13 +194,11 @@ function renderCounts() {
 
 // --- Settings: each tool's options as new downloads get them (as remembered) --------------------
 
-/** A tool's options that are remembered (not the links' own), essentials first, each one's control
- * (its id under ``prefix``), and how many of them aren't as they'd be by default. */
+/** A tool's options that are remembered (not the links' own), essentials first: each one's control,
+ * its id under ``prefix``. */
 export function toolDefaults(tool, prefix) {
   if (!values[tool.id]) initValues(); // (a tool new to the form)
-  const vals = values[tool.id];
-  const changed = tool.options.filter((o) => !o.per_link && visible(tool, o, vals) && vals[o.key] !== o.default);
-  return { html: optionControls(tool, vals, prefix, false), changed: changed.length };
+  return optionControls(tool, values[tool.id], prefix, false);
 }
 
 /** One of a tool's options, set in Settings: new downloads', remembered. */

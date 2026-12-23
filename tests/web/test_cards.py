@@ -95,10 +95,12 @@ def test_every_download_hidden(page):
 
 
 def test_quiet_buttons_stay_bare(page):
-    """A card's eye and a tool's options button in Settings: bare icons, no border nor fill, at
-    rest, hovered, pressed, or open."""
-    style = "(el) => [getComputedStyle(el).borderTopColor, getComputedStyle(el).backgroundColor]"
-    bare = ["rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)"]
+    """A card's eye, a bare icon, and a tool's line in Settings, whose defaults it folds: no border
+    nor fill, at rest, hovered, pressed, or open."""
+    style = """(el) => { const s = getComputedStyle(el);  // (a border seen, and the fill)
+      return [s.borderTopStyle !== 'none' && parseFloat(s.borderTopWidth) > 0
+              && s.borderTopColor !== 'rgba(0, 0, 0, 0)', s.backgroundColor]; }"""
+    bare = [False, "rgba(0, 0, 0, 0)"]
 
     def each_way(selector):
         button = page.locator(selector).first
@@ -116,7 +118,7 @@ def test_quiet_buttons_stay_bare(page):
     page.wait_for_selector('#tool-list [data-defaults="ytdlp"]')
     each_way('#tool-list [data-defaults="ytdlp"]')
     page.click('#tool-list [data-defaults="ytdlp"]')
-    assert page.locator('#tool-list [data-defaults="ytdlp"].active').count() == 1
+    assert page.get_attribute('#tool-list [data-defaults="ytdlp"]', "aria-expanded") == "true"
     assert page.locator('#tool-list [data-defaults="ytdlp"]').evaluate(style) == bare
 
 

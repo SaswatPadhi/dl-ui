@@ -156,25 +156,22 @@ function plugin(t, name) {
 
 let defaultsOpen = null; // the tool whose options' defaults are open: one at a time
 
-/** A tool: its chip, what it does and its plugins; at the right, its version, and under it the button
- * that opens its options' defaults (new downloads', as this device remembers them), saying how many of
- * them are changed while they're folded. */
+/** A tool: its chip and version, what it does and its plugins; under them, folded as Auto is, its
+ * options' defaults (new downloads', as this device remembers them), its line the fold's. */
 function toolRow(t) {
   const version = t.version ? esc(t.version) : t.checked ? '<span class="text-danger">not installed</span>' : "checking…";
   const plugins = t.plugins?.length
     ? `<div class="text-body-secondary">Detected plugins: ${t.plugins.map((name) => plugin(t, name)).join(", ")}</div>` : "";
   const defaults = t.options.some((o) => !o.per_link) ? toolDefaults(t, "def") : null;
   const open = defaults !== null && defaultsOpen === t.id;
-  const changed = defaults?.changed ? ` (${defaults.changed} changed)` : "";
-  const button = defaults ? `<button type="button" class="btn quiet tool-defaults${open ? " active" : ""}" data-defaults="${esc(t.id)}"
-      aria-expanded="${open}" aria-controls="defaults-${esc(t.id)}" title="Default options${changed}"
-      aria-label="${esc(t.name)}'s default options${changed}"><i class="bi bi-sliders" aria-hidden="true"></i>${defaults.changed && !open
-        ? `<span class="badge rounded-pill text-bg-secondary" aria-hidden="true">${defaults.changed}</span>` : ""}</button>` : "";
-  return `<div class="list-group-item px-0 tool-row">
-      <div><div class="tool-head">${toolBadge(t.id)}</div>
-        <div class="text-body-secondary">${esc(t.description)}</div>${plugins}</div>
-      <div class="tool-side"><span class="text-body-secondary">${version}</span>${button}</div>
-      ${defaults ? `<div id="defaults-${esc(t.id)}" class="tool-options"${open ? "" : " hidden"}>${defaults.html}</div>` : ""}
+  const line = `<span class="tool-marker" aria-hidden="true"></span><span class="tool-line">${toolBadge(t.id)}
+    <span class="tool-version text-body-secondary">${version}</span></span>`;
+  const head = defaults === null ? `<div class="tool-head">${line}</div>`
+    : `<button type="button" class="tool-head" data-defaults="${esc(t.id)}" aria-expanded="${open}"
+        aria-controls="defaults-${esc(t.id)}" title="Default options">${line}</button>`;
+  return `<div class="list-group-item px-0 tool-row">${head}
+      <div class="tool-about"><div class="text-body-secondary">${esc(t.description)}</div>${plugins}</div>
+      ${defaults === null ? "" : `<div id="defaults-${esc(t.id)}" class="tool-options"${open ? "" : " hidden"}>${defaults}</div>`}
     </div>`;
 }
 
