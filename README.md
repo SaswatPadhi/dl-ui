@@ -236,7 +236,7 @@ uv run ruff check . && uv run ruff format --check .
 uv run --with playwright python scripts/screenshots.py   # the screenshots, again (uses Google Chrome)
 ```
 
-The tests run the real tools against local servers, through a local proxy that alone knows the test host's name, so a download only succeeds if it really goes through the proxy. CI runs them on amd64 and arm64, and again inside the image as it's published. The page's own (`tests/web`) run in Chromium through Playwright, which isn't one of dl-ui's dependencies: without it, they're skipped; CI runs them in a job of their own.
+The tests run the real tools against local servers, through a local proxy that alone knows the test host's name, so a download only succeeds if it really goes through the proxy. CI runs them on amd64 and arm64, and again inside the image as it's published. The page's own (`tests/web`) run in Chromium through Playwright, which isn't one of dl-ui's dependencies: without it, they're left out; CI runs them in a job of their own.
 
 **Releasing.** Set the version in `pyproject.toml` (then run `uv lock`), commit, and push an annotated tag, e.g. `git tag -a v1.1 -m "What changed" && git push origin v1.1`. CI publishes the `1.1` image (and `latest`, if it's the newest release) and a GitHub release with the tag's message as its notes.
 

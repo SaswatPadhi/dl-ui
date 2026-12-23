@@ -16,6 +16,13 @@ from tests.support.servers import FileServer, Socks5Proxy
 
 FINISHED = ("completed", "failed", "cancelled")
 
+# The page's tests (tests/web) need Playwright, which isn't one of dl-ui's dependencies (CI's web
+# job adds it): without it, they're left out, rather than each listed as skipped.
+try:
+    import playwright  # noqa: F401
+except ImportError:
+    collect_ignore = ["web"]
+
 
 @pytest.fixture(autouse=True)
 def previews_at_once(monkeypatch) -> None:
