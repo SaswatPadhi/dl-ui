@@ -423,6 +423,9 @@ class GalleryDl(Downloader):
             return None
         return Media(item.url, duration=item.duration)
 
+    def listed_source(self, item: Item) -> bool:
+        return True  # (its listed URL)
+
     def parse_line(
         self, line: str, stream: str, state: JobState, ctx: RunContext
     ) -> bool | str | None:

@@ -585,6 +585,11 @@ class YtDlp(Downloader):
             length = None
         return Media(url, sent, length)
 
+    def listed_source(self, item: Item) -> bool:
+        # A playlist's video as its listing found it, its formats' links and all; not one listed
+        # as a link to it (url, url_transparent: extracted anew each time)
+        return item.data is not None and item.data.get("_type", "video") == "video"
+
     def parse_line(
         self, line: str, stream: str, state: JobState, ctx: RunContext
     ) -> bool | str | None:

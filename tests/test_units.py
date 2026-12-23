@@ -1636,6 +1636,12 @@ async def test_where_videos_are_for_previews(tmp_path):
         run, _ = runner({c.url: f"https://v/a.m3u8\t30.0\t{parts}\tavc1\t{{}}"})
         with pytest.raises(NoSourceNow, match=rf"just now \(streamed in parts: {parts}\)$"):
             await YT.preview_source(Item("a", "A"), YT.validate({}), c, run)
+    # Videos as listed (whose links are found again by listing them again): a gallery's, and a
+    # playlist's listed formats and all; not one's extracted anew each time (from a link to it)
+    assert GDL.listed_source(video) and not YT.listed_source(Item("a", "A"))
+    assert YT.listed_source(Item("a", "A", data={"id": "a", "formats": []}))
+    for link in ("url", "url_transparent"):
+        assert not YT.listed_source(Item("a", "A", data={"_type": link, "url": "https://v/a"}))
 
 
 async def test_looked_up_sizes_leave_downloaded_files_as_on_disk(tmp_path):

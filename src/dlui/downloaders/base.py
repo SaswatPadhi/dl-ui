@@ -464,6 +464,12 @@ class Downloader:
         ``run`` is as for ``list_items``; raising means: maybe next time."""
         return None
 
+    def listed_source(self, item: Item) -> bool:
+        """Whether ``preview_source`` gives what the listing found of a video (its file's link,
+        which may expire: found again by listing the job's files again), not what's found anew
+        each time."""
+        return False
+
     def gone_keys(self, ctx: RunContext) -> dict[str, str]:
         """Keys of the items whose site no longer has them, with why: they aren't
         downloaded again (until the job is retried by hand)."""

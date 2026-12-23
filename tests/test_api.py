@@ -29,7 +29,7 @@ from PIL import Image
 from dlui import browse, previews, queue, sandbox, thumbs
 from dlui.app import create_app, host_allowed
 from dlui.db import MIGRATIONS
-from dlui.downloaders import JobState, Media, default_registry
+from dlui.downloaders import Item, JobState, Media, default_registry
 from dlui.downloaders.registry import EXCEPTIONS
 from dlui.errors import NoSourceNow
 from dlui.proxies import ProxyProfile
@@ -3024,6 +3024,58 @@ def test_a_clip_whose_part_didnt_come_is_for_later(client, monkeypatch):
     assert client.get(clip).status_code == 503 and asked == ["a"]  # (not 404: none)
     assert client.get(clip).status_code == 503 and asked == ["a"]  # (its link, as it was)
     assert client.get(clip).status_code == 200 and asked == ["a", "a"]  # (its link again)
+
+
+def test_a_video_whose_listed_link_expired_has_its_files_listed_again(client, monkeypatch):
+    """A video whose clips come from the link its listing found (a gallery's file's): that link
+    turned down as if it had expired (a 403), the job's files are listed again, first in line,
+    if they were listed a while ago, and its clips come from its link as it is now. Not if they
+    were listed lately: so fresh, it hadn't expired (the video's gone, say)."""
+    listed, expired = [], {"listing=1"}
+
+    async def list_items(self, url, options, ctx, run, found=None):
+        listed.append(url)
+        return [Item("a", "a.mp4", url=f"http://127.0.0.1:9/a.mp4?listing={len(listed)}")]
+
+    async def source(self, item, options, ctx, run):
+        return previews.Media(item.url, duration=30.0)
+
+    async def cut(url, start, path, root):
+        if url.rsplit("?", 1)[1] in expired:
+            return False  # (nothing, and nothing said)
+        path.write_bytes(b"clip")
+        return True
+
+    def check(self, url):
+        if url.rsplit("?", 1)[1] in expired:
+            raise previews.Refused("the video's server answered 403 Forbidden", 403)
+
+    monkeypatch.setattr(Dummy, "list_items", list_items)
+    monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
+    monkeypatch.setattr(Dummy, "preview_source", source)
+    monkeypatch.setattr(Dummy, "listed_source", lambda self, item: True)
+    monkeypatch.setattr(previews.Relay, "serving", _serving)
+    monkeypatch.setattr(previews.Relay, "check", check)
+    monkeypatch.setattr(queue, "cut", cut)
+    monkeypatch.setattr(queue, "firsts", lambda items, count=None: [])  # none ahead of time
+    db = client.app.state.services.store.db
+    sql = "UPDATE jobs SET listing = json_set(listing, '$.listed_at', ?) WHERE id = ?"
+    client.post("/api/queue/pause")
+    job = add(client, files="a")
+    client.post(f"/api/jobs/{job['id']}/pause")
+    wait_listed(client, job["id"])
+    clip = f"/api/jobs/{job['id']}/items/0/preview/{{}}"
+    assert client.get(clip.format(0)).status_code == 503  # (its link, turned down)
+    time.sleep(0.5)  # (a listing it set off would have begun)
+    assert len(listed) == 1  # (listed just now)
+    client.portal.call(db.execute, sql, (now(-queue.RELIST_AFTER - 1), job["id"]))  # a while ago
+    assert client.get(clip.format(0)).status_code == 503
+    wait_until(lambda: client.get(clip.format(0)).status_code == 200)  # (listed again)
+    assert len(listed) == 2
+    expired.add("listing=2")
+    assert client.get(clip.format(1)).status_code == 503
+    time.sleep(0.5)
+    assert len(listed) == 2  # (listed again just now)
 
 
 def test_a_clip_whose_cut_was_stopped_is_for_later(client, monkeypatch):

@@ -123,6 +123,11 @@ LOOKUP_PAUSE = (30.0, 300.0)
 # Seconds a video's source is used for its clips (sites' links expire: one its server turns down
 # as if it had, Refused.stale, is found again at once)
 SOURCE_TTL = 3600.0
+# Seconds since a job's files were listed (or that was tried) after which a video's link as its
+# listing found it (a gallery's file's), turned down as if it had expired (Refused.stale), has them
+# listed again, first in line, for their links as they are now; not sooner: so fresh, it hadn't (a
+# video gone from its site is turned down so too)
+RELIST_AFTER = 3600.0
 # Seconds a video whose tool finds no source of one file for it just now (NoSourceNow: streamed in
 # parts, as its site has it for now) goes without clips, till it's asked again
 NO_SOURCE_TTL = 600.0
@@ -1837,6 +1842,8 @@ class JobManager:
         except OSError as exc:
             if isinstance(exc, Refused) and exc.stale:  # (its link may have expired: found again)
                 self._sources.pop((job.id, preview_id(item)), None)
+                if tool.listed_source(item):  # (as its listing found it: listed again)
+                    await self._relist(job.id)
             raise
         except Exception as exc:
             raise OSError(str(exc)) from exc
@@ -1967,6 +1974,8 @@ class JobManager:
                     except Refused as exc:  # (its link may have expired: found again next time)
                         if exc.stale:
                             self._sources.pop((job.id, preview_id(item)), None)
+                            if tool.listed_source(item):  # (as its listing found it: listed again)
+                                await self._relist(job.id)
                         raise
                 except Unseekable as exc:  # none, for good: not asked for again and again
                     log.info("no clips of job %s's %s: %s", job.id, item.name, exc)
@@ -2011,6 +2020,22 @@ class JobManager:
             raise ClipLater(str(exc), now(NO_SOURCE_TTL)) from exc
         self._sources[key] = time.monotonic(), video
         return video
+
+    async def _relist(self, job_id: str) -> None:
+        """List a job's files again, first in line, for their links as they are now (sites'
+        expire): one of its videos, as its listing found it, was turned down as if its link had.
+        Not if they were listed (or that was tried) within RELIST_AFTER s, nor while they are."""
+        with contextlib.suppress(JobError):  # (removed meanwhile)
+            job = await self.get_job(job_id)
+            if not (job.listing and job.listing["state"] == "ready") or job_id in self._refreshing:
+                return
+            if job.listing.get("listed_at", "") > now(-RELIST_AFTER):  # (it hadn't expired)
+                return
+            if self._refresh_failed.get(job_id, 0) > time.time() - RELIST_AFTER:
+                return
+            log.info("job %s: a video's link was turned down: its files listed again", job_id)
+            self._stop_listing(job_id, clips=False)  # (its sizes not found yet: after it)
+            self._refresh(job)
 
     async def list_files(self, job_id: str) -> Job:
         """List a job's files without holding it; a finished job stays finished. Its file
@@ -3964,6 +3989,11 @@ class JobManager:
             if refresh:  # new files: chosen if all of an unfinished job's are, and marked new
                 chosen = job.status not in FINISHED and await self.store.all_chosen(job_id)
                 added = await self.store.merge_items(job_id, items, chosen)
+                if cached := [key for key in self._sources if key[0] == job_id]:
+                    # Videos found as listed before: as listed now (their links, renewed)
+                    renewed = {preview_id(i) for i in items if downloader.listed_source(i)}
+                    for key in (key for key in cached if key[1] in renewed):
+                        del self._sources[key]
                 if (job.listing or {}).get("looked_up"):  # (else the rest are looked up too)
                     only = set(added)
                     listing["looked_up"] = not added  # nothing new: nothing to look up
