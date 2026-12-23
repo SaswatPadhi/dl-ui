@@ -1467,17 +1467,29 @@ function summarize() {
   for (const [kind, n] of Object.entries(counts)) $(`#files-${kind}-count`).textContent = items.length ? n.toLocaleString() : "";
 }
 
-/** "Delete 1 folder, 2 files · 1.1 GB" (what's chosen of the download folder's, to the trash); in
- * the trash, "Restore 2" and "Purge 2". */
+/** How big what's listed is, all of it ("1.2 GB"; "+" while a folder's size is being counted): a
+ * search's finds in a folder it found too, counted with it. */
+function listedSize(shown) {
+  const folders = shown.filter((it) => it.folder && it.rel).map((it) => `${it.rel}/`);
+  let size = 0;
+  let more = false;
+  for (const it of shown) {
+    if (it.rel && folders.some((up) => it.rel.startsWith(up))) continue;
+    if (it.size == null) more = true;
+    else size += it.size;
+  }
+  return size ? `${bytes(size)}${more ? "+" : ""}` : "";
+}
+
+/** "12 items · 1.2 GB" (what's listed); "Delete 1 folder, 2 files · 1.1 GB" (what's chosen of the
+ * download folder's, to the trash); in the trash, "Restore 2" and "Purge 2". */
 function summarizeDeletes() {
   const picked = pickedItems();
-  const shownCount = mode === "trash" && nameQuery()
-    ? placed.filter((idx) => { const it = entryOf(idx); return it && !it.up; }).length
-    : items.length;
-  $("#files-count").textContent = !got ? "" : !shownCount ? (mode === "trash" ? "" : "0 items")
-    : mode === "trash" && nameQuery() && shownCount < items.length
-      ? `${shownCount.toLocaleString()} of ${items.length.toLocaleString()} items`
-      : plural(shownCount, "item");
+  const shown = mode === "trash" && nameQuery() ? placed.map(entryOf).filter((it) => it && !it.up) : items;
+  $("#files-count").textContent = !got ? "" : !shown.length ? (mode === "trash" ? "" : "0 items")
+    : [mode === "trash" && nameQuery() && shown.length < items.length
+      ? `${shown.length.toLocaleString()} of ${items.length.toLocaleString()} items`
+      : plural(shown.length, "item"), listedSize(shown)].filter(Boolean).join(" · ");
   if (mode === "trash") {
     const n = picked.length ? ` ${picked.length.toLocaleString()}` : "";
     $("#files-restore").textContent = `Restore${n}`;
