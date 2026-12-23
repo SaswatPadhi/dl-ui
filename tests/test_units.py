@@ -3684,9 +3684,15 @@ async def test_a_listing_bigger_than_sqlites_variables_limit(tmp_path):
     in one transaction, not a commit each."""
     import sqlite3
 
-    n = sqlite3.connect(":memory:").getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER) + 1
     db = Database(tmp_path / "db.sqlite")
     await db.connect()
+    # Past its connection's limit, made the usual build's (32,766): a build of 250,000 (CI's
+    # Python) had as many items take 30 s on a busy runner. (aiosqlite's own connection, on
+    # its own thread)
+    was = await db.conn._execute(
+        db.conn._conn.setlimit, sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 32766
+    )
+    n = min(was, 32766) + 1
     store = Store(db)
     await store.add_job(Job("j", "https://a.b/g", "gallerydl", "gallery-dl"))
     items = [Item(f"site/{i}", f"{i}.jpg") for i in range(n)]
