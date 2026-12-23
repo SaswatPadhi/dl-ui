@@ -2212,8 +2212,11 @@ class JobManager:
         """Download listed files now (a folder's, say): a running job's next, at once, then the
         others as before; a paused job's (and one waiting for files asked for so) alone, once a
         download may start, ahead of the jobs waiting, the job paused again once they're done
-        (``GRAB``), its other files chosen as they were. Those downloaded already, or that the
-        site no longer has, aren't asked for (JobError: if none is left, or one alone was)."""
+        (``GRAB``), its other files chosen as they were; a completed job's (those it has, not
+        chosen till now), chosen, as it runs again for them, ahead of the jobs waiting
+        (``FIRST``: it has no others), completed again once they're in. Those downloaded
+        already, or that the site no longer has, aren't asked for (JobError: if none is left,
+        or one alone was)."""
         if (active := self.active.get(job_id)) and active.finishing:
             await self._settled(job_id)
             active = self.active.get(job_id)
@@ -2247,9 +2250,18 @@ class JobManager:
             job.stats[FIRST] = sorted({*first, *now})
             await self._save(job)
             return await self._counted(job_id)
+        if job.status == COMPLETED:  # it runs again (as a new choice re-opens it: select)
+            await self._check_unfinished(job)
+            await self.store.select_items(job_id, now, add=True)
+            job.status, job.progress, job.error, job.attempts = QUEUED, None, None, 0
+            job.retry_at = job.finished_at = None
+            job.stats[FIRST] = sorted(now)
+            await self._save(job)
+            self._wakeup.set()
+            return await self._counted(job_id)
         grab = job.stats.get(GRAB)
         if not (job.status == PAUSED or (job.status == QUEUED and grab)):
-            raise JobError("Only a running or paused download can download a file now")
+            raise JobError("Only a running, paused or completed download can download a file now")
         await self.store.select_items(job_id, now, add=True)
         job.stats[GRAB] = sorted({*(grab or ()), *now})
         job.status, job.error = QUEUED, None

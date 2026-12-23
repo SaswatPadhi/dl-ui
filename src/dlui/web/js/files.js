@@ -1614,13 +1614,14 @@ async function save() {
 }
 
 /** Whether a job's files can be downloaded now: a running one's (next, then the others), a paused
- * one's (those alone, it paused again after them), and one's waiting for those (or resumed as it
- * waited for them: those first, then the others). */
-const nowable = (j) => j?.status === "running" || j?.status === "paused"
+ * one's (those alone, it paused again after them), one's waiting for those (or resumed as it
+ * waited for them: those first, then the others), and a completed one's not chosen till now (it
+ * runs again for them, as a running one: then it's completed again). */
+const nowable = (j) => j?.status === "running" || j?.status === "paused" || j?.status === "completed"
   || (j?.status === "queued" && (j.stats?.grab?.length > 0 || j.stats?.first?.length > 0));
 
 /** A running job gets this file next, then carries on with the others; a paused one, this file
- * alone (with any others asked for so), then it's paused again. */
+ * alone (with any others asked for so), then it's paused again; a completed one runs again for it. */
 async function downloadNow(idx) {
   try {
     await api(`/jobs/${jobId}/items/${idx}/now`, { method: "POST" });

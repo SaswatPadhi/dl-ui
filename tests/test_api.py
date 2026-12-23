@@ -1600,14 +1600,44 @@ def test_a_file_asked_for_now_as_a_paused_jobs_run_ends_is_downloaded_too(
     assert sorted(done.read_text().split()) == ["a", "c"]
 
 
-def test_only_a_running_or_paused_jobs_file_can_be_downloaded_now(client):
+def test_only_a_running_paused_or_completed_jobs_file_can_be_downloaded_now(client):
     client.post("/api/queue/pause")
     job = add_paused(client, files="a,b")
     wait_listed(client, job["id"], looked_up=False)
     client.post(f"/api/jobs/{job['id']}/resume")  # (waiting in line for all of its files)
-    res = client.post(f"/api/jobs/{job['id']}/items/1/now")
-    assert res.status_code == 409 and "running or paused" in res.text
+    assert client.post(f"/api/jobs/{job['id']}/items/1/now").status_code == 409
+    client.post(f"/api/jobs/{job['id']}/cancel")
+    assert client.post(f"/api/jobs/{job['id']}/items/1/now").status_code == 409  # (cancelled)
     assert client.post(f"/api/jobs/{job['id']}/items/9/now").status_code == 404
+
+
+def test_a_completed_jobs_file_not_chosen_downloaded_now(client, settings):
+    """A completed job's file not chosen till then, asked for now: chosen, the job runs again for
+    it, as a running one (not as a paused one getting files now), ahead of the jobs waiting, and
+    it's completed again."""
+    job = add_paused(client, files="a,b,c")
+    jobs = f"/api/jobs/{job['id']}"
+    wait_listed(client, job["id"], looked_up=False)
+    client.put(f"{jobs}/items", json={"selected": [0]})
+    client.post(f"{jobs}/resume")
+    assert wait_job(client, job["id"])["status"] == "completed"
+    assert client.put("/api/settings", json={"max_active": 1}).status_code == 200
+    busy = add(client, url="https://a.b/1", files="x", delay="30")
+    wait_job(client, busy["id"], until=("running",))
+    waiting = add(client, url="https://a.b/2", files="y", delay="5")  # (not done in a moment)
+    again = client.post(f"{jobs}/items/2/now").json()
+    assert (again["status"], again["stats"]["first"], again["listing"]["selected"]) == (
+        "queued",
+        [2],
+        2,
+    )
+    assert "grab" not in again["stats"]
+    client.post(f"/api/jobs/{busy['id']}/cancel")
+    done = wait_job(client, job["id"])
+    assert done["status"] == "completed" and "first" not in done["stats"]
+    assert client.get(f"/api/jobs/{waiting['id']}").json()["status"] in ("queued", "running")
+    client.post(f"/api/jobs/{waiting['id']}/cancel")
+    assert (settings.jobs_dir / job["id"] / "done.txt").read_text().split() == ["a", "c"]
 
 
 def test_a_file_asked_for_first_waits_until_it_is_chosen(client):
