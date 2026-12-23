@@ -4,11 +4,13 @@ options, its log), and the navbar, on top as the page scrolls past them."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
+from datetime import UTC, datetime
 
 import pytest
 
-from tests.web.conftest import add, serve, settled, until
+from tests.web.conftest import DESKTOP, add, open_page, serve, settled, until
 
 RECT = """(selector) => { const r = document.querySelector(selector).getBoundingClientRect();
   return {top: r.top, bottom: r.bottom, left: r.left, right: r.right}; }"""
@@ -92,6 +94,37 @@ def test_every_download_hidden(page):
     until(page, "() => !document.querySelector('#empty').classList.contains('d-none')")
     assert page.inner_text("#empty-text") == "No downloads to show."
     assert page.inner_text("#hidden-count") == "30"
+
+
+def test_todays_time_alone_its_day_after_midnight(browser, base):
+    """A card added today says when as the time alone (as its sheet does), with its day on hover;
+    the page left open past midnight, its day comes back (a finished one's too)."""
+    page = open_page(browser, base, DESKTOP, locale="en-US")
+    added = add(page)
+    at = page.evaluate(
+        "async (id) => (await (await fetch(`api/jobs/${id}`)).json()).added_at", added
+    )
+    # Two seconds before the end of the day it was added on, here (the page's time zone)
+    late = page.evaluate(
+        "(iso) => { const d = new Date(iso); d.setHours(23, 59, 58, 0); return +d; }", at
+    )
+    page.clock.install(time=datetime.fromtimestamp(late / 1000, tz=UTC))
+    page.reload()
+    page.wait_for_selector(f"{card(added)} .added")
+    shown = "(sel) => document.querySelector(sel).lastChild.textContent"  # (not "Added ", unseen)
+    time = r"\d{1,2}:\d{2}\s?[AP]M"
+    assert re.fullmatch(time, page.evaluate(shown, f"{card(added)} .added"))
+    title = page.get_attribute(f"{card(added)} .added", "title")
+    assert re.fullmatch(rf"Added [A-Z][a-z]{{2}} \d{{1,2}}, {time}", title)
+    assert re.match(rf"Finished:\s{time}", page.inner_text(f"{card('done00')} .stats"))
+    page.clock.run_for(4000)
+    until(page, f"(sel) => !/^\\d/.test(({shown})(sel))", f"{card(added)} .added")
+    assert page.evaluate(shown, f"{card(added)} .added") == title.removeprefix("Added ")
+    assert re.match(
+        r"Finished:\s[A-Z][a-z]{2}\s\d{1,2}\b", page.inner_text(f"{card('done00')} .stats")
+    )
+    page.context.close()
+    assert not page.errors
 
 
 def test_quiet_buttons_stay_bare(page):

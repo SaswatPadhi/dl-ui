@@ -11,7 +11,7 @@ import { openDownloads, openFiles } from "./files.js";
 import { openOptions } from "./jobsheet.js";
 import { openLog } from "./log.js";
 import { ACTIVE, emit, on, profile, proxyBadge, sortedJobs, state, toolName, UNTITLED } from "./state.js";
-import { $, api, bytes, clock, copyLink, esc, eta, format, parseSpeed, speed, storage, toast } from "./util.js";
+import { $, api, bytes, clock, copyLink, esc, eta, format, parseSpeed, speed, stamp, storage, toast } from "./util.js";
 
 const list = $("#jobs");
 const nodes = new Map(); // job id -> element
@@ -109,7 +109,8 @@ function statsHtml(job) {
     .join(" · ");
 }
 
-/** When a job was added: "Dec 15, 4:31 PM" (another year's with it). */
+/** When a job was added, with its day: "Dec 15, 4:31 PM" (another year's with it), as its card's time
+ * says it on hover (shown, today's is the time alone: stamp). */
 function addedAt(iso) {
   const d = new Date(iso);
   const year = d.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
@@ -360,15 +361,15 @@ function render(job) {
     title="Copy the link" aria-label="Copy the link"><i class="bi bi-copy small"></i></button>`;
   put(el.querySelector(".head"), `<span class="job-name">${copy}${opens}${added}</span>`);
   // Above it: its profile (Direct's too: red, your own address); at the right, its tool's chip, which
-  // opens its own options and its log, and when it was added.
+  // opens its own options and its log, and when it was added (today's: the time alone).
   const via = proxyBadge(profile(job.proxy));
-  const when = esc(addedAt(job.added_at));
+  const when = esc(stamp(job.added_at));
   const toolText = esc(toolName(job.tool));
   const tool = `<button type="button" class="badge rounded-pill tool tool-${esc(job.tool)} job-tool" data-action="options"
     data-id="${esc(job.id)}" title="Options and log" aria-label="${toolText}: options and log" aria-haspopup="dialog"><i
     class="bi bi-gear" aria-hidden="true"></i>${toolText}</button>`;
   put(el.querySelector(".top"), `${via}${tool}
-    <span class="added" title="Added ${when}"><span class="visually-hidden">Added </span>${when}</span>`);
+    <span class="added" title="Added ${esc(addedAt(job.added_at))}"><span class="visually-hidden">Added </span>${when}</span>`);
   // Under its status icon, its eye: open, it hides the job from the queue; shut (a hidden job, shown as
   // the navbar's eye is open), it shows it again.
   const eye = job.hidden ? button("hide", "bi-eye-slash", "Hidden: show it in the queue again", esc(job.id), "quiet job-eye")
@@ -724,3 +725,23 @@ on("queue", () => {
 });
 on("proxies", renderAll); // names and retry menus
 on("tools", renderAll);
+
+// Today's times are the time alone (when a card was added, when it finished): drawn again with their
+// day once it's over, at midnight, or as the page is seen again after it (a computer asleep, say).
+let today = new Date().toDateString();
+function redate() {
+  if (new Date().toDateString() === today) return;
+  today = new Date().toDateString();
+  for (const job of state.jobs.values()) render(job);
+}
+function atMidnight() {
+  const now = new Date();
+  const next = new Date(now);
+  next.setHours(24, 0, 1, 0); // (a second past)
+  setTimeout(() => {
+    redate();
+    atMidnight();
+  }, next - now);
+}
+atMidnight();
+document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && redate());

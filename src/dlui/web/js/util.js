@@ -201,6 +201,17 @@ export function clock(iso, timed = false) {
   return format(d, timed ? { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" } : { month: "short", day: "numeric" });
 }
 
+/** When, as a time if it's today ("4:19 PM"), else with its day ("Dec 12, 4:19 PM"; its year too, if it
+ * isn't this one's): a download's, added (its card) or its files listed (its sheet). */
+export function stamp(iso) {
+  const at = new Date(iso);
+  const today = new Date();
+  const time = format(at, { hour: "numeric", minute: "2-digit" });
+  if (at.toDateString() === today.toDateString()) return time;
+  const year = at.getFullYear() === today.getFullYear() ? {} : { year: "numeric" };
+  return `${format(at, { month: "short", day: "numeric", ...year })}, ${time}`;
+}
+
 /** Names in the order people read them ("2" before "10"): a collator made once, as localeCompare's
  * options made one each comparison. */
 export const byName = new Intl.Collator(undefined, { numeric: true }).compare;

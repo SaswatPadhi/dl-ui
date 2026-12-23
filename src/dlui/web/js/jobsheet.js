@@ -10,7 +10,7 @@ import { openLog } from "./log.js";
 import { optionControls, valueOf } from "./options.js";
 import { redraw, tapBesideCloses } from "./sheet.js";
 import { jobTitle, on, state, toolBadge, UNTITLED } from "./state.js";
-import { $, api, format, toast } from "./util.js";
+import { $, api, stamp, toast } from "./util.js";
 
 const EVERY = [0, 6, 12, 24, 168]; // hours: never, every 6 or 12 hours, every day, every week
 const sheet = $("#job-sheet");
@@ -65,17 +65,6 @@ function often(hours) {
   return n === 1 ? `every ${unit}` : `every ${n} ${unit}s`;
 }
 const sentence = (text) => text.replace(/^e/, "E");
-
-/** When, as a time if it's today ("4:19 PM"), else with its day ("Dec 12, 4:19 PM"; its year too, if it
- * isn't this one's). */
-function stamp(iso) {
-  const at = new Date(iso);
-  const today = new Date();
-  const time = format(at, { hour: "numeric", minute: "2-digit" });
-  if (at.toDateString() === today.toDateString()) return time;
-  const year = at.getFullYear() === today.getFullYear() ? {} : { year: "numeric" };
-  return `${format(at, { month: "short", day: "numeric", ...year })}, ${time}`;
-}
 
 $("#job-sheet-options").addEventListener("input", (ev) => {
   const { key, type } = ev.target.dataset;
