@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import os
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
@@ -69,8 +69,8 @@ class Site(NamedTuple):
 
 
 @contextmanager
-def serve(finished: int = 0) -> Iterator[Site]:
-    """dl-ui, served from a folder of its own, with so many finished downloads."""
+def serve(finished: int = 0, jobs: Iterable[Job] = ()) -> Iterator[Site]:
+    """dl-ui, served from a folder of its own, with so many finished downloads (and ``jobs``)."""
     with tempfile.TemporaryDirectory(prefix="dlui-web-") as tmp:
         settings = Settings(
             config_dir=Path(tmp) / "config",
@@ -78,32 +78,36 @@ def serve(finished: int = 0) -> Iterator[Site]:
             min_free_gb=0,
             password=PASSWORD,
         )
-        if finished:  # (in a thread of its own: Playwright's loop runs in this one)
+        seeded = [*(finished_job(i) for i in range(finished)), *jobs]
+        if seeded:  # (in a thread of its own: Playwright's loop runs in this one)
             settings.ensure_dirs()
             with ThreadPoolExecutor(1) as seeding:
-                seeding.submit(lambda: asyncio.run(_finished(settings, finished))).result()
+                seeding.submit(lambda: asyncio.run(_seed(settings, seeded))).result()
         with serve_app(create_app(settings, default_registry())) as port:
             yield Site(f"http://127.0.0.1:{port}/", settings.download_dir)
 
 
-async def _finished(settings: Settings, n: int) -> None:
+def finished_job(i: int) -> Job:
+    """A finished download (curl's, of a file nowhere), to seed dl-ui with: ``done00``, say."""
+    return Job(
+        f"done{i:02d}",
+        NOWHERE.format(i),
+        "curl",
+        "curl",
+        status="completed",
+        title=f"{i:02d}.bin",
+        progress=100.0,
+        file_count=1,
+        finished_at=now(),
+    )
+
+
+async def _seed(settings: Settings, jobs: list[Job]) -> None:
     db = Database(settings.db_path)
     await db.connect()
     store = Store(db)
-    for i in range(n):
-        await store.add_job(
-            Job(
-                f"done{i:02d}",
-                NOWHERE.format(i),
-                "curl",
-                "curl",
-                status="completed",
-                title=f"{i:02d}.bin",
-                progress=100.0,
-                file_count=1,
-                finished_at=now(),
-            )
-        )
+    for job in jobs:
+        await store.add_job(job)
     await db.close()
 
 

@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from tests.web.conftest import DESKTOP, add, open_page, serve, settled, until
+from tests.web.conftest import DESKTOP, add, finished_job, open_page, serve, settled, until
 
 RECT = """(selector) => { const r = document.querySelector(selector).getBoundingClientRect();
   return {top: r.top, bottom: r.bottom, left: r.left, right: r.right}; }"""
@@ -125,6 +125,48 @@ def test_todays_time_alone_its_day_after_midnight(browser, base):
     )
     page.context.close()
     assert not page.errors
+
+
+MARKED = """() => [...document.querySelectorAll('#sort-menu [data-sort].active')].map((item) =>
+  [item.dataset.sort, item.firstElementChild.className])"""
+
+
+def test_the_sort_menu_marks_added_till_a_sort_is_chosen(page):
+    """Till a sort is chosen, the Sort menu marks Added, the newest first: the queue's order (new
+    ones on top, links added at once in the order given); chosen again, the other way round."""
+    page.evaluate(
+        """async () => { await fetch('api/jobs', {method: 'POST',
+             headers: {'content-type': 'application/json'},
+             body: JSON.stringify({urls: ['http://127.0.0.1:9/a', 'http://127.0.0.1:9/b'],
+                                   tool: 'curl', paused: true})}); }"""
+    )
+    until(page, "() => document.querySelectorAll('#jobs .job').length === 32")
+    page.click("#sort-btn")
+    page.wait_for_selector("#sort-menu.show")
+    assert page.evaluate(MARKED) == [["added", "bi bi-arrow-down"]]
+    with page.expect_request(lambda r: r.url.endswith("/api/jobs/sort")) as sort:
+        page.click("#sort-menu [data-sort='added']")
+    assert sort.value.post_data_json == {"by": "added", "order": "asc"}
+    until(page, "() => !document.querySelector('#sort-menu.show')")
+    until(page, "() => document.querySelector('#jobs .job').dataset.id === 'done00'")
+    page.click("#sort-btn")
+    page.wait_for_selector("#sort-menu.show")
+    assert page.evaluate(MARKED) == [["added", "bi bi-arrow-up"]]
+
+
+def test_a_queue_in_another_order_has_no_sort_marked(browser):
+    """A queue in another order, sorted by none (as one shown before there were sorts): nothing
+    marked in the Sort menu."""
+    older, newer = finished_job(0), finished_job(1)
+    older.position, newer.position = 1, 2  # (the older one on top)
+    with serve(jobs=[older, newer]) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        until(page, "() => document.querySelectorAll('#jobs .job').length === 2")
+        page.click("#sort-btn")
+        page.wait_for_selector("#sort-menu.show")
+        assert page.evaluate(MARKED) == []
+        page.context.close()
+        assert not page.errors
 
 
 def test_quiet_buttons_stay_bare(page):

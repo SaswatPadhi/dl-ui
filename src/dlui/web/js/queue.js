@@ -488,7 +488,7 @@ function renderQueueState() {
     ? `<i class="bi bi-pause-circle"></i> ${q.reason ? `Queue paused: ${esc(q.reason)}` : "Queue paused. Downloads carry on when you resume."}`
     : "";
   volumeWarning(q.anonymous_volumes || []);
-  showSort();
+  if ($("#sort-menu").classList.contains("show")) showSort(); // (else as it opens)
 }
 
 /** dl-ui's folders on volumes Docker made as nothing was mounted there: easily lost. Shown until
@@ -673,9 +673,18 @@ const SORT_TITLES = {
   tool: { asc: "Tool, A to Z", desc: "Tool, Z to A" },
   profile: { asc: "Proxy profile, A to Z", desc: "Proxy profile, Z to A" },
 };
+/** The queue's sort: the one chosen last; none chosen yet, Added, the newest first, if the queue is in
+ * that order (it is till it's sorted, new ones going on top, links added at once as given: by when
+ * added, they tie), but an old one's, as it was shown before there were sorts. */
+function queueSort() {
+  if (state.queue.sort) return state.queue.sort;
+  const jobs = sortedJobs();
+  return jobs.every((job, i) => !i || jobs[i - 1].added_at >= job.added_at) ? { by: "added", order: "desc" } : null;
+}
+
 /** The sorts in their menu: the queue's marked, each's arrow the way it sorts (or would, chosen). */
 function showSort() {
-  const sort = state.queue.sort;
+  const sort = queueSort();
   for (const item of $("#sort-menu").querySelectorAll("[data-sort]")) {
     const key = item.dataset.sort;
     const on = sort?.by === key;
@@ -687,11 +696,12 @@ function showSort() {
     item.title = SORT_TITLES[key][order];
   }
 }
+$("#sort-btn").addEventListener("show.bs.dropdown", showSort); // (the jobs as they are now: Added's mark)
 $("#sort-menu").addEventListener("click", (ev) => {
   const item = ev.target.closest("[data-sort]");
   if (!item) return;
   const by = item.dataset.sort;
-  const sort = state.queue.sort;
+  const sort = queueSort();
   const order = sort?.by !== by ? SORTS[by] : sort.order === "desc" ? "asc" : "desc";
   api("/jobs/sort", { method: "POST", body: { by, order } }).catch((e) => toast(e.message));
 });
