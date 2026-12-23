@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 
-from tests.web.conftest import add
+from tests.web.conftest import PHONE, add
 
 
 def test_new_downloads_options_from_settings(page):
@@ -92,3 +92,28 @@ def test_a_downloads_own_options(page):
     assert page.input_value('#job-sheet-options [data-key="quality"]') == "audio"
     page.mouse.click(5, 5)  # beside it
     page.wait_for_selector("#job-sheet", state="hidden")
+
+
+def test_a_groups_toggles_wrap_under_its_first(phone):
+    """On a phone, a group's toggles that don't fit on its line go under its first one, not under
+    its name ("Embed:"), whose words are in line with the first's."""
+    options = f'#jobs .job[data-id="{add(phone)}"] .job-tool'
+    phone.wait_for_selector(options)
+    phone.click(options)
+    phone.wait_for_selector("#job-sheet[open] .opt-line")
+    for group in ("Embed", "SponsorBlock"):
+        line = f'#job-sheet-options .opt-line[aria-label="{group}"]'
+        boxes = phone.evaluate(
+            """(line) => [...document.querySelectorAll(`${line} .opt`)].map((el) => {
+                 const r = el.getBoundingClientRect(); return {left: r.left, top: r.top}; })""",
+            line,
+        )
+        wrapped = [box for box in boxes if box["top"] > boxes[0]["top"] + 5]
+        assert wrapped, f"{group}: all on one line, at {PHONE['width']} px"
+        assert all(abs(box["left"] - boxes[0]["left"]) < 0.5 for box in wrapped)
+        name, words = phone.evaluate(
+            """(line) => [`${line} .opt-line-name`, `${line} .opt label`].map((s) =>
+                 document.querySelector(s).getBoundingClientRect().top)""",
+            line,
+        )
+        assert abs(name - words) < 1

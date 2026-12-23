@@ -35,7 +35,7 @@ function control(tool, spec, prefix, vals) {
 }
 
 /** Options' controls, in their order: a group's (toggles) on a line of its own, after its name
- * ("Embed: Subtitles Metadata Thumbnail"). */
+ * ("Embed: Subtitles Metadata Thumbnail"), together (wrapped, under the first). */
 function controls(tool, specs, prefix, vals) {
   const drawn = new Set();
   return specs.map((spec) => {
@@ -44,7 +44,7 @@ function controls(tool, specs, prefix, vals) {
     drawn.add(spec.group);
     const members = specs.filter((o) => o.group === spec.group).map((o) => control(tool, o, prefix, vals)).join("");
     return `<div class="opt-line" role="group" aria-label="${esc(spec.group)}"><span class="opt-line-name">${
-      esc(spec.group)}:</span>${members}</div>`;
+      esc(spec.group)}:</span><div class="opt-line-items">${members}</div></div>`;
   }).join("");
 }
 

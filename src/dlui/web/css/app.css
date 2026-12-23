@@ -115,8 +115,11 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
 .opt.form-check { min-height: 0; margin: 0; }
 /* A password (gallery-dl's): as dots, in a text field (see form.js) */
 .opt input.secret { -webkit-text-security: disc; }
-/* A group of toggles, on a line of its own after its name ("Embed: Subtitles Metadata Thumbnail") */
-.opt-line { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .9rem; }
+/* A group of toggles, on a line of its own after its name ("Embed: Subtitles Metadata Thumbnail"): those
+   that wrap go under the first, not under the name, which is in line with the first's words */
+.opt-line { flex: 1 0 100%; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline;
+  column-gap: .9rem; }
+.opt-line-items { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .9rem; }
 .opt-line-name { font-size: .875rem; color: var(--bs-secondary-color); }
 /* iOS zooms into a field with text under 16px when it's tapped. Fields get 16px there, all but the
    links box and the proxy's and browser's lists, for which the page doesn't zoom on iOS (index.html);
