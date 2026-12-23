@@ -652,9 +652,10 @@ print(json.dumps(found))
 
 
 @jailed
-def test_viewings_work_has_the_lowest_priorities():
+def test_viewings_work_has_the_lowest_priorities(monkeypatch):
     """A jail for viewing's work (a preview's FFmpeg, a picture's decoder): it, and all it starts
     (each thread too), have only what CPU and disk nothing else wants; a download's, as it was."""
+    monkeypatch.setattr(sandbox, "IDLE", True)  # (as dl-ui has it: the other tests, not)
     idle = run(PRIORITIES, sandbox.Jail(to=frozenset(), what="the jail's tests", idle=True))
     assert idle == {"process": [5, 3], "thread": [5, 3]}
     plain = run(PRIORITIES, sandbox.Jail(to=frozenset(), what="the jail's tests"))

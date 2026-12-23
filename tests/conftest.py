@@ -37,6 +37,13 @@ def previews_at_once(monkeypatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def viewing_as_the_rest(monkeypatch) -> None:
+    """Viewing's work (a preview's FFmpeg, a picture shrunk) at the priorities of the rest, not
+    the lowest: with tests run at once, the CPU is busy, and it would wait for as long as it is."""
+    monkeypatch.setattr(sandbox, "IDLE", False)
+
+
+@pytest.fixture(autouse=True)
 def local_sites(monkeypatch) -> None:
     """The tests' servers, on this machine, stand in for sites: Direct jobs reach them (a test
     of where Direct reaches takes them away)."""

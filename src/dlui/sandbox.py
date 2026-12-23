@@ -60,6 +60,9 @@ JAILER = Path(__file__).with_name("jailer.py")
 EXTRA_READ: list[Path] = []
 EXTRA_WRITE: list[Path] = []
 EXTRA_REACH: set[str] = set()
+# Viewing's work at the lowest priorities (Jail.idle); not the tests', many run at once: with the
+# CPU that busy, theirs would wait for it (test_viewings_work_has_the_lowest_priorities has them)
+IDLE = True
 
 # memfd's seals (linux/fcntl.h): its size and contents as they are
 _F_ADD_SEALS = 1033
@@ -567,7 +570,7 @@ async def spawn(
             "write": [rule(p) for p in writable(jail.write)],
             "net": "direct" if isinstance(jail.to, Direct) else "proxy",
             "keep": secrets,  # (all else the jailer has is closed as the tool starts)
-            "idle": jail.idle,
+            "idle": jail.idle and IDLE,
         }
         ours, theirs = socket.socketpair()
         stack.enter_context(ours)
