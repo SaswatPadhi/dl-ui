@@ -171,6 +171,11 @@ def test_a_queue_in_another_order_has_no_sort_marked(browser):
         assert not page.errors
 
 
+# Once the window has faded in (window.shown): Bootstrap's dialogs take no ✕ meanwhile
+SHOWN = """() => document.querySelector('#files-modal')
+  .addEventListener('shown.bs.modal', () => { window.shown = true; }, { once: true })"""
+
+
 def test_a_finished_download_opens_its_folder_or_its_files_left_to_choose(browser):
     """Tapped, a finished download opens its folder if it has nothing left to choose (curl's one
     file, say), and its file picker if it has (files it lists that weren't chosen: each can be
@@ -185,8 +190,10 @@ def test_a_finished_download_opens_its_folder_or_its_files_left_to_choose(browse
         (site.downloads / "got" / "00.bin").write_bytes(b"0")
         page = open_page(browser, site.url, DESKTOP)
         window = "() => document.querySelector('#files-modal.show')?.dataset.window"
+        page.evaluate(SHOWN)
         page.click(f"{card('done00')} .job-open")
         assert until(page, window) == "downloads"
+        until(page, "() => window.shown")  # (faded in: till then, Bootstrap's don't close)
         page.click("#files-modal .btn-close")
         page.wait_for_selector("#files-modal", state="hidden")
         page.click(f"{card('done01')} .job-open")
