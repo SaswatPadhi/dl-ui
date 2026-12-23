@@ -18,6 +18,7 @@ from dlui import safefs, trash
 from dlui.store import now
 from tests.conftest import wait_job, wait_listed
 from tests.support.dummy import Dummy
+from tests.support.servers import picture
 
 
 def add_paused(client: TestClient, url: str = "https://a.b/g", **options) -> dict:
@@ -110,6 +111,91 @@ def test_a_folder_goes_whole_and_comes_back_beside_whats_there(client, settings)
     assert client.delete("/api/trash").status_code == 204
     assert os.listdir(root / ".trash") == [] and names(client, "site") == []
     assert client.get("/api/trash").json()["count"] == 0
+
+
+def test_a_folder_in_the_trash_is_looked_through_and_comes_back_in_parts(client, settings):
+    """A folder in the trash, looked through as the download folder is (its hidden files left
+    out, nothing through a link); parts of it put back where they were, the folders on their way
+    made again, the rest staying; or purged. It goes once nothing's left of it."""
+    root, outside = settings.download_dir, settings.config_dir / "elsewhere"
+    gallery = root / "site" / "gallery"
+    (gallery / "sub").mkdir(parents=True)
+    (gallery / "1.jpg").write_text("one")
+    (gallery / "sub" / "2.jpg").write_text("two!")
+    (gallery / "sub" / "3.jpg").write_text("three")
+    (gallery / ".hidden").write_text("x")
+    outside.mkdir()
+    (gallery / "out").symlink_to(outside)
+    entry = client.delete("/api/files/site/gallery").json()
+    files = f"/api/trash/{entry['id']}/files"
+    top = client.get(files).json()
+    assert (top["path"], top["was"]) == ("", "site/gallery")
+    shown = [(e["name"], e["folder"], e["size"], e.get("files")) for e in top["entries"]]
+    assert shown == [("sub", True, 9, 2), ("1.jpg", False, 3, None), ("out", False, 0, None)]
+    assert [e["kind"] for e in top["entries"][1:]] == ["image", None]  # (a link: as it is)
+    sub = client.get(f"{files}?path=sub").json()
+    assert (sub["was"], [e["name"] for e in sub["entries"]]) == (
+        "site/gallery/sub",
+        ["2.jpg", "3.jpg"],
+    )
+    for none in ("nope", "1.jpg", "out", "../gallery", ".hidden", "sub/../.."):
+        assert client.get(f"{files}?path={none}").status_code == 404, none
+    (root / "loose.txt").write_text("loose")
+    file = client.delete("/api/files/loose.txt").json()  # (a file's entry: nothing in it)
+    assert client.get(f"/api/trash/{file['id']}/files").status_code == 404
+    client.post(f"/api/trash/{file['id']}/restore")
+
+    # A part put back: its folders made again; another, into the folder there now
+    parts = f"/api/trash/{entry['id']}/parts"
+    back = client.post(f"{parts}/restore", json={"paths": ["sub/2.jpg", "nope"]}).json()
+    assert back["restored"] == [{"path": "site/gallery/sub/2.jpg"}]
+    assert [(f["path"], f["status"]) for f in back["failed"]] == [("nope", 404)]
+    assert (gallery / "sub" / "2.jpg").read_text() == "two!" and not (gallery / "1.jpg").exists()
+    assert counted(client, 9)["entries"][0]["files"] == 3  # (1.jpg, 3.jpg, .hidden)
+    back = client.post(f"{parts}/restore", json={"paths": ["sub"]}).json()
+    assert back == {"restored": [{"path": "site/gallery/sub"}], "failed": []}
+    assert sorted(os.listdir(gallery / "sub")) == ["2.jpg", "3.jpg"]
+    held = root / ".trash" / entry["id"] / "gallery"
+    assert sorted(os.listdir(held)) == [".hidden", "1.jpg", "out"]  # (sub: emptied, gone)
+    assert (held / "out").is_symlink()  # (a link, as it is)
+
+    # Purged in parts: once nothing's left of it, it goes
+    answer = client.post(f"{parts}/purge", json={"paths": ["1.jpg", "out"]}).json()
+    assert answer == {"purged": 2, "failed": []} and outside.is_dir()  # (the link alone)
+    assert os.listdir(held) == [".hidden"] and client.get("/api/trash").json()["count"] == 1
+    (held / ".hidden").unlink()  # (as it would be, had it been purged too)
+    assert client.post(f"{parts}/purge", json={"paths": ["gone"]}).json()["purged"] == 0
+    held.rmdir()
+    assert client.get(files).status_code == 404
+
+
+def test_pictures_in_the_trash(client, settings):
+    """A picture (or a video) in the trash has its picture, the one it had in the download
+    folder if it was made there, else made from it in the trash; a folder's too."""
+    root = settings.download_dir
+    (root / "site" / "g").mkdir(parents=True)
+    (root / "site" / "red.png").write_bytes(picture("red"))
+    (root / "site" / "g" / "blue.png").write_bytes(picture("blue"))
+    (root / "site" / "g" / "notes.txt").write_text("notes")
+    listed = {e["name"]: e for e in client.get("/api/files?path=site").json()["entries"]}
+    assert client.get(f"/api/thumbs/site/red.png?v={listed['red.png']['thumb']}").status_code == 200
+    made = set(os.listdir(settings.previews_dir / "files"))
+    red = client.delete("/api/files/site/red.png").json()
+    entries = {e["id"]: e for e in client.get("/api/trash").json()["entries"]}
+    assert entries[red["id"]]["thumb"] == listed["red.png"]["thumb"]  # (its own, from there)
+    res = client.get(f"/api/trash/{red['id']}/thumb?v={listed['red.png']['thumb']}")
+    assert res.status_code == 200 and res.headers["content-type"] == "image/webp"
+    assert set(os.listdir(settings.previews_dir / "files")) == made  # (none made again)
+    folder = client.delete("/api/files/site/g").json()
+    assert client.get("/api/trash").json()["entries"][0]["thumb"] is None  # (a folder)
+    inside = {
+        e["name"]: e for e in client.get(f"/api/trash/{folder['id']}/files").json()["entries"]
+    }
+    assert inside["blue.png"]["thumb"] and inside["notes.txt"]["thumb"] is None
+    blue = client.get(f"/api/trash/{folder['id']}/thumb?path=blue.png")
+    assert blue.status_code == 200 and blue.headers["content-type"] == "image/webp"
+    for none in ("notes.txt", "nope.png", "../red.png"):
+        assert client.get(f"/api/trash/{folder['id']}/thumb?path={none}").status_code == 404
 
 
 def test_only_whats_shown_in_the_downloads_goes(client, settings, tmp_path):
@@ -483,6 +569,24 @@ def test_a_jobs_folder_goes_to_the_trash_and_back(client, settings, in_folders):
         "A/e": (False, False, False),
     }
     assert sorted(os.listdir(in_folders / "A")) == ["a.bin", "b.bin", "c.bin.part"]
+
+
+def test_a_jobs_files_in_a_folder_in_the_trash_come_back_in_parts(client, settings, in_folders):
+    """A job's folder in the trash, a file of it put back: downloaded again, and chosen; another
+    purged: deleted; the rest still in the trash."""
+    job, _ = folder_job(client, in_folders)
+    entry = client.delete(f"/api/jobs/{job['id']}/folders/A").json()["entries"][0]
+    parts = f"/api/trash/{entry['id']}/parts"
+    back = client.post(f"{parts}/restore", json={"paths": ["a.bin"]}).json()
+    assert back == {"restored": [{"path": "site/g/A/a.bin"}], "failed": []}
+    assert client.post(f"{parts}/purge", json={"paths": ["b.bin"]}).json()["purged"] == 1
+    assert {k: v for k, v in states(client, job["id"]).items() if k in ("A/a", "A/b")} == {
+        "A/a": (True, True, False),
+        "A/b": (False, False, False),
+    }
+    assert deleted(client, job["id"]) == {"A/b"}
+    assert os.listdir(in_folders / "A") == ["a.bin"]
+    assert os.listdir(settings.download_dir / ".trash" / entry["id"] / "A") == ["c.bin.part"]
 
 
 def test_a_finished_jobs_folder_stays_finished(client, settings, in_folders):

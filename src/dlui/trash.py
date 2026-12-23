@@ -353,15 +353,126 @@ def _measure(base: Path, trash_id: str, name: str) -> tuple[int, int]:
         if not stat.S_ISDIR(info.st_mode):
             regular = stat.S_ISREG(info.st_mode)
             return (info.st_size, 1) if regular else (0, 0)
-        size = files = 0
-        with _closing(safefs.openat2(at, name, _READ)) as top:
-            for _, _, names, folder in os.fwalk(".", dir_fd=top):
-                for each in names:
-                    with contextlib.suppress(OSError):  # (gone meanwhile)
-                        info = os.stat(each, dir_fd=folder, follow_symlinks=False)
-                        if stat.S_ISREG(info.st_mode):
-                            size, files = size + info.st_size, files + 1
-        return size, files
+        return _measure_in(at, name)
+
+
+def _measure_in(at: int, name: str) -> tuple[int, int]:
+    """How big the folder ``name`` (in the folder ``at``) is, and how many files it has: its
+    files', all the way down, never through a link."""
+    size = files = 0
+    with _closing(safefs.openat2(at, name, _READ)) as top:
+        for _, _, names, folder in os.fwalk(".", dir_fd=top):
+            for each in names:
+                with contextlib.suppress(OSError):  # (gone meanwhile)
+                    info = os.stat(each, dir_fd=folder, follow_symlinks=False)
+                    if stat.S_ISREG(info.st_mode):
+                        size, files = size + info.st_size, files + 1
+    return size, files
+
+
+def _held_in(
+    base: Path, trash_id: str, name: str, parts: tuple[str, ...], sized: dict[str, tuple[int, int]]
+) -> list[dict[str, Any]] | None:
+    """What's in a folder that the trash's ``trash_id`` holds (``parts`` in what it holds,
+    ``name``; none: that itself), through no link: each folder with how big it is and how many
+    files it has (found once, then kept in ``sized``, by its ``parts``), each file with how big it
+    is, when it last changed and what it is by its name (a link: a file of none, as it is), as
+    ``GET /files`` says; hidden ones (a name that starts with ".") left out, as the explorer
+    leaves them. None if there's no such folder."""
+    try:
+        fd = safefs.opened((base / TRASH / trash_id / name).joinpath(*parts), base, _READ)
+    except OSError as exc:
+        if exc.errno in safefs.UNREACHABLE:
+            return None
+        raise
+    found: list[dict[str, Any]] = []
+    with _closing(fd):
+        for each in os.listdir(fd):
+            if each.startswith("."):
+                continue
+            try:
+                info = os.stat(each, dir_fd=fd, follow_symlinks=False)
+                if stat.S_ISDIR(info.st_mode):
+                    if (counted := sized.get(at := "/".join((*parts, each)))) is None:
+                        counted = sized[at] = _measure_in(fd, each)
+                    size, files = counted
+                    entry = {"name": each, "folder": True, "size": size, "files": files}
+                else:
+                    regular = stat.S_ISREG(info.st_mode)
+                    entry = {"name": each, "folder": False, "size": info.st_size if regular else 0}
+                    entry["kind"] = browse.kind(each) if regular else None
+            except OSError:  # (gone meanwhile)
+                continue
+            found.append(entry | {"modified": browse.stamp(info)})
+    return sorted(found, key=lambda entry: (not entry["folder"], entry["name"]))
+
+
+def _held_file(
+    base: Path, trash_id: str, name: str, parts: tuple[str, ...]
+) -> tuple[Path, os.stat_result] | None:
+    """A file that the trash's ``trash_id`` holds (at ``parts`` in what it holds, ``name``; none:
+    that itself), where it really is (through no link), and what it is; None if there's none
+    there (or a link, a folder)."""
+    *way, last = (name, *parts)
+    try:
+        with safefs.folder((base / TRASH / trash_id).joinpath(*way), base) as at:
+            info = os.stat(last, dir_fd=at, follow_symlinks=False)
+            real = Path(os.readlink(f"/proc/self/fd/{at}")) / last
+    except OSError as exc:
+        if exc.errno in safefs.UNREACHABLE:
+            return None
+        raise
+    return (real, info) if stat.S_ISREG(info.st_mode) else None
+
+
+def _prune(base: Path, trash_id: str, name: str, parts: tuple[str, ...]) -> None:
+    """The folders on the way to ``parts`` in what the trash's ``trash_id`` holds (``name``),
+    emptied (what was in them put back, or purged): gone, the deepest first, as far as they're
+    empty; the entry's own folder too, if that was all of it."""
+    entry, way = base / TRASH / trash_id, (name, *parts)
+    for depth in range(len(way), 0, -1):
+        try:
+            with safefs.folder(entry.joinpath(*way[: depth - 1]), base) as at:
+                os.rmdir(way[depth - 1], dir_fd=at)
+        except OSError:  # (not emptied: nor are those it's in)
+            return
+    with contextlib.suppress(OSError), safefs.folder(base / TRASH, base) as top:
+        os.rmdir(trash_id, dir_fd=top)
+
+
+def _put_part_back(base: Path, trash_id: str, path: str, inner: str) -> str:
+    """A file or folder in what the trash's ``trash_id`` holds (``inner`` in it), which was at
+    ``path`` in the downloads, moved back where it was, as _put_back moves all of it: the folders
+    on its way made again where they're gone (never through a link), into a folder there of the
+    same name, else beside what's there, named anew (see _merge). The folders it was in, in the
+    trash, gone once that leaves them empty (_prune). Where it went, as the downloads name it."""
+    top, parts = _parts(path), _parts(inner)
+    held = (base / TRASH / trash_id / top[-1]).joinpath(*parts[:-1])
+    there = base.joinpath(*top, *parts[:-1])
+    with safefs.folder(held, base) as src:
+        os.stat(parts[-1], dir_fd=src, follow_symlinks=False)  # (FileNotFoundError: none)
+        safefs.makedirs(there, base)
+        with safefs.folder(there, base) as dst:
+            went = _merge(src, parts[-1], dst, parts[-1])
+    _prune(base, trash_id, top[-1], parts[:-1])
+    return "/".join((*top, *parts[:-1], went))
+
+
+def _destroy_part(base: Path, trash_id: str, name: str, inner: str) -> None:
+    """A file or folder in what the trash's ``trash_id`` holds (``name``; ``inner`` in it),
+    purged, as _destroy purges all of it; the folders it was in gone once that leaves them empty
+    (_prune)."""
+    parts = _parts(inner)
+    held = (base / TRASH / trash_id / name).joinpath(*parts[:-1])
+    with safefs.folder(held, base) as at:
+        info = os.stat(parts[-1], dir_fd=at, follow_symlinks=False)  # (FileNotFoundError: none)
+        if not stat.S_ISDIR(info.st_mode):
+            os.unlink(parts[-1], dir_fd=at)
+        else:
+            if _holds_mount(Path(os.readlink(f"/proc/self/fd/{at}")) / parts[-1]):
+                raise OSError(errno.EBUSY, "holds another file system", parts[-1])
+            shutil.rmtree(parts[-1], dir_fd=at)
+    _prune(base, trash_id, name, parts[:-1])
 
 
 def _destroy(base: Path, name: str) -> None:
@@ -428,6 +539,9 @@ class Trash:
         # deletion, took seconds)
         self._where: dict[str, tuple[tuple[Any, ...], dict[str, list[int]]]] = {}
         self._warming: asyncio.Task | None = None
+        # How big the folders in each entry are, and how many files they have, by where they are
+        # in it ("sub/dir"): found as they're first listed (``held_in``), forgotten as it changes
+        self._sized: dict[str, dict[str, tuple[int, int]]] = {}
 
     @property
     def base(self) -> Path:
@@ -464,6 +578,53 @@ class Trash:
     async def entries(self) -> list[dict[str, Any]]:
         """What's in the trash, the last deleted first."""
         return [self._api(entry) for entry in await self.store.trash_entries()]
+
+    async def held_in(self, trash_id: str, inner: str) -> tuple[str, list[dict[str, Any]]]:
+        """What's in a folder in the trash (``inner`` in the entry ``trash_id``, a folder: "" for
+        that itself; see _held_in), and where it was in the downloads."""
+        entry = await self.store.get_trash(trash_id)
+        if not entry or not entry["folder"]:
+            raise UserError("No such folder in the trash", 404)
+        try:
+            parts = _parts(inner) if inner else ()
+        except ValueError:
+            raise UserError("No such folder in the trash", 404) from None
+        name = PurePosixPath(entry["path"]).name
+        sized = self._sized.setdefault(trash_id, {})
+        found = await asyncio.to_thread(_held_in, self.base, trash_id, name, parts, sized)
+        if found is None:
+            raise UserError("No such folder in the trash", 404)
+        return "/".join((entry["path"], *parts)), found
+
+    async def held_file(self, trash_id: str, inner: str) -> tuple[Path, str, os.stat_result] | None:
+        """A file in the trash (``inner`` in the entry ``trash_id``: "" for that itself): where it
+        really is (through no link), where it was in the downloads, and what it is; None if
+        there's none such."""
+        if not (entry := await self.store.get_trash(trash_id)):
+            return None
+        try:
+            parts = _parts(inner) if inner else ()
+        except ValueError:
+            return None
+        name = PurePosixPath(entry["path"]).name
+        if not (found := await asyncio.to_thread(_held_file, self.base, trash_id, name, parts)):
+            return None
+        return found[0], "/".join((entry["path"], *parts)), found[1]
+
+    async def files_of(self, entries: list[dict[str, Any]]) -> dict[str, os.stat_result]:
+        """What each of ``entries`` (as ``entries`` lists them) that's a file is, by id, through
+        no link: those that are files still (not a link, nor gone)."""
+
+        def found() -> dict[str, os.stat_result]:
+            held = {}
+            for entry in entries:
+                if not entry["folder"]:
+                    with contextlib.suppress(OSError):  # (a folder in the way, say: none)
+                        if got := _held_file(self.base, entry["id"], entry["name"], ()):
+                            held[entry["id"]] = got[1]
+            return held
+
+        return await asyncio.to_thread(found)
 
     async def summary(self) -> dict[str, Any]:
         """How many things are in the trash, and how big they are (those counted so far)."""
@@ -682,12 +843,105 @@ class Trash:
             kept = set(back)  # (the rest: deleted, as they're not where they were, put beside)
             await self.store.purged_items([i for i in items if (i[0], i[1]) not in kept])
             await self.store.delete_trash(trash_id)
+            self._sized.pop(trash_id, None)
             self._changed(job_id for job_id, _, _ in items)
         log.info("put %s back from the trash, as %s", entry["path"], went)
         for job_id in {job_id for job_id, _, _ in items}:
             await self.manager.counted(job_id)
         await self._publish()
         return {"path": went}
+
+    async def restore_parts(self, trash_id: str, paths: Collection[str]) -> dict[str, Any]:
+        """Put files or folders in an entry (``paths`` in it, as ``held_in`` names them:
+        "sub/a.jpg") back where they were (see _put_part_back), the rest staying; the jobs' files
+        in them are downloaded again, and chosen, where they're back. The entry goes once
+        nothing's left of it. ``restored``, where each went (``path``), and ``failed``
+        (``path``, ``status``, ``error``: why)."""
+        restored: list[dict[str, Any]] = []
+        failed: list[dict[str, Any]] = []
+        async with self._lock:
+            if not (entry := await self.store.get_trash(trash_id)) or not entry["folder"]:
+                raise UserError("No such folder in the trash", 404)
+            back: list[str] = []
+            for inner in dict.fromkeys(paths):
+                try:
+                    went = await asyncio.to_thread(
+                        _put_part_back, self.base, trash_id, entry["path"], inner
+                    )
+                except (ValueError, FileNotFoundError):
+                    failed.append({"path": inner, "status": 404, "error": "It isn't in the trash"})
+                except OSError as exc:
+                    why = _refused(exc)
+                    failed.append({"path": inner, "status": why.status, "error": str(why)})
+                else:
+                    restored.append({"path": went})
+                    back.append("/".join((entry["path"], inner)))
+            items = [
+                i
+                for i in await self.store.in_trash(trash_id)
+                if any(_within(i[2], at) for at in back)
+            ]
+            there = [
+                (job_id, idx)
+                for job_id, idx, path in items
+                if await asyncio.to_thread(_is_file, self.base, path)
+            ]
+            await self.store.untrash_items(there, done=True)
+            kept = set(there)  # (the rest: deleted, as they're not where they were, put beside)
+            await self.store.purged_items([i for i in items if (i[0], i[1]) not in kept])
+            await self._changed_entry(trash_id, entry)
+            self._changed(job_id for job_id, _, _ in items)
+        for job_id in {job_id for job_id, _, _ in items}:
+            await self.manager.counted(job_id)
+        if restored:
+            log.info("put %d of %s back from the trash", len(restored), entry["path"])
+        await self._publish()
+        return {"restored": restored, "failed": failed}
+
+    async def purge_parts(self, trash_id: str, paths: Collection[str]) -> dict[str, Any]:
+        """Purge files or folders in an entry (``paths`` in it, as ``held_in`` names them), the
+        rest staying; the jobs' files in them are deleted (not downloaded, nor chosen). The
+        entry goes once nothing's left of it. How many were (``purged``), and ``failed``
+        (``path``, ``status``, ``error``: why)."""
+        purged = 0
+        failed: list[dict[str, Any]] = []
+        async with self._lock:
+            if not (entry := await self.store.get_trash(trash_id)) or not entry["folder"]:
+                raise UserError("No such folder in the trash", 404)
+            name, gone = PurePosixPath(entry["path"]).name, []
+            for inner in dict.fromkeys(paths):
+                try:
+                    await asyncio.to_thread(_destroy_part, self.base, trash_id, name, inner)
+                except (ValueError, FileNotFoundError):
+                    failed.append({"path": inner, "status": 404, "error": "It isn't in the trash"})
+                except OSError as exc:
+                    why = _refused(exc)
+                    failed.append({"path": inner, "status": why.status, "error": str(why)})
+                else:
+                    purged += 1
+                    gone.append("/".join((entry["path"], inner)))
+            items = [
+                i
+                for i in await self.store.in_trash(trash_id)
+                if any(_within(i[2], at) for at in gone)
+            ]
+            await self.store.purged_items(items)
+            await self._changed_entry(trash_id, entry)
+        for job_id in {job_id for job_id, _, _ in items}:
+            await self.manager.counted(job_id)
+        if purged:
+            log.info("purged %d of %s (%s)", purged, entry["path"], trash_id)
+        await self._publish()
+        return {"purged": purged, "failed": failed}
+
+    async def _changed_entry(self, trash_id: str, entry: dict[str, Any]) -> None:
+        """An entry that parts of went: forgotten if nothing's left of it, else counted again."""
+        self._sized.pop(trash_id, None)
+        held = await asyncio.to_thread(_held, self.base) or {}
+        if trash_id not in held:
+            await self.store.delete_trash(trash_id)
+        else:
+            self._count(trash_id, PurePosixPath(entry["path"]).name)
 
     async def bring_back(self, job_id: str, chosen: Collection[int]) -> None:
         """Files of a job in the trash that are chosen again: put back where they were (see
@@ -742,6 +996,7 @@ class Trash:
         items = await self.store.in_trash(entry["id"])
         await self.store.purged_items(items)
         await self.store.delete_trash(entry["id"])
+        self._sized.pop(entry["id"], None)
         log.info("purged %s (%s)", entry["path"], entry["id"])
         return items
 

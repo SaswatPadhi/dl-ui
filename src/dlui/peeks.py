@@ -88,7 +88,19 @@ class Peeks:
         (no such file, nor one of those)."""
         if not (found := await asyncio.to_thread(self._file, rel)):
             return None
-        real, key, kind = found
+        return await self._pictured(*found)
+
+    async def picture_of(self, real: Path, rel: str, info: os.stat_result) -> Path | None:
+        """As ``picture``, of a file found otherwise: one in the trash (``real``: where it is,
+        through no link; ``info``: what it is), named for where it was in the download folder
+        (``rel``), so that the picture it had there is its own (and it, put back, has the one it
+        had here). None if there's none (nor one of those)."""
+        if browse.kind(rel) not in SHOWN or not stat.S_ISREG(info.st_mode):
+            return None
+        key = key_of(rel, info.st_size, browse.stamp(info))
+        return await self._pictured(real, key, browse.kind(rel) or "")
+
+    async def _pictured(self, real: Path, key: str, kind: str) -> Path | None:
         path = self.folder / f"{key}.webp"
         if await asyncio.to_thread(safefs.exists, path, self.root):
             return path

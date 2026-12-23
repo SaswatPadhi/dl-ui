@@ -147,9 +147,13 @@ What's deleted stays in the trash for 30 days, then it's purged (every hour, dl-
 
 | Endpoint | What it does |
 |---|---|
-| `GET /api/trash` | `{"entries", "count", "size"}`, the last deleted first: each entry's `id`, `name`, where it was (`path`), whether it's a `folder` (else its `kind`), its `size` and `files` (null until they're counted), when it was deleted (`deleted_at`) and when it's purged (`expires_at`) |
+| `GET /api/trash` | `{"entries", "count", "size"}`, the last deleted first: each entry's `id`, `name`, where it was (`path`), whether it's a `folder` (else its `kind`), its `size` and `files` (null until they're counted), when it was deleted (`deleted_at`) and when it's purged (`expires_at`); a picture's or a video's `thumb` (null: none) |
+| `GET /api/trash/{id}/files?path=sub` | what's in a folder in the trash (`path` in the entry, a folder: none for that itself), as `GET /api/files` lists one of the download folder's: its folders (`size`, `files`), then its files (`size`, `modified`, `kind`, `thumb`); hidden ones left out, nothing through a link. `{"path", "was", "entries"}`: `was`, where it was in the downloads |
+| `GET /api/trash/{id}/thumb?path=sub/a.jpg&v=` | a file's picture in the trash (`path` in the entry: none for that itself), the one it had in the downloads if it was made there; `404` for none |
 | `POST /api/trash/{id}/restore` | put it back where it was: the folders on its way made again, into a folder of the same name that's there now, beside anything else there, named anew (`a (2).jpg`). `{"path"}`: where it went. Jobs' files in it are `done` again, and `selected` |
 | `POST /api/trash/restore` | `{"ids": [...]}`: put each back, as `POST /api/trash/{id}/restore` does one: `{"restored": [{"path"}], "failed": [{"id", "status", "error"}]}` |
+| `POST /api/trash/{id}/parts/restore` | `{"paths": ["sub/a.jpg"]}`: put files or folders in an entry back where they were, each as an entry is put back (the folders on its way made again), the rest of it staying: `{"restored": [{"path"}], "failed": [{"path", "status", "error"}]}`. The entry goes once nothing's left of it |
+| `POST /api/trash/{id}/parts/purge` | `{"paths": [...]}`: purge files or folders in an entry, the rest of it staying: `{"purged": n, "failed": [{"path", "status", "error"}]}` |
 | `DELETE /api/trash/{id}` | purge it (jobs' files in it: not downloaded, to be chosen again) |
 | `POST /api/trash/purge` | `{"ids": [...]}`: purge each: `{"purged": n, "failed": [{"id", "status", "error"}]}` |
 | `DELETE /api/trash` | empty the trash: purge everything in it |
