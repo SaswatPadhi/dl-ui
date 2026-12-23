@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import pytest
 
@@ -63,9 +63,14 @@ def browser() -> Iterator[Any]:
         chromium.close()
 
 
+class Site(NamedTuple):
+    url: str  # its address
+    downloads: Path  # its download folder
+
+
 @contextmanager
-def serve(finished: int = 0) -> Iterator[str]:
-    """dl-ui, served from a folder of its own, with so many finished downloads: its address."""
+def serve(finished: int = 0) -> Iterator[Site]:
+    """dl-ui, served from a folder of its own, with so many finished downloads."""
     with tempfile.TemporaryDirectory(prefix="dlui-web-") as tmp:
         settings = Settings(
             config_dir=Path(tmp) / "config",
@@ -78,7 +83,7 @@ def serve(finished: int = 0) -> Iterator[str]:
             with ThreadPoolExecutor(1) as seeding:
                 seeding.submit(lambda: asyncio.run(_finished(settings, finished))).result()
         with serve_app(create_app(settings, default_registry())) as port:
-            yield f"http://127.0.0.1:{port}/"
+            yield Site(f"http://127.0.0.1:{port}/", settings.download_dir)
 
 
 async def _finished(settings: Settings, n: int) -> None:
@@ -103,9 +108,14 @@ async def _finished(settings: Settings, n: int) -> None:
 
 
 @pytest.fixture
-def base() -> Iterator[str]:
-    with serve() as url:
-        yield url
+def site() -> Iterator[Site]:
+    with serve() as served:
+        yield served
+
+
+@pytest.fixture
+def base(site: Site) -> str:
+    return site.url
 
 
 class Page:

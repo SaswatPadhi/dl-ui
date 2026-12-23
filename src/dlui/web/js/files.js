@@ -1474,7 +1474,7 @@ function summarizeDeletes() {
   const shownCount = mode === "trash" && nameQuery()
     ? placed.filter((idx) => { const it = entryOf(idx); return it && !it.up; }).length
     : items.length;
-  $("#files-count").textContent = !got ? "" : !shownCount ? ""
+  $("#files-count").textContent = !got ? "" : !shownCount ? (mode === "trash" ? "" : "0 items")
     : mode === "trash" && nameQuery() && shownCount < items.length
       ? `${shownCount.toLocaleString()} of ${items.length.toLocaleString()} items`
       : plural(shownCount, "item");
@@ -1528,16 +1528,19 @@ function filter(only) {
   const mine = mode === "job" && here ? items.filter((it) => it.name.startsWith(`${here}/`)) : items;
   const visible = mode === "job" ? mine.reduce((n, it) => n + !hides(it)[1], 0) : items.length; // (drawn or still to be)
   waiting = null; // (those shown, or awaiting their pictures, may have changed)
-  // Nothing in the folder shown (but ".."), or none the eyes leave, or that the search finds
+  // Nothing in the folder shown (but ".."), or none the eyes leave, or that the search finds. A folder
+  // of the download folder's with nothing in it but "..": its count alone says so (0 items).
   const none = $("#files-none");
   const empty = placed.every((idx) => { const it = entryOf(idx); return !it || it.up || hides(it)[1]; });
+  const up = placed.some((idx) => entryOf(idx)?.up);
   if (mode === "job" && empty && mine.length && !nameQuery() && Object.values(show).includes(false)) {
     none.innerHTML = `All ${mine.length.toLocaleString()} file${mine.length === 1 ? "" : "s"} hidden by filters — <button type="button" class="btn btn-link btn-sm p-0 align-baseline" data-show-all>Show all</button>`;
   } else {
     none.textContent = mode === "trash" ? (nameQuery() && items.length ? "No names match." : "The trash is empty.")
       : nameQuery() ? "No names match." : mode === "downloads" ? "This folder is empty." : "No files to show.";
   }
-  none.classList.toggle("d-none", !empty || (mode === "job" ? !items.length : !got));
+  none.classList.toggle("d-none", !empty || (mode === "job" ? !items.length : !got)
+    || (mode === "downloads" && up && !nameQuery()));
   showShown(visible, mine.length);
   pump(); // the pictures of the files shown
 }

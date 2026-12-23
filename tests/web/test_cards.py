@@ -17,8 +17,8 @@ RECT = """(selector) => { const r = document.querySelector(selector).getBounding
 @pytest.fixture
 def base() -> Iterator[str]:
     """(Here, a queue long enough to scroll: 30 finished downloads.)"""
-    with serve(finished=30) as url:
-        yield url
+    with serve(finished=30) as served:
+        yield served.url
 
 
 def card(job: str) -> str:
