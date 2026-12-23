@@ -48,9 +48,9 @@ const oneFile = (job) => Boolean(state.tools.find((t) => t.id === job.tool)?.one
  * (downloaded, of those chosen), "615 files" (all of them downloaded, or none yet of a job waiting
  * to), "5 / 10 files" (completed, downloaded of all that it has: some weren't chosen, or new ones
  * were found since), "13+ files" (more than are known: being listed, or its listing's limits stopped it), and
- * those skipped, unavailable and failed. How far it is,
- * unfinished: "30%". How big: "300 MB / 1.2 GB", or "1.2 GB" as its files are; "+" while there's
- * more than is known. Its speed and ETA, running; its attempts, failed. */
+ * those skipped, unavailable and failed. How big: "300 MB / 1.2 GB", or "1.2 GB" as its files are
+ * (a paused or waiting one's of one file too, as far as it got); "+" while there's more than is
+ * known. (How far it is, in all, its bar says.) Its speed and ETA, running; its attempts, failed. */
 function statsHtml(job) {
   const s = job.stats || {};
   const running = job.status === "running", waiting = job.status === "queued" || job.status === "paused";
@@ -90,9 +90,6 @@ function statsHtml(job) {
   if (!l && s.files_skipped && (running || job.status === "completed")) parts.push(tight(`${s.files_skipped.toLocaleString()} skipped`));
   if (unavailable(job)) parts.push(tight(`${unavailable(job).toLocaleString()} unavailable`));
   if (failedFiles(job)) parts.push(tight(`${failedFiles(job).toLocaleString()} failed`));
-  const far = running ? job.progress : !waiting ? null : !job.listing ? job.progress
-    : l?.state === "ready" && l.done ? (l.size && !l.unsized ? 100 * l.done_size / l.size : 100 * l.done / l.selected) : null;
-  if (far != null && (running || far > 0)) parts.push(`${Math.floor(far)}%`);
   if (running) {
     const total = s.bytes_total || l?.size;
     parts.push(sizes(s.bytes_done, total, !s.bytes_total && (!l || l.unsized > 0), whole));
@@ -101,10 +98,11 @@ function statsHtml(job) {
     if (left && (l || s.stage === "downloading")) parts.push(tight(`ETA ${left}`));
   } else if (short) parts.push(sizes(l.done_size, l.size_all, l.unsized_all > 0, false));
   else if (l) parts.push(sizes(l.done_size, l.size, more || l.unsized > 0, whole));
+  else if (waiting && s.bytes_done) parts.push(sizes(s.bytes_done, s.bytes_total, !s.bytes_total, false)); // (one file: so far)
   // How much its files take, over all its runs (of jobs done before dl-ui kept that: the last run's)
   else if (job.status === "completed") parts.push(sizes(0, s.saved ?? (job.file_count > 1 ? null : s.bytes_total || s.bytes_done), false, true));
   if (job.status === "failed" && job.attempts > 1) parts.push(count(job.attempts, "attempt"));
-  if (running && !parts.some(Boolean)) parts.push("starting…");
+  if (running && !parts.some(Boolean) && !(job.progress > 0)) parts.push("starting…"); // (else its bar says how far)
   return parts.filter(Boolean).map((part, i) => (i === 0 && mark ? `<span class="${mark}">${esc(part)}</span>` : esc(part)))
     .join(" · ");
 }
