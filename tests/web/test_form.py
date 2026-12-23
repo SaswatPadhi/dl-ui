@@ -8,6 +8,8 @@ from typing import Any
 
 import pytest
 
+from tests.web.conftest import until
+
 LINKS = [
     ("https://www.youtube.com/watch?v=YE7VzlLtp-4", "ytdlp"),
     ("https://www.flickr.com/photos/nasa2explore/albums/72157719264386711", "gallerydl"),
@@ -281,6 +283,47 @@ def test_a_links_sheet_opened_again_before_its_close_event(page):
     page.wait_for_timeout(50)
     first = geometry(page)["cells"][0]
     assert (first["tool"], first["own"]) == ("ytdlp", False)
+
+
+def test_links_without_their_scheme(page):
+    """A host and a path, or a host beginning with www., is a link without its scheme: https:// (but
+    http:// for an IP address); a file's name, or a word with dots, isn't."""
+    sent = []
+
+    def added(route, request):
+        body = json.loads(request.post_data)
+        sent.append(body)
+        jobs = [{"id": f"x{i}"} for i, _ in enumerate(body["urls"])]
+        route.fulfill(status=201, content_type="application/json", body=json.dumps(jobs))
+
+    page.route(
+        "**/api/jobs",
+        lambda route, request: (
+            added(route, request) if request.method == "POST" else route.continue_()
+        ),
+    )
+    page.fill("#urls", "example.com/a.mp4\nfile.txt\nwww.example.org\n192.168.1.5:8080/files/")
+    assert [c["line"] for c in cells(page, 3)] == [0, 2, 3]  # (none for file.txt)
+    page.focus("#urls")
+    page.keyboard.press("Control+End")
+    page.keyboard.press("Enter")
+    paste(page, "see youtu.be/abc and t.co/xyz!")
+    assert lines(page)[-2:] == ["youtu.be/abc", "t.co/xyz"]  # (a row each, as typed)
+    page.click("#queue-btn")
+    until(page, "() => true")  # (a turn of the page's)
+    for _ in range(50):
+        if sent:
+            break
+        page.wait_for_timeout(50)
+    assert sent[0]["urls"] == [
+        "https://example.com/a.mp4",
+        "https://www.example.org",
+        "http://192.168.1.5:8080/files/",
+        "https://youtu.be/abc",
+        "https://t.co/xyz",
+    ]
+    page.wait_for_timeout(200)
+    assert page.evaluate(TEXT) == "file.txt"  # (no link: it stays)
 
 
 def test_queue_sends_each_links_own(page):

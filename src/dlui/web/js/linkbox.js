@@ -7,6 +7,7 @@
 // a row (the first line typed into an emptied box, say) put in one, in place, the caret where it was;
 // formatting (Ctrl+B, say) none. The box grows with its rows, from 3 to 12, then scrolls.
 
+import { endsWithLink, startsWithLink } from "./links.js";
 import { esc } from "./util.js";
 
 /** ``box``, a links box (in a wrap of its own): ``button(text)`` says what the button of a line shows
@@ -101,9 +102,8 @@ export function linkBox(box, { button, open, apart: several }) {
     const head = part([first, 0], [range.startContainer, range.startOffset]);
     const tail = part([range.endContainer, range.endOffset], [last, last.childNodes.length]);
     text = text.replace(/\r\n?/g, "\n");
-    const link = /^https?:\/\/\S/i;
-    if (apart && head || link.test(text) && /https?:\/\/\S+$/i.test(head) && !/^\S/.test(tail)) text = `\n${text}`;
-    if (/https?:\/\/\S+$/i.test(text) && link.test(tail) && !/\S$/.test(head)) text = `${text}\n`;
+    if (apart && head || startsWithLink(text) && endsWithLink(head) && !/^\S/.test(tail)) text = `\n${text}`;
+    if (endsWithLink(text) && startsWithLink(tail) && !/\S$/.test(head)) text = `${text}\n`;
     const lines = (head + text + tail).split("\n");
     const split = lines.map((line) => several(line)?.join("\n") ?? line);
     if (split.every((line, i) => line === lines[i])) {

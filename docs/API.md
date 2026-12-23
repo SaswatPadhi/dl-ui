@@ -40,6 +40,7 @@ curl -H "Authorization: Bearer $DLUI_TOKEN" https://example.com/dl-ui/api/jobs
 `POST /api/jobs` adds one or more links, and answers `201` with the new jobs. New jobs go on top of the queue; they start oldest first.
 
 - **A line with several links** separated by spaces is that many links; any other line is one link.
+- **A link without its scheme**, a host and a path (`example.com/page`) or a host beginning with `www.`, is taken as `https://`, or `http://` for an IP address or `localhost`; anything else is refused (`422`), as a file's name is (`file.txt`). `POST /api/resolve` takes them so too, answering each as it was asked.
 - **The same link twice** is added once, and a link already in the queue with the same tool is left out, written either way: `youtu.be/ID` is `youtube.com/watch?v=ID`, and share links' `?si=` and `utm_…` don't count (two videos of one playlist are two links). `409` if that leaves none.
 - **A link its tool can't take** (a MEGA link that isn't to a file or a folder, say) is refused with `422`, saying why, and none of them is added.
 

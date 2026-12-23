@@ -299,6 +299,25 @@ def speed(value: str | int | None) -> int | None:
         raise HTTPException(422, str(exc)) from None
 
 
+# A link without its scheme, as the page takes one too (links.js): a host and a path
+# ("example.com/page", "192.168.1.5:8080/files/"), or a host beginning with www.
+_HOST = (
+    r"(?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z](?:[a-z0-9-]*[a-z0-9])?"
+    r"|(?:\d{1,3}\.){3}\d{1,3}|localhost)(?::\d{1,5})?"
+)
+_BARE = re.compile(rf"{_HOST}/\S*|www\.{_HOST}(?:[/?#]\S*)?", re.IGNORECASE)
+_LOCAL = re.compile(r"(?:(?:\d{1,3}\.){3}\d{1,3}|localhost)(?:[:/?#]|$)", re.IGNORECASE)
+
+
+def with_scheme(text: str) -> str:
+    """A link without its scheme with one: https://, but http:// for an IP address or localhost (a
+    server at home, most likely); anything else as it is. One with spaces (a file's name) goes by
+    what's before them."""
+    if _BARE.fullmatch(text.split(" ", 1)[0]):
+        return ("http://" if _LOCAL.match(text) else "https://") + text
+    return text
+
+
 def is_http_url(url: str) -> bool:
     try:
         parts = urlsplit(url)
@@ -309,14 +328,15 @@ def is_http_url(url: str) -> bool:
 
 def clean_urls(values: list[str]) -> list[str]:
     """Split, trim, check and de-duplicate submitted URLs: one a line, or several on a line
-    with spaces between them (as text shared from a chat has them). A line that's one URL
-    with spaces has them as %20, as browsers send them (a file's name: "My Video.mp4")."""
+    with spaces between them (as text shared from a chat has them), each with its scheme
+    (``with_scheme``). A line that's one URL with spaces has them as %20, as browsers send them
+    (a file's name: "My Video.mp4")."""
     found: list[str] = []
     for line in (line.strip() for value in values for line in value.splitlines()):
-        words = line.split()
+        words = [with_scheme(word) for word in line.split()]
         if len(words) > 1 and all(map(is_http_url, words)):
             found += words
-        elif is_http_url(line):
+        elif is_http_url(line := with_scheme(line)):
             found.append(re.sub(r"\s", lambda space: quote(space[0], safe=""), line))
         else:
             found.append(line)  # (turned down, as it was given)
@@ -469,11 +489,12 @@ async def resolve(body: ResolveRequest, svc: Svc) -> list[dict[str, Any]]:
     """The tool that automatic selection picks for each URL (offline, no network); where it
     picks it on a hunch, the one that takes the link over if it's a web page (``fallback``)."""
 
-    def pick(url: str) -> dict[str, Any]:
+    def pick(given: str) -> dict[str, Any]:
+        url = with_scheme(given)  # (as it was given, in the answer)
         if not is_http_url(url):
-            return {"url": url, "tool": None}
+            return {"url": given, "tool": None}
         tool = svc.registry.resolve(url)
-        found: dict[str, Any] = {"url": url, "tool": tool.id}
+        found: dict[str, Any] = {"url": given, "tool": tool.id}
         if fallback := svc.registry.fallback(url, tool):
             found["fallback"] = fallback["tool"]
         return found

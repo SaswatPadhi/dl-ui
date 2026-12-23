@@ -310,6 +310,25 @@ def test_job_validation(client):
     )
 
 
+def test_links_without_their_scheme(client):
+    """A host and a path, or a host beginning with www., is a link without its scheme: https://, but
+    http:// for an IP address or localhost; its own options, given by it as written, are its. A
+    file's name, or a host alone, isn't one. Auto's picks are for them too, answered as asked."""
+    urls = ["a.b/x y.bin\nwww.a.b", "192.168.1.5:8080/files/", "localhost/x"]
+    own = {"a.b/x y.bin": {"tool": "curl"}}
+    jobs = client.post("/api/jobs", json={"urls": urls, "tool": "dummy", "own": own}).json()
+    assert [(j["url"], j["tool"]) for j in jobs] == [
+        ("https://a.b/x%20y.bin", "curl"),
+        ("https://www.a.b", "dummy"),
+        ("http://192.168.1.5:8080/files/", "dummy"),
+        ("http://localhost/x", "dummy"),
+    ]
+    for bare in ("file.txt", "a.b", "v1.2/x"):
+        assert client.post("/api/jobs", json={"url": bare, "tool": "dummy"}).status_code == 422
+    picks = client.post("/api/resolve", json={"urls": ["a.b/c.zip", "file.txt"]}).json()
+    assert picks == [{"url": "a.b/c.zip", "tool": "curl"}, {"url": "file.txt", "tool": None}]
+
+
 def test_dummy_job_lifecycle(client):
     res = client.post(
         "/api/jobs",

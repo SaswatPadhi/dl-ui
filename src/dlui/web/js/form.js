@@ -7,9 +7,10 @@
 // download's own are its own.
 // Links are found in what's pasted: one or more on a line, or amid words ("Watch this:
 // https://…!"), several pasted on a line each put on a line of its own; lines without one stay in the
-// box as the links are queued.
+// box as the links are queued. A link needn't have its scheme ("example.com/page": links.js).
 
 import { linkBox } from "./linkbox.js";
+import { hasLink, LINK, withScheme } from "./links.js";
 import { openLink, settle } from "./linksheet.js";
 import { optionControls, visible } from "./options.js";
 import { on, profile, proxyBadge, state, toolBadge, toolName } from "./state.js";
@@ -37,7 +38,6 @@ const box = $("#urls");
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform);
 const ALT = MAC ? "⌥ Enter" : "Alt+Enter"; // a link's sheet, from its line
 
-const LINK = /https?:\/\/[^\s<>"'`]+/gi;
 const AT_ONCE = 500; // links a request takes at most (the API's): more go in parts
 const CLOSING = { ")": "(", "]": "[", "}": "{" };
 const tally = (text, char) => text.split(char).length - 1;
@@ -61,17 +61,20 @@ function trimLink(url) {
 const CUT = /^https?:\/\/[^\s/?#]+\/(?:[^?#\s]*\/)?[^/?#.\s]+$/i;
 const NAMED = /^(?: +[^\s<>"'`]+)+?\.[a-z0-9]{2,5}[.,;:!?)\]"'»”’]*$/i;
 
-/** The links in a line of text: each without what follows it there, but its spaces. */
-function linksIn(text) {
+/** The links in a line of text, as written: each without what follows it there, but its spaces. */
+function written(text) {
   const found = [];
   for (const match of text.matchAll(LINK)) {
     const rest = text.slice(match.index + match[0].length).trimEnd();
-    const spaced = CUT.test(match[0]) && NAMED.test(rest) && !/https?:\/\//i.test(rest);
+    const spaced = CUT.test(withScheme(match[0])) && NAMED.test(rest) && !hasLink(rest);
     found.push(trimLink(spaced ? match[0] + rest : match[0]).replaceAll(" ", "%20"));
     if (spaced) break; // (the rest of the line was its own)
   }
-  return found.filter((url) => /^https?:\/\/[^\s/?#]+/i.test(url));
+  return found.filter((url) => /^https?:\/\/[^\s/?#]+/i.test(withScheme(url)));
 }
+
+/** The links in a line of text, each with its scheme. */
+const linksIn = (text) => written(text).map(withScheme);
 
 /** The links on each of the box's lines. */
 const linesNow = () => links.lines().map((line) => linksIn(line.trim()));
@@ -276,9 +279,9 @@ async function openLine(i) {
   });
 }
 
-/** A line's links, if it has several (pasted, each on a row of its own). */
+/** A line's links, as written, if it has several (pasted, each on a row of its own). */
 function apart(line) {
-  const found = linksIn(line.trim());
+  const found = written(line.trim());
   return found.length > 1 ? found : null;
 }
 
@@ -289,7 +292,7 @@ async function submit(ev, paused = false) {
   const { urls: found, other } = parse();
   const urls = [...new Set(found)];
   if (!urls.length) {
-    if (other.length) toast("No links to queue: they start with http:// or https://", "secondary");
+    if (other.length) toast("No links to queue", "secondary");
     box.focus();
     return;
   }
