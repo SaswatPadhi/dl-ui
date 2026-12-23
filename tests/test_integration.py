@@ -1362,12 +1362,13 @@ def test_crash_mid_download_resumes(settings, file_server):
         "DLUI_MIN_FREE_GB": "0",
     }
     base = f"http://127.0.0.1:{port}/api"
+    slow = 30  # seconds an answer may take (a server just started, on a busy machine)
 
     def serve() -> subprocess.Popen:
         proc = subprocess.Popen([sys.executable, "-m", "dlui"], env=env)
         for _ in range(150):
             with contextlib.suppress(httpx2.TransportError):
-                if httpx2.get(f"{base}/health").status_code == 200:
+                if httpx2.get(f"{base}/health", timeout=slow).status_code == 200:
                     return proc
             time.sleep(0.1)
         raise AssertionError("dl-ui did not start")
@@ -1375,9 +1376,11 @@ def test_crash_mid_download_resumes(settings, file_server):
     url = file_server.url("/files/crash.bin?size=4000000&rate=1000000")
     server = serve()
     try:
-        job = httpx2.post(f"{base}/jobs", json={"url": url, "tool": "curl"}).json()[0]
+        added = httpx2.post(f"{base}/jobs", json={"url": url, "tool": "curl"}, timeout=slow)
+        job = added.json()[0]
         for _ in range(100):
-            if httpx2.get(f"{base}/jobs/{job['id']}").json()["stats"].get("bytes_done"):
+            stats = httpx2.get(f"{base}/jobs/{job['id']}", timeout=slow).json()["stats"]
+            if stats.get("bytes_done"):
                 break
             time.sleep(0.1)
         for pid in [server.pid, *descendants(server.pid)]:
@@ -1385,7 +1388,7 @@ def test_crash_mid_download_resumes(settings, file_server):
         server.wait()
         server = serve()
         for _ in range(300):
-            done = httpx2.get(f"{base}/jobs/{job['id']}").json()
+            done = httpx2.get(f"{base}/jobs/{job['id']}", timeout=slow).json()
             if done["status"] in ("completed", "failed"):
                 break
             time.sleep(0.1)
