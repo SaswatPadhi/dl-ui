@@ -63,9 +63,10 @@ jobs:
           uv run ruff format --check .
 
       # Integration tests run the real yt-dlp, gallery-dl, megatools, curl and
-      # FFmpeg binaries against local test servers (no internet needed).
+      # FFmpeg binaries against local test servers (no internet needed); as many at once as
+      # the runner has cores (they mostly wait on the tools and the servers).
       - name: Test
-        run: uv run pytest -q
+        run: uv run pytest -q -n auto
 
   web:
     # The page itself, in Chromium (tests/web). Playwright isn't one of dl-ui's dependencies:

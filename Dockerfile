@@ -136,7 +136,7 @@ COPY pyproject.toml uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     set -eu; \
     uv export --frozen --only-group dev --no-hashes --no-annotate --no-emit-project \
-      | grep -E '^(pytest|pytest-asyncio|httpx2)==' > /tmp/tests.txt; \
+      | grep -E '^(pytest|pytest-asyncio|pytest-xdist|execnet|httpx2)==' > /tmp/tests.txt; \
     uv pip install --python /opt/dl-ui/bin/python -r /tmp/tests.txt
 COPY tests ./tests
 
@@ -147,7 +147,7 @@ RUN adduser -D -u 4242 tester \
 USER tester
 ENV PYTHONDONTWRITEBYTECODE=1
 ENTRYPOINT []
-CMD [ "python", "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider" ]
+CMD [ "python", "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider", "-n", "auto" ]
 
 
 # ---- The image ----------------------------------------------------------------------------

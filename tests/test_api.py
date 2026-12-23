@@ -2828,9 +2828,11 @@ def test_pictures_asked_for_come_first(client, file_server):
     client.post(f"/api/jobs/{job['id']}/pause")
     wait_listed(client, job["id"], looked_up=False)
     time.sleep(0.2)  # ahead of time, two at a time: five seconds' worth
-    began = time.monotonic()
     assert client.get(f"/api/jobs/{job['id']}/items/19/thumb").status_code == 200
-    assert time.monotonic() - began < 3  # after one of theirs at most, not behind them all
+    # Its picture asked for right after those under way (a few more, on a busy machine), not
+    # behind the 18 others (by when each was asked: a busy machine takes longer, not otherwise)
+    asked = [path for _, path, _ in file_server.requests if path.startswith("/pics/red/")]
+    assert next(n for n, path in enumerate(asked) if path.startswith("/pics/red/f19.")) < 6
 
 
 def test_clips_that_cant_be_cut_keep_out_of_the_way(client, monkeypatch):

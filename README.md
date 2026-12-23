@@ -230,7 +230,7 @@ uv sync
 DLUI_AUTH=none DLUI_CONFIG_DIR=data/config DLUI_DOWNLOAD_DIR=data/downloads uv run dlui
 # then open http://localhost:8080
 
-uv run pytest                                      # all the tests, offline
+uv run pytest -n auto                              # all the tests, offline, on every core
 uv run --with playwright pytest tests/web          # the page's, in a browser (Playwright's Chromium, or Chrome)
 uv run ruff check . && uv run ruff format --check .
 uv run --with playwright python scripts/screenshots.py   # the screenshots, again (uses Google Chrome)
