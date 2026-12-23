@@ -1,0 +1,313 @@
+"""The add form, in a browser: the links box (a row a line), each link's cell and sheet, and what
+Queue sends."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import pytest
+
+LINKS = [
+    ("https://www.youtube.com/watch?v=YE7VzlLtp-4", "ytdlp"),
+    ("https://www.flickr.com/photos/nasa2explore/albums/72157719264386711", "gallerydl"),
+    ("https://mega.nz/folder/NkQ2xbZT#Lr8yP3dVwqH5sT0aE7cJ1g", "megatools"),
+    (
+        "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-13.2.0-amd64-netinst.iso",
+        "curl",
+    ),
+    ("https://download.blender.org/release/", "opendir"),
+]
+
+TEXT = "() => [...document.querySelector('#urls').children].map((d) => d.textContent).join('\\n')"
+# A row a line: rows (divs) of text alone, a <br> at the end of an empty one, nothing else
+ROWS = """() => [...document.querySelector('#urls').childNodes].every((n) => n.nodeName === 'DIV'
+  && [...n.childNodes].every((c) => c.nodeType === 3 && !c.data.includes('\\n')
+    || c.nodeName === 'BR' && !c.nextSibling))"""
+GEOMETRY = """() => {
+  const box = document.querySelector('#urls');
+  const rows = [...box.children].map((d) => {
+    const r = d.getBoundingClientRect(), s = getComputedStyle(d);
+    const range = document.createRange();
+    range.selectNodeContents(d);
+    const tops = [...range.getClientRects()].map((q) => Math.round(q.top * 10) / 10);
+    const lines = [...new Set(tops)];
+    const above = r.top + d.clientTop + parseFloat(s.paddingTop);
+    const below = r.bottom - parseFloat(s.paddingBottom);
+    return { top: r.top + d.clientTop, bottom: r.bottom, lines, mid: (above + below) / 2 };
+  });
+  const cells = [...document.querySelectorAll('.link-opts')].map((b) => {
+    const r = b.getBoundingClientRect(), i = b.querySelector('i').getBoundingClientRect();
+    return { line: +b.dataset.line, top: r.top, bottom: r.bottom, mid: (i.top + i.bottom) / 2,
+             tool: (b.className.match(/tool-(\\w+)/) || [])[1] || null,
+             own: b.classList.contains('own'), title: b.title };
+  });
+  const b = box.getBoundingClientRect();
+  return { rows, cells, height: b.height, top: b.top + box.clientTop,
+           bottom: b.bottom - box.clientTop, scrollHeight: box.scrollHeight,
+           clientHeight: box.clientHeight };
+}"""
+
+
+def geometry(page: Any) -> dict:
+    return page.evaluate(GEOMETRY)
+
+
+def cells(page: Any, n: int) -> list[dict]:
+    """The cells of the first ``n`` links, once each has its tool's color."""
+    for _ in range(100):
+        found = geometry(page)["cells"]
+        if len(found) >= n and all(c["tool"] for c in found[:n]):
+            return found
+        page.wait_for_timeout(50)
+    raise AssertionError(f"cells not colored: {geometry(page)['cells']}")
+
+
+def lines(page: Any) -> list[str]:
+    return page.evaluate(TEXT).split("\n")
+
+
+def caret(page: Any, row: int, offset: int) -> None:
+    page.evaluate(
+        """([row, offset]) => { const t = document.querySelector('#urls').children[row].firstChild;
+           getSelection().setBaseAndExtent(t, offset, t, offset); }""",
+        [row, offset],
+    )
+
+
+def fits(g: dict) -> bool:
+    """Each cell its row's (under the rule above it), its icon centered on the row's link."""
+    for c in g["cells"]:
+        r = g["rows"][c["line"]]
+        if r["bottom"] < g["top"] or r["top"] > g["bottom"]:
+            continue  # (scrolled out of the box)
+        if (
+            max(abs(c["top"] - r["top"]), abs(c["bottom"] - r["bottom"]), abs(c["mid"] - r["mid"]))
+            > 0.6
+        ):
+            return False
+    return True
+
+
+def paste(page: Any, text: str) -> None:
+    page.evaluate("(text) => navigator.clipboard.writeText(text)", text)
+    page.keyboard.press("Control+V")
+    page.wait_for_timeout(50)
+
+
+@pytest.mark.parametrize("device", ["page", "phone"])
+def test_a_row_a_link_in_its_tools_color(device, request):
+    """A row a line, the first and last as tall as the others; a wrapped link's lines closer than
+    links; each link's cell its row's, in its tool's color, its icon centered on the link."""
+    page = request.getfixturevalue(device)
+    g = geometry(page)
+    one = g["rows"][0]["bottom"] - g["rows"][0]["top"]
+    assert page.evaluate("() => document.querySelector('.urls-wrap').hasAttribute('data-empty')")
+    assert abs(g["height"] - 2 - (3 * one + 2)) < 1.5  # (empty: 3 rows tall)
+    page.fill("#urls", "\n".join(url for url, _ in LINKS))
+    assert page.evaluate(ROWS)
+    assert [c["tool"] for c in cells(page, 5)] == [tool for _, tool in LINKS]
+    g = geometry(page)
+    assert fits(g)
+    single = [r["bottom"] - r["top"] for r in g["rows"] if len(r["lines"]) == 1]
+    assert max(single) - min(single) < 0.6
+    wrapped = next(r for r in g["rows"] if len(r["lines"]) > 1)
+    between = min(
+        b["lines"][0] - a["lines"][-1] for a, b in zip(g["rows"], g["rows"][1:], strict=False)
+    )
+    assert wrapped["lines"][1] - wrapped["lines"][0] < between - 4
+    counts = page.inner_text("#tool-counts").split()
+    assert counts.count("1") == 5
+
+
+def test_pasted_links_a_row_each_undone_at_once(page):
+    """Several links pasted on a line: a row each (the words between them left out); undone, as it
+    was before. A link pasted just after a link, or before one: a row of its own; into the middle of
+    a line, where it's put, the caret after it."""
+    page.fill("#urls", LINKS[0][0])
+    page.focus("#urls")
+    page.keyboard.press("Control+End")
+    page.keyboard.press("Enter")
+    before = page.evaluate(TEXT)
+    paste(page, "see https://example.com/a.mp4 and https://example.com/b.mp4!")
+    assert lines(page)[-2:] == ["https://example.com/a.mp4", "https://example.com/b.mp4"]
+    assert page.evaluate(ROWS)
+    page.keyboard.press("Control+Z")
+    assert page.evaluate(TEXT) == before and page.evaluate(ROWS)
+    caret(page, 0, len(LINKS[0][0]))
+    paste(page, "https://example.com/c.mp4")
+    assert lines(page)[:2] == [LINKS[0][0], "https://example.com/c.mp4"]
+    caret(page, 0, 0)
+    paste(page, "https://example.com/d.mp4")
+    assert lines(page)[:2] == ["https://example.com/d.mp4", LINKS[0][0]]
+    caret(page, 1, 8)
+    paste(page, "XY")
+    page.keyboard.type("Z")
+    assert lines(page)[1] == "https://XYZwww.youtube.com/watch?v=YE7VzlLtp-4"
+
+
+def test_typing_keeps_a_row_a_line(page):
+    """Enter and Shift+Enter: a row each; Ctrl+B: plain text still. All of it deleted: one empty
+    row, its placeholder; typed into: rows; undone step by step: as it was, rows all along."""
+    page.fill("#urls", LINKS[0][0])
+    page.focus("#urls")
+    page.keyboard.press("Control+End")
+    page.keyboard.press("Enter")
+    page.keyboard.type("https://example.com/t1")
+    page.keyboard.press("Shift+Enter")
+    page.keyboard.press("Control+b")
+    page.keyboard.type("https://example.com/t2")
+    assert lines(page) == [LINKS[0][0], "https://example.com/t1", "https://example.com/t2"]
+    assert page.evaluate(ROWS)
+    before = page.evaluate(TEXT)
+    page.keyboard.press("Control+A")
+    page.keyboard.press("Delete")
+    assert page.evaluate(TEXT) == "" and page.evaluate(ROWS)
+    assert page.evaluate("() => document.querySelector('.urls-wrap').hasAttribute('data-empty')")
+    page.keyboard.type("https://example.com/n1")
+    page.keyboard.press("Enter")
+    page.keyboard.type("x")
+    assert page.evaluate(TEXT) == "https://example.com/n1\nx" and page.evaluate(ROWS)
+    for _ in range(10):
+        page.keyboard.press("Control+Z")
+        page.wait_for_timeout(30)
+        assert page.evaluate(ROWS)
+        if page.evaluate(TEXT) == before:
+            break
+    assert page.evaluate(TEXT) == before
+    assert all(r["bottom"] - r["top"] > 10 for r in geometry(page)["rows"])  # (no empty row left)
+
+
+def test_dropped_links_after_the_row_dropped_on(page):
+    """Dropped from elsewhere: its text alone (no markup), its links a row each, after the row it's
+    dropped on."""
+    page.fill("#urls", "\n".join(url for url, _ in LINKS[:2]))
+    row = geometry(page)["rows"][0]
+    left = page.evaluate("() => document.querySelector('#urls').getBoundingClientRect().left")
+    page.evaluate(
+        """([x, y]) => { const dt = new DataTransfer();
+           dt.setData('text/html', '<b>bold</b> <a href="https://example.com/d1">x</a>');
+           dt.setData('text/plain', 'https://example.com/d1 https://example.com/d2');
+           document.querySelector('#urls').dispatchEvent(new DragEvent('drop',
+             { dataTransfer: dt, clientX: x, clientY: y, bubbles: true, cancelable: true })); }""",
+        [left + 120, row["bottom"] - 4],
+    )
+    assert lines(page) == [
+        LINKS[0][0],
+        "https://example.com/d1",
+        "https://example.com/d2",
+        LINKS[1][0],
+    ]
+    assert "<b>" not in page.evaluate("() => document.querySelector('#urls').innerHTML")
+
+
+def test_a_links_sheet(page):
+    """A cell tapped: the link's sheet, Auto's pick chosen; another tool, or its options, saved:
+    the link's own (its cell's color, a dot on its icon, the counts); Cancel changes nothing;
+    Defaults: Auto's pick and Settings' options again."""
+    page.fill("#urls", "\n".join(url for url, _ in LINKS[:2]))
+    cells(page, 2)
+    page.click('.link-opts[data-line="1"]')
+    page.wait_for_selector("#link-sheet[open]")
+    assert page.input_value("#link-sheet-tools input:checked") == "gallerydl"
+    assert page.is_disabled("#link-sheet-save") and page.is_disabled("#link-sheet-defaults")
+    page.fill('#link-sheet-options [data-key="password"]', "x")
+    assert not page.is_disabled("#link-sheet-save")
+    page.fill('#link-sheet-options [data-key="password"]', "")
+    assert page.is_disabled("#link-sheet-save")  # (as it was: nothing to save)
+    page.fill('#link-sheet-options [data-key="password"]', "x")
+    page.click("#link-sheet-save")
+    page.wait_for_selector("#link-sheet", state="hidden")
+    page.wait_for_timeout(50)
+    assert geometry(page)["cells"][1]["own"] and "(its own)" in geometry(page)["cells"][1]["title"]
+
+    page.click('.link-opts[data-line="0"]')
+    page.wait_for_selector("#link-sheet[open]")
+    page.click('label[for="link-tool-gallerydl"]')
+    page.click("#link-sheet-save")
+    page.wait_for_selector("#link-sheet", state="hidden")
+    page.wait_for_timeout(50)
+    first = geometry(page)["cells"][0]
+    assert (first["tool"], first["own"]) == ("gallerydl", True)
+    assert "yt-dlp" not in page.inner_text("#tool-counts")
+
+    page.click('.link-opts[data-line="0"]')
+    page.wait_for_selector("#link-sheet[open]")
+    page.click('label[for="link-tool-curl"]')
+    page.click("#link-sheet .sheet-foot >> text=Cancel")
+    page.wait_for_selector("#link-sheet", state="hidden")
+    assert geometry(page)["cells"][0]["tool"] == "gallerydl"
+
+    page.focus("#urls")
+    caret(page, 0, 5)
+    page.keyboard.press("Alt+Enter")  # (its line's sheet, from the keyboard)
+    page.wait_for_selector("#link-sheet[open]")
+    assert page.inner_text("#link-sheet-title") == LINKS[0][0]
+    page.click("#link-sheet-defaults")
+    assert page.input_value("#link-sheet-tools input:checked") == "ytdlp"
+    page.click("#link-sheet-save")
+    page.wait_for_selector("#link-sheet", state="hidden")
+    page.wait_for_timeout(50)
+    first = geometry(page)["cells"][0]
+    assert (first["tool"], first["own"]) == ("ytdlp", False)
+
+
+def test_queue_sends_each_links_own(page):
+    """Queue: Auto for the links, each one's own tool and options with it; the box emptied, the
+    links' own gone with them."""
+    sent = []
+
+    def add(route, request):
+        body = json.loads(request.post_data)
+        sent.append(body)
+        jobs = [{"id": f"x{i}"} for i, _ in enumerate(body["urls"])]
+        route.fulfill(status=201, content_type="application/json", body=json.dumps(jobs))
+
+    page.route(
+        "**/api/jobs",
+        lambda route, request: (
+            add(route, request) if request.method == "POST" else route.continue_()
+        ),
+    )
+    page.fill("#urls", "\n".join(url for url, _ in LINKS[:2]))
+    cells(page, 2)
+    page.click('.link-opts[data-line="1"]')
+    page.wait_for_selector("#link-sheet[open]")
+    page.fill('#link-sheet-options [data-key="password"]', "x")
+    page.click("#link-sheet-save")
+    page.wait_for_selector("#link-sheet", state="hidden")
+    page.click("#queue-btn")
+    for _ in range(50):
+        if sent:
+            break
+        page.wait_for_timeout(50)
+    body = sent[0]
+    assert "tool" not in body and body["urls"] == [url for url, _ in LINKS[:2]]
+    assert body["own"] == {LINKS[1][0]: {"options": {"gallerydl": {"password": "x"}}}}
+    page.wait_for_timeout(200)
+    assert page.evaluate(TEXT) == "" and page.locator(".link-opts").count() == 0
+    page.fill("#urls", LINKS[1][0])
+    assert not cells(page, 1)[0]["own"]  # (queued: none of its own now)
+
+
+def test_the_box_grows_then_scrolls(page):
+    """As tall as its rows, 12 at most; then it scrolls, the cells with their rows."""
+    page.fill("#urls", "\n".join(f"https://example.com/files/{i:02d}.bin" for i in range(20)))
+    cells(page, 20)
+    g = geometry(page)
+    row = g["rows"][1]["bottom"] - g["rows"][1]["top"] + 1
+    assert abs(g["height"] - 2 - (12 * row - 1)) < 2 and g["scrollHeight"] > g["clientHeight"]
+    page.evaluate("() => { document.querySelector('#urls').scrollTop = 100; }")
+    page.wait_for_timeout(100)
+    assert fits(geometry(page))
+
+
+def test_a_cell_tapped_on_a_phone_leaves_the_keyboard_down(phone):
+    """Tapped on a phone, a cell opens its sheet without the box focused (its keyboard stays
+    down)."""
+    phone.fill("#urls", "\n".join(url for url, _ in LINKS[:2]))
+    cells(phone, 2)
+    phone.evaluate("() => document.activeElement.blur()")
+    phone.tap('.link-opts[data-line="1"]')
+    phone.wait_for_selector("#link-sheet[open]")
+    assert phone.evaluate("() => document.activeElement?.id") != "urls"

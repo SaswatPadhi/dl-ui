@@ -1,0 +1,149 @@
+"""The queue's cards, in a browser: what's on a card and where (its eye under its status icon, its
+way out the last of its buttons, red as Remove), its tool's chip and the sheet that opens (its
+options, its log), and the navbar, on top as the page scrolls past them."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+
+import pytest
+
+from tests.web.conftest import add, serve, settled, until
+
+RECT = """(selector) => { const r = document.querySelector(selector).getBoundingClientRect();
+  return {top: r.top, bottom: r.bottom, left: r.left, right: r.right}; }"""
+
+
+@pytest.fixture
+def base() -> Iterator[str]:
+    """(Here, a queue long enough to scroll: 30 finished downloads.)"""
+    with serve(finished=30) as url:
+        yield url
+
+
+def card(job: str) -> str:
+    return f'#jobs .job[data-id="{job}"]'
+
+
+def test_a_card_its_eye_under_its_status_its_way_out_last(page):
+    """On top, its profile, its tool's chip (its icon and its name) and when it was added; its eye
+    under its status icon; its way out the last of its buttons, a little apart: Cancel. Cancelled,
+    from keys: Remove there, in red, and the focus on Retry, the first, not on it."""
+    job = card(add(page))
+    page.wait_for_selector(f"{job} .job-tool")
+    top = page.evaluate(
+        """(job) => [...document.querySelector(`${job} .top`).children].map((e) =>
+             ['proxy', 'job-tool', 'added'].find((c) => e.classList.contains(c)) || e.className)""",
+        job,
+    )
+    assert top == ["proxy", "job-tool", "added"]
+    assert page.inner_text(f"{job} .job-tool") == "yt-dlp"
+    assert page.locator(f"{job} .job-tool .bi-sliders").count() == 1
+    eye = page.evaluate(RECT, f"{job} .eye [data-action='hide']")
+    icon = page.evaluate(RECT, f"{job} .status-icon")
+    assert abs((eye["left"] + eye["right"]) / 2 - (icon["left"] + icon["right"]) / 2) < 1
+    assert eye["top"] > icon["bottom"]
+    buttons = (
+        f"() => [...document.querySelectorAll('{job} .actions button')]"
+        ".map((b) => [b.dataset.action, b.className])"
+    )
+    last = page.evaluate(buttons)[-1]
+    assert last[0] == "cancel" and "btn-outline-danger" not in last[1]
+    way = page.evaluate(RECT, f"{job} .actions > .way")
+    folder = page.evaluate(RECT, f"{job} [data-action='folder']")
+    assert round(way["left"] - folder["right"]) == 8  # (.5rem: twice the others' gap)
+    page.focus(f"{job} [data-action='cancel']")
+    page.keyboard.press("Enter")
+    page.wait_for_selector(f"{job} [data-action='remove']")
+    last = page.evaluate(buttons)[-1]
+    assert last[0] == "remove" and "btn-outline-danger" in last[1]
+    assert page.evaluate("() => document.activeElement.dataset.action") == "retry"
+
+
+def test_the_eye_hides_a_card_and_shows_it_again(page):
+    """Its eye takes a card out of the queue; with the hidden ones shown (the navbar's eye), its eye
+    shut, which shows it again."""
+    job = card(add(page))
+    page.click(f"{job} .eye [data-action='hide']")
+    page.wait_for_selector(job, state="detached")
+    page.click("#hidden-btn")
+    page.wait_for_selector(f"{job} .eye .bi-eye-slash")
+    page.wait_for_timeout(700)  # (past the card's double-tap guard)
+    page.click(f"{job} .eye [data-action='hide']")
+    page.wait_for_selector(f"{job} .eye .bi-eye")
+    page.click("#hidden-btn")
+    page.wait_for_timeout(300)
+    assert page.locator(job).count() == 1
+
+
+def test_a_cards_chip_opens_its_sheet_and_its_log(page):
+    """Its tool's chip opens its sheet, its options there; Log, at its foot, its log, the sheet
+    closed; that closed, Back has nothing left to close."""
+    added = add(page)
+    page.click(f"{card(added)} .job-tool")
+    page.wait_for_selector("#job-sheet[open]")
+    assert page.locator('#job-sheet-options [data-key="quality"]').count() == 1
+    page.click("#job-sheet-log")
+    page.wait_for_selector("#log-modal.show")
+    assert not page.evaluate("() => document.querySelector('#job-sheet').open")
+    assert page.inner_text("#log-id") == f"job {added}"
+    page.wait_for_timeout(400)  # (faded in: till then, Bootstrap's dialogs take no Esc)
+    page.keyboard.press("Escape")
+    page.wait_for_selector("#log-modal", state="hidden")
+    until(page, "() => !history.state?.dialog")
+
+
+def test_a_tool_thats_gone_still_has_its_sheet_and_log(page):
+    """A job whose tool dl-ui no longer has (a plugin taken away): its chip still opens its sheet,
+    no options there, but its log."""
+    job = card(add(page, tool="gallerydl"))
+    page.wait_for_selector(f"{job} .job-tool")
+    page.evaluate(
+        """async () => { const { state, emit } = await import('./js/state.js');
+             state.tools = state.tools.filter((t) => t.id !== 'gallerydl'); emit('tools'); }"""
+    )
+    page.click(f"{job} .job-tool")
+    page.wait_for_selector("#job-sheet[open]")
+    assert "No options" in page.inner_text("#job-sheet-options")
+    assert page.is_visible("#job-sheet-log") and page.is_hidden("#job-sheet-new")
+
+
+@pytest.mark.parametrize("device", ["page", "phone"])
+def test_the_navbar_stays_on_top(device, request):
+    """Scrolled, the navbar stays on top (under the offline banner while it shows), the add form
+    below it on a desktop; what's focused from under it comes to rest below it; its own buttons
+    focused, the page stays where it is."""
+    page = request.getfixturevalue(device)
+    page.wait_for_selector("#jobs .job:nth-child(30)")
+    page.mouse.wheel(0, 1500)
+    until(page, "() => scrollY > 1000")
+    nav = settled(page, RECT, "#app-view > nav")
+    assert nav["top"] == 0
+    form = page.evaluate(RECT, "#add-form")
+    if device == "page":
+        assert abs(form["top"] - (nav["bottom"] + 16)) < 1  # (1rem below it)
+    else:
+        assert form["bottom"] < 0  # (on a phone, it scrolls away)
+    under = page.evaluate(
+        """(navBottom) => {
+             const all = [...document.querySelectorAll('#jobs .job button:not(:disabled)')];
+             const b = all.find((x) => {
+                 const r = x.getBoundingClientRect();
+                 return r.top >= 0 && r.top < navBottom - 4;
+               }) || all.findLast((x) => x.getBoundingClientRect().bottom < 0);
+             b.id = 'under-the-navbar';
+             b.focus();
+             return true;
+           }""",
+        nav["bottom"],
+    )
+    assert under
+    assert settled(page, RECT, "#under-the-navbar")["top"] >= nav["bottom"]
+    y = settled(page, "() => scrollY")
+    page.focus('#app-view > nav [data-bs-target="#settings-modal"]')
+    page.wait_for_timeout(300)
+    assert settled(page, "() => scrollY") == y
+    page.evaluate("() => document.querySelector('#offline-banner').classList.remove('d-none')")
+    banner = settled(page, RECT, "#offline-banner")
+    assert banner["top"] == 0
+    assert abs(settled(page, RECT, "#app-view > nav")["top"] - banner["bottom"]) < 0.6

@@ -1,0 +1,195 @@
+"""The page itself, in a browser: Chromium, through Playwright (sync API), against dl-ui served
+from a temporary folder; downloads added here link to nowhere on this machine, so that no lookup
+leaves it. Skipped where Playwright or a Chromium isn't installed: CI's web job adds both
+(``uv run --with playwright``)."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import tempfile
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from dlui.app import create_app
+from dlui.config import Settings
+from dlui.db import Database
+from dlui.downloaders import default_registry
+from dlui.store import Job, Store, now
+from tests.support.servers import serve_app
+
+# Without Playwright, each test is skipped, not the folder: given on its own, a skip here would
+# stop pytest.
+try:
+    from playwright import sync_api
+except ImportError:
+    sync_api = None
+
+PASSWORD = "web-tests-pass"
+DESKTOP = {"width": 1280, "height": 900}
+PHONE = {"width": 390, "height": 844}
+NOWHERE = "http://127.0.0.1:9/files/{}.bin"  # (nothing listens there: a lookup fails at once)
+# In CI's web job, no browser is a failure, not a skip
+REQUIRED = bool(os.environ.get("DLUI_WEB_TESTS"))
+
+
+def unavailable(why: str) -> None:
+    if REQUIRED:
+        pytest.fail(why)
+    pytest.skip(why)
+
+
+@pytest.fixture(scope="session")
+def browser() -> Iterator[Any]:
+    """Playwright's Chromium (``playwright install chromium``), else Google Chrome, as installed."""
+    if sync_api is None:
+        unavailable("Playwright isn't installed: uv run --with playwright pytest tests/web")
+    with sync_api.sync_playwright() as pw:
+        chromium, why = None, ""
+        for channel in (None, "chrome"):
+            try:
+                chromium = pw.chromium.launch(channel=channel)
+                break
+            except Exception as exc:
+                why = str(exc).splitlines()[0]
+        if chromium is None:
+            unavailable(f"no Chromium here: {why}")
+        yield chromium
+        chromium.close()
+
+
+@contextmanager
+def serve(finished: int = 0) -> Iterator[str]:
+    """dl-ui, served from a folder of its own, with so many finished downloads: its address."""
+    with tempfile.TemporaryDirectory(prefix="dlui-web-") as tmp:
+        settings = Settings(
+            config_dir=Path(tmp) / "config",
+            download_dir=Path(tmp) / "downloads",
+            min_free_gb=0,
+            password=PASSWORD,
+        )
+        if finished:  # (in a thread of its own: Playwright's loop runs in this one)
+            settings.ensure_dirs()
+            with ThreadPoolExecutor(1) as seeding:
+                seeding.submit(lambda: asyncio.run(_finished(settings, finished))).result()
+        with serve_app(create_app(settings, default_registry())) as port:
+            yield f"http://127.0.0.1:{port}/"
+
+
+async def _finished(settings: Settings, n: int) -> None:
+    db = Database(settings.db_path)
+    await db.connect()
+    store = Store(db)
+    for i in range(n):
+        await store.add_job(
+            Job(
+                f"done{i:02d}",
+                NOWHERE.format(i),
+                "curl",
+                "curl",
+                status="completed",
+                title=f"{i:02d}.bin",
+                progress=100.0,
+                file_count=1,
+                finished_at=now(),
+            )
+        )
+    await db.close()
+
+
+@pytest.fixture
+def base() -> Iterator[str]:
+    with serve() as url:
+        yield url
+
+
+class Page:
+    """A signed-in page, and the errors it has met (none, by the end of a test)."""
+
+    def __init__(self, page: Any) -> None:
+        self.page = page
+        self.errors: list[str] = []
+        page.on("pageerror", lambda exc: self.errors.append(str(exc)))
+        page.on(
+            "console",
+            lambda m: (
+                m.type == "error"
+                and "Failed to load resource" not in m.text
+                and self.errors.append(m.text)
+            ),
+        )
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.page, name)
+
+
+def open_page(browser: Any, base: str, viewport: dict, **context: Any) -> Page:
+    ctx = browser.new_context(viewport=viewport, **context)
+    ctx.grant_permissions(["clipboard-read", "clipboard-write"])
+    page = Page(ctx.new_page())
+    page.goto(base)
+    page.fill("#login-user", "admin")
+    page.fill("#login-pass", PASSWORD)
+    page.click("#login-btn")
+    page.wait_for_selector("#conn.ok")
+    return page
+
+
+@pytest.fixture
+def page(browser: Any, base: str) -> Iterator[Page]:
+    """A desktop's page, signed in."""
+    page = open_page(browser, base, DESKTOP)
+    yield page
+    page.context.close()
+    assert not page.errors
+
+
+@pytest.fixture
+def phone(browser: Any, base: str) -> Iterator[Page]:
+    """A phone's page (touch, dark), signed in."""
+    page = open_page(browser, base, PHONE, has_touch=True, is_mobile=True, color_scheme="dark")
+    page.evaluate("() => document.documentElement.setAttribute('data-bs-theme', 'dark')")
+    yield page
+    page.context.close()
+    assert not page.errors
+
+
+def add(page: Any, n: int = 0, tool: str = "ytdlp") -> str:
+    """A download added paused, the queue held too (its link: nowhere): its id."""
+    return page.evaluate(
+        """async ([url, tool]) => {
+             await fetch('api/queue/pause', {method: 'POST'});
+             const res = await fetch('api/jobs', {method: 'POST',
+               headers: {'content-type': 'application/json'},
+               body: JSON.stringify({url, tool, paused: true})});
+             return (await res.json())[0].id;
+           }""",
+        [NOWHERE.format(n), tool],
+    )
+
+
+def until(page: Any, script: str, arg: Any = None, timeout: float = 5000) -> Any:
+    """What ``script`` returns once it's true (the page's policy turns Playwright's own waits for a
+    function down: they run code from a string)."""
+    waited = 0
+    while not (value := page.evaluate(script, arg)):
+        assert waited < timeout, f"never: {script}"
+        page.wait_for_timeout(50)
+        waited += 50
+    return value
+
+
+def settled(page: Any, script: str, arg: Any = None) -> Any:
+    """What ``script`` returns once it's the same three times running, 50 ms apart (a smooth
+    scroll over, say)."""
+    values = [page.evaluate(script, arg)]
+    while len(values) < 3 or values[-1] != values[-2] or values[-2] != values[-3]:
+        assert len(values) < 100, f"never settled: {values[-5:]}"
+        page.wait_for_timeout(50)
+        values.append(page.evaluate(script, arg))
+    return values[-1]

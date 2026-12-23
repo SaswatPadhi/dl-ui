@@ -66,3 +66,27 @@ jobs:
       # FFmpeg binaries against local test servers (no internet needed).
       - name: Test
         run: uv run pytest -q
+
+  web:
+    # The page itself, in Chromium (tests/web). Playwright isn't one of dl-ui's dependencies:
+    # added for this job alone, at the version the tests were last run with, its browser with
+    # it. Here, a test that finds no browser fails rather than skips.
+    runs-on: ubuntu-latest
+    env:
+      DLUI_WEB_TESTS: required
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.14"
+          enable-cache: true
+
+      - name: Install
+        run: uv sync --locked
+
+      - name: Chromium
+        run: uv run --with playwright==1.66.0 playwright install --with-deps chromium
+
+      - name: Test
+        run: uv run --with playwright==1.66.0 pytest -q tests/web
