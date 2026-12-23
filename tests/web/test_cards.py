@@ -76,6 +76,24 @@ def test_the_eye_hides_a_card_and_shows_it_again(page):
     assert page.locator(job).count() == 1
 
 
+def test_every_download_hidden(page):
+    """With every download hidden, the queue says there's none to show (how many, the navbar's eye
+    says)."""
+    page.evaluate(
+        """async () => {
+             const jobs = await (await fetch('api/jobs')).json();
+             for (const job of jobs) {
+               await fetch(`api/jobs/${job.id}`, {method: 'PATCH',
+                 headers: {'content-type': 'application/json'},
+                 body: JSON.stringify({hidden: true})});
+             }
+           }"""
+    )
+    until(page, "() => !document.querySelector('#empty').classList.contains('d-none')")
+    assert page.inner_text("#empty-text") == "No downloads to show."
+    assert page.inner_text("#hidden-count") == "30"
+
+
 def test_quiet_buttons_stay_bare(page):
     """A card's eye and a tool's options button in Settings: bare icons, no border nor fill, at
     rest, hovered, pressed, or open."""

@@ -418,8 +418,8 @@ function renderHeader() {
   allButtons(shown);
   const hidden = jobs.length - jobs.filter((job) => !job.hidden).length;
   $("#empty").classList.toggle("d-none", shown.length > 0);
-  $("#empty-text").textContent = jobs.length ? `${hidden === 1 ? "The one download is" : `All ${hidden} downloads are`} hidden: the eye above shows ${hidden === 1 ? "it" : "them"}.`
-    : "Nothing here yet. Paste a link to get started.";
+  // (all hidden: how many, the eye above says)
+  $("#empty-text").textContent = jobs.length ? "No downloads to show." : "Nothing here yet. Paste a link to get started.";
   renderEye(hidden);
   renderTotals();
 }
