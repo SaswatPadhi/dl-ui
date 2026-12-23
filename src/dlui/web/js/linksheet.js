@@ -17,10 +17,17 @@ let link = null; // {pick, chosen, vals, defaults, was, save}: as it's being cha
 /** Closed as it is (signed out, say): nothing saved. */
 export const closeLink = () => sheet.open && sheet.close();
 
+/** A closing whose close event isn't in yet (opened again that soon, by a script, say): done with
+ * now, so that what it saved is there for the next opening. */
+export function settle() {
+  if (link && !sheet.open) closed();
+}
+
 /** Open the sheet of ``links`` (a line's), for Auto's ``pick`` (the first one's), with ``mine`` (its own:
  * {tool, options by tool id}, or none) over each tool's options as Settings has them (``defaults``);
  * ``save(tool, options)`` as it's saved: the tool chosen, and its options that aren't as Settings'. */
 export function openLink(links, pick, mine, defaults, save) {
+  settle();
   const vals = Object.fromEntries(state.tools.map((t) => [t.id, { ...defaults[t.id], ...mine?.options?.[t.id] }]));
   const chosen = state.tools.some((t) => t.id === mine?.tool) ? mine.tool : pick;
   link = { pick, chosen, vals, defaults, save };
@@ -85,11 +92,16 @@ $("#link-sheet-defaults").addEventListener("click", () => {
   ($("#link-sheet-save").disabled ? sheet.querySelector(".btn-close") : $("#link-sheet-save")).focus();
 });
 tapBesideCloses(sheet);
-sheet.addEventListener("close", () => {
+
+/** As it's closed: saved, if Save closed it and anything's changed. */
+function closed() {
   const saving = link && sheet.returnValue === "save" && JSON.stringify(result()) !== link.was;
   const { chosen, save } = link || {};
   const options = saving ? changes() : null;
   link = null;
   sheet.returnValue = "";
   if (saving) save(chosen, options);
-});
+}
+// A close event comes after the closing, as a task of its own: one that comes as the sheet is open
+// again was dealt with as it opened (settle).
+sheet.addEventListener("close", () => { if (!sheet.open) closed(); });

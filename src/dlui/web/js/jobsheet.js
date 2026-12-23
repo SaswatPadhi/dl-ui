@@ -24,6 +24,7 @@ export const closeOptions = () => sheet.open && sheet.close();
 export function openOptions(id) {
   const job = state.jobs.get(id);
   if (!job) return;
+  if (own) closed(); // (closed just now, but its close event not in yet: done with first)
   const tool = state.tools.find((t) => t.id === job.tool) || null;
   const vals = Object.fromEntries((tool?.options || []).map((o) => [o.key, job.options?.[o.key] ?? o.default]));
   const hours = job.refresh_hours || 0;
@@ -103,7 +104,9 @@ $("#job-sheet-log").addEventListener("click", () => {
   openLog(id);
 });
 tapBesideCloses(sheet);
-sheet.addEventListener("close", async () => {
+
+/** As it's closed: saved, if Save closed it and anything's changed. */
+async function closed() {
   const saving = own && sheet.returnValue === "save" && changed();
   const { id, vals } = own || {};
   const hours = Number($("#job-every").value);
@@ -115,6 +118,9 @@ sheet.addEventListener("close", async () => {
   } catch (e) {
     toast(e.message);
   }
-});
+}
+// A close event comes after the closing, as a task of its own: one that comes as the sheet is open
+// again (opened that soon by a script, say) was dealt with as it opened.
+sheet.addEventListener("close", () => { if (!sheet.open) closed(); });
 on("job", ({ job }) => { if (own?.id === job.id) newFiles(job); }); // (as its files are listed again)
 on("job_removed", (id) => { if (own?.id === id) sheet.close(); }); // (as it is: nothing saved)

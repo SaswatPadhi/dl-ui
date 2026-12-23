@@ -252,6 +252,37 @@ def test_a_links_sheet(page):
     assert (first["tool"], first["own"]) == ("ytdlp", False)
 
 
+def test_a_links_sheet_opened_again_before_its_close_event(page):
+    """Saved, then opened again at once (by a script: sooner than its close event, which comes as a
+    task of its own): saved first, then opened as ever; that close event, as it comes, changes
+    nothing."""
+    page.fill("#urls", "\n".join(url for url, _ in LINKS[:2]))
+    cells(page, 2)
+    page.click('.link-opts[data-line="0"]')
+    page.wait_for_selector("#link-sheet[open]")
+    page.click('label[for="link-tool-gallerydl"]')
+    page.evaluate(
+        """() => {
+             const box = document.querySelector('#urls'), text = box.children[0].firstChild;
+             document.querySelector('#link-sheet').close('save');
+             box.focus();
+             getSelection().setBaseAndExtent(text, 3, text, 3);
+             box.dispatchEvent(new KeyboardEvent('keydown',
+               { key: 'Enter', altKey: true, bubbles: true, cancelable: true }));
+           }"""
+    )
+    page.wait_for_selector("#link-sheet[open]")
+    assert page.input_value("#link-sheet-tools input:checked") == "gallerydl"  # (saved: its own)
+    page.wait_for_timeout(100)  # (its close event in)
+    page.click("#link-sheet-defaults")
+    assert page.input_value("#link-sheet-tools input:checked") == "ytdlp"
+    page.click("#link-sheet-save")
+    page.wait_for_selector("#link-sheet", state="hidden")
+    page.wait_for_timeout(50)
+    first = geometry(page)["cells"][0]
+    assert (first["tool"], first["own"]) == ("ytdlp", False)
+
+
 def test_queue_sends_each_links_own(page):
     """Queue: Auto for the links, each one's own tool and options with it; the box emptied, the
     links' own gone with them."""

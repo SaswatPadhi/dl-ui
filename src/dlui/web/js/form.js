@@ -10,7 +10,7 @@
 // box as the links are queued.
 
 import { linkBox } from "./linkbox.js";
-import { openLink } from "./linksheet.js";
+import { openLink, settle } from "./linksheet.js";
 import { optionControls, visible } from "./options.js";
 import { on, profile, proxyBadge, state, toolBadge, toolName } from "./state.js";
 import { $, api, debounce, esc, storage, toast } from "./util.js";
@@ -251,6 +251,7 @@ function button(text) {
  * isn't known yet). Saved, each of them has them as its own, but where they're as its own already
  * are: Auto's pick, Settings' options. */
 async function openLine(i) {
+  settle(); // (what it saved as it last closed: the links' own, now)
   const found = linesNow()[i];
   if (!found?.length || !state.tools.length) return;
   const [first] = found;

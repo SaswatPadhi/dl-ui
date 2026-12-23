@@ -93,6 +93,28 @@ def test_a_cards_chip_opens_its_sheet_and_its_log(page):
     until(page, "() => !history.state?.dialog")
 
 
+def test_a_cards_sheet_opened_again_before_its_close_event(page):
+    """Saved, then opened again at once (by a script: sooner than its close event, which comes as a
+    task of its own): saved first, then opened as ever; that close event, as it comes, changes
+    nothing."""
+    added = add(page)
+    page.click(f"{card(added)} .job-tool")
+    page.wait_for_selector("#job-sheet[open]")
+    page.select_option('#job-sheet-options [data-key="quality"]', "audio")
+    with page.expect_request(lambda r: r.method == "PATCH") as patch:
+        page.evaluate(
+            """(chip) => { document.querySelector('#job-sheet').close('save');
+                           document.querySelector(chip).click(); }""",
+            f"{card(added)} .job-tool",
+        )
+    assert patch.value.post_data_json["options"]["quality"] == "audio"
+    page.wait_for_selector("#job-sheet[open]")
+    page.wait_for_timeout(100)  # (its close event in)
+    page.click("#job-sheet-log")
+    page.wait_for_selector("#log-modal.show")
+    assert page.inner_text("#log-id") == f"job {added}"
+
+
 def test_a_tool_thats_gone_still_has_its_sheet_and_log(page):
     """A job whose tool dl-ui no longer has (a plugin taken away): its chip still opens its sheet,
     no options there, but its log."""
