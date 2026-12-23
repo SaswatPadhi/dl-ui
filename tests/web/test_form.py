@@ -383,6 +383,7 @@ def test_the_box_is_kept_for_the_next_visit(page):
         set_it()
         page.click("#link-sheet-save")
         page.wait_for_selector("#link-sheet", state="hidden")
+        until(page, "() => !history.state?.dialog")  # (its entry gone: a reload isn't cut short)
 
     page.fill("#urls", f"{LINKS[0][0]}\n{LINKS[1][0]}\nnotes")
     cells(page, 2)
