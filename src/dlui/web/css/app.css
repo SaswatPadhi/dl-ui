@@ -21,8 +21,16 @@
   color: var(--bs-danger-text-emphasis); background: var(--bs-danger-bg-subtle); border-bottom: 1px solid var(--bs-danger-border-subtle); }
 .offline-banner .spinner-border-sm { --bs-spinner-width: .8rem; --bs-spinner-height: .8rem; --bs-spinner-border-width: .15em; vertical-align: -.1em; }
 
+/* The navbar, on top as the page scrolls too, under the banner while it's there; below both (their
+   heights, --banner-height and --navbar-height: main.js), the add form on a wide screen, and what
+   the page scrolls to as keys move the focus: a margin on what's in the page, not a padding on the
+   page, which would scroll it as the navbar's own buttons are focused (in the padding, as they always
+   are). Not what's in the links box, which scrolls itself. */
+#app-view > .navbar { top: var(--banner-height, 0px); }
+main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height, 0px) + var(--navbar-height, 0px) + .5rem); }
+
 /* Only while sticky: on narrow screens .card is position: relative, and top would push it onto the queue. */
-@media (min-width: 992px) { .add-card { top: 1rem; z-index: 10; } }
+@media (min-width: 992px) { .add-card { top: calc(var(--banner-height, 0px) + var(--navbar-height, 0px) + 1rem); z-index: 10; } }
 
 /* The links, a row a line (linkbox.js): a link's lines, as it's wrapped, close; rows further apart, a
    light rule between them, across the box's margin too; that, at their left, as wide as their buttons'

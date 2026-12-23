@@ -36,6 +36,17 @@ function setConnected(ok, now = false) {
   else cutOff ??= setTimeout(() => banner.classList.remove("d-none"), 4000);
 }
 
+// The banner's and the navbar's heights (none while hidden), for what's below them as the page scrolls
+// (app.css): the navbar under the banner, the add form and what's scrolled to under both.
+const tops = new ResizeObserver((entries) => {
+  for (const { target, borderBoxSize: [box] } of entries) {
+    const name = target.id === "offline-banner" ? "--banner-height" : "--navbar-height";
+    document.documentElement.style.setProperty(name, `${box.blockSize}px`);
+  }
+});
+tops.observe($("#offline-banner"), { box: "border-box" });
+tops.observe($("#app-view > .navbar"), { box: "border-box" });
+
 const HANDLERS = {
   state(s) {
     Object.assign(state, s, { jobs: new Map(s.jobs.map((j) => [j.id, j])) });
