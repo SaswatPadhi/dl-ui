@@ -625,6 +625,8 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 .btn .spinner-border-sm { --bs-spinner-width: 1em; --bs-spinner-height: 1em; }
 summary { cursor: pointer; }
 
+/* Signed in: its note, wide enough for its words on a line, or the whole width (the button under it) */
+.sessions-note { flex: 1 1 16rem; }
 .token-value { font-size: .8rem; }
 .token-example { white-space: pre-wrap; overflow-wrap: anywhere; } /* the token: wrapped, on a phone too */
 
