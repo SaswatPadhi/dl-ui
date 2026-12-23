@@ -1033,10 +1033,13 @@ def test_downloaded_files_play_from_disk(client, settings, file_server, tool):
 
 
 def forget_listing(client: TestClient, job_id: str) -> None:
-    """A job's listing gone, as an older dl-ui's jobs have none (its files weren't listed first)."""
-    store = client.app.state.services.store
-    client.portal.call(store.set_listing, job_id, None)
-    client.portal.call(store.save_items, job_id, [])
+    """A job's listing gone, as an older dl-ui's jobs have none (its files weren't listed first),
+    with nothing under way for it, as when dl-ui starts (its sizes found after its run, its
+    pictures and clips would be fetched ahead of time meanwhile)."""
+    services = client.app.state.services
+    client.portal.call(services.manager._stop_listing, job_id)
+    client.portal.call(services.store.set_listing, job_id, None)
+    client.portal.call(services.store.save_items, job_id, [])
 
 
 @pytest.mark.parametrize("tool", ["gallerydl", "ytdlp"])
