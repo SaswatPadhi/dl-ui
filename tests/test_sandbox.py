@@ -614,21 +614,25 @@ def test_without_its_broker_a_jail_connects_nowhere(listeners):
     code = (
         ATTEMPT
         + """
-import time
-time.sleep(1)
+sys.stdin.read()  # (until its broker is gone)
 attempt("proxy", lambda: socket.create_connection(("127.0.0.1", int(sys.argv[1])), 5).close())
 print(json.dumps(found))
 """
     )
     jail = jail_to(proxy.port)
 
-    def drop() -> None:
-        for listener, watched in list(sandbox.broker._jails.items()):
+    async def go() -> bytes:
+        argv = [sys.executable, "-I", "-c", code, str(proxy.port)]
+        pipe = asyncio.subprocess.PIPE
+        proc = await sandbox.spawn(argv, jail, env=ENV, stdin=pipe, stdout=pipe, stderr=pipe)
+        for listener, watched in list(sandbox.broker._jails.items()):  # (watched once spawned)
             if watched is jail:
                 sandbox.broker._forget(listener)
+        out, err = await asyncio.wait_for(proc.communicate(), 60)  # (its input closed: it goes on)
+        assert out, err.decode()
+        return out
 
-    threading.Timer(0.5, drop).start()
-    assert run(code, jail, proxy.port) == {"proxy": "ENOSYS"}
+    assert json.loads(asyncio.run(go())) == {"proxy": "ENOSYS"}
     assert proxy.taken == 0
 
 
