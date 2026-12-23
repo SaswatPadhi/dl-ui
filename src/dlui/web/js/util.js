@@ -12,14 +12,16 @@ export const $ = (sel) => document.querySelector(sel);
 /**
  * JSON API call. Throws Error(message) on HTTP errors (its `status` too). A 401 also dispatches
  * "dlui:unauthorized" so the app can return to the sign-in screen. `withHeaders`: the answer is
- * {body, headers}.
+ * {body, headers}. `since`: the ETag of the answer last taken; while it's the same (304), the answer
+ * is {body: null, headers}.
  */
-export async function api(path, { method = "GET", body, withHeaders = false } = {}) {
+export async function api(path, { method = "GET", body, withHeaders = false, since = null } = {}) {
   const init = { method, headers: {} };
   if (body !== undefined) {
     init.headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(body);
   }
+  if (since) init.headers["If-None-Match"] = since; // (304, as it was: null, with its headers)
   let res;
   try {
     res = await fetch("api" + path, init);
@@ -30,6 +32,7 @@ export async function api(path, { method = "GET", body, withHeaders = false } = 
   if (res.status === 401 && !path.startsWith("/auth/")) {
     document.dispatchEvent(new CustomEvent("dlui:unauthorized"));
   }
+  if (res.status === 304 && since) return { body: null, headers: res.headers };
   if (!res.ok) {
     // (HTTP/2 answers have no reason phrase; a reverse proxy's, when dl-ui is down, says so)
     let message = [502, 503, 504].includes(res.status) && !res.headers.get("content-type")?.includes("json")
@@ -183,14 +186,21 @@ export function format(date, options) {
   return formatter.format(date);
 }
 
+const days = new Map(); // iso -> its day, as written: a folder's thousands of files, drawn again and again
+
 /** A calendar date, e.g. "Nov 2, 2026" (date-only values aren't shifted by time zones). */
 export function day(iso) {
   if (!iso) return "";
+  let said = days.get(iso);
+  if (said !== undefined) return said;
   const [y, m, d] = iso.split(/\D/).map(Number);
   // A day alone is that day anywhere; a time without its zone is UTC (as listed before 1.6)
   const zoned = /(?:Z|[+-]\d\d:?\d\d)$/i.test(iso) ? iso : `${iso}Z`;
   const date = iso.length === 10 ? new Date(y, m - 1, d) : new Date(zoned);
-  return format(date, { year: "numeric", month: "short", day: "numeric" });
+  said = format(date, { year: "numeric", month: "short", day: "numeric" });
+  if (days.size >= 50000) days.clear();
+  days.set(iso, said);
+  return said;
 }
 
 /** A time, as "4:48 PM" today, else its day ("Dec 14"); ``timed``, the time of another day too

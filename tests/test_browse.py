@@ -156,6 +156,46 @@ def test_a_downloaded_files_picture_and_clips_by_its_path(client, settings):
     assert changed["thumb"] != photo["thumb"]  # (a new picture for the file as it is now)
 
 
+def test_a_listing_asked_for_again_as_it_was_is_answered_so(client, settings):
+    """A folder's listing is tagged: asked for with that tag, it answers 304, with nothing more,
+    while the folder is as it was; once something in it changes, the listing, tagged anew."""
+    (settings.download_dir / "site").mkdir()
+    (settings.download_dir / "site" / "a.bin").write_bytes(b"x" * 10)
+    first = client.get("/api/files", params={"path": "site"})
+    tag = first.headers["etag"]
+    again = client.get("/api/files", params={"path": "site"}, headers={"If-None-Match": tag})
+    assert (again.status_code, again.content, again.headers["etag"]) == (304, b"", tag)
+    weak = client.get("/api/files", params={"path": "site"}, headers={"If-None-Match": f"W/{tag}"})
+    assert weak.status_code == 304  # (as a reverse proxy that compresses it says it)
+    other = client.get("/api/files", params={"path": ""}, headers={"If-None-Match": tag})
+    assert other.status_code == 200  # (another folder's)
+    (settings.download_dir / "site" / "a.bin").write_bytes(b"x" * 20)
+    changed = client.get("/api/files", params={"path": "site"}, headers={"If-None-Match": tag})
+    assert changed.status_code == 200 and changed.headers["etag"] != tag
+    assert changed.json()["entries"][0]["size"] == 20
+
+
+def test_the_trash_looks_for_where_jobs_files_are_at_most_every_minute(client, monkeypatch):
+    """Ahead of a deletion, where the jobs' files are is looked for as the window lists its folder:
+    at most every minute (each look loads every job), not as it's listed every second."""
+    trash = client.app.state.services.trash
+    looks = []
+    real = trash._warm
+
+    async def warm():
+        looks.append(time.monotonic())
+        await real()
+
+    monkeypatch.setattr(trash, "_warm", warm)
+    for _ in range(5):
+        listing(client)
+        time.sleep(0.05)
+    assert len(looks) == 1
+    monkeypatch.setattr(trash, "_warmed", -1e9)  # (a minute on)
+    listing(client)
+    wait_for(lambda: len(looks) == 2)
+
+
 def test_a_preview_that_took_too_long_is_made_next_time(client, settings, monkeypatch):
     """FFmpeg, at the lowest priority, may have no CPU to spare in time as downloads run: a
     video's length, picture or clip isn't made then, nor taken to be none (as one that FFmpeg

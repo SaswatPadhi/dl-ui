@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import math
@@ -976,8 +977,11 @@ async def shown(
 
 @router.get("/files")
 async def list_folder(
-    svc: Svc, path: str = "", search: Annotated[str, Query(max_length=200)] = ""
-) -> dict[str, Any]:
+    request: Request,
+    svc: Svc,
+    path: str = "",
+    search: Annotated[str, Query(max_length=200)] = "",
+) -> Response:
     """A folder of the download folder (``path`` in it, e.g. "site/gallery"; its top by
     default): its folders, then its files, by name. Each file with its size, when it last
     changed, and what it is by its name ("image", "video", "audio", "pdf", "page", "text";
@@ -995,7 +999,10 @@ async def list_folder(
     With ``search``, the names that hold it (whatever its case) in the folder and in its
     folders, all the way down, the nearest first, each with ``path``, the folder it's in
     from ``path`` ("" for that one): at most a thousand, and ``more`` says whether there were
-    others (or looking took too long)."""
+    others (or looking took too long).
+
+    It's tagged (``ETag``): asked again with that tag (``If-None-Match``), it answers 304, with
+    nothing more, while it's the same (the window lists its folder every second or so)."""
     base = svc.settings.download_dir.resolve()
     needle = search.strip()
     finished = svc.totals.finished()  # (a finished file in each folder, as last walked)
@@ -1025,7 +1032,22 @@ async def list_folder(
     answer: dict[str, Any] = {"path": rel, "entries": entries}
     if needle:
         answer |= {"search": needle, "more": more}
-    return answer
+    # (as FastAPI would, but at once: its encoder goes through each value, a gallery's thousands)
+    body = json.dumps(answer, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+    tag = f'"{hashlib.blake2b(body, digest_size=12).hexdigest()}"'
+    headers = {"ETag": tag, "Cache-Control": "no-store"}  # (the page asks if it's the same)
+    if _names_tag(request.headers.get("if-none-match"), tag):
+        return Response(status_code=304, headers=headers)
+    return Response(body, media_type="application/json", headers=headers)
+
+
+def _names_tag(header: str | None, tag: str) -> bool:
+    """Whether an If-None-Match names ``tag``: compared weakly, as a reverse proxy that compresses
+    the answer makes it weak (``W/"..."``); "*", any."""
+    return any(
+        named.strip() == "*" or named.strip().removeprefix("W/") == tag
+        for named in (header or "").split(",")
+    )
 
 
 @router.get("/thumbs/{path:path}")

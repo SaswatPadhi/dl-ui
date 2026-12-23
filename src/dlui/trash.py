@@ -33,6 +33,7 @@ import os
 import secrets
 import shutil
 import stat
+import time
 from collections.abc import Collection, Iterable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
@@ -48,6 +49,10 @@ log = logging.getLogger(__name__)
 TRASH = ".trash"  # in the downloads: hidden, as .dl-ui is
 KEEP = timedelta(days=30)  # how long what's in the trash stays there
 PURGE_INTERVAL = 3600.0  # seconds between looks for what's been there that long
+# Seconds at least between looks for where jobs' files are, ahead of a deletion: the download
+# folder's window lists its folder every second or so, and each look loads every job (and finds
+# where a running one's files are anew, as it has more)
+WARM_EVERY = 60.0
 _READ = os.O_RDONLY | os.O_DIRECTORY  # a folder, to list
 _PATH = os.O_PATH | os.O_DIRECTORY  # a folder, for the *at calls
 
@@ -539,6 +544,7 @@ class Trash:
         # deletion, took seconds)
         self._where: dict[str, tuple[tuple[Any, ...], dict[str, list[int]]]] = {}
         self._warming: asyncio.Task | None = None
+        self._warmed = -WARM_EVERY  # (monotonic) when the last look began
         # How big the folders in each entry are, and how many files they have, by where they are
         # in it ("sub/dir"): found as they're first listed (``held_in``), forgotten as it changes
         self._sized: dict[str, dict[str, tuple[int, int]]] = {}
@@ -668,9 +674,14 @@ class Trash:
 
     def warm(self) -> None:
         """Find where jobs' files are ahead of a deletion, in the background (as the downloads
-        are looked through): the first one then takes no longer than the others."""
-        if self._warming is None or self._warming.done():
-            self._warming = asyncio.create_task(self._warm())
+        are looked through): the first one then takes no longer than the others. At most every
+        WARM_EVERY s (a deletion finds those of jobs changed since)."""
+        if self._warming and not self._warming.done():
+            return
+        if time.monotonic() - self._warmed < WARM_EVERY:
+            return
+        self._warmed = time.monotonic()
+        self._warming = asyncio.create_task(self._warm())
 
     async def _warm(self) -> None:
         for job in await self.manager.list_jobs():

@@ -311,10 +311,14 @@ function append(added) {
 // The download folder (or the trash), listed again every second while the window shows it (a
 // search's every few seconds: it looks through every folder below), each file and folder numbered
 // once for all while it's open (by its path, or its trash entry's id), so that what changes is
-// drawn again in place.
+// drawn again in place. The download folder's is asked whether it's as it was (its tag: 304), and
+// while it is, it's asked a little less often each time, up to every few seconds.
 const POLL = 1000;
+const POLL_MOST = 5000;
 const POLL_SEARCH = 3000;
 let polling = null;
+let tag = null; // {of: "path\nsearch", etag}: the download folder's listing as last taken
+let unchanged = 0; // the polls in a row that found it so
 let open = false; // (the window is open: polling goes on till it's closed)
 let byIdx = new Map(); // (the download folder's, or the trash's: by number)
 const numbers = new Map(); // path (or trash id) -> number
@@ -332,8 +336,8 @@ function poll() {
   polling = setTimeout(() => {
     polling = null;
     if (document.visibilityState === "hidden") return poll(); // (not while the page isn't seen)
-    (mode === "trash" ? listBin() : listFolder()).finally(poll);
-  }, nameQuery() && mode === "downloads" ? POLL_SEARCH : POLL);
+    (mode === "trash" ? listBin() : listFolder(at(), false, true)).finally(poll);
+  }, mode !== "downloads" ? POLL : nameQuery() ? POLL_SEARCH : Math.min(POLL * 2 ** unchanged, POLL_MOST));
 }
 
 /** Open the download folder, at ``to`` if given, else at the folder it was at last. */
@@ -356,6 +360,7 @@ export function openDownloads(to) {
   } else if (target != null) {
     here = target;
     going = null;
+    got = false; // (listed anew: not "empty" meanwhile)
     items = [];
     byIdx = new Map();
     knownItems.clear();
@@ -369,14 +374,26 @@ export function openDownloads(to) {
 }
 
 /** A folder of the download folder (the one shown, again, by default; a search's finds, while
- * there's one); one that's gone, the folder it was in. */
-async function listFolder(to = at(), top = false) {
+ * there's one); one that's gone, the folder it was in. ``polled``: as it's listed again by itself
+ * (as it was: nothing changes). */
+async function listFolder(to = at(), top = false, polled = false) {
   const ask = ++loads;
   const query = nameQuery();
   if (to !== here) going = to;
+  const of = `${to}\n${query}`;
   let answer;
   try {
-    answer = await api(`/files?path=${encodeURIComponent(to)}${query ? `&search=${encodeURIComponent(query)}` : ""}`);
+    const since = polled && got && tag?.of === of ? tag.etag : null;
+    const asked = await api(`/files?path=${encodeURIComponent(to)}${query ? `&search=${encodeURIComponent(query)}` : ""}`,
+      { since, withHeaders: true });
+    if (ask !== loads || mode !== "downloads") return;
+    if (asked.body === null) { // (as it was)
+      unchanged += 1;
+      failing = false;
+      return;
+    }
+    answer = asked.body;
+    tag = { of: `${answer.path}\n${query}`, etag: asked.headers.get("ETag") };
   } catch (e) {
     if (ask !== loads || mode !== "downloads") return;
     if (e.status === 404 && to) return listFolder(parentOf(to), top);
@@ -386,6 +403,7 @@ async function listFolder(to = at(), top = false) {
     return;
   }
   if (ask !== loads || mode !== "downloads" || query !== nameQuery()) return;
+  unchanged = 0;
   failing = false;
   going = null;
   const moved = answer.path !== here;
@@ -454,6 +472,7 @@ function goBin(to, fromBack = false) {
     }
   }
   binAt = to;
+  got = false; // (listed anew: not "empty" meanwhile)
   items = [];
   byIdx = new Map();
   knownItems.clear();
@@ -468,11 +487,13 @@ let kept = 0; // days things stay in the trash (as the server keeps them)
 /** The download folder's files (or the trash's), as listed now: drawn anew if others are there
  * (or it's another folder: ``moved``), else in place; those chosen that are gone, not anymore. */
 function take(fresh, moved, top = false) {
+  const first = !got;
   got = true;
   const same = !moved && fresh.length === items.length && fresh.every((it) => byIdx.has(it.idx));
   const key = drawn.replace("-", "");
   const changed = same && (key === "size" || key === "saved" || key === "deleted")
     && fresh.some((it) => byIdx.get(it.idx)?.[key] !== it[key]);
+  const differ = same ? fresh.filter((it) => !alike(byIdx.get(it.idx), it)).map((it) => it.idx) : [];
   items = fresh;
   byIdx = new Map(fresh.map((it) => [it.idx, it]));
   if (moved) {
@@ -486,7 +507,15 @@ function take(fresh, moved, top = false) {
   }
   const want = !asListed && has(order.replace("-", "")) ? order : defaultOrder();
   if (!same || changed || drawn !== want || top) render(moved || top);
-  else update();
+  else if (differ.length || first) update(differ); // (as it was: nothing to draw again)
+}
+
+/** Whether two listings of a file (or a folder) say the same of it. */
+function alike(was, now) {
+  if (!was) return false;
+  const keys = Object.keys(now);
+  return keys.length === Object.keys(was).length && keys.every((k) => was[k] === now[k]
+    || (typeof now[k] === "object" && JSON.stringify(was[k]) === JSON.stringify(now[k])));
 }
 
 /** Show a folder: the download folder's, or a job's (its files' names). */
@@ -585,6 +614,7 @@ function place(box, idxs) {
   }
   flush();
   tiles = null;
+  waiting = null; // (their pictures, to load)
 }
 
 /** A new block, empty. */
@@ -702,8 +732,9 @@ function render(top = false) {
   summarize();
 }
 
-/** Redraw the files (and folders) that changed, where they are. */
-function update() {
+/** Redraw the files (and folders) that changed, where they are (those numbered ``only``, if
+ * given: the download folder's, or the trash's, as listed again). */
+function update(only) {
   if (mode === "job") {
     for (const it of items) {
       if (!busy(it)) binning.delete(it.key);
@@ -712,10 +743,10 @@ function update() {
     }
     extra = gather(); // (each folder's counts, as its files are now)
   }
-  redraw();
+  redraw(only);
   if (clips && !clips.tile.isConnected) stopClips(); // its tile was drawn anew
   showOrder(); // e.g. sizes found: Size offered
-  filter();
+  filter(only);
   summarize();
 }
 
@@ -747,6 +778,7 @@ function redraw(only) {
     el.replaceWith(fresh);
     some(fresh);
     tiles.set(idx, fresh); // (in its place in the map's order too)
+    waiting = null; // (its picture, if it's still to load)
     if (focusedInput) document.getElementById(`file-${idx}`)?.focus({ preventScroll: true });
     else if (focusedRow) fresh.focus({ preventScroll: true });
   }
@@ -822,6 +854,8 @@ let clipping = 0; // clips on their way
 // The pictures still to load, in the list's order: each {img, tile, seen} (seen: its tile shown;
 // else it's awaiting its picture), and those shown apart. Found again only once what's drawn or
 // shown changes (filter), not as each picture comes: a gallery's thousands of tiles, each time.
+// Each picture is asked for once, from the first shown in view on: where the last look stopped
+// (``after``, ``before``: those above it), from that same first one, as none before is left.
 let waiting = null;
 
 /** Each file's tile, by its number, in the list's order. */
@@ -849,16 +883,12 @@ function pending() {
   return waiting;
 }
 
-function pump() {
-  const cap = clipping ? 1 : LOADING;
-  if (loading >= cap || !list.offsetParent) return; // (1 picture slot kept while clips load; none while shut)
-  measure();
-  const { all, seen, blocks } = pending();
-  const left = (pic) => pic.img.dataset.src && pic.img.isConnected; // (not under way, nor drawn anew)
-  // The first shown tile that reaches into view: the blocks, then the tiles in the one there, go
-  // down the list in its order, so this asks where a dozen of them are, not every one above.
-  // Blocks are laid out even while what's in them isn't (out of view: content-visibility), so
-  // asking where they are lays out none of them; and the tiles asked of are in the one in view.
+/** Of the tiles shown (``seen``, in ``blocks``), the first that reaches into view: its place among
+ * all those whose pictures are to load. The blocks, then the tiles in the one there, go down the list
+ * in its order, so this asks where a dozen of them are, not every one above. Blocks are laid out even
+ * while what's in them isn't (out of view: content-visibility), so asking where they are lays out none
+ * of them; and the tiles asked of are in the one in view. */
+function firstInView(seen, blocks) {
   const top = body.getBoundingClientRect().top;
   let lo = 0;
   let hi = blocks.length;
@@ -879,10 +909,28 @@ function pump() {
       }
     }
   }
-  const first = at < seen.length ? seen[at].at : 0;
+  return at < seen.length ? seen[at].at : 0;
+}
+
+function pump() {
+  const cap = clipping ? 1 : LOADING;
+  if (loading >= cap || !list.offsetParent) return; // (1 picture slot kept while clips load; none while shut)
+  measure();
+  const { all, seen, blocks } = pending();
+  const left = (pic) => pic.img.dataset.src && pic.img.isConnected; // (not under way, nor drawn anew)
+  // The first shown tile that reaches into view: as found last, while the list is scrolled as it was
+  // (asking where tiles are lays them out again, as each picture comes)
+  const view = waiting.view?.top === body.scrollTop && waiting.view.height === body.clientHeight ? waiting.view : null;
+  const first = view ? view.first : firstInView(seen, blocks);
+  waiting.view = { top: body.scrollTop, height: body.clientHeight, first };
   const next = []; // from there on down (those awaiting their pictures too), then those shown above
-  for (let i = first; i < all.length && next.length < cap - loading; i++) if (left(all[i])) next.push(all[i].img);
-  for (let i = 0; i < first && next.length < cap - loading; i++) if (all[i].seen && left(all[i])) next.push(all[i].img);
+  const from = (look) => (look?.first === first ? look.i : null); // (where the last look from there stopped)
+  let i = from(waiting.after) ?? first;
+  for (; i < all.length && next.length < cap - loading; i++) if (left(all[i])) next.push(all[i].img);
+  waiting.after = { first, i };
+  let j = from(waiting.before) ?? 0;
+  for (; j < first && next.length < cap - loading; j++) if (all[j].seen && left(all[j])) next.push(all[j].img);
+  waiting.before = { first, i: j };
   for (const img of next) {
     const src = img.dataset.src;
     const settle = () => {
@@ -911,6 +959,7 @@ function measure() {
   if (!height) return; // (none there: a gap, say; next time)
   measured = as;
   list.style.setProperty("--file-h", `${height}px`);
+  if (waiting) waiting.view = null; // (the tiles out of view, as high as that now)
 }
 
 let scrolled = false;
@@ -1574,6 +1623,7 @@ function hides(it) {
  * changed: their pictures came, say), else all of them. */
 function filter(only) {
   const changed = new Map(); // box -> {blocks: those with a file shown or hidden anew, n: how many}
+  let awaiting = false; // (a tile awaits its picture anew, or no longer)
   for (const idx of only ?? tileMap().keys()) {
     const el = tileMap().get(idx);
     if (!el) continue; // (still to be drawn: shown or not as it is)
@@ -1587,27 +1637,35 @@ function filter(only) {
       changed.get(box).blocks.add(block);
       changed.get(box).n += 1;
     }
-    el.classList.toggle("awaiting", !other && hidden && !!it.thumb); // its picture's fetched all the same
+    const waits = !other && hidden && !!it.thumb; // its picture's fetched all the same
+    if (el.classList.contains("awaiting") !== waits) {
+      el.classList.toggle("awaiting", waits);
+      awaiting = true;
+    }
   }
   for (const [box, { blocks, n }] of changed) rebalance(box, blocks, n > BLOCK);
   // The files of the folder shown, all the way down (a job's: the eye button's count is theirs)
   const mine = mode === "job" && here ? items.filter((it) => it.name.startsWith(`${here}/`)) : items;
   const visible = mode === "job" ? mine.reduce((n, it) => n + !hides(it)[1], 0) : items.length; // (drawn or still to be)
-  waiting = null; // (those shown, or awaiting their pictures, may have changed)
+  // (those shown, or awaiting their pictures, changed: found again as pictures are next asked for)
+  if (!only || changed.size || awaiting) waiting = null;
   // Nothing in the folder shown (but ".."), or none the eyes leave, or that the search finds. A folder
   // of the download folder's with nothing in it but "..": its count alone says so (0 items).
   const none = $("#files-none");
   const empty = placed.every((idx) => { const it = entryOf(idx); return !it || it.up || hides(it)[1]; });
   const up = placed.some((idx) => entryOf(idx)?.up);
-  if (mode === "job" && empty && mine.length && !nameQuery() && Object.values(show).includes(false)) {
+  const listing = mode !== "job" && !got; // (the download folder's, or the trash's: on its way)
+  if (listing) {
+    none.innerHTML = '<span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Listing…';
+  } else if (mode === "job" && empty && mine.length && !nameQuery() && Object.values(show).includes(false)) {
     // (how many, the eyes' button says: "0 of 15 shown")
     none.innerHTML = 'No files to show. <button type="button" class="btn btn-link btn-sm p-0 align-baseline" data-show-all>Show all</button>';
   } else {
     none.textContent = mode === "trash" ? (nameQuery() && items.length ? "No names match." : "The trash is empty.")
       : nameQuery() ? "No names match." : mode === "downloads" ? "This folder is empty." : "No files to show.";
   }
-  none.classList.toggle("d-none", !empty || (mode === "job" ? !items.length : !got)
-    || (mode === "downloads" && up && !nameQuery()));
+  none.classList.toggle("d-none", !listing && (!empty || (mode === "job" ? !items.length : !got)
+    || (mode === "downloads" && up && !nameQuery())));
   showShown(visible, mine.length);
   pump(); // the pictures of the files shown
 }
@@ -2087,9 +2145,10 @@ list.addEventListener("click", (ev) => {
 list.addEventListener("error", (ev) => {
   if (ev.target.tagName === "IMG") ev.target.outerHTML = '<i class="bi bi-image"></i>';
 }, true);
-// A picture fetched: its file has one now (and shows, if it was hidden for having none).
+// A picture fetched: its file has one now (and shows, if it was hidden for having none: a job's,
+// whose eyes may hide those without; the download folder's show all of them)
 list.addEventListener("load", (ev) => {
-  const it = ev.target.tagName === "IMG" && entryOf(ev.target.closest("[data-idx]")?.dataset.idx);
+  const it = mode === "job" && ev.target.tagName === "IMG" && entryOf(ev.target.closest("[data-idx]")?.dataset.idx);
   if (it && !it.pictured) {
     it.pictured = true;
     recount(it.idx);
