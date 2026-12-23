@@ -170,7 +170,7 @@ def test_typing_keeps_a_row_a_line(page):
     page.keyboard.press("Enter")
     page.keyboard.type("x")
     assert page.evaluate(TEXT) == "https://example.com/n1\nx" and page.evaluate(ROWS)
-    for _ in range(10):
+    for _ in range(40):  # (as many as typing made: one a key, as a busy machine types)
         page.keyboard.press("Control+Z")
         page.wait_for_timeout(30)
         assert page.evaluate(ROWS)
