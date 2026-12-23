@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 
 import pytest
 
+from dlui.downloaders import Item
 from tests.web.conftest import DESKTOP, add, finished_job, open_page, serve, settled, until
 
 RECT = """(selector) => { const r = document.querySelector(selector).getBoundingClientRect();
@@ -166,6 +167,29 @@ def test_a_queue_in_another_order_has_no_sort_marked(browser):
         page.click("#sort-btn")
         page.wait_for_selector("#sort-menu.show")
         assert page.evaluate(MARKED) == []
+        page.context.close()
+        assert not page.errors
+
+
+def test_a_finished_download_with_nothing_left_to_choose_opens_its_folder(browser):
+    """Tapped, a finished download opens its folder if it has nothing left to choose (curl's one
+    file, say), and its file picker if it has (files it lists that weren't chosen)."""
+    done, partly = finished_job(0), finished_job(1)
+    done.files = ["got/00.bin"]
+    partly.requested_tool = partly.tool = "gallerydl"
+    partly.listing = {"state": "ready", "looked_up": True}
+    listed = [Item("a", "a.jpg", done=True), Item("b", "b.jpg", selected=False)]
+    with serve(jobs=[done, partly], items={"done01": listed}) as site:
+        (site.downloads / "got").mkdir()
+        (site.downloads / "got" / "00.bin").write_bytes(b"0")
+        page = open_page(browser, site.url, DESKTOP)
+        window = "() => document.querySelector('#files-modal.show')?.dataset.window"
+        page.click(f"{card('done00')} .job-open")
+        assert until(page, window) == "downloads"
+        page.click("#files-modal .btn-close")
+        page.wait_for_selector("#files-modal", state="hidden")
+        page.click(f"{card('done01')} .job-open")
+        assert until(page, window) == "job"
         page.context.close()
         assert not page.errors
 

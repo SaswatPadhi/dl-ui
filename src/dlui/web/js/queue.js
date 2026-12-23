@@ -2,9 +2,9 @@
 // where they are in line (they start oldest first), and any of them can go first. A tap on a card's
 // buttons soon after one on them, which changed them, is a double tap's second: it doesn't land on
 // the button that took the first one's place (Remove, where Cancel was). A job's title opens its file
-// picker; the icon before it copies its link. A card's eye hides the job from the queue (it goes on as
-// it was), on every device: the eye above (in the navbar, per browser) shows hidden ones again, their
-// eyes shut, as it's open.
+// picker (its folder, once it's finished with nothing left to choose); the icon before it copies its
+// link. A card's eye hides the job from the queue (it goes on as it was), on every device: the eye
+// above (in the navbar, per browser) shows hidden ones again, their eyes shut, as it's open.
 
 import { ask } from "./ask.js";
 import { openDownloads, openFiles } from "./files.js";
@@ -182,13 +182,32 @@ function button(action, icon, title, id, cls = "btn-outline-secondary") {
   return `<button type="button" class="btn ${cls}" data-action="${action}" data-id="${id}" title="${title}" aria-label="${title}"><i class="bi ${icon}"></i></button>`;
 }
 
-/** What tapping a job's title does: open its file picker ("files"; one whose files couldn't be listed
- * says why there: its options, from its card, may be why, a password say); null where it has none (a
- * tool that lists nothing; a curl download's, until its file is saved). */
+/** Whether a job has downloaded files, for its folder to show. */
+const hasFiles = (job) => job.file_count > 0 || job.files?.length > 0 || job.listing?.done > 0;
+
+/** What tapping a job's title does: open its folder ("folder") once it's finished with nothing left to
+ * choose (all of its listed files chosen, but those gone); else its file picker ("files"; one whose
+ * files couldn't be listed says why there: its options, from its card, may be why, a password say);
+ * null where it has neither (a tool that lists nothing; a curl download's, until its file is saved). */
 function pick(job) {
+  const { total = 0, selected = 0, gone = 0 } = job.listing || {};
+  if (job.status === "completed" && hasFiles(job) && total - selected - gone <= 0) return "folder";
   const tool = state.tools.find((t) => t.id === job.tool);
   if (!tool?.can_list || (tool.one_file && !job.files?.length)) return null;
   return "files";
+}
+
+/** Open a job's folder in the download folder's window. */
+async function openFolder(id) {
+  const { path } = await api(`/jobs/${id}/folder`);
+  openDownloads(path);
+}
+
+/** Open what tapping a card opens (pick()): its file picker, or its folder. */
+function openCard(card) {
+  const { id, open } = card.dataset;
+  if (open === "files") openFiles(id);
+  else if (open === "folder") openFolder(id).catch((e) => toast(e.message));
 }
 
 const group = (...buttons) => `<div class="btn-group btn-group-sm">${buttons.join("")}</div>`;
@@ -204,11 +223,11 @@ function exit(job) {
 
 function actions(job) {
   const id = esc(job.id);
-  const hasFiles = job.file_count > 0 || job.files?.length > 0 || job.listing?.done > 0;
-  const folderTitle = hasFiles ? "Open folder" : "No downloaded files yet";
+  const saved = hasFiles(job);
+  const folderTitle = saved ? "Open folder" : "No downloaded files yet";
   // Last on every card: its folder, then its way out
   const last = group(`<button type="button" class="btn btn-outline-secondary" data-action="folder" data-id="${id}"
-    title="${folderTitle}" aria-label="${folderTitle}"${hasFiles ? "" : " disabled"}><i class="bi bi-folder2-open"></i></button>`) + exit(job);
+    title="${folderTitle}" aria-label="${folderTitle}"${saved ? "" : " disabled"}><i class="bi bi-folder2-open"></i></button>`) + exit(job);
   if (lightning(job)) {
     return group(button("resume", "bi-play-fill", "Resume: the rest too, once these are in", id, "btn-outline-success")) + last;
   }
@@ -560,8 +579,7 @@ list.addEventListener("click", async (ev) => {
     if (ev.target.closest("button, a, input, select, textarea, .dropdown-menu")) return;
     if (window.getSelection?.()?.toString()) return;
     const card = ev.target.closest(".job[data-open]");
-    if (!card) return;
-    if (card.dataset.open === "files") openFiles(card.dataset.id);
+    if (card) openCard(card);
     return;
   }
   const buttons = btn.closest(BUTTONS.map((c) => `.${c}`).join(", "));
@@ -587,21 +605,19 @@ list.addEventListener("click", async (ev) => {
     } else if (action === "remove") {
       if (await mayRemove([state.jobs.get(id)])) await api(`/jobs/${id}`, { method: "DELETE" });
     }
-    else if (action === "folder") {
-      const { path } = await api(`/jobs/${id}/folder`);
-      openDownloads(path);
-    } else if (action === "options") openOptions(id);
+    else if (action === "folder") await openFolder(id);
+    else if (action === "options") openOptions(id);
     else if (action === "log") openLog(id);
   } catch (e) {
     toast(e.message);
   }
 });
 
-// Keyboard activation on openable job cards: Enter or Space opens its file picker.
+// Keyboard activation on openable job cards: Enter or Space opens what a tap would.
 list.addEventListener("keydown", (ev) => {
   if ((ev.key !== "Enter" && ev.key !== " ") || !ev.target.matches?.(".job[data-open]")) return;
   ev.preventDefault();
-  if (ev.target.dataset.open === "files") openFiles(ev.target.dataset.id);
+  openCard(ev.target);
 });
 
 /** Hide a job from the queue, or show it there again. Its card goes at once, as the eye above is shut;

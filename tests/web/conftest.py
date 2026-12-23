@@ -19,7 +19,7 @@ import pytest
 from dlui.app import create_app
 from dlui.config import Settings
 from dlui.db import Database
-from dlui.downloaders import default_registry
+from dlui.downloaders import Item, default_registry
 from dlui.store import Job, Store, now
 from tests.support.servers import serve_app
 
@@ -69,8 +69,11 @@ class Site(NamedTuple):
 
 
 @contextmanager
-def serve(finished: int = 0, jobs: Iterable[Job] = ()) -> Iterator[Site]:
-    """dl-ui, served from a folder of its own, with so many finished downloads (and ``jobs``)."""
+def serve(
+    finished: int = 0, jobs: Iterable[Job] = (), items: dict[str, list[Item]] | None = None
+) -> Iterator[Site]:
+    """dl-ui, served from a folder of its own, with so many finished downloads (and ``jobs``,
+    with the files listed of those ``items`` has)."""
     with tempfile.TemporaryDirectory(prefix="dlui-web-") as tmp:
         settings = Settings(
             config_dir=Path(tmp) / "config",
@@ -82,7 +85,7 @@ def serve(finished: int = 0, jobs: Iterable[Job] = ()) -> Iterator[Site]:
         if seeded:  # (in a thread of its own: Playwright's loop runs in this one)
             settings.ensure_dirs()
             with ThreadPoolExecutor(1) as seeding:
-                seeding.submit(lambda: asyncio.run(_seed(settings, seeded))).result()
+                seeding.submit(lambda: asyncio.run(_seed(settings, seeded, items or {}))).result()
         with serve_app(create_app(settings, default_registry())) as port:
             yield Site(f"http://127.0.0.1:{port}/", settings.download_dir)
 
@@ -102,12 +105,14 @@ def finished_job(i: int) -> Job:
     )
 
 
-async def _seed(settings: Settings, jobs: list[Job]) -> None:
+async def _seed(settings: Settings, jobs: list[Job], items: dict[str, list[Item]]) -> None:
     db = Database(settings.db_path)
     await db.connect()
     store = Store(db)
     for job in jobs:
         await store.add_job(job)
+        if job.id in items:
+            await store.save_items(job.id, items[job.id])
     await db.close()
 
 
