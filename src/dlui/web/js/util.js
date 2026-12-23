@@ -128,7 +128,10 @@ export const storage = {
     } catch { return fallback; }
   },
   set(key, value) {
-    try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage off */ }
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage off, or full */ }
+  },
+  remove(key) {
+    try { localStorage.removeItem(key); } catch { /* storage off */ }
   },
 };
 

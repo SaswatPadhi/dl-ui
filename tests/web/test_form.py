@@ -364,6 +364,51 @@ def test_queue_sends_each_links_own(page):
     assert not cells(page, 1)[0]["own"]  # (queued: none of its own now)
 
 
+def test_the_box_is_kept_for_the_next_visit(page):
+    """The links box as it's left comes back as the page is loaded again on this device: its
+    lines, and its links' own tools and options, but their secrets (a folder's password, never
+    kept); its links queued, they're gone; signed out, all of it."""
+    page.route(
+        "**/api/jobs",
+        lambda route, request: (
+            route.fulfill(status=201, content_type="application/json", body='[{"id": "x0"}]')
+            if request.method == "POST"
+            else route.continue_()
+        ),
+    )
+
+    def own(line: int, set_it: Any) -> None:
+        page.click(f'.link-opts[data-line="{line}"]')
+        page.wait_for_selector("#link-sheet[open]")
+        set_it()
+        page.click("#link-sheet-save")
+        page.wait_for_selector("#link-sheet", state="hidden")
+
+    page.fill("#urls", f"{LINKS[0][0]}\n{LINKS[1][0]}\nnotes")
+    cells(page, 2)
+    own(0, lambda: page.click('label[for="link-tool-gallerydl"]'))
+    own(1, lambda: page.fill('#link-sheet-options [data-key="password"]', "x"))
+    page.focus("#urls")
+    caret(page, 2, 5)
+    page.keyboard.type(" too")
+    page.reload()  # (at once: kept as the page went)
+    page.wait_for_selector("#conn.ok")
+    assert lines(page) == [LINKS[0][0], LINKS[1][0], "notes too"]
+    first, second = cells(page, 2)
+    assert (first["tool"], first["own"], second["own"]) == ("gallerydl", True, False)
+    kept = json.loads(page.evaluate("() => localStorage.getItem('dlui.links.v1')"))
+    assert kept["own"] == {LINKS[0][0]: {"tool": "gallerydl", "options": None}}  # (no password)
+    page.click("#queue-btn")
+    until(page, "() => document.querySelector('#urls').textContent === 'notes too'")
+    page.reload()
+    page.wait_for_selector("#conn.ok")
+    assert lines(page) == ["notes too"]  # (the line without a link, left in the box)
+    page.evaluate("() => document.dispatchEvent(new CustomEvent('dlui:logout'))")
+    page.wait_for_selector("#login-view:not(.d-none)")
+    assert page.evaluate("() => localStorage.getItem('dlui.links.v1')") is None
+    assert page.evaluate(TEXT) == ""
+
+
 def test_the_box_grows_then_scrolls(page):
     """As tall as its rows, 12 at most; then it scrolls, the cells with their rows."""
     page.fill("#urls", "\n".join(f"https://example.com/files/{i:02d}.bin" for i in range(20)))

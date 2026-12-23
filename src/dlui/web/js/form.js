@@ -2,8 +2,9 @@
 // and how many. A link goes to the tool Auto picks for it, or to its own: the button beside it, in the
 // box's margin (linkbox.js), in its tool's color, opens its sheet (linksheet.js), for a tool and options
 // of its own, until it's queued. Queue starts them as their turn comes; Add paused waits, for their files
-// and options to be chosen from their cards first. Choices are remembered in localStorage, but the links'
-// own. Each tool's options, as new downloads get them, are set in Settings (toolDefaults, setOption); a
+// and options to be chosen from their cards first. Choices are remembered in localStorage, and so is the
+// box as it's left (its links' own too, but their secrets), till its links are queued or this device signs
+// out. Each tool's options, as new downloads get them, are set in Settings (toolDefaults, setOption); a
 // download's own are its own.
 // Links are found in what's pasted: one or more on a line, or amid words ("Watch this:
 // https://…!"), several pasted on a line each put on a line of its own; lines without one stay in the
@@ -17,6 +18,7 @@ import { on, profile, proxyBadge, state, toolBadge, toolName } from "./state.js"
 import { $, api, debounce, esc, storage, toast } from "./util.js";
 
 const KEY = "dlui.form.v1";
+const BOX = "dlui.links.v1"; // the box as it was left: {lines, own: its links' (but their secrets)}
 const saved = storage.get(KEY, {});
 const values = {}; // tool id -> { option key -> value }: new downloads' (Settings')
 const picks = new Map(); // link -> the tool Auto picks for it, as the server says (those in the box)
@@ -25,6 +27,7 @@ const picks = new Map(); // link -> the tool Auto picks for it, as the server sa
 const own = new Map();
 let stale = false; // Auto's choices changed since the picks were asked for: all asked again
 let epoch = 0; // how many times they have: picks asked for before then are dropped
+let unsaved = false; // the box changed since it was last kept (keep)
 let proxyChosen = saved.proxy || null; // explicit pick; null = follow the default
 let proxyShown = null; // as shown: the pick, else the default
 let cookiesChosen = saved.cookies || ""; // as picked, whether the list has it or not (yet)
@@ -104,6 +107,51 @@ function remember() {
     agent: agentChosen,
     options: state.tools.length ? options : saved.options,
   });
+}
+
+/** A link's own, as kept for the next visit: but its secrets (a folder's password), never kept; none
+ * if that leaves nothing. */
+function keepable({ tool, options }) {
+  const kept = Object.entries(options || {}).map(([id, vals]) => {
+    const secret = new Set(state.tools.find((t) => t.id === id)?.options.filter((spec) => spec.secret).map((spec) => spec.key));
+    return [id, Object.fromEntries(Object.entries(vals).filter(([key]) => !secret.has(key)))];
+  }).filter(([, vals]) => Object.keys(vals).length);
+  return tool || kept.length ? { tool, options: kept.length ? Object.fromEntries(kept) : null } : null;
+}
+
+/** Keep the box as it is (if it changed), for the next visit on this device: its lines, and its links'
+ * own; nothing once it's empty. */
+function keepNow() {
+  if (!unsaved) return;
+  unsaved = false;
+  const lines = links.lines();
+  if (!lines.some((line) => line.trim())) return storage.remove(BOX);
+  const there = new Set(lines.flatMap((line) => linksIn(line.trim())));
+  const mine = [...own].filter(([url]) => there.has(url)).map(([url, it]) => [url, keepable(it)]);
+  storage.set(BOX, { lines, own: Object.fromEntries(mine.filter(([, it]) => it)) });
+}
+
+const keepSoon = debounce(keepNow, 400);
+
+/** The box changed (or its links' own): kept a moment later (not each key typed), or ``now``; or as
+ * the page goes. */
+function keep(now = false) {
+  unsaved = true;
+  if (now) keepNow();
+  else keepSoon();
+}
+
+/** The box as it was left on this device, its links' own too. */
+function restore() {
+  const left = storage.get(BOX, null);
+  const lines = Array.isArray(left?.lines) ? left.lines.filter((line) => typeof line === "string") : [];
+  if (!lines.some((line) => line.trim())) return;
+  links.set(lines);
+  for (const [url, it] of Object.entries(left.own || {})) {
+    const tool = typeof it?.tool === "string" ? it.tool : null;
+    const options = it?.options && typeof it.options === "object" ? it.options : null;
+    if (tool || options) own.set(url, { tool, options });
+  }
 }
 
 function initValues() {
@@ -274,6 +322,7 @@ async function openLine(i) {
     }
     renderCounts();
     links.paint();
+    keep();
   });
 }
 
@@ -328,6 +377,7 @@ async function submit(ev, paused = false) {
     for (const url of urls) own.delete(url);
     renderCounts();
     remember();
+    keep(true);
   } catch (e) {
     toast(e.message);
   } finally {
@@ -338,10 +388,23 @@ async function submit(ev, paused = false) {
 // --- wiring ---------------------------------------------------------------------------
 
 const links = linkBox(box, { button, open: openLine, apart });
+restore();
 if (MAC) $(".kbd-hint").textContent = "⌘ Enter";
 $("#add-form").addEventListener("submit", submit);
 $("#paused-btn").addEventListener("click", (ev) => submit(ev, true));
 box.addEventListener("input", detect);
+box.addEventListener("input", () => keep());
+// Kept as the page goes (reloaded, closed), or is hidden (a phone's may be closed then, unsaid)
+addEventListener("pagehide", keepNow);
+document.addEventListener("visibilitychange", () => document.visibilityState === "hidden" && keepNow());
+// Signed out from Settings: nothing of the box is left on this device (main.js signs out)
+document.addEventListener("dlui:logout", () => {
+  links.set([]);
+  own.clear();
+  renderCounts();
+  unsaved = false;
+  storage.remove(BOX);
+});
 box.addEventListener("keydown", (ev) => {
   if (ev.key !== "Enter") return;
   if (ev.ctrlKey || ev.metaKey) submit(ev);
