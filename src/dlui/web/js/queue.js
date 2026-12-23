@@ -366,7 +366,7 @@ function render(job) {
   const toolText = esc(toolName(job.tool));
   const tool = `<button type="button" class="badge rounded-pill tool tool-${esc(job.tool)} job-tool" data-action="options"
     data-id="${esc(job.id)}" title="Options and log" aria-label="${toolText}: options and log" aria-haspopup="dialog"><i
-    class="bi bi-sliders" aria-hidden="true"></i>${toolText}</button>`;
+    class="bi bi-gear" aria-hidden="true"></i>${toolText}</button>`;
   put(el.querySelector(".top"), `${via}${tool}
     <span class="added" title="Added ${when}"><span class="visually-hidden">Added </span>${when}</span>`);
   // Under its status icon, its eye: open, it hides the job from the queue; shut (a hidden job, shown as

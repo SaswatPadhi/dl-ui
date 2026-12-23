@@ -38,7 +38,7 @@ def test_a_card_its_eye_under_its_status_its_way_out_last(page):
     )
     assert top == ["proxy", "job-tool", "added"]
     assert page.inner_text(f"{job} .job-tool") == "yt-dlp"
-    assert page.locator(f"{job} .job-tool .bi-sliders").count() == 1
+    assert page.locator(f"{job} .job-tool .bi-gear").count() == 1  # (as Settings' own)
     eye = page.evaluate(RECT, f"{job} .eye [data-action='hide']")
     icon = page.evaluate(RECT, f"{job} .status-icon")
     assert abs((eye["left"] + eye["right"]) / 2 - (icon["left"] + icon["right"]) / 2) < 1
