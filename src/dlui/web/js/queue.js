@@ -10,7 +10,7 @@ import { ask } from "./ask.js";
 import { openDownloads, openFiles } from "./files.js";
 import { openOptions } from "./jobsheet.js";
 import { openLog } from "./log.js";
-import { ACTIVE, emit, on, profile, proxyBadge, sortedJobs, state, toolBadge, UNTITLED } from "./state.js";
+import { ACTIVE, emit, on, profile, proxyBadge, sortedJobs, state, toolBadge, toolName, UNTITLED } from "./state.js";
 import { $, api, bytes, clock, copyLink, esc, eta, format, parseSpeed, speed, storage, toast } from "./util.js";
 
 const list = $("#jobs");
@@ -206,12 +206,9 @@ function actions(job) {
   const id = esc(job.id);
   const hasFiles = job.file_count > 0 || job.files?.length > 0 || job.listing?.done > 0;
   const folderTitle = hasFiles ? "Open folder" : "No downloaded files yet";
-  // Last on every card: its folder, then its own options (its tool's, if dl-ui has it still), apart
-  const options = state.tools.some((t) => t.id === job.tool)
-    ? group(`<button type="button" class="btn btn-outline-secondary" data-action="options" data-id="${id}"
-      title="Options" aria-label="Options" aria-haspopup="dialog"><i class="bi bi-sliders"></i></button>`) : "";
+  // Last on every card: its folder, apart
   const folder = group(`<button type="button" class="btn btn-outline-secondary" data-action="folder" data-id="${id}"
-    title="${folderTitle}" aria-label="${folderTitle}"${hasFiles ? "" : " disabled"}><i class="bi bi-folder2-open"></i></button>`) + options;
+    title="${folderTitle}" aria-label="${folderTitle}"${hasFiles ? "" : " disabled"}><i class="bi bi-folder2-open"></i></button>`);
   if (lightning(job)) {
     return group(button("resume", "bi-play-fill", "Resume: the rest too, once these are in", id, "btn-outline-success")) + folder;
   }
@@ -365,14 +362,20 @@ function render(job) {
   put(el.querySelector(".head"), `<span class="job-name">${copy}${opens}${added}</span>`);
   // Above it: its eye and its profile (Direct's too: red, your own address); at the right, its log, its
   // tool and when it was added. Its eye: open, it hides the job from the queue; shut (a hidden job, shown
-  // as the eye above is open), it shows it again.
+  // as the eye above is open), it shows it again. Its tool's chip opens its own options (the tool's, if
+  // dl-ui has it still: else just its chip).
   const via = proxyBadge(profile(job.proxy));
   const small = (action, icon, title, cls) => `<button type="button" class="btn btn-outline-secondary ${cls}"
     data-action="${action}" data-id="${esc(job.id)}" title="${title}" aria-label="${title}"><i class="bi ${icon}"></i></button>`;
   const eye = job.hidden ? small("hide", "bi-eye-slash", "Hidden: show it in the queue again", "job-eye")
     : small("hide", "bi-eye", "Hide from the queue", "job-eye");
   const when = esc(addedAt(job.added_at));
-  put(el.querySelector(".top"), `${eye}${via}${small("log", "bi-journal-text", "Log", "job-log")}${toolBadge(job.tool)}
+  const toolText = esc(toolName(job.tool));
+  const tool = state.tools.some((t) => t.id === job.tool)
+    ? `<button type="button" class="badge rounded-pill tool tool-${esc(job.tool)} job-tool" data-action="options" data-id="${esc(job.id)}"
+      title="Options" aria-label="${toolText}: options" aria-haspopup="dialog"><i class="bi bi-sliders" aria-hidden="true"></i> ${toolText}</button>`
+    : toolBadge(job.tool);
+  put(el.querySelector(".top"), `${eye}${via}${small("log", "bi-journal-text", "Log", "job-log")}${tool}
     <span class="added" title="Added ${when}"><span class="visually-hidden">Added </span>${when}</span>`);
   const own = parseSpeed(job.options?.rate_limit); // its own speed limit
   const limit = own ? `<span class="badge rounded-pill site" title="This download's speed limit">

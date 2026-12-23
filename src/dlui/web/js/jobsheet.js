@@ -1,4 +1,4 @@
-// A download's own options, from its card (right of its folder): a sheet with its tool's options (as it
+// A download's own options, from its card (its tool's chip): a sheet with its tool's options (as it
 // was added with them, or saved since), and how often its files are listed again by themselves, for new
 // ones (never, at first: so many hours apart, after everything else), saved together; Refresh lists them
 // again now. Closed otherwise (✕, Cancel, Esc, a tap beside it, back), nothing changes. On a phone, it
