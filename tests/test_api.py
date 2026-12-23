@@ -1401,15 +1401,29 @@ def test_a_paused_jobs_file_asked_for_now_goes_before_those_waiting(client, sett
     assert (settings.jobs_dir / job["id"] / "done.txt").read_text().split() == ["b"]
 
 
-def test_a_paused_job_getting_files_now_resumed_goes_on(client, settings):
+@pytest.mark.parametrize("given", [True, False])
+def test_a_paused_job_getting_files_now_resumed_goes_on(client, settings, monkeypatch, given):
     """Resumed as it gets files asked for now (its ⚡), a paused job goes on with the others once
-    they're in, as it runs: nothing stops, it isn't paused after them."""
+    they're in, as it runs: nothing stops, it isn't paused after them. They're first, whether its
+    tool was given them already or not yet (resumed as its run began)."""
+    if not given:  # (its tool given its files a moment late, so that it's resumed before)
+        batch = queue.JobManager._batch
+
+        async def late(self, job, active, tried):  # type: ignore[no-untyped-def]
+            await asyncio.sleep(0.5)
+            return await batch(self, job, active, tried)
+
+        monkeypatch.setattr(queue.JobManager, "_batch", late)
     job = add_paused(client, files="a,b,c,d", delay="0.6")
     jobs = f"/api/jobs/{job['id']}"
     wait_listed(client, job["id"], looked_up=False)
     client.post(f"{jobs}/now", json={"items": [2, 3]})
     running = wait_job(client, job["id"], until=("running",))
     assert running["stats"]["grab"] == [2, 3]
+    for _ in range(100 if given else 0):  # (its tool on the first of them)
+        if client.get(jobs).json()["stats"].get("downloading"):
+            break
+        time.sleep(0.05)
     resumed = client.post(f"{jobs}/resume")
     assert resumed.status_code == 200, resumed.text
     assert resumed.json()["status"] == "running" and "grab" not in resumed.json()["stats"]

@@ -1396,6 +1396,7 @@ class JobManager:
         (nothing stops, nothing's paused after them); as it waits, with them first as it runs,
         ahead of the jobs waiting still (``FIRST``)."""
         if (active := self.active.get(job_id)) and not active.finishing and active.grab is not None:
+            active.first |= active.grab - active.grabbed  # (its tool not given them yet: first)
             active.grab = None
             active.state.stats.pop(GRAB, None)
             active.state.dirty = True  # (shown as running: at its next update)
