@@ -1153,11 +1153,14 @@ async def test_a_clip_from_past_a_videos_end_is_none(file_server, tmp_path):
     assert not (tmp_path / "past.mp4").exists()
 
 
-async def test_the_relay_says_what_the_videos_server_answered(file_server, tmp_path):
+async def test_the_relay_says_what_the_videos_server_answered(file_server, tmp_path, monkeypatch):
     """When a video's server turns the relay down, the error says what it answered, not what
     FFmpeg made of the relay's answer (a "5XX"): asked how big the video is, or later, for a
     part FFmpeg seeks to (which isn't taken for a clip from past its end, for none). One
     that sends all of a video when asked for a part isn't downloaded to find out."""
+    # FFmpeg asks for the part it seeks to, rather than reading on to it, as it does by default
+    # when the part is within the connection's TCP window (whose size depends on the machine)
+    monkeypatch.setattr(previews, "_ONLY", [*previews._ONLY, "-short_seek_size", "1"])
     relay = previews.Relay()
     local = sandbox.Direct(frozenset({"127.0.0.1"}))  # (its server: a site, standing in)
     ctx = RunContext("https://a.b/c", tmp_path, tmp_path, tmp_path, proxy=None, reach=local)
