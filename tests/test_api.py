@@ -34,7 +34,7 @@ from dlui.downloaders.registry import EXCEPTIONS
 from dlui.errors import NoSourceNow
 from dlui.proxies import ProxyProfile
 from dlui.store import now
-from tests.conftest import wait_job, wait_listed
+from tests.conftest import refresh_listing, wait_job, wait_listed
 from tests.support.dummy import Dummy, routes
 from tests.support.servers import picture, serve_app
 
@@ -3106,6 +3106,88 @@ def test_a_video_whose_listed_link_expired_has_its_files_listed_again(client, mo
     assert client.get(clip.format(1)).status_code == 503
     time.sleep(0.5)
     assert len(listed) == 2  # (listed again just now)
+
+
+def test_a_picture_whose_listed_link_expired_has_its_files_listed_again(
+    client, file_server, monkeypatch
+):
+    """A file's picture from the link its listing found, turned down as if it had expired (a
+    410, as a site answers for its signed links once they're stale): the job's files are listed
+    again if they were listed a while ago, and its picture comes from its link as it is now. Not
+    if they were listed lately: that picture is given up on."""
+    listed = []
+
+    async def list_items(self, url, options, ctx, run, found=None):
+        listed.append(url)
+        stale = "?status=410" if len(listed) == 1 else ""
+        thumb = f"/pics/red/{{}}{len(listed)}.png{stale}"
+        return [
+            Item(
+                key,
+                f"{key}.jpg",
+                url=f"http://127.0.0.1:9/{key}.jpg",
+                thumb=file_server.url(thumb.format(key)),
+            )
+            for key in "ab"
+        ]
+
+    monkeypatch.setattr(Dummy, "list_items", list_items)
+    monkeypatch.setattr(Dummy, "listed_source", lambda self, item: True)
+    monkeypatch.setattr(previews, "chosen", previews.Choice(prefetch=0))  # (asked for alone)
+    db = client.app.state.services.store.db
+    sql = "UPDATE jobs SET listing = json_set(listing, '$.listed_at', ?) WHERE id = ?"
+    client.post("/api/queue/pause")
+    job = add(client, files="a,b")
+    client.post(f"/api/jobs/{job['id']}/pause")
+    wait_listed(client, job["id"])
+    items = f"/api/jobs/{job['id']}/items"
+    assert client.get(f"{items}/0/thumb").status_code == 404  # (turned down)
+    time.sleep(0.5)  # (a listing it set off would have begun)
+    assert len(listed) == 1  # (listed just now)
+    client.portal.call(db.execute, sql, (now(-queue.RELIST_AFTER - 1), job["id"]))  # a while ago
+    assert client.get(f"{items}/1/thumb").status_code == 404
+    wait_until(lambda: client.get(f"{items}/1/thumb").status_code == 200)  # (listed again)
+    assert len(listed) == 2 and client.get(f"{items}/0/thumb").status_code == 200
+
+
+def test_pictures_fetched_stay_as_their_files_links_change(client, file_server, monkeypatch):
+    """Pictures fetched of a job's files listed again with other links to them (sites sign
+    theirs anew) are those of their new links, not fetched again; but one whose link another
+    file still has stays its, the file whose link changed getting its own."""
+    listed = []
+
+    async def list_items(self, url, options, ctx, run, found=None):
+        listed.append(url)
+        n = len(listed)
+        thumbs = {"a": f"/pics/red/a.png?n={n}", "b": f"/pics/blue/s.png?n={n}"}
+        thumbs["c"] = "/pics/blue/s.png?n=1"  # (b's first: still)
+        return [
+            Item(
+                key, f"{key}.jpg", url=f"http://127.0.0.1:9/{key}.jpg", thumb=file_server.url(thumb)
+            )
+            for key, thumb in thumbs.items()
+        ]
+
+    def fetched():
+        return sum("/pics/" in path for _, path, _ in file_server.requests)
+
+    monkeypatch.setattr(Dummy, "list_items", list_items)
+    monkeypatch.setattr(previews, "chosen", previews.Choice(prefetch=0))  # (asked for alone)
+    client.post("/api/queue/pause")
+    job = add(client, files="a,b,c")
+    client.post(f"/api/jobs/{job['id']}/pause")
+    listing = wait_listed(client, job["id"])["listing"]
+    items = f"/api/jobs/{job['id']}/items"
+    for idx in range(3):
+        assert client.get(f"{items}/{idx}/thumb").status_code == 200
+    before = fetched()
+    assert before == 2  # (b's and c's the same)
+    refresh_listing(client, job["id"], listing)
+    pictured = [item["pictured"] for item in client.get(items).json()]
+    assert pictured == [True, False, True]  # (a's carried over; b's its own, to fetch)
+    for idx in range(3):
+        assert client.get(f"{items}/{idx}/thumb").status_code == 200
+    assert fetched() == before + 1  # (b's alone)
 
 
 def test_a_clip_whose_cut_was_stopped_is_for_later(client, monkeypatch):

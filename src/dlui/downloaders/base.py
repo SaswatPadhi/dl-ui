@@ -465,9 +465,10 @@ class Downloader:
         return None
 
     def listed_source(self, item: Item) -> bool:
-        """Whether ``preview_source`` gives what the listing found of a video (its file's link,
-        which may expire: found again by listing the job's files again), not what's found anew
-        each time."""
+        """Whether a file's video (for its clips: ``preview_source``) and picture come from the
+        links its listing found, which may expire (sites sign theirs): one turned down as if it
+        had is found again by listing the job's files again. Not where its tool finds the video
+        anew each time (a playlist's listed as a link to it: yt-dlp extracts it again)."""
         return False
 
     def gone_keys(self, ctx: RunContext) -> dict[str, str]:

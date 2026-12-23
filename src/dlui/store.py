@@ -531,6 +531,13 @@ class Store:
             (job_id, json.dumps(list(idxs))),
         )
 
+    async def thumbs(self, job_id: str) -> dict[str, str]:
+        """The links of a job's files' pictures, by key (those that have one)."""
+        rows = await self.db.fetchall(
+            "SELECT key, thumb FROM items WHERE job_id = ? AND thumb IS NOT NULL", (job_id,)
+        )
+        return {row["key"]: row["thumb"] for row in rows}
+
     async def deleted_items(self, job_id: str) -> list[Item]:
         """A job's items whose files were deleted, where they were known to be."""
         return await self._items(

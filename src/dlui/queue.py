@@ -123,10 +123,10 @@ LOOKUP_PAUSE = (30.0, 300.0)
 # Seconds a video's source is used for its clips (sites' links expire: one its server turns down
 # as if it had, Refused.stale, is found again at once)
 SOURCE_TTL = 3600.0
-# Seconds since a job's files were listed (or that was tried) after which a video's link as its
-# listing found it (a gallery's file's), turned down as if it had expired (Refused.stale), has them
-# listed again, first in line, for their links as they are now; not sooner: so fresh, it hadn't (a
-# video gone from its site is turned down so too)
+# Seconds since a job's files were listed (or that was tried) after which their links, as its
+# listing found them, may have expired (sites sign theirs): one turned down as if it had (a
+# video's, a picture's: previews.stale) has them listed again, first in line. Not sooner: so
+# fresh, they hadn't (a file gone from its site is turned down so too)
 RELIST_AFTER = 3600.0
 # Seconds a video whose tool finds no source of one file for it just now (NoSourceNow: streamed in
 # parts, as its site has it for now) goes without clips, till it's asked again
@@ -1793,8 +1793,15 @@ class JobManager:
             return await thumbnail(
                 item.thumb, ctx, folder, slots, item.name, get=get, fallback=fallback
             )
+
+        async def refused() -> None:  # (its link as its listing found it: listed again)
+            if tool and tool.listed_source(item):
+                await self._relist(job.id)
+
         if not (tool and not item.done and tool.whole(item)):
-            return await thumbnail(item.thumb, ctx, folder, slots, item.name, fallback=fallback)
+            return await thumbnail(
+                item.thumb, ctx, folder, slots, item.name, fallback=fallback, refused=refused
+            )
         # The picture is the file itself: fetching it is downloading it, so it's kept as the
         # download (never fetched again), only a chosen file's, and not while the queue holds
         # downloads (held by hand, or for disk space).
@@ -1802,7 +1809,9 @@ class JobManager:
         if not (item.selected and whole and not self.paused and _inside(whole, ctx.download_dir)):
             return None
         rate = self._limit(job)
-        path = await thumbnail(item.thumb, ctx, folder, slots, item.name, whole=whole, rate=rate)
+        path = await thumbnail(
+            item.thumb, ctx, folder, slots, item.name, whole=whole, rate=rate, refused=refused
+        )
         if path and await asyncio.to_thread(safefs.exists, whole, root, safefs.LINKS):
             await self._kept_whole(job.id, tool, ctx, item, whole)
         return path
@@ -2023,19 +2032,59 @@ class JobManager:
 
     async def _relist(self, job_id: str) -> None:
         """List a job's files again, first in line, for their links as they are now (sites'
-        expire): one of its videos, as its listing found it, was turned down as if its link had.
-        Not if they were listed (or that was tried) within RELIST_AFTER s, nor while they are."""
+        expire): one of its files' links, as its listing found it, was turned down as if it had.
+        Not unless they may have (_links_old)."""
         with contextlib.suppress(JobError):  # (removed meanwhile)
             job = await self.get_job(job_id)
-            if not (job.listing and job.listing["state"] == "ready") or job_id in self._refreshing:
-                return
-            if job.listing.get("listed_at", "") > now(-RELIST_AFTER):  # (it hadn't expired)
-                return
-            if self._refresh_failed.get(job_id, 0) > time.time() - RELIST_AFTER:
-                return
-            log.info("job %s: a video's link was turned down: its files listed again", job_id)
-            self._stop_listing(job_id, clips=False)  # (its sizes not found yet: after it)
-            self._refresh(job)
+            if self._links_old(job):
+                log.info("job %s: a file's link was turned down: its files listed again", job_id)
+                self._stop_listing(job_id, clips=False)  # (its sizes not found yet: after it)
+                self._refresh(job)
+
+    def _links_old(self, job: Job) -> bool:
+        """Whether a job's listed files' links may have expired: listed RELIST_AFTER s ago or more
+        (or that was tried, in vain), and not being listed again now."""
+        return (
+            bool(job.listing)
+            and job.listing["state"] == "ready"
+            and job.id not in self._refreshing
+            and job.listing.get("listed_at", "") <= now(-RELIST_AFTER)
+            and self._refresh_failed.get(job.id, 0) <= time.time() - RELIST_AFTER
+        )
+
+    async def _pictured(self, job_id: str) -> dict[str, str]:
+        """The links of a job's files' pictures that are kept (fetched), by file key."""
+        kept = await asyncio.to_thread(self.kept, job_id, "thumbs")
+        if not any(name.endswith(".webp") for name in kept):
+            return {}
+        thumbs = await self.store.thumbs(job_id)
+        return {key: url for key, url in thumbs.items() if f"{thumb_id(url)}.webp" in kept}
+
+    async def _carry_pictures(
+        self, job_id: str, pictured: dict[str, str], items: list[Item]
+    ) -> None:
+        """The pictures kept of a job's files (``pictured``, by key: their links) listed again with
+        other links to them (sites sign theirs anew, as they expire): kept as those of their new
+        links, the files the same, not fetched again. Not one whose link several files' new ones
+        replace (which is whose?), nor one whose link a file still has (it's that one's)."""
+        new = {item.key: item.thumb for item in items if item.thumb}  # (none: it keeps its own)
+        after = {key: new.get(key, link) for key, link in pictured.items()}
+        used = {thumb_id(link) for link in (*after.values(), *new.values())}
+        moves: dict[str, set[str]] = {}
+        for key, link in pictured.items():
+            if after[key] != link:
+                moves.setdefault(thumb_id(link), set()).add(thumb_id(after[key]))
+        moves = {was: to for was, to in moves.items() if len(to) == 1 and was not in used}
+        if not moves:
+            return
+        folder, root = self._previews_dir(job_id) / "thumbs", self.settings.download_dir
+
+        def carry() -> None:
+            for was, to in moves.items():
+                with contextlib.suppress(OSError):  # (gone meanwhile, say: fetched again)
+                    safefs.link(folder / f"{was}.webp", folder / f"{to.pop()}.webp", root)
+
+        await asyncio.to_thread(carry)
 
     async def list_files(self, job_id: str) -> Job:
         """List a job's files without holding it; a finished job stays finished. Its file
@@ -4000,7 +4049,9 @@ class JobManager:
             only = None
             if refresh:  # new files: chosen if all of an unfinished job's are, and marked new
                 chosen = job.status not in FINISHED and await self.store.all_chosen(job_id)
+                pictured = await self._pictured(job_id)
                 added = await self.store.merge_items(job_id, items, chosen)
+                await self._carry_pictures(job_id, pictured, items)
                 if cached := [key for key in self._sources if key[0] == job_id]:
                     # Videos found as listed before: as listed now (their links, renewed)
                     renewed = {preview_id(i) for i in items if downloader.listed_source(i)}

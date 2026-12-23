@@ -96,7 +96,14 @@ class Refused(OSError):
     def __init__(self, message: str, status: int) -> None:
         super().__init__(message)
         self.status = status
-        self.stale = status < 500 and status not in _FOR_NOW
+        self.stale = stale(status)
+
+
+def stale(status: int) -> bool:
+    """Whether a server's refusal (its ``status``; 200: a page) may be its link's, expired: not
+    one for now alone, whatever link it's asked for (too many requests, a timeout, its own
+    trouble)."""
+    return status < 500 and status not in _FOR_NOW
 
 
 def spread(count: int) -> tuple[float, ...]:
