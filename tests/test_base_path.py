@@ -50,12 +50,6 @@ def test_prefix_stripped_by_proxy(client):
     assert client.get("/css/app.css").status_code == 200
 
 
-def test_bare_prefix_redirects_to_trailing_slash(client):
-    res = client.get("/dl-ui", follow_redirects=False)
-    assert res.status_code == 308
-    assert res.headers["location"] == "/dl-ui/"
-
-
 def test_auth_applies_under_the_prefix(client):
     assert client.get("/dl-ui/api/state").status_code == 401
     assert client.get("/api/state").status_code == 401

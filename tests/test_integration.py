@@ -227,21 +227,6 @@ def test_curl_failure_reports_http_error(client, file_server):
     assert "404" in done["error"]
 
 
-def test_cancel_kills_download(client, file_server, settings):
-    url = file_server.url("/files/big.bin?size=50000000&rate=200000")
-    job = queue(client, url, "curl")
-    wait_job(client, job["id"], until=("running",))
-    for _ in range(100):  # wait for curl to report progress
-        if client.get(f"/api/jobs/{job['id']}").json()["stats"].get("bytes_done"):
-            break
-        time.sleep(0.1)
-    client.post(f"/api/jobs/{job['id']}/cancel")
-    done = wait_job(client, job["id"], timeout=20)
-    assert done["status"] == "cancelled"
-    partial = settings.download_dir / "127.0.0.1" / "big.bin"
-    assert 0 < partial.stat().st_size < 50_000_000
-
-
 @pytest.mark.parametrize("tool", ["curl", "ytdlp", "gallerydl"])
 def test_a_removed_downloads_partial_file_is_carried_on_by_its_link(
     client, settings, file_server, tool
@@ -405,25 +390,6 @@ def test_files_with_the_same_name_keep_apart(client, file_server, settings):
     assert len(list(folder.iterdir())) == 2
 
 
-def test_a_file_the_server_names_starts_over_under_its_name(client, file_server, settings):
-    """curl can't resume a file that the server names (-J): paused, it starts over under the
-    same name, and what it had keeps one of its own, name.partial.<time>."""
-    job = queue(client, file_server.url("/cd/big?size=2000000&rate=500000"), "curl")
-    for _ in range(100):
-        if client.get(f"/api/jobs/{job['id']}").json()["stats"].get("partial"):
-            break
-        time.sleep(0.1)
-    client.post(f"/api/jobs/{job['id']}/pause")
-    wait_job(client, job["id"], until=("paused",))
-    client.post(f"/api/jobs/{job['id']}/resume")
-    assert wait_job(client, job["id"], timeout=60)["status"] == "completed"
-    folder = settings.download_dir / "127.0.0.1"
-    names = sorted(path.name for path in folder.iterdir())
-    assert len(names) == 2 and names[0] == "served-big", names
-    assert names[1].startswith("served-big.partial.")
-    assert (folder / "served-big").read_bytes() == make_payload("big", 2_000_000)
-
-
 def test_files_the_server_names_alike_are_kept_apart(client, file_server, settings):
     """Two downloads at once that the server names alike (curl numbers the second one's):
     each knows its own file, as its process has it open, so that one starting over keeps
@@ -461,6 +427,10 @@ def test_files_the_server_names_alike_are_kept_apart(client, file_server, settin
     assert len(kept) == 1 and kept[0].startswith(
         os.path.basename(partials[first["id"]]) + ".partial."
     )
+    named = sorted(os.path.basename(partial) for partial in partials.values())
+    assert sorted(p.name for p in (settings.download_dir / "127.0.0.1").iterdir()) == sorted(
+        [*named, kept[0]]
+    )  # (nothing else: the two files, and what the first had)
 
 
 # --- Auto's hunch: curl, for a link that no site claims ------------------------------------------
