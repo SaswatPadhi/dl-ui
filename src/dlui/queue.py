@@ -780,17 +780,16 @@ class JobManager:
         self._turns: dict[tuple[str, str], _Turns] = {}
         self._prefetching: set[str] = set()  # jobs whose first pictures and clips are fetched
         # A job's files, then its sizes, a few jobs' of each at a time (as in 1.2). Pictures and
-        # clips ahead of time wait while any job's files or sizes are being found, or wait their
-        # turn (but those listed again in the background), or a clip the file picker asked for is
-        # being cut; they go a job at a time, and what the file picker asks for goes first (the
-        # job's turns).
+        # clips ahead of time wait while files or sizes are being found through their job's
+        # profile, or wait their turn (but those listed again in the background), and while a clip
+        # the file picker asked for is being cut (any profile's: _finding); they go a job at a
+        # time on each profile (a profile's work holds up no other's), and what the file picker
+        # asks for goes first (the job's turns).
         self._in_line: set[str] = set()  # jobs whose files wait their turn to be listed
         self._listing_files: set[str] = set()  # jobs whose files are being listed (a run waits)
-        self._finding_now = 0
-        self._found = asyncio.Event()  # no files or sizes being found
-        self._found.set()
-        self._ahead_pictures = asyncio.Lock()
-        self._ahead_clips = asyncio.Lock()
+        self._finding_now: dict[str | None, int] = {}  # by profile (None: a clip asked for)
+        self._found: dict[str | None, asyncio.Event] = {}  # set: nothing found so (_gate)
+        self._ahead_turn: dict[tuple[str, str], asyncio.Lock] = {}  # by profile and kind
         self.relay = Relay()  # FFmpeg reads the videos it cuts clips of from here
         # The file the picker asked for clips of last (hovered, or swiped across last): its go
         # first, then others' asked for before, then those prefetched.
@@ -3394,7 +3393,8 @@ class JobManager:
             self._in_line.add(job.id)  # until its turn
             self._listing_files.add(job.id)  # until they're listed (or that ends otherwise)
         looked_up = bool(listed and job.listing.get("looked_up"))
-        _track(self._listings, job.id, self._listing(job.id, tool, listed, looked_up))
+        listing = self._listing(job.id, tool, listed, looked_up, profile=job.proxy_id)
+        _track(self._listings, job.id, listing)
 
     def _refresh(self, job: Job, background: bool = False) -> None:
         """List a listed job's files again, adding new ones, then look up their sizes; in the
@@ -3403,7 +3403,9 @@ class JobManager:
         if not tool or not tool.can_list or job.id in self._listings:
             return
         self._refreshing.add(job.id)
-        listing = self._listing(job.id, tool, False, refresh=True, background=background)
+        listing = self._listing(
+            job.id, tool, False, refresh=True, background=background, profile=job.proxy_id
+        )
         _track(self._listings, job.id, listing)
         self.bus.publish("job", self.job_api(job))
 
@@ -3740,14 +3742,18 @@ class JobManager:
         looked_up: bool = False,
         refresh: bool = False,
         background: bool = False,
+        profile: str = DIRECT_ID,
     ) -> None:
         """A job's files, then their sizes, then pictures and clips ahead of time: a stage
         at a time, each shown as it comes (sizes as they're found), each after the last. A
         ``refresh`` lists them again, adding new ones, and is done once they're shown; then
         their sizes are looked up. In the ``background``, after everything else, holding
-        nothing up. Listed the first time, their sizes are looked up as they're found."""
+        nothing up. Listed the first time, their sizes are looked up as they're found. Pictures
+        and clips ahead of time through the job's ``profile`` wait for them (``_finding``)."""
         rank = self._rank(job_id, background)
-        finding = contextlib.nullcontext if background else self._finding
+        finding = functools.partial(self._finding, profile)
+        if background:
+            finding = contextlib.nullcontext
         me = asyncio.current_task()
         only = None  # the files whose sizes are looked up, if not all whose sizes aren't known
         feed = None
@@ -3852,26 +3858,41 @@ class JobManager:
         return rank
 
     @contextlib.contextmanager
-    def _finding(self) -> Iterator[None]:
-        """A job's files or sizes are being found, or wait their turn, or a clip the file
-        picker asked for is being cut: pictures and clips ahead of time wait meanwhile."""
-        self._finding_now += 1
-        self._found.clear()
+    def _finding(self, profile: str | None = None) -> Iterator[None]:
+        """A job's files or sizes are being found through ``profile`` (or wait their turn):
+        pictures and clips ahead of time through it wait meanwhile; or (None) a clip the file
+        picker asked for is being cut: all of them wait (it's FFmpeg's, as theirs are)."""
+        self._finding_now[profile] = self._finding_now.get(profile, 0) + 1
+        self._gate(profile).clear()
         try:
             yield
         finally:
-            self._finding_now -= 1
-            if not self._finding_now:
-                self._found.set()
+            self._finding_now[profile] -= 1
+            if not self._finding_now[profile]:
+                self._gate(profile).set()
+
+    def _gate(self, profile: str | None) -> asyncio.Event:
+        """Set while nothing's being found through ``profile`` (None: no clip asked for is cut)."""
+        if not (gate := self._found.get(profile)):
+            gate = self._found[profile] = asyncio.Event()
+            gate.set()
+        return gate
+
+    async def _found_through(self, profile: str) -> None:
+        """Wait until nothing's being found through ``profile``, nor a clip asked for is cut."""
+        while not (self._gate(None).is_set() and self._gate(profile).is_set()):
+            await self._gate(None).wait()
+            await self._gate(profile).wait()
 
     async def _ahead(self, job_id: str, downloader: Downloader, asked: bool = False) -> None:
         """Prefetch the pictures, then the first clips, of the files the file picker shows first,
         whichever its order, before it's opened, as Settings has it (``previews.chosen``): last,
-        in the background, a job at a time, as many at once as the job's turns let (what the
-        file picker asks for goes first), each a while after the last (``previews.rest``); none
-        while files or sizes are being found, or a clip the file picker asked for is cut; and
-        not while the job downloads, nor while it waits to (it gets them: its file picker asks
-        for those it shows), unless its file picker asked for its files (``asked``)."""
+        in the background, a job at a time on each profile, as many at once as the job's turns
+        let (what the file picker asks for goes first), each a while after the last
+        (``previews.rest``); none while files or sizes are being found through the job's
+        profile, or a clip the file picker asked for is cut (_finding); and not while the job
+        downloads, nor while it waits to (it gets them: its file picker asks for those it
+        shows), unless its file picker asked for its files (``asked``)."""
         chosen = previews.chosen
         if job_id in self.active or not chosen.prefetch:
             return
@@ -3902,7 +3923,7 @@ class JobManager:
 
             async def fetch() -> None:
                 while pictures:
-                    await self._found.wait()
+                    await self._found_through(job.proxy_id)
                     if pictures:  # (unless another took the last)
                         item = pictures.popleft()
                         turn = self._turns_of(job_id, PICTURES)(lambda: 1)
@@ -3910,7 +3931,7 @@ class JobManager:
 
             async def cut() -> None:
                 while videos:
-                    await self._found.wait()
+                    await self._found_through(job.proxy_id)
                     if videos:  # (unless another took the last)
                         item = videos.popleft()
                         with contextlib.suppress(ClipLater):  # when it's asked for, then
@@ -3919,7 +3940,7 @@ class JobManager:
             async def all_of(kind: str, left: deque[Item], each: Callable[[], Any]) -> None:
                 """As many at once as the job's turns let (those waiting take turns too)."""
                 self._backlog[job_id, kind] = lambda: len(left)
-                lock = self._ahead_pictures if kind == PICTURES else self._ahead_clips
+                lock = self._ahead_turn.setdefault((job.proxy_id, kind), asyncio.Lock())
                 async with lock, asyncio.TaskGroup() as group:
                     for _ in range(max(1, self._turns_of(job_id, kind).limit)):
                         group.create_task(each())

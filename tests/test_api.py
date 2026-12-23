@@ -36,7 +36,7 @@ from dlui.proxies import ProxyProfile
 from dlui.store import now
 from tests.conftest import refresh_listing, wait_job, wait_listed
 from tests.support.dummy import Dummy, routes
-from tests.support.servers import picture, serve_app
+from tests.support.servers import FAKE_HOST, Socks5Proxy, picture, serve_app
 
 JSON = {"content-type": "application/json"}
 
@@ -2327,8 +2327,9 @@ def test_pictures_ahead_of_time_arent_whole_files(client, file_server, settings,
 
 def test_a_jobs_sizes_dont_wait_for_other_jobs_files(client, file_server):
     """A job's sizes are found once its files are listed, as other jobs' files are listed
-    (as in 1.2); pictures ahead of time wait until no job's files or sizes are being found.
-    A job whose files wait their turn (four jobs' at a time) says so."""
+    (as in 1.2); pictures ahead of time wait until no job's files or sizes are being found
+    through their profile (here, all of them). A job whose files wait their turn (four jobs'
+    at a time) says so."""
     client.post("/api/queue/pause")  # the jobs are paused before they could run and finish
     pic = file_server.url("/pics/red/{name}.png")
     quick = add(client, "https://a.b/quick", files="a,b", look_up=True, thumb=pic)
@@ -2348,6 +2349,51 @@ def test_a_jobs_sizes_dont_wait_for_other_jobs_files(client, file_server):
         time.sleep(0.05)
     else:
         raise AssertionError(file_server.requests)
+
+
+def test_pictures_ahead_of_time_wait_for_their_own_profiles_listings_alone(client, file_server):
+    """Pictures ahead of time wait while files or sizes are being found through their job's
+    profile, not another's: a profile's work holds up no other's."""
+    client.post("/api/queue/pause")  # (nothing downloads)
+    assert client.post(
+        "/api/proxies", json={"name": "Far", "url": "socks5h://127.0.0.1:9"}
+    ).is_success
+
+    def paused(url: str, proxy: str | None = None, **options) -> dict:
+        body = {"url": url, "tool": "dummy", "paused": True, "proxy": proxy, "options": options}
+        return client.post("/api/jobs", json=body).json()[0]
+
+    slow = paused("https://a.b/slow", "far", files="c", list_delay="30")
+    quick = paused("https://a.b/quick", files="a,b", thumb=file_server.url("/pics/red/{name}.png"))
+    wait_listed(client, quick["id"])
+    pictures = lambda: [path for _, path, _ in file_server.requests if path.startswith("/pics/")]  # noqa: E731
+    wait_until(lambda: len(pictures()) == 2)  # (as the other profile's job is still listed)
+    assert client.get(f"/api/jobs/{slow['id']}").json()["listing"]["state"] == "listing"
+    client.delete(f"/api/jobs/{slow['id']}")
+
+
+def test_a_profiles_pictures_ahead_of_time_dont_wait_for_anothers(client, file_server):
+    """Pictures ahead of time go a job at a time on each profile: one profile's, slow to come,
+    holds up no other's."""
+    client.post("/api/queue/pause")  # (nothing downloads)
+    with Socks5Proxy(ports={80: file_server.port}) as proxy:
+        res = client.post("/api/proxies", json={"name": "Far", "url": proxy.url("socks5h")})
+        far = res.json()["id"]
+
+        def paused(url: str, proxy: str, thumb: str) -> dict:
+            body = {"url": url, "tool": "dummy", "paused": True, "proxy": proxy}
+            body["options"] = {"files": ",".join("abcdefgh"), "thumb": thumb}
+            return client.post("/api/jobs", json=body).json()[0]
+
+        slowly = f"http://{FAKE_HOST}/pics/red/{{name}}.png?delay=10"  # (8, 4 at once: 20 s)
+        slow = paused("https://a.b/slow", far, slowly)
+        wait_listed(client, slow["id"])
+        wait_until(lambda: any("delay=10" in path for _, path, _ in file_server.requests))
+        quick = paused("https://a.b/quick", "direct", file_server.url("/pics/blue/{name}.png"))
+        wait_listed(client, quick["id"])
+        blue = lambda: [path for _, path, _ in file_server.requests if "/pics/blue/" in path]  # noqa: E731
+        wait_until(lambda: len(blue()) == 8, timeout=15)  # (as the other's still come)
+        client.delete(f"/api/jobs/{slow['id']}")
 
 
 def test_the_file_asked_for_last_has_its_clips_cut_first(settings, registry, monkeypatch):
