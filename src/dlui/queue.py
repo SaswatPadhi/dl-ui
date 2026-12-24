@@ -2255,8 +2255,11 @@ class JobManager:
             return await self.refresh(job_id)
         if listing and (changed & downloader.lists_by or sized):
             self._stop_listing(job_id, clips=False)  # (by the old ones: again, by these)
-            if listing == "ready":  # (its sizes alone)
-                job = await self._sized_again(job)
+            if sized:  # (those found so far, as they're listed again, keep the sizes they have)
+                if listing == "ready":  # (its sizes alone)
+                    job = await self._sized_again(job)
+                else:
+                    await self.store.forget_sizes(job_id)
                 self._stop_listing(job_id, clips=False)  # (one begun meanwhile: by these too)
             was = job.listing
             self._list(job)

@@ -1135,6 +1135,23 @@ def test_sizes_are_looked_up_as_files_are_found(client, monkeypatch, tmp_path):
     assert log.count("looking up sizes") >= 2  # a part at a time, as they came
 
 
+def test_sizes_go_by_options_changed_as_files_are_found(client, monkeypatch, tmp_path):
+    """A listing that comes a file at a time, an option its files' sizes go by changed as
+    they're found: those found already are looked up again too, by it."""
+    monkeypatch.setattr(queue, "LOOKUP_GATHER", 0.1)
+    monkeypatch.setattr(queue, "LOOKUP_SAVE_INTERVAL", 0)
+    last = held_last(monkeypatch, tmp_path)
+    options = {"list_each": "0.05", "list_last": str(last), "look_up": True}
+    job = add_paused(client, files="a,bb,ccc", **options)
+    url = f"/api/jobs/{job['id']}"
+    wait_until(lambda: any(i["size"] for i in client.get(f"{url}/items").json()))
+    resized = client.patch(url, json={"options": {**job["options"], "per_letter": "10"}})
+    assert resized.json()["listing"]["state"] == "listing"
+    last.touch()
+    wait_listed(client, job["id"])
+    assert [i["size"] for i in client.get(f"{url}/items").json()] == [10, 20, 30]
+
+
 def test_a_job_lists_its_files_before_it_downloads(client, settings):
     """A job added (not paused) has its files listed at once: its run waits for them, not
     for their sizes (looked up meanwhile), then downloads them. Paused as it waits, its tool
