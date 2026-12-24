@@ -839,10 +839,10 @@ async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str
 
 async def _now(svc: Services, job_id: str, asked: set[int]) -> dict[str, Any]:
     """Files asked for now: those in the trash put back, as when they're chosen again (nothing
-    fetched); the others downloaded now (``JobManager.download_now``)."""
+    fetched); the others downloaded now (``Choosing.download_now``)."""
     await svc.manager.get_job(job_id)  # (404 first)
     if left := asked - await svc.trash.bring_back(job_id, asked):
-        return svc.manager.job_api(await svc.manager.download_now(job_id, left))
+        return svc.manager.job_api(await svc.manager.choosing.download_now(job_id, left))
     await svc.manager.files.changed(job_id)
     return svc.manager.job_api(await svc.manager.get_job(job_id))
 
@@ -1167,7 +1167,7 @@ async def choose_again(job_id: str, body: ItemsIn, svc: Svc) -> dict[str, Any]:
     """Choose a job's files again (``items``: a folder's that were, put back from the trash),
     the job as it is: a finished one isn't re-opened, as ``PUT /jobs/{id}/items`` re-opens it;
     a running one gets them once it's done with those it's on."""
-    return svc.manager.job_api(await svc.manager.rechoose(job_id, body.items))
+    return svc.manager.job_api(await svc.manager.choosing.rechoose(job_id, body.items))
 
 
 TrashId = Annotated[str, PathParam(pattern=r"^[0-9a-f]{12}$")]
@@ -1302,7 +1302,9 @@ async def select_items(job_id: str, body: SelectionIn, svc: Svc) -> dict[str, An
     (downloaded again, as they were); those no longer there, downloaded again."""
     await svc.manager.get_job(job_id)  # (404 first)
     await svc.trash.bring_back(job_id, set(body.selected))
-    return svc.manager.job_api(await svc.manager.select(job_id, set(body.selected), body.seen))
+    return svc.manager.job_api(
+        await svc.manager.choosing.select(job_id, set(body.selected), body.seen)
+    )
 
 
 @router.post("/jobs/{job_id}/retry")

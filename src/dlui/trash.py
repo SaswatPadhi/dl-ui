@@ -815,7 +815,7 @@ class Trash:
         if not paths:
             raise UserError("Nothing of it is in the downloads", 404)
         at = _folder_of(folder, {done[idx].name: path for idx, path in paths.items()})
-        unchosen = await self.manager.unchoose(job_id, [item.idx for item in items])
+        unchosen = await self.manager.choosing.unchoose(job_id, [item.idx for item in items])
         entries: list[dict[str, Any]] = []
         failed: list[dict[str, Any]] = []
         for path in [at] if at is not None else sorted(set(paths.values())):
@@ -825,7 +825,7 @@ class Trash:
                 failed.append({"path": path, "status": exc.status, "error": str(exc)})
         if not entries:
             with contextlib.suppress(UserError):  # (removed meanwhile)
-                await self.manager.rechoose(job_id, unchosen)
+                await self.manager.choosing.rechoose(job_id, unchosen)
             raise UserError(failed[0]["error"], failed[0]["status"])
         return {"entries": entries, "unchosen": unchosen, "failed": failed}
 
