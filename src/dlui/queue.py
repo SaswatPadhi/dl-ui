@@ -10,7 +10,6 @@ import logging
 import math
 import os
 import re
-import secrets
 import shutil
 import sqlite3
 import stat
@@ -41,6 +40,7 @@ from dlui.errors import JobError, OverQuota, UserError
 from dlui.events import EventBus
 from dlui.listings import Listings
 from dlui.options import masked, unmasked
+from dlui.partials import Partials
 from dlui.pictures import Pictures
 from dlui.previews import Choice
 from dlui.proxies import DIRECT, DIRECT_ID, MASK, ProxyProfile, cache_key, redact
@@ -106,12 +106,6 @@ STORAGE_CHECK_INTERVAL = 30.0  # seconds between checks of a queue paused for st
 # as it runs again); and where a run its site failed stopped (gallery-dl's cursor), for the
 # next run alone.
 KEPT_STATS = ("ranges", "partial", "output", "files_failed", "cursor")
-# A removed download's partial files are held, hidden beside where they were (named HELD and a
-# token), for HOLD seconds: a download of the same link with the same tool carries on from them.
-# What's been held that long is deleted every HOLD_INTERVAL seconds.
-HELD = ".dl-ui-held-"
-HOLD = 30 * 86400
-HOLD_INTERVAL = 3600.0
 SPACE_INTERVAL = 5.0  # seconds between checks of the free space shown
 ETA_PACE = 10.0  # seconds: a running download's ETA is of its speed over about this long
 SPEED_HOLD = 5.0  # seconds a download's speed and ETA are shown as they were, its tool saying none
@@ -316,58 +310,6 @@ def _kept(stats: dict[str, Any]) -> dict[str, Any]:
     return {key: stats[key] for key in KEPT_STATS if key in stats}
 
 
-def _hide(path: str, root: Path, hidden: str | None = None) -> str | None:
-    """A partial file (a regular file in the downloads, ``root``: not a link, nor anything out of
-    them) renamed beside itself, hidden: ``hidden``'s name if that's free, else a new one
-    (``.dl-ui-held-<token>``). Where it is now; None if it isn't there, or can't be renamed."""
-    file = Path(path)
-    name = Path(hidden).name if hidden else f"{HELD}{secrets.token_hex(6)}"
-    try:
-        with safefs.folder(file.parent, root, safefs.LINKS) as at:
-            if not stat.S_ISREG(os.stat(file.name, dir_fd=at, follow_symlinks=False).st_mode):
-                return None
-            try:
-                safefs.rename_new(at, file.name, at, name)
-            except FileExistsError:  # (the name it had before: taken meanwhile)
-                name = f"{HELD}{secrets.token_hex(6)}"
-                safefs.rename_new(at, file.name, at, name)
-    except (OSError, ValueError):  # (gone, or out of the downloads, say)
-        log.debug("couldn't hold %s", path, exc_info=True)
-        return None
-    return str(file.parent / name)
-
-
-def _unhide(hidden: str, path: str, root: Path) -> tuple[int, int] | bool:
-    """A held file (``_hide``) put back where it was, never over anything there: its size and
-    time (in nanoseconds) then; False if it stays hidden (something is there now, or it can't be
-    renamed), True if it isn't held anymore (gone)."""
-    file = Path(path)
-    try:
-        with safefs.folder(file.parent, root, safefs.LINKS) as at:
-            safefs.rename_new(at, Path(hidden).name, at, file.name)
-            info = os.stat(file.name, dir_fd=at, follow_symlinks=False)
-    except FileExistsError:
-        return False
-    except OSError as exc:
-        if exc.errno in safefs.UNREACHABLE:
-            return True
-        log.warning("couldn't put %s back: %s", path, exc)
-        return False
-    except ValueError:  # (out of the downloads: never held there)
-        return True
-    return info.st_size, info.st_mtime_ns
-
-
-def _drop_held(hidden: str, root: Path) -> None:
-    """A held file purged: a regular file alone (never through a link)."""
-    try:
-        info = safefs.lstat(Path(hidden), root, safefs.LINKS)
-        if info is not None and stat.S_ISREG(info.st_mode):
-            safefs.unlink(Path(hidden), root, safefs.LINKS)
-    except (OSError, ValueError):
-        log.debug("couldn't delete %s", hidden, exc_info=True)
-
-
 def _due(job: Job) -> bool:
     """Whether a finished job's files that failed are to be tried again by themselves (when its
     ``retry_at`` comes): as good as waiting (paused by Pause All, its link with its tool not
@@ -503,6 +445,7 @@ class JobManager:
         self.pictures = Pictures(self)
         self.listings = Listings(self)
         self.titles = Titles(self)
+        self.partials = Partials(self)
         self.active: dict[str, _Active] = {}
         self.paused = False
         self.pause_reason: str | None = None
@@ -530,13 +473,10 @@ class JobManager:
         self._turn = 0  # where round-robin proxies carry on
         self.positions: dict[str, int] = {}  # where each job is in the queue, top first
         self._refresher: asyncio.Task | None = None  # lists jobs' files again, now and then
-        # Removed downloads' partial files, held (_hold): hidden, put back for a run, hidden again
-        # and deleted one at a time
-        self._holding = asyncio.Lock()
         # A job claimed, or another tool taking one over (fall_back): one at a time, so that a
         # job claimed as its link is taken over is taken over as its run has it (_claim)
         self._claiming = asyncio.Lock()
-        self._purger: asyncio.Task | None = None  # deletes what's been held long enough
+        self._purger: asyncio.Task | None = None  # deletes partial files held long enough
         self._stopping = False
 
     # --- lifecycle ----------------------------------------------------------
@@ -545,14 +485,7 @@ class JobManager:
         self.positions = {job.id: job.position for job in await self.store.list_jobs()}
         await self._remove_orphans()
         await asyncio.to_thread(self._move_kept)
-        # Held files a run had put back as dl-ui stopped: hidden again, if they're as they were
-        await self._held_again(
-            [
-                (r["path"], r["size"], r["mtime"])
-                for r in await self.store.held()
-                if r["size"] is not None
-            ]
-        )
+        await self.partials.start()
         if requeued := await self.store.requeue_interrupted():
             log.info("re-queued %d interrupted job(s)", requeued)
         for job in await self.store.list_jobs():
@@ -589,7 +522,7 @@ class JobManager:
         self._dispatcher = asyncio.create_task(self._dispatch(), name="dlui-dispatcher")
         self._space = asyncio.create_task(self._report_space())
         self._refresher = asyncio.create_task(self.listings.refresh_due())
-        self._purger = asyncio.create_task(self._purge_held_hourly())
+        self._purger = asyncio.create_task(self.partials.purge_hourly())
         for job in await self.store.list_jobs():  # what a restart cut short
             if job.status in (QUEUED, PAUSED):
                 self.titles.start(job)  # (unless it has its title)
@@ -1785,10 +1718,10 @@ class JobManager:
                 raise JobError("Cancel the job before removing it")
             job = await self.get_job(job_id)
             self.listings.stop(job_id)
-            undone = await self._undone(job_id)
+            undone = await self.partials.undone(job_id)
             if not await self.store.delete_job(job_id):
                 raise JobError("No such job", 404)
-        await self._tidy([(job, undone)])
+        await self.partials.tidy([(job, undone)])
         await self._forget(job_id)
 
     async def clear(self) -> list[str]:
@@ -1796,159 +1729,12 @@ class JobManager:
         cleared = [
             j.id for j in jobs.values() if j.status in (COMPLETED, CANCELLED) and not j.hidden
         ]
-        undone = {job_id: await self._undone(job_id) for job_id in cleared}
+        undone = {job_id: await self.partials.undone(job_id) for job_id in cleared}
         removed = await self.store.delete_finished()
-        await self._tidy([(jobs[j], undone.get(j, [])) for j in removed if j in jobs])
+        await self.partials.tidy([(jobs[j], undone.get(j, [])) for j in removed if j in jobs])
         for job_id in removed:
             await self._forget(job_id)
         return removed
-
-    async def _undone(self, job_id: str) -> list[Item]:
-        """A job's listed files that aren't downloaded (chosen or not): those it may have left
-        partial files of."""
-        return [item for item in await self.store.list_items(job_id) if not item.done]
-
-    async def _tidy(self, removed: list[tuple[Job, list[Item]]]) -> None:
-        """After jobs are removed (each with its files not downloaded): what only their tools
-        kept for them and holds nothing (curl's empty file) deleted, and the partial files they
-        left (``Downloader.leftovers``) held, for a download of the same link to carry on from
-        (``_hold``); but not those that another download may use yet: one of the same link with
-        the same tool (it resumes them), or one with that file listed and not downloaded, or
-        downloading it now."""
-        others = await self.list_jobs()  # (those left)
-        links = await asyncio.to_thread(lambda: {(j.tool, same_key(j.url)) for j in others})
-        doomed: list[tuple[str, str, str]] = []  # (path, tool, link)
-        for job, undone in removed:
-            try:
-                tool = self.registry.get(job.tool)
-                await asyncio.to_thread(
-                    tool.removed, job.url, job.stats, self.settings.download_dir
-                )
-                link = await asyncio.to_thread(same_key, job.url)
-                if (job.tool, link) in links:
-                    continue
-                left = await asyncio.to_thread(
-                    tool.leftovers, self.commands.on_disk(job), undone, job.stats
-                )
-            except Exception:  # a tool that's gone, a disk that isn't there: nothing to tidy
-                log.debug("tidying up after job %s failed", job.id, exc_info=True)
-                continue
-            if not left:
-                continue
-            busy = await self.store.undone_keys(job.tool, list(left))
-            for active in self.active.values():
-                if active.job.tool == job.tool:
-                    busy.update(active.state.stats.get("downloading") or ())
-            if kept := [key for key in left if key in busy]:
-                log.info(
-                    "job %s: partial files of %d kept: another job has them", job.id, len(kept)
-                )
-            doomed += [
-                (path, job.tool, link)
-                for key, paths in left.items()
-                if key not in busy
-                for path in paths
-            ]
-        if doomed:
-            await self._hold(doomed)
-
-    async def _hold(self, doomed: list[tuple[str, str, str]]) -> None:
-        """Partial files of removed downloads, ``(path, tool, link)``, held for HOLD: each hidden
-        beside where it was, for a download of the same link with the same tool to carry on from
-        (``_held_back``). One held before at the same path gives way to it (deleted)."""
-        root = self.settings.download_dir
-
-        def hide() -> list[tuple[str, str, str, str]]:
-            return [
-                (path, hidden, tool, link)
-                for path, tool, link in dict.fromkeys(doomed)
-                if (hidden := _hide(path, root))
-            ]
-
-        async with self._holding:
-            held = await asyncio.to_thread(hide)
-            before = await self.store.held(path for path, *_ in held)
-            await asyncio.to_thread(lambda: [_drop_held(row["hidden"], root) for row in before])
-            await self.store.hold(held)
-        if held:
-            log.info("removed downloads: %d partial file(s) held", len(held))
-
-    async def _held_back(
-        self, job: Job, downloader: Downloader, active: _Active
-    ) -> list[tuple[str, int, int]]:
-        """The partial files held of removed downloads of the job's link with its tool (``_hold``),
-        put back where they were for its run, to carry on from (what its tool needs to know of
-        them: ``Downloader.adopt``); those with something else there now stay hidden. Each with
-        its size and time (in nanoseconds) as it went back."""
-        root = self.settings.download_dir
-        link = await asyncio.to_thread(same_key, job.url)
-        async with self._holding:
-            rows = await self.store.held_for(job.tool, link)
-            if not rows:
-                return []
-            went = await asyncio.to_thread(
-                lambda: [(row["path"], _unhide(row["hidden"], row["path"], root)) for row in rows]
-            )
-            back = [(path, *put) for path, put in went if isinstance(put, tuple)]
-            for path, size, mtime in back:
-                await self.store.held_out(path, size, mtime)
-            await self.store.unhold(path for path, put in went if put is True)  # (gone)
-        if back:
-            paths = [path for path, *_ in back]
-            known = downloader.adopt(job.url, job.options, paths, dict(active.state.stats))
-            if known:
-                active.state.update(**known)
-            log.info("job %s: %d partial file(s) of a removed download put back", job.id, len(back))
-        return back
-
-    async def _held_again(self, back: list[tuple[str, int, int]]) -> None:
-        """Of the held files put back for a run (``_held_back``), each it left as it was: hidden
-        again, held as long as it was; the others are the job's own now (carried on from, or
-        finished: gone)."""
-        if not back:
-            return
-        root = self.settings.download_dir
-        async with self._holding:
-            rows = {row["path"]: row for row in await self.store.held(p for p, *_ in back)}
-
-            def hide() -> list[tuple[str, str | None]]:
-                return [
-                    (path, _hide(path, root, rows[path]["hidden"]))
-                    if safefs.as_it_was(Path(path), root, size, mtime)
-                    else (path, None)
-                    for path, size, mtime in back
-                    if path in rows
-                ]
-
-            for path, hidden in await asyncio.to_thread(hide):
-                if hidden:
-                    await self.store.held_in(path, hidden)
-                else:
-                    await self.store.unhold([path])
-
-    async def purge_held(self) -> None:
-        """The partial files held for HOLD, purged. Not while the downloads aren't there
-        (their drive isn't mounted, say: they'd seem gone)."""
-        root, long_ago = self.settings.download_dir, now(-HOLD)
-        if await asyncio.to_thread(safefs.empty, root):
-            return
-        async with self._holding:
-            old = [
-                r for r in await self.store.held() if r["size"] is None and r["held_at"] <= long_ago
-            ]
-            if not old:
-                return
-            await asyncio.to_thread(lambda: [_drop_held(row["hidden"], root) for row in old])
-            await self.store.unhold(row["path"] for row in old)
-        log.info("%d partial file(s) held for %d days deleted", len(old), HOLD // 86400)
-
-    async def _purge_held_hourly(self) -> None:
-        while True:
-            try:
-                await self.purge_held()
-            except Exception:  # a disk that's gone, say: next time
-                log.exception("couldn't delete the partial files held long enough")
-            await asyncio.sleep(HOLD_INTERVAL)
 
     async def sort(
         self, by: str = "status", order: str | None = None, then: dict[str, Any] | None = None
@@ -2190,11 +1976,11 @@ class JobManager:
             try:
                 downloader, ctx = await self.commands.context(job)
                 if (outcome := await self._saved_before(job, active, downloader)) is None:
-                    back = await self._held_back(job, downloader, active)
+                    back = await self.partials.put_back(job, downloader, active.state)
                     try:
                         outcome, returncode = await self._download(job, active, downloader, ctx)
                     finally:
-                        await self._held_again(back)  # (those it didn't carry on from)
+                        await self.partials.hide_again(back)  # (not carried on from)
             except UserError as exc:  # e.g. the tool isn't installed
                 outcome = Outcome(ok=False, error=str(exc), permanent=True)
             except sqlite3.OperationalError as exc:  # e.g. a full disk: try again later

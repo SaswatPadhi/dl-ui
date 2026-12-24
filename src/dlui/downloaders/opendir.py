@@ -581,7 +581,7 @@ def local_path(url: str) -> str | None:
 def _tag(url: str) -> str:
     """What a job's partial files are named by (``<file>.<tag>.part``): its link's, however it's
     written (``same_key``), so that a download of the same link carries on from them (a removed
-    one's, held: ``JobManager._hold``), but never another's."""
+    one's, held: ``Partials``), but never another's."""
     return hashlib.sha256(same_key(url).encode()).hexdigest()[:10]
 
 

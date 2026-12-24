@@ -24,7 +24,7 @@ from typing import Any
 import pytest
 from PIL import Image
 
-from dlui import mega, previews, queue, safefs, sandbox, thumbs
+from dlui import mega, partials, previews, queue, safefs, sandbox, thumbs
 from dlui.agents import user_agent
 from dlui.commands import logged_command
 from dlui.config import Settings
@@ -1113,25 +1113,25 @@ def test_a_held_file_is_hidden_beside_where_it_was(tmp_path):
     (root / "site").mkdir(parents=True)
     part = root / "site" / "a.mp4.part"
     part.write_bytes(b"12345")
-    hidden = queue._hide(str(part), root)
+    hidden = partials._hide(str(part), root)
     assert hidden and Path(hidden).parent == part.parent and Path(hidden).name.startswith(".")
     assert not part.exists() and Path(hidden).read_bytes() == b"12345"
-    back = queue._unhide(hidden, str(part), root)
+    back = partials._unhide(hidden, str(part), root)
     assert isinstance(back, tuple) and part.read_bytes() == b"12345"
     assert not Path(hidden).exists() and safefs.as_it_was(part, root, *back)
-    assert queue._hide(str(part), root, hidden) == hidden  # (the name it had, as it's free)
+    assert partials._hide(str(part), root, hidden) == hidden  # (the name it had, as it's free)
     part.write_bytes(b"other")  # something there now: it stays hidden
-    assert queue._unhide(hidden, str(part), root) is False and Path(hidden).exists()
+    assert partials._unhide(hidden, str(part), root) is False and Path(hidden).exists()
     assert not safefs.as_it_was(part, root, *back)
     part.unlink()
     Path(hidden).unlink()
-    assert queue._unhide(hidden, str(part), root) is True  # (gone)
+    assert partials._unhide(hidden, str(part), root) is True  # (gone)
     mine = tmp_path / "mine.txt"
     mine.write_text("x")
     link = root / "site" / "link.part"
     link.symlink_to(mine)
-    assert queue._hide(str(link), root) is None and queue._hide(str(mine), root) is None
-    queue._drop_held(str(link), root)
+    assert partials._hide(str(link), root) is None and partials._hide(str(mine), root) is None
+    partials._drop_held(str(link), root)
     assert link.is_symlink() and mine.read_text() == "x"
 
 

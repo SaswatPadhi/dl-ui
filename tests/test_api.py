@@ -27,7 +27,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from dlui import browse, listings, pictures, previews, queue, sandbox, thumbs
+from dlui import browse, listings, partials, pictures, previews, queue, sandbox, thumbs
 from dlui.app import create_app, host_allowed
 from dlui.db import MIGRATIONS
 from dlui.downloaders import Item, JobState, Media, default_registry
@@ -415,8 +415,8 @@ def test_a_removed_jobs_partial_files_are_held(client, settings):
     # 30 days on, those held are deleted
     rows = client.portal.call(db.fetchall, "SELECT path FROM held")
     assert sorted(Path(row[0]).name for row in rows) == ["b.bin.part", "c.bin.part", "d.bin.part"]
-    client.portal.call(db.execute, "UPDATE held SET held_at = ?", (now(-queue.HOLD),))
-    client.portal.call(manager.purge_held)
+    client.portal.call(db.execute, "UPDATE held SET held_at = ?", (now(-partials.HOLD),))
+    client.portal.call(manager.partials.purge)
     assert shown() == ["a.bin", "a.bin.part"] and held() == []
     assert client.portal.call(db.fetchall, "SELECT path FROM held") == []
 
@@ -1706,13 +1706,13 @@ def test_a_file_asked_for_now_as_a_paused_jobs_run_ends_is_downloaded_too(
 ):
     """Asked for as the run for another ends (too late for its tool), it's downloaded all the same,
     by a run of its own; then the job is paused again."""
-    held_again = queue.JobManager._held_again
+    hide_again = partials.Partials.hide_again
 
     async def slowly(self, back):  # (the run's end, held open a while)
         await asyncio.sleep(1.0)
-        await held_again(self, back)
+        await hide_again(self, back)
 
-    monkeypatch.setattr(queue.JobManager, "_held_again", slowly)
+    monkeypatch.setattr(partials.Partials, "hide_again", slowly)
     job = add_paused(client, files="a,b,c")
     wait_listed(client, job["id"], looked_up=False)
     client.post(f"/api/jobs/{job['id']}/items/0/now")
