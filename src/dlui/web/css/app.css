@@ -503,7 +503,7 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 .files-grid .files-block:last-child { contain-intrinsic-height: max(0px, var(--rows, 0) * (var(--file-h, 12rem) + .5rem) - .5rem); }
 .files-grid .files-block + .files-block { margin-top: .5rem; }
 
-/* Swiped sideways, its videos play their clips (files.js); up and down, it scrolls, and pinching
+/* Swiped sideways, its videos play their clips (clips.js); up and down, it scrolls, and pinching
    still zooms where browsers can tell (else pan-y alone). */
 .files-grid { touch-action: pan-y; touch-action: pan-y pinch-zoom; }
 .file-tile { position: relative; display: flex; flex-direction: column; min-width: 0; padding: .25rem; border: 2px solid transparent; border-radius: .5rem; cursor: pointer; container-type: inline-size; }
