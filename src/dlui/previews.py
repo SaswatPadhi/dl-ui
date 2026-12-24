@@ -237,8 +237,8 @@ def starts(duration: float | None) -> list[float]:
 
 def _natural(name: str) -> list[tuple[bool, Any]]:
     """A name's sort key, its numbers by value ("2" before "10")."""
-    parts = re.split(r"(\d+)", name)
-    return [(p.isdigit(), int(p) if p.isdigit() else p.casefold()) for p in parts]
+    parts = re.split(r"(\d+)", name)  # (decimal digits: not "²", nor "①")
+    return [(p.isdecimal(), int(p) if p.isdecimal() else p.casefold()) for p in parts]
 
 
 def firsts(items: list[Item], count: int | None = None) -> list[Item]:

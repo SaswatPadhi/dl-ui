@@ -575,6 +575,15 @@ async def test_ytdlp_and_gallerydl_keep_a_links_credentials_off_their_command_li
     )
 
 
+def test_names_with_other_digits_sort_by_their_decimal_ones():
+    """Superscript, subscript and circled digits are no numbers to sort by ("2²": 2, then "²"),
+    so the files shown first are found whatever their names."""
+    names = ["10²", "2²", "①", "x²", "1₀2.png"]
+    assert sorted(names, key=previews._natural) == ["1₀2.png", "2²", "10²", "x²", "①"]
+    files = [Item(name, name, idx=n) for n, name in enumerate(names)]
+    assert {item.name for item in previews.firsts(files, 1)} >= {"1₀2.png", "①"}  # (either way)
+
+
 async def test_curl_lists_its_one_file_once_saved(tmp_path):
     """curl's listing is the one file a job's runs saved, once saved (nothing is run): to see and
     play, found where it was saved, and a video's clips cut from it."""
