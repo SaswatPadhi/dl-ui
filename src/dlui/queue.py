@@ -2448,8 +2448,12 @@ class JobManager:
             finally:
                 active.state.update(stage=None)
                 self._show(job, active)
-        if (saved := await self.store.get_job(job.id)) and saved.listing != job.listing:
-            job.listing = saved.listing  # (listed as the run was claimed: its copy's older)
+        while True:  # (listed as the run was claimed: its copy's older)
+            was, saved = job.listing, await self.store.get_job(job.id)
+            if job.listing is was:  # (else changed as it was read, all its sizes in, say: again)
+                break
+        if saved:
+            job.listing = saved.listing
         if self._stops(active):  # (before its tool ran: how it ends is _run's to say)
             return Outcome(ok=False)
         if job.tool != downloader.id:  # (Auto's next pick, its link not this tool's kind)
