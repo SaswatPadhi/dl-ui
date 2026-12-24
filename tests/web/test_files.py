@@ -1,10 +1,13 @@
 """The download folder's window, in a browser: what an empty folder shows, and one on its way; a
-folder listed again as it was; the trash's folders."""
+folder listed again as it was; the trash's folders; what Delete takes; a job's Undo elsewhere."""
 
 from __future__ import annotations
 
+import re
+
+from dlui.downloaders import Item
 from tests.support.servers import picture
-from tests.web.conftest import until
+from tests.web.conftest import DESKTOP, finished_job, open_page, serve, until
 
 COUNT = "() => document.querySelector('#files-count').textContent"
 NONE = """() => { const none = document.querySelector('#files-none');
@@ -123,3 +126,102 @@ def test_a_folder_on_its_way_says_so(page, site):
     page.unroute("**/api/files?*")
     until(page, f"() => Object.keys(({ROWS})()).length === 1")
     assert page.evaluate(NONE) is None
+
+
+def test_deep_in_a_folder_in_the_trash(page, site):
+    """In the trash: how long it keeps things, said with its first listing; deep in a folder there,
+    the folders between are one menu, that goes to each; an empty one says so; ".." isn't purged
+    (Delete there: nothing)."""
+    (site.downloads / "g" / "a" / "b" / "c").mkdir(parents=True)
+    page.click("#open-downloads")
+    page.wait_for_selector("#files-modal.show")
+    assert (
+        page.evaluate("async () => (await fetch('api/files/g', {method: 'DELETE'})).status") == 200
+    )
+    trash, later = re.compile(r"/api/trash$"), []
+
+    def first_alone(route):  # (those after it, polls: held, till what it said is looked at)
+        later.append(route)
+        if len(later) == 1:
+            route.continue_()
+
+    page.route(trash, first_alone)
+    page.click("#files-trash")
+    until(page, "() => document.querySelector('#files-via').textContent.startsWith('Kept ')")
+    page.unroute(trash)
+    for route in later[1:]:
+        route.continue_()
+    here = "() => document.querySelector('#files-path .here')?.textContent"
+    for name in ("g", "a", "b", "c"):
+        page.click("#files-list [data-open]")  # (the one folder there)
+        until(page, f"() => ({here})() === '{name}'")
+    until(page, f"() => ({NONE})() === 'This folder is empty.'")
+    page.click("#files-path [data-bs-toggle]")  # (a and b)
+    page.click('#files-path .dropdown-menu >> text="a"')
+    until(page, f"() => ({here})() === 'a'")
+    page.focus("#files-list [data-up]")
+    page.keyboard.press("Delete")
+    page.wait_for_timeout(300)  # (a question, asked: open by now)
+    assert not page.query_selector("dialog.ask")
+
+
+def test_a_folder_chosen_with_a_file_in_it_goes_as_one(page, site):
+    """A search's folder and a file in it, both chosen: Delete counts the folder alone, and sends it
+    alone (the file goes with it)."""
+    (site.downloads / "pics").mkdir()
+    (site.downloads / "pics" / "pic1.bin").write_bytes(b"x" * 3000)
+    (site.downloads / "pics" / "other.bin").write_bytes(b"x" * 1000)
+    page.click("#open-downloads")
+    page.wait_for_selector("#files-modal.show")
+    page.fill("#files-filter", "pic")
+    until(page, "() => document.querySelectorAll('#files-list [data-idx] input').length === 2")
+    for box in page.query_selector_all("#files-list [data-idx] input"):
+        box.check()
+    until(page, "() => document.querySelector('#files-delete').textContent.startsWith('Delete 1 ')")
+    assert page.inner_text("#files-delete") == "Delete 1 folder \u00b7 3.9\u00a0KB"
+    with page.expect_request(lambda r: r.url.endswith("/api/files/delete")) as sent:
+        page.click("#files-delete")
+    assert sent.value.post_data_json == {"paths": ["pics"]}
+    until(page, "() => document.querySelector('#files-delete').disabled")
+
+
+NAMES = """() => [...document.querySelectorAll('#files-list .file-row:not(.up-row) .name-clamp')]
+  .map((el) => el.textContent)"""
+# The names drawn in the window from now on (and "-", for a job's files that can't be listed)
+SEEN = f"""() => {{ const list = document.querySelector('#files-list'); window.seen = new Set();
+  new MutationObserver(() => {{ ({NAMES})().forEach((name) => window.seen.add(name));
+    if (list.textContent.includes("can't be listed")) window.seen.add('-'); }})
+  .observe(list, {{ childList: true, subtree: true, characterData: true }}); }}"""
+
+
+def test_a_jobs_undo_in_the_download_folders_window(browser):
+    """A job's file moved to the trash from the viewer, its Undo tapped once the window shows the
+    download folder: put back, the download folder shown as it was (not the job's files)."""
+    job = finished_job(0)
+    job.requested_tool = job.tool = "gallerydl"
+    job.listing = {"state": "ready", "looked_up": True}
+    listed = [Item("a", "a.txt", done=True), Item("b", "b.txt", selected=False)]
+    with serve(jobs=[job], items={"done00": listed}) as site:
+        (site.downloads / "a.txt").write_text("a")
+        (site.downloads / "x").mkdir()
+        page = open_page(browser, site.url, DESKTOP)
+        page.evaluate("() => import('./js/files.js').then((m) => m.openFiles('done00'))")
+        page.wait_for_selector("#files-list [data-play]")
+        page.focus("#files-list [data-play]")  # (a downloaded file's box can't be ticked: no click)
+        page.keyboard.press("Enter")
+        page.click("#viewer .viewer-delete")
+        until(page, "() => !document.querySelector('#viewer').open")  # (its last file: it closes)
+        page.click("#files-modal .btn-close")
+        page.wait_for_selector("#files-modal", state="hidden")
+        page.click("#open-downloads")
+        until(page, f"() => ({NAMES})().length")
+        page.evaluate(SEEN)
+        page.click("#toasts .toast-action")  # Undo
+        for _ in range(50):
+            if (site.downloads / "a.txt").is_file():
+                break
+            page.wait_for_timeout(50)
+        page.wait_for_timeout(500)  # (as the job's files would be drawn)
+        assert set(page.evaluate("() => [...window.seen]")) <= {"x", "a.txt"}
+        page.context.close()
+        assert not page.errors

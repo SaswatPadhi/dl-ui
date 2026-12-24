@@ -238,6 +238,7 @@ function reload() {
 let loads = 0; // the files asked for last: an answer to an earlier ask that comes later is old
 /** The job's files, drawn; ``check``: first, those downloaded that were deleted since aren't. */
 async function load(listing = job()?.listing, check = false) {
+  if (mode !== "job") return; // (it shows the download folder now, say: as the viewer's Undo comes)
   const finding = listing?.state === "listing" && listing.found > 0; // shown as they're found
   if (listing?.state === "listing") modalEl.classList.add("listing");
   if (listing?.state !== "ready" && !finding) {
@@ -440,6 +441,7 @@ async function listBin() {
   }
   if (ask !== loads || mode !== "trash" || there !== binAt) return;
   failing = false;
+  if (!there) kept = answer.entries[0] && Math.round((Date.parse(answer.entries[0].expires_at) - Date.parse(answer.entries[0].deleted_at)) / 864e5);
   heading();
   if (there) {
     take(answer.entries.map((e) => {
@@ -448,7 +450,6 @@ async function listBin() {
     }), false);
     return;
   }
-  kept = answer.entries[0] && Math.round((Date.parse(answer.entries[0].expires_at) - Date.parse(answer.entries[0].deleted_at)) / 864e5);
   take(answer.entries.map((e) => ({
     ...e, idx: numberOf(`trash:${e.id}`), key: e.id, where: parentOf(e.path) || "Downloads", deleted: e.deleted_at,
     trash: e.id, inner: "",
@@ -1084,6 +1085,7 @@ function playClips(tile, first = -1) {
    * being cut, a faint one for each other. */
   function paint() {
     const places = Math.min(count, Number(dots.style.getPropertyValue("--slots")) || clipsOf);
+    dots.style.setProperty("--slots", places); // (fewer, once one past the last is found: each as wide)
     for (let n = 0; n < clipsOf; n++) {
       let el = dots.querySelector(`[data-n="${n}"]`);
       const ghost = !had.has(n) && !asked.has(n);
@@ -1542,6 +1544,12 @@ const sizeOf = (files) => {
 
 /** Selected items in Downloads/Trash (preserving selections outside the active Downloads search). */
 const pickedItems = () => [...chosen].map((idx) => byIdx.get(idx) || knownItems.get(idx)).filter(Boolean);
+/** Of the download folder's files and folders chosen (a search's, from all over), those not in a folder
+ * that's chosen too: they go with it. */
+function outermost(picked) {
+  const folders = picked.filter((it) => it.folder).map((it) => `${it.rel}/`);
+  return picked.filter((it) => !folders.some((folder) => it.rel.startsWith(folder)));
+}
 
 /** "Save 37 files · 4.2 GB": how many are chosen and how big they are, downloaded ones included;
  * a finished job's new choice, "Download 3 more · 1.2 GB". And how many files are downloaded,
@@ -1600,9 +1608,10 @@ function summarizeDeletes() {
     $("#files-restore").disabled = $("#files-purge").disabled = !picked.length;
     return;
   }
-  const folders = picked.filter((it) => it.folder).length;
-  const what = [folders && plural(folders, "folder"), picked.length - folders && plural(picked.length - folders, "file")];
-  const size = picked.reduce((sum, it) => sum + (it.size || 0), 0);
+  const going = outermost(picked);
+  const folders = going.filter((it) => it.folder).length;
+  const what = [folders && plural(folders, "folder"), going.length - folders && plural(going.length - folders, "file")];
+  const size = going.reduce((sum, it) => sum + (it.size || 0), 0);
   $("#files-delete").textContent = [`Delete ${what.filter(Boolean).join(", ")}`.trim(), size ? bytes(size) : ""].filter(Boolean).join(" · ");
   $("#files-delete").disabled = !picked.length;
 }
@@ -1661,7 +1670,7 @@ function filter(only) {
     // (how many, the eyes' button says: "0 of 15 shown")
     none.innerHTML = 'No files to show. <button type="button" class="btn btn-link btn-sm p-0 align-baseline" data-show-all>Show all</button>';
   } else {
-    none.textContent = mode === "trash" ? (nameQuery() && items.length ? "No names match." : "The trash is empty.")
+    none.textContent = mode === "trash" ? (nameQuery() && items.length ? "No names match." : binAt ? "This folder is empty." : "The trash is empty.")
       : nameQuery() ? "No names match." : mode === "downloads" ? "This folder is empty." : "No files to show.";
   }
   none.classList.toggle("d-none", !listing && (!empty || (mode === "job" ? !items.length : !got)
@@ -1827,7 +1836,7 @@ list.addEventListener("keydown", (ev) => {
       if (!ev.repeat) toTrash(chosen.size ? pickedItems() : [it]);
       return;
     }
-    if (mode === "trash") {
+    if (mode === "trash" && (chosen.size || !it.up)) {
       ev.preventDefault();
       if (!ev.repeat) purge(chosen.size ? pickedItems() : [it]);
       return;
@@ -2048,8 +2057,10 @@ list.addEventListener("click", (ev) => {
   else if (it) bin(it);
 });
 
-/** Files and folders of the download folder to the trash; Undo puts them back. */
-async function toTrash(picked) {
+/** Files and folders of the download folder to the trash (those in a folder among them, with it); Undo
+ * puts them back. */
+async function toTrash(chosenOnes) {
+  const picked = outermost(chosenOnes);
   if (!picked.length) return;
   $("#files-delete").disabled = true;
   try {
@@ -2062,10 +2073,11 @@ async function toTrash(picked) {
     }
     for (const failed of answer.failed) toast(`${failed.path.split("/").pop()}: ${failed.error}`);
     const { moved } = answer;
-    for (const entry of moved) {
-      const idx = numberOf(entry.path);
-      chosen.delete(idx);
-      knownItems.delete(idx);
+    const went = moved.map((entry) => entry.path);
+    for (const it of chosenOnes) { // (those in a folder that went, with it)
+      if (!went.some((path) => it.rel === path || it.rel.startsWith(`${path}/`))) continue;
+      chosen.delete(it.idx);
+      knownItems.delete(it.idx);
     }
     if (moved.length) {
       const folders = moved.filter((entry) => entry.folder).length;
@@ -2385,7 +2397,7 @@ const CUT = { files: "files", folders: "folders", depth: "folders deep" };
 /** The title: the way to the folder shown. A job's, its title, then those between as one "…" menu,
  * then the one shown; the download folder's, its icon (Downloads, at its top), then its first
  * folder's name (a host's), those between as one "…" menu, then the one shown; the trash's, the
- * icon, then Trash. */
+ * icon, then Trash, then what was put there, those between as one "…" menu, then the one shown. */
 function way(job) {
   const el = $("#files-path");
   const names = mode === "trash" ? ["Trash", ...(binAt ? [binAt.name, ...folderParts(binAt.inner)] : [])]
@@ -2407,7 +2419,8 @@ function way(job) {
     const to = names.slice(0, i + 1).join("/");
     if (mode === "trash" && i < names.length - 1) { // (each a place in the trash: "" its list)
       const place = i === 0 ? "" : binKey({ id: binAt.id, inner: names.slice(2, i + 1).join("/") });
-      parts.push('<span class="sep">/</span>', `<button type="button" class="host" data-bin-to="${esc(place)}" title="${esc(name)}">${esc(name)}</button>`);
+      if (i > 1) between.push({ place, name }); // (Trash, and what was put there, stay)
+      else parts.push('<span class="sep">/</span>', `<button type="button" class="host" data-bin-to="${esc(place)}" title="${esc(name)}">${esc(name)}</button>`);
       return;
     }
     if (i === names.length - 1) {
@@ -2419,7 +2432,8 @@ function way(job) {
     }
   });
   if (between.length) { // "…": a single tappable menu of every folder in between
-    const menu = between.map(({ to, name }) => `<li><button type="button" class="dropdown-item" data-to="${esc(to)}">${esc(name)}</button></li>`).join("");
+    const menu = between.map(({ to, place, name }) => `<li><button type="button" class="dropdown-item" ${
+      place == null ? `data-to="${esc(to)}"` : `data-bin-to="${esc(place)}"`}>${esc(name)}</button></li>`).join("");
     const at = parts.length - 2; // (before the one shown)
     parts.splice(at, 0, '<span class="sep">/</span>', `<span class="dropdown"><button type="button" class="up" data-bs-toggle="dropdown"
       aria-expanded="false" data-bs-popper-config='{"strategy": "fixed"}' title="${plural(between.length, "folder")}"
