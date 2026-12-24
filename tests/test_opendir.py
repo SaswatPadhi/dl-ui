@@ -517,14 +517,20 @@ def test_a_buckets_listing():
 
 
 def test_a_listed_videos_clips(client, settings, file_server):
-    """A listed video's clips come from the file at its link, a part at a time."""
-    job = queue(client, file_server.url("/od/miniserve/sub/"), paused=True)
+    """A listed video's clips come from the file at its link, a part at a time, with the link's
+    credentials."""
+    url = file_server.url("/od/miniserve/sub/").replace("://", "://me:s3cret@")
+    job = queue(client, url, paused=True)
     wait_listed(client, job["id"])
     video = next(item for item in items(client, job["id"]) if item["name"] == "v.mp4")
     assert video["preview"]
     clip = client.get(f"/api/jobs/{job['id']}/items/{video['idx']}/preview/0")
     assert (clip.status_code, clip.headers["content-type"]) == (200, "video/mp4")
     assert not (settings.download_dir / "127.0.0.1" / "od" / "miniserve" / "sub" / "v.mp4").exists()
+    auth = {
+        h.get("Authorization") for _, path, h in file_server.requests if path.endswith("/v.mp4")
+    }
+    assert auth == {"Basic " + base64.b64encode(b"me:s3cret").decode()}
 
 
 def test_sizes_a_listing_lacks_are_looked_up(client, file_server):

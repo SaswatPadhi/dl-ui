@@ -103,6 +103,9 @@ class Media:
     # MEGA's: each part is asked for by its place in the URL ("<url>/<start>-<end>"), and comes
     # encrypted (AES-128-CTR, with this key and nonce), for the relay to decrypt
     ctr: tuple[bytes, bytes] | None = None
+    # curl's options of its own for it, over the job's (an FTP server's: its protocols and TLS;
+    # its link's credentials, in a file of their own)
+    args: tuple[str, ...] = ()
 
 
 @dataclass

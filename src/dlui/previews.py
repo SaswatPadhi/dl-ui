@@ -63,6 +63,7 @@ _ONLY = ["-protocol_whitelist", "http,tcp", *_FORMATS]
 _HERE = ["-protocol_whitelist", "file", *_FORMATS]
 _RANGE = re.compile(r"^range:\s*bytes=(\d+)-(\d*)\s*$", re.I | re.M)
 _TOTAL = re.compile(r"^content-range:\s*bytes\s+\d+-\d+/(\d+)", re.I | re.M)
+_FTP_SIZE = re.compile(r"^content-length:\s*(\d+)", re.I | re.M)  # (curl's, of an FTP file's SIZE)
 _TYPE = re.compile(r"^content-type:\s*([^;\s]+)", re.I | re.M)
 # What a server answers for a video it doesn't send just now (an error's page, a check's): not a
 # video sent whole (Unseekable), which it is for good
@@ -77,6 +78,7 @@ _TIME_LEFT = "x-mega-time-left: "
 _SAYS_TIME_LEFT = ["-w", f"%{{stderr}}\n{_TIME_LEFT}%header{{x-mega-time-left}}\n"]
 _LEFT = re.compile(rf"^{_TIME_LEFT}(\d*)\s*$", re.M)
 _WHOLE = "the video's server sends all of it, not a part: FFmpeg couldn't seek in it"
+_NO_REST = "the video's FTP server sends no part of it (REST): FFmpeg couldn't seek in it"
 # A video whose clips are given up on, for good (its tool finds no video in it, or its server
 # sends all of it): ``<preview_id>.noclips``, kept with them. An older dl-ui's (``.none``) is
 # asked again, as it may have been for a failure for now.
@@ -378,7 +380,7 @@ async def _curl(
     needs (in a config file of their own: a command line is anyone's to read)."""
     if media.ctr is not None:  # MEGA storage: no cookies or job-URL referer (mega.media sets UA)
         ctx = replace(ctx, cookies=None, url="https://mega.nz/")
-    argv = [*fetch_args(ctx), "--fail", *args]
+    argv = [*fetch_args(ctx), *media.args, "--fail", *args]
     headers = [
         f"header = {curl_quoted(f'{name}: {value}')}\n"
         for name, value in media.headers.items()
@@ -415,7 +417,8 @@ async def probe(media: Media, ctx: RunContext) -> None:
 
 
 async def _size(media: Media, ctx: RunContext) -> int:
-    """How big the video is, as its server says when asked for a part: its answer's headers
+    """How big the video is, as its server says when asked for a part (an FTP server, for its
+    size: whether it sends a part is told as one's asked for, ``_why``): its answer's headers
     alone are read, so that a server that sends all of it instead isn't downloaded. Raises
     OSError saying what it answered if it turned that down (as ``_why`` has it) or answered a
     page (Refused, 200), or Unseekable if it sends all of it (FFmpeg couldn't seek in it)."""
@@ -431,6 +434,8 @@ async def _size(media: Media, ctx: RunContext) -> int:
     last = re.split(r"\r?\n\r?\n", out.decode("latin-1").strip())[-1]  # after redirects
     if total := _TOTAL.search(last):
         return int(total[1])
+    if media.url.startswith(("ftp://", "ftps://")) and (size := _FTP_SIZE.search(last)):
+        return int(size[1])
     if (kind := _TYPE.search(last)) and kind[1].lower().startswith(_PAGES):
         raise Refused(f"the video's server answered a page ({kind[1]}), not the video", 200)
     raise Unseekable(_WHOLE)
@@ -441,6 +446,8 @@ def _why(code: int, err: bytes) -> OSError:
     it did (OverQuota over MEGA's transfer quota, 509: how long it says to wait); else OSError,
     saying what curl said."""
     said = redact(err.decode(errors="replace"))
+    if code == 31:  # (an FTP server's REST turned down)
+        return Unseekable(_NO_REST)
     left = _LEFT.search(said)
     error = _LEFT.sub("", said).strip().removeprefix("curl: ")
     if refused := _REFUSED.search(error):

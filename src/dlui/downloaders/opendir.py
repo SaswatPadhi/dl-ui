@@ -493,9 +493,8 @@ class OpenDirectory(Downloader):
         safefs.append(ctx.job_dir / _DONE, ctx.job_dir, lines)
 
     def previews(self, item: Item) -> bool:
-        """A video's, from its link (a web server's) or once it's downloaded (an FTP server's)."""
         video = os.path.splitext(item.name)[1][1:].lower() in _VIDEOS
-        return video and (_web(item.url) or item.done)
+        return video and (bool(canonical(item.url or "")) or item.done)
 
     async def preview_source(
         self,
@@ -504,10 +503,12 @@ class OpenDirectory(Downloader):
         ctx: RunContext,
         run: Callable[[list[str]], Awaitable[str]],
     ) -> Media | None:
-        """The file itself, at its link, part by part (a web server's)."""
-        if not (self.previews(item) and _web(item.url)):
+        """The file itself, at its link, part by part (a web server's, or an FTP server's: its
+        protocols and TLS as the job's), with the job's link's credentials."""
+        if not (self.previews(item) and (url := canonical(item.url or ""))):
             return None
-        return Media(item.url)  # type: ignore[arg-type]
+        own = (*(protocols(url, options) if ftp(url) else ()), *credentials(ctx.url))
+        return Media(url, args=own)
 
 
 # --- helpers ----------------------------------------------------------------------------------
@@ -566,11 +567,6 @@ class _Listing:
             thumb=url if picture else None,
             data={"path": path, "exact": bool(said.get("exact")) and size is not None},
         )
-
-
-def _web(url: str | None) -> bool:
-    """Whether a file's link is a web server's (its listing's: canonical), not an FTP server's."""
-    return bool(url and canonical(url)) and not ftp(url or "")
 
 
 def local_path(url: str) -> str | None:

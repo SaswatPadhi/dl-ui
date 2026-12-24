@@ -16,7 +16,7 @@ from dlui.downloaders import JobState, RunContext, default_registry
 from dlui.downloaders import opendir_run as run
 from dlui.downloaders.opendir import _tag
 from tests.conftest import refresh_listing, wait_job, wait_listed
-from tests.support.servers import FAKE_HOST, FTPS_PEM, FtpServer, HttpProxy, make_payload
+from tests.support.servers import FAKE_HOST, FTPS_PEM, FtpServer, HttpProxy, make_payload, video
 
 TREE = {  # what the server has, by path
     "pub/a b.txt": b"hello",
@@ -195,6 +195,29 @@ def test_a_file_an_ftp_server_no_longer_has(client, settings, served):
             for i in client.get(f"/api/jobs/{job['id']}/items").json()
         }
         assert marks == {"c.bin": (False, "Removed (FTP 550)"), "deep/d.bin": (True, None)}
+
+
+@pytest.mark.parametrize("rest", [True, False])
+def test_an_ftp_servers_videos_clips_and_frames(client, settings, served, rest):
+    """A listed video's clips, and a frame of it for its picture, come from the server a part at
+    a time (REST), as the job's link logs in: nothing of it is downloaded. A server that sends no
+    part has none, for good (FFmpeg couldn't seek in it)."""
+    (served / "pub" / "v.mp4").write_bytes(video(20))
+    with FtpServer(served, user="me", password="s3cret", anonymous=False, rest=rest) as ftp:
+        job = add(client, ftp.url("/pub/").replace("://", "://me:s3cret@"), paused=True)
+        wait_listed(client, job["id"], looked_up=False)
+        files = client.get(f"/api/jobs/{job['id']}/items").json()
+        item = next(file for file in files if file["name"] == "v.mp4")
+        assert item["preview"]
+        at = f"/api/jobs/{job['id']}/items/{item['idx']}"
+        clip = client.get(f"{at}/preview/2")  # (from halfway)
+        if not rest:
+            assert clip.status_code == 404, clip.text
+            return
+        assert (clip.status_code, clip.headers["content-type"]) == (200, "video/mp4")
+        assert client.get(f"{at}/thumb").status_code == 200
+        assert any(c.startswith("REST ") and c != "REST 0" for c in ftp.commands)
+        assert not (settings.download_dir / "127.0.0.1" / "pub" / "v.mp4").exists()
 
 
 def test_curl_takes_an_ftp_servers_file(client, settings, served):
