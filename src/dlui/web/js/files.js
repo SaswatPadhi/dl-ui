@@ -57,7 +57,7 @@ export let current = null;
 
 export const clips = clipPlayer(list, {
   entry: (idx) => current?.entry(idx),
-  key: (it) => `${current?.jobId ?? current?.kind} ${it.preview}`,
+  key: (it) => current?.clip(it, 0), // (its first clip's address: no two files' are alike)
   clip: (it, n) => current.clip(it, n),
   cut: (idx) => tiles.changed(idx),
   none: (idx) => current?.recount(idx),
