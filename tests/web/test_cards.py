@@ -317,7 +317,7 @@ def test_the_navbar_stays_on_top(device, request):
     focused, the page stays where it is."""
     page = request.getfixturevalue(device)
     page.wait_for_selector("#jobs .job:nth-child(30)")
-    page.mouse.wheel(0, 1500)
+    page.evaluate("() => scrollBy(0, 1500)")
     until(page, "() => scrollY > 1000")
     nav = settled(page, RECT, "#app-view > nav")
     assert nav["top"] == 0

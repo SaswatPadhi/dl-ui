@@ -3,6 +3,7 @@ shown as they're found, and as its run goes; thousands of them, in blocks; a vid
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from dlui.downloaders import Item
@@ -175,27 +176,10 @@ def test_thousands_of_files_stay_in_full_blocks(browser):
         assert not page.errors
 
 
-# A short video, as Chromium records one (no FFmpeg needed)
-VIDEO = """() => new Promise((done) => {
-  const canvas = Object.assign(document.createElement('canvas'), { width: 32, height: 18 });
-  const recorder = new MediaRecorder(canvas.captureStream(25), { mimeType: 'video/webm' });
-  const parts = [];
-  recorder.ondataavailable = (ev) => parts.push(ev.data);
-  recorder.onstop = async () => done([...new Uint8Array(await new Blob(parts).arrayBuffer())]);
-  recorder.start();
-  const brush = canvas.getContext('2d');
-  let n = 0;
-  const painting = setInterval(() => {
-    brush.fillStyle = `hsl(${n * 40} 90% 50%)`;
-    brush.fillRect(0, 0, 32, 18);
-    if (++n > 8) { clearInterval(painting); recorder.stop(); }
-  }, 40);
-})"""
-
-
 def with_clips(page: Any, count: int) -> None:
-    """The job's files as videos in the grid, the first ``count`` of each one's clips there."""
-    video = bytes(page.evaluate(VIDEO))
+    """The job's files as videos in the grid, the first ``count`` of each one's clips there (each
+    a half-second one that every browser plays: VP8)."""
+    video = (Path(__file__).parents[1] / "support" / "clip.webm").read_bytes()
 
     def items(route):
         said = route.fetch().json()

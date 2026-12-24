@@ -89,16 +89,19 @@ def test_a_folder_listed_again_as_it_was_draws_nothing_anew(page, site):
     folder.mkdir()
     for name in ("a.bin", "b.bin", "c.bin"):
         (folder / name).write_bytes(b"x" * 10)
-    asked = []
-    page.on("response", lambda r: "/api/files?" in r.url and asked.append(r.status))
+    page.evaluate(
+        """() => { const { fetch } = window;  // (told as the page is: Playwright's WebKit says 200)
+             window.told = [];
+             window.fetch = async (...asked) => {
+               const res = await fetch(...asked);
+               if (asked[0].includes('/files?')) window.told.push(res.status);
+               return res;
+             }; }"""
+    )
     page.evaluate("() => import('./js/downloads.js').then((m) => m.openDownloads('g'))")
     until(page, f"() => Object.keys(({ROWS})()).length === 3")
     page.evaluate(MARK)
-    for _ in range(100):  # (listed again, as it was)
-        if 304 in asked:
-            break
-        page.wait_for_timeout(50)
-    assert 304 in asked
+    until(page, "() => window.told.includes(304)")  # (listed again, as it was)
     before = page.evaluate(ROWS)
     assert all(kept for kept, _ in before.values())  # (none drawn again)
     (folder / "b.bin").write_bytes(b"x" * 2000)
