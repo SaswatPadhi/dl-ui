@@ -77,7 +77,6 @@ jobs:
       matrix:
         browser: [chromium, webkit]
     runs-on: ubuntu-latest
-    continue-on-error: ${{ matrix.browser == 'webkit' }} # till what it finds is dealt with
     env:
       DLUI_WEB_TESTS: required
       DLUI_WEB_BROWSER: ${{ matrix.browser }}
