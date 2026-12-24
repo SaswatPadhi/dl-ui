@@ -66,7 +66,6 @@ class Choosing:
                 await self.manager.save(job)
             elif _failed_files(job):
                 await self._failed_no_more(job_id)
-            run = self.manager.active.get(job_id)  # (one that ended meanwhile: as it is)
             if run:
                 run.leave_out(undone - selected)
         return await self.manager.listings.recount(job_id)
