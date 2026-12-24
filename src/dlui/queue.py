@@ -4177,8 +4177,7 @@ class JobManager:
                 if time.monotonic() - shown < LISTING_SHOW_INTERVAL:
                     return
                 shown = time.monotonic()
-                chosen = await self.store.all_chosen(job_id)
-                added = set(await self.store.merge_items(job_id, waiting, chosen, new=False))
+                added = set(await self.store.merge_items(job_id, waiting, new=False))
                 if feed:
                     feed.add(
                         [i for i in waiting if i.idx in added and i.size is None and not i.done]
@@ -4213,7 +4212,7 @@ class JobManager:
                 listing["cut"] = cut
             only = None
             if refresh:  # new files: chosen if all of an unfinished job's are, and marked new
-                chosen = job.status not in FINISHED and await self.store.all_chosen(job_id)
+                chosen = False if job.status in FINISHED else None
                 pictured = await self._pictured(job_id)
                 added = await self.store.merge_items(job_id, items, chosen)
                 await self._carry_pictures(job_id, pictured, items)
@@ -4226,9 +4225,7 @@ class JobManager:
                     only = set(added)
                     listing["looked_up"] = not added  # nothing new: nothing to look up
             else:  # those not shown yet, and what all of them are by now (their names, say)
-                await self.store.merge_items(
-                    job_id, items, await self.store.all_chosen(job_id), new=False
-                )
+                await self.store.merge_items(job_id, items, new=False)
                 await self.store.mark_done(job_id, {i.key for i in items if i.done})
                 await self.store.mark_gone(job_id, {i.key: i.gone for i in items if i.gone})
             if title := downloader.listing_title(items, ctx):  # e.g. the playlist's

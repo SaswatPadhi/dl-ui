@@ -387,15 +387,20 @@ class Store:
             )
 
     async def merge_items(
-        self, job_id: str, items: list[Item], chosen: bool, new: bool = True
+        self, job_id: str, items: list[Item], chosen: bool | None = None, new: bool = True
     ) -> list[int]:
         """Add the files of a new listing that a job's lacks, at its end, ``chosen`` or not
-        (those downloaded already, chosen), and marked ``new``; and take the others' names,
-        links, pictures and such from it (sites' links expire; a picture found since stays
-        where it has none). Return the new ones' idx (set on them too)."""
+        (None: if all of the job's are, as they are then, a choice made meanwhile too; those
+        downloaded already, chosen), and marked ``new``; and take the others' names, links,
+        pictures and such from it (sites' links expire; a picture found since stays where it
+        has none). Return the new ones' idx (set on them too)."""
         async with self.db.transaction():  # (another listing's merge waits: idx stay unique)
-            rows = await self.db.fetchall("SELECT key, idx FROM items WHERE job_id = ?", (job_id,))
+            rows = await self.db.fetchall(
+                "SELECT key, idx, selected, gone FROM items WHERE job_id = ?", (job_id,)
+            )
             known = {row["key"]: row["idx"] for row in rows}
+            if chosen is None:  # (as all_chosen has it)
+                chosen = all(row["selected"] or row["gone"] is not None for row in rows)
             start = max(known.values(), default=-1) + 1
             data = [json.dumps(it.data) if it.data is not None else None for it in items]
             await self.db.executemany(

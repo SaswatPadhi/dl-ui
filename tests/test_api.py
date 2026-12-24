@@ -1353,6 +1353,37 @@ def test_a_job_resumed_while_its_files_are_found_gets_those_chosen(
     ]
 
 
+@pytest.mark.parametrize("listed", ["as found", "at its end", "again"])
+def test_a_file_found_as_others_are_chosen_comes_as_the_choice_has_it(
+    client, monkeypatch, tmp_path, listed
+):
+    """A file found just as a choice that leaves some out is made comes unchosen, as those
+    found after it do (shown as its job's files are found, or as they're all in, or listed
+    again): whether all are chosen is asked as it's added, not before (as they were)."""
+    monkeypatch.setattr(queue, "LISTING_SHOW_INTERVAL", 0)  # (each one shown as it's found)
+    store, chose = client.app.state.services.manager.store, []
+    merge = store.merge_items
+
+    async def chosen_meanwhile(job_id, items, *args, **kwargs):  # (as c is found)
+        keys = [item.key for item in items]
+        if keys == ["b"] and listed == "at its end":  # (c shown once all are in)
+            monkeypatch.setattr(queue, "LISTING_SHOW_INTERVAL", 60)
+        if "c" in keys and not chose:
+            chose.append(await store.select_items(job_id, {1}))
+        return await merge(job_id, items, *args, **kwargs)
+
+    monkeypatch.setattr(store, "merge_items", chosen_meanwhile)
+    names = tmp_path / "names"
+    names.write_text("a,b" if listed == "again" else "a,b,c")
+    job = add_paused(client, files=f"@{names}", list_each="" if listed == "again" else "0.1")
+    done = wait_listed(client, job["id"], looked_up=False)
+    if listed == "again":
+        names.write_text("a,b,c")
+        refresh_listing(client, job["id"], done["listing"])
+    items = client.get(f"/api/jobs/{job['id']}/items").json()
+    assert [(i["key"], i["selected"]) for i in items] == [("a", False), ("b", True), ("c", False)]
+
+
 def test_download_a_file_now(client, settings):
     unlisted = add(client, "https://a.b/u", files="a,b", delay="0.8", unlisted=True)
     wait_job(client, unlisted["id"], until=("running",))
