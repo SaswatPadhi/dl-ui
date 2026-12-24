@@ -4630,7 +4630,7 @@ async def test_whats_asked_of_a_job_as_its_claimed(tmp_path, monkeypatch, claime
             return meanwhile
 
         monkeypatch.setattr(mgr, "_run", idle)
-        monkeypatch.setattr(mgr, "_name", lambda job: None)  # (its title: not looked up here)
+        monkeypatch.setattr(mgr.titles, "start", lambda job: None)  # (not looked up here)
         if claimed == "just before":
             claims.append(asyncio.create_task(dispatched()))
             await asyncio.sleep(0)  # (under way)

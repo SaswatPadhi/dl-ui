@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from dlui import mega, peeks, previews, safefs, sandbox
-from dlui.commands import Commands, Logged, logged_command
+from dlui.commands import Commands, logged_command
 from dlui.config import Settings
 from dlui.downloaders import AUTO, Downloader, Item, JobState, Outcome, Registry, RunContext
 from dlui.downloaders.base import (
@@ -39,12 +39,10 @@ from dlui.downloaders.matchers import same_key, site_label
 from dlui.downloaders.registry import Preference
 from dlui.errors import JobError, OverQuota, UserError
 from dlui.events import EventBus
-from dlui.listings import MAX_LISTINGS, Listings
+from dlui.listings import Listings
 from dlui.options import masked, unmasked
 from dlui.pictures import Pictures
-from dlui.previews import (
-    Choice,
-)
+from dlui.previews import Choice
 from dlui.proxies import DIRECT, DIRECT_ID, MASK, ProxyProfile, cache_key, redact
 from dlui.rates import MOST, format_rate, kept_rate
 from dlui.runner import run_process
@@ -63,17 +61,9 @@ from dlui.store import (
     new_job_id,
     now,
 )
-from dlui.tasks import (
-    CLIPS,
-    DOWNLOAD,
-    FILES,
-    PICTURES,
-    SIZES,
-    TITLE,
-    Tasks,
-    track,
-)
+from dlui.tasks import CLIPS, DOWNLOAD, FILES, PICTURES, SIZES, TITLE, Tasks
 from dlui.thumbs import fetching, makedirs, stop_fetching, thumb_id
+from dlui.titles import Titles
 from dlui.turns import ProfileTurns
 
 log = logging.getLogger(__name__)
@@ -534,6 +524,7 @@ class JobManager:
         self.tasks = Tasks(self)
         self.pictures = Pictures(self)
         self.listings = Listings(self)
+        self.titles = Titles(self)
         self.active: dict[str, _Active] = {}
         self.paused = False
         self.pause_reason: str | None = None
@@ -568,9 +559,6 @@ class JobManager:
         # job claimed as its link is taken over is taken over as its run has it (_claim)
         self._claiming = asyncio.Lock()
         self._purger: asyncio.Task | None = None  # deletes what's been held long enough
-        self._naming: dict[str, asyncio.Task] = {}  # by job: finding its title
-        # Titles found as many at once as files are listed: a title never waits behind lists
-        self._naming_slots = asyncio.Semaphore(MAX_LISTINGS)
         self._stopping = False
 
     # --- lifecycle ----------------------------------------------------------
@@ -626,7 +614,7 @@ class JobManager:
         self._purger = asyncio.create_task(self._purge_held_hourly())
         for job in await self.store.list_jobs():  # what a restart cut short
             if job.status in (QUEUED, PAUSED):
-                self._name(job)  # (unless it has its title)
+                self.titles.start(job)  # (unless it has its title)
             if job.status in (QUEUED, PAUSED) and job.listing and job.listing["state"] != "error":
                 self.listings.start(job)
 
@@ -664,7 +652,11 @@ class JobManager:
             active.cancel.set()
         self._resumed.set()
         self._wakeup.set()
-        side = [*self.listings.under_way.values(), *self._naming.values(), *self.pictures.cutting()]
+        side = [
+            *self.listings.under_way.values(),
+            *self.titles.under_way.values(),
+            *self.pictures.cutting(),
+        ]
         side += filter(None, [self._space, self._refresher, self._purger])
         for task in side:
             task.cancel()
@@ -1099,7 +1091,7 @@ class JobManager:
             job.position = self.positions[job.id] = top - len(jobs) + n
             job.added_at = added
             await self.store.add_job(job)
-            self._name(job)  # its title first (or what its site says it is), paused or not;
+            self.titles.start(job)  # its title first (or what its site says it is), paused or not;
             self.listings.start(job)  # its files at once, waiting or not (a run waits for them)
             self.publish(job)
         self._wakeup.set()
@@ -1184,7 +1176,7 @@ class JobManager:
             job.status, job.error, job.attempts = QUEUED, None, 0
             job.stats.pop(GRAB, None)  # (all of its chosen files, then)
             await self._save(job)
-        self._name(job)
+        self.titles.start(job)
         self._wakeup.set()
         return job
 
@@ -1758,7 +1750,7 @@ class JobManager:
             # Nothing more for it through its old profile, or with its old tool; its pictures and
             # clips under way finish, unless they go through a profile it no longer has.
             self.listings.stop(job.id, clips=bool(proxy_id) and proxy_id != job.proxy_id)
-            self._stop_naming(job.id)
+            self.titles.stop(job.id)
             if job.listing and job.listing["state"] != "ready":
                 job.listing = None  # listed again when it's paused, or its files are asked for
             if other:
@@ -1784,7 +1776,7 @@ class JobManager:
             job.attempts, job.retry_at, job.started_at, job.finished_at = 0, None, None, None
             job.created_at = arrived()  # retried jobs go to the back of the queue
             await self._save(job)
-        self._name(job)
+        self.titles.start(job)
         self._wakeup.set()
         return job
 
@@ -1795,16 +1787,16 @@ class JobManager:
         for active in self.active.values():
             if active.job.proxy_id == old.id:
                 self._restart(active)
-        for job_id in {*self.listings.under_way, *self._naming, *self.pictures.jobs()}:
+        for job_id in {*self.listings.under_way, *self.titles.under_way, *self.pictures.jobs()}:
             job = await self.store.get_job(job_id)
             if job and job.proxy_id == old.id:
-                listing, naming = job_id in self.listings.under_way, job_id in self._naming
+                listing, naming = job_id in self.listings.under_way, job_id in self.titles.under_way
                 self.listings.stop(job_id)
-                self._stop_naming(job_id)
+                self.titles.stop(job_id)
                 if listing:
                     self.listings.start(job)
                 if naming:
-                    self._name(job)
+                    self.titles.start(job)
         self.forget_cache(old)
 
     def forget_cache(self, proxy: ProxyProfile) -> None:
@@ -2065,7 +2057,7 @@ class JobManager:
         """Stop what a removed job had under way, and delete its log, scratch directory, and
         its files' pictures and clips (never its files)."""
         self.listings.stop(job_id)  # its listing, lookup, pictures and clips
-        self._stop_naming(job_id)
+        self.titles.stop(job_id)
         self.positions.pop(job_id, None)
         self.listings.forget(job_id)
         self.pictures.forget(job_id)
@@ -2210,8 +2202,8 @@ class JobManager:
     async def _run(self, job: Job) -> None:
         active = self.active[job.id]
         self.listings.stop_ahead(job.id)  # pictures and clips ahead of time: not while it downloads
-        if self._probes(job):  # (its run asks its link's site itself: _download)
-            self._stop_naming(job.id)
+        if self.titles.probes(job):  # (its run asks its link's site itself: _download)
+            self.titles.stop(job.id)
         if job.listing and job.listing["state"] == "ready" and not job.listing.get("looked_up"):
             self.listings.start(job)  # its sizes, before paused jobs' (unless they're being found)
         self._apply_state(job, active)  # how far it is already, e.g. with its chosen files
@@ -2350,11 +2342,11 @@ class JobManager:
         first, or files chosen while it ran."""
         tried: set[int] = set()  # files of runs that ended by themselves
         returncode = None
-        if self._probes(job) and (outcome := await self._ask_first(job, active, downloader)):
+        if self.titles.probes(job) and (outcome := await self._ask_first(job, active, downloader)):
             return outcome, returncode
         if outcome := await self._listed_first(job, active, downloader):
             return outcome, returncode
-        self._stop_naming(job.id)  # (the tool reports the title from now on)
+        self.titles.stop(job.id)  # (the tool reports the title from now on)
         while True:
             ctx.proxy, ctx.cache_dir, ctx.reach = await self.commands.profile(job)  # as it is now
             ctx.cookies = self.commands.cookies(job, ctx.cache_dir)
@@ -2393,7 +2385,7 @@ class JobManager:
 
     async def _ask_first(self, job: Job, active: _Active, downloader: Downloader) -> Outcome | None:
         """A run's link, Auto's pick on a hunch, its site not asked yet what it is: asked now
-        (``_ask_site``). None once it has been (or it didn't say: downloaded as it is); else how
+        (``ask_site``). None once it has been (or it didn't say: downloaded as it is); else how
         the run ends: another tool took it over (it runs again, with that), none can, or it was
         stopped meanwhile (paused, say), its question with it. Its run to go on another way (its
         profile goes to another proxy, say), it's asked again, so."""
@@ -2401,7 +2393,7 @@ class JobManager:
         self._show(job, active)
         try:
             while True:
-                asking = asyncio.create_task(self._ask_site(job, downloader))
+                asking = asyncio.create_task(self.titles.ask_site(job, downloader))
                 stop = asyncio.create_task(active.cancel.wait())
                 try:
                     await asyncio.wait((asking, stop), return_when=asyncio.FIRST_COMPLETED)
@@ -2673,134 +2665,6 @@ class JobManager:
         job.listing |= counts
         return done
 
-    def _name(self, job: Job) -> None:
-        """Find the title of a job that waits (in the queue, paused, or its run for its files),
-        unless it has one, where its tool looks one up quickly (``quick_title``): it reports one
-        only once it runs, and its list of files (which names it too) can take long. One whose
-        tool Auto picked on a hunch that asks its link's site what it is (curl, for a file),
-        waiting or paused, asks first (``_probe``)."""
-        tool = self.registry.find(job.tool)
-        if not tool or job.id in self._naming:
-            return
-        if self._probes(job):
-            track(self._naming, job.id, self._probe(job.id, tool))
-        elif not job.title and tool.quick_title:  # (else its listing names it, as soon)
-            track(self._naming, job.id, self._find_title(job.id, tool))
-
-    def _probes(self, job: Job) -> bool:
-        """Whether a job's tool is Auto's pick on a hunch that its link's site is asked about
-        before it's downloaded (``Downloader.probes``), and that hasn't been yet."""
-        return (
-            bool(job.fallback)
-            and (tool := self.registry.find(job.tool)) is not None
-            and tool.probes
-        )
-
-    async def _probe(self, job_id: str, downloader: Downloader) -> None:
-        """Ask the site of a waiting (or paused) job's link that Auto gave its tool on a hunch
-        what it is (``_ask_site``); a tool that takes it over goes on with it (``go_on``). Where
-        the site didn't say, its run asks."""
-        stop = functools.partial(self._stop_naming, job_id)
-        me = asyncio.current_task()
-        with self.tasks.doing(job_id, TITLE, "Asking its site what it is", stop) as task:
-            async with self._naming_slots:
-                task.began = time.time()
-                try:
-                    job = await self.get_job(job_id)
-                    if job.status not in (QUEUED, PAUSED) or not self._probes(job):
-                        return
-                    other = await self._ask_site(job, downloader)
-                except Exception as exc:  # e.g. removed meanwhile: its run asks, if it runs
-                    if not isinstance(exc, UserError):
-                        log.exception("asking the site of job %s's link failed", job_id)
-                    return
-        if other:
-            if self._naming.get(job_id) is me:
-                del self._naming[job_id]  # (its title's to be found with the new tool: go_on)
-            with contextlib.suppress(JobError):
-                self.go_on(await self.get_job(job_id))
-
-    async def _ask_site(self, job: Job, downloader: Downloader) -> Downloader | None:
-        """Ask the site of a job's link that Auto gave its tool on a hunch what it is
-        (``Downloader.probe``). Its tool's kind: it's no hunch anymore, and its title is what
-        the site names it (unless one was given). Not: Auto's next pick takes it over
-        (``fall_back``), and that tool is returned; ``Unsuited`` where it can't (another
-        download has the link with it). Where the site didn't say, it's asked again as the job
-        runs."""
-        _, ctx = await self.commands.context(job)
-        held: list[Logged] = []
-        said = None
-        try:
-            found = await downloader.probe(
-                job.url,
-                job.options,
-                ctx,
-                lambda argv: self.commands.capture(
-                    job.id, argv, ctx, "asking its site what it is", held=held
-                ),
-            )
-        except Unsuited as exc:
-            if other := await self.fall_back(job.id, downloader, str(exc), exc.kind):
-                said = f"{exc}: {other.name} takes it over"
-                return other
-            if (now := await self.get_job(job.id)).tool != downloader.id:  # (taken over meanwhile)
-                return self.registry.find(now.tool)
-            said = f"{exc}; another download of the link has the tool that would take it over"
-            raise Unsuited(said) from None
-        else:
-            if found:
-                said = f"A file: {found.name}" if found.name else "A file"
-        finally:
-            self.commands.write_log(job.id, held, said)
-        if found is None:
-            return None
-        job = await self.get_job(job.id)  # (as it is now)
-        if job.tool != downloader.id:
-            return None
-        if found.name and not job.options.get("filename"):
-            await self.set_title(job.id, found.name)
-        await self.store.set_fallback(job.id, None)  # (that alone: it may be paused meanwhile)
-        job = await self.get_job(job.id)
-        job.fallback = None  # (a running one's own)
-        self.publish(job)
-        return None
-
-    async def _find_title(self, job_id: str, downloader: Downloader) -> None:
-        stop = functools.partial(self._stop_naming, job_id)
-        with self.tasks.doing(job_id, TITLE, "Finding its title", stop) as task:
-            async with self._naming_slots:
-                task.began = time.time()
-                try:
-                    job = await self.get_job(job_id)
-                    waits = job.status in (QUEUED, PAUSED) or job_id in self.active  # (files)
-                    if not waits or job.title:
-                        return
-                    _, ctx = await self.commands.context(job)
-                    held: list[Logged] = []  # (written with what it found)
-                    title = None
-                    try:
-                        title = await downloader.find_title(
-                            job.url,
-                            job.options,
-                            ctx,
-                            lambda argv: self.commands.capture(
-                                job_id, argv, ctx, "finding the title", shown=True, held=held
-                            ),
-                        )
-                    finally:
-                        self.commands.write_log(job_id, held, f"title: {title}" if title else None)
-                    job = await self.get_job(job_id)
-                except Exception as exc:  # e.g. the site refused: the run will say why
-                    if not isinstance(exc, UserError):
-                        log.exception("finding the title of job %s failed", job_id)
-                    return
-        if title and not job.title:
-            await self.set_title(job_id, title, publish=True)
-
-    def _stop_naming(self, job_id: str) -> None:
-        if task := self._naming.pop(job_id, None):
-            task.cancel()
-
     # --- running tasks ---------------------------------------------------------
 
     async def running_tasks(self) -> list[dict[str, Any]]:
@@ -2880,7 +2744,7 @@ class JobManager:
                 stop_fetching(thumbs)
         else:
             self.listings.stop(job_id)
-            self._stop_naming(job_id)
+            self.titles.stop(job_id)
         with contextlib.suppress(JobError):  # (the job is gone)
             job = await self.get_job(job_id)
             if (
@@ -2961,7 +2825,7 @@ class JobManager:
         listed, if it waits (in line or paused; listed too if its file picker waits for its
         files). A running one runs again (``_listed_first``)."""
         if job.status in (QUEUED, PAUSED):
-            self._name(job)
+            self.titles.start(job)
         if job.status in (QUEUED, PAUSED) or self.listings.awaited(job.id):
             self.listings.start(job)
         self._wakeup.set()
