@@ -1,102 +1,108 @@
-// The back button (Android's, or its gesture; a browser's) closes an open dialog, as its ✕ does,
-// rather than leave dl-ui: an open dialog has a history entry of its own, which back takes away,
-// and which closing it otherwise (✕, Save, Esc) takes away too. Entries are made only as a dialog
-// is tapped open: should dl-ui make one after a back, with no tap since, Chrome's back button would
-// skip past dl-ui, and leave it. A <dialog> of the page's own (a question, ask.js;
-// the player, viewer.js) has one too when it's tapped open: back closes it (a question's answer: no),
-// and nothing else.
+// Back (a browser's button, a phone's gesture) closes what's open, as its ✕ does, rather than leave
+// dl-ui: a window, or first each step taken in it (into a folder); a question, a sheet or the player
+// over it. Each has an entry in the browser's history, which back takes away; closed otherwise (✕,
+// Save, Esc), it takes its entry along.
+//
+// An entry made with no tap since the last step back is worse than none: Chrome's back button then
+// passes over all of dl-ui's, and leaves it. So they're made in one place (fit), and only after a tap:
+// those missing till then, at the next one. And the question that back itself brings up, closing a
+// window with changes not saved, has its entry before that, from the change on.
 
-const dialogs = new Map(); // those open (true) or opening (false)
-const handlers = new Map(); // modal -> () => boolean (true: handled back without closing)
-const trails = new Map(); // modal -> extra history entries pushed for steps inside it
-const own = new Set(); // <dialog>s of the page's own open (questions, the player)
-let unwinding = false; // a step back of dl-ui's own, after a dialog closed otherwise
-const depth = () => history.state?.dialog || 0; // dl-ui's entries, up to this one
-const extra = () => [...trails.values()].reduce((sum, n) => sum + n, 0);
-const needed = () => (dialogs.size ? 1 + extra() : 0) + (own.size ? 1 : 0); // for those open
+const windows = new Map(); // Bootstrap's modals, open (true) or opening (false)
+const inside = new Map(); // modal -> {steps, back, asks}: what back does in it before it closes (onBack)
+const over = new Set(); // <dialog>s of the page's own, open over them
+let tapped = false; // a tap (a click, a key) since the last step back
+let unwinding = false; // a step back of dl-ui's own, for what closed otherwise
+let at = 0; // dl-ui's entries up to the one shown, as of the last step or the last made
+let fitting = 0;
+const depth = () => history.state?.dialog || 0; // those up to the one shown, now
 
-/** Back to the entries the dialogs open need (one step of dl-ui's own at a time). */
-function unwind() {
-  if (unwinding || depth() <= needed()) return;
-  unwinding = true;
-  history.go(needed() - depth());
+/** How many entries what's open needs. */
+function needed() {
+  let n = (windows.size ? 1 : 0) + (over.size ? 1 : 0);
+  for (const [el, { steps, asks }] of inside) if (windows.has(el)) n += steps() + (asks() ? 1 : 0);
+  return n;
+}
+
+/** Make dl-ui's entries fit what's open, once what's under way is done (one thing closing as another
+ * opens, say): those too many go, by a step back of its own; those missing are made, if there's been a
+ * tap since the last step back. */
+export function fit() {
+  clearTimeout(fitting);
+  fitting = setTimeout(() => {
+    if (unwinding) return; // (then)
+    const more = needed() - depth();
+    if (more < 0) {
+      unwinding = true;
+      history.go(more);
+    } else if (tapped) {
+      for (let n = 0; n < more; n++) history.pushState({ dialog: depth() + 1 }, "");
+      at = depth();
+    }
+  });
 }
 
 if (depth()) history.replaceState(null, ""); // reloaded with one open
 document.addEventListener("show.bs.modal", (ev) => {
   if (ev.defaultPrevented) return;
-  dialogs.set(ev.target, false);
-  if (!depth()) history.pushState({ dialog: 1 }, "");
+  windows.set(ev.target, false);
+  fit();
 });
-document.addEventListener("shown.bs.modal", (ev) => dialogs.set(ev.target, true));
+document.addEventListener("shown.bs.modal", (ev) => windows.set(ev.target, true));
 document.addEventListener("hidden.bs.modal", (ev) => {
-  dialogs.delete(ev.target);
-  trails.delete(ev.target);
-  unwind();
+  windows.delete(ev.target);
+  fit();
 });
-// A dialog that stays open when asked to close (it asks first: unsaved choices, say), as back
-// took its entry away: the entry again, for back to close it later.
-document.addEventListener("hide.bs.modal", (ev) => {
-  if (ev.defaultPrevented && dialogs.get(ev.target) && depth() < needed()) history.pushState({ dialog: depth() + 1 }, "");
-});
+
+// A tap, as browsers count one: a mouse's button down, a finger lifted (not one that scrolled), a key
+// (but Esc). What it opened or changed is known once its click is through.
+const taps = { mousedown: () => true, pointerup: (ev) => ev.pointerType !== "mouse", keydown: (ev) => ev.key !== "Escape" };
+for (const [type, counts] of Object.entries(taps)) {
+  window.addEventListener(type, (ev) => {
+    if (!counts(ev)) return;
+    tapped = true;
+    fit();
+  }, true);
+}
+window.addEventListener("click", fit, true);
+
 window.addEventListener("popstate", () => {
-  if (unwinding) {
-    unwinding = false;
-    if (dialogs.size && !depth()) history.pushState({ dialog: 1 }, ""); // one opened meanwhile
-    return unwind(); // (one closed meanwhile)
-  }
-  if (own.size) { // a question (back answers it, no), or the player
-    for (const el of own) el.close();
-    own.clear();
-    if (depth() < needed()) history.pushState({ dialog: depth() + 1 }, ""); // (it had none: the dialog under it keeps its own)
+  const back = depth() < at; // (else forward, to what's closed since: fit goes back again)
+  at = depth();
+  tapped = false;
+  if (unwinding) unwinding = false;
+  else if (back) close();
+  fit();
+});
+
+/** What back closes: what's over the windows; else a step in the one open, or that. */
+function close() {
+  if (over.size) {
+    for (const el of over) el.close();
+    over.clear(); // (their entry is gone)
     return;
   }
-  for (const [el, open] of dialogs) {
-    const handle = handlers.get(el);
-    if (open && handle) {
-      const n = trails.get(el) || 0;
-      if (n > 0 && handle()) {
-        if (n > 1) trails.set(el, n - 1);
-        else trails.delete(el);
-        return;
-      }
-      trails.delete(el);
-    }
+  for (const [el, open] of windows) {
     const hide = () => bootstrap.Modal.getInstance(el)?.hide();
-    if (open) hide();
-    else el.addEventListener("shown.bs.modal", hide, { once: true }); // once it's open
+    if (!open) el.addEventListener("shown.bs.modal", hide, { once: true }); // once it's open
+    else if (inside.get(el)?.steps()) inside.get(el).back();
+    else hide();
   }
-});
-
-/** Let an open modal intercept back (e.g. step up a folder); returning false closes it as usual. */
-export function onBack(el, fn) {
-  handlers.set(el, fn);
 }
 
-/** A step deeper inside an open modal (into a folder, or the trash): an entry of its own when tapped. */
-export function step(el) {
-  if (!dialogs.has(el) || unwinding || !depth() || !navigator.userActivation?.isActive) return false;
-  trails.set(el, (trails.get(el) || 0) + 1);
-  history.pushState({ dialog: depth() + 1 }, "");
-  return true;
+/** What back does in a modal before it closes it: how many ``steps()`` were taken in it, ``back()`` from
+ * the last; and whether it ``asks()`` before it closes (it stays open then, if the answer's no). */
+export function onBack(el, { steps, back, asks }) {
+  inside.set(el, { steps, back, asks });
 }
 
-/** Trim a modal's trail to at most ``max`` steps (after jumping up via breadcrumbs, "..", or keys). */
-export function trim(el, max) {
-  const n = trails.get(el) || 0;
-  if (n <= max) return;
-  if (max > 0) trails.set(el, max);
-  else trails.delete(el);
-  unwind();
-}
-
-/** A <dialog> of the page's own opens (a question, the player): an entry of its own if it was tapped
- * open (else back would leave dl-ui); as it's closed otherwise, the entry goes. */
+/** A <dialog> of the page's own opens (a question, a sheet, the player): back closes it, and nothing
+ * else (a question's answer: no). */
 export function opened(el) {
-  own.add(el);
-  if (depth() < needed() && navigator.userActivation?.isActive) history.pushState({ dialog: depth() + 1 }, "");
+  over.add(el);
+  fit();
   el.addEventListener("close", () => {
-    own.delete(el);
-    unwind();
+    over.delete(el);
+    fit();
   }, { once: true });
 }

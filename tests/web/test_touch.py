@@ -1,5 +1,5 @@
 """The page under a finger, as a browser takes one: a file held, a swipe (across videos, or in the
-viewer), a scroll begun on either."""
+viewer), a scroll begun on either; and the browser's own Back, with a choice not saved."""
 
 from __future__ import annotations
 
@@ -93,5 +93,32 @@ def test_a_swipe_in_the_viewer_goes_to_the_next(browser):
             hand.up()
             page.wait_for_timeout(100)
             assert page.evaluate(shown) == name
+        page.context.close()
+        assert not page.errors
+
+
+def test_back_with_a_choice_not_saved_keeps_the_window(browser):
+    """The browser's own Back asks before a job's choice that isn't saved is lost; again, it's no:
+    the window stays, dl-ui too (that Back passes over entries made with no tap since the last:
+    there can be none). After a tap, it asks again; the window closed, its entries are gone."""
+    asks = "document.querySelector('dialog.ask[open]') !== null"
+    window = "document.querySelector('#files-modal.show') !== null"
+    files = [Item("a.jpg", "a.jpg"), Item("b.jpg", "b.jpg")]
+    with serve(jobs=[gallery()], items={"done00": files}) as site:
+        page = open_page(browser, site.url, PHONE, **TOUCH)
+        hand = Hand(page)
+        page.tap(CARD)
+        for _ in range(2):
+            hand.tap(f"{row('b.jpg')} input")
+            hand.waits("history.state?.dialog === 2")
+            hand.back()
+            hand.waits(asks)
+            hand.back()
+            hand.waits(f"!{asks}")
+            assert hand.sees(window)
+        hand.tap("#files-modal .btn-close")
+        hand.waits(asks)
+        hand.tap("dialog.ask button[value=ok]")
+        hand.waits(f"!{window} && !history.state?.dialog")
         page.context.close()
         assert not page.errors

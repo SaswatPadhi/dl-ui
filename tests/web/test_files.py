@@ -251,6 +251,10 @@ def test_back_and_backspace_go_the_way_there_again(browser):
         for name in ("Trash", "g", "Downloads"):
             page.go_back()
             at(name)
+        page.go_forward()  # (to what's closed since: nothing's there, so it comes back)
+        page.wait_for_timeout(400)  # (a window's time to fade out, were it closed)
+        assert page.evaluate("() => history.state?.dialog") == 1
+        assert page.is_visible("#files-modal")
         page.go_back()
         page.wait_for_selector("#files-modal", state="hidden")
         to_the_folder_in_the_trash()

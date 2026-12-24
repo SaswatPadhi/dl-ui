@@ -75,7 +75,6 @@ class JobFiles extends Files {
   // Files found while it's open come at the end: they're drawn as listed meanwhile (and after, until an
   // order is chosen), so that nothing drawn moves as they come.
   asListed = false;
-  dirty = false; // files chosen or not by hand, since it opened or was saved
   saving = false;
   asking = false; // whether to close, its changes not saved
   binning = new Set(); // keys of the one being downloaded just trashed, till the job says it isn't

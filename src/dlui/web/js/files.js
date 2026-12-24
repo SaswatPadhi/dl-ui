@@ -15,7 +15,7 @@
 //
 // A downloaded file, tapped, plays (viewer.js).
 
-import { onBack, step, trim } from "./back.js";
+import { fit, onBack } from "./back.js";
 import { clipPlayer, dotsOf } from "./clips.js";
 import { tileList } from "./tiles.js";
 import { $, byName, bytes, day, deletes, duration, esc, storage } from "./util.js";
@@ -76,7 +76,6 @@ export const noPreview = (it) => !it.preview || clips.none(it);
 /** Open the window, on ``files``. */
 export function openWindow(files) {
   trail = [];
-  trim(modalEl, 0);
   show(files);
 }
 
@@ -106,7 +105,8 @@ let trail = [];
 
 /** A step taken, deeper: from the place ``left``. */
 export function stepIn(left) {
-  if (step(modalEl)) trail.push(left);
+  trail.push(left);
+  fit();
 }
 
 /** Whether a place was passed on the way here: gone back to, the steps since are none. */
@@ -114,14 +114,14 @@ export function stepBack(kind, key) {
   const at = trail.findLastIndex((t) => t.kind === kind && t.key === key);
   if (at === -1) return false;
   trail.length = at;
-  trim(modalEl, at);
+  fit();
   return true;
 }
 
 /** Up, to a place ``depth`` deep: the steps of its kind from there on are none. */
 export function stepUp(kind, depth) {
   while (trail.at(-1)?.kind === kind && trail.at(-1).depth >= depth) trail.pop();
-  trim(modalEl, trail.length);
+  fit();
 }
 
 /** What the window shows, from the moment it's opened, or goes to it, till it shows something else.
@@ -149,6 +149,7 @@ export class Files {
   chosen = new Set(); // idx of the files to download (downloaded ones included), or to delete
   extra = new Map(); // shown among them, by number: "..", and a job's folders
   one = false; // a job's one file, with nothing to choose, order or look for (curl's)
+  dirty = false; // changed by hand, and not saved (a job's choice): the window asks before it closes
   view = "list"; // or "grid"
   cols = 4; // to a row, in the grid
   order = "name"; // the one chosen, e.g. "name", or "-size": largest first
@@ -745,11 +746,11 @@ document.addEventListener("keydown", (ev) => {
   if (!(ev.key === "Backspace" || (ev.altKey && ev.key === "ArrowUp"))) return;
   if (current.up()) ev.preventDefault();
 });
-// Back gesture / button: unwind steps taken inside the modal, and close once back where it opened
-onBack(modalEl, () => {
-  const left = trail.pop();
-  left?.back();
-  return Boolean(left);
+// Back: from each step taken in the window, then it closes
+onBack(modalEl, {
+  steps: () => trail.length,
+  back: () => trail.pop().back(),
+  asks: () => current?.dirty ?? false,
 });
 modalEl.addEventListener("shown.bs.modal", tiles.pump);
 modalEl.addEventListener("hidden.bs.modal", () => {

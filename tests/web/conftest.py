@@ -48,7 +48,7 @@ def unavailable(why: str) -> None:
 @pytest.fixture(scope="session")
 def browser() -> Iterator[Any]:
     """Playwright's Chromium (``playwright install chromium``; the browser itself, not its headless
-    shell), else Google Chrome, as installed."""
+    shell, which has no Back), else Google Chrome, as installed."""
     if sync_api is None:
         unavailable("Playwright isn't installed: uv run --with playwright pytest tests/web")
     with sync_api.sync_playwright() as pw:
@@ -167,7 +167,10 @@ class Page:
 
 class Hand:
     """A hand on the page, for what Playwright has no word for: a finger that holds or moves, as
-    the browser takes one (it may scroll with it). By Chromium's protocol, so in it alone."""
+    the browser takes one (it may scroll with it); and the browser's own Back button, which passes
+    over entries the page made with no tap since the last (``page.go_back()`` doesn't). By
+    Chromium's protocol, so in it alone. ``sees`` looks without it counting as a tap to the
+    browser, as ``page.evaluate()`` does."""
 
     def __init__(self, page: Page) -> None:
         self.page, self.cdp = page, page.context.new_cdp_session(page.page)
@@ -214,6 +217,11 @@ class Hand:
     def tap(self, selector: str) -> None:
         self.down(selector)
         self.up()
+
+    def back(self) -> None:
+        """The browser's Back (its mouse button's: the browser takes it, the page isn't told)."""
+        button = {"type": "mouseReleased", "button": "back", "clickCount": 1, "x": 1, "y": 1}
+        self.cdp.send("Input.dispatchMouseEvent", button)
 
 
 def open_page(browser: Any, base: str, viewport: dict, **context: Any) -> Page:
