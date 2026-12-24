@@ -1540,6 +1540,53 @@ def test_a_running_jobs_files_asked_for_now_go_next_at_once(client, settings):
     assert saved[first + 2 :] == [k for k in "abcd" if k not in saved[:first]]  # then the rest
 
 
+@pytest.mark.parametrize(
+    ("then", "saved", "status"),
+    [
+        ("a new speed limit", "cabd", "completed"),
+        ("another asked for", "dabc", "completed"),
+        ("too slow", "abd", "failed"),
+        ("one fails", "dab", "failed"),  # (c, of c and d)
+    ],
+)
+def test_a_file_asked_for_now_is_next_till_its_in(
+    client, settings, monkeypatch, tmp_path, then, saved, status
+):
+    """A running job's file asked for now (c) is the next, though its tool starts over before it's
+    in: asked for just as the tool's files were read (so that it starts only to be stopped), or for
+    a new speed limit. Not once another is asked for, nor once it's skipped as too slow, or failed:
+    the others go on."""
+    manager = client.app.state.services.manager
+    c, list_items, asked = tmp_path / "c", manager.store.list_items, []
+    c.write_text("c")
+
+    async def as_theyre_read(job_id, pending=False):  # type: ignore[no-untyped-def]
+        if pending and not asked:
+            now = [2, 3] if then == "one fails" else [2]
+            asked.append(await manager.choosing.download_now(job_id, now))
+        return await list_items(job_id, pending)
+
+    if then == "too slow":
+        monkeypatch.setattr(progress, "TRICKLE_TIME", 1.0)
+    # (c trickles in till it's stopped, or fails, while the file says so)
+    job = add_paused(client, files="a,b,c,d", **{"broken" if "fails" in then else "slow": f"@{c}"})
+    wait_listed(client, job["id"])
+    monkeypatch.setattr(manager.store, "list_items", as_theyre_read)
+    client.post(f"/api/jobs/{job['id']}/resume")
+    if status == "completed":
+        for _ in range(100):  # (its tool on it)
+            if client.get(f"/api/jobs/{job['id']}").json()["stats"].get("file_bytes"):
+                break
+            time.sleep(0.05)
+        c.write_text("")
+        if then == "another asked for":
+            client.post(f"/api/jobs/{job['id']}/items/3/now")
+        else:
+            assert client.put("/api/settings", json={"speed_limit": "5M"}).status_code == 200
+    finished(client, job["id"], status=status)
+    assert (settings.jobs_dir / job["id"] / "done.txt").read_text().split() == list(saved)
+
+
 def test_a_paused_jobs_file_asked_for_now_goes_before_those_waiting(client, settings):
     """It waits for a download to end, as the others do, but goes first."""
     assert client.put("/api/settings", json={"max_active": 1}).status_code == 200
@@ -1786,17 +1833,13 @@ def test_a_file_asked_for_first_waits_until_it_is_chosen(client):
     job = client.portal.call(manager.get_job, job_id)
     run = runs.Run(manager, job)
     run.first = {2}  # "c", not chosen yet as files are read
-    batch = client.portal.call(run._batch, set())
-    assert ([i.key for i in batch], run.first) == (["a", "b"], {2})
+    assert [i.key for i in client.portal.call(run._batch, set())] == ["a", "b"]
     client.put(f"/api/jobs/{job_id}/items", json={"selected": [0, 1, 2]})
-    batch = client.portal.call(run._batch, set())
-    assert ([i.key for i in batch], run.first) == (["c"], set())
-    # Several asked for first (a folder's): those chosen, at once, in their order; the others wait
+    assert [i.key for i in client.portal.call(run._batch, set())] == ["c"]
+    # Several asked for first (a folder's): those chosen, at once, in their order
     client.put(f"/api/jobs/{job_id}/items", json={"selected": [0, 1]})
-    run = runs.Run(manager, job)
     run.first = {2, 1, 0}
-    batch = client.portal.call(run._batch, set())
-    assert ([i.key for i in batch], run.first) == (["a", "b"], {2})
+    assert [i.key for i in client.portal.call(run._batch, set())] == ["a", "b"]
 
 
 def test_each_profile_has_its_own_deno_cache(client):

@@ -116,8 +116,9 @@ class Run:
         self.cancelled = False
         self.held = False
         # Its files, by their numbers: those its tool is getting (None: all), those to get before
-        # the others, and, for a paused job's files asked for now (GRAB), those alone, and which
-        # of them its tool was given
+        # the others (asked for now: till a run for them ends by itself, however often its tool
+        # starts over), and, for a paused job's files asked for now (GRAB), those alone, and
+        # which of them its tool was given
         self.batch: set[int] | None = None
         self.first: set[int] = set(job.stats.get(FIRST) or ())  # (resumed as it waited for them)
         self.grab: set[int] | None = set(grab) if grab else None
@@ -172,6 +173,7 @@ class Run:
 
     def leave_out(self, idxs: set[int]) -> None:
         """Files no longer chosen: its tool runs again without them, if it was to get any."""
+        self.first -= idxs
         if idxs and (self.batch is None or self.batch & idxs):
             self.restart()
 
@@ -190,13 +192,15 @@ class Run:
             self.state.update(**{GRAB: sorted(self.grab)})
         writing = self.state.stats.get("downloading") or ()
         if any(item.key not in writing for item in items):  # (the one it's on: goes on)
+            if self.batch and self.batch <= self.first:  # (on those asked for before these: they
+                self.first -= self.batch  # wait with the others)
             self.first |= idxs
             self.restart()
 
     def get_the_rest(self) -> None:
         """A paused job's run for its files asked for now goes on with the others once they're in:
         nothing stops, nothing's paused after them."""
-        self.first |= self.grab - self.grabbed  # (its tool not given them yet: first)
+        self.first |= self.grab  # (those first still, till they're in)
         self.grab = None
         self.state.stats.pop(GRAB, None)
         self.state.dirty = True  # (shown as running: at its next update)
@@ -441,6 +445,7 @@ class Run:
                 self.told_to_stop.clear()
             elif outcome.ok and self.batch is not None and not stopped:
                 tried |= self.batch
+                self.first -= self.batch
             elif outcome.ok and not stopped and self.slow - self.slow_tried:
                 self.slow_tried |= self.slow  # the rest are in: those too slow, once more
             else:
@@ -551,7 +556,6 @@ class Run:
         # Files asked for first, those among them (in their order), at once: asked for as they
         # were read, the others wait.
         if first := [i for i in pending if i.idx in self.first]:
-            self.first -= {i.idx for i in first}
             return first
         # Those too slow: once the rest are in, tried again (those too slow again, failed: not)
         out, slow = _keys(self.slow_out), _keys(self.slow)
@@ -736,11 +740,13 @@ class Run:
         """Skip a file too slow for now: the run starts again without it (keeping what it has),
         and once the rest are in, it's tried again. Too slow again, it failed: tried again by
         itself later (a completed job's files that failed). What became of it, for the log."""
+        its = [item for item in self.ctx.selection or () if item.key in keys]
+        self.first -= {item.idx for item in its}  # (one asked for now too)
         self.restart()
         if keys not in self.slow:
             self.slow.add(keys)
             return "skipped for now, to try again once the rest are in"
-        key = next((item.key for item in self.ctx.selection or () if item.key in keys), keys[0])
+        key = its[0].key if its else keys[0]
         self.tool.note_failed(self.state, self.ctx, key, TOO_SLOW)
         self.slow_out.add(keys)
         return "too slow again: it failed, to try again later"
