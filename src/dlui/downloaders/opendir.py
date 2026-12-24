@@ -339,8 +339,8 @@ class OpenDirectory(Downloader):
             self._end_file(state)
             return f"[opendir] {_name_of(note['failed'], ctx)}: {note.get('why')}"
         key = note.get("done") or note.get("present")
-        if not key or not note.get("path"):
-            return True
+        if not key or not isinstance(note.get("path"), str) or not safe_path(note["path"]):
+            return True  # (a file in the downloads, or none)
         path = str(ctx.download_dir / note["path"])
         state.add_file(path)
         if "present" in note:

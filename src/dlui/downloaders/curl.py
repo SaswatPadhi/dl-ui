@@ -193,6 +193,12 @@ def _asked_as(options: dict[str, Any], ctx: RunContext) -> list[str]:
     return argv + curl_proxy_args(ctx.proxy and ctx.proxy.url)
 
 
+def _said(ctx: RunContext) -> str:
+    """What starts a download's result line (its ``--write-out``), among the server's headers that
+    it passes on (``-D -``), which can't pose as one: they don't have the run's token."""
+    return f"[dlui-result {ctx.token}] "
+
+
 def _status(answer: tuple[dict[str, Any], str] | None) -> int:
     """The HTTP status of an ``_answer`` (its last response's); 0 if there was none."""
     try:
@@ -347,7 +353,7 @@ class Curl(Downloader):
         argv += ["--speed-limit", "1", "--speed-time", "60"]
         argv += ["--proto", "=http,https", "--proto-redir", "=http,https", "--create-dirs"]
         argv += ["--output-dir", str(ctx.download_dir / host_folder(url))]
-        argv += ["--write-out", f"\n{_RESULT}%{{json}}\n"]
+        argv += ["--write-out", f"\n{_said(ctx)}%{{json}}\n"]
         argv += ["-D", "-", "--suppress-connect-headers"]  # whether the server can resume
         name = self.output_name(url, options)
         if name:
@@ -483,18 +489,20 @@ class Curl(Downloader):
     def parse_line(
         self, line: str, stream: str, state: JobState, ctx: RunContext
     ) -> bool | str | None:
-        if stream == "out" and line.startswith(_RESULT):
+        if stream == "out" and line.startswith(said := _said(ctx)):
             try:
-                info = json.loads(line[len(_RESULT) :])
+                info = json.loads(line[len(said) :])
             except ValueError:
                 return True
             path = info.get("filename_effective")
             code = info.get("http_code")
             state.update(http_code=code)
-            if path and info.get("exitcode", 0) == 0:
+            folder = os.path.normpath(ctx.download_dir / host_folder(ctx.url))
+            if isinstance(path, str) and path and info.get("exitcode", 0) == 0:
                 # curl reports -J names relative to --output-dir
-                if not os.path.isabs(path):
-                    path = str(ctx.download_dir / host_folder(ctx.url) / path)
+                path = os.path.normpath(os.path.join(folder, path))
+                if os.path.dirname(path) != folder:  # (its file is in its folder, or none is)
+                    return f"[curl] not its file: {path}"
                 # Finished: the meter's last line may come after this (its own stream), and
                 # takes it for the file being written no more
                 if "ranges" in state.notes:

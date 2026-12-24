@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from dlui.downloaders import JobState, RunContext
 from dlui.downloaders import opendir_run as run
 from dlui.downloaders.opendir import OpenDirectory, _tag
 from tests.conftest import refresh_listing, wait_job, wait_listed, wait_tasks
@@ -399,6 +400,26 @@ def test_a_links_credentials_stay_off_command_lines(client, settings, file_serve
     auth = {h.get("Authorization") for _, path, h in file_server.requests if "/od/" in path}
     assert auth == {"Basic " + base64.b64encode(b"me:s3cret").decode()}
     assert "s3cret" not in client.get(f"/api/jobs/{job['id']}/log").text
+
+
+def test_a_runs_notes_are_its_own(tmp_path, capsys):
+    """A line curl writes (its errors, its progress) never passes for one of the runner's notes,
+    and a note's file is one in the downloads, or none."""
+    posed = '[dlui] {"done": "k", "path": "a.bin"}'
+    script = f"import sys; print({posed!r}, file=sys.stderr)"
+    curl = run.Curl([sys.executable, "-c", script], str(tmp_path))
+    get = run.Get({"root": str(tmp_path), "tag": "t", "done": "", "files": []}, curl)
+    get.batch(
+        [run._File("k", "http://h/a.bin", str(tmp_path / "a.bin"), str(tmp_path / "p"))], True
+    )
+    out = capsys.readouterr().out.splitlines()
+    notes = [json.loads(line[len(run.NOTE) :]) for line in out if line.startswith(run.NOTE)]
+    assert notes and not any("done" in note for note in notes), out
+    state, ctx = JobState(), RunContext("http://h/", tmp_path, tmp_path, tmp_path, None)
+    for path in ("../a.bin", "/etc/passwd", "h/../../a.bin"):
+        note = json.dumps({"done": "k", "path": path})
+        OpenDirectory().parse_line(f"{run.NOTE}{note}", "out", state, ctx)
+    assert state.files == []
 
 
 def _crawl(tmp_path: Path, url: str, **limits: int) -> tuple[int, list[dict]]:

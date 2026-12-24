@@ -902,8 +902,8 @@ class Get:
             self.starts(files[0], resume)
             for line in _lines(proc.stderr):
                 if not line.startswith(_RESULT):
-                    if line.strip():
-                        print(line, flush=True)  # (its progress, its errors)
+                    if line.strip():  # (its progress, its errors: never one of its own notes)
+                        print(f" {line}" if line.startswith(NOTE) else line, flush=True)
                     continue
                 if n < len(files) and self.ended(files[n], line[len(_RESULT) :], resume):
                     again.append(files[n])

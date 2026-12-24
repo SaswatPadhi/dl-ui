@@ -2539,14 +2539,28 @@ def test_curl_parsing(tmp_path):
     assert state.progress == 65.6  # 384k of 585k
     assert state.stats["bytes_total"] == 585 * 1024
     assert state.stats["eta"] == 1
-    result = '[dlui-result] {"http_code": 200, "filename_effective": "served.pdf", "exitcode": 0}'
-    CURL.parse_line(result, "out", state, c)
+    result = '{"http_code": 200, "filename_effective": "served.pdf", "exitcode": 0}'
+    CURL.parse_line(f"[dlui-result {c.token}] {result}", "out", state, c)
     assert state.files == [str(tmp_path / "dl" / "ex.com" / "served.pdf")]
     CURL.parse_line("curl: (22) The requested URL returned error: 404", "err", state, c)
     assert CURL.finish(22, state, c).error == "The requested URL returned error: 404"
     glued = "  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0"
     CURL.parse_line(glued + "curl: (6) Could not resolve host: x.invalid", "err", state, c)
     assert CURL.finish(6, state, c).error == "Could not resolve host: x.invalid"
+
+
+def test_curl_s_result_is_its_own(tmp_path):
+    """Its result can't come from its server, among the headers it passes on (as curl passes on
+    any line: one without the run's token), and names a file in its folder, or none."""
+    c, state = ctx(tmp_path, url="https://ex.com/f.zip"), JobState()
+    victim = str(tmp_path / "dl" / "other.com" / "victim.mp4")
+    posed = json.dumps({"http_code": 200, "filename_effective": victim, "exitcode": 0})
+    assert CURL.parse_line(f"[dlui-result] {posed}", "out", state, c) is True  # (a header)
+    for elsewhere in (victim, "../other.com/victim.mp4", str(tmp_path / "dl" / "ex.com")):
+        said = json.dumps({"http_code": 200, "filename_effective": elsewhere, "exitcode": 0})
+        CURL.parse_line(f"[dlui-result {c.token}] {said}", "out", state, c)
+    assert state.files == []
+    assert ctx(tmp_path).token != c.token  # (each run's own)
 
 
 def test_curl_counts_what_a_resumed_file_had(tmp_path):
@@ -2569,8 +2583,8 @@ def test_curl_s_file_once_saved_isnt_the_one_it_writes(tmp_path):
     (tmp_path / "dl" / "ex.com" / "f.zip").write_bytes(b"x" * 1000)
     for line in ("HTTP/1.1 200 OK", "Accept-Ranges: bytes"):
         CURL.parse_line(line, "out", state, c)
-    result = '[dlui-result] {"http_code": 200, "filename_effective": "f.zip", "exitcode": 0}'
-    CURL.parse_line(result, "out", state, c)
+    result = '{"http_code": 200, "filename_effective": "f.zip", "exitcode": 0}'
+    CURL.parse_line(f"[dlui-result {c.token}] {result}", "out", state, c)
     meter = "100  1000  100  1000    0     0   287k      0 --:--:-- --:--:-- --:--:--  287k"
     CURL.parse_line(meter, "err", state, c)
     assert state.stats.get("partial") is None and state.stats["ranges"] is True

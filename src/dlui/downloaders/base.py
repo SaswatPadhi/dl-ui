@@ -133,6 +133,9 @@ class RunContext:
     reach: frozenset[tuple[str, int]] | sandbox.Direct = frozenset()
     tool: str = ""  # its tool's id, whose config files its jail can read
     lookups: int = 4  # its lookups that run at once (its profile's): a listing's own too
+    # The run's own, which nothing a site sends can have: a mark of the lines a tool's run says
+    # itself, among those it passes on from a site (curl's result, among a server's headers)
+    token: str = field(default_factory=lambda: secrets.token_hex(8))
 
 
 # A command line, and what each of its output lines says about which item.
