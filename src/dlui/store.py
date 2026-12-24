@@ -18,6 +18,7 @@ from dlui.proxies import DIRECT_ID, RESERVED_IDS, ProxyProfile, slugify
 
 QUEUED, RUNNING, PAUSED = "queued", "running", "paused"
 COMPLETED, FAILED, CANCELLED = "completed", "failed", "cancelled"
+FINISHED = (COMPLETED, FAILED, CANCELLED)
 _JSON_FIELDS = ("options", "stats", "files", "listing", "fallback")
 # Set by themselves too (set_listing, set_options, set_fallback): a copy of a job saves them only
 # if it changed them since it was read (see save_job)

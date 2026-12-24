@@ -4095,9 +4095,9 @@ def test_each_profile_has_its_own_lookups(client, monkeypatch):
     body = {"url": "https://a.b/l", "tool": "dummy", "paused": True, "options": options}
     job_id = wait_listed(client, client.post("/api/jobs", json=body).json()[0]["id"])["id"]
     assert client.get(f"/api/jobs/{job_id}/log").text.count("=== looking up sizes") == 3
-    assert manager._lookup_turns("direct").limit == 1
+    assert manager.lookup_turns.of("direct").limit == 1
     client.put("/api/settings", json={"profile_lookups": {"direct": 3}})
-    assert manager._lookup_turns("direct").limit == 3
+    assert manager.lookup_turns.of("direct").limit == 3
 
     # null: as by default; a profile deleted, its own forgotten
     body = {"profile_lookups": {"direct": None}, "profile_lookup_videos": {"a": 50}}

@@ -39,7 +39,7 @@ from dlui.downloaders.base import (
 )
 from dlui.downloaders.matchers import same_key, site_label
 from dlui.downloaders.registry import Preference
-from dlui.errors import NoSourceNow, OverQuota, UserError
+from dlui.errors import JobError, NoSourceNow, OverQuota, UserError
 from dlui.events import EventBus
 from dlui.ffmpeg import folder
 from dlui.options import masked, unmasked
@@ -63,6 +63,7 @@ from dlui.store import (
     CANCELLED,
     COMPLETED,
     FAILED,
+    FINISHED,
     MAX_REFRESH_HOURS,
     PAUSED,
     QUEUED,
@@ -74,6 +75,7 @@ from dlui.store import (
     now,
 )
 from dlui.thumbs import fetching, from_url, makedirs, stop_fetching, thumb_id, thumbnail
+from dlui.turns import AHEAD, ProfileTurns, Turns
 
 log = logging.getLogger(__name__)
 
@@ -100,10 +102,9 @@ WAIT_UNTIL = "wait_until"
 MAX_LISTINGS = 4  # file listings that run at the same time
 SETTLING = 10  # seconds what's asked of a job waits for its run's end to be saved (_settled)
 # Through each proxy profile, unless Settings says otherwise: lookups that run at the same time
-# (every download's sizes, as they take turns, and its pictures and clips ahead of time: _Shared),
+# (every download's sizes, as they take turns, and its pictures and clips ahead of time: Shared),
 # and the videos a yt-dlp lookup extracts in a run
 LOOKUPS, LOOKUP_VIDEOS = 4, 10
-AHEAD = -1  # pictures' and clips' ahead of time place among lookups waiting: first (_Shared)
 REFRESHES = 2  # jobs whose files are listed again in the background at the same time
 REFRESH_CHECK = 60.0  # seconds between looks for jobs whose files are due to be listed again
 LOOKUP_SAVE_INTERVAL = 2.0  # seconds between saves of the sizes found
@@ -135,7 +136,6 @@ RELIST_AFTER = 3600.0
 # Seconds a video whose tool finds no source of one file for it just now (NoSourceNow: streamed in
 # parts, as its site has it for now) goes without clips, till it's asked again
 NO_SOURCE_TTL = 600.0
-FINISHED = (COMPLETED, FAILED, CANCELLED)
 MIN_CONFIG_FREE = 50 * 1024**2  # bytes free in /config (database, logs) to start jobs
 MAX_ACTIVE = 2  # downloads at once, unless set otherwise
 # Where Docker (or Podman) keeps an anonymous volume: one it made for the image's VOLUME, as
@@ -171,127 +171,6 @@ FILES, SIZES, PICTURES, CLIPS, TITLE = "files", "sizes", "pictures", "clips", "t
 # A run's stage as it waits for its files to be listed (_listed_first): in the running tasks, its
 # file list alone (FILES) shows, not a download, which hasn't begun
 LISTING_FIRST = "listing its files"
-
-
-class JobError(UserError):
-    """A request that doesn't fit the job's current state."""
-
-    status = 409
-
-
-class _Turns:
-    """At most ``limit`` at once, the others waiting their turn: as one is done, the next is the
-    waiting one ranked first at that moment (``rank()``, lowest first), else the first to wait.
-    So a running job's listing or lookup goes before a paused one's, also one that started
-    running while it waited. Its limit can change (``resize``)."""
-
-    def __init__(self, n: int) -> None:
-        self.limit = n
-        self._busy = 0
-        self._waiting: list[tuple[Callable[[], int], int, asyncio.Future[None]]] = []
-        self._order = itertools.count()
-
-    @contextlib.asynccontextmanager
-    async def __call__(self, rank: Callable[[], int]) -> AsyncIterator[None]:
-        if self._busy < self.limit and not self._waiting:
-            self._busy += 1
-        else:
-            turn: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-            waiting = (rank, next(self._order), turn)
-            self._waiting.append(waiting)
-            try:
-                await turn
-            except asyncio.CancelledError:
-                if waiting in self._waiting:
-                    self._waiting.remove(waiting)
-                elif turn.done() and not turn.cancelled():  # its turn came as it was stopped
-                    self._done()
-                raise
-        try:
-            yield
-        finally:
-            self._done()
-
-    def resize(self, n: int) -> None:
-        """At most ``n`` at once from now on: those waiting go now, if that's more (if it's
-        fewer, those under way end as they would)."""
-        self.limit = n
-        self._hand()
-
-    def _done(self) -> None:
-        """A turn is over: the next one waiting gets it, else it's free."""
-        self._busy -= 1
-        self._hand()
-
-    def _hand(self) -> None:
-        while self._waiting and self._busy < self.limit:
-            waiting = min(self._waiting, key=lambda w: (w[0](), w[1]))
-            self._waiting.remove(waiting)
-            if not waiting[2].done():  # (not one stopped as it waited)
-                self._busy += 1
-                waiting[2].set_result(None)
-
-
-class _Shared(_Turns):
-    """A profile's turns for its lookups of sizes, which its pictures and clips fetched ahead of
-    time take too (``ahead``): before lookups waiting (among themselves, by ``order``: the jobs
-    whose came first), but no more of them at once than ``ahead_limit``: one while files or sizes
-    are being found through the profile (``find``; none if it has a single turn), the lookups
-    keeping the rest, else as many as there are. Those under way when that changes end as they
-    would."""
-
-    def __init__(self, n: int) -> None:
-        super().__init__(n)
-        self._waiting: list[tuple[Callable[[], int], int, asyncio.Future[None], bool]] = []
-        self.finding = False
-        self._ahead = 0  # turns that pictures and clips ahead of time have
-
-    @property
-    def ahead_limit(self) -> int:
-        return min(1, self.limit - 1) if self.finding else self.limit
-
-    def find(self, finding: bool) -> None:
-        """Files or sizes are being found through the profile (or wait their turn), or not."""
-        self.finding = finding
-        self._hand()
-
-    @contextlib.asynccontextmanager
-    async def __call__(
-        self, rank: Callable[[], int], ahead: bool = False, order: int | None = None
-    ) -> AsyncIterator[None]:
-        turn: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-        waiting = (rank, next(self._order) if order is None else order, turn, ahead)
-        self._waiting.append(waiting)
-        self._hand()  # (its turn at once, if there's one for it)
-        try:
-            await turn
-        except asyncio.CancelledError:
-            if waiting in self._waiting:
-                self._waiting.remove(waiting)
-            elif turn.done() and not turn.cancelled():  # its turn came as it was stopped
-                self._release(ahead)
-            raise
-        try:
-            yield
-        finally:
-            self._release(ahead)
-
-    def _release(self, ahead: bool) -> None:
-        self._ahead -= ahead
-        self._done()
-
-    def _hand(self) -> None:
-        while self._busy < self.limit:
-            more = self._ahead < self.ahead_limit  # (pictures and clips ahead of time)
-            ready = [w for w in self._waiting if more or not w[3]]
-            if not ready:
-                return
-            waiting = min(ready, key=lambda w: (w[0](), w[1]))
-            self._waiting.remove(waiting)
-            if not waiting[2].done():  # (not one stopped as it waited)
-                self._busy += 1
-                self._ahead += waiting[3]
-                waiting[2].set_result(None)
 
 
 @dataclass
@@ -860,24 +739,23 @@ class JobManager:
         self._naming_slots = asyncio.Semaphore(MAX_LISTINGS)
         # What the file picker waits for and running jobs' first, then the others', then
         # files listed again in the background (_rank).
-        self._listing_slots = _Turns(MAX_LISTINGS)
-        self._lookup_slots: dict[str, _Shared] = {}  # each profile's (lookups_of)
+        self._listing_slots = Turns(MAX_LISTINGS)
+        self.lookup_turns = ProfileTurns(self.lookups_of)
         # Each download's pictures and clips, as many at once as Settings says (previews.chosen):
         # those the file picker asks for first (the clips of the file it asked for last first),
         # then those prefetched (by job id and kind: PICTURES, CLIPS).
-        self._turns: dict[tuple[str, str], _Turns] = {}
+        self._turns: dict[tuple[str, str], Turns] = {}
         # Jobs whose first pictures and clips are fetched ahead of time: by whom
         self._prefetching: dict[str, object] = {}
         # A job's files, then its sizes, a few jobs' of each at a time (as in 1.2). Pictures and
         # clips ahead of time take turns with their job's profile's lookups: one at a time while
         # files or sizes are being found through it, or wait their turn (but those listed again
-        # in the background), else as many as it has (_Shared), the jobs whose came first first;
+        # in the background), else as many as it has (Shared), the jobs whose came first first;
         # none while a clip the file picker asked for is being cut, or a picture or clip the
         # download folder's window asked for is made (viewing); what the file picker asks for
         # goes first (the job's turns).
         self._in_line: set[str] = set()  # jobs whose files wait their turn to be listed
         self._listing_files: set[str] = set()  # jobs whose files are being listed (a run waits)
-        self._finding_now: dict[str, int] = {}  # by profile: files or sizes being found
         self._viewing_now = 0  # pictures and clips a window asked for, being made (viewing)
         self._not_viewing = asyncio.Event()  # set while there are none
         self._not_viewing.set()
@@ -1120,12 +998,12 @@ class JobManager:
         if tool and listed and job.id not in self.active and job.id not in self._listings:
             _track(self._listings, job.id, self._ahead(job.id, tool))
 
-    def _turns_of(self, job_id: str, kind: str) -> _Turns:
+    def _turns_of(self, job_id: str, kind: str) -> Turns:
         """A job's turns for its pictures (``kind`` PICTURES) or clips (CLIPS)."""
         if not (turns := self._turns.get((job_id, kind))):
             chosen = previews.chosen
             n = chosen.pictures_at_once if kind == PICTURES else chosen.clips_at_once
-            turns = self._turns[job_id, kind] = _Turns(n)
+            turns = self._turns[job_id, kind] = Turns(n)
         return turns
 
     async def set_profile_max_active(self, counts: dict[str, int | None]) -> None:
@@ -1138,19 +1016,12 @@ class JobManager:
 
     def lookups_of(self, profile_id: str) -> int:
         """How many lookups run at once through a profile: of sizes, and pictures and clips
-        fetched ahead of time (_Shared)."""
+        fetched ahead of time (Shared)."""
         return self.profile_lookups.get(profile_id, LOOKUPS)
 
     def lookup_videos_of(self, profile_id: str) -> int:
         """How many videos a yt-dlp lookup through a profile extracts in a run."""
         return self.profile_lookup_videos.get(profile_id, LOOKUP_VIDEOS)
-
-    def _lookup_turns(self, profile_id: str) -> _Shared:
-        """A profile's turns for lookups of sizes, and pictures and clips ahead of time: as many
-        at once as it has."""
-        if not (turns := self._lookup_slots.get(profile_id)):
-            turns = self._lookup_slots[profile_id] = _Shared(self.lookups_of(profile_id))
-        return turns
 
     async def set_profile_lookups(
         self, lookups: dict[str, int | None], videos: dict[str, int | None]
@@ -1170,8 +1041,7 @@ class JobManager:
             kept.update({key: count for key, count in merged.items() if count})
             await self.store.set_setting(name, json.dumps(kept))
         for profile_id in lookups:
-            if turns := self._lookup_slots.get(profile_id):
-                turns.resize(self.lookups_of(profile_id))
+            self.lookup_turns.resize(profile_id)
 
     def _limit(self, job: Job) -> int | None:
         """The speed limit a job's tool keeps: the job's own, else the overall one."""
@@ -3934,9 +3804,9 @@ class JobManager:
         their sizes are looked up. In the ``background``, after everything else, holding
         nothing up. Listed the first time, their sizes are looked up as they're found. Pictures
         and clips ahead of time through the job's ``profile`` go one at a time meanwhile
-        (``_finding``)."""
+        (``ProfileTurns.finding``)."""
         rank = self._rank(job_id, background)
-        finding = functools.partial(self._finding, profile)
+        finding = functools.partial(self.lookup_turns.finding, profile)
         if background:
             finding = contextlib.nullcontext
         me = asyncio.current_task()
@@ -4041,19 +3911,6 @@ class JobManager:
         return rank
 
     @contextlib.contextmanager
-    def _finding(self, profile: str) -> Iterator[None]:
-        """A job's files or sizes are being found through ``profile`` (or wait their turn):
-        pictures and clips ahead of time through it go one at a time meanwhile (_Shared)."""
-        self._finding_now[profile] = self._finding_now.get(profile, 0) + 1
-        self._lookup_turns(profile).find(True)
-        try:
-            yield
-        finally:
-            self._finding_now[profile] -= 1
-            if not self._finding_now[profile]:
-                self._lookup_turns(profile).find(False)
-
-    @contextlib.contextmanager
     def viewing(self) -> Iterator[None]:
         """What a window is showing is being made: a clip the file picker asked for, or a picture
         or clip of the download folder's (peeks): pictures and clips ahead of time wait
@@ -4073,7 +3930,7 @@ class JobManager:
         background, as many at once as the job's turns let (what the file picker asks for goes
         first), each a while after the last (``previews.rest``), each in a turn of its profile's
         lookups': one at a time while files or sizes are being found through it, else as many as
-        it has, the jobs whose came first first (_Shared); none while what a window shows is
+        it has, the jobs whose came first first (Shared); none while what a window shows is
         made (viewing: a clip the file picker asked for, the download folder's pictures and
         clips); and not while the job downloads, nor while it waits to (it gets them: its file
         picker asks for those it shows), unless its file picker asked for its files
@@ -4105,7 +3962,7 @@ class JobManager:
             clipped = [i for i in files if downloader.previews(i) and (i.done or not costs)]
             videos = deque(clipped if chosen.prefetch_clips else [])
             began = time.monotonic()
-            shared, first = self._lookup_turns(job.proxy_id), next(self._ahead_order)
+            shared, first = self.lookup_turns.of(job.proxy_id), next(self._ahead_order)
 
             async def fetch(item: Item) -> None:
                 turn = self._turns_of(job_id, PICTURES)(lambda: 1)
@@ -4527,7 +4384,7 @@ class JobManager:
                     if (wait := max(calm, parts[0][3]) - time.monotonic()) > 0:
                         await asyncio.sleep(wait)  # (its server didn't answer: let it be)
                         continue
-                    async with self._lookup_turns(job.proxy_id)(rank):
+                    async with self.lookup_turns.of(job.proxy_id)(rank):
                         if not parts:
                             continue
                         span, files, asked, _ = parts.popleft()

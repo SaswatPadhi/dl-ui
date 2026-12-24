@@ -83,6 +83,7 @@ from dlui.queue import _command, _overall, anonymous_volume
 from dlui.rates import MOST, format_rate, kept_rate, parse_rate
 from dlui.sandbox import Secret
 from dlui.store import Job, Store
+from dlui.turns import AHEAD, Shared, Turns
 from tests.support.servers import video
 
 REG = default_registry()
@@ -1729,7 +1730,7 @@ async def test_running_jobs_listings_and_lookups_go_first():
     """Listings and lookups wait their turn: a running job's before a paused one's, also one
     that started running as it waited, else the first to wait; one stopped as it waited
     holds up none."""
-    turns, running, order = queue._Turns(1), set(), []
+    turns, running, order = Turns(1), set(), []
 
     async def take(name):
         async with turns(lambda: 0 if name in running else 1):
@@ -1749,7 +1750,7 @@ async def test_running_jobs_listings_and_lookups_go_first():
 async def test_turns_take_a_new_limit():
     """More turns at once: those waiting go now; fewer: those under way end as they would, and
     no more start until there are fewer than the limit."""
-    turns, under_way, most = queue._Turns(1), set(), 0
+    turns, under_way, most = Turns(1), set(), 0
 
     async def take(name, hold):
         nonlocal most
@@ -1777,13 +1778,13 @@ async def test_pictures_and_clips_ahead_of_time_take_turns_with_lookups():
     waiting: while files or sizes are being found through it, one at a time, the lookups keeping
     the rest (those waiting go on, though one ahead of time waits); else as many as there are.
     With a single turn, none while they're found; one stopped as it waited holds none."""
-    shared, under_way, holds = queue._Shared(3), set(), {}
+    shared, under_way, holds = Shared(3), set(), {}
 
     def take(name: str) -> asyncio.Task:
         ahead, hold = name.startswith("ahead"), holds.setdefault(name, asyncio.Event())
 
         async def run() -> None:
-            rank = queue.AHEAD if ahead else 0  # (a lookup's: 0 to 2)
+            rank = AHEAD if ahead else 0  # (a lookup's: 0 to 2)
             async with shared(lambda: rank, ahead=ahead, order=0 if ahead else None):
                 under_way.add(name)
                 await hold.wait()
@@ -1816,10 +1817,10 @@ async def test_pictures_and_clips_ahead_of_time_take_turns_with_lookups():
     await asyncio.gather(*tasks)
     assert (shared._busy, shared._ahead, shared._waiting) == (0, 0, [])
 
-    single, went = queue._Shared(1), asyncio.Event()
+    single, went = Shared(1), asyncio.Event()
 
     async def ahead() -> None:
-        async with single(lambda: queue.AHEAD, ahead=True, order=0):
+        async with single(lambda: AHEAD, ahead=True, order=0):
             went.set()
 
     single.find(True)
@@ -4674,7 +4675,7 @@ async def test_a_stopped_stages_end_leaves_the_next_ones_be(tmp_path, monkeypatc
                 raise
             yield
 
-        monkeypatch.setattr(mgr, "_lookup_turns", lambda profile: turn)
+        monkeypatch.setattr(mgr.lookup_turns, "of", lambda profile: turn)
         curl = mgr.registry.get("curl")
         for kind, doing, begin in [
             (queue.SIZES, mgr._looking_up, lambda: mgr._look_up("j1", curl, lambda: 0)),

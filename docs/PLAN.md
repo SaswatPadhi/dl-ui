@@ -45,7 +45,7 @@ A job is a link, a tool, its options, a proxy profile (and cookies, and a browse
 - **Progress** of a listed job is of all its chosen files, over all its runs: the downloaded files' sizes, and how far the current one is.
 - **Kept paths:** a job keeps where its files went (`job.files`: up to 500; its count stays exact), and each listed file where it is (`items.path`).
 
-Modules: `queue.py`, `downloaders/base.py`.
+Modules: `queue.py`, `turns.py`, `downloaders/base.py`.
 
 ## The tools
 

@@ -28,7 +28,7 @@ from dlui.agents import AGENTS
 from dlui.auth import SESSION_COOKIE
 from dlui.downloaders import AUTO, Downloader
 from dlui.downloaders.registry import BOTH, MAX_EXCEPTIONS, Preference
-from dlui.errors import UserError
+from dlui.errors import JobError, UserError
 from dlui.events import CLOSED
 from dlui.peeks import SHOWN
 from dlui.previews import MOST_CLIPS, preview_id
@@ -42,7 +42,7 @@ from dlui.proxies import (
     check_proxy,
     submitted_url,
 )
-from dlui.queue import JobError, pictured
+from dlui.queue import pictured
 from dlui.rates import parse_rate
 from dlui.serverlog import SIZE
 from dlui.services import Services

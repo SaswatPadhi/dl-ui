@@ -15,6 +15,12 @@ class UserError(Exception):
         self.headers = headers
 
 
+class JobError(UserError):
+    """A request that doesn't fit the job's current state."""
+
+    status = 409
+
+
 class NoSourceNow(UserError):
     """A video that its tool finds no source of one file for just now (one streamed in parts,
     or its site's answer for now): not "no video", but none of its clips for a while."""

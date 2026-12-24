@@ -40,8 +40,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from dlui import browse, safefs
-from dlui.errors import UserError
-from dlui.queue import JobError, JobManager, downloads_path, mount_points
+from dlui.errors import JobError, UserError
+from dlui.queue import JobManager, downloads_path, mount_points
 from dlui.store import Job
 
 log = logging.getLogger(__name__)
