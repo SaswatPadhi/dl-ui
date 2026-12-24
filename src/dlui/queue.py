@@ -55,7 +55,7 @@ from dlui.previews import (
     preview_id,
     starts,
 )
-from dlui.proxies import DIRECT, DIRECT_ID, ProxyProfile, cache_key, redact, scrubbed_env
+from dlui.proxies import DIRECT, DIRECT_ID, MASK, ProxyProfile, cache_key, redact, scrubbed_env
 from dlui.rates import MOST, format_rate, kept_rate
 from dlui.runner import run_process
 from dlui.sorting import GROUPS, SORTS, sort_jobs
@@ -1257,6 +1257,8 @@ class JobManager:
             waits = job.status == QUEUED or (job.status in (COMPLETED, FAILED) and job.retry_at)
             if tool.quota and waits and (until := self.quota_until(job.proxy_id)):
                 data["retry_at"] = max(job.retry_at or "", until)
+        else:  # (its tool gone: which of them are secret isn't known, so none is shown)
+            data["options"] = {key: MASK if value else value for key, value in job.options.items()}
         return data
 
     def quota_until(self, profile_id: str) -> str | None:
@@ -2492,6 +2494,8 @@ class JobManager:
         other = tool if tool and tool != job.tool else None
         chosen = None
         if other or options is not None:
+            if (other or job.tool) not in self.registry:
+                raise JobError("Its tool isn't there anymore", 409)
             target = self.registry.get(other or job.tool)
             if options is not None and not other:  # (as shown: its secrets, those it has)
                 options = unmasked(target.options, options, job.options)

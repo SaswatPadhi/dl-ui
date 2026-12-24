@@ -35,7 +35,7 @@ from dlui.downloaders.registry import EXCEPTIONS
 from dlui.errors import NoSourceNow
 from dlui.options import OptionSpec
 from dlui.proxies import MASK, ProxyProfile
-from dlui.store import now
+from dlui.store import Job, now
 from tests.conftest import refresh_listing, wait_job, wait_listed
 from tests.support.dummy import Dummy, routes
 from tests.support.servers import FAKE_HOST, Socks5Proxy, picture, serve_app
@@ -1397,6 +1397,16 @@ def test_a_file_asked_for_now_starts_the_next_run_at_the_start(client):
     client.post("/api/queue/pause")  # (held: nothing starts meanwhile)
     assert client.post(f"/api/jobs/{job['id']}/items/0/now").status_code == 200
     assert "cursor" not in client.portal.call(store.get_job, job["id"]).stats
+
+
+def test_a_job_whose_tool_is_gone_shows_none_of_its_options(client):
+    """A download whose tool is gone (a plugin's, removed): which of its options are secret isn't
+    known, so none is shown; nor is it retried with options (409)."""
+    options = {"password": "hunter2", "note": "", "n": 0}
+    gone = Job("g1", "https://a.b/g", "gone", "gone", options=options, status="failed")
+    client.portal.call(client.app.state.services.manager.store.add_job, gone)
+    assert client.get("/api/jobs/g1").json()["options"] == {"password": MASK, "note": "", "n": 0}
+    assert client.post("/api/jobs/g1/retry", json={"options": {"note": "x"}}).status_code == 409
 
 
 def test_download_a_file_now(client, settings):
