@@ -1026,6 +1026,10 @@ class JobManager:
             "anonymous_volumes": self.anonymous_volumes,  # e.g. ["/downloads"]: nothing mounted
         }
 
+    def publish_queue(self) -> None:
+        """Show the queue's state as it is now, on the pages open."""
+        self.bus.publish("queue", self.queue_state())
+
     async def _report_space(self) -> None:
         """Publish the queue's state when the free space changes, as downloads fill it; and
         pause the queue, downloads under way too, as soon as there's too little."""
@@ -1061,8 +1065,8 @@ class JobManager:
                     scaled = format_rate(min(max(round(own * rate / old), 1024), MOST))
                     job.options = {**job.options, "rate_limit": scaled}
                     await self.store.set_options(job.id, job.options)
-                    self.bus.publish("job", self.job_api(job))
-        self.bus.publish("queue", self.queue_state())
+                    self.publish(job)
+        self.publish_queue()
 
     def taking_new_limit(self) -> int:
         """How many running downloads start over to take their new speed limit (those that
@@ -1081,7 +1085,7 @@ class JobManager:
         self.max_active = count
         await self.store.set_setting("max_active", str(count))
         self._wakeup.set()
-        self.bus.publish("queue", self.queue_state())
+        self.publish_queue()
 
     async def set_previews(self, choice: Choice) -> None:
         """Fetch previews as Settings' ``choice`` says from now on (saved): each download's
@@ -1093,7 +1097,7 @@ class JobManager:
         await self.store.set_setting("previews", json.dumps(choice.public()))
         for (_, kind), turns in self._turns.items():
             turns.resize(choice.pictures_at_once if kind == PICTURES else choice.clips_at_once)
-        self.bus.publish("queue", self.queue_state())
+        self.publish_queue()
         clips = choice.prefetch_clips and (
             not was.prefetch_clips
             or choice.clip_places != was.clip_places
@@ -1181,7 +1185,7 @@ class JobManager:
         stop_fetching(None, wholes=True)  # pictures that are files themselves: their downloads
         if not reason:
             await self.store.set_setting("paused", "1")
-        self.bus.publish("queue", self.queue_state())
+        self.publish_queue()
 
     async def hold_queue(self) -> None:
         """Hold the queue by hand (the API's), and put running jobs back in line: they carry
@@ -1196,7 +1200,7 @@ class JobManager:
         await self.store.set_setting("paused", "0")
         self._resumed.set()
         self._wakeup.set()
-        self.bus.publish("queue", self.queue_state())
+        self.publish_queue()
 
     async def _in_view(self, ids: Collection[str] | None) -> list[Job]:
         """The jobs ``ids`` names (all those the queue shows: none hidden), in its order."""
@@ -1268,6 +1272,10 @@ class JobManager:
         else:  # (its tool gone: which of them are secret isn't known, so none is shown)
             data["options"] = {key: MASK if value else value for key, value in job.options.items()}
         return data
+
+    def publish(self, job: Job) -> None:
+        """Show a job as it is now, on the pages open."""
+        self.bus.publish("job", self.job_api(job))
 
     def quota_until(self, profile_id: str) -> str | None:
         """Until when MEGA's transfer quota is used up on a profile, if that's to come."""
@@ -1342,15 +1350,15 @@ class JobManager:
 
     async def _republish(self, profile_id: str) -> None:
         """The queue's state, and the cards of a profile's MEGA jobs, as its quota changed."""
-        self.bus.publish("queue", self.queue_state())
+        self.publish_queue()
         tools = self._held()[0]
         for job in await self.list_jobs():
             if job.proxy_id == profile_id and job.tool in tools:
-                self.bus.publish("job", self.job_api(job))
+                self.publish(job)
 
     async def _save(self, job: Job) -> None:
         await self.store.save_job(job)
-        self.bus.publish("job", self.job_api(job))
+        self.publish(job)
 
     async def _set_title(self, job_id: str, title: str, publish: bool = False) -> None:
         """Save a job's title, keeping any running copy and its state in sync."""
@@ -1361,7 +1369,7 @@ class JobManager:
             active.state.set_title(title)
         if publish:
             with contextlib.suppress(JobError):
-                self.bus.publish("job", self.job_api(await self.get_job(job_id)))
+                self.publish(await self.get_job(job_id))
 
     async def list_jobs(self) -> list[Job]:
         # Running jobs: their live state may not be saved yet.
@@ -1457,7 +1465,7 @@ class JobManager:
             await self.store.add_job(job)
             self._name(job)  # its title first (or what its site says it is), paused or not;
             self._list(job)  # its files at once, waiting or not (a run waits for them)
-            self.bus.publish("job", self.job_api(job))
+            self.publish(job)
         self._wakeup.set()
         return jobs
 
@@ -1525,7 +1533,7 @@ class JobManager:
                 active.state.stats.pop(GRAB, None)
                 active.state.dirty = True  # (shown as running: at its next update)
                 self._apply_state(active.job, active)
-                self.bus.publish("job", self.job_api(active.job))
+                self.publish(active.job)
                 return active.job
             job = await self.get_job(job_id)
             if job.status == QUEUED and (grab := job.stats.pop(GRAB, None)):
@@ -2223,7 +2231,7 @@ class JobManager:
         if job_id not in self._listings:  # (nothing to wait for)
             self._asked.discard(job_id)
         if job.listing is was:  # (as it was: listed, or under way, and that says so itself)
-            self.bus.publish("job", self.job_api(job))
+            self.publish(job)
             return job
         return await self._set_listing(job_id, job.listing)
 
@@ -2236,7 +2244,7 @@ class JobManager:
                 raise JobError("Its one file has nothing new to look for", 409)
             await self.store.set_refresh(job_id, hours)
             job.refresh_hours = hours  # if it's running, the live copy too
-        self.bus.publish("job", self.job_api(job))
+        self.publish(job)
         return job
 
     async def set_options(self, job_id: str, raw: dict[str, Any]) -> Job:
@@ -2277,7 +2285,7 @@ class JobManager:
             self._list(job)
             if job.listing is not was:  # (listed again from the first)
                 return await self._set_listing(job_id, job.listing)
-        self.bus.publish("job", self.job_api(job))
+        self.publish(job)
         return job
 
     async def _sized_again(self, job: Job) -> Job:
@@ -2292,7 +2300,7 @@ class JobManager:
             job = await self.get_job(job_id)
             await self.store.set_hidden(job_id, hidden)
             job.hidden = hidden  # (if it's running, the live copy too)
-        self.bus.publish("job", self.job_api(job))
+        self.publish(job)
         return job
 
     async def refresh(self, job_id: str) -> Job:
@@ -2471,7 +2479,7 @@ class JobManager:
         job = await self.get_job(job_id)
         if job.listing and job.listing["state"] == "ready":
             return await self._set_listing(job_id, job.listing | counts)
-        self.bus.publish("job", self.job_api(job))
+        self.publish(job)
         return job
 
     @staticmethod
@@ -2797,7 +2805,7 @@ class JobManager:
         self.sorted_by = chosen
         await self.store.set_setting("sort", json.dumps(chosen))
         self.bus.publish("order", {"positions": order_of})
-        self.bus.publish("queue", self.queue_state())
+        self.publish_queue()
         return order_of
 
     def _tool_name(self, job: Job) -> str:
@@ -3094,8 +3102,8 @@ class JobManager:
         if job.listing and job.listing["state"] == "ready" and not job.listing.get("looked_up"):
             self._list(job)  # its sizes, before paused jobs' (unless they're being found)
         self._apply_state(job, active)  # how far it is already, e.g. with its chosen files
-        self.bus.publish("job", self.job_api(job))
-        self.bus.publish("queue", self.queue_state())
+        self.publish(job)
+        self.publish_queue()
         returncode, downloader, ctx = None, None, None
         try:
             try:
@@ -3181,7 +3189,7 @@ class JobManager:
         finally:
             del self.active[job.id]
             active.settled.set()
-        self.bus.publish("queue", self.queue_state())
+        self.publish_queue()
         self._wakeup.set()  # a slot is free, and a retry may be due sooner
 
     async def _saved_before(
@@ -3354,7 +3362,7 @@ class JobManager:
     def _show(self, job: Job, active: _Active) -> None:
         """A run's state, shown as it is now: before its tool runs, nothing else shows it."""
         self._apply_state(job, active)
-        self.bus.publish("job", self.job_api(job))
+        self.publish(job)
 
     def _stops(self, active: _Active) -> bool:
         """Whether a run whose tool hasn't started yet is to end (paused, cancelled, held, or
@@ -3582,7 +3590,7 @@ class JobManager:
             job.id, tool, False, refresh=True, background=background, profile=job.proxy_id
         )
         _track(self._listings, job.id, listing)
-        self.bus.publish("job", self.job_api(job))
+        self.publish(job)
 
     async def _refresh_due(self) -> None:
         """Now and then, list again the files of jobs that look for new files, each listed
@@ -3707,7 +3715,7 @@ class JobManager:
         await self.store.set_fallback(job.id, None)  # (that alone: it may be paused meanwhile)
         job = await self.get_job(job.id)
         job.fallback = None  # (a running one's own)
-        self.bus.publish("job", self.job_api(job))
+        self.publish(job)
         return None
 
     async def _find_title(self, job_id: str, downloader: Downloader) -> None:
@@ -3801,7 +3809,7 @@ class JobManager:
             if (me := asyncio.current_task()) and me.cancelling():
                 raise  # all of the job's background work stopped
             with contextlib.suppress(JobError):  # (no longer looking up its sizes, say)
-                self.bus.publish("job", self.job_api(await self.get_job(job_id)))
+                self.publish(await self.get_job(job_id))
         finally:
             if self._stages.get((job_id, kind)) is stage:  # (else another's begun since: its own)
                 del self._stages[job_id, kind]
@@ -3975,7 +3983,7 @@ class JobManager:
                     self._listed(job_id, me)  # (its run goes on: its sizes, as it does)
                     if listing and listing["state"] == "error":  # shown as it is, now it's over
                         with contextlib.suppress(JobError):  # (till then: as being listed)
-                            self.bus.publish("job", self.job_api(await self.get_job(job_id)))
+                            self.publish(await self.get_job(job_id))
                 if listing is _FELL_BACK:  # another tool took its link over: it goes on with it
                     if self._listings.get(job_id) is me:
                         del self._listings[job_id]  # (its listing's its own: _go_on)
@@ -4012,7 +4020,7 @@ class JobManager:
             return
         if job := await self.store.finish_waiting(job_id):
             log.info("job %s: its files are all downloaded already: finished", job_id)
-            self.bus.publish("job", self.job_api(job))
+            self.publish(job)
 
     def _listed(self, job_id: str, listing: asyncio.Task | None) -> None:
         """A job's files are listed, or their listing ended otherwise: a run waiting for them
@@ -4202,7 +4210,7 @@ class JobManager:
                 downloader.name,
                 redact(job.url),
             )
-            self.bus.publish("job", self.job_api(await self.get_job(job_id)))  # no longer in line
+            self.publish(await self.get_job(job_id))  # no longer in line
             done, gone = downloader.done_keys(ctx), downloader.gone_keys(ctx)
             # Files listed from disk, which the site may know by other keys: as they are.
             aliases = downloader.aliases(ctx)
@@ -4355,7 +4363,7 @@ class JobManager:
             await self.store.save_items(job_id, [])
         log.info("job %s: %s: %s takes it over", job_id, why, other.name)
         with contextlib.suppress(JobError):  # (as it is now: paused meanwhile, say)
-            self.bus.publish("job", self.job_api(await self.get_job(job_id)))
+            self.publish(await self.get_job(job_id))
         return other
 
     def _go_on(self, job: Job) -> None:
@@ -4472,7 +4480,7 @@ class JobManager:
             )
             items.sort(key=lambda i: not i.new)  # (listed again: the rest after the new ones)
             self._looking_up[job_id] = me
-            self.bus.publish("job", self.job_api(await self.get_job(job_id)))
+            self.publish(await self.get_job(job_id))
             # (yt-dlp's: as many videos as its profile has)
             chunk = self.lookup_videos_of(job.proxy_id) if downloader.lookup_videos else None
             size = max(1, chunk or downloader.details_chunk)
@@ -4604,14 +4612,14 @@ class JobManager:
         job = await self.get_job(job_id)
         if job_id in self.active and job.listing:  # (its live copy, saved as it runs)
             job.listing = {**job.listing, **changes}
-        self.bus.publish("job", self.job_api(job))
+        self.publish(job)
 
     async def _set_listing(self, job_id: str, listing: dict[str, Any] | None) -> Job:
         """Save a job's listing (only that: the job may change meanwhile) and publish it."""
         await self.store.set_listing(job_id, listing)
         job = await self.get_job(job_id)
         job.listing = listing
-        self.bus.publish("job", self.job_api(job))
+        self.publish(job)
         return job
 
     @contextlib.contextmanager
@@ -4778,7 +4786,7 @@ class JobManager:
                         last_save = time.monotonic()
                         await self._save(job)
                     else:
-                        self.bus.publish("job", self.job_api(job))
+                        self.publish(job)
                 except Exception:  # the download goes on regardless
                     log.exception("updating job %s failed", job.id)
 
