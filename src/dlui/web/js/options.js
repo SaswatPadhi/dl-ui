@@ -6,9 +6,13 @@ import { esc } from "./util.js";
 /** A secret that's set (a password), as dl-ui shows it: given back, it stands for the one kept. */
 export const MASK = "••••";
 
-/** Whether an option shows, as the others are (``vals``): "Format" for a video, say. */
-export const visible = (tool, spec, vals) =>
-  Object.entries(spec.show_if).every(([k, allowed]) => allowed.includes(vals[k]));
+const scheme = (url) => url.slice(0, Math.max(url.indexOf(":"), 0)).toLowerCase();
+
+/** Whether an option shows, as the others are (``vals``): "Format" for a video, say; and for ``links``
+ * (a link's own, a download's; none: Settings'), one of theirs if it's of some links alone (FTP's). */
+export const visible = (tool, spec, vals, links) =>
+  Object.entries(spec.show_if).every(([k, allowed]) => allowed.includes(vals[k]))
+  && (!links || !spec.schemes.length || links.some((url) => spec.schemes.includes(scheme(url))));
 
 /** An option's control, its id under ``prefix`` (Settings' and a download's own are theirs), as
  * ``vals`` has it. */
@@ -52,9 +56,9 @@ function controls(tool, specs, prefix, vals) {
 }
 
 /** A tool's options as ``vals`` has them (all shown, essentials first): their controls, ids under
- * ``prefix``; with ``own``, the links' own too (a download's, a link's). */
-export function optionControls(tool, vals, prefix, own = true) {
-  const shown = tool.options.filter((o) => (own || !o.per_link) && visible(tool, o, vals));
+ * ``prefix``; with ``own``, the links' own too (a download's, a link's: those of ``links``). */
+export function optionControls(tool, vals, prefix, own = true, links = undefined) {
+  const shown = tool.options.filter((o) => (own || !o.per_link) && visible(tool, o, vals, links));
   return controls(tool, [...shown.filter((o) => !o.advanced), ...shown.filter((o) => o.advanced)], prefix, vals);
 }
 

@@ -326,10 +326,11 @@ def with_scheme(text: str) -> str:
     return text
 
 
-def is_http_url(url: str) -> bool:
+def is_link(url: str) -> bool:
+    """Whether ``url`` is a link dl-ui takes: a web (http, https) or an FTP (ftp, ftps) one."""
     try:
         parts = urlsplit(url)
-        return parts.scheme.lower() in ("http", "https") and bool(parts.hostname)
+        return parts.scheme.lower() in ("http", "https", "ftp", "ftps") and bool(parts.hostname)
     except ValueError:  # e.g. "https://[x": not one
         return False
 
@@ -342,17 +343,17 @@ def clean_urls(values: list[str]) -> list[str]:
     found: list[str] = []
     for line in (line.strip() for value in values for line in value.splitlines()):
         words = [with_scheme(word) for word in line.split()]
-        if len(words) > 1 and all(map(is_http_url, words)):
+        if len(words) > 1 and all(map(is_link, words)):
             found += words
-        elif is_http_url(line := with_scheme(line)):
+        elif is_link(line := with_scheme(line)):
             found.append(re.sub(r"\s", lambda space: quote(space[0], safe=""), line))
         else:
             found.append(line)  # (turned down, as it was given)
     urls = dict.fromkeys(found)
     urls.pop("", None)
     for url in urls:
-        if len(url) > MAX_URL_LENGTH or not is_http_url(url):
-            raise HTTPException(422, f"Not an http(s) URL: {url[:120]}")
+        if len(url) > MAX_URL_LENGTH or not is_link(url):
+            raise HTTPException(422, f"Not an http(s) or ftp(s) URL: {url[:120]}")
     if not urls:
         raise HTTPException(422, "No URLs given")
     if len(urls) > MAX_URLS:
@@ -499,7 +500,7 @@ async def resolve(body: ResolveRequest, svc: Svc) -> list[dict[str, Any]]:
 
     def pick(given: str) -> dict[str, Any]:
         url = with_scheme(given)  # (as it was given, in the answer)
-        if not is_http_url(url):
+        if not is_link(url):
             return {"url": given, "tool": None}
         tool = svc.registry.resolve(url)
         found: dict[str, Any] = {"url": given, "tool": tool.id}

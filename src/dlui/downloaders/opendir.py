@@ -1,8 +1,8 @@
 """Open directories: a folder's files, as its web server lists them ("Index of /…": Apache's,
-nginx's, lighttpd's, Caddy's, miniserve's, Python's and the like) or as an S3 bucket lists them,
-each saved as ``<host>/<its path on the server>`` in the downloads. dl-ui's own runner
-(``opendir_run``) lists them, in the job's jail, and downloads those chosen with curl, one at a
-time."""
+nginx's, lighttpd's, Caddy's, miniserve's, Python's and the like), as an S3 bucket lists them, or
+as an FTP server does, each saved as ``<host>/<its path on the server>`` in the downloads. dl-ui's
+own runner (``opendir_run``) lists them, in the job's jail, and downloads those chosen with curl,
+one at a time."""
 
 from __future__ import annotations
 
@@ -39,7 +39,18 @@ from dlui.downloaders.base import (
     shared_names,
     size_in,
 )
-from dlui.downloaders.curl import _METER, _RETRYING, _seconds, _size, credentials, user_config
+from dlui.downloaders.curl import (
+    _METER,
+    _RETRYING,
+    FTP_TLS,
+    SSL_WARNING,
+    _seconds,
+    _size,
+    credentials,
+    ftp,
+    protocols,
+    user_config,
+)
 from dlui.downloaders.matchers import same_key
 from dlui.downloaders.opendir_run import (
     NOTE,
@@ -80,10 +91,13 @@ class OpenDirectory(Downloader):
     # changes, not with dl-ui's.
     VERSION = "1.0"
     homepage = "https://github.com/SaswatPadhi/dl-ui#open-directories"
-    description = "A folder's files, as its web server lists them (Index of /…), or an S3 bucket's."
+    description = (
+        "A folder's files, as its web server lists them (Index of /…), an S3 bucket's or an FTP "
+        "server's."
+    )
     can_list = True
     folders = True  # (by their paths in the folder)
-    tentative = True  # (Auto's, for a link to a folder: yt-dlp's if it isn't a listing)
+    tentative = True  # (Auto's, for a web link to a folder: yt-dlp's if it isn't a listing)
     # Not a listing, or not there: no retry changes that. (A 403 may: a server's rate limit.)
     permanent_errors = re.compile(r"Not an open directory|Not a bucket's listing")
     options = (
@@ -115,23 +129,30 @@ class OpenDirectory(Downloader):
             advanced=True,
             help="Folders listed, at most: a page each",
         ),
+        FTP_TLS,
     )
     lists_by = lists_alone = frozenset(_LIMITS)  # (how far its listing goes)
 
     def score(self, url: str) -> int:
         """A link to a folder (its path ends with "/", or it has none) that no site's tool
         claims: tried as an open directory before yt-dlp's generic extractor (10), which
-        takes it over if it isn't one (``Unsuited``)."""
+        takes it over if it isn't one (``Unsuited``); an FTP server's, surely one. Another FTP
+        link: 2, under curl's (15), whose server says whether it's a file or a folder."""
         try:
             parts = urlsplit(url.strip())
         except ValueError:
             return 0
-        if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        if not canonical(url):
             return 0
-        return 20 if (parts.path or "/").endswith("/") else 0
+        if (parts.path or "/").endswith("/"):
+            return 20
+        return 2 if ftp(url) else 0
+
+    def on_a_hunch(self, url: str) -> bool:
+        return not ftp(url)
 
     def refuses(self, url: str) -> str | None:
-        return None if canonical(url) else "An open directory is at an http(s) link"
+        return None if canonical(url) else "An open directory is at an http(s) or ftp(s) link"
 
     def lists_first(self, url: str) -> bool:
         """Always: it downloads the files listed, by their links."""
@@ -161,8 +182,7 @@ class OpenDirectory(Downloader):
         credentials, if it has any (in a file of its own: a command line is anyone's to read)."""
         argv = [find_binary(self.binary), "-q", *user_config(ctx)]  # (-q first: no ~/.curlrc)
         argv += ["--location", "--max-redirs", "10", "--connect-timeout", "30"]
-        argv += ["--proto", "=http,https", "--proto-redir", "=http,https"]
-        argv += ["--user-agent", ctx.user_agent or BROWSER_AGENT]
+        argv += [*protocols(ctx.url, options), "--user-agent", ctx.user_agent or BROWSER_AGENT]
         argv += limit_rate(options.get("rate_limit") or "")
         if ctx.cookies:
             argv += ["--cookie", str(ctx.cookies)]
@@ -235,8 +255,9 @@ class OpenDirectory(Downloader):
         self, options: dict[str, Any], ctx: RunContext, items: list[Item]
     ) -> Details:
         """HEAD requests for the sizes a listing lacked (Python's): one at a time, at most two a
-        second, over a connection kept alive (as gallery-dl's lookups)."""
-        files = [item for item in items if canonical(item.url or "")]
+        second, over a connection kept alive (as gallery-dl's lookups). (An FTP server's say
+        them all.)"""
+        files = [item for item in items if canonical(item.url or "") and not ftp(item.url or "")]
         if not files:
             return None
         urls = "".join(f'url = {curl_quoted(f.url)}\noutput = "/dev/null"\n' for f in files)  # type: ignore[arg-type]
@@ -308,6 +329,8 @@ class OpenDirectory(Downloader):
             return True
         if "% Total" in line or line.lstrip().startswith("Dload") or line.startswith("** "):
             return True  # (the meter's heads; "** Resuming transfer from byte position")
+        if line.startswith(SSL_WARNING):
+            return True  # (FTP's TLS, as asked)
         if match := _RETRYING.search(line):  # its server is busy, say: curl tries again
             state.update(stage=f"no answer, or a busy server: trying again in {match[1]} s")
         return None
@@ -470,8 +493,9 @@ class OpenDirectory(Downloader):
         safefs.append(ctx.job_dir / _DONE, ctx.job_dir, lines)
 
     def previews(self, item: Item) -> bool:
+        """A video's, from its link (a web server's) or once it's downloaded (an FTP server's)."""
         video = os.path.splitext(item.name)[1][1:].lower() in _VIDEOS
-        return video and (bool(canonical(item.url or "")) or item.done)
+        return video and (_web(item.url) or item.done)
 
     async def preview_source(
         self,
@@ -480,8 +504,8 @@ class OpenDirectory(Downloader):
         ctx: RunContext,
         run: Callable[[list[str]], Awaitable[str]],
     ) -> Media | None:
-        """The file itself, at its link, part by part."""
-        if not (self.previews(item) and canonical(item.url or "")):
+        """The file itself, at its link, part by part (a web server's)."""
+        if not (self.previews(item) and _web(item.url)):
             return None
         return Media(item.url)  # type: ignore[arg-type]
 
@@ -531,7 +555,8 @@ class _Listing:
             return None
         name = "/".join(names)  # type: ignore[arg-type]
         size = said.get("size") if isinstance(said.get("size"), int) else None
-        picture = os.path.splitext(name)[1][1:].lower() in _PICTURES
+        # (a picture's, fetched whole from a web server: an FTP server's, once it's downloaded)
+        picture = os.path.splitext(name)[1][1:].lower() in _PICTURES and not ftp(url)
         return Item(
             key=url,
             name=name,
@@ -541,6 +566,11 @@ class _Listing:
             thumb=url if picture else None,
             data={"path": path, "exact": bool(said.get("exact")) and size is not None},
         )
+
+
+def _web(url: str | None) -> bool:
+    """Whether a file's link is a web server's (its listing's: canonical), not an FTP server's."""
+    return bool(url and canonical(url)) and not ftp(url or "")
 
 
 def local_path(url: str) -> str | None:

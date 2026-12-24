@@ -838,6 +838,15 @@ def is_direct_file_url(url: str) -> bool:
     return url_extension(url) in DIRECT_EXTENSIONS
 
 
+def is_web_url(url: str) -> bool:
+    """Whether ``url`` is a web (http or https) link (not an FTP one, say)."""
+    try:
+        parts = urlsplit(url.strip())
+    except ValueError:
+        return False
+    return parts.scheme.lower() in ("http", "https") and bool(parts.hostname)
+
+
 def fit_name(name: str, limit: int = 200) -> str:
     """``name`` cut to ``limit`` bytes (file systems allow 255), keeping its extension."""
     if len(name.encode()) <= limit:

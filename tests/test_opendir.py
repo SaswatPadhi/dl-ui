@@ -467,7 +467,9 @@ def test_what_isnt_a_listing_or_isnt_there(tmp_path, file_server):
         ("HTTP://Host:80/a%7e/b%2F/c%2b/d;e/", "http://host/a~/b%2F/c%2B/d%3Be/"),
         ("https://h/x?y=1#z", "https://h/x"),
         ("https://u:p@h:8443/", "https://h:8443/"),
-        ("ftp://h/", None),
+        ("FTP://h:21/a%7e/", "ftp://h/a~/"),
+        ("ftps://h:990/", "ftps://h/"),
+        ("sftp://h/", None),
         ("https:///nohost", None),
     ],
 )

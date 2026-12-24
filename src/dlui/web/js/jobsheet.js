@@ -14,7 +14,7 @@ import { $, api, stamp, toast } from "./util.js";
 
 const EVERY = [0, 6, 12, 24, 168]; // hours: never, every 6 or 12 hours, every day, every week
 const sheet = $("#job-sheet");
-let own = null; // {id, tool, vals, was, hours, files}: the job's options as they're being changed (tool: null, gone)
+let own = null; // {id, url, tool, vals, was, hours, files}: the job's options as they're being changed (tool: null, gone)
 let asking = false; // looking for new files, until the server answers: then as the job says
 
 /** Closed as it is (signed out, say): nothing saved. */
@@ -28,7 +28,7 @@ export function openOptions(id) {
   const tool = state.tools.find((t) => t.id === job.tool) || null;
   const vals = Object.fromEntries((tool?.options || []).map((o) => [o.key, job.options?.[o.key] ?? o.default]));
   const hours = job.refresh_hours || 0;
-  own = { id, tool, vals, was: JSON.stringify(vals), hours, files: Boolean(tool?.can_list && !tool.one_file) };
+  own = { id, url: job.url, tool, vals, was: JSON.stringify(vals), hours, files: Boolean(tool?.can_list && !tool.one_file) };
   $("#job-sheet-title").textContent = job.title || UNTITLED;
   $("#job-sheet-title").title = jobTitle(job);
   $("#job-sheet-tool").innerHTML = toolBadge(job.tool);
@@ -43,7 +43,7 @@ export function openOptions(id) {
 }
 
 /** The options as they're being changed (which of them show may change with them); none, its tool gone. */
-const draw = () => redraw($("#job-sheet-options"), own.tool ? optionControls(own.tool, own.vals, "own")
+const draw = () => redraw($("#job-sheet-options"), own.tool ? optionControls(own.tool, own.vals, "own", true, [own.url])
   : '<span class="small text-body-secondary">No options: dl-ui doesn\'t have this tool now</span>');
 
 /** Saving: once anything's changed. */

@@ -31,6 +31,7 @@ from dlui.downloaders.base import (
     given_plugins,
     host_folder,
     is_direct_file_url,
+    is_web_url,
     limit_rate,
     safe_segment,
     size_in,
@@ -242,11 +243,16 @@ class YtDlp(Downloader):
     sized_by = frozenset({"quality", "container"})  # (the format chosen: -S)
 
     def score(self, url: str) -> int:
+        if not is_web_url(url):
+            return 0
         if is_direct_file_url(url):
             return 5
         if site_name(url) is None:
             return 10  # the generic extractor still finds embedded media
         return 70  # (below gallery-dl's: where both know a site, the settings say which)
+
+    def refuses(self, url: str) -> str | None:
+        return None if is_web_url(url) else "yt-dlp takes http(s) links"
 
     def knows_site(self, url: str) -> bool:
         return not is_direct_file_url(url) and site_name(url) is not None

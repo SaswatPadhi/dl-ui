@@ -46,6 +46,9 @@ class OptionSpec:
     # A password: typed unseen (and never filled in by the browser); its tool takes it in a
     # file of its own, never on its command line (any process can read that) nor in its log
     secret: bool = False
+    # Of links of these schemes alone (FTP's TLS): shown for a link's own (its sheet's, a
+    # download's) only where it's one; in Settings always (new downloads')
+    schemes: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         choices = [{"value": value, "label": label} for value, label in self.choices]

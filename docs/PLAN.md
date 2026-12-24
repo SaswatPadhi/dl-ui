@@ -57,6 +57,7 @@ Each tool is a `Downloader` (`downloaders/`): its options (`OptionSpec`, from wh
 3. Else gallery-dl if it knows the site, else yt-dlp if it does.
 4. A link to a folder goes to open-dir, on a hunch: if its page isn't a listing, the job goes to yt-dlp.
 5. Any other link goes to curl, on a hunch. As it's added (or, failing that, as it runs), its server is asked for the headers alone (HEAD; where that's turned down, a GET of the first byte, cut short). A file stays curl's, titled as the server names it; a web page goes to yt-dlp, whose generic extractor finds embedded media (a page at a folder's link, to open-dir first), as do a feed and a stream's manifest or playlist. The form shows those links under yt-dlp too, *If it's a web page*.
+6. FTP links (`ftp://`, `ftps://`): a folder's (`/` at its end, or no path) is open-dir's, for sure; a file's by its name is curl's; another, curl's on a hunch: its server says whether it has a file there (`SIZE`) or a folder (`CWD`: open-dir takes it over). yt-dlp and gallery-dl turn FTP links down.
 
 | Tool | Files go to | Notes |
 |---|---|---|
@@ -64,7 +65,7 @@ Each tool is a `Downloader` (`downloaders/`): its options (`OptionSpec`, from wh
 | gallery-dl | its own layout | Files keyed by their paths without the extension; chosen files as a filter in a config file; records each file |
 | curl | `<host>/<name>` | One file a job, its name claimed as it starts (`name (1)` if taken); resumes where the server sends parts of files, else starts over and says so (⚠) |
 | megatools | `mega/<folder>/…` | Built in the image from its signed source, with dl-ui's patches (the job's browser, MEGA's quota); a driver chooses a folder's files; keys, pictures and clips through MEGA's API (`mega.py`) |
-| open-dir | `<host>/<path>` | A folder's files as its server lists them (or an S3 bucket's), with curl and a crawler of dl-ui's own (`opendir_run.py`); 20 deep, 100,000 files, 5,000 folders at most |
+| open-dir | `<host>/<path>` | A folder's files as its server lists them (or an S3 bucket's, or an FTP server's: `MLSD`, else `LIST` as `ls -l` writes it, two folders at once at most), with curl and a crawler of dl-ui's own (`opendir_run.py`); 20 deep, 100,000 files, 5,000 folders at most |
 
 - **The user's plugins** come from `/config/<tool>/plugins`, run in the tool's jail, never in dl-ui. A plugin that names the bug it works around (`# dl-ui: until <issue>`) isn't loaded once the installed tool has it fixed (`upstream.py`).
 - **The user's config files** (`/config/yt-dlp/config`, `/config/gallery-dl/config.json`, `/config/curl/curlrc`, `/config/megatools/megarc`) are read too, but can't take a tool around its profile (the jail lets it reach its proxy alone). No command-line flag comes from the page.
@@ -78,6 +79,7 @@ A profile is a name, a proxy URL (`socks5h://`, `http://`, `https://`; never `so
 - **Never Direct by mistake:** the default profile, or one in use, can't be deleted; a job whose profile is gone fails.
 - **The jail** (`sandbox.py`, `jailer.py`): every process dl-ui starts runs under Landlock (its files: the system, the downloads, its job's folder and its profile's cache) and seccomp (its sockets). Its `connect()`s wait on dl-ui's broker, which makes them itself: to its proxy alone; Direct, to public addresses alone (and its link's own host), never to dl-ui, the LAN or a cloud's metadata. No DNS of its own. Linux 6.0 or later, which dl-ui checks as it starts.
 - **FFmpeg** goes through `http://` proxies only, so through others it reads from dl-ui's relay (below), or stops rather than leak (`ffmpeg.py`).
+- **FTP** goes passive, its data's connections to the server's own address, whatever a config file says (active, the server would connect back, around the proxy); through an `http(s)://` proxy, tunneled (`CONNECT`). TLS as the link's tool's *FTP TLS* says: `ftp://` takes it if offered (any certificate: no worse than none), or requires it; `ftps://` has it from the start.
 - **dl-ui itself connects nowhere.** What it fetches (pictures, MEGA's API, the plugins' issues) is fetched by curl in a jail.
 
 ## Files on disk

@@ -11,7 +11,7 @@
 // box as the links are queued. A link needn't have its scheme ("example.com/page": links.js).
 
 import { linkBox } from "./linkbox.js";
-import { hasLink, LINK, withScheme } from "./links.js";
+import { hasLink, LINK, SCHEMES, withScheme } from "./links.js";
 import { openLink, settle } from "./linksheet.js";
 import { optionControls } from "./options.js";
 import { on, profile, proxyBadge, state, toolBadge, toolName } from "./state.js";
@@ -61,7 +61,8 @@ function trimLink(url) {
 // A link whose file's name has spaces, as a file server's listing shows it ("https://host/My
 // Video.mp4"): the rest of its line is its own when that ends with a file's extension, and the
 // link, cut at the space, has a last part without one (no query, no other link after it).
-const CUT = /^https?:\/\/[^\s/?#]+\/(?:[^?#\s]*\/)?[^/?#.\s]+$/i;
+const CUT = new RegExp(String.raw`^${SCHEMES}[^\s/?#]+\/(?:[^?#\s]*\/)?[^/?#.\s]+$`, "i");
+const HOSTED = new RegExp(String.raw`^${SCHEMES}[^\s/?#]+`, "i"); // (a link's scheme, and its host)
 const NAMED = /^(?: +[^\s<>"'`]+)+?\.[a-z0-9]{2,5}[.,;:!?)\]"'»”’]*$/i;
 
 /** The links in a line of text, as written: each without what follows it there, but its spaces. */
@@ -73,7 +74,7 @@ function written(text) {
     found.push(trimLink(spaced ? match[0] + rest : match[0]).replaceAll(" ", "%20"));
     if (spaced) break; // (the rest of the line was its own)
   }
-  return found.filter((url) => /^https?:\/\/[^\s/?#]+/i.test(withScheme(url)));
+  return found.filter((url) => HOSTED.test(withScheme(url)));
 }
 
 /** The links in a line of text, each with its scheme. */

@@ -2720,7 +2720,7 @@ def test_auto_has_curl_on_a_hunch_for_a_link_no_site_claims():
     for sure in ("https://example.com/a.zip", "https://www.youtube.com/watch?v=x", MEGA_FILE):
         assert reg.fallback(sure, reg.resolve(sure)) is None, sure
     assert not CURL.on_a_hunch("https://example.com/a.zip")
-    assert not CURL.on_a_hunch("ftp://example.com/x") and CURL.score("ftp://example.com/x") == 1
+    assert not CURL.on_a_hunch("sftp://example.com/x") and CURL.score("sftp://example.com/x") == 1
 
 
 def _said(code: int, kind: str = "", disposition: str = "", at: str = "") -> str:

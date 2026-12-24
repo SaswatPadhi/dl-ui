@@ -119,7 +119,9 @@ def same_key(url: str) -> str:
         port = parts.port
     except ValueError:
         port = None
-    if port and port != {"http": 80, "https": 443}.get(parts.scheme.lower()):
+    if port and port != {"http": 80, "https": 443, "ftp": 21, "ftps": 990}.get(
+        parts.scheme.lower()
+    ):
         host = f"{host}:{port}"
     pairs = parse_qsl(parts.query, keep_blank_values=True)
     query = urlencode([(k, v) for k, v in pairs if not _TRACKING.fullmatch(k)])

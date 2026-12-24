@@ -120,3 +120,39 @@ def test_a_downloads_password_is_never_in_the_page(page):
     with page.expect_request(lambda r: r.method == "PATCH") as patch:
         page.click("#job-sheet-save")
     assert patch.value.post_data_json["options"]["password"] == "swordfish"
+
+
+def test_ftp_tls_is_an_ftp_links_alone(page):
+    """FTP's TLS is among a link's own options (its sheet's, a download's) for an FTP link alone; a
+    link of another scheme (sftp://) isn't one."""
+    page.fill(
+        "#urls", "ftp://ftp.example.com/pub/\nsftp://ftp.example.com/x\nhttps://example.com/r/"
+    )
+    tls = '#link-sheet-options [data-key="ftp_tls"]'
+    for line, shown in ((0, True), (2, False)):
+        page.wait_for_selector(f'.link-opts[data-line="{line}"].tool-opendir')
+        page.click(f'.link-opts[data-line="{line}"]')
+        page.wait_for_selector("#link-sheet[open]")
+        assert page.locator(tls).count() == shown
+        page.click("#link-sheet .sheet-foot >> text=Cancel")
+        page.wait_for_selector("#link-sheet", state="hidden")
+    assert page.locator('.link-opts[data-line="1"]').count() == 0
+    jobs = page.evaluate(
+        """async (urls) => {
+             await fetch('api/queue/pause', {method: 'POST'});
+             const res = await fetch('api/jobs', {method: 'POST',
+               headers: {'content-type': 'application/json'},
+               body: JSON.stringify({urls, tool: 'curl', paused: true})});
+             return (await res.json()).map((job) => job.id);
+           }""",
+        ["ftp://127.0.0.1:9/x.bin", NOWHERE.format(0)],
+    )
+    for job, shown in zip(jobs, (True, False), strict=True):
+        chip = f'#jobs .job[data-id="{job}"] .job-tool'
+        page.wait_for_selector(chip)
+        page.click(chip)
+        page.wait_for_selector("#job-sheet[open]")
+        assert page.locator('#job-sheet-options [data-key="ftp_tls"]').count() == shown
+        page.mouse.click(5, 5)  # beside it
+        page.wait_for_selector("#job-sheet", state="hidden")
+        page.wait_for_timeout(700)  # (past the card's double-tap guard)

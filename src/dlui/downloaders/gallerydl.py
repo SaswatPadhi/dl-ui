@@ -30,6 +30,7 @@ from dlui.downloaders.base import (
     fetch_args,
     find_binary,
     given_plugins,
+    is_web_url,
     limit_rate,
     size_in,
 )
@@ -123,6 +124,9 @@ class GalleryDl(Downloader):
 
     def score(self, url: str) -> int:
         return 80 if gallerydl_category(url) else 0
+
+    def refuses(self, url: str) -> str | None:
+        return None if is_web_url(url) else "gallery-dl takes http(s) links"
 
     def knows_site(self, url: str) -> bool:
         return gallerydl_category(url) is not None

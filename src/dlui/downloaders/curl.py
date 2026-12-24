@@ -1,4 +1,4 @@
-"""curl: plain HTTP(S) file downloads."""
+"""curl: plain HTTP(S) and FTP(S) file downloads."""
 
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ from dlui.downloaders.base import (
     fit_name,
     host_folder,
     is_direct_file_url,
+    is_web_url,
     limit_rate,
     url_basename,
 )
@@ -49,6 +50,12 @@ _UNITS = {"": 1, "k": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4, "P": 1024*
 _CURL_ERROR = re.compile(r"curl: \((\d+)\) (.*)$")
 # The response headers (-D -): a status line, then "Name: value" lines.
 _STATUS = re.compile(r"HTTP/[\d.]+ (\d{3})")
+# An FTP server's replies (-D -): its file's coming (125, 150); resumed, where it starts (350,
+# "Restarting at 6000", "Restart position accepted (6000)": the first number it says)
+_FTP_COMING = re.compile(r"(?:125|150)[ -]")
+_FTP_RESUMED = re.compile(r"350[ -]\D*(\d+)")
+# What curl says of FTP's TLS if the server offers it (--ssl), as asked (FTP_TLS): no news
+SSL_WARNING = "Warning: --ssl is an insecure option"
 # curl --retry, about to try again: "Warning: Problem : HTTP error. Will retry in 1 seconds."
 _RETRYING = re.compile(r"Will retry in (\d+) seconds?", re.I)
 _RANGES = re.compile(r"accept-ranges:\s*bytes\b", re.I)
@@ -156,13 +163,54 @@ def _claim(folder: Path, name: str, root: Path) -> str:
     raise OSError(f"no free name for {name} in {folder}")
 
 
-def _web(url: str) -> bool:
-    """Whether ``url`` is a web (http or https) link."""
+def ftp(url: str) -> bool:
+    """Whether ``url`` is an FTP (ftp or ftps) link."""
     try:
         parts = urlsplit(url.strip())
     except ValueError:
         return False
-    return parts.scheme.lower() in ("http", "https") and bool(parts.hostname)
+    return parts.scheme.lower() in FTP_SCHEMES and bool(parts.hostname)
+
+
+def _folder(url: str) -> bool:
+    """Whether a link is a folder's by its path: it ends with "/", or it has none."""
+    return (urlsplit(url.strip()).path or "/").endswith("/")
+
+
+# How curl and open-dir take an FTP link's TLS: ftp:// tries it if the server offers it (with any
+# certificate: no worse than none), or requires it (its certificate checked, or not: a server's
+# own); an ftps:// link has it from the start (checked, but for any certificate)
+FTP_SCHEMES = ("ftp", "ftps")
+FTP_TLS = OptionSpec(
+    "ftp_tls",
+    "FTP TLS",
+    "select",
+    "offered",
+    choices=(
+        ("offered", "If offered"),
+        ("required", "Required"),
+        ("any", "Required, any certificate"),
+    ),
+    help="FTP links: TLS if the server offers it, or required (its certificate checked, or any)",
+    advanced=True,
+    schemes=FTP_SCHEMES,
+)
+
+
+def protocols(url: str, options: dict[str, Any]) -> list[str]:
+    """curl's options for the protocols of a link (and of where it's sent): a web link's, or an
+    FTP link's: its data's connections passive, to the server's own address, whatever a config
+    file says (active, the server would connect to this one: around a proxy); with TLS as chosen
+    (``FTP_TLS``); and through an HTTP proxy, tunneled (CONNECT: the proxy passes FTP on as it
+    is, its data's connections too)."""
+    if not ftp(url):
+        return ["--proto", "=http,https", "--proto-redir", "=http,https"]
+    tls = options.get("ftp_tls") or FTP_TLS.default
+    argv = ["--proto", "=ftp,ftps", "--proto-redir", "=ftp,ftps", "--ftp-pasv"]
+    argv += ["--ftp-skip-pasv-ip", "--proxytunnel"]
+    if urlsplit(url.strip()).scheme.lower() == "ftp":
+        argv += ["--ssl", "--insecure"] if tls == "offered" else ["--ssl-reqd"]
+    return argv + (["--insecure"] if tls == "any" else [])
 
 
 def _served(disposition: str) -> str | None:
@@ -240,8 +288,12 @@ class Curl(Downloader):
     name = "curl"
     binary = "curl"
     homepage = "https://curl.se"
-    description = "Plain file downloads over HTTP(S)."
-    permanent_errors = re.compile(r"not supported|URL rejected|illegal format")
+    description = "Plain file downloads over HTTP(S) and FTP(S)."
+    # (FTP's: no such file, or no such folder of it)
+    permanent_errors = re.compile(
+        r"not supported|URL rejected|illegal format|The file does not exist"
+        r"|denied you to change to the given directory"
+    )
     remembers_saved = True
     # Listed once saved: its one file, to see and play in the file picker (keyed by the link).
     can_list = True
@@ -273,19 +325,20 @@ class Curl(Downloader):
             max_length=2000,
             per_link=True,
         ),
+        FTP_TLS,
     )
     retired = {"user_agent": ()}  # (the browser chosen beside the proxy, as every tool's)
 
     def score(self, url: str) -> int:
-        """A link to a file (by its name): 100. Another web link no site's tool claims: 15, over
-        yt-dlp's generic extractor (10), under open-dir for a folder's (20), on a hunch: its
-        server says whether it's a file (``probe``)."""
+        """A link to a file (by its name): 100. Another web link no site's tool claims, or an FTP
+        link but a folder's: 15, over yt-dlp's generic extractor (10), under open-dir for a
+        folder's (20), on a hunch: its server says whether it's a file (``probe``)."""
         if is_direct_file_url(url):
             return 100
-        return 15 if _web(url) else 1
+        return 15 if is_web_url(url) or (ftp(url) and not _folder(url)) else 1
 
     def on_a_hunch(self, url: str) -> bool:
-        return _web(url) and not is_direct_file_url(url)
+        return self.score(url) == 15
 
     async def probe(
         self,
@@ -299,7 +352,10 @@ class Curl(Downloader):
         there: the answer's headers alone): a file if it says it's one to save
         (Content-Disposition), or if it isn't a web page, a feed or a stream's manifest or
         playlist; those are ``Unsuited`` (a page at a folder's link a "folder": open-dir lists it,
-        if it's a listing). None if the server didn't say (no answer, an error)."""
+        if it's a listing). None if the server didn't say (no answer, an error). An FTP server,
+        whether it has a file there (``_ftp_probe``)."""
+        if ftp(url):
+            return await self._ftp_probe(url, options, ctx, run)
         answer = _answer(await run(self._probe_command(url, options, ctx, get=False)))
         if _status(answer) >= 400:  # HEAD turned down (as some servers do): a GET, then
             answer = _answer(await run(self._probe_command(url, options, ctx, get=True)))
@@ -323,6 +379,33 @@ class Curl(Downloader):
         if kind in _PLAYLISTS:
             raise Unsuited("A stream's playlist, not a file")
         return Probed()
+
+    async def _ftp_probe(
+        self,
+        url: str,
+        options: dict[str, Any],
+        ctx: RunContext,
+        run: Callable[[list[str]], Awaitable[str]],
+    ) -> Probed | None:
+        """Whether an FTP server has a file at a link: it says its size (``SIZE``); else if it
+        has a folder there (it can go to it: ``CWD``), that's ``Unsuited`` ("folder": open-dir
+        lists it). None if it has neither (it's not there), or didn't say."""
+        for folder in (False, True):
+            argv = [find_binary(self.binary), "-q", *user_config(ctx), "-sS", "--head"]
+            argv += ["--globoff", "--connect-timeout", "30", "--max-time", "60"]
+            argv += [*protocols(url, options), "--write-out", f"{_RESULT}%{{json}}\n"]
+            link = bare_url(url).rstrip("/") + ("/" if folder else "")
+            out = await run([*argv, *credentials(url), *_asked_as(options, ctx), "--", link])
+            said = [line[len(_RESULT) :] for line in out.splitlines() if line.startswith(_RESULT)]
+            try:
+                done = len(said) == 1 and json.loads(said[0]).get("exitcode") == 0
+            except (ValueError, AttributeError):
+                done = False
+            if done and folder:
+                raise Unsuited("A folder, not a file", "folder")
+            if done and re.search(r"^Content-Length: \d+", out, re.M):
+                return Probed()
+        return None
 
     def _probe_command(
         self, url: str, options: dict[str, Any], ctx: RunContext, get: bool
@@ -352,8 +435,8 @@ class Curl(Downloader):
         if options.get("filename"):
             return fit_name(options["filename"])
         name = url_basename(url)
-        if name and is_direct_file_url(url) and name not in (".", ".."):
-            return fit_name(name)
+        if name and (is_direct_file_url(url) or ftp(url)) and name not in (".", ".."):
+            return fit_name(name)  # (an FTP server's names are its links')
         if not name:
             return "index.html"
         return None
@@ -366,7 +449,7 @@ class Curl(Downloader):
         argv += "--fail --location --max-redirs 10 --retry 3 --connect-timeout 30".split()
         # A stalled transfer (no data for a minute) fails rather than hangs, and retries.
         argv += ["--speed-limit", "1", "--speed-time", "60"]
-        argv += ["--proto", "=http,https", "--proto-redir", "=http,https", "--create-dirs"]
+        argv += [*protocols(url, options), "--create-dirs"]
         argv += ["--output-dir", str(ctx.download_dir / host_folder(url))]
         argv += ["--write-out", f"\n{_said(ctx)}%{{json}}\n"]
         argv += ["-D", "-", "--suppress-connect-headers"]  # whether the server can resume
@@ -512,6 +595,7 @@ class Curl(Downloader):
             path = info.get("filename_effective")
             code = info.get("http_code")
             state.update(http_code=code)
+            by = "FTP" if ftp(ctx.url) else "HTTP"  # (an FTP server's reply's code)
             folder = os.path.normpath(ctx.download_dir / host_folder(ctx.url))
             if isinstance(path, str) and path and info.get("exitcode", 0) == 0:
                 # curl reports -J names relative to --output-dir
@@ -526,9 +610,9 @@ class Curl(Downloader):
                 state.add_file(path)
                 state.set_title(os.path.basename(path))
                 size = info.get("size_download", 0)
-                return f"[curl] saved {path} · HTTP {code} · {size} bytes this attempt"
-            return f"[curl] HTTP {code}"
-        if stream == "out":  # the response headers (-D -)
+                return f"[curl] saved {path} · {by} {code} · {size} bytes this attempt"
+            return f"[curl] {by} {code}"
+        if stream == "out":  # the response headers (-D -), an FTP server's replies
             if match := _STATUS.match(line):  # each response's: a redirect's, then the file's
                 state.notes["ranges"] = match[1] == "206"  # a part, as asked: it resumes
                 state.notes["offset"] = 0
@@ -540,6 +624,11 @@ class Curl(Downloader):
             elif match := _DISPOSITION.match(line):  # the first names it
                 served = re.split(r"[/\\]", next(filter(None, match.groups()), ""))[-1]
                 state.notes.setdefault("served", served.strip())
+            elif ftp(ctx.url) and (match := _FTP_RESUMED.match(line)):  # (REST: the rest of it)
+                state.notes["offset"] = int(match[1])
+            elif ftp(ctx.url) and _FTP_COMING.match(line):  # (it resumes, unless it can't: 31)
+                state.notes["ranges"] = True
+                state.notes.setdefault("offset", 0)
             return True
         if match := _METER.match(line):
             if state.notes.get("status", 200) >= 400:  # an error's page, not the file
@@ -563,8 +652,8 @@ class Curl(Downloader):
             if told and not state.stats["ranges"]:
                 return "[curl] the server can't resume downloads: paused, this one starts over"
             return True
-        if "% Total" in line or line.lstrip().startswith("Dload"):
-            return True  # meter header
+        if "% Total" in line or line.lstrip().startswith("Dload") or line.startswith(SSL_WARNING):
+            return True  # meter header (or TLS as asked)
         if match := _RETRYING.search(line):  # its server is busy, say: curl tries again
             status = state.notes.get("status")
             why = f"the server answered {status}" if status and status >= 400 else "no answer"
@@ -572,6 +661,8 @@ class Curl(Downloader):
             return None
         if match := _CURL_ERROR.search(line):
             state.add_error(match[2])
-            if match[1] == "33":  # it can't resume after all: the next try starts over
+            # It can't resume after all (FTP's REST: 31; a part bigger than its file: 36): the
+            # next try starts over
+            if match[1] in ("31", "33", "36"):
                 state.update(ranges=False)
         return None

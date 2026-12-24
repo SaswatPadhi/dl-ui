@@ -40,7 +40,7 @@ curl -H "Authorization: Bearer $DLUI_TOKEN" https://example.com/dl-ui/api/jobs
 `POST /api/jobs` adds one or more links, and answers `201` with the new jobs. New jobs go on top of the queue; they start oldest first.
 
 - **A line with several links** separated by spaces is that many links; any other line is one link.
-- **A link without its scheme**, a host and a path (`example.com/page`) or a host beginning with `www.`, is taken as `https://`, or `http://` for an IP address or `localhost`; anything else is refused (`422`), as a file's name is (`file.txt`). `POST /api/resolve` takes them so too, answering each as it was asked.
+- **A link** is an `http://`, `https://`, `ftp://` or `ftps://` one. One without its scheme, a host and a path (`example.com/page`) or a host beginning with `www.`, is taken as `https://`, or `http://` for an IP address or `localhost`; anything else is refused (`422`), as a file's name is (`file.txt`), or an `sftp://` link. `POST /api/resolve` takes them so too, answering each as it was asked.
 - **The same link twice** is added once, and a link already in the queue with the same tool is left out, written either way: `youtu.be/ID` is `youtube.com/watch?v=ID`, and share links' `?si=` and `utm_…` don't count (two videos of one playlist are two links). `409` if that leaves none.
 - **A link its tool can't take** (a MEGA link that isn't to a file or a folder, say) is refused with `422`, saying why, and none of them is added.
 
@@ -68,9 +68,10 @@ Each tool's options, as `GET /api/tools` lists them:
 |---|---|
 | `ytdlp` | `quality` (`best`, `2160`, `1440`, `1080`, `720`, `480` or `audio`), `container` (`mp4`, `mkv`, `webm`), `audio_format` (`m4a`, `mp3`, `opus`, `flac`), `subtitles`, `sub_langs` (`en.*,de`), `auto_subs` (the site's automatic ones too, for languages with no others; `true`), `embed_metadata` (`true`), `embed_thumbnail` (`true`; not into `webm`), `cut_sponsor`, `cut_selfpromo`, `cut_interaction` (SponsorBlock's segments of each, cut out: paid promotions, unpaid self-promotion, reminders to like or subscribe), `rate_limit` |
 | `gallerydl` | `password` (a protected folder's or album's: Gofile, Koofr, Filester, Chevereto sites; as gallery-dl's `--password` gives it, in a file of its own, never on its command line or in the log), `rate_limit` |
-| `curl` | `filename`, `referer`, `rate_limit` |
+| `curl` | `filename`, `referer`, `ftp_tls`, `rate_limit` |
+| `opendir` | `depth`, `files`, `folders` (how far its listing goes), `ftp_tls`, `rate_limit` |
 
-`rate_limit` is a download's own speed limit, such as `"5M"` or `"500k"`, up to `"1024G"`. curl saves to `<host>/<file>`; a name taken already is `<file> (1)`, and so on, never another job's file. A file on disk already is skipped, whichever the tool; a playlist's link gets its videos (to choose from), a video's link inside a playlist the video alone; gallery-dl goes into a folder's subfolders, always (`recursive`). Options from before 3.4 are still taken, as those that took their place: yt-dlp's `embed` as both `embed_…`, `sponsorblock` as `cut_sponsor`; yt-dlp's `playlist` and `archive`, gallery-dl's `range`, `images_only` and `archive`, and curl's `user_agent` (the browser chosen, `agent`, is curl's too) are left out.
+`rate_limit` is a download's own speed limit, such as `"5M"` or `"500k"`, up to `"1024G"`. `ftp_tls` is an FTP link's TLS: `offered` (TLS if the server offers it, any certificate), `required` (its certificate checked) or `any` (required, any certificate); an `ftps://` link has it from the start, its certificate checked unless `any`. curl saves to `<host>/<file>`; a name taken already is `<file> (1)`, and so on, never another job's file. A file on disk already is skipped, whichever the tool; a playlist's link gets its videos (to choose from), a video's link inside a playlist the video alone; gallery-dl goes into a folder's subfolders, always (`recursive`). Options from before 3.4 are still taken, as those that took their place: yt-dlp's `embed` as both `embed_…`, `sponsorblock` as `cut_sponsor`; yt-dlp's `playlist` and `archive`, gallery-dl's `range`, `images_only` and `archive`, and curl's `user_agent` (the browser chosen, `agent`, is curl's too) are left out.
 
 ## Jobs
 
@@ -99,7 +100,7 @@ A job:
 | `id`, `url`, `site`, `title` | `site` is the link's (*YouTube*); `title`, once known |
 | `status` | `queued`, `running`, `paused`, `completed`, `failed` or `cancelled`; `failed` with no `error`: its run ended well but for files of it that failed (not for good), till they're in |
 | `tool`, `requested_tool` | the tool it runs with, and the one asked for (`auto`, say) |
-| `proxy`, `cookies`, `agent`, `options` | how it downloads |
+| `proxy`, `cookies`, `agent`, `options` | how it downloads; a secret option that's set (gallery-dl's `password`) shows as `••••`, which, given back (`PATCH`, `retry` with the same tool), stands for the one it has |
 | `progress`, `stats` | how far it is (0 to 100), and its bytes, speed, ETA and file counts (`files_failed`: how many of its files failed, not for good) |
 | `files` | its downloaded files, under `/downloads` (the first 20, but in `GET /api/jobs/{id}`) |
 | `error`, `exit_code`, `attempts`, `retry_at` | why it failed, and when it's tried again (one failed for its files alone: when those are) |

@@ -416,13 +416,13 @@ def main() -> None:
             queue({"url": files.url(APOLLO, host=HOSTS[1]), "tool": "opendir"})
             page.request.post(f"{base}api/auth/tokens", data={"name": "iOS Shortcut"})
 
-            # A link to each tool, one no tool takes (ftp: no button for it, and a word under the
+            # A link to each tool, one no tool takes (sftp: no button for it, and a word under the
             # box), and a line with nothing on it yet, at the end
             page.fill(
                 "#urls",
                 "https://www.youtube.com/watch?v=YE7VzlLtp-4\n"
                 "https://www.flickr.com/photos/nasa2explore/albums/72157719264386711\n"
-                "ftp://ftp.example.org/pub/notes.txt\n"
+                "sftp://files.example.org/pub/notes.txt\n"
                 "https://mega.nz/folder/NkQ2xbZT#Lr8yP3dVwqH5sT0aE7cJ1g\n"
                 "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-13.2.0-amd64-netinst.iso\n"
                 "https://download.blender.org/release/\n",

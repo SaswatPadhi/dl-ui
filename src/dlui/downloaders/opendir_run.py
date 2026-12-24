@@ -1,5 +1,5 @@
 """Open directories for dl-ui: list a folder's files from its server's listings (its index
-pages, or an S3 bucket's listing), and download those chosen with curl.
+pages, an S3 bucket's listing, or an FTP server's), and download those chosen with curl.
 
 Listing (``mode`` "list") starts at the link and goes a level of folders at a time, each level's
 index pages fetched by curl runs of their own (a connection kept alive, a few at once). A page
@@ -9,7 +9,8 @@ its own files read as their names); an S3 bucket by its XML. Only a folder's own
 folders are followed (not its parent, other folders, or a sort order's link), each URL once,
 and a folder listed as one of the folders above it is a link back to it (a loop), not followed.
 It prints a JSON line for each file as it's found, and stops at its limits (folders deep, files,
-index pages), saying where.
+index pages), saying where. An FTP server's folders are listed so too, as it lists them (MLSD's
+facts, else LIST's lines, as ``ls -l`` writes them).
 
 Downloading (``mode`` "get") hands curl the chosen files, a few hundred a run, one after another,
 each to a partial file of the job's link (``<name>.<tag>.part``: a download of the same link
@@ -47,7 +48,7 @@ _RESULT = "[dlui-result] "  # curl's word on each file, as it ends (--write-out)
 PAGE_LIMIT = 64 << 20  # bytes of an index page, at most
 _PAGES_AT_ONCE = 100  # index pages a curl run fetches
 _FILES_AT_ONCE = 500  # files a curl run downloads
-_DEFAULT_PORTS = {"http": 80, "https": 443}
+_DEFAULT_PORTS = {"http": 80, "https": 443, "ftp": 21, "ftps": 990}
 # Kept as they are in a path's segments: RFC 3986's pchar, but "+" (which S3 takes for a space)
 # and ";" (which Java's servers take for a parameter's start)
 _PCHAR = "!$&'()*,=:@"
@@ -58,6 +59,12 @@ _REFUSED = re.compile(r"[/\\\x00-\x1f\x7f-\x9f]")
 _BUSY = frozenset({0, 408, 425, 429, 500, 502, 503, 504})
 _AGAIN_CODES = frozenset({5, 6, 7, 16, 18, 28, 35, 52, 55, 56, 92})  # curl's, of a connection
 _GONE = frozenset({404, 410})
+# An FTP server's replies that may come out otherwise if asked again: none (0), not available
+# just now (421: too many users), no data connection (425, 426), a file busy (450), its error (451)
+_FTP_BUSY = frozenset({0, 421, 425, 426, 450, 451})
+_FTP_UNKNOWN = frozenset({500, 501, 502, 504})  # (a command it doesn't know: MLSD, say)
+_FTP_GONE = frozenset({9, 78})  # curl's: no such folder (its CWD turned down), no such file
+_FTP_AT_ONCE = 2  # an FTP server's listings at once, at most
 
 # A listing's title or first heading, and the folder it names (which the URL's path ends with:
 # a reverse proxy may serve it under a prefix of its own). IIS: "host - /path/".
@@ -96,7 +103,7 @@ def canonical(url: str) -> str | None:
     """``url`` as the crawler knows URLs: its scheme and host in lower case, without the
     scheme's own port, credentials, a query or a fragment, and each segment of its path with
     its escapes undone once and made again one way, so that one file has one URL ("%7e", "~"
-    and "%7E" are one; "%2F" stays an escape). None if it isn't an http(s) URL."""
+    and "%7E" are one; "%2F" stays an escape). None if it isn't an http(s) or ftp(s) URL."""
     try:
         parts = urlsplit(url.strip())
         port = parts.port
@@ -113,6 +120,11 @@ def canonical(url: str) -> str | None:
         return None
     escaped = "/".join(quote_from_bytes(unquote_to_bytes(s), safe=_PCHAR) for s in path.split("/"))
     return f"{scheme}://{where}{escaped}"
+
+
+def ftp(url: str) -> bool:
+    """Whether a canonical URL is an FTP server's."""
+    return url.startswith(("ftp://", "ftps://"))
 
 
 def origin(url: str) -> str:
@@ -461,6 +473,83 @@ def _tag(element: ElementTree.Element) -> str:
     return element.tag.rsplit("}", 1)[-1]
 
 
+# --- FTP --------------------------------------------------------------------------------------
+
+# A line of LIST's, as ``ls -l`` writes them: its type (a file's "-", a folder's "d", a link's
+# "l", a device's...), its size (a device's numbers), and when it was changed: "Jan 17 10:00" (this
+# year's, or last year's), or "Jan 17  2024"
+_LS = re.compile(
+    rb"(?P<kind>[-dlbcps])[-rwxsStT]{9}\S*\s+\d+\s+\S+\s+(?:\S+\s+)?(?P<size>\d+(?:,\s*\d+)?)\s+"
+    rb"(?P<b>[A-Z][a-z]{2})\s+(?P<d>\d{1,2})\s+(?:(?P<H>\d{1,2}):(?P<M>\d{2})|(?P<y>\d{4})) "
+    rb"(?P<name>.+)"
+)
+
+
+def ftp_listed(
+    folder: str, body: bytes, mlsd: bool, now: float | None = None
+) -> tuple[list[Entry], int]:
+    """The files and folders an FTP server's listing of ``folder`` (canonical, a folder's) has,
+    each once: MLSD's (RFC 3659: "type=file;size=12;modify=20240117100000; name"), else LIST's
+    (``_LS``, its dates' years as of ``now``). Its links, devices, the folder itself and its
+    parent left out. And how many of its lines it couldn't read (a listing of another kind's)."""
+    entries: dict[str, Entry] = {}
+    unread = 0
+    now = time.time() if now is None else now
+    for line in body.splitlines():
+        if mlsd:
+            facts, _, name = line.partition(b" ")
+            said = {
+                key.strip().lower(): value
+                for key, _, value in (fact.partition(b"=") for fact in facts.split(b";"))
+            }
+            kind = said.get(b"type", b"").lower()
+            if not name or kind not in (b"file", b"dir"):  # (cdir, pdir, links: left out)
+                unread += not name or kind == b""
+                continue
+            folder_ = kind == b"dir"
+            size = said.get(b"size", b"")
+            when = _mdtm(said.get(b"modify", b""))
+        elif match := _LS.fullmatch(line):
+            if match["kind"] not in (b"-", b"d"):  # (a link, a device)
+                continue
+            name, folder_, size = match["name"], match["kind"] == b"d", match["size"]
+            when = _ls_date(match, now)
+        else:
+            unread += bool(line.strip()) and not line.startswith(b"total ")
+            continue
+        if name in (b".", b".."):
+            continue
+        url = canonical(folder + quote_from_bytes(name, safe=_PCHAR) + ("/" if folder_ else ""))
+        if not url or not child(folder, url) or url in entries:
+            continue
+        entry = Entry(url, folder_, date=when)
+        if not folder_ and size.isdigit():
+            entry.size, entry.exact = int(size), True
+        entries[url] = entry
+    return list(entries.values()), unread
+
+
+def _mdtm(text: bytes) -> str | None:
+    """A time as MLSD's facts write them ("20240117100000", UTC), as ``date_of`` writes them."""
+    if not re.fullmatch(rb"\d{14}(?:\.\d+)?", text):
+        return None
+    t = text.decode()
+    return iso(f"{t[:4]}-{t[4:6]}-{t[6:8]} {t[8:10]}:{t[10:12]}:{t[12:14]}")
+
+
+def _ls_date(match: re.Match[bytes], now: float) -> str | None:
+    """When a line of LIST's says its file was changed (``_LS``): the year it says, else the last
+    one (as of ``now``) in which it wasn't to come yet (a day ahead at most: its time zone)."""
+    month, day = _MONTHS.get(match["b"].decode()), int(match["d"])
+    if not month:
+        return None
+    hour, minute = (int(match["H"]), int(match["M"])) if match["H"] else (0, 0)
+    year = int(match["y"]) if match["y"] else time.gmtime(now).tm_year
+    if not match["y"] and (year, month, day) > time.gmtime(now + 86400)[:3]:
+        year -= 1
+    return date_of(f"{year}-{month:02d}-{day:02d} {hour:02d}:{minute:02d}")
+
+
 # --- fetching -----------------------------------------------------------------------------------
 
 
@@ -477,10 +566,11 @@ class Fetched:
     @property
     def busy(self) -> bool:
         """Whether it may come if asked again: no answer, a timeout, or a busy server."""
-        return self.code in _AGAIN_CODES or (self.code and self.status in _BUSY)
+        busy = _FTP_BUSY if ftp(self.url) else _BUSY
+        return self.code in _AGAIN_CODES or (bool(self.code) and self.status in busy)
 
     def why(self) -> str:
-        if self.status >= 400:
+        if self.status >= 400 and not ftp(self.url):
             return f"The requested URL returned error: {self.status}"
         return self.error or f"curl exited with code {self.code}"
 
@@ -505,8 +595,9 @@ class Curl:
         # Files dl-ui gave it in memory (its proxy's config), as /proc/self/fd/N: curl opens them
         self.fds = tuple(int(m[1]) for a in argv if (m := re.fullmatch(r"/proc/self/fd/(\d+)", a)))
 
-    def pages(self, urls: list[str], at_once: int) -> list[Fetched]:
-        """Index pages, a few at once over connections kept alive, as they were asked for."""
+    def pages(self, urls: list[str], at_once: int, request: str | None = None) -> list[Fetched]:
+        """Index pages (or FTP folders' listings, by ``request``: MLSD, else LIST), a few at once
+        over connections kept alive, as they were asked for."""
         folder = os.path.join(self.scratch, "pages")
         os.makedirs(folder, exist_ok=True)
         config = os.path.join(folder, "pages.curlrc")
@@ -517,6 +608,7 @@ class Curl:
                 )
         argv = [*self.argv, "-sS", "--fail", "--compressed", "--max-filesize", str(PAGE_LIMIT)]
         argv += ["--max-time", "300", "--parallel", "--parallel-max", str(max(at_once, 1))]
+        argv += ["--request", request] if request else []
         argv += ["--write-out", f"{_RESULT}%{{json}}\n", "-K", config]
         done = subprocess.run(
             argv, capture_output=True, pass_fds=self.fds, stdin=subprocess.DEVNULL
@@ -575,8 +667,11 @@ class Crawl:
         self.prints: dict[str, str] = {}  # each folder's listing, as a hash (for loops)
         self.cut: dict[str, int] = {}  # the limits that cut it short
         self.skipped: dict[str, int] = {}  # folders not listed, by why
+        self.mlsd = True  # an FTP server's listings by MLSD, till it doesn't know that: LIST's
 
     def run(self) -> int:
+        if (root := canonical(self.url)) and ftp(root):
+            return self.ftp_listing(folder_of(root))
         first = self.curl.pages([self.url], 1)[0]
         self.pages_left -= 1
         if first.code or first.body is None:
@@ -606,6 +701,43 @@ class Crawl:
             depth += 1
         self.done()
         return 0
+
+    def ftp_listing(self, root: str) -> int:
+        """An FTP server's folder (its link a folder's, whether it ends with "/" or not)."""
+        first = self.fetch([root], 1)[0]
+        self.pages_left -= 1
+        if first.code or first.body is None:
+            say(error=first.why(), status=first.status)
+            return 4
+        entries, unread = ftp_listed(root, first.body, self.mlsd)
+        if unread and not entries:
+            say(error="Its listing isn't one dl-ui reads (neither MLSD's nor as ls -l writes it)")
+            return 4
+        say(root=root)
+        self.seen.add(root)
+        level = self.take(root, entries, 0)
+        depth = 1
+        while level and not self.cut.get("files"):
+            level = self.level(level, depth)
+            depth += 1
+        self.done()
+        return 0
+
+    def fetch(self, urls: list[str], at_once: int) -> list[Fetched]:
+        """Folders' listings: their index pages; an FTP server's, two at once at most (a login
+        each: servers take few of one address's), by MLSD, else (it doesn't know that, as a
+        listing says: curl's 19) by LIST, from then on."""
+        if not ftp(urls[0]):
+            return self.curl.pages(urls, at_once)
+        at_once = min(at_once, _FTP_AT_ONCE)
+        if not self.mlsd:
+            return self.curl.pages(urls, at_once)
+        results = self.curl.pages(urls, at_once, "MLSD")
+        if not any(r.code == 19 and r.status in _FTP_UNKNOWN for r in results):
+            return results
+        self.mlsd = False
+        log("MLSD isn't one of the server's commands: its listings by LIST")
+        return self.curl.pages(urls, at_once)
 
     def take(self, folder: str, entries: list[Entry], depth: int) -> list[str]:
         """A folder's listing: its files said, its folders (those new, not too deep) returned."""
@@ -652,11 +784,11 @@ class Crawl:
         found: list[str] = []
         for start in range(0, len(folders), _PAGES_AT_ONCE):
             part = folders[start : start + _PAGES_AT_ONCE]
-            results = self.curl.pages(part, self.at_once)
+            results = self.fetch(part, self.at_once)
             busy = [n for n, r in enumerate(results) if r.busy]
             if busy:  # (a busy server, or no answer: once more, a while later)
                 time.sleep(3)
-                again = self.curl.pages([part[n] for n in busy], 1)
+                again = self.fetch([part[n] for n in busy], 1)
                 for n, result in zip(busy, again, strict=True):
                     results[n] = result
             self.pages_left -= len(part) + len(busy)
@@ -670,6 +802,12 @@ class Crawl:
         if result.code or result.body is None:
             self.skip(folder, result.why())
             return []
+        if ftp(folder):
+            entries, unread = ftp_listed(folder, result.body, self.mlsd)
+            if unread and not entries:
+                self.skip(folder, "not a listing dl-ui reads")
+                return []
+            return self.take(folder, entries, depth)
         effective = canonical(result.effective) or folder
         if folder_of(effective) != folder:  # (redirected elsewhere)
             self.skip(folder, f"it led to {result.effective}")
@@ -937,16 +1075,18 @@ class Get:
         if code == 0:
             self.complete(file)
             return False
-        if code == 33 and resume:  # its server can't carry it on: it starts over
+        # Its server can't carry it on (FTP's: no REST, or a part bigger than its file): it starts
+        # over
+        if code in (31, 33, 36) and resume:
             if have is not None:
                 os.unlink(file.part)
             return True
         if have == 0 and not file.had:  # (an empty part of this run's: not kept)
             os.unlink(file.part)
         why = said.get("errormsg") or f"curl exited with code {code}"
-        if code == 22 and status in _GONE:
+        if (code == 22 and status in _GONE) or (ftp(file.url) and code in _FTP_GONE):
             self.troubles += 1
-            self.note(gone=file.key, why=f"HTTP {status}")
+            self.note(gone=file.key, why=f"{'FTP' if ftp(file.url) else 'HTTP'} {status}")
         else:
             self.failed(file.key, why)
         return False

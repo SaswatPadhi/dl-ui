@@ -12,7 +12,7 @@ import { state, toolBadge } from "./state.js";
 import { $, esc } from "./util.js";
 
 const sheet = $("#link-sheet");
-let link = null; // {pick, chosen, vals, defaults, was, save}: as it's being changed
+let link = null; // {links, pick, chosen, vals, defaults, was, save}: as it's being changed
 
 /** Closed as it is (signed out, say): nothing saved. */
 export const closeLink = () => sheet.open && sheet.close();
@@ -30,7 +30,7 @@ export function openLink(links, pick, mine, defaults, save) {
   settle();
   const vals = Object.fromEntries(state.tools.map((t) => [t.id, { ...defaults[t.id], ...mine?.options?.[t.id] }]));
   const chosen = state.tools.some((t) => t.id === mine?.tool) ? mine.tool : pick;
-  link = { pick, chosen, vals, defaults, save };
+  link = { links, pick, chosen, vals, defaults, save };
   link.was = JSON.stringify(result());
   $("#link-sheet-title").textContent = links[0];
   $("#link-sheet-title").title = links.join("\n");
@@ -44,7 +44,7 @@ export function openLink(links, pick, mine, defaults, save) {
 function changes() {
   const { chosen, vals, defaults } = link;
   const tool = state.tools.find((t) => t.id === chosen);
-  const own = tool.options.filter((o) => visible(tool, o, vals[chosen]) && vals[chosen][o.key] !== defaults[chosen][o.key]);
+  const own = tool.options.filter((o) => visible(tool, o, vals[chosen], link.links) && vals[chosen][o.key] !== defaults[chosen][o.key]);
   return own.length ? Object.fromEntries(own.map((o) => [o.key, vals[chosen][o.key]])) : null;
 }
 
@@ -63,7 +63,7 @@ function draw() {
 
 function options() {
   const tool = state.tools.find((t) => t.id === link.chosen);
-  redraw($("#link-sheet-options"), optionControls(tool, link.vals[link.chosen], "link"));
+  redraw($("#link-sheet-options"), optionControls(tool, link.vals[link.chosen], "link", true, link.links));
   buttons();
 }
 

@@ -297,7 +297,7 @@ def test_a_download_finds_its_title_before_its_files_paused_or_not(settings, reg
 
 def test_job_validation(client):
     assert client.post("/api/jobs", json={"urls": []}).status_code == 422
-    assert client.post("/api/jobs", json={"urls": ["ftp://x/y"]}).status_code == 422
+    assert client.post("/api/jobs", json={"urls": ["sftp://x/y"]}).status_code == 422
     res = client.post("/api/jobs", json={"url": "https://a.b/c", "tool": "nope"})
     assert res.status_code == 422
     res = client.post(
@@ -3885,7 +3885,7 @@ def test_a_links_own_tool_and_options(client):
         return res.text
 
     assert "Unknown tool 'nope'" in refused({"https://a.b/5": {"tool": "nope"}})
-    assert "Not an http(s) URL" in refused({"not a link": {"tool": "curl"}})
+    assert "Not an http(s) or ftp(s) URL" in refused({"not a link": {"tool": "curl"}})
     assert "options.dummy must be an object" in refused(
         {"https://a.b/5": {"tool": "dummy", "options": {"dummy": 1}}}
     )

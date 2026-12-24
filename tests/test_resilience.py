@@ -492,7 +492,7 @@ def test_links_on_one_line(client):
     res = client.post("/api/jobs", json={"url": "look https://a.b/4", "tool": "dummy"})
     assert (res.status_code, res.json()["detail"]) == (
         422,
-        "Not an http(s) URL: look https://a.b/4",
+        "Not an http(s) or ftp(s) URL: look https://a.b/4",
     )
     res = client.post("/api/jobs", json={"url": "https://[nope", "tool": "dummy"})
     assert res.status_code == 422  # not a crash

@@ -10,6 +10,8 @@ binaries without network access:
   (``media.test``) itself. A tool can only reach ``http://media.test:<port>``
   by passing the host name to the proxy, which shows that it used the proxy
   and did not resolve the name locally (``socks5h`` semantics, no DNS leak).
+* ``FtpServer`` serves a folder over FTP, as curl meets FTP servers: passive mode,
+  MLSD or LIST, resumes, logins, and TLS (offered, required, or implicit).
 """
 
 from __future__ import annotations
@@ -22,9 +24,12 @@ import io
 import json
 import mimetypes
 import os
+import posixpath
 import re
 import socket
 import socketserver
+import ssl
+import stat
 import struct
 import subprocess
 import sys
@@ -651,6 +656,271 @@ class HttpProxy(_Threaded):
         st = self.state
         auth = f"{st.username}:{st.password}@" if st.username is not None else ""
         return f"http://{auth}127.0.0.1:{self.port}"
+
+
+# The tests' FTPS servers' certificate (self-signed: media.test, localhost, 127.0.0.1) and its key
+FTPS_PEM = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ftps.pem")
+
+
+@dataclass
+class _FtpState:
+    root: str  # what it serves (a real path)
+    user: str | None  # with ``password``, a login it takes (and anonymous ones, if ``anonymous``)
+    password: str | None
+    anonymous: bool
+    mlsd: bool  # MLSD (machine-readable listings), else LIST alone
+    rest: bool  # REST (resuming)
+    tls: ssl.SSLContext | None  # TLS, if it has a certificate
+    require_tls: bool  # no login, nor clear data connections, without it
+    implicit: bool  # TLS from the start (ftps://)
+    epsv: bool  # EPSV, else PASV alone
+    pasv_ip: str  # the address PASV says its data comes from (its own, unless told otherwise)
+    commands: list[str] = field(default_factory=list)  # as sent (but passwords)
+
+
+class _FtpHandler(socketserver.BaseRequestHandler):
+    """A control connection: a command a line, a reply each."""
+
+    server: _FtpTcpServer
+
+    def setup(self) -> None:
+        self.state = self.server.state
+        self.sock: socket.socket = self.request
+        self.pending = b""
+        self.cwd = "/"
+        self.user: str | None = None
+        self.logged_in = self.secure = self.private = False
+        self.offset = 0  # REST's
+        self.passive: socket.socket | None = None
+
+    def handle(self) -> None:
+        st = self.state
+        try:
+            if st.implicit and st.tls:
+                self.sock = st.tls.wrap_socket(self.sock, server_side=True)
+                self.secure = True
+            self.reply("220 dl-ui's test FTP server")
+            while (line := self.readline()) is not None:
+                verb, _, arg = line.partition(" ")
+                verb = verb.upper()
+                st.commands.append("PASS ***" if verb == "PASS" else f"{verb} {arg}".rstrip())
+                if not self.command(verb, arg):
+                    break
+        except (OSError, ValueError):  # (ssl.SSLError is an OSError)
+            pass
+        finally:
+            if self.passive:
+                self.passive.close()
+
+    def readline(self) -> str | None:
+        while b"\r\n" not in self.pending:
+            if not (chunk := self.sock.recv(4096)):
+                return None
+            self.pending += chunk
+        line, self.pending = self.pending.split(b"\r\n", 1)
+        return line.decode("utf-8", "replace")
+
+    def reply(self, text: str) -> None:
+        self.sock.sendall(f"{text}\r\n".encode())
+
+    def real(self, arg: str) -> str:
+        """Where an FTP path (from the folder it's in, or from the top) is, in the root."""
+        path = posixpath.normpath(posixpath.join(self.cwd, arg.strip() or "."))
+        return os.path.join(self.state.root, path.lstrip("/"))
+
+    def command(self, verb: str, arg: str) -> bool:
+        """Do what a command says: False once the connection's over."""
+        st = self.state
+        if verb == "QUIT":
+            self.reply("221 Bye")
+            return False
+        if verb == "AUTH":
+            if not st.tls or self.secure:
+                self.reply("502 No TLS here")
+                return True
+            self.reply("234 Go ahead with TLS")
+            self.sock = st.tls.wrap_socket(self.sock, server_side=True)
+            self.secure = True
+            return True
+        if verb == "PBSZ":
+            self.reply("200 PBSZ=0")
+        elif verb == "PROT":
+            private = arg.strip().upper() == "P"
+            if (private and not self.secure) or (not private and st.require_tls):
+                self.reply("536 Not that protection level")
+            else:
+                self.private = private
+                self.reply("200 Protection set")
+        elif verb in ("SYST", "FEAT", "OPTS", "NOOP", "ABOR"):
+            self.reply({"SYST": "215 UNIX Type: L8", "FEAT": "211 No features"}.get(verb, "200 OK"))
+        elif verb in ("USER", "PASS") and st.require_tls and not self.secure:
+            self.reply("530 TLS first (AUTH TLS)")
+        elif verb == "USER":
+            self.user = arg
+            self.reply("331 Password, please")
+        elif verb == "PASS":
+            guest = st.anonymous and self.user in ("anonymous", "ftp")
+            self.logged_in = guest or (
+                st.user is not None and (self.user, arg) == (st.user, st.password)
+            )
+            self.reply("230 Logged in" if self.logged_in else "530 Login incorrect")
+        elif not self.logged_in:
+            self.reply("530 Log in first")
+        else:
+            self.logged(verb, arg)
+        return True
+
+    def logged(self, verb: str, arg: str) -> None:
+        """A logged in client's command."""
+        st = self.state
+        path = self.real(arg)
+        if verb == "PWD":
+            self.reply(f'257 "{self.cwd}" is the folder you are in')
+        elif verb in ("CWD", "CDUP"):
+            target = self.real(".." if verb == "CDUP" else arg)
+            if os.path.isdir(target):
+                rel = os.path.relpath(target, st.root)
+                self.cwd = "/" if rel == "." else f"/{rel}"
+                self.reply("250 Done")
+            else:
+                self.reply("550 No such folder")
+        elif verb == "TYPE":
+            self.reply("200 Type set")
+        elif verb == "EPSV" and not st.epsv:
+            self.reply("500 EPSV not understood")
+        elif verb in ("EPSV", "PASV"):
+            if self.passive:
+                self.passive.close()
+            self.passive = socket.create_server(("127.0.0.1", 0))
+            port = self.passive.getsockname()[1]
+            if verb == "EPSV":
+                self.reply(f"229 Extended passive mode (|||{port}|)")
+            else:
+                ip = st.pasv_ip.replace(".", ",")
+                self.reply(f"227 Passive mode ({ip},{port >> 8},{port & 255})")
+        elif verb in ("PORT", "EPRT"):
+            self.reply("500 Passive mode only")
+        elif verb in ("SIZE", "MDTM"):
+            if not os.path.isfile(path):
+                self.reply("550 Not a file")
+            elif verb == "SIZE":
+                self.reply(f"213 {os.path.getsize(path)}")
+            else:
+                self.reply(
+                    f"213 {time.strftime('%Y%m%d%H%M%S', time.gmtime(os.path.getmtime(path)))}"
+                )
+        elif verb == "REST" and st.rest and arg.strip().isdigit():
+            self.offset = int(arg)
+            self.reply(f"350 Restarting at {self.offset}")
+        elif verb == "RETR":
+            if not os.path.isfile(path):
+                self.reply("550 No such file")
+                return
+            offset, self.offset = self.offset, 0
+            with open(path, "rb") as file:
+                file.seek(offset)
+                self.transfer(file.read())
+        elif verb in ("LIST", "NLST") or (verb == "MLSD" and st.mlsd):
+            folder = self.real(" ".join(w for w in arg.split() if not w.startswith("-")))
+            if not os.path.isdir(folder):
+                self.reply("550 No such folder")
+                return
+            self.transfer(
+                "".join(_listed(verb, folder, name) for name in sorted(os.listdir(folder))).encode()
+            )
+        else:
+            self.reply("502 Not implemented")
+
+    def transfer(self, data: bytes) -> None:
+        """``data`` over the passive data connection (its TLS too, after PROT P)."""
+        if not (listener := self.passive):
+            self.reply("425 EPSV or PASV first")
+            return
+        self.passive = None
+        self.reply("150 Here it comes")
+        listener.settimeout(10)
+        try:
+            conn, _ = listener.accept()
+        finally:
+            listener.close()
+        with conn:
+            if self.private and self.state.tls:
+                conn = self.state.tls.wrap_socket(conn, server_side=True)
+            conn.sendall(data)
+            if isinstance(conn, ssl.SSLSocket):
+                with contextlib.suppress(OSError):
+                    conn.unwrap()
+        self.reply("226 Done")
+
+
+def _listed(verb: str, folder: str, name: str) -> str:
+    """A file's or folder's line of a listing: MLSD's facts, LIST's ``ls -l``, NLST's name."""
+    info = os.stat(os.path.join(folder, name))
+    folder_ = stat.S_ISDIR(info.st_mode)
+    when = time.gmtime(info.st_mtime)
+    if verb == "NLST":
+        return f"{name}\r\n"
+    if verb == "MLSD":
+        facts = "type=dir;" if folder_ else f"type=file;size={info.st_size};"
+        return f"{facts}modify={time.strftime('%Y%m%d%H%M%S', when)}; {name}\r\n"
+    recent = time.time() - info.st_mtime < 180 * 86400
+    day = time.strftime("%b %d %H:%M" if recent else "%b %d  %Y", when)
+    mode = "drwxr-xr-x" if folder_ else "-rw-r--r--"
+    return f"{mode}   1 ftp      ftp {info.st_size:>12} {day} {name}\r\n"
+
+
+class _FtpTcpServer(socketserver.ThreadingTCPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+    state: _FtpState
+
+
+class FtpServer(_Threaded):
+    """An FTP server on 127.0.0.1 serving the folder ``root``, as curl meets them: passive mode,
+    MLSD (or not: ``mlsd``) and LIST, SIZE, MDTM, REST (or not: ``rest``); anonymous logins (or
+    not: ``anonymous``) and ``user``'s with ``password``; with ``tls``, TLS (its certificate:
+    FTPS_PEM): offered (AUTH TLS), required (``require_tls``), or from the start (``implicit``:
+    an ftps:// server). Without ``epsv``, PASV alone, saying its data comes from ``pasv_ip``.
+    ``commands``: those it was sent, in order (no password)."""
+
+    def __init__(
+        self,
+        root: Any,
+        user: str | None = None,
+        password: str | None = None,
+        anonymous: bool = True,
+        mlsd: bool = True,
+        rest: bool = True,
+        tls: bool = False,
+        require_tls: bool = False,
+        implicit: bool = False,
+        epsv: bool = True,
+        pasv_ip: str = "127.0.0.1",
+    ) -> None:
+        context = None
+        if tls or require_tls or implicit:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(FTPS_PEM)
+        self._server = _FtpTcpServer(("127.0.0.1", 0), _FtpHandler)
+        state = _FtpState(
+            os.path.realpath(root),
+            user,
+            password,
+            anonymous,
+            mlsd,
+            rest,
+            context,
+            require_tls,
+            implicit,
+            epsv,
+            pasv_ip,
+        )
+        self._server.state = state
+        self.commands = state.commands
+        self.port = self._server.server_address[1]
+
+    def url(self, path: str = "/", host: str = "127.0.0.1", scheme: str = "ftp") -> str:
+        return f"{scheme}://{host}:{self.port}{path}"
 
 
 class _LiveHandler(http.server.BaseHTTPRequestHandler):
