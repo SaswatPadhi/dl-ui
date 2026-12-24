@@ -26,6 +26,7 @@ from PIL import Image
 
 from dlui import mega, previews, queue, safefs, sandbox, thumbs
 from dlui.agents import user_agent
+from dlui.commands import logged_command
 from dlui.config import Settings
 from dlui.db import Database
 from dlui.downloaders import (
@@ -79,7 +80,7 @@ from dlui.proxies import (
     scrubbed_env,
     submitted_url,
 )
-from dlui.queue import _command, _overall, anonymous_volume
+from dlui.queue import _overall, anonymous_volume
 from dlui.rates import MOST, format_rate, kept_rate, parse_rate
 from dlui.sandbox import Secret
 from dlui.store import Job, Store
@@ -2023,7 +2024,7 @@ async def test_gallerydl_takes_a_password_in_a_file_of_its_own(tmp_path):
     run, calls = runner({url: line_of("gofile/AbC123/a.jpg")})
     assert await GDL.list_items(url, opts, c, run)
     for argv in (GDL.build_command(url, opts, c), calls[0]):
-        assert not any("hunter2" in arg for arg in argv) and "hunter2" not in _command(argv)
+        assert not any("hunter2" in arg for arg in argv) and "hunter2" not in logged_command(argv)
         user = str(c.config_dir / "gallery-dl" / "config.json")
         assert values(argv, "-c") == [user, "<proxy.json>", "<password.json>"]
         given = next(arg for arg in values(argv, "-c") if arg == "<password.json>")
@@ -4373,8 +4374,8 @@ def test_gallerydl_pins_embedded_ytdl_proxy_and_cachedir(tmp_path):
         assert f"downloader.ytdl.raw-options.cachedir={cache / 'yt-dlp'}" in argv
 
 
-def test_job_manager_env_isolates_xdg_cache_home(tmp_path):
-    """JobManager._env overrides XDG_CACHE_HOME per profile so tools never share /config/cache."""
+def test_tools_environment_isolates_xdg_cache_home(tmp_path):
+    """The tools' environment has each profile's own XDG_CACHE_HOME: none share /config/cache."""
     settings = Settings(download_dir=tmp_path / "dl", config_dir=tmp_path / "cfg")
     mgr = queue.JobManager(settings, store=None, registry=default_registry(), bus=None)  # type: ignore[arg-type]
     job_dir = tmp_path / "job"
@@ -4388,7 +4389,7 @@ def test_job_manager_env_isolates_xdg_cache_home(tmp_path):
         proxy=None,
         cache_dir=cache,
     )
-    env = mgr._env(ctx)
+    env = mgr.commands.env(ctx)
     assert env["XDG_CACHE_HOME"] == str(cache)
     assert env["DENO_DIR"] == str(cache / "deno")
 

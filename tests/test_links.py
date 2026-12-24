@@ -120,7 +120,7 @@ def test_a_profiles_cookies_copied_over_links_never_through_them(settings, regis
         cache = tmp_path / "profile-cache"
         cache.mkdir()
         (cache / "cookies").symlink_to(db.parent, target_is_directory=True)  # the folder
-        copy = manager._cookies(job, cache)
+        copy = manager.commands.cookies(job, cache)
         assert db.read_bytes() == DB and sorted(os.listdir(db.parent)) == ["dlui.db"]
         assert copy.read_text().startswith("# Netscape") and not copy.is_symlink()
         assert not (cache / "cookies").is_symlink()
@@ -128,7 +128,7 @@ def test_a_profiles_cookies_copied_over_links_never_through_them(settings, regis
             copy.unlink()
             (cache / "cookies" / name).unlink(missing_ok=True)
             (cache / "cookies" / name).symlink_to(db)
-            copy = manager._cookies(job, cache)
+            copy = manager.commands.cookies(job, cache)
             assert db.read_bytes() == DB, name
             assert copy.read_text().startswith("# Netscape") and not copy.is_symlink()
 

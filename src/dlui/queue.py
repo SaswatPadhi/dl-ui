@@ -12,9 +12,7 @@ import math
 import os
 import re
 import secrets
-import shlex
 import shutil
-import signal
 import sqlite3
 import stat
 import time
@@ -26,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from dlui import browse, mega, peeks, previews, safefs, sandbox
-from dlui.agents import user_agent
+from dlui.commands import Commands, Logged, logged_command
 from dlui.config import Settings
 from dlui.downloaders import AUTO, Downloader, Item, JobState, Media, Outcome, Registry, RunContext
 from dlui.downloaders.base import (
@@ -41,7 +39,6 @@ from dlui.downloaders.matchers import same_key, site_label
 from dlui.downloaders.registry import Preference
 from dlui.errors import JobError, NoSourceNow, OverQuota, UserError
 from dlui.events import EventBus
-from dlui.ffmpeg import folder
 from dlui.options import masked, unmasked
 from dlui.previews import (
     NO_CLIPS,
@@ -55,7 +52,7 @@ from dlui.previews import (
     preview_id,
     starts,
 )
-from dlui.proxies import DIRECT, DIRECT_ID, MASK, ProxyProfile, cache_key, redact, scrubbed_env
+from dlui.proxies import DIRECT, DIRECT_ID, MASK, ProxyProfile, cache_key, redact
 from dlui.rates import MOST, format_rate, kept_rate
 from dlui.runner import run_process
 from dlui.sorting import GROUPS, SORTS, sort_jobs
@@ -115,7 +112,6 @@ _FELL_BACK: dict[str, Any] = {"state": "fell back"}
 # found within this many seconds of each other (or details_chunk of them): a site that has a
 # page fetched for each file doesn't get a lookup run, and a connection, for each.
 LOOKUP_GATHER = 5.0
-LINE_LIMIT = 1 << 24  # bytes in a line of a listing's output, at most
 # A server that doesn't answer a lookup (or says it's busy): a run stops once this many files
 # in a row go unanswered; those files go back in line, after the rest, to be asked about again
 # LOOKUP_PAUSE[0] later at the earliest, LOOKUP_TRIES times in all (then they're left without
@@ -156,7 +152,6 @@ HELD = ".dl-ui-held-"
 HOLD = 30 * 86400
 HOLD_INTERVAL = 3600.0
 SPACE_INTERVAL = 5.0  # seconds between checks of the free space shown
-SHOWN_LINES = 20  # of a lookup's output that goes to the log (a title's), at most
 ETA_PACE = 10.0  # seconds: a running download's ETA is of its speed over about this long
 SPEED_HOLD = 5.0  # seconds a download's speed and ETA are shown as they were, its tool saying none
 # A file a run has had for TRICKLE_TIME seconds at under TRICKLE_RATE bytes/s is too slow: skipped
@@ -274,20 +269,9 @@ class _Active:
     noted: float = 0.0  # when (monotonic): asked again every NOTE_AGAIN s while there's none
 
 
-# A side command's lines for the job's log, as _job_log keeps them: what it is, when it began,
-# its command, and what it said
-_Logged = tuple[str, str, list[str], list[str]]
-
-
 def _keys(files: set[tuple[str, ...]]) -> set[str]:
     """The keys of files known by several (yt-dlp's: an id, and a link), all of them."""
     return {key for keys in files for key in keys}
-
-
-def _command(argv: list[str]) -> str:
-    """A command as a job's log shows it: one line (a script's, a template's line breaks
-    written as \\n), its secrets hidden."""
-    return redact(shlex.join(arg.replace("\n", "\\n") for arg in argv))
 
 
 def _unescaped(field: str) -> str:
@@ -655,26 +639,6 @@ def _downloading(job: Job) -> str:
     return f"{what} · {int(done)}%" if done is not None else what
 
 
-async def _read(
-    proc: asyncio.subprocess.Process, lines: Callable[[str], Awaitable[None]]
-) -> tuple[bytes, bytes]:
-    """A process's output and errors, once it ends, each line of its output given to ``lines``
-    as it comes."""
-    assert proc.stdout and proc.stderr
-    errors = asyncio.create_task(proc.stderr.read())
-    try:
-        out = bytearray()
-        async for line in proc.stdout:
-            out += line
-            await lines(line.decode("utf-8", "replace").rstrip("\r\n"))
-        err = await errors
-        await proc.wait()
-        return bytes(out), err
-    except BaseException:
-        errors.cancel()
-        raise
-
-
 def _done_by(doing: dict[str, object], job_id: str, me: object) -> None:
     """Mark ``job_id``'s work in ``doing`` done, if it's ``me``'s: one stopped, ending after its
     replacement began, leaves the replacement's mark."""
@@ -694,6 +658,7 @@ class JobManager:
         self.store = store
         self.registry = registry
         self.bus = bus
+        self.commands = Commands(settings, store, registry, self.lookups_of)
         self.active: dict[str, _Active] = {}
         self.paused = False
         self.pause_reason: str | None = None
@@ -1185,12 +1150,12 @@ class JobManager:
             files = [item for item in await self.store.list_items(job.id) if not item.gone]
             if not files:
                 continue
-            tool, (_, ctx) = self.registry.get(job.tool), await self._context(job)
+            tool, (_, ctx) = self.registry.get(job.tool), await self.commands.context(job)
             try:
                 await tool.quota_probe(
                     files[0],
                     ctx,
-                    lambda argv, job=job, ctx=ctx: self._capture(
+                    lambda argv, job=job, ctx=ctx: self.commands.capture(
                         job.id, argv, ctx, "asking MEGA about its quota", quiet=True
                     ),
                 )
@@ -1431,7 +1396,7 @@ class JobManager:
         downloader = self.registry.find(job.tool)
         if listed and downloader:
             done = [item for item in await self.store.list_items(job_id) if item.done]
-            if names := await asyncio.to_thread(downloader.names, self._on_disk(job), done):
+            if names := await asyncio.to_thread(downloader.names, self.commands.on_disk(job), done):
                 await self.store.update_items(
                     job_id, {i.idx: {"name": names[i.key]} for i in done if i.key in names}
                 )
@@ -1456,7 +1421,7 @@ class JobManager:
         tool = self.registry.find(job.tool)
         if not (job.listing and job.listing["state"] == "ready" and tool and _finds_files(tool)):
             return None
-        root, ctx = self.settings.download_dir, self._on_disk(job)
+        root, ctx = self.settings.download_dir, self.commands.on_disk(job)
         done = await self.store.done_on_disk(job_id)  # (not those moved away)
         await self._located(job_id, tool, ctx, [item for item in done if not item.path])
         deleted = await self.store.deleted_items(job_id)
@@ -1546,7 +1511,7 @@ class JobManager:
         tool = self.registry.find(job.tool)
         if not tool:
             return {}
-        ctx = self._on_disk(job)
+        ctx = self.commands.on_disk(job)
         keys = [key for key in state.stats.get("downloading") or () if isinstance(key, str)]
         found: dict[str, int | None] = {}
         if not keys:
@@ -1651,7 +1616,8 @@ class JobManager:
         tool = self.registry.find(job.tool)
         if not (item and item.done and tool):
             raise JobError("This file isn't downloaded", 404)
-        if not (path := await asyncio.to_thread(_downloaded, tool, self._on_disk(job), item)):
+        ctx = self.commands.on_disk(job)
+        if not (path := await asyncio.to_thread(_downloaded, tool, ctx, item)):
             raise JobError("This file isn't there anymore", 404)
         return path
 
@@ -1666,7 +1632,7 @@ class JobManager:
             return None
         if item.key not in (active.state.stats.get("downloading") or ()):
             return None
-        tool, ctx = self.registry.get(active.job.tool), self._on_disk(active.job)
+        tool, ctx = self.registry.get(active.job.tool), self.commands.on_disk(active.job)
         found = await asyncio.to_thread(tool.partial, ctx, item, active.state)
         return (Path(found), item.name) if found and _in(found, ctx.download_dir) else None
 
@@ -1678,7 +1644,7 @@ class JobManager:
         tool = self.registry.find(job.tool)
         if not (tool and job.listing):
             return found
-        ctx = self._on_disk(job)
+        ctx = self.commands.on_disk(job)
         if job.listing["state"] == "ready" and _finds_files(tool):
             done = await self.store.done_on_disk(job.id)
             paths = await asyncio.to_thread(tool.paths, ctx, done) if done else {}
@@ -1701,12 +1667,12 @@ class JobManager:
             saved += [item.path for item in done if item.path]
             missing = [item for item in done if not item.path]
             if missing and tool and _finds_files(tool):
-                found = await self._located(job_id, tool, self._on_disk(job), missing)
+                found = await self._located(job_id, tool, self.commands.on_disk(job), missing)
                 saved += list(found.values())
         if not saved:
             return None
         if tool:
-            ctx = self._on_disk(job)
+            ctx = self.commands.on_disk(job)
             if (folder := await asyncio.to_thread(tool.folder, ctx, items, saved)) is not None:
                 return folder
         return common_folder(saved)
@@ -1720,7 +1686,7 @@ class JobManager:
             raise JobError("No picture of this file", 404)
         while True:
             gen = self._profile_gen.get(job.proxy_id, 0)
-            _, ctx = await self._context(job)
+            _, ctx = await self.commands.context(job)
             if self._profile_gen.get(job.proxy_id, 0) == gen:
                 break
             job = await self.get_job(job_id)
@@ -1888,7 +1854,7 @@ class JobManager:
         self._shown = job_id, idx
         while True:
             gen = self._profile_gen.get(job.proxy_id, 0)
-            _, ctx = await self._context(job)
+            _, ctx = await self.commands.context(job)
             if self._profile_gen.get(job.proxy_id, 0) == gen:
                 break
             job = await self.get_job(job_id)
@@ -2025,7 +1991,7 @@ class JobManager:
                 item,
                 job.options,
                 ctx,
-                lambda argv: self._capture(
+                lambda argv: self.commands.capture(
                     job.id, argv, ctx, "finding a preview", quiet=True, idle=idle
                 ),
             )
@@ -2521,7 +2487,7 @@ class JobManager:
                 if (job.tool, link) in links:
                     continue
                 left = await asyncio.to_thread(
-                    tool.leftovers, self._on_disk(job), undone, job.stats
+                    tool.leftovers, self.commands.on_disk(job), undone, job.stats
                 )
             except Exception:  # a tool that's gone, a disk that isn't there: nothing to tidy
                 log.debug("tidying up after job %s failed", job.id, exc_info=True)
@@ -2869,100 +2835,9 @@ class JobManager:
             await asyncio.wait_for(self._wakeup.wait(), timeout and max(timeout, 1))
         return None
 
-    async def _profile(
-        self, job: Job
-    ) -> tuple[ProxyProfile | None, Path, frozenset[tuple[str, int]] | sandbox.Direct]:
-        """The job's proxy profile (None: Direct), never another, at its proxy's address; the
-        tools' cache for it; and where its tools may connect (``sandbox.pinned``: Direct, its
-        link's host too, if it's a local one)."""
-        proxy = None
-        if job.proxy_id != DIRECT_ID and not (proxy := await self.store.get_proxy(job.proxy_id)):
-            raise JobError(f"Proxy profile {job.proxy_id!r} no longer exists")
-        cache = self.settings.config_dir / "cache" / "profiles" / cache_key(proxy)
-        cache.mkdir(parents=True, exist_ok=True)
-        proxy, reach = await sandbox.pinned(proxy, job.url)
-        return proxy, cache, reach
-
-    def _cookies(self, job: Job, cache: Path) -> Path | None:
-        """The job's cookies file, as its profile's own copy: the tools add the cookies a
-        site sets to it, which must not reach the site through another profile. A new
-        version of the file starts the copies over."""
-        if not job.cookies:
-            return None
-        source = self.settings.cookies_dir / job.cookies
-        if not source.is_file():
-            raise JobError(f"Cookies file {job.cookies!r} not found")
-        copy, seen = cache / "cookies" / job.cookies, cache / "cookies" / f"{job.cookies}.from"
-        version = f"{source.stat().st_mtime_ns} {source.stat().st_size}"
-        # The cache is the tools' to write: never through a link they could have made there
-        try:
-            copied = safefs.read(seen, cache, 100)
-        except OSError:  # (not the version it was copied from: as if there were none)
-            copied = None
-        if not (safefs.exists(copy, cache) and copied == version.encode()):
-            safefs.makedirs(copy.parent, cache, own=True)
-            safefs.write(copy, cache, source.read_bytes())
-            safefs.write(seen, cache, version)
-        return copy
-
     def _previews_dir(self, job_id: str) -> Path:
         """Where a job's files' pictures (``thumbs``) and clips (``previews``) are kept."""
         return self.settings.previews_dir / job_id
-
-    async def _context(self, job: Job) -> tuple[Downloader, RunContext]:
-        if job.tool not in self.registry:
-            raise JobError(f"Unknown tool {job.tool!r}")
-        proxy, cache, reach = await self._profile(job)
-        cookies = self._cookies(job, cache)
-        job_dir = self.settings.jobs_dir / job.id
-        job_dir.mkdir(parents=True, exist_ok=True)
-        ctx = RunContext(
-            url=job.url,
-            download_dir=self.settings.download_dir,
-            config_dir=self.settings.config_dir,
-            job_dir=job_dir,
-            proxy=proxy,
-            cookies=cookies,
-            user_agent=user_agent(job.agent),
-            cache_dir=cache,
-            ffmpeg=folder(),
-            files=list(job.files),
-            reach=reach,
-            tool=job.tool,
-            lookups=self.lookups_of(job.proxy_id),
-        )
-        return self.registry.get(job.tool), ctx
-
-    def _on_disk(self, job: Job) -> RunContext:
-        """A context to find a job's downloaded files with, on disk: nothing is fetched (no
-        proxy, which may be gone)."""
-        return RunContext(
-            url=job.url,
-            download_dir=self.settings.download_dir,
-            config_dir=self.settings.config_dir,
-            job_dir=self.settings.jobs_dir / job.id,
-            proxy=None,
-            files=list(job.files),
-        )
-
-    def _env(self, ctx: RunContext) -> dict[str, str]:
-        """The tools' environment: their proxy in every proxy variable, for whatever falls
-        back to them (none for Direct), dl-ui's FFmpeg first, and what the tool's own runs
-        get (``Downloader.environment``)."""
-        proxied = ctx.proxy and ctx.proxy.id != DIRECT_ID
-        env = scrubbed_env(dict(os.environ), ctx.proxy.url if proxied else None)
-        if ctx.ffmpeg:
-            env["PATH"] = f"{ctx.ffmpeg}{os.pathsep}{env.get('PATH', '')}"
-        (tmp := ctx.job_dir / "tmp").mkdir(exist_ok=True)
-        env["TMPDIR"] = str(tmp)  # its own: the only one its jail writes to
-        # Deno's (yt-dlp's, for YouTube) and XDG caches, the profile's: what one job leaves
-        # there never reaches a job of another profile
-        cache = ctx.cache_dir or ctx.job_dir
-        env["XDG_CACHE_HOME"] = str(cache)
-        env["DENO_DIR"] = str(cache / "deno")
-        if ctx.tool in self.registry:
-            env.update(self.registry.get(ctx.tool).environment(ctx))
-        return env
 
     async def _run(self, job: Job) -> None:
         active = self.active[job.id]
@@ -2977,7 +2852,7 @@ class JobManager:
         returncode, downloader, ctx = None, None, None
         try:
             try:
-                downloader, ctx = await self._context(job)
+                downloader, ctx = await self.commands.context(job)
                 if (outcome := await self._saved_before(job, active, downloader)) is None:
                     back = await self._held_back(job, downloader, active)
                     try:
@@ -3049,7 +2924,7 @@ class JobManager:
             else:
                 job.status, job.error = FAILED, outcome.error or "Failed"  # (its own: why)
             if returncode is None and job.error:  # (no run of its tool ended saying why: its
-                await asyncio.to_thread(self._log_ended, job.id, job.error)  # log does)
+                await asyncio.to_thread(self.commands.log_ended, job.id, job.error)  # log does)
             if downloader and downloader.quota and (until := job.stats.get(WAIT_UNTIL)):
                 await self.note_quota(job.proxy_id, until)  # (its profile's other MEGA jobs wait)
             job.finished_at = None if job.status in (QUEUED, PAUSED) else now()
@@ -3083,7 +2958,7 @@ class JobManager:
         active.state.set_title(os.path.basename(path))
         active.state.update(**downloader.saved_stats(path))
         note = f"{path}: saved from this link before, as it is now: nothing fetched"
-        await asyncio.to_thread(self._log_line, job.id, note)
+        await asyncio.to_thread(self.commands.log_line, job.id, note)
         return Outcome(ok=True)
 
     async def _note_saved(self, job: Job) -> None:
@@ -3113,8 +2988,8 @@ class JobManager:
             return outcome, returncode
         self._stop_naming(job.id)  # (the tool reports the title from now on)
         while True:
-            ctx.proxy, ctx.cache_dir, ctx.reach = await self._profile(job)  # as it is now
-            ctx.cookies = self._cookies(job, ctx.cache_dir)
+            ctx.proxy, ctx.cache_dir, ctx.reach = await self.commands.profile(job)  # as it is now
+            ctx.cookies = self.commands.cookies(job, ctx.cache_dir)
             ctx.selection = await self._batch(job, active, tried)
             if ctx.selection is None:  # (a selection is without them already)
                 ctx.skip = frozenset(_keys(active.slow_out | (active.slow - active.slow_tried)))
@@ -3550,15 +3425,15 @@ class JobManager:
         (``_fall_back``), and that tool is returned; ``Unsuited`` where it can't (another
         download has the link with it). Where the site didn't say, it's asked again as the job
         runs."""
-        _, ctx = await self._context(job)
-        held: list[_Logged] = []
+        _, ctx = await self.commands.context(job)
+        held: list[Logged] = []
         said = None
         try:
             found = await downloader.probe(
                 job.url,
                 job.options,
                 ctx,
-                lambda argv: self._capture(
+                lambda argv: self.commands.capture(
                     job.id, argv, ctx, "asking its site what it is", held=held
                 ),
             )
@@ -3574,7 +3449,7 @@ class JobManager:
             if found:
                 said = f"A file: {found.name}" if found.name else "A file"
         finally:
-            self._write_log(job.id, held, said)
+            self.commands.write_log(job.id, held, said)
         if found is None:
             return None
         job = await self.get_job(job.id)  # (as it is now)
@@ -3598,20 +3473,20 @@ class JobManager:
                     waits = job.status in (QUEUED, PAUSED) or job_id in self.active  # (files)
                     if not waits or job.title:
                         return
-                    _, ctx = await self._context(job)
-                    held: list[_Logged] = []  # (written with what it found)
+                    _, ctx = await self.commands.context(job)
+                    held: list[Logged] = []  # (written with what it found)
                     title = None
                     try:
                         title = await downloader.find_title(
                             job.url,
                             job.options,
                             ctx,
-                            lambda argv: self._capture(
+                            lambda argv: self.commands.capture(
                                 job_id, argv, ctx, "finding the title", shown=True, held=held
                             ),
                         )
                     finally:
-                        self._write_log(job_id, held, f"title: {title}" if title else None)
+                        self.commands.write_log(job_id, held, f"title: {title}" if title else None)
                     job = await self.get_job(job_id)
                 except Exception as exc:  # e.g. the site refused: the run will say why
                     if not isinstance(exc, UserError):
@@ -3944,7 +3819,7 @@ class JobManager:
         me = self._prefetching[job_id] = object()  # (from here, a run that starts stops it)
         try:
             job = await self.get_job(job_id)
-            _, ctx = await self._context(job)
+            _, ctx = await self.commands.context(job)
             files = await asyncio.to_thread(firsts, await self.store.list_items(job_id))
             # Clips (and video-frame thumbnails), if Settings prefetches them: not of a site that
             # counts what it sends against a quota (MEGA's) unless it says so too (its clips
@@ -4015,7 +3890,7 @@ class JobManager:
             job = await self.get_job(job_id)
             if job.status != COMPLETED:
                 return None
-            ctx = self._on_disk(job)
+            ctx = self.commands.on_disk(job)
             items = await asyncio.to_thread(downloader.downloaded_items, ctx)
             if not items:
                 return None
@@ -4054,11 +3929,11 @@ class JobManager:
         after a choice that leaves some out come unchosen, as new ones of a job listed again
         do. Those without sizes go to the ``feed``, to be looked up meanwhile."""
         began = time.monotonic()
-        held: list[_Logged] = []  # its commands' log, written once it's known what they found
+        held: list[Logged] = []  # its commands' log, written once it's known what they found
         said: str | None = None
         try:
             job = await self.get_job(job_id)
-            _, ctx = await self._context(job)
+            _, ctx = await self.commands.context(job)
             again = " again" if refresh else ""
             log.info(
                 "job %s: listing its files%s with %s: %s",
@@ -4104,7 +3979,7 @@ class JobManager:
                 await self._set_listing(job_id, listing)
 
             def run(argv: list[str], lines: Callable[[str], Awaitable[None]] | None = None):
-                return self._capture(job_id, argv, ctx, lines=lines, held=held)
+                return self.commands.capture(job_id, argv, ctx, lines=lines, held=held)
 
             items = await downloader.list_items(
                 job.url, job.options, ctx, run, None if refresh else found
@@ -4172,7 +4047,7 @@ class JobManager:
             # Listed again, it keeps its listing: a running job would get everything otherwise.
             return (None if refresh else {"state": "error", "error": str(exc)}), None
         finally:
-            self._write_log(job_id, held, said)
+            self.commands.write_log(job_id, held, said)
 
     async def _fall_back(
         self, job_id: str, downloader: Downloader, why: str, kind: str = ""
@@ -4274,7 +4149,7 @@ class JobManager:
             if not command:
                 return again
             argv, read = command
-            with self._job_log(job_id, what, argv) as logged:
+            with self.commands.job_log(job_id, what, argv) as logged:
 
                 async def on_line(line: str, stream: str) -> None:
                     nonlocal saved, sized, streak, job_title, single_name
@@ -4303,7 +4178,7 @@ class JobManager:
                 code = await run_process(
                     argv,
                     cwd=ctx.job_dir,
-                    env=self._env(ctx),
+                    env=self.commands.env(ctx),
                     on_line=on_line,
                     cancel=stop,
                     jail=sandbox.tools_jail(ctx, f"job {job_id}'s lookup"),
@@ -4325,7 +4200,7 @@ class JobManager:
         me = object()  # (this lookup, as _looking_up has it)
         try:
             job = await self.get_job(job_id)
-            _, ctx = await self._context(job)
+            _, ctx = await self.commands.context(job)
             items = (
                 []
                 if feed
@@ -4479,110 +4354,6 @@ class JobManager:
         self.publish(job)
         return job
 
-    @contextlib.contextmanager
-    def _job_log(
-        self,
-        job_id: str,
-        what: str,
-        argv: list[str],
-        began: str | None = None,
-        held: list[_Logged] | None = None,
-    ) -> Iterator[list[str]]:
-        """Lines of what a side command (listing, lookup) says, for the job's log: added as it
-        ends, all at once (others may run meanwhile, a download too), under what it is and when
-        it began (``began``, else now); last, its exit code and when it ended (the caller's to
-        add), or why it ended otherwise (dl-ui stopped it, say). ``held``: kept there instead,
-        for the caller to write once it knows what the command found (_write_log)."""
-        lines: list[str] = []
-        began = began or now()
-        try:
-            yield lines
-        except BaseException as exc:
-            why = "stopped by dl-ui" if isinstance(exc, asyncio.CancelledError) else str(exc)
-            lines.append(f"=== ended · {now()} · {redact(why or type(exc).__name__)}")
-            raise
-        finally:
-            if held is None:
-                self._write_log(job_id, [(what, began, argv, lines)])
-            else:
-                held.append((what, began, argv, lines))
-
-    def _log_ended(self, job_id: str, why: str) -> None:
-        """Why a job's try ended, where no run of its tool did (its tool isn't installed, say): in
-        its log, where its card points (it says why no more)."""
-        with (self.settings.logs_dir / f"{job_id}.log").open("a", encoding="utf-8") as log:
-            log.write(f"=== ended · {now()} · {redact(why)}\n")
-
-    def _log_line(self, job_id: str, line: str) -> None:
-        """A line of dl-ui's in a job's log, where no run of its tool is (as the tools' are)."""
-        with (self.settings.logs_dir / f"{job_id}.log").open("a", encoding="utf-8") as log:
-            log.write(f"[dl-ui] {redact(line)}\n")
-
-    def _write_log(self, job_id: str, logged: list[_Logged], said: str | None = None) -> None:
-        """Write side commands' lines to the job's log (_job_log), and what they found
-        (``said``, a line of dl-ui's: "615 files listed"), at the end of the last, before the
-        line that ends it."""
-        if said and logged:
-            lines = logged[-1][3]
-            end = len(lines) - 1 if lines and lines[-1].startswith("=== ") else len(lines)
-            lines.insert(end, f"[dl-ui] {said}")
-        with (self.settings.logs_dir / f"{job_id}.log").open("a", encoding="utf-8") as log:
-            for what, began, argv, lines in logged:
-                log.write(f"\n=== {what} · {began}\n$ {_command(argv)}\n")
-                log.writelines(f"{line}\n" for line in lines)
-
-    async def _capture(
-        self,
-        job_id: str,
-        argv: list[str],
-        ctx: RunContext,
-        what: str = "listing files",
-        quiet: bool = False,
-        lines: Callable[[str], Awaitable[None]] | None = None,
-        shown: bool = False,
-        held: list[_Logged] | None = None,
-        idle: bool = False,
-    ) -> str:
-        """Run a listing command; return its output (errors go to the job log), giving each
-        line of it to ``lines`` as it comes, if given. ``quiet``: it goes to the log only if it
-        fails (finding previews, often). ``shown``: its output goes to the log too (a title's
-        lookup: the whole title, as a card cuts it short), its first few lines. ``idle``: at the
-        lowest priorities there are (finding a video ahead of time)."""
-        began = now()
-        with contextlib.ExitStack() as stack:
-            logged = (
-                None if quiet else stack.enter_context(self._job_log(job_id, what, argv, held=held))
-            )
-            proc = await sandbox.spawn(
-                argv,
-                sandbox.tools_jail(ctx, f"job {job_id}, {what}", idle=idle),
-                cwd=ctx.job_dir,
-                env=self._env(ctx),
-                stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-                start_new_session=True,  # a group of its own, to stop with what it started
-                limit=LINE_LIMIT,
-            )
-            try:
-                out, err = await (_read(proc, lines) if lines else proc.communicate())
-            except BaseException:  # stopped (or ``lines`` failed)
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(proc.pid, signal.SIGKILL)
-                raise
-            errors = redact(err.decode("utf-8", "replace")).strip()
-            if logged is None and proc.returncode:
-                logged = stack.enter_context(self._job_log(job_id, what, argv, began, held))
-            if logged is not None:
-                if shown and (said := out.decode("utf-8", "replace").strip()):
-                    logged.append(redact("\n".join(said.splitlines()[:SHOWN_LINES])))
-                logged += [errors] if errors else []
-                logged.append(f"=== exit code {proc.returncode} · {now()}")
-        if proc.returncode and out.strip() in (b"", b"null"):  # yt-dlp's -J: null, when it fails
-            last = errors.splitlines()[-1] if errors else f"exit code {proc.returncode}"
-            raise UserError(f"Couldn't list the files: {last.removeprefix('ERROR: ')}")
-        return out.decode("utf-8", "replace")
-
     async def _execute(
         self, job: Job, active: _Active, downloader: Downloader, ctx: RunContext
     ) -> tuple[Outcome, int]:
@@ -4650,7 +4421,7 @@ class JobManager:
         log_path = self.settings.logs_dir / f"{job.id}.log"
         with log_path.open("a", encoding="utf-8", buffering=1) as log_file:
             via = ctx.proxy.name if ctx.proxy else "Direct"
-            command = _command(argv)
+            command = logged_command(argv)
             log_file.write(f"\n=== attempt {job.attempts} · {now()} · {downloader.name}")
             limit = f" · at most {format_rate(active.limit)}B/s" if active.limit else ""
             log_file.write(f" · via {via}{limit}\n")
@@ -4672,7 +4443,7 @@ class JobManager:
                 returncode = await run_process(
                     argv,
                     cwd=ctx.job_dir,
-                    env=self._env(ctx),
+                    env=self.commands.env(ctx),
                     on_line=on_line,
                     cancel=active.cancel,
                     jail=jail,

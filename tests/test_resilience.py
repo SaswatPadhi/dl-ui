@@ -221,7 +221,7 @@ def test_a_listing_stopped_midway_leaves_nothing_running(client, tmp_path):
 
     async def stop_midway() -> None:
         argv = [sys.executable, "-c", script, str(pid_file)]
-        task = asyncio.create_task(manager._capture("listed", argv, ctx))
+        task = asyncio.create_task(manager.commands.capture("listed", argv, ctx))
         for _ in range(200):  # until the tool has started its own
             if pid_file.exists() and pid_file.read_text():
                 break

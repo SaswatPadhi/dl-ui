@@ -1793,10 +1793,10 @@ def test_each_profile_has_its_own_deno_cache(client):
     manager = client.app.state.services.manager
     body = {"url": "https://a.b/f", "tool": "dummy", "paused": True}
     job = client.portal.call(manager.get_job, client.post("/api/jobs", json=body).json()[0]["id"])
-    _, ctx = client.portal.call(manager._context, job)
+    _, ctx = client.portal.call(manager.commands.context, job)
     profiles = client.app.state.services.settings.config_dir / "cache" / "profiles"
     assert ctx.cache_dir.parent == profiles
-    assert manager._env(ctx)["DENO_DIR"] == str(ctx.cache_dir / "deno")
+    assert manager.commands.env(ctx)["DENO_DIR"] == str(ctx.cache_dir / "deno")
 
 
 def test_sizes_are_looked_up_after_listing(client):
@@ -1917,7 +1917,7 @@ def test_a_running_jobs_counts_keep_what_its_listing_got_meanwhile(client, monke
     monkeypatch.setattr(manager.store, "item_counts", meanwhile)
     manager.active[job_id] = queue._Active(job, JobState())  # running: its live copy
     try:
-        _, ctx = client.portal.call(manager._context, job)
+        _, ctx = client.portal.call(manager.commands.context, job)
         client.portal.call(manager._mark, job, manager.registry.get("dummy"), ctx, set())
     finally:
         del manager.active[job_id]
