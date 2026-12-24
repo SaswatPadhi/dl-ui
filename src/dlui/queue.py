@@ -2311,18 +2311,24 @@ class JobManager:
             forget_failed(self.settings.jobs_dir / job_id)  # chosen again: tried from the first
             await self.store.mark_failed(job_id, {})
             await self._save(job)
-        elif _failed_files(job) and not (await self.store.item_counts(job_id))["failed"]:
-            # Failed for its files alone, none of which is chosen now: completed, with the rest
-            job = await self.get_job(job_id)
-            if _failed_files(job) and job_id not in self.active:  # (not running them meanwhile)
-                job.status, job.progress, job.retry_at = COMPLETED, 100.0, None
-                job.stats.pop(RETRY_FILES, None)
-                job.stats["files_failed"] = 0
-                await self._save(job)
+        elif _failed_files(job):
+            await self._failed_no_more(job_id)
         active = self.active.get(job_id)
         if active and (undone if active.batch is None else active.batch & undone) - selected:
             self._restart(active)  # the tool would get files no longer chosen
         return await self._counted(job_id)
+
+    async def _failed_no_more(self, job_id: str) -> None:
+        """A job failed for its files alone, none of which is chosen now: completed, with the
+        rest (unless it's running them meanwhile)."""
+        if (await self.store.item_counts(job_id))["failed"]:
+            return
+        job = await self.get_job(job_id)
+        if _failed_files(job) and job_id not in self.active:
+            job.status, job.progress, job.retry_at = COMPLETED, 100.0, None
+            job.stats.pop(RETRY_FILES, None)
+            job.stats["files_failed"] = 0
+            await self._save(job)
 
     async def unchoose(self, job_id: str, idxs: Collection[int]) -> list[int]:
         """Files of a job no longer chosen (a folder of it put in the trash), the job as it is
@@ -2342,6 +2348,7 @@ class JobManager:
                 stop_fetching(thumbs, thumbs / f"{thumb_id(item.thumb)}.webp", wholes=True)
         if (active := self.active.get(job_id)) and (active.batch is None or active.batch & dropped):
             self._restart(active)  # the tool would get files no longer chosen
+        await self._failed_no_more(job_id)
         await self._counted(job_id)
         return sorted(dropped)
 

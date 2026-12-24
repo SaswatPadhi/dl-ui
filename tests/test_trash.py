@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from dlui import safefs, trash
+from dlui import queue, safefs, trash
 from dlui.store import now
 from tests.conftest import wait_job, wait_listed
 from tests.support.dummy import Dummy
@@ -649,6 +649,25 @@ def test_a_jobs_files_in_a_folder_in_the_trash_come_back_in_parts(client, settin
     assert deleted(client, job["id"]) == {"A/b"}
     assert os.listdir(in_folders / "A") == ["a.bin"]
     assert os.listdir(settings.download_dir / ".trash" / entry["id"] / "A") == ["c.bin.part"]
+
+
+def test_a_failed_files_folder_in_the_trash_leaves_its_job_completed(
+    client, settings, in_folders, monkeypatch
+):
+    """A download failed for its files alone, the folder of the last of them put in the trash:
+    none of them chosen anymore, it's completed, with the rest."""
+    monkeypatch.setattr(queue, "RETRY_DELAYS", ())  # (tried again by hand alone)
+    job = add_paused(client, files="A/a,A/b,C/c", broken="A/b")
+    jobs = f"/api/jobs/{job['id']}"
+    wait_listed(client, job["id"])
+    for name in ("A/a.bin", "C/c.bin"):
+        (in_folders / name).parent.mkdir(parents=True, exist_ok=True)
+        (in_folders / name).write_text(name)
+    client.post(f"{jobs}/resume")
+    assert wait_job(client, job["id"])["status"] == "failed"
+    assert client.delete(f"{jobs}/folders/A").status_code == 200
+    done = client.get(jobs).json()
+    assert (done["status"], done["listing"]["failed"]) == ("completed", 0)
 
 
 def test_a_finished_jobs_folder_stays_finished(client, settings, in_folders):
