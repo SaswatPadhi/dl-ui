@@ -260,7 +260,7 @@ def test_over_the_transfer_quota_from_the_start(client, mega):
     assert 600 < wait <= 600 + mega_api.QUOTA_MARGIN + 5, waiting["retry_at"]
     client.post(f"/api/jobs/{job['id']}/cancel")
     manager = client.app.state.services.manager  # (its profile's: else the next waits for it)
-    client.portal.call(manager.clear_quota, "direct")
+    client.portal.call(manager.quotas.clear, "direct")
     other, node = mega.share_file("Other.bin", b"y" * 1000)
     mega.quota.add(node.handle)
     mega.time_left = None  # (its answer says nothing of how long)

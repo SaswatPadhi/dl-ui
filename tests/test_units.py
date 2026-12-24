@@ -84,7 +84,7 @@ from dlui.queue import _overall
 from dlui.rates import MOST, format_rate, kept_rate, parse_rate
 from dlui.sandbox import Secret
 from dlui.storage import anonymous_volume
-from dlui.store import Job, Store
+from dlui.store import FIRST, GRAB, Job, Store
 from dlui.tasks import PICTURES, SIZES
 from dlui.turns import AHEAD, Shared, Turns
 from tests.support.servers import video
@@ -4464,7 +4464,7 @@ async def test_proxy_moved_evicts_cached_sources_and_video_frame_quota_msg(tmp_p
         assert mgr.pictures._profile_gen["p1"] == 1
 
         # _video_frame raises OSError (not ValueError) when quota_until is an ISO timestamp
-        await mgr.note_quota("p1", "2099-01-01T00:00:00+00:00")
+        await mgr.quotas.note("p1", "2099-01-01T00:00:00+00:00")
         mega_tool = mgr.registry.get("megatools")
         ctx = RunContext(
             url="https://mega.nz/file/abc#key",
@@ -4566,13 +4566,13 @@ ASKED = {
     "remove": ({}, lambda m: m.remove("j1"), None, None),
     "start next": (DUE, lambda m: m.start_next("j1"), "running", None),
     "resume": (
-        {"stats": {queue.GRAB: [0]}},
+        {"stats": {GRAB: [0]}},
         lambda m: m.resume_job("j1"),
         "running",
         lambda run: run.first == {0} and run.grab is None,
     ),
     "download now": (
-        {"stats": {queue.FIRST: [0]}},
+        {"stats": {FIRST: [0]}},
         lambda m: m.download_now("j1", [1]),
         "running",
         lambda run: run.first == {0, 1},

@@ -19,6 +19,19 @@ from dlui.proxies import DIRECT_ID, RESERVED_IDS, ProxyProfile, slugify
 QUEUED, RUNNING, PAUSED = "queued", "running", "paused"
 COMPLETED, FAILED, CANCELLED = "completed", "failed", "cancelled"
 FINISHED = (COMPLETED, FAILED, CANCELLED)
+# In the stats of a job whose files failed (it ended well but for them: failed, till they're in):
+# they're tried again by themselves, as it runs next
+RETRY_FILES = "retry_files"
+# In a paused job's stats: its listed files asked for now (Download now), by index: it runs for
+# those alone, ahead of the jobs waiting, and is paused again once they're done (or failed)
+GRAB = "grab"
+# Such a job resumed as it waits for them: those first as it runs (still ahead of the jobs
+# waiting), then the others
+FIRST = "first"
+# A run's stat: until when its site said to wait (MEGA's transfer quota, used up): the job, or its
+# files that failed, are tried again then, not after the usual delays, and as often as it comes (the
+# run isn't a failed try)
+WAIT_UNTIL = "wait_until"
 _JSON_FIELDS = ("options", "stats", "files", "listing", "fallback")
 # Set by themselves too (set_listing, set_options, set_fallback): a copy of a job saves them only
 # if it changed them since it was read (see save_job)

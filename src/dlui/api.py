@@ -1386,7 +1386,7 @@ async def delete_proxy(proxy_id: str, svc: Svc) -> None:
     await svc.store.delete_proxy(proxy_id)
     await svc.manager.set_profile_max_active({proxy_id: None})
     await svc.manager.set_profile_lookups({proxy_id: None}, {proxy_id: None})
-    await svc.manager.clear_quota(proxy_id)
+    await svc.manager.quotas.clear(proxy_id)
     svc.manager.forget_cache(profile)
     await publish_proxies(svc)
 
@@ -1396,7 +1396,7 @@ async def check_mega_quota(proxy_id: str, svc: Svc) -> dict[str, Any]:
     """Ask MEGA again, through a profile, whether its transfer quota is used up there (its
     address changed, say): until when, if so; else none, and its MEGA downloads and clips that
     waited go on now."""
-    return {"until": await svc.manager.check_quota(proxy_id)}
+    return {"until": await svc.manager.quotas.check(proxy_id)}
 
 
 @router.post("/proxies/test")

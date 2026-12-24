@@ -236,7 +236,7 @@ class Pictures:
             f"file:{clip0}", path, None, root
         ):
             return True
-        if tool.quota and (until := self.manager.quota_until(job.proxy_id)):
+        if tool.quota and (until := self.manager.quotas.until(job.proxy_id)):
             raise OSError(f"{mega.OVER_QUOTA} (until {until})")
         await previews.rest()
         try:
@@ -254,7 +254,7 @@ class Pictures:
         except Unseekable:
             return False
         except OverQuota as exc:
-            await self.manager.note_quota(job.proxy_id, mega.quota_until(exc.wait))
+            await self.manager.quotas.note(job.proxy_id, mega.quota_until(exc.wait))
             raise OSError(str(exc)) from exc
         except OSError as exc:
             if isinstance(exc, Refused) and exc.stale:  # (its link may have expired: found again)
@@ -372,7 +372,7 @@ class Pictures:
                         return path if cutting else None
                     if previews.spared(tool.quota, done=False):  # (Settings: not MEGA's)
                         return None
-                    if tool.quota and (until := self.manager.quota_until(job.proxy_id)):
+                    if tool.quota and (until := self.manager.quotas.until(job.proxy_id)):
                         raise ClipLater(mega.OVER_QUOTA, until)  # (none asked of MEGA till then)
                     await previews.rest()  # (asking its site: a while after the last)
                     video = await self._source(job, tool, ctx, item, idle=not shown)
@@ -402,7 +402,7 @@ class Pictures:
                     return None
                 except OverQuota as exc:  # its profile's: its MEGA clips and downloads wait
                     until = mega.quota_until(exc.wait)
-                    await self.manager.note_quota(job.proxy_id, until)
+                    await self.manager.quotas.note(job.proxy_id, until)
                     raise ClipLater(str(exc), until) from exc
                 except ClipLater:
                     raise

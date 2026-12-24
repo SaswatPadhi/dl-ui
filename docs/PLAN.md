@@ -64,7 +64,7 @@ Each tool is a `Downloader` (`downloaders/`): its options (`OptionSpec`, from wh
 | yt-dlp | `<site>/<uploader>/<title> [<id>].<ext>` | Best video and audio up to the size chosen, merged by FFmpeg; chosen files as a cut-down playlist (`--load-info-json`); records each file it saved |
 | gallery-dl | its own layout | Files keyed by their paths without the extension; chosen files as a filter in a config file; records each file |
 | curl | `<host>/<name>` | One file a job, its name claimed as it starts (`name (1)` if taken); resumes where the server sends parts of files, else starts over and says so (⚠) |
-| megatools | `mega/<folder>/…` | Built in the image from its signed source, with dl-ui's patches (the job's browser, MEGA's quota); a driver chooses a folder's files; keys, pictures and clips through MEGA's API (`mega.py`) |
+| megatools | `mega/<folder>/…` | Built in the image from its signed source, with dl-ui's patches (the job's browser, MEGA's quota); a driver chooses a folder's files; keys, pictures and clips through MEGA's API (`mega.py`); its transfer quota, by profile (`quotas.py`) |
 | open-dir | `<host>/<path>` | A folder's files as its server lists them (or an S3 bucket's, or an FTP server's: `MLSD`, else `LIST` as `ls -l` writes it, two folders at once at most), with curl and a crawler of dl-ui's own (`opendir_run.py`); 20 deep, 100,000 files, 5,000 folders at most |
 
 - **The user's plugins** come from `/config/<tool>/plugins`, run in the tool's jail, never in dl-ui. A plugin that names the bug it works around (`# dl-ui: until <issue>`) isn't loaded once the installed tool has it fixed (`upstream.py`).

@@ -191,8 +191,8 @@ def test_a_profiles_mega_quota_is_kept_across_restarts(settings, registry):
     later = now(3600)
     with TestClient(create_app(settings, registry)) as c:
         manager = c.app.state.services.manager
-        c.portal.call(manager.note_quota, "direct", later)
-        c.portal.call(manager.note_quota, "gone-by", now(-60))
+        c.portal.call(manager.quotas.note, "direct", later)
+        c.portal.call(manager.quotas.note, "gone-by", now(-60))
         assert c.get("/api/state").json()["queue"]["mega_quota"] == {"direct": later}
     with TestClient(create_app(settings, registry)) as c:
         assert c.get("/api/state").json()["queue"]["mega_quota"] == {"direct": later}
