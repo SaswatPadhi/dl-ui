@@ -149,6 +149,7 @@ const letGo = () => {
   if (!dragging) return;
   dragging.handle.classList.remove("dragging");
   dragging = null;
+  unkey();
   save({ clip_places: places });
 };
 track.addEventListener("pointerup", letGo);
@@ -176,15 +177,21 @@ track.addEventListener("keydown", (ev) => {
   }, 600);
 });
 
-// Spread again: what the keys did just before, not saved after it (their save, still to come)
-$("#pv-spread").addEventListener("click", () => {
+/** What the keys did just before, not saved after what's done now (their save, still to come):
+ * spread again, it would undo that; a clip more or fewer, or one dragged, saves them too. */
+function unkey() {
   clearTimeout(keyed);
   keyed = null;
+}
+
+$("#pv-spread").addEventListener("click", () => {
+  unkey();
   save({ clip_count: places.length });
 });
 
 /** A clip more or fewer: drawn at once, saved (drawn again as the server has it). */
 function recount(next, last) {
+  unkey();
   places = next;
   touched = last;
   drawTrack();

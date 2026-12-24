@@ -163,7 +163,8 @@ def test_ftp_tls_is_an_ftp_links_alone(page):
 
 def test_clips_spread_again_just_after_keys_moved_one(page):
     """Settings' clips: one moved by keys (saved once they stop), then spread again at once (Reset):
-    as Reset has them, not moved back by the keys' save, still to come then."""
+    as Reset has them, not moved back by the keys' save, still to come then. One more at once
+    (+), or one dragged: saved once, with the keys' move."""
     page.click('[data-bs-target="#settings-modal"]')
     page.click("#pv-track .clip-handle")
     page.keyboard.press("ArrowRight")
@@ -173,3 +174,12 @@ def test_clips_spread_again_just_after_keys_moved_one(page):
     page.wait_for_timeout(900)  # (the keys' save: by now, if it came)
     places = "async () => (await (await fetch('api/state')).json()).queue.previews.clip_places"
     assert page.evaluate(places) == [0.1, 0.3, 0.5, 0.7, 0.9]
+    saves = []
+    page.on("request", lambda r: r.method == "PUT" and saves.append(r.post_data_json))
+    for then in ("#pv-more", "#pv-track .clip-handle"):  # (a tap: dragged, and let go)
+        saves.clear()
+        page.focus("#pv-track .clip-handle")
+        page.keyboard.press("ArrowRight")
+        page.click(then)
+        page.wait_for_timeout(900)
+        assert len(saves) == 1
