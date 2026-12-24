@@ -584,6 +584,34 @@ def test_a_jobs_folder_goes_to_the_trash_and_back(client, settings, in_folders):
     assert sorted(os.listdir(in_folders / "A")) == ["a.bin", "b.bin", "c.bin.part"]
 
 
+def test_a_jobs_folder_in_the_trash_chosen_again_goes_from_it(client, settings, in_folders):
+    """A job's folder in the trash, its files chosen again: each put back, its folders' sizes
+    as they are then; all of them, nothing's left of it (not an empty folder)."""
+    job = add_paused(client, files="A/a,A/sub/b,A/sub/c")
+    jobs = f"/api/jobs/{job['id']}"
+    wait_listed(client, job["id"])
+    for name in ("A/a.bin", "A/sub/b.bin", "A/sub/c.bin"):
+        (in_folders / name).parent.mkdir(parents=True, exist_ok=True)
+        (in_folders / name).write_text(name)
+    client.post(f"{jobs}/resume")
+    assert wait_job(client, job["id"])["status"] == "completed"
+    idx = {i["key"]: i["idx"] for i in client.get(f"{jobs}/items").json()}
+    entry = client.delete(f"{jobs}/folders/A").json()["entries"][0]
+    files = f"/api/trash/{entry['id']}/files"
+
+    def sub() -> tuple[int, int]:
+        (found,) = [e for e in client.get(files).json()["entries"] if e["name"] == "sub"]
+        return found["size"], found["files"]
+
+    assert sub() == (22, 2)
+    client.put(f"{jobs}/items", json={"selected": [idx["A/sub/b"]]})
+    assert sub() == (11, 1)
+    client.put(f"{jobs}/items", json={"selected": list(idx.values())})
+    assert entry["id"] not in [e["id"] for e in client.get("/api/trash").json()["entries"]]
+    assert not (settings.download_dir / ".trash" / entry["id"]).exists()
+    assert sorted(p.name for p in (in_folders / "A").rglob("*.bin")) == ["a.bin", "b.bin", "c.bin"]
+
+
 def test_a_jobs_files_in_a_folder_in_the_trash_come_back_in_parts(client, settings, in_folders):
     """A job's folder in the trash, a file of it put back: downloaded again, and chosen; another
     purged: deleted; the rest still in the trash."""

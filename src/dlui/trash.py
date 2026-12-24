@@ -317,7 +317,8 @@ def _put_one_back(base: Path, trash_id: str, deleted: str, path: str) -> bool:
     """A file at ``path`` (as the downloads named it) that went to the trash in ``deleted`` (its
     folder, or the file itself), moved back there, the folders on its way made again where
     they're gone; left in the trash if something is there now (a file downloaded again: it's
-    there all the same). Whether it's there now; False if it isn't in the trash anymore."""
+    there all the same). The folders it was in, in the trash, gone once that leaves them empty
+    (_prune). Whether it's there now; False if it isn't in the trash anymore."""
     parts, top = _parts(path), _parts(deleted)
     inside = parts[len(top) - 1 :]  # (in the entry's folder: its name on)
     held = (base / TRASH / trash_id).joinpath(*inside[:-1])
@@ -339,6 +340,8 @@ def _put_one_back(base: Path, trash_id: str, deleted: str, path: str) -> bool:
     if deleted == path:  # (the entry was this file alone)
         with contextlib.suppress(OSError), safefs.folder(base / TRASH, base) as at:
             os.rmdir(trash_id, dir_fd=at)
+    else:
+        _prune(base, trash_id, inside[0], inside[1:-1])
     return True
 
 
@@ -961,7 +964,7 @@ class Trash:
         trashed = await self.store.trashed(job_id)
         if not (wanted := {idx: trashed[idx] for idx in chosen if idx in trashed}):
             return set()
-        touched = set()
+        touched: dict[str, dict[str, Any]] = {}
         async with self._lock:
             back, gone = [], []
             for idx, (trash_id, path) in wanted.items():
@@ -975,16 +978,12 @@ class Trash:
                     there = False
                 (back if there else gone).append((job_id, idx))
                 if entry:
-                    touched.add((trash_id, PurePosixPath(entry["path"]).name))
+                    touched[trash_id] = entry
             await self.store.untrash_items(back, done=True)
             await self.store.untrash_items(gone, done=False)
             self._changed([job_id])
-            held = await asyncio.to_thread(_held, self.base) or {}
-            for trash_id, name in touched:
-                if trash_id not in held:  # (emptied: the file was all it held)
-                    await self.store.delete_trash(trash_id)
-                else:
-                    self._count(trash_id, name)
+            for trash_id, entry in touched.items():  # (emptied, the file all it held: gone)
+                await self._changed_entry(trash_id, entry)
         await self._publish()
         return {idx for _, idx in back}
 
