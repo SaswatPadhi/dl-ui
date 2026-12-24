@@ -4514,15 +4514,15 @@ async def test_a_job_whose_run_isnt_over_isnt_claimed_again(tmp_path):
 
 @pytest.mark.parametrize("meanwhile", ["claimed", "paused", "taken over"])
 async def test_a_link_taken_over_as_its_job_changes(tmp_path, monkeypatch, meanwhile):
-    """Another tool takes a waiting job's link over (_fall_back) as the job changes otherwise:
-    claimed (its run's copy is what's taken over: it runs again, with that), or paused (it stays
-    so): the copy of it read as it waited, older then, isn't what's saved. Taken over by another
-    tool meanwhile, it stays so."""
+    """Another tool takes a waiting job's link over (``Hunches.fall_back``) as the job changes
+    otherwise: claimed (its run's copy is what's taken over: it runs again, with that), or paused
+    (it stays so): the copy of it read as it waited, older then, isn't what's saved. Taken over by
+    another tool meanwhile, it stays so."""
     async with _manager(tmp_path) as mgr:
         url = "ftp://127.0.0.1/pub/sub"
         fallback = {"tool": "opendir", "options": {}}
         await mgr.store.add_job(Job("j1", url, "auto", "curl", fallback=fallback))
-        check, runs = mgr._check_unfinished, []
+        check, runs = mgr.check_unfinished, []
 
         async def dispatched() -> None:  # (as the dispatcher does: claimed, then started)
             if run := await mgr._claim():
@@ -4541,8 +4541,8 @@ async def test_a_link_taken_over_as_its_job_changes(tmp_path, monkeypatch, meanw
                 runs.append(asyncio.create_task(dispatched()))
                 await asyncio.sleep(0)  # (its claim under way)
 
-        monkeypatch.setattr(mgr, "_check_unfinished", changed)
-        other = await mgr.fall_back("j1", mgr.registry.get("curl"), "A folder", "folder")
+        monkeypatch.setattr(mgr, "check_unfinished", changed)
+        other = await mgr.hunches.fall_back("j1", mgr.registry.get("curl"), "A folder", "folder")
         saved = await mgr.store.get_job("j1")
         if meanwhile == "taken over":
             assert (other, saved.tool) == (None, "ytdlp")

@@ -37,6 +37,7 @@ from dlui.downloaders.matchers import same_key, site_label
 from dlui.downloaders.registry import Preference
 from dlui.errors import JobError, UserError
 from dlui.events import EventBus
+from dlui.hunches import Hunches
 from dlui.listings import Listings
 from dlui.options import masked, unmasked
 from dlui.partials import Partials
@@ -368,6 +369,7 @@ class JobManager:
         self.commands = Commands(settings, store, registry, self.lookup_turns.at_once)
         self.quotas = Quotas(self)
         self.order = Order(self)
+        self.hunches = Hunches(self)
         self.tasks = Tasks(self)
         self.pictures = Pictures(self)
         self.listings = Listings(self)
@@ -392,7 +394,7 @@ class JobManager:
         self._refresher: asyncio.Task | None = None  # lists jobs' files again, now and then
         # A job claimed, or another tool taking one over (fall_back): one at a time, so that a
         # job claimed as its link is taken over is taken over as its run has it (_claim)
-        self._claiming = asyncio.Lock()
+        self.claiming = asyncio.Lock()
         self._purger: asyncio.Task | None = None  # deletes partial files held long enough
         self._stopping = False
 
@@ -824,7 +826,7 @@ class JobManager:
             if j.id != but and (j.status not in FINISHED or _due(j))
         ]
 
-    async def _check_unfinished(self, job: Job) -> None:
+    async def check_unfinished(self, job: Job) -> None:
         others = await self._unfinished_jobs(but=job.id)
         key = await asyncio.to_thread(same_key, job.url)
         clash = await asyncio.to_thread(
@@ -841,7 +843,7 @@ class JobManager:
         what's done (or its effect, then, lost)."""
         while True:
             await self._settled(job_id)
-            async with self._claiming:
+            async with self.claiming:
                 if (active := self.active.get(job_id)) and active.finishing:
                     continue  # (it ended just now: as it's saved)
                 yield active
@@ -858,7 +860,7 @@ class JobManager:
                 return active.job
             job = await self.get_job(job_id)
             if job.status in FINISHED:
-                await self._check_unfinished(job)
+                await self.check_unfinished(job)
             job.status, job.progress, job.retry_at, job.finished_at = PAUSED, None, None, None
             job.stats.pop(GRAB, None)  # (files asked for now, not yet: no longer)
             job.stats.pop(FIRST, None)
@@ -1182,7 +1184,7 @@ class JobManager:
     async def set_refresh(self, job_id: str, hours: float) -> Job:
         """Have a job's files listed again every ``hours``, after everything else, for new
         ones; 0: never, as at first."""
-        async with self._claiming:  # (its run's copy too, if it's claimed: _as_it_is)
+        async with self.claiming:  # (its run's copy too, if it's claimed: _as_it_is)
             job = await self.get_job(job_id)
             if hours and self.one_file(job):
                 raise JobError("Its one file has nothing new to look for", 409)
@@ -1232,7 +1234,7 @@ class JobManager:
 
     async def set_hidden(self, job_id: str, hidden: bool) -> Job:
         """Hide a job from the queue (it goes on as it was), or show it there again."""
-        async with self._claiming:  # (its run's copy too, if it's claimed: _as_it_is)
+        async with self.claiming:  # (its run's copy too, if it's claimed: _as_it_is)
             job = await self.get_job(job_id)
             await self.store.set_hidden(job_id, hidden)
             job.hidden = hidden  # (if it's running, the live copy too)
@@ -1255,7 +1257,7 @@ class JobManager:
                 selected |= {i for i in undone if i >= seen}
             reopen = job.status in FINISHED and bool(undone & selected)
             if reopen:
-                await self._check_unfinished(job)
+                await self.check_unfinished(job)
             if active:  # (files chosen before where it stopped: from the start)
                 active.state.stats.pop("cursor", None)
             elif job.stats.pop("cursor", None):
@@ -1371,7 +1373,7 @@ class JobManager:
                 await self._save(job)
                 return await self.recount(job_id)
             if job.status == COMPLETED:  # it runs again (as a new choice re-opens it: select)
-                await self._check_unfinished(job)
+                await self.check_unfinished(job)
                 await self.store.select_items(job_id, now, add=True)
                 job.status, job.progress, job.error, job.attempts = QUEUED, None, None, 0
                 job.retry_at = job.finished_at = None
@@ -1462,7 +1464,7 @@ class JobManager:
                     options = unmasked(target.options, options, job.options)
                 chosen = target.validate(options)
             if job.status in FINISHED or other:
-                await self._check_unfinished(replace(job, tool=other or job.tool))
+                await self.check_unfinished(replace(job, tool=other or job.tool))
             # Nothing more for it through its old profile, or with its old tool; its pictures and
             # clips under way finish, unless they go through a profile it no longer has.
             self.listings.stop(job.id, clips=bool(proxy_id) and proxy_id != job.proxy_id)
@@ -1670,7 +1672,7 @@ class JobManager:
         another tool taking its link over meanwhile (fall_back) finds it running, as it is."""
         if not self._free():
             return None
-        async with self._claiming:
+        async with self.claiming:
             return await self.store.claim_next(
                 self._full(), self.quotas.waiting(), tuple(self.active)
             )
@@ -1698,7 +1700,7 @@ class JobManager:
     async def _run(self, job: Job) -> None:
         active = self.active[job.id]
         self.listings.stop_ahead(job.id)  # pictures and clips ahead of time: not while it downloads
-        if self.titles.probes(job):  # (its run asks its link's site itself: _download)
+        if self.hunches.probes(job):  # (its run asks its link's site itself: _download)
             self.titles.stop(job.id)
         if job.listing and job.listing["state"] == "ready" and not job.listing.get("looked_up"):
             self.listings.start(job)  # its sizes, before paused jobs' (unless they're being found)
@@ -1840,7 +1842,7 @@ class JobManager:
         first, or files chosen while it ran."""
         tried: set[int] = set()  # files of runs that ended by themselves
         returncode = None
-        if self.titles.probes(job) and (outcome := await self._ask_first(job, active, downloader)):
+        if self.hunches.probes(job) and (outcome := await self._ask_first(job, active, downloader)):
             return outcome, returncode
         if outcome := await self._listed_first(job, active, downloader):
             return outcome, returncode
@@ -1891,7 +1893,7 @@ class JobManager:
         self._show(job, active)
         try:
             while True:
-                asking = asyncio.create_task(self.titles.ask_site(job, downloader))
+                asking = asyncio.create_task(self.hunches.ask_site(job, downloader))
                 stop = asyncio.create_task(active.cancel.wait())
                 try:
                     await asyncio.wait((asking, stop), return_when=asyncio.FIRST_COMPLETED)
@@ -2272,65 +2274,6 @@ class JobManager:
         jobs = [job["id"] for group in groups for job in group["jobs"]]
         for job_id in sorted(jobs, key=lambda job_id: job_id in self.active):
             await self.stop_tasks(job_id)
-
-    async def fall_back(
-        self, job_id: str, downloader: Downloader, why: str, kind: str = ""
-    ) -> Downloader | None:
-        """A job whose tool Auto picked on a hunch (``Downloader.on_a_hunch``), its link not that
-        tool's kind after all (an open directory's: a web page, not a listing; curl's: a web
-        page, not a file): the tool Auto would pick next takes it over (``Job.fallback``), or the
-        one it has for what the link is (``kind``: "folder", open-dir's), with the options it was
-        given for that, its listing and title starting over (``go_on``); where that one has it on
-        a hunch too, the next one is left to take it after that. None where there's none (a tool
-        picked by hand), or another download has the link with that tool."""
-        try:
-            job = await self.get_job(job_id)
-        except JobError:  # (removed meanwhile)
-            return None
-        fallback = job.fallback or {}
-        target = fallback.get(kind) if kind and isinstance(fallback.get(kind), dict) else fallback
-        if job.tool != downloader.id or target.get("tool") not in self.registry:
-            return None
-        other = self.registry.get(target["tool"])
-        try:
-            await self._check_unfinished(replace(job, tool=other.id))
-        except JobError:
-            return None
-        try:
-            options = other.validate(target.get("options"))
-        except UserError:  # (a tool's options changed meanwhile: as by default)
-            options = other.validate(None)
-        rest = None  # (open-dir's, for a page that isn't a listing: yt-dlp's, as Auto picked it)
-        if target is not fallback and other.on_a_hunch(job.url):
-            rest = {"tool": fallback.get("tool"), "options": fallback.get("options")}
-        title = other.initial_title(job.url, options)
-        # As its run has it, if it runs (claimed meanwhile, say: its copy as it waited is older
-        # now); else as it waits, unless another tool took it over meanwhile.
-        async with self._claiming:
-            if active := self.active.get(job_id):
-                job = active.job
-            was = None if active else downloader.id
-            if job.tool != downloader.id or not await self.store.take_over(
-                job, other.id, options, rest, title, was
-            ):
-                return None
-            if active:
-                active.state.title = job.title
-            await self.store.save_items(job_id, [])
-        log.info("job %s: %s: %s takes it over", job_id, why, other.name)
-        with contextlib.suppress(JobError):  # (as it is now: paused meanwhile, say)
-            self.publish(await self.get_job(job_id))
-        return other
-
-    def go_on(self, job: Job) -> None:
-        """A job another tool took over (``fall_back``) goes on with it: its title found, and
-        listed, if it waits (in line or paused; listed too if its file picker waits for its
-        files). A running one runs again (``_listed_first``)."""
-        if job.status in (QUEUED, PAUSED):
-            self.titles.start(job)
-        if job.status in (QUEUED, PAUSED) or self.listings.awaited(job.id):
-            self.listings.start(job)
-        self.wake()
 
     async def _execute(
         self, job: Job, active: _Active, downloader: Downloader, ctx: RunContext

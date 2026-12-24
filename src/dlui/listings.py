@@ -364,7 +364,7 @@ class Listings:
                     if self.under_way.get(job_id) is me:
                         del self.under_way[job_id]  # (its listing's its own: go_on)
                     with contextlib.suppress(JobError):
-                        self.manager.go_on(await self.manager.get_job(job_id))
+                        self.manager.hunches.go_on(await self.manager.get_job(job_id))
                     return
                 if not listing or listing["state"] != "ready":
                     return
@@ -571,7 +571,9 @@ class Listings:
             raise
         except Exception as exc:
             fell = isinstance(exc, Unsuited) and not refresh
-            if fell and (other := await self.manager.fall_back(job_id, downloader, str(exc))):
+            if fell and (
+                other := await self.manager.hunches.fall_back(job_id, downloader, str(exc))
+            ):
                 said = f"{exc}: {other.name} takes it over"
                 return _FELL_BACK, None
             if isinstance(exc, UserError):
