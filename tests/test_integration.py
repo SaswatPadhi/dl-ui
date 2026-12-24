@@ -464,6 +464,31 @@ def test_auto_keeps_a_file_no_site_claims_with_curl(client, settings, file_serve
     assert client.get(f"/api/jobs/{job['id']}/log").text.count("=== asking its site") == 1
 
 
+def test_a_runs_question_to_its_site_goes_as_the_run_goes(client, file_server):
+    """A run's question to its link's site (curl's, on a hunch) goes as the run does: asked again
+    as it's to go on another way (its options changed, say: its profile to another proxy), and
+    stopped with it (paused), rather than once its site answers."""
+    client.post("/api/queue/pause")
+    job = auto(client, file_server.url("/cd/download?hold=1"))
+    url = f"/api/jobs/{job['id']}"
+
+    def asked(n: int) -> None:  # (as it waits; as it runs; again)
+        for _ in range(200):
+            if sum(c == "HEAD" for c, path, _ in file_server.requests if "hold" in path) >= n:
+                return
+            time.sleep(0.05)
+        raise AssertionError(file_server.requests)
+
+    asked(1)
+    client.post("/api/queue/resume")
+    asked(2)
+    options = {**job["options"], "referer": "https://example.com/"}
+    assert client.patch(url, json={"options": options}).status_code == 200
+    asked(3)
+    client.post(f"{url}/pause")
+    assert wait_job(client, job["id"], until=("paused",), timeout=5)["status"] == "paused"
+
+
 def test_auto_gives_a_web_page_no_site_claims_to_yt_dlp(client, settings, file_server):
     """Its server says it's a web page: yt-dlp takes it over at once, with the options given for
     it, and downloads the video the page has; that isn't one of its tries."""

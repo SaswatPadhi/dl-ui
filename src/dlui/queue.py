@@ -3168,19 +3168,8 @@ class JobManager:
         first, or files chosen while it ran."""
         tried: set[int] = set()  # files of runs that ended by themselves
         returncode = None
-        if self._probes(job):  # Auto's pick on a hunch, its link's site not asked yet: now
-            active.state.update(stage="asking its site what it is")
-            self._show(job, active)
-            try:
-                if await self._ask_site(job, downloader):  # another tool took it over: with that
-                    return Outcome(ok=False, again=True), returncode
-            except Unsuited as exc:  # (and none can take it over)
-                return Outcome(ok=False, error=str(exc), permanent=True), returncode
-            except Exception:  # (unasked, it's downloaded as it is)
-                log.warning("asking the site of job %s's link failed", job.id, exc_info=True)
-            finally:
-                active.state.update(stage=None)
-                self._show(job, active)
+        if self._probes(job) and (outcome := await self._ask_first(job, active, downloader)):
+            return outcome, returncode
         if outcome := await self._listed_first(job, active, downloader):
             return outcome, returncode
         self._stop_naming(job.id)  # (the tool reports the title from now on)
@@ -3219,6 +3208,40 @@ class JobManager:
                 active.slow_tried |= active.slow  # the rest are in: those too slow, once more
             else:
                 return self._slow_outcome(active, downloader, ctx, outcome), returncode
+
+    async def _ask_first(self, job: Job, active: _Active, downloader: Downloader) -> Outcome | None:
+        """A run's link, Auto's pick on a hunch, its site not asked yet what it is: asked now
+        (``_ask_site``). None once it has been (or it didn't say: downloaded as it is); else how
+        the run ends: another tool took it over (it runs again, with that), none can, or it was
+        stopped meanwhile (paused, say), its question with it. Its run to go on another way (its
+        profile goes to another proxy, say), it's asked again, so."""
+        active.state.update(stage="asking its site what it is")
+        self._show(job, active)
+        try:
+            while True:
+                asking = asyncio.create_task(self._ask_site(job, downloader))
+                stop = asyncio.create_task(active.cancel.wait())
+                try:
+                    await asyncio.wait((asking, stop), return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    for task in (asking, stop):
+                        task.cancel()  # (the question's curl with it)
+                    await asyncio.gather(asking, stop, return_exceptions=True)
+                if not asking.cancelled():
+                    break
+                if self._stops(active):
+                    return Outcome(ok=False)  # (before its tool ran: how it ends is _run's to say)
+        finally:
+            active.state.update(stage=None)
+            self._show(job, active)
+        try:
+            other = asking.result()
+        except Unsuited as exc:  # (and none can take it over)
+            return Outcome(ok=False, error=str(exc), permanent=True)
+        except Exception:  # (unasked, it's downloaded as it is)
+            log.warning("asking the site of job %s's link failed", job.id, exc_info=True)
+            return None
+        return Outcome(ok=False, again=True) if other else None
 
     async def _listed_first(
         self, job: Job, active: _Active, downloader: Downloader
