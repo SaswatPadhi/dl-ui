@@ -691,7 +691,8 @@ class Store:
 
     async def trash_items(self, trash_id: str, items: list[tuple[str, int, str]]) -> None:
         """Jobs' downloaded files put in the trash, ``(job_id, idx, path)``: no longer
-        downloaded, nor chosen (no job downloads them again), each where it was."""
+        downloaded, nor chosen (no job downloads them again), each where it was. Those of a
+        job removed meanwhile: none."""
         async with self.db.transaction():
             await self.db.executemany(
                 "UPDATE items SET done = 0, selected = 0, moved = 0, new = 0, deleted = 0"
@@ -700,8 +701,12 @@ class Store:
             )
             await self.db.executemany(
                 "INSERT OR REPLACE INTO trashed_items (job_id, idx, trash_id, path)"
-                " VALUES (?, ?, ?, ?)",
-                [(job_id, idx, trash_id, path) for job_id, idx, path in items],
+                " SELECT :job, :idx, :trash, :path WHERE EXISTS"
+                " (SELECT 1 FROM items WHERE job_id = :job AND idx = :idx)",
+                [
+                    {"job": job_id, "idx": idx, "trash": trash_id, "path": path}
+                    for job_id, idx, path in items
+                ],
             )
 
     async def trashed(self, job_id: str) -> dict[int, tuple[str, str]]:

@@ -503,6 +503,27 @@ def test_a_file_two_jobs_downloaded_goes_from_both(client, settings, on_disk):
     )
 
 
+def test_a_file_whose_job_is_removed_as_it_goes_goes(client, settings, on_disk, monkeypatch):
+    """A file two jobs downloaded, one removed as it goes to the trash: it goes all the same,
+    in the trash for the other."""
+    first, _ = downloaded(client, on_disk, "a,b")
+    other = add_paused(client, "https://a.b/h", files="a")
+    wait_listed(client, other["id"])
+    client.post(f"/api/jobs/{other['id']}/resume")
+    assert wait_job(client, other["id"])["status"] == "completed"
+    services = client.app.state.services
+    taken = services.trash._taken
+
+    async def removed_meanwhile(path: str) -> list:
+        found = await taken(path)
+        await services.store.delete_job(first["id"])
+        return found
+
+    monkeypatch.setattr(services.trash, "_taken", removed_meanwhile)
+    assert client.delete("/api/files/site/g/a.jpg").status_code == 200
+    assert states(client, other["id"])["a"] == (False, False, True)
+
+
 def test_an_unfinished_jobs_files_go_from_its_file_picker(client, settings, on_disk):
     job, idx = downloaded(client, on_disk, "a,b")
     jobs = f"/api/jobs/{job['id']}"
