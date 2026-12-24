@@ -4104,9 +4104,12 @@ def test_each_profile_has_its_own_lookups(client, monkeypatch):
     # null: as by default; a profile deleted, its own forgotten
     body = {"profile_lookups": {"direct": None}, "profile_lookup_videos": {"a": 50}}
     client.put("/api/settings", json=body)
-    assert (manager.profile_lookups, manager.profile_lookup_videos) == ({}, {"direct": 2, "a": 50})
+    assert (manager.lookup_turns.lookups, manager.lookup_turns.videos) == (
+        {},
+        {"direct": 2, "a": 50},
+    )
     assert client.delete("/api/proxies/a").status_code == 204
-    assert manager.profile_lookup_videos == {"direct": 2}
+    assert manager.lookup_turns.videos == {"direct": 2}
 
 
 def wait_until(condition, timeout: float = 10) -> None:

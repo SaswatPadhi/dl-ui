@@ -594,7 +594,7 @@ class Listings:
         """Find the sizes (and such) that the listing lacked (of ``only`` these files, if given;
         of those the ``feed`` gives, as they're found, if given), new files' first, a part of the
         files at a time (``details_chunk``), each part waiting its turn (``rank``), so that other
-        jobs' parts go between them, its profile's turns (``lookups_of``); ``details_at_once``
+        jobs' parts go between them, its profile's turns (``lookup_turns``); ``details_at_once``
         parts at once (else as many as there are turns), if there are turns to spare. Save them
         as they come."""
         found: dict[int, dict[str, Any]] = {}
@@ -690,7 +690,9 @@ class Listings:
             self.manager.publish(await self.manager.get_job(job_id))
             # (yt-dlp's: as many videos as its profile has)
             chunk = (
-                self.manager.lookup_videos_of(job.proxy_id) if downloader.lookup_videos else None
+                self.manager.lookup_turns.videos_of(job.proxy_id)
+                if downloader.lookup_videos
+                else None
             )
             size = max(1, chunk or downloader.details_chunk)
             # Each part: which of the files it has ("11-20"), them, how often they were asked
@@ -785,7 +787,9 @@ class Listings:
                     log.info("job %s: looking up the sizes of its files as they're found", job_id)
                 else:
                     log.info("job %s: looking up the sizes of %d files", job_id, len(items))
-                at_once = downloader.details_at_once or self.manager.lookups_of(job.proxy_id)
+                at_once = downloader.details_at_once or self.manager.lookup_turns.at_once(
+                    job.proxy_id
+                )
                 workers = [
                     asyncio.create_task(turns())
                     for _ in range(at_once if feed else min(len(parts), at_once))

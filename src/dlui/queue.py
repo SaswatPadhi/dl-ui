@@ -80,10 +80,6 @@ SAVE_INTERVAL = 5.0  # seconds between progress writes to SQLite
 # these delays, so a job runs at most len(RETRY_DELAYS) + 1 times by itself.
 RETRY_DELAYS = (60, 300, 1800)
 SETTLING = 10  # seconds what's asked of a job waits for its run's end to be saved (_settled)
-# Through each proxy profile, unless Settings says otherwise: lookups that run at the same time
-# (every download's sizes, as they take turns, and its pictures and clips ahead of time: Shared),
-# and the videos a yt-dlp lookup extracts in a run
-LOOKUPS, LOOKUP_VIDEOS = 4, 10
 MAX_ACTIVE = 2  # downloads at once, unless set otherwise
 STORAGE_CHECK_INTERVAL = 30.0  # seconds between checks of a queue paused for storage
 # What a run finds out that the next ones need: whether the server sends parts of the file (a
@@ -368,10 +364,10 @@ class JobManager:
         self.store = store
         self.registry = registry
         self.bus = bus
-        self.commands = Commands(settings, store, registry, self.lookups_of)
+        self.lookup_turns = ProfileTurns(store)
+        self.commands = Commands(settings, store, registry, self.lookup_turns.at_once)
         self.quotas = Quotas(self)
         self.order = Order(self)
-        self.lookup_turns = ProfileTurns(self.lookups_of)
         self.tasks = Tasks(self)
         self.pictures = Pictures(self)
         self.listings = Listings(self)
@@ -386,8 +382,6 @@ class JobManager:
         self.anonymous_volumes: list[str] = []  # where Docker made them: /downloads, say
         self.max_active = MAX_ACTIVE  # downloads at once
         self.profile_max_active: dict[str, int] = {}  # and per proxy profile, where set
-        self.profile_lookups: dict[str, int] = {}  # lookups at once per profile, where set
-        self.profile_lookup_videos: dict[str, int] = {}  # a yt-dlp lookup's videos, where set
         self.speed_limit: int | None = None  # bytes/s for downloads without a limit of their own
         self._wakeup = asyncio.Event()
         self._resumed = asyncio.Event()
@@ -425,10 +419,7 @@ class JobManager:
         self.profile_max_active = json.loads(
             await self.store.get_setting("profile_max_active") or "{}"
         )
-        self.profile_lookups = json.loads(await self.store.get_setting("profile_lookups") or "{}")
-        self.profile_lookup_videos = json.loads(
-            await self.store.get_setting("profile_lookup_videos") or "{}"
-        )
+        await self.lookup_turns.start()
         self.speed_limit = kept_rate(await self.store.get_setting("speed_limit"))
         await self.quotas.start()
         if saved := await self.store.get_setting("previews"):  # (else as it is: by default)
@@ -620,35 +611,6 @@ class JobManager:
         self.profile_max_active = {key: count for key, count in merged.items() if count}
         await self.store.set_setting("profile_max_active", json.dumps(self.profile_max_active))
         self.wake()
-
-    def lookups_of(self, profile_id: str) -> int:
-        """How many lookups run at once through a profile: of sizes, and pictures and clips
-        fetched ahead of time (Shared)."""
-        return self.profile_lookups.get(profile_id, LOOKUPS)
-
-    def lookup_videos_of(self, profile_id: str) -> int:
-        """How many videos a yt-dlp lookup through a profile extracts in a run."""
-        return self.profile_lookup_videos.get(profile_id, LOOKUP_VIDEOS)
-
-    async def set_profile_lookups(
-        self, lookups: dict[str, int | None], videos: dict[str, int | None]
-    ) -> None:
-        """Set how many lookups run at once through proxy profiles (of sizes, and pictures and
-        clips ahead of time), and how many videos a yt-dlp lookup through them extracts in a
-        run; None: as by default. Those waiting go now, if that's more (those under way end as
-        they would); a lookup's parts not split yet are as many videos."""
-        for name, kept, given in (
-            ("profile_lookups", self.profile_lookups, lookups),
-            ("profile_lookup_videos", self.profile_lookup_videos, videos),
-        ):
-            if not given:
-                continue
-            merged = {**kept, **given}
-            kept.clear()
-            kept.update({key: count for key, count in merged.items() if count})
-            await self.store.set_setting(name, json.dumps(kept))
-        for profile_id in lookups:
-            self.lookup_turns.resize(profile_id)
 
     def limit_of(self, job: Job) -> int | None:
         """The speed limit a job's tool keeps: the job's own, else the overall one."""

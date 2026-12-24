@@ -6,7 +6,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import itertools
+import json
 from collections.abc import AsyncIterator, Callable, Iterator
+
+from dlui.store import Store
 
 AHEAD = -1  # pictures' and clips' ahead of time place among lookups waiting: first (Shared)
 
@@ -126,24 +129,59 @@ class Shared(Turns):
                 waiting[2].set_result(None)
 
 
+# Through each proxy profile, unless Settings says otherwise: lookups that run at the same time
+# (every download's sizes, as they take turns, and its pictures and clips ahead of time: Shared),
+# and the videos a yt-dlp lookup extracts in a run
+LOOKUPS, LOOKUP_VIDEOS = 4, 10
+
+
 class ProfileTurns:
     """Each proxy profile's turns for lookups of sizes, and pictures and clips ahead of time: as
-    many at once as it has (``limit``, by its id)."""
+    many at once as it has (``at_once``), and as many videos in a yt-dlp lookup (``videos_of``)."""
 
-    def __init__(self, limit: Callable[[str], int]) -> None:
-        self._limit = limit
+    def __init__(self, store: Store) -> None:
+        self.store = store
+        self.lookups: dict[str, int] = {}  # at once, by profile, where set
+        self.videos: dict[str, int] = {}  # in a yt-dlp lookup, by profile, where set
         self._turns: dict[str, Shared] = {}
         self._finding: dict[str, int] = {}  # by profile: files or sizes being found
 
+    async def start(self) -> None:
+        self.lookups = json.loads(await self.store.get_setting("profile_lookups") or "{}")
+        self.videos = json.loads(await self.store.get_setting("profile_lookup_videos") or "{}")
+
+    def at_once(self, profile: str) -> int:
+        """How many lookups run at once through a profile: of sizes, and pictures and clips
+        fetched ahead of time (Shared)."""
+        return self.lookups.get(profile, LOOKUPS)
+
+    def videos_of(self, profile: str) -> int:
+        """How many videos a yt-dlp lookup through a profile extracts in a run."""
+        return self.videos.get(profile, LOOKUP_VIDEOS)
+
+    async def set(self, lookups: dict[str, int | None], videos: dict[str, int | None]) -> None:
+        """Set how many lookups run at once through proxy profiles (of sizes, and pictures and
+        clips ahead of time), and how many videos a yt-dlp lookup through them extracts in a
+        run; None: as by default. Those waiting go now, if that's more (those under way end as
+        they would); a lookup's parts not split yet are as many videos."""
+        for name, kept, given in (
+            ("profile_lookups", self.lookups, lookups),
+            ("profile_lookup_videos", self.videos, videos),
+        ):
+            if not given:
+                continue
+            merged = {**kept, **given}
+            kept.clear()
+            kept.update({key: count for key, count in merged.items() if count})
+            await self.store.set_setting(name, json.dumps(kept))
+        for profile in lookups:
+            if turns := self._turns.get(profile):
+                turns.resize(self.at_once(profile))
+
     def of(self, profile: str) -> Shared:
         if not (turns := self._turns.get(profile)):
-            turns = self._turns[profile] = Shared(self._limit(profile))
+            turns = self._turns[profile] = Shared(self.at_once(profile))
         return turns
-
-    def resize(self, profile: str) -> None:
-        """A profile has more or fewer now."""
-        if turns := self._turns.get(profile):
-            turns.resize(self._limit(profile))
 
     @contextlib.contextmanager
     def finding(self, profile: str) -> Iterator[None]:

@@ -404,8 +404,8 @@ def limits(svc: Services, profile_id: str) -> dict[str, Any]:
     manager = svc.manager
     return {
         "max_active": manager.profile_max_active.get(profile_id),
-        "lookups": manager.lookups_of(profile_id),
-        "lookup_videos": manager.lookup_videos_of(profile_id),
+        "lookups": manager.lookup_turns.at_once(profile_id),
+        "lookup_videos": manager.lookup_turns.videos_of(profile_id),
     }
 
 
@@ -1385,7 +1385,7 @@ async def delete_proxy(proxy_id: str, svc: Svc) -> None:
         raise HTTPException(409, f"{jobs} this profile: cancel or remove {them} first")
     await svc.store.delete_proxy(proxy_id)
     await svc.manager.set_profile_max_active({proxy_id: None})
-    await svc.manager.set_profile_lookups({proxy_id: None}, {proxy_id: None})
+    await svc.manager.lookup_turns.set({proxy_id: None}, {proxy_id: None})
     await svc.manager.quotas.clear(proxy_id)
     svc.manager.forget_cache(profile)
     await publish_proxies(svc)
@@ -1440,7 +1440,7 @@ async def update_settings(body: SettingsIn, svc: Svc) -> dict[str, Any]:
     if lookups or videos:
         for proxy_id in {*lookups, *videos}:
             await resolve_proxy_id(svc, proxy_id)
-        await manager.set_profile_lookups(lookups, videos)
+        await manager.lookup_turns.set(lookups, videos)
     if body.default_proxy is not None or body.profile_max_active or lookups or videos:
         await publish_proxies(svc)
     if body.auto is not None:
@@ -1450,8 +1450,8 @@ async def update_settings(body: SettingsIn, svc: Svc) -> dict[str, Any]:
         "speed_limit": manager.speed_limit,
         "max_active": manager.max_active,
         "profile_max_active": manager.profile_max_active,
-        "profile_lookups": manager.profile_lookups,  # (where set)
-        "profile_lookup_videos": manager.profile_lookup_videos,
+        "profile_lookups": manager.lookup_turns.lookups,  # (where set)
+        "profile_lookup_videos": manager.lookup_turns.videos,
         "auto": svc.registry.preference.public(),
         "previews": previews.chosen.public(),
         "restarting": restarting,  # running downloads starting over to take the new limit
