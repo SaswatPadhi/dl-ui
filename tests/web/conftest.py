@@ -6,6 +6,7 @@ leaves it. Skipped where Playwright or a Chromium isn't installed: CI's web job 
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import tempfile
 from collections.abc import Iterable, Iterator
@@ -46,12 +47,13 @@ def unavailable(why: str) -> None:
 
 @pytest.fixture(scope="session")
 def browser() -> Iterator[Any]:
-    """Playwright's Chromium (``playwright install chromium``), else Google Chrome, as installed."""
+    """Playwright's Chromium (``playwright install chromium``; the browser itself, not its headless
+    shell), else Google Chrome, as installed."""
     if sync_api is None:
         unavailable("Playwright isn't installed: uv run --with playwright pytest tests/web")
     with sync_api.sync_playwright() as pw:
         chromium, why = None, ""
-        for channel in (None, "chrome"):
+        for channel in ("chromium", "chrome"):
             try:
                 chromium = pw.chromium.launch(channel=channel)
                 break
@@ -161,6 +163,57 @@ class Page:
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.page, name)
+
+
+class Hand:
+    """A hand on the page, for what Playwright has no word for: a finger that holds or moves, as
+    the browser takes one (it may scroll with it). By Chromium's protocol, so in it alone."""
+
+    def __init__(self, page: Page) -> None:
+        self.page, self.cdp = page, page.context.new_cdp_session(page.page)
+        self.finger = (0.0, 0.0)
+
+    def sees(self, script: str) -> Any:
+        """What an expression is now."""
+        said = self.cdp.send("Runtime.evaluate", {"expression": script, "returnByValue": True})
+        assert "exceptionDetails" not in said, said
+        return said["result"].get("value")
+
+    def waits(self, script: str, timeout: float = 5000) -> None:
+        """Till an expression is true."""
+        waited = 0
+        while not self.sees(script):
+            assert waited < timeout, f"never: {script}"
+            self.page.wait_for_timeout(50)
+            waited += 50
+
+    def _touch(self, kind: str, *points: tuple[float, float]) -> None:
+        at = [{"x": x, "y": y} for x, y in points]
+        self.cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": at})
+
+    def down(self, selector: str) -> None:
+        """A finger down, in the middle of the first ``selector`` there is."""
+        found = f"document.querySelector({json.dumps(selector)})"
+        self.waits(f"{found} !== null")
+        middle = """(el) => { const { x, y, width, height } = el.getBoundingClientRect();
+          return [x + width / 2, y + height / 2]; }"""
+        self.finger = tuple(self.sees(f"({middle})({found})"))
+        self._touch("touchStart", self.finger)
+
+    def move(self, dx: float, dy: float) -> None:
+        """The finger moved so far, in a sixth of a second."""
+        x, y = self.finger
+        for step in range(1, 11):
+            self._touch("touchMove", (x + dx * step / 10, y + dy * step / 10))
+            self.page.wait_for_timeout(16)
+        self.finger = x + dx, y + dy
+
+    def up(self) -> None:
+        self._touch("touchEnd")
+
+    def tap(self, selector: str) -> None:
+        self.down(selector)
+        self.up()
 
 
 def open_page(browser: Any, base: str, viewport: dict, **context: Any) -> Page:

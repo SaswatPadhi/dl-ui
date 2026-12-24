@@ -191,6 +191,26 @@ VIDEO = """() => new Promise((done) => {
     if (++n > 8) { clearInterval(painting); recorder.stop(); }
   }, 40);
 })"""
+
+
+def with_clips(page: Any, count: int) -> None:
+    """The job's files as videos in the grid, the first ``count`` of each one's clips there."""
+    video = bytes(page.evaluate(VIDEO))
+
+    def items(route):
+        said = route.fetch().json()
+        route.fulfill(json=[item | {"preview": "v", "clips": []} for item in said])
+
+    def clip(route):
+        n = int(route.request.url.split("/preview/")[1][0])
+        there = {"body": video, "content_type": "video/webm"} if n < count else {"status": 404}
+        route.fulfill(**there)
+
+    page.route("**/jobs/done00/items*", items)
+    page.route("**/preview/*", clip)
+    page.evaluate("() => localStorage.setItem('dlui.files.view', '\"grid\"')")
+
+
 PLAYING = """() => { const video = document.querySelector('#files-list [data-idx="0"] video');
   return video && !video.paused ? `${video.dataset.n}${video.loop ? ' alone' : ''}` : null; }"""
 STRIP = """() => [...document.querySelectorAll('#files-list [data-idx="0"] .clip-dot')]
@@ -204,20 +224,7 @@ def test_a_videos_clips_play_as_the_mouse_rests_on_it(browser):
     files = [Item("0", "0.mp4", duration=60.0), Item("1", "1.mp4", duration=60.0)]
     with serve(jobs=[gallery()], items={"done00": files}) as site:
         page = open_page(browser, site.url, DESKTOP)
-        video = bytes(page.evaluate(VIDEO))
-
-        def with_clips(route):
-            said = route.fetch().json()
-            route.fulfill(json=[item | {"preview": "v", "clips": []} for item in said])
-
-        def clip(route):
-            n = int(route.request.url.split("/preview/")[1][0])
-            there = {"body": video, "content_type": "video/webm"} if n < 3 else {"status": 404}
-            route.fulfill(**there)
-
-        page.route("**/jobs/done00/items*", with_clips)
-        page.route("**/preview/*", clip)
-        page.evaluate("() => localStorage.setItem('dlui.files.view', '\"grid\"')")
+        with_clips(page, 3)
         page.click(CARD)
         until(page, f"() => ({STRIP})() === 'ghost ghost ghost ghost ghost'")
         page.hover("#files-list [data-idx='0'] .pic")

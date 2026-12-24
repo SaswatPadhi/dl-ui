@@ -1,0 +1,97 @@
+"""The page under a finger, as a browser takes one: a file held, a swipe (across videos, or in the
+viewer), a scroll begun on either."""
+
+from __future__ import annotations
+
+from dlui.downloaders import Item
+from tests.support.servers import picture
+from tests.web.conftest import NAMES, PHONE, Hand, gallery, open_page, serve, until
+from tests.web.test_job_files import CARD, SAVE, row, with_clips
+
+# (no fading in or out: a window that's on its way takes no Back, nor ✕)
+TOUCH = {"has_touch": True, "is_mobile": True, "reduced_motion": "reduce"}
+CHOSEN = """() => [...document.querySelectorAll('#files-list input:checked')]
+  .map((el) => el.closest('[data-idx]').querySelector('.name-clamp').textContent)"""
+SCROLLED = "() => document.querySelector('#files-modal .modal-body').scrollTop"
+LONG = 600  # ms: longer than a press has to be held
+
+
+def test_a_file_held_is_chosen(browser):
+    """A file held in the download folder's window is chosen, and so is a folder: neither opens.
+    Then a tap chooses another. A scroll begun on one chooses nothing, though the finger stays."""
+    with serve(files=["a/x.txt", *(f"{i:02d}.txt" for i in range(40))]) as site:
+        page = open_page(browser, site.url, PHONE, **TOUCH)
+        hand = Hand(page)
+        page.tap("#open-downloads")
+        for name in ("02.txt", "a"):
+            hand.down(f"{row(name)} .name-clamp")
+            until(page, f"(name) => ({CHOSEN})().includes(name)", name)
+            hand.up()
+        page.tap(f"{row('04.txt')} .name-clamp")
+        until(page, f"() => ({CHOSEN})().length === 3")
+        hand.down(f"{row('05.txt')} .name-clamp")
+        hand.move(0, -250)
+        page.wait_for_timeout(LONG)
+        hand.up()
+        assert page.evaluate(SCROLLED) > 100
+        assert page.evaluate(CHOSEN) == ["a", "02.txt", "04.txt"]
+        assert "a" in page.evaluate(NAMES) and not page.query_selector("dialog[open]")
+        page.context.close()
+        assert not page.errors
+
+
+def test_a_swipe_across_videos_plays_their_clips(browser):
+    """A finger drawn sideways across videos plays the clips of the one it's on, which play on once
+    it's lifted, till the next touch; the choice stays as it is. Drawn up, the window scrolls, and
+    none plays."""
+    files = [Item(str(i), f"{i}.mp4", duration=60.0) for i in range(24)]
+    playing = """() => [...document.querySelectorAll('#files-list video')]
+      .filter((el) => !el.paused).map((el) => el.closest('[data-idx]').dataset.idx).join()"""
+    with serve(jobs=[gallery()], items={"done00": files}) as site:
+        page = open_page(browser, site.url, PHONE, **TOUCH)
+        hand = Hand(page)
+        with_clips(page, 5)
+        page.tap(CARD)
+        until(page, f"() => ({SAVE})() === 'Save 24 files'")
+        hand.down("#files-list [data-idx='4'] .pic")
+        hand.move(5, -300)
+        hand.up()
+        assert page.evaluate(SCROLLED) > 100
+        page.wait_for_timeout(LONG)
+        assert not page.query_selector("#files-list video")
+        page.evaluate("() => { document.querySelector('#files-modal .modal-body').scrollTop = 0; }")
+        hand.down("#files-list [data-idx='0'] .pic")
+        hand.move(190, 5)
+        until(page, f"() => ({playing})() === '1'")
+        hand.up()
+        page.wait_for_timeout(LONG)
+        assert page.evaluate(playing) == "1"
+        assert page.evaluate(SAVE) == "Save 24 files"
+        hand.down("#files-list [data-idx='3'] .pic")
+        until(page, f"() => ({playing})() === ''")
+        hand.up()
+        page.context.close()
+        assert not page.errors
+
+
+def test_a_swipe_in_the_viewer_goes_to_the_next(browser):
+    """In the viewer, a swipe to the left shows the next file, one to the right the one before; one
+    up, neither."""
+    with serve() as site:
+        site.downloads.mkdir(exist_ok=True)
+        for name in "abc":
+            (site.downloads / f"{name}.png").write_bytes(picture("red"))
+        page = open_page(browser, site.url, PHONE, **TOUCH)
+        hand = Hand(page)
+        page.tap("#open-downloads")
+        page.tap(f"{row('b.png')} .name-clamp")
+        shown = "() => document.querySelector('#viewer-name').textContent"
+        until(page, f"() => ({shown})() === 'b.png' && document.querySelector('#viewer img')")
+        for dx, dy, name in ((-200, 10, "c.png"), (200, 10, "b.png"), (10, -200, "b.png")):
+            hand.down("#viewer .viewer-stage")
+            hand.move(dx, dy)
+            hand.up()
+            page.wait_for_timeout(100)
+            assert page.evaluate(shown) == name
+        page.context.close()
+        assert not page.errors
