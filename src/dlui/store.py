@@ -545,12 +545,14 @@ class Store:
         """Mark the items of ``keys`` downloaded (and chosen, as downloaded ones are), those
         of ``moved`` as not where their tool saved them (never looked for on disk); return
         those that weren't yet, and those downloaded without a size known (by dl-ui 1.3 or
-        older), to be measured."""
+        older), to be measured. Not those deleted, nor those in the trash: their tool's record
+        of them is older (they're downloaded again once chosen again, or back: mark_back)."""
         return await self._items(
             f"UPDATE items SET done = 1, selected = 1, failed = NULL, deleted = 0,"
             f" moved = CASE WHEN done THEN moved ELSE key IN {_EACH} END WHERE job_id = ?"
-            f" AND (key IN {_EACH} AND NOT done OR done AND size IS NULL)"
-            f" RETURNING {_ITEM_COLUMNS}",
+            f" AND (key IN {_EACH} AND NOT done AND NOT deleted"
+            " AND idx NOT IN (SELECT idx FROM trashed_items WHERE job_id = items.job_id)"
+            f" OR done AND size IS NULL) RETURNING {_ITEM_COLUMNS}",
             (json.dumps(list(moved)), job_id, json.dumps(list(keys))),
         )
 
@@ -559,6 +561,14 @@ class Store:
         own post-processing moved away)."""
         return await self._items(
             f"{_SELECT_ITEMS} WHERE job_id = ? AND done AND NOT moved ORDER BY idx", (job_id,)
+        )
+
+    async def undone(self, job_id: str, keys: set[str]) -> list[Item]:
+        """The items of ``keys`` that aren't marked downloaded, whatever else they are (in the
+        trash, say)."""
+        return await self._items(
+            f"{_SELECT_ITEMS} WHERE job_id = ? AND key IN {_EACH} AND NOT done",
+            (job_id, json.dumps(list(keys))),
         )
 
     async def not_done(self, job_id: str, keys: set[str]) -> list[Item]:

@@ -1651,7 +1651,7 @@ class JobManager:
             if isinstance(partial := state.stats.get("partial"), str):
                 found[partial] = None  # (curl's)
             return found
-        items = await self.store.not_done(job.id, set(keys))
+        items = await self.store.undone(job.id, set(keys))
         for item in items or [Item(key=keys[0], name="")]:  # (a file not listed yet: by its key)
             if path := await asyncio.to_thread(tool.partial, ctx, item, state):
                 found[path] = item.idx if items else None

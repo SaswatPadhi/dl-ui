@@ -837,11 +837,22 @@ async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str
     return items
 
 
+async def _now(svc: Services, job_id: str, asked: set[int]) -> dict[str, Any]:
+    """Files asked for now: those in the trash put back, as when they're chosen again (nothing
+    fetched); the others downloaded now (``JobManager.download_now``)."""
+    await svc.manager.get_job(job_id)  # (404 first)
+    if left := asked - await svc.trash.bring_back(job_id, asked):
+        return svc.manager.job_api(await svc.manager.download_now(job_id, left))
+    await svc.manager.counted(job_id)
+    return svc.manager.job_api(await svc.manager.get_job(job_id))
+
+
 @router.post("/jobs/{job_id}/items/{idx}/now")
 async def download_now(job_id: str, idx: IndexParam, svc: Svc) -> dict[str, Any]:
     """Download a listed file now: a running job's next, then the others as before; a paused
-    job's alone, ahead of the jobs waiting, then it's paused again (``POST /jobs/{id}/now``)."""
-    return svc.manager.job_api(await svc.manager.download_now(job_id, [idx]))
+    job's alone, ahead of the jobs waiting, then it's paused again (``POST /jobs/{id}/now``).
+    One in the trash is put back, as it was."""
+    return await _now(svc, job_id, {idx})
 
 
 @router.post("/jobs/{job_id}/now")
@@ -850,8 +861,8 @@ async def download_many_now(job_id: str, body: ItemsIn, svc: Svc) -> dict[str, A
     /jobs/{id}/items/{idx}/now`` does one: a running job's next, at once, then the others as
     before; a paused job's alone, ahead of the jobs waiting, then it's paused again, its other
     files chosen as they were. Those downloaded already, or that the site no longer has, aren't
-    asked for (409 if none is left)."""
-    return svc.manager.job_api(await svc.manager.download_now(job_id, body.items))
+    asked for (409 if none is left); those in the trash are put back, as they were."""
+    return await _now(svc, job_id, set(body.items))
 
 
 class Opened(FileResponse):

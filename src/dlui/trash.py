@@ -954,13 +954,13 @@ class Trash:
         else:
             self._count(trash_id, PurePosixPath(entry["path"]).name)
 
-    async def bring_back(self, job_id: str, chosen: Collection[int]) -> None:
+    async def bring_back(self, job_id: str, chosen: Collection[int]) -> set[int]:
         """Files of a job in the trash that are chosen again: put back where they were (see
         _put_one_back), downloaded (and chosen) again; those no longer there (purged
-        meanwhile) are left to be downloaded again, as chosen."""
+        meanwhile) are left to be downloaded again, as chosen. Those put back (by idx)."""
         trashed = await self.store.trashed(job_id)
         if not (wanted := {idx: trashed[idx] for idx in chosen if idx in trashed}):
-            return
+            return set()
         touched = set()
         async with self._lock:
             back, gone = [], []
@@ -986,6 +986,7 @@ class Trash:
                 else:
                     self._count(trash_id, name)
         await self._publish()
+        return {idx for _, idx in back}
 
     # --- purging ------------------------------------------------------------------
 

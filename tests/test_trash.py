@@ -472,6 +472,19 @@ def test_a_jobs_files_in_the_trash_and_chosen_again(client, settings, on_disk):
     assert deleted(client, job["id"]) == set()  # (to be downloaded again)
 
 
+def test_a_file_in_the_trash_asked_for_now_is_put_back(client, settings, on_disk):
+    """A job's file in the trash asked for now (⚡) is put back, as when it's chosen again:
+    nothing fetched, its job as it was."""
+    job, idx = downloaded(client, on_disk, "a,b")
+    jobs = f"/api/jobs/{job['id']}"
+    entry = client.delete(f"{jobs}/items/{idx['a']}/file").json()
+    res = client.post(f"{jobs}/items/{idx['a']}/now")
+    assert (res.status_code, res.json()["status"]) == (200, "completed")
+    assert states(client, job["id"])["a"] == (True, True, False)
+    assert (on_disk / "a.jpg").read_text() == "a"
+    assert entry["id"] not in [e["id"] for e in client.get("/api/trash").json()["entries"]]
+
+
 def test_a_file_two_jobs_downloaded_goes_from_both(client, settings, on_disk):
     """Deleted from one job's files, it's the other's too that downloaded it (as from the
     downloads): in the trash for both, and back for both."""

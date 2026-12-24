@@ -73,6 +73,33 @@ def test_a_folder_moved_away_takes_its_files_along(client, settings, on_disk):
     until(lambda: deleted(client, job["id"]) == {"b"})
 
 
+@pytest.mark.parametrize("gone", ["to the trash", "by hand"])
+def test_a_file_gone_stays_so_as_its_job_runs_again(client, settings, on_disk, gone):
+    """A job's file deleted (to the trash, or by hand) stays so as the job runs again for
+    another one: its tool's record of it, from before, doesn't make it downloaded again."""
+    job = add_paused(client, files="a,b,c")
+    wait_listed(client, job["id"])
+    jobs = f"/api/jobs/{job['id']}"
+    idx = {i["key"]: i["idx"] for i in client.get(f"{jobs}/items").json()}
+    client.put(f"{jobs}/items", json={"selected": [idx["a"], idx["b"]]})
+    on_disk.mkdir(parents=True, exist_ok=True)
+    for key in "abc":
+        (on_disk / f"{key}.jpg").write_text(key)
+    client.post(f"{jobs}/resume")
+    assert wait_job(client, job["id"])["status"] == "completed"
+    if gone == "to the trash":
+        client.delete(f"{jobs}/items/{idx['a']}/file")
+    else:
+        watched(client, "site/g/a.jpg")
+        os.remove(on_disk / "a.jpg")
+        until(lambda: deleted(client, job["id"]) == {"a"})
+    was = states(client, job["id"])["a"]
+    client.post(f"{jobs}/items/{idx['c']}/now")
+    assert wait_job(client, job["id"])["status"] == "completed"
+    assert [states(client, job["id"])[key] for key in "ac"] == [was, (True, True, False)]
+    assert not was[0]
+
+
 def test_nothing_is_deleted_while_the_downloads_are_away(client, settings, on_disk):
     """The downloads missing or empty (a share that isn't mounted): every file would seem
     deleted, and none is."""
@@ -212,6 +239,24 @@ def test_a_file_deleted_under_its_tool_isnt_chosen(client, settings, writer):
     assert states(client, job["id"]) == {"a": (False, False, False), "b": (True, True, False)}
     log = (settings.logs_dir / f"{job['id']}.log").read_text()
     assert "a.bin.part: deleted as it was being downloaded: no longer chosen" in log
+
+
+def test_a_file_in_the_trash_deleted_as_its_written_isnt_chosen(client, settings, writer):
+    """A file in the trash that's downloaded again (however: Download now did so before 3.6),
+    deleted as it's written: no longer chosen, its job goes on (it isn't cancelled)."""
+    job = add_paused(client, files="a,b")
+    wait_listed(client, job["id"])
+    store = client.app.state.services.manager.store
+    client.portal.call(store.add_trash, "t1", "dummy/a.bin", False)
+    sql = "INSERT INTO trashed_items (job_id, idx, trash_id, path) VALUES (?, 0, 't1', ?)"
+    client.portal.call(store.db.execute, sql, (job["id"], "dummy/a.bin"))
+    client.post(f"/api/jobs/{job['id']}/resume")
+    part = settings.download_dir / "dummy" / "a.bin.part"
+    active = client.app.state.services.manager.active
+    until(lambda: job["id"] in active and active[job["id"]].writing)
+    os.remove(part)
+    assert wait_job(client, job["id"])["status"] == "completed"
+    assert states(client, job["id"])["b"] == (True, True, False)
 
 
 def test_a_file_being_downloaded_deleted_from_its_file_picker(client, settings, writer):
