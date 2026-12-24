@@ -65,6 +65,13 @@ def cells(page: Any, n: int) -> list[dict]:
     raise AssertionError(f"cells not colored: {geometry(page)['cells']}")
 
 
+def cell(page: Any, line: int, tool: str, own: bool) -> dict:
+    """A link's cell, once it's in this tool's color: as the link's own, or as Auto's pick."""
+    drawn = f"""([line, tool, own]) => {{ const cell = ({GEOMETRY})().cells[line];
+      return cell.tool === tool && cell.own === own && cell; }}"""
+    return until(page, drawn, [line, tool, own])
+
+
 def lines(page: Any) -> list[str]:
     return page.evaluate(TEXT).split("\n")
 
@@ -92,9 +99,14 @@ def fits(g: dict) -> bool:
 
 
 def paste(page: Any, text: str) -> None:
-    page.evaluate("(text) => navigator.clipboard.writeText(text)", text)
+    page.evaluate(
+        """(text) => { window.pasted = false;
+             addEventListener('paste', () => { window.pasted = true; }, { once: true });
+             return navigator.clipboard.writeText(text); }""",
+        text,
+    )
     page.keyboard.press("Control+V")
-    page.wait_for_timeout(50)
+    until(page, "() => window.pasted")
 
 
 @pytest.mark.parametrize("device", ["page", "phone"])
@@ -224,17 +236,14 @@ def test_a_links_sheet(page):
     page.fill('#link-sheet-options [data-key="password"]', "x")
     page.press('#link-sheet-options [data-key="password"]', "Enter")
     page.wait_for_selector("#link-sheet", state="hidden")
-    page.wait_for_timeout(50)
-    assert geometry(page)["cells"][1]["own"] and "(its own)" in geometry(page)["cells"][1]["title"]
+    assert "(its own)" in cell(page, 1, "gallerydl", own=True)["title"]
 
     page.click('.link-opts[data-line="0"]')
     page.wait_for_selector("#link-sheet[open]")
     page.click('label[for="link-tool-gallerydl"]')
     page.click("#link-sheet-save")
     page.wait_for_selector("#link-sheet", state="hidden")
-    page.wait_for_timeout(50)
-    first = geometry(page)["cells"][0]
-    assert (first["tool"], first["own"]) == ("gallerydl", True)
+    cell(page, 0, "gallerydl", own=True)
     assert "yt-dlp" not in page.inner_text("#tool-counts")
 
     page.click('.link-opts[data-line="0"]')
@@ -253,9 +262,7 @@ def test_a_links_sheet(page):
     assert page.input_value("#link-sheet-tools input:checked") == "ytdlp"
     page.click("#link-sheet-save")
     page.wait_for_selector("#link-sheet", state="hidden")
-    page.wait_for_timeout(50)
-    first = geometry(page)["cells"][0]
-    assert (first["tool"], first["own"]) == ("ytdlp", False)
+    cell(page, 0, "ytdlp", own=False)
 
 
 def test_a_line_that_isnt_a_link_after_all_says_so(page):
@@ -293,9 +300,7 @@ def test_a_links_sheet_opened_again_before_its_close_event(page):
     assert page.input_value("#link-sheet-tools input:checked") == "ytdlp"
     page.click("#link-sheet-save")
     page.wait_for_selector("#link-sheet", state="hidden")
-    page.wait_for_timeout(50)
-    first = geometry(page)["cells"][0]
-    assert (first["tool"], first["own"]) == ("ytdlp", False)
+    cell(page, 0, "ytdlp", own=False)
 
 
 def test_links_without_their_scheme(page):
@@ -323,7 +328,6 @@ def test_links_without_their_scheme(page):
     paste(page, "see youtu.be/abc and t.co/xyz!")
     assert lines(page)[-2:] == ["youtu.be/abc", "t.co/xyz"]  # (a row each, as typed)
     page.click("#queue-btn")
-    until(page, "() => true")  # (a turn of the page's)
     for _ in range(50):
         if sent:
             break
@@ -335,8 +339,7 @@ def test_links_without_their_scheme(page):
         "https://youtu.be/abc",
         "https://t.co/xyz",
     ]
-    page.wait_for_timeout(200)
-    assert page.evaluate(TEXT) == "file.txt"  # (no link: it stays)
+    until(page, f"() => ({TEXT})() === 'file.txt'")  # (no link: it stays)
 
 
 def test_queue_sends_each_links_own(page):
@@ -371,8 +374,7 @@ def test_queue_sends_each_links_own(page):
     body = sent[0]
     assert "tool" not in body and body["urls"] == [url for url, _ in LINKS[:2]]
     assert body["own"] == {LINKS[1][0]: {"options": {"gallerydl": {"password": "x"}}}}
-    page.wait_for_timeout(200)
-    assert page.evaluate(TEXT) == "" and page.locator(".link-opts").count() == 0
+    until(page, f"() => ({TEXT})() === '' && !document.querySelector('.link-opts')")
     page.fill("#urls", LINKS[1][0])
     assert not cells(page, 1)[0]["own"]  # (queued: none of its own now)
 
@@ -431,7 +433,10 @@ def test_the_box_grows_then_scrolls(page):
     row = g["rows"][1]["bottom"] - g["rows"][1]["top"] + 1
     assert abs(g["height"] - 2 - (12 * row - 1)) < 2 and g["scrollHeight"] > g["clientHeight"]
     page.evaluate("() => { document.querySelector('#urls').scrollTop = 100; }")
-    page.wait_for_timeout(100)
+    for _ in range(100):
+        if fits(geometry(page)):
+            break
+        page.wait_for_timeout(50)
     assert fits(geometry(page))
 
 

@@ -245,7 +245,8 @@ def test_a_cards_chip_opens_its_sheet_and_its_log(page):
     page.wait_for_selector("#log-modal.show")
     assert not page.evaluate("() => document.querySelector('#job-sheet').open")
     assert page.inner_text("#log-id") == f"job {added}"
-    page.wait_for_timeout(400)  # (faded in: till then, Bootstrap's dialogs take no Esc)
+    fading = "document.querySelector('#log-modal .modal-dialog').getAnimations().length"
+    until(page, f"() => !{fading}")  # (till it's faded in, Bootstrap's dialogs take no Esc)
     page.keyboard.press("Escape")
     page.wait_for_selector("#log-modal", state="hidden")
     until(page, "() => !history.state?.dialog")

@@ -118,11 +118,7 @@ def test_a_folder_on_its_way_says_so(page, site):
     held = []
     page.route("**/api/files?*", lambda route: held.append(route))
     page.evaluate("() => import('./js/downloads.js').then((m) => m.openDownloads('g'))")
-    until(page, "() => document.querySelector('#files-modal.show')")
-    page.wait_for_timeout(200)
-    assert page.evaluate(
-        "() => !!document.querySelector('#files-none:not(.d-none) .spinner-border')"
-    )
+    until(page, "() => !!document.querySelector('#files-none:not(.d-none) .spinner-border')")
     assert page.evaluate(NONE) != "This folder is empty."
     for route in held:
         route.continue_()

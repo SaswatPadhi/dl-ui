@@ -91,8 +91,8 @@ def test_a_swipe_in_the_viewer_goes_to_the_next(browser):
             hand.down("#viewer .viewer-stage")
             hand.move(dx, dy)
             hand.up()
-            page.wait_for_timeout(100)
-            assert page.evaluate(shown) == name
+            page.wait_for_timeout(100)  # (what an upward one would show: in by then)
+            until(page, f"() => ({shown})() === '{name}'")
         page.context.close()
         assert not page.errors
 
