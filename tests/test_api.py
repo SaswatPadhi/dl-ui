@@ -1381,6 +1381,22 @@ def test_a_job_resumed_while_its_files_are_found_gets_those_chosen(
     ]
 
 
+def test_a_choice_made_as_a_run_waits_for_its_files_doesnt_end_it(
+    client, settings, monkeypatch, tmp_path
+):
+    """A file left out as its job's run waits for the others to be found: the run waits on, then
+    gets those chosen (rather than end there, to be tried again a minute later)."""
+    monkeypatch.setattr(listings, "LISTING_SHOW_INTERVAL", 0)  # (each one shown as it's found)
+    last = held_last(monkeypatch, tmp_path)
+    job = add(client, files="a,b,c", list_each="0.1", list_last=str(last))
+    found(client, job["id"], 2)
+    wait_job(client, job["id"], until=("running",))
+    client.put(f"/api/jobs/{job['id']}/items", json={"selected": [1], "seen": 2})
+    last.touch()
+    assert wait_job(client, job["id"])["status"] == "completed"
+    assert (settings.jobs_dir / job["id"] / "done.txt").read_text().split() == ["b"]
+
+
 @pytest.mark.parametrize("listed", ["as found", "at its end", "again"])
 def test_a_file_found_as_others_are_chosen_comes_as_the_choice_has_it(
     client, monkeypatch, tmp_path, listed
@@ -2989,6 +3005,18 @@ def test_listed_again_while_its_sizes_are_looked_up(client, tmp_path):
     assert re.search(r"' 0\.3 '' g ", log.split("=== looking up sizes")[-1])  # g first
 
 
+def test_a_run_is_looked_at_no_longer_than_its_tool_runs(client, monkeypatch):
+    """What a run's tool does is looked at till it ends, no longer: a job is then as it ended, not
+    shown again as it ran."""
+    looks = []
+    monkeypatch.setattr(runs, "EMIT_INTERVAL", 0.05)
+    monkeypatch.setattr(Dummy, "poll", lambda self, state, ctx: looks.append(state))
+    assert wait_job(client, add(client, delay="0.1")["id"])["status"] == "completed"
+    looked = len(looks)
+    time.sleep(0.3)
+    assert len(looks) == looked > 0
+
+
 def test_each_run_in_the_log_says_when_it_began_and_ended(client, monkeypatch):
     """Each run in a job's log says when it began, then when it ended and its exit code: its
     listing, each part of its lookup (two at once, each written whole as it ends) and its
@@ -3703,6 +3731,8 @@ def test_the_queue_held_holds_running_downloads(client):
     client.post("/api/queue/pause")
     held = wait_job(client, job["id"], until=("queued",), timeout=15)
     assert (held["error"], held["attempts"]) == (None, 0)  # back in line, not a failed try
+    time.sleep(0.3)
+    assert client.get(f"/api/jobs/{job['id']}").json()["status"] == "queued"  # (till it resumes)
     client.post("/api/queue/resume")
     wait_job(client, job["id"], until=("running",))
     client.post(f"/api/jobs/{job['id']}/cancel")

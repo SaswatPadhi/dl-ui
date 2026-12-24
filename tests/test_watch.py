@@ -135,10 +135,18 @@ def test_whats_unseen_is_swept_for(swept, on_disk):
 
 # A tool that writes its files where Dummy saves them (dummy/<name>.bin), each as a partial file
 # first (<name>.bin.part; or, with no suffix, under its own name, as curl does), held open as
-# it's written: "a" for 15 s, unless it's stopped; the others at once.
+# it's written: "a" for 15 s, unless it's stopped; the others at once. It may take a moment to stop
+# ("lingers"), writing on by the file's name meanwhile.
 _WRITER = """
-import os, sys, time
-done, folder, suffix, *files = sys.argv[1:]
+import os, signal, sys, time
+done, folder, suffix, lingers, *files = sys.argv[1:]
+def stopped(*_):
+    time.sleep(0.5)
+    with open(part, "ab") as out:
+        out.write(b"x")
+    sys.exit(1)
+if lingers:
+    signal.signal(signal.SIGTERM, stopped)
 os.makedirs(folder, exist_ok=True)
 for name in files:
     print(f"FILE {name}", flush=True)
@@ -157,14 +165,15 @@ print("DONE", flush=True)
 """
 
 
-def writes(monkeypatch, suffix: str = ".part") -> None:
+def writes(monkeypatch, suffix: str = ".part", lingers: bool = False) -> None:
     """Dummy, as that tool (``_WRITER``), its files' partial files named with ``suffix``."""
 
     def build_command(self, url: str, options: dict[str, Any], ctx: Any) -> list[str]:
         files = [i.key for i in ctx.selection] if ctx.selection is not None else _names(options)
         folder = str(ctx.download_dir / "dummy")
         done = str(ctx.job_dir / "done.txt")
-        return [sys.executable, "-c", _WRITER, done, folder, suffix, *files]
+        lingering = "lingers" if lingers else ""
+        return [sys.executable, "-c", _WRITER, done, folder, suffix, lingering, *files]
 
     def partial(self, ctx: Any, item: Any, state: Any) -> str | None:
         part = ctx.download_dir / "dummy" / f"{item.key}.bin{suffix}"
@@ -259,8 +268,10 @@ def test_a_file_in_the_trash_deleted_as_its_written_isnt_chosen(client, settings
     assert states(client, job["id"])["b"] == (True, True, False)
 
 
-def test_a_file_being_downloaded_deleted_from_its_file_picker(client, settings, writer):
-    """As from the downloads: what there is of it, to the trash, no longer chosen."""
+def test_a_file_being_downloaded_deleted_from_its_file_picker(client, settings, monkeypatch):
+    """As from the downloads: what there is of it, to the trash, no longer chosen; once its tool,
+    which takes a moment to stop, has: else it would write it there again."""
+    writes(monkeypatch, lingers=True)
     job, part = writing(client, settings)
     idx = {i["key"]: i["idx"] for i in client.get(f"/api/jobs/{job['id']}/items").json()}
     res = client.delete(f"/api/jobs/{job['id']}/items/{idx['a']}/file")
@@ -268,3 +279,4 @@ def test_a_file_being_downloaded_deleted_from_its_file_picker(client, settings, 
     assert not part.exists()
     assert wait_job(client, job["id"])["status"] == "completed"
     assert states(client, job["id"]) == {"a": (False, False, False), "b": (True, True, False)}
+    assert not part.exists()
