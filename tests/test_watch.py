@@ -192,7 +192,7 @@ def writing(client: TestClient, settings) -> tuple[dict, Path]:
     client.post(f"/api/jobs/{job['id']}/resume")
     part = settings.download_dir / "dummy" / "a.bin.part"
     active = client.app.state.services.manager.active
-    until(lambda: job["id"] in active and active[job["id"]].writing)
+    until(lambda: job["id"] in active and active[job["id"]].writing.noted)
     assert part.is_file()
     return job, part
 
@@ -210,7 +210,7 @@ def test_a_file_being_downloaded_stays_as_the_downloads_go(client, settings, mon
     client.post(f"/api/jobs/{job['id']}/resume")
     being = root / "dummy" / f"a.bin{suffix}"
     active = client.app.state.services.manager.active
-    until(lambda: job["id"] in active and active[job["id"]].writing and being.is_file())
+    until(lambda: job["id"] in active and active[job["id"]].writing.noted and being.is_file())
     until(lambda: states(client, job["id"])["b"] == (True, True, False))
     res = client.delete(f"/api/files/dummy/{being.name}")
     assert (res.status_code, res.json()["detail"]) == (409, "It's still being downloaded")
@@ -253,7 +253,7 @@ def test_a_file_in_the_trash_deleted_as_its_written_isnt_chosen(client, settings
     client.post(f"/api/jobs/{job['id']}/resume")
     part = settings.download_dir / "dummy" / "a.bin.part"
     active = client.app.state.services.manager.active
-    until(lambda: job["id"] in active and active[job["id"]].writing)
+    until(lambda: job["id"] in active and active[job["id"]].writing.noted)
     os.remove(part)
     assert wait_job(client, job["id"])["status"] == "completed"
     assert states(client, job["id"])["b"] == (True, True, False)

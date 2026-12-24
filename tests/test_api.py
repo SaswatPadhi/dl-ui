@@ -27,10 +27,20 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from dlui import browse, listings, partials, pictures, previews, progress, queue, sandbox, thumbs
+from dlui import (
+    browse,
+    listings,
+    partials,
+    pictures,
+    previews,
+    progress,
+    runs,
+    sandbox,
+    thumbs,
+)
 from dlui.app import create_app, host_allowed
 from dlui.db import MIGRATIONS
-from dlui.downloaders import Item, JobState, Media, default_registry
+from dlui.downloaders import Item, Media, default_registry
 from dlui.downloaders.registry import EXCEPTIONS
 from dlui.errors import NoSourceNow
 from dlui.options import OptionSpec
@@ -236,7 +246,7 @@ def test_a_run_its_site_failed_goes_on_from_where_it_stopped(
 ):
     """Its next run alone starts there (retried by itself, or by hand), and once the job is
     completed, its runs start at the start again."""
-    monkeypatch.setattr(queue, "RETRY_DELAYS", (0, 0))
+    monkeypatch.setattr(runs, "RETRY_DELAYS", (0, 0))
     registry.add(Cursored())
     fail = tmp_path / "fail.txt"
     fail.write_text("HTTP Error 429: Too Many Requests")
@@ -448,7 +458,7 @@ def test_held_files_put_back_as_dl_ui_stopped_are_hidden_again(settings, registr
 
 
 def test_transient_failures_are_retried(client, monkeypatch):
-    monkeypatch.setattr(queue, "RETRY_DELAYS", (0, 0))
+    monkeypatch.setattr(runs, "RETRY_DELAYS", (0, 0))
     job = add(client, fail="HTTP Error 503: Service Unavailable")
     done = wait_job(client, job["id"], until=("failed",))
     assert done["attempts"] == 3  # the first run and two retries
@@ -469,7 +479,7 @@ def test_a_file_that_fails_leaves_the_others_done(client, monkeypatch, tmp_path)
     """A file that fails, not for good, leaves its download's others done: the download is
     failed, for it alone, till it's in (no error of its own), the file marked with why, and is
     tried again by itself (after 1, 5 and 30 min); in, the download is completed."""
-    monkeypatch.setattr(queue, "RETRY_DELAYS", (2,))
+    monkeypatch.setattr(runs, "RETRY_DELAYS", (2,))
     broken = tmp_path / "broken.txt"
     broken.write_text("b")
     job = add_paused(client, files="a,b,c", broken=f"@{broken}")
@@ -497,7 +507,7 @@ def test_files_that_keep_failing_wait_for_a_retry_by_hand(client, monkeypatch, t
     """Tried again by themselves as often as RETRY_DELAYS says, files that keep failing are
     left as they are (the job failed, for them), until it's retried by hand. A job not listed
     too."""
-    monkeypatch.setattr(queue, "RETRY_DELAYS", (0, 0))
+    monkeypatch.setattr(runs, "RETRY_DELAYS", (0, 0))
     broken = tmp_path / "broken.txt"
     broken.write_text("b")
     job = add(client, files="a,b", broken=f"@{broken}")
@@ -553,7 +563,7 @@ def test_a_download_left_paused_with_all_its_files_is_finished_as_dl_ui_starts(s
 def test_a_download_failed_for_its_files_is_kept_till_theyre_in(client, monkeypatch, tmp_path):
     """Failed for its files alone, a download stays as Clear done goes by (it clears completed
     and cancelled ones); none of those files chosen any more, it's completed, with the rest."""
-    monkeypatch.setattr(queue, "RETRY_DELAYS", ())  # (tried again by hand alone)
+    monkeypatch.setattr(runs, "RETRY_DELAYS", ())  # (tried again by hand alone)
     broken = tmp_path / "broken.txt"
     broken.write_text("b")
     job = add_paused(client, files="a,b,c", broken=f"@{broken}")
@@ -598,7 +608,7 @@ def test_failed_files_tried_again_meet_a_site_error(client, monkeypatch, tmp_pat
     429, say): each failed again, why that is; the job stays as it was (failed, for them)."""
     # (the first, long enough to see it completed and make its site fail, before they're tried
     # again: a second was missed on a slow machine, whose GETs took longer)
-    monkeypatch.setattr(queue, "RETRY_DELAYS", (5, 1))
+    monkeypatch.setattr(runs, "RETRY_DELAYS", (5, 1))
     broken, fail = tmp_path / "broken.txt", tmp_path / "fail.txt"
     broken.write_text("b")
     fail.write_text("")
@@ -686,11 +696,11 @@ def test_chosen_files_a_tool_passed_by_count_as_failed(settings, registry):
         done = finished(c, job["id"], status="failed")
         assert (done["listing"]["done"], done["listing"]["failed"]) == (1, 2) and done["retry_at"]
         items = c.get(f"/api/jobs/{job['id']}/items").json()
-        assert [i["failed"] for i in items] == [None, queue.NOT_DOWNLOADED, queue.NOT_DOWNLOADED]
+        assert [i["failed"] for i in items] == [None, runs.NOT_DOWNLOADED, runs.NOT_DOWNLOADED]
 
 
 def test_retry_waits_until_due(client, monkeypatch):
-    monkeypatch.setattr(queue, "RETRY_DELAYS", (3600,))
+    monkeypatch.setattr(runs, "RETRY_DELAYS", (3600,))
     job = add(client, fail="connection reset")
     for _ in range(100):
         job = client.get(f"/api/jobs/{job['id']}").json()
@@ -1554,13 +1564,13 @@ def test_a_paused_job_getting_files_now_resumed_goes_on(client, settings, monkey
     they're in, as it runs: nothing stops, it isn't paused after them. They're first, whether its
     tool was given them already or not yet (resumed as its run began)."""
     if not given:  # (its tool given its files a moment late, so that it's resumed before)
-        batch = queue.JobManager._batch
+        batch = runs.Run._batch
 
-        async def late(self, job, active, tried):  # type: ignore[no-untyped-def]
+        async def late(self, tried):  # type: ignore[no-untyped-def]
             await asyncio.sleep(0.5)
-            return await batch(self, job, active, tried)
+            return await batch(self, tried)
 
-        monkeypatch.setattr(queue.JobManager, "_batch", late)
+        monkeypatch.setattr(runs.Run, "_batch", late)
     job = add_paused(client, files="a,b,c,d", delay="0.6")
     jobs = f"/api/jobs/{job['id']}"
     wait_listed(client, job["id"], looked_up=False)
@@ -1774,17 +1784,19 @@ def test_a_file_asked_for_first_waits_until_it_is_chosen(client):
     job_id = wait_listed(client, client.post("/api/jobs", json=body).json()[0]["id"])["id"]
     client.put(f"/api/jobs/{job_id}/items", json={"selected": [0, 1]})
     job = client.portal.call(manager.get_job, job_id)
-    active = queue._Active(job, JobState(), first={2})  # "c", not chosen yet as files are read
-    batch = client.portal.call(manager._batch, job, active, set())
-    assert ([i.key for i in batch], active.first) == (["a", "b"], {2})
+    run = runs.Run(manager, job)
+    run.first = {2}  # "c", not chosen yet as files are read
+    batch = client.portal.call(run._batch, set())
+    assert ([i.key for i in batch], run.first) == (["a", "b"], {2})
     client.put(f"/api/jobs/{job_id}/items", json={"selected": [0, 1, 2]})
-    batch = client.portal.call(manager._batch, job, active, set())
-    assert ([i.key for i in batch], active.first) == (["c"], set())
+    batch = client.portal.call(run._batch, set())
+    assert ([i.key for i in batch], run.first) == (["c"], set())
     # Several asked for first (a folder's): those chosen, at once, in their order; the others wait
     client.put(f"/api/jobs/{job_id}/items", json={"selected": [0, 1]})
-    active = queue._Active(job, JobState(), first={2, 1, 0})
-    batch = client.portal.call(manager._batch, job, active, set())
-    assert ([i.key for i in batch], active.first) == (["a", "b"], {2})
+    run = runs.Run(manager, job)
+    run.first = {2, 1, 0}
+    batch = client.portal.call(run._batch, set())
+    assert ([i.key for i in batch], run.first) == (["a", "b"], {2})
 
 
 def test_each_profile_has_its_own_deno_cache(client):
@@ -1915,10 +1927,10 @@ def test_a_running_jobs_counts_keep_what_its_listing_got_meanwhile(client, monke
         return found
 
     monkeypatch.setattr(manager.store, "item_counts", meanwhile)
-    manager.active[job_id] = queue._Active(job, JobState())  # running: its live copy
+    run = manager.active[job_id] = runs.Run(manager, job)  # running: its live copy
     try:
-        _, ctx = client.portal.call(manager.commands.context, job)
-        client.portal.call(manager._mark, job, manager.registry.get("dummy"), ctx, set())
+        run.tool, run.ctx = client.portal.call(manager.commands.context, job)
+        client.portal.call(run._mark)
     finally:
         del manager.active[job_id]
     assert job.listing["looked_up"] is True
@@ -3567,15 +3579,15 @@ def test_a_retry_with_another_tool_in_use_changes_nothing(client):
 def ending(client, monkeypatch):
     """A job's run held as it ends, till it's let go: its end being saved."""
     entered, release = threading.Event(), threading.Event()
-    save = queue.JobManager._save_firmly
+    save = runs.Run._save_firmly
 
-    async def held(self, job):
+    async def held(self):
         if not entered.is_set():
             entered.set()
             await asyncio.to_thread(release.wait, 10)
-        return await save(self, job)
+        return await save(self)
 
-    monkeypatch.setattr(queue.JobManager, "_save_firmly", held)
+    monkeypatch.setattr(runs.Run, "_save_firmly", held)
     return entered, release
 
 

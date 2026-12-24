@@ -136,9 +136,9 @@ class Partials:
             if not left:
                 continue
             busy = await self.store.undone_keys(job.tool, list(left))
-            for active in self.manager.active.values():
-                if active.job.tool == job.tool:
-                    busy.update(active.state.stats.get("downloading") or ())
+            for run in self.manager.active.values():
+                if run.job.tool == job.tool:
+                    busy.update(run.state.stats.get("downloading") or ())
             if kept := [key for key in left if key in busy]:
                 log.info(
                     "job %s: partial files of %d kept: another job has them", job.id, len(kept)

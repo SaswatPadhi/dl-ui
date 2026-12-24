@@ -13,7 +13,7 @@ folder's Delete takes what's downloaded alone: what the tools are still writing,
 (their partial files, which it hides), stays where it is, their downloads going on, nothing of
 them unchosen (``_still_written``). A download's own (its files', a folder of its listing's)
 takes all of it: a file its tool is writing is no longer chosen, its tool running again without
-it, before it goes (``JobManager.stop_writing``). Nothing is moved from another file system (a
+it, before it goes (``Files.stop_writing``). Nothing is moved from another file system (a
 folder mounted in the downloads), nor a folder holding one: it would be copied, and the files of
 a mount in the trash would be deleted with it.
 
@@ -724,7 +724,7 @@ class Trash:
         the trash, as an entry of its own: the jobs' downloaded files in it aren't downloaded
         anymore, nor chosen. ``whole`` (a download's own deletions): all of it, a file a running
         download is writing in it too, no longer chosen, its tool stopped first
-        (``JobManager.stop_writing``). Else (the download folder's Delete), what's downloaded of
+        (``Files.stop_writing``). Else (the download folder's Delete), what's downloaded of
         it alone: what the tools are still writing, or working on (``_still_written``), stays
         where it is, with the folders on its way, their downloads going on (409 if that's all
         of it)."""
@@ -740,9 +740,11 @@ class Trash:
         async with self._lock:
             kept: set[str] = set()
             if whole:
-                await self.manager.stop_writing(path)
+                await self.manager.files.stop_writing(path)
             else:
-                writing = {at.removeprefix(f"{up}/") for at in await self.manager.writing_in(path)}
+                writing = {
+                    at.removeprefix(f"{up}/") for at in await self.manager.files.writing_in(path)
+                }
                 try:
                     kept, other = await asyncio.to_thread(
                         _still_written, base, real, name, folder, writing
@@ -782,7 +784,7 @@ class Trash:
         try:
             found = await self.manager.files.downloaded(job_id, idx)
         except JobError:  # (404, unless it's downloading it)
-            if not (writing := await self.manager.downloading_file(job_id, idx)):
+            if not (writing := await self.manager.files.downloading(job_id, idx)):
                 raise
             found = writing[0]
         if (at := downloads_path(str(found), self.settings.download_dir)) is None:

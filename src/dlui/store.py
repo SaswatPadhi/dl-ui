@@ -95,7 +95,7 @@ class Job:
     created_at: str = field(default_factory=arrived)  # when it came in line
     started_at: str | None = None
     finished_at: str | None = None
-    position: int = 0  # in the queue, top first; the JobManager keeps it (never save_job)
+    position: int = 0  # in the queue, top first; sorting.Order keeps it (never save_job)
     # Its files listed again every so many hours, for new ones; 0: never (set_refresh; never
     # save_job, as a running job's saves would undo it)
     refresh_hours: float = 0

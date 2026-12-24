@@ -402,7 +402,8 @@ class Listings:
 
     def _listed(self, job_id: str, listing: asyncio.Task | None) -> None:
         """A job's files are listed, or their listing ended otherwise: a run waiting for them
-        goes on (``_listed_first``). Unless that was stopped, and another listing is its own."""
+        goes on (``Run._listed_first``). Unless that was stopped, and another listing is its
+        own."""
         if self.under_way.get(job_id) is listing:
             self._listing_files.discard(job_id)
 

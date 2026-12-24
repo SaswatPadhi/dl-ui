@@ -221,7 +221,7 @@ async def _local_host(link: str | None) -> frozenset[str]:
 
 def tools_jail(ctx: RunContext, what: str, **kwargs) -> Jail:
     """The jail of a job's tools: they write the downloads, the job's own folder and its
-    profile's cache (Deno's too: ``JobManager._env``); read their own config files; and connect
+    profile's cache (Deno's too: ``Commands.env``); read their own config files; and connect
     where the job's profile lets them (``pinned``)."""
     config = {
         "ytdlp": ("yt-dlp",),

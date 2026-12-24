@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from dlui import queue, storage
+from dlui import queue, runs, storage
 from dlui.app import create_app
 from dlui.config import ConfigError
 from dlui.downloaders import Item, RunContext
@@ -149,7 +149,7 @@ def test_tool_killed_by_a_signal_is_retried(client):
 
 
 def test_cancel_stops_a_tool_that_ignores_sigterm(client, settings, monkeypatch):
-    monkeypatch.setattr(queue, "run_process", functools.partial(run_process, kill_grace=0.5))
+    monkeypatch.setattr(runs, "run_process", functools.partial(run_process, kill_grace=0.5))
     job = add(client, "stubborn")
     wait_job(client, job["id"], until=("running",))
     pid_file = settings.jobs_dir / job["id"] / "child.pid"

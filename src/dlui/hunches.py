@@ -120,15 +120,15 @@ class Hunches:
         # As its run has it, if it runs (claimed meanwhile, say: its copy as it waited is older
         # now); else as it waits, unless another tool took it over meanwhile.
         async with self.manager.claiming:
-            if active := self.manager.active.get(job_id):
-                job = active.job
-            was = None if active else downloader.id
+            if run := self.manager.active.get(job_id):
+                job = run.job
+            was = None if run else downloader.id
             if job.tool != downloader.id or not await self.store.take_over(
                 job, other.id, options, rest, title, was
             ):
                 return None
-            if active:
-                active.state.title = job.title
+            if run:
+                run.state.title = job.title
             await self.store.save_items(job_id, [])
         log.info("job %s: %s: %s takes it over", job_id, why, other.name)
         with contextlib.suppress(JobError):  # (as it is now: paused meanwhile, say)
@@ -138,7 +138,7 @@ class Hunches:
     def go_on(self, job: Job) -> None:
         """A job another tool took over (``fall_back``) goes on with it: its title found, and
         listed, if it waits (in line or paused; listed too if its file picker waits for its
-        files). A running one runs again (``_listed_first``)."""
+        files). A running one runs again (``Run._listed_first``)."""
         if job.status in (QUEUED, PAUSED):
             self.manager.titles.start(job)
         if job.status in (QUEUED, PAUSED) or self.manager.listings.awaited(job.id):

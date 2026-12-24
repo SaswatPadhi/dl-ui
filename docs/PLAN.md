@@ -45,7 +45,7 @@ A job is a link, a tool, its options, a proxy profile (and cookies, and a browse
 - **Progress** (`progress.py`) of a listed job is of all its chosen files, over all its runs: the downloaded files' sizes, and how far the current one is.
 - **Kept paths:** a job keeps where its files went (`job.files`: up to 500; its count stays exact), and each listed file where it is (`items.path`).
 
-Modules: `queue.py`, `listings.py` (jobs' files: listed, their sizes, listed again), `titles.py`, `hunches.py` (links that aren't their tool's kind after all), `commands.py` (what the tools run with, side commands, their lines in the log), `tasks.py` (the running tasks), `turns.py`, `sorting.py` (the queue's order), `files.py` (where their downloaded files are), `partials.py` (removed downloads' partial files), `downloaders/base.py`.
+Modules: `queue.py` (what's asked of jobs), `runs.py` (a job's run, from its claim to how it ended), `writing.py` (what its tool is writing, deleted under it, say), `listings.py` (jobs' files: listed, their sizes, listed again), `titles.py`, `hunches.py` (links that aren't their tool's kind after all), `commands.py` (what the tools run with, side commands, their lines in the log), `tasks.py` (the running tasks), `turns.py`, `sorting.py` (the queue's order), `files.py` (where their downloaded files are), `partials.py` (removed downloads' partial files), `downloaders/base.py`.
 
 ## The tools
 

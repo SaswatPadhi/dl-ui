@@ -641,7 +641,7 @@ async def resume_jobs(svc: Svc, body: JobsChosen | None = None) -> dict[str, Any
 
 @router.post("/jobs/sort")
 async def sort_jobs(svc: Svc, body: SortRequest | None = None) -> dict[str, Any]:
-    """Order the queue (``JobManager.sort``): by status, by when jobs were added or saved, by
+    """Order the queue (``Order.sort``): by status, by when jobs were added or saved, by
     name, by size, by tool or by proxy profile, either way round. Otherwise jobs keep their
     place, and new ones go on top. The sort is the queue's now (``sort``: ``queue.sort`` in the
     state)."""
@@ -941,7 +941,7 @@ async def get_file(job_id: str, idx: IndexParam, request: Request, svc: Svc) -> 
         path = await svc.manager.files.downloaded(job_id, idx)
         name, cache = path.name, "private, max-age=600"
     except JobError:
-        if not (partial := await svc.manager.downloading_file(job_id, idx)):
+        if not (partial := await svc.manager.files.downloading(job_id, idx)):
             raise
         (path, name), cache = partial, "no-store"
     try:  # (in the downloads alone, whatever a link on its way points to by now)

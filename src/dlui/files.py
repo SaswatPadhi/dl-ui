@@ -1,5 +1,5 @@
-"""Jobs' downloaded files on disk: where each is in the downloads, and those deleted, moved or back,
-by anything (a file manager, a shell, the page)."""
+"""Jobs' files on disk: where each downloaded one is in the downloads, those deleted, moved or back,
+by anything (a file manager, a shell, the page), and those being downloaded."""
 
 from __future__ import annotations
 
@@ -58,7 +58,8 @@ def finds_files(downloader: Downloader) -> bool:
 
 
 class Files:
-    """Where jobs' downloaded files are, as their tools saved them, and whether they still are."""
+    """Where jobs' downloaded files are, as their tools saved them, and whether they still are;
+    and what running downloads are writing."""
 
     def __init__(self, manager: JobManager) -> None:
         self.manager = manager
@@ -207,9 +208,50 @@ class Files:
             raise JobError("This file isn't there anymore", 404)
         return path
 
+    async def downloading(self, job_id: str, idx: int) -> tuple[Path, str] | None:
+        """The listed file a running job is downloading now, as far as it has it (its tool's
+        partial file, where it can say), and the name it's to have (which says what it is); None
+        if the job isn't on this file, or nothing of it is there yet (or it's out of the
+        download folder, as its tool writes it)."""
+        run = self.manager.active.get(job_id)
+        item = await self.store.get_item(job_id, idx)
+        if not (run and item and not item.done):
+            return None
+        if item.key not in (run.state.stats.get("downloading") or ()):
+            return None
+        tool, ctx = self.registry.get(run.job.tool), self.commands.on_disk(run.job)
+        found = await asyncio.to_thread(tool.partial, ctx, item, run.state)
+        return (Path(found), item.name) if found and in_folder(found, ctx.download_dir) else None
+
     async def changed(self, job_id: str) -> None:
         """Show a job with its listing's counts as they are now (its files put in the trash, or
         back, say), unless it's gone; and where its files are, found again (``on_change``)."""
         self.on_change(job_id)
         with contextlib.suppress(JobError):
             await self.manager.listings.recount(job_id)
+
+    async def stop_writing(self, rel: str) -> None:
+        """Running downloads whose tools are writing a file in ``rel`` (a file or folder of the
+        downloads, as the page names it), as it's about to be deleted: no longer
+        (``Writing.stop``), once their tools have stopped, so that none writes into what's
+        deleted. A UserError (409) if one didn't stop in time."""
+        root = self.settings.download_dir
+        for run in list(self.manager.active.values()):
+            hit = {
+                idx
+                for path, idx in (await run.writing.now()).items()
+                if (at := downloads_path(path, root)) is not None and within(at, rel)
+            }
+            if hit:
+                await run.writing.stop(hit, f"{rel}: deleted from the downloads")
+
+    async def writing_in(self, rel: str) -> set[str]:
+        """The files running downloads' tools are writing now in ``rel`` (a file or folder of
+        the downloads, as the page names it), as the downloads name them: left as they are as
+        the download folder's Delete takes what's downloaded there (``Trash.delete``)."""
+        root, found = self.settings.download_dir, set()
+        for run in list(self.manager.active.values()):
+            for path in await run.writing.now():
+                if (at := downloads_path(path, root)) is not None and within(at, rel):
+                    found.add(at)
+        return found

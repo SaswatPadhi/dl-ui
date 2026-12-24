@@ -49,7 +49,7 @@ class Peeks:
         self.root = root  # the same, as dl-ui names it (safefs')
         self.folder = previews_dir / FILES
         # While one is made (asked for, as the window shows it): the jobs' pictures and clips
-        # ahead of time wait (JobManager.viewing)
+        # ahead of time wait (Pictures.viewing)
         self._viewing = viewing
         self._lengths: dict[str, float | None] = {}  # a video's (None: it doesn't say)
         self._clips: dict[str, set[int]] = {}  # those cut

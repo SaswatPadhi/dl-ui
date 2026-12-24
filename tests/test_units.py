@@ -82,6 +82,7 @@ from dlui.proxies import (
     submitted_url,
 )
 from dlui.rates import MOST, format_rate, kept_rate, parse_rate
+from dlui.runs import Run
 from dlui.sandbox import Secret
 from dlui.storage import anonymous_volume
 from dlui.store import FIRST, GRAB, Job, Store
@@ -4081,9 +4082,10 @@ async def test_title_never_reverts_to_none_on_stale_save_or_active_update(tmp_pa
     DB, and _set_title keeps an active job and its JobState in sync."""
     from dlui.config import Settings
     from dlui.db import Database
-    from dlui.downloaders import JobState, Registry
+    from dlui.downloaders import Registry
     from dlui.events import EventBus
-    from dlui.queue import JobManager, _Active
+    from dlui.queue import JobManager
+    from dlui.runs import Run
     from dlui.store import Job, Store
 
     downloads = tmp_path / "downloads"
@@ -4107,14 +4109,14 @@ async def test_title_never_reverts_to_none_on_stale_save_or_active_update(tmp_pa
         # Simulate a running job whose active copy started with title=None while listing sets title
         active_job = await store.get_job("j1")
         assert active_job is not None and active_job.title is None
-        mgr.active["j1"] = _Active(active_job, JobState())
+        mgr.active["j1"] = Run(mgr, active_job)
         await mgr.set_title("j1", "My Playlist")
         assert mgr.active["j1"].job.title == "My Playlist"
         assert mgr.active["j1"].state.title == "My Playlist"
 
         # A stale copy with title=None saved afterwards must preserve the DB title
         stale = Job(id="j1", url="https://y/p", requested_tool="ytdlp", tool="ytdlp", title=None)
-        await mgr._save(stale)
+        await mgr.save(stale)
         assert stale.title == "My Playlist"
         assert (await store.get_job("j1")).title == "My Playlist"
     finally:
@@ -4504,10 +4506,10 @@ async def test_a_job_whose_run_isnt_over_isnt_claimed_again(tmp_path):
     after it was claimed)."""
     async with _manager(tmp_path) as mgr:
         await mgr.store.add_job(Job("j1", "https://example.com/a.bin", "curl", "curl"))
-        run = await mgr._claim()
-        assert run and run.id == "j1"
-        mgr.active["j1"] = queue._Active(run, JobState())
-        await mgr.store.save_job(replace(run, status=queue.QUEUED))
+        job = await mgr._claim()
+        assert job and job.id == "j1"
+        mgr.active["j1"] = Run(mgr, job)
+        await mgr.store.save_job(replace(job, status=queue.QUEUED))
         assert await mgr._claim() is None
         del mgr.active["j1"]  # (its run's over)
         assert (again := await mgr._claim()) and again.id == "j1"
@@ -4526,9 +4528,9 @@ async def test_a_link_taken_over_as_its_job_changes(tmp_path, monkeypatch, meanw
         check, runs = mgr.check_unfinished, []
 
         async def dispatched() -> None:  # (as the dispatcher does: claimed, then started)
-            if run := await mgr._claim():
-                mgr.active[run.id] = queue._Active(run, JobState())
-                runs.append(run)
+            if job := await mgr._claim():
+                mgr.active[job.id] = Run(mgr, job)
+                runs.append(job)
 
         async def changed(job: Job) -> None:  # (as it's taken over, once it's read)
             await check(job)
@@ -4563,7 +4565,7 @@ FAILED_DUE = {"status": "failed", "listing": {"state": "ready"}, **DUE}
 # runs); and what its run has of it, asked once it runs (None: turned down then)
 ASKED = {
     "pause": ({}, lambda m: m.pause_job("j1", quiet=True), "paused", lambda run: run.paused),
-    "cancel": ({}, lambda m: m.cancel("j1"), "cancelled", lambda run: run.user_cancelled),
+    "cancel": ({}, lambda m: m.cancel("j1"), "cancelled", lambda run: run.cancelled),
     "remove": ({}, lambda m: m.remove("j1"), None, None),
     "start next": (DUE, lambda m: m.start_next("j1"), "running", None),
     "resume": (
@@ -4612,14 +4614,14 @@ async def test_whats_asked_of_a_job_as_its_claimed(tmp_path, monkeypatch, claime
         files = [Item("a", "a.jpg", done=bool(failed)), Item("b", "b.jpg", failed=failed)]
         await mgr.store.save_items("j1", files)
 
-        async def idle(job: Job) -> None:  # (its run, as long as the test is)
+        async def idle(run: Run) -> None:  # (its run, as long as the test is)
             await asyncio.Event().wait()
 
         claims: list[asyncio.Task] = []
 
         async def dispatched() -> None:  # (as the dispatcher does: claimed, then started)
-            if run := await mgr._claim():
-                mgr._start(run)
+            if job := await mgr._claim():
+                mgr._start(job)
 
         def claiming(then: Any) -> Any:  # (as it's read, to be changed: claimed then)
             async def meanwhile(*args: Any) -> Any:
@@ -4631,7 +4633,7 @@ async def test_whats_asked_of_a_job_as_its_claimed(tmp_path, monkeypatch, claime
 
             return meanwhile
 
-        monkeypatch.setattr(mgr, "_run", idle)
+        monkeypatch.setattr(Run, "run", idle)
         monkeypatch.setattr(mgr.titles, "start", lambda job: None)  # (not looked up here)
         if claimed == "just before":
             claims.append(asyncio.create_task(dispatched()))
