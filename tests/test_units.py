@@ -3992,7 +3992,7 @@ def test_common_folder_and_job_api_files(tmp_path):
 
 
 async def test_job_folder_combines_files_and_located_items(tmp_path):
-    """job_folder unions job.files and done items' cached paths, returning None with none."""
+    """``Files.folder`` unions job.files and done items' cached paths, returning None with none."""
     from dlui.config import Settings
     from dlui.db import Database
     from dlui.downloaders import Registry
@@ -4016,7 +4016,7 @@ async def test_job_folder_combines_files_and_located_items(tmp_path):
         )
         empty = Job(id="j0", url="https://example.com/a", requested_tool="curl", tool="curl")
         await store.add_job(empty)
-        assert await mgr.job_folder("j0") is None
+        assert await mgr.files.folder("j0") is None
 
         job = Job(
             id="j1",
@@ -4035,7 +4035,7 @@ async def test_job_folder_combines_files_and_located_items(tmp_path):
             ],
         )
         await store.found_at("j1", {0: "mega/Pack/CD1/1.mp4", 1: "mega/Pack/CD2/2.mp4"})
-        assert await mgr.job_folder("j1") == "mega/Pack"
+        assert await mgr.files.folder("j1") == "mega/Pack"
     finally:
         await db.close()
 
@@ -4164,7 +4164,7 @@ async def test_downloader_folders_open_root_not_nested_subfolders(tmp_path):
                 Item("h2", "Y/Z/2.mp4", done=False, data={"path": "X/Y/Z/2.mp4"}),
             ],
         )
-        assert await mgr.job_folder("m1") == "mega/X"
+        assert await mgr.files.folder("m1") == "mega/X"
 
         # Single MEGA file lives directly in mega/
         mega_file = Job(
@@ -4175,7 +4175,7 @@ async def test_downloader_folders_open_root_not_nested_subfolders(tmp_path):
             files=[str(downloads / "mega/solo.mp4")],
         )
         await store.add_job(mega_file)
-        assert await mgr.job_folder("m2") == "mega"
+        assert await mgr.files.folder("m2") == "mega"
 
         # 2. Open directory https://example.org/X/?C=M;O=A with nested X/Y/Z/1.bin downloaded
         od_job = Job(
@@ -4194,7 +4194,7 @@ async def test_downloader_folders_open_root_not_nested_subfolders(tmp_path):
                 Item("u2", "Y/Z/2.bin", done=False, data={"path": "example.org/X/Y/Z/2.bin"}),
             ],
         )
-        assert await mgr.job_folder("o1") == "example.org/X"
+        assert await mgr.files.folder("o1") == "example.org/X"
 
         # S3 bucket open directory with ?prefix=X/
         s3_job = Job(
@@ -4217,7 +4217,7 @@ async def test_downloader_folders_open_root_not_nested_subfolders(tmp_path):
                 )
             ],
         )
-        assert await mgr.job_folder("o2") == "my-bucket.s3.amazonaws.com/X"
+        assert await mgr.files.folder("o2") == "my-bucket.s3.amazonaws.com/X"
 
         # Redirected open directory derives root from listed item path minus relative name
         redir_job = Job(
@@ -4240,7 +4240,7 @@ async def test_downloader_folders_open_root_not_nested_subfolders(tmp_path):
                 )
             ],
         )
-        assert await mgr.job_folder("o3") == "cdn.example.org/new/X"
+        assert await mgr.files.folder("o3") == "cdn.example.org/new/X"
 
         # 3. gallery-dl creator with posts in Y/Z (done) and A (not yet done) -> opens creator X
         gdl_job = Job(
@@ -4259,7 +4259,7 @@ async def test_downloader_folders_open_root_not_nested_subfolders(tmp_path):
                 Item("site/X/A/2", "A/2.jpg", done=False),
             ],
         )
-        assert await mgr.job_folder("g1") == "site/X"
+        assert await mgr.files.folder("g1") == "site/X"
 
         # Single gallery-dl album opens that album folder
         gdl_album = Job(
@@ -4278,7 +4278,7 @@ async def test_downloader_folders_open_root_not_nested_subfolders(tmp_path):
                 Item("flickr/u/Album/2", "2.jpg", done=False),
             ],
         )
-        assert await mgr.job_folder("g2") == "flickr/u/Album"
+        assert await mgr.files.folder("g2") == "flickr/u/Album"
 
         # Unlisted gallery-dl job uses done.txt even when job.files only kept recent subfolder
         gdl_unlisted = Job(
@@ -4292,7 +4292,7 @@ async def test_downloader_folders_open_root_not_nested_subfolders(tmp_path):
         g3dir = config / "jobs" / "g3"
         g3dir.mkdir(parents=True)
         (g3dir / "done.txt").write_text("site/X/post1/1\nsite/X/post2/sub/500\n")
-        assert await mgr.job_folder("g3") == "site/X"
+        assert await mgr.files.folder("g3") == "site/X"
 
         # 4. yt-dlp uses files.tsv past job.files if spanning multiple uploaders
         yt_job = Job(
@@ -4309,7 +4309,7 @@ async def test_downloader_folders_open_root_not_nested_subfolders(tmp_path):
             f"1\thttps://y/1\t{downloads / 'YouTube/ChannelA/v1 [1].mp4'}\n"
             f"2\thttps://y/2\t{downloads / 'YouTube/ChannelB/v2 [2].mp4'}\n"
         )
-        assert await mgr.job_folder("y1") == "YouTube"
+        assert await mgr.files.folder("y1") == "YouTube"
     finally:
         await db.close()
 

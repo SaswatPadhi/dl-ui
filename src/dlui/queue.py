@@ -14,7 +14,7 @@ import sqlite3
 import stat
 import time
 from collections import Counter
-from collections.abc import AsyncIterator, Callable, Collection
+from collections.abc import AsyncIterator, Collection
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -25,10 +25,7 @@ from dlui.commands import Commands, logged_command
 from dlui.config import Settings
 from dlui.downloaders import AUTO, Downloader, Item, JobState, Outcome, Registry, RunContext
 from dlui.downloaders.base import (
-    Folders,
     Unsuited,
-    common_folder,
-    downloaded_path,
     forget_failed,
     forget_gone,
     size_in,
@@ -37,6 +34,7 @@ from dlui.downloaders.matchers import same_key, site_label
 from dlui.downloaders.registry import Preference
 from dlui.errors import JobError, UserError
 from dlui.events import EventBus
+from dlui.files import Files, downloads_path, finds_files, in_folder, within
 from dlui.hunches import Hunches
 from dlui.listings import Listings
 from dlui.options import masked, unmasked
@@ -154,28 +152,6 @@ def _keys(files: set[tuple[str, ...]]) -> set[str]:
     return {key for keys in files for key in keys}
 
 
-def downloads_path(path: str, root: Path) -> str | None:
-    """A tool's word for where a file is, as the downloads name it ("a/b.jpg"), if it's in them
-    (as it's written; the downloads as they're named, or as they really are); else None."""
-    for top in (os.path.normpath(root), os.path.realpath(root)):
-        full = os.path.normpath(os.path.join(top, path))
-        if full.startswith(os.path.join(top, "")):
-            return os.path.relpath(full, top)
-    return None
-
-
-def within(path: str, folder: str) -> bool:
-    """Whether ``path`` is ``folder`` or in it (both as the downloads name them: "a/b")."""
-    return path == folder or path.startswith(f"{folder}/")
-
-
-def _files_there(root: Path, paths: list[str]) -> set[str]:
-    """Which of ``paths`` (as the downloads name them) are files there (``Folders``: a folder of
-    many listed once)."""
-    folders = Folders([str(root / path) for path in paths], root)
-    return {path for path in paths if folders.is_file(str(root / path))}
-
-
 def _logged(log_path: Path, line: str) -> None:
     """A line added to a job's log (as its run writes its own)."""
     with contextlib.suppress(OSError), open(log_path, "a", encoding="utf-8") as logged:
@@ -218,18 +194,6 @@ def _open_deleted(group: int) -> set[str]:
 def lists(downloader: Downloader) -> bool:
     """Whether a plugin lists a job's files before it downloads them (not a single file's)."""
     return downloader.can_list and not downloader.one_file
-
-
-def _in(path: str, folder: Path) -> bool:
-    """Whether ``path`` (a tool's word for where a file is) is in ``folder``, as it's written."""
-    return os.path.normpath(os.path.join(folder, path)).startswith(
-        os.path.join(os.path.normpath(folder), "")
-    )
-
-
-def _finds_files(downloader: Downloader) -> bool:
-    """Whether a plugin says where its downloaded files are (``paths``)."""
-    return type(downloader).paths is not Downloader.paths
 
 
 def _kept(stats: dict[str, Any]) -> dict[str, Any]:
@@ -370,6 +334,7 @@ class JobManager:
         self.quotas = Quotas(self)
         self.order = Order(self)
         self.hunches = Hunches(self)
+        self.files = Files(self)
         self.tasks = Tasks(self)
         self.pictures = Pictures(self)
         self.listings = Listings(self)
@@ -378,9 +343,6 @@ class JobManager:
         self.active: dict[str, _Active] = {}
         self.paused = False
         self.pause_reason: str | None = None
-        # Told of a job whose files may be elsewhere now (downloaded, or the job removed): by the
-        # watcher (``watch``), to look again where they are
-        self.on_files: Callable[[str], None] = lambda job_id: None
         self.anonymous_volumes: list[str] = []  # where Docker made them: /downloads, say
         self.max_active = MAX_ACTIVE  # downloads at once
         self.profile_max_active: dict[str, int] = {}  # and per proxy profile, where set
@@ -900,89 +862,6 @@ class JobManager:
         self.wake()
         return job
 
-    async def check_downloaded(self, job_id: str) -> None:
-        """A job's files as they are, before they're shown (its file picker's ``check``): those
-        listed without their titles that weren't named by their files as they were downloaded
-        (by dl-ui 2.0 or older) are now; and those downloaded are as on disk (``reconcile``)."""
-        job = await self.get_job(job_id)
-        listed = job.listing and job.listing["state"] == "ready"
-        downloader = self.registry.find(job.tool)
-        if listed and downloader:
-            done = [item for item in await self.store.list_items(job_id) if item.done]
-            if names := await asyncio.to_thread(downloader.names, self.commands.on_disk(job), done):
-                await self.store.update_items(
-                    job_id, {i.idx: {"name": names[i.key]} for i in done if i.key in names}
-                )
-        await self.reconcile(job_id)
-
-    async def reconcile(self, job_id: str, check: bool = True) -> set[str] | None:
-        """A job's files as they are on disk (but with ``check`` false: where those downloaded
-        since are, alone): those marked downloaded that aren't there anymore (deleted, or moved
-        away, by anything: dl-ui's trash marks its own first) are deleted, not downloaded nor
-        chosen, so that they can be chosen again; those deleted that are back where they were
-        (as big as they were, where that's known), downloaded again. A running job's too: its
-        tool is done with those it has downloaded (those its own post-processing moved away
-        aside, never looked for), and the one it's on isn't one. Not while the download folder
-        looks away (missing or empty: a share that isn't mounted, whose files would all seem
-        gone). Where its files are, and those deleted were (as the downloads name them), to be
-        watched (``watch``); None if there's nothing to say: not listed, or by a tool that
-        doesn't say where its files are, or gone."""
-        try:
-            job = await self.get_job(job_id)
-        except JobError:
-            return None
-        tool = self.registry.find(job.tool)
-        if not (job.listing and job.listing["state"] == "ready" and tool and _finds_files(tool)):
-            return None
-        root, ctx = self.settings.download_dir, self.commands.on_disk(job)
-        done = await self.store.done_on_disk(job_id)  # (not those moved away)
-        await self._located(job_id, tool, ctx, [item for item in done if not item.path])
-        deleted = await self.store.deleted_items(job_id)
-        if check and not await asyncio.to_thread(safefs.empty, root):
-            paths = [item.path for item in (*done, *deleted) if item.path]
-            there = await asyncio.to_thread(_files_there, root, paths)
-            gone = [item for item in done if item.path not in there]
-            # Not where they were found: where their tool finds them now, if it does (moved by
-            # it since); else deleted
-            elsewhere = await self._located(job_id, tool, ctx, [i for i in gone if i.path])
-            gone = [item for item in gone if item.idx not in elsewhere]
-            back = [item for item in deleted if item.path in there]
-            if back:
-                sizes = await asyncio.to_thread(
-                    lambda: {i.idx: size_in(str(root / i.path), root) for i in back}
-                )
-                back = [item for item in back if item.size in (None, sizes[item.idx])]
-            if gone:
-                log.info("job %s: %d downloaded file(s) deleted", job_id, len(gone))
-                await self.store.mark_deleted(job_id, [item.idx for item in gone])
-            if back:
-                log.info("job %s: %d deleted file(s) back", job_id, len(back))
-                await self.store.mark_back(job_id, [item.idx for item in back])
-            if gone or back:
-                with contextlib.suppress(JobError):  # (removed meanwhile)
-                    await self.recount(job_id)  # (its listing alone: it may have changed)
-        return {item.path for item in (*done, *deleted) if item.path}
-
-    async def _located(
-        self, job_id: str, tool: Downloader, ctx: RunContext, items: list[Item]
-    ) -> dict[int, str]:
-        """Where downloaded ``items`` are, as their tool finds them, by idx (as the downloads
-        name them): set on them, and noted where it's new."""
-        if not items:
-            return {}
-        paths = await asyncio.to_thread(tool.paths, ctx, items)
-        found, new = {}, {}
-        for item in items:
-            if (path := paths.get(item.key)) and (
-                at := downloads_path(path, ctx.download_dir)
-            ) is not None:
-                found[item.idx] = at
-                if at != item.path:
-                    new[item.idx] = item.path = at
-        if new:
-            await self.store.found_at(job_id, new)
-        return found
-
     async def stop_writing(self, rel: str) -> None:
         """Running downloads whose tools are writing a file in ``rel`` (a file or folder of the
         downloads, as the page names it), as it's about to be deleted: no longer (``_drop``),
@@ -1054,7 +933,7 @@ class JobManager:
         await self.store.select_items(job_id, chosen - idxs)
         self._restart(active)
         with contextlib.suppress(JobError):
-            await self.recount(job_id)
+            await self.listings.recount(job_id)
 
     async def _stopped(self, active: _Active, ran: int) -> None:
         """Wait for a running job's tool, told to stop (to run again, or cancelled), to have:
@@ -1113,18 +992,6 @@ class JobManager:
         await self.get_job(job_id)
         return await self.store.list_items(job_id)
 
-    async def downloaded_file(self, job_id: str, idx: int) -> Path:
-        """Where a listed file the job downloaded is, to play or view: in the download folder."""
-        job = await self.get_job(job_id)
-        item = await self.store.get_item(job_id, idx)
-        tool = self.registry.find(job.tool)
-        if not (item and item.done and tool):
-            raise JobError("This file isn't downloaded", 404)
-        ctx = self.commands.on_disk(job)
-        if not (path := await asyncio.to_thread(downloaded_path, tool, ctx, item)):
-            raise JobError("This file isn't there anymore", 404)
-        return path
-
     async def downloading_file(self, job_id: str, idx: int) -> tuple[Path, str] | None:
         """The listed file a running job is downloading now, as far as it has it (its tool's
         partial file, where it can say), and the name it's to have (which says what it is); None
@@ -1138,48 +1005,7 @@ class JobManager:
             return None
         tool, ctx = self.registry.get(active.job.tool), self.commands.on_disk(active.job)
         found = await asyncio.to_thread(tool.partial, ctx, item, active.state)
-        return (Path(found), item.name) if found and _in(found, ctx.download_dir) else None
-
-    async def where(self, job: Job) -> dict[str, list[int]]:
-        """Where a job's files are in the downloads, as its tool writes them: its downloaded
-        files', each with the items it is (those its tool's post-processing moved away aside),
-        and those its last run saved (with none: a job not listed)."""
-        found: dict[str, list[int]] = {path: [] for path in job.files}
-        tool = self.registry.find(job.tool)
-        if not (tool and job.listing):
-            return found
-        ctx = self.commands.on_disk(job)
-        if job.listing["state"] == "ready" and _finds_files(tool):
-            done = await self.store.done_on_disk(job.id)
-            paths = await asyncio.to_thread(tool.paths, ctx, done) if done else {}
-            for item in done:
-                if path := paths.get(item.key):
-                    found.setdefault(path, []).append(item.idx)
-        return found
-
-    async def job_folder(self, job_id: str) -> str | None:
-        """The download's own folder in the downloads ("" for the top), or None if no files
-        have finished downloading yet."""
-        job = await self.get_job(job_id)
-        root = self.settings.download_dir
-        saved = [at for path in job.files if (at := downloads_path(path, root)) is not None]
-        tool = self.registry.find(job.tool)
-        items: list[Item] = []
-        if job.listing and job.listing["state"] in ("ready", "listing"):
-            items = await self.store.list_items(job_id)
-            done = await self.store.done_on_disk(job_id)
-            saved += [item.path for item in done if item.path]
-            missing = [item for item in done if not item.path]
-            if missing and tool and _finds_files(tool):
-                found = await self._located(job_id, tool, self.commands.on_disk(job), missing)
-                saved += list(found.values())
-        if not saved:
-            return None
-        if tool:
-            ctx = self.commands.on_disk(job)
-            if (folder := await asyncio.to_thread(tool.folder, ctx, items, saved)) is not None:
-                return folder
-        return common_folder(saved)
+        return (Path(found), item.name) if found and in_folder(found, ctx.download_dir) else None
 
     async def set_refresh(self, job_id: str, hours: float) -> Job:
         """Have a job's files listed again every ``hours``, after everything else, for new
@@ -1280,7 +1106,7 @@ class JobManager:
             active = self.active.get(job_id)  # (one that ended meanwhile: as it is)
             if active and (undone if active.batch is None else active.batch & undone) - selected:
                 self._restart(active)  # the tool would get files no longer chosen
-        return await self.recount(job_id)
+        return await self.listings.recount(job_id)
 
     async def _failed_no_more(self, job_id: str) -> None:
         """A job failed for its files alone, none of which is chosen now: completed, with the
@@ -1313,7 +1139,7 @@ class JobManager:
             if active and (active.batch is None or active.batch & dropped):
                 self._restart(active)  # the tool would get files no longer chosen
             await self._failed_no_more(job_id)
-        await self.recount(job_id)
+        await self.listings.recount(job_id)
         return sorted(dropped)
 
     async def rechoose(self, job_id: str, idxs: Collection[int]) -> Job:
@@ -1328,7 +1154,7 @@ class JobManager:
                 job = await self.get_job(job_id)
                 if job.stats.pop("cursor", None):
                     await self._save(job)
-        return await self.recount(job_id)
+        return await self.listings.recount(job_id)
 
     async def download_now(self, job_id: str, idxs: Collection[int]) -> Job:
         """Download listed files now (a folder's, say): a running job's next, at once, then the
@@ -1364,14 +1190,14 @@ class JobManager:
                 if any(item.key not in writing for item in items):  # (the one it's on: goes on)
                     active.first |= now
                     self._restart(active)
-                return await self.recount(job_id)
+                return await self.listings.recount(job_id)
             job = await self.get_job(job_id)
             job.stats.pop("cursor", None)  # (files before where it last stopped: from the start)
             if job.status == QUEUED and (first := job.stats.get(FIRST)):  # (these first too)
                 await self.store.select_items(job_id, now, add=True)
                 job.stats[FIRST] = sorted({*first, *now})
                 await self._save(job)
-                return await self.recount(job_id)
+                return await self.listings.recount(job_id)
             if job.status == COMPLETED:  # it runs again (as a new choice re-opens it: select)
                 await self.check_unfinished(job)
                 await self.store.select_items(job_id, now, add=True)
@@ -1389,24 +1215,7 @@ class JobManager:
                 job.status, job.error = QUEUED, None
             await self._save(job)
         self.wake()
-        return await self.recount(job_id)
-
-    async def counted(self, job_id: str) -> None:
-        """Show a job with its listing's counts as they are now (its files put in the trash, or
-        back, say), unless it's gone; and where its files are, found again (``on_files``)."""
-        self.on_files(job_id)
-        with contextlib.suppress(JobError):
-            await self.recount(job_id)
-
-    async def recount(self, job_id: str) -> Job:
-        """Show a job with its listing's counts as they are now (a listing under way: as it is,
-        rather than as it was before the counts were found)."""
-        counts = await self.store.item_counts(job_id)
-        job = await self.get_job(job_id)
-        if job.listing and job.listing["state"] == "ready":
-            return await self.listings.save(job_id, job.listing | counts)
-        self.publish(job)
-        return job
+        return await self.listings.recount(job_id)
 
     @staticmethod
     def _restart(active: _Active) -> None:
@@ -1593,7 +1402,7 @@ class JobManager:
         self.order.positions.pop(job_id, None)
         self.listings.forget(job_id)
         self.pictures.forget(job_id)
-        self.on_files(job_id)  # (no longer watched)
+        self.files.on_change(job_id)  # (no longer watched)
         self.bus.publish("job_removed", {"id": job_id})
         await asyncio.to_thread(self._delete, job_id)  # (thousands of pictures, on a NAS)
 
@@ -2143,14 +1952,14 @@ class JobManager:
         # got it isn't downloaded anymore, so that it can be chosen again (and one that a
         # download archive skipped isn't either). But one this run saved is, wherever it is
         # now: moved by the tool's own post-processing (--exec), and never looked for again.
-        if _finds_files(downloader) and (fresh := await self.store.not_done(job.id, done)):
+        if finds_files(downloader) and (fresh := await self.store.not_done(job.id, done)):
             paths = await asyncio.to_thread(downloader.paths, ctx, fresh)
-            on_disk = {key for key, path in paths.items() if _in(path, ctx.download_dir)}
+            on_disk = {key for key, path in paths.items() if in_folder(path, ctx.download_dir)}
             missing = {item.key for item in fresh if item.key not in on_disk}
             moved = missing - recorded
             done -= missing - moved
         if new := await self.store.mark_done(job.id, done, moved):
-            self.on_files(job.id)  # (where they are: to be watched)
+            self.files.on_change(job.id)  # (where they are: to be watched)
             sizes, names = downloader.sizes(ctx, new), downloader.names(ctx, new)
             await self.store.update_items(
                 job.id,

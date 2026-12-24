@@ -41,7 +41,8 @@ from typing import Any
 
 from dlui import browse, safefs, storage
 from dlui.errors import JobError, UserError
-from dlui.queue import JobManager, downloads_path
+from dlui.files import downloads_path
+from dlui.queue import JobManager
 from dlui.store import Job
 
 log = logging.getLogger(__name__)
@@ -678,7 +679,7 @@ class Trash:
         if (kept := self._where.get(job.id)) and kept[0] == stamp:
             return kept[1]
         found: dict[str, list[int]] = {}
-        for where, idxs in (await self.manager.where(job)).items():
+        for where, idxs in (await self.manager.files.where(job)).items():
             if idxs and (at := self._rel(where)):
                 found.setdefault(at, []).extend(idxs)
         self._where[job.id] = (stamp, found)
@@ -770,7 +771,7 @@ class Trash:
             self._changed(job_id for job_id, _, _ in taken)
         log.info("moved %s to the trash (%s)", path, trash_id)
         for job_id in {job_id for job_id, _, _ in taken}:
-            await self.manager.counted(job_id)
+            await self.manager.files.changed(job_id)
         self._count(trash_id, name)
         await self._publish()
         return self._api(entry)
@@ -779,7 +780,7 @@ class Trash:
         """Move a job's downloaded file to the trash; or the one it's downloading, as far as it
         has it (no longer chosen: its tool runs again without it)."""
         try:
-            found = await self.manager.downloaded_file(job_id, idx)
+            found = await self.manager.files.downloaded(job_id, idx)
         except JobError:  # (404, unless it's downloading it)
             if not (writing := await self.manager.downloading_file(job_id, idx)):
                 raise
@@ -870,7 +871,7 @@ class Trash:
             self._changed(job_id for job_id, _, _ in items)
         log.info("put %s back from the trash, as %s", entry["path"], went)
         for job_id in {job_id for job_id, _, _ in items}:
-            await self.manager.counted(job_id)
+            await self.manager.files.changed(job_id)
         await self._publish()
         return {"path": went}
 
@@ -915,7 +916,7 @@ class Trash:
             await self._changed_entry(trash_id, entry)
             self._changed(job_id for job_id, _, _ in items)
         for job_id in {job_id for job_id, _, _ in items}:
-            await self.manager.counted(job_id)
+            await self.manager.files.changed(job_id)
         if restored:
             log.info("put %d of %s back from the trash", len(restored), entry["path"])
         await self._publish()
@@ -951,7 +952,7 @@ class Trash:
             await self.store.purged_items(items)
             await self._changed_entry(trash_id, entry)
         for job_id in {job_id for job_id, _, _ in items}:
-            await self.manager.counted(job_id)
+            await self.manager.files.changed(job_id)
         if purged:
             log.info("purged %d of %s (%s)", purged, entry["path"], trash_id)
         await self._publish()
@@ -1005,7 +1006,7 @@ class Trash:
                 raise UserError("It isn't in the trash", 404)
             items = await self._destroy(entry)
         for job_id in {job_id for job_id, _, _ in items}:
-            await self.manager.counted(job_id)
+            await self.manager.files.changed(job_id)
         await self._publish()
 
     async def _destroy(self, entry: dict[str, Any]) -> list[tuple[str, int, str]]:
@@ -1032,7 +1033,7 @@ class Trash:
                 except OSError as exc:
                     raise _refused(exc) from exc
         for job_id in {job_id for job_id, _, _ in items}:
-            await self.manager.counted(job_id)
+            await self.manager.files.changed(job_id)
         await self._publish()
 
     async def purge(self) -> None:
@@ -1065,7 +1066,7 @@ class Trash:
                         log.warning("couldn't empty %s from the trash: %s", name, exc)
             unsized = [e for e in await self.store.trash_entries() if e["size"] is None]
         for job_id in {job_id for job_id, _, _ in items}:
-            await self.manager.counted(job_id)
+            await self.manager.files.changed(job_id)
         for entry in unsized:  # (dl-ui stopped as they were counted)
             self._count(entry["id"], PurePosixPath(entry["path"]).name)
         await self._publish()

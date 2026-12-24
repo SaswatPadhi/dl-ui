@@ -829,6 +829,16 @@ class Listings:
             job.listing = {**job.listing, **changes}
         self.manager.publish(job)
 
+    async def recount(self, job_id: str) -> Job:
+        """Show a job with its listing's counts as they are now (a listing under way: as it is,
+        rather than as it was before the counts were found)."""
+        counts = await self.store.item_counts(job_id)
+        job = await self.manager.get_job(job_id)
+        if job.listing and job.listing["state"] == "ready":
+            return await self.save(job_id, job.listing | counts)
+        self.manager.publish(job)
+        return job
+
     async def save(self, job_id: str, listing: dict[str, Any] | None) -> Job:
         """Save a job's listing (only that: the job may change meanwhile) and publish it."""
         await self.store.set_listing(job_id, listing)

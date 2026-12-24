@@ -703,7 +703,7 @@ async def get_log(job_id: str, svc: Svc, tail: int = 500, whole: bool = False) -
 @router.get("/jobs/{job_id}/folder")
 async def get_job_folder(job_id: str, svc: Svc) -> dict[str, str]:
     """The download folder holding a job's downloaded files ("" for the top)."""
-    folder = await svc.manager.job_folder(job_id)
+    folder = await svc.manager.files.folder(job_id)
     if folder is None:
         raise HTTPException(404, "No downloaded files yet")
     return {"path": folder}
@@ -800,7 +800,7 @@ async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str
     ``trashed``: its file is in the trash (not downloaded, nor chosen: chosen again, it's put
     back)."""
     if check:
-        await svc.manager.check_downloaded(job_id)
+        await svc.manager.files.check(job_id)
     job = await svc.manager.get_job(job_id)
     tool = svc.registry.find(job.tool)
     pictures = await asyncio.to_thread(svc.manager.pictures.kept, job_id, "thumbs")
@@ -843,7 +843,7 @@ async def _now(svc: Services, job_id: str, asked: set[int]) -> dict[str, Any]:
     await svc.manager.get_job(job_id)  # (404 first)
     if left := asked - await svc.trash.bring_back(job_id, asked):
         return svc.manager.job_api(await svc.manager.download_now(job_id, left))
-    await svc.manager.counted(job_id)
+    await svc.manager.files.changed(job_id)
     return svc.manager.job_api(await svc.manager.get_job(job_id))
 
 
@@ -938,7 +938,7 @@ async def get_file(job_id: str, idx: IndexParam, request: Request, svc: Svc) -> 
     has it (its tool's partial file, where it can say: gallery-dl's, yt-dlp's, megatools'), as
     what it's to be, never kept (it grows)."""
     try:
-        path = await svc.manager.downloaded_file(job_id, idx)
+        path = await svc.manager.files.downloaded(job_id, idx)
         name, cache = path.name, "private, max-age=600"
     except JobError:
         if not (partial := await svc.manager.downloading_file(job_id, idx)):

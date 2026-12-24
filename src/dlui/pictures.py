@@ -279,7 +279,7 @@ class Pictures:
             except OSError as exc:  # (a link where its record goes: its tool finds the file)
                 log.warning("job %s's %s: not in its tool's record: %s", job_id, item.name, exc)
             with contextlib.suppress(JobError):  # (removed meanwhile)
-                await self.manager.recount(job_id)
+                await self.manager.listings.recount(job_id)
 
     async def preview(self, job_id: str, idx: int, n: int) -> Path:
         """Clip ``n`` of a listed video, from across it (cut first if need be, through the

@@ -1,7 +1,7 @@
 """The downloads as they change, so that the downloads' files are as they are on disk: Linux's
 inotify says at once what's deleted, moved or put back in a folder it watches, by anything (dl-ui,
 a shell, a file manager, Samba sharing the folder), and the jobs whose files that may be are
-checked against the disk (``JobManager.reconcile``): a downloaded file deleted is no longer
+checked against the disk (``Files.reconcile``): a downloaded file deleted is no longer
 downloaded, nor chosen; one put back is again.
 
 Each folder that downloaded files are in (or deleted ones were) is watched, and those on the
@@ -32,7 +32,8 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from dlui import safefs
-from dlui.queue import JobManager, within
+from dlui.files import within
+from dlui.queue import JobManager
 
 log = logging.getLogger(__name__)
 
@@ -116,7 +117,7 @@ class Watcher:
         self.blind: str | None = None  # why some changes go unseen (looked for every SWEEP s)
 
     async def start(self) -> None:
-        self.manager.on_files = self.learn
+        self.manager.files.on_change = self.learn
         try:
             self._fd = _checked(_libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC))
             asyncio.get_running_loop().add_reader(self._fd, self._readable)
@@ -130,7 +131,7 @@ class Watcher:
         self._task = asyncio.create_task(self._work())
 
     async def stop(self) -> None:
-        self.manager.on_files = lambda job_id: None
+        self.manager.files.on_change = lambda job_id: None
         tasks = [task for task in (self._task, self._sweeper) if task]
         for task in tasks:
             task.cancel()
@@ -189,7 +190,7 @@ class Watcher:
                 self._learned[job_id] = clock
             for job_id, check in [*((j, True) for j in due), *((j, False) for j in learning)]:
                 try:
-                    paths = await self.manager.reconcile(job_id, check=check)
+                    paths = await self.manager.files.reconcile(job_id, check=check)
                 except Exception:
                     log.exception("couldn't check job %s's files", job_id)
                     continue

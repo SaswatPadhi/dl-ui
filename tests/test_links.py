@@ -213,6 +213,6 @@ def test_a_downloaded_file_never_served_through_a_link(client, settings, monkeyp
     async def found(job_id: str, idx: int) -> Path:
         return out / "dlui.db"  # (as found, before the swap)
 
-    monkeypatch.setattr(client.app.state.services.manager, "downloaded_file", found)
+    monkeypatch.setattr(client.app.state.services.manager.files, "downloaded", found)
     res = client.get(f"/api/jobs/{job['id']}/items/0/file")
     assert res.status_code == 404 and DB not in res.content
