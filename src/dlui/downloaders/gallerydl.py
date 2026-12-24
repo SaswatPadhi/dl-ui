@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from dlui import safefs
 from dlui.downloaders.base import (
@@ -63,6 +64,9 @@ _KEY = (
     "std.os.path.splitext(_path.directory + _path.build_filename(locals()))[0]"
     "[len(_path.basedirectory):]"
 )
+# A direct link's files, as gallery-dl names them ("{domain}/{path}/{filename}.{extension}"), but
+# for the link's credentials (its domain's ``user:password@``)
+_DIRECT_NAME = "\fF {domain.rpartition('@')[2]}/{path}/{filename}.{extension}"
 # Metadata in which gallery-dl tells of a file's previews, whatever its site (see _preview).
 _PREVIEW_KEYS = (
     *("display_url", "media_asset", "preview", "sample", "thumbs", "preview_url"),
@@ -189,7 +193,9 @@ class GalleryDl(Downloader):
         # itself as the job's browser (gallery-dl gives it cookies alone).
         proxy = ctx.proxy.url if ctx.proxy else None
         raw = {"proxy": proxy or "", "geo_verification_proxy": proxy or ""}
-        settings = {"proxy": proxy, "downloader": {"ytdl": {"raw-options": raw}}}
+        settings: dict[str, Any] = {"proxy": proxy, "downloader": {"ytdl": {"raw-options": raw}}}
+        if urlsplit(ctx.url).username is not None:  # (a direct link's files: named without them)
+            settings["extractor"] = {"directlink": {"filename": _DIRECT_NAME}}
         argv += ["-c", Secret("proxy.json", json.dumps(settings))]
         # A protected folder's password, as --password gives it (top-level: it beats any
         # extractor's), in a file of its own too
@@ -230,7 +236,7 @@ class GalleryDl(Downloader):
                 chosen, ctx.job_dir, json.dumps({"image-filter": " and ".join(conditions)})
             )
             argv += ["-c", str(chosen)]
-        return [*argv, "--", url]
+        return [*argv, *_link(url)]
 
     async def list_items(
         self,
@@ -243,7 +249,7 @@ class GalleryDl(Downloader):
         """A line of JSON for each file, as gallery-dl comes to it: those it has to fetch a
         page of each for (FurAffinity's, ExHentai's) come a request apart, so they're
         ``found`` one at a time."""
-        argv = [*self._shared(options, ctx), "--print", _LISTING, "--", url]
+        argv = [*self._shared(options, ctx), "--print", _LISTING, *_link(url)]
         files: dict[str, dict[str, Any]] = {}  # by key: the first of the files saved alike
 
         def add(line: str) -> str | None:
@@ -323,7 +329,7 @@ class GalleryDl(Downloader):
         ctx: RunContext,
         run: Callable[[list[str]], Awaitable[str]],
     ) -> str | None:
-        argv = [*self._shared(options, ctx), "--range", "1", "--print", _LISTING, "--", url]
+        argv = [*self._shared(options, ctx), "--range", "1", "--print", _LISTING, *_link(url)]
         for line in (await run(argv)).splitlines():
             try:
                 path = json.loads(line)["path"]
@@ -621,6 +627,14 @@ def _on_disk(download_dir: Path, keys: Iterable[str]) -> dict[str, tuple[str, in
         if file := folders[folder].get(stem):
             found[key] = os.path.join(folder, file[0]), file[1]
     return found
+
+
+def _link(url: str) -> list[str]:
+    """gallery-dl's arguments for ``url``: it, or, with credentials (``user:password@``), a file
+    of its own that has it (a command line is anyone's to read)."""
+    if urlsplit(url).username is None:
+        return ["--", url]
+    return ["-i", Secret("link.txt", f"{url}\n")]
 
 
 def _literal(keys: Iterable[str]) -> str:

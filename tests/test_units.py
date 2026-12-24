@@ -540,6 +540,41 @@ def test_curl_keeps_a_links_credentials_off_its_command_line(tmp_path):
         assert 'user = "me:s3cret"\n' in configs
 
 
+async def test_ytdlp_and_gallerydl_keep_a_links_credentials_off_their_command_lines(tmp_path):
+    """``user:password@``: the link in a file of their own (a command line is anyone's to read),
+    as it's downloaded, listed and named, and its videos' clips are found; gallery-dl names a
+    direct link's files without them."""
+    url = "https://me:s3cret@ex.com/a/pic.jpg"
+    c, asked = ctx(tmp_path, url=url), []
+
+    async def run(argv: list[str], **_: Any) -> str:
+        asked.append(argv)
+        found = {"id": "a", "title": "A", "path": "x/a.jpg", "url": None, "size": None}
+        return json.dumps(found | {"date": None, "duration": None, "image": True, "video": False})
+
+    for tool, given in ((YT, "--batch-file"), (GDL, "-i")):
+        options = tool.validate({})
+        asked.clear()
+        asked.append(tool.build_command(url, options, c))
+        await tool.list_items(url, options, c, run)
+        await tool.find_title(url, options, c, run)
+        if tool is YT:
+            with contextlib.suppress(Exception):  # (its answer: not one, here)
+                await tool.preview_source(Item("a", "a.jpg"), options, c, run)
+        assert len(asked) == (4 if tool is YT else 3)
+        for argv in asked:
+            assert "s3cret" not in " ".join(argv) and secret(argv, given) == f"{url}\n", argv
+    named = json.loads(secret(GDL.build_command(url, GDL.validate({}), c), "-c"))
+    assert "rpartition('@')" in named["extractor"]["directlink"]["filename"]
+    plain = ctx(tmp_path, url="https://ex.com/a/pic.jpg")  # (none: as it is, named as it was)
+    for tool in (YT, GDL):
+        argv = tool.build_command(plain.url, tool.validate({}), plain)
+        assert argv[-2:] == ["--", "https://ex.com/a/pic.jpg"]
+    assert "extractor" not in json.loads(
+        secret(GDL.build_command(plain.url, GDL.validate({}), plain), "-c")
+    )
+
+
 async def test_curl_lists_its_one_file_once_saved(tmp_path):
     """curl's listing is the one file a job's runs saved, once saved (nothing is run): to see and
     play, found where it was saved, and a video's clips cut from it."""

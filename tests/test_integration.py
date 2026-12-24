@@ -6,6 +6,7 @@ it succeeds only if the tool really went through the proxy with remote DNS.
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import io
 import json
@@ -95,6 +96,31 @@ def test_socks_with_credentials(settings, registry, file_server):
             assert done["status"] == "completed", c.get(f"/api/jobs/{done['id']}/log").text
             log = c.get(f"/api/jobs/{done['id']}/log").text
             assert "s3cret" not in log  # credentials are redacted
+
+
+@pytest.mark.parametrize("tool", ["ytdlp", "gallerydl"])
+def test_a_links_credentials_go_to_its_server_alone(
+    client, file_server, socks_proxy, monkeypatch, tool
+):
+    """A link's ``user:password@``: its server gets them; no command line has them, nor the
+    saved file's name (gallery-dl's, of a direct link)."""
+    seen, spawn = [], sandbox.spawn
+
+    async def spawned(argv, *args, **kwargs):
+        seen.append(" ".join(map(str, argv)))
+        return await spawn(argv, *args, **kwargs)
+
+    monkeypatch.setattr(sandbox, "spawn", spawned)
+    proxy_id = add_proxy(client, socks_proxy)
+    ext = {"ytdlp": "mp4", "gallerydl": "jpg"}[tool]
+    url = file_server.url(f"/files/auth-{tool}.{ext}?size=5000", host=FAKE_HOST)
+    job = queue(client, url.replace("://", "://me:s3cret@"), tool, proxy=proxy_id)
+    done = wait_job(client, job["id"], timeout=60)
+    assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
+    assert seen and not [argv for argv in seen if "s3cret" in argv]
+    assert "s3cret" not in done["files"][0] + (done["title"] or ""), done["files"]
+    asked = {h.get("Authorization") for _, at, h in file_server.requests if f"auth-{tool}" in at}
+    assert asked == {"Basic " + base64.b64encode(b"me:s3cret").decode()}
 
 
 def test_direct_ignores_proxy_environment(client, settings, file_server, monkeypatch):

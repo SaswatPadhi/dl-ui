@@ -13,7 +13,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote, urlparse, urlsplit
 
 from dlui import safefs
 from dlui.downloaders.base import (
@@ -343,7 +343,7 @@ class YtDlp(Downloader):
         argv += ["-P", str(ctx.download_dir), "-o", template]
         if ctx.selection and ctx.selection[0].data is not None:
             return [*argv, *_playlist_of(ctx.selection, ctx, "selection.json")]
-        return [*argv, "--", url]
+        return [*argv, *_link(url)]
 
     async def list_items(
         self,
@@ -360,7 +360,7 @@ class YtDlp(Downloader):
 
         async def flat(target: str) -> dict[str, Any]:
             return json.loads(
-                await run([*self._shared(options, ctx), "--flat-playlist", "-J", "--", target])
+                await run([*self._shared(options, ctx), "--flat-playlist", "-J", *_link(target)])
             )
 
         info = await flat(url)
@@ -442,7 +442,7 @@ class YtDlp(Downloader):
     ) -> str | None:
         argv = [*self._shared(options, ctx), "--flat-playlist", "-I", "1"]
         fields = "%(.{playlist_index,playlist_title,playlist_channel,playlist_uploader,title})j"
-        out = await run([*argv, "--print", fields, "--", url])
+        out = await run([*argv, "--print", fields, *_link(url)])
         try:
             info = json.loads(out.strip().split("\n")[0])
         except ValueError:
@@ -566,7 +566,7 @@ class YtDlp(Downloader):
         alone, as its site has it for now), for its clips to be tried again later."""
         argv = [*self._shared(options, ctx, quality=False), "-f", _PREVIEW, "--print", _SOURCE]
         if item.data is None:  # the job's only video
-            argv += ["--", ctx.url]
+            argv += _link(ctx.url)
         else:
             argv += _playlist_of([item], ctx, f"preview-{item.idx}.json")
         try:
@@ -793,6 +793,14 @@ def _playlist(ctx: RunContext) -> dict[str, Any] | None:
     except ValueError:
         return None
     return found if isinstance(found, dict) else None
+
+
+def _link(url: str) -> list[str]:
+    """yt-dlp's arguments for ``url``: it, or, with credentials (``user:password@``), a file of
+    its own that has it (a command line is anyone's to read)."""
+    if urlsplit(url).username is None:
+        return ["--", url]
+    return ["--batch-file", Secret("link.txt", f"{url}\n")]
 
 
 def _playlist_of(items: list[Item], ctx: RunContext, name: str) -> list[str]:
