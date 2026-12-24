@@ -2723,14 +2723,8 @@ def test_the_server_log_finds_jobs_by_their_titles(client, caplog):
     unnamed = client.post(
         "/api/jobs", json={"url": "https://www.a.b/two", "tool": "dummy", "paused": True}
     ).json()[0]
-    for _ in range(200):  # (their files looked for first: that saves them, as they were)
-        if not client.get("/api/tasks").json():
-            break
-        time.sleep(0.05)
-    db = sqlite3.connect(client.app.state.services.settings.db_path)  # (as its tool would)
-    db.execute("UPDATE jobs SET title = 'Holiday Videos' WHERE id = ?", (named["id"],))
-    db.commit()
-    db.close()
+    manager = client.app.state.services.manager
+    client.portal.call(manager.set_title, named["id"], "Holiday Videos")  # (as its tool names it)
     said = logging.getLogger("dlui.test")
     said.info("job %s: 3 files listed", named["id"])
     said.info("job %s: 4 files listed", unnamed["id"])
