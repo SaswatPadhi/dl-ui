@@ -1507,9 +1507,7 @@ class JobManager:
                 else:
                     await self.store.forget_sizes(job_id)
                 self.listings.stop(job_id, clips=False)  # (one begun meanwhile: by these too)
-            was = job.listing
-            self.listings.start(job)
-            if job.listing is not was:  # (listed again from the first)
+            if self.listings.start(job):  # (listed again from the first)
                 return await self.listings.save(job_id, job.listing)
         self.publish(job)
         return job

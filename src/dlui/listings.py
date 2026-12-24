@@ -112,16 +112,17 @@ class Listings:
         self._in_line: set[str] = set()  # jobs whose files wait their turn to be listed
         self._listing_files: set[str] = set()  # jobs whose files are being listed (a run waits)
 
-    def start(self, job: Job) -> None:
+    def start(self, job: Job) -> bool:
         """In the background (a running job's first): list its files, then look up what the
         listing lacked (sizes), then fetch pictures and clips ahead of time; each stage that
-        isn't done already, unless they're under way."""
+        isn't done already, unless they're under way. Whether its files are listed from the
+        first: ``job``'s listing says so then, for the caller to save."""
         tool = self.registry.find(job.tool)
         listed = bool(job.listing and job.listing["state"] == "ready")
         if not tool or not tool.can_list or job.id in self.under_way:
-            return
+            return False
         if tool.one_file and not job.files:  # (its file, once a run has saved it)
-            return
+            return False
         if not listed:
             job.listing = {"state": "listing"}
             self._in_line.add(job.id)  # until its turn
@@ -129,6 +130,7 @@ class Listings:
         looked_up = bool(listed and job.listing.get("looked_up"))
         listing = self._listing(job.id, tool, listed, looked_up, profile=job.proxy_id)
         track(self.under_way, job.id, listing)
+        return not listed
 
     def again(self, job: Job, background: bool = False) -> None:
         """List a listed job's files again, adding new ones, then look up their sizes; in the
@@ -182,14 +184,12 @@ class Listings:
         picker waits: its files, or its sizes, go first."""
         job = await self.manager.get_job(job_id)
         self._asked.add(job_id)
-        was = job.listing
-        self.start(job)
+        if self.start(job):
+            return await self.save(job_id, job.listing)
         if job_id not in self.under_way:  # (nothing to wait for)
             self._asked.discard(job_id)
-        if job.listing is was:  # (as it was: listed, or under way, and that says so itself)
-            self.manager.publish(job)
-            return job
-        return await self.save(job_id, job.listing)
+        self.manager.publish(job)  # (listed, or under way, and that says so itself)
+        return job
 
     async def refresh(self, job_id: str) -> Job:
         """List a job's files again now, first in line, then look up the sizes of the new ones:
