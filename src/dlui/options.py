@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
 from dlui.errors import UserError
+from dlui.proxies import MASK
 
 _BOOLS = {"true": True, "1": True, "yes": True, "on": True}
 _BOOLS |= {"false": False, "0": False, "no": False, "off": False, "": False}
@@ -70,6 +71,21 @@ def _coerce(spec: OptionSpec, value: Any) -> Any:
     elif text and spec.pattern and not re.fullmatch(spec.pattern, text):
         raise OptionError(f"invalid value {text!r}")
     return text
+
+
+def masked(specs: tuple[OptionSpec, ...], values: dict[str, Any]) -> dict[str, Any]:
+    """``values`` as dl-ui shows them: each secret that's set (a password) as its mask."""
+    secret = {spec.key for spec in specs if spec.secret}
+    return {key: MASK if key in secret and value else value for key, value in values.items()}
+
+
+def unmasked(
+    specs: tuple[OptionSpec, ...], values: dict[str, Any], kept: dict[str, Any]
+) -> dict[str, Any]:
+    """``values`` as shown (``masked``), given back: each secret's mask the one it stands for
+    (``kept``'s)."""
+    secret = {spec.key for spec in specs if spec.secret}
+    return {k: kept.get(k, "") if k in secret and v == MASK else v for k, v in values.items()}
 
 
 def validate_options(

@@ -32,7 +32,8 @@ from dlui.db import MIGRATIONS
 from dlui.downloaders import Item, JobState, Media, default_registry
 from dlui.downloaders.registry import EXCEPTIONS
 from dlui.errors import NoSourceNow
-from dlui.proxies import ProxyProfile
+from dlui.options import OptionSpec
+from dlui.proxies import MASK, ProxyProfile
 from dlui.store import now
 from tests.conftest import refresh_listing, wait_job, wait_listed
 from tests.support.dummy import Dummy, routes
@@ -1295,6 +1296,41 @@ def test_a_downloads_own_options(client, tmp_path):
     assert (faster.status_code, faster.json()["options"]["delay"]) == (200, "0.01")
     assert wait_job(client, running["id"])["status"] == "completed"
     assert client.get(f"{url}/log").text.count("=== attempt") == 2
+
+
+class _Secretive(Dummy):
+    """The dummy, with a password (as gallery-dl has: a folder's)."""
+
+    id = "secretive"
+    options = (*Dummy.options, OptionSpec("password", "Password", "text", "", secret=True))
+
+
+def test_a_downloads_secret_is_never_shown(settings, registry):
+    """A download's secret (a folder's password) is never shown as it is, but as its mask; given
+    back so (its options, from its sheet; as it's retried), it stands for the one it has, kept;
+    another one is set, and none is none."""
+    registry.add(_Secretive())
+    with TestClient(create_app(settings, registry)) as client:
+        body = {"url": "https://a.b/s", "tool": "secretive", "options": {"password": "hunter2"}}
+        added = client.post("/api/jobs", json=body)
+        job = added.json()[0]
+        manager = client.app.state.services.manager
+
+        def kept() -> str:
+            return client.portal.call(manager.get_job, job["id"]).options["password"]
+
+        url = f"/api/jobs/{job['id']}"
+        done = wait_job(client, job["id"])
+        for res in (added, client.get(url), client.get("/api/jobs"), client.get("/api/state")):
+            assert "hunter2" not in res.text and MASK in res.text, res.url
+        retried = client.post(f"{url}/retry", json={"options": done["options"]}).json()
+        assert (retried["options"]["password"], kept()) == (MASK, "hunter2")
+        shown = client.patch(url, json={"options": {**done["options"], "steps": "2"}}).json()
+        assert (shown["options"]["password"], kept()) == (MASK, "hunter2")
+        client.patch(url, json={"options": {**done["options"], "password": "swordfish"}})
+        assert kept() == "swordfish"
+        cleared = client.patch(url, json={"options": {**done["options"], "password": ""}}).json()
+        assert (cleared["options"]["password"], kept()) == ("", "")
 
 
 def test_a_job_resumed_while_its_files_are_found_gets_those_chosen(

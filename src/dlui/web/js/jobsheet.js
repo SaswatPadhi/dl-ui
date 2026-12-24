@@ -7,7 +7,7 @@
 
 import { opened } from "./back.js";
 import { openLog } from "./log.js";
-import { optionControls, valueOf } from "./options.js";
+import { MASK, optionControls, valueOf } from "./options.js";
 import { redraw, tapBesideCloses } from "./sheet.js";
 import { jobTitle, on, state, toolBadge, UNTITLED } from "./state.js";
 import { $, api, stamp, toast } from "./util.js";
@@ -73,6 +73,10 @@ $("#job-sheet-options").addEventListener("input", (ev) => {
   own.vals[key] = valueOf(ev.target);
   if (type !== "text") draw();
   $("#job-sheet-save").disabled = !changed();
+});
+// A password it has, shown as its mask: changed, it starts anew (another one, or none), never after it
+$("#job-sheet-options").addEventListener("beforeinput", (ev) => {
+  if (ev.target.classList.contains("secret") && ev.target.value === MASK) ev.target.value = "";
 });
 $("#job-every").addEventListener("change", () => { $("#job-sheet-save").disabled = !changed(); });
 $("#job-refresh").addEventListener("click", async () => {

@@ -42,6 +42,7 @@ from dlui.downloaders.registry import Preference
 from dlui.errors import NoSourceNow, OverQuota, UserError
 from dlui.events import EventBus
 from dlui.ffmpeg import folder
+from dlui.options import masked, unmasked
 from dlui.previews import (
     NO_CLIPS,
     Choice,
@@ -1240,6 +1241,7 @@ class JobManager:
                 data["listing"] = {**data["listing"], "refreshing": True}
         if job.tool in self.registry:  # whether pausing it starts it over
             tool = self.registry.get(job.tool)
+            data["options"] = masked(tool.options, job.options)  # (its secrets: never shown)
             data["resumable"] = tool.resumable(job.url, job.options, job.stats)
             # Held by its profile's MEGA quota: tried when it lets it (but a paused one)
             waits = job.status == QUEUED or (job.status in (COMPLETED, FAILED) and job.retry_at)
@@ -2208,7 +2210,7 @@ class JobManager:
         if job.tool not in self.registry:
             raise JobError("Its tool isn't there anymore", 409)
         downloader = self.registry.get(job.tool)
-        options = downloader.validate(raw)
+        options = downloader.validate(unmasked(downloader.options, raw, job.options))
         changed = {key for key, value in options.items() if job.options.get(key) != value}
         if not changed:
             return job
@@ -2467,7 +2469,10 @@ class JobManager:
         other = tool if tool and tool != job.tool else None
         chosen = None
         if other or options is not None:
-            chosen = self.registry.get(other or job.tool).validate(options)
+            target = self.registry.get(other or job.tool)
+            if options is not None and not other:  # (as shown: its secrets, those it has)
+                options = unmasked(target.options, options, job.options)
+            chosen = target.validate(options)
         if job.status in FINISHED or other:
             await self._check_unfinished(replace(job, tool=other or job.tool))
         # Nothing more for it through its old profile, or with its old tool; its pictures and

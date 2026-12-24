@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 
-from tests.web.conftest import add
+from tests.web.conftest import NOWHERE, add
 
 
 def test_new_downloads_options_from_settings(page):
@@ -92,3 +92,31 @@ def test_a_downloads_own_options(page):
     assert page.input_value('#job-sheet-options [data-key="quality"]') == "audio"
     page.mouse.click(5, 5)  # beside it
     page.wait_for_selector("#job-sheet", state="hidden")
+
+
+def test_a_downloads_password_is_never_in_the_page(page):
+    """A download's password is never in the page: its sheet shows its mask, which, typed over, is
+    the new one sent (not the mask with it)."""
+    job = page.evaluate(
+        """async (url) => {
+             await fetch('api/queue/pause', {method: 'POST'});
+             const res = await fetch('api/jobs', {method: 'POST',
+               headers: {'content-type': 'application/json'},
+               body: JSON.stringify({url, tool: 'gallerydl', paused: true,
+                                     options: {password: 'hunter2'}})});
+             return (await res.json())[0].id;
+           }""",
+        NOWHERE.format(0),
+    )
+    chip = f'#jobs .job[data-id="{job}"] .job-tool'
+    page.wait_for_selector(chip)
+    page.click(chip)
+    field = '#job-sheet-options [data-key="password"]'
+    page.wait_for_selector(field)
+    assert page.input_value(field) == "\u2022" * 4
+    assert "hunter2" not in page.content()
+    page.click(field)
+    page.keyboard.type("swordfish")
+    with page.expect_request(lambda r: r.method == "PATCH") as patch:
+        page.click("#job-sheet-save")
+    assert patch.value.post_data_json["options"]["password"] == "swordfish"

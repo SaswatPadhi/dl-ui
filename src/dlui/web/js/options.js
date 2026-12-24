@@ -3,6 +3,9 @@
 
 import { esc } from "./util.js";
 
+/** A secret that's set (a password), as dl-ui shows it: given back, it stands for the one kept. */
+export const MASK = "••••";
+
 /** Whether an option shows, as the others are (``vals``): "Format" for a video, say. */
 export const visible = (tool, spec, vals) =>
   Object.entries(spec.show_if).every(([k, allowed]) => allowed.includes(vals[k]));
