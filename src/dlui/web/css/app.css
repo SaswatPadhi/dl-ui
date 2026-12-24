@@ -556,6 +556,21 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
   .file-tile .meta { font-size: .75rem; }
   .file-tile .roomy { display: inline; }
 }
+/* A file's copies (layers.js): a layer each, the downloaded ones black, the others the page's own
+   colour; a button that shows them (dupes.js). In the grid at the right of its name and the line under
+   it, centred on them; in the list after its name. On a phone, a finger's target. */
+:root { --dup-white: var(--bs-body-bg); }
+.dupes { position: relative; flex: none; display: inline-flex; padding: 0; border: 0; border-radius: .25rem; background: none;
+  color: var(--bs-body-color); line-height: 1; }
+.dupes .layers { display: block; width: 1.25rem; height: 1.25rem; }
+.tile-text { display: flex; align-items: center; gap: .35rem; min-width: 0; margin-top: .25rem; }
+.tile-text > .lines { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.file-tile .tile-text .name { margin-top: 0; }
+.title-line { display: flex; align-items: flex-start; gap: .35rem; }
+.title-line > .name-clamp { min-width: 0; }
+.title-line > .dupes { margin-top: .2em; }
+.title-line > .dupes .layers { width: 1.1em; height: 1.1em; }
+@media (pointer: coarse) { .dupes::after { content: ""; position: absolute; inset: -.5rem -.4rem; } }
 /* The grid's button and its ▾ as one box: no line between them, the ▾ close to the grid */
 #files-modal [data-view="grid"] { padding-right: .25rem; border-right: 0; }
 #files-cols-menu { padding-left: .125rem; padding-right: .5rem; border-left: 0; }

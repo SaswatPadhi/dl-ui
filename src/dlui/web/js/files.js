@@ -13,10 +13,12 @@
 // which draws nothing once another is shown. Here is what they share: how files are ordered, drawn
 // and chosen, and the window's buttons and keys, which ask the one shown (``current``).
 //
-// A downloaded file, tapped, plays (viewer.js).
+// A downloaded file, tapped, plays (viewer.js). One that has copies has an icon that says how many,
+// and how many of them are downloaded (layers.js); tapped, it shows them (dupes.js).
 
 import { fit, onBack } from "./back.js";
 import { clipPlayer, dotsOf } from "./clips.js";
+import { dupesButton } from "./layers.js";
 import { tileList } from "./tiles.js";
 import { $, byName, bytes, day, deletes, duration, esc, storage } from "./util.js";
 import { closeViewer, openViewer } from "./viewer.js";
@@ -355,25 +357,30 @@ export class Files {
     const { cls = "", on = this.chosen.has(it.idx), off = false, top = "", bottom = "", keys = PLAYS, name = it.name } = this.marks(it);
     const box = (of = "") => (`<input class="form-check-input ${of}" type="checkbox" id="file-${it.idx}"
     ${on ? "checked" : ""} ${off ? "disabled" : ""}>`);
+    const dupes = this.dupesOf(it);
+    const copies = dupes ? dupesButton(...dupes) : "";
     if (this.view !== "list") {
       const src = this.picture(it);
       const dots = noPreview(it) ? "" : dotsOf(it); // (a video's, from the first)
-      // (for: its checkbox, not the clips' dots before it, though they're buttons too)
+      const said = `<span class="name text-truncate">${esc(name)}</span>
+      <span class="meta text-body-secondary text-truncate">${this.meta(it)}</span>`;
+      // (for: its checkbox, not the clips' dots before it, though they're buttons too; its copies'
+      // icon at the right of its two lines, centred on them)
       return `<label class="file-tile${cls}" for="file-${it.idx}" data-idx="${it.idx}"${keys}${dots && " data-preview"}
       title="${esc(it.gone ? `${it.name}: ${it.gone}` : it.name)}">
       <span class="pic">${src
         ? `<img ${tiles.loaded(src) ? "src" : "data-src"}="${src}" alt="">`
         : `<i class="bi ${this.icon(it)}"></i>`}${bottom}</span>${dots}
       ${box()}${top}
-      <span class="name text-truncate">${esc(name)}</span>
-      <span class="meta text-body-secondary text-truncate">${this.meta(it)}</span>
+      ${copies ? `<span class="tile-text"><span class="lines">${said}</span>${copies}</span>` : said}
     </label>`;
     }
-    // (its box and buttons centred on its lines)
+    // (its box and buttons centred on its lines; its copies' icon after its name)
+    const named = `<span class="name-clamp" title="${esc(it.name)}">${esc(name)}</span>`;
     return `<label class="list-group-item d-flex gap-2 align-items-center file-row${cls}" data-idx="${it.idx}"${keys}>
       ${box("flex-shrink-0")}
       <span class="min-w-0 flex-grow-1">
-        <span class="name-clamp" title="${esc(it.name)}">${esc(name)}</span>
+        ${copies ? `<span class="title-line">${named}${copies}</span>` : named}
         <span class="d-block meta text-body-secondary">${this.meta(it)}</span>
       </span>${acts(top, bottom)}
     </label>`;
@@ -425,6 +432,10 @@ export class Files {
   marks() { return {}; }
 
   folderMarks() { return {}; }
+
+  /** How many copies a file has (itself among them), and how many of those are downloaded: [copies,
+   * downloaded], as the server says (``dupes``); none where it has no other. */
+  dupesOf(it) { return it.dupes?.[0] > 1 ? it.dupes : null; }
 
   /** What marks a file apart: [icon, word, color, whether its icon says it alone], or nothing. */
   mark() { return []; }
@@ -614,7 +625,7 @@ list.addEventListener("change", (ev) => {
 // picker.
 list.addEventListener("click", (ev) => {
   const el = ev.target.closest("[data-play]");
-  if (!el || ev.defaultPrevented || ev.target.closest(".clip-dot, [data-now], [data-bin], input")) return;
+  if (!el || ev.defaultPrevented || ev.target.closest(".clip-dot, [data-now], [data-bin], [data-dupes], input")) return;
   if (current.choosing(ev)) return; // (its label ticks its box, or not)
   ev.preventDefault(); // (its box stays as it is)
   current.play(entryAt(el));
@@ -656,7 +667,7 @@ let pressing = null; // {x, y, timer}: a touch held, maybe long
 let pressed = false; // a long press chose something: the click its lifting brings (if any) is none
 list.addEventListener("pointerdown", (ev) => {
   pressed = false; // (a new touch, or a click: none of a long press's)
-  if (ev.pointerType !== "touch" || ev.target.closest(".clip-dot, input, [data-now], [data-bin]")) return;
+  if (ev.pointerType !== "touch" || ev.target.closest(".clip-dot, input, [data-now], [data-bin], [data-dupes]")) return;
   const it = entryAt(ev.target);
   if (!it || !current.pressable(it)) return;
   clearTimeout(pressing?.timer);
