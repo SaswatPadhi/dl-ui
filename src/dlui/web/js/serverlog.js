@@ -22,6 +22,7 @@ let shown = []; // the lines shown
 let unseen = 0; // lines that came while scrolled down
 let timer = null;
 let looks = 0; // the last look's number: an earlier one's answer, come late, is dropped
+let anew = false; // the lines as now chosen are still to come (a look for them failed): all of them, next
 let open = false;
 
 /** "14:01:31", or "Dec 4, 14:01:31" on another day. */
@@ -112,14 +113,17 @@ function status() {
   box.innerHTML = `<div class="log-empty"><i class="bi bi-journal-check"></i><div>${why}</div></div>`;
 }
 
-/** The lines logged since the last look (``again``: all of them, as now chosen). */
+/** The lines logged since the last look (``again``: all of them, as now chosen; till they come). */
 async function look(again = false) {
   clearTimeout(timer);
   const mine = ++looks;
-  const query = new URLSearchParams({ level, limit, text, after: again ? 0 : last });
+  anew ||= again;
+  const query = new URLSearchParams({ level, limit, text, after: anew ? 0 : last });
   try {
     const data = await api(`/logs?${query}`);
     if (!open || mine !== looks) return;
+    again = anew;
+    anew = false;
     const top = again || atTop();
     if (again || !shown.length) box.textContent = "";
     if (again) [shown, unseen] = [[], 0];
@@ -140,7 +144,7 @@ async function look(again = false) {
     showMore();
   } catch (e) {
     if (!open || mine !== looks) return;
-    if (again || !shown.length) box.innerHTML = `<div class="log-empty text-danger"><i class="bi bi-exclamation-circle"></i><div>${esc(e.message)}</div></div>`;
+    if (anew || !shown.length) box.innerHTML = `<div class="log-empty text-danger"><i class="bi bi-exclamation-circle"></i><div>${esc(e.message)}</div></div>`;
   }
   timer = setTimeout(look, EVERY);
 }

@@ -160,12 +160,12 @@ function draw(text) {
   // Every run hidden by the eyes (how many, their button says: "0 of 9 runs")
   const empty = runs.some((r) => r.head) ? `<p class="text-body-secondary">No runs to show. <button type="button"
     class="btn btn-link btn-sm p-0 align-baseline" data-show-all>Show all</button></p>` : "";
-  box.innerHTML = files() + earlier + shown.map((run) => {
+  box.innerHTML = files() + earlier + (shown.map((run) => {
     if (!run.head) return run.lines.length ? `<pre>${body(run.lines)}</pre>` : "";
     const open = folds.get(run.head) ?? run === last;
     return `<details data-head="${esc(run.head)}"${open ? " open" : ""}>
       <summary>${esc(run.what)}<span class="log-when">${ending(run, live && going.includes(run))}</span></summary><pre>${body(run.lines)}</pre></details>`;
-  }).join("") || empty;
+  }).join("") || empty);
 }
 
 /** The eyes: how many runs are of each kind, and on the button that opens them, how many are shown
