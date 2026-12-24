@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import itertools
+import logging
 from collections.abc import Callable, Coroutine, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -19,6 +20,8 @@ from dlui.thumbs import fetching, stop_fetching
 if TYPE_CHECKING:
     from dlui.queue import JobManager
 
+log = logging.getLogger(__name__)
+
 # A job's download, and its background work, by kind, as the running tasks window shows them
 DOWNLOAD = "download"
 FILES, SIZES, PICTURES, CLIPS, TITLE = "files", "sizes", "pictures", "clips", "title"
@@ -26,6 +29,7 @@ KINDS = (DOWNLOAD, FILES, SIZES, PICTURES, CLIPS, TITLE)  # (in the window's ord
 # A run's stage as it waits for its files to be listed: its file list alone (FILES) shows, not a
 # download, which hasn't begun
 LISTING_FIRST = "listing its files"
+TELL_EVERY = 1.0  # s: what the navbar's count is made of, looked at so often while a page is open
 
 
 @dataclass
@@ -96,6 +100,9 @@ class Tasks:
         self.waiting: dict[tuple[str, str], Callable[[], int]] = {}
         self._ids = itertools.count(1)
         self._stages: dict[tuple[str, str], asyncio.Task[None]] = {}
+        self._statuses: dict[str, str] = {}  # each job's, as it was shown last
+        self._changes = 0  # jobs' statuses changed, and jobs removed: so many so far
+        self._told = 0  # the count the pages were told last (none, at first)
 
     @contextlib.contextmanager
     def doing(
@@ -200,6 +207,62 @@ class Tasks:
             for job_id, kinds in jobs.items()
             if (profile := profiles_of.get(job_id)) is not None
         }
+
+    # --- the navbar's count ----------------------------------------------------------
+
+    def published(self, job: Job) -> None:
+        """A job, as it's shown anew: its status counts again if it changed (or it's new). Its
+        progress alone, shown twice a second while it runs, changes nothing."""
+        if self._statuses.get(job.id) != job.status:
+            self._statuses[job.id] = job.status
+            self._changes += 1
+
+    def removed(self, job_id: str) -> None:
+        """A job removed: what it had is counted no more."""
+        self._statuses.pop(job_id, None)
+        self._changes += 1
+
+    async def count(self) -> int:
+        """How many tasks there are, under way or waiting their turn: all the window shows (the
+        navbar's count)."""
+        jobs = self._gathered(await self.manager.store.job_heads())
+        return sum(
+            len(group["tasks"]) + group["waiting"]
+            for _, kinds in jobs.values()
+            for group in kinds.values()
+        )
+
+    def _made_of(self) -> tuple[Any, ...]:
+        """What the count is made of, as far as it's known without the store (the jobs' statuses
+        there change as they're shown: ``_changes``): whenever the count changes, this does."""
+        runs = sorted(
+            (job_id, run.job.status, run.state.stats.get("stage") == LISTING_FIRST)
+            for job_id, run in self.manager.active.items()
+        )
+        waiting = sorted((key, count()) for key, count in self.waiting.items())
+        return self._changes, runs, len(self.under_way), len(fetching()), waiting
+
+    async def telling(self) -> None:
+        """Tell the pages how many tasks there are as that changes (as a lookup's parts are found,
+        say, or a picture the file picker asked for is fetched): what it's made of is looked at
+        every TELL_EVERY s while a page is open, and counted again once that changed. A page
+        that opens is told it in the state it's sent first."""
+        seen, failing = None, False
+        while True:
+            await asyncio.sleep(TELL_EVERY)
+            if not self.manager.bus.listening or (now := self._made_of()) == seen:
+                continue
+            try:
+                count = await self.count()
+            except Exception:  # (looked at again next time; said once, till it works again)
+                if not failing:
+                    log.exception("couldn't count the running tasks")
+                failing = True
+                continue
+            seen, failing = now, False
+            if count != self._told:
+                self._told = count
+                self.manager.bus.publish("tasks", {"count": count})
 
     async def stop_job(
         self, job_id: str, kind: str | None = None, task_id: str | None = None

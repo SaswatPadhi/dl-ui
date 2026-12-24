@@ -105,6 +105,7 @@ class JobManager:
         # has it
         self.claiming = asyncio.Lock()
         self._purger: asyncio.Task | None = None  # deletes partial files held long enough
+        self._telling: asyncio.Task | None = None  # tells the pages how many tasks there are
         self.stopping = False
 
     # --- lifecycle ----------------------------------------------------------
@@ -136,6 +137,7 @@ class JobManager:
         await self.dispatcher.start()
         self._refresher = asyncio.create_task(self.listings.refresh_due())
         self._purger = asyncio.create_task(self.partials.purge_hourly())
+        self._telling = asyncio.create_task(self.tasks.telling())
         for job in await self.store.list_jobs():  # what a restart cut short
             if job.status in (QUEUED, PAUSED):
                 self.titles.start(job)  # (unless it has its title)
@@ -178,7 +180,7 @@ class JobManager:
             *self.titles.under_way.values(),
             *self.pictures.cutting(),
         ]
-        side += filter(None, [self._refresher, self._purger])
+        side += filter(None, [self._refresher, self._purger, self._telling])
         for task in side:
             task.cancel()
         for fetch in fetching().values():  # pictures, of any job
@@ -322,6 +324,7 @@ class JobManager:
     def publish(self, job: Job) -> None:
         """Show a job as it is now, on the pages open."""
         self.bus.publish("job", self.job_api(job))
+        self.tasks.published(job)
 
     async def save(self, job: Job) -> None:
         await self.store.save_job(job)
@@ -771,6 +774,7 @@ class JobManager:
         self.pictures.forget(job_id)
         self.files.on_change(job_id)  # (no longer watched)
         self.bus.publish("job_removed", {"id": job_id})
+        self.tasks.removed(job_id)
         await asyncio.to_thread(self._delete, job_id)  # (thousands of pictures, on a NAS)
 
     def _delete(self, job_id: str) -> None:

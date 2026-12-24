@@ -452,6 +452,7 @@ async def state_payload(svc: Services) -> dict[str, Any]:
         "auto": svc.registry.preference.public(),
         "auto_defaults": Preference().public(),
         "trash": await svc.trash.summary(),
+        "tasks": await svc.manager.tasks.count(),  # (the navbar's; then as it changes: "tasks")
     }
 
 

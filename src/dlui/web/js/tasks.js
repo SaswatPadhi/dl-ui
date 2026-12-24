@@ -23,23 +23,12 @@ let timer = null;
 let looks = 0; // the last look's number: an earlier one's answer, come late, is dropped
 let open = false;
 
-/** How many tasks are under way or wait to start, on the navbar's button for them: counted every
- * 5 s while the page is shown, signed in (as tasks come and go). */
-async function countTasks() {
-  if (document.hidden || $("#app-view").classList.contains("d-none")) return;
-  let count;
-  try {
-    const { running, waiting } = counts((await api("/tasks")).flatMap((p) => p.jobs).flatMap((j) => j.groups));
-    count = running + waiting;
-  } catch {
-    return; // (as it was: the next look may get through)
-  }
-  $("#tasks-count").textContent = count;
-  $("#tasks-count").classList.toggle("d-none", !count);
-}
-setInterval(countTasks, 5000);
-document.addEventListener("visibilitychange", countTasks);
-on("auth", countTasks);
+/** How many tasks are under way or wait to start, on the navbar's button for them: as the server
+ * says, in the state it sends first, then as that changes. */
+on("tasks", () => {
+  $("#tasks-count").textContent = state.tasks;
+  $("#tasks-count").classList.toggle("d-none", !state.tasks);
+});
 
 const plural = (n, one) => `${n.toLocaleString()} ${one}${n === 1 ? "" : "s"}`;
 

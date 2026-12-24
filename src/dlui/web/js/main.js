@@ -50,7 +50,7 @@ tops.observe($("#app-view > .navbar"), { box: "border-box" });
 const HANDLERS = {
   state(s) {
     Object.assign(state, s, { jobs: new Map(s.jobs.map((j) => [j.id, j])) });
-    ["tools", "proxies", "queue", "jobs", "auto", "trash"].forEach((topic) => emit(topic));
+    ["tools", "proxies", "queue", "jobs", "auto", "trash", "tasks"].forEach((topic) => emit(topic));
     setConnected(true);
   },
   job(job) {
@@ -84,6 +84,10 @@ const HANDLERS = {
   trash(trash) {
     state.trash = trash;
     emit("trash");
+  },
+  tasks({ count }) { // (how many, as that changes)
+    state.tasks = count;
+    emit("tasks");
   },
   tools(tools) { // (their plugins, once a look upstream finds a bug they work around is fixed)
     state.tools = tools;

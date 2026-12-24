@@ -15,6 +15,11 @@ class EventBus:
         self._queue_size = queue_size
         self.closed = False
 
+    @property
+    def listening(self) -> bool:
+        """Whether any page is open: subscribed to the events."""
+        return bool(self._subscribers)
+
     def subscribe(self) -> asyncio.Queue[Event]:
         queue: asyncio.Queue[Event] = asyncio.Queue(maxsize=self._queue_size)
         self._subscribers.add(queue)

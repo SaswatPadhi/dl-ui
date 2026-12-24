@@ -246,7 +246,7 @@ class Store:
     async def job_heads(self) -> list[tuple[str, str, str, str | None]]:
         """Each job's id, status, proxy profile and when it's to be tried again, in the queue's
         order, top first: all the running tasks need of each (every job, loaded whole with the
-        paths it keeps, took long, as the page asks every few seconds)."""
+        paths it keeps, took long, as their window asks every second)."""
         rows = await self.db.fetchall(
             "SELECT id, status, proxy_id, retry_at FROM jobs ORDER BY position, created_at DESC"
         )

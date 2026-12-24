@@ -6,6 +6,7 @@ import asyncio
 import concurrent.futures
 import contextlib
 import io
+import itertools
 import json
 import logging
 import os
@@ -46,6 +47,7 @@ from dlui.errors import NoSourceNow
 from dlui.options import OptionSpec
 from dlui.proxies import MASK, ProxyProfile
 from dlui.store import Job, now
+from dlui.tasks import Tasks
 from tests.conftest import refresh_listing, wait_job, wait_listed
 from tests.support.dummy import Dummy, routes
 from tests.support.servers import FAKE_HOST, Socks5Proxy, picture, serve_app
@@ -4652,6 +4654,55 @@ def test_event_stream(settings, registry):
     assert events[0][0] == "state"
     assert "jobs" in events[0][1]
     assert [e for e, _ in events].count("job") >= 2  # queued ... completed
+
+
+def test_pages_are_told_how_many_tasks_there_are(settings, registry, monkeypatch):
+    """The navbar's count of the running tasks, as their window counts them: in the state a page
+    is sent first, then over the event stream as it changes, once for each change. It's counted
+    again only once what it's made of changes, and not at all while no page is open."""
+    monkeypatch.setattr("dlui.tasks.TELL_EVERY", 0.02)
+    counted: list[int] = []
+    count = Tasks.count
+
+    async def counting(self: Tasks) -> int:
+        counted.append(n := await count(self))
+        return n
+
+    monkeypatch.setattr(Tasks, "count", counting)
+    with TestClient(create_app(settings, registry)) as client:
+        client.post("/api/queue/pause")  # (held: downloads wait in line)
+        first, second = add(client, "https://a.b/1"), add(client, "https://a.b/2")
+        time.sleep(0.2)  # (no page open: nothing's counted)
+        assert not counted
+        events = client.portal.call(client.app.state.services.bus.subscribe)
+        told: list[int] = []
+
+        def tells(n: int) -> bool:
+            while not events.empty():
+                name, data = events.get_nowait()
+                if name == "tasks":
+                    told.append(data["count"])
+            return told[-1:] == [n]
+
+        def shown() -> int:  # (as the window counts them)
+            tree = client.get("/api/tasks").json()
+            groups = [g for p in tree for j in p["jobs"] for g in j["groups"]]
+            return sum(len(g["tasks"]) + g["waiting"] for g in groups)
+
+        wait_until(lambda: tells(2))  # (both in line)
+        assert client.get("/api/state").json()["tasks"] == shown() == 2
+        client.post(f"/api/jobs/{first['id']}/pause")
+        wait_until(lambda: tells(1))
+        client.delete(f"/api/jobs/{second['id']}")
+        wait_until(lambda: tells(0))
+        looked = len(counted)
+        client.delete(f"/api/jobs/{first['id']}")  # (paused: none fewer)
+        wait_until(lambda: len(counted) > looked)
+        looked = len(counted)
+        time.sleep(0.2)  # (nothing changes)
+        assert len(counted) == looked
+        tells(0)
+        assert told[-1] == 0 and all(a != b for a, b in itertools.pairwise(told))
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")

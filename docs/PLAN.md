@@ -18,7 +18,7 @@ How dl-ui is built, and the rules its code keeps. Why it's so is in [GOALS.md](G
 
 - **One process.** The web server and the queue share one event loop; uvicorn runs one worker, as the queue lives in it.
 - **One subprocess per run** (a download, a listing, a lookup, a picture's fetch, a clip), in its own process group and its own jail. A tool that hangs or crashes can't take dl-ui down; cancelling stops its whole group; the tools' command lines are the contract, so they update on their own.
-- **Live updates** go out as Server-Sent Events, at most twice a second per job; the page changes in place, only where something changed.
+- **Live updates** go out as Server-Sent Events, at most twice a second per job; the page changes in place, only where something changed. The running tasks' count (the navbar's) goes out as it changes: what it's made of is looked at every second while a page is open, and counted again only once that changed.
 
 Modules: `app.py` (the app, request guard), `api.py`, `queue.py` (`JobManager`), `runner.py`, `store.py` and `db.py`, `storage.py` (whether there's room, what's mounted), `events.py`.
 
