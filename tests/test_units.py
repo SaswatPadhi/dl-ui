@@ -4549,46 +4549,108 @@ async def test_a_link_taken_over_as_its_job_changes(tmp_path, monkeypatch, meanw
             assert runs[1].tool == "opendir"  # (its run's)
 
 
-@pytest.mark.parametrize("asked", ["pause", "cancel", "remove"])
+DUE = {"retry_at": "2000-01-01T00:00:00+00:00"}  # (a retry due, or one failed for its files)
+FAILED_DUE = {"status": "failed", "listing": {"state": "ready"}, **DUE}
+# What's asked of a job (of files a and b; b failed, if it did) as it's claimed: the job's fields;
+# the ask; the job as saved if that's done first and it waits no more then (else: claimed, it
+# runs); and what its run has of it, asked once it runs (None: turned down then)
+ASKED = {
+    "pause": ({}, lambda m: m.pause_job("j1", quiet=True), "paused", lambda run: run.paused),
+    "cancel": ({}, lambda m: m.cancel("j1"), "cancelled", lambda run: run.user_cancelled),
+    "remove": ({}, lambda m: m.remove("j1"), None, None),
+    "start next": (DUE, lambda m: m.start_next("j1"), "running", None),
+    "resume": (
+        {"stats": {queue.GRAB: [0]}},
+        lambda m: m.resume_job("j1"),
+        "running",
+        lambda run: run.first == {0} and run.grab is None,
+    ),
+    "download now": (
+        {"stats": {queue.FIRST: [0]}},
+        lambda m: m.download_now("j1", [1]),
+        "running",
+        lambda run: run.first == {0, 1},
+    ),
+    "choose": (FAILED_DUE, lambda m: m.select("j1", {0, 1}), "paused", lambda run: True),
+    "unchoose": (FAILED_DUE, lambda m: m.unchoose("j1", [1]), "completed", lambda run: True),
+    "choose again": (
+        {"stats": {"cursor": "x"}},
+        lambda m: m.rechoose("j1", [1]),
+        "running",
+        lambda run: "cursor" not in run.state.stats,
+    ),
+    "retry": (FAILED_DUE, lambda m: m.retry("j1"), "running", None),
+    "options": (
+        {},
+        lambda m: m.set_options("j1", {"rate_limit": "1M"}),
+        "running",
+        lambda run: run.job.options["rate_limit"] == "1M",
+    ),
+    "hide": ({}, lambda m: m.set_hidden("j1", True), "running", lambda run: run.job.hidden),
+    "refresh": ({}, lambda m: m.set_refresh("j1", 6), "running", lambda run: run.job.refresh_hours),
+}
+
+
+@pytest.mark.parametrize("asked", ASKED)
 @pytest.mark.parametrize("claimed", ["as it's done", "just before"])
-async def test_a_job_paused_cancelled_or_removed_as_its_claimed(
-    tmp_path, monkeypatch, claimed, asked
-):
-    """A waiting job paused, cancelled or removed as it's claimed: so it is before its claim
-    (which then finds nothing to start), or after it (its run stops; a running job isn't
-    removed); never in between, its run going on regardless."""
+async def test_whats_asked_of_a_job_as_its_claimed(tmp_path, monkeypatch, claimed, asked):
+    """What's asked of a waiting job just as it's claimed (to be paused, resumed, chosen from,
+    retried, its options changed...) is done before its claim, or after it, to its run; never in
+    between, saved over its run (it's running: the database says so) or lost."""
+    fields, ask, ends, on_run = ASKED[asked]
     async with _manager(tmp_path) as mgr:
-        await mgr.store.add_job(Job("j1", "https://example.com/a.bin", "curl", "curl"))
+        job = Job("j1", "https://example.com/g", "gallerydl", "gallerydl", **fields)
+        await mgr.store.add_job(job)
+        failed = "503" if job.status == "failed" else None
+        files = [Item("a", "a.jpg", done=bool(failed)), Item("b", "b.jpg", failed=failed)]
+        await mgr.store.save_items("j1", files)
+
+        async def idle(job: Job) -> None:  # (its run, as long as the test is)
+            await asyncio.Event().wait()
+
         claims: list[asyncio.Task] = []
 
         async def dispatched() -> None:  # (as the dispatcher does: claimed, then started)
             if run := await mgr._claim():
-                mgr.active[run.id] = queue._Active(run, JobState())
+                mgr._start(run)
 
-        owner, name = (mgr.store, "get_job") if claimed == "as it's done" else (mgr, "_settled")
-        then = getattr(owner, name)
+        def claiming(then: Any) -> Any:  # (as it's read, to be changed: claimed then)
+            async def meanwhile(*args: Any) -> Any:
+                read = await then(*args)
+                if not claims:
+                    claims.append(asyncio.create_task(dispatched()))
+                    await asyncio.sleep(0)  # (its claim under way)
+                return read
 
-        async def claim_meanwhile(job_id: str) -> Any:  # (as it's read to be changed, or before)
-            if not claims:
-                claims.append(asyncio.create_task(dispatched()))
-                await asyncio.sleep(0)  # (its claim under way)
-            return await then(job_id)
+            return meanwhile
 
-        monkeypatch.setattr(owner, name, claim_meanwhile)
-        action = {"pause": mgr.pause_job, "cancel": mgr.cancel, "remove": mgr.remove}[asked]
-        if (claimed, asked) == ("just before", "remove"):
-            with pytest.raises(queue.JobError, match="Cancel the job"):
-                await action("j1")
+        monkeypatch.setattr(mgr, "_run", idle)
+        monkeypatch.setattr(mgr, "_name", lambda job: None)  # (its title: not looked up here)
+        if claimed == "just before":
+            claims.append(asyncio.create_task(dispatched()))
+            await asyncio.sleep(0)  # (under way)
         else:
-            await action("j1")
+            monkeypatch.setattr(mgr.store, "get_job", claiming(mgr.store.get_job))
+        try:
+            await ask(mgr)
+            refused = False
+        except queue.JobError:
+            refused = True
         await claims[0]
         run, saved = mgr.active.get("j1"), await mgr.store.get_job("j1")
-        if claimed == "as it's done":
-            assert not run
-            assert (saved and saved.status) == {"pause": "paused", "cancel": "cancelled"}.get(asked)
-        else:
-            assert run and saved and run.cancel.is_set() == (asked != "remove")
-            assert (run.paused, run.user_cancelled) == (asked == "pause", asked == "cancel")
+        try:
+            if run or ends == "running":
+                assert run and saved.status == "running"
+            else:
+                assert (saved and saved.status) == ends
+            if claimed == "just before":
+                assert refused == (on_run is None) and (refused or on_run(run))
+            else:
+                assert not refused and (not run or on_run is None or on_run(run))
+        finally:
+            for task in mgr._running:
+                task.cancel()
+            await asyncio.gather(*mgr._running, return_exceptions=True)
 
 
 async def test_a_stopped_stages_end_leaves_the_next_ones_be(tmp_path, monkeypatch):

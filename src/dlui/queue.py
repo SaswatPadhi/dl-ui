@@ -1479,57 +1479,67 @@ class JobManager:
         if clash:
             raise JobError("This link is in the queue already, with the same tool")
 
+    @contextlib.asynccontextmanager
+    async def _as_it_is(self, job_id: str) -> AsyncIterator[_Active | None]:
+        """A job as it is, for what's asked of it: its run (None, if it has none; one ending,
+        once it's saved as it ended), and no claim of it (_claim) till that's done, so that a
+        job that waited isn't saved over its run, begun meanwhile, nor its run begun without
+        what's done (or its effect, then, lost)."""
+        while True:
+            await self._settled(job_id)
+            async with self._claiming:
+                if (active := self.active.get(job_id)) and active.finishing:
+                    continue  # (it ended just now: as it's saved)
+                yield active
+                return
+
     async def pause_job(self, job_id: str, quiet: bool = False) -> Job:
         """Hold a job until it is resumed, listing its files (``quiet``, from the running tasks:
         not, so that nothing more goes through its profile): a running job stops (keeping
         partial files), and a finished one re-opens, to download more of its files."""
-        while True:
-            if (active := self.active.get(job_id)) and not active.finishing:
+        async with self._as_it_is(job_id) as active:
+            if active:
                 active.paused, active.quiet = True, quiet
                 active.cancel.set()  # _run() marks the job paused once the tool has stopped
                 return active.job
-            await self._settled(job_id)
-            async with self._claiming:  # (not claimed meanwhile: _claim)
-                if job_id in self.active:  # (claimed just before: its run stops, as above)
-                    continue
-                job = await self.get_job(job_id)
-                if job.status in FINISHED:
-                    await self._check_unfinished(job)
-                job.status, job.progress, job.retry_at, job.finished_at = PAUSED, None, None, None
-                job.stats.pop(GRAB, None)  # (files asked for now, not yet: no longer)
-                job.stats.pop(FIRST, None)
-                if not quiet:
-                    self._list(job)
-                await self._save(job)
-                return job
+            job = await self.get_job(job_id)
+            if job.status in FINISHED:
+                await self._check_unfinished(job)
+            job.status, job.progress, job.retry_at, job.finished_at = PAUSED, None, None, None
+            job.stats.pop(GRAB, None)  # (files asked for now, not yet: no longer)
+            job.stats.pop(FIRST, None)
+            if not quiet:
+                self._list(job)
+            await self._save(job)
+            return job
 
     async def resume_job(self, job_id: str) -> Job:
         """Resume a paused job: all of its chosen files. One getting files asked for now
         (``GRAB``, a paused job's) goes on with the others once they're in: as it runs, at once
         (nothing stops, nothing's paused after them); as it waits, with them first as it runs,
         ahead of the jobs waiting still (``FIRST``)."""
-        if (active := self.active.get(job_id)) and not active.finishing and active.grab is not None:
-            active.first |= active.grab - active.grabbed  # (its tool not given them yet: first)
-            active.grab = None
-            active.state.stats.pop(GRAB, None)
-            active.state.dirty = True  # (shown as running: at its next update)
-            self._apply_state(active.job, active)
-            self.bus.publish("job", self.job_api(active.job))
-            return active.job
-        await self._settled(job_id)
-        job = await self.get_job(job_id)
-        if job.status == QUEUED and (grab := job.stats.pop(GRAB, None)):
-            job.stats[FIRST] = grab
+        async with self._as_it_is(job_id) as active:
+            if active and active.grab is not None:
+                active.first |= active.grab - active.grabbed  # (its tool not given them yet: first)
+                active.grab = None
+                active.state.stats.pop(GRAB, None)
+                active.state.dirty = True  # (shown as running: at its next update)
+                self._apply_state(active.job, active)
+                self.bus.publish("job", self.job_api(active.job))
+                return active.job
+            job = await self.get_job(job_id)
+            if job.status == QUEUED and (grab := job.stats.pop(GRAB, None)):
+                job.stats[FIRST] = grab
+                await self._save(job)
+                self._wakeup.set()
+                return job
+            if job.status != PAUSED:
+                raise JobError("Only paused jobs can be resumed")
+            if job.listing and job.listing["state"] == "error":
+                job.listing = None  # listed first again (else it downloads everything)
+            job.status, job.error, job.attempts = QUEUED, None, 0
+            job.stats.pop(GRAB, None)  # (all of its chosen files, then)
             await self._save(job)
-            self._wakeup.set()
-            return job
-        if job.status != PAUSED:
-            raise JobError("Only paused jobs can be resumed")
-        if job.listing and job.listing["state"] == "error":
-            job.listing = None  # listed first again (else it downloads everything)
-        job.status, job.error, job.attempts = QUEUED, None, 0
-        job.stats.pop(GRAB, None)  # (all of its chosen files, then)
-        await self._save(job)
         self._name(job)
         self._wakeup.set()
         return job
@@ -1728,17 +1738,18 @@ class JobManager:
     async def start_next(self, job_id: str) -> Job:
         """A waiting job goes first in line (one waiting to be retried, now): the next to
         start once a download ends, or at once if one may start."""
-        job = await self.get_job(job_id)
-        if job.status != QUEUED or job_id in self.active:
-            raise JobError("Only waiting jobs can start next")
-        jobs = await self.list_jobs()
-        others = [j.created_at for j in jobs if j.status == QUEUED and j.id != job_id]
-        first = min(others, default="")
-        if first and first <= job.created_at:  # in line by when they came: one goes before it
-            before = datetime.fromisoformat(first) - timedelta(seconds=1)
-            job.created_at = before.isoformat(timespec="seconds")
-        job.retry_at = None
-        await self._save(job)
+        async with self._as_it_is(job_id) as active:
+            job = await self.get_job(job_id)
+            if job.status != QUEUED or active:
+                raise JobError("Only waiting jobs can start next")
+            jobs = await self.list_jobs()
+            others = [j.created_at for j in jobs if j.status == QUEUED and j.id != job_id]
+            first = min(others, default="")
+            if first and first <= job.created_at:  # in line by when they came: one goes before it
+                before = datetime.fromisoformat(first) - timedelta(seconds=1)
+                job.created_at = before.isoformat(timespec="seconds")
+            job.retry_at = None
+            await self._save(job)
         self._wakeup.set()
         return job
 
@@ -2219,11 +2230,12 @@ class JobManager:
     async def set_refresh(self, job_id: str, hours: float) -> Job:
         """Have a job's files listed again every ``hours``, after everything else, for new
         ones; 0: never, as at first."""
-        job = await self.get_job(job_id)
-        if hours and self._one_file(job):
-            raise JobError("Its one file has nothing new to look for", 409)
-        await self.store.set_refresh(job_id, hours)
-        job.refresh_hours = hours  # if it's running, the live copy too
+        async with self._claiming:  # (its run's copy too, if it's claimed: _as_it_is)
+            job = await self.get_job(job_id)
+            if hours and self._one_file(job):
+                raise JobError("Its one file has nothing new to look for", 409)
+            await self.store.set_refresh(job_id, hours)
+            job.refresh_hours = hours  # if it's running, the live copy too
         self.bus.publish("job", self.job_api(job))
         return job
 
@@ -2233,19 +2245,19 @@ class JobManager:
         (but for those of its listing alone). Its files are listed again if its listing goes by
         them (an open directory's limits), and their sizes looked up again if those do
         (yt-dlp's quality)."""
-        await self._settled(job_id)  # (a run ending: as it ends, then these)
-        job = await self.get_job(job_id)
-        if job.tool not in self.registry:
-            raise JobError("Its tool isn't there anymore", 409)
-        downloader = self.registry.get(job.tool)
-        options = downloader.validate(unmasked(downloader.options, raw, job.options))
-        changed = {key for key, value in options.items() if job.options.get(key) != value}
-        if not changed:
-            return job
-        job.options = options  # (if it's running, the live copy too)
-        await self.store.set_options(job_id, options)
-        if (active := self.active.get(job_id)) and changed - downloader.lists_alone:
-            self._restart(active)
+        async with self._as_it_is(job_id) as active:  # (a run ending: as it ends, then these)
+            job = await self.get_job(job_id)
+            if job.tool not in self.registry:
+                raise JobError("Its tool isn't there anymore", 409)
+            downloader = self.registry.get(job.tool)
+            options = downloader.validate(unmasked(downloader.options, raw, job.options))
+            changed = {key for key, value in options.items() if job.options.get(key) != value}
+            if not changed:
+                return job
+            job.options = options  # (if it's running, the live copy too)
+            await self.store.set_options(job_id, options)
+            if active and changed - downloader.lists_alone:
+                self._restart(active)
         listing = job.listing and job.listing["state"]
         sized = listing in ("listing", "ready") and changed & downloader.sized_by
         if listing == "ready" and changed & downloader.lists_by:
@@ -2276,9 +2288,10 @@ class JobManager:
 
     async def set_hidden(self, job_id: str, hidden: bool) -> Job:
         """Hide a job from the queue (it goes on as it was), or show it there again."""
-        job = await self.get_job(job_id)
-        await self.store.set_hidden(job_id, hidden)
-        job.hidden = hidden  # (if it's running, the live copy too)
+        async with self._claiming:  # (its run's copy too, if it's claimed: _as_it_is)
+            job = await self.get_job(job_id)
+            await self.store.set_hidden(job_id, hidden)
+            job.hidden = hidden  # (if it's running, the live copy too)
         self.bus.publish("job", self.job_api(job))
         return job
 
@@ -2300,44 +2313,44 @@ class JobManager:
         choice was made from, if given: others came meanwhile) are chosen if all of those are,
         as those found later will be. A running job carries on with the new choice, and a
         finished one re-opens, paused, if the choice has files it hasn't downloaded."""
-        await self._settled(job_id)
-        job = await self.get_job(job_id)
-        items = await self.store.list_items(job_id)
-        if not (items and job.listing and job.listing["state"] in ("ready", "listing")):
-            raise JobError("The job's files aren't listed")
-        undone = {item.idx for item in items if not (item.done or item.gone)}
-        if seen is not None and {i for i in undone if i < seen} <= selected:
-            selected |= {i for i in undone if i >= seen}
-        reopen = job.status in FINISHED and bool(undone & selected)
-        if reopen:
-            await self._check_unfinished(job)
-        if active := self.active.get(job_id):  # (files chosen before where it stopped: from
-            active.state.stats.pop("cursor", None)  # the start)
-        elif job.stats.pop("cursor", None):
-            await self._save(job)
-        await self.store.select_items(job_id, selected)
-        await self.store.clear_new(job_id)  # seen, and chosen or not
-        thumbs = self._previews_dir(job_id) / "thumbs"
-        for item in items:  # a picture that's the file itself, fetched as it's chosen: no more
-            if item.thumb and item.selected and item.idx not in selected:
-                stop_fetching(thumbs, thumbs / f"{thumb_id(item.thumb)}.webp", wholes=True)
-        if reopen:
-            job = await self.get_job(job_id)  # (its listing may have come on meanwhile)
-            job.status, job.progress, job.retry_at, job.finished_at = PAUSED, None, None, None
-            job.stats.pop(RETRY_FILES, None)
-            forget_failed(self.settings.jobs_dir / job_id)  # chosen again: tried from the first
-            await self.store.mark_failed(job_id, {})
-            await self._save(job)
-        elif _failed_files(job):
-            await self._failed_no_more(job_id)
-        active = self.active.get(job_id)
-        if active and (undone if active.batch is None else active.batch & undone) - selected:
-            self._restart(active)  # the tool would get files no longer chosen
+        async with self._as_it_is(job_id) as active:
+            job = await self.get_job(job_id)
+            items = await self.store.list_items(job_id)
+            if not (items and job.listing and job.listing["state"] in ("ready", "listing")):
+                raise JobError("The job's files aren't listed")
+            undone = {item.idx for item in items if not (item.done or item.gone)}
+            if seen is not None and {i for i in undone if i < seen} <= selected:
+                selected |= {i for i in undone if i >= seen}
+            reopen = job.status in FINISHED and bool(undone & selected)
+            if reopen:
+                await self._check_unfinished(job)
+            if active:  # (files chosen before where it stopped: from the start)
+                active.state.stats.pop("cursor", None)
+            elif job.stats.pop("cursor", None):
+                await self._save(job)
+            await self.store.select_items(job_id, selected)
+            await self.store.clear_new(job_id)  # seen, and chosen or not
+            thumbs = self._previews_dir(job_id) / "thumbs"
+            for item in items:  # a picture that's the file itself, fetched as it's chosen: no more
+                if item.thumb and item.selected and item.idx not in selected:
+                    stop_fetching(thumbs, thumbs / f"{thumb_id(item.thumb)}.webp", wholes=True)
+            if reopen:
+                job = await self.get_job(job_id)  # (its listing may have come on meanwhile)
+                job.status, job.progress, job.retry_at, job.finished_at = PAUSED, None, None, None
+                job.stats.pop(RETRY_FILES, None)
+                forget_failed(self.settings.jobs_dir / job_id)  # chosen again: from the first
+                await self.store.mark_failed(job_id, {})
+                await self._save(job)
+            elif _failed_files(job):
+                await self._failed_no_more(job_id)
+            active = self.active.get(job_id)  # (one that ended meanwhile: as it is)
+            if active and (undone if active.batch is None else active.batch & undone) - selected:
+                self._restart(active)  # the tool would get files no longer chosen
         return await self._counted(job_id)
 
     async def _failed_no_more(self, job_id: str) -> None:
         """A job failed for its files alone, none of which is chosen now: completed, with the
-        rest (unless it's running them meanwhile)."""
+        rest (unless it's running them meanwhile). Held as it is (_as_it_is), by the caller."""
         if (await self.store.item_counts(job_id))["failed"]:
             return
         job = await self.get_job(job_id)
@@ -2352,20 +2365,20 @@ class JobManager:
         (a finished one isn't re-opened, as ``select`` re-opens it): those of them that were
         (downloaded ones are as they are). A running job's tool runs again without them, if it
         was to get them; a picture that's one of them, fetched as it's chosen, no longer is."""
-        await self._settled(job_id)
-        items = await self.store.get_items(job_id, set(idxs))
-        was = [item for item in items if item.selected and not item.done]
-        if not was:
-            return []
-        dropped = {item.idx for item in was}
-        await self.store.unselect_items(job_id, dropped)
-        thumbs = self._previews_dir(job_id) / "thumbs"
-        for item in was:
-            if item.thumb:
-                stop_fetching(thumbs, thumbs / f"{thumb_id(item.thumb)}.webp", wholes=True)
-        if (active := self.active.get(job_id)) and (active.batch is None or active.batch & dropped):
-            self._restart(active)  # the tool would get files no longer chosen
-        await self._failed_no_more(job_id)
+        async with self._as_it_is(job_id) as active:
+            items = await self.store.get_items(job_id, set(idxs))
+            was = [item for item in items if item.selected and not item.done]
+            if not was:
+                return []
+            dropped = {item.idx for item in was}
+            await self.store.unselect_items(job_id, dropped)
+            thumbs = self._previews_dir(job_id) / "thumbs"
+            for item in was:
+                if item.thumb:
+                    stop_fetching(thumbs, thumbs / f"{thumb_id(item.thumb)}.webp", wholes=True)
+            if active and (active.batch is None or active.batch & dropped):
+                self._restart(active)  # the tool would get files no longer chosen
+            await self._failed_no_more(job_id)
         await self._counted(job_id)
         return sorted(dropped)
 
@@ -2373,14 +2386,14 @@ class JobManager:
         """Files of a job chosen again (a folder of it put back from the trash: Undo), the job as
         it is (a finished one isn't re-opened, as ``select`` re-opens it): a running one gets
         them once it's done with those it's on. Downloaded ones are as they are."""
-        await self._settled(job_id)
-        await self.store.select_items(job_id, set(idxs), add=True)
-        if active := self.active.get(job_id):  # (files chosen before where it stopped: from
-            active.state.stats.pop("cursor", None)  # the start)
-        else:
-            job = await self.get_job(job_id)
-            if job.stats.pop("cursor", None):
-                await self._save(job)
+        async with self._as_it_is(job_id) as active:
+            await self.store.select_items(job_id, set(idxs), add=True)
+            if active:  # (files chosen before where it stopped: from the start)
+                active.state.stats.pop("cursor", None)
+            else:
+                job = await self.get_job(job_id)
+                if job.stats.pop("cursor", None):
+                    await self._save(job)
         return await self._counted(job_id)
 
     async def download_now(self, job_id: str, idxs: Collection[int]) -> Job:
@@ -2392,57 +2405,55 @@ class JobManager:
         (``FIRST``: it has no others), completed again once they're in. Those downloaded
         already, or that the site no longer has, aren't asked for (JobError: if none is left,
         or one alone was)."""
-        if (active := self.active.get(job_id)) and active.finishing:
-            await self._settled(job_id)
-            active = self.active.get(job_id)
         asked = set(idxs)
-        found = await self.store.get_items(job_id, asked)
-        if not asked or len(found) < len(asked):
-            raise JobError("No such file", 404)
-        items = [item for item in found if not (item.done or item.gone)]
-        if len(found) == 1 and not items:
-            raise JobError(
-                "That file is downloaded already"
-                if found[0].done
-                else "The site no longer has that file"
-            )
-        if not items:
-            raise JobError("Those files are downloaded already, or the site no longer has them")
-        now = {item.idx for item in items}
-        if active:
-            await self.store.select_items(job_id, now, add=True)
-            active.state.stats.pop("cursor", None)  # (files before where it stopped: first)
-            if active.grab is not None:  # (more of a paused job's: they're done before the rest)
-                active.grab |= now
-                active.state.update(**{GRAB: sorted(active.grab)})
-            writing = active.state.stats.get("downloading") or ()
-            if any(item.key not in writing for item in items):  # (the one it's on: it carries on)
-                active.first |= now
-                self._restart(active)
-            return await self._counted(job_id)
-        job = await self.get_job(job_id)
-        job.stats.pop("cursor", None)  # (files before where it last stopped: from the start)
-        if job.status == QUEUED and (first := job.stats.get(FIRST)):  # (these first too)
-            await self.store.select_items(job_id, now, add=True)
-            job.stats[FIRST] = sorted({*first, *now})
+        async with self._as_it_is(job_id) as active:
+            found = await self.store.get_items(job_id, asked)
+            if not asked or len(found) < len(asked):
+                raise JobError("No such file", 404)
+            items = [item for item in found if not (item.done or item.gone)]
+            if len(found) == 1 and not items:
+                raise JobError(
+                    "That file is downloaded already"
+                    if found[0].done
+                    else "The site no longer has that file"
+                )
+            if not items:
+                raise JobError("Those files are downloaded already, or the site no longer has them")
+            now = {item.idx for item in items}
+            if active:
+                await self.store.select_items(job_id, now, add=True)
+                active.state.stats.pop("cursor", None)  # (files before where it stopped: first)
+                if active.grab is not None:  # (more of a paused job's: done before the rest)
+                    active.grab |= now
+                    active.state.update(**{GRAB: sorted(active.grab)})
+                writing = active.state.stats.get("downloading") or ()
+                if any(item.key not in writing for item in items):  # (the one it's on: goes on)
+                    active.first |= now
+                    self._restart(active)
+                return await self._counted(job_id)
+            job = await self.get_job(job_id)
+            job.stats.pop("cursor", None)  # (files before where it last stopped: from the start)
+            if job.status == QUEUED and (first := job.stats.get(FIRST)):  # (these first too)
+                await self.store.select_items(job_id, now, add=True)
+                job.stats[FIRST] = sorted({*first, *now})
+                await self._save(job)
+                return await self._counted(job_id)
+            if job.status == COMPLETED:  # it runs again (as a new choice re-opens it: select)
+                await self._check_unfinished(job)
+                await self.store.select_items(job_id, now, add=True)
+                job.status, job.progress, job.error, job.attempts = QUEUED, None, None, 0
+                job.retry_at = job.finished_at = None
+                job.stats[FIRST] = sorted(now)
+            else:
+                grab = job.stats.get(GRAB)
+                if not (job.status == PAUSED or (job.status == QUEUED and grab)):
+                    raise JobError(
+                        "Only a running, paused or completed download can download a file now"
+                    )
+                await self.store.select_items(job_id, now, add=True)
+                job.stats[GRAB] = sorted({*(grab or ()), *now})
+                job.status, job.error = QUEUED, None
             await self._save(job)
-            return await self._counted(job_id)
-        if job.status == COMPLETED:  # it runs again (as a new choice re-opens it: select)
-            await self._check_unfinished(job)
-            await self.store.select_items(job_id, now, add=True)
-            job.status, job.progress, job.error, job.attempts = QUEUED, None, None, 0
-            job.retry_at = job.finished_at = None
-            job.stats[FIRST] = sorted(now)
-            await self._save(job)
-            self._wakeup.set()
-            return await self._counted(job_id)
-        grab = job.stats.get(GRAB)
-        if not (job.status == PAUSED or (job.status == QUEUED and grab)):
-            raise JobError("Only a running, paused or completed download can download a file now")
-        await self.store.select_items(job_id, now, add=True)
-        job.stats[GRAB] = sorted({*(grab or ()), *now})
-        job.status, job.error = QUEUED, None
-        await self._save(job)
         self._wakeup.set()
         return await self._counted(job_id)
 
@@ -2470,24 +2481,20 @@ class JobManager:
         active.cancel.set()
 
     async def cancel(self, job_id: str) -> Job:
-        while True:
-            if (active := self.active.get(job_id)) and not active.finishing:
+        async with self._as_it_is(job_id) as active:
+            if active:
                 active.user_cancelled = True
                 active.cancel.set()
                 return active.job
-            await self._settled(job_id)
-            async with self._claiming:  # (not claimed meanwhile: _claim)
-                if job_id in self.active:  # (claimed just before: its run stops, as above)
-                    continue
-                job = await self.get_job(job_id)
-                if job.status not in (QUEUED, PAUSED):
-                    raise JobError("Only queued, paused or running jobs can be cancelled")
-                self._stop_listing(job_id, clips=False)  # (its pictures and clips under way: kept)
-                job.status, job.retry_at, job.finished_at = CANCELLED, None, now()
-                job.stats.pop(GRAB, None)
-                job.stats.pop(FIRST, None)
-                await self._save(job)
-                return job
+            job = await self.get_job(job_id)
+            if job.status not in (QUEUED, PAUSED):
+                raise JobError("Only queued, paused or running jobs can be cancelled")
+            self._stop_listing(job_id, clips=False)  # (its pictures and clips under way: kept)
+            job.status, job.retry_at, job.finished_at = CANCELLED, None, now()
+            job.stats.pop(GRAB, None)
+            job.stats.pop(FIRST, None)
+            await self._save(job)
+            return job
 
     async def retry(
         self,
@@ -2496,60 +2503,63 @@ class JobManager:
         proxy_id: str | None = None,
         options: dict[str, Any] | None = None,
     ) -> Job:
-        await self._settled(job_id)
-        job = await self.get_job(job_id)
-        waiting = job.status == QUEUED and job.retry_at  # for an automatic retry: now instead
-        if job.status not in FINISHED and not waiting:
-            raise JobError("Only finished jobs, and ones waiting to be retried, can be retried")
-        fallback = job.fallback  # (Auto's next pick, if it picked on a hunch: kept)
-        if tool == AUTO:
-            picked = await asyncio.to_thread(self.registry.resolve, job.url)
-            tool, kept = picked.id, job.fallback and {job.fallback["tool"]: job.fallback["options"]}
-            fallback = await asyncio.to_thread(self.registry.fallback, job.url, picked, kept)
-        elif tool:
-            fallback = None  # (picked by hand)
-        # What it's to be, checked before anything changes (its files, listed, would be gone):
-        # its tool's options, and that no other download has its link with that tool.
-        other = tool if tool and tool != job.tool else None
-        chosen = None
-        if other or options is not None:
-            if (other or job.tool) not in self.registry:
-                raise JobError("Its tool isn't there anymore", 409)
-            target = self.registry.get(other or job.tool)
-            if options is not None and not other:  # (as shown: its secrets, those it has)
-                options = unmasked(target.options, options, job.options)
-            chosen = target.validate(options)
-        if job.status in FINISHED or other:
-            await self._check_unfinished(replace(job, tool=other or job.tool))
-        # Nothing more for it through its old profile, or with its old tool; its pictures and
-        # clips under way finish, unless they go through a profile it no longer has.
-        self._stop_listing(job.id, clips=bool(proxy_id) and proxy_id != job.proxy_id)
-        self._stop_naming(job.id)
-        if job.listing and job.listing["state"] != "ready":
-            job.listing = None  # listed again when it's paused, or its files are asked for
-        if other:
-            job.tool, job.options = other, chosen
-            job.listing = None  # listings are specific to the tool
-            await self.store.save_items(job.id, [])
-        elif chosen is not None:
-            job.options = chosen
-        if job.listing and self._one_file(job):  # its file as saved: listed once saved anew
-            job.listing = None
-            await self.store.save_items(job.id, [])
-        job.proxy_id = proxy_id or job.proxy_id
-        job.fallback = fallback
-        forget_gone(self.settings.jobs_dir / job.id)  # tried again, by hand
-        forget_failed(self.settings.jobs_dir / job.id)  # (each, from its first try on)
-        await self.store.clear_gone(job.id)
-        await self.store.mark_failed(job.id, {})
-        if job.listing and job.listing["state"] == "ready":
-            counts = await self.store.item_counts(job.id)
-            job.listing |= counts  # (counted first: a listing changed meanwhile is kept)
-        job.status, job.progress, job.error, job.exit_code = QUEUED, None, None, None
-        job.stats = _kept(job.stats)
-        job.attempts, job.retry_at, job.started_at, job.finished_at = 0, None, None, None
-        job.created_at = arrived()  # retried jobs go to the back of the queue
-        await self._save(job)
+        async with self._as_it_is(job_id):
+            job = await self.get_job(job_id)
+            waiting = job.status == QUEUED and job.retry_at  # for an automatic retry: now instead
+            if job.status not in FINISHED and not waiting:
+                raise JobError("Only finished jobs, and ones waiting to be retried, can be retried")
+            fallback = job.fallback  # (Auto's next pick, if it picked on a hunch: kept)
+            if tool == AUTO:
+                picked = await asyncio.to_thread(self.registry.resolve, job.url)
+                tool, kept = (
+                    picked.id,
+                    job.fallback and {job.fallback["tool"]: job.fallback["options"]},
+                )
+                fallback = await asyncio.to_thread(self.registry.fallback, job.url, picked, kept)
+            elif tool:
+                fallback = None  # (picked by hand)
+            # What it's to be, checked before anything changes (its files, listed, would be gone):
+            # its tool's options, and that no other download has its link with that tool.
+            other = tool if tool and tool != job.tool else None
+            chosen = None
+            if other or options is not None:
+                if (other or job.tool) not in self.registry:
+                    raise JobError("Its tool isn't there anymore", 409)
+                target = self.registry.get(other or job.tool)
+                if options is not None and not other:  # (as shown: its secrets, those it has)
+                    options = unmasked(target.options, options, job.options)
+                chosen = target.validate(options)
+            if job.status in FINISHED or other:
+                await self._check_unfinished(replace(job, tool=other or job.tool))
+            # Nothing more for it through its old profile, or with its old tool; its pictures and
+            # clips under way finish, unless they go through a profile it no longer has.
+            self._stop_listing(job.id, clips=bool(proxy_id) and proxy_id != job.proxy_id)
+            self._stop_naming(job.id)
+            if job.listing and job.listing["state"] != "ready":
+                job.listing = None  # listed again when it's paused, or its files are asked for
+            if other:
+                job.tool, job.options = other, chosen
+                job.listing = None  # listings are specific to the tool
+                await self.store.save_items(job.id, [])
+            elif chosen is not None:
+                job.options = chosen
+            if job.listing and self._one_file(job):  # its file as saved: listed once saved anew
+                job.listing = None
+                await self.store.save_items(job.id, [])
+            job.proxy_id = proxy_id or job.proxy_id
+            job.fallback = fallback
+            forget_gone(self.settings.jobs_dir / job.id)  # tried again, by hand
+            forget_failed(self.settings.jobs_dir / job.id)  # (each, from its first try on)
+            await self.store.clear_gone(job.id)
+            await self.store.mark_failed(job.id, {})
+            if job.listing and job.listing["state"] == "ready":
+                counts = await self.store.item_counts(job.id)
+                job.listing |= counts  # (counted first: a listing changed meanwhile is kept)
+            job.status, job.progress, job.error, job.exit_code = QUEUED, None, None, None
+            job.stats = _kept(job.stats)
+            job.attempts, job.retry_at, job.started_at, job.finished_at = 0, None, None, None
+            job.created_at = arrived()  # retried jobs go to the back of the queue
+            await self._save(job)
         self._name(job)
         self._wakeup.set()
         return job
@@ -2585,9 +2595,8 @@ class JobManager:
         shutil.rmtree(self.settings.config_dir / "cache" / "profiles" / cache_key(proxy), True)
 
     async def remove(self, job_id: str) -> None:
-        await self._settled(job_id)
-        async with self._claiming:  # (not claimed as it goes: _claim)
-            if job_id in self.active:
+        async with self._as_it_is(job_id) as active:
+            if active:
                 raise JobError("Cancel the job before removing it")
             job = await self.get_job(job_id)
             self._stop_listing(job_id)
