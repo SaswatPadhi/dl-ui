@@ -211,19 +211,21 @@
   </div>
 
   <!-- Files, a folder at a time: a job's, choosing which to download; the download folder's, choosing
-       what to delete; and the trash's (files.js). What's a window's alone says which (data-mode) -->
+       what to delete; the trash's; and a file's copies (files.js). What's a window's alone says which
+       (data-mode) -->
   <div class="modal fade" id="files-modal" tabindex="-1" aria-labelledby="files-title" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-fullscreen-md-down modal-dialog-scrollable">
       <div class="modal-content">
         <!-- Its title is the way to the folder shown (files.js), a job's after the button that copies its
-             link, with its tag line under it; the trash's says how long it keeps things -->
+             link, with its tag line under it; the trash's says how long it keeps things; a file's copies',
+             how many there are -->
         <div class="modal-header py-2 flex-wrap">
           <h2 class="modal-title h6 min-w-0" id="files-title"><button type="button" class="copy-link job-copy" id="files-copy"
             data-mode="job" title="Copy the link" aria-label="Copy the link"><i class="bi bi-copy small" aria-hidden="true"></i></button><span
             class="crumbs" id="files-path"></span></h2>
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
           <!-- A tag line: with which tool, from which site, on which profile -->
-          <div class="files-tagline" id="files-via" data-mode="job trash"></div>
+          <div class="files-tagline" id="files-via" data-mode="job trash dupes"></div>
           <!-- Where its listing's limits stopped it (an open directory's): more files are there -->
           <div class="files-cut d-none" id="files-cut"></div>
         </div>
@@ -255,8 +257,9 @@
               </ul>
             </div>
           </div>
-          <!-- The order: the chosen key, pressed again, turns it round; a row of its own but on a desktop -->
-          <div id="files-sort" class="btn-group btn-group-sm" role="group" aria-label="Order">
+          <!-- The order: the chosen key, pressed again, turns it round; a row of its own but on a desktop.
+               A file's copies' (dupes.js): two, by how alike each is to it, and by what each is -->
+          <div id="files-sort" class="btn-group btn-group-sm files-order" role="group" aria-label="Order" data-mode="job downloads trash">
             <button type="button" class="btn btn-outline-secondary" data-sort="listed"><i class="bi" aria-hidden="true"></i> Listed</button>
             <button type="button" class="btn btn-outline-secondary" data-sort="name"><i class="bi" aria-hidden="true"></i> Name</button>
             <button type="button" class="btn btn-outline-secondary" data-sort="size"><i class="bi" aria-hidden="true"></i> Size</button>
@@ -264,6 +267,19 @@
             <button type="button" class="btn btn-outline-secondary" data-sort="saved"><i class="bi" aria-hidden="true"></i> Saved</button>
             <button type="button" class="btn btn-outline-secondary" data-sort="deleted"><i class="bi" aria-hidden="true"></i> Deleted</button>
             <button type="button" class="btn btn-outline-secondary" data-sort="duration"><i class="bi" aria-hidden="true"></i> Length</button>
+          </div>
+          <div class="files-orders" data-mode="dupes"><!-- a row of their own, side by side while there's room -->
+            <div class="btn-group btn-group-sm files-order" role="group" aria-label="Order by how alike">
+              <button type="button" class="btn btn-outline-secondary" data-sort="overall"><i class="bi" aria-hidden="true"></i> Overall %</button>
+              <button type="button" class="btn btn-outline-secondary" data-sort="visual"><i class="bi" aria-hidden="true"></i> Visual %</button>
+              <button type="button" class="btn btn-outline-secondary" data-sort="named"><i class="bi" aria-hidden="true"></i> Name %</button>
+            </div>
+            <div class="btn-group btn-group-sm files-order" role="group" aria-label="Order by property">
+              <button type="button" class="btn btn-outline-secondary" data-sort="duration"><i class="bi" aria-hidden="true"></i> Length</button>
+              <button type="button" class="btn btn-outline-secondary" data-sort="size"><i class="bi" aria-hidden="true"></i> Size</button>
+              <button type="button" class="btn btn-outline-secondary" data-sort="pixels"><i class="bi" aria-hidden="true"></i> Resolution</button>
+              <button type="button" class="btn btn-outline-secondary" data-sort="date"><i class="bi" aria-hidden="true"></i> Date</button>
+            </div>
           </div>
         </div>
         <div class="modal-body p-0">
@@ -304,6 +320,11 @@
           <button id="files-delete" type="button" class="btn btn-sm btn-danger" data-mode="downloads" disabled>Delete</button>
           <button id="files-restore" type="button" class="btn btn-sm btn-outline-primary" data-mode="trash" disabled>Restore</button>
           <button id="files-purge" type="button" class="btn btn-sm btn-danger" data-mode="trash" disabled>Purge</button>
+          <!-- A file's copies': how many are chosen; Ignore, they aren't copies of it; Trash, those downloaded
+               to the trash, the others no longer chosen -->
+          <span id="dupes-count" class="small text-body-secondary me-auto" data-mode="dupes"></span>
+          <button id="dupes-ignore" type="button" class="btn btn-sm btn-outline-secondary" data-mode="dupes" disabled>Ignore</button>
+          <button id="dupes-trash" type="button" class="btn btn-sm btn-danger" data-mode="dupes" disabled>Trash</button>
         </div>
       </div>
     </div>

@@ -26,16 +26,22 @@ import { closeViewer, openViewer } from "./viewer.js";
 export const modalEl = $("#files-modal");
 export const modal = new bootstrap.Modal(modalEl);
 export const list = $("#files-list");
-const sortEl = $("#files-sort"); // a button for each key
+const orderEls = [...modalEl.querySelectorAll(".files-order")]; // their buttons, one for each key (each kind's own)
 const narrow = matchMedia("(max-width: 575.98px)").matches;
-// A key chosen anew starts the way most wanted: names A to Z, the largest, newest, longest first.
-const START = { listed: "listed", name: "name", size: "-size", date: "-date", saved: "-saved", deleted: "-deleted", duration: "-duration" };
+// A key chosen anew starts the way most wanted: names A to Z, the largest, newest, longest first; of a
+// file's copies, the most alike, and the most pixels, first.
+const START = {
+  listed: "listed", name: "name", size: "-size", date: "-date", saved: "-saved", deleted: "-deleted", duration: "-duration",
+  overall: "-overall", visual: "-visual", named: "-named", pixels: "-pixels",
+};
 const TITLES = {
   listed: "As listed", "-listed": "As listed, reversed", name: "Name, A to Z", "-name": "Name, Z to A",
   size: "Smallest first", "-size": "Largest first", date: "Oldest first", "-date": "Newest first",
   saved: "Saved earliest", "-saved": "Recently saved",
   deleted: "Deleted earliest", "-deleted": "Recently deleted",
   duration: "Shortest first", "-duration": "Longest first",
+  overall: "Least alike first", "-overall": "Most alike first", visual: "Look least alike first", "-visual": "Look most alike first",
+  named: "Names least alike first", "-named": "Names most alike first", pixels: "Fewest pixels first", "-pixels": "Most pixels first",
 };
 // Shown among the files, numbered past them: ".." (this one), and a job's folders
 export const EXTRA = 2 ** 30;
@@ -279,8 +285,8 @@ export class Files {
    * folder's with nothing in it, the trash emptied), but while the words searched for are typed (they
    * stay, as they find nothing, or something again). */
   showOrder() {
-    sortEl.hidden = this.bare() && !nameQuery();
-    for (const btn of sortEl.children) {
+    for (const el of orderEls) el.hidden = this.bare() && !nameQuery();
+    for (const btn of orderEls.flatMap((el) => [...el.children])) {
       const key = btn.dataset.sort;
       const value = key === keyOf(this.drawn) ? this.drawn : START[key];
       const coming = !this.has(key) && this.coming(key); // (there already, so that nothing moves as it comes)
@@ -350,11 +356,11 @@ export class Files {
 
   /** A file. ``marks``, what's its kind's own: its class; its box, ticked (``on``) or one that can't be
    * (``off``); its buttons, ``top`` and ``bottom``; ``keys``, what it does as it's tapped, or has the
-   * focus; and its ``name``. */
+   * focus; its ``name``; and in the list, a line ``under`` what's said of it. */
   draw(it) {
     if (it.up) return this.drawUp(it);
     if (it.folder) return this.drawFolder(it);
-    const { cls = "", on = this.chosen.has(it.idx), off = false, top = "", bottom = "", keys = PLAYS, name = it.name } = this.marks(it);
+    const { cls = "", on = this.chosen.has(it.idx), off = false, top = "", bottom = "", keys = PLAYS, name = it.name, under = "" } = this.marks(it);
     const box = (of = "") => (`<input class="form-check-input ${of}" type="checkbox" id="file-${it.idx}"
     ${on ? "checked" : ""} ${off ? "disabled" : ""}>`);
     const dupes = this.dupesOf(it);
@@ -381,7 +387,7 @@ export class Files {
       ${box("flex-shrink-0")}
       <span class="min-w-0 flex-grow-1">
         ${copies ? `<span class="title-line">${named}${copies}</span>` : named}
-        <span class="d-block meta text-body-secondary">${this.meta(it)}</span>
+        <span class="d-block meta text-body-secondary">${this.meta(it)}</span>${under && `<span class="d-block under">${under}</span>`}
       </span>${acts(top, bottom)}
     </label>`;
   }
@@ -743,10 +749,12 @@ modalEl.querySelector('[aria-label="View"]').addEventListener("click", (ev) => {
   if (next && next !== current.view) current.as(next);
   showView();
 });
-sortEl.addEventListener("click", (ev) => {
-  const key = ev.target.closest("[data-sort]")?.dataset.sort;
-  if (key) current.sort(key);
-});
+for (const el of orderEls) {
+  el.addEventListener("click", (ev) => {
+    const key = ev.target.closest("[data-sort]")?.dataset.sort;
+    if (key) current.sort(key);
+  });
+}
 // The way there, tapped: the folder on it ("…", those in its menu)
 $("#files-path").addEventListener("click", (ev) => {
   const to = ev.target.closest("[data-to]")?.dataset.to;

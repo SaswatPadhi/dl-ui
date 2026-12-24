@@ -430,18 +430,22 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 .files-eye { display: flex; align-items: baseline; gap: .5rem; }
 .files-eye span { margin-left: auto; padding-left: 1.5rem; color: var(--bs-secondary-color); font-variant-numeric: tabular-nums; }
 .files-eye[aria-pressed="false"] { color: var(--bs-secondary-color); } /* those files hidden */
-#files-sort .btn:not(.active) .bi { display: none; }
+.files-order .btn:not(.active) .bi { display: none; }
 /* The queue's Sort menu, as the file picker's sort buttons: the chosen sort pressed, its arrow alone
    shown (the others' places kept: the sorts' names line up); as wide as they need (Bootstrap's 10rem
    left a third of it empty) */
 #sort-menu { --bs-dropdown-min-width: 0; --bs-dropdown-link-active-bg: var(--bs-secondary);
   --bs-dropdown-link-active-color: #fff; }
 #sort-menu .dropdown-item:not(.active) .bi { visibility: hidden; }
-#files-sort > :not(:has(~ :not([hidden]))) { /* keys no file has are hidden: the last one shown ends the group */
+.files-order > :not(:has(~ :not([hidden]))) { /* keys no file has are hidden: the last one shown ends the group */
   border-top-right-radius: var(--bs-btn-border-radius); border-bottom-right-radius: var(--bs-btn-border-radius); }
-@media (max-width: 991.98px) { #files-sort { flex-basis: 100%; } #files-sort .btn { padding-inline: .25rem; } } /* filling a row */
+@media (max-width: 991.98px) { #files-sort { flex-basis: 100%; } .files-order .btn { padding-inline: .25rem; } } /* filling a row */
+/* A file's copies' two: a row of their own, side by side while there's room, else a row each, filled */
+.files-orders { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: .5rem; }
+.files-orders > .files-order { flex: 1 1 auto; }
+.files-orders .btn { flex: 1 1 auto; white-space: nowrap; }
 @media (max-width: 359.98px) { /* the narrowest phones: the filter on a row of its own, each row filled, smaller labels */
-  .files-filter { flex-basis: 100%; } .files-filter ~ .btn-group { flex-grow: 1; } #files-sort .btn { font-size: .75rem; line-height: 1.75; } }
+  .files-filter { flex-basis: 100%; } .files-filter ~ .btn-group { flex-grow: 1; } .files-order .btn { font-size: .75rem; line-height: 1.75; } }
 .file-row { padding: .4rem .75rem; }
 /* A folder among the files: its icon (in the grid, as its picture), what's in it under its name;
    "..", the folder above, by name, with no box */
@@ -453,7 +457,7 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 /* The download folder's (and the trash's): tapped, things open; tapping a checkbox (or long-pressing
    on touch) selects them, matching Trash and Job File Picker consistently. A job's folders, long-pressed: all of their
    files chosen, or none (no text of theirs selected, nor the browser's menu) */
-#files-modal:is([data-window="downloads"], [data-window="trash"]) #files-list [data-idx],
+#files-modal:is([data-window="downloads"], [data-window="trash"], [data-window="dupes"]) #files-list [data-idx],
 #files-modal[data-window="job"] #files-list [data-open] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 /* A search's find: the folder it's in, before what's said of it */
 .meta .where { color: var(--bs-body-color); }
@@ -571,6 +575,40 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 .title-line > .dupes { margin-top: .2em; }
 .title-line > .dupes .layers { width: 1.1em; height: 1.1em; }
 @media (pointer: coarse) { .dupes::after { content: ""; position: absolute; inset: -.5rem -.4rem; } }
+/* A file's copies, in the window (dupes.js): the file's icon and name, the way back before them; on
+   each copy, how alike it is: its headline (this file, Exact, ⌛, or how alike overall) at its tile's top
+   right, or under what's said of it in the list, smaller; its picture's (or clips') and its name's rings
+   at its picture's bottom right, or at the row's right; amber over their thresholds. What's more than
+   the file's in bold. */
+:root { --dup-hot: var(--bs-warning-text-emphasis); --dup-hot-bg: var(--bs-warning-bg-subtle); --dup-ring: #e8a317; }
+.dupes-of { display: inline-flex; align-items: center; gap: .4rem; min-width: 0; }
+.dupes-of .layers { flex: none; width: 1.15em; height: 1.15em; }
+.dupe-pill { display: inline-flex; align-items: center; height: 1.625rem; padding: 0 .6rem; border-radius: .8125rem; font-size: .75rem;
+  font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; background: rgba(var(--bs-body-bg-rgb), .85);
+  color: var(--bs-secondary-color); }
+.dupe-pill.hot { background: var(--dup-hot-bg); color: var(--dup-hot); }
+.dupe-pill.own { color: var(--bs-primary-text-emphasis); }
+.file-tile > .dupe-pill { position: absolute; top: .4rem; right: .4rem; z-index: 2; }
+.file-row .under { display: flex; margin-top: .15rem; }
+.file-row .under .dupe-pill { height: 1.2rem; padding: 0 .45rem; border-radius: .6rem; font-size: .6875rem; background: var(--bs-secondary-bg); }
+.file-row .under .dupe-pill.hot { background: var(--dup-hot-bg); }
+.file-row .under .dupe-pill.own { background: var(--bs-primary-bg-subtle); }
+.dupe-rings { display: inline-flex; align-items: center; gap: .3rem; }
+.file-tile .pic > .dupe-rings { position: absolute; right: .4rem; bottom: .4rem; z-index: 2; gap: .2rem; padding: .15rem; border-radius: 1rem;
+  background: rgba(var(--bs-body-bg-rgb), .85); }
+.dupe-ring { position: relative; flex: none; display: inline-grid; place-items: center; width: 1.5rem; height: 1.5rem; }
+.dupe-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); fill: none; stroke-width: 2.5; }
+.dupe-ring .track { stroke: var(--bs-border-color); }
+.dupe-ring .arc { stroke: var(--dup-ring); stroke-linecap: round; }
+.dupe-ring.off .arc { stroke: var(--bs-secondary-color); opacity: .55; }
+.dupe-ring.wait .track { stroke-dasharray: 2.4 2.84; }
+/* (each glyph centred on itself: an icon's own box, not a line's; the name's capitals, not its line) */
+.dupe-ring > .bi { display: block; font-size: .625rem; line-height: 1; color: var(--bs-body-color); }
+.dupe-ring > .bi::before { display: block; vertical-align: 0; }
+.dupe-ring > .aa { display: block; font-size: .5625rem; font-weight: 700; line-height: 1; letter-spacing: -.02em; color: var(--bs-body-color);
+  text-box: trim-both cap alphabetic; }
+.dupe-ring:is(.off, .wait) > :is(.bi, .aa) { color: var(--bs-secondary-color); }
+.meta b { font-weight: 600; color: var(--bs-body-color); }
 /* The grid's button and its ▾ as one box: no line between them, the ▾ close to the grid */
 #files-modal [data-view="grid"] { padding-right: .25rem; border-right: 0; }
 #files-cols-menu { padding-left: .125rem; padding-right: .5rem; border-left: 0; }

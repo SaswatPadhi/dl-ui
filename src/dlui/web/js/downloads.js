@@ -139,6 +139,9 @@ class Downloads extends FolderFiles {
 
   src(it) { return `/files/${address(it.rel)}`; }
 
+  /** A file as its copies are asked for (dupes.js): by its path. */
+  copyOf(it) { return { path: it.rel }; }
+
   where(it) { return nameQuery() && it.where; }
 
   date(it) {

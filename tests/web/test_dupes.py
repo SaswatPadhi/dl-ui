@@ -1,0 +1,310 @@
+"""A file's copies, in a browser: the icon of a file that has some, which shows them in the file
+window, and the way back to where it was (what was chosen there kept); each as it's compared;
+their orders; to the trash or ignored, and back by Undo; Downloads' files' too. What the server
+says of copies (planned) is answered here."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from dlui.downloaders import Item
+from tests.web.conftest import DESKTOP, NAMES, gallery, open_page, serve, until
+
+CARD = ".job[data-id=done00]"
+SAVE = "() => document.querySelector('#files-save').textContent.split(' \u00b7 ')[0]"
+WINDOW = "() => document.querySelector('#files-modal').dataset.window"
+# Each file with an icon: its name, and what its icon says
+ICONS = """() => [...document.querySelectorAll('#files-list [data-dupes]')].map((btn) => [
+  btn.closest('[data-idx]').querySelector('.name-clamp, .name').textContent,
+  btn.getAttribute('aria-label')])"""
+# A job's file (b.jpg, downloaded), and its copies: the same bytes elsewhere; a bigger one that
+# looks alike, in Downloads; and one not downloaded, still being compared
+FILE = {
+    "job": "done00",
+    "idx": 1,
+    "name": "b.jpg",
+    "size": 3_000_000,
+    "width": 4032,
+    "height": 3024,
+    "done": True,
+}
+COPIES = [
+    {
+        "job": "done01",
+        "idx": 7,
+        "name": "dump/b.jpg",
+        "size": 3_000_000,
+        "width": 4032,
+        "height": 3024,
+        "done": True,
+        "exact": True,
+        "visual": 1,
+        "named": 1,
+        "overall": 1,
+    },
+    {
+        "path": "misc/b-full.jpg",
+        "name": "b-full.jpg",
+        "size": 9_000_000,
+        "width": 8064,
+        "height": 6048,
+        "done": True,
+        "visual": 0.97,
+        "named": 0.22,
+        "overall": 0.78,
+    },
+    {
+        "job": "done02",
+        "idx": 3,
+        "name": "b (1).jpg",
+        "size": 2_000_000,
+        "done": False,
+        "visual": None,
+        "named": 0.96,
+        "overall": None,
+    },
+]
+
+
+def row(name: str) -> str:
+    """A file's row, by its name."""
+    return f"#files-list [data-idx]:has([title='{name}'])"
+
+
+def at(n: int) -> str:
+    """The row ``n``th in the order shown."""
+    return f"#files-list .files-block > .file-row:nth-child({n})"
+
+
+def says(page: Any, label: str) -> None:
+    """Save's button says how many are chosen."""
+    until(page, f"(label) => ({SAVE})() === label", label)
+
+
+def shown(page: Any, names: list[str]) -> None:
+    """The window's files are those, in that order."""
+    until(page, f"(names) => JSON.stringify(({NAMES})()) === JSON.stringify(names)", names)
+
+
+def asked(page: Any, posted: list, n: int) -> None:
+    """Once ``n`` requests are in (their answers run here, as the page waits)."""
+    for _ in range(100):
+        if len(posted) >= n:
+            return
+        page.wait_for_timeout(50)
+    raise AssertionError(f"asked {len(posted)} times, not {n}: {posted}")
+
+
+def counted(listed: str, dupes: dict) -> Any:
+    """Its files as the server lists them, with how many copies some have (``dupes``, by number or
+    name)."""
+
+    def answer(route: Any) -> None:
+        try:
+            said = route.fetch().json()
+        except Exception:  # (the page closed meanwhile)
+            return
+        add = lambda it: it | ({"dupes": dupes[it[listed]]} if it[listed] in dupes else {})  # noqa: E731
+        route.fulfill(
+            json=[add(it) for it in said]
+            if isinstance(said, list)
+            else said | {"entries": [add(e) for e in said["entries"]]}
+        )
+
+    return answer
+
+
+def test_a_files_copies_open_from_its_icon_and_back_as_it_was(browser):
+    """A file with copies has an icon that says how many, and how many are downloaded (one that's
+    alone has none): tapped, its copies are shown in the file window, the file itself first, the
+    surest next. Back (by its title's first, or the browser's), the job's files are as they were,
+    what was chosen but not saved too; closed from its copies, the window asks first, as there."""
+    files = [Item(name, name) for name in ("a.jpg", "b.jpg", "c.jpg", "d.jpg")]
+    files[1].done = True
+    with serve(jobs=[gallery()], items={"done00": files}) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.route("**/jobs/done00/items*", counted("idx", {1: [4, 3], 2: [1, 1]}))
+        page.route(
+            "**/api/dupes?*", lambda route: route.fulfill(json={"file": FILE, "copies": COPIES})
+        )
+        page.click(CARD)
+        until(page, f"() => ({ICONS})().length")
+        assert page.evaluate(ICONS) == [["b.jpg", "Duplicates: 4 copies, 3 downloaded"]]
+        page.uncheck(f"{row('d.jpg')} input")
+        says(page, "Save 3 files")
+        with page.expect_request(re.compile(r"/api/dupes\?job=done00&idx=1$")):
+            page.click(f"{row('b.jpg')} [data-dupes]")
+        shown(
+            page, ["b.jpg", "b.jpg", "b-full.jpg", "b (1).jpg"]
+        )  # (the same bytes, 78%, still compared)
+        page.click("#files-path [data-to]")
+        until(page, f"() => ({WINDOW})() === 'job'")
+        says(page, "Save 3 files")
+        assert not page.is_checked(f"{row('d.jpg')} input")
+        page.click(f"{row('b.jpg')} [data-dupes]")
+        until(page, f"() => ({WINDOW})() === 'dupes'")
+        page.click("#files-modal .btn-close")
+        page.click("dialog.ask button[value='']")  # (Keep choosing)
+        page.wait_for_selector("dialog.ask", state="detached")
+        assert page.is_visible("#files-modal")
+        page.go_back()
+        until(page, f"() => ({WINDOW})() === 'job'")
+        says(page, "Save 3 files")
+        page.context.close()
+        assert not page.errors
+
+
+def test_a_copy_still_compared_fills_in_as_it_is(browser):
+    """While a file's copies are still being compared, the window asks for them again soon, and
+    draws each as it's compared: how alike it is overall and by its picture, and its place in the
+    order. Once they all are, its title no longer says so, and it asks less often."""
+    files = [Item(name, name) for name in ("a.jpg", "b.jpg")]
+    files[1].done = True
+    compared = {"file": FILE, "copies": [*COPIES[:2], COPIES[2] | {"visual": 0.95, "overall": 0.9}]}
+    asks, held = [], []
+
+    def answer(route: Any) -> None:
+        asks.append(route.request.url)
+        if len(asks) == 1:
+            route.fulfill(json={"file": FILE, "copies": COPIES, "comparing": True})
+        elif len(asks) == 2:
+            held.append(route)  # (answered once what was shown till then is checked)
+        else:
+            route.fulfill(json=compared)
+
+    with serve(jobs=[gallery()], items={"done00": files}) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.clock.install()  # (its time stepped on here)
+        page.reload()
+        page.wait_for_selector("#conn.ok")
+        page.route("**/jobs/done00/items*", counted("idx", {1: [4, 3]}))
+        page.route("**/api/dupes?*", answer)
+        page.click(CARD)
+        page.click(f"{row('b.jpg')} [data-dupes]")
+        shown(page, ["b.jpg", "b.jpg", "b-full.jpg", "b (1).jpg"])
+        via = "() => document.querySelector('#files-via').textContent"
+        assert page.evaluate(via) == "4 copies \u00b7 3 downloaded \u00b7 still comparing"
+        copy = row("b (1).jpg")
+        assert page.get_attribute(f"{copy} .dupe-pill", "title") == "Still comparing"
+        assert page.get_attribute(f"{copy} .dupe-ring", "aria-label") == "Picture: still comparing"
+        page.clock.run_for(3000)
+        asked(page, asks, 2)
+        held[0].fulfill(json=compared)
+        shown(page, ["b.jpg", "b.jpg", "b (1).jpg", "b-full.jpg"])
+        assert page.get_attribute(f"{copy} .dupe-pill", "title") == "90% alike overall"
+        assert page.get_attribute(f"{copy} .dupe-ring", "aria-label") == "Picture 95% alike"
+        assert page.evaluate(via) == "4 copies \u00b7 3 downloaded"
+        page.clock.run_for(5000)
+        page.wait_for_timeout(200)  # (an answer to wait for, if it had asked)
+        assert len(asks) == 2
+        page.clock.run_for(12000)
+        asked(page, asks, 3)
+        page.context.close()
+        assert not page.errors
+
+
+def test_copies_in_their_orders_to_the_trash_or_ignored_and_back(browser):
+    """A file's copies, the file itself first whatever the order: the surest first; by how alike
+    their names are; by size, the biggest first. Those chosen go: the downloaded ones to the trash
+    (Trash says how big they are), the others no longer chosen; Undo puts them back, chosen again.
+    Ignored, they're not copies of it; Undo, they are again."""
+    files = [Item(name, name) for name in ("a.jpg", "b.jpg")]
+    files[1].done = True
+    with serve(jobs=[gallery()], items={"done00": files}) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.route("**/jobs/done00/items*", counted("idx", {1: [4, 3]}))
+        page.route(
+            "**/api/dupes?*", lambda route: route.fulfill(json={"file": FILE, "copies": COPIES})
+        )
+        posted = []
+
+        def answer(said: dict) -> Any:
+            def taken(route: Any) -> None:
+                posted.append((route.request.url.split("/api/")[1], route.request.post_data_json))
+                route.fulfill(json=said)
+
+            return taken
+
+        binned = {
+            "entries": [{"id": "0123456789ab"}],
+            "unchosen": [{"job": "done02", "idx": 3}],
+            "failed": [],
+        }
+        page.route("**/api/dupes/trash", answer(binned))
+        page.route(re.compile(r"/api/dupes/(un)?ignore$"), answer({}))
+        page.route("**/api/trash/restore", answer({"failed": []}))
+        page.route("**/api/jobs/done02/items/choose", answer({}))
+        page.click(CARD)
+        page.click(f"{row('b.jpg')} [data-dupes]")
+        shown(page, ["b.jpg", "b.jpg", "b-full.jpg", "b (1).jpg"])
+        page.click("#files-modal [data-sort=named]")
+        shown(page, ["b.jpg", "b.jpg", "b (1).jpg", "b-full.jpg"])
+        page.click("#files-modal .files-orders [data-sort=size]")
+        shown(page, ["b.jpg", "b-full.jpg", "b.jpg", "b (1).jpg"])
+        page.check(f"{at(3)} input")
+        page.check(f"{at(4)} input")
+        trash = "() => document.querySelector('#dupes-trash').textContent.trim()"
+        until(page, f"() => ({trash})() === 'Trash \u00b7 2.9\u00a0MB'")
+        page.click("#dupes-trash")
+        until(page, "() => document.querySelector('#toasts .toast')")
+        path, body = posted[0]
+        mine = {"job": "done00", "idx": 1}
+        theirs = [{"job": "done01", "idx": 7}, {"job": "done02", "idx": 3}]
+        assert (path, body["file"], sorted(body["copies"], key=str)) == (
+            "dupes/trash",
+            mine,
+            theirs,
+        )
+        assert "1 moved to the trash, 1 no longer chosen" in page.inner_text("#toasts .toast")
+        page.click("#toasts .toast-action")
+        asked(page, posted, 3)
+        assert posted[1:] == [
+            ("trash/restore", {"ids": ["0123456789ab"]}),
+            ("jobs/done02/items/choose", {"items": [3]}),
+        ]
+        page.wait_for_selector("#toasts .toast", state="detached")
+        page.check(f"{at(2)} input")
+        page.click("#dupes-ignore")
+        until(page, "() => document.querySelector('#toasts .toast')")
+        assert "b-full.jpg: ignored" in page.inner_text("#toasts .toast")
+        page.click("#toasts .toast-action")
+        asked(page, posted, 5)
+        ignored = {"file": mine, "copies": [{"path": "misc/b-full.jpg"}]}
+        assert posted[3:] == [("dupes/ignore", ignored), ("dupes/unignore", ignored)]
+        page.context.close()
+        assert not page.errors
+
+
+def test_files_in_downloads_show_their_copies_too(browser):
+    """A file of the download folder's with copies has the icon too: tapped, that file's copies, by
+    its path; back, the folder it's in."""
+    with serve(files=["misc/a.jpg", "misc/b.jpg"]) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.route("**/api/files?*", counted("name", {"a.jpg": [2, 2]}))
+        file = {"path": "misc/a.jpg", "name": "a.jpg", "size": 1, "done": True}
+        copy = {
+            "path": "a.jpg",
+            "name": "a.jpg",
+            "size": 1,
+            "done": True,
+            "exact": True,
+            "visual": 1,
+            "named": 1,
+            "overall": 1,
+        }
+        page.route(
+            "**/api/dupes?*", lambda route: route.fulfill(json={"file": file, "copies": [copy]})
+        )
+        page.evaluate("() => localStorage.setItem('dlui.explorer.path', JSON.stringify('misc'))")
+        page.click("#open-downloads")
+        until(page, f"() => ({ICONS})().length")
+        assert page.evaluate(ICONS) == [["a.jpg", "Duplicates: 2 copies, all downloaded"]]
+        with page.expect_request(re.compile(r"/api/dupes\?path=misc%2Fa\.jpg$")):
+            page.click("#files-list [data-dupes]")
+        until(page, f"() => ({WINDOW})() === 'dupes'")
+        page.keyboard.press("Backspace")
+        until(page, f"() => ({WINDOW})() === 'downloads'")
+        until(page, "() => document.querySelector('#files-path .here')?.textContent === 'misc'")
+        page.context.close()
+        assert not page.errors

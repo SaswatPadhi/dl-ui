@@ -1,0 +1,348 @@
+// A file's copies, in the file window (files.js): opened by its icon (layers.js), from a job's files or
+// Downloads, in their place, and back to where it was (the way back, its title's first, Backspace;
+// what was chosen there, but not saved, is kept: closing asks first, as there). The file itself
+// first, whatever the order; then the others, the surest first (or by how alike they look, or their
+// names are; or by their length, size, resolution or date). On each, how alike it is to the file:
+// overall (Exact for the same bytes; ⌛ while it's still being compared), and its picture's (a video's,
+// its clips') and its name's, as rings, amber over their thresholds. Under its name, its properties,
+// those better than the file's in bold. Those chosen can be ignored (they aren't copies of it), or go:
+// those downloaded to the trash, the others no longer chosen; Undo puts them back. Asked for again
+// every second while it's still being compared, else now and then.
+//
+// From the server (planned, v3.7): GET /dupes?job=&idx= (a job's file) or ?path= (Downloads'), its
+// ``file`` and its ``copies``, each as its own window lists it (where it is: ``job`` and ``idx``, or
+// ``path``) with how alike it is (``exact``; ``visual``, ``named`` and ``overall``, 0 to 1, or null
+// while still to come), whether it's still ``comparing``, and the ``thresholds`` over which they're
+// alike; POST /dupes/trash and /dupes/ignore (and /dupes/unignore), {file, copies}, as a file is asked
+// for. Copies are found by what's there already; asked for while they're still being compared, the
+// server fetches what's missing to compare them (their pictures, videos' clips) before any other
+// picture or clip, as long as this window keeps asking.
+
+import { address, baseName, current, entryAt, list, nameQuery, put, show, stepBack, stepIn, stepUp } from "./files.js";
+import { FolderFiles, POLL, numberOf } from "./folderfiles.js";
+import { layers } from "./layers.js";
+import { $, api, bytes, day, duration, esc, storage, toast } from "./util.js";
+
+const COMPARING = POLL; // ms between askings while it's still being compared (as a folder's)
+const COMPARED = 15000; // and after
+const THRESHOLDS = { overall: 0.7, visual: 0.9, named: 0.85 }; // (the server's, once it says)
+const RING = 2 * Math.PI * 10; // a ring's length (its radius: 10 of 24)
+const TICK = '<i class="bi bi-check-circle-fill text-success" role="img" title="downloaded" aria-label="downloaded"></i> ';
+
+/** What a copy is known by: where it is. */
+const keyOf = (ref) => (ref.path != null ? `dupe:${ref.path}` : `dupe:${ref.job}:${ref.idx}`);
+
+/** A copy (or the file), as the server has it: numbered once for all, by where it is. */
+function entryOf(copy, own = false) {
+  const ref = copy.path != null ? { path: copy.path } : { job: copy.job, idx: copy.idx };
+  const key = keyOf(ref);
+  const pixels = copy.width && copy.height ? copy.width * copy.height : null;
+  return { ...copy, ref, key, idx: numberOf(key), own, name: baseName(copy.name), pixels, dupes: null };
+}
+
+class Dupes extends FolderFiles {
+  here = "";
+  comparing = false;
+  thresholds = THRESHOLDS;
+  asking = false; // (whether to close, the choice it came from not saved)
+
+  /** ``from``: the window it's opened from, shown again on the way back; ``it``: its file. */
+  constructor(from, it) {
+    super();
+    delete this.dirty; // (the field all windows have would hide this one's: the window's it came from)
+    this.from = from;
+    this.of = from.copyOf(it);
+    this.name = baseName(it.name);
+    this.counts = it.dupes || [0, 0]; // (as its icon said, till its copies are here)
+  }
+
+  get kind() { return "dupes"; }
+
+  get prefs() { return "dlui.dupes"; }
+
+  get orders() { return ["overall", "visual", "named", "duration", "size", "pixels", "date"]; }
+
+  get firstOrder() { return "-overall"; }
+
+  get at() { return ""; }
+
+  // What the window it came from has chosen and not saved is its: closing asks about that first.
+  get dirty() { return Boolean(this.from.dirty); }
+
+  set dirty(dirty) { if ("dirty" in this.from) this.from.dirty = dirty; }
+
+  get saving() { return Boolean(this.from.saving); }
+
+  /** As its like were shown last, or as the window it came from is, the first time. */
+  begin() {
+    super.begin();
+    if (storage.get(`${this.prefs}.view`, null) == null) this.view = this.from.view;
+    if (storage.get(`${this.prefs}.cols`, null) == null) this.cols = this.from.cols;
+  }
+
+  pace() { return this.comparing ? COMPARING : COMPARED; }
+
+  /** Its copies, as the server has them now; once it has none, the way back. */
+  async list() {
+    if (!this.shown) return;
+    const ask = ++this.asks;
+    const where = this.of.path != null ? `path=${encodeURIComponent(this.of.path)}` : `job=${this.of.job}&idx=${this.of.idx}`;
+    let answer;
+    try {
+      answer = await api(`/dupes?${where}`);
+    } catch (e) {
+      if (!this.shown || ask !== this.asks) return;
+      if (e.status === 404) return this.back(); // (the file's gone)
+      if (!this.failing) toast(e.message);
+      this.failing = true;
+      return;
+    }
+    if (!this.shown || ask !== this.asks) return;
+    this.comparing = Boolean(answer.comparing);
+    this.thresholds = { ...THRESHOLDS, ...answer.thresholds };
+    const fresh = [entryOf(answer.file, true), ...answer.copies.map((copy) => entryOf(copy))];
+    this.counts = [fresh.length, fresh.filter((it) => it.done).length];
+    this.take(fresh);
+    this.heading();
+  }
+
+  /** As how alike they are comes, they're in that order again. */
+  resorts() { return true; }
+
+  search() { this.render(true); }
+
+  pause() { return 0; }
+
+  found() {
+    const query = nameQuery();
+    return query ? this.items.filter((it) => it.name.toLowerCase().includes(query)) : this.items;
+  }
+
+  /** The file itself first, whatever the order. */
+  sorted() {
+    const all = super.sorted();
+    const at = all.findIndex((it) => it.own);
+    return at > 0 ? [all[at], ...all.slice(0, at), ...all.slice(at + 1)] : all;
+  }
+
+  none() { return nameQuery() ? "No names match." : "No copies."; }
+
+  // --- the way back -----------------------------------------------------------------------------
+
+  /** The window it was opened from, as it was. */
+  back() {
+    if (!stepBack(this.from.kind, this.from.key(this.from.at))) stepUp(this.kind, 0);
+    show(this.from);
+  }
+
+  follow() { this.back(); }
+
+  up() {
+    this.back();
+    return true;
+  }
+
+  above() { return null; }
+
+  /** The title: the way back (to the window it came from: its folder, or its job), then the file, with
+   * its icon; and how many copies it has, how many are downloaded, whether it's still being compared. */
+  heading() {
+    if (!this.shown) return;
+    const back = esc(baseName(this.from.here || "") || this.from.top);
+    const [copies, got] = this.counts;
+    put("#files-path", `<button type="button" class="host" data-to="" title="Back to ${back}">${back}</button><span
+      class="sep">/</span><span class="here dupes-of" title="${esc(this.name)}">${layers(copies, got)}<span
+      class="text-truncate">${esc(this.name)}</span></span>`);
+    put("#files-via", [`${copies.toLocaleString()} ${copies === 1 ? "copy" : "copies"}`, `${got ? got.toLocaleString() : "none"} downloaded`,
+      this.comparing && "still comparing"].filter(Boolean).join(" · "));
+  }
+
+  // --- drawn ------------------------------------------------------------------------------------
+
+  dupesOf() { return null; }
+
+  /** In the grid, the headline at its tile's top right and the rings at its picture's bottom right; in
+   * the list, the headline under what's said of it and the rings at its right. A downloaded copy plays
+   * as it's tapped (till one's chosen); another's tap chooses it. */
+  marks(it) {
+    const headline = this.headline(it);
+    const rings = it.own ? "" : `<span class="dupe-rings">${this.ring(it.exact ? 1 : it.visual, "visual", it)}${
+      this.ring(it.named, "named", it)}</span>`;
+    const keys = it.done ? undefined : "";
+    if (this.view === "list") return { bottom: rings, under: headline, keys };
+    return { top: headline, bottom: rings, keys };
+  }
+
+  /** This file; Exact (the same bytes); ⌛ while it's still being compared; else how alike it is
+   * overall. */
+  headline(it) {
+    if (it.own) return '<span class="dupe-pill own">This file</span>';
+    if (it.exact) return '<span class="dupe-pill hot" title="The same file, byte for byte">Exact</span>';
+    if (it.overall == null) {
+      return '<span class="dupe-pill" role="img" title="Still comparing" aria-label="Still comparing"><i class="bi bi-hourglass-split"></i></span>';
+    }
+    const pct = Math.round(100 * it.overall);
+    return `<span class="dupe-pill${it.overall >= this.thresholds.overall ? " hot" : ""}" title="${pct}% alike overall">${pct}%</span>`;
+  }
+
+  /** How alike a copy's picture (a video's: its clips) or name is, as a ring round one; dashed, still to
+   * come. */
+  ring(value, kind, it) {
+    const video = it.duration != null || Boolean(it.preview);
+    const what = kind === "named" ? "Name" : video ? "Clips" : "Picture";
+    const glyph = kind === "named" ? '<b class="aa">Aa</b>' : `<i class="bi ${video ? "bi-film" : "bi-image"}"></i>`;
+    if (value == null) {
+      return `<span class="dupe-ring wait" role="img" title="${what}: still comparing" aria-label="${what}: still comparing"><svg
+        viewBox="0 0 24 24"><circle class="track" cx="12" cy="12" r="10"/></svg>${glyph}</span>`;
+    }
+    const pct = Math.round(100 * value);
+    return `<span class="dupe-ring${value >= this.thresholds[kind] ? "" : " off"}" role="img" title="${what} ${pct}% alike"
+      aria-label="${what} ${pct}% alike"><svg viewBox="0 0 24 24"><circle class="track" cx="12" cy="12" r="10"/><circle class="arc"
+      cx="12" cy="12" r="10" stroke-dasharray="${(RING * value).toFixed(2)} ${RING.toFixed(2)}"/></svg>${glyph}</span>`;
+  }
+
+  /** "✓ 0:24 · 79.3 MB · 3840×2160 · Sep 28, 2026": its size and resolution in bold where they're more
+   * than the file's; a tile's date where it's wide enough. */
+  meta(it) {
+    const own = this.items.find((f) => f.own);
+    const more = (key, said) => (!it.own && own?.[key] != null && it[key] > own[key] ? `<b>${said}</b>` : said);
+    const parts = [
+      esc(duration(it.duration)),
+      it.size != null && more("size", esc(bytes(it.size))),
+      it.pixels && more("pixels", `${it.width}\u00d7${it.height}`),
+    ].filter(Boolean);
+    const date = esc(day(it.date));
+    const tick = it.done ? TICK : "";
+    if (this.view === "list") return tick + [...parts, date].filter(Boolean).join(" · ");
+    return `${tick}${parts.join(" · ")}${date ? `<span class="roomy">${parts.length ? " · " : ""}${date}</span>` : ""}`;
+  }
+
+  /** With no picture (yet): a video's, a picture's (it has a resolution), or a file's. */
+  icon(it) { return it.duration != null || it.preview ? "bi-film" : it.pixels ? "bi-image" : "bi-file-earmark"; }
+
+  picture(it) {
+    if (!it.thumb) return null;
+    return it.ref.path != null ? `api/thumbs/${address(it.ref.path)}?v=${it.thumb}`
+      : `api/jobs/${it.ref.job}/items/${it.ref.idx}/thumb?v=${it.thumb}`;
+  }
+
+  clip(it, n) {
+    return it.ref.path != null ? `api/clips/${n}/${address(it.ref.path)}?v=${it.preview}`
+      : `api/jobs/${it.ref.job}/items/${it.ref.idx}/preview/${n}?v=${it.preview}`;
+  }
+
+  src(it) { return it.ref.path != null ? `/files/${address(it.ref.path)}` : `/jobs/${it.ref.job}/items/${it.ref.idx}/file`; }
+
+  playable(it) { return it.done; }
+
+  /** How many are chosen; Ignore (but the file itself), and Trash with how big the downloaded ones are. */
+  summarize() {
+    if (!this.shown) return;
+    const picked = this.picked();
+    const size = picked.filter((it) => it.done).reduce((sum, it) => sum + (it.size || 0), 0);
+    $("#dupes-count").textContent = picked.length ? `${picked.length.toLocaleString()} selected` : "";
+    $("#dupes-ignore").disabled = !picked.some((it) => !it.own);
+    $("#dupes-trash").disabled = !picked.length;
+    $("#dupes-trash").innerHTML = `<i class="bi bi-trash3" aria-hidden="true"></i> Trash${size ? ` · ${bytes(size)}` : ""}`;
+  }
+
+  // --- what's done with them -----------------------------------------------------------------
+
+  /** Delete: those chosen go, as Trash would have them. */
+  remove(files) { return this.trash(files); }
+
+  /** Those downloaded, to the trash; the others, no longer chosen (and not in the window it came from,
+   * where that's their job's). Undo puts them back: the ones in the trash, and the others chosen again. */
+  async trash(files) {
+    if (!files.length) return;
+    let answer;
+    try {
+      answer = await api("/dupes/trash", { method: "POST", body: { file: this.of, copies: files.map((it) => it.ref) } });
+    } catch (e) {
+      toast(e.message);
+      return;
+    }
+    for (const failed of answer.failed || []) toast(`${failed.name}: ${failed.error}`);
+    const unchosen = answer.unchosen || [];
+    this.unchoose(unchosen, true);
+    for (const it of files) this.chosen.delete(it.idx);
+    this.list();
+    const binned = (answer.entries || []).length;
+    const said = files.length === 1 ? `${files[0].name}: ${binned ? "moved to the trash" : "no longer chosen"}`
+      : [binned && `${binned.toLocaleString()} moved to the trash`, unchosen.length && `${unchosen.length.toLocaleString()} no longer chosen`]
+        .filter(Boolean).join(", ");
+    toast(said, "dark", { label: "Undo", run: async () => {
+      try {
+        if (binned) {
+          const back = await api("/trash/restore", { method: "POST", body: { ids: answer.entries.map((entry) => entry.id) } });
+          for (const failed of back.failed) toast(failed.error);
+        }
+        for (const [job, items] of byJob(unchosen)) await api(`/jobs/${job}/items/choose`, { method: "POST", body: { items } });
+        this.unchoose(unchosen, false);
+      } catch (e) {
+        toast(e.message);
+      }
+      if (current instanceof Dupes) current.again();
+    } });
+  }
+
+  /** Copies no longer chosen (or chosen again): so in the window it came from, if they're its job's. */
+  unchoose(refs, gone) {
+    const { from } = this;
+    for (const ref of refs.filter((r) => from.jobId != null && r.job === from.jobId)) {
+      if (gone) from.chosen.delete(ref.idx);
+      else from.chosen.add(ref.idx);
+    }
+  }
+
+  /** Those chosen aren't copies of the file (it itself aside): not shown with it again. Undo shows them
+   * again. */
+  async ignore(files) {
+    const copies = files.filter((it) => !it.own);
+    if (!copies.length) return;
+    const body = { file: this.of, copies: copies.map((it) => it.ref) };
+    try {
+      await api("/dupes/ignore", { method: "POST", body });
+    } catch (e) {
+      toast(e.message);
+      return;
+    }
+    for (const it of copies) this.chosen.delete(it.idx);
+    this.list();
+    const said = copies.length === 1 ? `${copies[0].name}: ignored` : `${copies.length.toLocaleString()} copies ignored`;
+    toast(said, "dark", { label: "Undo", run: async () => {
+      try {
+        await api("/dupes/unignore", { method: "POST", body });
+      } catch (e) {
+        toast(e.message);
+      }
+      if (current instanceof Dupes) current.again();
+    } });
+  }
+}
+
+/** [job, its files' numbers], of copies that are jobs' files. */
+function byJob(refs) {
+  const jobs = new Map();
+  for (const ref of refs) jobs.set(ref.job, [...(jobs.get(ref.job) || []), ref.idx]);
+  return jobs;
+}
+
+/** A file's copies, in the window, a step from ``from`` (the window it's in): on the way back, that
+ * again (a job's as it was, with what's chosen there; Downloads' anew, as from the trash). */
+export function openDupes(from, it) {
+  const back = from.anew ? from.anew() : from;
+  stepIn({ kind: from.kind, key: from.key(from.at), depth: from.depth(from.at), back: () => show(back) });
+  show(new Dupes(back, { ...it, dupes: from.dupesOf(it) }));
+}
+
+// A file's icon, tapped: its copies
+list.addEventListener("click", (ev) => {
+  const btn = ev.target.closest("[data-dupes]");
+  const it = btn && entryAt(btn);
+  if (!it) return;
+  ev.preventDefault(); // (it doesn't play, nor is it chosen)
+  openDupes(current, it);
+});
+$("#dupes-trash").addEventListener("click", () => current.trash(current.picked()));
+$("#dupes-ignore").addEventListener("click", () => current.ignore(current.picked()));

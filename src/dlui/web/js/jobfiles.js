@@ -429,6 +429,9 @@ class JobFiles extends Files {
 
   src(it) { return `/jobs/${this.jobId}/items/${it.idx}/file`; }
 
+  /** A file as its copies are asked for (dupes.js): its job's, by its number. */
+  copyOf(it) { return { job: this.jobId, idx: it.idx }; }
+
   icon(it) { return it.duration || it.preview ? "bi-film" : "bi-file-earmark"; }
 
   where(it) {

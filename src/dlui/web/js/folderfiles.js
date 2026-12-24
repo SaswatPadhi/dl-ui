@@ -87,7 +87,7 @@ export class FolderFiles extends Files {
     const was = this.byIdx;
     const same = !moved && fresh.length === this.items.length && fresh.every((it) => was.has(it.idx));
     const key = keyOf(this.drawn);
-    const resort = same && ["size", "saved", "deleted"].includes(key) && fresh.some((it) => was.get(it.idx)[key] !== it[key]);
+    const resort = same && this.resorts(key) && fresh.some((it) => was.get(it.idx)[key] !== it[key]);
     const differ = same ? fresh.filter((it) => !alike(was.get(it.idx), it)).map((it) => it.idx) : [];
     this.got = true;
     this.failing = false;
@@ -105,6 +105,9 @@ export class FolderFiles extends Files {
     if (!same || resort || top || this.drawn !== this.wanted()) this.render(moved || top);
     else if (differ.length || first) this.update(differ); // (as it was: nothing to draw again)
   }
+
+  /** Whether they're in their order again as what it's by changes (folders' sizes, as they're counted). */
+  resorts(key) { return ["size", "saved", "deleted"].includes(key); }
 
   file(idx) { return this.byIdx.get(idx); }
 
