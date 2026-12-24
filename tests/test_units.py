@@ -1118,11 +1118,11 @@ def test_a_held_file_is_hidden_beside_where_it_was(tmp_path):
     assert not part.exists() and Path(hidden).read_bytes() == b"12345"
     back = queue._unhide(hidden, str(part), root)
     assert isinstance(back, tuple) and part.read_bytes() == b"12345"
-    assert not Path(hidden).exists() and queue._as_it_was(str(part), *back, root)
+    assert not Path(hidden).exists() and safefs.as_it_was(part, root, *back)
     assert queue._hide(str(part), root, hidden) == hidden  # (the name it had, as it's free)
     part.write_bytes(b"other")  # something there now: it stays hidden
     assert queue._unhide(hidden, str(part), root) is False and Path(hidden).exists()
-    assert not queue._as_it_was(str(part), *back, root)
+    assert not safefs.as_it_was(part, root, *back)
     part.unlink()
     Path(hidden).unlink()
     assert queue._unhide(hidden, str(part), root) is True  # (gone)

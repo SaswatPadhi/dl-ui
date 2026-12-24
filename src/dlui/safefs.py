@@ -253,6 +253,15 @@ def exists(path: Path, root: Path, resolve: int = STRICT) -> bool:
     return info is not None and stat.S_ISREG(info.st_mode)
 
 
+def empty(root: Path) -> bool:
+    """Whether a folder dl-ui trusts has nothing in it, or isn't there."""
+    try:
+        with os.scandir(root) as entries:
+            return next(entries, None) is None
+    except OSError:
+        return True
+
+
 def names(path: Path, root: Path) -> set[str]:
     """The names in the folder at ``path`` (none if it isn't one, as far as dl-ui is concerned)."""
     try:
@@ -306,6 +315,19 @@ def is_file(path: Path, root: Path, resolve: int = LINKS) -> bool:
         return False
     with _closing(fd):
         return stat.S_ISREG(os.fstat(fd).st_mode)
+
+
+def as_it_was(path: Path, root: Path, size: int, mtime: int, resolve: int = LINKS) -> bool:
+    """Whether a regular file at ``path`` has that size and time (in nanoseconds) still."""
+    try:
+        info = lstat(path, root, resolve)
+    except (OSError, ValueError):
+        return False
+    return (
+        info is not None
+        and stat.S_ISREG(info.st_mode)
+        and (info.st_size, info.st_mtime_ns) == (size, mtime)
+    )
 
 
 def files(path: Path, root: Path, resolve: int = LINKS) -> dict[str, os.stat_result]:

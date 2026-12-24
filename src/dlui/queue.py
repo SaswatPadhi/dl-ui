@@ -215,15 +215,6 @@ def anonymous_volume(path: Path) -> tuple[str, str] | None:
     return None
 
 
-def _empty(folder: Path) -> bool:
-    """Whether a folder has nothing in it, or isn't there."""
-    try:
-        with os.scandir(folder) as entries:
-            return next(entries, None) is None
-    except OSError:
-        return True
-
-
 def downloads_path(path: str, root: Path) -> str | None:
     """A tool's word for where a file is, as the downloads name it ("a/b.jpg"), if it's in them
     (as it's written; the downloads as they're named, or as they really are); else None."""
@@ -365,19 +356,6 @@ def _unhide(hidden: str, path: str, root: Path) -> tuple[int, int] | bool:
     except ValueError:  # (out of the downloads: never held there)
         return True
     return info.st_size, info.st_mtime_ns
-
-
-def _as_it_was(path: str, size: int, mtime: int, root: Path) -> bool:
-    """Whether a regular file at ``path`` has that size and time (in nanoseconds) still."""
-    try:
-        info = safefs.lstat(Path(path), root, safefs.LINKS)
-    except (OSError, ValueError):
-        return False
-    return (
-        info is not None
-        and stat.S_ISREG(info.st_mode)
-        and (info.st_size, info.st_mtime_ns) == (size, mtime)
-    )
 
 
 def _drop_held(hidden: str, root: Path) -> None:
@@ -1218,7 +1196,7 @@ class JobManager:
         done = await self.store.done_on_disk(job_id)  # (not those moved away)
         await self._located(job_id, tool, ctx, [item for item in done if not item.path])
         deleted = await self.store.deleted_items(job_id)
-        if check and not await asyncio.to_thread(_empty, root):
+        if check and not await asyncio.to_thread(safefs.empty, root):
             paths = [item.path for item in (*done, *deleted) if item.path]
             there = await asyncio.to_thread(_files_there, root, paths)
             gone = [item for item in done if item.path not in there]
@@ -1936,7 +1914,7 @@ class JobManager:
             def hide() -> list[tuple[str, str | None]]:
                 return [
                     (path, _hide(path, root, rows[path]["hidden"]))
-                    if _as_it_was(path, size, mtime, root)
+                    if safefs.as_it_was(Path(path), root, size, mtime)
                     else (path, None)
                     for path, size, mtime in back
                     if path in rows
@@ -1952,7 +1930,7 @@ class JobManager:
         """The partial files held for HOLD, purged. Not while the downloads aren't there
         (their drive isn't mounted, say: they'd seem gone)."""
         root, long_ago = self.settings.download_dir, now(-HOLD)
-        if await asyncio.to_thread(_empty, root):
+        if await asyncio.to_thread(safefs.empty, root):
             return
         async with self._holding:
             old = [
@@ -2309,7 +2287,9 @@ class JobManager:
         if not (saved := await self.store.saved(job.tool, link)):
             return None
         path, root = saved["path"], self.settings.download_dir
-        if not await asyncio.to_thread(_as_it_was, path, saved["size"], saved["mtime"], root):
+        if not await asyncio.to_thread(
+            safefs.as_it_was, Path(path), root, saved["size"], saved["mtime"]
+        ):
             await self.store.forget_saved(job.tool, link)
             return None
         active.state.add_file(path)
