@@ -70,10 +70,13 @@ class Site(NamedTuple):
 
 @contextmanager
 def serve(
-    finished: int = 0, jobs: Iterable[Job] = (), items: dict[str, list[Item]] | None = None
+    finished: int = 0,
+    jobs: Iterable[Job] = (),
+    items: dict[str, list[Item]] | None = None,
+    files: Iterable[str] = (),
 ) -> Iterator[Site]:
     """dl-ui, served from a folder of its own, with so many finished downloads (and ``jobs``,
-    with the files listed of those ``items`` has)."""
+    with the files listed of those ``items`` has), and ``files`` in its download folder."""
     with tempfile.TemporaryDirectory(prefix="dlui-web-") as tmp:
         settings = Settings(
             config_dir=Path(tmp) / "config",
@@ -86,6 +89,9 @@ def serve(
             settings.ensure_dirs()
             with ThreadPoolExecutor(1) as seeding:
                 seeding.submit(lambda: asyncio.run(_seed(settings, seeded, items or {}))).result()
+        for name in files:  # (there before it looks: else they'd be deleted, as far as it knows)
+            (path := settings.download_dir / name).parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x")
         with serve_app(create_app(settings, default_registry())) as port:
             yield Site(f"http://127.0.0.1:{port}/", settings.download_dir)
 
@@ -103,6 +109,16 @@ def finished_job(i: int) -> Job:
         file_count=1,
         finished_at=now(),
     )
+
+
+def gallery(i: int = 0, status: str = "paused", **listing: Any) -> Job:
+    """A gallery's download (gallery-dl's: its files in folders, by their names), its files listed
+    and their sizes found."""
+    job = finished_job(i)
+    job.requested_tool = job.tool = "gallerydl"
+    job.status = status
+    job.listing = {"state": "ready", "looked_up": True, **listing}
+    return job
 
 
 async def _seed(settings: Settings, jobs: list[Job], items: dict[str, list[Item]]) -> None:
@@ -212,3 +228,11 @@ def settled(page: Any, script: str, arg: Any = None) -> Any:
         page.wait_for_timeout(50)
         values.append(page.evaluate(script, arg))
     return values[-1]
+
+
+# The names of the files (and folders) shown in the file window's list, in its order
+NAMES = """() => [...document.querySelectorAll('#files-list .file-row:not(.up-row) .name-clamp')]
+  .map((el) => el.textContent)"""
+# Its rows, marked: one drawn anew has no mark
+MARK = """() => document.querySelectorAll('#files-list .file-row')
+  .forEach((el) => { el.dataset.kept = 1; })"""

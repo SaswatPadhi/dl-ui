@@ -1,6 +1,7 @@
 """The download folder's window, in a browser: what an empty folder shows, and one on its way; a
-folder listed again as it was; the trash's folders; what Delete takes; a job's Undo elsewhere;
-answers that come once another window is shown."""
+folder listed again as it was; the trash, its folders, and what goes back from it or for good; what
+Delete takes; the way back; a job's Undo elsewhere; answers that come once another window is
+shown."""
 
 from __future__ import annotations
 
@@ -8,7 +9,7 @@ import re
 
 from dlui.downloaders import Item
 from tests.support.servers import picture
-from tests.web.conftest import DESKTOP, finished_job, open_page, serve, until
+from tests.web.conftest import DESKTOP, MARK, NAMES, gallery, open_page, serve, until
 
 COUNT = "() => document.querySelector('#files-count').textContent"
 NONE = """() => { const none = document.querySelector('#files-none');
@@ -79,8 +80,6 @@ ROWS = """() => Object.fromEntries(
   [...document.querySelectorAll('#files-list .file-row:not(.up-row)')].map((el) => [
     el.querySelector('.name-clamp').textContent,
     [!!el.dataset.kept, el.querySelector('.meta').textContent]]))"""
-MARK = """() => document.querySelectorAll('#files-list .file-row')
-  .forEach((el) => { el.dataset.kept = 1; })"""
 
 
 def test_a_folder_listed_again_as_it_was_draws_nothing_anew(page, site):
@@ -186,8 +185,83 @@ def test_a_folder_chosen_with_a_file_in_it_goes_as_one(page, site):
     until(page, "() => document.querySelector('#files-delete').disabled")
 
 
-NAMES = """() => [...document.querySelectorAll('#files-list .file-row:not(.up-row) .name-clamp')]
-  .map((el) => el.textContent)"""
+def test_what_is_chosen_in_the_trash_goes_back_or_for_good(browser):
+    """In the trash, Restore puts what's chosen back where it was; Purge asks first, as Delete on
+    one of its files does: answered no, it stays; else it's gone for good."""
+    with serve(files=["a.txt", "b.txt", "g/c.txt"]) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.click("#open-downloads")
+        until(page, f"() => ({NAMES})().length === 3")
+        page.click("#files-modal [data-select=all]")
+        page.click("#files-delete")
+        until(page, f"() => ({NONE})() === 'This folder is empty.'")
+        page.click("#files-trash")
+
+        def left(*names):
+            until(page, f"(n) => ({NAMES})().sort().join() === n", ",".join(names))
+
+        def choose(name):
+            page.check(f"#files-list [data-idx]:has([title='{name}']) input")
+
+        left("a.txt", "b.txt", "g")
+        choose("a.txt")
+        page.click("#files-restore")
+        left("b.txt", "g")
+        assert (site.downloads / "a.txt").is_file()
+        choose("b.txt")
+        page.click("#files-purge")
+        page.click("dialog.ask button[value='']")
+        page.wait_for_selector("dialog.ask", state="detached")
+        left("b.txt", "g")
+        page.click("#files-purge")
+        page.click("dialog.ask .btn-danger")
+        left("g")
+        page.focus("#files-list [data-idx]")
+        page.keyboard.press("Delete")
+        page.click("dialog.ask .btn-danger")
+        until(page, f"() => ({NONE})() === 'The trash is empty.'")
+        assert [p.name for p in site.downloads.rglob("*.txt")] == ["a.txt"]
+        page.context.close()
+        assert not page.errors
+
+
+def test_back_and_backspace_go_the_way_there_again(browser):
+    """Back retraces each step taken in the window (into a folder, to the trash, into a folder
+    there), and closes it once there are none left. Backspace goes up: out of a folder in the
+    trash, then to the folder that the trash was opened from, then above that."""
+    with serve(files=["g/a.txt", "g/sub/b.txt"]) as site:
+        page = open_page(browser, site.url, DESKTOP)
+
+        def at(name):
+            here = "document.querySelector('#files-path :is(.here, .root-now)')?.textContent.trim()"
+            until(page, f"(name) => {here} === name", name)
+
+        def to_the_folder_in_the_trash():
+            page.click("#open-downloads")
+            at("Downloads")
+            page.click("#files-list [data-open]")
+            at("g")
+            page.click("#files-trash")
+            at("Trash")
+            page.click("#files-list [data-open]")
+            at("sub")
+
+        page.evaluate("async () => (await fetch('api/files/g/sub', {method: 'DELETE'})).status")
+        to_the_folder_in_the_trash()
+        for name in ("Trash", "g", "Downloads"):
+            page.go_back()
+            at(name)
+        page.go_back()
+        page.wait_for_selector("#files-modal", state="hidden")
+        to_the_folder_in_the_trash()
+        for name in ("Trash", "g", "Downloads", "Downloads"):
+            page.keyboard.press("Backspace")
+            at(name)
+        assert page.is_visible("#files-modal")
+        page.context.close()
+        assert not page.errors
+
+
 # The names drawn in the window from now on (and "-", for a job's files that can't be listed)
 SEEN = f"""() => {{ const list = document.querySelector('#files-list'); window.seen = new Set();
   new MutationObserver(() => {{ ({NAMES})().forEach((name) => window.seen.add(name));
@@ -198,9 +272,7 @@ SEEN = f"""() => {{ const list = document.querySelector('#files-list'); window.s
 def test_a_jobs_undo_in_the_download_folders_window(browser):
     """A job's file moved to the trash from the viewer, its Undo tapped once the window shows the
     download folder: put back, the download folder shown as it was (not the job's files)."""
-    job = finished_job(0)
-    job.requested_tool = job.tool = "gallerydl"
-    job.listing = {"state": "ready", "looked_up": True}
+    job = gallery(status="completed")
     listed = [Item("a", "a.txt", done=True), Item("b", "b.txt", selected=False)]
     with serve(jobs=[job], items={"done00": listed}) as site:
         (site.downloads / "a.txt").write_text("a")
@@ -233,10 +305,7 @@ def test_a_late_answer_leaves_what_is_shown_by_then_alone(browser):
     """What a window asked for, answered once another is shown: a purge leaves a job's choice as it
     is; a job's Save holds up no other job's, and closes nothing else; a file downloaded now (⚡)
     chooses none in the download folder."""
-    jobs = [finished_job(0), finished_job(1)]
-    for job in jobs:
-        job.status, job.requested_tool, job.tool = "paused", "gallerydl", "gallerydl"
-        job.listing = {"state": "ready", "looked_up": True}
+    jobs = [gallery(0), gallery(1)]
     listed = {job.id: [Item(str(n), f"{n}.jpg") for n in range(3)] for job in jobs}
     with serve(jobs=jobs, items=listed) as site:
         for n in range(4):
