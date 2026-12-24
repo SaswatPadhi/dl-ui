@@ -24,7 +24,7 @@ from typing import Any
 import pytest
 from PIL import Image
 
-from dlui import mega, partials, previews, queue, safefs, sandbox, storage, thumbs
+from dlui import mega, partials, previews, progress, queue, safefs, sandbox, storage, thumbs
 from dlui.agents import user_agent
 from dlui.commands import logged_command
 from dlui.config import Settings
@@ -68,6 +68,7 @@ from dlui.errors import NoSourceNow, OverQuota, UserError
 from dlui.ffmpeg import around
 from dlui.options import OptionError, OptionSpec, validate_options
 from dlui.previews import rest as REST  # (the tests' own does nothing: conftest)
+from dlui.progress import Pace
 from dlui.proxies import (
     GEO_URL,
     ProxyError,
@@ -80,7 +81,6 @@ from dlui.proxies import (
     scrubbed_env,
     submitted_url,
 )
-from dlui.queue import _overall
 from dlui.rates import MOST, format_rate, kept_rate, parse_rate
 from dlui.sandbox import Secret
 from dlui.storage import anonymous_volume
@@ -1258,22 +1258,22 @@ def test_an_eta_is_of_a_steady_speed(monkeypatch):
     """A download's ETA goes by its speed over the last 10 s or so, not the moment's: a stall
     for a moment took it to years ("435633:08:37")."""
     clock = iter([0.0, 1.0, 2.0, 60.0])
-    monkeypatch.setattr(queue.time, "monotonic", lambda: next(clock))
-    active = SimpleNamespace(pace=None)
+    monkeypatch.setattr(progress.time, "monotonic", lambda: next(clock))
+    pace = Pace()
     steady = {"speed": 1_000_000, "eta": 100}  # 100 MB left
-    queue._steady_eta(steady, active)
+    pace.steady(steady)
     assert steady["eta"] == 100
     stall = {"speed": 10, "eta": 10_000_000}  # (as a tool says: at 10 bytes/s)
-    queue._steady_eta(stall, active)
+    pace.steady(stall)
     assert 100 < stall["eta"] < 120  # (the speed, steadied: 90% of what it was)
     again = {"speed": 1_000_000, "eta": 99}
-    queue._steady_eta(again, active)
+    pace.steady(again)
     assert 95 < again["eta"] < 120
     slow = {"speed": 10_000, "eta": 9_900}  # slow for a minute: near the slow speed's ETA
-    queue._steady_eta(slow, active)
+    pace.steady(slow)
     assert 7_000 < slow["eta"] <= 9_900
     unknown = {"speed": None, "eta": 50}
-    queue._steady_eta(unknown, active)
+    pace.steady(unknown)
     assert unknown["eta"] == 50
 
 
@@ -1281,25 +1281,27 @@ def test_a_downloads_speed_holds_as_each_of_its_files_starts():
     """Its tool saying no speed for a moment (a file of several starting: curl's meter, anew, at
     nothing), its card's speed and ETA stay as they were, for SPEED_HOLD s at most: a stall
     shows as none once that's past, and a speed said again is shown at once."""
-    active = SimpleNamespace(said=None)
+    pace = Pace()
     said = {"speed": 8_000_000, "eta": 30}
-    queue._held_speed(said, active, now=100.0)
+    pace.hold(said, now=100.0)
     assert said == {"speed": 8_000_000, "eta": 30}
     starting = {"speed": 0, "eta": None, "file_bytes": 0}
-    queue._held_speed(starting, active, now=102.0)
+    pace.hold(starting, now=102.0)
     assert starting == {"speed": 8_000_000, "eta": 28, "file_bytes": 0}
     told = {"speed": 0, "eta": 40}  # (an ETA of its own: as it is)
-    queue._held_speed(told, active, now=103.0)
+    pace.hold(told, now=103.0)
     assert told == {"speed": 8_000_000, "eta": 40}
     stalled = {"speed": 0, "eta": None}
-    queue._held_speed(stalled, active, now=100.0 + queue.SPEED_HOLD)
+    pace.hold(stalled, now=100.0 + progress.SPEED_HOLD)
     assert stalled == {"speed": 0, "eta": None}
     again = {"speed": 9_000_000, "eta": 20}
-    queue._held_speed(again, active, now=200.0)
-    assert again == {"speed": 9_000_000, "eta": 20} and active.said == (9_000_000, 20, 200.0)
-    never = SimpleNamespace(said=None)  # (none said yet: none shown)
-    unknown = {"speed": None, "eta": None}
-    queue._held_speed(unknown, never, now=1.0)
+    pace.hold(again, now=200.0)
+    assert again == {"speed": 9_000_000, "eta": 20}
+    after = {"speed": 0, "eta": None}  # (held from there)
+    pace.hold(after, now=202.0)
+    assert after == {"speed": 9_000_000, "eta": 18}
+    unknown = {"speed": None, "eta": None}  # (none said yet: none shown)
+    Pace().hold(unknown, now=1.0)
     assert unknown == {"speed": None, "eta": None}
 
 
@@ -1592,7 +1594,7 @@ def test_how_far_a_listed_job_is():
     def overall(keys: set[str], partly: dict | None = None, **listing) -> tuple:
         job.listing |= listing
         job.stats = dict(on)
-        _overall(job, keys, {} if partly is None else partly)
+        progress.overall(job, keys, {} if partly is None else partly)
         return job.progress, job.stats["bytes_done"], job.stats["bytes_total"], job.stats["eta"]
 
     assert overall({"a", "b"}, unsized=0) == (50, 500, 1000, 10)  # 500 more at 50/s
@@ -1619,13 +1621,12 @@ def test_a_file_too_slow(monkeypatch):
     under a speed limit near that, with its bytes unknown or none yet, nor where it can't be
     left out (an unlisted job of a tool that can't)."""
     clock = [0.0]
-    monkeypatch.setattr(queue.time, "monotonic", lambda: clock[0])
-    active = queue._Active(Job("j", "https://a.b/g", "auto", "dummy"), JobState(), can_skip=True)
+    monkeypatch.setattr(progress.time, "monotonic", lambda: clock[0])
+    pace, limit, can_skip = Pace(), None, True
 
     def at(t: float, **stats) -> tuple | None:
         clock[0] = t
-        active.state.stats = stats
-        return queue.JobManager._trickling(active)
+        return pace.trickling(stats, limit, can_skip)
 
     assert at(0, downloading=["a"], file_bytes=100) is None  # (watched from here)
     assert at(59, downloading=["a"], file_bytes=500) is None
@@ -1638,12 +1639,12 @@ def test_a_file_too_slow(monkeypatch):
     assert at(243, downloading=["c"], file_bytes=0) is None
     assert at(303, downloading=["c"], file_bytes=0) is None  # none yet: the tool's timeouts
     assert at(304, downloading=["d"]) is None and at(364, downloading=["d"]) is None  # unknown
-    active.limit = 15_000  # a speed limit near it
+    limit = 15_000  # a speed limit near it
     assert (
         at(400, downloading=["e"], file_bytes=1) is None
         and at(460, downloading=["e"], file_bytes=1) is None
     )
-    active.limit, active.can_skip = None, False
+    limit, can_skip = None, False
     assert (
         at(500, downloading=["f"], file_bytes=1) is None
         and at(560, downloading=["f"], file_bytes=1) is None

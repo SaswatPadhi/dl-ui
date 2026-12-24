@@ -7,7 +7,6 @@ import contextlib
 import functools
 import json
 import logging
-import math
 import os
 import shutil
 import sqlite3
@@ -41,6 +40,7 @@ from dlui.options import masked, unmasked
 from dlui.partials import Partials
 from dlui.pictures import Pictures
 from dlui.previews import Choice
+from dlui.progress import TOO_SLOW, Pace, overall
 from dlui.proxies import DIRECT_ID, MASK, ProxyProfile, cache_key, redact
 from dlui.quotas import Quotas
 from dlui.rates import MOST, format_rate, kept_rate
@@ -88,12 +88,6 @@ STORAGE_CHECK_INTERVAL = 30.0  # seconds between checks of a queue paused for st
 # next run alone.
 KEPT_STATS = ("ranges", "partial", "output", "files_failed", "cursor")
 SPACE_INTERVAL = 5.0  # seconds between checks of the free space shown
-ETA_PACE = 10.0  # seconds: a running download's ETA is of its speed over about this long
-SPEED_HOLD = 5.0  # seconds a download's speed and ETA are shown as they were, its tool saying none
-# A file a run has had for TRICKLE_TIME seconds at under TRICKLE_RATE bytes/s is too slow: skipped
-# for now, tried again once the rest are in; too slow again, it failed (tried again by itself).
-TRICKLE_RATE, TRICKLE_TIME = 10_000, 60.0
-TOO_SLOW = "Too slow: under 10 KB/s for a minute"
 # A listed file chosen that a completed job's tool passed by, saying nothing of it: failed too
 NOT_DOWNLOADED = "Not downloaded"
 # A run's stage as it waits for its files to be listed (_listed_first): in the running tasks, its
@@ -117,8 +111,7 @@ class _Active:
     limit: int | None = None  # the speed limit the tool's current run keeps, bytes/s
     done: set[str] = field(default_factory=set)  # keys of the listed files downloaded
     recorded: set[str] = field(default_factory=set)  # those its tool said so before this run
-    pace: tuple[float, float] | None = None  # its speed, steadied (_steady_eta), and when
-    said: tuple[float, float | None, float] | None = None  # its tool's last speed, ETA, and when
+    pace: Pace = field(default_factory=Pace)
     # Of the chosen files it has been on and isn't done with, by their keys: how much it has,
     # of how much (the one it is on, and one it left for a file asked for first: there, to go
     # on with)
@@ -126,10 +119,8 @@ class _Active:
     retrying: bool = False  # a run for its files that failed, alone (RETRY_FILES)
     grab: set[int] | None = None  # a paused job's run for its files asked for now (GRAB)
     grabbed: set[int] = field(default_factory=set)  # of those, the ones its tool was given
-    # Too slow (_trickling): the file a run is on, since when and with how much then; files
-    # skipped for now (by their keys), those given their last try (a tool that skips), and
-    # those too slow again (failed)
-    watch: tuple[tuple[str, ...], float, int] | None = None
+    # Too slow (Pace.trickling): files skipped for now (by their keys), those given their last
+    # try (a tool that skips), and those too slow again (failed)
     slow: set[tuple[str, ...]] = field(default_factory=set)
     slow_tried: set[tuple[str, ...]] = field(default_factory=set)
     slow_out: set[tuple[str, ...]] = field(default_factory=set)
@@ -217,73 +208,6 @@ def _waiting(job: Job) -> str | None:
     """Until when its last run's site said to wait (MEGA's transfer quota), if that's to come."""
     until = job.stats.get(WAIT_UNTIL)
     return until if isinstance(until, str) and until > now() else None
-
-
-def _overall(
-    job: Job, done: set[str], partly: dict[tuple[str, ...], tuple[int, int | None]]
-) -> None:
-    """How far a listed job is with all of its chosen files, over all of its runs: those
-    downloaded, and as far as it got with each one it has been on and isn't done with
-    (``partly``, by the file's keys: its bytes and size, kept up here): the one it is on, and
-    one it left for a file asked for first, whose partial file waits for it. By their sizes
-    when all are known (a job of one file listed without its size: as big as its tool says it
-    is), else by their number."""
-    listing, stats = job.listing, job.stats
-    if not listing.get("selected"):
-        return
-    if keys := tuple(stats.get("downloading") or ()):
-        partly[keys] = stats.get("file_bytes") or 0, stats.get("file_size")
-    begun = [got for of, got in partly.items() if not done.intersection(of)]
-    have = listing.get("done_size", 0) + sum(size for size, _ in begun)
-    total = listing.get("size", 0)
-    if listing["selected"] == listing.get("unsized") == len(begun) == 1 and begun[0][1]:
-        total = begun[0][1]  # (as its tool says)
-    elif listing.get("unsized") != 0:
-        total = 0
-    if total:
-        job.progress = round(min(100 * have / total, 100), 1)
-        speed = stats.get("speed")
-        eta = round((total - have) / speed) if speed and total > have else None
-        stats.update(bytes_done=have, bytes_total=total, eta=eta)
-    else:
-        part = sum(min(got / size, 1) for got, size in begun if size)
-        done_part = listing.get("done", 0) + part
-        job.progress = round(min(100 * done_part / listing["selected"], 100), 1)
-        stats.update(bytes_done=have or None, bytes_total=None, eta=None)
-
-
-def _held_speed(stats: dict[str, Any], active: _Active, now: float | None = None) -> None:
-    """A running download's speed and ETA as its tool last said them, where it says none for a
-    moment, for SPEED_HOLD s at most: a file of several starting (curl's meter, anew, at
-    nothing: an open directory's, every second or so) left its card without either, now and
-    again. Once that's past, none (a stall)."""
-    now = time.monotonic() if now is None else now
-    if speed := stats.get("speed"):
-        active.said = speed, stats.get("eta"), now
-    elif active.said is not None and now - active.said[2] < SPEED_HOLD:
-        speed, eta, then = active.said
-        stats["speed"] = speed
-        if stats.get("eta") is None and eta is not None:
-            stats["eta"] = max(round(eta - (now - then)), 0)
-
-
-def _steady_eta(stats: dict[str, Any], active: _Active) -> None:
-    """A running download's ETA by its speed over the last ETA_PACE seconds or so (an average
-    that weighs the latest most), not the moment's: a stall or a slow patch takes that to
-    nothing for a moment, and the ETA to years ("435633:08:37"). The tools' ETAs (and dl-ui's, a
-    listed job's: what's left, over the speed) are of the moment's speed: scaled to the
-    steadier one."""
-    speed, eta = stats.get("speed"), stats.get("eta")
-    if not speed:
-        return
-    now = time.monotonic()
-    steady = speed
-    if active.pace is not None:
-        before, then = active.pace
-        steady = before + (speed - before) * (1 - math.exp(-max(now - then, 0) / ETA_PACE))
-    active.pace = steady, now
-    if eta is not None and steady > 0:
-        stats["eta"] = round(eta * speed / steady)
 
 
 def _saved(job: Job, downloads: Path) -> int:
@@ -1805,7 +1729,7 @@ class JobManager:
         pending = await self.store.list_items(job.id, pending=True)
         if active.grab is not None:  # (a paused job's files asked for now: those alone)
             pending = [i for i in pending if i.idx in active.grab]
-        keys = {item.key for item in pending}  # (a file no longer chosen doesn't count: _overall)
+        keys = {item.key for item in pending}  # (a file no longer chosen doesn't count: overall)
         active.partly = {of: size for of, size in active.partly.items() if keys.intersection(of)}
         # Files asked for first, those among them (in their order), at once: asked for as they
         # were read, the others wait.
@@ -1838,31 +1762,6 @@ class JobManager:
         if outcome.ok and active.slow_out and not (active.done or downloader.done_keys(ctx)):
             return Outcome(ok=False, error=TOO_SLOW)
         return outcome
-
-    @staticmethod
-    def _trickling(active: _Active) -> tuple[str, ...] | None:
-        """The keys of the file a run is on, if it has had it for TRICKLE_TIME at under
-        TRICKLE_RATE: too slow. Not as it does anything else (yt-dlp's post-processing, a
-        wait), with a speed limit near that, where its bytes aren't known, or none came yet (a
-        silent connection: the tools' own timeouts), nor where leaving it out can't be done."""
-        stats = active.state.stats
-        keys, got = tuple(stats.get("downloading") or ()), stats.get("file_bytes")
-        held = active.limit is not None and active.limit < 2 * TRICKLE_RATE
-        if not (keys and got is not None and active.can_skip) or held:
-            active.watch = None
-            return None
-        if stats.get("stage") not in (None, "downloading"):  # (None: no step of its own)
-            active.watch = None
-            return None
-        at = time.monotonic()
-        if active.watch is None or active.watch[0] != keys or got < active.watch[2]:
-            active.watch = keys, at, got  # (another file, or it started over)
-            return None
-        _, since, before = active.watch
-        if at - since < TRICKLE_TIME:
-            return None
-        active.watch = keys, at, got
-        return keys if got and (got - before) / (at - since) < TRICKLE_RATE else None
 
     def _too_slow(
         self, active: _Active, downloader: Downloader, ctx: RunContext, keys: tuple[str, ...]
@@ -2091,7 +1990,7 @@ class JobManager:
         state.new_run()
         for of_the_last in ("downloading", "file_bytes", "file_size"):  # (no file yet)
             state.stats.pop(of_the_last, None)
-        active.watch = None
+        active.pace.tool_starts()
         active.recorded = downloader.done_keys(ctx)  # (what this run saves: new to them)
         # The tool keeps the speed limit, as it starts: the job's own, else the overall one.
         active.limit = self.limit_of(job)
@@ -2123,7 +2022,8 @@ class JobManager:
                 new_limit = self.limit_of(job) != active.limit
                 if new_limit and downloader.resumable(job.url, job.options, state.stats):
                     self._restart(active)
-                if (keys := self._trickling(active)) and not active.cancel.is_set():
+                keys = active.pace.trickling(state.stats, active.limit, active.can_skip)
+                if keys and not active.cancel.is_set():
                     said = self._too_slow(active, downloader, ctx, keys)
                     log.info("job %s: %s under 10 KB/s for a minute: %s", job.id, keys[0], said)
                     if not log_file.closed:
@@ -2206,9 +2106,9 @@ class JobManager:
         job.stats = dict(state.stats)
         job.files = list(state.files) or job.files
         job.file_count = state.file_count or job.file_count
-        _held_speed(job.stats, active)  # (before a listed job's ETA, of its speed)
+        active.pace.hold(job.stats)  # (before a listed job's ETA, of its speed)
         if job.listing and job.listing["state"] == "ready":
-            _overall(job, active.done, active.partly)
-        _steady_eta(job.stats, active)
+            overall(job, active.done, active.partly)
+        active.pace.steady(job.stats)
         if active.grab is not None:  # (its files asked for now: not all of those chosen)
             job.stats["eta"] = None

@@ -27,7 +27,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from dlui import browse, listings, partials, pictures, previews, queue, sandbox, thumbs
+from dlui import browse, listings, partials, pictures, previews, progress, queue, sandbox, thumbs
 from dlui.app import create_app, host_allowed
 from dlui.db import MIGRATIONS
 from dlui.downloaders import Item, JobState, Media, default_registry
@@ -620,7 +620,7 @@ def test_a_file_too_slow_is_skipped_for_now(client, settings, monkeypatch, tmp_p
     """A file under 10 KB/s for a minute (here, a second) is skipped for now: the others come,
     then it's tried again; too slow again, it failed (tried again by itself, later), and the
     job failed, for it, the others done. Its log says so."""
-    monkeypatch.setattr(queue, "TRICKLE_TIME", 1.0)
+    monkeypatch.setattr(progress, "TRICKLE_TIME", 1.0)
     slow = tmp_path / "slow.txt"
     slow.write_text("b")
     job = add_paused(client, files="a,b,c", slow=f"@{slow}")
@@ -630,7 +630,7 @@ def test_a_file_too_slow_is_skipped_for_now(client, settings, monkeypatch, tmp_p
     items = client.get(f"/api/jobs/{job['id']}/items").json()
     assert [(i["key"], i["done"], i["failed"]) for i in items] == [
         ("a", True, None),
-        ("b", False, queue.TOO_SLOW),
+        ("b", False, progress.TOO_SLOW),
         ("c", True, None),
     ]
     assert done["retry_at"]  # (by itself, in a minute)
@@ -643,14 +643,14 @@ def test_a_file_too_slow_is_skipped_for_now(client, settings, monkeypatch, tmp_p
 def test_a_file_too_slow_in_a_run_of_everything(client, settings, monkeypatch):
     """A job whose site lists nothing (a run of everything): the tool leaves the file out
     (gallery-dl's filter), then gets it alone."""
-    monkeypatch.setattr(queue, "TRICKLE_TIME", 1.0)
+    monkeypatch.setattr(progress, "TRICKLE_TIME", 1.0)
     job = add(client, files="a,b,c", slow="b", unlisted=True)
     done = finished(client, job["id"], status="failed")
     assert done["stats"]["files_failed"] == 1 and done["error"] is None
     # (each run of everything gets a and c again: the dummy doesn't skip what's there)
     assert set((settings.jobs_dir / job["id"] / "done.txt").read_text().split()) == {"a", "c"}
     alone = add(client, "https://a.b/one", files="b", slow="b", unlisted=True)  # it failed
-    waits = finished(client, alone["id"], status="queued", error=queue.TOO_SLOW)
+    waits = finished(client, alone["id"], status="queued", error=progress.TOO_SLOW)
     assert waits["retry_at"]
     client.post(f"/api/jobs/{alone['id']}/cancel")
 
