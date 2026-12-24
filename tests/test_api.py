@@ -27,7 +27,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from dlui import browse, pictures, previews, queue, sandbox, thumbs
+from dlui import browse, listings, pictures, previews, queue, sandbox, thumbs
 from dlui.app import create_app, host_allowed
 from dlui.db import MIGRATIONS
 from dlui.downloaders import Item, JobState, Media, default_registry
@@ -1092,7 +1092,7 @@ def test_files_are_shown_and_chosen_as_they_are_found(client, monkeypatch, tmp_p
     """A listing that comes a file at a time is shown as it comes, with how many files there
     are so far (its task too). Chosen meanwhile, the files found after the choice, and those
     the file picker hadn't, come chosen if all those it had are; else unchosen."""
-    monkeypatch.setattr(queue, "LISTING_SHOW_INTERVAL", 0.1)
+    monkeypatch.setattr(listings, "LISTING_SHOW_INTERVAL", 0.1)
     last = held_last(monkeypatch, tmp_path)
     job = add_paused(client, files="a,b,c,d,e,f", list_each="0.1", list_last=str(last))
     items = found(client, job["id"], 2)
@@ -1114,9 +1114,9 @@ def test_files_are_shown_and_chosen_as_they_are_found(client, monkeypatch, tmp_p
 def test_sizes_are_looked_up_as_files_are_found(client, monkeypatch, tmp_path):
     """A listing that comes a file at a time has its files' sizes looked up meanwhile, those
     found close together in a part, and shown with them; the rest once it's done."""
-    monkeypatch.setattr(queue, "LISTING_SHOW_INTERVAL", 0.1)
-    monkeypatch.setattr(queue, "LOOKUP_GATHER", 0.3)
-    monkeypatch.setattr(queue, "LOOKUP_SAVE_INTERVAL", 0)  # (each size saved as it's found)
+    monkeypatch.setattr(listings, "LISTING_SHOW_INTERVAL", 0.1)
+    monkeypatch.setattr(listings, "LOOKUP_GATHER", 0.3)
+    monkeypatch.setattr(listings, "LOOKUP_SAVE_INTERVAL", 0)  # (each size saved as it's found)
     last = held_last(monkeypatch, tmp_path)
     options = {"list_each": "0.1", "list_last": str(last), "look_up": True}
     job = add_paused(client, files="a,b,c,d,e,f,g,h", **options)
@@ -1138,8 +1138,8 @@ def test_sizes_are_looked_up_as_files_are_found(client, monkeypatch, tmp_path):
 def test_sizes_go_by_options_changed_as_files_are_found(client, monkeypatch, tmp_path):
     """A listing that comes a file at a time, an option its files' sizes go by changed as
     they're found: those found already are looked up again too, by it."""
-    monkeypatch.setattr(queue, "LOOKUP_GATHER", 0.1)
-    monkeypatch.setattr(queue, "LOOKUP_SAVE_INTERVAL", 0)
+    monkeypatch.setattr(listings, "LOOKUP_GATHER", 0.1)
+    monkeypatch.setattr(listings, "LOOKUP_SAVE_INTERVAL", 0)
     last = held_last(monkeypatch, tmp_path)
     options = {"list_each": "0.05", "list_last": str(last), "look_up": True}
     job = add_paused(client, files="a,bb,ccc", **options)
@@ -1354,7 +1354,7 @@ def test_a_downloads_secret_is_never_shown(settings, registry):
 def test_a_job_resumed_while_its_files_are_found_gets_those_chosen(
     client, settings, monkeypatch, tmp_path
 ):
-    monkeypatch.setattr(queue, "LISTING_SHOW_INTERVAL", 0.1)
+    monkeypatch.setattr(listings, "LISTING_SHOW_INTERVAL", 0.1)
     last = held_last(monkeypatch, tmp_path)
     job = add_paused(client, files="a,b,c,d,e,f", list_each="0.1", list_last=str(last))
     found(client, job["id"], 2)
@@ -1378,14 +1378,14 @@ def test_a_file_found_as_others_are_chosen_comes_as_the_choice_has_it(
     """A file found just as a choice that leaves some out is made comes unchosen, as those
     found after it do (shown as its job's files are found, or as they're all in, or listed
     again): whether all are chosen is asked as it's added, not before (as they were)."""
-    monkeypatch.setattr(queue, "LISTING_SHOW_INTERVAL", 0)  # (each one shown as it's found)
+    monkeypatch.setattr(listings, "LISTING_SHOW_INTERVAL", 0)  # (each one shown as it's found)
     store, chose = client.app.state.services.manager.store, []
     merge = store.merge_items
 
     async def chosen_meanwhile(job_id, items, *args, **kwargs):  # (as c is found)
         keys = [item.key for item in items]
         if keys == ["b"] and listed == "at its end":  # (c shown once all are in)
-            monkeypatch.setattr(queue, "LISTING_SHOW_INTERVAL", 60)
+            monkeypatch.setattr(listings, "LISTING_SHOW_INTERVAL", 60)
         if "c" in keys and not chose:
             chose.append(await store.select_items(job_id, {1}))
         return await merge(job_id, items, *args, **kwargs)
@@ -1814,7 +1814,7 @@ def test_sizes_are_looked_up_after_listing(client):
 def test_sizes_a_busy_server_didnt_give_are_asked_for_again(client, monkeypatch):
     """Files whose server was busy (it didn't answer, or said so) are asked about again, in a
     run of their own after a pause, rather than left without sizes."""
-    monkeypatch.setattr(queue, "LOOKUP_PAUSE", (0.1, 0.2))
+    monkeypatch.setattr(listings, "LOOKUP_PAUSE", (0.1, 0.2))
     body = {"files": "a,bb,ccc", "look_up": True, "busy": "bb,ccc", "delay": "0.01"}
     job = client.post(
         "/api/jobs",
@@ -1835,8 +1835,8 @@ def test_sizes_a_server_never_gives_are_left_after_a_few_tries(client, monkeypat
     later), and its job's lookup pauses; files it never answers about are left without sizes
     after a few tries, which the server log says."""
     caplog.set_level(logging.INFO, logger="dlui")
-    monkeypatch.setattr(queue, "LOOKUP_PAUSE", (0.1, 0.2))
-    monkeypatch.setattr(queue, "LOOKUP_STREAK", 2)
+    monkeypatch.setattr(listings, "LOOKUP_PAUSE", (0.1, 0.2))
+    monkeypatch.setattr(listings, "LOOKUP_STREAK", 2)
     body = {"files": "a,bb,ccc,dddd,eeeee", "look_up": True, "delay": "0.05"}
     body["busy"] = "!bb,!ccc,!dddd,!eeeee"
     job = client.post(
@@ -1847,10 +1847,10 @@ def test_sizes_a_server_never_gives_are_left_after_a_few_tries(client, monkeypat
     sizes = [item["size"] for item in client.get(f"/api/jobs/{job['id']}/items").json()]
     assert sizes == [1000, None, None, None, None]
     log = client.get(f"/api/jobs/{job['id']}/log").text
-    assert log.count("=== looking up sizes again") == queue.LOOKUP_TRIES - 1
+    assert log.count("=== looking up sizes again") == listings.LOOKUP_TRIES - 1
     # (2 in a row stop it; a slow machine reads a line or two more before its tool stops)
     stopped = re.findall(r"· no answer for (\d+) files in a row: the rest later", log)
-    assert len(stopped) == queue.LOOKUP_TRIES and all(int(n) >= 2 for n in stopped)
+    assert len(stopped) == listings.LOOKUP_TRIES and all(int(n) >= 2 for n in stopped)
     again = log.split("=== looking up sizes again")[1]
     assert re.search(r" bb ccc dddd eeeee\n\[dl-ui\] sizes found: 0 of 4, 4 to ask ", again)
     said = client.get("/api/logs", params={"level": "INFO", "text": job["id"]}).json()["lines"]
@@ -1887,15 +1887,15 @@ def test_a_job_whose_listing_starts_is_shown_before_thats_saved(client):
     manager = client.app.state.services.manager
     body = {"url": "https://a.b/s.zip", "tool": "curl", "paused": True}  # (never listed)
     job_id = client.post("/api/jobs", json=body).json()[0]["id"]
-    for marks in (manager._in_line, manager._refreshing):
+    for marks in (manager.listings._in_line, manager.listings._refreshing):
         marks.add(job_id)
-    manager._looking_up[job_id] = object()
+    manager.listings._looking_up[job_id] = object()
     try:
         res = client.get(f"/api/jobs/{job_id}")
     finally:
-        for marks in (manager._in_line, manager._refreshing):
+        for marks in (manager.listings._in_line, manager.listings._refreshing):
             marks.discard(job_id)
-        manager._looking_up.pop(job_id)
+        manager.listings._looking_up.pop(job_id)
     assert (res.status_code, res.json()["listing"]) == (200, None)
 
 
@@ -1911,7 +1911,7 @@ def test_a_running_jobs_counts_keep_what_its_listing_got_meanwhile(client, monke
 
     async def meanwhile(job_id: str) -> dict:
         found = await counts(job_id)
-        await manager._patch_listing(job_id, {"looked_up": True})
+        await manager.listings._patch(job_id, {"looked_up": True})
         return found
 
     monkeypatch.setattr(manager.store, "item_counts", meanwhile)
@@ -2964,7 +2964,7 @@ def test_each_run_in_the_log_says_when_it_began_and_ended(client, monkeypatch):
 def test_listed_jobs_are_listed_again_now_and_then(settings, registry, monkeypatch, tmp_path):
     """Jobs that look for new files, listed longer ago than their own interval, are listed
     again in the background; the others never are."""
-    monkeypatch.setattr(queue, "REFRESH_CHECK", 0.1)
+    monkeypatch.setattr(listings, "REFRESH_CHECK", 0.1)
     site = tmp_path / "site.txt"
     site.write_text("a")
     with TestClient(create_app(settings, registry)) as c:
@@ -2994,7 +2994,7 @@ def test_a_job_that_looks_for_new_files_ages_apart_holds_up_no_other(
 ):
     """Another job's interval, longer than dl-ui takes (an older one took any), is a year: the
     jobs due are still listed again."""
-    monkeypatch.setattr(queue, "REFRESH_CHECK", 0.1)
+    monkeypatch.setattr(listings, "REFRESH_CHECK", 0.1)
     site = tmp_path / "site.txt"
     site.write_text("a")
     with TestClient(create_app(settings, registry)) as c:
@@ -3022,7 +3022,7 @@ def test_a_job_that_looks_for_new_files_ages_apart_holds_up_no_other(
 def test_a_job_listed_again_in_vain_waits_its_time(settings, registry, monkeypatch, tmp_path):
     """A job whose files can't be listed again (its site is gone, say) is tried again as long
     after as it would be once listed: its site isn't asked every minute. It keeps its listing."""
-    monkeypatch.setattr(queue, "REFRESH_CHECK", 0.1)
+    monkeypatch.setattr(listings, "REFRESH_CHECK", 0.1)
     site = tmp_path / "site.txt"
     site.write_text("a")
     with TestClient(create_app(settings, registry)) as c:
@@ -3254,7 +3254,7 @@ def test_a_video_whose_listed_link_expired_has_its_files_listed_again(client, mo
     were listed lately: so fresh, it hadn't expired (the video's gone, say); nor once more as
     they were just listed again, their listing not saved yet (a clip asked for meanwhile)."""
     listed, expired, turned = [], {"listing=1"}, []
-    real = queue.JobManager._set_listing
+    real = listings.Listings.save
 
     async def list_items(self, url, options, ctx, run, found=None):
         listed.append(url)
@@ -3287,7 +3287,7 @@ def test_a_video_whose_listed_link_expired_has_its_files_listed_again(client, mo
     monkeypatch.setattr(previews.Relay, "check", check)
     monkeypatch.setattr(pictures, "cut", cut)
     monkeypatch.setattr(pictures, "firsts", lambda items, count=None: [])  # none ahead of time
-    monkeypatch.setattr(queue.JobManager, "_set_listing", set_listing)
+    monkeypatch.setattr(listings.Listings, "save", set_listing)
     db = client.app.state.services.store.db
     sql = "UPDATE jobs SET listing = json_set(listing, '$.listed_at', ?) WHERE id = ?"
     client.post("/api/queue/pause")
@@ -3298,7 +3298,7 @@ def test_a_video_whose_listed_link_expired_has_its_files_listed_again(client, mo
     assert client.get(clip.format(0)).status_code == 503  # (its link, turned down)
     time.sleep(0.5)  # (a listing it set off would have begun)
     assert len(listed) == 1  # (listed just now)
-    client.portal.call(db.execute, sql, (now(-queue.RELIST_AFTER - 1), job["id"]))  # a while ago
+    client.portal.call(db.execute, sql, (now(-listings.RELIST_AFTER - 1), job["id"]))  # a while ago
     assert client.get(clip.format(0)).status_code == 503
     wait_until(lambda: client.get(clip.format(0)).status_code == 200)  # (listed again)
     assert len(listed) == 2 and turned
@@ -3393,7 +3393,7 @@ def test_a_picture_whose_listed_link_expired_has_its_files_listed_again(
     assert client.get(f"{items}/0/thumb").status_code == 404  # (turned down)
     time.sleep(0.5)  # (a listing it set off would have begun)
     assert len(listed) == 1  # (listed just now)
-    client.portal.call(db.execute, sql, (now(-queue.RELIST_AFTER - 1), job["id"]))  # a while ago
+    client.portal.call(db.execute, sql, (now(-listings.RELIST_AFTER - 1), job["id"]))  # a while ago
     assert client.get(f"{items}/1/thumb").status_code == 404
     wait_until(lambda: client.get(f"{items}/1/thumb").status_code == 200)  # (listed again)
     assert len(listed) == 2 and client.get(f"{items}/0/thumb").status_code == 200
@@ -3460,7 +3460,7 @@ def test_a_run_from_links_listed_a_while_ago_lists_them_again_first(client, monk
         job = client.post("/api/jobs", json=body).json()[0]
         wait_listed(client, job["id"], looked_up=False)
         if old:
-            client.portal.call(db.execute, sql, (now(-queue.RELIST_AFTER - 1), job["id"]))
+            client.portal.call(db.execute, sql, (now(-listings.RELIST_AFTER - 1), job["id"]))
         client.post(f"/api/jobs/{job['id']}/resume")
         assert wait_job(client, job["id"])["status"] == "completed"
         log = client.get(f"/api/jobs/{job['id']}/log").text

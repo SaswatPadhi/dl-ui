@@ -1088,7 +1088,7 @@ def forget_listing(client: TestClient, job_id: str) -> None:
     with nothing under way for it, as when dl-ui starts (its sizes found after its run, its
     pictures and clips would be fetched ahead of time meanwhile)."""
     services = client.app.state.services
-    client.portal.call(services.manager._stop_listing, job_id)
+    client.portal.call(services.manager.listings.stop, job_id)
     client.portal.call(services.store.set_listing, job_id, None)
     client.portal.call(services.store.save_items, job_id, [])
 

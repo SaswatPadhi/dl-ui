@@ -195,7 +195,7 @@ class Pictures:
 
         async def refused() -> None:  # (its link as its listing found it: listed again)
             if tool and tool.listed_source(item):
-                await self.manager.relist(job.id)
+                await self.manager.listings.relist(job.id)
 
         if not (tool and not item.done and tool.whole(item)):
             return await thumbnail(
@@ -260,7 +260,7 @@ class Pictures:
             if isinstance(exc, Refused) and exc.stale:  # (its link may have expired: found again)
                 self._sources.pop((job.id, preview_id(item)), None)
                 if tool.listed_source(item):  # (as its listing found it: listed again)
-                    await self.manager.relist(job.id)
+                    await self.manager.listings.relist(job.id)
             raise
         except Exception as exc:
             raise OSError(str(exc)) from exc
@@ -394,7 +394,7 @@ class Pictures:
                         if exc.stale:
                             self._sources.pop((job.id, preview_id(item)), None)
                             if tool.listed_source(item):  # (as its listing found it: listed again)
-                                await self.manager.relist(job.id)
+                                await self.manager.listings.relist(job.id)
                         raise
                 except Unseekable as exc:  # none, for good: not asked for again and again
                     log.info("no clips of job %s's %s: %s", job.id, item.name, exc)

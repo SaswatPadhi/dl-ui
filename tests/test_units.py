@@ -4106,7 +4106,7 @@ async def test_title_never_reverts_to_none_on_stale_save_or_active_update(tmp_pa
         active_job = await store.get_job("j1")
         assert active_job is not None and active_job.title is None
         mgr.active["j1"] = _Active(active_job, JobState())
-        await mgr._set_title("j1", "My Playlist")
+        await mgr.set_title("j1", "My Playlist")
         assert mgr.active["j1"].job.title == "My Playlist"
         assert mgr.active["j1"].state.title == "My Playlist"
 
@@ -4541,7 +4541,7 @@ async def test_a_link_taken_over_as_its_job_changes(tmp_path, monkeypatch, meanw
                 await asyncio.sleep(0)  # (its claim under way)
 
         monkeypatch.setattr(mgr, "_check_unfinished", changed)
-        other = await mgr._fall_back("j1", mgr.registry.get("curl"), "A folder", "folder")
+        other = await mgr.fall_back("j1", mgr.registry.get("curl"), "A folder", "folder")
         saved = await mgr.store.get_job("j1")
         if meanwhile == "taken over":
             assert (other, saved.tool) == (None, "ytdlp")
@@ -4682,7 +4682,7 @@ async def test_a_stopped_stages_end_leaves_the_next_ones_be(tmp_path, monkeypatc
         monkeypatch.setattr(mgr.lookup_turns, "of", lambda profile: turn)
         curl = mgr.registry.get("curl")
         for kind, doing, begin in [
-            (SIZES, mgr._looking_up, lambda: mgr._look_up("j1", curl, lambda: 0)),
+            (SIZES, mgr.listings._looking_up, lambda: mgr.listings._look_up("j1", curl, lambda: 0)),
             (PICTURES, mgr.pictures.prefetching, lambda: mgr.pictures.ahead("j1", curl)),
         ]:
             first = asyncio.create_task(mgr.tasks.stage("j1", kind, begin()))

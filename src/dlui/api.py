@@ -773,14 +773,14 @@ async def start_next(job_id: str, svc: Svc) -> dict[str, Any]:
 @router.post("/jobs/{job_id}/list")
 async def list_files(job_id: str, svc: Svc) -> dict[str, Any]:
     """List the files of a queued, paused or running job, to choose which to download."""
-    return svc.manager.job_api(await svc.manager.list_files(job_id))
+    return svc.manager.job_api(await svc.manager.listings.ask(job_id))
 
 
 @router.post("/jobs/{job_id}/refresh")
 async def refresh_files(job_id: str, svc: Svc) -> dict[str, Any]:
     """List a job's files again, first in line, adding new ones (its link may have more by
     now), and look up their sizes."""
-    return svc.manager.job_api(await svc.manager.refresh(job_id))
+    return svc.manager.job_api(await svc.manager.listings.refresh(job_id))
 
 
 @router.get("/jobs/{job_id}/items")
