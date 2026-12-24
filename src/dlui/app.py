@@ -240,7 +240,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         upstream = Upstream(registry, store, settings.config_dir)
         base = settings.download_dir.resolve()
         totals = Totals(base)
-        peeks = Peeks(base, settings.download_dir, settings.previews_dir, manager.viewing)
+        peeks = Peeks(base, settings.download_dir, settings.previews_dir, manager.pictures.viewing)
         watcher = Watcher(manager)
         svc = app.state.services = Services(
             settings,

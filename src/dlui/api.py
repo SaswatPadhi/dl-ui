@@ -31,6 +31,7 @@ from dlui.downloaders.registry import BOTH, MAX_EXCEPTIONS, Preference
 from dlui.errors import JobError, UserError
 from dlui.events import CLOSED
 from dlui.peeks import SHOWN
+from dlui.pictures import pictured
 from dlui.previews import MOST_CLIPS, preview_id
 from dlui.proxies import (
     COLORS,
@@ -42,7 +43,6 @@ from dlui.proxies import (
     check_proxy,
     submitted_url,
 )
-from dlui.queue import pictured
 from dlui.rates import parse_rate
 from dlui.serverlog import SIZE
 from dlui.services import Services
@@ -803,8 +803,8 @@ async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str
         await svc.manager.check_downloaded(job_id)
     job = await svc.manager.get_job(job_id)
     tool = svc.registry.find(job.tool)
-    pictures = await asyncio.to_thread(svc.manager.kept, job_id, "thumbs")
-    clips = await asyncio.to_thread(svc.manager.kept, job_id, "previews")
+    pictures = await asyncio.to_thread(svc.manager.pictures.kept, job_id, "thumbs")
+    clips = await asyncio.to_thread(svc.manager.pictures.kept, job_id, "previews")
     trashed = await svc.trash.trashed(job_id)
     count = len(previews.chosen.clip_places)  # (each video's clips, as Settings has them)
     items = []
@@ -912,7 +912,7 @@ async def kept(path: Path, svc: Services, media_type: str) -> Opened:
 @router.get("/jobs/{job_id}/items/{idx}/thumb")
 async def get_thumb(job_id: str, idx: IndexParam, svc: Svc) -> FileResponse:
     """A listed file's picture. Clients add ``?v=<thumb>``: it changes with the picture."""
-    return await kept(await svc.manager.thumbnail(job_id, idx), svc, "image/webp")
+    return await kept(await svc.manager.pictures.thumbnail(job_id, idx), svc, "image/webp")
 
 
 @router.get("/jobs/{job_id}/items/{idx}/preview/{n}")
@@ -925,7 +925,7 @@ async def get_preview(
     ``?v=<preview>``: it changes with the file, and with Settings' clips."""
     if n >= (count := len(previews.chosen.clip_places)):
         raise HTTPException(422, f"A video has {count} clips")
-    return await kept(await svc.manager.preview(job_id, idx, n), svc, "video/mp4")
+    return await kept(await svc.manager.pictures.preview(job_id, idx, n), svc, "video/mp4")
 
 
 @router.head("/jobs/{job_id}/items/{idx}/file", include_in_schema=False)  # (its type alone)

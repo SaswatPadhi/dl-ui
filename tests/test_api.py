@@ -27,7 +27,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from dlui import browse, previews, queue, sandbox, thumbs
+from dlui import browse, pictures, previews, queue, sandbox, thumbs
 from dlui.app import create_app, host_allowed
 from dlui.db import MIGRATIONS
 from dlui.downloaders import Item, JobState, Media, default_registry
@@ -2098,7 +2098,7 @@ def test_files_with_no_picture_or_clips_are_listed_without(client, file_server, 
 
     monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
     monkeypatch.setattr(Dummy, "preview_source", source)
-    monkeypatch.setattr(queue, "firsts", lambda items, count=None: [])  # none ahead of time
+    monkeypatch.setattr(pictures, "firsts", lambda items, count=None: [])  # none ahead of time
     client.post("/api/queue/pause")
     # c.jpg: a picture, the server says, but not one that can be read
     none = add(client, files="a,b", thumb=file_server.url("/files/c.jpg"))
@@ -2157,7 +2157,7 @@ def test_video_frame_thumbnail_fallback(client, file_server, settings, monkeypat
     monkeypatch.setattr(Dummy, "previews", lambda self, item: item.key.endswith(".mp4"))
     monkeypatch.setattr(Dummy, "preview_source", source)
     monkeypatch.setattr(previews.Relay, "serving", serving)
-    monkeypatch.setattr(queue, "length", fake_length)
+    monkeypatch.setattr(pictures, "length", fake_length)
     monkeypatch.setattr(thumbs, "frame", fake_frame)
     monkeypatch.setattr(previews, "chosen", previews.Choice(prefetch=0))
 
@@ -2241,7 +2241,9 @@ def test_video_frame_thumbnail_fallback(client, file_server, settings, monkeypat
     client.post(f"/api/jobs/{quota_job['id']}/pause")
     wait_listed(client, quota_job["id"])
     # Wait briefly for _ahead prefetch to complete its picture stage
-    wait_until(lambda: quota_job["id"] not in client.app.state.services.manager._prefetching)
+    wait_until(
+        lambda: quota_job["id"] not in client.app.state.services.manager.pictures.prefetching
+    )
     assert "mega.mp4" not in sources  # prefetch did NOT pull video frame over quota
     assert client.get(f"/api/jobs/{quota_job['id']}/items").json()[0]["thumb"] is not None
     # On-demand request DOES grab the frame
@@ -2257,7 +2259,7 @@ def test_video_frame_thumbnail_fallback(client, file_server, settings, monkeypat
     spared = add(client, "https://a.b/v6", files="spared.mp4")
     client.post(f"/api/jobs/{spared['id']}/pause")
     wait_listed(client, spared["id"])
-    wait_until(lambda: spared["id"] not in client.app.state.services.manager._prefetching)
+    wait_until(lambda: spared["id"] not in client.app.state.services.manager.pictures.prefetching)
     listed = client.get(f"/api/jobs/{spared['id']}/items").json()[0]
     assert (listed["thumb"], listed["preview"]) == (None, None)
     assert client.get(f"/api/jobs/{spared['id']}/items/0/thumb").status_code == 404
@@ -2553,7 +2555,7 @@ def test_the_file_asked_for_last_has_its_clips_cut_first(settings, registry, mon
     async def source(self, item, options, ctx, run):
         return Media("http://example.invalid/video.mp4", duration=60.0)
 
-    monkeypatch.setattr(queue, "cut", cutting)
+    monkeypatch.setattr(pictures, "cut", cutting)
     monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
     monkeypatch.setattr(Dummy, "preview_source", source)
     monkeypatch.setattr(previews.Relay, "serving", _serving)
@@ -3120,7 +3122,7 @@ def test_clips_that_cant_be_cut_keep_out_of_the_way(client, monkeypatch):
     monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
     monkeypatch.setattr(Dummy, "preview_source", source)
     monkeypatch.setattr(previews.Relay, "serving", _serving)
-    monkeypatch.setattr(queue, "cut", no_ffmpeg)
+    monkeypatch.setattr(pictures, "cut", no_ffmpeg)
     client.post("/api/queue/pause")
     job = add(client, files="a,b", look_up=True)
     client.post(f"/api/jobs/{job['id']}/pause")
@@ -3156,9 +3158,9 @@ def test_a_clip_that_couldnt_be_cut_just_now_isnt_taken_for_none(client, monkeyp
     monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
     monkeypatch.setattr(Dummy, "preview_source", source)
     monkeypatch.setattr(previews.Relay, "serving", _serving)
-    monkeypatch.setattr(queue, "length", length)
-    monkeypatch.setattr(queue, "cut", cut)
-    monkeypatch.setattr(queue, "firsts", lambda items, count=None: [])  # none ahead of time
+    monkeypatch.setattr(pictures, "length", length)
+    monkeypatch.setattr(pictures, "cut", cut)
+    monkeypatch.setattr(pictures, "firsts", lambda items, count=None: [])  # none ahead of time
     client.post("/api/queue/pause")
     job = add(client, files="a,b", look_up=True)
     client.post(f"/api/jobs/{job['id']}/pause")
@@ -3189,8 +3191,8 @@ def test_a_video_with_no_source_of_one_file_just_now_is_asked_again(client, monk
     monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
     monkeypatch.setattr(Dummy, "preview_source", source)
     monkeypatch.setattr(previews.Relay, "serving", _serving)
-    monkeypatch.setattr(queue, "cut", cut)
-    monkeypatch.setattr(queue, "firsts", lambda items, count=None: [])  # none ahead of time
+    monkeypatch.setattr(pictures, "cut", cut)
+    monkeypatch.setattr(pictures, "firsts", lambda items, count=None: [])  # none ahead of time
     client.post("/api/queue/pause")
     job = add(client, files="a", look_up=True)
     client.post(f"/api/jobs/{job['id']}/pause")
@@ -3201,7 +3203,7 @@ def test_a_video_with_no_source_of_one_file_just_now_is_asked_again(client, monk
     assert client.get(clip).status_code == 503 and asked == ["a"]  # (not asked again till then)
     assert client.get(f"/api/jobs/{job['id']}/items").json()[0]["preview"]  # (a video still)
     found[0] = previews.Media("http://127.0.0.1:9/a.mp4", duration=30.0)
-    monkeypatch.setattr(queue, "NO_SOURCE_TTL", 0.0)
+    monkeypatch.setattr(pictures, "NO_SOURCE_TTL", 0.0)
     assert client.get(clip).status_code == 200 and asked == ["a", "a"]
 
 
@@ -3233,8 +3235,8 @@ def test_a_clip_whose_part_didnt_come_is_for_later(client, monkeypatch):
     monkeypatch.setattr(Dummy, "preview_source", source)
     monkeypatch.setattr(previews.Relay, "serving", _serving)
     monkeypatch.setattr(previews.Relay, "check", check)
-    monkeypatch.setattr(queue, "cut", cut)
-    monkeypatch.setattr(queue, "firsts", lambda items, count=None: [])  # none ahead of time
+    monkeypatch.setattr(pictures, "cut", cut)
+    monkeypatch.setattr(pictures, "firsts", lambda items, count=None: [])  # none ahead of time
     client.post("/api/queue/pause")
     job = add(client, files="a", look_up=True)
     client.post(f"/api/jobs/{job['id']}/pause")
@@ -3283,8 +3285,8 @@ def test_a_video_whose_listed_link_expired_has_its_files_listed_again(client, mo
     monkeypatch.setattr(Dummy, "listed_source", lambda self, item: True)
     monkeypatch.setattr(previews.Relay, "serving", _serving)
     monkeypatch.setattr(previews.Relay, "check", check)
-    monkeypatch.setattr(queue, "cut", cut)
-    monkeypatch.setattr(queue, "firsts", lambda items, count=None: [])  # none ahead of time
+    monkeypatch.setattr(pictures, "cut", cut)
+    monkeypatch.setattr(pictures, "firsts", lambda items, count=None: [])  # none ahead of time
     monkeypatch.setattr(queue.JobManager, "_set_listing", set_listing)
     db = client.app.state.services.store.db
     sql = "UPDATE jobs SET listing = json_set(listing, '$.listed_at', ?) WHERE id = ?"
@@ -3332,9 +3334,9 @@ def test_a_videos_source_ahead_of_time_is_found_at_the_lowest_priorities(client,
     monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
     monkeypatch.setattr(Dummy, "preview_source", source)
     monkeypatch.setattr(previews.Relay, "serving", _serving)
-    monkeypatch.setattr(queue, "cut", cut)
+    monkeypatch.setattr(pictures, "cut", cut)
     monkeypatch.setattr(
-        queue, "firsts", lambda items, count=None: [i for i in items if i.key == "a"]
+        pictures, "firsts", lambda items, count=None: [i for i in items if i.key == "a"]
     )
     client.post("/api/queue/pause")
 
@@ -3342,7 +3344,7 @@ def test_a_videos_source_ahead_of_time_is_found_at_the_lowest_priorities(client,
         return False  # (none: a's clips alone find it)
 
     with monkeypatch.context() as clipped:
-        clipped.setattr(queue.JobManager, "_video_frame", no_frame)
+        clipped.setattr(pictures.Pictures, "_video_frame", no_frame)
         job = add(client, "https://a.b/clips", files="a,b")
         client.post(f"/api/jobs/{job['id']}/pause")
         wait_until(lambda: finding(job))  # (a's clip, ahead of time)
@@ -3490,8 +3492,8 @@ def test_a_clip_whose_cut_was_stopped_is_for_later(client, monkeypatch):
     monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
     monkeypatch.setattr(Dummy, "preview_source", source)
     monkeypatch.setattr(previews.Relay, "serving", _serving)
-    monkeypatch.setattr(queue, "cut", cut)
-    monkeypatch.setattr(queue, "firsts", lambda items, count=None: [])  # none ahead of time
+    monkeypatch.setattr(pictures, "cut", cut)
+    monkeypatch.setattr(pictures, "firsts", lambda items, count=None: [])  # none ahead of time
     client.post("/api/queue/pause")
     job = add(client, files="a", look_up=True)
     client.post(f"/api/jobs/{job['id']}/pause")
@@ -3521,8 +3523,8 @@ def test_clips_an_older_dl_ui_gave_up_on_are_asked_again(client, settings, monke
     monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
     monkeypatch.setattr(Dummy, "preview_source", source)
     monkeypatch.setattr(previews.Relay, "serving", _serving)
-    monkeypatch.setattr(queue, "cut", cut)
-    monkeypatch.setattr(queue, "firsts", lambda items, count=None: [])  # none ahead of time
+    monkeypatch.setattr(pictures, "cut", cut)
+    monkeypatch.setattr(pictures, "firsts", lambda items, count=None: [])  # none ahead of time
     client.post("/api/queue/pause")
     job = add(client, files="a,b", look_up=True)
     client.post(f"/api/jobs/{job['id']}/pause")

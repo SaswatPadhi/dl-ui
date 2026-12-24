@@ -195,7 +195,7 @@ def test_pictures_never_made_served_or_kept_through_a_link(
 
     manager = client.app.state.services.manager
     for name in ("thumbnail", "preview"):
-        monkeypatch.setattr(manager, name, found)
+        monkeypatch.setattr(manager.pictures, name, found)
     for res in (
         client.get(f"{url}/items/{idx['a']}/thumb"),
         client.get(f"{url}/items/0/preview/0"),

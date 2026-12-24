@@ -931,3 +931,11 @@ def common_folder(paths: Iterable[str]) -> str | None:
         return ""
     common = os.path.commonpath(dirs)
     return "" if common == "." else common
+
+
+def downloaded_path(tool: Downloader, ctx: RunContext, item: Item) -> Path | None:
+    """Where a downloaded file is, if it's still there, in the download folder."""
+    found = tool.paths(ctx, [item]).get(item.key)
+    path = Path(found).resolve() if found else None
+    inside = path and path.is_relative_to(ctx.download_dir.resolve())
+    return path if inside and path.is_file() else None

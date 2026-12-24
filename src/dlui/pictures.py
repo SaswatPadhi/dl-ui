@@ -1,0 +1,637 @@
+"""A job's files' pictures and clips: those a page asks for, and the first files' ahead of time. A
+picture comes from its site, or is made from the downloaded file (thumbs); a clip is cut from the
+video, there or here (previews). Both are kept with the downloads."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import functools
+import itertools
+import logging
+import math
+import time
+from collections import deque
+from collections.abc import Awaitable, Callable, Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from dlui import browse, mega, peeks, previews, safefs
+from dlui.downloaders import Downloader, Item, Media, RunContext
+from dlui.downloaders.base import downloaded_path
+from dlui.errors import JobError, NoSourceNow, OverQuota
+from dlui.previews import (
+    NO_CLIPS,
+    Choice,
+    Refused,
+    Relay,
+    Unseekable,
+    cut,
+    firsts,
+    length,
+    preview_id,
+    starts,
+)
+from dlui.store import QUEUED, Job, now
+from dlui.tasks import CLIPS, PICTURES, done_by
+from dlui.thumbs import fetching, from_url, makedirs, stop_fetching, thumb_id, thumbnail
+from dlui.turns import AHEAD, Turns
+
+if TYPE_CHECKING:
+    from dlui.queue import JobManager
+
+log = logging.getLogger(__name__)
+
+# Seconds a video's source is used for its clips (sites' links expire: one its server turns down
+# as if it had, Refused.stale, is found again at once)
+SOURCE_TTL = 3600.0
+# Seconds a video whose tool finds no source of one file for it just now (NoSourceNow: streamed in
+# parts, as its site has it for now) goes without clips, till it's asked again
+NO_SOURCE_TTL = 600.0
+
+
+class ClipLater(Exception):
+    """A clip couldn't be cut just now (its site didn't answer, say): it's tried again when
+    it's next asked for; not before ``until``, where that's known (MEGA's quota, used up)."""
+
+    def __init__(self, message: str, until: str | None = None) -> None:
+        super().__init__(message)
+        self.until = until
+
+
+def pictured(tool: Downloader, item: Item) -> bool:
+    """Whether a downloaded file's picture is made from the file itself: a picture's or a
+    video's, by its name (as the download folder's files' are), or a video's as its tool has it
+    (yt-dlp's, named by their titles). No other file's (an archive's, say): there's nothing in
+    it to make one of, and trying reads it."""
+    return browse.kind(item.name) in peeks.SHOWN or tool.previews(item)
+
+
+def _inside(path: Path, root: Path) -> bool:
+    """Whether ``path`` is in ``root``, its links followed (a file a tool would save)."""
+    return path.resolve().is_relative_to(root.resolve())
+
+
+def _retry_after(until: str | None) -> dict[str, str] | None:
+    """When to ask again (Retry-After, in seconds from now), where it's known."""
+    if not until:
+        return None
+    wait = (datetime.fromisoformat(until) - datetime.now(UTC)).total_seconds()
+    return {"Retry-After": str(max(1, math.ceil(wait)))}
+
+
+class Pictures:
+    """Listed jobs' files' pictures and clips. What the file picker asks for goes first (each job's
+    turns). Those ahead of time take turns with their job's profile's lookups: one at a time while
+    files or sizes are being found through it, or wait their turn (but those listed again in the
+    background), else as many as it has (Shared), the jobs whose came first first; none while a
+    clip the file picker asked for is being cut, or a picture or clip the download folder's window
+    asked for is made (``viewing``)."""
+
+    def __init__(self, manager: JobManager) -> None:
+        self.manager = manager
+        self.settings = manager.settings
+        self.store = manager.store
+        self.registry = manager.registry
+        self.commands = manager.commands
+        self.tasks = manager.tasks
+        # Each download's pictures and clips, as many at once as Settings says (previews.chosen):
+        # those the file picker asks for first (the clips of the file it asked for last first),
+        # then those prefetched (by job id and kind: PICTURES, CLIPS).
+        self._turns: dict[tuple[str, str], Turns] = {}
+        # Jobs whose first pictures and clips are fetched ahead of time: by whom
+        self.prefetching: dict[str, object] = {}
+        self._viewing_now = 0  # pictures and clips a window asked for, being made (viewing)
+        self._not_viewing = asyncio.Event()  # set while there are none
+        self._not_viewing.set()
+        self._ahead_order = itertools.count()  # jobs' pictures and clips ahead of time: in turn
+        self.relay = Relay()  # FFmpeg reads the videos it cuts clips of from here
+        # The file the picker asked for clips of last (hovered, or swiped across last): its go
+        # first, then others' asked for before, then those prefetched.
+        self._shown: tuple[str, int] | None = None  # (job id, idx) of that file
+        self._clips: dict[tuple[str, str, int], asyncio.Task] = {}  # being cut
+        # Videos, as found (or that none of one file was, just now)
+        self._sources: dict[tuple[str, str], tuple[float, Media | NoSourceNow | None]] = {}
+        self._profile_gen: dict[str, int] = {}  # bumped when a profile's proxy changes
+
+    async def thumbnail(self, job_id: str, idx: int) -> Path:
+        """A small picture of a listed file (see _picture), fetched or made once."""
+        job = await self.manager.get_job(job_id)
+        item = await self.store.get_item(job_id, idx)
+        tool = self.registry.find(job.tool)
+        if not item or not (item.thumb or item.done or (tool and tool.previews(item))):
+            raise JobError("No picture of this file", 404)
+        while True:
+            gen = self._profile_gen.get(job.proxy_id, 0)
+            _, ctx = await self.commands.context(job)
+            if self._profile_gen.get(job.proxy_id, 0) == gen:
+                break
+            job = await self.manager.get_job(job_id)
+        turn = self._turns_of(job_id, PICTURES)(lambda: 0)  # (before those prefetched)
+        if not (path := await self._picture(job, tool, ctx, item, turn)):
+            raise JobError("Couldn't get a picture of this file", 404)
+        return path
+
+    async def _picture(
+        self,
+        job: Job,
+        tool: Downloader | None,
+        ctx: RunContext,
+        item: Item,
+        slots: asyncio.Semaphore | None = None,
+        allow_frame: bool = True,
+        idle: bool = False,
+    ) -> Path | None:
+        """A small picture of a listed file, kept with the downloads: one fetched before, as it
+        is; else a downloaded file's, made from the file itself, with nothing fetched; else
+        fetched from its site, through the job's proxy; else (when a video has no thumbnail or
+        its fetch fails permanently) a single frame grabbed from the video via the relay. None if
+        it has none."""
+        folder, root = self.folder(job.id) / "thumbs", ctx.download_dir
+        if item.thumb and safefs.exists(kept := folder / f"{thumb_id(item.thumb)}.webp", root):
+            return kept
+        if not item.thumb and safefs.exists(
+            grabbed := folder / f"{thumb_id(f'video:{item.key}')}.webp", root
+        ):
+            return grabbed
+        made = folder / f"{thumb_id(f'file:{item.key}')}.webp"  # (from the file, downloaded)
+        if safefs.exists(made, root):  # (made before: of a file in the trash now, say)
+            return made
+        if (
+            item.done
+            and tool
+            and pictured(tool, item)  # (else none's made of it)
+            and (here := await asyncio.to_thread(downloaded_path, tool, ctx, item))
+        ):
+            mine = f"file:{item.key}"  # (the items' thumb names it so too)
+            if path := await thumbnail(mine, ctx, folder, slots, item.name, here, item.duration):
+                return path
+
+        async def _defer_quota(_path: Path) -> bool:
+            raise OSError("video frame deferred by quota setting")
+
+        can_frame = bool(tool and not item.done and tool.previews(item))
+        if tool and previews.spared(tool.quota, item.done):
+            allow_frame = False  # (not even on demand)
+        fallback = (
+            functools.partial(self._video_frame, job, tool, ctx, item, idle=idle)
+            if can_frame and allow_frame
+            else _defer_quota
+            if can_frame
+            else None
+        )
+        if not item.thumb:
+            if not (can_frame and allow_frame):
+                return None
+            return await thumbnail(
+                f"video:{item.key}", ctx, folder, slots, item.name, fallback=fallback
+            )
+        if tool and tool.own_picture(item):  # (MEGA's: encrypted)
+            get = functools.partial(tool.fetch_picture, item, ctx)
+            return await thumbnail(
+                item.thumb, ctx, folder, slots, item.name, get=get, fallback=fallback
+            )
+
+        async def refused() -> None:  # (its link as its listing found it: listed again)
+            if tool and tool.listed_source(item):
+                await self.manager.relist(job.id)
+
+        if not (tool and not item.done and tool.whole(item)):
+            return await thumbnail(
+                item.thumb, ctx, folder, slots, item.name, fallback=fallback, refused=refused
+            )
+        # The picture is the file itself: fetching it is downloading it, so it's kept as the
+        # download (never fetched again), only a chosen file's, and not while the queue holds
+        # downloads (held by hand, or for disk space).
+        whole = tool.destination(ctx, item)
+        if not (
+            item.selected and whole and not self.manager.paused and _inside(whole, ctx.download_dir)
+        ):
+            return None
+        rate = self.manager.limit_of(job)
+        path = await thumbnail(
+            item.thumb, ctx, folder, slots, item.name, whole=whole, rate=rate, refused=refused
+        )
+        if path and await asyncio.to_thread(safefs.exists, whole, root, safefs.LINKS):
+            await self._kept_whole(job.id, tool, ctx, item, whole)
+        return path
+
+    async def _video_frame(
+        self,
+        job: Job,
+        tool: Downloader,
+        ctx: RunContext,
+        item: Item,
+        path: Path,
+        idle: bool = False,
+    ) -> bool:
+        """Grab a single frame from a remote video (at ``clip_places[0]`` into it, else 0.0s)
+        into ``path``. Reuses clip 0 locally if already cut. Returns False when no frame can be
+        extracted permanently; raises OSError on transient failures so it can be tried again.
+        ``idle``: its tool finds the video at the lowest priorities (ahead of time)."""
+        root = ctx.download_dir
+        clip0 = self.folder(job.id) / "previews" / f"{preview_id(item)}-0.mp4"
+        if await asyncio.to_thread(safefs.exists, clip0, root) and await from_url(
+            f"file:{clip0}", path, None, root
+        ):
+            return True
+        if tool.quota and (until := self.manager.quota_until(job.proxy_id)):
+            raise OSError(f"{mega.OVER_QUOTA} (until {until})")
+        await previews.rest()
+        try:
+            video = await self._source(job, tool, ctx, item, idle)
+            if video is None:
+                return False
+            async with self.relay.serving(video, ctx) as url:
+                duration = item.duration or video.duration
+                if duration is None:
+                    video.duration = duration = await length(url, root) or 0.0
+                if await from_url(url, path, duration or None, root):
+                    return True
+                self.relay.check(url)  # (a part that didn't come: not none, for now)
+                return False
+        except Unseekable:
+            return False
+        except OverQuota as exc:
+            await self.manager.note_quota(job.proxy_id, mega.quota_until(exc.wait))
+            raise OSError(str(exc)) from exc
+        except OSError as exc:
+            if isinstance(exc, Refused) and exc.stale:  # (its link may have expired: found again)
+                self._sources.pop((job.id, preview_id(item)), None)
+                if tool.listed_source(item):  # (as its listing found it: listed again)
+                    await self.manager.relist(job.id)
+            raise
+        except Exception as exc:
+            raise OSError(str(exc)) from exc
+
+    async def _kept_whole(
+        self, job_id: str, tool: Downloader, ctx: RunContext, item: Item, whole: Path
+    ) -> None:
+        """A whole picture kept as its file's download: downloaded, as its tool would record
+        it, and as big as it is."""
+        if await self.store.mark_done(job_id, {item.key}):
+            info = await asyncio.to_thread(safefs.lstat, whole, ctx.download_dir, safefs.LINKS)
+            if info is not None:
+                await self.store.update_items(job_id, {item.idx: {"size": info.st_size}})
+            try:
+                await asyncio.to_thread(tool.note_done, ctx, [item.key])
+            except OSError as exc:  # (a link where its record goes: its tool finds the file)
+                log.warning("job %s's %s: not in its tool's record: %s", job_id, item.name, exc)
+            with contextlib.suppress(JobError):  # (removed meanwhile)
+                await self.manager.recount(job_id)
+
+    async def preview(self, job_id: str, idx: int, n: int) -> Path:
+        """Clip ``n`` of a listed video, from across it (cut first if need be, through the
+        job's proxy); there are a few, or one of a short video. The file asked for last goes
+        first: its clips before others' asked for before, while pictures and clips ahead of
+        time wait."""
+        job = await self.manager.get_job(job_id)
+        item = await self.store.get_item(job_id, idx)
+        tool = self.registry.find(job.tool)
+        if not (item and tool and tool.previews(item)) or previews.spared(tool.quota, item.done):
+            raise JobError("No preview of this file", 404)
+        self._shown = job_id, idx
+        while True:
+            gen = self._profile_gen.get(job.proxy_id, 0)
+            _, ctx = await self.commands.context(job)
+            if self._profile_gen.get(job.proxy_id, 0) == gen:
+                break
+            job = await self.manager.get_job(job_id)
+        try:
+            with self.viewing():  # (ahead of time: after it)
+                path = await self._clip(job, tool, ctx, item, n, shown=True)
+        except ClipLater as exc:  # not none: the file picker plays the others meanwhile
+            later = _retry_after(exc.until)  # (not asked for before then)
+            raise JobError("Couldn't cut this preview just now", 503, later) from exc
+        if not path:
+            raise JobError("No preview of this file", 404)
+        return path
+
+    async def _clip(
+        self,
+        job: Job,
+        tool: Downloader,
+        ctx: RunContext,
+        item: Item,
+        n: int,
+        shown: bool = False,
+    ) -> Path | None:
+        """A video's clip ``n``, kept with the downloads; None if there is none (no video, or no
+        such clip). One the file picker asked for (``shown``) is cut in its turn; one ahead of
+        time, at once (they go one at a time). Raises ClipLater if it couldn't be cut just now
+        (its site didn't answer, say), or its cut was stopped (its job's route changed, say)."""
+        folder = self.folder(job.id) / "previews"
+        path, none = (
+            folder / f"{preview_id(item)}-{n}.mp4",
+            folder / f"{preview_id(item)}{NO_CLIPS}",
+        )
+        root = self.settings.download_dir
+        if safefs.exists(path, root) or safefs.exists(none, root):
+            return path if safefs.exists(path, root) else None
+        key = (job.id, preview_id(item), n)
+        if not (task := self._clips.get(key)):  # one cut at a time, however often it's asked
+            task = self._clips[key] = asyncio.create_task(self._cut(job, tool, ctx, item, n, shown))
+            task.add_done_callback(lambda _: self._clips.pop(key, None))
+        try:
+            return await asyncio.shield(task)  # cut on, for later, if this request goes away
+        except asyncio.CancelledError:
+            if (me := asyncio.current_task()) and me.cancelling():
+                raise
+            raise ClipLater("stopped") from None  # (its job's route changed, say: not none)
+
+    async def _cut(
+        self,
+        job: Job,
+        tool: Downloader,
+        ctx: RunContext,
+        item: Item,
+        n: int,
+        shown: bool,
+    ) -> Path | None:
+        folder = self.folder(job.id) / "previews"
+        path = folder / f"{preview_id(item)}-{n}.mp4"
+        root = ctx.download_dir
+
+        def first() -> int:  # (the file the picker asked for last)
+            return 0 if self._shown == (job.id, item.idx) else 1
+
+        me = asyncio.current_task()  # (a task of its own: _clip)
+        what = f"{item.name} · clip {n + 1}"
+        with self.tasks.doing(job.id, CLIPS, what, me.cancel if me else lambda: None) as task:
+            async with self._turns_of(job.id, CLIPS)(first if shown else lambda: 2):
+                task.began = time.time()
+                try:
+                    if here := item.done and await asyncio.to_thread(
+                        downloaded_path, tool, ctx, item
+                    ):
+                        makedirs(folder, root)  # downloaded: cut from it, not fetched
+                        file = f"file:{here}"
+                        at = starts(item.duration or await length(file, root) or 0.0)
+                        cutting = n < len(at) and await cut(file, at[n], path, root)
+                        return path if cutting else None
+                    if previews.spared(tool.quota, done=False):  # (Settings: not MEGA's)
+                        return None
+                    if tool.quota and (until := self.manager.quota_until(job.proxy_id)):
+                        raise ClipLater(mega.OVER_QUOTA, until)  # (none asked of MEGA till then)
+                    await previews.rest()  # (asking its site: a while after the last)
+                    video = await self._source(job, tool, ctx, item, idle=not shown)
+                    makedirs(folder, root)
+                    if video is None:  # not one, for good
+                        log.info("no clips of job %s's %s: no video in it", job.id, item.name)
+                        safefs.create(folder / f"{preview_id(item)}{NO_CLIPS}", root)
+                        return None
+                    try:
+                        async with self.relay.serving(video, ctx) as url:
+                            if video.duration is None:  # (0: it doesn't say: from its start)
+                                video.duration = await length(url, root) or 0.0
+                            at = starts(video.duration)
+                            if n < len(at) and await cut(url, at[n], path, root):
+                                return path
+                            self.relay.check(url)  # (a part that didn't come: not none, for now)
+                            return None  # (none from past its end)
+                    except Refused as exc:  # (its link may have expired: found again next time)
+                        if exc.stale:
+                            self._sources.pop((job.id, preview_id(item)), None)
+                            if tool.listed_source(item):  # (as its listing found it: listed again)
+                                await self.manager.relist(job.id)
+                        raise
+                except Unseekable as exc:  # none, for good: not asked for again and again
+                    log.info("no clips of job %s's %s: %s", job.id, item.name, exc)
+                    safefs.create(folder / f"{preview_id(item)}{NO_CLIPS}", root)
+                    return None
+                except OverQuota as exc:  # its profile's: its MEGA clips and downloads wait
+                    until = mega.quota_until(exc.wait)
+                    await self.manager.note_quota(job.proxy_id, until)
+                    raise ClipLater(str(exc), until) from exc
+                except ClipLater:
+                    raise
+                except Exception as exc:  # the site refused, no download folder, no FFmpeg
+                    log.warning(
+                        "no clip %s of job %s's %s for now: %s", n + 1, job.id, item.name, exc
+                    )
+                    raise ClipLater(str(exc)) from exc
+
+    async def _source(
+        self, job: Job, tool: Downloader, ctx: RunContext, item: Item, idle: bool = False
+    ) -> Media | None:
+        """Where a listed video is, as its tool finds it (kept a while for its other clips;
+        ``idle``: at the lowest priorities, ahead of time, as FFmpeg cuts clips). Raises ClipLater
+        if it found none of one file just now (NoSourceNow), till it's asked again (after
+        NO_SOURCE_TTL)."""
+        key = (job.id, preview_id(item))
+        if found := self._sources.get(key):
+            at, video = found
+            age = time.monotonic() - at
+            if isinstance(video, NoSourceNow):
+                if age < NO_SOURCE_TTL:
+                    raise ClipLater(str(video), now(NO_SOURCE_TTL - age))  # (asked again then)
+            elif age < SOURCE_TTL:
+                return video
+        try:
+            video = await tool.preview_source(
+                item,
+                job.options,
+                ctx,
+                lambda argv: self.commands.capture(
+                    job.id, argv, ctx, "finding a preview", quiet=True, idle=idle
+                ),
+            )
+        except NoSourceNow as exc:  # none of one file just now: its clips, asked again later
+            self._sources[key] = time.monotonic(), exc
+            raise ClipLater(str(exc), now(NO_SOURCE_TTL)) from exc
+        self._sources[key] = time.monotonic(), video
+        return video
+
+    def kept(self, job_id: str, kind: str) -> set[str]:
+        """The names of what's kept of a job's files' pictures or clips (``kind``: thumbs,
+        previews): ``<thumb_id>.webp``, ``<preview_id>-<n>.mp4``, and markers of those there
+        are none of: ``<thumb_id>.none``, a picture given up on, and ``<preview_id>.noclips``,
+        a video whose clips are (previews.NO_CLIPS)."""
+        with contextlib.suppress(OSError):  # none yet (or no download folder)
+            return safefs.names(self.folder(job_id) / kind, self.settings.download_dir)
+        return set()
+
+    async def fetched(self, job_id: str) -> dict[str, str]:
+        """The links of a job's files' pictures that are kept (fetched), by file key."""
+        kept = await asyncio.to_thread(self.kept, job_id, "thumbs")
+        if not any(name.endswith(".webp") for name in kept):
+            return {}
+        thumbs = await self.store.thumbs(job_id)
+        return {key: url for key, url in thumbs.items() if f"{thumb_id(url)}.webp" in kept}
+
+    async def carry(self, job_id: str, pictured: dict[str, str], items: list[Item]) -> None:
+        """The pictures kept of a job's files (``pictured``, by key: their links) listed again with
+        other links to them (sites sign theirs anew, as they expire): kept as those of their new
+        links, the files the same, not fetched again. Not one whose link several files' new ones
+        replace (which is whose?), nor one whose link a file still has (it's that one's)."""
+        new = {item.key: item.thumb for item in items if item.thumb}  # (none: it keeps its own)
+        after = {key: new.get(key, link) for key, link in pictured.items()}
+        used = {thumb_id(link) for link in (*after.values(), *new.values())}
+        moves: dict[str, set[str]] = {}
+        for key, link in pictured.items():
+            if after[key] != link:
+                moves.setdefault(thumb_id(link), set()).add(thumb_id(after[key]))
+        moves = {was: to for was, to in moves.items() if len(to) == 1 and was not in used}
+        if not moves:
+            return
+        folder, root = self.folder(job_id) / "thumbs", self.settings.download_dir
+
+        def carry() -> None:
+            for was, to in moves.items():
+                with contextlib.suppress(OSError):  # (gone meanwhile, say: fetched again)
+                    safefs.link(folder / f"{was}.webp", folder / f"{to.pop()}.webp", root)
+
+        await asyncio.to_thread(carry)
+
+    def stop(self, job_id: str) -> None:
+        """Stop fetching a job's pictures and cutting its clips, and forget where its videos
+        are (found its old way): its route changed, say, or it's gone."""
+        stop_fetching(self.folder(job_id) / "thumbs")
+        for key in [key for key in self._clips if key[0] == job_id]:
+            self._clips[key].cancel()
+        for key in [key for key in self._sources if key[0] == job_id]:
+            del self._sources[key]
+
+    def _turns_of(self, job_id: str, kind: str) -> Turns:
+        """A job's turns for its pictures (``kind`` PICTURES) or clips (CLIPS)."""
+        if not (turns := self._turns.get((job_id, kind))):
+            chosen = previews.chosen
+            n = chosen.pictures_at_once if kind == PICTURES else chosen.clips_at_once
+            turns = self._turns[job_id, kind] = Turns(n)
+        return turns
+
+    @contextlib.contextmanager
+    def viewing(self) -> Iterator[None]:
+        """What a window is showing is being made: a clip the file picker asked for, or a picture
+        or clip of the download folder's (peeks): pictures and clips ahead of time wait
+        meanwhile, every profile's (theirs are FFmpeg's too, at the same lowest priorities)."""
+        self._viewing_now += 1
+        self._not_viewing.clear()
+        try:
+            yield
+        finally:
+            self._viewing_now -= 1
+            if not self._viewing_now:
+                self._not_viewing.set()
+
+    async def ahead(self, job_id: str, downloader: Downloader, asked: bool = False) -> None:
+        """Prefetch the pictures, then the first clips, of the files the file picker shows first,
+        whichever its order, before it's opened, as Settings has it (``previews.chosen``): in the
+        background, as many at once as the job's turns let (what the file picker asks for goes
+        first), each a while after the last (``previews.rest``), each in a turn of its profile's
+        lookups': one at a time while files or sizes are being found through it, else as many as
+        it has, the jobs whose came first first (Shared); none while what a window shows is
+        made (viewing: a clip the file picker asked for, the download folder's pictures and
+        clips); and not while the job downloads, nor while it waits to (it gets them: its file
+        picker asks for those it shows), unless its file picker asked for its files
+        (``asked``)."""
+        chosen = previews.chosen
+        if job_id in self.manager.active or not chosen.prefetch:
+            return
+        with contextlib.suppress(JobError):  # (removed: as below)
+            if (await self.manager.get_job(job_id)).status == QUEUED and not asked:
+                return
+        me = self.prefetching[job_id] = object()  # (from here, a run that starts stops it)
+        try:
+            job = await self.manager.get_job(job_id)
+            _, ctx = await self.commands.context(job)
+            files = await asyncio.to_thread(firsts, await self.store.list_items(job_id))
+            # Clips (and video-frame thumbnails), if Settings prefetches them: not of a site that
+            # counts what it sends against a quota (MEGA's) unless it says so too (its clips
+            # too), but those of downloaded files (from them)
+            costs = downloader.quota and not (chosen.prefetch_quota and chosen.clips_quota)
+            # (not a picture that's the file itself, of one not downloaded: fetching it would
+            # download the file, which only the file picker asks for, or a run)
+            pictures = deque(
+                item
+                for item in files
+                if (item.done and pictured(downloader, item))  # (made from it: see pictured)
+                or (item.thumb and not downloader.whole(item))
+                or (downloader.previews(item) and not costs)
+            )
+            clipped = [i for i in files if downloader.previews(i) and (i.done or not costs)]
+            videos = deque(clipped if chosen.prefetch_clips else [])
+            began = time.monotonic()
+            shared, first = self.manager.lookup_turns.of(job.proxy_id), next(self._ahead_order)
+
+            async def fetch(item: Item) -> None:
+                turn = self._turns_of(job_id, PICTURES)(lambda: 1)
+                await self._picture(
+                    job, downloader, ctx, item, turn, allow_frame=not costs, idle=True
+                )
+
+            async def cut(item: Item) -> None:
+                with contextlib.suppress(ClipLater):  # when it's asked for, then
+                    await self._clip(job, downloader, ctx, item, 0)
+
+            async def each(left: deque[Item], take: Callable[[Item], Awaitable[None]]) -> None:
+                """One after another, each in a turn of the profile's lookups'."""
+                while left:
+                    await self._not_viewing.wait()
+                    async with shared(lambda: AHEAD, ahead=True, order=first):
+                        if left and self._not_viewing.is_set():  # (else after it, or none left)
+                            await take(left.popleft())
+
+            async def all_of(
+                kind: str, left: deque[Item], take: Callable[[Item], Awaitable[None]]
+            ) -> None:
+                """As many at once as the job's turns let (those waiting take turns too)."""
+                self.tasks.waiting[job_id, kind] = lambda: len(left)
+                async with asyncio.TaskGroup() as group:
+                    for _ in range(max(1, self._turns_of(job_id, kind).limit)):
+                        group.create_task(each(left, take))
+
+            await self.tasks.stage(job_id, PICTURES, all_of(PICTURES, pictures, fetch))
+            await self.tasks.stage(job_id, CLIPS, all_of(CLIPS, videos, cut))
+            log.info(
+                "job %s: pictures and previews of the files shown first fetched ahead in %.0f s",
+                job_id,
+                time.monotonic() - began,
+            )
+        except JobError:  # the job is gone, or its proxy: when it's paused again
+            pass
+        except Exception:  # (the earlier stages are done)
+            log.exception("fetching pictures and clips of job %s failed", job_id)
+        finally:
+            done_by(self.prefetching, job_id, me)
+
+    def folder(self, job_id: str) -> Path:
+        """Where a job's files' pictures (``thumbs``) and clips (``previews``) are kept."""
+        return self.settings.previews_dir / job_id
+
+    def renewed(self, job_id: str, tool: Downloader, items: list[Item]) -> None:
+        """A job's files, listed again (``items``): videos found as listed before are as listed now
+        (their links, renewed)."""
+        if found := [key for key in self._sources if key[0] == job_id]:
+            listed = {preview_id(item) for item in items if tool.listed_source(item)}
+            for key in (key for key in found if key[1] in listed):
+                del self._sources[key]
+
+    def resize(self, choice: Choice) -> None:
+        """As many at once as Settings' ``choice`` says, each job's (those waiting go now, if
+        that's more)."""
+        for (_, kind), turns in self._turns.items():
+            turns.resize(choice.pictures_at_once if kind == PICTURES else choice.clips_at_once)
+
+    def moved(self, profile: str) -> None:
+        """A profile goes to another proxy now: what's asked for as a job's context is made
+        (thumbnail, preview) gets one of the new."""
+        self._profile_gen[profile] = self._profile_gen.get(profile, 0) + 1
+
+    def jobs(self) -> set[str]:
+        """The jobs with pictures or clips on their way, or videos found."""
+        return {
+            *(path.parent.parent.name for path in fetching()),
+            *(key[0] for key in self._clips),
+            *(key[0] for key in self._sources),
+        }
+
+    def cutting(self) -> list[asyncio.Task]:
+        """The clips being cut."""
+        return [*self._clips.values()]
+
+    def forget(self, job_id: str) -> None:
+        """A job is gone (what it had under way stopped)."""
+        for kind in (PICTURES, CLIPS):
+            self._turns.pop((job_id, kind), None)

@@ -101,6 +101,8 @@ A profile is a name, a proxy URL (`socks5h://`, `http://`, `https://`; never `so
 - **What downloads leave:** FFmpeg (frames, clips, lengths) and the pictures' decoder run at the lowest priorities there are, for the CPU (`SCHED_IDLE`) and the disk (the idle class), FFmpeg on one thread (a 4K video's frame: 141 MB rather than 203). One that took too long, so, is made the next time it's asked for, never taken for none; a downloaded file's has 600 s, one through the relay 90. A picture that's its file's download too is decoded as a download is.
 - A preview fetch, once begun, finishes (for later), unless its file is deleted, its job's route changes, or it's stopped in running tasks.
 
+Modules: `pictures.py` (a job's files'), `peeks.py` (the download folder's), `thumbs.py`, `previews.py`.
+
 ## The page
 
 Static files with no build step: Bootstrap 5.3, Bootstrap Icons and plain ES modules (`web/js/`), all vendored.

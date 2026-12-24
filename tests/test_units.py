@@ -4457,10 +4457,10 @@ async def test_proxy_moved_evicts_cached_sources_and_video_frame_quota_msg(tmp_p
             proxy_id="p1",
         )
         await store.add_job(job)
-        mgr._sources[("j1", "k1")] = (9999999999.0, Media("https://cdn.example/old-ip"))
+        mgr.pictures._sources[("j1", "k1")] = (9999999999.0, Media("https://cdn.example/old-ip"))
         await mgr.proxy_moved(old)
-        assert ("j1", "k1") not in mgr._sources
-        assert mgr._profile_gen["p1"] == 1
+        assert ("j1", "k1") not in mgr.pictures._sources
+        assert mgr.pictures._profile_gen["p1"] == 1
 
         # _video_frame raises OSError (not ValueError) when quota_until is an ISO timestamp
         await mgr.note_quota("p1", "2099-01-01T00:00:00+00:00")
@@ -4473,7 +4473,9 @@ async def test_proxy_moved_evicts_cached_sources_and_video_frame_quota_msg(tmp_p
             proxy=old,
         )
         with pytest.raises(OSError, match="2099-01-01T00:00:00"):
-            await mgr._video_frame(job, mega_tool, ctx, Item("k1", "v.mp4"), downloads / "x.webp")
+            await mgr.pictures._video_frame(
+                job, mega_tool, ctx, Item("k1", "v.mp4"), downloads / "x.webp"
+            )
     finally:
         await db.close()
 
@@ -4681,7 +4683,7 @@ async def test_a_stopped_stages_end_leaves_the_next_ones_be(tmp_path, monkeypatc
         curl = mgr.registry.get("curl")
         for kind, doing, begin in [
             (SIZES, mgr._looking_up, lambda: mgr._look_up("j1", curl, lambda: 0)),
-            (PICTURES, mgr._prefetching, lambda: mgr._ahead("j1", curl)),
+            (PICTURES, mgr.pictures.prefetching, lambda: mgr.pictures.ahead("j1", curl)),
         ]:
             first = asyncio.create_task(mgr.tasks.stage("j1", kind, begin()))
             await started.wait()
