@@ -214,6 +214,16 @@ export function clock(iso, timed = false) {
   return format(d, timed ? { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" } : { month: "short", day: "numeric" });
 }
 
+/** A log line's time, to the second ("14:01:31"), with its day on another day than ``since`` (today):
+ * "Dec 1, 14:01:31". As written, if it isn't one. */
+export function when(iso, since = new Date()) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const time = format(d, { hour: "numeric", minute: "2-digit", second: "2-digit" }); // (as the device tells time)
+  const day = d.toDateString() === new Date(since).toDateString() ? "" : `${format(d, { month: "short", day: "numeric" })}, `;
+  return day + time;
+}
+
 /** When, as a time if it's today ("4:19 PM"), else with its day ("Dec 12, 4:19 PM"; its year too, if it
  * isn't this one's): a download's, added (its card) or its files listed (its sheet). */
 export function stamp(iso) {

@@ -4,7 +4,7 @@
 // down, what's being read stays put, and a button in the title bar counts them and goes there.
 
 import { jobTitle, state } from "./state.js";
-import { $, api, copyText, debounce, esc, format, storage, toast } from "./util.js";
+import { $, api, copyText, debounce, esc, storage, toast, when } from "./util.js";
 
 const modalEl = $("#server-log-modal");
 const box = $("#server-log-lines");
@@ -24,14 +24,6 @@ let timer = null;
 let looks = 0; // the last look's number: an earlier one's answer, come late, is dropped
 let anew = false; // the lines as now chosen are still to come (a look for them failed): all of them, next
 let open = false;
-
-/** "14:01:31", or "Dec 4, 14:01:31" on another day. */
-function when(iso) {
-  const d = new Date(iso);
-  const time = format(d, { hour: "numeric", minute: "2-digit", second: "2-digit" }); // (as the device tells time)
-  if (d.toDateString() === new Date().toDateString()) return time;
-  return `${format(d, { month: "short", day: "numeric" })}, ${time}`;
-}
 
 const JOB = /\bjob ([0-9a-f]{8,16})\b/g;
 

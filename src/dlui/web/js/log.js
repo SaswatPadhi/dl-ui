@@ -7,7 +7,7 @@
 // do its files: those that went well, title, file and size lookups; Copy copies those shown.
 
 import { ACTIVE, jobTitle, on, state } from "./state.js";
-import { $, api, copyText, esc, format, storage, toast } from "./util.js";
+import { $, api, copyText, esc, storage, toast, when } from "./util.js";
 
 const modalEl = $("#log-modal");
 const modal = new bootstrap.Modal(modalEl);
@@ -53,15 +53,6 @@ export function openLog(id) {
   updateCopy();
   modal.show();
   refresh(true);
-}
-
-/** "14:01:31", or "Dec 1, 14:01:31" on another day than ``since`` (today). */
-function when(iso, since = new Date()) {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  const time = format(d, { hour: "numeric", minute: "2-digit", second: "2-digit" });
-  const day = d.toDateString() === new Date(since).toDateString() ? "" : `${format(d, { month: "short", day: "numeric" })}, `;
-  return day + time;
 }
 
 /** "3 s", "1 m 39 s", "2 h 5 m": how long from ``from`` to ``to``. */

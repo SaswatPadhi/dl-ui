@@ -1555,7 +1555,6 @@ function outermost(picked) {
  * a finished job's new choice, "Download 3 more · 1.2 GB". And how many files are downloaded,
  * unavailable, chosen and not, and have no picture or no clips, on the eyes that show them. */
 function summarize() {
-  modalEl.classList.toggle("files-viewing", mode === "downloads" && !chosen.size); // (see choosing)
   if (mode !== "job") return summarizeDeletes();
   const count = (test) => items.filter(test).length;
   const picked = items.filter((it) => chosen.has(it.idx));

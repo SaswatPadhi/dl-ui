@@ -9,7 +9,6 @@
 import { ask } from "./ask.js";
 import { openDownloads, openFiles } from "./files.js";
 import { openOptions } from "./jobsheet.js";
-import { openLog } from "./log.js";
 import { ACTIVE, emit, on, profile, proxyBadge, sortedJobs, state, toolName, UNTITLED } from "./state.js";
 import { $, api, bytes, clock, copyLink, esc, eta, format, parseSpeed, speed, stamp, storage, toast } from "./util.js";
 
@@ -597,7 +596,6 @@ list.addEventListener("click", async (ev) => {
   try {
     if (["cancel", "pause", "resume", "next"].includes(action)) await api(`/jobs/${id}/${action}`, { method: "POST" });
     if (action === "next") waitsForProfile(state.jobs.get(id));
-    else if (action === "files") openFiles(id);
     else if (action === "copy") await copyLink(state.jobs.get(id)?.url);
     else if (action === "hide") await hide(state.jobs.get(id), ev.detail === 0);
     else if (action === "retry") {
@@ -607,7 +605,6 @@ list.addEventListener("click", async (ev) => {
     }
     else if (action === "folder") await openFolder(id);
     else if (action === "options") openOptions(id);
-    else if (action === "log") openLog(id);
   } catch (e) {
     toast(e.message);
   }
