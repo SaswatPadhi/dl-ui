@@ -403,9 +403,11 @@ class Megatools(Downloader):
             self._how_far(state)
             return True
         key = note.get("done") or note.get("present")
-        if not key or not note.get("path"):
+        if not key or not isinstance(note.get("path"), str):
             return True
-        path = str(folder / note["path"])
+        path = os.path.normpath(folder / note["path"])
+        if not path.startswith(os.path.join(os.path.normpath(folder), "")):
+            return True  # (a file in its folder, or none)
         state.add_file(path)
         if state.title is None:  # (a file link's, which no line named before)
             state.set_title(note["path"].split("/", 1)[0])

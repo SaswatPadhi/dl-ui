@@ -282,7 +282,10 @@ class Run:
             print("[dlui]", json.dumps(what), flush=True)
 
     def tell(self, line: str) -> None:
-        """A line of megatools' (a listing's: its errors, which dl-ui reports)."""
+        """A line of megatools' (a listing's: its errors, which dl-ui reports); never one of its
+        own notes: none of it (a file's name, as MEGA has it) starts a line as a note does, after a
+        CR (a line's end, to dl-ui)."""
+        line = "\r".join(f" {p}" if p.startswith("[dlui]") else p for p in line.split("\r"))
         print(line, file=sys.stderr if self.listing else sys.stdout, flush=True)
 
     def command(self, *extra: str, link: str | None = None) -> list[str]:

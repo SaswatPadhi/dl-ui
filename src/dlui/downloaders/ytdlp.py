@@ -50,14 +50,16 @@ _CUTS = (
 )
 _PLUGINS = "yt_dlp_plugins"  # (the namespace a plugin package holds)
 
+# Its progress (after its mark: _mark), its postprocessing's, and the size each video is expected
+# to be, before it downloads (that of all of its formats: a video's and its audio's)
 _PROGRESS = (
-    "download:[dlui] "
     "%(progress.{status,downloaded_bytes,total_bytes,total_bytes_estimate,"
     "speed,eta,fragment_index,fragment_count,tmpfilename})j "
     "%(info.{id,original_url,title,playlist_title,playlist_index,playlist_autonumber,"
     "n_entries,playlist_count,playlist_channel,playlist_uploader,channel,uploader})j"
 )
-_POSTPROCESS = "postprocess:[dlui-pp] %(progress.{status,postprocessor})j"
+_POSTPROCESS = "%(progress.{status,postprocessor})j"
+_EXPECTED = "%(id)s %(filesize,filesize_approx)s"
 # yt-dlp saves no file of an extension it doesn't know (it fails the video: "The extracted
 # extension ('v1694136009') is unusual"), and takes one from the end of a link's path, which
 # some sites end with a version or a time (".v1694136009", ".1694136009"). Such a video's is
@@ -69,8 +71,6 @@ _THUMB_LEFT = (
     "video:%(thumbnails.-1.ext,thumbnails.-1.url)s:"
     f"^(?:(?:{_VERSIONED}|[^?]*/[^/?]*\\.{_VERSIONED}(?:\\?.*)?)$(?P<thumbnails>)|.*)$"
 )
-# Before a video downloads: the size expected of all of its formats (a video's and its audio's).
-_EXPECTED = "before_dl:[dlui-size] %(id)s %(filesize,filesize_approx)s"
 # A preview's video: the smallest of 480 lines or more (as many as clips are cut at:
 # previews.HEIGHT), else the biggest below that, else (its lines unknown) the smallest, as one
 # file over HTTP(S) (which dl-ui's relay hands FFmpeg part by part), not a playlist of parts.
@@ -304,8 +304,10 @@ class YtDlp(Downloader):
     def build_command(self, url: str, options: dict[str, Any], ctx: RunContext) -> list[str]:
         argv = self._shared(options, ctx)
         argv += ["--newline", "--progress-delta", "0.5"]
-        argv += ["--progress-template", _PROGRESS, "--progress-template", _POSTPROCESS]
-        argv += ["--print", _EXPECTED, "--no-quiet"]  # (--print alone would quiet it)
+        argv += ["--progress-template", f"download:{_mark(ctx)}{_PROGRESS}"]
+        argv += ["--progress-template", f"postprocess:{_mark(ctx, 'pp')}{_POSTPROCESS}"]
+        argv += ["--print", f"before_dl:{_mark(ctx, 'size')}{_EXPECTED}"]
+        argv += ["--no-quiet"]  # (--print alone would quiet it)
         files = str(ctx.job_dir / _FILES)
         argv += ["--print-to-file", "after_move:%(id)s\t%(webpage_url)s\t%(filepath)s", files]
 
@@ -596,22 +598,22 @@ class YtDlp(Downloader):
     def parse_line(
         self, line: str, stream: str, state: JobState, ctx: RunContext
     ) -> bool | str | None:
-        if line.startswith("[dlui] "):
-            finished = self._parse_progress(line[len("[dlui] ") :], state)
+        if line.startswith(mark := _mark(ctx)):
+            finished = self._parse_progress(line[len(mark) :], state)
             if finished is not None:
                 return f"[download] finished: {finished} bytes"
             return True
-        if line.startswith("[dlui-pp] "):
+        if line.startswith(mark := _mark(ctx, "pp")):
             try:
-                pp = json.loads(line[len("[dlui-pp] ") :])
+                pp = json.loads(line[len(mark) :])
             except ValueError:
                 return True
             name = pp.get("postprocessor") or ""
             if pp.get("status") == "started":
                 state.update(stage=_PP_STAGES.get(name, "post-processing"))
             return True
-        if line.startswith("[dlui-size] "):
-            video, _, size = line[len("[dlui-size] ") :].rpartition(" ")
+        if line.startswith(mark := _mark(ctx, "size")):
+            video, _, size = line[len(mark) :].rpartition(" ")
             if size.isdigit():  # else "NA"
                 state.notes.setdefault("expected", {})[video] = int(size)
             return True
@@ -708,6 +710,13 @@ class YtDlp(Downloader):
         for *_, path in _lines(ctx):
             state.add_file(path)
         return super().finish(returncode, state, ctx)
+
+
+def _mark(ctx: RunContext, of: str = "") -> str:
+    """What starts a line of a download's that yt-dlp prints for dl-ui (its progress; ``of`` "pp":
+    its postprocessing's, "size": a video's expected), among those it prints of a site's text (an
+    error's, a format's name), which can't pose as one: they don't have the run's token."""
+    return f"[dlui{f'-{of}' if of else ''} {ctx.token}] "
 
 
 def plugin_entries(folder: Path) -> dict[str, Path]:

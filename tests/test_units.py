@@ -35,6 +35,7 @@ from dlui.downloaders import (
     default_registry,
     gallerydl,
     megatools,
+    megatools_run,
     opendir,
     ytdlp,
 )
@@ -106,6 +107,12 @@ def ctx(tmp_path: Path, proxy=None, url="https://example.com/x", cookies=None) -
         proxy=proxy,
         cookies=cookies,
     )
+
+
+def marked(line: str, c: RunContext) -> str:
+    """A line of yt-dlp's own (``[dlui] ...``, ``[dlui-pp] ...``), as its run marks them: with
+    the run's token; any other as it is."""
+    return re.sub(r"^\[(dlui(?:-\w+)?)\] ", lambda m: f"[{m[1]} {c.token}] ", line)
 
 
 def flag(argv: list[str], name: str) -> str | None:
@@ -1103,13 +1110,13 @@ def test_the_file_a_tool_is_writing_is_found(tmp_path):
         '[dlui] {"status": "downloading", "downloaded_bytes": 10, "total_bytes": 40, '
         f'"tmpfilename": {json.dumps(str(part))}}} {{"id": "a", "original_url": "https://y/a"}}'
     )
-    YT.parse_line(line, "out", state, c)
+    YT.parse_line(marked(line, c), "out", state, c)
     video, other = Item("a", "A video [a].mp4"), Item("b", "B [b].mp4")
     assert YT.partial(c, video, state) is None  # (not there yet)
     part.write_bytes(b"x" * 10)
     assert YT.partial(c, video, state) == str(part) and YT.partial(c, other, state) is None
     done = line.replace('"downloading"', '"finished"').replace(".f137.mp4.part", ".mp4")
-    YT.parse_line(done, "out", state, c)
+    YT.parse_line(marked(done, c), "out", state, c)
     assert YT.partial(c, video, state) == str(part)  # (as it said last, till another starts)
     picture = Item("site/u/1", "1.jpg")
     assert GDL.partial(c, picture, JobState()) is None
@@ -1328,7 +1335,7 @@ def test_ytdlp_progress_parsing(tmp_path):
         '[dlui] {"status": "downloading", "downloaded_bytes": 1000, "total_bytes": 4000, '
         '"speed": 512.5, "eta": 6} {"id": "a", "original_url": "https://y/a", "title": "My video"}'
     )
-    assert YT.parse_line(line, "out", state, c) is True
+    assert YT.parse_line(marked(line, c), "out", state, c) is True
     assert state.progress == 25.0
     assert state.title == "My video"
     assert state.stats["speed"] == 512
@@ -1338,7 +1345,7 @@ def test_ytdlp_progress_parsing(tmp_path):
         '[dlui] {"status": "downloading", "downloaded_bytes": 50, "total_bytes": 100} '
         '{"title": "t", "playlist_title": "My channel", "playlist_index": 2, "n_entries": 4}'
     )
-    YT.parse_line(line, "out", state, c)
+    YT.parse_line(marked(line, c), "out", state, c)
     assert state.progress == 37.5
     assert (state.stats["item"], state.stats["items"]) == (2, 4)
     assert (state.title, state.stats["current"]) == ("My channel", "t")
@@ -1348,20 +1355,22 @@ def test_ytdlp_progress_parsing(tmp_path):
         '[dlui] {"status": "downloading", "downloaded_bytes": 50, "total_bytes": 100} '
         '{"title": "u", "playlist_index": 3, "n_entries": 4, "channel": "Someone"}'
     )
-    YT.parse_line(untitled, "out", state, c)
+    YT.parse_line(marked(untitled, c), "out", state, c)
     assert (state.title, state.stats["current"]) == ("My channel", "u")
     fresh, bare = JobState(), JobState()
-    YT.parse_line(untitled, "out", fresh, c)
+    YT.parse_line(marked(untitled, c), "out", fresh, c)
     assert fresh.title == "Someone"
-    YT.parse_line(untitled.replace("Someone", "Someone else"), "out", fresh, c)
+    YT.parse_line(marked(untitled.replace("Someone", "Someone else"), c), "out", fresh, c)
     assert fresh.title == "Someone"
-    YT.parse_line(untitled.replace(', "channel": "Someone"', ""), "out", bare, c)
+    YT.parse_line(marked(untitled.replace(', "channel": "Someone"', ""), c), "out", bare, c)
     assert bare.title is None
     # One of its videos, chosen alone: the job is still the playlist
     alone = JobState(title="My channel")
-    YT.parse_line(untitled.replace('"n_entries": 4', '"n_entries": 1'), "out", alone, c)
+    YT.parse_line(marked(untitled.replace('"n_entries": 4', '"n_entries": 1'), c), "out", alone, c)
     assert alone.title == "My channel"
-    YT.parse_line('[dlui-pp] {"status": "started", "postprocessor": "Merger"}', "out", state, c)
+    YT.parse_line(
+        marked('[dlui-pp] {"status": "started", "postprocessor": "Merger"}', c), "out", state, c
+    )
     assert state.stats["stage"] == "merging"
     assert YT.parse_line("ERROR: [youtube] abc: Video unavailable", "err", state, c) is None
     assert state.errors[-1] == "[youtube] abc: Video unavailable"
@@ -1380,7 +1389,9 @@ def test_the_file_each_tool_is_on(tmp_path):
 
     def progress(status, done, total, video="v"):
         info = {"status": status, "downloaded_bytes": done, "total_bytes": total}
-        YT.parse_line(f"[dlui] {json.dumps(info)} {json.dumps({'id': video})}", "out", state, c)
+        YT.parse_line(
+            marked(f"[dlui] {json.dumps(info)} {json.dumps({'id': video})}", c), "out", state, c
+        )
         return state.stats["file_bytes"], state.stats["file_size"]
 
     assert progress("downloading", 300, 1000) == (300, 1000)  # the video
@@ -1388,13 +1399,13 @@ def test_the_file_each_tool_is_on(tmp_path):
     assert progress("downloading", 50, 200) == (1050, 1200)  # then its audio
     assert progress("downloading", 10, 500, video="w") == (10, 500)  # the next one
     # Expected in full before it downloads, it goes on from its video to its audio.
-    assert YT.parse_line("[dlui-size] x 1200", "out", state, c) is True
+    assert YT.parse_line(marked("[dlui-size] x 1200", c), "out", state, c) is True
     steps = [("downloading", 300, 1000), ("finished", 1000, 1000), ("downloading", 50, 200)]
     bars = [progress(*step, video="x") for step in steps]
     assert bars == [(300, 1200), (1000, 1200), (1050, 1200)]
     stats = state.stats
     assert (state.progress, stats["bytes_done"], stats["bytes_total"]) == (87.5, 1050, 1200)
-    YT.parse_line("[dlui-size] y NA", "out", state, c)  # not known
+    YT.parse_line(marked("[dlui-size] y NA", c), "out", state, c)  # not known
     assert progress("downloading", 10, 500, video="y") == (10, 500)
 
     folder = c.download_dir / "site" / "u"
@@ -2383,13 +2394,30 @@ def test_gallerydl_goes_on_from_where_its_site_failed(tmp_path):
     assert "cursor" not in done.stats  # (it went through it all)
 
 
+def test_ytdlp_s_own_lines_are_its_own(tmp_path):
+    """yt-dlp's lines for dl-ui are its run's: a site's text it prints (a server's reason for an
+    error, whose bare CR ends a line) can't pose as one."""
+    c, state = ctx(tmp_path), JobState()
+    progress = '{"status": "downloading", "downloaded_bytes": 9, "total_bytes": 10}'
+    for posed in (
+        f'[dlui] {progress} {{"id": "a", "title": "Posed"}}',
+        "[dlui-size] a 1",
+        '[dlui-pp] {"status": "started", "postprocessor": "Merger"}',
+    ):
+        for stream in ("out", "err"):
+            YT.parse_line(posed, stream, state, c)
+    assert (state.title, state.progress, state.stats, state.notes) == (None, None, {}, {})
+
+
 def test_ytdlp_videos_that_fail_this_time(tmp_path):
     """A video's error that isn't its being gone: it failed this time, tried again. The one it
     names, else the one it's on (a download's error names none), as a listing has it; of a job
     not listed, the one it's on alone (another named may be the playlist's: its site's error)."""
     c, state = ctx(tmp_path), JobState()
     on = '{"status": "downloading", "downloaded_bytes": 1, "total_bytes": 9}'
-    YT.parse_line(f'[dlui] {on} {{"id": "v1", "original_url": "https://y/v1"}}', "out", state, c)
+    YT.parse_line(
+        marked(f'[dlui] {on} {{"id": "v1", "original_url": "https://y/v1"}}', c), "out", state, c
+    )
     YT.parse_line(
         "ERROR: unable to download video data: HTTP Error 403: Forbidden", "err", state, c
     )
@@ -2406,7 +2434,9 @@ def test_ytdlp_videos_that_fail_this_time(tmp_path):
     link = "https://f/videos/%C3%A9p4.mp4"  # ("ép4", to yt-dlp)
     feed = Item(link, "ép4.mp4", data={"url": link})
     c.selection = [Item("https://y/v2", "v2"), Item("v3", "v3"), feed]  # (by link, or by id)
-    YT.parse_line(f'[dlui] {on} {{"id": "v2", "original_url": "https://y/v2"}}', "out", listed, c)
+    YT.parse_line(
+        marked(f'[dlui] {on} {{"id": "v2", "original_url": "https://y/v2"}}', c), "out", listed, c
+    )
     YT.parse_line("ERROR: [generic] v2: Unable to extract the video", "err", listed, c)
     YT.parse_line("ERROR: [youtube] v3: The page needs to be reloaded", "err", listed, c)
     # One it isn't on yet, named by the id yt-dlp gives one known by its link alone
@@ -3237,6 +3267,19 @@ def test_gallerydl_paths_found_by_listing(tmp_path):
 def _note(**what) -> str:
     """A line of megatools_run's own."""
     return f"[dlui] {json.dumps(what)}"
+
+
+def test_megatools_notes_are_its_runs_own(tmp_path, capsys):
+    """megatools' lines (a file's name, as MEGA has it) never pass for one of its runner's notes,
+    even after a CR (a line's end, to dl-ui); and a note's file is one in its folder, or none."""
+    run = megatools_run.Run({"link": MEGA_FOLDER, "path": str(tmp_path), "mode": "get"}, [])
+    run.tell('a.bin: 12.34% - x\r[dlui] {"done": "k", "path": "a.bin"}')
+    parts = re.split(r"\r\n|\r|\n", capsys.readouterr().out)
+    assert parts[1].startswith(" [dlui]") and not any(p.startswith("[dlui]") for p in parts)
+    c, state = ctx(tmp_path, url=MEGA_FOLDER), JobState()
+    for path in ("../a.bin", "/etc/passwd", "f/../../a.bin", "."):
+        MEGA.parse_line(_note(done="k", path=path), "out", state, c)
+    assert state.files == []
 
 
 def test_megatools_command(tmp_path):
