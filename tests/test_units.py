@@ -4589,3 +4589,48 @@ async def test_a_job_paused_cancelled_or_removed_as_its_claimed(
         else:
             assert run and saved and run.cancel.is_set() == (asked != "remove")
             assert (run.paused, run.user_cancelled) == (asked == "pause", asked == "cancel")
+
+
+async def test_a_stopped_stages_end_leaves_the_next_ones_be(tmp_path, monkeypatch):
+    """A job's lookup of sizes, or its fetch of pictures ahead of time, stopped, and begun again
+    before the first one has ended (its tool's process to end, say): that one's end leaves the
+    other under way, with what it has left."""
+    async with _manager(tmp_path) as mgr:
+        await mgr.store.add_job(Job("j1", "https://example.com/a", "curl", "curl", status="paused"))
+        await mgr.store.save_items(
+            "j1", [Item("a.bin", "a.bin", thumb="https://example.com/a.jpg")]
+        )
+        started, ends = asyncio.Event(), asyncio.Event()
+
+        @contextlib.asynccontextmanager
+        async def turn(*_: Any, **__: Any) -> Any:  # (one never had)
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                await ends.wait()  # (a while to stop)
+                raise
+            yield
+
+        monkeypatch.setattr(mgr, "_lookup_turns", lambda profile: turn)
+        curl = mgr.registry.get("curl")
+        for kind, doing, begin in [
+            (queue.SIZES, mgr._looking_up, lambda: mgr._look_up("j1", curl, lambda: 0)),
+            (queue.PICTURES, mgr._prefetching, lambda: mgr._ahead("j1", curl)),
+        ]:
+            first = asyncio.create_task(mgr._stage("j1", kind, begin()))
+            await started.wait()
+            first.cancel()  # (as the job's background work is stopped: _stop_listing)
+            started.clear()
+            again = asyncio.create_task(mgr._stage("j1", kind, begin()))
+            await started.wait()
+            ends.set()
+            with contextlib.suppress(asyncio.CancelledError):
+                await first
+            assert "j1" in doing and mgr._backlog["j1", kind]() == 1
+            again.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await again
+            assert "j1" not in doing and ("j1", kind) not in mgr._backlog
+            started.clear()
+            ends.clear()

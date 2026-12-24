@@ -1870,13 +1870,15 @@ def test_a_job_whose_listing_starts_is_shown_before_thats_saved(client):
     manager = client.app.state.services.manager
     body = {"url": "https://a.b/s.zip", "tool": "curl", "paused": True}  # (never listed)
     job_id = client.post("/api/jobs", json=body).json()[0]["id"]
-    for marks in (manager._in_line, manager._looking_up, manager._refreshing):
+    for marks in (manager._in_line, manager._refreshing):
         marks.add(job_id)
+    manager._looking_up[job_id] = object()
     try:
         res = client.get(f"/api/jobs/{job_id}")
     finally:
-        for marks in (manager._in_line, manager._looking_up, manager._refreshing):
+        for marks in (manager._in_line, manager._refreshing):
             marks.discard(job_id)
+        manager._looking_up.pop(job_id)
     assert (res.status_code, res.json()["listing"]) == (200, None)
 
 

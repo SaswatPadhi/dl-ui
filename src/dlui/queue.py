@@ -796,6 +796,13 @@ async def _read(
         raise
 
 
+def _done_by(doing: dict[str, object], job_id: str, me: object) -> None:
+    """Mark ``job_id``'s work in ``doing`` done, if it's ``me``'s: one stopped, ending after its
+    replacement began, leaves the replacement's mark."""
+    if doing.get(job_id) is me:
+        del doing[job_id]
+
+
 def _track(tasks: dict[str, asyncio.Task], job_id: str, work: Coroutine[Any, Any, None]) -> None:
     """Run ``work`` in the background as ``tasks[job_id]``, until it ends."""
     task = tasks[job_id] = asyncio.create_task(work)
@@ -835,7 +842,7 @@ class JobManager:
         self._turn = 0  # where round-robin proxies carry on
         self.positions: dict[str, int] = {}  # where each job is in the queue, top first
         self._listings: dict[str, asyncio.Task] = {}  # by job: listing, then lookup
-        self._looking_up: set[str] = set()  # jobs whose sizes are being looked up
+        self._looking_up: dict[str, object] = {}  # jobs whose sizes are being looked up: by whom
         self._refreshing: set[str] = set()  # jobs whose files are being listed again
         # By job: when its files were last listed again, or that was tried (saved after: _listing)
         self._refreshed: dict[str, float] = {}
@@ -859,7 +866,8 @@ class JobManager:
         # those the file picker asks for first (the clips of the file it asked for last first),
         # then those prefetched (by job id and kind: PICTURES, CLIPS).
         self._turns: dict[tuple[str, str], _Turns] = {}
-        self._prefetching: set[str] = set()  # jobs whose first pictures and clips are fetched
+        # Jobs whose first pictures and clips are fetched ahead of time: by whom
+        self._prefetching: dict[str, object] = {}
         # A job's files, then its sizes, a few jobs' of each at a time (as in 1.2). Pictures and
         # clips ahead of time take turns with their job's profile's lookups: one at a time while
         # files or sizes are being found through it, or wait their turn (but those listed again
@@ -3733,14 +3741,10 @@ class JobManager:
         tasks window asks."""
         if task := self._listings.pop(job_id, None):
             task.cancel()
-        for jobs in (
-            self._in_line,
-            self._listing_files,
-            self._looking_up,
-            self._prefetching,
-            self._refreshing,
-        ):
+        for jobs in (self._in_line, self._listing_files, self._refreshing):
             jobs.discard(job_id)
+        self._looking_up.pop(job_id, None)
+        self._prefetching.pop(job_id, None)
         self._asked.discard(job_id)
         if clips:
             self._stop_clips(job_id)
@@ -3787,9 +3791,9 @@ class JobManager:
             with contextlib.suppress(JobError):  # (no longer looking up its sizes, say)
                 self.bus.publish("job", self.job_api(await self.get_job(job_id)))
         finally:
-            if self._stages.get((job_id, kind)) is stage:
+            if self._stages.get((job_id, kind)) is stage:  # (else another's begun since: its own)
                 del self._stages[job_id, kind]
-            self._backlog.pop((job_id, kind), None)
+                self._backlog.pop((job_id, kind), None)
 
     async def running_tasks(self) -> list[dict[str, Any]]:
         """Jobs' downloads (under way, or in line) and background work, by the proxy profile
@@ -4060,7 +4064,7 @@ class JobManager:
         with contextlib.suppress(JobError):  # (removed: as below)
             if (await self.get_job(job_id)).status == QUEUED and not asked:
                 return
-        self._prefetching.add(job_id)  # (from here, a run that starts stops it)
+        me = self._prefetching[job_id] = object()  # (from here, a run that starts stops it)
         try:
             job = await self.get_job(job_id)
             _, ctx = await self._context(job)
@@ -4122,7 +4126,7 @@ class JobManager:
         except Exception:  # (the earlier stages are done)
             log.exception("fetching pictures and clips of job %s failed", job_id)
         finally:
-            self._prefetching.discard(job_id)
+            _done_by(self._prefetching, job_id, me)
 
     async def _list_downloaded(self, job_id: str, downloader: Downloader) -> dict[str, Any] | None:
         """A completed job's files as its tool's record and the disk have them, with nothing
@@ -4441,6 +4445,7 @@ class JobManager:
                     logged.append(f"=== exit code {code} · {now()}")
             return again
 
+        me = object()  # (this lookup, as _looking_up has it)
         try:
             job = await self.get_job(job_id)
             _, ctx = await self._context(job)
@@ -4454,7 +4459,7 @@ class JobManager:
                 ]
             )
             items.sort(key=lambda i: not i.new)  # (listed again: the rest after the new ones)
-            self._looking_up.add(job_id)
+            self._looking_up[job_id] = me
             self.bus.publish("job", self.job_api(await self.get_job(job_id)))
             # (yt-dlp's: as many videos as its profile has)
             chunk = self.lookup_videos_of(job.proxy_id) if downloader.lookup_videos else None
@@ -4576,7 +4581,7 @@ class JobManager:
         except Exception:
             log.exception("looking up sizes for job %s failed", job_id)
         finally:
-            self._looking_up.discard(job_id)
+            _done_by(self._looking_up, job_id, me)
         with contextlib.suppress(JobError):
             await save(looked_up=True)
 
