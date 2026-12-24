@@ -403,7 +403,7 @@ def limits(svc: Services, profile_id: str) -> dict[str, Any]:
     pictures and clips ahead of time), and the videos a yt-dlp lookup extracts in a run."""
     manager = svc.manager
     return {
-        "max_active": manager.profile_max_active.get(profile_id),
+        "max_active": manager.dispatcher.profile_max_active.get(profile_id),
         "lookups": manager.lookup_turns.at_once(profile_id),
         "lookup_videos": manager.lookup_turns.videos_of(profile_id),
     }
@@ -1326,13 +1326,13 @@ async def delete_job(job_id: str, svc: Svc) -> None:
 @router.post("/queue/pause")
 async def pause_queue(svc: Svc) -> dict[str, Any]:
     """Hold the queue: nothing new starts, and running downloads wait to carry on."""
-    await svc.manager.hold_queue()
+    await svc.manager.dispatcher.hold()
     return svc.manager.queue_state()
 
 
 @router.post("/queue/resume")
 async def resume_queue(svc: Svc) -> dict[str, Any]:
-    await svc.manager.resume_queue()
+    await svc.manager.dispatcher.resume()
     return svc.manager.queue_state()
 
 
@@ -1384,7 +1384,7 @@ async def delete_proxy(proxy_id: str, svc: Svc) -> None:
         them = "it" if in_use == 1 else "them"
         raise HTTPException(409, f"{jobs} this profile: cancel or remove {them} first")
     await svc.store.delete_proxy(proxy_id)
-    await svc.manager.set_profile_max_active({proxy_id: None})
+    await svc.manager.dispatcher.set_profile_max_active({proxy_id: None})
     await svc.manager.lookup_turns.set({proxy_id: None}, {proxy_id: None})
     await svc.manager.quotas.clear(proxy_id)
     svc.manager.forget_cache(profile)
@@ -1431,11 +1431,11 @@ async def update_settings(body: SettingsIn, svc: Svc) -> dict[str, Any]:
         await manager.set_speed_limit(speed(body.speed_limit))
         restarting = manager.taking_new_limit()
     if body.max_active is not None:
-        await manager.set_max_active(body.max_active)
+        await manager.dispatcher.set_max_active(body.max_active)
     if body.profile_max_active:
         for proxy_id in body.profile_max_active:
             await resolve_proxy_id(svc, proxy_id)  # an unknown profile: 422
-        await manager.set_profile_max_active(body.profile_max_active)
+        await manager.dispatcher.set_profile_max_active(body.profile_max_active)
     lookups, videos = body.profile_lookups or {}, body.profile_lookup_videos or {}
     if lookups or videos:
         for proxy_id in {*lookups, *videos}:
@@ -1448,8 +1448,8 @@ async def update_settings(body: SettingsIn, svc: Svc) -> dict[str, Any]:
     return {
         "default_proxy": await default_proxy_id(svc),
         "speed_limit": manager.speed_limit,
-        "max_active": manager.max_active,
-        "profile_max_active": manager.profile_max_active,
+        "max_active": manager.dispatcher.max_active,
+        "profile_max_active": manager.dispatcher.profile_max_active,
         "profile_lookups": manager.lookup_turns.lookups,  # (where set)
         "profile_lookup_videos": manager.lookup_turns.videos,
         "auto": svc.registry.preference.public(),

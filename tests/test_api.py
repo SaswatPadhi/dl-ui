@@ -4077,7 +4077,7 @@ def test_downloads_at_once(client):
     wait_until(lambda: len(running(client)) == 2)
     assert client.app.state.services.manager.queue_state()["max_active"] == 2
     client.put("/api/settings", json={"profile_max_active": {"a": None}})  # as many as overall
-    assert client.app.state.services.manager.profile_max_active == {}
+    assert client.app.state.services.manager.dispatcher.profile_max_active == {}
 
 
 def test_each_profile_has_its_own_lookups(client, monkeypatch):

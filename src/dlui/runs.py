@@ -248,7 +248,7 @@ class Run:
             del manager.active[job.id]
             self.settled.set()
         manager.publish_queue()
-        manager.wake()  # a slot is free, and a retry may be due sooner
+        manager.dispatcher.wake()  # a slot is free, and a retry may be due sooner
 
     async def _get(self) -> tuple[Outcome, int | None]:
         """The job's files, got (or there from before): how that ended, and its tool's exit code

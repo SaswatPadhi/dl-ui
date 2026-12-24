@@ -4494,7 +4494,9 @@ async def _manager(tmp_path: Path) -> Any:
     db = Database(tmp_path / "config" / "dlui.db")
     await db.connect()
     try:
-        settings = Settings(download_dir=tmp_path / "downloads", config_dir=tmp_path / "config")
+        settings = Settings(
+            download_dir=tmp_path / "downloads", config_dir=tmp_path / "config", min_free_gb=0
+        )
         yield queue.JobManager(settings, Store(db), default_registry(), EventBus())
     finally:
         await db.close()
@@ -4506,13 +4508,13 @@ async def test_a_job_whose_run_isnt_over_isnt_claimed_again(tmp_path):
     after it was claimed)."""
     async with _manager(tmp_path) as mgr:
         await mgr.store.add_job(Job("j1", "https://example.com/a.bin", "curl", "curl"))
-        job = await mgr._claim()
+        job = await mgr.dispatcher._claim()
         assert job and job.id == "j1"
         mgr.active["j1"] = Run(mgr, job)
         await mgr.store.save_job(replace(job, status=queue.QUEUED))
-        assert await mgr._claim() is None
+        assert await mgr.dispatcher._claim() is None
         del mgr.active["j1"]  # (its run's over)
-        assert (again := await mgr._claim()) and again.id == "j1"
+        assert (again := await mgr.dispatcher._claim()) and again.id == "j1"
 
 
 async def test_a_job_that_comes_as_the_queue_goes_to_wait(tmp_path, monkeypatch):
@@ -4525,12 +4527,29 @@ async def test_a_job_that_comes_as_the_queue_goes_to_wait(tmp_path, monkeypatch)
             found = await claim(*args)
             if not found:  # (none: one comes, and wakes the queue, before it's told so)
                 await mgr.store.add_job(Job("j1", "https://example.com/a.bin", "curl", "curl"))
-                mgr.wake()
+                mgr.dispatcher.wake()
             return found
 
         monkeypatch.setattr(mgr.store, "claim_next", claiming)
-        job = await asyncio.wait_for(mgr._next_job(), 5)
+        job = await asyncio.wait_for(mgr.dispatcher._next_job(), 5)
         assert job and job.id == "j1"
+
+
+async def test_a_job_claimed_as_dl_ui_stops_waits_on(tmp_path, monkeypatch):
+    """A job claimed just as dl-ui stops isn't started then: it's in line still, for when dl-ui is
+    back."""
+    async with _manager(tmp_path) as mgr:
+        await mgr.store.add_job(Job("j1", "https://example.com/a.bin", "curl", "curl"))
+        claim = mgr.store.claim_next
+
+        async def claiming(*args: Any) -> Job | None:
+            found = await claim(*args)
+            mgr.stopping = True
+            return found
+
+        monkeypatch.setattr(mgr.store, "claim_next", claiming)
+        await asyncio.wait_for(mgr.dispatcher._dispatch(), 5)
+        assert not mgr.active and (await mgr.store.get_job("j1")).status == "queued"
 
 
 async def test_whats_asked_of_a_job_whose_run_ends_as_its_turn_comes(tmp_path):
@@ -4591,7 +4610,7 @@ async def test_a_link_taken_over_as_its_job_changes(tmp_path, monkeypatch, meanw
         check, runs = mgr.check_unfinished, []
 
         async def dispatched() -> None:  # (as the dispatcher does: claimed, then started)
-            if job := await mgr._claim():
+            if job := await mgr.dispatcher._claim():
                 mgr.active[job.id] = Run(mgr, job)
                 runs.append(job)
 
@@ -4680,17 +4699,19 @@ async def test_whats_asked_of_a_job_as_its_claimed(tmp_path, monkeypatch, claime
         async def idle(run: Run) -> None:  # (its run, as long as the test is)
             await asyncio.Event().wait()
 
-        claims: list[asyncio.Task] = []
+        looked, due = asyncio.Event(), mgr.store.next_retry
 
-        async def dispatched() -> None:  # (as the dispatcher does: claimed, then started)
-            if job := await mgr._claim():
-                mgr._start(job)
+        async def looking(*args: Any) -> str | None:  # (none to start: the dispatcher waits)
+            looked.set()
+            return await due(*args)
+
+        dispatching: list[asyncio.Task] = []
 
         def claiming(then: Any) -> Any:  # (as it's read, to be changed: claimed then)
             async def meanwhile(*args: Any) -> Any:
                 read = await then(*args)
-                if not claims:
-                    claims.append(asyncio.create_task(dispatched()))
+                if not dispatching:
+                    dispatching.append(asyncio.create_task(mgr.dispatcher._dispatch()))
                     await asyncio.sleep(0)  # (its claim under way)
                 return read
 
@@ -4698,9 +4719,10 @@ async def test_whats_asked_of_a_job_as_its_claimed(tmp_path, monkeypatch, claime
 
         monkeypatch.setattr(Run, "run", idle)
         monkeypatch.setattr(mgr.titles, "start", lambda job: None)  # (not looked up here)
+        monkeypatch.setattr(mgr.store, "next_retry", looking)
         if claimed == "just before":
-            claims.append(asyncio.create_task(dispatched()))
-            await asyncio.sleep(0)  # (under way)
+            dispatching.append(asyncio.create_task(mgr.dispatcher._dispatch()))
+            await asyncio.sleep(0)  # (its claim under way)
         else:
             monkeypatch.setattr(mgr.store, "get_job", claiming(mgr.store.get_job))
         try:
@@ -4708,7 +4730,9 @@ async def test_whats_asked_of_a_job_as_its_claimed(tmp_path, monkeypatch, claime
             refused = False
         except queue.JobError:
             refused = True
-        await claims[0]
+        looked.clear()
+        mgr.dispatcher.wake()
+        await asyncio.wait_for(looked.wait(), 5)  # (it has looked since)
         run, saved = mgr.active.get("j1"), await mgr.store.get_job("j1")
         try:
             if run or ends == "running":
@@ -4720,9 +4744,10 @@ async def test_whats_asked_of_a_job_as_its_claimed(tmp_path, monkeypatch, claime
             else:
                 assert not refused and (not run or on_run is None or on_run(run))
         finally:
-            for task in mgr._running:
+            tasks = [*dispatching, *mgr.dispatcher._running]
+            for task in tasks:
                 task.cancel()
-            await asyncio.gather(*mgr._running, return_exceptions=True)
+            await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def test_a_stopped_stages_end_leaves_the_next_ones_be(tmp_path, monkeypatch):

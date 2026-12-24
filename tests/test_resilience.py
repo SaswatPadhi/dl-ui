@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from dlui import queue, runs, storage
+from dlui import dispatcher, runs, storage
 from dlui.app import create_app
 from dlui.config import ConfigError
 from dlui.downloaders import Item, RunContext
@@ -311,7 +311,7 @@ def paused(client: TestClient) -> dict:
 
 
 def test_storage_trouble_pauses_and_resumes_the_queue(settings, registry, monkeypatch):
-    monkeypatch.setattr(queue, "STORAGE_CHECK_INTERVAL", 0.2)
+    monkeypatch.setattr(dispatcher, "STORAGE_CHECK_INTERVAL", 0.2)
     monkeypatch.setattr(storage, "MIN_CONFIG_FREE", 2**62)  # no disk has that much
     reason = f"Less than 50 MB free in {settings.config_dir} (the database and logs)."
     with TestClient(create_app(settings, registry)) as client:
@@ -332,8 +332,8 @@ def test_storage_trouble_pauses_and_resumes_the_queue(settings, registry, monkey
 def test_storage_trouble_holds_downloads_under_way(settings, registry, monkeypatch):
     """Running out of room mid-download, the queue pauses with what they have, as it does held
     by hand (not a failed try), and they carry on once there's room again."""
-    monkeypatch.setattr(queue, "STORAGE_CHECK_INTERVAL", 0.2)
-    monkeypatch.setattr(queue, "SPACE_INTERVAL", 0.1)
+    monkeypatch.setattr(dispatcher, "STORAGE_CHECK_INTERVAL", 0.2)
+    monkeypatch.setattr(dispatcher, "SPACE_INTERVAL", 0.1)
     with TestClient(create_app(settings, registry)) as client:
         job = add(client, "dummy", options={"steps": "100", "delay": "0.05"})
         wait_job(client, job["id"], until=("running",))
@@ -360,7 +360,7 @@ def test_an_unmounted_downloads_volume_is_never_made(settings, registry, monkeyp
     """The container's /downloads isn't made when it's missing (a volume not mounted): the
     queue waits for it, saying so, rather than download into the container."""
     monkeypatch.setattr("dlui.config.MOUNTED_DOWNLOADS", settings.download_dir)
-    monkeypatch.setattr(queue, "STORAGE_CHECK_INTERVAL", 0.2)
+    monkeypatch.setattr(dispatcher, "STORAGE_CHECK_INTERVAL", 0.2)
     with TestClient(create_app(settings, registry)) as c:
         job = add(c, "dummy")
         assert paused(c)["reason"].endswith("doesn't exist. Is its volume mounted?")

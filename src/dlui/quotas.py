@@ -103,7 +103,7 @@ class Quotas:
         ]
         await self.store.release(waited)
         await self._republish(profile_id)
-        self.manager.wake()
+        self.manager.dispatcher.wake()
 
     async def _republish(self, profile_id: str) -> None:
         """The queue's state, and the cards of a profile's MEGA jobs, shown as its quota changed."""

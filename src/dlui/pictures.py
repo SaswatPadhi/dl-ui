@@ -206,7 +206,10 @@ class Pictures:
         # downloads (held by hand, or for disk space).
         whole = tool.destination(ctx, item)
         if not (
-            item.selected and whole and not self.manager.paused and _inside(whole, ctx.download_dir)
+            item.selected
+            and whole
+            and not self.manager.dispatcher.paused
+            and _inside(whole, ctx.download_dir)
         ):
             return None
         rate = self.manager.limit_of(job)

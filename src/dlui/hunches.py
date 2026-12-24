@@ -143,4 +143,4 @@ class Hunches:
             self.manager.titles.start(job)
         if job.status in (QUEUED, PAUSED) or self.manager.listings.awaited(job.id):
             self.manager.listings.start(job)
-        self.manager.wake()
+        self.manager.dispatcher.wake()
