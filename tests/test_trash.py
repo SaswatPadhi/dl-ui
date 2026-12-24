@@ -605,18 +605,24 @@ def test_a_jobs_folder_goes_to_the_trash_and_back(client, settings, in_folders):
     assert sorted(os.listdir(in_folders / "A")) == ["a.bin", "b.bin", "c.bin.part"]
 
 
+def in_folders_downloaded(client: TestClient, folder: Path, files: str) -> tuple[dict, dict]:
+    """A completed job's files, in folders ("A/a,A/sub/b"), each there (as ``downloaded``)."""
+    job = add_paused(client, files=files)
+    wait_listed(client, job["id"])
+    for key in files.split(","):
+        (folder / f"{key}.bin").parent.mkdir(parents=True, exist_ok=True)
+        (folder / f"{key}.bin").write_text(f"{key}.bin")
+    client.post(f"/api/jobs/{job['id']}/resume")
+    assert wait_job(client, job["id"])["status"] == "completed"
+    items = client.get(f"/api/jobs/{job['id']}/items").json()
+    return job, {item["key"]: item["idx"] for item in items}
+
+
 def test_a_jobs_folder_in_the_trash_chosen_again_goes_from_it(client, settings, in_folders):
     """A job's folder in the trash, its files chosen again: each put back, its folders' sizes
     as they are then; all of them, nothing's left of it (not an empty folder)."""
-    job = add_paused(client, files="A/a,A/sub/b,A/sub/c")
+    job, idx = in_folders_downloaded(client, in_folders, "A/a,A/sub/b,A/sub/c")
     jobs = f"/api/jobs/{job['id']}"
-    wait_listed(client, job["id"])
-    for name in ("A/a.bin", "A/sub/b.bin", "A/sub/c.bin"):
-        (in_folders / name).parent.mkdir(parents=True, exist_ok=True)
-        (in_folders / name).write_text(name)
-    client.post(f"{jobs}/resume")
-    assert wait_job(client, job["id"])["status"] == "completed"
-    idx = {i["key"]: i["idx"] for i in client.get(f"{jobs}/items").json()}
     entry = client.delete(f"{jobs}/folders/A").json()["entries"][0]
     files = f"/api/trash/{entry['id']}/files"
 
@@ -631,6 +637,21 @@ def test_a_jobs_folder_in_the_trash_chosen_again_goes_from_it(client, settings, 
     assert entry["id"] not in [e["id"] for e in client.get("/api/trash").json()["entries"]]
     assert not (settings.download_dir / ".trash" / entry["id"]).exists()
     assert sorted(p.name for p in (in_folders / "A").rglob("*.bin")) == ["a.bin", "b.bin", "c.bin"]
+
+
+def test_a_jobs_files_in_parts_named_otherwise_come_back_or_go(client, settings, in_folders):
+    """Parts of a job's folder in the trash named otherwise ("sub//b.bin", "sub/c.bin/"): its
+    files in them put back (downloaded again), or purged (deleted), as named the usual way."""
+    job, _ = in_folders_downloaded(client, in_folders, "A/a,A/sub/b,A/sub/c")
+    entry = client.delete(f"/api/jobs/{job['id']}/folders/A").json()["entries"][0]
+    parts = f"/api/trash/{entry['id']}/parts"
+    assert client.post(f"{parts}/restore", json={"paths": ["sub//b.bin"]}).json()["failed"] == []
+    assert client.post(f"{parts}/purge", json={"paths": ["sub/c.bin/"]}).json()["purged"] == 1
+    assert [states(client, job["id"])[key] for key in ("A/sub/b", "A/sub/c")] == [
+        (True, True, False),
+        (False, False, False),
+    ]
+    assert deleted(client, job["id"]) == {"A/sub/c"}
 
 
 def test_a_jobs_files_in_a_folder_in_the_trash_come_back_in_parts(client, settings, in_folders):

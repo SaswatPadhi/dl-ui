@@ -88,6 +88,15 @@ def _folder_of(folder: str, files: dict[str, str]) -> str | None:
     return at if at == folder or at.endswith(f"/{folder}") else None
 
 
+def _cleaned(inner: str) -> str:
+    """``inner`` (a part of an entry) as held_in names it ("sub/a.jpg": not "sub//a.jpg", nor
+    "sub/"); as it is if it's not one (refused as it's used: _parts)."""
+    try:
+        return "/".join(_parts(inner))
+    except ValueError:
+        return inner
+
+
 def _parts(rel: str) -> tuple[str, ...]:
     """The names on the way to ``rel`` (as the page names a file or folder of the downloads);
     ValueError for the downloads' top, or what's hidden in them (a name that starts with ".",
@@ -877,7 +886,7 @@ class Trash:
             if not (entry := await self.store.get_trash(trash_id)) or not entry["folder"]:
                 raise UserError("No such folder in the trash", 404)
             back: list[str] = []
-            for inner in dict.fromkeys(paths):
+            for inner in dict.fromkeys(map(_cleaned, paths)):
                 try:
                     went = await asyncio.to_thread(
                         _put_part_back, self.base, trash_id, entry["path"], inner
@@ -923,7 +932,7 @@ class Trash:
             if not (entry := await self.store.get_trash(trash_id)) or not entry["folder"]:
                 raise UserError("No such folder in the trash", 404)
             name, gone = PurePosixPath(entry["path"]).name, []
-            for inner in dict.fromkeys(paths):
+            for inner in dict.fromkeys(map(_cleaned, paths)):
                 try:
                     await asyncio.to_thread(_destroy_part, self.base, trash_id, name, inner)
                 except (ValueError, FileNotFoundError):
