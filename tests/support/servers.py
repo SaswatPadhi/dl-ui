@@ -347,8 +347,9 @@ def bomb() -> bytes:
 
 
 @functools.cache
-def video(seconds: int) -> bytes:
-    """A real video of ``seconds``: a test pattern in H.264, 320x240, its index first."""
+def video(seconds: int, index_last: bool = False) -> bytes:
+    """A real video of ``seconds``: a test pattern in H.264, 320x240, its index first (or last,
+    as cameras write it)."""
     with tempfile.TemporaryDirectory() as tmp:
         out = os.path.join(tmp, "video.mp4")
         argv = ["ffmpeg", "-v", "error", "-f", "lavfi"]
@@ -361,7 +362,7 @@ def video(seconds: int) -> bytes:
             "-pix_fmt",
             "yuv420p",
             "-movflags",
-            "+faststart",
+            "-faststart" if index_last else "+faststart",  # (said: some builds put it first)
         ]
         subprocess.run([*argv, out], check=True)
         with open(out, "rb") as file:
