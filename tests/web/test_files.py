@@ -1,5 +1,6 @@
 """The download folder's window, in a browser: what an empty folder shows, and one on its way; a
-folder listed again as it was; the trash's folders; what Delete takes; a job's Undo elsewhere."""
+folder listed again as it was; the trash's folders; what Delete takes; a job's Undo elsewhere;
+answers that come once another window is shown."""
 
 from __future__ import annotations
 
@@ -223,5 +224,63 @@ def test_a_jobs_undo_in_the_download_folders_window(browser):
             page.wait_for_timeout(50)
         page.wait_for_timeout(500)  # (as the job's files would be drawn)
         assert set(page.evaluate("() => [...window.seen]")) <= {"x", "a.txt"}
+        page.context.close()
+        assert not page.errors
+
+
+def test_a_late_answer_leaves_what_is_shown_by_then_alone(browser):
+    """What a window asked for, answered once another is shown: a purge leaves a job's choice as it
+    is; a job's Save holds up no other job's, and closes nothing else; a file downloaded now (⚡)
+    chooses none in the download folder."""
+    jobs = [finished_job(0), finished_job(1)]
+    for job in jobs:
+        job.status, job.requested_tool, job.tool = "paused", "gallerydl", "gallerydl"
+        job.listing = {"state": "ready", "looked_up": True}
+    listed = {job.id: [Item(str(n), f"{n}.jpg") for n in range(3)] for job in jobs}
+    with serve(jobs=jobs, items=listed) as site:
+        for n in range(4):
+            (site.downloads / f"{n}.txt").write_text("x")
+        page = open_page(browser, site.url, DESKTOP)
+        page.evaluate("""() => { const modal = document.querySelector('#files-modal');
+          modal.addEventListener('shown.bs.modal', () => { window.faded_in = true; });
+          modal.addEventListener('hide.bs.modal', () => { window.faded_in = false; }); }""")
+        late = []  # requests, not answered yet
+
+        def ask(path, *clicks):
+            page.route(f"**/api/{path}", lambda route: late.append(route), times=1)
+            with page.expect_request(f"**/api/{path}"):
+                for click in clicks:
+                    page.click(click)
+
+        def show(button):
+            if page.is_visible("#files-modal"):
+                page.click("#files-modal .btn-close")
+            page.click(button)  # (faded in: till then, Bootstrap's don't close)
+            until(page, f"() => window.faded_in && ({NAMES})().length === 3")
+
+        def answer():
+            while late:
+                late.pop().fulfill(json={"failed": []})
+            page.wait_for_timeout(200)
+
+        page.evaluate("async () => (await fetch('api/files/3.txt', {method: 'DELETE'})).status")
+        show("#open-downloads")
+        page.click("#files-trash")
+        page.check("#files-list [data-idx] input")
+        ask("trash/purge", "#files-purge", "dialog.ask .btn-danger")
+        show(".job[data-id=done00]")
+        answer()
+        page.uncheck("#files-list [data-idx='0'] input")
+        assert page.inner_text("#files-save") == "Save 2 files"
+        ask("jobs/done00/items/1/now", "#files-list [data-idx='1'] [data-now]")
+        ask("jobs/done00/items", "#files-save")
+        show(".job[data-id=done01]")
+        page.uncheck("#files-list [data-idx='0'] input")
+        with page.expect_request("**/api/jobs/done01/items"):
+            page.click("#files-save")
+        page.wait_for_selector("#files-modal", state="hidden")  # (by its own answer)
+        show("#open-downloads")
+        answer()
+        assert page.is_visible("#files-modal.show") and page.is_disabled("#files-delete")
         page.context.close()
         assert not page.errors

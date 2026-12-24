@@ -110,7 +110,7 @@ function loadPrefs() {
 // after, until an order is chosen), so that nothing drawn moves as they come.
 let asListed = false;
 let dirty = false; // files chosen or not by hand, since it opened or was saved
-let saving = false;
+let saving = null; // the job whose choice is being saved
 const binning = new Set(); // keys of currently-downloading items just trashed, waiting for SSE
 const knownItems = new Map(); // idx -> item in downloads/trash, preserved across search queries
 const RELOAD = 4000; // ms: the files fetched again at most so often as the job finds sizes, say
@@ -174,6 +174,9 @@ const noPreview = (it) => !it.preview || clipless.has(`${jobId ?? mode} ${it.pre
 function setMode(next) {
   mode = next;
   going = null;
+  asListed = false; // (these were the last window's alone)
+  dirty = false;
+  lastPicked = null;
   modalEl.dataset.window = mode;
   loadPrefs();
   stopPolling();
@@ -205,7 +208,6 @@ export async function openFiles(id) {
   for (const el of [$("#files-filter"), $("#files-shown"), ...modalEl.querySelectorAll("[data-select]")]) el.disabled = one;
   showEyes();
   items = [];
-  asListed = false;
   open = true;
   render(); // no files of the last job meanwhile
   more(target.listing);
@@ -214,7 +216,6 @@ export async function openFiles(id) {
   modalEl.classList.toggle("listing", target.listing?.state !== "ready");
   heading(target);
   $("#files-filter").value = "";
-  dirty = false;
   modal.show();
   let { listing } = target;
   try { // listed (or its sizes found) first; not again for one that couldn't be (Refresh files: in its card's options)
@@ -224,7 +225,7 @@ export async function openFiles(id) {
   } catch (e) {
     toast(e.message);
   }
-  load(listing, true);
+  if (id === jobId) load(listing, true); // (else something else is shown by now)
 }
 
 /** The files again, soon: at most every RELOAD ms. */
@@ -1724,24 +1725,24 @@ function setOrder(value) {
 }
 
 async function save() {
-  if (saving) return; // (asking first, or saving)
   const id = jobId;
+  if (saving === id) return; // (asking first, or saving)
   const finished = FINISHED.has(job()?.status);
   const selected = [...chosen].filter((idx) => !items[idx].done);
-  saving = true;
+  saving = id;
   try {
     if (!finished && !items.some((it) => chosen.has(it.idx)) && !await ask(
       "No files are chosen: the job will finish without downloading any. Save anyway?", { ok: "Save" })) return;
     // (those found after these: chosen if all these are, as the job takes them)
     const saved = await api(`/jobs/${id}/items`, { method: "PUT", body: { selected, seen: items.length } });
-    dirty = false; // (saved, whatever comes next)
+    if (id === jobId) dirty = false; // (saved, whatever comes next)
     // A finished job re-opens (paused) for the files it lacks: they're downloaded now, as the button said
     if (finished && selected.length && saved?.status === "paused") await api(`/jobs/${id}/resume`, { method: "POST" });
-    modal.hide();
+    if (id === jobId) modal.hide(); // (else closed meanwhile: something else may be open)
   } catch (e) {
     toast(e.message);
   } finally {
-    saving = false;
+    if (saving === id) saving = null;
   }
 }
 
@@ -1755,8 +1756,10 @@ const nowable = (j) => j?.status === "running" || j?.status === "paused" || j?.s
 /** A running job gets this file next, then carries on with the others; a paused one, this file
  * alone (with any others asked for so), then it's paused again; a completed one runs again for it. */
 async function downloadNow(idx) {
+  const id = jobId;
   try {
-    await api(`/jobs/${jobId}/items/${idx}/now`, { method: "POST" });
+    await api(`/jobs/${id}/items/${idx}/now`, { method: "POST" });
+    if (id !== jobId) return; // (something else is shown by now)
     chosen.add(idx);
     update();
   } catch (e) {
@@ -2072,12 +2075,6 @@ async function toTrash(chosenOnes) {
     }
     for (const failed of answer.failed) toast(`${failed.path.split("/").pop()}: ${failed.error}`);
     const { moved } = answer;
-    const went = moved.map((entry) => entry.path);
-    for (const it of chosenOnes) { // (those in a folder that went, with it)
-      if (!went.some((path) => it.rel === path || it.rel.startsWith(`${path}/`))) continue;
-      chosen.delete(it.idx);
-      knownItems.delete(it.idx);
-    }
     if (moved.length) {
       const folders = moved.filter((entry) => entry.folder).length;
       const what = moved.length === 1 ? moved[0].name
@@ -2090,6 +2087,13 @@ async function toTrash(chosenOnes) {
         }
         if (mode === "downloads") listFolder();
       } });
+    }
+    if (mode !== "downloads") return; // (something else is shown by now)
+    const went = moved.map((entry) => entry.path);
+    for (const it of chosenOnes) { // (those in a folder that went, with it)
+      if (!went.some((path) => it.rel === path || it.rel.startsWith(`${path}/`))) continue;
+      chosen.delete(it.idx);
+      knownItems.delete(it.idx);
     }
     await listFolder();
   } finally {
@@ -2110,6 +2114,7 @@ async function restore() {
     return;
   }
   for (const failed of answer.failed) toast(`${nameOf(picked, failed)}: ${failed.error}`);
+  if (mode !== "trash") return; // (something else is shown by now)
   chosen.clear();
   listBin();
 }
@@ -2141,6 +2146,7 @@ async function purge(explicit = null) {
   } catch (e) {
     toast(e.message);
   }
+  if (mode !== "trash") return; // (something else is shown by now)
   chosen.clear();
   listBin();
 }
@@ -2302,7 +2308,7 @@ $("#files-copy").addEventListener("click", () => copyLink(job()?.url, modalEl));
 // Closed (✕, Esc, a tap beside it, back) with changes not saved: it asks first.
 let closing = false; // asking
 modalEl.addEventListener("hide.bs.modal", (ev) => {
-  if (!dirty || saving || $("#app-view").classList.contains("d-none")) return; // (signed out: no)
+  if (!dirty || saving === jobId || $("#app-view").classList.contains("d-none")) return; // (signed out: no)
   ev.preventDefault();
   if (closing) return;
   closing = true;
