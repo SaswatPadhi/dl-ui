@@ -4515,6 +4515,69 @@ async def test_a_job_whose_run_isnt_over_isnt_claimed_again(tmp_path):
         assert (again := await mgr._claim()) and again.id == "j1"
 
 
+async def test_a_job_that_comes_as_the_queue_goes_to_wait(tmp_path, monkeypatch):
+    """A job added just as the queue finds none to start: it's started all the same, not only
+    once something else wakes the queue."""
+    async with _manager(tmp_path) as mgr:
+        claim = mgr.store.claim_next
+
+        async def claiming(*args: Any) -> Job | None:
+            found = await claim(*args)
+            if not found:  # (none: one comes, and wakes the queue, before it's told so)
+                await mgr.store.add_job(Job("j1", "https://example.com/a.bin", "curl", "curl"))
+                mgr.wake()
+            return found
+
+        monkeypatch.setattr(mgr.store, "claim_next", claiming)
+        job = await asyncio.wait_for(mgr._next_job(), 5)
+        assert job and job.id == "j1"
+
+
+async def test_whats_asked_of_a_job_whose_run_ends_as_its_turn_comes(tmp_path):
+    """What's asked of a running job waits its turn (another's being claimed): the run's end,
+    begun meanwhile, is waited for too, and it's done to the job as that left it, not to the run,
+    where it would be lost."""
+    async with _manager(tmp_path) as mgr:
+        done = Job("j1", "https://example.com/a.bin", "curl", "curl", status="running")
+        await mgr.store.add_job(done)
+        run = mgr.active["j1"] = Run(mgr, done)
+        async with mgr.claiming:  # (another job's being claimed)
+            pausing = asyncio.create_task(mgr.pause_job("j1", quiet=True))
+            await asyncio.sleep(0.05)
+            run.finishing = True
+        await asyncio.sleep(0.05)
+        assert not run.paused and not pausing.done()
+        done.status = "completed"
+        await mgr.store.save_job(done)
+        del mgr.active["j1"]
+        run.settled.set()
+        assert (await pausing).status == "paused"  # (re-opened, as a finished one is)
+
+
+async def test_a_listing_changed_as_a_run_reads_it_stays_so(tmp_path, monkeypatch):
+    """A run takes its job's listing as it's saved now, listed as it was claimed: changed again as
+    that's read (its sizes all found, say), the change stays."""
+    async with _manager(tmp_path) as mgr:
+        listing = {"state": "ready", "total": 1, "selected": 1}
+        url = "https://example.com/g"
+        await mgr.store.add_job(Job("j1", url, "gallerydl", "gallerydl", listing=listing))
+        await mgr.store.save_items("j1", [Item("a", "a.jpg")])
+        job = await mgr.store.get_job("j1")
+        run = mgr.active["j1"] = Run(mgr, job)
+        run.tool = mgr.registry.get("gallerydl")
+        read = mgr.store.get_job
+
+        async def changing(job_id: str) -> Job | None:
+            found = await read(job_id)
+            if "looked_up" not in job.listing:
+                await mgr.listings._patch(job_id, {"looked_up": True})
+            return found
+
+        monkeypatch.setattr(mgr.store, "get_job", changing)
+        assert await run._listed_first() is None
+        assert job.listing == {**listing, "looked_up": True}
+
+
 @pytest.mark.parametrize("meanwhile", ["claimed", "paused", "taken over"])
 async def test_a_link_taken_over_as_its_job_changes(tmp_path, monkeypatch, meanwhile):
     """Another tool takes a waiting job's link over (``Hunches.fall_back``) as the job changes
