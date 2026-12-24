@@ -4547,3 +4547,45 @@ async def test_a_link_taken_over_as_its_job_changes(tmp_path, monkeypatch, meanw
         if meanwhile == "claimed":
             await runs[0]
             assert runs[1].tool == "opendir"  # (its run's)
+
+
+@pytest.mark.parametrize("asked", ["pause", "cancel", "remove"])
+@pytest.mark.parametrize("claimed", ["as it's done", "just before"])
+async def test_a_job_paused_cancelled_or_removed_as_its_claimed(
+    tmp_path, monkeypatch, claimed, asked
+):
+    """A waiting job paused, cancelled or removed as it's claimed: so it is before its claim
+    (which then finds nothing to start), or after it (its run stops; a running job isn't
+    removed); never in between, its run going on regardless."""
+    async with _manager(tmp_path) as mgr:
+        await mgr.store.add_job(Job("j1", "https://example.com/a.bin", "curl", "curl"))
+        claims: list[asyncio.Task] = []
+
+        async def dispatched() -> None:  # (as the dispatcher does: claimed, then started)
+            if run := await mgr._claim():
+                mgr.active[run.id] = queue._Active(run, JobState())
+
+        owner, name = (mgr.store, "get_job") if claimed == "as it's done" else (mgr, "_settled")
+        then = getattr(owner, name)
+
+        async def claim_meanwhile(job_id: str) -> Any:  # (as it's read to be changed, or before)
+            if not claims:
+                claims.append(asyncio.create_task(dispatched()))
+                await asyncio.sleep(0)  # (its claim under way)
+            return await then(job_id)
+
+        monkeypatch.setattr(owner, name, claim_meanwhile)
+        action = {"pause": mgr.pause_job, "cancel": mgr.cancel, "remove": mgr.remove}[asked]
+        if (claimed, asked) == ("just before", "remove"):
+            with pytest.raises(queue.JobError, match="Cancel the job"):
+                await action("j1")
+        else:
+            await action("j1")
+        await claims[0]
+        run, saved = mgr.active.get("j1"), await mgr.store.get_job("j1")
+        if claimed == "as it's done":
+            assert not run
+            assert (saved and saved.status) == {"pause": "paused", "cancel": "cancelled"}.get(asked)
+        else:
+            assert run and saved and run.cancel.is_set() == (asked != "remove")
+            assert (run.paused, run.user_cancelled) == (asked == "pause", asked == "cancel")

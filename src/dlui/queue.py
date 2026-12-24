@@ -1475,21 +1475,25 @@ class JobManager:
         """Hold a job until it is resumed, listing its files (``quiet``, from the running tasks:
         not, so that nothing more goes through its profile): a running job stops (keeping
         partial files), and a finished one re-opens, to download more of its files."""
-        if (active := self.active.get(job_id)) and not active.finishing:
-            active.paused, active.quiet = True, quiet
-            active.cancel.set()  # _run() marks the job paused once the tool has stopped
-            return active.job
-        await self._settled(job_id)
-        job = await self.get_job(job_id)
-        if job.status in FINISHED:
-            await self._check_unfinished(job)
-        job.status, job.progress, job.retry_at, job.finished_at = PAUSED, None, None, None
-        job.stats.pop(GRAB, None)  # (files asked for now, not yet: no longer)
-        job.stats.pop(FIRST, None)
-        if not quiet:
-            self._list(job)
-        await self._save(job)
-        return job
+        while True:
+            if (active := self.active.get(job_id)) and not active.finishing:
+                active.paused, active.quiet = True, quiet
+                active.cancel.set()  # _run() marks the job paused once the tool has stopped
+                return active.job
+            await self._settled(job_id)
+            async with self._claiming:  # (not claimed meanwhile: _claim)
+                if job_id in self.active:  # (claimed just before: its run stops, as above)
+                    continue
+                job = await self.get_job(job_id)
+                if job.status in FINISHED:
+                    await self._check_unfinished(job)
+                job.status, job.progress, job.retry_at, job.finished_at = PAUSED, None, None, None
+                job.stats.pop(GRAB, None)  # (files asked for now, not yet: no longer)
+                job.stats.pop(FIRST, None)
+                if not quiet:
+                    self._list(job)
+                await self._save(job)
+                return job
 
     async def resume_job(self, job_id: str) -> Job:
         """Resume a paused job: all of its chosen files. One getting files asked for now
@@ -2455,20 +2459,24 @@ class JobManager:
         active.cancel.set()
 
     async def cancel(self, job_id: str) -> Job:
-        if (active := self.active.get(job_id)) and not active.finishing:
-            active.user_cancelled = True
-            active.cancel.set()
-            return active.job
-        await self._settled(job_id)
-        job = await self.get_job(job_id)
-        if job.status not in (QUEUED, PAUSED):
-            raise JobError("Only queued, paused or running jobs can be cancelled")
-        self._stop_listing(job_id, clips=False)  # (its pictures and clips under way: kept)
-        job.status, job.retry_at, job.finished_at = CANCELLED, None, now()
-        job.stats.pop(GRAB, None)
-        job.stats.pop(FIRST, None)
-        await self._save(job)
-        return job
+        while True:
+            if (active := self.active.get(job_id)) and not active.finishing:
+                active.user_cancelled = True
+                active.cancel.set()
+                return active.job
+            await self._settled(job_id)
+            async with self._claiming:  # (not claimed meanwhile: _claim)
+                if job_id in self.active:  # (claimed just before: its run stops, as above)
+                    continue
+                job = await self.get_job(job_id)
+                if job.status not in (QUEUED, PAUSED):
+                    raise JobError("Only queued, paused or running jobs can be cancelled")
+                self._stop_listing(job_id, clips=False)  # (its pictures and clips under way: kept)
+                job.status, job.retry_at, job.finished_at = CANCELLED, None, now()
+                job.stats.pop(GRAB, None)
+                job.stats.pop(FIRST, None)
+                await self._save(job)
+                return job
 
     async def retry(
         self,
@@ -2567,13 +2575,14 @@ class JobManager:
 
     async def remove(self, job_id: str) -> None:
         await self._settled(job_id)
-        if job_id in self.active:
-            raise JobError("Cancel the job before removing it")
-        job = await self.get_job(job_id)
-        self._stop_listing(job_id)
-        undone = await self._undone(job_id)
-        if not await self.store.delete_job(job_id):
-            raise JobError("No such job", 404)
+        async with self._claiming:  # (not claimed as it goes: _claim)
+            if job_id in self.active:
+                raise JobError("Cancel the job before removing it")
+            job = await self.get_job(job_id)
+            self._stop_listing(job_id)
+            undone = await self._undone(job_id)
+            if not await self.store.delete_job(job_id):
+                raise JobError("No such job", 404)
         await self._tidy([(job, undone)])
         await self._forget(job_id)
 
