@@ -732,7 +732,7 @@ async def get_tasks(svc: Svc) -> list[dict[str, Any]]:
     goes through, by job, then by kind (``download``, under way or in line; ``files``,
     ``sizes``, ``pictures``, ``clips``, ``title``), each task (when it began; null while it
     waits its turn), and how many more wait to start."""
-    return await svc.manager.running_tasks()
+    return await svc.manager.tasks.shown()
 
 
 @router.post("/tasks/stop")
@@ -741,12 +741,12 @@ async def stop_tasks(body: TasksStop, svc: Svc) -> list[dict[str, Any]]:
     through a ``profile``; or a ``job``'s, all of it, all of a ``kind``, or one ``task``. It's
     done again when it's needed (a job's files, when its file picker asks for them, say)."""
     if body.job:
-        await svc.manager.stop_tasks(body.job, body.kind, body.task)
+        await svc.manager.tasks.stop_job(body.job, body.kind, body.task)
     elif body.profile:
-        await svc.manager.stop_profile(body.profile)
+        await svc.manager.tasks.stop_profile(body.profile)
     else:
         raise HTTPException(422, "Say what to stop: a job, or a proxy profile")
-    return await svc.manager.running_tasks()
+    return await svc.manager.tasks.shown()
 
 
 @router.post("/jobs/{job_id}/cancel")

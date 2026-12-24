@@ -41,6 +41,7 @@ from dlui.store import (
     Job,
     now,
 )
+from dlui.tasks import LISTING_FIRST
 from dlui.writing import Writing
 
 if TYPE_CHECKING:
@@ -61,9 +62,6 @@ RETRY_DELAYS = (60, 300, 1800)
 KEPT_STATS = ("ranges", "partial", "output", "files_failed", "cursor")
 # A listed file chosen that a completed job's tool passed by, saying nothing of it: failed too
 NOT_DOWNLOADED = "Not downloaded"
-# A run's stage as it waits for its files to be listed (_listed_first): in the running tasks, its
-# file list alone (FILES) shows, not a download, which hasn't begun
-LISTING_FIRST = "listing its files"
 
 
 def kept_stats(stats: dict[str, Any]) -> dict[str, Any]:

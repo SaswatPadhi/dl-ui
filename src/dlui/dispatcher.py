@@ -176,7 +176,8 @@ class Dispatcher:
         """Claim the next job that is due, if a slot is free for it: overall and on its
         profile (and that its profile's MEGA quota lets go); not one whose run isn't over. The
         dispatcher starts it before anything else goes on (nothing it awaits comes between):
-        another tool taking its link over meanwhile (fall_back) finds it running, as it is."""
+        another tool taking its link over meanwhile (``Hunches.fall_back``) finds it running, as
+        it is."""
         if not self._free():
             return None
         async with self.manager.claiming:

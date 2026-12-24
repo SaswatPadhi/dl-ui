@@ -24,7 +24,7 @@ from typing import Any
 import pytest
 from PIL import Image
 
-from dlui import mega, partials, previews, progress, queue, safefs, sandbox, storage, thumbs
+from dlui import mega, partials, previews, progress, queue, safefs, sandbox, storage, tasks, thumbs
 from dlui.agents import user_agent
 from dlui.commands import logged_command
 from dlui.config import Settings
@@ -3183,9 +3183,9 @@ def test_downloads_running_task_names_the_file_it_is_on(
     """A download in the running tasks: what it's doing, rather than that it's downloading."""
     job = Job("j", "https://a.b/c", "auto", "dummy", status=status, title=title, listing=listing)
     job.stats, job.progress = stats, progress
-    assert queue._downloading(job) == said
+    assert tasks._downloading(job) == said
     job.retry_at = "2026-12-20T00:00:00+00:00"
-    assert queue._downloading(job) == ("Retrying later" if status == "queued" else said)
+    assert tasks._downloading(job) == ("Retrying later" if status == "queued" else said)
 
 
 def test_anonymous_volumes_told_apart(tmp_path, monkeypatch):
