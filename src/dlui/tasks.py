@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 # A job's download, and its background work, by kind, as the running tasks window shows them
 DOWNLOAD = "download"
 FILES, SIZES, PICTURES, CLIPS, TITLE = "files", "sizes", "pictures", "clips", "title"
+KINDS = (DOWNLOAD, FILES, SIZES, PICTURES, CLIPS, TITLE)  # (in the window's order)
 # A run's stage as it waits for its files to be listed: its file list alone (FILES) shows, not a
 # download, which hasn't begun
 LISTING_FIRST = "listing its files"
@@ -139,6 +140,33 @@ class Tasks:
         the proxy profile it goes through (in their order), by job (in the queue's), then by kind:
         each task (what it's on, and when it began; None while it waits its turn), and how many
         more wait to start (a lookup's parts, say)."""
+        jobs = self._gathered(await self.manager.store.job_heads())
+        profiles: dict[str, list[dict[str, Any]]] = {}
+        for job_id, (profile, kinds) in sorted(
+            jobs.items(), key=lambda j: self.manager.order.positions.get(j[0], 0)
+        ):
+            groups = [
+                {
+                    "kind": kind,
+                    "tasks": sorted(group["tasks"], key=lambda t: t["began"] or "~"),
+                    "waiting": group["waiting"],
+                }
+                for kind, group in kinds.items()
+            ]
+            profiles.setdefault(profile, []).append({"id": job_id, "groups": groups})
+        known = [DIRECT_ID, *(proxy.id for proxy in await self.manager.store.list_proxies())]
+        place = {profile: n for n, profile in enumerate(known)}  # (as Settings lists them)
+        return [
+            {"profile": profile, "jobs": profiles[profile]}
+            for profile in sorted(profiles, key=lambda p: place.get(p, len(place)))
+        ]
+
+    def _gathered(
+        self, heads: list[tuple[str, str, str, str | None]]
+    ) -> dict[str, tuple[str, dict[str, dict[str, Any]]]]:
+        """What the window shows of each job of ``heads`` (the store's; those running as their runs
+        have them): its proxy profile, and by kind (in KINDS' order) each task and how many more
+        wait to start. A job that's gone isn't there: what it had under way stops."""
         jobs: dict[str, dict[str, dict[str, Any]]] = {}
 
         def add(job_id: str, kind: str, task_id: str, what: str, began: float | None) -> None:
@@ -146,7 +174,6 @@ class Tasks:
             began_at = began and datetime.fromtimestamp(began, UTC).isoformat()
             group["tasks"].append({"id": task_id, "what": what, "began": began_at})
 
-        heads = await self.manager.store.job_heads()  # (running ones: their live copies, below)
         profiles_of = {job_id: profile for job_id, _, profile, _ in heads}
         for job_id, status, _, retry_at in heads:  # downloads (not one waiting for its file list)
             run = self.manager.active.get(job_id)
@@ -168,29 +195,11 @@ class Tasks:
             if count := waiting():
                 jobs.setdefault(job_id, {}).setdefault(kind, {"tasks": [], "waiting": 0})
                 jobs[job_id][kind]["waiting"] += count
-        order = (DOWNLOAD, FILES, SIZES, PICTURES, CLIPS, TITLE)
-        profiles: dict[str, list[dict[str, Any]]] = {}
-        for job_id, kinds in sorted(
-            jobs.items(), key=lambda j: self.manager.order.positions.get(j[0], 0)
-        ):
-            if (profile := profiles_of.get(job_id)) is None:  # gone: what it had under way stops
-                continue
-            groups = [
-                {
-                    "kind": kind,
-                    "tasks": sorted(kinds[kind]["tasks"], key=lambda t: t["began"] or "~"),
-                    "waiting": kinds[kind]["waiting"],
-                }
-                for kind in order
-                if kind in kinds
-            ]
-            profiles.setdefault(profile, []).append({"id": job_id, "groups": groups})
-        known = [DIRECT_ID, *(proxy.id for proxy in await self.manager.store.list_proxies())]
-        place = {profile: n for n, profile in enumerate(known)}  # (as Settings lists them)
-        return [
-            {"profile": profile, "jobs": profiles[profile]}
-            for profile in sorted(profiles, key=lambda p: place.get(p, len(place)))
-        ]
+        return {
+            job_id: (profile, {kind: kinds[kind] for kind in KINDS if kind in kinds})
+            for job_id, kinds in jobs.items()
+            if (profile := profiles_of.get(job_id)) is not None
+        }
 
     async def stop_job(
         self, job_id: str, kind: str | None = None, task_id: str | None = None
