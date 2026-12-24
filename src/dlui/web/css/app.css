@@ -457,7 +457,7 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 #files-modal[data-window="job"] #files-list [data-open] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 /* A search's find: the folder it's in, before what's said of it */
 .meta .where { color: var(--bs-body-color); }
-/* Thousands of files: in blocks of 240 shown (files.js), each of which the browser skips while it's
+/* Thousands of files: in blocks of 240 shown (tiles.js), each of which the browser skips while it's
    out of view (lays out and paints none of it, nor watches its files as the list scrolls: for
    thousands of files, that took a phone's every frame), as high as its rows (--rows, of --file-h: a
    file's, measured once one is shown) until it's been shown, then as it was; but a box's last, whose
