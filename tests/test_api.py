@@ -4154,11 +4154,15 @@ def test_files_that_are_gone(client):
     assert wait_job(client, job["id"])["status"] == "failed"
 
 
-def test_a_new_speed_limit_restarts_running_downloads(client):
+def test_a_new_speed_limit_restarts_running_downloads(client, tmp_path):
     """The tools keep speed limits as they start: a running download that can resume
     starts over to take a new one, once."""
-    job = add(client, files="a,b,c", delay="0.4")
-    wait_until(lambda: client.get(f"/api/jobs/{job['id']}").json()["stats"].get("downloading"))
+    slow = tmp_path / "slow.txt"  # (b trickles in till its tool is stopped: not so once it starts
+    slow.write_text("b")  # over, the new limit taken)
+    job = add(client, files="a,b,c", slow=f"@{slow}")
+    url = f"/api/jobs/{job['id']}"
+    wait_until(lambda: client.get(url).json()["stats"].get("downloading") == ["b"])
+    slow.write_text("")
     client.put("/api/settings", json={"speed_limit": "50M"})
     assert wait_job(client, job["id"])["status"] == "completed"
     log = client.get(f"/api/jobs/{job['id']}/log").text
