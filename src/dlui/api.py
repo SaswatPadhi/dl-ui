@@ -647,8 +647,8 @@ async def sort_jobs(svc: Svc, body: SortRequest | None = None) -> dict[str, Any]
     state)."""
     body = body or SortRequest()
     then = body.then.model_dump() if body.then else None
-    positions = await svc.manager.sort(body.by, body.order, then)
-    return {"positions": positions, "sort": svc.manager.sorted_by}
+    positions = await svc.manager.order.sort(body.by, body.order, then)
+    return {"positions": positions, "sort": svc.manager.order.sorted_by}
 
 
 @router.get("/jobs/{job_id}")

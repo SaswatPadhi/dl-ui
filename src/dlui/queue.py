@@ -42,11 +42,11 @@ from dlui.options import masked, unmasked
 from dlui.partials import Partials
 from dlui.pictures import Pictures
 from dlui.previews import Choice
-from dlui.proxies import DIRECT, DIRECT_ID, MASK, ProxyProfile, cache_key, redact
+from dlui.proxies import DIRECT_ID, MASK, ProxyProfile, cache_key, redact
 from dlui.quotas import Quotas
 from dlui.rates import MOST, format_rate, kept_rate
 from dlui.runner import run_process
-from dlui.sorting import GROUPS, SORTS, sort_jobs
+from dlui.sorting import Order
 from dlui.store import (
     CANCELLED,
     COMPLETED,
@@ -235,25 +235,6 @@ def _finds_files(downloader: Downloader) -> bool:
     return type(downloader).paths is not Downloader.paths
 
 
-def _sort(sort: Any) -> dict[str, Any]:
-    """A sort of the queue's ({"by", "order"}, by tool or profile with its "then") as kept: its
-    order the way it's first done where none is given; "finished" as "saved" (3.3's).
-    ValueError for none (or one by tool or profile within a sort by either)."""
-    if not isinstance(sort, dict):
-        raise ValueError("no sort")
-    by = "saved" if sort.get("by") == "finished" else sort.get("by")
-    if by not in SORTS:
-        raise ValueError(f"no sort by {by!r}")
-    order = sort.get("order") if sort.get("order") in ("desc", "asc") else SORTS[by]
-    kept: dict[str, Any] = {"by": by, "order": order}
-    if by in GROUPS:
-        within = _sort(sort.get("then") or {"by": "name"})
-        if within["by"] in GROUPS:
-            raise ValueError(f"a sort by {within['by']} within one by {by}")
-        kept["then"] = within
-    return kept
-
-
 def _kept(stats: dict[str, Any]) -> dict[str, Any]:
     return {key: stats[key] for key in KEPT_STATS if key in stats}
 
@@ -389,6 +370,7 @@ class JobManager:
         self.bus = bus
         self.commands = Commands(settings, store, registry, self.lookups_of)
         self.quotas = Quotas(self)
+        self.order = Order(self)
         self.lookup_turns = ProfileTurns(self.lookups_of)
         self.tasks = Tasks(self)
         self.pictures = Pictures(self)
@@ -407,16 +389,12 @@ class JobManager:
         self.profile_lookups: dict[str, int] = {}  # lookups at once per profile, where set
         self.profile_lookup_videos: dict[str, int] = {}  # a yt-dlp lookup's videos, where set
         self.speed_limit: int | None = None  # bytes/s for downloads without a limit of their own
-        # The queue's sort, as last chosen ({"by", "order"}, by tool with its "then"): None until
-        # one is (its Sort menu marks it); kept across restarts
-        self.sorted_by: dict[str, Any] | None = None
         self._wakeup = asyncio.Event()
         self._resumed = asyncio.Event()
         self._dispatcher: asyncio.Task | None = None  # starts queued jobs
         self._running: set[asyncio.Task] = set()  # one per running job
         self._space: asyncio.Task | None = None  # reports the free space
         self._turn = 0  # where round-robin proxies carry on
-        self.positions: dict[str, int] = {}  # where each job is in the queue, top first
         self._refresher: asyncio.Task | None = None  # lists jobs' files again, now and then
         # A job claimed, or another tool taking one over (fall_back): one at a time, so that a
         # job claimed as its link is taken over is taken over as its run has it (_claim)
@@ -427,7 +405,7 @@ class JobManager:
     # --- lifecycle ----------------------------------------------------------
 
     async def start(self) -> None:
-        self.positions = {job.id: job.position for job in await self.store.list_jobs()}
+        await self.order.start()
         await self._remove_orphans()
         await asyncio.to_thread(self._move_kept)
         await self.partials.start()
@@ -443,8 +421,6 @@ class JobManager:
         self.paused = await self.store.get_setting("paused") == "1"
         if not self.paused:
             self._resumed.set()
-        with contextlib.suppress(ValueError, TypeError):  # (none chosen yet; or not one now)
-            self.sorted_by = _sort(json.loads(await self.store.get_setting("sort") or "null"))
         self.max_active = int(await self.store.get_setting("max_active") or MAX_ACTIVE)
         self.profile_max_active = json.loads(
             await self.store.get_setting("profile_max_active") or "{}"
@@ -540,7 +516,7 @@ class JobManager:
             "free": free,  # bytes free in /downloads
             "total": total,
             "speed_limit": self.speed_limit,  # bytes/s, each download without a limit of its own
-            "sort": self.sorted_by,  # the sort last chosen: None till one is
+            "sort": self.order.sorted_by,  # the sort last chosen: None till one is
             "previews": previews.chosen.public(),  # how they're fetched (Settings)
             "mega_quota": self.quotas.used_up(),  # by profile: until when MEGA's quota is used up
             "anonymous_volumes": self.anonymous_volumes,  # e.g. ["/downloads"]: nothing mounted
@@ -711,7 +687,7 @@ class JobManager:
             if ids is not None
             else [j for j in jobs if not j.hidden]
         )
-        return sorted(jobs, key=lambda j: self.positions.get(j.id, j.position))
+        return sorted(jobs, key=self.order.of)
 
     async def pause_jobs(self, ids: Collection[str] | None = None) -> list[str]:
         """Pause downloads waiting or running (the queue's Pause: all it shows, or ``ids``), each
@@ -747,7 +723,7 @@ class JobManager:
 
     def job_api(self, job: Job, max_files: int | None = 20) -> dict[str, Any]:
         data = job.to_api(self.settings.download_dir, max_files=max_files)
-        data["position"] = self.positions.get(job.id, job.position)  # copies may be older
+        data["position"] = self.order.of(job)
         data["listing"] = self.listings.shown(job.id, data["listing"])
         if job.tool in self.registry:  # whether pausing it starts it over
             tool = self.registry.get(job.tool)
@@ -866,10 +842,9 @@ class JobManager:
         jobs = kept
         if not jobs:
             raise JobError("Already in the queue")
-        top = min(self.positions.values(), default=1)
+        self.order.put_on_top(jobs)
         added = min(job.created_at for job in jobs)  # (all at once: by when added, they tie)
-        for n, job in enumerate(jobs):  # on top, in the order given
-            job.position = self.positions[job.id] = top - len(jobs) + n
+        for job in jobs:
             job.added_at = added
             await self.store.add_job(job)
             self.titles.start(job)  # its title first (or what its site says it is), paused or not;
@@ -1606,45 +1581,6 @@ class JobManager:
             await self._forget(job_id)
         return removed
 
-    async def sort(
-        self, by: str = "status", order: str | None = None, then: dict[str, Any] | None = None
-    ) -> dict[str, int]:
-        """Order the queue by ``by`` (a SORTS key; "finished": "saved", as it was called before
-        3.4), ``order`` "desc" or "asc" (None: the way that one is first done), as
-        ``sorting.sort_jobs`` does, those that tie as they were. By tool or by profile, within
-        each by ``then`` ({"by", "order"}), else by the sort chosen before (as it was within each
-        group, if that was by tool or profile too), else by name. It's the queue's sort now
-        (``sorted_by``), which its Sort menu marks; nothing else moves a job: new ones go on
-        top."""
-        chosen = _sort({"by": by, "order": order})
-        if chosen["by"] in GROUPS:
-            was = self.sorted_by
-            within = then or (was and (was["then"] if was["by"] in GROUPS else was))
-            chosen["then"] = _sort(within or {"by": "name"})
-        names = {
-            DIRECT_ID: DIRECT["name"],
-            **{p.id: p.name for p in await self.store.list_proxies()},
-        }
-        jobs = sort_jobs(
-            await self.list_jobs(),
-            chosen,
-            self._tool_name,
-            self.one_file,
-            lambda job: names.get(job.proxy_id, job.proxy_id),  # (as its card's badge has it)
-        )
-        order_of = {job.id: n for n, job in enumerate(jobs, start=1)}
-        await self.store.set_positions(order_of)
-        self.positions.update(order_of)
-        self.sorted_by = chosen
-        await self.store.set_setting("sort", json.dumps(chosen))
-        self.bus.publish("order", {"positions": order_of})
-        self.publish_queue()
-        return order_of
-
-    def _tool_name(self, job: Job) -> str:
-        """A job's tool's name, as its card's badge shows it (its id, of a tool not here now)."""
-        return tool.name if (tool := self.registry.find(job.tool)) else job.tool
-
     def one_file(self, job: Job) -> bool:
         """Whether a job's tool's listing is its one file (curl's), of which its card says
         nothing."""
@@ -1690,7 +1626,7 @@ class JobManager:
         its files' pictures and clips (never its files)."""
         self.listings.stop(job_id)  # its listing, lookup, pictures and clips
         self.titles.stop(job_id)
-        self.positions.pop(job_id, None)
+        self.order.positions.pop(job_id, None)
         self.listings.forget(job_id)
         self.pictures.forget(job_id)
         self.on_files(job_id)  # (no longer watched)
@@ -2307,7 +2243,7 @@ class JobManager:
                 jobs[job_id][kind]["waiting"] += count
         order = (DOWNLOAD, FILES, SIZES, PICTURES, CLIPS, TITLE)
         profiles: dict[str, list[dict[str, Any]]] = {}
-        for job_id, kinds in sorted(jobs.items(), key=lambda j: self.positions.get(j[0], 0)):
+        for job_id, kinds in sorted(jobs.items(), key=lambda j: self.order.positions.get(j[0], 0)):
             if (profile := profiles_of.get(job_id)) is None:  # gone: what it had under way stops
                 continue
             groups = [

@@ -1,14 +1,21 @@
-"""The queue's sorts (its Sort menu): by status, by when jobs were added or saved, by name, by
-size, by tool or by proxy profile, either way round, by what their cards show."""
+"""The queue's order: where each job is in it, and its sorts (its Sort menu): by status, by when
+jobs were added or saved, by name, by size, by tool or by proxy profile, either way round, by what
+their cards show."""
 
 from __future__ import annotations
 
+import contextlib
+import json
 import re
 import unicodedata
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from dlui.proxies import DIRECT, DIRECT_ID
 from dlui.store import CANCELLED, COMPLETED, FAILED, PAUSED, QUEUED, RUNNING, Job
+
+if TYPE_CHECKING:
+    from dlui.queue import JobManager
 
 # Each sort, the way it's first done: downloading, the newest, the latest saved or the largest
 # first ("desc"); by name, by tool or by profile, A to Z ("asc")
@@ -25,6 +32,25 @@ SORTS = {
 GROUPS = ("tool", "profile")
 STATUSES = (RUNNING, QUEUED, PAUSED, FAILED, CANCELLED, COMPLETED)  # downloading first
 _DIGITS = re.compile(r"(\d+)")
+
+
+def kept_sort(sort: Any) -> dict[str, Any]:
+    """A sort of the queue's ({"by", "order"}, by tool or profile with its "then") as kept: its
+    order the way it's first done where none is given; "finished" as "saved" (3.3's).
+    ValueError for none (or one by tool or profile within a sort by either)."""
+    if not isinstance(sort, dict):
+        raise ValueError("no sort")
+    by = "saved" if sort.get("by") == "finished" else sort.get("by")
+    if by not in SORTS:
+        raise ValueError(f"no sort by {by!r}")
+    order = sort.get("order") if sort.get("order") in ("desc", "asc") else SORTS[by]
+    kept: dict[str, Any] = {"by": by, "order": order}
+    if by in GROUPS:
+        within = kept_sort(sort.get("then") or {"by": "name"})
+        if within["by"] in GROUPS:
+            raise ValueError(f"a sort by {within['by']} within one by {by}")
+        kept["then"] = within
+    return kept
 
 
 def natural(text: str) -> tuple[list[tuple[Any, ...]], str]:
@@ -115,3 +141,71 @@ def sort_jobs(
         (job for job in jobs if job.id in keys), key=lambda job: keys[job.id], reverse=desc
     )
     return known + [job for job in jobs if job.id not in keys]  # (as they were)
+
+
+class Order:
+    """The queue's order: where each job is in it, top first, and the sort last chosen."""
+
+    def __init__(self, manager: JobManager) -> None:
+        self.manager = manager
+        self.store = manager.store
+        self.registry = manager.registry
+        self.bus = manager.bus
+        self.positions: dict[str, int] = {}  # by job
+        # The sort, as last chosen ({"by", "order"}, by tool with its "then"): None until one is
+        # (its Sort menu marks it); kept across restarts
+        self.sorted_by: dict[str, Any] | None = None
+
+    async def start(self) -> None:
+        self.positions = {job.id: job.position for job in await self.store.list_jobs()}
+        with contextlib.suppress(ValueError, TypeError):  # (none chosen yet; or not one now)
+            self.sorted_by = kept_sort(json.loads(await self.store.get_setting("sort") or "null"))
+
+    def of(self, job: Job) -> int:
+        """Where a job is now (a copy of it may be older)."""
+        return self.positions.get(job.id, job.position)
+
+    def put_on_top(self, jobs: list[Job]) -> None:
+        """New jobs' places: on top, in the order given."""
+        top = min(self.positions.values(), default=1)
+        for n, job in enumerate(jobs):
+            job.position = self.positions[job.id] = top - len(jobs) + n
+
+    async def sort(
+        self, by: str = "status", order: str | None = None, then: dict[str, Any] | None = None
+    ) -> dict[str, int]:
+        """Order the queue by ``by`` (a SORTS key; "finished": "saved", as it was called before
+        3.4), ``order`` "desc" or "asc" (None: the way that one is first done), as
+        ``sort_jobs`` does, those that tie as they were. By tool or by profile, within
+        each by ``then`` ({"by", "order"}), else by the sort chosen before (as it was within each
+        group, if that was by tool or profile too), else by name. It's the queue's sort now
+        (``sorted_by``), which its Sort menu marks; nothing else moves a job: new ones go on
+        top."""
+        chosen = kept_sort({"by": by, "order": order})
+        if chosen["by"] in GROUPS:
+            was = self.sorted_by
+            within = then or (was and (was["then"] if was["by"] in GROUPS else was))
+            chosen["then"] = kept_sort(within or {"by": "name"})
+        names = {
+            DIRECT_ID: DIRECT["name"],
+            **{p.id: p.name for p in await self.store.list_proxies()},
+        }
+        jobs = sort_jobs(
+            await self.manager.list_jobs(),
+            chosen,
+            self._tool_name,
+            self.manager.one_file,
+            lambda job: names.get(job.proxy_id, job.proxy_id),  # (as its card's badge has it)
+        )
+        order_of = {job.id: n for n, job in enumerate(jobs, start=1)}
+        await self.store.set_positions(order_of)
+        self.positions.update(order_of)
+        self.sorted_by = chosen
+        await self.store.set_setting("sort", json.dumps(chosen))
+        self.bus.publish("order", {"positions": order_of})
+        self.manager.publish_queue()
+        return order_of
+
+    def _tool_name(self, job: Job) -> str:
+        """A job's tool's name, as its card's badge shows it (its id, of a tool not here now)."""
+        return tool.name if (tool := self.registry.find(job.tool)) else job.tool
