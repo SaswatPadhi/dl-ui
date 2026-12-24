@@ -67,8 +67,8 @@ def test_new_downloads_options_from_settings(page):
 
 def test_a_downloads_own_options(page):
     """A download's options from its card (its tool's chip): its tool's, as it was added with them;
-    changed (which others show follows), Save sends them; a tap beside the sheet closes it, nothing
-    saved."""
+    changed (which others show follows), Save sends them, as Enter in a field does (none changed:
+    it stays open); a tap beside the sheet closes it, nothing saved."""
     options = f'#jobs .job[data-id="{add(page)}"] .job-tool'
     page.wait_for_selector(options)
     page.click(options)
@@ -81,8 +81,8 @@ def test_a_downloads_own_options(page):
     assert page.evaluate("() => document.activeElement.dataset.key") == "quality"  # (focus kept)
     page.click('#job-sheet-options [data-key="rate_limit"]')
     page.keyboard.type("5M")
-    with page.expect_request(lambda r: r.method == "PATCH") as patch:
-        page.click("#job-sheet-save")
+    with page.expect_request(lambda r: r.method == "PATCH", timeout=3000) as patch:
+        page.keyboard.press("Enter")
     sent = patch.value.post_data_json["options"]
     assert (sent["quality"], sent["rate_limit"]) == ("audio", "5M")
     page.wait_for_selector("#job-sheet", state="hidden")
@@ -90,6 +90,9 @@ def test_a_downloads_own_options(page):
     page.click(options)
     page.wait_for_selector("#job-sheet[open]")
     assert page.input_value('#job-sheet-options [data-key="quality"]') == "audio"
+    page.press('#job-sheet-options [data-key="rate_limit"]', "Enter")
+    page.wait_for_timeout(100)
+    assert page.is_visible("#job-sheet")
     page.mouse.click(5, 5)  # beside it
     page.wait_for_selector("#job-sheet", state="hidden")
 

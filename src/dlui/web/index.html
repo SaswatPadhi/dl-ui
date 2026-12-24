@@ -332,13 +332,14 @@
 
   <!-- A download's own options, and its log, from its card (its tool's chip): its tool's options, saved
        together, and how often its files are listed again by themselves, for new ones (when they last
-       were, and a button that lists them again now); Log, at its foot, its log (jobsheet.js) -->
+       were, and a button that lists them again now); Log, at its foot, its log (jobsheet.js). Save is its form's
+       one submit button: Enter in a field is Save (✕ and Cancel close it: sheet.js) -->
   <dialog id="job-sheet" class="sheet" aria-labelledby="job-sheet-title">
     <form method="dialog" autocomplete="off">
       <div class="sheet-head">
         <h2 class="h6 m-0 text-truncate" id="job-sheet-title"></h2>
         <span id="job-sheet-tool"></span>
-        <button type="submit" class="btn-close" value="" aria-label="Close"></button>
+        <button type="button" class="btn-close" data-close aria-label="Close"></button>
       </div>
       <div class="sheet-body">
         <div id="job-sheet-options" class="d-flex flex-wrap gap-2 align-items-center"></div>
@@ -358,20 +359,21 @@
       <div class="sheet-foot">
         <button type="button" class="btn btn-sm btn-outline-secondary me-auto" id="job-sheet-log"><i class="bi bi-journal-text"
           aria-hidden="true"></i> Log</button>
-        <button type="submit" class="btn btn-sm btn-outline-secondary" value="">Cancel</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-close>Cancel</button>
         <button type="submit" class="btn btn-sm btn-primary" value="save" id="job-sheet-save" disabled>Save</button>
       </div>
     </form>
   </dialog>
 
   <!-- A link's own tool and options, as it's added: from its button in the links box's margin, or Alt+Enter
-       on its line (linksheet.js); saved, its own until it's queued -->
+       on its line (linksheet.js); saved, its own until it's queued. Save is its form's one submit button, as the
+       download's sheet's -->
   <dialog id="link-sheet" class="sheet" aria-labelledby="link-sheet-title">
     <form method="dialog" autocomplete="off">
       <div class="sheet-head">
         <h2 class="h6 m-0 text-truncate link-title" id="link-sheet-title"></h2>
         <span id="link-sheet-more" class="small text-body-secondary"></span>
-        <button type="submit" class="btn-close" value="" aria-label="Close"></button>
+        <button type="button" class="btn-close" data-close aria-label="Close"></button>
       </div>
       <div class="sheet-body">
         <div class="link-tools" role="radiogroup" aria-labelledby="link-sheet-tool"><span class="label"
@@ -381,7 +383,7 @@
       <div class="sheet-foot">
         <button type="button" class="btn btn-sm btn-link px-0 me-auto" id="link-sheet-defaults"
           title="Auto's pick, and the options as Settings has them">Defaults</button>
-        <button type="submit" class="btn btn-sm btn-outline-secondary" value="">Cancel</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-close>Cancel</button>
         <button type="submit" class="btn btn-sm btn-primary" value="save" id="link-sheet-save" disabled>Save</button>
       </div>
     </form>

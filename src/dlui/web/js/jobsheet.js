@@ -8,14 +8,14 @@
 import { opened } from "./back.js";
 import { openLog } from "./log.js";
 import { MASK, optionControls, valueOf } from "./options.js";
-import { redraw, tapBesideCloses } from "./sheet.js";
+import { closes, redraw } from "./sheet.js";
 import { jobTitle, on, state, toolBadge, UNTITLED } from "./state.js";
 import { $, api, stamp, toast } from "./util.js";
 
 const EVERY = [0, 6, 12, 24, 168]; // hours: never, every 6 or 12 hours, every day, every week
 const sheet = $("#job-sheet");
 let own = null; // {id, url, tool, vals, was, hours, files}: the job's options as they're being changed (tool: null, gone)
-let asking = false; // looking for new files, until the server answers: then as the job says
+const asking = new Set(); // jobs whose new files are being looked for, until the server answers: then as each says
 
 /** Closed as it is (signed out, say): nothing saved. */
 export const closeOptions = () => sheet.open && sheet.close();
@@ -56,7 +56,7 @@ function newFiles(job) {
   const listing = job.listing || {};
   const looking = Boolean(listing.refreshing) || listing.state === "listing";
   $("#job-synced").textContent = looking ? "Checking…" : listing.listed_at ? `Checked ${stamp(listing.listed_at)}` : "Not checked yet";
-  $("#job-refresh").disabled = !own.files || asking || looking;
+  $("#job-refresh").disabled = !own.files || asking.has(own.id) || looking;
 }
 
 /** How often, in words: "every 6 hours", "every day", "every 2 weeks". */
@@ -81,14 +81,14 @@ $("#job-sheet-options").addEventListener("beforeinput", (ev) => {
 $("#job-every").addEventListener("change", () => { $("#job-sheet-save").disabled = !changed(); });
 $("#job-refresh").addEventListener("click", async () => {
   const { id } = own;
-  asking = true;
+  asking.add(id);
   $("#job-refresh").disabled = true; // a spinner until its files are listed again
   try {
     await api(`/jobs/${id}/refresh`, { method: "POST" });
   } catch (e) {
     toast(e.message);
   }
-  asking = false;
+  asking.delete(id);
   const job = state.jobs.get(id);
   if (own?.id === id && job) newFiles(job); // (its updates may come after it)
 });
@@ -97,7 +97,7 @@ $("#job-sheet-log").addEventListener("click", () => {
   sheet.close(""); // (as Cancel: nothing saved)
   openLog(id);
 });
-tapBesideCloses(sheet);
+closes(sheet);
 
 /** As it's closed: saved, if Save closed it and anything's changed. */
 async function closed() {

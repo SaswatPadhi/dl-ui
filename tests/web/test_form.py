@@ -204,9 +204,10 @@ def test_dropped_links_after_the_row_dropped_on(page):
 
 
 def test_a_links_sheet(page):
-    """A cell tapped: the link's sheet, Auto's pick chosen; another tool, or its options, saved:
-    the link's own (its cell's color, a dot on its icon, the counts); Cancel changes nothing;
-    Defaults: Auto's pick and Settings' options again."""
+    """A cell tapped: the link's sheet, Auto's pick chosen; another tool, or its options, saved
+    (Save, or Enter in a field; none changed, it stays open): the link's own (its cell's color, a
+    dot on its icon, the counts); Cancel changes nothing; Defaults: Auto's pick and Settings'
+    options again."""
     page.fill("#urls", "\n".join(url for url, _ in LINKS[:2]))
     cells(page, 2)
     page.click('.link-opts[data-line="1"]')
@@ -217,8 +218,11 @@ def test_a_links_sheet(page):
     assert not page.is_disabled("#link-sheet-save")
     page.fill('#link-sheet-options [data-key="password"]', "")
     assert page.is_disabled("#link-sheet-save")  # (as it was: nothing to save)
+    page.press('#link-sheet-options [data-key="password"]', "Enter")
+    page.wait_for_timeout(100)
+    assert page.is_visible("#link-sheet")
     page.fill('#link-sheet-options [data-key="password"]', "x")
-    page.click("#link-sheet-save")
+    page.press('#link-sheet-options [data-key="password"]', "Enter")
     page.wait_for_selector("#link-sheet", state="hidden")
     page.wait_for_timeout(50)
     assert geometry(page)["cells"][1]["own"] and "(its own)" in geometry(page)["cells"][1]["title"]

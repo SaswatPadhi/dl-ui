@@ -1,8 +1,10 @@
 // What sheets (<dialog class="sheet">) have in common: a download's own options (jobsheet.js) and a link's
 // own, as it's added (linksheet.js).
 
-/** A tap beside ``sheet`` closes it, as Cancel does (one that began on it doesn't: a selection, say). */
-export function tapBesideCloses(sheet) {
+/** ✕ and Cancel (``data-close``) close ``sheet``, nothing saved; so does a tap beside it (one that began
+ * on it doesn't: a selection, say). Save is its form's one submit button: Enter in a field is Save. */
+export function closes(sheet) {
+  for (const btn of sheet.querySelectorAll("[data-close]")) btn.addEventListener("click", () => sheet.close(""));
   let downBeside = false;
   sheet.addEventListener("pointerdown", (ev) => { downBeside = ev.target === sheet; });
   sheet.addEventListener("click", (ev) => {

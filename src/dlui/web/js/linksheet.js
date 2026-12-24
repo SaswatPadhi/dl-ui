@@ -7,7 +7,7 @@
 
 import { opened } from "./back.js";
 import { optionControls, valueOf, visible } from "./options.js";
-import { redraw, tapBesideCloses } from "./sheet.js";
+import { closes, redraw } from "./sheet.js";
 import { state, toolBadge } from "./state.js";
 import { $, esc } from "./util.js";
 
@@ -91,7 +91,7 @@ $("#link-sheet-defaults").addEventListener("click", () => {
   // (as it's disabled, the focus to Save, if that's to be: else to ✕)
   ($("#link-sheet-save").disabled ? sheet.querySelector(".btn-close") : $("#link-sheet-save")).focus();
 });
-tapBesideCloses(sheet);
+closes(sheet);
 
 /** As it's closed: saved, if Save closed it and anything's changed. */
 function closed() {

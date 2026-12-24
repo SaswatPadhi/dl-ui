@@ -273,6 +273,28 @@ def test_a_cards_sheet_opened_again_before_its_close_event(page):
     assert page.inner_text("#log-id") == f"job {added}"
 
 
+def test_a_cards_sheet_looks_for_its_own_new_files(page):
+    """Its sheet's Refresh files, the sheet closed before the server answers: another's sheet,
+    opened meanwhile, can look for its own."""
+    first, second = add(page, 0), add(page, 1)
+    listed = """async (id) => { const job = await (await fetch(`api/jobs/${id}`)).json();
+      return job.listing && job.listing.state !== 'listing'; }"""
+    for job in (first, second):  # (as far as they can be: their links go nowhere)
+        until(page, listed, job)
+    held = []
+    page.route(re.compile(r"/refresh$"), held.append)  # (no answer yet)
+    page.click(f"{card(first)} .job-tool")
+    page.wait_for_selector("#job-sheet[open]")
+    page.click("#job-refresh")
+    until(page, "() => document.querySelector('#job-refresh').disabled")
+    page.keyboard.press("Escape")
+    page.wait_for_selector("#job-sheet", state="hidden")
+    page.click(f"{card(second)} .job-tool")
+    page.wait_for_selector("#job-sheet[open]")
+    assert page.is_enabled("#job-refresh")
+    held[0].continue_()
+
+
 def test_a_tool_thats_gone_still_has_its_sheet_and_log(page):
     """A job whose tool dl-ui no longer has (a plugin taken away): its chip still opens its sheet,
     no options there, but its log."""
