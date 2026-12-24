@@ -258,6 +258,15 @@ def test_a_links_sheet(page):
     assert (first["tool"], first["own"]) == ("ytdlp", False)
 
 
+def test_a_line_that_isnt_a_link_after_all_says_so(page):
+    """A line the box takes for a link that the server doesn't (no host): its options say so, as
+    queueing it would, rather than opening its sheet."""
+    page.fill("#urls", "http://:80/x")
+    page.click('.link-opts[data-line="0"]')
+    until(page, "() => document.querySelector('#toasts').textContent.includes('Not an http(s)')")
+    assert not page.is_visible("#link-sheet")
+
+
 def test_a_links_sheet_opened_again_before_its_close_event(page):
     """Saved, then opened again at once (by a script: sooner than its close event, which comes as a
     task of its own): saved first, then opened as ever; that close event, as it comes, changes

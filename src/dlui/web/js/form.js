@@ -308,6 +308,7 @@ async function openLine(i) {
   if (!picks.has(first)) {
     try {
       const [{ tool }] = await api("/resolve", { method: "POST", body: { urls: [first] } });
+      if (!tool) return toast(`Not an http(s) or ftp(s) URL: ${first}`); // (as it would be turned down)
       picks.set(first, tool);
     } catch (e) {
       return toast(e.message);
