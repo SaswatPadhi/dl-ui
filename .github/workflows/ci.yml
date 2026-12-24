@@ -69,12 +69,18 @@ jobs:
         run: uv run pytest -q -n auto
 
   web:
-    # The page itself, in Chromium (tests/web). Playwright isn't one of dl-ui's dependencies:
-    # added for this job alone, at the version the tests were last run with, its browser with
-    # it. Here, a test that finds no browser fails rather than skips.
+    # The page itself (tests/web), in Chromium and in WebKit, Safari's engine. Playwright isn't
+    # one of dl-ui's dependencies: added for these jobs alone, at the version the tests were last
+    # run with, its browser with it. Here, a test that finds no browser fails rather than skips.
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
     runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.browser == 'webkit' }} # till what it finds is dealt with
     env:
       DLUI_WEB_TESTS: required
+      DLUI_WEB_BROWSER: ${{ matrix.browser }}
     steps:
       - uses: actions/checkout@v7
 
@@ -86,8 +92,8 @@ jobs:
       - name: Install
         run: uv sync --locked
 
-      - name: Chromium
-        run: uv run --with playwright==1.66.0 playwright install --with-deps chromium
+      - name: Browser
+        run: uv run --with playwright==1.66.0 playwright install --with-deps ${{ matrix.browser }}
 
       - name: Test
         run: uv run --with playwright==1.66.0 pytest -q tests/web

@@ -1,7 +1,8 @@
-"""The page itself, in a browser: Chromium, through Playwright (sync API), against dl-ui served
-from a temporary folder; downloads added here link to nowhere on this machine, so that no lookup
-leaves it. Skipped where Playwright or a Chromium isn't installed: CI's web job adds both
-(``uv run --with playwright``)."""
+"""The page itself, in a browser, through Playwright (sync API), against dl-ui served from a
+temporary folder; downloads added here link to nowhere on this machine, so that no lookup leaves
+it. In Chromium, or in WebKit, Safari's engine (``DLUI_WEB_BROWSER=webkit``). Skipped where
+Playwright or that browser isn't installed: CI's web jobs add both (``uv run --with playwright``).
+"""
 
 from __future__ import annotations
 
@@ -35,8 +36,9 @@ PASSWORD = "web-tests-pass"
 DESKTOP = {"width": 1280, "height": 900}
 PHONE = {"width": 390, "height": 844}
 NOWHERE = "http://127.0.0.1:9/files/{}.bin"  # (nothing listens there: a lookup fails at once)
-# In CI's web job, no browser is a failure, not a skip
+# In CI's web jobs, no browser is a failure, not a skip
 REQUIRED = bool(os.environ.get("DLUI_WEB_TESTS"))
+WEBKIT = os.environ.get("DLUI_WEB_BROWSER") == "webkit"  # else Chromium
 
 
 def unavailable(why: str) -> None:
@@ -48,21 +50,21 @@ def unavailable(why: str) -> None:
 @pytest.fixture(scope="session")
 def browser() -> Iterator[Any]:
     """Playwright's Chromium (``playwright install chromium``; the browser itself, not its headless
-    shell, which has no Back), else Google Chrome, as installed."""
+    shell, which has no Back), else Google Chrome, as installed; or Playwright's WebKit."""
     if sync_api is None:
         unavailable("Playwright isn't installed: uv run --with playwright pytest tests/web")
     with sync_api.sync_playwright() as pw:
-        chromium, why = None, ""
-        for channel in ("chromium", "chrome"):
+        started, why = None, ""
+        for channel in (None,) if WEBKIT else ("chromium", "chrome"):
             try:
-                chromium = pw.chromium.launch(channel=channel)
+                started = (pw.webkit if WEBKIT else pw.chromium).launch(channel=channel)
                 break
             except Exception as exc:
                 why = str(exc).splitlines()[0]
-        if chromium is None:
-            unavailable(f"no Chromium here: {why}")
-        yield chromium
-        chromium.close()
+        if started is None:
+            unavailable(f"no {'WebKit' if WEBKIT else 'Chromium'} here: {why}")
+        yield started
+        started.close()
 
 
 class Site(NamedTuple):
@@ -173,6 +175,8 @@ class Hand:
     browser, as ``page.evaluate()`` does."""
 
     def __init__(self, page: Page) -> None:
+        if WEBKIT:
+            pytest.skip("by Chromium's protocol alone")
         self.page, self.cdp = page, page.context.new_cdp_session(page.page)
         self.finger = (0.0, 0.0)
 
@@ -226,7 +230,8 @@ class Hand:
 
 def open_page(browser: Any, base: str, viewport: dict, **context: Any) -> Page:
     ctx = browser.new_context(viewport=viewport, **context)
-    ctx.grant_permissions(["clipboard-read", "clipboard-write"])
+    # (WebKit has none to grant for writing: a page may, after a tap)
+    ctx.grant_permissions(["clipboard-read"] if WEBKIT else ["clipboard-read", "clipboard-write"])
     page = Page(ctx.new_page())
     page.goto(base)
     page.fill("#login-user", "admin")

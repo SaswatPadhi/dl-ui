@@ -130,7 +130,7 @@ Static files with no build step: Bootstrap 5.3, Bootstrap Icons and plain ES mod
 
 ## Tests
 
-`tests/`: unit tests (each tool's command lines and parsers, on real captured output), the API, integration with the real tools through local proxies and test servers (MEGA's stand-in included), resilience (tools that crash or hang, full disks, restarts), leaks (two profiles that reach the same hosts, so a request going the wrong way shows), links the tools could make, and the jail itself. `tests/web/`: the page itself, in Chromium (Playwright): the links box, the sheets, options, the cards and the navbar. The screenshots in the README come from `scripts/screenshots.py`.
+`tests/`: unit tests (each tool's command lines and parsers, on real captured output), the API, integration with the real tools through local proxies and test servers (MEGA's stand-in included), resilience (tools that crash or hang, full disks, restarts), leaks (two profiles that reach the same hosts, so a request going the wrong way shows), links the tools could make, and the jail itself. `tests/web/`: the page itself, in Chromium and in WebKit, Safari's engine (Playwright): the links box, the sheets, options, the cards and the navbar, the file windows, a finger's touch (in Chromium). The screenshots in the README come from `scripts/screenshots.py`.
 
 ## Invariants
 
