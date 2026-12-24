@@ -444,9 +444,10 @@ class JobFiles extends Files {
       it.size ? of(bytes(it.pickedSize), `${bytes(it.size)}${it.sized ? "" : "+"}`) : ""];
   }
 
-  /** A file that failed, or is unavailable, says so alone: why is its job's log's. */
+  /** A file that failed, or is unavailable, says so alone: why is its job's log's. A downloaded one's ✓
+   * needs no word. */
   mark(it) {
-    return it.done ? ["bi-check-circle-fill text-success", "downloaded", "text-success"]
+    return it.done ? ["bi-check-circle-fill text-success", "downloaded", "text-success", true]
       : it.gone ? ["bi-slash-circle", "unavailable", ""]
       : it.trashed ? ["bi-trash3", "in the trash", ""]
       : it.deleted ? ["bi-file-earmark-x", "deleted", ""]

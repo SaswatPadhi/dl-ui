@@ -369,8 +369,9 @@ export class Files {
       <span class="meta text-body-secondary text-truncate">${this.meta(it)}</span>
     </label>`;
     }
-    return `<label class="list-group-item d-flex gap-2 align-items-start file-row${cls}" data-idx="${it.idx}"${keys}>
-      ${box("mt-1 flex-shrink-0")}
+    // (its box and buttons centred on its lines)
+    return `<label class="list-group-item d-flex gap-2 align-items-center file-row${cls}" data-idx="${it.idx}"${keys}>
+      ${box("flex-shrink-0")}
       <span class="min-w-0 flex-grow-1">
         <span class="name-clamp" title="${esc(it.name)}">${esc(name)}</span>
         <span class="d-block meta text-body-secondary">${this.meta(it)}</span>
@@ -412,8 +413,8 @@ export class Files {
       <span class="meta text-body-secondary text-truncate">${this.folderMeta(it)}</span>
     </label>`;
     }
-    return `<label class="list-group-item d-flex gap-2 align-items-start file-row folder-row" data-idx="${it.idx}" data-open tabindex="0">
-      ${box("mt-1 flex-shrink-0")}
+    return `<label class="list-group-item d-flex gap-2 align-items-center file-row folder-row" data-idx="${it.idx}" data-open tabindex="0">
+      ${box("flex-shrink-0")}
       <span class="min-w-0 flex-grow-1">
         <span class="name-clamp" title="${esc(it.name)}"><i class="bi bi-folder-fill folder-icon" aria-hidden="true"></i>${esc(it.name)}</span>
         <span class="d-block meta text-body-secondary">${this.folderMeta(it)}</span>
@@ -425,7 +426,7 @@ export class Files {
 
   folderMarks() { return {}; }
 
-  /** What marks a file apart: [icon, word, color], or nothing. */
+  /** What marks a file apart: [icon, word, color, whether its icon says it alone], or nothing. */
   mark() { return []; }
 
   /** The date shown on a file or folder. */
@@ -442,17 +443,19 @@ export class Files {
     return [this.place(it), ...this.counted(it), this.view === "list" && esc(this.date(it))].filter(Boolean).join(" · ");
   }
 
-  /** "4:12 · 12.3 MB · Nov 2, 2026 · downloaded" (a search's finds, their folder first); a tile's mark
-   * comes first, and its date and the mark's word show where it's wide enough (.roomy). */
+  /** "✓ 4:12 · 12.3 MB · Nov 2, 2026" (a search's finds, their folder first): its mark first, then its
+   * word at the end, but for one that says it alone (downloaded's ✓); a tile's date and that word show
+   * where it's wide enough (.roomy). */
   meta(it) {
     const parts = [this.place(it), esc(duration(it.duration)), esc(bytes(it.size))].filter(Boolean);
     const date = esc(this.date(it));
-    const [icon, word, color] = this.mark(it);
-    const mark = icon ? `<i class="bi ${icon}"></i>` : "";
-    if (this.view === "list") return [...parts, date, mark && `<span class="${color}">${mark} ${word}</span>`].filter(Boolean).join(" · ");
-    const more = [date, mark && `<span class="${color}">${word}</span>`].filter(Boolean);
+    const [icon, word, color, alone = false] = this.mark(it);
+    const mark = icon ? `<i class="bi ${icon}" role="img" title="${word}" aria-label="${word}"></i> ` : "";
+    const said = icon && !alone ? `<span class="${color}">${word}</span>` : "";
+    if (this.view === "list") return mark + [...parts, date, said].filter(Boolean).join(" · ");
+    const more = [date, said].filter(Boolean);
     const roomy = more.length ? `<span class="roomy">${parts.length ? " · " : ""}${more.join(" · ")}</span>` : "";
-    return `${mark && `${mark} `}${parts.join(" · ")}${roomy}`;
+    return `${mark}${parts.join(" · ")}${roomy}`;
   }
 
   // --- chosen, opened, played -----------------------------------------------------------
