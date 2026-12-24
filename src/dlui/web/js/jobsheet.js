@@ -67,16 +67,19 @@ function often(hours) {
 }
 const sentence = (text) => text.replace(/^e/, "E");
 
+// A password it has, shown as its mask, is changed whole: for another one, or none. It's selected, for
+// what's typed to replace it; Safari types beside it all the same, so its dots are then taken off. (Were
+// it emptied first, Safari would lose the first letter typed; were its dots only taken off after, a word
+// that a phone's keyboard composes could have its first letter twice.)
+const masked = ({ classList, dataset }) => classList.contains("secret") && own?.vals[dataset.key] === MASK;
+$("#job-sheet-options").addEventListener("beforeinput", (ev) => { if (masked(ev.target)) ev.target.select(); });
 $("#job-sheet-options").addEventListener("input", (ev) => {
   const { key, type } = ev.target.dataset;
   if (!own || !key) return;
+  if (masked(ev.target)) ev.target.value = ev.target.value.replaceAll(MASK[0], "");
   own.vals[key] = valueOf(ev.target);
   if (type !== "text") draw();
   $("#job-sheet-save").disabled = !changed();
-});
-// A password it has, shown as its mask: changed, it starts anew (another one, or none), never after it
-$("#job-sheet-options").addEventListener("beforeinput", (ev) => {
-  if (ev.target.classList.contains("secret") && ev.target.value === MASK) ev.target.value = "";
 });
 $("#job-every").addEventListener("change", () => { $("#job-sheet-save").disabled = !changed(); });
 $("#job-refresh").addEventListener("click", async () => {

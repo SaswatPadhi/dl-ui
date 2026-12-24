@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import json
 
-from tests.web.conftest import NOWHERE, add
+import pytest
+
+from tests.web.conftest import NOWHERE, Hand, add
 
 
 def test_new_downloads_options_from_settings(page):
@@ -97,9 +99,11 @@ def test_a_downloads_own_options(page):
     page.wait_for_selector("#job-sheet", state="hidden")
 
 
-def test_a_downloads_password_is_never_in_the_page(page):
-    """A download's password is never in the page: its sheet shows its mask, which, typed over, is
-    the new one sent (not the mask with it)."""
+@pytest.mark.parametrize("how", ["typed", "composed", "deleted"])
+def test_a_downloads_password_is_never_in_the_page(page, how):
+    """A download's password is never in the page: its sheet shows its mask. Typed over (composed,
+    as a phone's keyboard does, too), the new one is sent, whole, and not the mask with it; any of
+    it deleted, none is."""
     job = page.evaluate(
         """async (url) => {
              await fetch('api/queue/pause', {method: 'POST'});
@@ -119,10 +123,17 @@ def test_a_downloads_password_is_never_in_the_page(page):
     assert page.input_value(field) == "\u2022" * 4
     assert "hunter2" not in page.content()
     page.click(field)
-    page.keyboard.type("swordfish")
+    new = "" if how == "deleted" else "swordfish"
+    if how == "typed":
+        page.keyboard.type(new)
+    elif how == "composed":
+        Hand(page).composes(new)
+    else:
+        page.keyboard.press("Backspace")
+    assert page.input_value(field) == new
     with page.expect_request(lambda r: r.method == "PATCH") as patch:
         page.click("#job-sheet-save")
-    assert patch.value.post_data_json["options"]["password"] == "swordfish"
+    assert patch.value.post_data_json["options"]["password"] == new
 
 
 def test_ftp_tls_is_an_ftp_links_alone(page):

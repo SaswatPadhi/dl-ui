@@ -169,10 +169,10 @@ class Page:
 
 class Hand:
     """A hand on the page, for what Playwright has no word for: a finger that holds or moves, as
-    the browser takes one (it may scroll with it); and the browser's own Back button, which passes
-    over entries the page made with no tap since the last (``page.go_back()`` doesn't). By
-    Chromium's protocol, so in it alone. ``sees`` looks without it counting as a tap to the
-    browser, as ``page.evaluate()`` does."""
+    the browser takes one (it may scroll with it); a phone's keyboard; and the browser's own Back
+    button, which passes over entries the page made with no tap since the last (``page.go_back()``
+    doesn't). By Chromium's protocol, so in it alone. ``sees`` looks without it counting as a tap
+    to the browser, as ``page.evaluate()`` does."""
 
     def __init__(self, page: Page) -> None:
         if WEBKIT:
@@ -221,6 +221,13 @@ class Hand:
     def tap(self, selector: str) -> None:
         self.down(selector)
         self.up()
+
+    def composes(self, word: str) -> None:
+        """A word typed as a phone's keyboard does: given anew with each letter, then put in."""
+        for end in range(1, len(word) + 1):
+            now = {"text": word[:end], "selectionStart": end, "selectionEnd": end}
+            self.cdp.send("Input.imeSetComposition", now)
+        self.cdp.send("Input.insertText", {"text": word})
 
     def back(self) -> None:
         """The browser's Back (its mouse button's: the browser takes it, the page isn't told)."""
