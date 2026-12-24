@@ -2394,6 +2394,7 @@ class JobManager:
         now = {item.idx for item in items}
         if active:
             await self.store.select_items(job_id, now, add=True)
+            active.state.stats.pop("cursor", None)  # (files before where it stopped: first)
             if active.grab is not None:  # (more of a paused job's: they're done before the rest)
                 active.grab |= now
                 active.state.update(**{GRAB: sorted(active.grab)})
@@ -2403,6 +2404,7 @@ class JobManager:
                 self._restart(active)
             return await self._counted(job_id)
         job = await self.get_job(job_id)
+        job.stats.pop("cursor", None)  # (files before where it last stopped: from the start)
         if job.status == QUEUED and (first := job.stats.get(FIRST)):  # (these first too)
             await self.store.select_items(job_id, now, add=True)
             job.stats[FIRST] = sorted({*first, *now})

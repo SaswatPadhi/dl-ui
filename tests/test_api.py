@@ -1385,6 +1385,20 @@ def test_a_file_found_as_others_are_chosen_comes_as_the_choice_has_it(
     assert [(i["key"], i["selected"]) for i in items] == [("a", False), ("b", True), ("c", False)]
 
 
+def test_a_file_asked_for_now_starts_the_next_run_at_the_start(client):
+    """A file asked for now (⚡) may come before where the last run stopped (gallery-dl's cursor,
+    kept for the next run): the next one starts at the start."""
+    job = add_paused(client, files="a,b")
+    wait_listed(client, job["id"])
+    store = client.app.state.services.manager.store
+    stored = client.portal.call(store.get_job, job["id"])
+    stored.stats["cursor"] = "after-b"
+    client.portal.call(store.save_job, stored)
+    client.post("/api/queue/pause")  # (held: nothing starts meanwhile)
+    assert client.post(f"/api/jobs/{job['id']}/items/0/now").status_code == 200
+    assert "cursor" not in client.portal.call(store.get_job, job["id"]).stats
+
+
 def test_download_a_file_now(client, settings):
     unlisted = add(client, "https://a.b/u", files="a,b", delay="0.8", unlisted=True)
     wait_job(client, unlisted["id"], until=("running",))
