@@ -8,20 +8,20 @@
   <a href="https://github.com/SaswatPadhi/dl-ui/releases/latest"><img src="https://img.shields.io/github/v/release/SaswatPadhi/dl-ui" alt="Release"></a>
 </p>
 
-A self-hosted web app for downloading videos, galleries, files and open directories. Paste links, and dl-ui queues them for [yt-dlp], [gallery-dl], [megatools] and [curl], each through the proxy you choose. It runs in Docker, and you use it from any browser, your phone's too.
+A self-hosted web app that queues links for [yt-dlp], [gallery-dl], [megatools] and [curl]: videos, galleries, files and open directories, each through the proxy picked for it. It runs in Docker and works in any browser, phones included.
 
 ![The add form with detected tools, next to a live download queue](docs/screenshots/overview.png)
 
-## Highlights
+## Features
 
-- **One place for every download.** Videos and playlists, image galleries, MEGA folders, plain files (over HTTP or FTP) and whole open directories (a web server's *Index of /* pages, an S3 bucket, or an FTP server's folders): dl-ui picks the right tool for each link, and the one you prefer where two would do; a link no site claims, by asking its server whether it's a file or a page. Or choose a link's tool and options yourself, from its button beside it. A link needn't start with `https://`: `example.com/page` will do.
-- **A proxy for each download.** Save your SOCKS and HTTP proxies as profiles, see where each one exits, set how much each does at once, and pick one per download, or spread links across them all.
-- **Leak-proof.** Downloads reach the internet only through their proxy, enforced by the Linux kernel, not just by settings ([more](#proxy-profiles-security-and-privacy)).
-- **Choose what to download.** Pick the videos of a playlist, the pictures of a gallery or the files of a MEGA folder or collection, or of an open directory (folder by folder, or searching all of it), with their sizes, thumbnails and video previews (hover over a video, or swipe across it on a phone): before it starts (**Add paused**), or even mid-download. How many previews are fetched, how fast, which parts of a video they show, and whether MEGA's are (they count against its transfer quota) are yours to set. A job can look for new files on its link now and then, and its tool's options can be changed from its card.
-- **Your downloads, at hand.** Look through the downloads folder from any browser, as you choose files to download: folder by folder, as a list or as pictures (made as they come into view), each folder with its size, by name, size, date or when it came (what's still downloading left out); search all of it. Videos and music play (even mid-download), and pictures, PDFs, pages and text open right there. Choose what to delete (a long press, or a box): it waits in a trash for 30 days, then it's purged (what's still downloading stays, and goes on). Delete anything, from here, a download's file picker, or your own file manager: its download sees it go at once (and come back, if you put it back).
-- **Hands-off.** Downloads retry and resume by themselves, survive restarts, and wait when the disk runs low. A file that fails or crawls doesn't hold up the rest: it's tried again by itself. Over MEGA's transfer quota, MEGA downloads wait until it lets them go on. Removed and added again, a download carries on where it stopped (its partial files are kept, hidden, for 30 days), and one that finished has its file, nothing fetched.
-- **Made for phones too.** Add it to your home screen and it opens like an app, in light or dark.
-- **Scriptable.** Everything the page does, a JSON [API](docs/API.md) does too.
+- **A tool for each link:** yt-dlp for videos and playlists, gallery-dl for galleries, megatools for MEGA, curl for files (HTTP or FTP), and open-dir for open directories (*Index of /* pages, S3 buckets, FTP folders). A link's tool and options can also be set by hand. `example.com/page` works without `https://`.
+- **Proxy profiles:** SOCKS and HTTP proxies, each with its exit location and its own limits, picked per download or spread across links.
+- **Enforced by the kernel:** a download can connect only to its proxy ([more](#proxy-profiles-security-and-privacy)).
+- **File picker:** a playlist's videos, a gallery's pictures, or a MEGA folder's or open directory's files, with sizes, thumbnails and video previews, chosen before or during the download. A download can check its link for new files.
+- **Downloads folder:** browse, search and sort it; play videos and music; open pictures, PDFs, pages and text. Deleted files stay in a trash for 30 days.
+- **Retries and resumes:** downloads survive restarts, and wait while the disk is low or MEGA's transfer quota is used up. A failed or slow file is retried on its own without holding up the rest.
+- **Phones:** installs to the home screen; light and dark themes.
+- **API:** everything the page does, through a JSON [API](docs/API.md).
 
 <details>
 <summary><b>Screenshots</b></summary>
@@ -65,9 +65,9 @@ services:
 
 Start it with `docker compose up -d`, open `http://<host>:8080`, and sign in as `admin`.
 
-It needs Linux 6.0 or later with Landlock, which most distributions turn on (Debian, Ubuntu, Fedora, Alpine, TrueNAS SCALE); without it, dl-ui won't start. `latest` is the newest release (also `padhi/dl-ui` on Docker Hub), rebuilt whenever yt-dlp or gallery-dl release: update with `docker compose pull && docker compose up -d`.
+It needs Linux 6.0 or later with Landlock (on in Debian, Ubuntu, Fedora, Alpine and TrueNAS SCALE); without it, dl-ui won't start. `latest` is the newest release (also `padhi/dl-ui` on Docker Hub), rebuilt when yt-dlp or gallery-dl release. Update with `docker compose pull && docker compose up -d`.
 
-**Behind a reverse proxy**, dl-ui can be served at the root of a host, or under a subpath such as `https://example.com/dl-ui/` with `DLUI_BASE_PATH=/dl-ui`; the reverse proxy may keep or strip the prefix. One that isn't on the same machine (in another container, say) is to be listed in `DLUI_TRUSTED_PROXIES`, for dl-ui to take its word for who's signing in and whether it's HTTPS: `172.16.0.0/12` for Docker's networks.
+**Behind a reverse proxy:** serve it at a host's root, or under a subpath with `DLUI_BASE_PATH=/dl-ui` (the proxy may keep or strip the prefix). A reverse proxy on another machine or container must be in `DLUI_TRUSTED_PROXIES` (`172.16.0.0/12` for Docker's networks) for its forwarded headers to count.
 
 <details>
 <summary><b>Examples:</b> Caddy, nginx, Traefik</summary>
@@ -109,7 +109,7 @@ services:
       traefik.http.services.dl-ui.loadbalancer.server.port: "8080"
 ```
 
-On a port of its own (`https://example.com:8443`), the `Host` header must keep the port, or sign-in is refused (it says which host it saw).
+On a port other than 443 (`https://example.com:8443`), the `Host` header must keep the port, or sign-in is refused.
 
 </details>
 
@@ -134,47 +134,45 @@ On a port of its own (`https://example.com:8443`), the `Host` header must keep t
 
 How many downloads run at once, and how fast, is set at the top of **Settings**.
 
-**Folders.** Mount both: without a folder of yours, Docker keeps them in a hidden volume that's easily lost (dl-ui warns about it).
-- `/downloads` holds your downloads in one tree: yt-dlp's by site and uploader, gallery-dl's by site, curl's by host, megatools' under `mega/`, open directories' by host and path (`<host>/<path on the server>`); and in a hidden `.dl-ui` folder, the thumbnails and previews of listed files.
-- `/config` holds dl-ui's database, logs and caches. Add `cookies/*.txt` there to pick cookies per download, and `yt-dlp/config`, `gallery-dl/config.json`, `curl/curlrc` (open directories' too) or `megatools/megarc` for tool options that the page doesn't have. Plugins go in `yt-dlp/plugins` (yt-dlp's layout: `<package>/yt_dlp_plugins/extractor/*.py`, or a `.zip` of it) and `gallery-dl/plugins` (`*.py`); gallery-dl's yt-dlp, for the videos it hands it, loads yt-dlp's too. Settings lists those it finds under each tool. A plugin that works around a bug of its tool can name it, on a line of its own: `# dl-ui: until https://github.com/<owner>/<repo>/issues/<n>` (or Codeberg's). Once the tool installed has that fixed, dl-ui no longer loads the plugin, and Settings strikes it through: you can delete it then. To tell, dl-ui asks GitHub or Codeberg about those issues once a day, Direct.
+**Folders.** Mount both; otherwise Docker keeps them in a hidden volume that's easily lost (dl-ui warns about it).
+- `/downloads`: yt-dlp's files by site and uploader, gallery-dl's by site, curl's by host, megatools' under `mega/`, open directories' as `<host>/<path>`. Thumbnails and previews go in a hidden `.dl-ui` folder.
+- `/config`: the database, logs and caches. Optional: `cookies/*.txt` (picked per download); `yt-dlp/config`, `gallery-dl/config.json`, `curl/curlrc` (open-dir's too) and `megatools/megarc` for other options; plugins in `yt-dlp/plugins` (`<package>/yt_dlp_plugins/extractor/*.py`, or a `.zip` of it) and `gallery-dl/plugins` (`*.py`), listed in Settings. A plugin with a line `# dl-ui: until https://github.com/<owner>/<repo>/issues/<n>` (or Codeberg's) stops loading once the installed tool has that fix; dl-ui checks those issues once a day.
 
 ## Open directories
 
-- **Auto tries a link to a folder** (ending with `/`) that no site's tool claims as an open directory, *open-dir*: if its page isn't a folder's listing, the download goes to yt-dlp, with yt-dlp's options from Settings. Picked by hand, a page that isn't one fails. Another link that no site claims goes to curl, whose server is asked as it's added: a page at a folder's link (`/pub` sent on to `/pub/`) goes to open-dir.
-- **Listings it reads:** *Index of /…* pages (Apache, nginx, lighttpd, LiteSpeed, Python's and Node's servers, rclone, Tomcat, Jetty, IIS), Caddy's and miniserve's, pages of a template of their own whose links read as the files' names, and S3 buckets (MinIO, R2, B2, Google Cloud Storage too: the bucket's link, or with `?prefix=` for a folder of it). A link's credentials (`https://user:password@host/…`) are sent to its host alone, never on a command line.
-- **FTP and FTPS:** an `ftp://` or `ftps://` link to a folder (ending with `/`, or the server's top) is open-dir's: its server lists it (`MLSD`, or `LIST` as `ls -l` writes it). A link to a file by its name (`.iso`, `.zip`, `.mp4`…) is curl's; its server is asked about another as it's added: a file stays curl's, a folder goes to open-dir. `ftp://` takes TLS if the server offers it; a tool's *FTP TLS* option can require it (its certificate checked, or any: a server's own), and `ftps://` has it from the start (checked, unless any). A video's clips, and a frame of it for its picture, come from the server a part at a time (`REST`), before it's downloaded; other files' pictures come once they are. Passive mode only; through an HTTP proxy, its connections are tunneled (`CONNECT`). Not SFTP.
-- **Only the folder's own files and folders** are followed, never its parent, a sort order's link or another site; a folder listed as one above it (a link back) is skipped. Listing stops at 20 folders deep, 100,000 files or 5,000 folders, which *More* raises: a listing they stopped says so (*100,000+ files*).
-- **One file at a time,** each to a part of the job's link (`<name>.<tag>.part`: the same link, added again, carries on from it), renamed once it's whole, never over a file: one there already counts as downloaded, unless its listed size says it's another, which stays (the new one is numbered).
+- **Auto:** a link to a folder (ending with `/`) that no site's tool claims goes to open-dir; if the page isn't a listing, yt-dlp takes it. Other unclaimed links go to curl, which asks the server first: a folder goes to open-dir.
+- **Listings:** *Index of /* pages (Apache, nginx, lighttpd, LiteSpeed, Python, Node, rclone, Tomcat, Jetty, IIS), Caddy and miniserve, similar pages of their own, and S3 buckets (MinIO, R2, B2, Google Cloud Storage; `?prefix=` for a folder). A link's credentials (`user:password@`) go to its host alone, never on a command line.
+- **FTP and FTPS:** folders (ending with `/`) go to open-dir (`MLSD`, or `LIST`), files by name to curl; other links are checked when added. `ftp://` uses TLS when the server offers it, and the *FTP TLS* option can require it; `ftps://` uses it from the start. Video previews come in parts (`REST`), before the download. Passive mode only; HTTP proxies are tunneled (`CONNECT`). No SFTP.
+- **Limits:** only the folder's own files and subfolders are followed. A listing stops at 20 folders deep, 100,000 files or 5,000 folders (raised under *More*).
+- **Files:** one at a time, as `<name>.<tag>.part` until complete (the same link added again resumes it). A file already there counts as downloaded, unless its size differs: then the new one is numbered.
 
 ## Proxy profiles, security and privacy
 
-Add profiles in **Settings** (the gear icon): a name, a proxy URL (`socks5h://`, `http://` or `https://`, with an optional `user:password@`), a color and an icon. Pick one for each download in the form; the starred one is the default, and **Test** shows where a profile exits. Everything a download does goes through its profile, whatever the tools' own settings say.
+Add profiles in **Settings** (the sliders icon): a name, a proxy URL (`socks5h://`, `http://` or `https://`, with an optional `user:password@`), a color and an icon. The starred one is the default; **Test** shows where a profile exits. A download goes through its profile whatever the tools' own settings say.
 
-dl-ui is built so that a download can't give you away, even if a tool misbehaves.
+- **Kernel-enforced:** each download runs in a jail enforced by Linux. Through a proxy, it can connect to that proxy alone and can't look up names itself, so neither the IP address nor DNS lookups leak. Direct, it reaches the Internet alone: not dl-ui, the LAN or other local services (a pasted link to a LAN server still works). Anything else is blocked, and the download stops, saying why.
+- **Profiles kept apart:** each has its own cookies and site data, and a proxy's password goes to no other download. The tools can't read dl-ui's database or other profiles' cookies, and can write only to the downloads folder and their own, nor get dl-ui to write elsewhere through a symlink.
+- **Defaults:** sign-in required, revocable API tokens, a non-root user, and pages that load nothing from other sites.
+- **No telemetry**, in dl-ui or the tools. The only request dl-ui makes on its own is the plugin issue check (above), if a plugin names one.
 
-- **A killswitch in the kernel.** Every download runs in a jail that Linux enforces. Through a proxy, it can connect to that proxy and nowhere else, and can't look up names on its own: neither your address nor your DNS lookups leak. Direct, it reaches the Internet alone: not dl-ui, your LAN or anything else on your network, wherever a page sends it (a link you paste to a server on your LAN still works). Anything else is blocked, and the download stops, saying why.
-- **Profiles kept apart.** Each profile keeps its own cookies and site data, and a proxy's password reaches no other download. A download's tools can't read dl-ui's database or other profiles' cookies, and can't change anything outside the downloads folder and their own, nor have dl-ui do it for them by a link put where they write.
-- **Locked down by default.** Sign-in is required, scripts use tokens you can revoke, dl-ui runs as your user rather than root, and its pages load nothing from other sites.
-- **Nothing calls home.** No telemetry or analytics, in dl-ui or the tools. The one thing dl-ui asks of a site by itself: whether the bugs your plugins name are fixed, if they name any (above).
-
-**Direct**, no proxy at all, is red, so that it isn't picked by mistake. For isolation that doesn't rely on dl-ui, give it a network whose only way out is your VPN or proxies ([recipes](#isolation-by-the-network)).
+**Direct** (no proxy) is red. For isolation that doesn't depend on dl-ui, give it a network whose only way out is a VPN or proxy ([recipes](#isolation-by-the-network)).
 
 <details>
 <summary><b>Tips:</b> <code>socks5h</code>, a proxy on the Docker host, live streams</summary>
 
-- **Use `socks5h://`**, so that the proxy looks up host names. `socks5://`, which would look them up locally, is turned down.
+- **Use `socks5h://`**, so the proxy looks up host names; `socks5://` is refused.
 - **A proxy on the Docker host:** add `extra_hosts: ["host.docker.internal:host-gateway"]` to the service, and use `socks5h://host.docker.internal:1080`. The proxy must listen on the Docker bridge (e.g. `ssh -N -D 172.17.0.1:1080 user@server`); one that listens only on `127.0.0.1` needs `network_mode: host` and `socks5h://127.0.0.1:1080`.
 - **An `https://` proxy given by name** needs an `extra_hosts` entry too: downloads can't look up names themselves.
-- **Live streams** need an `http://` profile, or Direct: FFmpeg, which records them, can't use other proxies, so dl-ui stops it rather than let it go around yours.
+- **Live streams** need an `http://` profile, or Direct: FFmpeg, which records them, can't use other proxies, and dl-ui stops it rather than let it bypass them.
 
 </details>
 
 ### Isolation by the network
 
 <details>
-<summary><b>Recipes:</b> one VPN for everything, or only through your proxies</summary>
+<summary><b>Recipes:</b> one VPN for everything, or only through proxies</summary>
 
-**One VPN for everything.** dl-ui in a [gluetun] container's network: everything it sends goes through the VPN, and gluetun's firewall blocks the rest, even if the tunnel drops. Direct then means "through the VPN".
+**One VPN for everything:** dl-ui in a [gluetun] container's network. Everything goes through the VPN, and gluetun's firewall blocks the rest, even if the tunnel drops. Direct then means "through the VPN".
 
 ```yaml
 services:
@@ -193,7 +191,7 @@ services:
     # (environment and volumes as above; no ports: gluetun has them)
 ```
 
-**Only through your proxies.** dl-ui on an internal network, whose only way out is your proxies (here gluetun's HTTP proxy, as the profile `http://vpn:8888`); Direct can't work. The page comes through a reverse proxy on both networks. Use Docker 26.0 or later: older versions let lookups of outside names out of internal networks (CVE-2024-29018).
+**Only through proxies:** dl-ui on an internal network whose only way out is a proxy (here gluetun's, as the profile `http://vpn:8888`); Direct can't work. The page is served through a reverse proxy on both networks. Docker 26.0 or later is needed: older versions let DNS lookups out of internal networks (CVE-2024-29018).
 
 ```yaml
 services:
@@ -224,7 +222,7 @@ networks:
 
 ## Development
 
-You need [uv] and curl; for MEGA's links, megatools, built as the image builds it, with dl-ui's changes to it: `sh scripts/megatools/build.sh ~/megatools`, then `~/megatools/usr/bin` in your `PATH` (its tests are skipped without it; a distro's megatools takes files and folders, but not collections).
+Needs [uv] and curl. For MEGA, build megatools with dl-ui's patches, as the image does: `sh scripts/megatools/build.sh ~/megatools`, then add `~/megatools/usr/bin` to `PATH` (MEGA's tests are skipped without it).
 
 ```sh
 uv sync
@@ -237,7 +235,7 @@ uv run ruff check . && uv run ruff format --check .
 uv run --with playwright python scripts/screenshots.py   # the screenshots, again (uses Google Chrome)
 ```
 
-The tests run the real tools against local servers, through a local proxy that alone knows the test host's name, so a download only succeeds if it really goes through the proxy. CI runs them on amd64 and arm64, and again inside the image as it's published. The page's own (`tests/web`) run in Chromium through Playwright, which isn't one of dl-ui's dependencies: without it, they're left out; CI runs them in a job of their own.
+The tests run the real tools against local servers, through a local proxy that alone can resolve the test host, so a download passes only if it went through the proxy. CI runs them on amd64 and arm64, and in the image. The browser tests (`tests/web`) need Playwright, and are skipped without it.
 
 **Releasing.** Set the version in `pyproject.toml` (then run `uv lock`), commit, and push an annotated tag, e.g. `git tag -a v1.1 -m "What changed" && git push origin v1.1`. CI publishes the `1.1` image (and `latest`, if it's the newest release) and a GitHub release with the tag's message as its notes.
 
