@@ -71,6 +71,18 @@ from dlui.store import (
     new_job_id,
     now,
 )
+from dlui.tasks import (
+    CLIPS,
+    DOWNLOAD,
+    FILES,
+    PICTURES,
+    SIZES,
+    TITLE,
+    Task,
+    Tasks,
+    done_by,
+    track,
+)
 from dlui.thumbs import fetching, from_url, makedirs, stop_fetching, thumb_id, thumbnail
 from dlui.turns import AHEAD, ProfileTurns, Turns
 
@@ -160,26 +172,9 @@ TRICKLE_RATE, TRICKLE_TIME = 10_000, 60.0
 TOO_SLOW = "Too slow: under 10 KB/s for a minute"
 # A listed file chosen that a completed job's tool passed by, saying nothing of it: failed too
 NOT_DOWNLOADED = "Not downloaded"
-# A job's download, and its background work, by kind, as the running tasks window shows them
-DOWNLOAD = "download"
-FILES, SIZES, PICTURES, CLIPS, TITLE = "files", "sizes", "pictures", "clips", "title"
 # A run's stage as it waits for its files to be listed (_listed_first): in the running tasks, its
 # file list alone (FILES) shows, not a download, which hasn't begun
 LISTING_FIRST = "listing its files"
-
-
-@dataclass
-class Task:
-    """A piece of a job's background work, as the running tasks window shows it: what it's
-    on, and when it began (None while it waits its turn). ``stop`` stops it: it's done again
-    when it's needed (a job's files, when they're asked for, say)."""
-
-    id: str
-    job_id: str
-    kind: str  # FILES, SIZES, PICTURES, CLIPS or TITLE (DOWNLOAD: running_tasks() adds those)
-    what: str
-    stop: Callable[[], object]
-    began: float | None = None  # time.time()
 
 
 class ClipLater(Exception):
@@ -639,19 +634,6 @@ def _downloading(job: Job) -> str:
     return f"{what} · {int(done)}%" if done is not None else what
 
 
-def _done_by(doing: dict[str, object], job_id: str, me: object) -> None:
-    """Mark ``job_id``'s work in ``doing`` done, if it's ``me``'s: one stopped, ending after its
-    replacement began, leaves the replacement's mark."""
-    if doing.get(job_id) is me:
-        del doing[job_id]
-
-
-def _track(tasks: dict[str, asyncio.Task], job_id: str, work: Coroutine[Any, Any, None]) -> None:
-    """Run ``work`` in the background as ``tasks[job_id]``, until it ends."""
-    task = tasks[job_id] = asyncio.create_task(work)
-    task.add_done_callback(lambda done: tasks.pop(job_id) if tasks.get(job_id) is done else None)
-
-
 class JobManager:
     def __init__(self, settings: Settings, store: Store, registry: Registry, bus: EventBus) -> None:
         self.settings = settings
@@ -734,13 +716,7 @@ class JobManager:
         self._sources: dict[tuple[str, str], tuple[float, Media | NoSourceNow | None]] = {}
         self._profile_gen: dict[str, int] = {}  # bumped when a profile's proxy changes
         self._stopping = False
-        # The running tasks window: a job's background work under way (or waiting its turn; but
-        # pictures, which thumbs keeps), its stages that can stop alone (the stages after them
-        # going on), and how much of each stage waits to start.
-        self.tasks: dict[str, Task] = {}
-        self._task_ids = itertools.count(1)
-        self._stages: dict[tuple[str, str], asyncio.Task[None]] = {}
-        self._backlog: dict[tuple[str, str], Callable[[], int]] = {}
+        self.tasks = Tasks(self)  # its background work, as the running tasks window shows it
 
     # --- lifecycle ----------------------------------------------------------
 
@@ -961,7 +937,7 @@ class JobManager:
         tool = self.registry.find(job.tool)
         listed = job.listing and job.listing.get("state") == "ready"
         if tool and listed and job.id not in self.active and job.id not in self._listings:
-            _track(self._listings, job.id, self._ahead(job.id, tool))
+            track(self._listings, job.id, self._ahead(job.id, tool))
 
     def _turns_of(self, job_id: str, kind: str) -> Turns:
         """A job's turns for its pictures (``kind`` PICTURES) or clips (CLIPS)."""
@@ -1918,7 +1894,7 @@ class JobManager:
 
         me = asyncio.current_task()  # (a task of its own: _clip)
         what = f"{item.name} · clip {n + 1}"
-        with self._doing(job.id, CLIPS, what, me.cancel if me else lambda: None) as task:
+        with self.tasks.doing(job.id, CLIPS, what, me.cancel if me else lambda: None) as task:
             async with self._turns_of(job.id, CLIPS)(first if shown else lambda: 2):
                 task.began = time.time()
                 try:
@@ -3322,7 +3298,7 @@ class JobManager:
             self._listing_files.add(job.id)  # until they're listed (or that ends otherwise)
         looked_up = bool(listed and job.listing.get("looked_up"))
         listing = self._listing(job.id, tool, listed, looked_up, profile=job.proxy_id)
-        _track(self._listings, job.id, listing)
+        track(self._listings, job.id, listing)
 
     def _refresh(self, job: Job, background: bool = False) -> None:
         """List a listed job's files again, adding new ones, then look up their sizes; in the
@@ -3334,7 +3310,7 @@ class JobManager:
         listing = self._listing(
             job.id, tool, False, refresh=True, background=background, profile=job.proxy_id
         )
-        _track(self._listings, job.id, listing)
+        track(self._listings, job.id, listing)
         self.publish(job)
 
     async def _refresh_due(self) -> None:
@@ -3381,9 +3357,9 @@ class JobManager:
         if not tool or job.id in self._naming:
             return
         if self._probes(job):
-            _track(self._naming, job.id, self._probe(job.id, tool))
+            track(self._naming, job.id, self._probe(job.id, tool))
         elif not job.title and tool.quick_title:  # (else its listing names it, as soon)
-            _track(self._naming, job.id, self._find_title(job.id, tool))
+            track(self._naming, job.id, self._find_title(job.id, tool))
 
     def _probes(self, job: Job) -> bool:
         """Whether a job's tool is Auto's pick on a hunch that its link's site is asked about
@@ -3400,7 +3376,7 @@ class JobManager:
         the site didn't say, its run asks."""
         stop = functools.partial(self._stop_naming, job_id)
         me = asyncio.current_task()
-        with self._doing(job_id, TITLE, "Asking its site what it is", stop) as task:
+        with self.tasks.doing(job_id, TITLE, "Asking its site what it is", stop) as task:
             async with self._naming_slots:
                 task.began = time.time()
                 try:
@@ -3465,7 +3441,7 @@ class JobManager:
 
     async def _find_title(self, job_id: str, downloader: Downloader) -> None:
         stop = functools.partial(self._stop_naming, job_id)
-        with self._doing(job_id, TITLE, "Finding its title", stop) as task:
+        with self.tasks.doing(job_id, TITLE, "Finding its title", stop) as task:
             async with self._naming_slots:
                 task.began = time.time()
                 try:
@@ -3531,35 +3507,6 @@ class JobManager:
 
     # --- running tasks ---------------------------------------------------------
 
-    @contextlib.contextmanager
-    def _doing(
-        self, job_id: str, kind: str, what: str, stop: Callable[[], object]
-    ) -> Iterator[Task]:
-        """Show ``what`` a job has under way among the running tasks, while in the block: as
-        waiting its turn until its ``began`` is set. ``stop`` stops it."""
-        task = Task(str(next(self._task_ids)), job_id, kind, what, stop)
-        self.tasks[task.id] = task
-        try:
-            yield task
-        finally:
-            del self.tasks[task.id]
-
-    async def _stage(self, job_id: str, kind: str, work: Coroutine[Any, Any, None]) -> None:
-        """A stage of a job's background work, in a task of its own: stopped alone (from the
-        running tasks), the stages after it go on."""
-        stage = self._stages[job_id, kind] = asyncio.create_task(work)
-        try:
-            await stage
-        except asyncio.CancelledError:
-            if (me := asyncio.current_task()) and me.cancelling():
-                raise  # all of the job's background work stopped
-            with contextlib.suppress(JobError):  # (no longer looking up its sizes, say)
-                self.publish(await self.get_job(job_id))
-        finally:
-            if self._stages.get((job_id, kind)) is stage:  # (else another's begun since: its own)
-                del self._stages[job_id, kind]
-                self._backlog.pop((job_id, kind), None)
-
     async def running_tasks(self) -> list[dict[str, Any]]:
         """Jobs' downloads (under way, or in line) and background work, by the proxy profile
         it goes through (in their order), by job (in the queue's), then by kind: each task
@@ -3585,12 +3532,12 @@ class JobManager:
             elif status == QUEUED:
                 what = _downloading(active.job) if active else _in_line(retry_at)
                 add(job_id, DOWNLOAD, f"{DOWNLOAD}:{job_id}", what, None)
-        for task in self.tasks.values():
+        for task in self.tasks.under_way.values():
             add(task.job_id, task.kind, task.id, task.what, task.began)
         for path, fetch in fetching().items():  # pictures, kept by thumbs
             job_id = path.parent.parent.name
             add(job_id, PICTURES, f"{PICTURES}:{path.stem}", fetch.name, fetch.began)
-        for (job_id, kind), waiting in self._backlog.items():
+        for (job_id, kind), waiting in self.tasks.waiting.items():
             if count := waiting():
                 jobs.setdefault(job_id, {}).setdefault(kind, {"tasks": [], "waiting": 0})
                 jobs[job_id][kind]["waiting"] += count
@@ -3627,15 +3574,12 @@ class JobManager:
         if task_id == f"{DOWNLOAD}:{job_id}" or kind == DOWNLOAD or not (task_id or kind):
             await self._pause_quietly(job_id)
         if task_id:
-            if (task := self.tasks.get(task_id)) and task.job_id == job_id:
+            if (task := self.tasks.under_way.get(task_id)) and task.job_id == job_id:
                 task.stop()
             elif task_id.startswith(f"{PICTURES}:"):
                 stop_fetching(thumbs, thumbs / f"{task_id.partition(':')[2]}.webp")
         elif kind:
-            if stage := self._stages.get((job_id, kind)):
-                stage.cancel()
-            for task in [t for t in self.tasks.values() if (t.job_id, t.kind) == (job_id, kind)]:
-                task.stop()
+            self.tasks.stop(job_id, kind)
             if kind == PICTURES:
                 stop_fetching(thumbs)
         else:
@@ -3690,7 +3634,7 @@ class JobManager:
         if not (listed or refresh):
 
             def look_up() -> Coroutine[Any, Any, None]:
-                return self._stage(
+                return self.tasks.stage(
                     job_id, SIZES, self._look_up(job_id, downloader, rank, feed=feed)
                 )
 
@@ -3708,7 +3652,7 @@ class JobManager:
             elif not listed:
                 what = f"Listing{' again' * refresh} with {downloader.name}"
                 stop = functools.partial(self._stop_listing, job_id, clips=False)
-                with finding(), self._doing(job_id, FILES, what, stop) as task:
+                with finding(), self.tasks.doing(job_id, FILES, what, stop) as task:
                     try:
                         async with self._listing_slots(rank):
                             task.began = time.time()
@@ -3746,7 +3690,9 @@ class JobManager:
                     await feed.task  # type: ignore[misc]
             elif not looked_up:  # right away, as other jobs' files are listed; while it runs too
                 with finding():
-                    await self._stage(job_id, SIZES, self._look_up(job_id, downloader, rank, only))
+                    await self.tasks.stage(
+                        job_id, SIZES, self._look_up(job_id, downloader, rank, only)
+                    )
         finally:
             if feed and feed.task:  # (stopped, or the listing failed)
                 feed.task.cancel()
@@ -3861,13 +3807,13 @@ class JobManager:
                 kind: str, left: deque[Item], take: Callable[[Item], Awaitable[None]]
             ) -> None:
                 """As many at once as the job's turns let (those waiting take turns too)."""
-                self._backlog[job_id, kind] = lambda: len(left)
+                self.tasks.waiting[job_id, kind] = lambda: len(left)
                 async with asyncio.TaskGroup() as group:
                     for _ in range(max(1, self._turns_of(job_id, kind).limit)):
                         group.create_task(each(left, take))
 
-            await self._stage(job_id, PICTURES, all_of(PICTURES, pictures, fetch))
-            await self._stage(job_id, CLIPS, all_of(CLIPS, videos, cut))
+            await self.tasks.stage(job_id, PICTURES, all_of(PICTURES, pictures, fetch))
+            await self.tasks.stage(job_id, CLIPS, all_of(CLIPS, videos, cut))
             log.info(
                 "job %s: pictures and previews of the files shown first fetched ahead in %.0f s",
                 job_id,
@@ -3878,7 +3824,7 @@ class JobManager:
         except Exception:  # (the earlier stages are done)
             log.exception("fetching pictures and clips of job %s failed", job_id)
         finally:
-            _done_by(self._prefetching, job_id, me)
+            done_by(self._prefetching, job_id, me)
 
     async def _list_downloaded(self, job_id: str, downloader: Downloader) -> dict[str, Any] | None:
         """A completed job's files as its tool's record and the disk have them, with nothing
@@ -4222,7 +4168,7 @@ class JobManager:
                 (f"{at + 1}–{min(at + size, len(items))}", items[at : at + size], 0, 0.0)
                 for at in range(0, len(items), size)
             )
-            self._backlog[job_id, SIZES] = lambda: len(parts)
+            self.tasks.waiting[job_id, SIZES] = lambda: len(parts)
             pause, calm = 0.0, 0.0  # (while its server doesn't answer: how long it pauses, until)
 
             def take() -> None:
@@ -4267,7 +4213,7 @@ class JobManager:
                         what = f"{len(files)} of files {span}{again}" if asked else ""
                         what = what or f"Files {span} of {len(items)}"
                         one = asyncio.create_task(ask(job, ctx, files, f"looking up sizes{again}"))
-                        with self._doing(job_id, SIZES, what, one.cancel) as task:
+                        with self.tasks.doing(job_id, SIZES, what, one.cancel) as task:
                             task.began = time.time()
                             try:
                                 unanswered = await one
@@ -4333,7 +4279,7 @@ class JobManager:
         except Exception:
             log.exception("looking up sizes for job %s failed", job_id)
         finally:
-            _done_by(self._looking_up, job_id, me)
+            done_by(self._looking_up, job_id, me)
         with contextlib.suppress(JobError):
             await save(looked_up=True)
 

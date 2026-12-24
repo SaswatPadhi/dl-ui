@@ -84,6 +84,7 @@ from dlui.queue import _overall, anonymous_volume
 from dlui.rates import MOST, format_rate, kept_rate, parse_rate
 from dlui.sandbox import Secret
 from dlui.store import Job, Store
+from dlui.tasks import PICTURES, SIZES
 from dlui.turns import AHEAD, Shared, Turns
 from tests.support.servers import video
 
@@ -4679,22 +4680,22 @@ async def test_a_stopped_stages_end_leaves_the_next_ones_be(tmp_path, monkeypatc
         monkeypatch.setattr(mgr.lookup_turns, "of", lambda profile: turn)
         curl = mgr.registry.get("curl")
         for kind, doing, begin in [
-            (queue.SIZES, mgr._looking_up, lambda: mgr._look_up("j1", curl, lambda: 0)),
-            (queue.PICTURES, mgr._prefetching, lambda: mgr._ahead("j1", curl)),
+            (SIZES, mgr._looking_up, lambda: mgr._look_up("j1", curl, lambda: 0)),
+            (PICTURES, mgr._prefetching, lambda: mgr._ahead("j1", curl)),
         ]:
-            first = asyncio.create_task(mgr._stage("j1", kind, begin()))
+            first = asyncio.create_task(mgr.tasks.stage("j1", kind, begin()))
             await started.wait()
             first.cancel()  # (as the job's background work is stopped: _stop_listing)
             started.clear()
-            again = asyncio.create_task(mgr._stage("j1", kind, begin()))
+            again = asyncio.create_task(mgr.tasks.stage("j1", kind, begin()))
             await started.wait()
             ends.set()
             with contextlib.suppress(asyncio.CancelledError):
                 await first
-            assert "j1" in doing and mgr._backlog["j1", kind]() == 1
+            assert "j1" in doing and mgr.tasks.waiting["j1", kind]() == 1
             again.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await again
-            assert "j1" not in doing and ("j1", kind) not in mgr._backlog
+            assert "j1" not in doing and ("j1", kind) not in mgr.tasks.waiting
             started.clear()
             ends.clear()
