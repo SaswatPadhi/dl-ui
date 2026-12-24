@@ -39,7 +39,7 @@ from dlui.downloaders.base import (
     shared_names,
     size_in,
 )
-from dlui.downloaders.curl import _METER, _RETRYING, _seconds, _size, user_config
+from dlui.downloaders.curl import _METER, _RETRYING, _seconds, _size, credentials, user_config
 from dlui.downloaders.matchers import same_key
 from dlui.downloaders.opendir_run import (
     NOTE,
@@ -53,7 +53,6 @@ from dlui.downloaders.opendir_run import (
 from dlui.errors import UserError
 from dlui.options import OptionSpec
 from dlui.proxies import curl_proxy_args, curl_quoted
-from dlui.sandbox import Secret
 
 # Runs the listing and the downloads for dl-ui (see there), with the standard library only: -I.
 _RUN = Path(__file__).with_name("opendir_run.py")
@@ -167,7 +166,7 @@ class OpenDirectory(Downloader):
         argv += limit_rate(options.get("rate_limit") or "")
         if ctx.cookies:
             argv += ["--cookie", str(ctx.cookies)]
-        argv += _credentials(ctx.url)
+        argv += credentials(ctx.url)
         return argv + curl_proxy_args(ctx.proxy and ctx.proxy.url)
 
     def _run(self, options: dict[str, Any], ctx: RunContext, spec: dict[str, Any]) -> list[str]:
@@ -243,7 +242,7 @@ class OpenDirectory(Downloader):
         urls = "".join(f'url = {curl_quoted(f.url)}\noutput = "/dev/null"\n' for f in files)  # type: ignore[arg-type]
         config = ctx.job_dir / f"sizes-{files[0].idx}.curlrc"  # (a part's: others run too)
         safefs.write(config, ctx.job_dir, urls)
-        argv = [*fetch_args(ctx), *_credentials(ctx.url), "--head", "--rate", "2/s"]
+        argv = [*fetch_args(ctx), *credentials(ctx.url), "--head", "--rate", "2/s"]
         argv += ["--connect-timeout", "10"]
         argv += ["--write-out", "%{urlnum}\t%{http_code}\t%header{content-length}\n"]
 
@@ -551,19 +550,6 @@ def local_path(url: str) -> str | None:
     if not names or None in names:
         return None
     return "/".join([host_folder(url), *names])  # type: ignore[list-item]
-
-
-def _credentials(url: str) -> list[str]:
-    """curl's options for the credentials in ``url`` (``user:password@``), if it has any: in a
-    config file of its own (a command line is anyone's to read). curl sends them to its host
-    alone, not on to another one it's sent to."""
-    parts = urlsplit(url.strip())
-    if parts.username is None:
-        return []
-    user = f"{unquote(parts.username)}:{unquote(parts.password or '')}"
-    if re.search(r"[\x00-\x1f\x7f]", user):
-        return []
-    return ["-K", Secret("user.curlrc", f"user = {curl_quoted(user)}\n")]
 
 
 def _tag(url: str) -> str:

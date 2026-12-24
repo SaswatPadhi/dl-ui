@@ -529,6 +529,17 @@ def test_curl_command_names_and_resume(tmp_path):
     assert CURL.resumable("https://ex.com/a/file.zip", opts, {}) is None  # not known yet
 
 
+def test_curl_keeps_a_links_credentials_off_its_command_line(tmp_path):
+    """``user:password@``: in a file of curl's own (a command line is anyone's to read), the link
+    going without them, as it's downloaded and as its server is asked what it is."""
+    url = "https://me:s3cret@ex.com/a/file.zip"
+    c, options = ctx(tmp_path, url=url), CURL.validate({})
+    for argv in (CURL.build_command(url, options, c), CURL._probe_command(url, options, c, True)):
+        assert "s3cret" not in " ".join(argv) and argv[-1] == "https://ex.com/a/file.zip"
+        configs = [value.text for value in values(argv, "-K") if isinstance(value, Secret)]
+        assert 'user = "me:s3cret"\n' in configs
+
+
 async def test_curl_lists_its_one_file_once_saved(tmp_path):
     """curl's listing is the one file a job's runs saved, once saved (nothing is run): to see and
     play, found where it was saved, and a video's clips cut from it."""

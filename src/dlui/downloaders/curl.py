@@ -11,7 +11,7 @@ import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from dlui import safefs
 from dlui.downloaders.base import (
@@ -23,6 +23,7 @@ from dlui.downloaders.base import (
     Probed,
     RunContext,
     Unsuited,
+    bare_url,
     find_binary,
     fit_name,
     host_folder,
@@ -31,7 +32,8 @@ from dlui.downloaders.base import (
     url_basename,
 )
 from dlui.options import OptionSpec
-from dlui.proxies import curl_proxy_args
+from dlui.proxies import curl_proxy_args, curl_quoted
+from dlui.sandbox import Secret
 
 _RESULT = "[dlui-result] "
 # curl's progress meter, e.g.
@@ -182,6 +184,19 @@ def _answer(out: str) -> tuple[dict[str, Any], str] | None:
     return (info, said[1]) if isinstance(info, dict) else None
 
 
+def credentials(url: str) -> list[str]:
+    """curl's options for the credentials in ``url`` (``user:password@``), if it has any: in a
+    config file of its own (a command line is anyone's to read), the link going without them
+    (``bare_url``). curl sends them to its host alone, not on to another one it's sent to."""
+    parts = urlsplit(url.strip())
+    if parts.username is None:
+        return []
+    user = f"{unquote(parts.username)}:{unquote(parts.password or '')}"
+    if re.search(r"[\x00-\x1f\x7f]", user):
+        return []
+    return ["-K", Secret("user.curlrc", f"user = {curl_quoted(user)}\n")]
+
+
 def _asked_as(options: dict[str, Any], ctx: RunContext) -> list[str]:
     """How the job's requests go, as its download's and its server's questions alike: their
     Referer, user agent and cookies, and its proxy (after any config file)."""
@@ -321,7 +336,7 @@ class Curl(Downloader):
         argv += ["--proto", "=http,https", "--proto-redir", "=http,https", "-o", "/dev/null"]
         argv += ["--range", "0-0", "--max-filesize", "1"] if get else ["--head"]
         argv += ["--write-out", f"{_RESULT}%{{json}}\n{_RESULT}%header{{content-disposition}}\n"]
-        return [*argv, *_asked_as(options, ctx), "--", url]
+        return [*argv, *credentials(url), *_asked_as(options, ctx), "--", bare_url(url)]
 
     def parse_version(self, first_line: str) -> str:
         parts = first_line.split()  # "curl 8.14.1 (x86_64-pc-linux-gnu) libcurl/..."
@@ -380,7 +395,7 @@ class Curl(Downloader):
                 safefs.rename(Path(left), aside, ctx.download_dir, safefs.LINKS)
             argv += ["-O", "-J", "--no-clobber", "--remove-on-error"]
         argv += limit_rate(options["rate_limit"])
-        return [*argv, *_asked_as(options, ctx), "--", url]
+        return [*argv, *credentials(url), *_asked_as(options, ctx), "--", bare_url(url)]
 
     @staticmethod
     def _writing(state: JobState, ctx: RunContext) -> str | None:
