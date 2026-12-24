@@ -17,6 +17,7 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import replace
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote, unquote, urljoin
@@ -1616,6 +1617,23 @@ def test_the_queues_pause_and_resume(client, settings):
     assert client.post("/api/jobs/resume", json={"ids": []}).json() == {"resumed": []}
     for job_id in (first, second, hidden, added, grab):
         client.post(f"/api/jobs/{job_id}/cancel")
+
+
+def test_a_job_whose_failed_files_are_due_counts_as_unfinished(client):
+    """A download failed for its files alone, tried again by itself later, is as good as
+    waiting: Pause All pauses it, its link isn't added again with its tool, and its profile
+    isn't deleted."""
+    far = client.post("/api/proxies", json={"name": "Far", "url": "socks5h://127.0.0.1:9"}).json()
+    body = {"url": "https://a.b/f", "tool": "dummy", "proxy": far["id"], "paused": True}
+    job = client.post("/api/jobs", json=body).json()[0]
+    store = client.app.state.services.manager.store
+    failed = replace(client.portal.call(store.get_job, job["id"]), status="failed", error=None)
+    client.portal.call(store.save_job, replace(failed, retry_at=now(3600)))
+    assert client.post("/api/jobs", json=body).status_code == 409
+    assert client.delete(f"/api/proxies/{far['id']}").status_code == 409
+    assert client.post("/api/jobs/pause").json() == {"paused": [job["id"]]}
+    paused = client.get(f"/api/jobs/{job['id']}").json()
+    assert (paused["status"], paused["retry_at"]) == ("paused", None)
 
 
 def test_a_paused_jobs_file_asked_for_now_waits_out_the_queue_held(client, settings):

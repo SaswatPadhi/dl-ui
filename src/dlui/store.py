@@ -355,9 +355,11 @@ class Store:
         return {row[0] for row in rows}
 
     async def jobs_using_proxy(self, proxy_id: str) -> int:
+        """How many unfinished jobs go through a profile: finished ones whose files that failed
+        are tried again by themselves too (``retry_at``)."""
         row = await self.db.fetchone(
-            "SELECT COUNT(*) FROM jobs"
-            " WHERE proxy_id = ? AND status IN ('queued', 'running', 'paused')",
+            "SELECT COUNT(*) FROM jobs WHERE proxy_id = ? AND (status IN ('queued', 'running',"
+            " 'paused') OR status IN ('completed', 'failed') AND retry_at IS NOT NULL)",
             (proxy_id,),
         )
         return row[0]

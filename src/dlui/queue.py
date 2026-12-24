@@ -637,6 +637,13 @@ def _retry_after(until: str | None) -> dict[str, str] | None:
     return {"Retry-After": str(max(1, math.ceil(wait)))}
 
 
+def _due(job: Job) -> bool:
+    """Whether a finished job's files that failed are to be tried again by themselves (when its
+    ``retry_at`` comes): as good as waiting (paused by Pause All, its link with its tool not
+    added again, its profile kept)."""
+    return job.status in (COMPLETED, FAILED) and bool(job.retry_at)
+
+
 def _failed_files(job: Job) -> bool:
     """Whether a job failed for its files alone: its run ended well (no error of its own), but
     files of it failed (not for good). It's failed till they're in, tried again by themselves."""
@@ -1200,7 +1207,7 @@ class JobManager:
         jobs = [
             j
             for j in await self._in_view(ids)
-            if j.status in (QUEUED, RUNNING) and GRAB not in j.stats
+            if (j.status in (QUEUED, RUNNING) or _due(j)) and GRAB not in j.stats
         ]
         paused = []
         for job in sorted(jobs, key=lambda j: j.status == RUNNING):
@@ -1447,7 +1454,11 @@ class JobManager:
     async def _unfinished_jobs(self, but: str = "") -> list[Job]:
         """The jobs that aren't finished: no two jobs may get the same link with the same
         tool at once, since they would write the same files."""
-        return [j for j in await self.list_jobs() if j.id != but and j.status not in FINISHED]
+        return [
+            j
+            for j in await self.list_jobs()
+            if j.id != but and (j.status not in FINISHED or _due(j))
+        ]
 
     async def _check_unfinished(self, job: Job) -> None:
         others = await self._unfinished_jobs(but=job.id)
