@@ -132,7 +132,7 @@ def test_a_downloaded_files_picture_and_clips_by_its_path(client, settings):
     assert entries["notes.txt"].keys().isdisjoint({"thumb", "preview"})
     photo, clip = entries["photo.png"], entries["clip.mp4"]
     assert photo["thumb"] and "preview" not in photo
-    assert clip["thumb"] == clip["preview"] and clip["clips"] == [] and clip["duration"] is None
+    assert clip["thumb"] and clip["preview"] and clip["clips"] == [] and clip["duration"] is None
 
     shot = client.get(f"/api/thumbs/site/photo.png?v={photo['thumb']}")
     assert shot.status_code == 200 and shot.headers["content-type"] == "image/webp"
@@ -155,6 +155,16 @@ def test_a_downloaded_files_picture_and_clips_by_its_path(client, settings):
     (root / "site" / "photo.png").write_bytes(picture("blue", (640, 480)))
     changed = {e["name"]: e for e in listing(client, "site")["entries"]}["photo.png"]
     assert changed["thumb"] != photo["thumb"]  # (a new picture for the file as it is now)
+
+    # Clips cut otherwise in Settings: none of the old ones; each cut anew, as many as it says
+    assert client.put("/api/settings", json={"previews": {"clip_count": 2}}).status_code == 200
+    two = {e["name"]: e for e in listing(client, "site")["entries"]}["clip.mp4"]
+    assert (two["thumb"], two["clips"]) == (again["thumb"], []) and two["preview"] != again[
+        "preview"
+    ]
+    assert client.get("/api/clips/2/site/clip.mp4").status_code == 422
+    assert client.get("/api/clips/1/site/clip.mp4").status_code == 200
+    assert {e["name"]: e for e in listing(client, "site")["entries"]}["clip.mp4"]["clips"] == [1]
 
 
 def test_a_listing_asked_for_again_as_it_was_is_answered_so(client, settings):

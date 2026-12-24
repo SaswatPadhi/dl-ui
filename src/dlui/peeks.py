@@ -78,16 +78,17 @@ class Peeks:
     def about(self, rel: str, entry: dict[str, Any]) -> dict[str, Any]:
         """What a listing says of a file's (``entry``, at ``rel``) picture and clips: ``thumb``,
         a picture's or a video's (a name that changes with the file), unless it was found to
-        have none; and a video's ``preview`` (the same), the ``clips`` cut so far, and its
-        ``duration`` once it's known."""
+        have none; and a video's ``preview`` (one that changes with Settings' clips too), the
+        ``clips`` cut so far, and its ``duration`` once it's known."""
         if entry.get("kind") not in SHOWN:
             return {}
         key = key_of(rel, entry["size"], entry["modified"])
         about: dict[str, Any] = {"thumb": None if key in self._unpictured else key}
         if entry["kind"] == "video":
+            cut = previews.clips_id(key)
             about |= {
-                "preview": key,
-                "clips": sorted(self._clips.get(key, ())),
+                "preview": cut,
+                "clips": sorted(self._clips.get(cut, ())),
                 "duration": self._lengths.get(key),
             }
         return about
@@ -125,10 +126,11 @@ class Peeks:
         if not (found := await asyncio.to_thread(self._file, rel)) or found[2] != "video":
             return None
         real, key, _ = found
-        path = self.folder / f"{key}-{n}.mp4"
+        cut = previews.clips_id(key)  # (as Settings has them now)
+        path = self.folder / f"{cut}-{n}.mp4"
         if await asyncio.to_thread(safefs.exists, path, self.root):
             return path
-        return await self._once(("clip", key, str(n)), lambda: self._cut(real, key, n, path))
+        return await self._once(("clip", cut, str(n)), lambda: self._cut(real, key, n, path))
 
     def _file(self, rel: str) -> tuple[Path, str, str] | None:
         """The file at ``rel``: where it really is, its name here, and its kind (a picture or a
@@ -211,7 +213,7 @@ class Peeks:
                 return None
         if not cut:
             return None
-        self._clips.setdefault(key, set()).add(n)
+        self._clips.setdefault(path.stem.rpartition("-")[0], set()).add(n)  # (its clips_id)
         return path
 
     def _know(self) -> None:

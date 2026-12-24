@@ -214,12 +214,18 @@ async def rest() -> None:
         await asyncio.sleep(random.uniform(0, most))
 
 
-def preview_id(item: Item) -> str:
-    """The name a file's clips are kept under; it changes with the file, and with the size,
-    the places clips are cut at and how long they are (those cut otherwise are cut again)."""
+def clips_id(name: str) -> str:
+    """The name the clips of a file (``name``: what it is, as it is now) are kept under; it
+    changes with it, and with the size, the places clips are cut at and how long they are, as
+    Settings has them (those cut otherwise are cut again)."""
     longer = f" {chosen.clip_seconds}s" if chosen.clip_seconds != 2 else ""  # (2: as before 3.0)
-    what = f"{HEIGHT} {chosen.clip_places}{longer} {item.key}"
+    what = f"{HEIGHT} {chosen.clip_places}{longer} {name}"
     return hashlib.sha256(what.encode()).hexdigest()[:16]
+
+
+def preview_id(item: Item) -> str:
+    """The name a listed file's clips are kept under (``clips_id``, of its key)."""
+    return clips_id(item.key)
 
 
 def starts(duration: float | None) -> list[float]:
