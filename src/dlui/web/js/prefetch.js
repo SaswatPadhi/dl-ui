@@ -176,7 +176,12 @@ track.addEventListener("keydown", (ev) => {
   }, 600);
 });
 
-$("#pv-spread").addEventListener("click", () => save({ clip_count: places.length }));
+// Spread again: what the keys did just before, not saved after it (their save, still to come)
+$("#pv-spread").addEventListener("click", () => {
+  clearTimeout(keyed);
+  keyed = null;
+  save({ clip_count: places.length });
+});
 
 /** A clip more or fewer: drawn at once, saved (drawn again as the server has it). */
 function recount(next, last) {
