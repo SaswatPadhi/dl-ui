@@ -206,6 +206,7 @@ def test_a_jobs_undo_in_the_download_folders_window(browser):
         (site.downloads / "a.txt").write_text("a")
         (site.downloads / "x").mkdir()
         page = open_page(browser, site.url, DESKTOP)
+        page.wait_for_selector(".job[data-id=done00]")  # (there's nothing to open before it's in)
         page.evaluate("() => import('./js/files.js').then((m) => m.openFiles('done00'))")
         page.wait_for_selector("#files-list [data-play]")
         page.focus("#files-list [data-play]")  # (a downloaded file's box can't be ticked: no click)
