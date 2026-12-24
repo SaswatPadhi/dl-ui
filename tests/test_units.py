@@ -4429,3 +4429,77 @@ async def test_proxy_moved_evicts_cached_sources_and_video_frame_quota_msg(tmp_p
             await mgr._video_frame(job, mega_tool, ctx, Item("k1", "v.mp4"), downloads / "x.webp")
     finally:
         await db.close()
+
+
+@contextlib.asynccontextmanager
+async def _manager(tmp_path: Path) -> Any:
+    """A job manager on a database of its own, its dispatcher not started."""
+    from dlui.events import EventBus
+
+    (tmp_path / "downloads").mkdir()
+    (tmp_path / "config").mkdir()
+    db = Database(tmp_path / "config" / "dlui.db")
+    await db.connect()
+    try:
+        settings = Settings(download_dir=tmp_path / "downloads", config_dir=tmp_path / "config")
+        yield queue.JobManager(settings, Store(db), default_registry(), EventBus())
+    finally:
+        await db.close()
+
+
+async def test_a_job_whose_run_isnt_over_isnt_claimed_again(tmp_path):
+    """A job runs once at a time: not claimed again till its run is over, though the database
+    says it waits (its run saved how it ended, just before; or a copy of it saved as it waited,
+    after it was claimed)."""
+    async with _manager(tmp_path) as mgr:
+        await mgr.store.add_job(Job("j1", "https://example.com/a.bin", "curl", "curl"))
+        run = await mgr._claim()
+        assert run and run.id == "j1"
+        mgr.active["j1"] = queue._Active(run, JobState())
+        await mgr.store.save_job(replace(run, status=queue.QUEUED))
+        assert await mgr._claim() is None
+        del mgr.active["j1"]  # (its run's over)
+        assert (again := await mgr._claim()) and again.id == "j1"
+
+
+@pytest.mark.parametrize("meanwhile", ["claimed", "paused", "taken over"])
+async def test_a_link_taken_over_as_its_job_changes(tmp_path, monkeypatch, meanwhile):
+    """Another tool takes a waiting job's link over (_fall_back) as the job changes otherwise:
+    claimed (its run's copy is what's taken over: it runs again, with that), or paused (it stays
+    so): the copy of it read as it waited, older then, isn't what's saved. Taken over by another
+    tool meanwhile, it stays so."""
+    async with _manager(tmp_path) as mgr:
+        url = "ftp://127.0.0.1/pub/sub"
+        fallback = {"tool": "opendir", "options": {}}
+        await mgr.store.add_job(Job("j1", url, "auto", "curl", fallback=fallback))
+        check, runs = mgr._check_unfinished, []
+
+        async def dispatched() -> None:  # (as the dispatcher does: claimed, then started)
+            if run := await mgr._claim():
+                mgr.active[run.id] = queue._Active(run, JobState())
+                runs.append(run)
+
+        async def changed(job: Job) -> None:  # (as it's taken over, once it's read)
+            await check(job)
+            if meanwhile == "paused":
+                await mgr.pause_job("j1", quiet=True)
+            elif meanwhile == "taken over":  # (by yt-dlp, say)
+                await mgr.store.take_over(
+                    await mgr.store.get_job("j1"), "ytdlp", {}, None, None, None
+                )
+            else:
+                runs.append(asyncio.create_task(dispatched()))
+                await asyncio.sleep(0)  # (its claim under way)
+
+        monkeypatch.setattr(mgr, "_check_unfinished", changed)
+        other = await mgr._fall_back("j1", mgr.registry.get("curl"), "A folder", "folder")
+        saved = await mgr.store.get_job("j1")
+        if meanwhile == "taken over":
+            assert (other, saved.tool) == (None, "ytdlp")
+            return
+        assert other and other.id == "opendir"
+        status = queue.PAUSED if meanwhile == "paused" else queue.RUNNING
+        assert (saved.status, saved.tool) == (status, "opendir")
+        if meanwhile == "claimed":
+            await runs[0]
+            assert runs[1].tool == "opendir"  # (its run's)

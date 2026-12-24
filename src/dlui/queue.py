@@ -837,6 +837,9 @@ class JobManager:
         # Removed downloads' partial files, held (_hold): hidden, put back for a run, hidden again
         # and deleted one at a time
         self._holding = asyncio.Lock()
+        # A job claimed, or another tool taking one over (_fall_back): one at a time, so that a
+        # job claimed as its link is taken over is taken over as its run has it (_claim)
+        self._claiming = asyncio.Lock()
         self._purger: asyncio.Task | None = None  # deletes what's been held long enough
         self._naming: dict[str, asyncio.Task] = {}  # by job: finding its title
         # Titles found as many at once as files are listed: a title never waits behind lists
@@ -2907,8 +2910,13 @@ class JobManager:
 
     async def _claim(self) -> Job | None:
         """Claim the next job that is due, if a slot is free for it: overall and on its
-        profile (and that its profile's MEGA quota lets go)."""
-        return await self.store.claim_next(self._full(), self._held()) if self._free() else None
+        profile (and that its profile's MEGA quota lets go); not one whose run isn't over. The
+        dispatcher starts it before anything else goes on (nothing it awaits comes between):
+        another tool taking its link over meanwhile (_fall_back) finds it running, as it is."""
+        if not self._free():
+            return None
+        async with self._claiming:
+            return await self.store.claim_next(self._full(), self._held(), tuple(self.active))
 
     def _free(self) -> bool:
         return len(self.active) < self.max_active
@@ -4282,17 +4290,26 @@ class JobManager:
             options = other.validate(target.get("options"))
         except UserError:  # (a tool's options changed meanwhile: as by default)
             options = other.validate(None)
-        log.info("job %s: %s: %s takes it over", job_id, why, other.name)
         rest = None  # (open-dir's, for a page that isn't a listing: yt-dlp's, as Auto picked it)
         if target is not fallback and other.on_a_hunch(job.url):
             rest = {"tool": fallback.get("tool"), "options": fallback.get("options")}
-        job.tool, job.options, job.fallback = other.id, options, rest
-        job.title, job.listing = other.initial_title(job.url, options), None
-        if active := self.active.get(job_id):
-            active.state.title = job.title
-        await self.store.set_title(job_id, job.title)
-        await self.store.save_items(job_id, [])
-        await self._save(job)
+        title = other.initial_title(job.url, options)
+        # As its run has it, if it runs (claimed meanwhile, say: its copy as it waited is older
+        # now); else as it waits, unless another tool took it over meanwhile.
+        async with self._claiming:
+            if active := self.active.get(job_id):
+                job = active.job
+            was = None if active else downloader.id
+            if job.tool != downloader.id or not await self.store.take_over(
+                job, other.id, options, rest, title, was
+            ):
+                return None
+            if active:
+                active.state.title = job.title
+            await self.store.save_items(job_id, [])
+        log.info("job %s: %s: %s takes it over", job_id, why, other.name)
+        with contextlib.suppress(JobError):  # (as it is now: paused meanwhile, say)
+            self.bus.publish("job", self.job_api(await self.get_job(job_id)))
         return other
 
     def _go_on(self, job: Job) -> None:

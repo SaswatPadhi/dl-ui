@@ -156,6 +156,40 @@ class Store:
         if row and job.title is None and row["title"]:
             job.title = row["title"]
 
+    async def take_over(
+        self,
+        job: Job,
+        tool: str,
+        options: dict[str, Any],
+        fallback: dict[str, Any] | None,
+        title: str | None,
+        was: str | None,
+    ) -> bool:
+        """Another tool takes a job's link over: its ``options``, Auto's next pick (``fallback``),
+        its ``title`` (none: none) and its listing starting over, saved alone (not ``job``'s
+        other fields: a copy read as it waited is older than the job, once claimed), where it
+        still has tool ``was`` (if given: none took it over meanwhile); and ``job`` gets them.
+        Whether it did."""
+        took = replace(
+            job, tool=tool, options=options, fallback=fallback, title=title, listing=None
+        )
+        data = _encode(took)
+        params = {k: data[k] for k in ("id", "tool", "options", "fallback", "title", "listing")}
+        guard = ""
+        if was is not None:
+            guard, params["was"] = " AND tool = :was", was
+        row = await self.db.fetchone(
+            "UPDATE jobs SET tool = :tool, options = :options, fallback = :fallback,"
+            f" title = :title, listing = :listing WHERE id = :id{guard} RETURNING id",
+            params,
+        )
+        if row is None:
+            return False
+        job.tool, job.options, job.fallback = tool, options, fallback
+        job.title, job.listing = title, None
+        job.as_read = {key: data[key] for key in _SET_ALONE}  # (as saved: see save_job)
+        return True
+
     async def set_title(self, job_id: str, title: str | None) -> None:
         await self.db.execute("UPDATE jobs SET title = ? WHERE id = ?", (title, job_id))
 
@@ -210,13 +244,18 @@ class Store:
         )
 
     async def claim_next(
-        self, full: Collection[str] = (), held: tuple[Collection[str], Collection[str]] = ((), ())
+        self,
+        full: Collection[str] = (),
+        held: tuple[Collection[str], Collection[str]] = ((), ()),
+        running: Collection[str] = (),
     ) -> Job | None:
         """Atomically mark the next due queued job as running and return it (or a finished
         one whose files that failed are due to be tried again), skipping the jobs of the proxy
         profiles that are ``full``, and those of ``held``'s tools on its profiles (MEGA's, on
-        those whose transfer quota is used up); one for files asked for now first (``grab``, or
-        ``first``: resumed as it waited for them)."""
+        those whose transfer quota is used up), and those whose runs aren't over (``running``:
+        a run saves how it ended just before, and a copy of a job saved as it waited may say it
+        waits still); one for files asked for now first (``grab``, or ``first``: resumed as it
+        waited for them)."""
         tools, profiles = held
         row = await self.db.fetchone(
             f"""
@@ -226,6 +265,7 @@ class Store:
              WHERE id = (SELECT id FROM jobs
                           WHERE (status = 'queued' AND (retry_at IS NULL OR retry_at <= ?)
                                  OR status IN ('completed', 'failed') AND retry_at <= ?)
+                            AND id NOT IN ({", ".join("?" * len(running))})
                             AND proxy_id NOT IN ({", ".join("?" * len(full))})
                             AND NOT (tool IN ({", ".join("?" * len(tools))})
                                      AND proxy_id IN ({", ".join("?" * len(profiles))}))
@@ -234,7 +274,7 @@ class Store:
                           LIMIT 1)
             RETURNING *
             """,
-            (stamp := now(), stamp, stamp, *full, *tools, *profiles),
+            (stamp := now(), stamp, stamp, *running, *full, *tools, *profiles),
         )
         return Job.from_row(row) if row else None
 
