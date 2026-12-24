@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from dlui import queue
+from dlui import queue, storage
 from dlui.app import create_app
 from dlui.config import ConfigError
 from dlui.downloaders import Item, RunContext
@@ -312,7 +312,7 @@ def paused(client: TestClient) -> dict:
 
 def test_storage_trouble_pauses_and_resumes_the_queue(settings, registry, monkeypatch):
     monkeypatch.setattr(queue, "STORAGE_CHECK_INTERVAL", 0.2)
-    monkeypatch.setattr(queue, "MIN_CONFIG_FREE", 2**62)  # no disk has that much
+    monkeypatch.setattr(storage, "MIN_CONFIG_FREE", 2**62)  # no disk has that much
     reason = f"Less than 50 MB free in {settings.config_dir} (the database and logs)."
     with TestClient(create_app(settings, registry)) as client:
         job = add(client, "dummy")
@@ -320,7 +320,7 @@ def test_storage_trouble_pauses_and_resumes_the_queue(settings, registry, monkey
     with TestClient(create_app(settings, registry)) as client:  # restarted: checked again
         assert paused(client)["reason"] == reason
         assert client.get(f"/api/jobs/{job['id']}").json()["status"] == "queued"
-        monkeypatch.setattr(queue, "MIN_CONFIG_FREE", 0)
+        monkeypatch.setattr(storage, "MIN_CONFIG_FREE", 0)
         assert wait_job(client, job["id"], timeout=10)["status"] == "completed"  # by itself
 
         client.post("/api/queue/pause")  # paused by hand: stays paused
@@ -337,11 +337,11 @@ def test_storage_trouble_holds_downloads_under_way(settings, registry, monkeypat
     with TestClient(create_app(settings, registry)) as client:
         job = add(client, "dummy", options={"steps": "100", "delay": "0.05"})
         wait_job(client, job["id"], until=("running",))
-        monkeypatch.setattr(queue, "MIN_CONFIG_FREE", 2**62)  # no disk has that much
+        monkeypatch.setattr(storage, "MIN_CONFIG_FREE", 2**62)  # no disk has that much
         assert "Less than 50 MB free" in paused(client)["reason"]
         held = wait_job(client, job["id"], until=("queued",))
         assert (held["attempts"], held["error"]) == (0, None)
-        monkeypatch.setattr(queue, "MIN_CONFIG_FREE", 0)
+        monkeypatch.setattr(storage, "MIN_CONFIG_FREE", 0)
         assert wait_job(client, job["id"], timeout=20)["status"] == "completed"
         assert client.get("/api/state").json()["queue"]["paused"] is False
 
@@ -378,7 +378,7 @@ def test_a_hidden_volume_is_warned_about(settings, registry, monkeypatch, tmp_pa
         "22 1 0:21 / / rw - overlay overlay rw\n"
         f"40 22 8:1 {volume} {settings.download_dir} rw - ext4 /dev/sda1 rw\n"
     )
-    monkeypatch.setattr(queue, "MOUNTINFO", info)
+    monkeypatch.setattr(storage, "MOUNTINFO", info)
     with TestClient(create_app(settings, registry)) as c:
         state = c.get("/api/state").json()["queue"]
         assert state["anonymous_volumes"] == [str(settings.download_dir)]

@@ -9,7 +9,6 @@ import json
 import logging
 import math
 import os
-import re
 import shutil
 import sqlite3
 import stat
@@ -21,7 +20,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from dlui import mega, peeks, previews, safefs, sandbox
+from dlui import mega, peeks, previews, safefs, sandbox, storage
 from dlui.commands import Commands, logged_command
 from dlui.config import Settings
 from dlui.downloaders import AUTO, Downloader, Item, JobState, Outcome, Registry, RunContext
@@ -93,12 +92,7 @@ SETTLING = 10  # seconds what's asked of a job waits for its run's end to be sav
 # (every download's sizes, as they take turns, and its pictures and clips ahead of time: Shared),
 # and the videos a yt-dlp lookup extracts in a run
 LOOKUPS, LOOKUP_VIDEOS = 4, 10
-MIN_CONFIG_FREE = 50 * 1024**2  # bytes free in /config (database, logs) to start jobs
 MAX_ACTIVE = 2  # downloads at once, unless set otherwise
-# Where Docker (or Podman) keeps an anonymous volume: one it made for the image's VOLUME, as
-# nothing was mounted there. The name is 64 hex digits; a named volume's is its name.
-ANONYMOUS_VOLUME = re.compile(r"/volumes/[0-9a-f]{64}/_data$")
-MOUNTINFO = Path("/proc/self/mountinfo")
 STORAGE_CHECK_INTERVAL = 30.0  # seconds between checks of a queue paused for storage
 # What a run finds out that the next ones need: whether the server sends parts of the file (a
 # curl download that can't resume starts over at once), the file -J left unfinished, and the
@@ -169,44 +163,6 @@ class _Active:
 def _keys(files: set[tuple[str, ...]]) -> set[str]:
     """The keys of files known by several (yt-dlp's: an id, and a link), all of them."""
     return {key for keys in files for key in keys}
-
-
-def _unescaped(field: str) -> str:
-    """A path from /proc/self/mountinfo, whose spaces and such are octal escapes (``\\040``)."""
-    return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), field)
-
-
-def mount_points() -> list[Path]:
-    """Where file systems are mounted, as /proc/self/mountinfo says; none where it can't be read
-    (not Linux, say)."""
-    try:
-        lines = MOUNTINFO.read_text(errors="replace").splitlines()
-    except OSError:
-        return []
-    return [Path(_unescaped(fields[4])) for line in lines if len(fields := line.split()) >= 5]
-
-
-def anonymous_volume(path: Path) -> tuple[str, str] | None:
-    """Where ``path``'s mount is, and its source, if it's an anonymous volume (Docker's or
-    Podman's); else None, also where that can't be told (not Linux, say)."""
-    try:
-        lines = MOUNTINFO.read_text(errors="replace").splitlines()
-        target = path.resolve()
-    except (OSError, RuntimeError):
-        return None
-    found = None  # the deepest mount that holds it; of those at one place, the last (on top)
-    for line in lines:
-        fields = line.split()
-        if len(fields) < 5:
-            continue
-        point = Path(_unescaped(fields[4]))
-        if (point == target or point in target.parents) and (
-            found is None or len(point.parts) >= len(found[0].parts)
-        ):
-            found = point, _unescaped(fields[3])
-    if found and ANONYMOUS_VOLUME.search(found[1]):
-        return str(found[0]), found[1]
-    return None
 
 
 def downloads_path(path: str, root: Path) -> str | None:
@@ -517,7 +473,7 @@ class JobManager:
         self.registry.preference = Preference.loaded(
             await self.store.get_setting("auto_prefer"), await self.store.get_setting("auto_except")
         )
-        self.anonymous_volumes = await asyncio.to_thread(self._anonymous_volumes)
+        self.anonymous_volumes = await asyncio.to_thread(storage.anonymous_volumes, self.settings)
         await self.pictures.relay.start()
         self._dispatcher = asyncio.create_task(self._dispatch(), name="dlui-dispatcher")
         self._space = asyncio.create_task(self._report_space())
@@ -615,7 +571,9 @@ class JobManager:
             if (state := self.queue_state())["free"] != free:
                 free = state["free"]
                 self.bus.publish("queue", state)
-            if not self.paused and (problem := await asyncio.to_thread(self._storage_problem)):
+            if not self.paused and (
+                problem := await asyncio.to_thread(storage.problem, self.settings)
+            ):
                 await self._hold_for_storage(problem)
             await asyncio.sleep(SPACE_INTERVAL)
 
@@ -1839,42 +1797,6 @@ class JobManager:
 
     # --- workers ---------------------------------------------------------------
 
-    def _anonymous_volumes(self) -> list[str]:
-        """The folders of dl-ui's (/config, /downloads) that are on anonymous volumes, by
-        where they're mounted: Docker made them as nothing was mounted there, so they're
-        hard to find and easy to lose (``docker volume prune`` deletes them once the
-        container is gone, and ``docker run`` gives a new container new ones)."""
-        found = {}
-        for path in (self.settings.config_dir, self.settings.download_dir):
-            if (mount := anonymous_volume(path)) and mount[0] not in found:
-                found[mount[0]] = mount[1]
-                log.warning(
-                    "%s is on an anonymous volume (%s), as nothing is mounted there: mount "
-                    "a folder of yours (or a named volume) there to keep what's in it",
-                    mount[0],
-                    mount[1],
-                )
-        return sorted(found)
-
-    def _storage_problem(self) -> str | None:
-        """Why downloads can't start right now (or None if they can). The queue
-        pauses for it, and resumes by itself once it's solved."""
-        target, min_free = self.settings.download_dir, self.settings.min_free_gb
-        if not target.is_dir():
-            return f"{target} doesn't exist. Is its volume mounted?"
-        if not os.access(target, os.W_OK | os.X_OK):
-            return (
-                f"Can't write to {target}. Check the folder's owner and permissions "
-                "(or DOCKER_UID/DOCKER_GID)."
-            )
-        with contextlib.suppress(OSError):
-            if min_free > 0 and shutil.disk_usage(target).free < min_free * 1024**3:
-                return f"Less than {min_free:g} GB free in {target}. Free up some space."
-            config = self.settings.config_dir
-            if shutil.disk_usage(config).free < MIN_CONFIG_FREE:
-                return f"Less than 50 MB free in {config} (the database and logs)."
-        return None
-
     async def _dispatch(self) -> None:
         """Start queued jobs as they may: as slots free up, overall and per profile."""
         failures = 0  # in a row: wait longer each time, e.g. while a disk is full
@@ -1883,11 +1805,11 @@ class JobManager:
                 if self.paused and self.pause_reason:  # paused for storage: until it's solved
                     with contextlib.suppress(TimeoutError):
                         await asyncio.wait_for(self._resumed.wait(), STORAGE_CHECK_INTERVAL)
-                    if self.paused and self.pause_reason and not self._storage_problem():
+                    if self.paused and self.pause_reason and not storage.problem(self.settings):
                         await self.resume_queue()
                 elif self.paused:
                     await self._resumed.wait()
-                elif problem := self._storage_problem():
+                elif problem := storage.problem(self.settings):
                     await self._hold_for_storage(problem)
                 elif job := await self._next_job():
                     if self._stopping:  # shutdown began while claiming: put it back

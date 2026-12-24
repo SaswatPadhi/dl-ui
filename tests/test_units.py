@@ -24,7 +24,7 @@ from typing import Any
 import pytest
 from PIL import Image
 
-from dlui import mega, partials, previews, queue, safefs, sandbox, thumbs
+from dlui import mega, partials, previews, queue, safefs, sandbox, storage, thumbs
 from dlui.agents import user_agent
 from dlui.commands import logged_command
 from dlui.config import Settings
@@ -80,9 +80,10 @@ from dlui.proxies import (
     scrubbed_env,
     submitted_url,
 )
-from dlui.queue import _overall, anonymous_volume
+from dlui.queue import _overall
 from dlui.rates import MOST, format_rate, kept_rate, parse_rate
 from dlui.sandbox import Secret
+from dlui.storage import anonymous_volume
 from dlui.store import Job, Store
 from dlui.tasks import PICTURES, SIZES
 from dlui.turns import AHEAD, Shared, Turns
@@ -3189,7 +3190,7 @@ def test_anonymous_volumes_told_apart(tmp_path, monkeypatch):
     """Docker's (or Podman's) anonymous volumes, by their source: 64 hex digits, not a name."""
     hexid = "3f" * 32
     info = tmp_path / "mountinfo"
-    monkeypatch.setattr(queue, "MOUNTINFO", info)
+    monkeypatch.setattr(storage, "MOUNTINFO", info)
     info.write_text(
         "22 1 0:21 / / rw,relatime - overlay overlay rw\n"
         f"40 22 8:1 /var/lib/docker/volumes/{hexid}/_data /downloads rw - ext4 /dev/sda1 rw\n"
@@ -3208,7 +3209,7 @@ def test_anonymous_volumes_told_apart(tmp_path, monkeypatch):
     with info.open("a") as f:  # a folder mounted over it: the last at one place is on top
         f.write("44 22 8:1 /srv/dl /downloads rw - ext4 /dev/sda1 rw\n")
     assert anonymous_volume(Path("/downloads")) is None
-    monkeypatch.setattr(queue, "MOUNTINFO", tmp_path / "none")  # not Linux
+    monkeypatch.setattr(storage, "MOUNTINFO", tmp_path / "none")  # not Linux
     assert anonymous_volume(Path("/downloads")) is None
 
 

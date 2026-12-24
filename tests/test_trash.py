@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from dlui import queue, safefs, trash
+from dlui import queue, safefs, storage, trash
 from dlui.store import now
 from tests.conftest import wait_job, wait_listed
 from tests.support.dummy import Dummy
@@ -331,7 +331,9 @@ def test_a_drive_mounted_in_the_downloads_stays(client, settings, monkeypatch):
     root = settings.download_dir
     (root / "site" / "nas").mkdir(parents=True)
     (root / "site" / "nas" / "a.txt").write_text("a")
-    monkeypatch.setattr(trash, "mount_points", lambda: [Path("/"), root.resolve() / "site" / "nas"])
+    monkeypatch.setattr(
+        storage, "mount_points", lambda: [Path("/"), root.resolve() / "site" / "nas"]
+    )
     for path in ("site", "site/nas"):
         res = client.delete(f"/api/files/{path}")
         assert (res.status_code, "drive" in res.json()["detail"]) == (409, True), path

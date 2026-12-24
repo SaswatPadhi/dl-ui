@@ -39,9 +39,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from dlui import browse, safefs
+from dlui import browse, safefs, storage
 from dlui.errors import JobError, UserError
-from dlui.queue import JobManager, downloads_path, mount_points
+from dlui.queue import JobManager, downloads_path
 from dlui.store import Job
 
 log = logging.getLogger(__name__)
@@ -132,7 +132,7 @@ def _named(base: Path, rel: str) -> tuple[Path, str, bool]:
 
 def _holds_mount(path: Path) -> bool:
     """Whether a file system is mounted at ``path``, or in it."""
-    return any(point.is_relative_to(path) for point in mount_points())
+    return any(point.is_relative_to(path) for point in storage.mount_points())
 
 
 def _move_in(base: Path, real: Path, name: str, trash_id: str) -> None:
