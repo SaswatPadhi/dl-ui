@@ -91,7 +91,7 @@ def test_a_folder_listed_again_as_it_was_draws_nothing_anew(page, site):
         (folder / name).write_bytes(b"x" * 10)
     asked = []
     page.on("response", lambda r: "/api/files?" in r.url and asked.append(r.status))
-    page.evaluate("() => import('./js/files.js').then((m) => m.openDownloads('g'))")
+    page.evaluate("() => import('./js/downloads.js').then((m) => m.openDownloads('g'))")
     until(page, f"() => Object.keys(({ROWS})()).length === 3")
     page.evaluate(MARK)
     for _ in range(100):  # (listed again, as it was)
@@ -114,7 +114,7 @@ def test_a_folder_on_its_way_says_so(page, site):
     (site.downloads / "g" / "a.bin").write_bytes(b"x")
     held = []
     page.route("**/api/files?*", lambda route: held.append(route))
-    page.evaluate("() => import('./js/files.js').then((m) => m.openDownloads('g'))")
+    page.evaluate("() => import('./js/downloads.js').then((m) => m.openDownloads('g'))")
     until(page, "() => document.querySelector('#files-modal.show')")
     page.wait_for_timeout(200)
     assert page.evaluate(
@@ -279,7 +279,7 @@ def test_a_jobs_undo_in_the_download_folders_window(browser):
         (site.downloads / "x").mkdir()
         page = open_page(browser, site.url, DESKTOP)
         page.wait_for_selector(".job[data-id=done00]")  # (there's nothing to open before it's in)
-        page.evaluate("() => import('./js/files.js').then((m) => m.openFiles('done00'))")
+        page.evaluate("() => import('./js/jobfiles.js').then((m) => m.openFiles('done00'))")
         page.wait_for_selector("#files-list [data-play]")
         page.focus("#files-list [data-play]")  # (a downloaded file's box can't be ticked: no click)
         page.keyboard.press("Enter")

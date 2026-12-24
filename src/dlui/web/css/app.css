@@ -542,7 +542,7 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 .file-tile .now > .bi { line-height: 1; }
 .file-tile .now > .bi::before { display: block; vertical-align: 0; }
 /* ⚡ (or the ring of the one being downloaded) at the picture's bottom right, over a clip playing
-   (files.js: corners) */
+   (files.js: draw) */
 .file-tile .pic > .now { top: auto; bottom: .4rem; z-index: 2; }
 .file-tile.busy { border-color: var(--bs-primary-border-subtle); }
 /* Its name: two lines, then cut short (a phone can't show the whole one as a tooltip) */

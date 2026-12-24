@@ -1,0 +1,204 @@
+// The download folder's files, in the file window (files.js), to choose what to delete: Delete moves
+// what's chosen to the trash (Undo puts it back). Listed again every second while it's shown (a search's
+// finds, every few: it looks through every folder below), by its tag: the server says whether it's as it
+// was (304), and while it is, it's asked a little less often each time, up to every few seconds. Each
+// folder has how big it is; pictures and clips are made as they come into view.
+
+import { address, baseName, current, folderDepth, join, keyOf, nameQuery, openWindow, parentOf, plural, show, stepBack, stepIn } from "./files.js";
+import { FolderFiles, listedSize, numberOf, POLL, savedAt } from "./folderfiles.js";
+import { Trash } from "./trash.js";
+import { $, api, bytes, storage, toast } from "./util.js";
+
+const POLL_MOST = 5000;
+const POLL_SEARCH = 3000;
+const PATH = "dlui.explorer.path"; // the folder it was at last
+
+/** Of files and folders chosen (a search's, from all over), those not in a folder that's chosen too:
+ * they go with it. */
+function outermost(picked) {
+  const folders = picked.filter((it) => it.folder).map((it) => `${it.rel}/`);
+  return picked.filter((it) => !folders.some((folder) => it.rel.startsWith(folder)));
+}
+
+/** "1 folder, 2 files" */
+const countOf = (files) => {
+  const folders = files.filter((it) => it.folder).length;
+  return [folders && plural(folders, "folder"), files.length - folders && plural(files.length - folders, "file")].filter(Boolean).join(", ");
+};
+
+class Downloads extends FolderFiles {
+  going = null; // the folder being fetched, while navigating, so that rapid steps back don't repeat
+  tag = null; // {of: "path\nsearch", etag}: its listing as last taken
+  unchanged = 0; // the times in a row it was listed as it was
+
+  /** ``here``: the folder shown ("": the top), as the server names it; ``remember``: whether it's the one
+   * shown next time (not one opened for a job). */
+  constructor(here, remember) {
+    super();
+    this.here = here;
+    this.remember = remember;
+  }
+
+  get kind() { return "downloads"; }
+
+  get prefs() { return "dlui.explorer"; }
+
+  get orders() { return ["name", "size", "date", "saved"]; }
+
+  get firstOrder() { return "name"; }
+
+  get at() { return this.going ?? this.here; }
+
+  /** The same folder, opened again. */
+  anew() { return new Downloads(this.at, this.remember); }
+
+  pace() { return nameQuery() ? POLL_SEARCH : Math.min(POLL * 2 ** this.unchanged, POLL_MOST); }
+
+  /** A folder (the one shown, again, by default; a search's finds, while there's one); one that's gone,
+   * the folder it was in. */
+  async list(to = this.at, { top = false, polled = false } = {}) {
+    if (!this.shown) return;
+    const ask = ++this.asks;
+    const query = nameQuery();
+    const late = () => !this.shown || ask !== this.asks;
+    if (to !== this.here) this.going = to;
+    const of = `${to}\n${query}`;
+    let answer;
+    try {
+      const since = polled && this.got && this.tag?.of === of ? this.tag.etag : null;
+      const asked = await api(`/files?path=${encodeURIComponent(to)}${query ? `&search=${encodeURIComponent(query)}` : ""}`,
+        { since, withHeaders: true });
+      if (late()) return;
+      if (asked.body === null) { // (as it was)
+        this.unchanged += 1;
+        this.failing = false;
+        return;
+      }
+      answer = asked.body;
+      this.tag = { of: `${answer.path}\n${query}`, etag: asked.headers.get("ETag") };
+    } catch (e) {
+      if (late()) return;
+      if (e.status === 404 && to) return this.list(parentOf(to), { top });
+      this.going = null;
+      if (!this.failing) toast(e.message);
+      this.failing = true;
+      return;
+    }
+    if (query !== nameQuery()) return; // (another's typed: on its way)
+    this.unchanged = 0;
+    this.going = null;
+    const moved = answer.path !== this.here;
+    this.here = answer.path;
+    if (this.remember) storage.set(PATH, this.here);
+    stepBack(this.kind, this.here);
+    if (moved) this.heading();
+    this.take(answer.entries.map((e) => {
+      const where = e.path || "";
+      const rel = join(join(this.here, where), e.name);
+      return { ...e, idx: numberOf(rel), rel, key: rel, where, date: e.modified };
+    }), { moved, top, part: Boolean(query) });
+  }
+
+  moveTo(to) { return this.list(to); }
+
+  /** Its finds listed, once typing stops a moment. */
+  search() { this.list(this.at, { top: true }).finally(() => this.poll()); }
+
+  pause() { return 300; }
+
+  /** The trash, a step from here. */
+  swap() {
+    const files = this.anew();
+    stepIn({ kind: this.kind, key: this.at, depth: folderDepth(this.at), back: () => show(files) });
+    show(new Trash(files));
+  }
+
+  // --- drawn --------------------------------------------------------------------------------
+
+  found() { return this.items; }
+
+  none() { return nameQuery() ? "No names match." : this.here ? "" : "This folder is empty."; } // (in one: its count says so)
+
+  /** Sizes and saved times, while folders' files are being counted. */
+  coming(key) { return (key === "size" || key === "saved") && this.items.some((it) => it.folder && it.files == null); }
+
+  get top() { return "Downloads"; }
+
+  get whole() { return 1; } // (a host's name, say)
+
+  root() {
+    return this.here ? '<button type="button" class="root" data-to="" title="Downloads" aria-label="Downloads"><i class="bi bi-folder2-open"></i></button>'
+      : '<span class="root-now"><i class="bi bi-folder2-open" aria-hidden="true"></i> Downloads</span>';
+  }
+
+  pathOf(folder) { return folder.rel; }
+
+  picture(it) { return it.thumb && `api/thumbs/${address(it.rel)}?v=${it.thumb}`; }
+
+  clip(it, n) { return `api/clips/${n}/${address(it.rel)}?v=${it.preview}`; }
+
+  src(it) { return `/files/${address(it.rel)}`; }
+
+  where(it) { return nameQuery() && it.where; }
+
+  date(it) {
+    if (keyOf(this.drawn) !== "saved") return super.date(it);
+    return it.saved ? `Saved: ${savedAt(it.saved)}` : "";
+  }
+
+  /** "12 items · 1.2 GB" (what's listed); "Delete 1 folder, 2 files · 1.1 GB" (what's chosen). */
+  summarize() {
+    if (!this.shown) return;
+    $("#files-count").textContent = !this.got ? "" : !this.items.length ? "0 items"
+      : [plural(this.items.length, "item"), listedSize(this.items)].filter(Boolean).join(" · ");
+    const picked = outermost(this.picked());
+    const size = picked.reduce((sum, it) => sum + (it.size || 0), 0);
+    $("#files-delete").textContent = [`Delete ${countOf(picked)}`.trim(), size ? bytes(size) : ""].filter(Boolean).join(" · ");
+    $("#files-delete").disabled = !picked.length;
+  }
+
+  /** Files and folders to the trash (those in a folder among them, with it); Undo puts them back. */
+  async remove(files) {
+    const picked = outermost(files);
+    if (!picked.length) return;
+    $("#files-delete").disabled = true;
+    try {
+      let answer;
+      try {
+        answer = await api("/files/delete", { method: "POST", body: { paths: picked.map((it) => it.rel) } });
+      } catch (e) {
+        toast(e.message);
+        return;
+      }
+      for (const failed of answer.failed) toast(`${baseName(failed.path)}: ${failed.error}`);
+      const { moved } = answer;
+      if (moved.length) {
+        toast(`${moved.length === 1 ? moved[0].name : countOf(moved)}: moved to the trash`, "dark", { label: "Undo", run: async () => {
+          try {
+            await api("/trash/restore", { method: "POST", body: { ids: moved.map((entry) => entry.id) } });
+          } catch (e) {
+            toast(e.message);
+          }
+          if (current instanceof Downloads) current.list();
+        } });
+      }
+      const went = moved.map((entry) => entry.path);
+      for (const it of files) { // (those in a folder that went, with it)
+        if (!went.some((path) => it.rel === path || it.rel.startsWith(`${path}/`))) continue;
+        this.chosen.delete(it.idx);
+        this.known.delete(it.idx);
+      }
+      await this.list();
+    } finally {
+      this.summarize();
+    }
+  }
+}
+
+/** Open the download folder, at ``to`` if given, else at the folder it was at last. */
+export function openDownloads(to = null) {
+  openWindow(new Downloads(to ?? storage.get(PATH, ""), to == null));
+}
+
+$("#open-downloads").addEventListener("click", () => openDownloads());
+$("#files-delete").addEventListener("click", () => current.remove(current.picked()));

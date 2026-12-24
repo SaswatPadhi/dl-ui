@@ -7,7 +7,8 @@
 // above (in the navbar, per browser) shows hidden ones again, their eyes shut, as it's open.
 
 import { ask } from "./ask.js";
-import { openDownloads, openFiles } from "./files.js";
+import { openDownloads } from "./downloads.js";
+import { openFiles } from "./jobfiles.js";
 import { openOptions } from "./jobsheet.js";
 import { ACTIVE, emit, on, profile, proxyBadge, sortedJobs, state, toolName, UNTITLED } from "./state.js";
 import { $, api, bytes, clock, copyLink, esc, eta, format, parseSpeed, speed, stamp, storage, toast } from "./util.js";
