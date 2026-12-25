@@ -53,7 +53,6 @@
         <img src="icon.svg" width="28" height="28" alt=""> <span>dl-ui</span>
         <span id="conn" class="conn-dot" role="img" title="Connecting…" aria-label="Connecting…"></span>
       </span>
-      <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#server-log-modal" title="Log" aria-label="Log"><i class="bi bi-terminal"></i></button>
       <button class="btn btn-sm btn-outline-secondary position-relative" type="button" data-bs-toggle="modal" data-bs-target="#tasks-modal" title="Tasks" aria-label="Tasks"><i class="bi bi-diagram-3"></i><span
         id="tasks-count" class="badge rounded-pill text-bg-primary number d-none"></span></button>
       <button class="btn btn-sm btn-outline-secondary position-relative" type="button" id="hidden-btn" aria-pressed="false"
@@ -573,7 +572,32 @@
     </div>
   </div>
 
-  <!-- dl-ui's own log, live: from Settings -->
+  <!-- What dl-ui does in the background, by job and kind; any of it stops -->
+  <div class="modal fade" id="tasks-modal" tabindex="-1" aria-labelledby="tasks-title" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-fullscreen-md-down modal-dialog-scrollable">
+      <div class="modal-content">
+        <div class="modal-header py-2">
+          <h2 class="modal-title h6" id="tasks-title"><i class="bi bi-diagram-3"></i> Tasks</h2>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <div id="tasks-tree" class="task-tree"></div>
+          <div id="tasks-empty" class="text-center text-body-secondary py-5 d-none">
+            <i class="bi bi-cup-hot fs-1 d-block mb-2"></i>
+            <div class="fw-medium text-body">Nothing running</div>
+            <div class="small">Downloads, and files being listed, sizes looked up, thumbnails fetched, previews cut and files hashed show up here.</div>
+          </div>
+        </div>
+        <div class="modal-footer flex-nowrap py-2">
+          <button id="open-server-log" type="button" class="btn btn-sm btn-outline-secondary text-nowrap"><i class="bi bi-terminal"></i> Log</button>
+          <span id="tasks-summary" class="small text-body-secondary me-auto"></span>
+          <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- dl-ui's own log, live: from Tasks, over it (so after it here) -->
   <div class="modal fade" id="server-log-modal" tabindex="-1" aria-labelledby="server-log-title" aria-hidden="true">
     <div class="modal-dialog modal-xl modal-fullscreen-md-down modal-dialog-scrollable">
       <div class="modal-content">
@@ -610,30 +634,6 @@
             <option value="5000">Last 5,000</option>
           </select>
           <button id="server-log-copy" type="button" class="btn btn-sm btn-outline-secondary"><i class="bi bi-clipboard"></i> Copy</button>
-          <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- What dl-ui does in the background, by job and kind; any of it stops: from Settings -->
-  <div class="modal fade" id="tasks-modal" tabindex="-1" aria-labelledby="tasks-title" aria-hidden="true">
-    <div class="modal-dialog modal-lg modal-fullscreen-md-down modal-dialog-scrollable">
-      <div class="modal-content">
-        <div class="modal-header py-2">
-          <h2 class="modal-title h6" id="tasks-title"><i class="bi bi-diagram-3"></i> Tasks</h2>
-          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-        </div>
-        <div class="modal-body">
-          <div id="tasks-tree" class="task-tree"></div>
-          <div id="tasks-empty" class="text-center text-body-secondary py-5 d-none">
-            <i class="bi bi-cup-hot fs-1 d-block mb-2"></i>
-            <div class="fw-medium text-body">Nothing running</div>
-            <div class="small">Downloads, and files being listed, sizes looked up, thumbnails fetched, previews cut and files hashed show up here.</div>
-          </div>
-        </div>
-        <div class="modal-footer py-2">
-          <span id="tasks-summary" class="small text-body-secondary me-auto"></span>
           <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button>
         </div>
       </div>

@@ -776,6 +776,7 @@ summary { cursor: pointer; }
 /* The server log: a line's time, level, source and message, in columns (on a phone, the message
    under the rest); warnings and errors stand out. */
 #server-log-modal .modal-body { background: var(--bs-tertiary-bg); overflow-anchor: none; } /* (it keeps what's read in place itself, in every browser) */
+.modal-backdrop ~ .modal-backdrop { display: none; } /* (the log's, over the tasks': dim once) */
 /* The server log and running tasks: as tall as they get, so that nothing moves as lines and tasks come and go;
    so too the file picker while its files are being listed (and until it's closed) */
 :is(#server-log-modal, #tasks-modal, #files-modal.listing) .modal-content { height: 100%; }

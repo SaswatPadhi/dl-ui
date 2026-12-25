@@ -1,5 +1,5 @@
 """The logs, in a browser: a download's (its runs, hidden by the eyes) and dl-ui's own (the server
-log, as it's looked at again)."""
+log, over the running tasks, as it's looked at again)."""
 
 from __future__ import annotations
 
@@ -39,11 +39,49 @@ def test_a_logs_runs_all_hidden_say_so_after_its_files(browser):
         assert not page.errors
 
 
+def open_server_log(page) -> None:
+    """From the running tasks, over them; the focus is its own."""
+    if not page.is_visible("#tasks-modal"):
+        page.click("[data-bs-target='#tasks-modal']")
+    page.click("#open-server-log")
+    until(page, "() => document.activeElement.id === 'server-log-modal'")
+
+
+def test_the_server_log_opens_over_the_running_tasks(page):
+    """Back, Esc or its ✕ closes it alone, and the running tasks are as they were (what's folded,
+    still), with the focus; then Back closes them, and dl-ui stays."""
+    sizes = {"kind": "sizes", "waiting": 2, "tasks": []}
+    tasks = [{"profile": "direct", "jobs": [{"id": "a1b2c3d4", "groups": [sizes]}]}]
+    page.route("**/api/tasks", lambda route: route.fulfill(json=tasks))
+    page.evaluate("""() => { document.querySelector("[data-bs-target='#tasks-modal']").click();
+      document.querySelector('#open-server-log').click(); }""")  # (them still on their way in)
+    until(page, "() => document.activeElement.id === 'server-log-modal'")
+    page.click("#server-log-modal .btn-close")
+    page.click("#tasks-tree summary >> nth=0")
+    for closes in (
+        page.go_back,
+        lambda: page.keyboard.press("Escape"),
+        lambda: page.click("#server-log-modal .btn-close"),
+    ):
+        open_server_log(page)
+        until(page, "() => history.state?.dialog === 2")
+        closes()
+        page.wait_for_selector("#server-log-modal", state="hidden")
+        until(page, "() => history.state?.dialog === 1")
+        until(page, "() => document.activeElement.id === 'open-server-log'")
+        page.wait_for_timeout(400)  # (a window's time to fade out, were they closing too)
+        assert page.is_visible("#tasks-modal")
+        assert not page.evaluate("() => document.querySelector('#tasks-tree details').open")
+    page.go_back()
+    page.wait_for_selector("#tasks-modal", state="hidden")
+    assert page.is_visible("#urls")
+
+
 def test_the_server_log_after_a_look_that_failed(page):
     """The server log's lines as now chosen (as many as it shows), not had at once (the network,
     for a moment): had at its next look, all of them, what it said of the failure gone."""
     logging.getLogger("dlui.test").warning("a line to look at")  # (dl-ui's, served from here)
-    page.click('[data-bs-target="#server-log-modal"]')
+    open_server_log(page)
     until(page, "() => document.querySelector('#server-log-lines .ln')")
     failed = []
 
@@ -80,7 +118,7 @@ def test_the_server_logs_controls_in_their_rows(browser, site, width):
         log.warning("a warning to count")
         log.error("an error to count")
     page = open_page(browser, site.url, {"width": width, "height": 800})
-    page.click('[data-bs-target="#server-log-modal"]')
+    open_server_log(page)
     page.wait_for_selector("#server-log-modal.show #server-log-lines .ln")
 
     def in_a_row(*selectors):
@@ -123,7 +161,7 @@ def test_the_server_log_says_how_many_entries_there_are(page):
     log = logging.getLogger("dlui.test")
     for i in range(150):
         log.warning("entry %d", i)
-    page.click('[data-bs-target="#server-log-modal"]')
+    open_server_log(page)
     page.select_option("#server-log-limit", "100")
     lines = "(n) => document.querySelectorAll('#server-log-lines .ln').length === n"
     until(page, lines, 100)
@@ -147,7 +185,7 @@ def test_an_open_server_log_goes_on_as_dl_ui_starts_again(page):
     log = logging.getLogger("dlui.test")
     for i in range(20):
         log.warning("before %d", i)
-    page.click('[data-bs-target="#server-log-modal"]')
+    open_server_log(page)
     until(page, "() => document.querySelectorAll('#server-log-lines .ln').length >= 20")
     before = total(page)
     for handler in logging.getLogger().handlers:

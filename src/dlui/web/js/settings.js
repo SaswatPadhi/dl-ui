@@ -1,8 +1,8 @@
 // Settings modal: installed tool versions and their options' defaults, proxy profiles (add, edit,
 // delete, default, downloads at once, test), where dl-ui is signed in (and signing out here) and API
 // tokens. (The speed limit and downloads at once, at its top: limits.js. Auto's pick: auto.js. The
-// theme, in its title bar: main.js. The server log and running tasks are the navbar's: serverlog.js,
-// tasks.js.)
+// theme, in its title bar: main.js. The running tasks are the navbar's, and the server log theirs:
+// tasks.js, serverlog.js.)
 
 import { ask } from "./ask.js";
 import { setOption, toolDefaults } from "./form.js";

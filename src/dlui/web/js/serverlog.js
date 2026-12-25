@@ -8,6 +8,7 @@ import { jobTitle, state } from "./state.js";
 import { $, api, compact, copyText, debounce, esc, storage, toast, when } from "./util.js";
 
 const modalEl = $("#server-log-modal");
+const tasksEl = $("#tasks-modal"); // it opens over it
 const box = $("#server-log-lines");
 const scroller = box.parentElement;
 const more = $("#server-log-new");
@@ -160,6 +161,18 @@ modalEl.addEventListener("show.bs.modal", () => {
 modalEl.addEventListener("hidden.bs.modal", () => {
   open = false;
   clearTimeout(timer);
+  tasksEl.inert = false;
+  if (!tasksEl.classList.contains("show")) return; // (signed out)
+  // Tab stays in Tasks again (Bootstrap keeps it in one window at a time, the last opened)
+  const trap = bootstrap.Modal.getInstance(tasksEl)._focustrap;
+  trap.deactivate();
+  trap.activate();
+  $("#open-server-log").focus();
+});
+
+$("#open-server-log").addEventListener("click", () => {
+  tasksEl.inert = true; // (else it takes the focus back from the window over it)
+  bootstrap.Modal.getOrCreateInstance(modalEl).show();
 });
 
 $("#server-log-levels").addEventListener("change", (ev) => {

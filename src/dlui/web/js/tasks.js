@@ -184,8 +184,8 @@ function render(profiles) {
   $("#tasks-empty").classList.toggle("d-none", profiles.length > 0);
   const jobs = profiles.flatMap((p) => p.jobs);
   const all = counts(jobs.flatMap((j) => j.groups));
-  const counted = jobsOf(jobs).length;
-  $("#tasks-summary").textContent = [counted && plural(counted, "job"), jobs.length && all.text].filter(Boolean).join(" · ");
+  const counted = jobsOf(jobs).length; // (not on a phone, for the rest to fit)
+  $("#tasks-summary").innerHTML = (counted ? `<span class="d-none d-sm-inline">${plural(counted, "job")} · </span>` : "") + all.text;
 }
 
 async function look() {

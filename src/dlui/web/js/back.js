@@ -1,7 +1,7 @@
 // Back (a browser's button, a phone's gesture) closes what's open, as its ✕ does, rather than leave
-// dl-ui: a window, or first each step taken in it (into a folder); a question, a sheet or the player
-// over it. Each has an entry in the browser's history, which back takes away; closed otherwise (✕,
-// Save, Esc), it takes its entry along.
+// dl-ui: a window (one over another: the log, over the tasks), or first each step taken in it (into a
+// folder); a question, a sheet or the player over it. Each has an entry in the browser's history, which
+// back takes away; closed otherwise (✕, Save, Esc), it takes its entry along.
 //
 // An entry made with no tap since the last step back is worse than none: Chrome's back button then
 // passes over all of dl-ui's, and leaves it. So they're made in one place (fit), and only after a tap:
@@ -19,7 +19,7 @@ const depth = () => history.state?.dialog || 0; // those up to the one shown, no
 
 /** How many entries what's open needs. */
 function needed() {
-  let n = (windows.size ? 1 : 0) + (over.size ? 1 : 0);
+  let n = windows.size + (over.size ? 1 : 0);
   for (const [el, { steps, asks }] of inside) if (windows.has(el)) n += steps() + (asks() ? 1 : 0);
   return n;
 }
@@ -75,19 +75,19 @@ window.addEventListener("popstate", () => {
   fit();
 });
 
-/** What back closes: what's over the windows; else a step in the one open, or that. */
+/** What back closes: what's over the windows; else a step in the one on top, or that. */
 function close() {
   if (over.size) {
     for (const el of over) el.close();
     over.clear(); // (their entry is gone)
     return;
   }
-  for (const [el, open] of windows) {
-    const hide = () => bootstrap.Modal.getInstance(el)?.hide();
-    if (!open) el.addEventListener("shown.bs.modal", hide, { once: true }); // once it's open
-    else if (inside.get(el)?.steps()) inside.get(el).back();
-    else hide();
-  }
+  if (!windows.size) return;
+  const [el, open] = [...windows].at(-1);
+  const hide = () => bootstrap.Modal.getInstance(el)?.hide();
+  if (!open) el.addEventListener("shown.bs.modal", hide, { once: true }); // once it's open
+  else if (inside.get(el)?.steps()) inside.get(el).back();
+  else hide();
 }
 
 /** What back does in a modal before it closes it: how many ``steps()`` were taken in it, ``back()`` from
