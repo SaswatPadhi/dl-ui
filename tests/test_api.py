@@ -3694,6 +3694,25 @@ def test_what_an_open_copies_window_lacks_is_fetched(client, file_server, monkey
     assert _dupes(client, jobs["a"]) == [[2, 0], None, None]  # (cat's and dog's: never fetched)
 
 
+def test_a_videos_copies_window_fetches_nothing_of_it_yet(client, file_server, monkeypatch):
+    """What a video looks like is its frames' (to come): its copies window doesn't fetch its
+    picture (again each time it asks, as that tells nothing more), nor says it's comparing."""
+    monkeypatch.setitem(_LISTED, "a", [("clip.mp4", 1)])
+    monkeypatch.setitem(_LISTED, "b", [("clip (1).mp4", 1)])
+    jobs = _pictured(client, file_server, monkeypatch, fetched=False)
+    wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 0]])  # (by their names)
+    asked, thumbnail = [], pictures.Pictures.thumbnail
+
+    async def counted(self, job_id, idx, rank=0):
+        asked.append((job_id, idx))
+        return await thumbnail(self, job_id, idx, rank)
+
+    monkeypatch.setattr(pictures.Pictures, "thumbnail", counted)
+    for _ in range(3):
+        assert not client.get(f"/api/dupes?job={jobs['a']}&idx=0").json()["comparing"]
+    assert asked == []
+
+
 def test_an_open_windows_lack_is_fetched_first_while_it_asks(client, file_server, monkeypatch):
     """What an open copies window lacks is fetched first, before what the file picker asks for,
     as long as it asks again within LEASE: then, a fetch still waiting its turn isn't."""

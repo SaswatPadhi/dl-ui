@@ -262,9 +262,12 @@ class Copies:
     def want(self, keys: list[str]) -> bool:
         """An open copies window lacks what these files look like: their pictures are fetched first
         (before those the file picker asks for), as long as it asks again within LEASE; then those
-        waiting their turn aren't, and those under way finish. Whether any is on its way."""
+        waiting their turn aren't, and those under way finish. Whether any is on its way. (Not a
+        video's: what it looks like is its frames', which its picture doesn't tell.)"""
         now = time.monotonic()
         for key in keys:
+            if (p := self.index.prints.get(key)) is None or p.video:
+                continue
             if self._unseen.get(key, 0) > now or (where := self._where(key)) is None:
                 continue
             self._wanted[key] = now + LEASE
