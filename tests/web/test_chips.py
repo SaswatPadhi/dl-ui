@@ -155,9 +155,18 @@ def middle_of_ink(diff: Image.Image, run: tuple[int, int]) -> float:
     return (found[0] + found[1]) / 2
 
 
+def half_painted(diff: Image.Image, box: list[float], clip: dict) -> bool:
+    """Whether a chip's top or bottom edge changed from one shot to the other, not its text alone:
+    it wasn't all painted in the first (what's just been scrolled to comes a tile at a time)."""
+    left, top, right, bottom = ((v - clip[k]) * S for v, k in zip(box, "xyxy", strict=True))
+    first, last = int(left + (right - left) / 3), int(right - (right - left) / 3)
+    rows = [diff.crop((first, int(y), last, int(y) + S)) for y in (top, bottom - S)]
+    return any(row.getextrema()[1] > 8 for row in rows)
+
+
 def measure(page: Any, target: dict) -> list[tuple[str, float]]:
     """A target's offsets from its chip's middle line (device px, + lower), as the page paints
-    them; again if the page drew it anew meanwhile."""
+    them; again if the page drew it anew meanwhile, or hadn't all of it yet."""
     mode = (
         "inline"
         if target["kind"] == "inline"
@@ -180,8 +189,10 @@ def measure(page: Any, target: dict) -> list[tuple[str, float]]:
         connected, now = page.evaluate(RESTORE)
         if not connected or now != [own[:2], chip[:2]]:  # (drawn anew, or moved, meanwhile)
             continue
-        middle = middle_of_box(bare, chip, clip)
         diff, runs = ink(shown, bare)
+        if half_painted(diff, chip, clip):
+            continue
+        middle = middle_of_box(bare, chip, clip)
         runs = [r for r in runs if r[1] > (own[0] - left) * S and r[0] < (own[2] - left) * S]
 
         x = [((b[0] - left - 1) * S, (b[2] - left + 1) * S) for b in icons + times]
