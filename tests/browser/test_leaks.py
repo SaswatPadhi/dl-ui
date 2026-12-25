@@ -145,7 +145,8 @@ def test_dl_uis_curl_says_hello_as_firefox_does(half):
 
 def test_dl_uis_curl_asks_as_firefox_does(half, tmp_path):
     """Over HTTP/2, which most hosts speak: the file's request, as Firefox made it, and as dl-ui
-    makes it again: the same headers, in the same order, for its host to see."""
+    makes it again: the same headers in the same order, as urgent, after the same frames, for its
+    host to see. (Its stream's number is another: Firefox begins at 3, curl at 1.)"""
     pytest.importorskip("h2", reason="needs h2: uv run --with h2 pytest tests/browser")
     from tests.browser.two import Two
 
@@ -164,7 +165,7 @@ def test_dl_uis_curl_asks_as_firefox_does(half, tmp_path):
             done = subprocess.run(argv, capture_output=True, text=True, env=env, timeout=60)
         assert done.returncode == 0, done.stdout + done.stderr
         assert host.asked.get(timeout=5) == firefox
-    assert ("te", "trailers") in firefox  # (which no extension sees)
+    assert ("te", "trailers") in firefox[1]  # (which no extension sees)
 
 
 def test_a_browser_gets_to_nothing_of_anothers(half, watched):

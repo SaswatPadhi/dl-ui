@@ -54,6 +54,7 @@ _PAGES = frozenset({"text/html", "application/xhtml+xml", "application/json"})
 _SAID = 1 << 16  # bytes of a page that comes instead of the file, to say what it says
 _SHORT = 4096  # a plain text no longer than that is a word of the host's, not a file
 _PORTS = {"http": ":80", "https": ":443"}  # that go without saying
+_URGENT = 42  # how much a page counts to Firefox over HTTP/2 (curl_cffi's has a frame's: 22)
 # What Firefox says over https alone
 _SECURE = frozenset({"sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site", "sec-fetch-user"})
 
@@ -296,6 +297,8 @@ class Download:
             order.append("TE")
             curl.setopt(CurlOpt.VERBOSE, 1)
             curl.setopt(CurlOpt.DEBUGFUNCTION, lambda _, said: self._heard(curl, said))
+            if any(n.lower() == "priority" and v.startswith("u=0") for n, v in lines):
+                curl.setopt(CurlOpt.STREAM_WEIGHT, _URGENT)
         curl.setopt(CurlOpt.HTTPHEADER_ORDER, ",".join(order).encode())
         if self.body is not None:
             curl.setopt(CurlOpt.POSTFIELDS, self.body)

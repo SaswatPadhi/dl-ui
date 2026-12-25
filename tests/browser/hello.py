@@ -47,19 +47,21 @@ def tls(record: bytes) -> dict:
     }
 
 
-def http2(data: bytes) -> dict:
-    """The settings it opens with, and by how much more it takes at once."""
+def http2(data: bytes) -> tuple[list[tuple[int, int, str]], tuple[int, str] | None]:
+    """The frames it opens with, in their order (the settings, by how much more it takes at once,
+    any that say which streams come first): the kind of each, its stream and what's in it. And its
+    first request's flags, and what it's to come before (its headers: ``two``)."""
     assert data.startswith(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
-    found, at = {}, 24
+    opens, at = [], 24
     while at + 9 <= len(data):
-        size, kind = int.from_bytes(data[at : at + 3]), data[at + 3]
-        frame = data[at + 9 : at + 9 + size]
-        if kind == 4 and frame:
-            found["settings"] = [struct.unpack_from("!HI", frame, i) for i in range(0, size, 6)]
-        elif kind == 8:
-            found["window"] = int.from_bytes(frame)
-        at += 9 + size
-    return found
+        long, kind, flags, stream = struct.unpack("!3sBBI", data[at : at + 9])
+        at += 9 + int.from_bytes(long)
+        said = data[at - int.from_bytes(long) : at]
+        if kind == 1:
+            return opens, (flags, said[:5].hex() if flags & 0x20 else "")
+        if said:  # (else it has seen the host's settings: sooner or later)
+            opens.append((kind, stream, said.hex()))
+    return opens, None
 
 
 class Listener:
@@ -69,7 +71,7 @@ class Listener:
         self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self.context.load_cert_chain(CERTIFICATE)
         self.context.set_alpn_protocols(["h2"])
-        self.heard: queue.Queue[tuple[dict, dict]] = queue.Queue()
+        self.heard: queue.Queue[tuple[dict, list]] = queue.Queue()
 
     def __enter__(self) -> Listener:
         self.sock = socket.create_server(("127.0.0.1", 0))
@@ -80,7 +82,7 @@ class Listener:
     def __exit__(self, *exc: object) -> None:
         self.sock.close()
 
-    def first(self) -> tuple[dict, dict]:
+    def first(self) -> tuple[dict, list]:
         """What the first to come said, over TLS and over HTTP/2."""
         return self.heard.get(timeout=60)
 
@@ -101,4 +103,4 @@ class Listener:
             with self.context.wrap_socket(conn, server_side=True) as secure:
                 time.sleep(0.5)  # (its first frames are sent at once, whatever is answered)
                 said = secure.recv(1 << 16)
-            self.heard.put((tls(record), http2(said)))
+            self.heard.put((tls(record), http2(said)[0]))
