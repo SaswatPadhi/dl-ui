@@ -376,8 +376,10 @@ def test_downloads_copies_as_the_server_finds_them(browser, monkeypatch):
         assert sorted(page.evaluate(ICONS)) == [["IMG_0001.png", both], ["sunset.jpg", both]]
         page.click(f"{row('sunset.jpg')} [data-dupes]")
         shown(page, ["sunset.jpg", "IMG_0001.png"])
-        assert (
-            page.get_attribute(f"{row('IMG_0001.png')} .dupe-pill", "title") == "75% alike overall"
-        )
+        copy = row("IMG_0001.png")
+        assert page.get_attribute(f"{copy} .dupe-pill", "title") == "75% alike overall"
+        assert page.query_selector(f"{copy} [aria-label=downloaded]")  # (as the folder's are)
+        page.check(f"{copy} input")
+        assert page.inner_text("#dupes-trash").strip().startswith("Trash \u00b7 ")  # (its size)
         page.context.close()
         assert not page.errors

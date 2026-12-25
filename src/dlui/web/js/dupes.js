@@ -37,7 +37,9 @@ function entryOf(copy, own = false) {
   const ref = copy.path != null ? { path: copy.path } : { job: copy.job, idx: copy.idx };
   const key = keyOf(ref);
   const pixels = copy.width && copy.height ? copy.width * copy.height : null;
-  return { ...copy, ref, key, idx: numberOf(key), own, name: baseName(copy.name), pixels, dupes: null };
+  // (one of the download folder's, as its window lists it: downloaded, its date when it last changed)
+  const folder = copy.path != null ? { done: true, date: copy.modified } : {};
+  return { ...copy, ...folder, ref, key, idx: numberOf(key), own, name: baseName(copy.name), pixels, dupes: null };
 }
 
 class Dupes extends FolderFiles {
