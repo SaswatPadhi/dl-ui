@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from dlui import safefs
-from dlui.browse import downloads_path, within
+from dlui.disk.browse import downloads_path, within
 from dlui.downloaders import Downloader, Item, RunContext
 from dlui.downloaders.base import Folders, common_folder, downloaded_path, size_in
 from dlui.errors import JobError

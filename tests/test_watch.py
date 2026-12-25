@@ -1,9 +1,10 @@
-"""The downloads, watched (``dlui.watch``): a job's file deleted on disk, by anything, is deleted
-for the job at once (not downloaded, nor chosen); put back as it was, it's downloaded again; a
-folder of them moved away takes them along; nothing while the downloads are away; and what
-inotify can't see is swept for. A file a running download is writing, deleted under its tool,
-or from its file picker, is no longer chosen, its tool running again without it; the download
-folder's Delete leaves it (and takes what's downloaded beside it), its download going on."""
+"""The downloads, watched (``dlui.disk.watch``): a job's file deleted on disk, by anything, is
+deleted for the job at once (not downloaded, nor chosen); put back as it was, it's downloaded
+again; a folder of them moved away takes them along; nothing while the downloads are away; and
+what inotify can't see is swept for. A file a running download is writing, deleted under its
+tool, or from its file picker, is no longer chosen, its tool running again without it; the
+download folder's Delete leaves it (and takes what's downloaded beside it), its download going
+on."""
 
 from __future__ import annotations
 
@@ -17,8 +18,8 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from dlui import watch
 from dlui.app import create_app
+from dlui.disk import watch
 from tests.conftest import wait_job, wait_listed
 from tests.support.dummy import Dummy, _names
 from tests.test_trash import add_paused, deleted, downloaded, held, on_disk, states

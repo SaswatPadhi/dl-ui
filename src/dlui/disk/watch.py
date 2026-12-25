@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from dlui import safefs
-from dlui.browse import within
+from dlui.disk.browse import within
 
 if TYPE_CHECKING:
     from dlui.queue import JobManager

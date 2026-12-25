@@ -7,7 +7,8 @@ import time
 
 import pytest
 
-from dlui import api, browse, peeks, previews
+from dlui import api, previews
+from dlui.disk import browse, peeks
 from tests.support.servers import picture, video
 
 

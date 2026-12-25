@@ -23,14 +23,15 @@ from fastapi.routing import APIRoute
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from dlui import __version__, browse, previews, safefs
+from dlui import __version__, previews, safefs
 from dlui.agents import AGENTS
 from dlui.auth import SESSION_COOKIE
+from dlui.disk import browse
+from dlui.disk.peeks import SHOWN
 from dlui.downloaders import AUTO, Downloader
 from dlui.downloaders.registry import BOTH, MAX_EXCEPTIONS, Preference
 from dlui.errors import JobError, UserError
 from dlui.events import CLOSED
-from dlui.peeks import SHOWN
 from dlui.previews import MOST_CLIPS, preview_id
 from dlui.proxies import (
     COLORS,

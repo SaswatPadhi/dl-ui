@@ -20,9 +20,9 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from dlui import storage
 from dlui.app import create_app
 from dlui.config import ConfigError
+from dlui.disk import storage
 from dlui.downloaders import Item, RunContext
 from dlui.queue import dispatcher, runs
 from dlui.runner import run_process

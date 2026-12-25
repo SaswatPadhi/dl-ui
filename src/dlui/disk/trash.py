@@ -39,7 +39,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from dlui import browse, safefs, storage
+from dlui import safefs
+from dlui.disk import browse, storage
 from dlui.errors import JobError, UserError
 from dlui.store import Job
 

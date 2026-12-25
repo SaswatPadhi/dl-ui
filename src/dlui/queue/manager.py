@@ -15,8 +15,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from dlui import peeks, previews, safefs, storage
+from dlui import previews, safefs
 from dlui.config import Settings
+from dlui.disk import peeks, storage
 from dlui.downloaders import AUTO, Downloader, Item, Registry
 from dlui.downloaders.base import forget_failed, forget_gone
 from dlui.downloaders.matchers import same_key, site_label

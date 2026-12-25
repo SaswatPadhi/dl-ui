@@ -24,10 +24,12 @@ from typing import Any
 import pytest
 from PIL import Image
 
-from dlui import mega, previews, safefs, sandbox, storage, thumbs
+from dlui import mega, previews, safefs, sandbox, thumbs
 from dlui.agents import user_agent
 from dlui.config import Settings
 from dlui.db import Database
+from dlui.disk import storage
+from dlui.disk.storage import anonymous_volume
 from dlui.downloaders import (
     Item,
     Media,
@@ -87,7 +89,6 @@ from dlui.queue.tasks import PICTURES, SIZES
 from dlui.queue.turns import AHEAD, Shared, Turns
 from dlui.rates import MOST, format_rate, kept_rate, parse_rate
 from dlui.sandbox import Secret
-from dlui.storage import anonymous_volume
 from dlui.store import FIRST, GRAB, PAUSED, QUEUED, RUNNING, Job, Store
 from tests.support.servers import video
 

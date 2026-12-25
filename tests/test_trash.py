@@ -1,7 +1,7 @@
-"""The trash (``dlui.trash``): files and folders of the downloads deleted into their ``.trash``,
-put back, purged (by hand, or after 30 days); jobs' files in it not downloaded, nor chosen, and
-put back as they're chosen again, deleted once purged; any download's; never anything out of
-the downloads, hidden in them, through a link, or on another drive."""
+"""The trash (``dlui.disk.trash``): files and folders of the downloads deleted into their
+``.trash``, put back, purged (by hand, or after 30 days); jobs' files in it not downloaded, nor
+chosen, and put back as they're chosen again, deleted once purged; any download's; never
+anything out of the downloads, hidden in them, through a link, or on another drive."""
 
 from __future__ import annotations
 
@@ -14,7 +14,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from dlui import safefs, storage, trash
+from dlui import safefs
+from dlui.disk import storage, trash
 from dlui.queue import runs
 from dlui.store import now
 from tests.conftest import wait_job, wait_listed

@@ -11,7 +11,7 @@ from collections import Counter
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from dlui import storage
+from dlui.disk import storage
 from dlui.queue.runs import Run
 from dlui.store import QUEUED, Job
 from dlui.thumbs import stop_fetching

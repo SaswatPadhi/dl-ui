@@ -5,17 +5,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from dlui.auth import Authenticator
-from dlui.browse import Totals
 from dlui.config import Settings
+from dlui.disk.browse import Totals
+from dlui.disk.peeks import Peeks
+from dlui.disk.trash import Trash
+from dlui.disk.watch import Watcher
 from dlui.downloaders import Registry
 from dlui.events import EventBus
-from dlui.peeks import Peeks
 from dlui.queue import JobManager
 from dlui.serverlog import ServerLog
 from dlui.store import Store
-from dlui.trash import Trash
 from dlui.upstream import Upstream
-from dlui.watch import Watcher
 
 
 @dataclass

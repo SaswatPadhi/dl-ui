@@ -30,22 +30,22 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from dlui import __version__, sandbox
 from dlui.api import publish_tools, router, set_session_cookie
 from dlui.auth import SESSION_COOKIE, Authenticator
-from dlui.browse import Totals
 from dlui.config import ConfigError, Settings, get_settings
 from dlui.db import Database
+from dlui.disk.browse import Totals
+from dlui.disk.peeks import Peeks
+from dlui.disk.trash import Trash
+from dlui.disk.watch import Watcher
 from dlui.downloaders import Registry, default_registry
 from dlui.downloaders.matchers import warm_up
 from dlui.errors import UserError
 from dlui.events import EventBus
-from dlui.peeks import Peeks
 from dlui.proxies import remote_dns
 from dlui.queue import JobManager
 from dlui.serverlog import ServerLog
 from dlui.services import Services
 from dlui.store import Store
-from dlui.trash import Trash
 from dlui.upstream import Upstream
-from dlui.watch import Watcher
 
 log = logging.getLogger("dlui")
 
