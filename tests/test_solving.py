@@ -709,6 +709,29 @@ def test_paused_as_its_captcha_waits(client, settings, add):
         state(client, job, "ready")
 
 
+def test_one_at_its_captcha_among_the_running_tasks(client, settings, add):
+    """As a download, by what it's at; the next in its line, as one in line. Stopped from there,
+    it's paused, and its browser goes."""
+
+    def tasks() -> dict[str, list[str]]:
+        jobs = [job for profile in client.get("/api/tasks").json() for job in profile["jobs"]]
+        assert {group["kind"] for job in jobs for group in job["groups"]} <= {"download"}
+        return {job["id"]: [t["what"] for t in job["groups"][0]["tasks"]] for job in jobs}
+
+    with StandIn(settings.browser_dir, lambda visit: visit.captcha() or visit.tapped()) as browser:
+        solve(client, first := add("a"))
+        second = add("b")
+        until(client, first, lambda now: now["solve"].get("picture"))
+        state(client, second, "line")
+        assert tasks() == {first["id"]: ["a captcha to solve"], second["id"]: ["In line"]}
+        client.post("/api/tasks/stop", json={"job": first["id"], "kind": "download"})
+        paused = until(client, first, lambda now: now["status"] == "paused")
+        assert (paused["solve"], paused["error"]) == (None, None)
+        until(client, first, lambda now: not browser.visits)
+        state(client, second, "ready")
+        assert tasks() == {second["id"]: ["In line"]}
+
+
 def test_a_link_thats_dead(client, settings, file_server, add):
     """One that never led to its file fails; one that did, before a pause, takes another captcha."""
     page = file_server.url("/page")
