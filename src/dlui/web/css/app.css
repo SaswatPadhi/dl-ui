@@ -465,6 +465,7 @@ div.tool-head > .tool-marker { visibility: hidden; }
 .crumbs .host { flex-shrink: 100; min-width: 3rem; overflow: hidden; text-overflow: ellipsis; }
 .crumbs .here { max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
 .crumbs .here:first-child { max-width: 100%; } /* (a job's title, alone) */
+.toast-body { min-width: 0; } /* a name too long for it wraps */
 /* A toast's button (Undo): as its text */
 .toast-action { flex-shrink: 0; align-self: center; padding-inline: .5rem; font-weight: 600; color: inherit; border: 0; text-decoration: underline; }
 /* A downloaded file plays when it's tapped (or reached with keys, and Enter or Space pressed) */
