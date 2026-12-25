@@ -34,6 +34,7 @@ import os
 import platform
 import select
 import shutil
+import site
 import socket
 import struct
 import sys
@@ -251,9 +252,21 @@ def readable() -> list[Path]:
     """What every jail may read and run: the system, Python, dl-ui, and the tools (PATH)."""
     paths = ["/usr", "/lib", "/lib64", "/lib32", "/bin", "/sbin", "/etc", "/proc", "/sys", "/dev"]
     paths += [sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix]
+    paths += _packages()  # (in another environment too)
     paths += [str(Path(dlui.__file__).resolve().parent.parent)]  # dl-ui's own, in any install
     paths += [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
     return [Path(p) for p in dict.fromkeys(paths)] + EXTRA_READ
+
+
+def _packages() -> list[str]:
+    """Python's folders of packages, as it imports from them: its environment's, and those its
+    ``.pth`` files add, which may be another environment's (``uv run --with`` lays one over
+    another: Pillow, say, is only there). Not the user's own, which Python run as dl-ui runs it
+    in a jail (isolated: ``-I``) leaves out."""
+    users = site.getusersitepackages()
+    return [
+        p for p in sys.path if Path(p).name in ("site-packages", "dist-packages") and p != users
+    ]
 
 
 def writable(paths: Iterable[Path | Beneath]) -> list[Path | Beneath]:

@@ -12,6 +12,7 @@ import itertools
 import json
 import os
 import re
+import site
 import socket
 import struct
 import sys
@@ -753,6 +754,17 @@ STARTS = re.compile(
     r"subprocess_(?:exec|shell)|\b(?:subprocess\.\w+\(|os\.(?:system|popen|exec\w*|spawn\w*"
     r"|posix_spawn\w*|fork\w*)\b|pty\.(?:spawn|fork)|multiprocessing|ProcessPoolExecutor)"
 )
+
+
+def test_a_jail_reads_pythons_packages_from_another_environment_too(monkeypatch):
+    """Python's packages that a ``.pth`` file adds from another environment (as ``uv run --with``
+    lays one over another) are read in a jail too, where Python imports them; not the user's own
+    (Python's run isolated there), nor what else is on dl-ui's own path."""
+    overlay, users = "/elsewhere/lib/python3.14/site-packages", site.getusersitepackages()
+    monkeypatch.setattr(sys, "path", [*sys.path, overlay, users, "/home/me/project"])
+    readable = sandbox.readable()
+    assert Path(overlay) in readable
+    assert Path(users) not in readable and Path("/home/me/project") not in readable
 
 
 def test_dl_ui_starts_nothing_outside_the_jail():
