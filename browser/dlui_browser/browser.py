@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import ctypes
 import logging
 import os
 import random
@@ -19,7 +20,7 @@ import time
 from pathlib import Path
 from typing import NoReturn
 
-from dlui_browser import debugger, desktops, extension, jail, protocol, settings, stun
+from dlui_browser import debugger, desktops, extension, jail, protocol, settings
 from dlui_browser.screen import Screen
 
 log = logging.getLogger(__name__)
@@ -28,6 +29,12 @@ FOLDERS = Path("/runs")  # (a tmpfs)
 FIREFOX = Path("/opt/firefox")
 DISPLAYS = Path("/tmp/.X11-unix")
 START = 90  # seconds each thing may take to start
+GONE = 10  # seconds that what's killed may take to go
+
+# The processes that the driver has started, of every run, by their pids. One is started, or they're
+# counted, at a time: one that's just been started is no stray
+_started: set[int] = set()
+_counting = asyncio.Lock()
 
 
 def version() -> dict[str, str]:
@@ -38,10 +45,19 @@ def version() -> dict[str, str]:
     return {"firefox": said["Version"], "built": f"{day[:4]}-{day[4:6]}-{day[6:]}"}
 
 
+def adopt() -> None:
+    """Have what this program's processes leave behind stay under it (else it goes to the
+    container's first process, where nobody could tell whose it was): what no run started
+    itself, but is right under the driver, is a stray, which ``Browser.wipe`` ends."""
+    if ctypes.CDLL(None, use_errno=True).prctl(36, 1):  # PR_SET_CHILD_SUBREAPER
+        raise OSError(ctypes.get_errno(), "PR_SET_CHILD_SUBREAPER")
+
+
 class Browser:
-    def __init__(self, order: protocol.Order, slot: int) -> None:
+    def __init__(self, order: protocol.Order, slot: int, hears: tuple[int, ...] = ()) -> None:
         self.order = order
         self.slot = slot  # its display's number, and its folder's name
+        self.hears = hears  # the ports of the container's address servers (``stun.serve``)
         self.desktop = desktops.draw(len(os.sched_getaffinity(0)))
         self.folder = FOLDERS / str(slot)
         self.heard: asyncio.Queue[dict] = asyncio.Queue(1000)  # what its extension says
@@ -118,7 +134,7 @@ class Browser:
         own = {self.folder / name for name in ("sound/socket", "voices/socket", "driver")}
         display = DISPLAYS / f"X{self.slot}"
         sockets = {display, *own, self.order.relay}
-        return self._jail("Firefox", self.folder / "home", sockets, hears=stun.PORTS)
+        return self._jail("Firefox", self.folder / "home", sockets, hears=self.hears)
 
     def _write(self) -> None:
         """Its folder, with what its processes read as they start."""
@@ -159,15 +175,18 @@ class Browser:
         home = f"{self.folder}/home"
         usual = {"PATH": "/usr/bin", "LANG": "C.UTF-8", "HOME": home, "TMPDIR": home}
         nothing = asyncio.subprocess.DEVNULL
-        self._processes[within.what] = await jail.spawn(
-            command.split(),
-            within,
-            env={**usual, **env},
-            stdin=nothing,
-            stdout=nothing,
-            stderr=nothing,
-            start_new_session=True,
-        )
+        async with _counting:
+            process = await jail.spawn(
+                command.split(),
+                within,
+                env={**usual, **env},
+                stdin=nothing,
+                stdout=nothing,
+                stderr=nothing,
+                start_new_session=True,
+            )
+            _started.add(process.pid)
+            self._processes[within.what] = process
 
     async def _there(self, socket: Path) -> None:
         """Once the process started last listens on a socket."""
@@ -189,15 +208,18 @@ class Browser:
         raise RuntimeError(f"{ends[done.pop()]} ended by itself")
 
     async def wipe(self) -> None:
-        """Nothing left of it: its processes, all they started, and its folder."""
-        until = time.monotonic() + 10
-        while (left := self._left()) and time.monotonic() < until:
-            for pid in left:
-                with contextlib.suppress(ProcessLookupError):
-                    os.kill(pid, signal.SIGKILL)
+        """Nothing left of it: its processes, all they started, and its folder. What can't be
+        ended takes the container along, which starts anew: a page that took a Firefox over could
+        else be there still as the next one runs."""
+        until = time.monotonic() + GONE
+        while await self._kill():
+            if time.monotonic() > until:
+                log.critical("run %s has processes that don't end: the container does", self.slot)
+                os._exit(1)
             await asyncio.sleep(0.02)
         for process in self._processes.values():
             await process.wait()
+            _started.discard(process.pid)
         if self._extension:
             self._extension.close()
         if self.screen:
@@ -205,21 +227,15 @@ class Browser:
                 self.screen.close()
         self._delete()
 
-    def _left(self) -> list[int]:
-        """Its processes: those in the sessions that the ones started here began, and any whose
-        home is in its folder (one that was just being started, say)."""
-        sessions = {process.pid for process in self._processes.values()}
-        home = f"\0HOME={self.folder}/".encode()
-        found = []
-        for process in Path("/proc").glob("[0-9]*"):
-            with contextlib.suppress(OSError, ValueError):  # (gone meanwhile)
-                stat = (process / "stat").read_text().rpartition(")")[2].split()
-                state, session = stat[0], int(stat[3])
-                if state == "Z":
-                    continue
-                if session in sessions or home in b"\0" + _environment(process):
-                    found.append(int(process.name))
-        return found
+    async def _kill(self) -> bool:
+        """Kill what's left of it: whether there was any."""
+        async with _counting:
+            mine = {process.pid for process in self._processes.values()}
+            left, unsure = _under(mine, _started)
+            for pid in left:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)
+        return bool(left) or unsure
 
     def _delete(self) -> None:
         for path in (Path(f"/tmp/.X{self.slot}-lock"), DISPLAYS / f"X{self.slot}"):
@@ -233,8 +249,34 @@ def _exists(path: Path) -> bool:
     return path.exists()
 
 
-def _environment(process: Path) -> bytes:
-    try:
-        return (process / "environ").read_bytes()
-    except OSError:  # (one that hides it, as Firefox's do)
-        return b""
+def _under(mine: set[int], started: set[int]) -> tuple[list[int], bool]:
+    """The processes under those in ``mine``, themselves too, and the strays, with theirs: right
+    under this one, but not ``started`` by it. By their parents alone, which a process can't
+    change, as it can its session, say, or what it says of itself. And whether to look again: one
+    went as they were looked through, which may have left another behind, or its end is still its
+    parent's to hear of."""
+    me, parents, dead, unsure = os.getpid(), {}, set(), False
+    for process in Path("/proc").glob("[0-9]*"):
+        try:
+            state, parent = (process / "stat").read_text().rpartition(")")[2].split()[:2]
+        except OSError:
+            unsure = True
+            continue
+        parents[pid := int(process.name)] = int(parent)
+        if state == "Z":
+            dead.add(pid)
+    found = []
+    for pid in parents:
+        top = pid
+        while parents.get(top, me) != me:
+            top = parents[top]
+        if parents.get(top) != me or (top in started and top not in mine):
+            continue
+        if pid not in dead:
+            found.append(pid)
+        elif pid != top:
+            unsure = True
+        elif pid not in started:  # (a stray's end is this one's to hear of)
+            with contextlib.suppress(ChildProcessError):
+                os.waitpid(pid, os.WNOHANG)
+    return found, unsure

@@ -5,7 +5,7 @@ two things more that a browser can't do without:
   its sound's, its way out. Any other isn't there, for it.
 - ``Jail.hears``: it may make UDP sockets, as a page's WebRTC does, and one without any is rare.
   They hear nothing, for good, but an address server's answers (STUN) from these ports, which
-  are this container's own (``stun``): so no two runs can talk to each other.
+  are this container's own, whatever the address (``stun.serve``): so no run hears another.
 
 It connects nowhere else, whatever the address: the container has no network either.
 """
@@ -64,24 +64,15 @@ class Broker(sandbox.Broker):
     ones that hear nothing; and it connects them to the local sockets they name."""
 
     def _socket(self, listener: int, jail: sandbox.Jail, nid: int, args: tuple) -> None:
-        if not isinstance(jail, Jail):
-            return super()._socket(listener, jail, nid, args)
-        family, kind, protocol = (arg & 0xFFFFFFFF for arg in args[:3])
-        if jail.hears is None or family not in (socket.AF_INET, socket.AF_INET6):
+        if isinstance(jail, Jail) and jail.hears is None:
             return self._reply(listener, nid, errno.EAFNOSUPPORT)
-        if kind & 0xF != socket.SOCK_DGRAM or protocol not in (0, socket.IPPROTO_UDP):
-            return self._reply(listener, nid, errno.EPROTONOSUPPORT)
-        made = socket.SOCK_DGRAM | (kind & socket.SOCK_NONBLOCK)
-        with socket.socket(family, made, protocol) as sock:
-            deafen(sock, jail.hears)
-            jail.datagrams.add(os.fstat(sock.fileno()).st_ino)
-            cloexec = os.O_CLOEXEC if kind & socket.SOCK_CLOEXEC else 0
-            flags = sandbox._ADDFD_FLAG_SEND
-            addfd = struct.pack("=QIIII", nid, flags, sock.fileno(), 0, cloexec)
-            try:  # (its number, the call's answer)
-                sandbox.fcntl.ioctl(listener, sandbox._ADDFD, addfd)
-            except OSError as exc:  # (too many open, say; or the call given up meanwhile)
-                self._reply(listener, nid, exc.errno or errno.EPERM)
+        return super()._socket(listener, jail, nid, args)
+
+    def _datagram(self, jail: sandbox.Jail, family: int, protocol: int = 0) -> socket.socket:
+        sock = super()._datagram(jail, family, protocol)
+        if isinstance(jail, Jail):
+            deafen(sock, jail.hears or ())
+        return sock
 
     def _connect(self, listener: int, jail: sandbox.Jail, nid: int, pid: int, args: tuple) -> None:
         if not isinstance(jail, Jail):
@@ -104,11 +95,11 @@ class Broker(sandbox.Broker):
         if found is None:
             return self._reply(listener, nid, errno.ENOTSOCK)
         _, flags = found
-        with socket.socket(family, kind) as sock:
-            if kind == socket.SOCK_DGRAM:
+        datagram = kind == socket.SOCK_DGRAM
+        with self._datagram(jail, family) if datagram else socket.socket(family, kind) as sock:
+            if datagram:
                 if family == socket.AF_INET6:
                     sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
-                deafen(sock, jail.hears or ())
                 jail.datagrams.add(os.fstat(sock.fileno()).st_ino)
             sock.setblocking(False)  # (connected at once, or a local one's queue is full: EAGAIN)
             error = sock.connect_ex(where)

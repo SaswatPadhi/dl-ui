@@ -182,27 +182,160 @@ asyncio.run(main())
     assert len(found) == 6 and set(found.values()) == {"FileNotFoundError"}
 
 
+# In jails as two runs' Firefoxes have them: one listens, by all the ways there are, and the other
+# has its say, from every port and address that it can
+TWO = r"""
+import asyncio, json, sys
+from dlui_browser import browser, jail, protocol, stun
+START = '''
+import ctypes, json, os, socket, struct, sys
+libc = ctypes.CDLL(None, use_errno=True)
+found = {}
+def attempt(name, how):
+    try:
+        found[name] = how()
+    except OSError as exc:
+        found[name] = type(exc).__name__
+def shared():
+    if libc.shmget(4321, 100, 0o1666) < 0:
+        raise OSError(ctypes.get_errno(), "shmget")
+def queue():
+    if libc.mq_open(b"/both", os.O_CREAT | os.O_RDWR, 0o666, None) < 0:
+        raise OSError(ctypes.get_errno(), "mq_open")
+attempt("memory", shared)
+attempt("queue", queue)
+def udp(family, *where):
+    sock = socket.socket(family, socket.SOCK_DGRAM)
+    sock.bind(where)
+    sock.settimeout(0.5)
+    return sock
+'''
+HEARS = START + '''
+ears = [udp(socket.AF_INET, "127.0.0.3", 5000), udp(socket.AF_INET, "0.0.0.0", 5001)]
+if socket.has_dualstack_ipv6():
+    ears.append(udp(socket.AF_INET6, "::", 5002))
+print("ready", flush=True)
+sys.stdin.readline()
+for ear in ears:
+    attempt(f"at {ear.getsockname()[1]}", lambda: ear.recv(100).decode("latin-1"))
+print(json.dumps(found))
+'''
+SAYS = START + '''
+STUN = struct.pack(">HHI", 0x0101, 0, 0x2112A442) + b"hello"
+def say(family, host, port, to, source=None):
+    more = struct.pack("i4s4s", 0, socket.inet_aton(source or "0.0.0.0"), bytes(4))  # IP_PKTINFO
+    udp(family, host, port).sendmsg([STUN], [(0, 8, more)] if source else [], 0, to)
+    return "said"
+four, six = socket.AF_INET, socket.AF_INET6
+for port in (*json.loads(sys.argv[1]), 0):
+    for host in ("127.0.0.1", "127.0.0.2", "0.0.0.0"):
+        attempt(f"{host} {port}", lambda: say(four, host, port, ("127.0.0.3", 5000)))
+    to = ("127.0.0.1", 5001)
+    attempt(f"as 127.0.0.1 {port}", lambda: say(four, "127.0.0.2", port, to, "127.0.0.1"))
+    if socket.has_dualstack_ipv6():
+        for host in ("::1", "::", "::ffff:127.0.0.4"):
+            attempt(f"{host} {port}", lambda: say(six, host, port, ("::ffff:127.0.0.1", 5002)))
+print(json.dumps(found))
+'''
+async def main():
+    async def start(slot, code, *args):
+        order = protocol.Order(str(slot), "https://media.test/", f"/run/{slot}.sock", {})
+        one = browser.Browser(order, slot, stun.PORTS)
+        for name in ("home", "extension"):
+            (one.folder / name).mkdir(parents=True)
+        pipe, env = asyncio.subprocess.PIPE, {"PATH": "/usr/bin"}
+        argv = [sys.executable, "-I", "-c", code, *args]
+        return await jail.spawn(argv, one.firefox(), env=env, stdin=pipe, stdout=pipe)
+    hears = await start(7, HEARS)
+    await hears.stdout.readline()
+    said, _ = await (await start(8, SAYS, json.dumps(stun.PORTS))).communicate()
+    heard, _ = await hears.communicate(b"well?\n")
+    print(json.dumps([json.loads(said), json.loads(heard)]))
+asyncio.run(main())
+"""
+
+
+def test_a_browser_isnt_heard_by_another(half):
+    said, heard = json.loads(half.python(TWO))
+    half.python("import shutil; [shutil.rmtree(f'/runs/{n}') for n in (7, 8)]")
+    for name in ("memory", "queue"):
+        assert said.pop(name) == heard.pop(name) == "PermissionError"
+    ports = [name for name, how in said.items() if how == "said"]
+    assert ports and all(name.endswith(" 0") for name in ports), said  # (not the servers' ports)
+    assert len(heard) >= 2 and set(heard.values()) == {"TimeoutError"}, heard
+
+
+def test_what_a_run_leaves_behind_is_ended(half):
+    """What a page that took its Firefox over might start, to be there as the next one runs: away
+    from what began it, which may be gone, and hiding whose it is."""
+    code = r"""
+import asyncio, json, sys
+from pathlib import Path
+from dlui_browser import browser, protocol
+LEAVES = '''
+import ctypes, os, time
+prctl = ctypes.CDLL(None).prctl
+if os.fork() == 0:
+    os.setsid()
+    if os.fork() == 0:
+        prctl(15, b"left")  # PR_SET_NAME
+        prctl(4, 0)  # PR_SET_DUMPABLE
+        while os.fork():  # (another each time, as this one goes)
+            time.sleep(0.05)
+            os._exit(0)
+        time.sleep(1000)
+    os._exit(0)
+time.sleep(STAYS)
+'''
+def left():
+    names = [path.read_text().strip() for path in Path("/proc").glob("[0-9]*/comm")]
+    return names.count("left")
+async def main():
+    browser.adopt()
+    found = []
+    for stays in (1000, 0):
+        order = protocol.Order("8", "https://media.test/", "/run/8.sock", {})
+        run = browser.Browser(order, 8)
+        for name in ("home", "extension"):
+            (run.folder / name).mkdir(parents=True)
+        hexed = LEAVES.replace("STAYS", str(stays)).encode().hex()
+        await run._spawn(f"{sys.executable} -I -c exec(bytes.fromhex('{hexed}'))", run.firefox())
+        await asyncio.sleep(1)
+        before = left()
+        await run.wipe()
+        found.append([before, left(), run.folder.exists()])
+    print(json.dumps(found))
+asyncio.run(main())
+"""
+    for before, after, folder in json.loads(half.python(code)):
+        assert before and not after and not folder
+
+
 def test_nothing_is_left_of_a_run(half, hosts, watched):
     """Its processes, its folder, its display: once it has ended, there's only the other's."""
     look = """
-import json, os
+import contextlib, json, os
 from pathlib import Path
-running = [Path(f"/proc/{p}/comm").read_text().strip() for p in os.listdir("/proc") if p.isdigit()]
+parents = {}
+for process in Path("/proc").glob("[0-9]*"):
+    with contextlib.suppress(OSError):  # (gone meanwhile)
+        said = (process / "stat").read_text().rpartition(")")[2].split()
+        parents[int(process.name)] = int(said[1])
+driver = next(pid for pid, parent in parents.items() if parent == 1)
+started = [pid for pid, parent in parents.items() if parent == driver]
 files = [str(p) for f in ("/runs", "/tmp") for p in Path(f).glob("*") if p.name != ".X11-unix"]
-print(json.dumps([sorted(running), sorted(files), sorted(os.listdir("/tmp/.X11-unix"))]))
+print(json.dumps([sorted(started), sorted(files), sorted(os.listdir("/tmp/.X11-unix"))]))
 """
     before = json.loads(half.python(look))
     assert before[1:] == [["/runs/1", "/tmp/.X1-lock"], ["X1"]]
     with half.run("https://media.test/stay", STAY, hosts.port) as run:
         run.next("wait")
         during = json.loads(half.python(look))
-        assert len(during[0]) >= len(before[0]) + 4 and len(during[1]) == 4
+        assert len(during[0]) >= len(before[0]) + 3 and len(during[1]) == 4
         run.end()
         assert run.next("ended")["how"] == "stopped"
-    after = json.loads(half.python(look))
-    assert after[1:] == before[1:]
-    # (Firefox starts and ends helpers of its own meanwhile: the other's, no more than a few)
-    assert abs(len(after[0]) - len(before[0])) <= 3
+    # (What those start stays under them, whatever becomes of its parents: ``browser.adopt``)
+    assert json.loads(half.python(look)) == before
 
 
 def test_what_is_in_the_image(half):

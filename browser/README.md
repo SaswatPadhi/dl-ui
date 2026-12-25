@@ -38,7 +38,7 @@ volumes:
   browser:
 ```
 
-It needs what dl-ui needs of the kernel (Linux 6.0 or later, with Landlock). At rest, it's one small Python process. Where Docker goes by SELinux (Fedora's can be told to), two containers only talk through a socket if both services have the same label: `security_opt: ["label=level:s0:c100,c200"]`. That hasn't been tried.
+It needs what dl-ui needs of the kernel (Linux 6.0 or later, with Landlock); from Linux 6.12 on, a page that took a browser over can't end another's either. At rest, it's one small Python process. Where Docker goes by SELinux (Fedora's can be told to), two containers only talk through a socket if both services have the same label: `security_opt: ["label=level:s0:c100,c200"]`. That hasn't been tried.
 
 ## What the two say
 

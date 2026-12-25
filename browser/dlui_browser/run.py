@@ -31,9 +31,15 @@ WEEK = 7 * 86400
 
 
 class Run:
-    def __init__(self, order: Order, slot: int, say: Callable[[dict], bool]) -> None:
+    def __init__(
+        self,
+        order: Order,
+        slot: int,
+        say: Callable[[dict], bool],
+        hears: tuple[int, ...] = (),
+    ) -> None:
         self.order = order
-        self.browser = Browser(order, slot)
+        self.browser = Browser(order, slot, hears)
         self._say = say
         self._page: dict = {}  # the page it's at: its address, its title, its status
         self._captcha: tuple[int, int, int, int] | None = None  # where it is on the display

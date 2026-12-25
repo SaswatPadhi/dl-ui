@@ -41,6 +41,7 @@ class Driver:
         self.runs: dict[str, Run] = {}
         self.writer: asyncio.StreamWriter | None = None
         self.room = room()
+        self.hears: tuple[int, ...] = ()  # the address servers' ports (``stun.serve``)
         self._tasks: set[asyncio.Task] = set()
 
     def say(self, message: dict) -> bool:
@@ -127,7 +128,7 @@ class Driver:
             raise Wrong(f"there's no room for another browser (it has memory for {self.room})")
         slots = {run.browser.slot for run in self.runs.values()}
         slot = min(set(range(1, MOST + 1)) - slots)
-        self.runs[asked.run] = Run(asked, slot, self.say)
+        self.runs[asked.run] = Run(asked, slot, self.say, self.hears)
         self._later(self._go(asked.run))
 
     async def _go(self, run: str) -> None:
@@ -161,8 +162,9 @@ async def main() -> None:
     problem = await jail.problem()
     if problem:
         log.error("%s", problem)
+    browser.adopt()
     driver = Driver()
-    await stun.serve(driver.seen)
+    driver.hears = await stun.serve(driver.seen)
     hello = {"say": "hello", "protocol": PROTOCOL, **browser.version()}
     hello |= {"curl": CURL, "room": driver.room, "problem": problem}
     log.info("Firefox %s, for %d at once", hello["firefox"], driver.room)

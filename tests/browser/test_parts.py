@@ -20,6 +20,7 @@ import sys
 import threading
 from collections import Counter
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pick
 import pytest
@@ -28,6 +29,9 @@ from PIL import Image
 
 from tests.browser.recipes import FORMS, SCRIPTED
 from tests.test_sandbox import ATTEMPT, Echo, jailed, listeners, run  # noqa: F401
+
+for name in ("Xlib", "Xlib.ext"):  # (in the image alone: the display's a stand-in's here)
+    sys.modules.setdefault(name, MagicMock())
 
 BROWSER = Path(__file__).parents[2] / "browser"
 ORDER = {
@@ -255,20 +259,33 @@ def test_the_driver_starts_nothing_outside_the_jail():
 # --- its address server ------------------------------------------------------------------------
 
 
-async def test_an_address_server_answers_with_the_exits_address(monkeypatch):
-    """The one whose socket asked, and nobody else."""
-    ours, others = (socket.socket(socket.AF_INET, socket.SOCK_DGRAM) for _ in range(2))
-    for sock in (ours, others):
-        sock.bind(("127.0.0.1", 0))
-        sock.setblocking(False)
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as free:
-        free.bind(("127.0.0.1", 0))
-        port = free.getsockname()[1]
+def udp(host: str = "127.0.0.1", port: int = 0) -> socket.socket:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind((host, port))
+    sock.setblocking(False)
+    return sock
+
+
+def free_port() -> int:
+    with udp() as free:
+        return free.getsockname()[1]
+
+
+async def test_an_address_server_answers_with_the_exits_address():
+    """The one whose socket asked, and nobody else: not one at the same port of another address,
+    nor one that has that port by the time the answer's there."""
+    ours, others = udp(), udp()
+    port, at = free_port(), ours.getsockname()[1]
     mine = os.fstat(ours.fileno()).st_ino
-    assert stun.inode(ours.getsockname()[1]) == mine
-    await stun.serve(
-        lambda inode: stun.Seen("203.0.113.9", 0.05) if inode == mine else None, (port,)
-    )
+    with udp("127.0.0.2", at) as beside:
+        assert stun.inode("127.0.0.1", at) == stun.inode("::ffff:127.0.0.1", at) == mine
+        assert stun.inode("127.0.0.2", at) == os.fstat(beside.fileno()).st_ino
+    assert stun.inode("127.0.0.1", port) is None
+    with udp("0.0.0.0") as any_:
+        sender = any_.getsockname()[1]
+        assert stun.inode("127.0.0.1", sender) == os.fstat(any_.fileno()).st_ino
+    seen = {mine: stun.Seen("203.0.113.9", 0.05)}
+    assert await stun.serve(seen.get, (port,)) == (port,)
     loop = asyncio.get_running_loop()
     request = struct.pack(">HHI", 0x0001, 0, stun.COOKIE) + b"twelve bytes"
     began = loop.time()
@@ -283,8 +300,29 @@ async def test_an_address_server_answers_with_the_exits_address(monkeypatch):
     assert socket.inet_ntoa(struct.pack(">I", address ^ stun.COOKIE)) == "203.0.113.9"
     with pytest.raises(TimeoutError):
         await asyncio.wait_for(loop.sock_recv(others, 100), 0.3)
+    ours.sendto(request, ("127.0.0.1", port))
+    await asyncio.sleep(0.02)
     ours.close()
+    with udp(port=at) as next_, pytest.raises(TimeoutError):
+        await asyncio.wait_for(loop.sock_recv(next_, 100), 0.3)
     others.close()
+
+
+async def test_an_address_servers_ports_are_its_own():
+    """On every address of this machine's: nothing else can send from them. Those it couldn't have
+    are left out (nobody hears what's sent from there)."""
+    port, taken = free_port(), udp()
+    ports = (port, taken.getsockname()[1])
+    assert await stun.serve(lambda inode: None, ports) == (port,)
+    taken.close()
+    for host in ("127.0.0.1", "127.0.0.2", "0.0.0.0"):
+        with pytest.raises(OSError, match="in use"):
+            udp(host, port)
+    if socket.has_dualstack_ipv6():
+        for host in ("::1", "::", "::ffff:127.0.0.3"):
+            sock = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+            with sock, pytest.raises(OSError, match="in use"):
+                sock.bind((host, port))
 
 
 # --- its extension -----------------------------------------------------------------------------
