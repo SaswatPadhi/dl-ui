@@ -150,8 +150,12 @@
     const [left, top] = [Math.max(0, x), Math.max(0, y)];
     const [right, bottom] = [Math.min(innerWidth, x + width), Math.min(innerHeight, y + height)];
     const [from, to] = [spot(left, top), spot(right, bottom)];
-    const typing = parts.some((part) => part.matches(FIELDS) || [...part.querySelectorAll(FIELDS)].some(seen));
-    return { x: from[0], y: from[1], width: to[0] - from[0], height: to[1] - from[1], typing };
+    const own = (part) => (part.matches(FIELDS) ? [part] : [...part.querySelectorAll(FIELDS)].filter(seen));
+    const fields = parts.flatMap(own);
+    // (Another site's frame isn't seen into: the recipe says so, and there may be something in it)
+    const typing = captcha.typing || fields.length > 0;
+    const filled = fields.length ? fields.some(({ value }) => value) : captcha.typing;
+    return { x: from[0], y: from[1], width: to[0] - from[0], height: to[1] - from[1], typing, filled };
   }
 
   // --- the steps --------------------------------------------------------------------------------

@@ -104,7 +104,8 @@ def test_a_captcha_of_the_hosts_own(half, hosts):
         assert (shown["width"], shown["height"], shown["typing"]) == (250, 150, True)
         time.sleep(0.5)
         run.tap(60, 20)
-        run.write("W8k-xy\b\bq!")  # (mended as it's typed)
+        for text in ("W8k-xy", "W8k-q!"):  # (typed again, as it was wrong)
+            run.write(text)
         run.point(18, 68, True)
         for x in range(20, 240, 20):
             run.point(x, 68, True)
@@ -112,6 +113,20 @@ def test_a_captcha_of_the_hosts_own(half, hosts):
         run.tap(50, 120)
         ended = run.next("ended")
         assert ended["how"] == "refused", ended.get("html")
+
+
+def test_a_captcha_thats_typed_into_another_sites_frame(half, hosts):
+    """Which can't be seen from the page: its recipe says so."""
+    recipe = {**FORMS, "captcha": {"box": "#own", "typing": True}}
+    recipe["steps"] = [{"refused": "Premium only"}]
+    with half.run("https://media.test/framed", recipe, hosts.port) as run:
+        assert run.next("captcha")["typing"] is True
+        time.sleep(1)
+        run.tap(60, 20)
+        for text in ("7Kx", "7Kq"):  # (the second in place of the first)
+            run.write(text)
+        ended = run.next("ended")
+    assert ended["how"] == "refused", ended.get("html")
 
 
 def test_a_host_that_has_nothing_to_solve(half, hosts):

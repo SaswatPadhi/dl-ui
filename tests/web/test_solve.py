@@ -9,6 +9,7 @@ import json
 import platform
 import tempfile
 import threading
+import time
 import zipfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -249,6 +250,88 @@ def test_one_that_started_by_itself_has_a_captcha(solving: Solving) -> None:
     page.mouse.click(*at(page, 60, 50))
     until(page, f"() => !({OPEN})()", timeout=15_000)
     assert [name for name, _ in hands] == ["a.rar", "c.rar"]
+
+
+def test_one_captcha_after_another_of_a_download(solving: Solving) -> None:
+    """A wrong answer's, say. What was typed for the first isn't for the second; nor is a finger
+    down on it still. The same words are sent again, as often as they're typed."""
+    hands: list[Any] = []
+
+    def script(visit: Visit) -> None:
+        visit.captcha("white", typing=True)
+        hands.append(visit.heard("write")["text"])
+        hands.append(visit.heard("write")["text"])
+        while not visit.heard("point")["down"]:
+            pass
+        visit.captcha(None)
+        time.sleep(0.5)
+        visit.captcha("red", typing=True)
+        while True:
+            hands.append(visit.told.get(timeout=20))
+            if hands[-1]["do"] != "point":
+                break
+
+    solving.script = script
+    page = solving.page(DESKTOP)
+    [job] = solving.add(page, "/one/a/a.rar")
+    page.click(f'.job[data-id="{job}"] .solve')
+    until(page, ASKS)
+    for _ in range(2):
+        page.fill("#solve-text", "7Kq")
+        page.press("#solve-text", "Enter")
+    page.mouse.move(*at(page, 100, 40))
+    page.mouse.down()
+    until(page, "() => document.querySelector('#solve-box').hidden")
+    until(page, ASKS)
+    assert page.input_value("#solve-text") == ""
+    page.mouse.move(*at(page, 200, 40), steps=5)
+    page.mouse.up()
+    page.fill("#solve-text", "7Kq")
+    page.press("#solve-text", "Enter")
+    deadline = time.monotonic() + 10
+    while not (len(hands) > 2 and hands[-1]["do"] == "write"):
+        assert time.monotonic() < deadline, hands
+        page.wait_for_timeout(50)
+    assert hands[:2] == ["7Kq", "7Kq"] and hands[-1]["text"] == "7Kq"
+    assert not any(hand["down"] for hand in hands[2:-1]), hands
+    page.keyboard.press("Escape")
+
+
+def test_what_theyve_done_gets_there_in_order(solving: Solving) -> None:
+    """However slow the way is; and what didn't get there is to be done again."""
+    hands: list[Any] = []
+
+    def script(visit: Visit) -> None:
+        visit.captcha("white", typing=True)
+        for _ in range(4):
+            hands.append(visit.heard("write")["text"])
+
+    solving.script = script
+    page = solving.page(DESKTOP)
+    [job] = solving.add(page, "/one/a/a.rar")
+    page.click(f'.job[data-id="{job}"] .solve')
+    until(page, ASKS)
+    slow = [0.8, 0.4, 0.0, None, 0.0]
+
+    def way(route: Any) -> None:
+        if (wait := slow.pop(0)) is None:
+            return route.fulfill(status=500, json={"detail": "No way"})
+        time.sleep(wait)
+        return route.continue_()
+
+    page.route("**/captcha", way)
+    for text in ("a", "ab", "abc", "abcd"):
+        page.fill("#solve-text", text)
+        page.press("#solve-text", "Enter")
+    page.locator(".toast", has_text="No way").wait_for()
+    page.press("#solve-text", "Enter")
+    until(page, f"() => {len(slow)} === 0")
+    deadline = time.monotonic() + 10
+    while len(hands) < 4:
+        assert time.monotonic() < deadline, hands
+        page.wait_for_timeout(50)
+    assert hands == ["a", "ab", "abc", "abcd"]
+    page.keyboard.press("Escape")
 
 
 def test_a_page_that_isnt_known_and_a_hosts_wait(solving: Solving) -> None:

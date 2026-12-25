@@ -100,6 +100,9 @@ class _Handler(BaseHTTPRequestHandler):
         if host == "ads.test":
             if path == "/cdn/part9.rar":  # (or somebody else's place for a host's files)
                 return self.file(path, anyones=True)
+            if path == "/letters":  # (or somebody else's captcha: letters, typed into its frame)
+                field = "<input oninput='parent.postMessage(this.value, \"*\")'>"
+                return self.page("Letters", f"{field}<p>7Kq</p>")
             return self.page("ADS", "Buy!")
         if (FOLDER / f"{path[1:]}.html").is_file():
             return self.answer((FOLDER / f"{path[1:]}.html").read_bytes())
@@ -134,6 +137,12 @@ class _Handler(BaseHTTPRequestHandler):
             form = f"<form id=own method=post action=/own style='{style}'>{field}{slider}{button}"
             name = "<h1 class=name>\n  Part <b>1</b>\n</h1>"
             return self.page("Captcha", f"{name}{FILLER * 5}{form}</form>", **cookie)
+        if path == "/framed":
+            frame = "<iframe id=own src='https://ads.test/letters' style='width:300px'></iframe>"
+            script = (
+                "addEventListener('message', (e) => e.data === '7Kq' && open('/premium', '_self'))"
+            )
+            return self.page("Captcha", f"{frame}<script>{script}</script>", **cookie)
         if path == "/direct":  # (no page at all: a file, elsewhere)
             return self.answer("", 302, Location="https://ads.test/cdn/part9.rar")
         if path == "/tab":  # (its steps are in a new tab, by a form)

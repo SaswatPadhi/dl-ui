@@ -138,7 +138,8 @@ def test_from_a_link_to_its_file(client, settings, container, host):
         assert look().size == (300, 120)
         time.sleep(0.5)  # (no person is quicker, and Firefox takes no click on what just came)
         tap(80, 25)
-        assert client.post(f"{at}/captcha", json={"text": "7Kx\bq"}).status_code == 204
+        for text in ("7Kx", "7Kq"):  # (typed again, as it was wrong)
+            assert client.post(f"{at}/captcha", json={"text": text}).status_code == 204
         tap(60, 80)
         done = wait_job(client, job["id"], timeout=60)
         log = client.get(f"{at}/log").text

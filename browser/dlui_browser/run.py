@@ -45,6 +45,7 @@ class Run:
         self._page: dict = {}  # the page it's at: its address, its title, its status
         self._captcha: tuple[int, int, int, int] | None = None  # where it is on the display
         self._typing = False  # whether it has a field to type in
+        self._filled = False  # and whether there's something in that
         self._answer_by: float | None = None  # when it's too late to answer it
         self._gone = 0.0  # when there was none any more
         self._hands = asyncio.Lock()  # one thing pressed or typed at a time
@@ -169,7 +170,8 @@ class Run:
     def _asked(self, where: object) -> None:
         """A captcha is there, or another part of it (a challenge it opened), or none any more."""
         before, self._captcha = self._captcha, protocol.box(where, self.browser.desktop.screen)
-        self._typing = isinstance(where, dict) and where.get("typing") is True
+        said = where if isinstance(where, dict) else {}
+        self._typing, self._filled = (said.get(key) is True for key in ("typing", "filled"))
         if before and not self._captcha:
             self._gone = time.monotonic()
             if self.browser.screen:
@@ -215,7 +217,8 @@ class Run:
                 self.browser.screen.point(left + int(across), top + int(along), down)
 
     async def write(self, text: str) -> None:
-        """What they typed, into its field (which they've tapped)."""
-        if self._captcha and self._typing:
-            async with self._hands:
-                await self.browser.screen.write(text)
+        """What they typed, into its field (which they've tapped), in place of what's in it."""
+        async with self._hands:
+            if self._captcha and self._typing:  # (still)
+                await self.browser.screen.write(text, over=self._filled)
+                self._filled = True

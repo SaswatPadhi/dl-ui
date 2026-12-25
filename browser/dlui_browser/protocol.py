@@ -102,7 +102,7 @@ def recipe(given: object) -> dict:
     captcha = given.get("captcha") or {}
     if not isinstance(captcha, dict):
         raise Wrong("recipe: captcha isn't an object")
-    _known(captcha, "captcha", ("box", "within"))
+    _known(captcha, "captcha", ("box", "within", "typing"))
     files, steps = given.get("file") or [], given.get("steps") or []
     if not isinstance(files, list) or not isinstance(steps, list) or len(steps) > 100:
         raise Wrong("recipe: file and steps are lists")
@@ -113,6 +113,7 @@ def recipe(given: object) -> dict:
         "captcha": {
             "box": _text(captcha["box"], "captcha: box") if captcha.get("box") else None,
             "within": _seconds(captcha.get("within"), "captcha: within"),
+            "typing": captcha.get("typing") is True,
         },
         "steps": [_step(step, f"step {i}") for i, step in enumerate(steps, 1)],
     }

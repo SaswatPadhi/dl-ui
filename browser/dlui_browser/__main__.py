@@ -151,10 +151,10 @@ class Driver:
 
 
 def _typed(text: object) -> str:
-    """What's typed for the user: what a keyboard has of ASCII, with Enter and Backspace."""
+    """What's typed for the user: what a keyboard has of ASCII, with Enter."""
     if not isinstance(text, str) or len(text) > 400:
         raise Wrong("text isn't a short one")
-    if not all(letter in "\n\b" or " " <= letter <= "~" for letter in text):
+    if not all(letter == "\n" or " " <= letter <= "~" for letter in text):
         raise Wrong("text has letters that can't be typed here")
     return text
 

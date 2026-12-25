@@ -69,7 +69,7 @@ dl-ui listens on `control.sock` in the folder they share, and the browser's cont
 |---|---|
 | `run` | A new one: its name (`run`); `relay`, the name of its socket in the shared folder (SOCKS5, host names and all); `link`; `exit`, what's known of its profile's: `address`, `timezone`, and `trip`, the seconds there and back; and the host's `recipe` |
 | `point` | The user's finger on the captcha's picture: `x`, `y`, and whether it's `down`. A tap is one that is, and one that isn't |
-| `write` | `text` they typed, into the field they tapped: 400 keys at most, ASCII's letters, Enter (`\n`) and Backspace (`\b`) |
+| `write` | `text` they typed, into the field they tapped, in place of what's in it: 400 keys at most, ASCII's letters and Enter (`\n`) |
 | `end` | That's enough |
 
 What a page made the browser say is the page's word, more or less. The container takes only what it knows of it, and dl-ui should too.
@@ -107,7 +107,7 @@ How to go about a host: dl-ui's plugins for them, `/config/file-host/plugins/<ho
   - `alone`, with either: by then the captcha is solved, if there was any to see, so the user needn't stay.
   - `limit`, `gone`, `refused`: words on the page that end it. A limit's length is in the pattern's groups (`days`, `hours`, `minutes`, `seconds`, or the first, in seconds), or else in `seconds`.
   - `on`: only at these addresses. `name`: what it's called in `pressed`, and where it fails.
-- **`captcha`**: Cloudflare's, hCaptcha's and Google's are found by themselves, on any page, and nothing's pressed until one is answered (nor before it has come, where the page has its place). `box`: another kind's, with its own button in it; what the selector names is shown, all of it together. `within`: how many seconds an answer is good for; then the browser is closed, before anything is sent.
+- **`captcha`**: Cloudflare's, hCaptcha's and Google's are found by themselves, on any page, and nothing's pressed until one is answered (nor before it has come, where the page has its place). `box`: another kind's, with its own button in it; what the selector names is shown, all of it together. `within`: how many seconds an answer is good for; then the browser is closed, before anything is sent. `typing`: `true` for one that's typed into in another site's frame, which can't be seen from the page (a field of the page's own is found by itself).
 
 ## Working on it
 

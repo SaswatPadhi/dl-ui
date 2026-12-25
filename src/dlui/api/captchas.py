@@ -31,8 +31,8 @@ class Touch(BaseModel):
     # Its way, a point after another: where it is on the picture, whether it's down, and the
     # milliseconds since the point before
     points: list[Point] = Field(default_factory=list, max_length=MOST_POINTS)
-    # Into the field it tapped (ASCII's letters, as a keyboard has them, and its Backspace)
-    text: Annotated[str, StringConstraints(max_length=400, pattern=r"^[ -~\x08]*$")] = ""
+    # Into the field it tapped, in place of what's in it (ASCII's letters, as a keyboard has them)
+    text: Annotated[str, StringConstraints(max_length=400, pattern=r"^[ -~]*$")] = ""
 
 
 @router.post("/jobs/solve")

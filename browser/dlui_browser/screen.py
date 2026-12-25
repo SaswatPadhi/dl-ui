@@ -79,12 +79,13 @@ class Screen:
             await asyncio.sleep(LETTER)
         self._key(XK.XK_Return)
 
-    async def write(self, text: str) -> None:
+    async def write(self, text: str, over: bool = False) -> None:
         """Text typed into the page, where its cursor is, at a person's pace (ASCII alone, whose
-        letters are their own keysyms)."""
-        keys = {"\n": XK.XK_Return, "\b": XK.XK_BackSpace}
-        for letter in text:
-            self._key(keys.get(letter, ord(letter)))
+        letters are their own keysyms); ``over``: all that's in that field is marked first, so
+        that it's in place of that."""
+        keys = [(ord("a"), XK.XK_Control_L)] if over else []
+        for key in [*keys, *((XK.XK_Return if t == "\n" else ord(t),) for t in text)]:
+            self._key(*key)
             await asyncio.sleep(random.uniform(0.05, 0.16))
 
     # --- the mouse ------------------------------------------------------------------------------

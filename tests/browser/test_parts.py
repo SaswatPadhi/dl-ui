@@ -53,7 +53,7 @@ def test_an_order():
     assert (order.run, order.link) == ("a1", "https://media.test/file/abc")
     assert order.relay == "/run/dl-ui-browser/a1.sock"
     assert (order.address, order.trip, order.timezone) == ("203.0.113.9", 0.06, "Europe/Amsterdam")
-    assert order.recipe["captcha"] == {"box": None, "within": 60}
+    assert order.recipe["captcha"] == {"box": None, "within": 60, "typing": False}
     assert [step["name"] for step in order.recipe["steps"]] == [
         *("gone", "limit", "start", "answer", "link")
     ]
@@ -369,9 +369,9 @@ class Pointer:
         if self.pressed:
             self.point(0, 0, False)
 
-    async def write(self, text: str) -> None:
+    async def write(self, text: str, over: bool = False) -> None:
         await asyncio.sleep(0.01)
-        self.did.append(text)
+        self.did.append(("over" if over else "in", text))
 
 
 def a_run(**captcha: object) -> tuple[Run, Pointer, list[dict]]:
@@ -392,12 +392,31 @@ async def test_the_users_hand_is_followed_in_its_order():
     one._asked(BOX)
     doing = [one.write("abc"), one.point(10, 10, True), one.point(999, 999, True)]
     await asyncio.gather(*map(asyncio.create_task, doing))
-    assert pointer.did == ["abc", (110, 60, True), (399, 129, True)] and pointer.pressed
+    assert pointer.did == [("in", "abc"), (110, 60, True), (399, 129, True)] and pointer.pressed
     one._asked(None)
     assert pointer.did[-1] == (0, 0, False)
     assert said == [{"say": "captcha", "run": "a1", "picture": None}]
     await one.point(10, 10, True)
     assert not pointer.pressed
+
+
+async def test_whats_typed_is_in_place_of_what_there_is():
+    """In its field: typed before, or the page's. Not once the captcha's gone, though it was there
+    as it was said: into whatever comes after it."""
+    one, pointer, _ = a_run()
+    one._asked(BOX)
+    await asyncio.gather(one.write("abc"), one.write("abd"))
+    one._asked(None)
+    one._asked({**BOX, "filled": True})
+    await one.write("x")
+    one._asked({**BOX, "filled": False})
+    await one.write("y")
+    assert pointer.did == [("in", "abc"), ("over", "abd"), ("over", "x"), ("in", "y")]
+    late = [asyncio.create_task(one.write(text)) for text in ("a", "b")]
+    await asyncio.sleep(0.005)
+    one._asked(None)
+    await asyncio.gather(*late)
+    assert [text for _, text in pointer.did[4:]] == ["a"]
 
 
 def test_each_captcha_has_its_own_time(monkeypatch):
@@ -419,8 +438,8 @@ def test_each_captcha_has_its_own_time(monkeypatch):
 
 
 def test_what_the_user_types_is_what_a_keyboard_has():
-    assert _typed("7Kq \n\b~") == "7Kq \n\b~"
-    for wrong in (None, 7, "é", "\t", "\x1b", "x" * 401):
+    assert _typed("7Kq \n~") == "7Kq \n~"
+    for wrong in (None, 7, "é", "\t", "\b", "\x1b", "x" * 401):
         with pytest.raises(protocol.Wrong):
             _typed(wrong)
 

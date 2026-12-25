@@ -115,8 +115,7 @@ function draw() {
   if (id !== shown) {
     now = shown = id;
     $("#solve-via").innerHTML = `<span class="badge rounded-pill site">${esc(job.site)}</span>${proxyBadge(profile(job.proxy))}`;
-    $("#solve-text").value = "";
-    drop(); // (what's still to be done to the last one)
+    drop();
   }
   $("#solve-title").textContent = $("#solve-title").title = job.title || UNTITLED; // (its page may say it)
   const { host, phase, picture, width, height, typing, left, of } = job.solve || {};
@@ -131,7 +130,10 @@ function draw() {
     box.style.setProperty("--w", width);
     box.style.setProperty("--h", height);
     look(`api/jobs/${id}/captcha?n=${picture}`);
-  } else box.replaceChildren();
+  } else {
+    drop();
+    box.replaceChildren();
+  }
   timed(left, of);
   const more = ids.length - 1;
   $("#solve-more").textContent = more ? `${more} more after this` : "";
@@ -181,24 +183,25 @@ async function look(at) {
 
 // --- the user's hand ----------------------------------------------------------------------------------
 
-let way = []; // where the finger (or the mouse) went, still to be sent: [x, y, down, ms since the last]
-let last = 0; // when it was there last
-let sending = null; // while it is: a promise, till all of it has been
+// What they do, still to be sent, in its order: where the finger (or the mouse) went, [x, y, down, ms since the
+// last], and what they typed, a text
+let way = [];
+let last = 0; // when the finger was there last
+let sending = null; // while it's sent: a promise, till all of it has been
 let down = false;
-let typed = ""; // into the field, last
 
-/** Nothing more of it to be sent (another captcha's there). */
+/** That captcha's gone, or another's there: nothing more is done to it. */
 function drop() {
   way = [];
   down = false;
-  typed = "";
+  $("#solve-text").value = "";
 }
 
-/** A point of its way, on the picture as it is there; sent on, one batch after another, for them to
- * arrive in their order. */
+/** A point of the finger's way, on the picture as it is there. */
 function point(ev, pressed) {
   if (ev.timeStamp - last < 12 && pressed === down) return; // (as many as a screen shows)
   const at = box.getBoundingClientRect();
+  if (!at.width || !at.height) return; // (it has just gone)
   const [w, h] = ["--w", "--h"].map((name) => Number(box.style.getPropertyValue(name)));
   const across = Math.min(Math.max((ev.clientX - at.left) / at.width, 0), 1) * w;
   const along = Math.min(Math.max((ev.clientY - at.top) / at.height, 0), 1) * h;
@@ -210,13 +213,15 @@ function point(ev, pressed) {
   send();
 }
 
+/** What they do, sent on, one thing after another, for it to arrive in its order. */
 async function sendAll() {
-  while (way.length && now) await hand({ points: way.splice(0, 200) });
+  while (way.length && now) {
+    const text = way.findIndex((what) => typeof what === "string");
+    await hand(text === 0 ? { text: way.shift() } : { points: way.splice(0, text < 0 ? 200 : Math.min(text, 200)) });
+  }
 }
-/** Its way, sent on: over once all of it is there. */
 function send() {
   sending ??= sendAll().finally(() => { sending = null; });
-  return sending;
 }
 
 /** What the user does goes to the captcha shown. */
@@ -236,20 +241,18 @@ box.addEventListener("pointerdown", (ev) => {
   point(ev, true);
 });
 box.addEventListener("pointermove", (ev) => { if (ev.isPrimary && (down || ev.pointerType === "mouse")) point(ev, down); });
-for (const type of ["pointerup", "pointercancel"]) {
+for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
   box.addEventListener(type, (ev) => { if (ev.isPrimary && down) point(ev, false); });
 }
 box.addEventListener("contextmenu", (ev) => ev.preventDefault()); // (a long press)
 
-/** What's typed goes into the field tapped in the picture (once that tap has got there), all at once:
- * typed again, in place of what was before. */
-$("#solve-sheet form").addEventListener("submit", async (ev) => {
+/** What's typed goes into the field tapped in the picture, all at once, in place of what's in it. */
+$("#solve-sheet form").addEventListener("submit", (ev) => {
   ev.preventDefault();
-  const [id, text, before] = [now, $("#solve-text").value, typed];
-  if ($("#solve-typing").hidden || text === before) return;
-  typed = text;
-  await send();
-  if (now === id) hand({ text: "\b".repeat(before.length) + text });
+  const text = $("#solve-text").value;
+  if ($("#solve-typing").hidden || !text) return;
+  way.push(text);
+  send();
 });
 
 closes(sheet);
