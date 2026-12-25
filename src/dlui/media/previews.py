@@ -32,10 +32,11 @@ from urllib.parse import urlsplit
 
 from Cryptodome.Cipher import AES
 
-from dlui import safefs, sandbox
+from dlui import safefs
 from dlui.downloaders import Item, Media, RunContext
 from dlui.downloaders.base import fetch_args
 from dlui.errors import OverQuota
+from dlui.jail import sandbox
 from dlui.proxies import curl_quoted, redact, scrubbed_env
 
 log = logging.getLogger(__name__)

@@ -25,10 +25,10 @@ from typing import Any
 
 from Cryptodome.Cipher import AES
 
-from dlui import sandbox
 from dlui.downloaders.base import Media, RunContext, fetch_args
 from dlui.downloaders.megatools_run import link_key
 from dlui.errors import OverQuota
+from dlui.jail import sandbox
 from dlui.proxies import redact, scrubbed_env
 
 API = "https://g.api.mega.co.nz/"  # (MEGATOOLS_API_URL, as megatools has it: a stand-in, say)

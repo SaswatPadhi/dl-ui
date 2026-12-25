@@ -28,9 +28,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from dlui import safefs, sandbox
+from dlui import safefs
 from dlui.downloaders import RunContext
 from dlui.downloaders.base import fetch_args
+from dlui.jail import sandbox
 from dlui.media import previews
 from dlui.media.previews import frame
 from dlui.proxies import redact, scrubbed_env

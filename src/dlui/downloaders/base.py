@@ -25,9 +25,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit, urlunsplit
 
-from dlui import safefs, sandbox
+from dlui import safefs
 from dlui.agents import user_agent
 from dlui.errors import UserError
+from dlui.jail import sandbox
 from dlui.options import OptionError, OptionSpec, validate_options
 from dlui.proxies import ProxyProfile, curl_proxy_args, redact, scrubbed_env
 from dlui.rates import kept_rate, parse_rate
@@ -126,7 +127,7 @@ class RunContext:
     skip: frozenset[str] = frozenset()
     # The profile's own folder for the tools' caches (tokens, sessions); None: theirs.
     cache_dir: Path | None = None
-    ffmpeg: Path | None = None  # a folder with dl-ui's FFmpeg (dlui.ffmpeg); None: the system's
+    ffmpeg: Path | None = None  # a folder with dl-ui's own (dlui.jail.ffmpeg); None: the system's
     # What the job's last run found out (its stats, as kept): whether the server sends part of
     # a file (``ranges``), and the file it left unfinished (``partial``).
     last: dict[str, Any] = field(default_factory=dict)

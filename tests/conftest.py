@@ -7,10 +7,10 @@ from datetime import datetime
 import pytest
 from fastapi.testclient import TestClient
 
-from dlui import sandbox
 from dlui.app import create_app
 from dlui.config import Settings
 from dlui.downloaders import default_registry
+from dlui.jail import sandbox
 from dlui.media import previews
 from tests.support.dummy import Dummy
 from tests.support.servers import FileServer, Socks5Proxy

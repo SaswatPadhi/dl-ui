@@ -38,8 +38,8 @@ from dlui.downloaders.base import (
 )
 from dlui.downloaders.matchers import site_name, ytdlp_returns_playlist
 from dlui.errors import NoSourceNow, UserError
+from dlui.jail.sandbox import Secret
 from dlui.options import OptionSpec
-from dlui.sandbox import Secret
 
 _VIDEO_QUALITIES = ("best", "2160", "1440", "1080", "720", "480")
 # SponsorBlock's categories a video's segments can be cut out of it for: each its toggle's name,
@@ -629,7 +629,7 @@ class YtDlp(Downloader):
         if match := _STEP.match(line):
             state.update(stage=match[1][0].lower() + match[1][1:])
             return None
-        if line.startswith("dl-ui: FFmpeg would"):  # it stopped (see dlui.ffmpeg)
+        if line.startswith("dl-ui: FFmpeg would"):  # it stopped (see dlui.jail.ffmpeg)
             state.add_error(line.removeprefix("dl-ui: "))
             state.failed += 1
             return None

@@ -32,9 +32,9 @@ from dlui.downloaders.base import (
     limit_rate,
     url_basename,
 )
+from dlui.jail.sandbox import Secret
 from dlui.options import OptionSpec
 from dlui.proxies import curl_proxy_args, curl_quoted
-from dlui.sandbox import Secret
 
 _RESULT = "[dlui-result] "
 # curl's progress meter, e.g.

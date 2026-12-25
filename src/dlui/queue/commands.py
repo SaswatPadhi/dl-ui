@@ -12,12 +12,13 @@ import signal
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 
-from dlui import safefs, sandbox
+from dlui import safefs
 from dlui.agents import user_agent
 from dlui.config import Settings
 from dlui.downloaders import Downloader, Registry, RunContext
 from dlui.errors import JobError, UserError
-from dlui.ffmpeg import folder
+from dlui.jail import sandbox
+from dlui.jail.ffmpeg import folder
 from dlui.proxies import DIRECT_ID, ProxyProfile, cache_key, redact, scrubbed_env
 from dlui.store import Job, Store, now
 

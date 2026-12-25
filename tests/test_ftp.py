@@ -11,10 +11,10 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from dlui import sandbox
 from dlui.downloaders import JobState, RunContext, default_registry
 from dlui.downloaders import opendir_run as run
 from dlui.downloaders.opendir import _tag
+from dlui.jail import sandbox
 from tests.conftest import refresh_listing, wait_job, wait_listed
 from tests.support.servers import FAKE_HOST, FTPS_PEM, FtpServer, HttpProxy, make_payload, video
 

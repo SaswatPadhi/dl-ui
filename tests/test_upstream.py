@@ -13,11 +13,12 @@ from pathlib import Path
 
 import pytest
 
-from dlui import sandbox, upstream
+from dlui import upstream
 from dlui.downloaders import RunContext, default_registry
 from dlui.downloaders.base import given_plugins, skipped_plugins
 from dlui.downloaders.gallerydl import GalleryDl, plugin_modules
 from dlui.downloaders.ytdlp import plugin_entries
+from dlui.jail import sandbox
 from tests.conftest import wait_job
 from tests.test_integration import YTDLP_PLUGIN, queue
 

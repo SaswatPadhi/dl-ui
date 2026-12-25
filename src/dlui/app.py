@@ -27,7 +27,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from dlui import __version__, sandbox
+from dlui import __version__
 from dlui.api import publish_tools, router, set_session_cookie
 from dlui.auth import SESSION_COOKIE, Authenticator
 from dlui.config import ConfigError, Settings, get_settings
@@ -40,6 +40,7 @@ from dlui.downloaders import Registry, default_registry
 from dlui.downloaders.matchers import warm_up
 from dlui.errors import UserError
 from dlui.events import EventBus
+from dlui.jail import sandbox
 from dlui.proxies import remote_dns
 from dlui.queue import JobManager
 from dlui.serverlog import ServerLog

@@ -40,8 +40,8 @@ from dlui.downloaders.megatools_run import (
     size_of,
 )
 from dlui.errors import UserError
+from dlui.jail.sandbox import Secret
 from dlui.rates import kept_rate
-from dlui.sandbox import Secret
 
 log = logging.getLogger(__name__)
 

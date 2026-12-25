@@ -20,7 +20,7 @@ How dl-ui is built, and the rules its code keeps. Why it's so is in [GOALS.md](G
 - **One subprocess per run** (a download, a listing, a lookup, a picture's fetch, a clip), in its own process group and its own jail. A tool that hangs or crashes can't take dl-ui down; cancelling stops its whole group; the tools' command lines are the contract, so they update on their own.
 - **Live updates** go out as Server-Sent Events, at most twice a second per job; the page changes in place, only where something changed. The running tasks' count (the navbar's) goes out as it changes: what it's made of is looked at every second while a page is open, and counted again only once that changed.
 
-Modules: `app.py` (the app, request guard), `api.py`, `queue/` (`JobManager`, and its parts), `runner.py`, `store.py` and `db.py`, `disk/storage.py` (whether there's room, what's mounted), `events.py`.
+Modules: `app.py` (the app, request guard), `api.py`, `queue/` (`JobManager`, and its parts), `jail/runner.py`, `store.py` and `db.py`, `disk/storage.py` (whether there's room, what's mounted), `events.py`.
 
 ## Jobs
 
@@ -77,8 +77,8 @@ A profile is a name, a proxy URL (`socks5h://`, `http://`, `https://`; never `so
 - **Every request of a job goes through its profile**: downloads, listings, lookups, titles, pictures, clips. Each tool gets it its own way (a config file in memory, never on a command line, where any process could read it), and in the proxy variables for whatever it starts.
 - **Nothing ties profiles together:** each has its own caches and cookies (`/config/cache/profiles/<profile>`).
 - **Never Direct by mistake:** the default profile, or one in use, can't be deleted; a job whose profile is gone fails.
-- **The jail** (`sandbox.py`, `jailer.py`): every process dl-ui starts runs under Landlock (its files: the system, the downloads, its job's folder and its profile's cache) and seccomp (its sockets). Its `connect()`s wait on dl-ui's broker, which makes them itself: to its proxy alone; Direct, to public addresses alone (and its link's own host), never to dl-ui, the LAN or a cloud's metadata. No DNS of its own. Linux 6.0 or later, which dl-ui checks as it starts.
-- **FFmpeg** goes through `http://` proxies only, so through others it reads from dl-ui's relay (below), or stops rather than leak (`ffmpeg.py`).
+- **The jail** (`jail/sandbox.py`, `jail/jailer.py`): every process dl-ui starts runs under Landlock (its files: the system, the downloads, its job's folder and its profile's cache) and seccomp (its sockets). Its `connect()`s wait on dl-ui's broker, which makes them itself: to its proxy alone; Direct, to public addresses alone (and its link's own host), never to dl-ui, the LAN or a cloud's metadata. No DNS of its own. Linux 6.0 or later, which dl-ui checks as it starts.
+- **FFmpeg** goes through `http://` proxies only, so through others it reads from dl-ui's relay (below), or stops rather than leak (`jail/ffmpeg.py`).
 - **FTP** goes passive, its data's connections to the server's own address, whatever a config file says (active, the server would connect back, around the proxy); through an `http(s)://` proxy, tunneled (`CONNECT`). TLS as the link's tool's *FTP TLS* says: `ftp://` takes it if offered (any certificate: no worse than none), or requires it; `ftps://` has it from the start.
 - **dl-ui itself connects nowhere.** What it fetches (pictures, MEGA's API, the plugins' issues) is fetched by curl in a jail.
 

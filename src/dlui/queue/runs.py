@@ -16,11 +16,13 @@ from collections.abc import Collection
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TextIO
 
-from dlui import safefs, sandbox
+from dlui import safefs
 from dlui.downloaders import Downloader, Item, JobState, Outcome, RunContext
 from dlui.downloaders.base import Unsuited, size_in
 from dlui.downloaders.matchers import same_key
 from dlui.errors import UserError
+from dlui.jail import sandbox
+from dlui.jail.runner import run_process
 from dlui.proxies import redact
 from dlui.queue.commands import logged_command
 from dlui.queue.files import finds_files, in_folder
@@ -28,7 +30,6 @@ from dlui.queue.progress import TOO_SLOW, Pace, overall
 from dlui.queue.tasks import LISTING_FIRST
 from dlui.queue.writing import Writing
 from dlui.rates import format_rate
-from dlui.runner import run_process
 from dlui.store import (
     CANCELLED,
     COMPLETED,

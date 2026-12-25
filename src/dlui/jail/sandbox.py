@@ -46,7 +46,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from dlui import jailer, safefs
+import dlui
+from dlui import safefs
+from dlui.jail import jailer
 
 if TYPE_CHECKING:
     from dlui.downloaders.base import RunContext
@@ -249,7 +251,7 @@ def readable() -> list[Path]:
     """What every jail may read and run: the system, Python, dl-ui, and the tools (PATH)."""
     paths = ["/usr", "/lib", "/lib64", "/lib32", "/bin", "/sbin", "/etc", "/proc", "/sys", "/dev"]
     paths += [sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix]
-    paths += [str(Path(__file__).resolve().parent.parent)]  # dl-ui's own, in any install
+    paths += [str(Path(dlui.__file__).resolve().parent.parent)]  # dl-ui's own, in any install
     paths += [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
     return [Path(p) for p in dict.fromkeys(paths)] + EXTRA_READ
 

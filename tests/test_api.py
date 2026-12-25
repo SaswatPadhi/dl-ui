@@ -28,13 +28,13 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from dlui import sandbox
 from dlui.app import create_app, host_allowed
 from dlui.db import MIGRATIONS
 from dlui.disk import browse
 from dlui.downloaders import Item, Media, default_registry
 from dlui.downloaders.registry import EXCEPTIONS
 from dlui.errors import NoSourceNow
+from dlui.jail import sandbox
 from dlui.media import previews, thumbs
 from dlui.options import OptionSpec
 from dlui.proxies import MASK, ProxyProfile

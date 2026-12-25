@@ -1,7 +1,7 @@
-"""The tools' jail (``dlui.jailer``, ``dlui.sandbox``): its seccomp filter, checked against
-what it should do for every system call; and processes in a jail, trying to get out of it:
-connecting elsewhere than their proxy (also by swapping the address as they connect), other
-kinds of sockets, the files they aren't given, dl-ui's memory and signals."""
+"""The tools' jail (``dlui.jail``): its seccomp filter, checked against what it should do for
+every system call; and processes in a jail, trying to get out of it: connecting elsewhere than
+their proxy (also by swapping the address as they connect), other kinds of sockets, the files
+they aren't given, dl-ui's memory and signals."""
 
 from __future__ import annotations
 
@@ -21,9 +21,17 @@ from pathlib import Path
 
 import pytest
 
-from dlui import jailer, sandbox
+import dlui
 from dlui.config import ConfigError
-from dlui.jailer import ARCHES, COMMON, MSG_FASTOPEN, RET_ALLOW, RET_KILL_PROCESS, RET_USER_NOTIF
+from dlui.jail import jailer, sandbox
+from dlui.jail.jailer import (
+    ARCHES,
+    COMMON,
+    MSG_FASTOPEN,
+    RET_ALLOW,
+    RET_KILL_PROCESS,
+    RET_USER_NOTIF,
+)
 
 # --- the seccomp filter, for every system call ----------------------------------------------
 
@@ -751,15 +759,15 @@ def test_dl_ui_starts_nothing_outside_the_jail():
     """Every process dl-ui starts, it starts through ``sandbox.spawn``: its code has no other
     way to start one but in what runs in a jail already (the jailer becoming the tool,
     megatools' driver, open directories' runner, dl-ui's FFmpeg)."""
-    src = Path(sandbox.__file__).parent
+    src = Path(dlui.__file__).parent
     found = {
         str(path.relative_to(src)): sorted({m.group(0) for m in STARTS.finditer(path.read_text())})
         for path in src.rglob("*.py")
     }
     assert {name: starts for name, starts in found.items() if starts} == {
-        "sandbox.py": ["subprocess_exec"],  # (asyncio.create_subprocess_exec: spawn's)
-        "jailer.py": ["os.execvp"],
-        "ffmpeg.py": ["os.execv"],
+        "jail/sandbox.py": ["subprocess_exec"],  # (asyncio.create_subprocess_exec: spawn's)
+        "jail/jailer.py": ["os.execvp"],
+        "jail/ffmpeg.py": ["os.execv"],
         "downloaders/megatools_run.py": ["subprocess.Popen(", "subprocess.run("],
         "downloaders/opendir_run.py": ["subprocess.Popen(", "subprocess.run("],
     }

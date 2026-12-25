@@ -17,8 +17,8 @@ from dataclasses import asdict, dataclass
 from typing import Any
 from urllib.parse import quote, unquote, urlsplit
 
-from dlui import sandbox
 from dlui.errors import UserError
+from dlui.jail import sandbox
 
 DIRECT_ID = "direct"
 # Choices that spread downloads over the profiles in turn (with Direct, or without it).
@@ -170,7 +170,7 @@ class ProxyProfile:
 
     @property
     def ffmpeg_can_use(self) -> bool:
-        """FFmpeg goes through http:// proxies only (see dlui.ffmpeg)."""
+        """FFmpeg goes through http:// proxies only (see dlui.jail.ffmpeg)."""
         return self.url.startswith("http://")
 
     def public(self) -> dict[str, Any]:

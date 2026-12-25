@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from dlui.errors import UserError
-from dlui.sandbox import Jail, spawn
+from dlui.jail.sandbox import Jail, spawn
 
 log = logging.getLogger(__name__)
 

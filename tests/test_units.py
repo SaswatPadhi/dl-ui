@@ -24,7 +24,7 @@ from typing import Any
 import pytest
 from PIL import Image
 
-from dlui import mega, safefs, sandbox
+from dlui import mega, safefs
 from dlui.agents import user_agent
 from dlui.config import Settings
 from dlui.db import Database
@@ -66,7 +66,9 @@ from dlui.downloaders.megatools_run import (
 )
 from dlui.downloaders.registry import EXCEPTIONS, Preference, domain
 from dlui.errors import JobError, NoSourceNow, OverQuota, UserError
-from dlui.ffmpeg import around
+from dlui.jail import sandbox
+from dlui.jail.ffmpeg import around
+from dlui.jail.sandbox import Secret
 from dlui.media import previews, thumbs
 from dlui.media.previews import rest as REST  # (the tests' own does nothing: conftest)
 from dlui.options import OptionError, OptionSpec, validate_options
@@ -89,7 +91,6 @@ from dlui.queue.runs import Run
 from dlui.queue.tasks import PICTURES, SIZES
 from dlui.queue.turns import AHEAD, Shared, Turns
 from dlui.rates import MOST, format_rate, kept_rate, parse_rate
-from dlui.sandbox import Secret
 from dlui.store import FIRST, GRAB, PAUSED, QUEUED, RUNNING, Job, Store
 from tests.support.servers import video
 
@@ -907,7 +908,7 @@ async def _commands(tool, url: str, c: RunContext) -> list[list[str]]:
 @pytest.mark.parametrize("proxy", [None, SOCKS, HTTP], ids=["direct", "socks", "http"])
 def test_every_command_goes_only_through_its_profile(tmp_path, proxy):
     c = ctx(tmp_path, proxy)
-    c.ffmpeg = tmp_path / "ffmpeg"  # dl-ui's (dlui.ffmpeg)
+    c.ffmpeg = tmp_path / "ffmpeg"  # dl-ui's (dlui.jail.ffmpeg)
     configs = ("curl/curlrc", "yt-dlp/config", "gallery-dl/config.json", "megatools/megarc")
     for name in configs:
         (c.config_dir / name).parent.mkdir(parents=True, exist_ok=True)
