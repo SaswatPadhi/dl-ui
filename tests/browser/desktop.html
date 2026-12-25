@@ -1,0 +1,25 @@
+<!doctype html>
+<title>desktop</title>
+<p id="accent" style="color: AccentColor">x</p>
+<script>
+  // What a page can tell of the desktop its browser is on
+  const voices = () => speechSynthesis.getVoices().length;
+  addEventListener("load", async () => {
+    for (let last = -1, still = 0; still < 20; last = voices()) {
+      still = voices() === last ? still + 1 : 0; // (they come bit by bit, if there are any)
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    const found = {
+      screen: [screen.width, screen.height],
+      room: [screen.availWidth, screen.availHeight],
+      window: [outerWidth, outerHeight],
+      at: [screenX, screenY],
+      accent: getComputedStyle(accent).color,
+      dark: matchMedia("(prefers-color-scheme: dark)").matches,
+      processors: navigator.hardwareConcurrency,
+      voices: voices(),
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    };
+    fetch("/found", { method: "POST", body: JSON.stringify(found) });
+  });
+</script>

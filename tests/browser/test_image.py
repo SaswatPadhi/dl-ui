@@ -1,0 +1,192 @@
+"""The browser's image, as dl-ui runs it: whole runs on stand-in hosts, from a link to the request
+for its file; how they end otherwise; and that nothing of one is left, nor gets to another."""
+
+from __future__ import annotations
+
+import base64
+import http.client
+import io
+import json
+import ssl
+import time
+
+from PIL import Image
+
+from tests.browser.hosts import AUTHORITY, FILE, Hosts
+from tests.browser.recipes import FORMS, SCRIPTED
+
+
+def picture(message: dict) -> Image.Image:
+    shown = Image.open(io.BytesIO(base64.b64decode(message["picture"])))
+    assert shown.size == (message["width"], message["height"])
+    return shown
+
+
+def solve(run, width: int) -> None:
+    """Tick the captcha's box, once it's there and of that width."""
+    until = time.monotonic() + 30
+    while True:
+        message = run.next("captcha")
+        assert time.monotonic() < until, "the captcha never came whole"
+        if not message["picture"] or message["width"] != width:
+            continue
+        colors = picture(message).getcolors()
+        if colors is None or len(colors) > 2:  # (its frame is there before what's in it)
+            time.sleep(0.5)  # (no person is quicker, and Firefox takes no click on what just came)
+            return run.tap(26, 32)
+
+
+def fetched(link: dict, hosts: Hosts) -> tuple[int, bytes]:
+    """The file, asked for as dl-ui's curl would: by its link and its headers alone."""
+    context = ssl.create_default_context(cafile=str(AUTHORITY))
+    conn = http.client.HTTPSConnection("127.0.0.1", hosts.port, context=context)
+    context.check_hostname = False
+    path = link["url"].removeprefix("https://media.test")
+    conn.putrequest(link["method"], path, skip_host=True, skip_accept_encoding=True)
+    for name, value in link["headers"]:
+        conn.putheader(name, value)
+    conn.endheaders()
+    answer = conn.getresponse()
+    return answer.status, answer.read()
+
+
+def test_a_link_leads_to_its_files_request(half, hosts):
+    """A countdown, a captcha the user ticks, and a link that works once: it's handed over with
+    the headers Firefox had ready, and not asked for. An ad that a page opens isn't either."""
+    with half.run("https://media.test/file/abc", SCRIPTED, hosts.port) as run:
+        assert run.next("pressed")["step"] == "start"
+        assert run.next("wait")["seconds"] == 2
+        solve(run, 300)
+        ended = run.next("ended")
+    assert ended["how"] == "link", ended.get("why")
+    link = ended["link"]
+    assert link["url"] == "https://media.test/dl?r=index&session_id=k7Q" and not link["asked"]
+    names = [name for name, _ in link["headers"]]
+    assert names[:2] == ["Host", "User-Agent"] and names[-1] != "Content-Length"
+    headers = dict(link["headers"])
+    assert headers["Cookie"] == "session=1" and "Firefox/" in headers["User-Agent"]
+    assert headers["Referer"] == "https://media.test/download/captcha"
+    assert headers["Sec-Fetch-User"] == "?1"
+    asked = [(asked.host, asked.path) for asked in hosts.asked if asked.path != "/favicon.ico"]
+    assert asked == [
+        ("media.test", "/file/abc"),
+        ("media.test", "/download/captcha"),
+        ("challenges.cloudflare.com", "/turnstile"),
+        ("media.test", "/download/captcha"),
+    ]
+    assert fetched(link, hosts) == (200, FILE)
+
+
+def test_a_challenge_grows_and_the_last_form_leads_to_the_file(half, hosts):
+    """A captcha that opens a challenge, which is then what's shown; and a file that a form is
+    answered with, by way of a redirect."""
+    with half.run("https://media.test/part1", FORMS, hosts.port) as run:
+        assert run.next("wait")["seconds"] == 2
+        solve(run, 302)
+        solve(run, 400)
+        ended = run.next("ended")
+    assert ended["how"] == "link", ended.get("why")
+    assert ended["link"]["url"] == "https://media.test/files/9f/part1.rar"
+    assert not ended["link"]["asked"]
+    assert [asked.path for asked in hosts.asked if asked.path.startswith("/files")] == []
+    assert fetched(ended["link"], hosts) == (200, FILE)
+
+
+def test_a_captcha_of_the_hosts_own(half, hosts):
+    """Its box is shown, with its button: the user types in it, and drags in it, as on any page;
+    what they press sends it."""
+    recipe = {**FORMS, "captcha": {"box": "#own"}, "steps": [{"refused": "Premium only"}]}
+    with half.run("https://media.test/own", recipe, hosts.port) as run:
+        shown = run.next("captcha")
+        assert (shown["width"], shown["height"], shown["typing"]) == (250, 150, True)
+        time.sleep(0.5)
+        run.tap(60, 20)
+        run.write("W8k-q!")
+        time.sleep(1.5)
+        run.point(18, 68, True)
+        for x in range(20, 240, 20):
+            run.point(x, 68, True)
+        run.point(240, 68, False)
+        run.tap(50, 120)
+        assert run.next("ended")["how"] == "refused"
+
+
+def test_a_file_the_recipe_doesnt_know_is_handed_over_as_asked_for(half, hosts):
+    recipe = {"pages": SCRIPTED["pages"], "steps": [{"press": "a.btn-free"}]}
+    with half.run("https://media.test/surprise", recipe, hosts.port) as run:
+        ended = run.next("ended")
+    link = ended["link"]
+    assert ended["how"] == "link" and link["asked"]
+    assert link["url"] == "https://media.test/get?id=7"
+    # As it was asked for, so are what's handed over: each header, in its place
+    asked = next(asked for asked in hosts.asked if asked.path == "/get?id=7")
+    assert [tuple(header) for header in link["headers"]] == asked.headers
+
+
+def test_a_host_says_why_there_is_no_file(half, hosts):
+    ends = {
+        ("later", "SCRIPTED"): {"how": "limit", "seconds": 7200},
+        ("waiting", "FORMS"): {"how": "limit", "seconds": 5025},
+        ("gone", "SCRIPTED"): {"how": "gone", "text": "File not found"},
+        ("premium", "FORMS"): {"how": "refused", "text": "Premium only"},
+    }
+    for (path, recipe), expected in ends.items():
+        steps = {"SCRIPTED": SCRIPTED, "FORMS": FORMS}[recipe]
+        with half.run(f"https://media.test/{path}", steps, hosts.port) as run:
+            ended = run.next("ended")
+        assert {key: ended.get(key) for key in expected} == expected
+
+
+def test_a_captcha_answered_too_late_isnt_sent(half, hosts):
+    """The browser's gone before its page could send anything."""
+    recipe = {**SCRIPTED, "captcha": {"within": 3}}
+    with half.run("https://media.test/download/captcha", recipe, hosts.port) as run:
+        assert run.next("captcha")["seconds"] <= 3
+        ended = run.next("ended", timeout=20)
+    assert ended["how"] == "late"
+    assert [asked.verb for asked in hosts.asked if asked.verb == "POST"] == []
+
+
+def test_a_page_that_no_step_is_for_is_sent_back(half, hosts):
+    """With its address, its source and a picture: what its recipe is mended by."""
+    with half.run("https://media.test/new", SCRIPTED, hosts.port) as run:
+        ended = run.next("ended", timeout=90)
+    assert ended["how"] == "failed" and "nothing on this page was a step" in ended["why"]
+    page = {"address": "https://media.test/new", "title": "part1.rar", "status": 200}
+    assert ended["page"] == page
+    assert "<p>We have a new design</p>" in ended["html"]
+    assert Image.open(io.BytesIO(base64.b64decode(ended["picture"]))).size[0] >= 1366
+
+
+def test_what_goes_wrong_is_said(half, hosts):
+    """A host that can't be reached; a recipe that isn't one; what isn't a link; a browser that
+    ends by itself."""
+    with half.run("https://nowhere.test/a", SCRIPTED, hosts.port) as run:
+        assert "can't be reached" in run.next("ended")["why"]
+    broken = {**SCRIPTED, "file": ["("]}
+    with half.run("https://media.test/new", broken, hosts.port) as run:
+        assert "a pattern that isn't one" in run.next("ended")["why"]
+    with half.run("https://media.test/new", {"steps": []}, hosts.port) as run:
+        assert "pages" in run.next("ended")["why"]
+    with half.run("file:///etc/passwd", SCRIPTED, hosts.port) as run:
+        assert "link" in run.next("ended")["why"]
+    with half.run("https://media.test/new", SCRIPTED, hosts.port) as run:
+        run.next("opened")
+        half.python(
+            "import os, pathlib as p\n"
+            "for f in p.Path('/proc').glob('[0-9]*/comm'):\n"
+            "    if f.read_text() == 'Xvfb\\n': os.kill(int(f.parts[2]), 9)"
+        )
+        assert "ended by itself" in run.next("ended", timeout=20)["why"]
+
+
+def test_dl_ui_goes_away_and_comes_back(half, hosts):
+    """Its browsers end with it; the container greets it again."""
+    with half.run("https://media.test/new", SCRIPTED, hosts.port) as run:
+        run.next("opened")
+        half.hang_up()
+        assert half.greetings.get(timeout=30) == half.hello
+        assert (
+            json.loads(half.python("import json, os; print(json.dumps(os.listdir('/runs')))")) == []
+        )
+        run.heard.append("ended")

@@ -1,0 +1,154 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>walk</title>
+<iframe id="frame" srcdoc="x"></iframe><input id="input" type="date" /><video id="video"></video>
+<audio id="audio"></audio><canvas id="canvas"></canvas>
+<script>
+  // Everything a page can read of a browser without asking the user: what's in its window, three
+  // levels down; its styles; what it answers when asked for permissions, codecs, devices and the
+  // like; what a worker sees. It's sent to /found, a name and a text each, for the browser's
+  // image to be compared with an untouched Firefox (test_leaks.py).
+
+  const found = {};
+  const seen = new Set();
+  // What's never the same twice: clocks, and where the page is in them
+  const PASSING = /(\.now|timeOrigin|timeStamp|\.timing\.|performance\.(memory|eventCounts|interactionCount)|currentTime|baseLatency|lastModified|activationStart|\.id$|\.key$|usedJSHeap)/;
+
+  const text = (value) =>
+    typeof value === "symbol" ? String(value) : `${typeof value}: ${String(value).slice(0, 300)}`;
+
+  function names(object) {
+    try {
+      return Reflect.ownKeys(object).map(String).sort();
+    } catch (error) {
+      return [`!${error.name}`];
+    }
+  }
+
+  function walk(object, path, depth) {
+    if (seen.has(object) || depth < 0) return;
+    seen.add(object);
+    const keys = new Set();
+    for (let of = object; of && of !== Object.prototype; of = Object.getPrototypeOf(of)) {
+      for (const key of names(of)) keys.add(key);
+    }
+    for (const key of keys) {
+      const here = `${path}.${key}`;
+      if (/^(\d+|Symbol\(.*)$/.test(key) || PASSING.test(here)) continue;
+      let value;
+      try {
+        value = object[key];
+      } catch (error) {
+        found[here] = `!${error.name}`;
+        continue;
+      }
+      if (typeof value === "function") {
+        found[here] = `function, ${value.length}`;
+      } else if (value !== null && typeof value === "object") {
+        found[here] = Object.prototype.toString.call(value);
+        walk(value, here, depth - 1);
+      } else {
+        found[here] = text(value);
+      }
+    }
+  }
+
+  async function ask(name, question) {
+    const late = new Promise((resolve) => setTimeout(resolve, 5000, "(no answer)"));
+    try {
+      found[`ask ${name}`] = JSON.stringify(await Promise.race([question(), late]));
+    } catch (error) {
+      found[`ask ${name}`] = `!${error.name}: ${error.message}`;
+    }
+  }
+
+  const WORKER = `const names = (o) => Reflect.ownKeys(o).map(String).sort().join();
+    const said = {globals: names(self), navigator: names(WorkerNavigator.prototype)};
+    for (const key in navigator) if (typeof navigator[key] !== "object") said[key] = String(navigator[key]);
+    if (self.postMessage) postMessage(said);
+    else onconnect = (e) => e.ports[0].postMessage(said);`;
+  const script = () => URL.createObjectURL(new Blob([WORKER]));
+  const heard = (port) => new Promise((resolve) => (port.onmessage = (e) => resolve(e.data)));
+
+  const PERMISSIONS = `geolocation notifications push persistent-storage camera microphone midi
+    screen-wake-lock storage-access clipboard-read clipboard-write display-capture local-network
+    local-network-access loopback-network local-fonts speaker-selection accelerometer gyroscope
+    magnetometer background-sync payment-handler window-management serial gamepad`.split(/\s+/);
+  const TYPES = [
+    'video/mp4; codecs="avc1.42E01E"', 'video/mp4; codecs="hvc1.1.6.L93.B0"',
+    'video/mp4; codecs="av01.0.05M.08"', 'video/webm; codecs="vp9"', 'video/webm; codecs="vp8"',
+    'audio/mp4; codecs="mp4a.40.2"', "audio/mpeg", "audio/flac", 'audio/ogg; codecs="opus"',
+    'audio/ogg; codecs="vorbis"', 'audio/wav; codecs="1"', "audio/aac",
+    'video/x-matroska; codecs="avc1.42E01E"', "application/vnd.apple.mpegurl",
+  ];
+  const DRM = ["org.w3.clearkey", "com.widevine.alpha", "com.microsoft.playready"];
+  const config = [{
+    initDataTypes: ["cenc", "webm"],
+    videoCapabilities: TYPES.slice(0, 4).map((contentType) => ({ contentType })),
+  }];
+
+  addEventListener("load", async () => {
+    for (const name of names(window)) {
+      let value;
+      try {
+        value = window[name];
+      } catch {
+        continue;
+      }
+      found[`global ${name}`] = typeof value === "function" ? names(value).join() : typeof value;
+      if (value?.prototype) found[`prototype ${name}`] = names(value.prototype).join();
+    }
+    for (const name of ["navigator", ...names(window)]) {
+      if (typeof window[name] !== "object" || !window[name]) continue;
+      if (/^(window|self|frames|parent|top|found|seen|config|event|frame|input|video|audio|canvas)$/.test(name)) continue;
+      if (/^\d+$/.test(name)) continue; // (a frame's: the same, once more)
+      walk(window[name], name, 3);
+    }
+    walk(window, "window", 0);
+    for (const element of document.querySelectorAll("[id]")) walk(element, element.id, 1);
+    const style = getComputedStyle(document.body);
+    for (const name of style) found[`style ${name}`] = style.getPropertyValue(name);
+
+    for (const name of PERMISSIONS) {
+      await ask(`permission ${name}`, async () => (await navigator.permissions.query({ name })).state);
+    }
+    for (const system of DRM) {
+      await ask(`drm ${system}`, async () =>
+        (await navigator.requestMediaKeySystemAccess(system, config)).keySystem);
+    }
+    for (const type of TYPES) {
+      await ask(`type ${type}`, () => [
+        video.canPlayType(type),
+        MediaSource.isTypeSupported(type),
+        MediaRecorder.isTypeSupported(type),
+      ]);
+    }
+    for (const kind of ["audio", "video"]) {
+      await ask(`${kind} received`, () => RTCRtpReceiver.getCapabilities(kind));
+      await ask(`${kind} sent`, () => RTCRtpSender.getCapabilities(kind));
+    }
+    const { mediaDevices, storage } = navigator;
+    await ask("devices", async () => (await mediaDevices.enumerateDevices()).map((d) => [d.kind, d.label]));
+    await ask("storage", async () => (await storage.estimate()).quota);
+    await ask("persisted", () => storage.persisted());
+    await ask("files", async () => (await storage.getDirectory()).kind);
+    await ask("graphics", async () => String(await navigator.gpu?.requestAdapter()));
+    await ask("serial ports", async () => (await navigator.serial.getPorts()).length);
+    await ask("credentials", () => PublicKeyCredential.getClientCapabilities());
+    await ask("worker", () => heard(new Worker(script())));
+    await ask("shared worker", () => heard(new SharedWorker(script()).port));
+    for (const name of names(Intl)) {
+      if (!Intl[name]?.prototype?.resolvedOptions) continue;
+      await ask(`Intl ${name}`, () => new Intl[name]().resolvedOptions());
+    }
+    const gl = canvas.getContext("webgl2");
+    for (const name in gl) {
+      if (/^[A-Z_\d]+$/.test(name)) await ask(`3D ${name}`, () => gl.getParameter(gl[name]));
+    }
+    await ask("3D extensions", () => gl.getSupportedExtensions());
+    gl.getError(); // (what isn't a parameter made one)
+    await ask("3D renderer", () => gl.getParameter(gl.RENDERER));
+    await ask("focus", () => [document.hasFocus(), document.visibilityState]);
+    fetch("/found", { method: "POST", body: JSON.stringify(found) });
+  });
+</script>

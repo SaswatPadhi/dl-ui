@@ -1,0 +1,183 @@
+"""dl-ui's half, for the browser's image to be tried with (browser/README.md): the folder of
+sockets they share, the messages, and each run's relay, which leads to servers of the tests'.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import queue
+import shutil
+import socket
+import socketserver
+import subprocess
+import tempfile
+import threading
+import time
+from collections.abc import Iterator
+from pathlib import Path
+
+from tests.browser.hosts import AUTHORITY, HOSTS
+from tests.support.servers import _ProxyState, _Socks5Handler, _Threaded
+
+ROOT = Path(__file__).parents[2]
+EXIT = {"address": "203.0.113.9", "trip": 0.06, "timezone": "Europe/Amsterdam"}
+# As the compose file in browser/README.md has it
+SEALED = """--network none --read-only --cap-drop ALL --security-opt no-new-privileges
+    --tmpfs /tmp:noexec,nosuid,nodev,mode=1777,size=16m
+    --tmpfs /runs:noexec,nosuid,nodev,mode=1777,size=2g
+    --pids-limit 2048 --memory 3g""".split()
+if Path("/proc/net/if_inet6").exists():  # (else the container doesn't start with it)
+    SEALED += ["--sysctl", "net.ipv6.conf.all.disable_ipv6=1"]
+
+
+def docker(*args: str | Path) -> str:
+    done = subprocess.run(["docker", *map(str, args)], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    return done.stdout.strip()
+
+
+class _UnixServer(socketserver.ThreadingUnixStreamServer):
+    daemon_threads = True
+    request_queue_size = 100
+    state: _ProxyState
+
+
+class Relay(_Threaded):
+    """A run's way out: SOCKS5 on a local socket. It knows the hosts it's given, on the ports it's
+    given, and no other; ``asked``: what was asked of it."""
+
+    def __init__(self, path: Path, hosts: tuple[str, ...], ports: dict[int, int]) -> None:
+        self._server = _UnixServer(str(path), _Socks5Handler)
+        path.chmod(0o666)
+        known = dict.fromkeys(hosts, "127.0.0.1")
+        self._server.state = _ProxyState(known, ports)
+
+    @property
+    def asked(self) -> set[tuple[str, int]]:
+        return {(host, port) for _, host, port in self._server.state.connections}
+
+
+class Run:
+    """One browser, as dl-ui sees it."""
+
+    def __init__(self, half: Half, name: str, relay: Relay) -> None:
+        self.half, self.name, self.relay = half, name, relay
+        self.said: queue.Queue[dict] = queue.Queue()
+        self.heard: list[str] = []  # each kind of message so far
+
+    def next(self, *kinds: str, timeout: float = 90) -> dict:
+        """The next message of one of these kinds."""
+        until = time.monotonic() + timeout
+        while True:
+            try:
+                message = self.said.get(timeout=max(0, until - time.monotonic()))
+            except queue.Empty:
+                raise AssertionError(f"none of {kinds} came, after {self.heard}") from None
+            self.heard.append(message["say"])
+            if message["say"] in kinds:
+                return message
+            assert message["say"] != "ended", message | {"picture": None, "html": None}
+
+    def point(self, x: int, y: int, down: bool) -> None:
+        self.half.say(do="point", run=self.name, x=x, y=y, down=down)
+        time.sleep(0.05)
+
+    def tap(self, x: int, y: int) -> None:
+        self.point(x, y, True)
+        self.point(x, y, False)
+
+    def write(self, text: str) -> None:
+        self.half.say(do="write", run=self.name, text=text)
+
+    def end(self) -> None:
+        self.half.say(do="end", run=self.name)
+
+
+class Half:
+    """The browser's container, started, and dl-ui's end of it."""
+
+    def __init__(self, image: str, *options: str) -> None:
+        self.image, self.options = image, options
+        self.runs: dict[str, Run] = {}
+        self.greetings: queue.Queue[dict] = queue.Queue()
+
+    def __enter__(self) -> Half:
+        self.folder = Path(tempfile.mkdtemp(prefix="dl-ui-browser-"))
+        self.folder.chmod(0o755)
+        self.listener = socket.socket(socket.AF_UNIX)
+        self.listener.bind(str(self.folder / "control.sock"))
+        (self.folder / "control.sock").chmod(0o666)
+        self.listener.listen()
+        threading.Thread(target=self._listen, daemon=True).start()
+        shared = f"{self.folder}:/run/dl-ui-browser:ro"
+        trusted = ["-v", f"{AUTHORITY}:/etc/firefox/tests.pem:ro"]
+        trusted += ["-v", f"{self._policies()}:/etc/firefox/policies/policies.json:ro"]
+        options = [*SEALED, "-v", shared, *trusted, *self.options]
+        self.container = docker("run", "-d", *options, self.image)
+        try:
+            self.hello = self.greetings.get(timeout=60)
+        except queue.Empty:
+            logs = self.logs()
+            self.__exit__()
+            raise AssertionError(f"the browser's container said nothing: {logs}") from None
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        docker("rm", "-f", self.container)
+        self.listener.close()
+        shutil.rmtree(self.folder)
+
+    def _policies(self) -> Path:
+        """The image's own, and the tests' certificates trusted."""
+        policies = json.loads((ROOT / "browser/policies.json").read_text())
+        policies["policies"]["Certificates"] = {"Install": ["/etc/firefox/tests.pem"]}
+        path = self.folder / "policies.json"
+        path.write_text(json.dumps(policies))
+        return path
+
+    def _listen(self) -> None:
+        with contextlib.suppress(OSError):
+            while True:
+                self.conn, _ = self.listener.accept()
+                with self.conn, self.conn.makefile("rb") as lines:
+                    for line in lines:
+                        message = json.loads(line)
+                        if message["say"] == "hello":
+                            self.greetings.put(message)
+                        else:
+                            self.runs[message["run"]].said.put(message)
+
+    def hang_up(self) -> None:
+        self.conn.shutdown(socket.SHUT_RDWR)
+
+    def say(self, **message: object) -> None:
+        self.conn.sendall(json.dumps(message).encode() + b"\n")
+
+    @contextlib.contextmanager
+    def run(self, link: str, recipe: dict, port: int, **more: object) -> Iterator[Run]:
+        """A browser for a link; its relay knows the stand-in hosts, all on ``port``."""
+        name = f"run{len(self.runs) + 1}"
+        with Relay(self.folder / f"{name}.sock", HOSTS, {443: port}) as relay:
+            run = self.runs[name] = Run(self, name, relay)
+            order = {"relay": f"{name}.sock", "link": link, "recipe": recipe, "exit": EXIT}
+            self.say(do="run", run=name, **(order | more))
+            try:
+                yield run
+            finally:
+                if "ended" not in run.heard:
+                    run.end()
+                    with contextlib.suppress(AssertionError):
+                        run.next("ended", timeout=30)
+                os.unlink(self.folder / f"{name}.sock")
+
+    # --- the container, from outside --------------------------------------------------------
+
+    def logs(self) -> str:
+        done = subprocess.run(["docker", "logs", self.container], capture_output=True, text=True)
+        return done.stdout + done.stderr
+
+    def python(self, code: str) -> str:
+        """What a few lines of Python print, run in it."""
+        return docker("exec", self.container, "python3", "-c", code)

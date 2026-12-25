@@ -1,0 +1,208 @@
+"""Stand-ins for file hosts and for captchas, as the real ones' pages work: a countdown, then a
+captcha, then a link that works once, for the one who was given it. One host has that link in a
+script, one leads to it by its last form. The captchas are other sites' frames, the first in a
+closed shadow root (Turnstile's way), the second with a challenge that it opens (hCaptcha's); both
+take a person's clicks alone.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import queue
+import ssl
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import NamedTuple
+from urllib.parse import parse_qs, urlsplit
+
+from tests.support.servers import _Threaded
+
+HOSTS = ("media.test", "ads.test", "challenges.cloudflare.com", "newassets.hcaptcha.com")
+# Their certificate and its key, and the authority's that signed it (the tests' alone)
+FOLDER = Path(__file__).parent
+CERTIFICATE, AUTHORITY = FOLDER / "hosts.pem", FOLDER / "ca.pem"
+FILE = b"Rar!" * 1000
+
+PAGE = "<!doctype html><title>{title}</title><body style='font:16px sans-serif'>{body}"
+FILLER = "".join(f"<p style='height:80px;background:#{c}'>AD</p>" for c in ("c99", "9c9", "99c"))
+TURNSTILE = """<div class="cf-turnstile" style="width:300px;height:65px;margin:9px 90px"></div>
+<input type=hidden name=cf-turnstile-response><script>{
+const frame = document.createElement("iframe");
+frame.src = "https://challenges.cloudflare.com/turnstile";
+frame.style = "border:0;width:300px;height:65px";
+document.querySelector(".cf-turnstile").attachShadow({mode: "closed"}).append(frame);
+addEventListener("message", ({data}) => {
+  document.querySelector("[name=cf-turnstile-response]").value = data;
+})}</script>"""
+HCAPTCHA = """<div style="position:relative"><iframe id=box style="border:0;width:302px;height:76px"
+ src="https://newassets.hcaptcha.com/captcha/v1/static#frame=checkbox"></iframe>
+<div id=over style="visibility:hidden;position:absolute;left:40px;top:10px"><iframe
+ src="https://newassets.hcaptcha.com/captcha/v1/static#frame=challenge"
+ style="border:0;width:400px;height:500px"></iframe></div></div>
+<textarea name=h-captcha-response hidden></textarea><script>
+addEventListener("message", ({data}) => {
+  over.style.visibility = data === "open" ? "visible" : "hidden";
+  if (data !== "open") document.querySelector("[name=h-captcha-response]").value = data;
+})</script>"""
+# A tick box: its answer goes to the page, for a click that a person made
+WIDGET = """<!doctype html><body style="margin:0;background:#eee;font:15px sans-serif"><script>
+const ticked = (e) => { if (e.isTrusted && !navigator.webdriver) parent.postMessage(
+  location.hash === "#frame=checkbox" ? "open" : "good", "*") }</script>
+<label style="display:block;padding:20px 14px"><input type=checkbox onclick="ticked(event)"
+ style="width:24px;height:24px"> I am human</label>"""
+
+
+class Asked(NamedTuple):
+    verb: str
+    host: str
+    path: str  # with its query
+    headers: list[tuple[str, str]]  # in their order
+
+
+class _Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server: _Server
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+    def answer(self, body: str | bytes, status: int = 200, **headers: str) -> None:
+        body = body.encode() if isinstance(body, str) else body
+        headers = {"Content_Type": "text/html; charset=utf-8", **headers}
+        self.send_response(status)
+        for name, value in {**headers, "Content_Length": str(len(body))}.items():
+            self.send_header(name.replace("_", "-"), value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def page(self, title: str, body: str, **headers: str) -> None:
+        self.answer(PAGE.format(title=title, body=body), **headers)
+
+    def file(self, key: str) -> None:
+        """Once, for the one who has the page's cookie."""
+        if key in self.server.used:
+            return self.answer("Link used already", 403)
+        if "session=" not in (self.headers.get("Cookie") or ""):
+            return self.answer("Not yours", 403)
+        self.server.used.add(key)
+        name = 'attachment; filename="part1.rar"'
+        self.answer(FILE, Content_Type="application/octet-stream", Content_Disposition=name)
+        return None
+
+    def do_GET(self) -> None:
+        self.asked()
+        host, path = self.headers.get("Host", ""), urlsplit(self.path).path
+        if host in ("challenges.cloudflare.com", "newassets.hcaptcha.com"):
+            return self.answer(WIDGET)
+        if host == "ads.test":
+            return self.page("ADS", "Buy!")
+        if (FOLDER / f"{path[1:]}.html").is_file():
+            return self.answer((FOLDER / f"{path[1:]}.html").read_bytes())
+        cookie = {"Set_Cookie": "session=1; Path=/"}
+        if path == "/file/abc":  # (under a layer that opens an ad, once)
+            ad = (
+                "<div id=ad style='position:fixed;inset:0' onclick=\"this.remove();"
+                "window.open('https://ads.test/')\"></div>"
+            )
+            script = "var secs = 2; function go() { setTimeout(() => location = '/download/captcha'"
+            script += ", secs * 1000) }"
+            button = "<a class=btn-free href='#' onclick='go(); return false'>Slow download</a>"
+            body = f"{FILLER * 4}{button}{FILLER}{ad}<script>{script}</script>"
+            return self.page("Download file part1.rar", body, **cookie)
+        if path == "/download/captcha":
+            return self.page("Captcha", self.form("captchaform", "/download/captcha", TURNSTILE))
+        if path == "/dl":
+            return self.file(self.path)
+        if path == "/part1":
+            hidden = "<input type=hidden name=op value=download1>"
+            button = "<input type=submit name=method_free value='Free Download'>"
+            body = f"{FILLER}<form method=post>{hidden}{button}</form>"
+            return self.page("part1.rar", body, **cookie)
+        if path.startswith("/files/"):
+            return self.file(path)
+        if path == "/own":  # (a captcha of the host's own: letters to type, a slider to drag)
+            field = "<input name=code style='position:absolute;left:10px;top:10px;width:120px'>"
+            slider = "<input type=range name=slide value=0 min=0 max=100 "
+            slider += "style='position:absolute;left:10px;top:60px;width:200px;margin:0'>"
+            button = "<button style='position:absolute;left:10px;top:110px;width:80px'>Go</button>"
+            style = "position:relative;width:250px;height:150px;background:#eee"
+            form = f"<form id=own method=post action=/own style='{style}'>{field}{slider}{button}"
+            return self.page("Captcha", f"{FILLER * 5}{form}</form>", **cookie)
+        if path == "/surprise":
+            return self.page("A file", "<a class=btn-free href='/get?id=7'>Slow download</a>")
+        if path == "/get":  # (an address that no recipe knows)
+            return self.answer(FILE, Content_Type="application/x-rar")
+        said = {
+            "/gone": "<h1>File not found</h1>",
+            "/later": "Delay between downloads must be not less than 120 min.",
+            "/waiting": "You have to wait 1 hour, 23 minutes, 45 seconds till next download",
+            "/premium": "Premium only",
+            "/new": "<p>We have a new design</p>",
+        }
+        if path in said:
+            return self.page("part1.rar", said[path])
+        return self.answer("Nothing here", 404)
+
+    def form(self, name: str, action: str, captcha: str, more: str = "") -> str:
+        button = f"<button id=btn_download {more}>Send</button>"
+        return f"{FILLER * 4}<form id={name} method=post action='{action}'>{captcha}{button}</form>"
+
+    def do_POST(self) -> None:
+        self.asked()
+        sent = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
+        if self.path == "/found":  # (what a page of the tests' own says)
+            self.server.found.put(json.loads(sent))
+            return self.answer("", 204)
+        fields = {name: values[0] for name, values in parse_qs(sent).items()}
+        good = "good" in (fields.get("cf-turnstile-response"), fields.get("h-captcha-response"))
+        if self.path == "/download/captcha":
+            if not good:
+                return self.page("Captcha", "The verification code is incorrect")
+            link = "https://media.test/dl?r=index&session_id=k7Q"
+            script = f"function link() {{ return '{link}' }}"
+            button = "<a class=download href='#' onclick='location = link()'>Click here</a>"
+            return self.page("Your link", f"{button}<script>{script}</script>")
+        if self.path == "/own":
+            solved = fields.get("code") == "W8k-q!" and int(fields.get("slide", 0)) >= 90
+            return self.page("part1.rar", "Premium only" if solved else f"Wrong captcha: {fields}")
+        if fields.get("op") == "download1":
+            script = "setTimeout(() => btn_download.disabled = false, 2000)"
+            body = f"<p>Wait 2 seconds</p><script>{script}</script>"
+            hidden = "<input type=hidden name=op value=download2>"
+            return self.page("part1.rar", body + self.form("F1", "", HCAPTCHA + hidden, "disabled"))
+        if fields.get("op") == "download2" and good:
+            return self.answer("", 302, Location="https://media.test/files/9f/part1.rar")
+        return self.page("part1.rar", "Wrong captcha")
+
+    def asked(self) -> None:
+        found = Asked(self.command, self.headers["Host"], self.path, self.headers.items())
+        self.server.asked.append(found)
+
+
+class _Server(ThreadingHTTPServer):
+    daemon_threads = True
+    asked: list[Asked]
+    used: set[str]
+    found: queue.Queue[dict]
+
+    def __init__(self) -> None:
+        super().__init__(("127.0.0.1", 0), _Handler)
+        self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.tls.load_cert_chain(CERTIFICATE)
+
+    def finish_request(self, request, client_address) -> None:  # (in the connection's thread)
+        with contextlib.suppress(OSError):  # (hung up, or not TLS)
+            super().finish_request(self.tls.wrap_socket(request, server_side=True), client_address)
+
+
+class Hosts(_Threaded):
+    """All of them, on one port of this machine, over TLS. ``asked``: what they were asked for;
+    ``found``: what the tests' own pages (*.html, beside this) found."""
+
+    def __init__(self) -> None:
+        self._server = _Server()
+        self._server.asked = self.asked = []
+        self._server.found = self.found = queue.Queue()
+        self._server.used = set()
+        self.port = self._server.server_address[1]
