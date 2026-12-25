@@ -148,10 +148,6 @@ class Dispatcher:
                 elif problem := storage.problem(self.settings):
                     await self.hold(problem)
                 elif job := await self._next_job():
-                    if self.manager.stopping:  # shutdown began while claiming: put it back
-                        job.status, job.started_at = QUEUED, None
-                        await self.store.save_job(job)
-                        break
                     self._start(job)
                 failures = 0
             except asyncio.CancelledError:
@@ -175,16 +171,21 @@ class Dispatcher:
 
     async def _claim(self) -> Job | None:
         """Claim the next job that is due, if a slot is free for it: overall and on its
-        profile (and that its profile's MEGA quota lets go); not one whose run isn't over. The
-        dispatcher starts it before anything else goes on (nothing it awaits comes between):
-        another tool taking its link over meanwhile (``Hunches.fall_back``) finds it running, as
-        it is."""
-        if not self._free():
+        profile (and that its profile's MEGA quota lets go); not one whose run isn't over, nor any
+        while the queue's held, or dl-ui stops. The dispatcher starts it before anything else goes
+        on (nothing it awaits comes between): another tool taking its link over meanwhile
+        (``Hunches.fall_back``) finds it running, as it is."""
+        if self.paused or self.manager.stopping or not self._free():
             return None
         async with self.manager.claiming:
-            return await self.store.claim_next(
+            job = await self.store.claim_next(
                 self._full(), self.manager.quotas.waiting(), tuple(self.manager.active)
             )
+            if job and (self.paused or self.manager.stopping):  # (as it was claimed: put back)
+                job.status, job.started_at, job.attempts = QUEUED, None, job.attempts - 1
+                await self.store.save_job(job)
+                return None
+            return job
 
     def _full(self) -> list[str]:
         """The proxy profiles that run as many downloads as they may."""

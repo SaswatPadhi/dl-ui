@@ -13,6 +13,7 @@ import os
 import re
 import sqlite3
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -359,6 +360,53 @@ def test_an_idle_queue_held_for_storage_goes_on_by_itself(settings, registry, mo
         while client.get("/api/state").json()["queue"]["paused"]:
             assert time.monotonic() < deadline
             time.sleep(0.05)
+
+
+@pytest.mark.parametrize("why", ["by hand", "for storage", "as dl-ui stops"])
+def test_a_job_claimed_as_the_queue_is_held_stays_in_line(settings, registry, monkeypatch, why):
+    """Held in the very moment between its claim and its start, it isn't started, nor is that a
+    try: it goes once the queue does."""
+    monkeypatch.setattr(dispatcher, "STORAGE_CHECK_INTERVAL", 0.2)
+    monkeypatch.setattr(dispatcher, "SPACE_INTERVAL", 0.1)
+    claim, claimed, held = Store.claim_next, threading.Event(), threading.Event()
+
+    async def claiming(self, *args):
+        if job := await claim(self, *args):
+            claimed.set()
+            await asyncio.to_thread(held.wait, 20)
+        return job
+
+    monkeypatch.setattr(Store, "claim_next", claiming)
+    started = []
+    monkeypatch.setattr(dispatcher, "Run", lambda *a: started.append(a) or runs.Run(*a))
+
+    def left() -> tuple:
+        with contextlib.closing(sqlite3.connect(settings.config_dir / "dlui.db")) as db:
+            return db.execute("SELECT status, attempts, started_at FROM jobs").fetchone()
+
+    with TestClient(create_app(settings, registry)) as client:
+        job = add(client, "dummy")
+        assert claimed.wait(10)
+        if why == "as dl-ui stops":
+            threading.Timer(0.5, held.set).start()
+        else:
+            if why == "by hand":
+                client.post("/api/queue/pause")
+            else:
+                monkeypatch.setattr(storage, "MIN_CONFIG_FREE", 2**62)
+                paused(client)
+            held.set()
+            wait_job(client, job["id"], until=("queued",))
+            time.sleep(0.5)
+            assert (left(), started) == (("queued", 0, None), [])
+            if why == "by hand":
+                client.post("/api/queue/resume")
+            else:
+                monkeypatch.setattr(storage, "MIN_CONFIG_FREE", 0)  # (by itself)
+            done = wait_job(client, job["id"])
+            assert (done["status"], done["attempts"]) == ("completed", 1)
+    if why == "as dl-ui stops":
+        assert (left(), started) == (("queued", 0, None), [])
 
 
 def test_missing_downloads_folder(settings, registry):
