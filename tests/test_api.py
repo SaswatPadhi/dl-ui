@@ -3769,6 +3769,35 @@ def test_pictures_kept_before_fingerprints_get_theirs(settings, registry, file_s
         assert sorted(settings.previews_dir.rglob("*.phash")) == sorted(kept)
 
 
+def test_a_job_removed_as_its_files_are_gathered_is_no_longer_compared(
+    client, file_server, monkeypatch
+):
+    """A job removed while its files are being gathered (what was said not to be a copy of one,
+    carried over as it's downloaded) isn't compared once that's done: nothing of it put back."""
+    jobs = _pictured(client, file_server, monkeypatch)
+    wait_until(lambda: _dupes(client, jobs["b"]) == [[2, 0], [2, 0], None])
+    sunsets = {"file": {"job": jobs["a"], "idx": 0}, "copies": [{"job": jobs["b"], "idx": 0}]}
+    assert client.post("/api/dupes/ignore", json=sunsets).json() == {"ignored": 1}
+    rekey, gather, gathered = copies.Copies._rekey, copies.Copies._gather, threading.Event()
+
+    async def removing(self, was, now):  # (as its ignore's carried over)
+        self.removed(jobs["a"])
+        await rekey(self, was, now)
+
+    async def told(self, job_id):
+        await gather(self, job_id)
+        if job_id == jobs["a"]:
+            gathered.set()
+
+    monkeypatch.setattr(copies.Copies, "_rekey", removing)
+    monkeypatch.setattr(copies.Copies, "_gather", told)
+    services = client.app.state.services
+    client.portal.call(services.store.mark_done, jobs["a"], {"k0"})
+    client.portal.call(services.store.found_at, jobs["a"], {0: "a/sunset.jpg"})
+    assert gathered.wait(10)
+    assert _dupes(client, jobs["b"]) == [None, None, None]
+
+
 def _counted(client, path: str) -> dict:
     """How many copies each file of a folder of the download folder has (by its name)."""
     entries = client.get("/api/files", params={"path": path}).json()["entries"]

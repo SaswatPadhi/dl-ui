@@ -218,6 +218,8 @@ class Copies:
             for idx, key in self._keys.get(job_id, {}).items():  # downloaded since: its path now
                 if key.startswith("j:") and (now := by_idx.get(idx)) and now.startswith("p:"):
                     await self._rekey(key, now)
+            if job_id in self._removed:  # (as what was ignored was carried over)
+                return
             self._keys[job_id] = by_idx
             gone = self._files.get(job_id, set()) - prints.keys()
             for key in gone:
