@@ -464,13 +464,14 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 /* Thousands of files: in blocks of 240 shown (tiles.js), each of which the browser skips while it's
    out of view (lays out and paints none of it, nor watches its files as the list scrolls: for
    thousands of files, that took a phone's every frame), as high as its rows (--rows, of --file-h: a
-   file's, measured once one is shown) until it's been shown, then as it was; but a box's last, whose
-   files come and go, always as its rows. In a block shown, its files out of view are skipped too,
-   each as high as a file until it's been shown (laying out a block's 240 at once held a phone up). */
+   file's, measured before the first is shown) until it's been shown, then as it was; but a box's
+   last, whose files come and go, always as its rows. In a block shown, its files out of view are
+   skipped too, each as high as a file until it's been shown (laying out a block's 240 at once held a
+   phone up): as what's in one (--file-in), its own padding and border come on top. */
 .files-block { content-visibility: auto; contain-intrinsic-height: auto calc(var(--rows, 0) * var(--file-h, 3.5rem)); }
 .files-block:last-child { contain-intrinsic-height: calc(var(--rows, 0) * var(--file-h, 3.5rem)); }
-.file-row, .file-tile { content-visibility: auto; contain-intrinsic-height: auto var(--file-h, 3.5rem); }
-.files-grid .file-tile { contain-intrinsic-height: auto var(--file-h, 12rem); }
+.file-row, .file-tile { content-visibility: auto; contain-intrinsic-height: auto var(--file-in, 2.625rem); }
+.files-grid .file-tile { contain-intrinsic-height: auto var(--file-in, 11.25rem); }
 /* A line between rows: each one's own, at its top (one at a row's bottom went missing under the
    next row where rows sit at fractions of a pixel: each is painted apart, content-visibility) */
 #files-list .files-block > .file-row { border-width: var(--bs-list-group-border-width) 0 0; border-radius: 0; }

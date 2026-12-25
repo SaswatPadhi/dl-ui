@@ -9,6 +9,8 @@ const PART = 240;
 // scrolls), rather than each file: watching thousands of them took a phone's every frame. As many
 // as fill their rows, 1 to 6 to a row (in the grid, each block is a grid of its own).
 const BLOCK = 240;
+// Files drawn anew that are laid out at once (laidOut): about as many as are in view
+const FEW = 30;
 // Pictures load ahead of the scrolling, a few at a time: from the first one in view on down,
 // then those above it, while the dialog is open (the server may have them already); and those of
 // the files hidden for having no picture yet (No Thumbnail), from there on down only, each file
@@ -167,13 +169,19 @@ export function tileList(list, files) {
     }
   }
 
+  /** A file's height isn't known, till one's measured. */
+  function forget() {
+    measured = "";
+    for (const name of ["--file-h", "--file-in"]) list.style.removeProperty(name);
+  }
+
   /** Show the files numbered ``idxs``, in that order (``as``: {view, cols}); ``top``: from the top. */
   function show(idxs, as, top = false) {
     ({ view, cols } = as);
     if (top) body.scrollTop = 0;
     list.className = view === "list" ? "list-group list-group-flush" : "files-grid";
     list.style.setProperty("--cols", cols);
-    if (measured !== `${view} ${cols}`) list.style.removeProperty("--file-h"); // (another view's)
+    if (measured !== `${view} ${cols}`) forget(); // (another view's)
     // At first, as many as reach as far down as the list is scrolled (by a file's height, once it's
     // known), so that it stays there
     const height = parseFloat(list.style.getPropertyValue("--file-h"));
@@ -206,7 +214,7 @@ export function tileList(list, files) {
     cols = n;
     list.style.setProperty("--cols", cols);
     if (view !== "grid") return;
-    list.style.removeProperty("--file-h");
+    forget();
     for (const block of list.querySelectorAll(".files-block")) fit(block);
     pump(); // (more may be in view)
   }
@@ -249,6 +257,7 @@ export function tileList(list, files) {
 
   /** Draw anew those drawn that changed (those numbered ``only``, else all of them), in their place. */
   function redraw(only) {
+    let anew = 0;
     for (const [idx, el] of only ? only.map((n) => [n, tileMap().get(n)]) : tileMap()) {
       const it = el && files.entry(idx);
       if (!it) continue; // (still to be drawn, as it is then; or gone: drawn anew next)
@@ -261,6 +270,7 @@ export function tileList(list, files) {
       for (const cls of ["d-none", "awaiting"]) fresh.classList.toggle(cls, el.classList.contains(cls)); // (as it was, till filter says)
       const focusedInput = el.querySelector("input") === document.activeElement;
       const focusedRow = !focusedInput && el.contains(document.activeElement);
+      if (++anew <= FEW) laidOut(fresh);
       el.replaceWith(fresh);
       some(fresh);
       tiles.set(idx, fresh); // (in its place in the map's order too)
@@ -268,6 +278,13 @@ export function tileList(list, files) {
       if (focusedInput) document.getElementById(`file-${idx}`)?.focus({ preventScroll: true });
       else if (focusedRow) fresh.focus({ preventScroll: true });
     }
+  }
+
+  /** A file drawn anew is laid out from its first frame on. It'd be skipped in that one, else, as high
+   * as most are: with a longer name, those below it would jump. */
+  function laidOut(el) {
+    el.style.contentVisibility = "visible";
+    requestAnimationFrame(() => requestAnimationFrame(() => { el.style.contentVisibility = ""; }));
   }
 
   /** A folder's box, some of whose files are chosen: neither ticked nor not (markup can't say). */
@@ -366,16 +383,27 @@ export function tileList(list, files) {
   }
 
   // Files out of view aren't laid out (content-visibility), taking the height of one that is until
-  // they're drawn: one in view, measured once the dialog shows them, for each view and number per row.
+  // they're drawn, and so are all of them in their first frame: one's laid out to be measured before
+  // that, for each view and number per row, or they'd all move as it's known. What's in it apart
+  // (--file-in): the browser adds a file's own padding and border to that.
   function measure() {
     const as = `${view} ${cols}`;
     if (measured === as) return;
-    const box = body.getBoundingClientRect();
-    const el = document.elementFromPoint(box.left + 24, box.top + 24)?.closest("[data-idx]");
-    const height = list.contains(el) && el.getBoundingClientRect().height;
-    if (!height) return; // (none there: a gap, say; next time)
+    const [first, second] = list.querySelectorAll("[data-idx]:not(.d-none)");
+    const el = second ?? first; // (the first row has no line over it)
+    if (!el) return;
+    const skipped = []; // it, and its block
+    for (let up = el; up !== list; up = up.parentElement) skipped.push(up);
+    for (const up of skipped) up.style.contentVisibility = "visible";
+    const { height } = el.getBoundingClientRect();
+    const own = getComputedStyle(el);
+    const around = ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"]
+      .reduce((sum, side) => sum + parseFloat(own[side]), 0);
+    for (const up of skipped) up.style.contentVisibility = "";
+    if (!height) return; // (not on the page: next time)
     measured = as;
     list.style.setProperty("--file-h", `${height}px`);
+    list.style.setProperty("--file-in", `${height - around}px`);
     if (waiting) waiting.view = null; // (the tiles out of view, as high as that now)
   }
 

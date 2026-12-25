@@ -9,7 +9,7 @@ import re
 
 from dlui.downloaders import Item
 from tests.support.servers import picture
-from tests.web.conftest import DESKTOP, MARK, NAMES, gallery, open_page, serve, until
+from tests.web.conftest import DESKTOP, MARK, NAMES, PHONE, gallery, open_page, serve, until
 
 COUNT = "() => document.querySelector('#files-count').textContent"
 NONE = """() => { const none = document.querySelector('#files-none');
@@ -109,6 +109,52 @@ def test_a_folder_listed_again_as_it_was_draws_nothing_anew(page, site):
         page, f"() => {{ const r = ({ROWS})(); return !r['b.bin'][0] && r; }}", timeout=8000
     )
     assert rows["a.bin"][0] and rows["c.bin"][0] and rows["b.bin"][1] != before["b.bin"][1]
+
+
+def test_files_stay_where_they_are_as_theyre_drawn(browser):
+    """A file is where it stays from its first frame on, so that a tap lands on it: as the window
+    opens, and as one above it is drawn again, though that one's name takes two lines."""
+    long = "06 is a file whose name is too long for a phone to show on less than two lines.txt"
+    names = [f"{i:02d}.txt" for i in range(60) if i != 6]
+    with serve(files=[*names, long]) as site:
+        page = open_page(browser, site.url, PHONE)
+        page.evaluate(
+            """(names) => { const at = window.at = {};
+              const top = (el) => el.getBoundingClientRect().top;
+              const row = (name) => document.querySelector(
+                `#files-list [data-idx]:has([title='${name}'])`);
+              const look = () => {
+                for (const name of names) {
+                  const el = row(name);
+                  if (!el?.checkVisibility({contentVisibilityAuto: true})) continue; // (unpainted)
+                  const y = top(el) - top(document.querySelector('#files-modal .modal-body'));
+                  (at[name] ??= new Set()).add(Math.round(y));
+                }
+                requestAnimationFrame(look);
+              };
+              look(); }""",
+            ["05.txt", "07.txt"],
+        )
+        page.click("#open-downloads")
+        said = "() => document.querySelector('#files-list').textContent"
+        until(page, f"() => ({said})().includes('07.txt')")
+        page.wait_for_timeout(1500)  # (it's listed again meanwhile)
+        assert page.evaluate("() => window.at['05.txt'].size") == 1
+        page.evaluate("() => window.at['07.txt'].clear()")
+        (site.downloads / long).write_bytes(b"0" * 1234)
+        until(page, f"() => ({said})().includes('1.2')")  # (KB)
+        page.wait_for_timeout(300)
+        assert page.evaluate("() => window.at['07.txt'].size") == 1
+        # As pictures, those out of view are as high as those in it, however many go in a row
+        for button in ("[data-view='grid']", "[data-cols='1']", "[data-view='list']"):
+            page.evaluate("(of) => document.querySelector(`#files-modal ${of}`).click()", button)
+        page.click("#files-modal [data-view='grid']")
+        page.wait_for_timeout(300)
+        high = """(n) => Math.round([...document.querySelectorAll('#files-list .file-tile')].at(n)
+          .getBoundingClientRect().height)"""
+        assert page.evaluate(high, -1) == page.evaluate(high, 1)
+        page.context.close()
+        assert not page.errors
 
 
 def test_a_folder_on_its_way_says_so(page, site):
