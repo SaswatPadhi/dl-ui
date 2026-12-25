@@ -216,7 +216,12 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
                 return
             kind, name = match[1], unquote(match[2])
             size = int(query.get("size", ["65536"])[0])
-            data = video(int(query.get("seconds", ["20"])[0])) if kind == "videos" else None
+            source = query.get("source", ["testsrc"])[0]  # (another video: testsrc2, say)
+            data = (
+                video(int(query.get("seconds", ["20"])[0]), source=source)
+                if kind == "videos"
+                else None
+            )
             size = len(data) if data else size
         rate = int(query.get("rate", ["0"])[0])  # bytes per second; 0 = unthrottled
 

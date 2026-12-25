@@ -611,7 +611,11 @@ def keep_frames(clip: Path, root: Path, start: float) -> bool:
             safefs.unlink(gray, root)
 
 
-def frames_of(kept: Path, root: Path) -> tuple[bool, tuple[int, ...]] | None:
+# A clip's frames, as they're kept: whether it's from its video's start, and their fingerprints
+Frames = tuple[bool, tuple[int, ...]]
+
+
+def frames_of(kept: Path, root: Path) -> Frames | None:
     """A clip's frames' fingerprints, as ``keep_frames`` kept them (``kept``: ``<clip>.phash``):
     whether the clip is from the video's start (a short video's, or one of unknown length's: its
     only one), and what they look like. None for one with nothing in them, or that can't be

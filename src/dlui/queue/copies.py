@@ -2,12 +2,14 @@
 folder, pictures and videos alone, compared as what they look like comes to be known
 (``dlui.alike``), and how many copies each has.
 
-What's compared of a file is what's there already: its job's listing, and the fingerprint kept
-beside its picture (``media.thumbs``) as that's made; nothing is fetched for it. A job's files are
-gathered again as they change (the store tells as it writes them: listed, chosen, downloaded,
-trashed), or as a picture of one is fingerprinted. Nothing of it is kept: it's gathered again as
-dl-ui starts, a job at a time, in the background, and a picture kept from before fingerprints is
-fingerprinted as it's found.
+What's compared of a file is what's there already: its job's listing, the fingerprint kept beside
+its picture (``media.thumbs``) as that's made, and a video's clips' frames', as they're cut
+(``media.previews``); nothing is fetched for it. A job's files are gathered again as they change
+(the store tells as it writes them: listed, chosen, downloaded, trashed), as a picture or a clip
+of one is fingerprinted, or as Settings' clips change (cut at other places: a video's frames are
+those of its clips cut since). Nothing of it is kept: it's gathered again as dl-ui starts, a job
+at a time, in the background, and a picture kept from before fingerprints is fingerprinted as
+it's found.
 
 The download folder's files are found by walking it: FIRST_WALK after dl-ui starts, every
 WALK_EVERY then, and soon after something's moved to the trash or out of it. What's known of each
@@ -32,9 +34,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from dlui import alike, safefs
-from dlui.alike import Index, Likeness, Print
+from dlui.alike import Clip, Index, Likeness, Print
 from dlui.disk import browse, peeks
-from dlui.media import thumbs
+from dlui.media import previews, thumbs
+from dlui.media.previews import MOST_CLIPS, preview_id
 from dlui.media.thumbs import thumb_id
 
 if TYPE_CHECKING:
@@ -75,12 +78,14 @@ def _compared(name: str) -> bool:
 
 def _merged(job: Print | None, disk: Print | None) -> Print | None:
     """What's compared of a file: what its job's listing says, with the fingerprint the download
-    folder's kept of it (the file's own) if that has none but a thumbnail's, or none at all; the
-    folder's alone, if no job has it."""
+    folder's kept of it (the file's own) if that has none but a thumbnail's, or none at all, and a
+    video's clips', if its job's has none; the folder's alone, if no job has it."""
     if job is None or disk is None:
         return job or disk
     if disk.picture is not None and (job.picture is None or not job.own):
-        return replace(job, picture=disk.picture, width=disk.width, height=disk.height, own=True)
+        job = replace(job, picture=disk.picture, width=disk.width, height=disk.height, own=True)
+    if job.video and not job.clips and disk.clips:
+        job = replace(job, clips=disk.clips)
     return job
 
 
@@ -97,6 +102,7 @@ class Copies:
         self._keys: dict[str, dict[int, str]] = {}  # by job: which file each of its files is
         self._removed: set[str] = set()  # jobs (as a gathering under way may end after)
         self._read: dict[Path, thumbs.Fingerprint] = {}  # pictures' fingerprints, read once
+        self._framed: dict[Path, previews.Frames | None] = {}  # clips' frames', read once
         self._due: dict[str, asyncio.Task[None]] = {}  # jobs to gather again, soon
         self._unread: dict[Path, None] = {}  # pictures kept from before fingerprints (in order)
         self._work: asyncio.Task[None] | None = None
@@ -113,6 +119,8 @@ class Copies:
         self._disk: dict[str, tuple[int, str]] = {}
         self._from_disk: dict[str, Print] = {}
         self._kept_as: dict[str, str] = {}  # (by name: its path)
+        self._clips_named: dict[str, str] = {}  # (by its clips' name: a video's path)
+        self._clips_for: previews.Choice | None = None  # (as Settings had its clips then)
         self._unmeasured: dict[str, str] = {}  # (by path: its name, in order)
         self._unmeasurable: set[str] = set()  # (by name)
         self._redo: set[str] = set()  # paths whose fingerprints were kept: read again soon
@@ -162,12 +170,40 @@ class Copies:
         """A picture's fingerprint was kept: its job's files are gathered again soon (or the file
         of the download folder's it's of, read again)."""
         self._read.pop(picture, None)
-        if picture.parent.name == "thumbs":
+        self._framed.pop(picture.with_suffix(".phash"), None)
+        if picture.parent.name in ("thumbs", "previews"):  # (a job's picture, or clip)
             self._soon(picture.parent.parent.name)
-        elif self._peeks and picture.parent == self._peeks.folder and picture.stem in self._kept_as:
-            self._redo.add(self._kept_as[picture.stem])
-            if not self._redoing:
-                self._redoing = asyncio.create_task(self._redo_later())
+        elif self._peeks and picture.parent == self._peeks.folder:
+            if picture.suffix == ".mp4":  # (a clip, named for its video's clips)
+                path = self._clips_of(picture.stem.rpartition("-")[0])
+            else:
+                path = self._kept_as.get(picture.stem)
+            if path is not None:
+                self._redo.add(path)
+                if not self._redoing:
+                    self._redoing = asyncio.create_task(self._redo_later())
+
+    def _clips_of(self, name: str) -> str | None:
+        """The video of the download folder's whose clips are named so (``previews.clips_id``'s,
+        as Settings has them now: as they change, so do the names)."""
+        if self._clips_for is not previews.chosen:
+            self._clips_named = {
+                previews.clips_id(peeks.key_of(path, *about)): path
+                for path, about in self._disk.items()
+                if video(path)
+            }
+            self._clips_for = previews.chosen
+        return self._clips_named.get(name)
+
+    def reclipped(self) -> None:
+        """Settings' clips changed (their places, or how long they are): videos' clips are cut
+        again, of other moments, and clips of other moments share nothing, copies or not. Every
+        video's are read again: those cut before, no longer."""
+        for job_id in self._files:
+            self._soon(job_id)
+        self._redo |= {path for path in self._disk if video(path)}
+        if self._redo and not self._redoing:
+            self._redoing = asyncio.create_task(self._redo_later())
 
     def removed(self, job_id: str) -> None:
         """A job removed: its files are no longer compared (but those another job has too, or
@@ -211,13 +247,14 @@ class Copies:
             job = await self.manager.store.get_job(job_id)
             tool = self.manager.registry.find(job.tool) if job else None
             items = await self.manager.store.list_items(job_id)
-            folder = self.manager.pictures.folder(job_id) / "thumbs"
-            prints, read, unread = await asyncio.to_thread(
+            folder = self.manager.pictures.folder(job_id)
+            prints, read, framed, unread = await asyncio.to_thread(
                 self._prints, job_id, items, folder, tool
             )
             if job_id in self._removed:  # (meanwhile)
                 return
             self._read.update(read)
+            self._framed.update(framed)
             self._unread.update(dict.fromkeys(unread))
             if self._unread and not self._fixing:
                 self._fixing = asyncio.create_task(self._refingerprint())
@@ -239,17 +276,22 @@ class Copies:
 
     def _prints(
         self, job_id: str, items: list[Item], folder: Path, tool: Downloader | None
-    ) -> tuple[dict[str, Print], dict[Path, thumbs.Fingerprint], list[Path]]:
-        """What's compared of a job's files: those chosen or downloaded, pictures and videos, with
-        what their pictures kept look like (a picture's own first: from the file, downloaded); the
-        fingerprints read anew; and the pictures kept from before fingerprints. (In a thread: it
-        reads, and changes nothing.)"""
+    ) -> tuple[
+        dict[str, Print],
+        dict[Path, thumbs.Fingerprint],
+        dict[Path, previews.Frames | None],
+        list[Path],
+    ]:
+        """What's compared of a job's files (its folder of pictures and clips: ``folder``): those
+        chosen or downloaded, pictures and videos, with what their pictures kept look like (one of
+        the file itself first, downloaded), and videos' clips' frames; the fingerprints read anew,
+        and the frames'; and the pictures kept from before fingerprints. (In a thread: it reads,
+        and changes nothing.)"""
         root = self.manager.settings.download_dir
-        try:
-            kept = safefs.names(folder, root)
-        except OSError:  # (none yet)
-            kept = set()
-        prints, read, unread = {}, {}, []
+        clips = folder / "previews"
+        folder /= "thumbs"
+        kept, cut = (self._names(f, root) for f in (folder, clips))
+        prints, read, framed, unread = {}, {}, {}, []
         for item in items:
             if (
                 item.gone
@@ -258,8 +300,8 @@ class Copies:
             ):
                 continue
             found, mine = None, f"file:{item.key}"  # (its picture made from the file itself)
-            for url in () if moving else (mine, item.thumb, f"video:{item.key}"):
-                if not url:  # (a video's is its frames': its cover isn't)
+            for url in (mine, item.thumb, f"video:{item.key}"):
+                if not url:
                     continue
                 picture = folder / f"{thumb_id(url)}.webp"
                 if found := self._read.get(picture):
@@ -276,12 +318,39 @@ class Copies:
                 moving,
                 alike.name_of(item.name),
                 picture=found.looks if found else None,
-                width=found.width if found else None,
-                height=found.height if found else None,
+                clips=self._clips(clips, cut, preview_id(item), framed) if moving else (),
+                width=found.width if found and not moving else None,  # (a video's: of no shape)
+                height=found.height if found and not moving else None,
                 duration=item.duration,
                 own=own,
             )
-        return prints, read, unread
+        return prints, read, framed, unread
+
+    @staticmethod
+    def _names(folder: Path, root: Path) -> set[str]:
+        """The names in one of dl-ui's folders (none: it isn't there yet)."""
+        try:
+            return safefs.names(folder, root)
+        except OSError:
+            return set()
+
+    def _clips(
+        self, folder: Path, kept: set[str], clips: str, framed: dict[Path, previews.Frames | None]
+    ) -> tuple[Clip, ...]:
+        """A video's clips, as they were cut (``clips``: their name, ``previews.clips_id``'s), in
+        ``folder`` (its names: ``kept``), those whose frames' fingerprints are kept, with them;
+        those read anew, in ``framed``."""
+        root = self.manager.settings.download_dir
+        found = []
+        for n in range(MOST_CLIPS):
+            if (name := f"{clips}-{n}.phash") not in kept:
+                continue
+            if (path := folder / name) not in self._framed and path not in framed:
+                framed[path] = previews.frames_of(path, root)
+            if frames := self._framed.get(path, framed.get(path)):
+                at_start, looks = frames
+                found.append(Clip(looks, at_start))
+        return tuple(found)
 
     async def _refingerprint(self) -> None:
         """Fingerprint the pictures kept from before fingerprints, one at a time, those of the
@@ -324,6 +393,7 @@ class Copies:
         files = (await asyncio.to_thread(browse.totals, base, _compared)).files
         async with self._lock:
             was, self._disk = self._disk, files
+            self._clips_for = None  # (its videos' clips' names, found again)
             changed = {path: about for path, about in files.items() if was.get(path) != about}
             for path, about in was.items():
                 if files.get(path) != about:
@@ -337,7 +407,8 @@ class Copies:
     async def _read_disk(self, files: dict[str, tuple[int, str]]) -> None:
         """What's compared of these files of the download folder (by path: their sizes and
         times), read anew; the pictures among them whose fingerprints aren't kept, to be made."""
-        prints, names, unmeasured = await asyncio.to_thread(self._disk_prints, files)
+        prints, names, unmeasured, framed = await asyncio.to_thread(self._disk_prints, files)
+        self._framed.update(framed)
         self._from_disk.update(prints)
         self._kept_as.update(names)
         for path in files:
@@ -354,37 +425,39 @@ class Copies:
 
     def _disk_prints(
         self, files: dict[str, tuple[int, str]]
-    ) -> tuple[dict[str, Print], dict[str, str], dict[str, str]]:
+    ) -> tuple[
+        dict[str, Print], dict[str, str], dict[str, str], dict[Path, previews.Frames | None]
+    ]:
         """What's compared of these files of the download folder (by path: their sizes and
-        times): their names, and a picture's fingerprint, if it's kept with the small copies; the
-        names the pictures are kept under there (by name: their paths); and those whose
-        fingerprints aren't kept, that aren't known not to be pictures (by path: their names).
-        (In a thread: it reads, and changes nothing.)"""
+        times): their names, and their pictures' fingerprints and videos' clips' frames', if
+        they're kept with the small copies and clips; the names their pictures are kept under
+        there (by name: their paths), and the pictures whose fingerprints aren't kept, that aren't
+        known not to be pictures (by path: their names); and the frames read anew. (In a thread:
+        it reads, and changes nothing.)"""
         assert self._peeks
         folder, root = self._peeks.folder, self.manager.settings.download_dir
-        try:
-            kept = safefs.names(folder, root)
-        except OSError:  # (none yet)
-            kept = set()
-        prints, names, unmeasured = {}, {}, {}
+        kept = self._names(folder, root)
+        prints, names, unmeasured, framed = {}, {}, {}, {}
         for path, (size, modified) in files.items():
             name, moving = path.rpartition("/")[2], video(path) is True
+            names[kept_as := peeks.key_of(path, size, modified)] = path
             found = None
-            if not moving:  # (a video's is its frames': its picture's isn't)
-                names[kept_as := peeks.key_of(path, size, modified)] = path
-                if f"{kept_as}.phash" in kept:
-                    found = thumbs.fingerprint(folder / f"{kept_as}.webp", root)
-                if found is None and f"{kept_as}.none" not in kept:
-                    unmeasured[path] = kept_as
+            if f"{kept_as}.phash" in kept:
+                found = thumbs.fingerprint(folder / f"{kept_as}.webp", root)
+            if found is None and not moving and f"{kept_as}.none" not in kept:
+                unmeasured[path] = kept_as  # (a video's isn't made from it: a frame of it is)
             prints[f"p:{path}"] = Print(
                 f"p:{path}",
                 moving,
                 alike.name_of(name),
                 picture=found.looks if found else None,
-                width=found.width if found else None,
-                height=found.height if found else None,
+                clips=self._clips(folder, kept, previews.clips_id(kept_as), framed)
+                if moving
+                else (),
+                width=found.width if found and not moving else None,  # (a video's: of no shape)
+                height=found.height if found and not moving else None,
             )
-        return prints, names, unmeasured
+        return prints, names, unmeasured, framed
 
     async def _measure(self) -> None:
         """Fingerprint the download folder's pictures whose fingerprints aren't kept, from the
@@ -521,7 +594,8 @@ class Copies:
         """An open copies window lacks what these files look like: their pictures are fetched first
         (before those the file picker asks for), as long as it asks again within LEASE; then those
         waiting their turn aren't, and those under way finish. Whether any is on its way. (Not a
-        video's: what it looks like is its frames', which its picture doesn't tell.)"""
+        video's: what it looks like is its clips', cut as the file picker or the Downloads window
+        asks for them, which its picture tells little of.)"""
         now = time.monotonic()
         for key in keys:
             if (p := self.index.prints.get(key)) is None or p.video:

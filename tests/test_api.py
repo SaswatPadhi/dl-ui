@@ -3830,6 +3830,112 @@ def test_a_clip_is_shown_before_its_frames_are_fingerprinted(
     )
 
 
+def test_videos_are_compared_by_the_clips_they_share(client, file_server, monkeypatch):
+    """A video is compared by what it looks like as its clips are cut (from the file, downloaded;
+    else through the relay), told as each is: the same video under another name is a copy;
+    another of its name isn't, once their clips are cut. Their pictures count for them: two of
+    unlike names, of the same picture (their sites' covers), are copies. Settings' clips changed,
+    those cut before are of other moments than those cut since: no longer compared."""
+    patterns = {"trip.mp4": "testsrc", "Trip (1).mp4": "testsrc"}
+    patterns |= {"clip.mp4": "testsrc2", "holiday.mp4": "testsrc", "IMG_77.mp4": "testsrc2"}
+
+    async def source(self, item, options, ctx, run):
+        video = f"/videos/{item.key}.mp4?seconds=20&source={patterns[item.name]}"
+        return Media(file_server.url(video), duration=20.0)
+
+    monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
+    monkeypatch.setattr(Dummy, "preview_source", source)
+    monkeypatch.setattr(previews.Relay, "serving", _serving)
+    monkeypatch.setitem(_LISTED, "a", [("trip.mp4", 1), ("clip.mp4", 2), ("holiday.mp4", 3)])
+    monkeypatch.setitem(_LISTED, "b", [("Trip (1).mp4", 1), ("clip (1).mp4", 2), ("IMG_77.mp4", 3)])
+    jobs = _pictured(client, file_server, monkeypatch, paths=True, fetched=False)
+    services = client.app.state.services
+    (services.settings.download_dir / "b").mkdir()
+    (services.settings.download_dir / "b" / "clip (1).mp4").write_bytes(
+        video(20, source="smptebars")
+    )
+    client.portal.call(services.store.mark_done, jobs["b"], {"k1"})
+    client.portal.call(services.store.found_at, jobs["b"], {1: "b/clip (1).mp4"})
+    clips = previews.Choice(prefetch=0, prefetch_clips=False, clip_places=(0.25, 0.75))
+    monkeypatch.setattr(previews, "chosen", clips)
+    wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 0], [2, 1], None])  # (by their names)
+    for job in jobs.values():
+        assert client.get(f"/api/jobs/{job}/items/2/thumb").status_code == 200
+    wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 0], [2, 1], [2, 0]])  # (by covers)
+    for job, idx, n in itertools.product(jobs.values(), range(2), range(2)):
+        assert client.get(f"/api/jobs/{job}/items/{idx}/preview/{n}").status_code == 200
+    wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 0], None, [2, 0]])  # (another video)
+    index = services.manager.copies.index  # (each clip's frames read)
+    wait_until(lambda: sorted(len(p.clips) for p in index.prints.values()) == [0, 0, 2, 2, 2, 2])
+    assert client.put("/api/settings", json={"previews": {"clip_count": 3}}).status_code == 200
+    wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 0], [2, 1], [2, 0]])  # (names again)
+
+
+def test_the_download_folders_videos_are_compared_by_the_clips_they_share(
+    settings, registry, monkeypatch
+):
+    """The download folder's videos are compared by their clips too, as the Downloads window
+    cuts them (named for Settings' clips then, whatever they were), and by their pictures: the
+    same video by a name unlike its own is a copy. A short video's clip, from its start, shares
+    nothing with a long one's, from other moments: their names tell. Settings' clips changed,
+    they're no longer compared by them, till they're cut again."""
+    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(copies, "AGAIN_AFTER", 0.02)
+    folder = settings.download_dir / "x"
+    folder.mkdir(parents=True)
+    sources = {"trip.mp4": "testsrc", "IMG_9.mp4": "testsrc", "spin.mp4": "testsrc2"}
+    sources |= {"whirl.mp4": "testsrc2", "bars.mp4": "smptebars", "tv.mp4": "smptebars"}
+    for name, source in sources.items():
+        (folder / name).write_bytes(video(20, source=source))
+    (folder / "Spin (1).mp4").write_bytes(video(5, source="testsrc2"))
+    named = dict.fromkeys(sources) | {"spin.mp4": [2, 2], "Spin (1).mp4": [2, 2]}
+    pictured = {"bars.mp4": [2, 2], "tv.mp4": [2, 2]}
+
+    def clipped(*names: str, clips: int = 2) -> None:
+        for name, n in itertools.product(names, range(clips)):
+            assert client.get(f"/api/clips/{n}/x/{name}").status_code == 200
+
+    with TestClient(create_app(settings, registry)) as client:
+        wait_until(lambda: _counted(client, "x") == named)
+        clipped("trip.mp4", "IMG_9.mp4", clips=1)  # (as Settings has clips first)
+        trips = {"trip.mp4": [2, 2], "IMG_9.mp4": [2, 2]}
+        wait_until(lambda: _counted(client, "x") == named | trips)
+        monkeypatch.setattr(previews, "chosen", previews.Choice(clip_places=(0.25, 0.75)))
+        clipped("spin.mp4", "whirl.mp4")
+        clipped("Spin (1).mp4", clips=1)
+        for name in pictured:
+            assert client.get(f"/api/thumbs/x/{name}").status_code == 200
+        spins = {"spin.mp4": [3, 3], "whirl.mp4": [2, 2]}  # (whirl's: by its clips alone)
+        wait_until(lambda: _counted(client, "x") == named | trips | spins | pictured)
+        index = client.app.state.services.manager.copies.index  # (each clip's frames read)
+        wait_until(
+            lambda: sorted(len(p.clips) for p in index.prints.values()) == [0, 0, 1, 1, 1, 2, 2]
+        )
+        assert client.put("/api/settings", json={"previews": {"clip_count": 3}}).status_code == 200
+        wait_until(lambda: _counted(client, "x") == named | pictured)
+
+
+def test_a_downloaded_videos_clips_count_whichever_window_cut_them(
+    settings, registry, file_server, monkeypatch
+):
+    """A job's downloaded video is one video compared, the download folder's too: the clips the
+    Downloads window cut of it count, though its job's file picker cut none."""
+    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(sys.modules[__name__], "_LISTED", {"a": [("trip.mp4", 1)]})
+    for folder, name in (("x", "IMG_9.mp4"), ("b", "trip.mp4")):
+        (settings.download_dir / folder).mkdir(parents=True)
+        (settings.download_dir / folder / name).write_bytes(video(20))
+    with TestClient(create_app(settings, registry)) as client:
+        jobs = _pictured(client, file_server, monkeypatch, fetched=False)
+        services = client.app.state.services
+        client.portal.call(services.store.mark_done, jobs["a"], {"k0"})
+        client.portal.call(services.store.found_at, jobs["a"], {0: "b/trip.mp4"})
+        for path, n in itertools.product(("b/trip.mp4", "x/IMG_9.mp4"), range(2)):
+            assert client.get(f"/api/clips/{n}/{path}").status_code == 200
+        wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 2]])
+        assert _counted(client, "x") == {"IMG_9.mp4": [2, 2]}
+
+
 def test_a_job_removed_as_its_files_are_gathered_is_no_longer_compared(
     client, file_server, monkeypatch
 ):

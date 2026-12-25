@@ -6,7 +6,7 @@ import random
 from dataclasses import replace
 
 from dlui import alike
-from dlui.alike import Index, Likeness, Print, compare, name_of, named
+from dlui.alike import Clip, Index, Likeness, Print, compare, name_of, named
 
 
 def test_names_as_theyre_compared():
@@ -36,9 +36,53 @@ def test_how_alike_two_files_are():
     assert compare(one, Print("b", False, "sunset")) == Likeness(None, 1, None)
     exact = compare(Print("a", False, "x", checksum="ab"), Print("b", False, "y", checksum="ab"))
     assert exact.exact and exact.overall == 1
-    video = Print("a", True, "trip", frames=(0, 0, None), duration=60)
-    longer = compare(video, Print("b", True, "trip", frames=(0, 0b1111, 5), duration=120))
-    assert longer.visual == (1 + 1 - 4 / 32) / 2 and longer.overall == (3 * longer.visual + 1) / 8
+    video = Print("a", True, "trip", clips=(Clip((0,)),), duration=60)
+    longer = compare(video, Print("b", True, "trip", clips=(Clip((0b11,)),), duration=120))
+    assert longer.visual == 1 - 2 / 32 and longer.overall == (3 * longer.visual + 1) / 8
+
+
+def test_how_alike_two_videos_look():
+    """By the clips they share: of each clip of either, how alike its frame closest to one of the
+    other's is (any of its clips', or its picture), if they're near twins; over the clips of
+    both. One without counts against them only if the other has clips from the same parts of a
+    video (both from the start, or both from Settings' places); a picture (a site's cover,
+    maybe) counts only for them. What isn't known yet, isn't."""
+
+    def far(n: int) -> int:  # (half their bits from each other's, and from 0's)
+        return sum(1 << bit for bit in range(64) if (bit & n).bit_count() % 2)
+
+    def video(*clips: tuple[int, ...], picture: int | None = None, start: bool = False) -> Print:
+        return Print("v", True, "", picture, tuple(Clip(frames, start) for frames in clips))
+
+    def looked(a: Print, b: Print) -> float | None:
+        return compare(a, b).visual
+
+    one, other = video((far(1), far(2)), (far(3),)), video((far(3) ^ 0b11,), (far(4), far(2)))
+    assert looked(one, other) == 1 - 1 / 32  # (each clip's twin in another clip, 2 bits off)
+    more = video(*(clip.frames for clip in one.clips), (far(5),))
+    assert looked(more, other) == (4 - 4 / 32) / 5  # (one without a twin: against them)
+    assert looked(video((far(1),)), video((far(1) ^ 0b111,))) == 0  # (3 bits: not twins)
+    assert looked(video((far(1),), start=True), video((far(2),))) is None  # (other moments)
+    assert looked(video((far(1),), start=True), video((far(1),))) == 1  # (twins, all the same)
+    assert looked(video(picture=far(1)), video(picture=far(2))) is None  # (another cover)
+    pictured = looked(video((far(3),), picture=far(1)), video((far(1),), picture=far(4)))
+    assert pictured == 2 / 3  # (its cover with a twin: for; the other's without: nothing)
+    assert looked(video(), video((far(1),))) is None and looked(video(picture=1), video()) is None
+    outro = [far(n) for n in range(10, 15)], [far(n) for n in range(20, 25)]
+    ends = [
+        compare(
+            *(
+                Print(
+                    k,
+                    True,
+                    "trip",
+                    clips=(*map(Clip, [(f,) for f in fs[:-1]]), Clip((fs[-1], far(9)))),
+                )
+                for k, fs in zip("ab", outro, strict=True)
+            )
+        )
+    ]
+    assert ends[0].visual == 0.2 and not ends[0].copy()  # (an outro alike, the rest unlike)
 
 
 def test_what_makes_a_copy():
@@ -72,8 +116,16 @@ def prints(rng: random.Random, n: int) -> list[Print]:
                 str(key),
                 video,
                 name_of(name),
-                picture=None if video else near(),
-                frames=tuple(near() for _ in range(3)) if video else (),
+                picture=near(),
+                clips=tuple(
+                    Clip(frames, rng.random() < 0.2)
+                    for _ in range(rng.randrange(3) if video else 0)
+                    if (
+                        frames := tuple(
+                            f for _ in range(rng.randrange(1, 4)) if (f := near()) is not None
+                        )
+                    )
+                ),
                 checksum=rng.choice([None] * 8 + ["x", "y"]),
                 width=rng.choice([None, 800, 600]),
                 height=rng.choice([None, 600]),
@@ -108,6 +160,25 @@ def test_copies_are_found_without_comparing_every_pair():
     for p in kept:
         index.remove(p.key)
     assert (index.prints, index._looks, index._names, index._bytes) == ({}, {}, {}, {})
+
+
+def test_a_videos_frames_find_its_copies_and_few_others():
+    """A video has dozens of frames: each finds those near twins of it, of other videos' clips,
+    wherever they are, and few others (by parts of their fingerprints of fewer bits apart than a
+    picture's): most pairs are never compared."""
+    rng = random.Random(3)
+
+    def clips(n: int) -> tuple[Clip, ...]:
+        return tuple(Clip(tuple(rng.getrandbits(64) for _ in range(8))) for _ in range(n))
+
+    videos = [Print(str(n), True, f"v{n}", clips=clips(5)) for n in range(300)]
+    index = Index()
+    for p in videos:
+        index.add(p)
+    assert sum(len(index.candidates(p)) for p in videos) < len(videos) ** 2 / 100
+    twin = videos[7].clips[3].frames[5] ^ 0b11  # (2 bits off: another moment of another clip)
+    copy = Print("c", True, "x", clips=(*clips(2), Clip((twin,))))
+    assert "7" in index.candidates(copy)
 
 
 def test_a_name_too_unlike_to_be_compared_makes_no_copy():

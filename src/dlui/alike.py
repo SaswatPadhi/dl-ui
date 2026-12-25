@@ -1,8 +1,9 @@
 """How alike two files are, and so whether one is a copy of the other.
 
 A picture is compared with pictures alone, a video with videos: by what they look like (a
-picture's fingerprint, ``media.shrink.phash``, 64 bits; a video's, those of its frames at its
-clips' places), by their names, and by their bytes (exact copies, both downloaded).
+picture's fingerprint, ``media.shrink.phash``, 64 bits; a video's, the clips they share: those of
+their clips' frames, wherever they are, and of their pictures), by their names, and by their
+bytes (exact copies, both downloaded).
 
 Overall, two files are as alike as (3 x what they look like + their names) / 4, times how close
 their shapes are (the narrower's over the wider's) and, videos, their lengths (the shorter over
@@ -11,12 +12,14 @@ they're over its threshold, or, while what one of them looks like isn't known ye
 names are over theirs: that's still to be seen.
 
 Most pairs are never compared. One over the overall threshold either looks much like the other
-(PICTURE_APART bits apart at most, so a part of their fingerprints is the same: ``Index``), or
-has a name much like its (NAME_CUTOFF or more: among the names with its numbers).
+(PICTURE_APART bits apart at most; a video, a frame of it FRAME_APART bits from one of the
+other's: so a part of their fingerprints is the same, ``Index``), or has a name much like its
+(NAME_CUTOFF or more: among the names with its numbers).
 """
 
 from __future__ import annotations
 
+import functools
 import itertools
 import math
 import re
@@ -32,6 +35,11 @@ SAME_SHAPE = 0.97
 BITS = 64  # a fingerprint's
 PICTURE_APART = 6  # bits, at most, between two that look alike enough without their names
 _PARTS = 7  # of a fingerprint: PICTURE_APART bits apart, one of them is the same
+# Bits, at most, between two videos' frames of the same moment (near twins); a frame's fingerprint
+# in so many parts that, FRAME_APART bits apart, one of them is the same (a video has dozens of
+# frames: parts of fewer bits, a picture's, would find some of nearly every other video's)
+FRAME_APART = 2
+_FRAME_PARTS = FRAME_APART + 1
 
 
 # The 8 lowest frequencies of a 32-point DCT (type II), at each of its points (as shrink.py's)
@@ -115,14 +123,24 @@ def closeness(a: float | None, b: float | None) -> float:
 
 
 @dataclass(frozen=True)
+class Clip:
+    """A video's clip, as it's compared: its frames' fingerprints (a few a second of it), and
+    whether it's from the video's start (a short video's, or one of unknown length's: its only
+    one), not from one of Settings' places (fractions of it)."""
+
+    frames: tuple[int, ...]
+    at_start: bool = False
+
+
+@dataclass(frozen=True)
 class Print:
     """What a file is compared by, as far as it's known."""
 
     key: str  # which file it is
     video: bool  # (else a picture)
     name: str  # as compared (name_of's)
-    picture: int | None = None  # a picture's fingerprint
-    frames: tuple[int | None, ...] = ()  # a video's: its frames', at its clips' places
+    picture: int | None = None  # a picture's fingerprint (a video's: a site's cover, maybe)
+    clips: tuple[Clip, ...] = ()  # a video's, as they were cut
     checksum: str | None = None  # its bytes' (SHA-256): downloaded
     width: int | None = None
     height: int | None = None
@@ -132,10 +150,14 @@ class Print:
     own: bool = True
 
     def seen(self) -> bool:
-        """Whether what it looks like is known."""
-        return (
-            self.picture is not None if not self.video else any(f is not None for f in self.frames)
-        )
+        """Whether what it looks like is known (a video's, as far as it is)."""
+        return self.picture is not None or bool(self.clips)
+
+    @functools.cached_property
+    def footage(self) -> frozenset[int]:
+        """A video's frames' fingerprints, of all its clips, and its picture's."""
+        frames = {f for clip in self.clips for f in clip.frames}
+        return frozenset(frames if self.picture is None else frames | {self.picture})
 
 
 @dataclass(frozen=True)
@@ -166,17 +188,37 @@ def compare(a: Print, b: Print) -> Likeness | None:
         if a.picture is not None and b.picture is not None and _comparable(a, b):
             visual = looks(a.picture, b.picture)
     else:
-        both = [
-            looks(x, y)
-            for x, y in zip(a.frames, b.frames, strict=False)
-            if x is not None and y is not None
-        ]
-        visual = sum(both) / len(both) if both else None
+        visual = _shared(a, b)
     if visual is None:
         return Likeness(None, names, None)
     shape = closeness(*(_shape(p) if p.own else None for p in (a, b)))  # (a thumbnail's isn't its)
     length = closeness(a.duration, b.duration) if a.video else 1.0
     return Likeness(visual, names, (3 * visual + names) / 4 * shape * length)
+
+
+def _shared(a: Print, b: Print) -> float | None:
+    """How much of two videos is the same footage, as far as their clips show: of each clip of
+    either, how alike its frame closest to one of the other's is (any frame of any of its clips,
+    or its picture: at any moment), if they're near twins (FRAME_APART bits apart, at most); over
+    the clips of both. A clip without a twin counts against them only if the other has clips of
+    the same parts of a video (both from the start, or both from Settings' places): else they
+    were cut from other moments. A picture (a site's cover, maybe) counts only for them, as a
+    clip of one frame with a twin. None if nothing counts."""
+    got, counted = 0.0, 0
+    for mine, theirs in ((a, b), (b, a)):
+        if not (frames := theirs.footage):
+            continue
+        kinds = {clip.at_start for clip in theirs.clips}
+        clips = [(clip.frames, clip.at_start in kinds) for clip in mine.clips if clip.frames]
+        if mine.picture is not None:
+            clips.append(((mine.picture,), False))
+        for some, against in clips:
+            apart = min((x ^ y).bit_count() for x in some for y in frames)
+            if apart <= FRAME_APART:
+                got, counted = got + 1 - apart / (BITS / 2), counted + 1
+            elif against:
+                counted += 1
+    return got / counted if counted else None
 
 
 def _shape(p: Print) -> float | None:
@@ -201,14 +243,13 @@ def _unlike(a: Print, b: Print, score: float | None) -> bool:
         return True
     if not a.video and a.picture is not None and b.picture is not None and _comparable(a, b):
         return (a.picture ^ b.picture).bit_count() > MOST_APART
-    frames = zip(a.frames, b.frames, strict=False)
-    both = a.video and any(x is not None and y is not None for x, y in frames)
+    both = a.video and a.footage and b.footage
     return not both and score is not None and score < 100 * THRESHOLDS["named"]
 
 
-def _parts(fingerprint: int) -> list[tuple[int, int]]:
-    """A fingerprint in _PARTS parts, each with where it is."""
-    edges = [round(n * BITS / _PARTS) for n in range(_PARTS + 1)]
+def _parts(fingerprint: int, parts: int) -> list[tuple[int, int]]:
+    """A fingerprint in so many ``parts``, each with where it is."""
+    edges = [round(n * BITS / parts) for n in range(parts + 1)]
     return [
         (n, fingerprint >> lo & (1 << hi - lo) - 1)
         for n, (lo, hi) in enumerate(itertools.pairwise(edges))
@@ -221,22 +262,20 @@ class Index:
 
     def __init__(self) -> None:
         self.prints: dict[str, Print] = {}
-        self._looks: dict[
-            tuple[bool, int, int, int], set[str]
-        ] = {}  # (video, place, part, its bits)
+        self._looks: dict[tuple[bool, int, int], set[str]] = {}  # (video, part, its bits)
         self._names: dict[tuple[bool, tuple[int, ...]], dict[str, str]] = {}  # by their numbers
         self._bytes: dict[str, set[str]] = {}  # by checksum
 
     def _keys(
         self, p: Print
-    ) -> tuple[list[tuple[bool, int, int, int]], tuple[bool, tuple[int, ...]] | None]:
-        prints = [p.picture] if not p.video else list(p.frames)
-        looks = [
-            (p.video, place, *part)
-            for place, f in enumerate(prints)
-            if f is not None
-            for part in _parts(f)
-        ]
+    ) -> tuple[set[tuple[bool, int, int]], tuple[bool, tuple[int, ...]] | None]:
+        """What finds a file: the parts of its fingerprints (a picture's; a video's frames' and
+        picture's, of fewer bits apart: ``FRAME_APART``), and its name's numbers."""
+        if p.video:
+            looks = {(True, *part) for f in p.footage for part in _parts(f, _FRAME_PARTS)}
+        else:
+            prints = () if p.picture is None else _parts(p.picture, _PARTS)
+            looks = {(False, *part) for part in prints}
         return looks, ((p.video, numbers(p.name)) if p.name else None)
 
     def add(self, p: Print) -> None:
