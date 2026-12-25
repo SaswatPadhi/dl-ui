@@ -52,6 +52,7 @@ _HOPS = 10  # redirects, at most
 _BUSY = frozenset({408, 425, 429, 500, 502, 503, 504})  # answers that may be others in a while
 _PAGES = frozenset({"text/html", "application/xhtml+xml", "application/json"})
 _SAID = 1 << 16  # bytes of a page that comes instead of the file, to say what it says
+_READING = 15  # seconds that such a page is read for, at most
 _SHORT = 4096  # a plain text no longer than that is a word of the host's, not a file
 _PORTS = {"http": ":80", "https": ":443"}  # that go without saying
 _URGENT = 42  # how much a page counts to Firefox over HTTP/2 (curl_cffi's has a frame's: 22)
@@ -195,6 +196,8 @@ class Download:
         self.curl: Curl | None = None  # as it asks
         self.answer: Answer | None = None
         self.page = b""  # what came instead of the file
+        self.heard = 0.0  # when the answer began
+        self.enough = False  # its head has said all there is to it
         self.trouble: Exception | None = None  # as a callback found it
         self.told = threading.Event()  # (no more to tell of how far it is)
 
@@ -249,7 +252,7 @@ class Download:
     # --- a request --------------------------------------------------------------------------------
 
     def _ask(self, url: str, headers: list[list[str]]) -> Answer:
-        self.answer, self.page, self.trouble = None, b"", None
+        self.answer, self.page, self.trouble, self.enough = None, b"", None, False
         lines = [(name, value) for name, value in headers if name.lower() != "range"]
         if self.had:  # (before Firefox's own last one)
             lines.insert(-1, ("Range", f"bytes={self.had}-"))
@@ -258,7 +261,7 @@ class Download:
             self._set(curl, url, lines)
             curl.perform()
         except CurlError as exc:
-            if self.trouble is None and not self.page:
+            if self.trouble is None and not self.page and not self.enough:
                 raise Failed(_in_short(str(exc))) from None
         finally:
             self.curl = None
@@ -335,21 +338,24 @@ class Download:
         """A line of the answer's head."""
         text = line.strip()
         if text.startswith(b"HTTP/") and (found := re.match(rb"HTTP/\S+\s+(\d{3})", text)):
-            self.answer = Answer(int(found[1]))
+            self.answer, self.heard = Answer(int(found[1])), time.monotonic()
         elif text and self.answer:
             self.answer.add(text)
         return len(line)
 
     def _body(self, data: bytes) -> int:
-        """Some of what comes: the file, or else a page, or nothing that matters."""
+        """Some of what comes: the file, or else a page, or nothing that matters (which isn't waited
+        for: a host needn't ever come to its end)."""
         try:
             assert self.answer
             if self.out is None:
-                if self.answer.onward or self.answer.status == 416:
-                    return len(data)
+                if self.answer.onward or (self.answer.status == 416 and self.had):
+                    self.enough = True
+                    return _STOP
                 if not self._file_comes(self.answer):
                     self.page += data[:_SAID]
-                    return len(data) if len(self.page) < _SAID else _STOP
+                    late = time.monotonic() - self.heard > _READING
+                    return _STOP if late or len(self.page) >= _SAID else len(data)
                 self._begin(self.answer)
             view = memoryview(data)
             while view:

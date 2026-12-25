@@ -6,6 +6,7 @@ gets by its way out (``filehosts/relay_run.py``), and a file asked for as its Fi
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import http.server
 import json
 import socket
@@ -14,13 +15,14 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from dlui.downloaders import default_registry
+from dlui.downloaders import default_registry, filehost_run
 from dlui.downloaders.filehost_run import Dead, numbered, safe_name, sent_on
 from dlui.downloaders.matchers import same_key
 from dlui.filehosts import browser
@@ -390,6 +392,19 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def drip(self, status: int, body: bytes, **headers: str) -> None:
+        """An answer without an end, a byte of it now and then."""
+        self.send_response(status)
+        for name, value in {**headers, "Connection": "close"}.items():
+            self.send_header(name.replace("_", "-"), value)
+        self.end_headers()
+        self.close_connection = True
+        with contextlib.suppress(OSError):  # (till nobody listens any more)
+            self.wfile.write(body)
+            while True:
+                time.sleep(0.1)
+                self.wfile.write(b".")
+
     def do_POST(self) -> None:
         self.do_GET()
 
@@ -410,6 +425,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if what == "/spaced":  # (as hosts send them, and Firefox takes them)
             there = "/file/A caf\u00e9 (1).rar?a=b c&d=%20"
             return self.say(302, b"there", Location=there.encode().decode("latin-1"))
+        if what == "/on-and-on":  # (its head says it all, and then it never stops)
+            return self.drip(302, b"x", Location="/file")
+        if what == "/over":
+            return self.drip(416, b"x", Content_Range=f"bytes */{len(FILE)}")
+        if what == "/slow-page":
+            return self.drip(200, b"<title>Come back later</title>", **page)
         if what == "/page":
             return self.say(200, b"<html><title>Limit &amp; wait</title>" + b"x" * 90_000, **page)
         if what == "/word":
@@ -656,6 +677,21 @@ def test_what_comes_instead_of_a_file(fetch, tmp_path, path, code, why):
     ended, said = fetch(path)
     assert ended == code and why in said[-1]["dead" if code == 3 else "failed"], said
     assert there(tmp_path) == {}
+
+
+def test_a_host_that_never_stops_talking(fetch, host, proxy, tmp_path, monkeypatch, capsys):
+    """What it says besides isn't waited for: its line at that host would be, too."""
+    began = time.monotonic()
+    code, said = fetch("/on-and-on")
+    assert code == 0 and said[-1] == {"done": str(tmp_path / "a.test" / "told.rar")}
+    (tmp_path / "a.test" / "more.rar.0123456789.part").write_bytes(FILE)
+    assert fetch("/over")[0] == 0 and there(tmp_path)["more.rar"] == len(FILE)
+    assert time.monotonic() - began < 20
+    monkeypatch.setattr(filehost_run, "_READING", 0.5)
+    spec = json.loads((tmp_path / "spec.json").read_text())
+    url = f"http://a.test:{host[0]}/slow-page"
+    assert filehost_run.Download({**spec, "url": url}).run() == 3
+    assert "Come back later" in capsys.readouterr().out and time.monotonic() - began < 30
 
 
 def test_a_proxy_that_isnt_there(fetch, host, tmp_path):
