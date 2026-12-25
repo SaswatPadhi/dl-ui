@@ -25,33 +25,27 @@ A self-hosted web app that queues links for [yt-dlp], [gallery-dl], [megatools] 
 <summary><b>Screenshots</b></summary>
 
 <p align="center">
-  <picture>
+  <a href="docs/screenshots/mobile.png"><picture>
     <source media="(max-width: 767px)" srcset="docs/screenshots/mobile.png" width="45.63%">
-    <img src="docs/screenshots/mobile.png" alt="The queue on a phone, in dark mode" width="24.29%" hspace="0.75%">
-  </picture>
-  <picture>
+    <img src="docs/screenshots/mobile.png" alt="The queue on a phone, in dark mode" width="24.29%" hspace="0.75%"></picture></a>
+  <a href="docs/screenshots/files.png"><picture>
     <source media="(max-width: 767px)" srcset="docs/screenshots/files.png" width="49.37%">
-    <img src="docs/screenshots/files.png" alt="Choosing the videos of a channel, as a list, on a phone" width="26.28%" hspace="0.75%">
-  </picture>
-  <picture>
+    <img src="docs/screenshots/files.png" alt="Choosing the videos of a channel, as a list, on a phone" width="26.28%" hspace="0.75%"></picture></a>
+  <a href="docs/screenshots/files-grid.png"><picture>
     <source media="(max-width: 767px)" srcset="docs/screenshots/files-grid.png" width="95.00%">
-    <img src="docs/screenshots/files-grid.png" alt="Choosing the pictures and videos of a gallery, as a grid" width="41.93%" hspace="0.75%">
-  </picture>
+    <img src="docs/screenshots/files-grid.png" alt="Choosing the pictures and videos of a gallery, as a grid" width="41.93%" hspace="0.75%"></picture></a>
 </p>
 
 <p align="center">
-  <picture>
+  <a href="docs/screenshots/explorer.png"><picture>
     <source media="(max-width: 767px)" srcset="docs/screenshots/explorer.png" width="47.50%">
-    <img src="docs/screenshots/explorer.png" alt="The downloads folder on a phone: a gallery's pictures and a video, as tiles, the way there its title" width="28.98%" hspace="0.75%">
-  </picture>
-  <picture>
+    <img src="docs/screenshots/explorer.png" alt="The downloads folder on a phone: a gallery's pictures and a video, as tiles, the way there its title" width="28.98%" hspace="0.75%"></picture></a>
+  <a href="docs/screenshots/viewer.png"><picture>
     <source media="(max-width: 767px)" srcset="docs/screenshots/viewer.png" width="47.50%">
-    <img src="docs/screenshots/viewer.png" alt="One of its pictures, in the viewer" width="28.98%" hspace="0.75%">
-  </picture>
-  <picture>
+    <img src="docs/screenshots/viewer.png" alt="One of its pictures, in the viewer" width="28.98%" hspace="0.75%"></picture></a>
+  <a href="docs/screenshots/settings.png"><picture>
     <source media="(max-width: 767px)" srcset="docs/screenshots/settings.png" width="95.00%">
-    <img src="docs/screenshots/settings.png" alt="Settings: the speed limit and downloads at once, how previews are fetched, the tools with their versions and default options, proxy profiles with a successful test, this device's sign-in, and API tokens" width="34.53%" hspace="0.75%">
-  </picture>
+    <img src="docs/screenshots/settings.png" alt="Settings: the speed limit and downloads at once, how previews are fetched, the tools with their versions and default options, proxy profiles with a successful test, this device's sign-in, and API tokens" width="34.53%" hspace="0.75%"></picture></a>
 </p>
 
 </details>

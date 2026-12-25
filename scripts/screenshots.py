@@ -353,7 +353,7 @@ def balance(readme: Path) -> None:
     """Make the screenshots side by side in the README (a paragraph of them) as tall as each other,
     and as wide as the page together: all of them in a row, or on a phone two at a time (their
     ``<source>``'s width). What's left of 100% is between them (``hspace``, and a space)."""
-    row = re.compile(r'<p align="center">\s*(?:<picture>.*?</picture>\s*)+</p>', re.S)
+    row = re.compile(r'<p align="center">\s*(?:<a [^>]+><picture>.*?</picture></a>\s*)+</p>', re.S)
     shot = re.compile(r'<img src="docs/screenshots/([\w-]+\.png)"')
 
     def share(aspects: list[float], total: float) -> list[float]:
