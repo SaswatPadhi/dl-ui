@@ -10,6 +10,7 @@ import itertools
 import json
 import logging
 import os
+import random
 import re
 import shutil
 import sqlite3
@@ -31,7 +32,7 @@ from PIL import Image
 
 from dlui.app import create_app, host_allowed
 from dlui.db import MIGRATIONS
-from dlui.disk import browse, peeks
+from dlui.disk import browse, peeks, sums
 from dlui.downloaders import Item, Media, default_registry
 from dlui.downloaders.options import OptionSpec
 from dlui.downloaders.registry import EXCEPTIONS
@@ -3975,8 +3976,9 @@ def test_the_download_folders_videos_are_compared_by_the_clips_they_share(
     folder.mkdir(parents=True)
     sources = {"trip.mp4": "testsrc", "IMG_9.mp4": "testsrc", "spin.mp4": "testsrc2"}
     sources |= {"whirl.mp4": "testsrc2", "bars.mp4": "smptebars", "tv.mp4": "smptebars"}
-    for name, source in sources.items():
-        (folder / name).write_bytes(video(20, source=source))
+    for name, source in sources.items():  # (the same videos, not the same bytes: by their looks)
+        last = name in ("IMG_9.mp4", "whirl.mp4", "tv.mp4")
+        (folder / name).write_bytes(video(20, index_last=last, source=source))
     (folder / "Spin (1).mp4").write_bytes(video(5, source="testsrc2"))
     named = dict.fromkeys(sources) | {"spin.mp4": [2, 2], "Spin (1).mp4": [2, 2]}
     pictured = {"bars.mp4": [2, 2], "tv.mp4": [2, 2]}
@@ -4014,7 +4016,8 @@ def test_a_downloaded_videos_clips_count_whichever_window_cut_them(
     monkeypatch.setattr(sys.modules[__name__], "_LISTED", {"a": [("trip.mp4", 1)]})
     for folder, name in (("x", "IMG_9.mp4"), ("b", "trip.mp4")):
         (settings.download_dir / folder).mkdir(parents=True)
-        (settings.download_dir / folder / name).write_bytes(video(20))
+        last = name == "IMG_9.mp4"  # (the same video, not the same bytes: by its looks)
+        (settings.download_dir / folder / name).write_bytes(video(20, index_last=last))
     with TestClient(create_app(settings, registry)) as client:
         jobs = _pictured(client, file_server, monkeypatch, fetched=False)
         services = client.app.state.services
@@ -4082,6 +4085,198 @@ def test_clips_cut_without_hashes_get_them_from_themselves(
         wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 1]])  # (by their clips, again)
 
 
+def _flipped(data: bytes, *at: int) -> bytes:
+    """``data`` with a bit of each of these bytes changed."""
+    changed = bytearray(data)
+    for n in at:
+        changed[n] ^= 1
+    return bytes(changed)
+
+
+def _holding(monkeypatch) -> tuple[list[str], list[threading.Event]]:
+    """Each whole checksum held till the last of the events given is set; the files they're of,
+    as they're held."""
+    gates, held, whole = [threading.Event()], [], sums.whole
+
+    async def holding(root, rel):
+        held.append(rel)
+        await asyncio.to_thread(gates[-1].wait, 30)
+        return await whole(root, rel)
+
+    monkeypatch.setattr(sums, "whole", holding)
+    return held, gates
+
+
+def _sums_kept(settings) -> list[int]:
+    """How many checksums are kept of each file (partial, and whole), in order."""
+    kept = settings.previews_dir / peeks.FILES
+    return sorted(len(p.read_text().split()) for p in kept.glob("*.sum"))
+
+
+def test_the_download_folders_files_of_the_same_bytes_are_exact_copies(
+    settings, registry, monkeypatch
+):
+    """Files of the download folder that are the same bytes are exact copies, whatever their names:
+    of those of the same size as another, a partial checksum is made (of their start, middle and
+    end), and of those whose partial ones are the same too, the whole one: in the background,
+    once what windows show is made, shown among the running tasks, and kept (not made again as
+    dl-ui starts again). One of another size isn't read at all, nor an empty one."""
+    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(copies, "AGAIN_AFTER", 0.02)
+    waiting, idle = [], threading.Event()
+
+    async def unviewed(self):  # (what windows show, made: once it's set)
+        waiting.append(asyncio.current_task())
+        await asyncio.to_thread(idle.wait, 30)
+
+    monkeypatch.setattr(pictures.Pictures, "unviewed", unviewed)
+    data = random.Random(5).randbytes(1 << 20)
+    alike = {"trip.mp4": data, "IMG_9.mp4": data, "x.mp4": _flipped(data, 100_000)}  # (unread)
+    unlike = {f"{n}.mp4": _flipped(data, at) for n, at in enumerate([10, 1 << 19, (1 << 20) - 9])}
+    others = {"y.mp4": data[:-1], "a.mp4": b"", "b.mp4": b""}
+    (folder := settings.download_dir / "x").mkdir(parents=True)
+    for name, content in (alike | unlike | others).items():
+        (folder / name).write_bytes(content)
+    held, gates = _holding(monkeypatch)
+    counted = dict.fromkeys([*alike, *unlike, *others]) | {"trip.mp4": [2, 2], "IMG_9.mp4": [2, 2]}
+    with TestClient(create_app(settings, registry)) as client, contextlib.ExitStack() as later:
+        later.callback(gates[-1].set)
+        later.callback(idle.set)
+        copies_ = client.app.state.services.manager.copies
+        wait_until(lambda: copies_._summing in waiting)
+        assert _sums_kept(settings) == []  # (none made meanwhile)
+        idle.set()
+        wait_until(lambda: held)  # (the first whole one, of three)
+        [folder_shown] = [
+            group
+            for profile in client.get("/api/tasks").json()
+            for job in profile["jobs"]
+            if job["id"] == "downloads"
+            for group in job["groups"]
+        ]
+        name = held[0].rpartition("/")[2]
+        assert ([t["what"] for t in folder_shown["tasks"]], folder_shown["waiting"]) == (
+            [f"{name} · checksum"],
+            2,
+        )
+        gates[-1].set()
+        wait_until(lambda: _counted(client, "x") == counted)
+        [copy] = client.get("/api/dupes", params={"path": "x/trip.mp4"}).json()["copies"]
+        assert (copy["path"], copy["exact"], copy["overall"]) == ("x/IMG_9.mp4", True, 1)
+        wait_until(lambda: _sums_kept(settings) == [1, 1, 1, 2, 2, 2])  # (none of y, a, b)
+    assert sorted(held) == ["x/IMG_9.mp4", "x/trip.mp4", "x/x.mp4"]
+    with TestClient(create_app(settings, registry)) as client:
+        copies_ = client.app.state.services.manager.copies
+        wait_until(lambda: _counted(client, "x") == counted)
+        assert (client.portal.call(copies_._sum_todo), len(held)) == ([], 3)
+
+
+def test_a_jobs_downloaded_file_is_an_exact_copy_of_one_of_the_same_bytes(
+    settings, registry, file_server, monkeypatch
+):
+    """A job's downloaded file and a file of the download folder of the same bytes, by unlike
+    names, are exact copies: of the job's file, as its job has it too."""
+    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(sys.modules[__name__], "_LISTED", {"a": [("trip.mp4", 1)]})
+    data = random.Random(7).randbytes(1 << 16)
+    for folder, name in (("x", "IMG_9.mp4"), ("b", "trip.mp4")):
+        (settings.download_dir / folder).mkdir(parents=True)
+        (settings.download_dir / folder / name).write_bytes(data)
+    with TestClient(create_app(settings, registry)) as client:
+        jobs = _pictured(client, file_server, monkeypatch, fetched=False)
+        services = client.app.state.services
+        client.portal.call(services.store.mark_done, jobs["a"], {"k0"})
+        client.portal.call(services.store.found_at, jobs["a"], {0: "b/trip.mp4"})
+        wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 2]])
+        asked = client.get("/api/dupes", params={"job": jobs["a"], "idx": 0}).json()
+        assert [(c["path"], c["exact"]) for c in asked["copies"]] == [("x/IMG_9.mp4", True)]
+
+
+def test_checksums_stopped_from_the_running_tasks_stay_stopped(settings, registry, monkeypatch):
+    """Checksums stopped from the running tasks aren't made again (till dl-ui starts again, or
+    their files change): one, and then the whole ones of those its partial one was the same as,
+    if none other's is; or all of the download folder's, those waiting their turn too."""
+    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    data = random.Random(8).randbytes(1 << 16)
+    (folder := settings.download_dir / "x").mkdir(parents=True)
+    for name in ("p.mp4", "q.mp4"):
+        (folder / name).write_bytes(data)
+    held, gates = _holding(monkeypatch)
+    partly, partial, open_ = [], sums.partial, threading.Event()
+    open_.set()
+
+    def holding(root, rel, size):  # (in a thread)
+        partly.append(rel)
+        open_.wait(30)
+        return partial(root, rel, size)
+
+    monkeypatch.setattr(sums, "partial", holding)
+
+    def stop(**what) -> None:
+        assert client.post("/api/tasks/stop", json={"job": "downloads", **what}).status_code == 200
+
+    def first_task() -> str:
+        return next(
+            task["id"]
+            for profile in client.get("/api/tasks").json()
+            for job in profile["jobs"]
+            if job["id"] == "downloads"
+            for group in job["groups"]
+            for task in group["tasks"]
+        )
+
+    with TestClient(create_app(settings, registry)) as client, contextlib.ExitStack() as later:
+        later.callback(open_.set)
+        later.callback(lambda: gates[-1].set())
+        copies_ = client.app.state.services.manager.copies
+        wait_until(lambda: held)
+        stop(task=first_task())
+        gates[-1].set()
+        wait_until(lambda: copies_._summing is None)
+        assert (len(held), _sums_kept(settings)) == (1, [1, 1])  # (nor the other's whole one)
+        open_.clear()
+        names = ["r.mp4", "s.mp4", "t.mp4"]
+        for name in names:
+            (folder / name).write_bytes(data + b"!")
+        client.portal.call(copies_.walk_soon)
+        wait_until(lambda: len(partly) == 3)  # (p's, q's, and the first of these)
+        stop(kind="hashing")  # (and the others', waiting)
+        open_.set()
+        wait_until(lambda: copies_._summing is None)
+        assert (len(partly), len(held), _sums_kept(settings)) == (3, 1, [1, 1])
+        assert _counted(client, "x") == dict.fromkeys(["p.mp4", "q.mp4", *names])
+        (changed := settings.download_dir / held[0]).write_bytes(_flipped(data, 0))  # (stopped)
+        os.utime(changed, (when := changed.stat().st_mtime + 5, when))
+        client.portal.call(copies_.walk_soon)
+        wait_until(lambda: _sums_kept(settings) == [1, 1, 1])  # (as it is now, too)
+
+
+def test_a_file_changed_as_its_checksum_is_made_is_had_again(settings, registry, monkeypatch):
+    """A file of the download folder that changes as its whole checksum is made (seen to, as the
+    folder's walked meanwhile): what's made of it isn't kept, and its checksums are had again,
+    as it is now."""
+    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(copies, "AGAIN_AFTER", 0.02)
+    data = random.Random(6).randbytes(1 << 18)
+    (folder := settings.download_dir / "x").mkdir(parents=True)
+    for name in ("p.mp4", "q.mp4"):
+        (folder / name).write_bytes(data)
+    held, gates = _holding(monkeypatch)
+    with TestClient(create_app(settings, registry)) as client, contextlib.ExitStack() as later:
+        later.callback(gates[-1].set)
+        copies_ = client.app.state.services.manager.copies
+        wait_until(lambda: held)
+        changed = settings.download_dir / held[0]
+        changed.write_bytes(_flipped(data, 0))  # (its partial checksum is another now)
+        os.utime(changed, (when := changed.stat().st_mtime + 5, when))
+        client.portal.call(copies_.walk_soon)
+        wait_until(lambda: copies_._disk[held[0]][1] == browse.stamp(changed.stat()))
+        gates[-1].set()
+        wait_until(lambda: _sums_kept(settings) == [1, 1, 1])  # (as they were, and as they are)
+        assert _counted(client, "x") == {"p.mp4": None, "q.mp4": None}
+    assert len(held) == 1
+
+
 def test_a_job_removed_as_its_files_are_gathered_is_no_longer_compared(
     client, file_server, monkeypatch
 ):
@@ -4130,7 +4325,7 @@ def test_the_download_folders_files_are_compared_too(settings, registry, monkeyp
     scene(1).save(folder / "IMG_0001.png")  # (the same picture, another name)
     scene(2).save(folder / "lake.jpg")
     for name in ("clip.mp4", "Clip (1).mp4", "sunset.txt"):
-        (folder / name).write_bytes(b"x")
+        (folder / name).write_bytes(name.encode())  # (not the same bytes: by their names)
     (settings.download_dir / ".kept").mkdir()
     scene(1).save(settings.download_dir / ".kept" / "sunset.jpg")
     sunsets, clips = {"sunset.jpg": [2, 2], "IMG_0001.png": [2, 2]}, [2, 2]

@@ -362,7 +362,8 @@ def test_downloads_copies_as_the_server_finds_them(browser, monkeypatch):
     monkeypatch.setattr(copies, "FIRST_WALK", 0)
     kept = {}
     for path, seed in (("misc/sunset.jpg", 1), ("misc/IMG_0001.png", 1), ("misc/lake.jpg", 2)):
-        scene(seed).save(buf := io.BytesIO(), "PNG")
+        level = 1 if path.endswith("IMG_0001.png") else 6  # (the same picture, not the same bytes)
+        scene(seed).save(buf := io.BytesIO(), "PNG", compress_level=level)
         kept[path] = buf.getvalue()
     with serve(kept=kept) as site:
         page = open_page(browser, site.url, DESKTOP)
