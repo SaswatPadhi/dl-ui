@@ -42,6 +42,9 @@ def looks(a: int, b: int) -> float:
 NAME_CUTOFF = (
     math.floor(100 * (4 * THRESHOLDS["overall"] - 3 * looks(0, (1 << PICTURE_APART + 1) - 1))) / 100
 )
+# Bits apart, at most, of two pictures that may be copies: further, they wouldn't reach the
+# overall threshold, whatever their names
+MOST_APART = math.floor(BITS / 2 * (1 - (4 * THRESHOLDS["overall"] - 1) / 3))
 
 _EXTENSION = re.compile(r"\.[^\W_]{1,5}$")
 _BRACKETED = re.compile(r"\[[^\]]*\]|\{[^}]*\}")  # ids: [dQw4w9WgXcQ]
@@ -144,6 +147,21 @@ def compare(a: Print, b: Print) -> Likeness | None:
     return Likeness(visual, names, (3 * visual + names) / 4 * shape * length)
 
 
+def _unlike(a: Print, b: Print, score: float | None) -> bool:
+    """Whether two files can't be copies, as it's quickly told (``compare`` tells the rest):
+    pictures further apart than MOST_APART; or, what one of them looks like not known, names
+    under the threshold (``score``: fuzz.ratio's, where their names found them)."""
+    if a.checksum and a.checksum == b.checksum:
+        return False
+    if a.video != b.video:
+        return True
+    if not a.video and a.picture is not None and b.picture is not None:
+        return (a.picture ^ b.picture).bit_count() > MOST_APART
+    frames = zip(a.frames, b.frames, strict=False)
+    both = a.video and any(x is not None and y is not None for x, y in frames)
+    return not both and score is not None and score < 100 * THRESHOLDS["named"]
+
+
 def _parts(fingerprint: int) -> list[tuple[int, int]]:
     """A fingerprint in _PARTS parts, each with where it is."""
     edges = [round(n * BITS / _PARTS) for n in range(_PARTS + 1)]
@@ -212,19 +230,31 @@ class Index:
 
     def candidates(self, p: Print) -> set[str]:
         """The files that could be copies of ``p``: all others are too unlike to be."""
+        return set(self._candidates(p))
+
+    def _candidates(self, p: Print) -> dict[str, float | None]:
+        """``candidates``, each with how alike its name is to ``p``'s where that's what found it
+        (fuzz.ratio's: ``named`` times 100), else None. While what ``p`` looks like isn't known,
+        it's a copy by its name alone, if at all: names less alike aren't looked at."""
         looks, names = self._keys(p)
-        found = set().union(*(self._looks.get(key, ()) for key in looks))
+        found = dict.fromkeys(set().union(*(self._looks.get(key, ()) for key in looks)))
         if names and (group := self._names.get(names)):
+            cutoff = NAME_CUTOFF if p.seen() else THRESHOLDS["named"]
             alike = process.extract(
-                p.name, group, scorer=fuzz.ratio, score_cutoff=100 * NAME_CUTOFF, limit=None
+                p.name, group, scorer=fuzz.ratio, score_cutoff=100 * cutoff, limit=None
             )
-            found.update(key for _, _, key in alike)
+            found |= {key: score for _, score, key in alike}
         if p.checksum:
-            found |= self._bytes.get(p.checksum, set())
-        found.discard(p.key)
+            for key in self._bytes.get(p.checksum, ()):
+                found.setdefault(key, None)
+        found.pop(p.key, None)
         return found
 
     def copies(self, p: Print) -> dict[str, Likeness]:
         """The files that are copies of ``p`` (or may well be), and how alike each is."""
-        alike = {key: compare(p, self.prints[key]) for key in self.candidates(p)}
-        return {key: likeness for key, likeness in alike.items() if likeness and likeness.copy()}
+        found = {}
+        for key, score in self._candidates(p).items():
+            other = self.prints[key]
+            if not _unlike(p, other, score) and (likeness := compare(p, other)) and likeness.copy():
+                found[key] = likeness
+        return found
