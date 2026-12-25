@@ -773,7 +773,7 @@ summary { cursor: pointer; }
 #proxy-add > summary { padding: .5rem; }
 #proxy-add > form { padding: 0 .5rem .5rem; }
 
-/* Live (the server log, running tasks): Bootstrap's growing spinner, small */
+/* Live (running tasks): Bootstrap's growing spinner, small */
 .live { display: inline-flex; align-items: center; gap: .4rem; font-size: .75rem; color: var(--bs-secondary-color); }
 .live .spinner-grow { --bs-spinner-width: .5rem; --bs-spinner-height: .5rem; }
 
@@ -803,15 +803,19 @@ summary { cursor: pointer; }
 .log-empty { display: grid; justify-items: center; gap: .5rem; padding: 4rem 1rem; color: var(--bs-secondary-color); font-family: var(--bs-body-font-family); font-size: .875rem; }
 .log-empty .bi { font-size: 2rem; }
 #server-log-levels .badge { margin-left: .35rem; font-size: .65rem; }
-.log-filter { width: 12rem; flex: 1 1 8rem; max-width: 16rem; }
-/* New lines, while scrolled down: a button at the right of the title bar that goes to them (hidden,
-   not gone, while there are none, and no taller than the bar's line, so that nothing moves). On the
-   narrowest phones, "5 new", closer to the rest, so that the bar stays one line. */
-.new-lines { --bs-btn-padding-y: .125rem; --bs-btn-padding-x: .625rem; --bs-btn-font-size: .75rem; --bs-btn-line-height: 1.25; }
-@media (max-width: 359.98px) {
-  .new-lines .lines { display: none; }
-  #server-log-modal .live, #server-log-modal .btn-close { margin-left: .5rem !important; }
+/* The filter and the levels in a row, as the file window's search and its buttons are: on a phone, with
+   smaller labels; on the narrowest, a row each, filled */
+.log-filter { flex: 1 1 4rem; min-width: 0; }
+@media (max-width: 575.98px) {
+  #server-log-levels .btn { padding-inline: .3rem; font-size: .75rem; line-height: 1.75; white-space: nowrap; }
+  #server-log-levels .badge { margin-left: .2rem; padding-inline: .4em; }
 }
+@media (max-width: 359.98px) { .log-filter { flex-basis: 100%; } #server-log-levels { flex-grow: 1; } }
+/* How many entries there are, after the title */
+#server-log-total { font-variant-numeric: tabular-nums; }
+/* New lines, while scrolled down: a button at the right of the title bar that goes to them, no taller
+   than the bar's line, so that nothing moves */
+.new-lines { --bs-btn-padding-y: .125rem; --bs-btn-padding-x: .625rem; --bs-btn-font-size: .75rem; --bs-btn-line-height: 1.25; }
 
 /* Running tasks: a proxy profile (a heading), its jobs (cards), their kinds of work, their tasks,
    each folding away (a chevron that turns), each with its stop button in a column at the right,

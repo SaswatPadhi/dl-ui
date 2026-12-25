@@ -3,10 +3,13 @@ log, as it's looked at again)."""
 
 from __future__ import annotations
 
+import itertools
 import logging
 import re
 
-from tests.web.conftest import DESKTOP, finished_job, open_page, serve, until
+import pytest
+
+from tests.web.conftest import DESKTOP, finished_job, open_page, serve, settled, until
 
 
 def test_a_logs_runs_all_hidden_say_so_after_its_files(browser):
@@ -56,5 +59,82 @@ def test_the_server_log_after_a_look_that_failed(page):
         page,
         """() => !document.querySelector('#server-log-lines .text-danger')
           && document.querySelector('#server-log-lines .ln')""",
+        timeout=8000,
+    )
+
+
+WHERE = """(selectors) => selectors.map((selector) => {
+  const box = document.querySelector(`#server-log-modal ${selector}`).getBoundingClientRect();
+  return { left: box.left, right: box.right, middle: (box.top + box.bottom) / 2 };
+})"""
+
+
+@pytest.mark.parametrize("width", [320, 360, 1280])
+def test_the_server_logs_controls_in_their_rows(browser, site, width):
+    """In the title bar, a line, how many entries there are and, scrolled down, how many are new,
+    whole on the narrowest phones too; the filter, then the levels, in a row (but on those), with
+    many warnings and errors counted on them; how many lines to show, first in the footer."""
+    log = logging.getLogger("dlui.test")
+    for _ in range(600):
+        log.warning("a warning to count")
+        log.error("an error to count")
+    page = open_page(browser, site.url, {"width": width, "height": 800})
+    page.click('[data-bs-target="#server-log-modal"]')
+    page.wait_for_selector("#server-log-modal.show #server-log-lines .ln")
+
+    def in_a_row(*selectors):
+        where = settled(page, WHERE, list(selectors))
+        assert where[0]["left"] >= 0 and where[-1]["right"] <= width, where
+        for one, other in itertools.pairwise(where):
+            assert one["right"] <= other["left"], where
+            assert abs(one["middle"] - other["middle"]) < 3, where
+        return where
+
+    if width >= 360:
+        found, _ = in_a_row("#server-log-filter", "#server-log-levels")
+        assert found["right"] - found["left"] >= 60  # (room to type in)
+    in_a_row("#server-log-limit", "#server-log-copy")
+    total = page.locator("#server-log-total")
+    whole = "(el) => el.scrollWidth <= el.clientWidth"
+    height = "() => document.querySelector('#server-log-modal .modal-header').offsetHeight"
+    in_a_row("#server-log-title", "#server-log-total", ".btn-close")
+    assert total.evaluate(whole)
+    high = page.evaluate(height)
+    page.evaluate(
+        "() => { document.querySelector('#server-log-modal .modal-body').scrollTop = 900; }"
+    )
+    log.warning("one more")
+    page.wait_for_selector("#server-log-new", timeout=8000)
+    in_a_row("#server-log-title", "#server-log-total", "#server-log-new", ".btn-close")
+    assert total.evaluate(whole)
+    assert page.evaluate(height) == high
+    page.context.close()
+    assert not page.errors
+
+
+def total(page) -> int:
+    """How many entries the server log says there are."""
+    return int(re.fullmatch(r"· (\d+) entries", page.inner_text("#server-log-total"))[1])
+
+
+def test_the_server_log_says_how_many_entries_there_are(page):
+    """In all, however few it shows of them, and whatever the filter finds; more as they come."""
+    log = logging.getLogger("dlui.test")
+    for i in range(150):
+        log.warning("entry %d", i)
+    page.click('[data-bs-target="#server-log-modal"]')
+    page.select_option("#server-log-limit", "100")
+    lines = "(n) => document.querySelectorAll('#server-log-lines .ln').length === n"
+    until(page, lines, 100)
+    before = total(page)
+    assert before >= 150  # (dl-ui's own among them)
+    page.fill("#server-log-filter", "entry 149")
+    until(page, lines, 1)
+    assert total(page) >= before
+    log.warning("one more")
+    until(
+        page,
+        "(n) => parseInt(document.querySelector('#server-log-total').textContent.slice(2)) > n",
+        before,
         timeout=8000,
     )

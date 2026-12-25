@@ -1,7 +1,8 @@
 // The server log: dl-ui's own log (but uvicorn's line for each request), live while open, newest
 // first. The last lines at a level or above (with how many warnings and errors there are), as many
-// as chosen, with a filter that marks what it found. New lines come in at the top every 2 s; scrolled
-// down, what's being read stays put, and a button in the title bar counts them and goes there.
+// as chosen, with a filter that marks what it found; after the title, how many were ever logged (since
+// dl-ui started). New lines come in at the top every 2 s; scrolled down, what's being read stays put,
+// and a button in the title bar counts them and goes there.
 
 import { jobTitle, state } from "./state.js";
 import { $, api, compact, copyText, debounce, esc, storage, toast, when } from "./util.js";
@@ -17,7 +18,7 @@ const EVERY = 2000; // ms between looks for new lines
 let level = storage.get("dlui.logLevel", "INFO");
 let limit = storage.get("dlui.logLines", 500);
 let text = ""; // the filter
-let last = 0; // the number of the last line logged, as of the last look
+let last = 0; // the number of the last line logged, as of the last look: how many there are in all
 let shown = []; // the lines shown
 let unseen = 0; // lines that came while scrolled down
 let timer = null;
@@ -59,10 +60,8 @@ const atTop = () => scroller.scrollTop < 40;
 
 /** The button that goes to the top of the log, with how many lines came meanwhile. */
 function showMore() {
-  more.classList.toggle("invisible", !unseen);
-  const [count, lines] = more.querySelectorAll("span");
-  count.textContent = `${unseen.toLocaleString()} new`;
-  lines.textContent = unseen === 1 ? " line" : " lines";
+  more.classList.toggle("d-none", !unseen);
+  more.querySelector("span").textContent = `${unseen.toLocaleString()} new`;
 }
 
 /** The levels' buttons: as many warnings and errors as are kept; those dl-ui doesn't log, off. */
@@ -98,7 +97,7 @@ function trim() {
 
 function status() {
   const n = shown.length;
-  $("#server-log-status").textContent = n ? `${n.toLocaleString()} line${n === 1 ? "" : "s"}` : "";
+  $("#server-log-total").textContent = `· ${last.toLocaleString()} ${last === 1 ? "entry" : "entries"}`;
   $("#server-log-copy").disabled = !n;
   if (n) return;
   const why = text ? `No lines with “${esc(text)}”`
