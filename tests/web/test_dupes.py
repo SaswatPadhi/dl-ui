@@ -366,6 +366,9 @@ def test_downloads_copies_as_the_server_finds_them(browser, monkeypatch):
         kept[path] = buf.getvalue()
     with serve(kept=kept) as site:
         page = open_page(browser, site.url, DESKTOP)
+        counted = """async () => (await (await fetch('api/files?path=misc')).json()).entries
+          .filter((e) => e.dupes).length === 2"""
+        until(page, counted, timeout=15000)  # (walked, and fingerprinted, at the lowest priority)
         page.evaluate("() => localStorage.setItem('dlui.explorer.path', JSON.stringify('misc'))")
         page.click("#open-downloads")
         until(page, f"() => ({ICONS})().length === 2")
