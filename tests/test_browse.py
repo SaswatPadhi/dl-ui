@@ -3,10 +3,12 @@ and clips of downloaded files by their paths, and moving many to the trash (and 
 
 import asyncio
 import contextlib
+import threading
 import time
 
 import pytest
 
+from dlui import safefs
 from dlui.api.common import Opened
 from dlui.disk import browse, peeks
 from dlui.media import previews
@@ -247,6 +249,37 @@ def test_a_preview_that_took_too_long_is_made_next_time(client, settings, monkey
     again = {e["name"]: e for e in listing(client, "site")["entries"]}["clip.mp4"]
     assert again["clips"] == [0] and 19 < again["duration"] < 21
     assert list(kept.glob("*.len"))  # (kept there once known: none was, above)
+
+
+def test_no_listing_waits_for_the_lengths_kept_to_be_read(client, settings, monkeypatch):
+    """What was found of files before dl-ui last started is kept: the first listing tells by its
+    names which clips are cut and what has no picture. How long videos are is a small file each,
+    thousands of them: read after that, however slow the disk is."""
+    site = settings.download_dir / "site"
+    site.mkdir()
+    keys = {}
+    for name in ("clip.mp4", "broken.jpg"):
+        (site / name).write_bytes(b"x")
+        keys[name] = peeks.key_of(f"site/{name}", 1, browse.stamp((site / name).stat()))
+    kept = settings.download_dir / ".dl-ui" / peeks.FILES
+    kept.mkdir(parents=True)
+    (kept / f"{keys['clip.mp4']}.len").write_text("20.0")
+    (kept / f"{previews.clips_id(keys['clip.mp4'])}-0.mp4").write_bytes(b"x")
+    (kept / f"{keys['broken.jpg']}.none").touch()
+
+    read, spun = safefs.read, threading.Event()
+
+    def slow(path, *args, **kwargs):
+        if path.suffix == ".len":
+            spun.wait(5)
+        return read(path, *args, **kwargs)
+
+    monkeypatch.setattr(safefs, "read", slow)
+    entries = {e["name"]: e for e in listing(client, "site")["entries"]}
+    assert (entries["clip.mp4"]["clips"], entries["clip.mp4"]["duration"]) == ([0], None)
+    assert entries["broken.jpg"]["thumb"] is None
+    spun.set()
+    wait_for(lambda: listing(client, "site")["entries"][1]["duration"] == 20)
 
 
 def test_the_downloads_files_are_sent_as_they_are(client, settings):

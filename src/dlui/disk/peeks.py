@@ -31,6 +31,7 @@ FILES = "files"  # in .dl-ui, beside each job's own folder
 PRUNE = 30 * 86400
 PRUNE_INTERVAL = 86400.0
 SHOWN = frozenset({"image", "video"})  # the kinds with pictures
+READ = 200  # lengths kept (a small file each) read at a time, in a thread
 
 
 def key_of(rel: str, size: int, modified: str) -> str:
@@ -56,7 +57,9 @@ class Peeks:
         self._lengths: dict[str, float | None] = {}  # a video's (None: it doesn't say)
         self._clips: dict[str, set[int]] = {}  # those cut
         self._unpictured: set[str] = set()  # those found to have no picture
-        self._known = False  # (what's kept, found once)
+        # What's kept of them, found once: by its names, then the lengths, read (known)
+        self._kept: asyncio.Task[None] | None = None
+        self._reading: asyncio.Task[None] | None = None
         self._work: dict[tuple[str, ...], asyncio.Task[Any]] = {}
         self._pictures = asyncio.Semaphore(4)  # made at once (by FFmpeg)
         self._cuts = asyncio.Semaphore(2)
@@ -66,16 +69,19 @@ class Peeks:
         self._pruner = asyncio.create_task(self._prune_daily())
 
     async def stop(self) -> None:
-        for task in [self._pruner, *self._work.values()]:
+        for task in [self._pruner, self._kept, self._reading, *self._work.values()]:
             if task:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
 
     async def known(self) -> None:
-        """What's kept found (once, in a thread), before ``about`` is asked."""
-        if not self._known:
-            await asyncio.to_thread(self._know)
+        """What's kept found (once), before ``about`` is asked, by its names alone: the lengths
+        are read after that, as listings go on without them. A small file each, thousands of
+        them on a slow disk kept the first folder opened waiting for half a minute."""
+        if not self._kept:
+            self._kept = asyncio.create_task(self._find())
+        await asyncio.shield(self._kept)
 
     def about(self, rel: str, entry: dict[str, Any]) -> dict[str, Any]:
         """What a listing says of a file's (``entry``, at ``rel``) picture and clips: ``thumb``,
@@ -218,27 +224,45 @@ class Peeks:
         self._clips.setdefault(path.stem.rpartition("-")[0], set()).add(n)  # (its clips_id)
         return path
 
-    def _know(self) -> None:
-        """What's kept, found once: the lengths, clips and pictures not to be made."""
-        if self._known:
-            return
-        self._known = True
-        try:
-            names = safefs.names(self.folder, self.root)
-        except OSError:  # (none kept yet)
-            return
-        for name in names:
-            stem, _, ext = name.partition(".")
-            if ext == "len":
-                said = safefs.read(self.folder / name, self.root) or b""
-                with contextlib.suppress(ValueError):
-                    self._lengths[stem] = float(said) if said else None
-            elif ext == "none":
-                self._unpictured.add(stem)
-            elif ext == "mp4" and "-" in stem:
-                key, _, n = stem.rpartition("-")
-                if n.isdigit():
-                    self._clips.setdefault(key, set()).add(int(n))
+    async def _find(self) -> None:
+        lengths, clips, unpictured = await asyncio.to_thread(self._names)
+        self._unpictured |= unpictured
+        for key, cut in clips.items():  # (with those cut meanwhile)
+            self._clips.setdefault(key, set()).update(cut)
+        self._reading = asyncio.create_task(self._read(lengths))
+
+    def _names(self) -> tuple[list[str], dict[str, set[int]], set[str]]:
+        """What's kept, by its names: the lengths, the clips cut, the pictures not to be made."""
+        lengths: list[str] = []
+        clips: dict[str, set[int]] = {}
+        unpictured: set[str] = set()
+        with contextlib.suppress(OSError):  # (none kept yet)
+            for name in safefs.names(self.folder, self.root):
+                stem, _, ext = name.partition(".")
+                if ext == "len":
+                    lengths.append(stem)
+                elif ext == "none":
+                    unpictured.add(stem)
+                elif ext == "mp4" and "-" in stem:
+                    key, _, n = stem.rpartition("-")
+                    if n.isdigit():
+                        clips.setdefault(key, set()).add(int(n))
+        return lengths, clips, unpictured
+
+    async def _read(self, keys: list[str]) -> None:
+        """The lengths kept under ``keys``."""
+
+        def read(some: list[str]) -> dict[str, float | None]:
+            found: dict[str, float | None] = {}
+            for key in some:
+                with contextlib.suppress(OSError, ValueError):
+                    said = safefs.read(self.folder / f"{key}.len", self.root)
+                    if said is not None:  # (pruned meanwhile)
+                        found[key] = float(said) if said else None
+            return found
+
+        for i in range(0, len(keys), READ):
+            self._lengths.update(await asyncio.to_thread(read, keys[i : i + READ]))
 
     async def _prune_daily(self) -> None:
         while True:
@@ -267,4 +291,4 @@ class Peeks:
             self._lengths.clear()
             self._clips.clear()
             self._unpictured.clear()
-            self._known = False
+            self._kept = None
