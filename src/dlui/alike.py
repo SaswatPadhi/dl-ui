@@ -26,6 +26,9 @@ from dataclasses import dataclass
 from rapidfuzz import fuzz, process
 
 THRESHOLDS = {"overall": 0.7, "visual": 0.9, "named": 0.85}  # (over which they're alike)
+# Of two shapes, the narrower over the wider, at least, for a thumbnail to be of the same picture
+# as a file it's compared with (its sides rounded): under it, it's cropped (a square of a photo)
+SAME_SHAPE = 0.97
 BITS = 64  # a fingerprint's
 PICTURE_APART = 6  # bits, at most, between two that look alike enough without their names
 _PARTS = 7  # of a fingerprint: PICTURE_APART bits apart, one of them is the same
@@ -98,6 +101,9 @@ class Print:
     width: int | None = None
     height: int | None = None
     duration: float | None = None  # seconds, a video's
+    # Whether its picture is of the file itself (and its width and height the file's), not of a
+    # thumbnail of it (a site's, maybe cropped: of the thumbnail's size)
+    own: bool = True
 
     def seen(self) -> bool:
         """Whether what it looks like is known."""
@@ -130,9 +136,9 @@ def compare(a: Print, b: Print) -> Likeness | None:
     if a.checksum and a.checksum == b.checksum:
         return Likeness(1.0, names, 1.0, exact=True)
     if not a.video:
-        visual = (
-            looks(a.picture, b.picture) if a.picture is not None and b.picture is not None else None
-        )
+        visual = None
+        if a.picture is not None and b.picture is not None and _comparable(a, b):
+            visual = looks(a.picture, b.picture)
     else:
         both = [
             looks(x, y)
@@ -142,20 +148,32 @@ def compare(a: Print, b: Print) -> Likeness | None:
         visual = sum(both) / len(both) if both else None
     if visual is None:
         return Likeness(None, names, None)
-    shape = closeness(*(p.width / p.height if p.width and p.height else None for p in (a, b)))
+    shape = closeness(*(_shape(p) if p.own else None for p in (a, b)))  # (a thumbnail's isn't its)
     length = closeness(a.duration, b.duration) if a.video else 1.0
     return Likeness(visual, names, (3 * visual + names) / 4 * shape * length)
 
 
+def _shape(p: Print) -> float | None:
+    """A picture's width over its height (that of what was fingerprinted), if it's known."""
+    return p.width / p.height if p.width and p.height else None
+
+
+def _comparable(a: Print, b: Print) -> bool:
+    """Whether two pictures' fingerprints tell how alike they look: not where one is a thumbnail
+    of another shape than the other picture (cropped: a square of a photo, say)."""
+    return (a.own and b.own) or closeness(_shape(a), _shape(b)) >= SAME_SHAPE
+
+
 def _unlike(a: Print, b: Print, score: float | None) -> bool:
     """Whether two files can't be copies, as it's quickly told (``compare`` tells the rest):
-    pictures further apart than MOST_APART; or, what one of them looks like not known, names
-    under the threshold (``score``: fuzz.ratio's, where their names found them)."""
+    pictures further apart than MOST_APART; or, how alike they look not known (or not told: a
+    cropped thumbnail), names under the threshold (``score``: fuzz.ratio's, where their names
+    found them)."""
     if a.checksum and a.checksum == b.checksum:
         return False
     if a.video != b.video:
         return True
-    if not a.video and a.picture is not None and b.picture is not None:
+    if not a.video and a.picture is not None and b.picture is not None and _comparable(a, b):
         return (a.picture ^ b.picture).bit_count() > MOST_APART
     frames = zip(a.frames, b.frames, strict=False)
     both = a.video and any(x is not None and y is not None for x, y in frames)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+from dataclasses import replace
 
 from dlui import alike
 from dlui.alike import Index, Likeness, Print, compare, name_of, named
@@ -140,3 +141,24 @@ def test_copies_at_the_edges_of_what_is_looked_at():
         index.add(a)
         index.add(b)
         assert set(index.copies(a)) == {"b"} and set(index.copies(b)) == {"a"}
+
+
+def test_a_thumbnails_size_isnt_the_files():
+    """A thumbnail's size (a site's picture of a file not downloaded) isn't the file's: its shape
+    counts for nothing overall. One of another shape than the picture it's compared with is
+    cropped: what it looks like tells nothing then, and they're copies by their names alone, as
+    while it isn't known. Two of the same shape are compared by what they look like."""
+    far = (1 << 20) - 1  # (20 bits apart: unlike)
+    photo = Print("a", False, name_of("sunset.jpg"), picture=0, width=4032, height=3024)
+    thumb = Print("b", False, name_of("lake.jpg"), picture=0, width=150, height=115, own=False)
+    assert compare(photo, thumb).overall == (3 + named(photo.name, thumb.name)) / 4  # (not cut)
+    square = Print("c", False, name_of("Sunset (1).jpg"), picture=far, width=150, height=150)
+    square = replace(square, own=False)
+    assert (compare(photo, square).visual, compare(photo, square).copy()) == (None, True)
+    other = replace(square, key="d", name=name_of("lake.jpg"))
+    assert not compare(photo, other).copy()
+    assert compare(square, other).visual == 1  # (thumbnails both, of one shape)
+    index = Index()
+    for p in (photo, square, other):
+        index.add(p)
+    assert set(index.copies(square)) == {"a", "d"} and set(index.copies(photo)) == {"c"}

@@ -3573,7 +3573,7 @@ def _pictured(
         body = {"url": f"https://a.b/{name}", "tool": "dummy", "paused": True}
         jobs[name] = client.post("/api/jobs", json=body).json()[0]["id"]
         wait_listed(client, jobs[name])
-        for idx in range(3 if fetched else 0):
+        for idx in range(len(_LISTED[name]) if fetched else 0):
             assert client.get(f"/api/jobs/{jobs[name]}/items/{idx}/thumb").status_code == 200
     return jobs
 
@@ -3629,8 +3629,8 @@ def test_a_files_copies_as_their_windows_list_them(client, file_server, monkeypa
         jobs["a"],
         0,
         "sunset.jpg",
-        800,
-        600,
+        None,  # (its site's picture's size isn't its own)
+        None,
     )
     assert (copy["job"], copy["idx"], copy["name"], copy["pictured"]) == (
         jobs["b"],
@@ -3640,6 +3640,7 @@ def test_a_files_copies_as_their_windows_list_them(client, file_server, monkeypa
     )
     likeness = {k: copy[k] for k in ("exact", "visual", "named", "overall")}
     assert likeness == {"exact": False, "visual": 1, "named": 1, "overall": 1}
+    assert (copy["width"], copy["height"]) == (None, None)  # (nor its)
     assert answer["comparing"] is False and answer["thresholds"]["overall"] == 0.7
     again = {"If-None-Match": asked.headers["ETag"]}
     assert client.get(f"/api/dupes?job={jobs['a']}&idx=0", headers=again).status_code == 304
@@ -3839,6 +3840,7 @@ def test_what_an_open_copies_window_of_the_download_folders_lacks_is_made_first(
         assert first["comparing"] and [c["visual"] for c in first["copies"]] == [None, None]
         wait_until(lambda: not asked()["comparing"])
         assert [(c["path"], c["visual"]) for c in asked()["copies"]] == [("x/Sunset (1).jpg", 1)]
+        assert (asked()["file"]["width"], asked()["file"]["height"]) == (800, 600)  # (its own)
         assert _counted(client, "x")["sunset (2).jpg"] is None  # (unlike)
         assert len(list((settings.previews_dir / peeks.FILES).glob("*.webp"))) == 3
 
@@ -3875,27 +3877,43 @@ def test_the_download_folders_pictures_are_fingerprinted_once_windows_are_shown(
 def test_a_downloaded_file_is_one_file_compared_its_jobs_and_the_folders(
     settings, registry, file_server, monkeypatch
 ):
-    """A job's downloaded file is one file compared, the download folder's too: what the folder
-    tells of it (its fingerprint) where its job's listing doesn't. Its job removed, it's still
-    compared, as the folder's. The folder is walked again every WALK_EVERY: a file put there by
-    something else is compared then."""
+    """A job's downloaded file is one file compared, the download folder's too: the fingerprint
+    the folder tells of it (made from the file) where its job's listing has a thumbnail's (its
+    site's picture of it, unlike it). Its job removed, it's still compared, as the folder's."""
     monkeypatch.setattr(copies, "FIRST_WALK", 0)
-    monkeypatch.setattr(copies, "WALK_EVERY", 0.05)
-    monkeypatch.setattr(sys.modules[__name__], "_LISTED", {"a": [("beach.jpg", 4)]})
-    for path in ("b/beach.jpg", "x/IMG_7.png"):  # (the same picture: its job has none of it)
-        (settings.download_dir / path).parent.mkdir(parents=True)
-        scene(4).save(settings.download_dir / path)
+    monkeypatch.setattr(sys.modules[__name__], "_LISTED", {"a": [("beach.jpg", 5)]})
+    (settings.download_dir / "x").mkdir(parents=True)
+    scene(4).save(settings.download_dir / "x" / "IMG_7.png")
+    (settings.download_dir / "x" / "notes.txt").write_text("x")
     with TestClient(create_app(settings, registry)) as client:
-        jobs = _pictured(client, file_server, monkeypatch, fetched=False)
+        jobs = _pictured(client, file_server, monkeypatch)
+        (settings.download_dir / "b").mkdir()
+        scene(4).save(settings.download_dir / "b" / "beach.jpg")  # (not its site's picture)
         services = client.app.state.services
         client.portal.call(services.store.mark_done, jobs["a"], {"k0"})
         client.portal.call(services.store.found_at, jobs["a"], {0: "b/beach.jpg"})
+        asked = f"/api/dupes?job={jobs['a']}&idx=0"
+        wait_until(lambda: client.get(asked).status_code == 200)  # (by its path)
+        client.delete("/api/files/x/notes.txt")  # (walked again, its job's thumbnail known)
         wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 2]])
         assert _counted(client, "b") == {"beach.jpg": [2, 2]}
+        file = client.get(asked).json()["file"]
+        assert (file["width"], file["height"]) == (800, 600)  # (the file's own)
         assert client.delete(f"/api/jobs/{jobs['a']}").status_code == 204
         assert _counted(client, "x") == {"IMG_7.png": [2, 2]}
+
+
+def test_the_download_folder_is_walked_again_now_and_then(settings, registry, monkeypatch):
+    """The download folder is walked again every WALK_EVERY: a file put there by something else
+    is compared then."""
+    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(copies, "WALK_EVERY", 0.05)
+    (settings.download_dir / "x").mkdir(parents=True)
+    scene(4).save(settings.download_dir / "x" / "IMG_7.png")
+    with TestClient(create_app(settings, registry)) as client:
+        wait_until(lambda: list((settings.previews_dir / peeks.FILES).glob("*.phash")))
         scene(4).save(settings.download_dir / "x" / "IMG_8.png")
-        wait_until(lambda: _counted(client, "x") == {"IMG_7.png": [3, 3], "IMG_8.png": [3, 3]})
+        wait_until(lambda: _counted(client, "x") == {"IMG_7.png": [2, 2], "IMG_8.png": [2, 2]})
 
 
 def test_a_run_from_links_listed_a_while_ago_lists_them_again_first(client, monkeypatch):

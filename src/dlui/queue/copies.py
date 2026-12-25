@@ -72,11 +72,12 @@ def _compared(name: str) -> bool:
 
 def _merged(job: Print | None, disk: Print | None) -> Print | None:
     """What's compared of a file: what its job's listing says, with the fingerprint the download
-    folder's kept of it if that has none; the folder's alone, if no job has it."""
+    folder's kept of it (the file's own) if that has none but a thumbnail's, or none at all; the
+    folder's alone, if no job has it."""
     if job is None or disk is None:
         return job or disk
-    if job.picture is None and disk.picture is not None:
-        return replace(job, picture=disk.picture, width=disk.width, height=disk.height)
+    if disk.picture is not None and (job.picture is None or not job.own):
+        return replace(job, picture=disk.picture, width=disk.width, height=disk.height, own=True)
     return job
 
 
@@ -247,8 +248,8 @@ class Copies:
                 or (moving := video(item.name)) is None
             ):
                 continue
-            found = None
-            for url in () if moving else (f"file:{item.key}", item.thumb, f"video:{item.key}"):
+            found, mine = None, f"file:{item.key}"  # (its picture made from the file itself)
+            for url in () if moving else (mine, item.thumb, f"video:{item.key}"):
                 if not url:  # (a video's is its frames': its cover isn't)
                     continue
                 picture = folder / f"{thumb_id(url)}.webp"
@@ -259,6 +260,7 @@ class Copies:
                     break
                 if picture.name in kept:
                     unread.append(picture)
+            own = found is None or url == mine  # (else a thumbnail's: a site's picture of it)
             key = key_of(job_id, item)
             prints[key] = Print(
                 key,
@@ -268,6 +270,7 @@ class Copies:
                 width=found.width if found else None,
                 height=found.height if found else None,
                 duration=item.duration,
+                own=own,
             )
         return prints, read, unread
 
@@ -331,8 +334,10 @@ class Copies:
         for path in files:
             self._unmeasured.pop(path, None)
         for path, name in unmeasured.items():
-            known = self._from_jobs.get(f"p:{path}")  # (by a job's picture of it)
-            if name not in self._unmeasurable and (known is None or known.picture is None):
+            known = self._from_jobs.get(f"p:{path}")  # (by a job's picture of the file itself)
+            if name not in self._unmeasurable and (
+                known is None or not known.own or not known.picture
+            ):
                 self._unmeasured[path] = name
         if self._unmeasured and not self._measuring:
             self._measuring = asyncio.create_task(self._measure())

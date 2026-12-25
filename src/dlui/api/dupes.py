@@ -107,8 +107,9 @@ async def get_dupes(
 ) -> Response:
     """A file's copies: a job's (``job`` and ``idx``) or one in the downloads (``path``). The
     ``file`` and each of its ``copies`` as its own window lists it (``GET /jobs/{id}/items``,
-    with ``job``; ``GET /files``, with ``path``), with its ``width`` and ``height`` where known,
-    and each copy with how alike it is to the file, 0 to 1: ``visual`` (what they look like),
+    with ``job``; ``GET /files``, with ``path``), with its ``width`` and ``height`` where known
+    (its own: not a thumbnail's, its site's picture of it), and each copy with how alike it is
+    to the file, 0 to 1: ``visual`` (what they look like),
     ``named`` and ``overall`` (null while what one looks like isn't known yet), ``exact`` (the
     same bytes). ``comparing``: whether what some look like is on its way (their pictures,
     fetched first while the window asks: ``Copies.want``); ``thresholds``, over which they're
@@ -134,13 +135,17 @@ async def get_dupes(
         p = copies.index.prints.get(other)
         found.append(
             entry
-            | {"width": p and p.width, "height": p and p.height}
+            | {
+                "width": p.width if p and p.own else None,
+                "height": p.height if p and p.own else None,
+            }
             | {"exact": likeness.exact, "visual": likeness.visual, "named": likeness.named}
             | {"overall": likeness.overall}
         )
     lacking = [k for k in (key, *alike) if (p := copies.index.prints.get(k)) and not p.seen()]
     answer = {
-        "file": file | {"width": own.width, "height": own.height},
+        "file": file
+        | {"width": own.width if own.own else None, "height": own.height if own.own else None},
         "copies": found,
         "comparing": copies.want(lacking),  # (what they look like on its way, first)
         "thresholds": THRESHOLDS,
