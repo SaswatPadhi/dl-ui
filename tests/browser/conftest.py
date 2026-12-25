@@ -26,10 +26,9 @@ def half() -> Iterator:
     """The container, started, with dl-ui's end of it."""
     if not IMAGE:
         pytest.skip("needs the browser's image: DLUI_BROWSER_IMAGE=... pytest tests/browser")
-    from tests.browser.half import Half
+    from tests.browser.half import Half, given_options
 
-    options = os.environ.get("DLUI_BROWSER_OPTIONS", "").split()  # (docker run's: code mounted)
-    with Half(IMAGE, *options) as started:
+    with Half(IMAGE, *given_options()) as started:
         yield started
 
 

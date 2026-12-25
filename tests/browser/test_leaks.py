@@ -6,16 +6,21 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import ssl
+import subprocess
+import sys
 import time
 from pathlib import Path
 
 import curl_cffi
 import pytest
 
+from dlui.downloaders import filehost_run
 from tests.browser.half import EXIT, SEALED, Relay, docker
 from tests.browser.hello import Listener
 from tests.browser.hosts import AUTHORITY, CERTIFICATE, HOSTS
+from tests.support.servers import Socks5Proxy
 
 STAY = {"pages": "^https://media", "steps": [{"wait": "stays (\\d+) seconds"}]}  # (the page says)
 QUIET = 150  # seconds a browser is watched for calls of its own (one came after a minute)
@@ -136,6 +141,30 @@ def test_dl_uis_curl_says_hello_as_firefox_does(half):
             link, authority = f"https://media.test:{other.port}/", str(AUTHORITY)
             session.get(link, impersonate=curl["impersonate"], verify=authority, timeout=10)
     assert other.first() == said
+
+
+def test_dl_uis_curl_asks_as_firefox_does(half, tmp_path):
+    """Over HTTP/2, which most hosts speak: the file's request, as Firefox made it, and as dl-ui
+    makes it again: the same headers, in the same order, for its host to see."""
+    pytest.importorskip("h2", reason="needs h2: uv run --with h2 pytest tests/browser")
+    from tests.browser.two import Two
+
+    recipe = {"pages": r"^https://media\.test/", "steps": []}
+    with Two() as host:
+        with half.run("https://media.test/a.rar", recipe, host.port) as run:
+            link = run.next("ended")["link"]
+        firefox = host.asked.get(timeout=5)
+        with Socks5Proxy(hosts=("media.test",), ports={443: host.port}) as proxy:
+            spec = {"url": link["url"], "headers": link["headers"], "body": None}
+            spec |= {**half.hello["curl"], "proxy": proxy.url(), "folder": str(tmp_path / "a")}
+            spec |= {"tag": "0", "name": None, "title": "a.rar", "resume": True, "limit": None}
+            (tmp_path / "spec.json").write_text(json.dumps(spec))
+            argv = [sys.executable, "-I", filehost_run.__file__, str(tmp_path / "spec.json")]
+            env = {**os.environ, "SSL_CERT_FILE": str(AUTHORITY)}
+            done = subprocess.run(argv, capture_output=True, text=True, env=env, timeout=60)
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert host.asked.get(timeout=5) == firefox
+    assert ("te", "trailers") in firefox  # (which no extension sees)
 
 
 def test_a_browser_gets_to_nothing_of_anothers(half, watched):

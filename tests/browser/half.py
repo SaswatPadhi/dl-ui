@@ -32,6 +32,11 @@ if Path("/proc/net/if_inet6").exists():  # (else the container doesn't start wit
     SEALED += ["--sysctl", "net.ipv6.conf.all.disable_ipv6=1"]
 
 
+def given_options() -> list[str]:
+    """``docker run``'s, as the environment has them (this folder's code, mounted: README.md)."""
+    return os.environ.get("DLUI_BROWSER_OPTIONS", "").split()
+
+
 def docker(*args: str | Path) -> str:
     done = subprocess.run(["docker", *map(str, args)], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
