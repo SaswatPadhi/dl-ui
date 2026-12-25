@@ -413,3 +413,41 @@ async def refingerprint(picture: Path, root: Path) -> Fingerprint | None:
         return None
     await _keep_fingerprint(out, picture, root)
     return fingerprint(picture, root)
+
+
+async def measure(file: Path, picture: Path, root: Path) -> Fingerprint | None:
+    """The fingerprint of a downloaded picture (``file``, in the downloads: ``root``), kept where
+    its small copy's would be (beside ``picture``, dl-ui's), as making that copy keeps it,
+    without making it: in the decoder's jail, which reads the file alone (its links in the
+    downloads too) and writes nothing, at the lowest priorities. None if it isn't a picture
+    (or isn't there)."""
+    jail = sandbox.Jail(
+        to=frozenset(),
+        read=(sandbox.Beneath(root, file, True),),
+        write=(),
+        what="a picture's decoder",
+        idle=True,
+    )
+    argv = [sys.executable, "-I", str(_SHRINK), "--measure", str(file), str(SIZE)]
+    try:
+        proc = await sandbox.spawn(
+            [*argv, str(MAX_PIXELS)],
+            jail,
+            env=scrubbed_env(dict(os.environ)),
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+    except FileNotFoundError:  # (gone meanwhile)
+        return None
+    try:
+        out, _ = await proc.communicate()
+    finally:
+        if proc.returncode is None:  # stopped
+            proc.kill()
+            await proc.wait()
+    if proc.returncode:
+        return None
+    makedirs(picture.parent, root)
+    await _keep_fingerprint(out, picture, root)
+    return fingerprint(picture, root)

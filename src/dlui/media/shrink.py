@@ -10,10 +10,15 @@ its own width and height (as it's shown: turned as its EXIF says); 1:
 SOURCE isn't a picture that Pillow reads, or has more than MAX_PIXELS; 2: DEST couldn't be
 written (a full disk: maybe next time). Run as
 
-    python -I shrink.py --hash SOURCE
+    python -I shrink.py --hash SOURCE MAX_PIXELS
 
 it prints SOURCE's fingerprint alone (a picture kept before pictures had them), and writes
-nothing.
+nothing. Run as
+
+    python -I shrink.py --measure SOURCE SIZE MAX_PIXELS
+
+it prints what it would of SOURCE shrunk (its fingerprint, then its own width and height), and
+writes nothing: a downloaded picture compared, whose own small copy isn't needed.
 """
 
 from __future__ import annotations
@@ -45,20 +50,29 @@ def phash(image: Image.Image) -> int:
     return sum(1 << (63 - n) for n, value in enumerate(low) if value > median)
 
 
-def shrink(source: Path, dest: Path, size: int, max_pixels: int) -> int:
+def _shrunk(source: Path, size: int, max_pixels: int) -> tuple[Image.Image, int, int, int] | None:
+    """SOURCE, shrunk (its longer side SIZE pixels at most, turned as its EXIF says), with its
+    fingerprint and its own width and height (as it's shown); None if it isn't a picture Pillow
+    reads, or has more than MAX_PIXELS."""
     try:
         with Image.open(source) as image:
             if image.width * image.height > max_pixels:
-                return 1
+                return None
             width, height = image.size  # (as it's shown: turned, below)
             if image.getexif().get(0x0112) in (5, 6, 7, 8):  # (a quarter turn)
                 width, height = height, width
             image.draft("RGB", (size, size))  # JPEG: decode at a fraction of the size
             image.thumbnail((size, size))
             small = ImageOps.exif_transpose(image).convert("RGBA")
-        hashed = phash(small)
+        return small, phash(small), width, height
     except Exception:  # anything Pillow can't read
+        return None
+
+
+def shrink(source: Path, dest: Path, size: int, max_pixels: int) -> int:
+    if (shrunk := _shrunk(source, size, max_pixels)) is None:
         return 1
+    small, hashed, width, height = shrunk
     part = dest.with_name(f"{dest.stem}-{secrets.token_hex(4)}.tmp")
     try:
         small.save(part, "WEBP", quality=80)
@@ -68,6 +82,15 @@ def shrink(source: Path, dest: Path, size: int, max_pixels: int) -> int:
         return 2
     finally:
         part.unlink(missing_ok=True)  # what's left of it on a full disk
+    print(f"{hashed:016x} {width} {height}")
+    return 0
+
+
+def measure(source: Path, size: int, max_pixels: int) -> int:
+    """Print what ``shrink`` would of the picture in ``source``, and write nothing."""
+    if (shrunk := _shrunk(source, size, max_pixels)) is None:
+        return 1
+    _, hashed, width, height = shrunk
     print(f"{hashed:016x} {width} {height}")
     return 0
 
@@ -88,5 +111,7 @@ def fingerprint(source: Path, max_pixels: int) -> int:
 if __name__ == "__main__":
     if sys.argv[1] == "--hash":
         sys.exit(fingerprint(Path(sys.argv[2]), int(sys.argv[3])))
+    if sys.argv[1] == "--measure":
+        sys.exit(measure(Path(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])))
     source, dest, size, max_pixels = sys.argv[1:5]
     sys.exit(shrink(Path(source), Path(dest), int(size), int(max_pixels)))

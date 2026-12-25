@@ -2634,6 +2634,35 @@ def test_a_pictures_fingerprint_is_kept_beside_it(tmp_path, monkeypatch):
     assert asyncio.run(thumbs.refingerprint(tmp_path / "gone.webp", tmp_path)) is None
 
 
+def test_a_downloaded_pictures_fingerprint_is_kept_without_its_picture(tmp_path, monkeypatch):
+    """A downloaded picture gets the fingerprint (and its own size) that making its small copy
+    would keep, where that copy's would be, without that copy: in the decoder's jail, which
+    reads the file alone and writes nothing. None for one that isn't a picture, or isn't there."""
+    turned = Image.Exif()
+    turned[0x0112] = 6  # (a quarter turn: shown 600 wide)
+    scene(1).save(tmp_path / "a.jpg", exif=turned)
+    assert asyncio.run(thumbs._shrink(tmp_path / "a.jpg", tmp_path / "made.webp", tmp_path))
+    jails, spawn = [], sandbox.spawn
+
+    async def spying(argv, jail, **kwargs):
+        jails.append(jail)
+        return await spawn(argv, jail, **kwargs)
+
+    monkeypatch.setattr(sandbox, "spawn", spying)
+    kept = tmp_path / ".dl-ui" / "files" / "key.webp"
+    measured = asyncio.run(thumbs.measure(tmp_path / "a.jpg", kept, tmp_path))
+    assert measured == thumbs.fingerprint(kept, tmp_path)
+    assert measured == thumbs.fingerprint(tmp_path / "made.webp", tmp_path)
+    assert (measured.width, measured.height) == (600, 800)
+    [jail] = jails
+    read = sandbox.Beneath(tmp_path, tmp_path / "a.jpg", True)
+    assert (jail.to, jail.read, jail.write) == (frozenset(), (read,), ())
+    (tmp_path / "b.jpg").write_bytes(b"x")
+    assert asyncio.run(thumbs.measure(tmp_path / "b.jpg", kept.with_stem("b"), tmp_path)) is None
+    assert asyncio.run(thumbs.measure(tmp_path / "c.jpg", kept.with_stem("c"), tmp_path)) is None
+    assert [p.name for p in kept.parent.iterdir()] == ["key.phash"]
+
+
 async def test_a_downloaded_files_picture_is_made_from_it(tmp_path):
     """A downloaded picture's own picture is the file itself, shrunk; a video's, a frame of it
     (from its start, if its site said it was longer than it is); anything else has none."""
