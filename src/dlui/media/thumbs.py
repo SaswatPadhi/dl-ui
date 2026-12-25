@@ -411,6 +411,20 @@ def stop_framing(folder: Path, clip: Path | None = None) -> None:
             under_way.task.cancel()
 
 
+async def frames_from(clip: Path, root: Path, start: float) -> bool:
+    """Fingerprint a clip's frames from the clip itself (``previews.grays``: one cut by an older
+    dl-ui, or whose fingerprinting was stopped; it was cut from ``start`` seconds into its video),
+    in a thread; those who listen are told. False if it has none (kept so: not looked at again).
+    Raises OSError if FFmpeg couldn't read it; TimeoutError if it took too long."""
+    if not await previews.grays(clip, root):
+        await asyncio.to_thread(safefs.write, clip.with_suffix(".phash"), root, "")
+        return False
+    if not await asyncio.to_thread(previews.keep_frames, clip, root, start):
+        return False
+    tell(clip)
+    return True
+
+
 async def _frames(clip: Path, root: Path, start: float) -> None:
     try:
         if await asyncio.to_thread(previews.keep_frames, clip, root, start):

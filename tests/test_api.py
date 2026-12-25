@@ -4019,6 +4019,62 @@ def test_a_downloaded_videos_clips_count_whichever_window_cut_them(
         assert _counted(client, "x") == {"IMG_9.mp4": [2, 2]}
 
 
+def test_clips_cut_without_hashes_get_them_from_themselves(
+    settings, registry, file_server, monkeypatch
+):
+    """Clips cut without their frames' fingerprints (by an older dl-ui, or their fingerprinting
+    stopped) get them from the clips themselves, in the background, one at a time, a job's and
+    the download folder's alike, shown among the running tasks: compared by them as they come."""
+    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(copies, "AGAIN_AFTER", 0.02)
+    monkeypatch.setattr(sys.modules[__name__], "_LISTED", {"a": [("trip.mp4", 1)]})
+
+    async def source(self, item, options, ctx, run):
+        return Media(file_server.url(f"/videos/{item.key}.mp4?seconds=20"), duration=20.0)
+
+    monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
+    monkeypatch.setattr(Dummy, "preview_source", source)
+    monkeypatch.setattr(previews.Relay, "serving", _serving)
+    (settings.download_dir / "x").mkdir(parents=True)
+    (settings.download_dir / "x" / "IMG_9.mp4").write_bytes(video(20))
+    with TestClient(create_app(settings, registry)) as client:
+        jobs = _pictured(client, file_server, monkeypatch, fetched=False)
+        for n in range(2):
+            assert client.get(f"/api/jobs/{jobs['a']}/items/0/preview/{n}").status_code == 200
+            assert client.get(f"/api/clips/{n}/x/IMG_9.mp4").status_code == 200
+        wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 1]])  # (by their clips)
+    hashes = sorted(settings.previews_dir.rglob("*.phash"))
+    assert len(hashes) == 4
+    for kept in hashes:  # (as an older dl-ui cut them)
+        kept.unlink()
+    go, grays = threading.Event(), previews.grays
+
+    async def held(clip, root):
+        await asyncio.to_thread(go.wait, 30)
+        return await grays(clip, root)
+
+    monkeypatch.setattr(previews, "grays", held)
+    with TestClient(create_app(settings, registry)) as client:  # (dl-ui started again)
+        with contextlib.ExitStack() as later:
+            later.callback(go.set)
+
+            def hashing() -> list[tuple[str, int, int]]:  # (whose, under way, waiting)
+                return sorted(
+                    (job["id"], len(group["tasks"]), group["waiting"])
+                    for profile in client.get("/api/tasks").json()
+                    for job in profile["jobs"]
+                    for group in job["groups"]
+                    if group["kind"] == "hashing"
+                )
+
+            wait_until(lambda: sum(n for _, _, n in hashing()) == 3)  # (one under way)
+            assert [(job, sum(n)) for job, *n in hashing()] == sorted(
+                [(jobs["a"], 2), ("downloads", 2)]
+            )
+        wait_until(lambda: sorted(settings.previews_dir.rglob("*.phash")) == hashes)
+        wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 1]])  # (by their clips, again)
+
+
 def test_a_job_removed_as_its_files_are_gathered_is_no_longer_compared(
     client, file_server, monkeypatch
 ):

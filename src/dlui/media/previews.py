@@ -587,6 +587,29 @@ async def cut(url: str, start: float, path: Path, root: Path) -> bool:
     raise OSError(f"FFmpeg couldn't cut a clip from {start}s: {err}")
 
 
+async def grays(clip: Path, root: Path) -> bool:
+    """Leave a clip's frames beside it (``<clip>.gray``: FRAME_RATE a second, as ``cut`` leaves
+    them as it cuts it) as FFmpeg reads them from the clip itself, a small file of dl-ui's in the
+    downloads (``root``): of one cut by an older dl-ui, or whose fingerprinting was stopped. False
+    if it has none. Raises OSError if FFmpeg couldn't read it; TimeoutError if it took too long
+    (as downloads run, it has what CPU they leave: maybe next time)."""
+    gray = clip.with_name(f"{clip.stem}-{secrets.token_hex(4)}.gray")
+    url = f"file:{clip}"
+    args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", *_only(url), *_ONE_THREAD]
+    args += ["-progress", "pipe:1", "-nostats", "-i", url, "-map", "0:v:0", "-an", "-sn"]
+    args += ["-vf", _TINY, *_ONE_THREAD, "-filter_threads", "1", "-f", "rawvideo"]
+    code, out, err = await _run("ffmpeg", *args, str(gray), url=url, root=root, output=gray)
+    try:
+        if code == 0 and max(map(int, re.findall(r"^frame=(\d+)", out, re.M)), default=0):
+            safefs.rename(gray, clip.with_suffix(".gray"), root)
+            return True
+        if code == 0 and not err:
+            return False
+    finally:
+        safefs.unlink(gray, root)
+    raise OSError(f"FFmpeg couldn't read the frames of {clip.name}: {err}")
+
+
 def keep_frames(clip: Path, root: Path, start: float) -> bool:
     """Fingerprint a clip's frames, as ``cut`` left them beside it (``<clip>.gray``), from their
     raw gray pixels (``alike.looks_of``: nothing parsed here), and keep the fingerprints there
