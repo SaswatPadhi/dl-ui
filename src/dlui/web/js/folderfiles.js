@@ -87,7 +87,7 @@ export class FolderFiles extends Files {
     const was = this.byIdx;
     const same = !moved && fresh.length === this.items.length && fresh.every((it) => was.has(it.idx));
     const key = keyOf(this.drawn);
-    const resort = same && this.resorts(key) && fresh.some((it) => was.get(it.idx)[key] !== it[key]);
+    const resort = same && this.resorts(key) && fresh.some((it) => this.sortValue(was.get(it.idx), key) !== this.sortValue(it, key));
     const differ = same ? fresh.filter((it) => !alike(was.get(it.idx), it)).map((it) => it.idx) : [];
     this.got = true;
     this.failing = false;

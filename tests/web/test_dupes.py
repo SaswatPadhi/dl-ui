@@ -282,8 +282,8 @@ def test_copies_in_their_orders_to_the_trash_or_ignored_and_back(browser):
 
 
 def test_exact_copies_come_before_those_as_alike(browser):
-    """A copy of the same bytes, by whatever name, comes before one 100% alike (looks and name),
-    most alike first, overall and by looks; least alike first, after it."""
+    """A copy of the same bytes comes before one 100% alike (by looks and name), most alike first,
+    overall and by looks, and moves there as it's found to be one; least alike first, after it."""
     files = [Item(name, name) for name in ("a.jpg", "b.jpg")]
     files[1].done = True
     alike = COPIES[1] | {
@@ -293,19 +293,22 @@ def test_exact_copies_come_before_those_as_alike(browser):
         "named": 1,
         "overall": 1,
     }
-    exact = COPIES[0] | {"name": "dump/IMG_0001.jpg", "named": 0.3}
+    answers = [{"file": FILE, "copies": [alike, COPIES[0] | {"exact": False}], "comparing": True}]
+    answers.append({"file": FILE, "copies": [alike, COPIES[0]]})  # (its checksum, the same)
+    found = []
     with serve(jobs=[gallery()], items={"done00": files}) as site:
         page = open_page(browser, site.url, DESKTOP)
         page.route("**/jobs/done00/items*", counted("idx", {1: [3, 3]}))
-        answer = {"file": FILE, "copies": [alike, exact]}
-        page.route("**/api/dupes?*", lambda route: route.fulfill(json=answer))
+        page.route("**/api/dupes?*", lambda route: route.fulfill(json=answers[bool(found)]))
         page.click(CARD)
         page.click(f"{row('b.jpg')} [data-dupes]")
-        shown(page, ["b.jpg", "IMG_0001.jpg", "b.jpeg"])
+        shown(page, ["b.jpg", "b.jpeg", "b.jpg"])  # (as alike: by name)
+        found.append(True)
+        shown(page, ["b.jpg", "b.jpg", "b.jpeg"])  # (as it's asked for again)
         page.click("#files-modal [data-sort=overall]")
-        shown(page, ["b.jpg", "b.jpeg", "IMG_0001.jpg"])
+        shown(page, ["b.jpg", "b.jpeg", "b.jpg"])
         page.click("#files-modal [data-sort=visual]")
-        shown(page, ["b.jpg", "IMG_0001.jpg", "b.jpeg"])
+        shown(page, ["b.jpg", "b.jpg", "b.jpeg"])
         page.context.close()
         assert not page.errors
 
