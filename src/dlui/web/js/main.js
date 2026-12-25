@@ -208,6 +208,49 @@ $("#theme-picker").addEventListener("change", (ev) => {
 });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme(themeMode()));
 
+// --- chips: where their text sits on their middle line (app.css) -----------------
+
+const EM = 200; // px: the size glyphs are drawn at to find their ink (a row, 1/200 of an em)
+
+/** Where a glyph's ink is, in the canvas' font: its middle, over its baseline (px, at EM). Drawn and
+ * read back, its top row and its bottom one counted by how much of them it covers (the browser's
+ * own measure of a glyph's box, coarser, puts it a little apart from its ink). */
+function inkMiddle(ink, glyph) {
+  const { width, height } = ink.canvas;
+  ink.clearRect(0, 0, width, height);
+  ink.fillText(glyph, EM / 4, EM);
+  const { data } = ink.getImageData(0, 0, width, height);
+  const rows = [];
+  for (let y = 0; y < height; y++) {
+    let most = 0;
+    for (let i = y * width * 4 + 3; i < (y + 1) * width * 4; i += 4) most = Math.max(most, data[i]);
+    if (most) rows.push(y + 1 - most / 255, y + most / 255); // (its ink's top edge, if it's the first; bottom, if last)
+  }
+  return rows.length ? EM - (rows[0] + rows.at(-1)) / 2 : NaN;
+}
+
+/** A chip's text is centered on its hyphen's middle, a number on a 3's middle; app.css centers the
+ * x-height (the figures' height, cap height). How far apart those are in the page's own font, at
+ * each weight chips are in (and the text and numbers beside them), in em, + lower: --hyphen-shift-500
+ * and --figure-shift-500, say (none where the browser can't trim a line: no use there). */
+function centerChips() {
+  const canvas = Object.assign(document.createElement("canvas"), { width: EM, height: 1.25 * EM });
+  const ink = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ink || !CSS.supports("text-box: trim-both ex alphabetic")) return;
+  const family = getComputedStyle(document.body).fontFamily;
+  const em = (px) => `${Number.isFinite(px) && Math.abs(px) < EM / 10 ? Math.round((px / EM) * 1e4) / 1e4 : 0}em`;
+  const probe = document.body.appendChild(document.createElement("span"));
+  for (const weight of [400, 500, 600, 700]) {
+    ink.font = `${weight} ${EM}px ${family}`;
+    probe.style.cssText = `position: fixed; left: 0; top: 0; visibility: hidden; font: ${ink.font}; width: 1cap; height: 1ex`;
+    const { width: cap, height: ex } = probe.getBoundingClientRect();
+    document.documentElement.style.setProperty(`--hyphen-shift-${weight}`, em(inkMiddle(ink, "-") - ex / 2));
+    document.documentElement.style.setProperty(`--figure-shift-${weight}`, em(inkMiddle(ink, "3") - cap / 2));
+  }
+  probe.remove();
+}
+centerChips();
+
 // --- keyboard scrolling (any open modal's body, else the queue) ------------------
 
 const SCROLL_KEYS = new Set(["ArrowDown", "ArrowUp", "PageDown", "PageUp", "Home", "End"]);

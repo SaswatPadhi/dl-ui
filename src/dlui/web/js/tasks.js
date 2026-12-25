@@ -6,7 +6,7 @@
 // is done again when it's needed. Live while open (every second); what's folded, and what has
 // focus, stays so as it changes.
 
-import { on, profile, proxyBadge, state, UNTITLED } from "./state.js";
+import { numeric, on, profile, proxyBadge, state, UNTITLED } from "./state.js";
 import { $, api, compact, duration, esc, toast } from "./util.js";
 
 const modalEl = $("#tasks-modal");
@@ -130,6 +130,7 @@ function updateJob(el, job) {
   const site = el.querySelector(".site");
   put(site, known?.site || "");
   site.classList.toggle("d-none", !known?.site);
+  site.classList.toggle("number", numeric(known?.site || ""));
   const folder = job.id === FOLDER;
   const title = folder ? "Downloads folder" : known ? known.title || UNTITLED : job.id;
   put(el.querySelector(".task-name"), title);

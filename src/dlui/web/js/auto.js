@@ -5,7 +5,7 @@
 // "https://www.TikTok.com/@someone", each once). Sites that can't be saved (one that isn't a domain)
 // stay in the field, marked, to put right; Esc there clears it.
 
-import { on, state } from "./state.js";
+import { numeric, on, state } from "./state.js";
 import { $, api, toast } from "./util.js";
 
 const prefer = $("#auto-prefer");
@@ -23,8 +23,8 @@ function show() {
   prefer.value = auto.prefer;
   const chips = auto.except.map((site) => {
     const chip = document.createElement("span");
-    chip.className = "badge rounded-pill site";
-    chip.textContent = site;
+    chip.className = `badge rounded-pill site${numeric(site) ? " number" : ""}`;
+    chip.append(Object.assign(document.createElement("span"), { textContent: site }));
     const away = document.createElement("button");
     away.type = "button";
     away.dataset.site = site;

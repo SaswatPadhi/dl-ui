@@ -6,7 +6,7 @@
 // eye for each kind of run hides them, or shows them again (remembered), as the file picker's
 // do its files: those that went well, title, file and size lookups; Copy copies those shown.
 
-import { ACTIVE, jobTitle, on, state } from "./state.js";
+import { ACTIVE, jobTitle, numeric, on, state } from "./state.js";
 import { $, api, copyText, esc, storage, toast, when } from "./util.js";
 
 const modalEl = $("#log-modal");
@@ -33,6 +33,7 @@ const copyable = () => (Object.values(show).includes(false) ? shownText : (raw |
 function setHeader(job) {
   $("#log-title").textContent = job ? jobTitle(job) : (current || "");
   $("#log-site").textContent = job?.site || "";
+  $("#log-site").classList.toggle("number", numeric(job?.site || ""));
 }
 
 function updateCopy() {

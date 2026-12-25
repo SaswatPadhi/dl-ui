@@ -195,7 +195,7 @@ class Dupes extends FolderFiles {
       return '<span class="dupe-pill" role="img" title="Still comparing" aria-label="Still comparing"><i class="bi bi-hourglass-split"></i></span>';
     }
     const pct = Math.round(100 * it.overall);
-    return `<span class="dupe-pill${it.overall >= this.thresholds.overall ? " hot" : ""}" title="${pct}% alike overall">${pct}%</span>`;
+    return `<span class="dupe-pill number${it.overall >= this.thresholds.overall ? " hot" : ""}" title="${pct}% alike overall">${pct}%</span>`;
   }
 
   /** How alike a copy's picture (a video's: its clips) or name is, as a ring round one; dashed, still to

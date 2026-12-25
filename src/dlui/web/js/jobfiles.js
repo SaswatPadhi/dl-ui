@@ -19,7 +19,7 @@ import {
   address, baseName, current, entryAt, EXTRA, Files, join, list, modal, modalEl, nameQuery, noPreview, openWindow, parentOf, PLAYS, plural,
   put, tiles,
 } from "./files.js";
-import { on, profile, proxyBadge, state, toolBadge, UNTITLED } from "./state.js";
+import { on, profile, proxyBadge, siteBadge, state, toolBadge, UNTITLED } from "./state.js";
 import { $, api, bytes, copyLink, esc, storage, toast } from "./util.js";
 
 const FINISHED = new Set(["completed", "failed", "cancelled"]);
@@ -389,7 +389,7 @@ class JobFiles extends Files {
     const { job } = this;
     if (!this.shown || !job) return;
     super.heading();
-    const site = job.site ? ` from <span class="badge rounded-pill site">${esc(job.site)}</span>` : "";
+    const site = job.site ? ` from ${siteBadge(job.site)}` : "";
     put("#files-via", `with ${toolBadge(job.tool)}${site} on ${proxyBadge(profile(job.proxy))}`);
     const cut = Object.entries(job.listing?.cut || {}).map(([limit, n]) => `${n.toLocaleString()} ${CUT[limit] || limit}`);
     $("#files-cut").classList.toggle("d-none", !cut.length);

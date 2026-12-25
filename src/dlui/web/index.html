@@ -55,10 +55,10 @@
       </span>
       <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#server-log-modal" title="Server log" aria-label="Server log"><i class="bi bi-terminal"></i></button>
       <button class="btn btn-sm btn-outline-secondary position-relative" type="button" data-bs-toggle="modal" data-bs-target="#tasks-modal" title="Running tasks" aria-label="Running tasks"><i class="bi bi-diagram-3"></i><span
-        id="tasks-count" class="badge rounded-pill text-bg-primary d-none"></span></button>
+        id="tasks-count" class="badge rounded-pill text-bg-primary number d-none"></span></button>
       <button class="btn btn-sm btn-outline-secondary position-relative" type="button" id="hidden-btn" aria-pressed="false"
         title="Show hidden downloads" aria-label="Show hidden downloads"><i class="bi bi-eye-slash"></i><span
-        id="hidden-count" class="badge rounded-pill text-bg-secondary d-none"></span></button>
+        id="hidden-count" class="badge rounded-pill text-bg-secondary number d-none"></span></button>
       <button class="btn btn-sm btn-outline-secondary" type="button" id="open-downloads" title="Downloads" aria-label="Downloads"><i class="bi bi-folder2-open"></i></button>
       <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#settings-modal" title="Settings" aria-label="Settings"><i class="bi bi-sliders"></i></button>
     </div>
@@ -591,9 +591,9 @@
             <input type="radio" class="btn-check" name="log-level" id="log-level-info" value="INFO">
             <label class="btn btn-outline-secondary" for="log-level-info">Info</label>
             <input type="radio" class="btn-check" name="log-level" id="log-level-warning" value="WARNING">
-            <label class="btn btn-outline-secondary" for="log-level-warning">Warning<span class="badge rounded-pill text-bg-warning" data-count="WARNING"></span></label>
+            <label class="btn btn-outline-secondary" for="log-level-warning">Warning<span class="badge rounded-pill text-bg-warning number" data-count="WARNING"></span></label>
             <input type="radio" class="btn-check" name="log-level" id="log-level-error" value="ERROR">
-            <label class="btn btn-outline-secondary" for="log-level-error">Error<span class="badge rounded-pill text-bg-danger" data-count="ERROR"></span></label>
+            <label class="btn btn-outline-secondary" for="log-level-error">Error<span class="badge rounded-pill text-bg-danger number" data-count="ERROR"></span></label>
           </div>
           <select id="server-log-limit" class="form-select form-select-sm w-auto" aria-label="Lines shown">
             <option value="100">Last 100</option>

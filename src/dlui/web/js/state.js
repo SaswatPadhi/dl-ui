@@ -65,6 +65,13 @@ export const UNTITLED = "No title yet";
 export const toolBadge = (id) =>
   `<span class="badge rounded-pill tool tool-${esc(id)}">${esc(toolName(id))}</span>`;
 
+/** Whether a chip's text is centered as a number's is, on a 3's middle (app.css): no small letter in
+ * it, as in an address (127.0.0.1). */
+export const numeric = (text) => !/\p{Ll}/u.test(text);
+
+/** A site's chip. */
+export const siteBadge = (site) => `<span class="badge rounded-pill site${numeric(site) ? " number" : ""}">${esc(site)}</span>`;
+
 export const ACTIVE = new Set(["queued", "running"]);
 
 /** Jobs in the queue's order, top first: new ones go on top, and only sorting moves them. */

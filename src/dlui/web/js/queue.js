@@ -10,7 +10,7 @@ import { ask } from "./ask.js";
 import { openDownloads } from "./downloads.js";
 import { openFiles } from "./jobfiles.js";
 import { openOptions } from "./jobsheet.js";
-import { ACTIVE, emit, on, profile, proxyBadge, sortedJobs, state, toolName, UNTITLED } from "./state.js";
+import { ACTIVE, emit, on, profile, proxyBadge, siteBadge, sortedJobs, state, toolName, UNTITLED } from "./state.js";
 import { $, api, bytes, clock, compact, copyLink, esc, eta, format, parseSpeed, speed, stamp, storage, toast } from "./util.js";
 
 const list = $("#jobs");
@@ -392,9 +392,9 @@ function render(job) {
   const eye = job.hidden ? button("hide", "bi-eye-slash", "Hidden: show it in the queue again", esc(job.id), "quiet job-eye")
     : button("hide", "bi-eye", "Hide from the queue", esc(job.id), "quiet job-eye");
   const own = parseSpeed(job.options?.rate_limit); // its own speed limit
-  const limit = own ? `<span class="badge rounded-pill site" title="This download's speed limit">
+  const limit = own ? `<span class="badge rounded-pill site number" title="This download's speed limit">
     <i class="bi bi-speedometer2"></i> ${speed(own)}</span>` : "";
-  put(el.querySelector(".chips"), `${job.site ? `<span class="badge rounded-pill site">${esc(job.site)}</span>` : ""}${limit}`);
+  put(el.querySelector(".chips"), `${job.site ? siteBadge(job.site) : ""}${limit}`);
   put(el.querySelector(".stats"), statsHtml(job));
   put(el.querySelector(".eye"), group(eye));
   put(el.querySelector(".actions"), actions(job));

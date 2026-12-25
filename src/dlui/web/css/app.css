@@ -73,15 +73,17 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
 /* Which tools take the links: each its chip and how many ("yt-dlp ×&thinsp;2"), on a line, in 12px
    type (as the "on … with …" line above it) */
 .tool-counts { display: flex; flex-wrap: wrap; gap: .25rem .75rem; font-size: .75rem; color: var(--bs-secondary-color); }
-/* A tool's chip, as a queue card's is, and its count in the chip's type: their middles level, so on
-   the same baseline, whatever the font (in type of two sizes, the larger's digits reached lower) */
+/* A tool's chip, as a queue card's is, and its count in the chip's type, on the chip's middle line as
+   numbers beside chips are: a 3's middle there (the browser trims its line to its figures, from their
+   baseline to cap height; --figure-shift-400 moves it from there, as far as the font's 3 is: main.js) */
 .tool-count { display: inline-flex; align-items: center; gap: .3em; white-space: nowrap; }
-.tool-count .badge { font-size: inherit; line-height: 1; padding: .2em .45em; }
-/* Its "×", drawn (as big and bold as Inter's), centered on the digits: half their cap height up. A
+.tool-count .badge { font-size: inherit; --bs-badge-padding-y: .2em; --bs-badge-padding-x: .45em; }
+.tool-count .count { text-box: trim-both cap alphabetic; translate: 0 var(--figure-shift-400, 0em); }
+/* Its "×", drawn (as big and bold as Inter's), centered on the digits, as a 3's middle is. A
    font's own sits where it will, above or below them (Inter lifts it beside a figure, others leave it
    lower, on their math axis). A box masked rather than an inline SVG, which Chrome puts on a whole
    pixel. In forced colors (Windows' high contrast), the text's color, not the page's (Canvas). */
-.tool-count .times { display: inline-block; width: .6em; height: .6em; vertical-align: calc(.5cap - .3em);
+.tool-count .times { display: inline-block; width: .6em; height: .6em; vertical-align: calc(.5cap - .3em + var(--figure-shift-400, 0em));
   background: currentColor; forced-color-adjust: none;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1.5 1.5l7 7m0-7-7 7' stroke='%23000' stroke-width='1.4' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat; }
 @media (forced-colors: active) { .tool-count .times { background: CanvasText; } }
@@ -97,7 +99,7 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
 .proxy-picker > .form-select { display: flex; align-items: center; white-space: nowrap; overflow: hidden; text-align: start;
   min-height: calc(1.5em + .5rem + 2px); } /* (as tall as a list of its size, whose line is taller than a chip) */
 .proxy-picker > .form-select > span { display: flex; min-width: 0; }
-.proxy-picker .form-select .badge { font-size: inherit; line-height: 1; padding: .2em .45em; min-width: 0;
+.proxy-picker .form-select .badge { font-size: inherit; --bs-badge-padding-y: .2em; --bs-badge-padding-x: .45em; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; }
 .proxy-menu { --bs-dropdown-min-width: 100%; max-width: min(20rem, calc(100vw - 1.5rem)); font-size: .8125rem; }
 .proxy-menu .dropdown-item { display: flex; align-items: center; gap: .4rem; padding: .35rem .75rem .35rem .5rem; }
@@ -127,6 +129,36 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
    pinching still does. */
 @supports (-webkit-touch-callout: none) {
   .form-control:not(.urls), .form-select:not(.route .form-select) { font-size: 16px !important; } }
+
+/* Chips (badges): their text on the chip's middle line by its hyphen's middle, a count by a 3's. The
+   browser trims their line to the x-height (the figures' height: cap height), padded to be as tall
+   as before (the line of 1em Bootstrap gives them, and its padding over and under it); --chip-hyphen
+   (--chip-3) moves it from there, as far as the font's hyphen (3) is at the chip's weight (main.js:
+   Bootstrap's 700; tools', proxies' and sites' 500). An icon: its box's middle (where icons are drawn
+   round) on the same line. A chip in a line of text: its middle line on the text's, by the text's
+   hyphen too (--line-middle: worked out in the text's own font, where it's set), not its own text on
+   the line's baseline. Where the browser can't trim, as Bootstrap has them: their line centered, an
+   icon on it, on the line's baseline. */
+@supports (text-box: trim-both ex alphabetic) {
+  :has(> .badge) { --line-middle: calc(.5ex + var(--hyphen-shift-400, 0em)); }
+  .badge { --chip-hyphen: var(--hyphen-shift-700, 0em); --chip-3: var(--figure-shift-700, 0em);
+    --chip-pad: calc(var(--bs-badge-padding-y) + .5em - .5ex); --chip-shift: var(--chip-hyphen);
+    --chip-middle: calc(.5ex + var(--chip-shift)); vertical-align: calc(var(--line-middle) - var(--chip-middle));
+    text-box: trim-both ex alphabetic; padding-block: calc(var(--chip-pad) + var(--chip-shift)) calc(var(--chip-pad) - var(--chip-shift)); }
+  .badge:is(.tool, .proxy, .site) { --chip-hyphen: var(--hyphen-shift-500, 0em); --chip-3: var(--figure-shift-500, 0em); }
+  .badge.number { --chip-pad: calc(var(--bs-badge-padding-y) + .5em - .5cap); --chip-shift: var(--chip-3);
+    --chip-middle: calc(.5cap + var(--chip-shift)); text-box-edge: cap alphabetic; }
+  .badge > .bi { font-style: normal; vertical-align: var(--chip-shift); } /* (its middle: its x-height's, then) */
+  .badge.number > .bi { vertical-align: calc(.5cap - .5ex + var(--chip-shift)); }
+  .badge > .bi::before { vertical-align: middle; }
+  .btn .badge { top: 0; } /* (Bootstrap lifts it 1px, for its own line: it's on its button's text's middle now) */
+  /* In a row lined up on its text's baseline (the file picker's "with … from … on …", a card's title
+     and its new files), as in a line of text (a flex item, which vertical-align doesn't move: moved
+     there), the row as tall as where it's moved to (its margins, there) */
+  .files-tagline > .badge, .job-name > .badge { --moved: calc(var(--chip-middle) - var(--line-middle));
+    position: relative; top: var(--moved); margin-block: calc(-1 * var(--moved)) var(--moved); }
+}
+@property --line-middle { syntax: "<length>"; inherits: true; initial-value: 0px; }
 
 /* Tools: black on pastel. Proxy profiles stand out more: white on vivid colors. */
 .tool { background: var(--tool, #e2e3e5); color: #000; font-weight: 500; }
@@ -226,7 +258,8 @@ div.tool-head > .tool-marker { visibility: hidden; }
 .tool-head[aria-expanded="true"] > .tool-marker { list-style-type: disclosure-open; }
 .tool-line { display: flex; align-items: center; justify-content: space-between; gap: .75rem; min-width: 0; }
 .tool-line .tool { font-size: .8rem; }
-.tool-version { font-size: .75rem; line-height: 1.25; text-align: end; }
+.tool-version { font-size: .75rem; line-height: 1.25; text-align: end;
+  text-box: trim-both cap alphabetic; translate: 0 var(--figure-shift-400, 0em); } /* (a 3's middle on its chip's middle line) */
 .tool-about, .tool-options { grid-column: 2; }
 .tool-options { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .5rem; }
 .tool-options[hidden] { display: none; }
@@ -243,6 +276,16 @@ div.tool-head > .tool-marker { visibility: hidden; }
 .auto-sites { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; }
 .auto-sites .site { display: inline-flex; align-items: center; gap: .2em; padding-right: .4em; }
 .auto-sites .site button { border: 0; background: none; padding: 0; color: inherit; font-size: 1.1em; line-height: 1; opacity: .7; }
+/* (a flexbox, which the browser doesn't trim: Bootstrap's padding, and its text trimmed in a box of its
+   own, as tall as its line was, centered as a chip's is; its ×, in a box of its own: the icon's) */
+@supports (text-box: trim-both ex alphabetic) {
+  .auto-sites .site { padding-block: var(--bs-badge-padding-y); }
+  .auto-sites .site > span { text-box: trim-both ex alphabetic;
+    padding-block: calc(.5em - .5ex + var(--chip-shift)) calc(.5em - .5ex - var(--chip-shift)); }
+  .auto-sites .site.number > span { text-box-edge: cap alphabetic;
+    padding-block: calc(.5em - .5cap + var(--chip-shift)) calc(.5em - .5cap - var(--chip-shift)); }
+}
+.auto-sites .site button > .bi, .auto-sites .site button > .bi::before { display: block; }
 .auto-sites .site button:hover, .auto-sites .site button:focus-visible { opacity: 1; color: var(--bs-body-color); }
 #auto-add { flex: 0 1 12rem; min-width: 8rem; }
 .conn-dot.ok { background: var(--bs-success); }
@@ -268,9 +311,10 @@ div.tool-head > .tool-marker { visibility: hidden; }
    its tool's chip and when it was added; then its title beside its icon, then the rest. */
 .job .top { grid-area: 1 / 1 / 2 / -1; display: flex; align-items: center; gap: .4rem; min-width: 0; margin-bottom: .3rem;
   font-size: .75rem; color: var(--bs-secondary-color); }
-.job .top .badge { font-size: inherit; line-height: 1; padding: .2em .45em; }
+.job .top .badge { font-size: inherit; --bs-badge-padding-y: .2em; --bs-badge-padding-x: .45em; }
 .job .top .proxy { flex-shrink: 1; min-width: 0; margin-right: auto; overflow: hidden; text-overflow: ellipsis; }
-.job .top .added { flex-shrink: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.job .top .added { flex-shrink: 0; white-space: nowrap; font-variant-numeric: tabular-nums;
+  text-box: trim-both cap alphabetic; translate: 0 var(--figure-shift-400, 0em); } /* (a 3's middle on its chips' middle line) */
 .job .top .tool { flex-shrink: 0; }
 /* Its tool's chip, a button for its own options and its log, tappable a little beyond its edges. Its
    icon a little smaller than the tool's name, centered as it was (scaled: the space it had, kept,
@@ -585,14 +629,23 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 :root { --dup-hot: var(--bs-warning-text-emphasis); --dup-hot-bg: var(--bs-warning-bg-subtle); --dup-ring: #e8a317; }
 .dupes-of { display: inline-flex; align-items: center; gap: .4rem; min-width: 0; }
 .dupes-of .layers { flex: none; width: 1.15em; height: 1.15em; }
-.dupe-pill { display: inline-flex; align-items: center; height: 1.625rem; padding: 0 .6rem; border-radius: .8125rem; font-size: .75rem;
+.dupe-pill { --pill: 1.625rem; display: inline-flex; align-items: center; height: var(--pill); padding-inline: .6rem; border-radius: .8125rem; font-size: .75rem;
   font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; background: rgba(var(--bs-body-bg-rgb), .85);
   color: var(--bs-secondary-color); }
+/* (its text centered as a chip's is: a word on a hyphen's middle, a percentage on a 3's;
+   an icon alone, its own box: 1em, its glyph's square) */
+@supports (text-box: trim-both ex alphabetic) {
+  .dupe-pill:not(:has(> .bi)) { --chip-pad: calc((var(--pill) - 1ex) / 2); --chip-shift: var(--hyphen-shift-600, 0em); /* (its weight's) */
+    display: inline-block; height: auto; line-height: 1; text-box: trim-both ex alphabetic;
+    padding-block: calc(var(--chip-pad) + var(--chip-shift)) calc(var(--chip-pad) - var(--chip-shift)); }
+  .dupe-pill.number { --chip-pad: calc((var(--pill) - 1cap) / 2); --chip-shift: var(--figure-shift-600, 0em); text-box-edge: cap alphabetic; }
+}
+.dupe-pill > .bi::before { display: block; }
 .dupe-pill.hot { background: var(--dup-hot-bg); color: var(--dup-hot); }
 .dupe-pill.own { color: var(--bs-primary-text-emphasis); }
 .file-tile > .dupe-pill { position: absolute; top: .4rem; right: .4rem; z-index: 2; }
 .file-row .under { display: flex; margin-top: .15rem; }
-.file-row .under .dupe-pill { height: 1.2rem; padding: 0 .45rem; border-radius: .6rem; font-size: .6875rem; background: var(--bs-secondary-bg); }
+.file-row .under .dupe-pill { --pill: 1.2rem; padding-inline: .45rem; border-radius: .6rem; font-size: .6875rem; background: var(--bs-secondary-bg); }
 .file-row .under .dupe-pill.hot { background: var(--dup-hot-bg); }
 .file-row .under .dupe-pill.own { background: var(--bs-primary-bg-subtle); }
 .dupe-rings { display: inline-flex; align-items: center; gap: .3rem; }
