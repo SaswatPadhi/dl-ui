@@ -79,6 +79,8 @@ class Browser:
         )
         await self._there(seen)
         self.screen = Screen(display)
+        if jail.whose(self.screen.x.display.socket) != self._processes["its display"].pid:
+            raise RuntimeError("its display isn't its own")
 
         sound = folder / "sound/socket"
         await self._spawn(
@@ -96,7 +98,11 @@ class Browser:
             await self._spawn(
                 f"speech-dispatcher -s -t 0 -c unix_socket -S {voices}"
                 f" -L {voices.parent} -P {voices.parent}/pid",
-                self._jail("its voices", write=voices.parent, sockets={sound}),
+                self._jail(
+                    "its voices",
+                    write=voices.parent,
+                    sockets={sound: self._processes["its sound"].pid},
+                ),
                 HOME=str(voices.parent),
                 XDG_RUNTIME_DIR=str(voices.parent),
                 **heard,
@@ -125,15 +131,25 @@ class Browser:
         )
         await self.screen.window(desktop, START)
         await debugger.install(str(debugging), folder / "extension", START)
+        debugging.unlink(missing_ok=True)  # (nobody finds it any more)
         said = await asyncio.wait_for(self.heard.get(), START)  # (its first word)
         if "broken" in said:
             raise protocol.Wrong(protocol.words(said["broken"]) or "the recipe is broken")
 
     def firefox(self) -> jail.Jail:
-        """Firefox's jail: it reaches its display, its sound, the driver and its relay."""
-        own = {self.folder / name for name in ("sound/socket", "voices/socket", "driver")}
-        display = DISPLAYS / f"X{self.slot}"
-        sockets = {display, *own, self.order.relay}
+        """Firefox's jail: it reaches its display, its sound, its voices, if it has some, the driver
+        and its relay."""
+        there = {
+            "its display": DISPLAYS / f"X{self.slot}",
+            "its sound": self.folder / "sound/socket",
+            "its voices": self.folder / "voices/socket",
+        }
+        sockets: dict[str | Path, int | None] = {
+            path: self._processes[what].pid
+            for what, path in there.items()
+            if what in self._processes
+        }
+        sockets |= {self.folder / "driver": os.getpid(), self.order.relay: None}
         return self._jail("Firefox", self.folder / "home", sockets, hears=self.hears)
 
     def _write(self) -> None:
@@ -158,14 +174,14 @@ class Browser:
         self,
         what: str,
         write: str | Path,
-        sockets: set[str | Path] | None = None,
+        sockets: dict[str | Path, int | None] | None = None,
         hears: tuple[int, ...] | None = None,
     ) -> jail.Jail:
         return jail.Jail(
             to=jail.Nowhere(),
             write=(Path(write),),
             read=(FIREFOX, desktops.FONTS, self.folder / "extension"),
-            sockets=frozenset(map(str, sockets or ())),
+            sockets={str(path): pid for path, pid in (sockets or {}).items()},
             hears=hears,
             what=what,
             quiet=True,  # (pages do try this machine's ports: refused, and that's that)

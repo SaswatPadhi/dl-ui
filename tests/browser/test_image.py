@@ -129,6 +129,15 @@ def test_a_captcha_thats_typed_into_another_sites_frame(half, hosts):
     assert ended["how"] == "refused", ended.get("html")
 
 
+def test_nothing_gets_at_a_browser_by_its_debugger(half, hosts):
+    """Which put its extension in: nobody finds it any more, once that is."""
+    code = "import pathlib; print(*pathlib.Path('/runs').glob('*/home/*'), sep='\\n')"
+    with half.run("https://media.test/own", {**FORMS, "steps": []}, hosts.port) as run:
+        run.next("opened")
+        there = [path.rpartition("/")[2] for path in half.python(code).split()]
+        assert "profile" in there and "debugger" not in there
+
+
 def test_a_key_thats_held_down_isnt_repeated(half, hosts):
     """By its display: what's typed would have a letter more than once, if the machine stalls as
     its key is down."""

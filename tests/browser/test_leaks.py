@@ -170,14 +170,23 @@ def test_dl_uis_curl_asks_as_firefox_does(half, tmp_path):
 
 def test_a_browser_gets_to_nothing_of_anothers(half, watched):
     """In a jail as its Firefox's: another's display, sound, driver and relay, and dl-ui's own
-    socket, aren't there for it; another's folder can't be read; no address answers."""
+    socket, aren't there for it, nor in the place of its own (as its sound, say, would lead it
+    there, taken over); another's folder can't be read; no address answers."""
     code = """
-import asyncio, json, sys
+import asyncio, json, os, sys
+from pathlib import Path
+from types import SimpleNamespace
 from dlui_browser import browser, jail, protocol
 order = protocol.Order("other", "https://media.test/", "/run/dl-ui-browser/other.sock", {})
 other = browser.Browser(order, 8)
-(other.folder / "home").mkdir(parents=True)
-(other.folder / "extension").mkdir()
+for name in ("home", "extension", "sound"):
+    (other.folder / name).mkdir(parents=True)
+OWN = {"/tmp/.X11-unix/X8": "/tmp/.X11-unix/X1", "/runs/8/sound/socket": "/runs/1/sound/socket",
+       "/runs/8/driver": "/run/dl-ui-browser/control.sock"}
+for path, theirs in OWN.items():
+    Path(path).symlink_to(theirs)
+for what in ("its display", "its sound"):
+    other._processes[what] = SimpleNamespace(pid=os.getpid())
 probe = '''
 import glob, json, socket
 def attempt(how):
@@ -192,21 +201,24 @@ found = {}
 for path in ("/tmp/.X11-unix/X1", "/runs/1/sound/socket", "/runs/1/driver", "/runs/1/home/debugger",
              "/run/dl-ui-browser/control.sock", RELAY):
     found[path] = attempt(lambda: connect(path))
+found["own"] = [attempt(lambda: connect(path)) for path in OWN]
 found["read"] = attempt(lambda: open("/runs/1/home/profile/user.js").read())
 found["write"] = attempt(lambda: open("/runs/1/home/profile/new", "w"))
 found["tcp"] = attempt(lambda: socket.create_connection(("127.0.0.1", 80), 5))
 print(json.dumps(found))
-'''.replace("RELAY", repr(sys.argv[1]))
+'''.replace("RELAY", repr(sys.argv[1])).replace("OWN", repr(list(OWN)))
 async def main():
     pipe = asyncio.subprocess.PIPE
     argv = [sys.executable, "-I", "-c", probe]
     done = await jail.spawn(argv, other.firefox(), env={"PATH": "/usr/bin"}, stdout=pipe)
     print((await done.communicate())[0].decode())
+    Path("/tmp/.X11-unix/X8").unlink()
 asyncio.run(main())
 """
     relay = f"/run/dl-ui-browser/{watched.name}.sock"
     found = json.loads(docker("exec", half.container, "python3", "-c", code, relay))
     docker("exec", half.container, "python3", "-c", "import shutil; shutil.rmtree('/runs/8')")
+    assert found.pop("own") == ["ConnectionRefusedError"] * 3
     reached = {found.pop(name) for name in ("read", "write", "tcp")}
     assert reached == {"PermissionError"}
     assert len(found) == 6 and set(found.values()) == {"FileNotFoundError"}

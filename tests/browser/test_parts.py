@@ -210,7 +210,7 @@ attempt("abstract", lambda: talk("\\0dl-ui-test"))
 print(json.dumps(found))
 """
     )
-    jailed_ = jail.Jail(to=jail.Nowhere(), sockets=frozenset({named}), quiet=True)
+    jailed_ = jail.Jail(to=jail.Nowhere(), sockets={named: os.getpid()}, quiet=True)
     found = run(code, jailed_, named, other)
     for server in servers.values():
         server.close()
@@ -220,6 +220,37 @@ print(json.dumps(found))
         "other": "ENOENT",
         "abstract": "ENOENT",
     }
+
+
+@jailed
+def test_a_jails_sockets_are_no_others(tmp_path):
+    """What's at a path it names is its own, or nobody's: not another run's, which something that
+    writes there would lead it to, by a link or in its place."""
+    (theirs := tmp_path / "theirs").mkdir()
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(theirs / "socket"))
+    server.listen()
+    (own := tmp_path / "own").mkdir()
+    (own / "link").symlink_to(theirs / "socket")
+    (tmp_path / "folder").symlink_to(theirs)
+    os.link(theirs / "socket", own / "instead")
+    (own / "file").write_text("")
+    code = (
+        ATTEMPT
+        + """
+for path in sys.argv[1:]:
+    attempt(path.rpartition("/")[2], lambda: socket.socket(socket.AF_UNIX).connect(path))
+print(json.dumps(found))
+"""
+    )
+    # (dl-ui's, which isn't in the container: nobody's here; a helper's, by its number)
+    whose = {own / "link": None, tmp_path / "folder/socket": None, own / "instead": os.getppid()}
+    whose |= {own / "file": None, own / "none": None}
+    paths = {str(path): pid for path, pid in whose.items()}
+    found = run(code, jail.Jail(to=jail.Nowhere(), sockets=paths, quiet=True), *paths)
+    server.close()
+    refused = dict.fromkeys(("link", "socket", "instead", "file"), "ECONNREFUSED")
+    assert found == {**refused, "none": "ENOENT"}
 
 
 @jailed
