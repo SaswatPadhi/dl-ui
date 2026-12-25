@@ -87,9 +87,10 @@ class OpenDirectory(Downloader):
     id = "opendir"
     name = "open-dir"
     binary = "curl"
-    # Its own version (dl-ui's, listing a folder's files and handing them to curl): bumped as it
-    # changes, not with dl-ui's.
-    VERSION = "1.0"
+    # Its own version, not curl's or dl-ui's. Each release of dl-ui that changes what it does
+    # raises the second number, once; the first is for what people rely on, such as where files
+    # are saved.
+    VERSION = "1.1"  # (FTP and FTPS)
     homepage = "https://github.com/SaswatPadhi/dl-ui#open-directories"
     description = (
         "A folder's files, as its web server lists them (Index of /…), an S3 bucket's or an FTP "
