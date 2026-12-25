@@ -773,10 +773,6 @@ summary { cursor: pointer; }
 #proxy-add > summary { padding: .5rem; }
 #proxy-add > form { padding: 0 .5rem .5rem; }
 
-/* Live (running tasks): Bootstrap's growing spinner, small */
-.live { display: inline-flex; align-items: center; gap: .4rem; font-size: .75rem; color: var(--bs-secondary-color); }
-.live .spinner-grow { --bs-spinner-width: .5rem; --bs-spinner-height: .5rem; }
-
 /* The server log: a line's time, level, source and message, in columns (on a phone, the message
    under the rest); warnings and errors stand out. */
 #server-log-modal .modal-body { background: var(--bs-tertiary-bg); overflow-anchor: none; } /* (it keeps what's read in place itself, in every browser) */
