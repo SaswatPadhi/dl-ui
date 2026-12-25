@@ -9,6 +9,7 @@ import re
 
 import pytest
 
+from dlui.serverlog import ServerLog
 from tests.web.conftest import DESKTOP, finished_job, open_page, serve, settled, until
 
 
@@ -138,3 +139,29 @@ def test_the_server_log_says_how_many_entries_there_are(page):
         before,
         timeout=8000,
     )
+
+
+def test_an_open_server_log_goes_on_as_dl_ui_starts_again(page):
+    """dl-ui started again with its log open: the new start's lines, from the first, come above
+    those from before it, and count with them; as now chosen (another level), its own alone."""
+    log = logging.getLogger("dlui.test")
+    for i in range(20):
+        log.warning("before %d", i)
+    page.click('[data-bs-target="#server-log-modal"]')
+    until(page, "() => document.querySelectorAll('#server-log-lines .ln').length >= 20")
+    before = total(page)
+    for handler in logging.getLogger().handlers:
+        if isinstance(handler, ServerLog):  # (kept in memory: gone as it starts again)
+            with handler.lock:
+                handler._lines.clear()
+                handler._last = 0
+    log.warning("started again")
+    log.error("something's wrong")
+    first = """(n) => [...document.querySelectorAll('#server-log-lines .msg')].slice(0, n)
+      .map((el) => el.textContent).join(', ')"""
+    said = "something's wrong, started again, before 19"
+    until(page, f"(said) => ({first})(3) === said", said, timeout=8000)
+    assert total(page) == before + 2
+    page.click('label[for="log-level-error"]')
+    until(page, f"(said) => ({first})(3) === said", "something's wrong")
+    assert total(page) == 2

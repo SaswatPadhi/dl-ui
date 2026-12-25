@@ -19,6 +19,7 @@ let level = storage.get("dlui.logLevel", "INFO");
 let limit = storage.get("dlui.logLines", 500);
 let text = ""; // the filter
 let last = 0; // the number of the last line logged, as of the last look: how many there are in all
+let earlier = 0; // how many there were before dl-ui started again, if it did with the window open
 let shown = []; // the lines shown
 let unseen = 0; // lines that came while scrolled down
 let timer = null;
@@ -97,7 +98,8 @@ function trim() {
 
 function status() {
   const n = shown.length;
-  $("#server-log-total").textContent = `· ${last.toLocaleString()} ${last === 1 ? "entry" : "entries"}`;
+  const total = earlier + last;
+  $("#server-log-total").textContent = `· ${total.toLocaleString()} ${total === 1 ? "entry" : "entries"}`;
   $("#server-log-copy").disabled = !n;
   if (n) return;
   const why = text ? `No lines with “${esc(text)}”`
@@ -114,11 +116,15 @@ async function look(again = false) {
   try {
     const data = await api(`/logs?${query}`);
     if (!open || mine !== looks) return;
+    if (!anew && data.last < last) { // dl-ui started again, its log with it: its lines from the first
+      [earlier, last] = [earlier + last, 0];
+      return look();
+    }
     again = anew;
     anew = false;
     const top = again || atTop();
     if (again || !shown.length) box.textContent = "";
-    if (again) [shown, unseen] = [[], 0];
+    if (again) [shown, unseen, earlier] = [[], 0, 0];
     last = data.last;
     levels(data.counts, data.logged);
     if (data.lines.length) {
