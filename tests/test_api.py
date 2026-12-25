@@ -1122,15 +1122,13 @@ def test_a_file_found_as_a_choice_is_saved(client, monkeypatch, pick):
     later are: chosen if all of the others are, else not."""
     job = wait_listed(client, add_paused(client, files="a,b")["id"])
     store = client.app.state.services.store
-    read = store.list_items
+    save = store.choose_items
 
-    async def then_one_is_found(job_id):
-        items = await read(job_id)
-        monkeypatch.setattr(store, "list_items", read)
+    async def as_one_is_found(job_id, *choice):
         await store.merge_items(job_id, [Item("c", "c.bin")])
-        return items
+        await save(job_id, *choice)
 
-    monkeypatch.setattr(store, "list_items", then_one_is_found)
+    monkeypatch.setattr(store, "choose_items", as_one_is_found)
     url = f"/api/jobs/{job['id']}/items"
     client.put(url, json={"selected": [0, 1] if pick == "all" else [1]})
     keys = [i["key"] for i in client.get(url).json() if i["selected"]]
