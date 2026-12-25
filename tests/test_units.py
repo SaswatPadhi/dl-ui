@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -28,7 +29,7 @@ from dlui import alike, safefs
 from dlui.agents import user_agent
 from dlui.config import Settings
 from dlui.db import Database
-from dlui.disk import storage
+from dlui.disk import storage, sums
 from dlui.disk.storage import anonymous_volume
 from dlui.downloaders import (
     Item,
@@ -2661,6 +2662,24 @@ def test_a_downloaded_pictures_fingerprint_is_kept_without_its_picture(tmp_path,
     assert asyncio.run(thumbs.measure(tmp_path / "b.jpg", kept.with_stem("b"), tmp_path)) is None
     assert asyncio.run(thumbs.measure(tmp_path / "c.jpg", kept.with_stem("c"), tmp_path)) is None
     assert [p.name for p in kept.parent.iterdir()] == ["key.phash"]
+
+
+def test_a_files_whole_checksum_is_its_alone(tmp_path):
+    """A downloaded file's whole checksum, made in a jail: its SHA-256. None for what isn't a file
+    of the downloads (a link out of them, or to itself), nor for a pipe (swapped in for a file,
+    say: nothing waits on it)."""
+    (folder := tmp_path / "downloads" / "x").mkdir(parents=True)
+    (folder / "a.mp4").write_bytes(data := os.urandom(300_000))
+    (tmp_path / "secret.txt").write_text("not the downloads'")
+    (folder / "out.mp4").symlink_to(tmp_path / "secret.txt")
+    (folder / "loop.mp4").symlink_to("loop.mp4")
+    os.mkfifo(folder / "pipe.mp4")
+
+    def whole(name: str) -> str | None:  # (30 s: a cap, for one that would wait forever)
+        return asyncio.run(asyncio.wait_for(sums.whole(tmp_path / "downloads", f"x/{name}"), 30))
+
+    assert whole("a.mp4") == hashlib.sha256(data).hexdigest()
+    assert [whole(name) for name in ("out.mp4", "loop.mp4", "pipe.mp4")] == [None] * 3
 
 
 def test_a_clips_frames_are_fingerprinted_once_its_cut(tmp_path):

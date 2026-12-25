@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import logging
 import os
 import re
 import stat
@@ -21,12 +22,18 @@ from dlui.jail import sandbox
 from dlui.media import thumbs
 from dlui.proxies import scrubbed_env
 
+log = logging.getLogger(__name__)
+
 PIECE = 1 << 16  # bytes of a file at each of its start, middle and end: its partial checksum's
 _SUM = re.compile(r"[0-9a-f]{64}")
-# Its whole checksum, printed, as Python works it out in the jail (nothing of dl-ui's imported)
+# Its whole checksum, printed, as Python works it out in the jail (nothing of dl-ui's imported):
+# of a file alone, never waiting on what isn't one (a pipe swapped in for it, say)
 _WHOLE = (
-    "import hashlib, sys\n"
-    "with open(sys.argv[1], 'rb') as file:\n"
+    "import hashlib, os, stat, sys\n"
+    "fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY)\n"
+    "if not stat.S_ISREG(os.fstat(fd).st_mode):\n"
+    "    sys.exit(1)\n"
+    "with os.fdopen(fd, 'rb') as file:\n"
     "    print(hashlib.file_digest(file, 'sha256').hexdigest())\n"
 )
 
@@ -57,7 +64,8 @@ def partial(root: Path, rel: str, size: int) -> str | None:
 async def whole(root: Path, rel: str) -> str | None:
     """The SHA-256 of all of a downloaded file (``rel``, in the downloads: ``root``), read in a
     jail of its own, which reads it alone (through its links in the downloads too) and writes
-    nothing, at the lowest priorities. None if it isn't there (or couldn't be read)."""
+    nothing, at the lowest priorities. None if it isn't there, isn't a file, or couldn't be
+    read."""
     jail = sandbox.Jail(
         to=frozenset(),
         read=(sandbox.Beneath(root, root / rel, True),),
@@ -74,7 +82,8 @@ async def whole(root: Path, rel: str) -> str | None:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
         )
-    except FileNotFoundError:  # (gone meanwhile)
+    except OSError as exc:  # (gone meanwhile, or a link out of the downloads now, say)
+        log.debug("couldn't read %s whole: %s", rel, exc)
         return None
     try:
         out, _ = await proc.communicate()
