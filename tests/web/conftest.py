@@ -183,6 +183,7 @@ class Hand:
         if WEBKIT:
             pytest.skip("by Chromium's protocol alone")
         self.page, self.cdp = page, page.context.new_cdp_session(page.page)
+        self.wide, self.high = page.evaluate("() => [innerWidth, innerHeight]")
         self.finger = (0.0, 0.0)
 
     def sees(self, script: str) -> Any:
@@ -201,6 +202,8 @@ class Hand:
 
     def _touch(self, kind: str, *points: tuple[float, float]) -> None:
         at = [{"x": x, "y": y} for x, y in points]
+        for x, y in points:  # (a finger can't: past the edge, the browser may lose track of it)
+            assert 0 <= x < self.wide and 0 <= y < self.high, f"off the screen: {x:.0f}, {y:.0f}"
         self.cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": at})
 
     def down(self, selector: str) -> None:

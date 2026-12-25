@@ -87,7 +87,7 @@ def test_a_swipe_in_the_viewer_goes_to_the_next(browser):
         page.tap(f"{row('b.png')} .name-clamp")
         shown = "() => document.querySelector('#viewer-name').textContent"
         until(page, f"() => ({shown})() === 'b.png' && document.querySelector('#viewer img')")
-        for dx, dy, name in ((-200, 10, "c.png"), (200, 10, "b.png"), (10, -200, "b.png")):
+        for dx, dy, name in ((-150, 10, "c.png"), (150, 10, "b.png"), (10, -200, "b.png")):
             hand.down("#viewer .viewer-stage")
             hand.move(dx, dy)
             hand.up()
