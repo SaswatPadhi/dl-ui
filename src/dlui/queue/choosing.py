@@ -51,7 +51,8 @@ class Choosing:
                 run.from_the_start()
             elif job.stats.pop("cursor", None):
                 await self.manager.save(job)
-            await self.store.select_items(job_id, selected)
+            # (a file its listing found since they were read: as those found later are)
+            await self.store.choose_items(job_id, selected, items[-1].idx, undone <= selected)
             await self.store.clear_new(job_id)  # seen, and chosen or not
             thumbs = self.manager.pictures.folder(job_id) / "thumbs"
             for item in items:  # a picture that's the file itself, fetched as it's chosen: no more
@@ -97,7 +98,7 @@ class Choosing:
         it is (a finished one isn't re-opened, as ``select`` re-opens it): a running one gets
         them once it's done with those it's on. Downloaded ones are as they are."""
         async with self.manager.as_it_is(job_id) as run:
-            await self.store.select_items(job_id, set(idxs), add=True)
+            await self.store.select_items(job_id, idxs)
             if run:  # (files chosen before where it stopped: from the start)
                 run.from_the_start()
             else:
@@ -131,19 +132,19 @@ class Choosing:
                 raise JobError("Those files are downloaded already, or the site no longer has them")
             now = {item.idx for item in items}
             if run:
-                await self.store.select_items(job_id, now, add=True)
+                await self.store.select_items(job_id, now)
                 run.get_first(items)
                 return await self.manager.listings.recount(job_id)
             job = await self.manager.get_job(job_id)
             job.stats.pop("cursor", None)  # (files before where it last stopped: from the start)
             if job.status == QUEUED and (first := job.stats.get(FIRST)):  # (these first too)
-                await self.store.select_items(job_id, now, add=True)
+                await self.store.select_items(job_id, now)
                 job.stats[FIRST] = sorted({*first, *now})
                 await self.manager.save(job)
                 return await self.manager.listings.recount(job_id)
             if job.status == COMPLETED:  # it runs again (as a new choice re-opens it: select)
                 await self.manager.check_unfinished(job)
-                await self.store.select_items(job_id, now, add=True)
+                await self.store.select_items(job_id, now)
                 job.status, job.progress, job.error, job.attempts = QUEUED, None, None, 0
                 job.retry_at = job.finished_at = None
                 job.stats[FIRST] = sorted(now)
@@ -153,7 +154,7 @@ class Choosing:
                     raise JobError(
                         "Only a running, paused or completed download can download a file now"
                     )
-                await self.store.select_items(job_id, now, add=True)
+                await self.store.select_items(job_id, now)
                 job.stats[GRAB] = sorted({*(grab or ()), *now})
                 job.status, job.error = QUEUED, None
             await self.manager.save(job)

@@ -533,16 +533,26 @@ class Store:
             "UPDATE items SET size = NULL WHERE job_id = ? AND NOT done", (job_id,)
         )
 
-    async def select_items(self, job_id: str, selected: set[int], add: bool = False) -> None:
-        """Choose which items to download (``add``: these as well); downloaded ones stay
-        as they are. One deleted, chosen again, is to be downloaded again: no longer deleted."""
-        chosen = f"idx IN {_EACH}"
-        picked = json.dumps(sorted(selected))
+    async def choose_items(self, job_id: str, selected: set[int], last: int, rest: bool) -> None:
+        """Choose which items to download: ``selected``, of those up to ``last`` (which the choice
+        was made of), and those after it, found since, all of them or none (``rest``). Downloaded
+        ones stay as they are. One deleted, chosen again, is to be downloaded again: no longer
+        deleted."""
+        chosen = f"CASE WHEN idx <= ? THEN idx IN {_EACH} ELSE ? END"
+        given = (last, json.dumps(sorted(selected)), rest)
         await self.db.execute(
-            f"UPDATE items SET selected = {f'selected OR {chosen}' if add else chosen},"
-            f" deleted = deleted AND NOT {chosen}"
+            f"UPDATE items SET selected = {chosen}, deleted = deleted AND NOT {chosen}"
             " WHERE job_id = ? AND NOT done",
-            (picked, picked, job_id),
+            (*given, *given, job_id),
+        )
+
+    async def select_items(self, job_id: str, idxs: Collection[int]) -> None:
+        """Those of ``idxs`` chosen as well (the others as they are; downloaded and deleted ones as
+        ``choose_items`` has them)."""
+        await self.db.execute(
+            "UPDATE items SET selected = 1, deleted = 0"
+            f" WHERE job_id = ? AND idx IN {_EACH} AND NOT done",
+            (job_id, json.dumps(sorted(idxs))),
         )
 
     async def unselect_items(self, job_id: str, idxs: Collection[int]) -> None:

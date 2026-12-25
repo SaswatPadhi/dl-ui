@@ -143,9 +143,7 @@ class Writing:
             with contextlib.suppress(JobError):
                 await self.manager.cancel(job_id)
             return
-        items = await self.store.list_items(job_id)
-        chosen = {item.idx for item in items if item.selected and not item.done}
-        await self.store.select_items(job_id, chosen - idxs)
+        await self.store.unselect_items(job_id, idxs)
         self.run.restart()
         with contextlib.suppress(JobError):
             await self.manager.listings.recount(job_id)

@@ -1116,6 +1116,27 @@ def test_files_are_shown_and_chosen_as_they_are_found(client, monkeypatch, tmp_p
     assert keys == (["b"] if pick == "one" else list("abcdef"))
 
 
+@pytest.mark.parametrize("pick", ["all", "one"])
+def test_a_file_found_as_a_choice_is_saved(client, monkeypatch, pick):
+    """One that a job's listing finds as a choice of its files is being saved is as those found
+    later are: chosen if all of the others are, else not."""
+    job = wait_listed(client, add_paused(client, files="a,b")["id"])
+    store = client.app.state.services.store
+    read = store.list_items
+
+    async def then_one_is_found(job_id):
+        items = await read(job_id)
+        monkeypatch.setattr(store, "list_items", read)
+        await store.merge_items(job_id, [Item("c", "c.bin")])
+        return items
+
+    monkeypatch.setattr(store, "list_items", then_one_is_found)
+    url = f"/api/jobs/{job['id']}/items"
+    client.put(url, json={"selected": [0, 1] if pick == "all" else [1]})
+    keys = [i["key"] for i in client.get(url).json() if i["selected"]]
+    assert keys == (["a", "b", "c"] if pick == "all" else ["b"])
+
+
 def test_sizes_are_looked_up_as_files_are_found(client, monkeypatch, tmp_path):
     """A listing that comes a file at a time has its files' sizes looked up meanwhile, those
     found close together in a part, and shown with them; the rest once it's done."""
@@ -1408,7 +1429,7 @@ def test_a_file_found_as_others_are_chosen_comes_as_the_choice_has_it(
         if keys == ["b"] and listed == "at its end":  # (c shown once all are in)
             monkeypatch.setattr(listings, "LISTING_SHOW_INTERVAL", 60)
         if "c" in keys and not chose:
-            chose.append(await store.select_items(job_id, {1}))
+            chose.append(await store.choose_items(job_id, {1}, last=1, rest=False))
         return await merge(job_id, items, *args, **kwargs)
 
     monkeypatch.setattr(store, "merge_items", chosen_meanwhile)

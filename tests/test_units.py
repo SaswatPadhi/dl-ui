@@ -3887,7 +3887,7 @@ async def test_a_listing_bigger_than_sqlites_variables_limit(tmp_path):
     await store.save_items("j", items)
     assert time.monotonic() - began < 30
     keys = {item.key for item in items}
-    await store.select_items("j", set(range(n)))
+    await store.choose_items("j", set(range(n)), last=n - 1, rest=True)
     assert len(await store.not_done("j", keys)) == n
     await store.mark_failed("j", dict.fromkeys(keys, "429"))
     await store.mark_failed("j", {"site/0": "429"})  # (the others' cleared)
