@@ -577,7 +577,9 @@
     <div class="modal-dialog modal-lg modal-fullscreen-md-down modal-dialog-scrollable">
       <div class="modal-content">
         <div class="modal-header py-2">
-          <h2 class="modal-title h6" id="tasks-title"><i class="bi bi-cpu"></i> Tasks</h2>
+          <h2 class="modal-title h6 d-flex align-items-baseline min-w-0">
+            <span id="tasks-title" class="text-nowrap"><i class="bi bi-cpu"></i> Tasks</span>
+            <small id="tasks-summary" class="fw-normal text-body-secondary text-truncate ms-1"></small></h2>
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
         </div>
         <div class="modal-body">
@@ -590,7 +592,7 @@
         </div>
         <div class="modal-footer flex-nowrap py-2">
           <button id="open-server-log" type="button" class="btn btn-sm btn-outline-secondary text-nowrap"><i class="bi bi-terminal"></i> Log</button>
-          <span id="tasks-summary" class="small text-body-secondary me-auto"></span>
+          <span id="tasks-error" class="small text-danger me-auto"></span>
           <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Close</button>
         </div>
       </div>

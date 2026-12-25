@@ -7,6 +7,8 @@ import contextlib
 import io
 import threading
 
+import pytest
+
 from dlui.media import thumbs
 from dlui.queue import copies
 from tests.support.servers import scene
@@ -64,6 +66,29 @@ def test_the_navbars_counts_are_short(browser, monkeypatch):
         assert not page.errors
 
 
+@pytest.mark.parametrize("width", [320, 1280])
+def test_the_counts_fit_after_the_windows_title(browser, width):
+    """How many jobs, and tasks under way and waiting, are after the window's title, whole however
+    many there are: in words, or on a phone (the narrowest too), by symbols."""
+    task = {"id": "1", "what": "a.jpg", "began": "2026-12-25T20:00:00+00:00"}
+    hashing = {"kind": "hashing", "waiting": 12_950, "tasks": [task]}
+    tasks = [{"profile": "direct", "jobs": [{"id": "a1b2c3d4", "groups": [hashing]}]}]
+    with serve() as site:
+        page = open_page(browser, site.url, {"width": width, "height": 700})
+        page.route("**/api/tasks", lambda route: route.fulfill(json=tasks))
+        page.click("[data-bs-target='#tasks-modal']")
+        page.wait_for_selector("#tasks-summary:not(:empty)")
+        summary = page.locator("#tasks-summary")
+        said, symbols = summary.inner_text(), summary.locator(".bi:visible").count()
+        if width == 320:
+            assert "running" not in said and "waiting" not in said and symbols == 2
+        else:
+            assert said == "· 1 job · 1 running · 12,950 waiting" and not symbols
+        assert summary.evaluate("(el) => el.scrollWidth <= el.clientWidth")
+        page.context.close()
+        assert not page.errors
+
+
 def test_the_download_folders_hashing_shows_as_its_own(browser, monkeypatch):
     """The download folder's hashing (of its files no job lists) shows in the running tasks as an
     entry of its own, not counted as a job: a picture being fingerprinted, and how many wait;
@@ -79,7 +104,7 @@ def test_the_download_folders_hashing_shows_as_its_own(browser, monkeypatch):
         return saved.getvalue()
 
     def summed(text: str) -> str:
-        return f"() => document.querySelector('#tasks-summary').textContent === '{text}'"
+        return f"() => document.querySelector('#tasks-summary').textContent === '· {text}'"
 
     monkeypatch.setattr(copies, "FIRST_WALK", 0)
     monkeypatch.setattr(thumbs, "measure", measuring)

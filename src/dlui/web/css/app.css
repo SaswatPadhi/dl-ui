@@ -844,6 +844,7 @@ details[open] > summary .chev { transform: rotate(90deg); }
 .task-groups { padding: 0 0 .125rem 1.25rem; }
 .task-group { font-size: .875rem; }
 .task-list { list-style: none; margin: 0; padding: 0 0 .125rem 1.5rem; }
+@media (max-width: 575.98px) { .task-dot { visibility: hidden; } } /* (between symbols, on a phone: their gap) */
 .task-state { display: inline-grid; place-items: center; flex-shrink: 0; width: 1rem; color: var(--bs-secondary-color); }
 .task-state .spinner-border { --bs-spinner-width: .875rem; --bs-spinner-height: .875rem; --bs-spinner-border-width: .125rem; }
 /* Stop: quiet until hovered (or focused), then red; on its line's middle, a little more to tap */

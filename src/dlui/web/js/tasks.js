@@ -40,9 +40,7 @@ on("tasks", () => {
   button.setAttribute("aria-label", button.title);
 });
 
-const plural = (n, one) => `${n.toLocaleString()} ${one}${n === 1 ? "" : "s"}`;
-
-/** Under way, and waiting: "2 running · 64 waiting". */
+/** How many are under way, and wait. */
 function counts(groups) {
   let running = 0;
   let waiting = 0;
@@ -50,7 +48,16 @@ function counts(groups) {
     for (const t of g.tasks) t.began ? running++ : waiting++;
     waiting += g.waiting;
   }
-  return { running, waiting, text: [running && `${running.toLocaleString()} running`, waiting && `${waiting.toLocaleString()} waiting`].filter(Boolean).join(" · ") };
+  return { running, waiting };
+}
+
+/** How much there is of something, as markup: "5 jobs · 10 running · 12 waiting" (a job's, after its status:
+ * "paused · 2 running"). On a phone, a symbol for "running" and for "waiting", and a space for each dot. */
+function line({ status = "", jobs = 0, running, waiting }) {
+  const count = (n, word, icon) => n && `<i class="bi bi-${icon} d-sm-none me-1" role="img" aria-label="${word}"></i>${n.toLocaleString()}<span
+    class="d-none d-sm-inline"> ${word}</span>`;
+  return [esc(status), jobs && `${jobs.toLocaleString()} job${jobs === 1 ? "" : "s"}`, count(running, "running", "play-circle"),
+    count(waiting, "waiting", "hourglass-split")].filter(Boolean).join('<span class="task-dot"> · </span>');
 }
 
 const stopButton = (label, icon = "stop-fill") => `<button type="button" class="btn btn-sm task-stop"
@@ -61,6 +68,11 @@ const pauseButton = () => stopButton("Pause the download", "pause-fill");
 /** Set ``el``'s text, if it changed (so that nothing is redrawn for nothing). */
 function put(el, text) {
   if (el.textContent !== text) el.textContent = text;
+}
+
+/** And its markup. */
+function draw(el, html) {
+  if (el.drawn !== html) el.innerHTML = el.drawn = html;
 }
 
 /** Make ``parent``'s children those of ``items``, in their order, by key: kept (folded or not, and
@@ -110,9 +122,8 @@ function updateProfile(el, group) {
     name.innerHTML = proxyBadge(p);
   }
   label(el, `Stop all via “${p.name}”`);
-  const { text } = counts(group.jobs.flatMap((j) => j.groups));
   const jobs = jobsOf(group.jobs).length;
-  put(el.querySelector(".task-meta"), [jobs && plural(jobs, "job"), text].filter(Boolean).join(" · "));
+  draw(el.querySelector(".task-meta"), line({ jobs, ...counts(group.jobs.flatMap((j) => j.groups)) }));
   reconcile(el.querySelector(".task-jobs"), group.jobs, (j) => j.id, makeJob, updateJob);
 }
 
@@ -138,7 +149,7 @@ function updateJob(el, job) {
   label(el, folder ? "Stop all of the Downloads folder's work"
     : known?.title ? `Stop all of “${known.title}”` : "Stop all of this job's work");
   const status = known && !["queued", "running"].includes(known.status) ? known.status : ""; // (its download says)
-  put(el.querySelector(".task-meta"), [status, counts(job.groups).text].filter(Boolean).join(" · "));
+  draw(el.querySelector(".task-meta"), line({ status, ...counts(job.groups) }));
   reconcile(el.querySelector(".task-groups"), job.groups, (g) => `${job.id}:${g.kind}`,
     (g) => makeGroup(job, g), updateGroup);
 }
@@ -154,8 +165,7 @@ function makeGroup(job, group) {
 }
 
 function updateGroup(el, group) {
-  const { text } = counts([group]);
-  put(el.querySelector(".task-meta"), text);
+  draw(el.querySelector(".task-meta"), line(counts([group])));
   const { job, kind } = el.dataset;
   reconcile(el.querySelector(".task-list"), group.tasks, (t) => t.id, (t) => makeTask(job, kind, t), updateTask);
 }
@@ -183,9 +193,8 @@ function render(profiles) {
   reconcile(tree, profiles, (p) => p.profile, makeProfile, updateProfile);
   $("#tasks-empty").classList.toggle("d-none", profiles.length > 0);
   const jobs = profiles.flatMap((p) => p.jobs);
-  const all = counts(jobs.flatMap((j) => j.groups));
-  const counted = jobsOf(jobs).length; // (not on a phone, for the rest to fit)
-  $("#tasks-summary").innerHTML = (counted ? `<span class="d-none d-sm-inline">${plural(counted, "job")} · </span>` : "") + all.text;
+  const all = line({ jobs: jobsOf(jobs).length, ...counts(jobs.flatMap((j) => j.groups)) });
+  draw($("#tasks-summary"), all && `· ${all}`);
 }
 
 async function look() {
@@ -195,9 +204,10 @@ async function look() {
     const profiles = await api("/tasks");
     if (!open || mine !== looks) return;
     render(profiles);
+    $("#tasks-error").textContent = "";
   } catch (e) {
     if (!open || mine !== looks) return;
-    $("#tasks-summary").textContent = e.message;
+    $("#tasks-error").textContent = e.message;
   }
   timer = setTimeout(look, EVERY);
 }
@@ -228,7 +238,8 @@ modalEl.addEventListener("show.bs.modal", () => {
   open = true;
   tree.textContent = "";
   $("#tasks-empty").classList.add("d-none");
-  $("#tasks-summary").textContent = "";
+  draw($("#tasks-summary"), "");
+  $("#tasks-error").textContent = "";
   look();
 });
 
