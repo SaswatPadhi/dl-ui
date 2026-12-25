@@ -5727,6 +5727,40 @@ def test_pages_are_told_how_many_tasks_there_are(settings, registry, monkeypatch
         assert told[-1] == 0 and all(a != b for a, b in itertools.pairwise(told))
 
 
+def test_a_task_over_as_its_counted_isnt_counted_for_good(settings, registry, monkeypatch):
+    """What a job has under way for a moment alone, as the navbar's count is made (begun as the
+    jobs are read, over by the next look), isn't left in it."""
+    monkeypatch.setattr("dlui.queue.tasks.TELL_EVERY", 0.02)
+    with TestClient(create_app(settings, registry)) as client:
+        client.post("/api/queue/pause")
+        job = add(client, files="a")
+        wait_listed(client, job["id"])
+        services = client.app.state.services
+        tasks, heads, brief = services.manager.tasks, services.store.job_heads, []
+
+        async def reading() -> list:
+            found = await heads()
+            if not brief:
+                brief.append(doing := tasks.doing(job["id"], "sizes", "A file", lambda: None))
+                doing.__enter__()
+                asyncio.get_running_loop().call_soon(doing.__exit__, None, None, None)
+            return found
+
+        monkeypatch.setattr(services.store, "job_heads", reading)
+        events = client.portal.call(services.bus.subscribe)
+        told: list[int] = []
+
+        def tells(n: int) -> bool:
+            while not events.empty():
+                name, data = events.get_nowait()
+                if name == "tasks":
+                    told.append(data["count"])
+            return told[-1:] == [n]
+
+        wait_until(lambda: tells(1))
+        assert brief and told == [2, 1]
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
 def test_unwritable_downloads_pause_the_queue(settings, registry):
     settings.download_dir.mkdir(parents=True)

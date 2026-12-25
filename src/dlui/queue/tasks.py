@@ -275,7 +275,8 @@ class Tasks:
                     log.exception("couldn't count the running tasks")
                 failing = True
                 continue
-            seen, failing = now, False
+            # (what began as it was counted, and is over by the next look, is in it: counted again)
+            seen, failing = (now if self._made_of() == now else None), False
             if count != self._told:
                 self._told = count
                 self.manager.bus.publish("tasks", {"count": count})
