@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import os
+import random
 import re
 import shlex
 import socket
@@ -22,7 +23,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from dlui import safefs
 from dlui.agents import user_agent
@@ -2558,6 +2559,7 @@ def test_pictures_that_cant_be_made(tmp_path, monkeypatch):
     Image.new("RGB", (1000, 750), "red").save(big)
     monkeypatch.setattr(thumbs, "MAX_PIXELS", 100_000)  # 1000 x 750 is more
     assert not asyncio.run(thumbs._shrink(big, tmp_path / "b.webp", tmp_path))
+    assert not list(tmp_path.glob("*.phash"))  # (no fingerprint of none)
     monkeypatch.setattr(thumbs, "MAX_PIXELS", 1_000_000)
     assert asyncio.run(thumbs._shrink(big, tmp_path / "c.webp", tmp_path))
     with Image.open(tmp_path / "c.webp") as image:
@@ -2588,6 +2590,50 @@ def test_pictures_are_decoded_in_a_jail_of_their_own(tmp_path, monkeypatch):
     assert (jail.to, jail.read, jail.write) == (frozenset(), (read,), (write,))
 
 
+def scene(seed: int, size: tuple[int, int] = (800, 600)) -> Image.Image:
+    """A picture with something in it: discs of their own colours, at places of their own."""
+    rng = random.Random(seed)
+    image = Image.new("RGB", size, tuple(rng.randrange(256) for _ in range(3)))
+    draw = ImageDraw.Draw(image)
+    for _ in range(12):
+        x, y, r = rng.randrange(size[0]), rng.randrange(size[1]), rng.randrange(30, 200)
+        draw.ellipse((x - r, y - r, x + r, y + r), fill=tuple(rng.randrange(256) for _ in range(3)))
+    return image
+
+
+def test_a_pictures_fingerprint_is_kept_beside_it(tmp_path, monkeypatch):
+    """What a picture looks like is said by its decoder as it's made: alike for a copy of it,
+    smaller and saved again, unlike for another picture. Kept beside it; one made before
+    pictures had theirs gets it from itself, in the decoder's jail too, which writes nothing."""
+    scene(1).save(tmp_path / "big.png")
+    scene(1).resize((400, 300)).save(tmp_path / "small.jpg", quality=60)
+    scene(2).save(tmp_path / "other.png")
+    for name in ("big.png", "small.jpg", "other.png"):
+        made = tmp_path / Path(name).with_suffix(".webp")
+        assert asyncio.run(thumbs._shrink(tmp_path / name, made, tmp_path))
+    big, small, other = (
+        thumbs.fingerprint(tmp_path / f"{n}.webp", tmp_path) for n in ("big", "small", "other")
+    )
+    assert (big ^ small).bit_count() <= 4 and (big ^ other).bit_count() >= 16
+    (tmp_path / "big.phash").unlink()
+    assert thumbs.fingerprint(tmp_path / "big.webp", tmp_path) is None
+    jails = []
+    spawn = sandbox.spawn
+
+    async def spying(argv, jail, **kwargs):
+        jails.append(jail)
+        return await spawn(argv, jail, **kwargs)
+
+    monkeypatch.setattr(sandbox, "spawn", spying)
+    again = asyncio.run(thumbs.refingerprint(tmp_path / "big.webp", tmp_path))
+    assert again == thumbs.fingerprint(tmp_path / "big.webp", tmp_path)
+    assert (again ^ big).bit_count() <= 2  # (from the picture kept: as it was, or nearly)
+    [jail] = jails
+    read = sandbox.Beneath(tmp_path, tmp_path / "big.webp")
+    assert (jail.to, jail.read, jail.write) == (frozenset(), (read,), ())
+    assert asyncio.run(thumbs.refingerprint(tmp_path / "gone.webp", tmp_path)) is None
+
+
 async def test_a_downloaded_files_picture_is_made_from_it(tmp_path):
     """A downloaded picture's own picture is the file itself, shrunk; a video's, a frame of it
     (from its start, if its site said it was longer than it is); anything else has none."""
@@ -2606,8 +2652,11 @@ async def test_a_downloaded_files_picture_is_made_from_it(tmp_path):
     with Image.open(tmp_path / "b.webp") as image:
         assert image.size == (320, 240)  # (not made bigger)
     assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "a.phash",
         "a.webp",
+        "b.phash",
         "b.webp",
+        "c.phash",
         "c.webp",
         "clip.mp4",
         "notes.zip",

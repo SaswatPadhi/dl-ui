@@ -7,7 +7,8 @@ given up on only when it's too big, or when the server calls it a picture that
 Pillow can't read (such as HEIC); anything else (the network, the server, the disk,
 or an error page in place of the picture) is tried again next time. Only pictures
 that Pillow decodes are served, re-encoded, so a fetched file never reaches the
-browser as is. They're decoded in a jail of their own (``shrink.py``), never in dl-ui.
+browser as is. They're decoded in a jail of their own (``shrink.py``), never in dl-ui,
+which also says what each looks like: its fingerprint, kept beside it (``.phash``).
 
 The tools write the downloads, dl-ui's ``.dl-ui`` there too: what dl-ui does there never goes
 through a link (``safefs``), nor does a jail's rule for it (``sandbox.Beneath``).
@@ -21,6 +22,7 @@ import errno
 import hashlib
 import logging
 import os
+import re
 import secrets
 import sys
 import time
@@ -42,6 +44,7 @@ _SHRINK = Path(__file__).with_name("shrink.py")
 SIZE = 720  # pixels, the longer side: sharp in the file picker's big pictures
 MAX_PIXELS = 50_000_000  # bigger pictures aren't decoded
 MAX_DOWNLOAD = "25M"
+_FINGERPRINT = re.compile(r"[0-9a-f]{16}")  # (shrink.phash's, as printed)
 
 
 @dataclass
@@ -314,15 +317,71 @@ async def _shrink(
         jail,
         env=scrubbed_env(dict(os.environ)),
         stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
     try:
-        _, err = await proc.communicate()
+        out, err = await proc.communicate()
     finally:
         if proc.returncode is None:  # stopped
             proc.kill()
             await proc.wait()
     if proc.returncode == 2:  # (the disk: maybe next time)
         raise OSError(err.decode(errors="replace").strip() or "couldn't save a picture")
-    return proc.returncode == 0
+    if proc.returncode:
+        return False
+    await _keep_fingerprint(out, dest, root)
+    return True
+
+
+async def _keep_fingerprint(said: bytes, picture: Path, root: Path) -> None:
+    """Keep the fingerprint the decoder ``said`` beside the ``picture`` it's of (without one, it's
+    made again from the picture: ``refingerprint``)."""
+    if _FINGERPRINT.fullmatch(hashed := said.decode(errors="replace").strip()):
+        with contextlib.suppress(OSError):  # (a full disk, say)
+            await asyncio.to_thread(safefs.write, picture.with_suffix(".phash"), root, hashed)
+
+
+def fingerprint(picture: Path, root: Path) -> int | None:
+    """What the picture kept at ``picture`` looks like (``shrink.phash``: 64 bits, alike for
+    pictures alike); None if it has no fingerprint yet."""
+    with contextlib.suppress(OSError):
+        said = safefs.read(picture.with_suffix(".phash"), root, limit=64)
+        if said and _FINGERPRINT.fullmatch(hashed := said.decode(errors="replace").strip()):
+            return int(hashed, 16)
+    return None
+
+
+async def refingerprint(picture: Path, root: Path) -> int | None:
+    """The fingerprint of a picture kept before pictures had them, made from it by the decoder,
+    in its jail (that reads the picture alone, and writes nothing), and kept beside it; None if
+    it isn't there, or isn't a picture."""
+    jail = sandbox.Jail(
+        to=frozenset(),
+        read=(sandbox.Beneath(root, picture),),
+        write=(),
+        what="a picture's decoder",
+        idle=True,
+    )
+    argv = [sys.executable, "-I", str(_SHRINK), "--hash", str(picture), str(MAX_PIXELS)]
+    try:
+        proc = await sandbox.spawn(
+            argv,
+            jail,
+            env=scrubbed_env(dict(os.environ)),
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+    except FileNotFoundError:  # (gone: its job removed, say)
+        return None
+    try:
+        out, _ = await proc.communicate()
+    finally:
+        if proc.returncode is None:  # stopped
+            proc.kill()
+            await proc.wait()
+    if proc.returncode:
+        return None
+    await _keep_fingerprint(out, picture, root)
+    return fingerprint(picture, root)

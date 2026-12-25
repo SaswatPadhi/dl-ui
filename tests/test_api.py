@@ -3522,9 +3522,13 @@ def test_pictures_fetched_stay_as_their_files_links_change(client, file_server, 
         assert client.get(f"{items}/{idx}/thumb").status_code == 200
     before = fetched()
     assert before == 2  # (b's and c's the same)
+    folder = client.app.state.services.settings.previews_dir / job["id"] / "thumbs"
+    was, now = (thumbs.thumb_id(file_server.url(f"/pics/red/a.png?n={n}")) for n in (1, 2))
+    fingerprint = (folder / f"{was}.phash").read_text()
     refresh_listing(client, job["id"], listing)
     pictured = [item["pictured"] for item in client.get(items).json()]
     assert pictured == [True, False, True]  # (a's carried over; b's its own, to fetch)
+    assert (folder / f"{now}.phash").read_text() == fingerprint  # (its fingerprint too)
     for idx in range(3):
         assert client.get(f"{items}/{idx}/thumb").status_code == 200
     assert fetched() == before + 1  # (b's alone)

@@ -484,8 +484,11 @@ class Pictures:
 
         def carry() -> None:
             for was, to in moves.items():
+                now = to.pop()
                 with contextlib.suppress(OSError):  # (gone meanwhile, say: fetched again)
-                    safefs.link(folder / f"{was}.webp", folder / f"{to.pop()}.webp", root)
+                    safefs.link(folder / f"{was}.webp", folder / f"{now}.webp", root)
+                with contextlib.suppress(OSError):  # (its fingerprint, else made again from it)
+                    safefs.link(folder / f"{was}.phash", folder / f"{now}.phash", root)
 
         await asyncio.to_thread(carry)
 
