@@ -12,6 +12,7 @@ from typing import Any
 from dlui.downloaders import Item
 from dlui.media import shrink
 from dlui.media.thumbs import thumb_id
+from dlui.queue import copies
 from tests.support.servers import scene
 from tests.web.conftest import DESKTOP, NAMES, gallery, open_page, serve, until
 
@@ -350,5 +351,30 @@ def test_copies_as_the_server_finds_them(browser):
         page.click(".toast .btn:has-text('Undo')")
         shown(page, ["sunset.jpg", "Sunset (1).jpg"])
         assert tags[0] is None and all(tags[1:]) and len(tags) >= 3
+        page.context.close()
+        assert not page.errors
+
+
+def test_downloads_copies_as_the_server_finds_them(browser, monkeypatch):
+    """With nothing answered for it: two pictures of the download folder's that are the same, by
+    other names, are copies once it's walked (their fingerprints made from them): the icon on
+    each, and the window shows them, how alike."""
+    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    kept = {}
+    for path, seed in (("misc/sunset.jpg", 1), ("misc/IMG_0001.png", 1), ("misc/lake.jpg", 2)):
+        scene(seed).save(buf := io.BytesIO(), "PNG")
+        kept[path] = buf.getvalue()
+    with serve(kept=kept) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.evaluate("() => localStorage.setItem('dlui.explorer.path', JSON.stringify('misc'))")
+        page.click("#open-downloads")
+        until(page, f"() => ({ICONS})().length === 2")
+        both = "Duplicates: 2 copies, all downloaded"
+        assert sorted(page.evaluate(ICONS)) == [["IMG_0001.png", both], ["sunset.jpg", both]]
+        page.click(f"{row('sunset.jpg')} [data-dupes]")
+        shown(page, ["sunset.jpg", "IMG_0001.png"])
+        assert (
+            page.get_attribute(f"{row('IMG_0001.png')} .dupe-pill", "title") == "75% alike overall"
+        )
         page.context.close()
         assert not page.errors

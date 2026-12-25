@@ -244,6 +244,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         base = settings.download_dir.resolve()
         totals = Totals(base)
         peeks = Peeks(base, settings.download_dir, settings.previews_dir, manager.pictures.viewing)
+        manager.copies.downloads(peeks)
         watcher = Watcher(manager)
         svc = app.state.services = Services(
             settings,

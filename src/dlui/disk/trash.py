@@ -195,6 +195,7 @@ class Trash:
 
     async def _publish(self) -> None:
         self.bus.publish("trash", await self.summary())
+        self.manager.copies.walk_soon()  # (what's in the download folder, compared, changed)
 
     async def trashed(self, job_id: str) -> set[int]:
         """The items of a job whose files are in the trash."""

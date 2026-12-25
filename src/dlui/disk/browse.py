@@ -19,7 +19,7 @@ import os
 import re
 import stat
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
@@ -545,19 +545,24 @@ def _is_file(entry: os.DirEntry[str]) -> bool:
 
 class Walked(dict[str, FolderTotal]):
     """``totals``, and with them, for each folder with a file in it (or in its folders) that's
-    finished whatever's beside it, that file's path in the folder walked (``finished``)."""
+    finished whatever's beside it, that file's path in the folder walked (``finished``); and
+    the files counted that were looked for (``files``: by path, their size and when they last
+    changed, as listings say)."""
 
     finished: dict[str, str]
+    files: dict[str, tuple[int, str]]
 
 
-def totals(base: Path) -> Walked:
+def totals(base: Path, keep: Callable[[str], bool] | None = None) -> Walked:
     """How big each folder of ``base`` (a real path) is, how many files it has, and the latest
     completion timestamp (``st_ctime``) across all its subfolders and files: by its path there
     ("a/b"; "" for ``base`` itself). Hidden files aren't counted, nor what the tools are still
     writing (``partials``), nor anything through a link (a link's own folder is counted where it
-    is), nor what's in a folder that can't be read."""
+    is), nor what's in a folder that can't be read. The files counted whose names ``keep`` says
+    yes to are found too (``Walked.files``)."""
     own: dict[str, list[Any]] = {}
     noted: dict[str, str] = {}  # (a finished file in each folder: Walked.finished)
+    files: dict[str, tuple[int, str]] = {}  # (those looked for: Walked.files)
     order: list[str] = []  # each folder before those in it
     stack = [""]
     while stack:
@@ -587,6 +592,9 @@ def totals(base: Path) -> Walked:
                                 if counted[2] is None or info.st_ctime > counted[2]:
                                     counted[2] = info.st_ctime
                                 sure = name
+                                if keep and keep(name):
+                                    path = f"{rel}/{name}" if rel else name
+                                    files[path] = (info.st_size, stamp(info))
                             elif sort != OWN:
                                 maybe.append(entry)
                     except OSError:  # (gone meanwhile)
@@ -598,7 +606,10 @@ def totals(base: Path) -> Walked:
                 for entry in maybe:
                     if entry.name not in work:
                         with contextlib.suppress(OSError):  # (gone meanwhile)
-                            _count(counted, entry.stat(follow_symlinks=False))
+                            _count(counted, info := entry.stat(follow_symlinks=False))
+                            if keep and keep(entry.name):
+                                path = f"{rel}/{entry.name}" if rel else entry.name
+                                files[path] = (info.st_size, stamp(info))
             if sure is not None:
                 noted[rel] = f"{rel}/{sure}" if rel else sure
         except OSError:
@@ -617,6 +628,7 @@ def totals(base: Path) -> Walked:
                 noted.setdefault(up_rel, noted[rel])
     found = Walked({rel: FolderTotal(*counted) for rel, counted in own.items()})
     found.finished = noted
+    found.files = files
     return found
 
 

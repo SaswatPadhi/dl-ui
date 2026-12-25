@@ -525,6 +525,10 @@ class Pictures:
             if not self._viewing_now:
                 self._not_viewing.set()
 
+    async def unviewed(self) -> None:
+        """Till nothing a window shows is being made (``viewing``)."""
+        await self._not_viewing.wait()
+
     async def ahead(self, job_id: str, downloader: Downloader, asked: bool = False) -> None:
         """Prefetch the pictures, then the first clips, of the files the file picker shows first,
         whichever its order, before it's opened, as Settings has it (``previews.chosen``): in the

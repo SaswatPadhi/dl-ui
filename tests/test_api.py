@@ -31,7 +31,7 @@ from PIL import Image
 
 from dlui.app import create_app, host_allowed
 from dlui.db import MIGRATIONS
-from dlui.disk import browse
+from dlui.disk import browse, peeks
 from dlui.downloaders import Item, Media, default_registry
 from dlui.downloaders.options import OptionSpec
 from dlui.downloaders.registry import EXCEPTIONS
@@ -44,7 +44,7 @@ from dlui.queue.tasks import Tasks
 from dlui.store import Job, now
 from tests.conftest import refresh_listing, wait_job, wait_listed
 from tests.support.dummy import Dummy, routes
-from tests.support.servers import FAKE_HOST, Socks5Proxy, picture, serve_app
+from tests.support.servers import FAKE_HOST, Socks5Proxy, picture, scene, serve_app
 
 JSON = {"content-type": "application/json"}
 
@@ -3766,6 +3766,136 @@ def test_pictures_kept_before_fingerprints_get_theirs(settings, registry, file_s
     with TestClient(create_app(settings, registry)) as client:
         wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 0], [2, 0], None])
         assert sorted(settings.previews_dir.rglob("*.phash")) == sorted(kept)
+
+
+def _counted(client, path: str) -> dict:
+    """How many copies each file of a folder of the download folder has (by its name)."""
+    entries = client.get("/api/files", params={"path": path}).json()["entries"]
+    return {e["name"]: e.get("dupes") for e in entries if not e.get("folder")}
+
+
+def test_the_download_folders_files_are_compared_too(settings, registry, monkeypatch):
+    """The download folder's pictures and videos are compared too, from FIRST_WALK on: a picture
+    by what it looks like, its fingerprint made from it (no small copy of it made), a video by
+    its name; not a file of another kind, nor a hidden one. Counted on the folder's listing.
+    One moved to the trash is no longer compared, and one put back is again."""
+    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(copies, "AGAIN_AFTER", 0.02)
+    folder = settings.download_dir / "x"
+    folder.mkdir(parents=True)
+    scene(1).save(folder / "sunset.jpg")
+    scene(1).save(folder / "IMG_0001.png")  # (the same picture, another name)
+    scene(2).save(folder / "lake.jpg")
+    for name in ("clip.mp4", "Clip (1).mp4", "sunset.txt"):
+        (folder / name).write_bytes(b"x")
+    (settings.download_dir / ".kept").mkdir()
+    scene(1).save(settings.download_dir / ".kept" / "sunset.jpg")
+    sunsets, clips = {"sunset.jpg": [2, 2], "IMG_0001.png": [2, 2]}, [2, 2]
+    with TestClient(create_app(settings, registry)) as client:
+        wait_until(
+            lambda: (
+                _counted(client, "x")
+                == {
+                    **sunsets,
+                    "lake.jpg": None,
+                    "clip.mp4": clips,
+                    "Clip (1).mp4": clips,
+                    "sunset.txt": None,
+                }
+            )
+        )
+        kept = settings.previews_dir / peeks.FILES
+        assert sorted(p.suffix for p in kept.iterdir()) == [".phash"] * 3
+        gone = client.delete("/api/files/x/IMG_0001.png").json()
+        wait_until(lambda: _counted(client, "x")["sunset.jpg"] is None)
+        client.post("/api/trash/restore", json={"ids": [gone["id"]]})
+        wait_until(lambda: _counted(client, "x")["sunset.jpg"] == [2, 2])
+
+
+def test_what_an_open_copies_window_of_the_download_folders_lacks_is_made_first(
+    settings, registry, monkeypatch
+):
+    """What an open copies window of the download folder's files lacks is made first, from the
+    files (their small copies, as it shows them), the background's fingerprinting waiting its
+    turn; and they're compared as they come."""
+    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(copies, "AGAIN_AFTER", 0.02)
+
+    async def never(self):  # (the background's turn never comes)
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(pictures.Pictures, "unviewed", never)
+    folder = settings.download_dir / "x"
+    folder.mkdir(parents=True)
+    for name, seed in (("sunset.jpg", 1), ("Sunset (1).jpg", 1), ("sunset (2).jpg", 3)):
+        scene(seed).save(folder / name)
+    with TestClient(create_app(settings, registry)) as client:
+        wait_until(lambda: list(_counted(client, "x").values()) == [[3, 3]] * 3)  # (by name)
+
+        def asked() -> dict:
+            return client.get("/api/dupes", params={"path": "x/sunset.jpg"}).json()
+
+        first = asked()  # (once: asked again, what it lacked may have come)
+        assert first["comparing"] and [c["visual"] for c in first["copies"]] == [None, None]
+        wait_until(lambda: not asked()["comparing"])
+        assert [(c["path"], c["visual"]) for c in asked()["copies"]] == [("x/Sunset (1).jpg", 1)]
+        assert _counted(client, "x")["sunset (2).jpg"] is None  # (unlike)
+        assert len(list((settings.previews_dir / peeks.FILES).glob("*.webp"))) == 3
+
+
+def test_the_download_folders_pictures_are_fingerprinted_once_windows_are_shown(
+    settings, registry, monkeypatch
+):
+    """The download folder's pictures are fingerprinted in the background once what a window
+    shows is made, not meanwhile."""
+    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    walk, totals = threading.Event(), browse.totals
+
+    def walked(*args):  # (once the window's under way)
+        walk.wait(10)
+        return totals(*args)
+
+    monkeypatch.setattr(browse, "totals", walked)
+    folder = settings.download_dir / "x"
+    folder.mkdir(parents=True)
+    scene(1).save(folder / "sunset.jpg")
+    scene(2).save(folder / "Sunset (1).jpg")
+    with TestClient(create_app(settings, registry)) as client:
+        viewing = client.app.state.services.manager.pictures.viewing()
+        client.portal.call(viewing.__enter__)
+        walk.set()
+        both = {"sunset.jpg": [2, 2], "Sunset (1).jpg": [2, 2]}  # (by their names)
+        wait_until(lambda: _counted(client, "x") == both)
+        time.sleep(0.3)  # (no fingerprint meanwhile)
+        assert not list((settings.previews_dir / peeks.FILES).glob("*.phash"))
+        client.portal.call(viewing.__exit__, None, None, None)
+        wait_until(lambda: _counted(client, "x") == {"sunset.jpg": None, "Sunset (1).jpg": None})
+
+
+def test_a_downloaded_file_is_one_file_compared_its_jobs_and_the_folders(
+    settings, registry, file_server, monkeypatch
+):
+    """A job's downloaded file is one file compared, the download folder's too: what the folder
+    tells of it (its fingerprint) where its job's listing doesn't. Its job removed, it's still
+    compared, as the folder's. The folder is walked again every WALK_EVERY: a file put there by
+    something else is compared then."""
+    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(copies, "WALK_EVERY", 0.05)
+    monkeypatch.setattr(sys.modules[__name__], "_LISTED", {"a": [("beach.jpg", 4)]})
+    for path in ("b/beach.jpg", "x/IMG_7.png"):  # (the same picture: its job has none of it)
+        (settings.download_dir / path).parent.mkdir(parents=True)
+        scene(4).save(settings.download_dir / path)
+    with TestClient(create_app(settings, registry)) as client:
+        jobs = _pictured(client, file_server, monkeypatch, fetched=False)
+        services = client.app.state.services
+        client.portal.call(services.store.mark_done, jobs["a"], {"k0"})
+        client.portal.call(services.store.found_at, jobs["a"], {0: "b/beach.jpg"})
+        wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 2]])
+        assert _counted(client, "b") == {"beach.jpg": [2, 2]}
+        assert client.delete(f"/api/jobs/{jobs['a']}").status_code == 204
+        assert _counted(client, "x") == {"IMG_7.png": [2, 2]}
+        scene(4).save(settings.download_dir / "x" / "IMG_8.png")
+        wait_until(lambda: _counted(client, "x") == {"IMG_7.png": [3, 3], "IMG_8.png": [3, 3]})
 
 
 def test_a_run_from_links_listed_a_while_ago_lists_them_again_first(client, monkeypatch):

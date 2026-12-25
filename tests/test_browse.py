@@ -354,6 +354,33 @@ def test_totals_name_the_folders_as_listings_do(tmp_path, name):
     assert found[name].saved == found[""].saved and found[name].saved is not None
 
 
+def test_the_walk_finds_the_files_looked_for_as_listings_say(tmp_path):
+    """The walk that counts what the folders hold finds the files looked for (by their names)
+    too: each as listings have it, its size and when it last changed. Not a hidden one, nor what
+    the tools are still writing, nor anything through a link."""
+    base = tmp_path.resolve()
+    (base / "g" / "h").mkdir(parents=True)
+    (base / "g" / "a.jpg").write_bytes(b"x" * 3)
+    (base / "g" / "h" / "Done [abc].mp4").write_bytes(b"x" * 5)
+    (base / "g" / "h" / "Next [def].mp4.part").write_bytes(b"x")
+    (base / "g" / "h" / "Next [def].f137.mp4").write_bytes(b"x")  # (a stream, not merged yet)
+    (base / "g" / "h" / "Solo.f137.mp4").write_bytes(b"x" * 7)  # (one alone: finished, so)
+    (base / "g" / "notes.txt").write_bytes(b"x")
+    (base / ".kept").mkdir()
+    (base / ".kept" / "b.jpg").write_bytes(b"x")
+    (base / "c.jpg").symlink_to(base / "g" / "a.jpg")
+    found = browse.totals(base, keep=lambda name: name.endswith((".jpg", ".mp4")))
+    listed = {
+        f"{folder}/{e['name']}": (e["size"], e["modified"])
+        for folder in ("g", "g/h")
+        for e in browse.folder(base, folder)
+        if not e.get("folder")
+    }
+    assert found.files == {k: v for k, v in listed.items() if not k.endswith(".txt")}
+    assert sorted(found.files) == ["g/a.jpg", "g/h/Done [abc].mp4", "g/h/Solo.f137.mp4"]
+    assert browse.totals(base).files == {}
+
+
 def test_partial_files_and_partial_only_folders_are_hidden_and_uncounted(tmp_path):
     """In-progress and temp files (.part, .part-Frag*, .ytdl, yt-dlp unmerged .f<fmt>/.temp,
     curl .partial.<ts>) don't show up in listings or searches, don't count toward folder sizes,

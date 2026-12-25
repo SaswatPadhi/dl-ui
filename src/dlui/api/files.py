@@ -42,13 +42,14 @@ async def list_folder(
     null: something else, maybe text); a picture or a video with its picture's name
     (``thumb``, for ``GET /thumbs/{path}?v=``: null once it's found to have none), a video
     with its clips' (``preview``, for ``GET /clips/{n}/{path}?v=``), those cut (``clips``)
-    and its length (``duration``) once they're known. Each folder with its ``size`` and the
-    number of ``files`` in it, all the way down (null until they're counted, which they are
-    again every few seconds). Hidden ones (a name starting with "."), dl-ui's own folder
-    among them, aren't listed, nor reached; nor is anything out of the download folder (a
-    link that points out of it). Nor are the files the tools are still writing or working on
-    ("x.mp4.part"; yt-dlp's streams, till they're merged: ``browse.partials``), nor a folder
-    holding only those.
+    and its length (``duration``) once they're known; one with copies (``GET /dupes``), with
+    how many it has, itself counted, and how many of those are downloaded (``dupes``: [3, 2],
+    say). Each folder with its ``size`` and the number of ``files`` in it, all the way down
+    (null until they're counted, which they are again every few seconds). Hidden ones (a name
+    starting with "."), dl-ui's own folder among them, aren't listed, nor reached; nor is
+    anything out of the download folder (a link that points out of it). Nor are the files the
+    tools are still writing or working on ("x.mp4.part"; yt-dlp's streams, till they're
+    merged: ``browse.partials``), nor a folder holding only those.
 
     With ``search``, the names that hold it (whatever its case) in the folder and in its
     folders, all the way down, the nearest first, each with ``path``, the folder it's in
@@ -83,6 +84,8 @@ async def list_folder(
                 entry["size"] = entry["files"] = entry["saved"] = None
         else:
             entry |= svc.peeks.about(here, entry)
+            if counted := svc.manager.copies.counts(f"p:{here}"):
+                entry["dupes"] = counted
     answer: dict[str, Any] = {"path": rel, "entries": entries}
     if needle:
         answer |= {"search": needle, "more": more}
