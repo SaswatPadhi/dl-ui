@@ -37,13 +37,14 @@ import time
 from collections.abc import Collection, Iterable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from dlui import browse, safefs, storage
 from dlui.errors import JobError, UserError
-from dlui.files import downloads_path
-from dlui.queue import JobManager
 from dlui.store import Job
+
+if TYPE_CHECKING:
+    from dlui.queue import JobManager
 
 log = logging.getLogger(__name__)
 
@@ -64,11 +65,6 @@ def _closing(fd: int) -> Iterator[int]:
         yield fd
     finally:
         os.close(fd)
-
-
-def _within(path: str, folder: str) -> bool:
-    """Whether ``path`` is ``folder`` or in it (both as the downloads name them: "a/b")."""
-    return path == folder or path.startswith(f"{folder}/")
 
 
 def _folder_of(folder: str, files: dict[str, str]) -> str | None:
@@ -715,7 +711,7 @@ class Trash:
         taken = []
         for job in jobs:
             for at, idxs in (await self._files_of(job)).items():
-                if _within(at, path):
+                if browse.within(at, path):
                     taken += [(job.id, idx, at) for idx in idxs]
         return taken
 
@@ -787,7 +783,7 @@ class Trash:
             if not (writing := await self.manager.files.downloading(job_id, idx)):
                 raise
             found = writing[0]
-        if (at := downloads_path(str(found), self.settings.download_dir)) is None:
+        if (at := browse.downloads_path(str(found), self.settings.download_dir)) is None:
             raise UserError("This file isn't in the downloads", 404)
         return await self.delete(at)
 
@@ -905,7 +901,7 @@ class Trash:
             items = [
                 i
                 for i in await self.store.in_trash(trash_id)
-                if any(_within(i[2], at) for at in back)
+                if any(browse.within(i[2], at) for at in back)
             ]
             there = [
                 (job_id, idx)
@@ -949,7 +945,7 @@ class Trash:
             items = [
                 i
                 for i in await self.store.in_trash(trash_id)
-                if any(_within(i[2], at) for at in gone)
+                if any(browse.within(i[2], at) for at in gone)
             ]
             await self.store.purged_items(items)
             await self._changed_entry(trash_id, entry)

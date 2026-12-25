@@ -140,6 +140,21 @@ def _charset(fd: int) -> str | None:
     return "utf-8"
 
 
+def downloads_path(path: str, root: Path) -> str | None:
+    """A tool's word for where a file is, as the downloads name it ("a/b.jpg"), if it's in them
+    (as it's written; the downloads as they're named, or as they really are); else None."""
+    for top in (os.path.normpath(root), os.path.realpath(root)):
+        full = os.path.normpath(os.path.join(top, path))
+        if full.startswith(os.path.join(top, "")):
+            return os.path.relpath(full, top)
+    return None
+
+
+def within(path: str, folder: str) -> bool:
+    """Whether ``path`` is ``folder`` or in it (both as the downloads name them: "a/b")."""
+    return path == folder or path.startswith(f"{folder}/")
+
+
 def hidden(path: Path, base: Path) -> bool:
     """Whether ``path`` (a real one: no links on its way) is out of ``base``, or hidden in it."""
     if path == base:

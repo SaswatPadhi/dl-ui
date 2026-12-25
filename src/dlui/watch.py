@@ -30,10 +30,13 @@ import struct
 import time
 from collections.abc import Iterable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from dlui import safefs
-from dlui.files import within
-from dlui.queue import JobManager
+from dlui.browse import within
+
+if TYPE_CHECKING:
+    from dlui.queue import JobManager
 
 log = logging.getLogger(__name__)
 

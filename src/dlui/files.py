@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from dlui import safefs
+from dlui.browse import downloads_path, within
 from dlui.downloaders import Downloader, Item, RunContext
 from dlui.downloaders.base import Folders, common_folder, downloaded_path, size_in
 from dlui.errors import JobError
@@ -21,21 +22,6 @@ if TYPE_CHECKING:
     from dlui.queue import JobManager
 
 log = logging.getLogger(__name__)
-
-
-def downloads_path(path: str, root: Path) -> str | None:
-    """A tool's word for where a file is, as the downloads name it ("a/b.jpg"), if it's in them
-    (as it's written; the downloads as they're named, or as they really are); else None."""
-    for top in (os.path.normpath(root), os.path.realpath(root)):
-        full = os.path.normpath(os.path.join(top, path))
-        if full.startswith(os.path.join(top, "")):
-            return os.path.relpath(full, top)
-    return None
-
-
-def within(path: str, folder: str) -> bool:
-    """Whether ``path`` is ``folder`` or in it (both as the downloads name them: "a/b")."""
-    return path == folder or path.startswith(f"{folder}/")
 
 
 def in_folder(path: str, folder: Path) -> bool:
