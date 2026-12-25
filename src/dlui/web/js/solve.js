@@ -6,7 +6,7 @@
 
 import { opened } from "./back.js";
 import { closes } from "./sheet.js";
-import { on, profile, proxyBadge, sortedJobs, state, UNTITLED } from "./state.js";
+import { on, profile, proxyBadge, secondsLeft, sortedJobs, state, UNTITLED } from "./state.js";
 import { $, api, clock, duration, esc, keepToasts, toast } from "./util.js";
 
 const sheet = $("#solve-sheet");
@@ -15,6 +15,7 @@ let ids = []; // those to solve, in order: the one tapped first
 let begun = new Set(); // those of them that dl-ui has told it's at
 const answered = new Map(); // and those whose answer the host is looking at: a timer
 let now = null; // the one shown
+let times = 0; // that the sheet has been opened
 
 /** Whether a download needs the user: its captcha is there to be solved, or will be (not once it's
  * answered, unless it's back). */
@@ -28,6 +29,7 @@ export async function openSolve(id) {
   begun = new Set(ids.filter((i) => state.jobs.get(i)?.solve?.state !== "ready"));
   now = id;
   const ready = ids.filter((i) => !begun.has(i) || state.jobs.get(i)?.solve?.alone);
+  const opening = ++times;
   draw();
   sheet.showModal();
   opened(sheet);
@@ -36,7 +38,9 @@ export async function openSolve(id) {
     await come(ready);
   } catch (e) {
     toast(e.message);
-    if (sheet.open) sheet.close();
+    if (!sheet.open || opening !== times) return; // (closed meanwhile, or opened for another)
+    ids = ids.filter((i) => begun.has(i)); // (the others are there to be solved still)
+    draw();
   }
 }
 
@@ -76,7 +80,7 @@ function follow(id, job) {
   else if (at !== "ready" || begun.has(id)) { // (ready still: not begun yet)
     ids = ids.filter((i) => i !== id);
     const title = job?.title || UNTITLED;
-    if (at === "ready") toast(`${title}: its captcha wasn't answered in time`);
+    if (at === "ready") { if (job.solve.why) toast(`${title}: ${job.solve.why}`); }
     else if (at === "wait") toast(`${job.solve.host} has you wait till ${clock(job.solve.until, true)}`, "secondary");
     else if (at === "off") toast(job.solve.why);
     else if (job?.status === "failed") toast(`${title}: ${job.error}`);
@@ -105,7 +109,7 @@ function pick() {
 // --- what's shown -------------------------------------------------------------------------------------
 
 let shown = null; // the one drawn last
-let ends = null; // when its countdown ends, or it's too late (performance.now()'s clock)
+let time = null; // its countdown's, or what's left to answer it, as they're drawn: whose, till when, of how much
 let ticking = 0;
 
 function draw() {
@@ -116,9 +120,10 @@ function draw() {
     now = shown = id;
     $("#solve-via").innerHTML = `<span class="badge rounded-pill site">${esc(job.site)}</span>${proxyBadge(profile(job.proxy))}`;
     drop();
+    box.replaceChildren(); // (the last one's picture)
   }
   $("#solve-title").textContent = $("#solve-title").title = job.title || UNTITLED; // (its page may say it)
-  const { host, phase, picture, width, height, typing, left, of } = job.solve || {};
+  const { host, phase, picture, width, height, typing } = job.solve || {};
   const there = picture != null;
   $("#solve-note").textContent = there ? "" : { countdown: `${host} has you wait`, sent: `Waiting for ${host}…` }[phase]
     ?? `Opening ${host || job.site}…`;
@@ -134,26 +139,30 @@ function draw() {
     drop();
     box.replaceChildren();
   }
-  timed(left, of);
+  timed(job);
   const more = ids.length - 1;
   $("#solve-more").textContent = more ? `${more} more after this` : "";
   return undefined;
 }
 
-/** The time left, as a bar and in words; none, where it has no limit. */
-function timed(left, of) {
+/** The time left, as a bar and in words; none, where it has no limit. They go on by themselves, for as long
+ * as it's the same (to a second: it's told anew with each picture). */
+function timed(job) {
+  const left = secondsLeft(job), of = job.solve?.of;
+  const till = left == null || !of ? null : performance.now() + left * 1000;
+  if (till && time?.id === job.id && time.of === of && Math.abs(time.till - till) < 1000) return;
   const bar = $("#solve-left");
-  bar.hidden = left == null || !of;
-  ends = bar.hidden ? null : performance.now() + left * 1000;
+  time = till && { id: job.id, till, of };
+  bar.hidden = !time;
   clearInterval(ticking);
-  if (bar.hidden) return;
+  if (!time) return;
   const line = bar.querySelector(".progress-bar");
   line.style.transition = "none";
   line.style.transform = `scaleX(${Math.min(left / of, 1)})`;
   void getComputedStyle(line).transform; // (from there on)
   line.style.transition = `transform ${left}s linear`;
   line.style.transform = "scaleX(0)";
-  const say = () => { bar.lastElementChild.textContent = `${duration(Math.max(0, (ends - performance.now()) / 1000))} left`; };
+  const say = () => { bar.lastElementChild.textContent = `${duration(Math.max(0, (till - performance.now()) / 1000))} left`; };
   say();
   ticking = setInterval(say, 250);
 }
@@ -234,13 +243,15 @@ async function hand(body) {
 }
 
 box.addEventListener("pointerdown", (ev) => {
-  if (!ev.isPrimary || ev.button) return;
+  if (!ev.isPrimary || ev.button || !box.firstChild) return; // (its picture isn't there yet)
   ev.preventDefault(); // (no selection, nor the picture dragged)
   if (document.activeElement === $("#solve-text")) $("#solve-text").blur(); // (a phone's keyboard)
   box.setPointerCapture(ev.pointerId);
   point(ev, true);
 });
-box.addEventListener("pointermove", (ev) => { if (ev.isPrimary && (down || ev.pointerType === "mouse")) point(ev, down); });
+box.addEventListener("pointermove", (ev) => {
+  if (ev.isPrimary && box.firstChild && (down || ev.pointerType === "mouse")) point(ev, down);
+});
 for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
   box.addEventListener(type, (ev) => { if (ev.isPrimary && down) point(ev, false); });
 }
@@ -260,6 +271,7 @@ sheet.addEventListener("close", () => {
   if (sheet.open) return; // (opened again meanwhile)
   keepToasts(sheet);
   clearInterval(ticking);
+  time = null;
   // (one that's been answered goes on by itself)
   const left = ids.filter((id) => state.jobs.has(id) && needsYou(state.jobs.get(id)));
   for (const timer of answered.values()) clearTimeout(timer);
@@ -267,7 +279,9 @@ sheet.addEventListener("close", () => {
   begun.clear();
   ids = [];
   now = shown = null;
+  wanted = "";
   drop();
+  box.hidden = true;
   box.replaceChildren();
   if (left.length) api("/jobs/solve/stop", { method: "POST", body: { ids: left } }).catch((e) => toast(e.message));
 });

@@ -13,7 +13,9 @@ import { openDownloads } from "./downloads.js";
 import { openFiles } from "./jobfiles.js";
 import { openOptions } from "./jobsheet.js";
 import { needsYou, openSolve } from "./solve.js";
-import { ACTIVE, emit, on, profile, proxyBadge, siteBadge, sortedJobs, state, toolName, UNTITLED } from "./state.js";
+import {
+  ACTIVE, came, emit, on, profile, proxyBadge, secondsLeft, siteBadge, sortedJobs, state, toolName, UNTITLED,
+} from "./state.js";
 import { $, api, bytes, clock, compact, copyLink, esc, eta, format, parseSpeed, speed, stamp, storage, toast } from "./util.js";
 
 const list = $("#jobs");
@@ -120,12 +122,13 @@ function statsHtml(job) {
  * is in line for its host (one at a time through a profile); till when its host has it wait; how its
  * browser gets on; or that there's none to use. */
 function captchaText(job) {
-  const { state: at, host, place, until, why, phase, picture, left } = job.solve;
+  const { state: at, host, place, until, why, phase, picture } = job.solve;
   if (at === "wait") return [tight(`${host}'s wait: ${clock(until, true)}`), "text-gold"];
   if (at === "off") return [why, "text-gold"];
   if (at === "line") return [tight(`${place > 1 ? `#${place}` : "next"} for ${host}`), ""];
   if (at === "going" && picture == null) {
-    const ends = phase === "countdown" && left ? `: ${clock(new Date(Date.now() + left * 1000))}` : "";
+    const left = phase === "countdown" ? secondsLeft(job) : 0;
+    const ends = left ? `: ${clock(new Date(Date.now() + left * 1000), true)}` : "";
     return [{ countdown: tight(`${host}'s countdown${ends}`), sent: `waiting for ${host}…` }[phase] ?? `opening ${host}…`, ""];
   }
   return ["Captcha needed", "text-primary fw-semibold"];
@@ -661,7 +664,7 @@ async function hide(job, keyed) {
   const next = card?.nextElementSibling || card?.previousElementSibling;
   const changed = await api(`/jobs/${job.id}`, { method: "PATCH", body: { hidden: !job.hidden } });
   if (state.jobs.get(job.id) === job) { // (its event, which may come first, hasn't yet)
-    state.jobs.set(job.id, changed);
+    state.jobs.set(job.id, came(changed));
     emit("job", { job: changed, prev: job });
   }
   if (keyed && !inQueue(state.jobs.get(job.id) || changed)) next?.querySelector('[data-action="hide"]')?.focus();

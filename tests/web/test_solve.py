@@ -7,6 +7,7 @@ import base64
 import io
 import json
 import platform
+import re
 import tempfile
 import threading
 import time
@@ -252,6 +253,70 @@ def test_one_that_started_by_itself_has_a_captcha(solving: Solving) -> None:
     assert [name for name, _ in hands] == ["a.rar", "c.rar"]
 
 
+def shown(page: Page) -> str:
+    return page.inner_text("#solve-title")
+
+
+def seconds(page: Page) -> int:
+    """How many the sheet says there are left ("1:05 left")."""
+    minutes, rest = page.inner_text("#solve-left").removesuffix(" left").split(":")
+    return 60 * int(minutes) + int(rest)
+
+
+def test_the_time_left_goes_on(solving: Solving) -> None:
+    """Whatever comes meanwhile of another download's: its captcha, as it changes. Its bar too."""
+    over = threading.Event()
+
+    def script(visit: Visit) -> None:
+        if "/one/" in visit.order["link"]:
+            visit.captcha("white", seconds=60)
+            assert over.wait(30)
+        for color in ("white", "red", "green", "blue") * 8:
+            visit.captcha(color)
+            if over.wait(0.25):
+                break
+        visit.tapped()
+
+    solving.script = script
+    page = solving.page(DESKTOP)
+    first, _ = solving.add(page, "/one/a/a.rar", "/two/b/b.rar")
+    page.click(f'.job[data-id="{first}"] .solve')
+    until(page, ASKS)
+    page.wait_for_timeout(4000)
+    assert shown(page) == "a.rar" and seconds(page) <= 57
+    scale = "() => new DOMMatrix(getComputedStyle(document.querySelector('#solve-left"
+    assert page.evaluate(f"{scale} .progress-bar')).transform).a") < 0.96
+    page.keyboard.press("Escape")
+    over.set()
+
+
+def test_a_countdowns_end_is_when_it_is(solving: Solving) -> None:
+    """On the card, however often it's drawn again; with its day, if that's another."""
+    over = threading.Event()
+
+    def script(visit: Visit) -> None:
+        visit.say("wait", seconds=100_000 if "/one/" in visit.order["link"] else 7000)
+        assert over.wait(30)
+
+    solving.script = script
+    page = solving.page(DESKTOP)
+    one, two = solving.add(page, "/one/a/a.rar", "/two/b/b.rar")
+    page.click(f'.job[data-id="{one}"] .solve')
+    stats = [page.locator(f'.job[data-id="{job}"] .stats') for job in (one, two)]
+    for of in stats:
+        of.filter(has_text="countdown").wait_for()
+    assert re.search(r"[A-Z][a-z]+ \d+, \d+:\d\d", stats[0].inner_text().replace("\xa0", " "))
+    before = stats[1].inner_text()
+    page.evaluate(  # (as if an hour had gone by since that was said)
+        """() => { const [now, day] = [performance.now.bind(performance), Date.now];
+        performance.now = () => now() + 3600e3; Date.now = () => day() + 3600e3; }"""
+    )
+    page.evaluate("() => import('./js/state.js').then(({emit}) => emit('tools'))")
+    page.wait_for_timeout(300)
+    assert stats[1].inner_text() == before
+    over.set()
+
+
 def test_one_captcha_after_another_of_a_download(solving: Solving) -> None:
     """A wrong answer's, say. What was typed for the first isn't for the second; nor is a finger
     down on it still. The same words are sent again, as often as they're typed."""
@@ -331,6 +396,114 @@ def test_what_theyve_done_gets_there_in_order(solving: Solving) -> None:
         assert time.monotonic() < deadline, hands
         page.wait_for_timeout(50)
     assert hands == ["a", "ab", "abc", "abcd"]
+    page.keyboard.press("Escape")
+
+
+def test_the_next_ones_picture_is_its_own(solving: Solving) -> None:
+    """Till it's there, the last one's isn't shown in its place, nor does a tap go to it."""
+    hands: list[Any] = []
+
+    def script(visit: Visit) -> None:
+        visit.captcha("white" if "/one/" in visit.order["link"] else "red")
+        hands.append(visit.tapped())
+        visit.captcha(None)
+        visit.say("wait", seconds=3000)
+        visit.told.get(timeout=30)
+
+    solving.script = script
+    page = solving.page(DESKTOP)
+    first, second = solving.add(page, "/one/a/a.rar", "/two/b/b.rar")
+    looks: list[Any] = []
+    page.route(f"**/jobs/{second}/captcha?*", looks.append)
+    page.click(f'.job[data-id="{first}"] .solve')
+    until(page, ASKS)
+    page.wait_for_selector(f'.job[data-id="{second}"] .solve')
+    page.mouse.click(*at(page, 40, 30))
+    until(page, "() => document.querySelector('#solve-title').textContent === 'b.rar'")
+    page.wait_for_timeout(300)
+    assert looks and not page.evaluate(ASKS)
+    page.mouse.click(*at(page, 80, 30))
+    for look in looks:
+        look.continue_()
+    until(page, ASKS)
+    page.mouse.click(*at(page, 120, 30))
+    until(page, f"() => !({OPEN})()", timeout=15_000)
+    assert [round(x) for x, _ in hands] == [40, 120]
+
+
+def test_one_that_cant_be_begun_leaves_the_others(solving: Solving) -> None:
+    """What was there to be solved still is, in the sheet; with nothing left, that closes."""
+
+    def script(visit: Visit) -> None:
+        visit.captcha("white")
+        visit.tapped()
+        visit.captcha(None)
+        visit.say("wait", seconds=3000)
+        visit.told.get(timeout=30)
+
+    solving.script = script
+    page = solving.page(DESKTOP)
+    first, second = solving.add(page, "/one/a/a.rar", "/two/b/b.rar")
+    here = f'.job[data-id="{first}"] .solve'
+    page.wait_for_selector(here)
+    told = """(ids) => fetch('api/jobs/solve', {method: 'POST', body: JSON.stringify({ids}),
+      headers: {'content-type': 'application/json'}})"""
+    page.evaluate(told, [second])  # (by another of the user's devices, say)
+    until(page, f"""() => document.querySelector('.job[data-id="{second}"].status-running')""")
+    stops: list[Any] = []
+    page.route("**/api/jobs/solve", lambda r: r.fulfill(status=409, json={"detail": "Not now"}))
+    page.on("request", lambda r: stops.append(r.url) if r.url.endswith("/solve/stop") else None)
+    page.click(here)
+    page.locator(".toast", has_text="Not now").wait_for()
+    until(page, ASKS)
+    assert shown(page) == "b.rar" and page.evaluate(OPEN) and not stops
+    page.mouse.click(*at(page, 80, 30))
+    until(page, f"() => !({OPEN})()", timeout=15_000)
+    page.click(here)
+    until(page, f"() => !({OPEN})()")
+    assert not stops
+
+
+def test_closed_elsewhere_or_too_late(solving: Solving) -> None:
+    """Why one's to be solved again is said, where that's known."""
+    late = threading.Event()
+
+    def script(visit: Visit) -> None:
+        visit.captcha("white")
+        if "/one/" in visit.order["link"]:
+            visit.tapped()
+        assert late.wait(20)
+        visit.ends("late")
+
+    solving.script = script
+    page = solving.page(DESKTOP)
+    first, _ = solving.add(page, "/one/a/a.rar", "/two/b/b.rar")
+    page.click(f'.job[data-id="{first}"] .solve')
+    until(page, ASKS)
+    stop = """(ids) => fetch('api/jobs/solve/stop', {method: 'POST', body: JSON.stringify({ids}),
+      headers: {'content-type': 'application/json'}})"""
+    page.evaluate(stop, [first])
+    until(page, "() => document.querySelector('#solve-title').textContent === 'b.rar'")
+    assert page.locator(".toast").count() == 0
+    late.set()
+    page.locator(".toast", has_text="b.rar: its captcha wasn't answered in time").wait_for()
+    until(page, f"() => !({OPEN})()")
+
+
+def test_on_a_screen_thats_low(solving: Solving) -> None:
+    """A phone on its side, say, or with its keyboard up: it's still as big as a finger needs."""
+
+    def script(visit: Visit) -> None:
+        big(visit)
+        visit.tapped()
+
+    solving.script = script
+    page = solving.page({"width": 740, "height": 260})
+    [job] = solving.add(page, "/one/a/a.rar")
+    page.click(f'.job[data-id="{job}"] .solve')
+    until(page, ASKS)
+    box = page.locator("#solve-box").bounding_box()
+    assert box["height"] >= 250 and abs(box["width"] / box["height"] - 500 / 700) < 0.01
     page.keyboard.press("Escape")
 
 

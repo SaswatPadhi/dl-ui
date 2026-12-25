@@ -72,6 +72,13 @@ export const numeric = (text) => !/\p{Ll}/u.test(text);
 /** A site's chip. */
 export const siteBadge = (site) => `<span class="badge rounded-pill site${numeric(site) ? " number" : ""}">${esc(site)}</span>`;
 
+/** A job as it has just come, with when (performance.now()'s clock): what it counts down goes on from there. */
+export const came = (job) => Object.assign(job, { came: performance.now() });
+/** The seconds left by now of what its browser waits for (its host's countdown, or its captcha's time): none
+ * (null), where there's no such end. */
+export const secondsLeft = ({ solve, came: at }) =>
+  (solve?.left == null ? null : Math.max(0, solve.left - (performance.now() - at) / 1000));
+
 export const ACTIVE = new Set(["queued", "running"]);
 
 /** Jobs in the queue's order, top first: new ones go on top, and only sorting moves them. */

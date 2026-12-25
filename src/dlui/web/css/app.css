@@ -952,13 +952,14 @@ dialog.sheet > form { display: flex; flex-direction: column; min-height: 0; }
   dialog.sheet { width: 100%; max-width: 100%; max-height: 85dvh; margin: auto 0 0; border-radius: var(--bs-border-radius-lg) var(--bs-border-radius-lg) 0 0; }
 }
 [data-bs-theme="dark"] dialog.sheet { background: var(--bs-tertiary-bg); }
-/* A captcha's (solve.js): its host and profile; its picture as big as it is there, or as fits, the page
-   not scrolling under a finger on it; the time left under it */
+/* A captcha's (solve.js): its host and profile; its picture as big as it is there, or as fits (but where that's
+   too small for a finger: scrolled to, beside it), the page not scrolling under a finger on it; the time left
+   under it */
 .solve-via { display: flex; align-items: center; gap: .5rem; margin-bottom: .85rem; }
 .solve-wait { display: flex; align-items: center; justify-content: center; gap: .5rem; min-height: 5rem; color: var(--bs-secondary-color); }
 #solve-sheet { --most: calc(100dvh - 2rem); max-height: var(--most); }
 @media (max-width: 575.98px) { #solve-sheet { --most: 92dvh; } }
-.solve-box { width: min(100%, var(--w) * 1px, (var(--most) - 15.5rem) * var(--w) / var(--h)); aspect-ratio: var(--w) / var(--h); margin: .25rem auto;
+.solve-box { width: min(100%, var(--w) * 1px, max(16rem, var(--most) - 15.5rem) * var(--w) / var(--h)); aspect-ratio: var(--w) / var(--h); margin: .25rem auto;
   touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: default; }
 .solve-box img { display: block; width: 100%; height: 100%; pointer-events: none; }
 .solve-toasts { position: fixed; top: 0; right: 0; } /* (off the picture, at the screen's top) */

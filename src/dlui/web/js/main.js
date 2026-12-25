@@ -15,7 +15,7 @@ import "./serverlog.js";
 import "./sets.js";
 import "./settings.js";
 import "./tasks.js";
-import { emit, state } from "./state.js";
+import { came, emit, state } from "./state.js";
 import { $, api, storage } from "./util.js";
 import { closeViewer } from "./viewer.js";
 
@@ -52,13 +52,13 @@ tops.observe($("#app-view > .navbar"), { box: "border-box" });
 
 const HANDLERS = {
   state(s) {
-    Object.assign(state, s, { jobs: new Map(s.jobs.map((j) => [j.id, j])) });
+    Object.assign(state, s, { jobs: new Map(s.jobs.map((j) => [j.id, came(j)])) });
     ["tools", "proxies", "queue", "jobs", "auto", "trash", "tasks"].forEach((topic) => emit(topic));
     setConnected(true);
   },
   job(job) {
     const prev = state.jobs.get(job.id);
-    state.jobs.set(job.id, job);
+    state.jobs.set(job.id, came(job));
     emit("job", { job, prev });
   },
   job_removed({ id }) {
