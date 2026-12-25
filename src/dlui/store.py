@@ -367,17 +367,23 @@ class Store:
         return Job.from_row(row) if row else None
 
     async def next_retry(
-        self, full: Collection[str] = (), held: tuple[Collection[str], Collection[str]] = ((), ())
+        self,
+        full: Collection[str] = (),
+        held: tuple[Collection[str], Collection[str]] = ((), ()),
+        solved: tuple[Collection[str], Collection[str]] = ((), ()),
     ) -> str | None:
         """When the next job waiting to be retried is due, or a finished job's files that
-        failed (but those of ``full`` profiles, and those ``held``, as claim_next has them)."""
+        failed (but those of ``full`` profiles, those ``held``, and those not ``solved``, as
+        claim_next has them)."""
         tools, profiles = held
+        each = [json.dumps(list(some)) for some in solved]
         row = await self.db.fetchone(
             "SELECT MIN(retry_at) FROM jobs WHERE status IN ('queued', 'completed', 'failed')"
             f" AND proxy_id NOT IN ({', '.join('?' * len(full))})"
             f" AND NOT (tool IN ({', '.join('?' * len(tools))})"
-            f" AND proxy_id IN ({', '.join('?' * len(profiles))}))",
-            (*full, *tools, *profiles),
+            f" AND proxy_id IN ({', '.join('?' * len(profiles))}))"
+            f" AND (tool NOT IN {_EACH} OR id IN {_EACH})",
+            (*full, *tools, *profiles, *each),
         )
         return row[0] if row else None
 

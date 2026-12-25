@@ -133,6 +133,7 @@ class Solving:
         self._there: set[str] = set()  # jobs whose file was saved before
         self._solved: set[str] = set()  # those, and jobs with their link: they go on by themselves
         self._alone: set[str] = set()  # those that may start by themselves, their hosts' way
+        self._again: list[str] = []  # when others of those are to be tried again
         self._asked: set[Line] = set()  # where one had a captcha all the same, not solved since
         self._told: list[str] = []  # by the user, to be solved: in line for a browser
         self._begun: set[str] = set()  # those whose runs have started for it
@@ -169,9 +170,12 @@ class Solving:
     # --- whose turn it is -------------------------------------------------------------------------
 
     def solved(self) -> tuple[list[str], list[str]]:
-        """The tools whose jobs don't start by themselves, and those of them that do (as the
-        store's ``claim_next`` takes them)."""
-        return list(self.tools), [*self._solved, *self._alone]
+        """The tools whose jobs don't start by themselves, and those of them that do now (as the
+        store's ``claim_next`` takes them): those with their link; and, while there's room for one
+        browser more, those that need nobody."""
+        claimed = sum(job_id in self.manager.active for job_id in self._alone)  # (not begun yet)
+        room = self.browser.room - len(self._begun) - len(self._told) - claimed
+        return list(self.tools), [*self._solved, *(self._alone if room > 0 else ())]
 
     async def _look_for_files(self, jobs: Collection[Job]) -> None:
         """Those whose link's file was saved before: a run finds whether it's there still, and
@@ -204,6 +208,7 @@ class Solving:
     def ended(self, job_id: str) -> None:
         """A job's run is over, and saved so: another's turn, maybe."""
         self._begun.discard(job_id)
+        self._alone.discard(job_id)
         self._going.pop(job_id, None)
         if job_id in self._known:
             self._due.set()
@@ -226,9 +231,11 @@ class Solving:
             self.manager.bus.publish("browser", tool.status())
 
     async def _keep(self) -> None:
-        """The lines as they are, whenever something changes them, or a host's wait is over."""
+        """The lines as they are, whenever something changes them, or a wait is over: a host's, or a
+        job's that's to be tried again."""
         while True:
-            ends = [datetime.fromisoformat(until).timestamp() for until in self._until.values()]
+            waits = [*self._until.values(), *self._again]
+            ends = [datetime.fromisoformat(until).timestamp() for until in waits]
             soonest = min((max(0.0, end - time.time()) for end in ends), default=None)
             if any(said and said.get("why") == NO_PLUGIN for said in self._shown.values()):
                 soonest = LOOK if soonest is None else min(soonest, LOOK)  # (one may be put there)
@@ -258,8 +265,7 @@ class Solving:
             lambda: {j.id for j in jobs if j.id in self._there or FileHost.has_link(folder / j.id)}
         )
         # (Nothing's waited for from here on: all of it is as it is now)
-        before = self._solved | self._alone
-        self._solved = solved
+        before, self._solved, moment = self._solved, solved, now()
         self._until = {line: until for line, until in self._until.items() if until > now()}
         held = self.manager.dispatcher.paused or self.manager.stopping
         busy: set[Line] = set()
@@ -275,12 +281,17 @@ class Solving:
             else:
                 waiting.append((job, host))
         places: dict[Line, int] = {}
-        told, alone = set(), []
+        told, alone, again = set(), set(), []
         for job, host in waiting:
             if host is None:
                 shown[job.id] = {"state": "off", "why": NO_PLUGIN}
                 continue
             line = (host.id, job.proxy_id)
+            by_itself = host.alone and line not in self._asked and not self.browser.problem
+            if by_itself and job.retry_at and job.retry_at > moment:  # (the others go meanwhile)
+                shown[job.id] = None
+                again.append(job.retry_at)
+                continue
             place = places[line] = places.get(line, 0) + 1
             said: dict[str, Any] | None = {"state": "line", "host": host.name, "place": place}
             if self.browser.problem:
@@ -291,20 +302,19 @@ class Solving:
                 elif job.id in self._told and not held:
                     said["state"] = "told"
                     told.add(job.id)
-                elif not host.alone or line in self._asked:
+                elif not by_itself:
                     said["state"] = "ready"
                     if why := self._why.get(job.id):
                         said["why"] = why
                 else:
                     said = None
-                    alone.append(job.id)
+                    alone.add(job.id)
             shown[job.id] = said
         self._told = [job_id for job_id in self._told if job_id in told]
-        # (The others by themselves are for once a browser has gone)
-        room = self.browser.room - len(self._begun) - len(self._told)
-        self._alone = set(alone[: max(room, 0)])
+        self._alone = alone | {job_id for job_id in self._alone if job_id in self.manager.active}
+        self._again = again
         last, self._shown = self._shown, shown
-        if (self._solved | self._alone) - before:
+        if alone or self._solved - before:  # (or there may be room for one of them now)
             self.manager.dispatcher.wake()
         for job in jobs:
             changed = last.get(job.id, {}) != shown.get(job.id, {})
@@ -645,8 +655,8 @@ class Solving:
         assert ctx and tool
         if run.told_to_stop.is_set():  # (how it ends is the run's to say)
             return Outcome(ok=False, again=True), "stopped by dl-ui"
-        if how in ("link", "limit") and not going.asking:  # (it goes on without the user again)
-            self._asked.discard((host.id, profile))
+        if how == "link" or (how == "limit" and not going.asking):
+            self._asked.discard((host.id, profile))  # (it goes on without the user again)
         if how == "link":
             if (found := link(ended.get("link"))) is None:
                 return self._failed("the browser handed over what isn't a link to a file"), None

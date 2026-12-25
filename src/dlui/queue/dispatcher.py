@@ -226,7 +226,8 @@ class Dispatcher:
             return job
         timeout, quotas = None, self.manager.quotas
         if self._free():  # (when a retry is due, or a profile's MEGA quota ends)
-            due = await self.store.next_retry(self._full(), quotas.waiting())
+            solved = self.manager.solving.solved()
+            due = await self.store.next_retry(self._full(), quotas.waiting(), solved)
             if dues := [d for d in (due, *quotas.used_up().values()) if d]:
                 timeout = (datetime.fromisoformat(min(dues)) - datetime.now(UTC)).total_seconds()
         with contextlib.suppress(TimeoutError):

@@ -27,6 +27,7 @@ from fastapi.testclient import TestClient
 from dlui.app import create_app
 from dlui.filehosts import browser as the_browser
 from dlui.filehosts.hosts import KNOWN, PLUGINS
+from dlui.queue import runs
 from dlui.queue.solving import Solving
 from dlui.store import Store
 from tests.conftest import wait_job
@@ -544,6 +545,72 @@ def test_a_captcha_that_comes_all_the_same(client, settings, file_server, add, a
         for job in (first, second):
             assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
         assert len(browser.seen) == 3
+
+
+def test_one_solved_as_its_file_comes_has_the_next_start(client, settings, file_server, add, alone):
+    """The page goes on to the file at once, before anything's said of its captcha: it's solved."""
+
+    def script(visit: Visit) -> None:
+        if visit.order["link"].endswith("a.rar.html"):
+            visit.captcha()
+            visit.tapped()
+        visit.leads_to(file_server.url(f"/files/{visit.order['link'][-10:-5]}?size=5000"))
+
+    with StandIn(settings.browser_dir, script):
+        first, second = add("a"), add("b")
+        until(client, first, lambda now: (now["solve"] or {}).get("picture"))
+        client.post("/api/jobs/solve", json={"ids": [first["id"]]})
+        tap(client, first)
+        for job in (first, second):
+            assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
+
+
+def test_one_that_cant_start_yet_holds_up_no_other(client, settings, file_server, two, alone):
+    """As its profile has as many downloads as it may: there's room for one browser alone, and
+    another profile's gets it."""
+    (away, _), _ = two
+    client.put("/api/settings", json={"profile_max_active": {"direct": 1}, "max_active": 5})
+    slow = file_server.url("/files/slow.bin?size=9000000&rate=300000")
+    busy = client.post("/api/jobs", json={"url": slow, "tool": "curl"}).json()[0]
+    until(client, busy, lambda now: now["status"] == "running")
+
+    def script(visit: Visit) -> None:
+        base, name = visit.order["link"].split("/stand/")
+        visit.leads_to(f"{base}/files/{name.split('/')[0]}.rar?size=5000")
+
+    def add(url: str, proxy: str) -> dict:
+        return client.post("/api/jobs", json={"url": url, "proxy": proxy}).json()[0]
+
+    with StandIn(settings.browser_dir, script, room=1) as browser:
+        first = add(file_server.url("/stand/a/a.rar.html"), "direct")
+        second = add("http://stand.test/stand/b/b.rar.html", away)
+        assert wait_job(client, second["id"])["status"] == "completed", log(client, second)
+        assert client.get(f"/api/jobs/{first['id']}").json()["status"] == "queued"
+        assert len(browser.seen) == 1
+        client.post(f"/api/jobs/{busy['id']}/cancel")
+        assert wait_job(client, first["id"])["status"] == "completed", log(client, first)
+
+
+def test_one_thats_to_be_tried_again_holds_up_no_other(
+    client, settings, file_server, add, alone, monkeypatch
+):
+    """The next of its host's goes meanwhile; it goes itself, once it's to be."""
+    monkeypatch.setattr(runs, "RETRY_DELAYS", (6,))
+    with StandIn(settings.browser_dir, lambda visit: visit.told.get(timeout=20)) as browser:
+        first = add("a")
+        until(client, first, lambda now: browser.seen)
+    until(client, first, lambda now: now["retry_at"])  # (the browser went away)
+
+    def script(visit: Visit) -> None:
+        visit.leads_to(file_server.url(f"/files/{visit.order['link'][-10:-5]}?size=5000"))
+
+    with StandIn(settings.browser_dir, script) as browser:
+        second = add("b")
+        assert wait_job(client, second["id"])["status"] == "completed", log(client, second)
+        now = client.get(f"/api/jobs/{first['id']}").json()
+        assert (now["status"], now["solve"], bool(now["retry_at"])) == ("queued", None, True)
+        assert wait_job(client, first["id"])["status"] == "completed", log(client, first)
+        assert len(browser.seen) == 2
 
 
 def test_the_user_comes_to_a_captcha_thats_there(
