@@ -502,7 +502,12 @@ def test_direct_reaches_public_addresses_its_links_host_and_dns(tmp_path, monkey
     assert direct.allows(("93.184.215.14", 443)) and direct.allows(("2606:4700::6810:84e5", 80))
     local = ["127.0.0.1", "127.1.2.3", "0.0.0.0", "10.0.0.2", "172.17.0.1", "192.168.1.11"]
     local += ["169.254.169.254", "100.64.0.1", "::1", "::", "fe80::1", "fd00::1"]
+    # Of the kinds Python calls global: a local IPv4 one in IPv6's clothes, as a network with IPv6
+    # alone (NAT64), a translator or an old kernel has it; site-local ones; and multicast
+    local += ["64:ff9b::192.168.1.11", "64:ff9b::169.254.169.254", "::ffff:0:10.0.0.2"]
+    local += ["::127.0.0.1", "fec0::1", "ff02::1", "224.0.0.1"]
     assert [ip for ip in local if direct.allows((ip, 8080))] == []
+    assert direct.allows(("64:ff9b::93.184.215.14", 443))  # (a public one: NAT64 has to work)
     assert direct.allows(("192.168.1.10", 8080)) and direct.allows(("192.168.1.10", 443))
     assert direct.allows(("127.0.0.11", 53)) and not direct.allows(("127.0.0.11", 8080))
 
@@ -511,6 +516,7 @@ def test_direct_reaches_public_addresses_its_links_host_and_dns(tmp_path, monkey
 
     assert hosts("http://192.168.1.10:8080/a.mp4") == {"192.168.1.10"}
     assert hosts("http://[::ffff:10.0.0.2]/a") == {"10.0.0.2"}
+    assert hosts("http://[64:ff9b::10.0.0.2]/a") == {"64:ff9b::a00:2"}
     assert hosts("https://93.184.215.14/a") == hosts("https://example.com/a") == frozenset()
     assert hosts("http://localhost:8080/a") & {"127.0.0.1", "::1"}  # (looked up: a local name)
     assert hosts("not a link") == frozenset()

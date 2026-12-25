@@ -84,6 +84,10 @@ LOCAL_SUFFIXES = (".lan", ".local", ".home.arpa", ".internal", ".localhost")
 
 Address = tuple[str, int]
 
+# IPv6's public addresses, as far as they're given out; and IPv4's in its clothes, as a network
+# with IPv6 alone reaches them (NAT64)
+_INTERNET, _NAT64 = ipaddress.ip_network("2000::/3"), ipaddress.ip_network("64:ff9b::/96")
+
 
 def address(host: str, port: int) -> Address:
     """An address as the broker compares them: an IPv4-mapped IPv6 one as its IPv4 one."""
@@ -91,6 +95,15 @@ def address(host: str, port: int) -> Address:
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
         ip = ip.ipv4_mapped
     return str(ip), port
+
+
+def public(text: str) -> bool:
+    """Whether an IP address is the Internet's. Not all that Python calls global is: multicast,
+    IPv6's site-local ones, and a LAN's IPv4 one in IPv6's clothes, which NAT64 would undo."""
+    ip = ipaddress.ip_address(text)
+    if ip in _NAT64:
+        ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    return ip.is_global and not ip.is_multicast and (ip.version == 4 or ip in _INTERNET)
 
 
 def local_name(host: str) -> bool:
@@ -128,7 +141,7 @@ class Direct:
         ip, port = where
         if ip in self.hosts or (port == 53 and ip in self.resolvers):
             return True
-        return ipaddress.ip_address(ip).is_global
+        return public(ip)
 
 
 @dataclass(frozen=True)
@@ -219,7 +232,7 @@ async def _local_host(link: str | None) -> frozenset[str]:
         except OSError:
             return frozenset()
         return frozenset(address(str(info[4][0]), 0)[0] for info in infos)
-    return frozenset() if ipaddress.ip_address(ip).is_global else frozenset({ip})
+    return frozenset() if public(ip) else frozenset({ip})
 
 
 def tools_jail(ctx: RunContext, what: str, **kwargs) -> Jail:
