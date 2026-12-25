@@ -13,9 +13,9 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from dlui.errors import JobError
+from dlui.media.thumbs import fetching, stop_fetching
 from dlui.proxies import DIRECT_ID
 from dlui.store import QUEUED, RUNNING, Job
-from dlui.thumbs import fetching, stop_fetching
 
 if TYPE_CHECKING:
     from dlui.queue import JobManager

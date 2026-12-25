@@ -26,7 +26,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 import dlui.proxies
-from dlui import previews, sandbox
+from dlui import sandbox
+from dlui.media import previews
 from tests.conftest import wait_job, wait_listed
 from tests.support.dummy import routes
 from tests.support.servers import HttpProxy, LiveServer, Socks5Proxy

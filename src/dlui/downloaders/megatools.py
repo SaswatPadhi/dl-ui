@@ -329,7 +329,7 @@ class Megatools(Downloader):
             raise OSError("not a file MEGA could be asked about")
         reply = mega.answer(await run(mega.argv(ctx, link, mega.download(link, item.key))))
         if media := mega.media(reply, key, ctx):  # (an empty file: nothing to tell)
-            from dlui import previews  # (here: it imports the plugins)
+            from dlui.media import previews  # (here: it imports the plugins)
 
             await previews.probe(media, ctx)
 

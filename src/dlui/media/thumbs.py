@@ -28,10 +28,11 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from dlui import previews, safefs, sandbox
+from dlui import safefs, sandbox
 from dlui.downloaders import RunContext
 from dlui.downloaders.base import fetch_args
-from dlui.previews import frame
+from dlui.media import previews
+from dlui.media.previews import frame
 from dlui.proxies import redact, scrubbed_env
 
 log = logging.getLogger(__name__)

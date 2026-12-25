@@ -19,8 +19,8 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from dlui import mega as mega_api
-from dlui import previews
 from dlui.agents import user_agent
+from dlui.media import previews
 from tests.conftest import wait_job, wait_listed
 from tests.support.mega import EBLOCKED, ENOENT, MegaServer
 from tests.support.servers import FAKE_HOST, HttpProxy, Socks5Proxy, picture, video

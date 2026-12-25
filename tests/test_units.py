@@ -24,7 +24,7 @@ from typing import Any
 import pytest
 from PIL import Image
 
-from dlui import mega, previews, safefs, sandbox, thumbs
+from dlui import mega, safefs, sandbox
 from dlui.agents import user_agent
 from dlui.config import Settings
 from dlui.db import Database
@@ -67,8 +67,9 @@ from dlui.downloaders.megatools_run import (
 from dlui.downloaders.registry import EXCEPTIONS, Preference, domain
 from dlui.errors import JobError, NoSourceNow, OverQuota, UserError
 from dlui.ffmpeg import around
+from dlui.media import previews, thumbs
+from dlui.media.previews import rest as REST  # (the tests' own does nothing: conftest)
 from dlui.options import OptionError, OptionSpec, validate_options
-from dlui.previews import rest as REST  # (the tests' own does nothing: conftest)
 from dlui.proxies import (
     GEO_URL,
     ProxyError,

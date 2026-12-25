@@ -26,11 +26,12 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from dlui import previews, proxies, sandbox
+from dlui import proxies, sandbox
 from dlui.agents import user_agent
 from dlui.app import create_app
 from dlui.downloaders import RunContext
 from dlui.downloaders.gallerydl import GalleryDl
+from dlui.media import previews
 from tests.conftest import refresh_listing, wait_job, wait_listed, wait_tasks
 from tests.support.servers import (
     FAKE_HOST,

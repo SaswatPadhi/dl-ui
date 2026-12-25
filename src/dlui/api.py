@@ -23,7 +23,7 @@ from fastapi.routing import APIRoute
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from dlui import __version__, previews, safefs
+from dlui import __version__, safefs
 from dlui.agents import AGENTS
 from dlui.auth import SESSION_COOKIE
 from dlui.disk import browse
@@ -32,7 +32,9 @@ from dlui.downloaders import AUTO, Downloader
 from dlui.downloaders.registry import BOTH, MAX_EXCEPTIONS, Preference
 from dlui.errors import JobError, UserError
 from dlui.events import CLOSED
-from dlui.previews import MOST_CLIPS, preview_id
+from dlui.media import previews
+from dlui.media.previews import MOST_CLIPS, preview_id
+from dlui.media.thumbs import thumb_id
 from dlui.proxies import (
     COLORS,
     DIRECT,
@@ -48,7 +50,6 @@ from dlui.rates import parse_rate
 from dlui.serverlog import SIZE
 from dlui.services import Services
 from dlui.store import MAX_REFRESH_HOURS
-from dlui.thumbs import thumb_id
 
 
 def _unicode(value: Any) -> bool:

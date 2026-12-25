@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from dlui import previews, safefs
+from dlui import safefs
 from dlui.config import Settings
 from dlui.disk import peeks, storage
 from dlui.downloaders import AUTO, Downloader, Item, Registry
@@ -24,8 +24,10 @@ from dlui.downloaders.matchers import same_key, site_label
 from dlui.downloaders.registry import Preference
 from dlui.errors import JobError, UserError
 from dlui.events import EventBus
+from dlui.media import previews
+from dlui.media.previews import Choice
+from dlui.media.thumbs import fetching, makedirs
 from dlui.options import masked, unmasked
-from dlui.previews import Choice
 from dlui.proxies import MASK, ProxyProfile, cache_key
 from dlui.queue.choosing import Choosing
 from dlui.queue.commands import Commands
@@ -58,7 +60,6 @@ from dlui.store import (
     new_job_id,
     now,
 )
-from dlui.thumbs import fetching, makedirs
 
 log = logging.getLogger(__name__)
 

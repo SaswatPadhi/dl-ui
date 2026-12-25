@@ -8,8 +8,8 @@ from typing import TYPE_CHECKING
 
 from dlui.downloaders.base import forget_failed
 from dlui.errors import JobError
+from dlui.media.thumbs import stop_fetching, thumb_id
 from dlui.store import COMPLETED, FAILED, FINISHED, FIRST, GRAB, PAUSED, QUEUED, RETRY_FILES, Job
-from dlui.thumbs import stop_fetching, thumb_id
 
 if TYPE_CHECKING:
     from dlui.queue import JobManager

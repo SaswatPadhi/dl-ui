@@ -21,8 +21,9 @@ from contextlib import AbstractContextManager
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from dlui import previews, safefs, thumbs
+from dlui import safefs
 from dlui.disk import browse
+from dlui.media import previews, thumbs
 
 log = logging.getLogger(__name__)
 

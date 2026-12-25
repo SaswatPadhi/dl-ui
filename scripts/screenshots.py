@@ -36,10 +36,10 @@ from dlui.app import create_app  # noqa: E402
 from dlui.config import Settings  # noqa: E402
 from dlui.db import Database  # noqa: E402
 from dlui.downloaders import Item  # noqa: E402
-from dlui.previews import preview_id  # noqa: E402
+from dlui.media.previews import preview_id  # noqa: E402
+from dlui.media.thumbs import thumb_id  # noqa: E402
 from dlui.proxies import ProxyProfile  # noqa: E402
 from dlui.store import Job, Store  # noqa: E402
-from dlui.thumbs import thumb_id  # noqa: E402
 from tests.support import listings  # noqa: E402
 from tests.support.servers import PROXY_ENV, FileServer, Socks5Proxy, serve_app  # noqa: E402
 

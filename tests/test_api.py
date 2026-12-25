@@ -28,13 +28,14 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from dlui import previews, sandbox, thumbs
+from dlui import sandbox
 from dlui.app import create_app, host_allowed
 from dlui.db import MIGRATIONS
 from dlui.disk import browse
 from dlui.downloaders import Item, Media, default_registry
 from dlui.downloaders.registry import EXCEPTIONS
 from dlui.errors import NoSourceNow
+from dlui.media import previews, thumbs
 from dlui.options import OptionSpec
 from dlui.proxies import MASK, ProxyProfile
 from dlui.queue import listings, partials, pictures, progress, runs
@@ -2194,7 +2195,7 @@ def test_video_frame_thumbnail_fallback(client, file_server, settings, monkeypat
     duration (reusing clip 0 locally if already cut). Transient 503 thumbnail errors stay
     transient without pulling video bytes, unseekable servers are marked .none, and quota tools
     skip video-frame prefetch unless prefetch_quota is enabled."""
-    from dlui.previews import preview_id
+    from dlui.media.previews import preview_id
 
     frames: list[tuple[str, float]] = []
     sources: list[str] = []

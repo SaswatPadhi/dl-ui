@@ -12,9 +12,9 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from dlui.disk import storage
+from dlui.media.thumbs import stop_fetching
 from dlui.queue.runs import Run
 from dlui.store import QUEUED, Job
-from dlui.thumbs import stop_fetching
 
 if TYPE_CHECKING:
     from dlui.queue import JobManager

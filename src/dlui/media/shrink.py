@@ -1,4 +1,4 @@
-"""Shrinks a picture for dl-ui's thumbnails (``dlui.thumbs``), in a jail of its own: run as
+"""Shrinks a picture for dl-ui's thumbnails (``dlui.media.thumbs``), in a jail of its own: run as
 
     python -I shrink.py SOURCE DEST SIZE MAX_PIXELS
 

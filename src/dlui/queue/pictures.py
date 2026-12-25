@@ -17,12 +17,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from dlui import mega, previews, safefs
+from dlui import mega, safefs
 from dlui.disk import browse, peeks
 from dlui.downloaders import Downloader, Item, Media, RunContext
 from dlui.downloaders.base import downloaded_path
 from dlui.errors import JobError, NoSourceNow, OverQuota
-from dlui.previews import (
+from dlui.media import previews
+from dlui.media.previews import (
     NO_CLIPS,
     Choice,
     Refused,
@@ -34,10 +35,10 @@ from dlui.previews import (
     preview_id,
     starts,
 )
+from dlui.media.thumbs import fetching, from_url, makedirs, stop_fetching, thumb_id, thumbnail
 from dlui.queue.tasks import CLIPS, PICTURES, done_by
 from dlui.queue.turns import AHEAD, Turns
 from dlui.store import QUEUED, Job, now
-from dlui.thumbs import fetching, from_url, makedirs, stop_fetching, thumb_id, thumbnail
 
 if TYPE_CHECKING:
     from dlui.queue import JobManager
