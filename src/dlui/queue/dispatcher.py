@@ -185,11 +185,7 @@ class Dispatcher:
                 tuple(self.manager.active),
                 self.manager.solving.solved(),
             )
-            if job and (self.paused or self.manager.stopping):  # (as it was claimed: put back)
-                job.status, job.started_at, job.attempts = QUEUED, None, job.attempts - 1
-                await self.store.save_job(job)
-                return None
-            return job
+            return None if job and await self._put_back(job) else job
 
     async def start_now(self, job_id: str) -> bool:
         """Start a job that waits, whatever its place in line and however many run: one whose
@@ -198,13 +194,17 @@ class Dispatcher:
         async with self.manager.claiming:
             if self.paused or self.manager.stopping or job_id in self.manager.active:
                 return False
-            if not (job := await self.store.claim(job_id)):
-                return False
-            if self.paused or self.manager.stopping:  # (as it was claimed: put back)
-                job.status, job.started_at, job.attempts = QUEUED, None, job.attempts - 1
-                await self.store.save_job(job)
+            if not (job := await self.store.claim(job_id)) or await self._put_back(job):
                 return False
             self._start(job)
+        return True
+
+    async def _put_back(self, job: Job) -> bool:
+        """A job claimed as the queue was held, or dl-ui stopped: back in line. Whether it is."""
+        if not (self.paused or self.manager.stopping):
+            return False
+        job.status, job.started_at, job.attempts = QUEUED, None, job.attempts - 1
+        await self.store.save_job(job)
         return True
 
     def _full(self) -> list[str]:
