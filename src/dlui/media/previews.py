@@ -572,8 +572,8 @@ async def cut(url: str, start: float, path: Path, root: Path) -> bool:
     args += ["-c:v", "libx264", "-preset", "veryfast"]
     args += ["-crf", "30", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4", str(part)]
     args += ["-map", "0:v:0", "-an", "-sn", "-vf", _TINY, "-t", seconds, "-f", "rawvideo"]
-    code, out, err = await _run("ffmpeg", *args, str(gray), url=url, root=root, output=part)
-    try:
+    try:  # (what FFmpeg had begun, gone as it's stopped too: it took too long, or isn't asked for)
+        code, out, err = await _run("ffmpeg", *args, str(gray), url=url, root=root, output=part)
         if code == 0 and max(map(int, re.findall(r"^frame=(\d+)", out, re.M)), default=0):
             safefs.rename(part, path, root)
             with contextlib.suppress(OSError):  # (its frames aren't, for now: it is)
@@ -598,8 +598,8 @@ async def grays(clip: Path, root: Path) -> bool:
     args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", *_only(url), *_ONE_THREAD]
     args += ["-progress", "pipe:1", "-nostats", "-i", url, "-map", "0:v:0", "-an", "-sn"]
     args += ["-vf", _TINY, *_ONE_THREAD, "-filter_threads", "1", "-f", "rawvideo"]
-    code, out, err = await _run("ffmpeg", *args, str(gray), url=url, root=root, output=gray)
-    try:
+    try:  # (what FFmpeg had begun, gone as it's stopped too)
+        code, out, err = await _run("ffmpeg", *args, str(gray), url=url, root=root, output=gray)
         if code == 0 and max(map(int, re.findall(r"^frame=(\d+)", out, re.M)), default=0):
             safefs.rename(gray, clip.with_suffix(".gray"), root)
             return True

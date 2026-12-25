@@ -2682,6 +2682,26 @@ def test_a_files_whole_checksum_is_its_alone(tmp_path):
     assert [whole(name) for name in ("out.mp4", "loop.mp4", "pipe.mp4")] == [None] * 3
 
 
+def test_what_ffmpeg_began_of_a_clip_is_gone_as_its_stopped(tmp_path, monkeypatch):
+    """What FFmpeg had begun to write of a clip and its frames, cutting it or reading its frames
+    from it, is taken away as FFmpeg is stopped (it took too long, or what asked for the clip no
+    longer does)."""
+    kept = tmp_path / ".dl-ui"
+    thumbs.makedirs(kept, tmp_path)
+
+    async def stopped(name: str, *args: str, url: str, root: Path, output: Path) -> None:
+        for begun in (output, Path(args[-1])):  # (the clip's, and its frames')
+            begun.write_bytes(b"begun")
+        raise TimeoutError(f"{name} took more than 0 s")
+
+    monkeypatch.setattr(previews, "_run", stopped)
+    with pytest.raises(TimeoutError):
+        asyncio.run(previews.cut(f"file:{tmp_path / 'v.mp4'}", 0.0, kept / "v.mp4", tmp_path))
+    with pytest.raises(TimeoutError):
+        asyncio.run(previews.grays(kept / "v.mp4", tmp_path))
+    assert list(kept.iterdir()) == []
+
+
 def test_a_clips_frames_are_fingerprinted_once_its_cut(tmp_path):
     """A clip's frames, FRAME_RATE a second, are left beside it as it's cut (FFmpeg's raw gray
     pixels), to be fingerprinted after (``keep_frames``): as from the video itself at those
