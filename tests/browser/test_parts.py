@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import itertools
 import json
 import os
 import random
@@ -32,6 +33,7 @@ from tests.test_sandbox import ATTEMPT, Echo, jailed, listeners, run  # noqa: F4
 
 for name in ("Xlib", "Xlib.ext"):  # (in the image alone: the display's a stand-in's here)
     sys.modules.setdefault(name, MagicMock())
+from dlui_browser import screen  # noqa: E402
 from dlui_browser.__main__ import _typed  # noqa: E402
 from dlui_browser.run import Run  # noqa: E402
 
@@ -442,6 +444,92 @@ def test_what_the_user_types_is_what_a_keyboard_has():
     for wrong in (None, 7, "é", "\t", "\b", "\x1b", "x" * 401):
         with pytest.raises(protocol.Wrong):
             _typed(wrong)
+
+
+def test_a_mouse_moves_along_a_curve():
+    assert screen._curve((10, 20), (10, 20)) == [(10, 20)]
+    path = screen._curve((100, 100), (600, 400), random.Random(1))
+    assert len(path) >= 8 and path[-1] == (600, 400)
+    assert all(x >= 0 and y >= 0 for x, y in path)
+    assert all(a != b for a, b in itertools.pairwise(path))
+    # Not a straight line: some intermediate point bows off the segment
+    assert max(abs((y - 100) * 500 - (x - 100) * 300) for x, y in path) > 5000
+
+
+async def test_a_press_moves_before_clicking_and_writes_hold_each_key(monkeypatch):
+    events: list[tuple] = []
+
+    def fake_input(_x, kind, detail, **at):
+        events.append((kind, detail, at))
+
+    sleeps: list[float] = []
+
+    async def fast_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        events.append(("sleep", seconds, {}))
+
+    monkeypatch.setattr(screen.xtest, "fake_input", fake_input)
+    monkeypatch.setattr(screen.asyncio, "sleep", fast_sleep)
+
+    s = screen.Screen(":99")
+    s.x.keysym_to_keycodes.side_effect = lambda sym: [
+        (sym, 1 if isinstance(sym, int) and ord("A") <= sym <= ord("Z") else 0)
+    ]
+    s.x.keysym_to_keycode.side_effect = lambda k: k
+
+    s.at = (100, 100)
+    await s.press(500, 350)
+    motions = [at for kind, _, at in events if kind == screen.X.MotionNotify]
+    assert len(motions) >= 8 and motions[-1] == {"x": 500, "y": 350}
+    buttons = (screen.X.ButtonPress, screen.X.ButtonRelease)
+    clicks = [kind for kind, _, _ in events if kind in buttons]
+    assert clicks == [*buttons] and not s.pressed
+
+    events.clear()
+    await s.write("A")
+    kinds = [kind for kind, _, _ in events]
+    assert kinds == [
+        screen.X.KeyPress,  # Shift
+        screen.X.KeyPress,  # A
+        "sleep",  # dwell
+        screen.X.KeyRelease,  # A
+        screen.X.KeyRelease,  # Shift
+        "sleep",  # inter-key pause
+    ]
+    assert 0.035 <= events[2][1] <= 0.095
+
+    # Cancelled mid-dwell still releases both key and modifier; mid-click releases button
+    events.clear()
+
+    async def cancel_sleep(_seconds: float) -> None:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(screen.asyncio, "sleep", cancel_sleep)
+    with pytest.raises(asyncio.CancelledError):
+        await s.write("A")
+    assert [kind for kind, _, _ in events] == [
+        screen.X.KeyPress,
+        screen.X.KeyPress,
+        screen.X.KeyRelease,
+        screen.X.KeyRelease,
+    ]
+    events.clear()
+
+    async def cancel_on_click(_seconds: float) -> None:
+        if s.pressed:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(screen.asyncio, "sleep", cancel_on_click)
+    with pytest.raises(asyncio.CancelledError):
+        await s.press(500, 350)
+    assert not s.pressed and events[-1][0] == screen.X.ButtonRelease
+
+    # URL entry in open() uses no dwell between KeyPress and KeyRelease
+    events.clear()
+    monkeypatch.setattr(screen.asyncio, "sleep", fast_sleep)
+    await s.open("a")
+    first_release = next(i for i, (k, _, _) in enumerate(events) if k == screen.X.KeyRelease)
+    assert "sleep" not in [k for k, _, _ in events[:first_release]]
 
 
 # --- its extension -----------------------------------------------------------------------------

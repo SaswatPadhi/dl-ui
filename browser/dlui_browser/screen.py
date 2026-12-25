@@ -6,6 +6,7 @@ too (``isTrusted``); nothing tells Firefox that it's driven.
 from __future__ import annotations
 
 import asyncio
+import math
 import random
 import time
 
@@ -17,6 +18,40 @@ from dlui_browser.desktops import Desktop
 Box = tuple[int, int, int, int]  # x, y, width, height
 
 LETTER = 0.008  # seconds between a link's letters, in the address bar (no page sees them)
+
+
+def _curve(
+    start: tuple[int, int], end: tuple[int, int], chance: random.Random | None = None
+) -> list[tuple[int, int]]:
+    """A hand's path from ``start`` to ``end``: a gentle curve, faster in the middle, ending on
+    ``end``."""
+    rng = chance or random
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    dist = math.hypot(dx, dy)
+    if dist < 2:
+        return [end]
+    along = rng.uniform(0.35, 0.65)
+    bend = rng.choice((-1, 1)) * rng.uniform(0.06, 0.22) if dist >= 20 else rng.uniform(-0.15, 0.15)
+    cx = start[0] + dx * along - dy * bend
+    cy = start[1] + dy * along + dx * bend
+    steps = max(8, min(28, int(dist / 25) + rng.randint(6, 10)))
+    points: list[tuple[int, int]] = []
+    for i in range(1, steps + 1):
+        t = i / steps
+        u = t * t * (3 - 2 * t)  # smoothstep: slow at the ends, faster in the middle
+        inv = 1 - u
+        px = inv * inv * start[0] + 2 * inv * u * cx + u * u * end[0]
+        py = inv * inv * start[1] + 2 * inv * u * cy + u * u * end[1]
+        if i < steps:
+            spot = (
+                max(0, round(px + rng.uniform(-1.2, 1.2))),
+                max(0, round(py + rng.uniform(-1.2, 1.2))),
+            )
+        else:
+            spot = end
+        if not points or spot != points[-1]:
+            points.append(spot)
+    return points
 
 
 class Screen:
@@ -55,8 +90,8 @@ class Screen:
 
     # --- the keyboard ---------------------------------------------------------------------------
 
-    def _key(self, sym: int, *held: int) -> None:
-        """A key by what it types (its keysym), with others held down."""
+    async def _key(self, sym: int, *held: int, hold: float = 0) -> None:
+        """A key by what it types (its keysym), with others held down, held for ``hold`` s."""
         code, level = next(iter(self.x.keysym_to_keycodes(sym)))
         codes = [self.x.keysym_to_keycode(k) for k in held]
         if level:
@@ -64,20 +99,25 @@ class Screen:
         for down in codes:
             xtest.fake_input(self.x, X.KeyPress, down)
         xtest.fake_input(self.x, X.KeyPress, code)
-        xtest.fake_input(self.x, X.KeyRelease, code)
-        for up in reversed(codes):
-            xtest.fake_input(self.x, X.KeyRelease, up)
-        self.x.sync()
+        try:
+            if hold > 0:
+                self.x.sync()
+                await asyncio.sleep(hold)
+        finally:
+            xtest.fake_input(self.x, X.KeyRelease, code)
+            for up in reversed(codes):
+                xtest.fake_input(self.x, X.KeyRelease, up)
+            self.x.sync()
 
     async def open(self, link: str) -> None:
         """A link typed into the address bar: sent to Firefox any other way, its first request
         isn't one that a person made (it lacks ``Sec-Fetch-User``)."""
-        self._key(ord("l"), XK.XK_Control_L)
+        await self._key(ord("l"), XK.XK_Control_L)
         await asyncio.sleep(0.25)
         for letter in link:
-            self._key(ord(letter))
+            await self._key(ord(letter))
             await asyncio.sleep(LETTER)
-        self._key(XK.XK_Return)
+        await self._key(XK.XK_Return)
 
     async def write(self, text: str, over: bool = False) -> None:
         """Text typed into the page, where its cursor is, at a person's pace (ASCII alone, whose
@@ -85,8 +125,8 @@ class Screen:
         that it's in place of that."""
         keys = [(ord("a"), XK.XK_Control_L)] if over else []
         for key in [*keys, *((XK.XK_Return if t == "\n" else ord(t),) for t in text)]:
-            self._key(*key)
-            await asyncio.sleep(random.uniform(0.05, 0.16))
+            await self._key(*key, hold=random.uniform(0.035, 0.095))
+            await asyncio.sleep(random.uniform(0.03, 0.12))
 
     # --- the mouse ------------------------------------------------------------------------------
 
@@ -105,12 +145,16 @@ class Screen:
             self.point(*self.at, False)
 
     async def press(self, x: int, y: int) -> None:
-        """A click there, as long as one lasts."""
-        self.point(x, y, False)
+        """Move there as a hand would, then click, as long as one lasts."""
+        for px, py in _curve(self.at, (x, y)):
+            self.point(px, py, False)
+            await asyncio.sleep(random.uniform(0.008, 0.018))
         await asyncio.sleep(random.uniform(0.04, 0.12))
         self.point(x, y, True)
-        await asyncio.sleep(random.uniform(0.06, 0.14))
-        self.point(x, y, False)
+        try:
+            await asyncio.sleep(random.uniform(0.06, 0.14))
+        finally:
+            self.release()
 
     # --- what's on it ---------------------------------------------------------------------------
 
