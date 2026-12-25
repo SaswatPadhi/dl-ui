@@ -37,9 +37,9 @@ def until(check: Callable[[], Any], timeout: float = 5.0) -> Any:
 
 
 def watched(client: TestClient, path: str) -> None:
-    """Once the watcher knows of a file (as the downloads name it)."""
+    """Once the watcher knows of a file (as the downloads name it), and then watches its folder."""
     watcher = client.app.state.services.watcher
-    until(lambda: path in watcher._at)
+    until(lambda: path in watcher._at and os.path.dirname(path) in watcher._wd_of)
 
 
 def test_a_file_deleted_on_disk_is_deleted_for_its_job(client, settings, on_disk):
