@@ -70,12 +70,13 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
   background: var(--bs-primary); box-shadow: 0 0 0 1.5px var(--tool, #e2e3e5); }
 @media (forced-colors: active) { .link-opts { border: 1px solid ButtonText; } .link-opts.own > i::after { background: Highlight; } }
 #detected:empty, #tool-counts:empty { display: none; }
-/* Which tools take the links: each its chip and how many ("yt-dlp ×&thinsp;2"), on a line, in small type */
-.tool-counts { display: flex; flex-wrap: wrap; gap: .25rem .75rem; font-size: .8rem; color: var(--bs-secondary-color); }
-/* A tool's chip and its count: the count's digits (from their baseline to cap height, where the
-   browser can trim its text to them) beside the chip's middle */
+/* Which tools take the links: each its chip and how many ("yt-dlp ×&thinsp;2"), on a line, in 12px
+   type (as the "on … with …" line above it) */
+.tool-counts { display: flex; flex-wrap: wrap; gap: .25rem .75rem; font-size: .75rem; color: var(--bs-secondary-color); }
+/* A tool's chip, as a queue card's is, and its count in the chip's type: their middles level, so on
+   the same baseline, whatever the font (in type of two sizes, the larger's digits reached lower) */
 .tool-count { display: inline-flex; align-items: center; gap: .3em; white-space: nowrap; }
-.tool-count .count { text-box: trim-both cap alphabetic; }
+.tool-count .badge { font-size: inherit; line-height: 1; padding: .2em .45em; }
 /* Its "×", drawn (as big and bold as Inter's), centered on the digits: half their cap height up. A
    font's own sits where it will, above or below them (Inter lifts it beside a figure, others leave it
    lower, on their math axis). A box masked rather than an inline SVG, which Chrome puts on a whole
