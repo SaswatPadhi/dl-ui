@@ -100,22 +100,28 @@ def test_a_swipe_in_the_viewer_goes_to_the_next(browser):
 def test_back_with_a_choice_not_saved_keeps_the_window(browser):
     """The browser's own Back asks before a job's choice that isn't saved is lost; again, it's no:
     the window stays, dl-ui too (that Back passes over entries made with no tap since the last:
-    there can be none). After a tap, it asks again; the window closed, its entries are gone."""
+    there can be none). Once more, it would leave dl-ui: the browser asks itself. After a tap, all
+    that again; the window closed, its entries are gone."""
     asks = "document.querySelector('dialog.ask[open]') !== null"
     window = "document.querySelector('#files-modal.show') !== null"
     files = [Item("a.jpg", "a.jpg"), Item("b.jpg", "b.jpg")]
     with serve(jobs=[gallery()], items={"done00": files}) as site:
         page = open_page(browser, site.url, PHONE, **TOUCH)
         hand = Hand(page)
+        asked = []  # by the browser
+        page.on("dialog", lambda dialog: (asked.append(dialog.type), dialog.dismiss()))
         page.tap(CARD)
-        for _ in range(2):
+        for n in range(2):
             hand.tap(f"{row('b.jpg')} input")
             hand.waits("history.state?.dialog === 2")
             hand.back()
             hand.waits(asks)
             hand.back()
             hand.waits(f"!{asks}")
-            assert hand.sees(window)
+            assert hand.sees(window) and len(asked) == n
+            with page.expect_event("dialog"):
+                hand.back()
+            assert hand.sees(window) and asked[n] == "beforeunload"
         hand.tap("#files-modal .btn-close")
         hand.waits(asks)
         hand.tap("dialog.ask button[value=ok]")

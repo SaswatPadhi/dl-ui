@@ -26,7 +26,7 @@ def says(page: Any, label: str) -> None:
 def test_what_is_chosen_is_what_is_saved(browser):
     """Files chosen by their boxes, their folder's, a Shift range, or none at once: those are
     saved, and no others (nor one that can't be: gone, or downloaded). Closed with changes, the
-    window asks first, and stays if they're to be kept."""
+    window asks first, and stays if they're to be kept; the browser asks, if dl-ui is left."""
     names = ["a/1.jpg", "a/2.jpg", "a/3.jpg", "b/4.jpg", "c.jpg", "d.jpg", "e.jpg", "f.jpg"]
     files = [Item(name, name) for name in names]
     files[0].done, files[5].gone = True, "404 Not Found"
@@ -45,6 +45,10 @@ def test_what_is_chosen_is_what_is_saved(browser):
         page.click("#files-modal .btn-close")
         page.click("dialog.ask button[value='']")  # (Keep choosing)
         page.wait_for_selector("dialog.ask", state="detached")
+        with page.expect_event("dialog") as asked:
+            page.evaluate("() => { setTimeout(() => location.reload()); }")
+        assert asked.value.type == "beforeunload"
+        asked.value.dismiss()
         assert page.is_visible("#files-modal")
         with page.expect_request("**/api/jobs/done00/items") as saved:
             page.click("#files-save")

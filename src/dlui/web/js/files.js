@@ -752,6 +752,9 @@ onBack(modalEl, {
   back: () => trail.pop().back(),
   asks: () => current?.dirty ?? false,
 });
+// Leaving dl-ui with changes not saved (reloaded, its tab closed, or back a third time with no tap since
+// the first: back.js), the browser asks first
+addEventListener("beforeunload", (ev) => { if (current?.dirty) ev.preventDefault(); });
 modalEl.addEventListener("shown.bs.modal", tiles.pump);
 modalEl.addEventListener("hidden.bs.modal", () => {
   closeViewer(); // (signed out, say)
