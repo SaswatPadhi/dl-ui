@@ -71,7 +71,7 @@ dl-ui listens on `control.sock` in the folder they share, and the browser's cont
 | `gone`, `refused` | There's no such file, or not without paying: the host's `text` |
 | `late` | The captcha wasn't answered in time. Nothing was sent |
 | `stopped` | dl-ui ended it |
-| `failed` | `why`; and where a page was open, `page` (its `address`, `title` and `status`), its `picture`, and its `html` if no step was for it: what a recipe is mended by |
+| `failed` | `why`; and where a page was open, `page` (its `address`, `title` and `status`), its `picture`, and its `html` (3 MB of it at most) if no step was for it: what a recipe is mended by |
 
 **dl-ui** says (`do`):
 

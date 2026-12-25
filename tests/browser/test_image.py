@@ -257,14 +257,21 @@ def test_a_captcha_answered_too_late_isnt_sent(half, hosts):
 
 
 def test_a_page_that_no_step_is_for_is_sent_back(half, hosts):
-    """With its address, its source and a picture: what its recipe is mended by."""
-    with half.run("https://media.test/new", SCRIPTED, hosts.port) as run:
-        ended = run.next("ended", timeout=90)
-    assert ended["how"] == "failed" and "nothing on this page was a step" in ended["why"]
-    page = {"address": "https://media.test/new", "title": "part1.rar", "status": 200}
-    assert ended["page"] == page
-    assert "<p>We have a new design</p>" in ended["html"]
-    assert Image.open(io.BytesIO(base64.b64decode(ended["picture"]))).size[0] >= 1366
+    """With its address, its source and a picture: what its recipe is mended by. Of one that has
+    a lot to it, in letters that take more than a byte, as much as can be told."""
+    with (
+        half.run("https://media.test/new", SCRIPTED, hosts.port) as run,
+        half.run("https://media.test/huge", SCRIPTED, hosts.port) as other,
+    ):
+        for one, path in ((run, "new"), (other, "huge")):
+            ended = one.next("ended", timeout=90)
+            assert ended["how"] == "failed" and "nothing on this page was a step" in ended["why"]
+            page = {"address": f"https://media.test/{path}", "title": "part1.rar", "status": 200}
+            assert ended["page"] == page
+            assert "<p>We have a new design</p>" in ended["html"]
+            picture = Image.open(io.BytesIO(base64.b64decode(ended["picture"])))
+            assert picture.size[0] >= 1366
+    assert 2 << 20 < len(json.dumps(ended["html"], ensure_ascii=False).encode()) <= 3 << 20
 
 
 def test_what_goes_wrong_is_said(half, hosts):

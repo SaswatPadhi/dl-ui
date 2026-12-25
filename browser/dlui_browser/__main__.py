@@ -14,14 +14,14 @@ from collections.abc import Coroutine
 from pathlib import Path
 
 from dlui_browser import browser, jail, stun
-from dlui_browser.protocol import CONTROL, CURL, PROTOCOL, SHARED, Wrong, name, order
+from dlui_browser.protocol import CONTROL, CURL, MOST, PROTOCOL, SHARED, Wrong, name, order
 from dlui_browser.run import Run
 
 log = logging.getLogger("dlui_browser")
 
 LINE = 2 << 20  # bytes dl-ui may say at once
 BEHIND = 8 << 20  # bytes not yet read by dl-ui, from which on the captcha's pictures wait
-MOST = 8  # browsers at once
+MANY = 8  # browsers at once
 EACH, REST = 750 << 20, 250 << 20  # bytes of memory for each, and for all else
 # The container's memory limit (its cgroup's): in cgroups' version 2, and in version 1
 LIMITS = ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes")
@@ -33,7 +33,19 @@ def room(limits: tuple[str, ...] = LIMITS) -> int:
     for limit in limits:
         with contextlib.suppress(OSError, ValueError):  # ("max": none)
             memory = min(memory, int(Path(limit).read_text()))
-    return max(1, min(MOST, (memory - REST) // EACH))
+    return max(1, min(MANY, (memory - REST) // EACH))
+
+
+def line(message: dict) -> bytes | None:
+    """A message as it's sent, never longer than dl-ui takes: one that is would end what's said, for
+    every browser. Of a page that's given up on (``ended``), its picture is left out then, or its
+    source too; None, for any other."""
+    for much in ((), ("picture",), ("picture", "html"))[: 3 if message["say"] == "ended" else 1]:
+        less = {key: None if key in much else value for key, value in message.items()}
+        said = json.dumps(less, ensure_ascii=False).encode("utf-8", "replace") + b"\n"
+        if len(said) <= MOST:
+            return said
+    return None
 
 
 class Driver:
@@ -52,7 +64,9 @@ class Driver:
         behind = self.writer.transport.get_write_buffer_size() > BEHIND
         if behind and message["say"] == "captcha" and message["picture"]:
             return False
-        self.writer.write(json.dumps(message).encode() + b"\n")
+        if (said := line(message)) is None:
+            return False
+        self.writer.write(said)
         return True
 
     def seen(self, inode: int | None) -> stun.Seen | None:
@@ -128,7 +142,7 @@ class Driver:
         if len(self.runs) >= self.room:
             raise Wrong(f"there's no room for another browser (it has memory for {self.room})")
         slots = {run.browser.slot for run in self.runs.values()}
-        slot = min(set(range(1, MOST + 1)) - slots)
+        slot = min(set(range(1, MANY + 1)) - slots)
         self.runs[asked.run] = Run(asked, slot, self.say, self.hears)
         self._later(self._go(asked.run))
 

@@ -11,6 +11,7 @@
   const AGAIN = 15_000; // ms till a button that did nothing is pressed again
   const CALM = 1000; // ms after a captcha is answered, till something's pressed: another may come
   const COMING = 20_000; // ms that one has to come, where its place is there
+  const MOST = 3 << 20; // bytes of the page's source that are told: a line's never too long, then
   const { captcha } = RUN.recipe;
 
   // Captchas' own frames, by their addresses (the box to tick, or the challenge it opened), each
@@ -62,6 +63,17 @@
     all(press).find((e) => !says || says.test((e.innerText || e.value || "").trim()));
   const text = () => (words ??= document.body?.innerText ?? "");
   const source = () => document.documentElement.outerHTML;
+
+  /** The page's source, or as much of its start as can be told: by its bytes, as it's sent (JSON, in
+   * UTF-8), since a letter may take up to six. */
+  function excerpt() {
+    const size = (text) => new TextEncoder().encode(JSON.stringify(text)).length;
+    let html = source().slice(0, MOST).toWellFormed();
+    for (let bytes = size(html); bytes > MOST; bytes = size(html)) {
+      html = html.slice(0, Math.floor((html.length * MOST) / bytes)).toWellFormed();
+    }
+    return html;
+  }
 
   /** A place in the window, as the display has it. */
   const spot = (x, y) =>
@@ -248,11 +260,11 @@
   /** Given up on, with the page as it is: a recipe is mended by it. */
   function stuck(why) {
     over = true;
-    say({ stuck: why, html: source().slice(0, 3_000_000) });
+    say({ stuck: why, html: excerpt() });
   }
 
   async function start() {
-    say({ page: { address: location.href, title: document.title } });
+    say({ page: { address: location.href, title: document.title.slice(0, 1000) } });
     if (new RegExp(RUN.recipe.pages, "i").test(location.href)) {
       const compiled = (step, key) => (step[key] ? { [key]: new RegExp(step[key], "i") } : {});
       steps = RUN.recipe.steps.map((step) =>

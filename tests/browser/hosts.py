@@ -23,6 +23,7 @@ HOSTS = ("media.test", "ads.test", "challenges.cloudflare.com", "newassets.hcapt
 FOLDER = Path(__file__).parent
 CERTIFICATE, AUTHORITY = FOLDER / "hosts.pem", FOLDER / "ca.pem"
 FILE = b"Rar!" * 1000
+HUGE = ("\u6f22" * 30 + "\U0001f600") * 100_000  # 9 MB, in 3.2 million letters
 
 PAGE = "<!doctype html><title>{title}</title><body style='font:16px sans-serif'>{body}"
 FILLER = "".join(f"<p style='height:80px;background:#{c}'>AD</p>" for c in ("c99", "9c9", "99c"))
@@ -199,6 +200,7 @@ class _Handler(BaseHTTPRequestHandler):
             "/waiting": "You have to wait 1 hour, 23 minutes, 45 seconds till next download",
             "/premium": "Premium only",
             "/new": "<p>We have a new design</p>",
+            "/huge": f"<p>We have a new design</p><script type=text/plain>{HUGE}</script>",
         }
         if path in said:
             return self.page("part1.rar", said[path])

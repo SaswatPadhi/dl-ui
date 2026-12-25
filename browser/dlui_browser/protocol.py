@@ -12,6 +12,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 PROTOCOL = 1  # a number more when dl-ui's half has to change with this one
+MOST = 16 << 20  # bytes of a line, as dl-ui takes them
 SHARED = Path("/run/dl-ui-browser")
 CONTROL = "control.sock"
 
@@ -212,4 +213,8 @@ def number(given: object, most: float) -> float:
 
 
 def words(given: object, most: int = 500) -> str | None:
-    return given[:most] if isinstance(given, str) and given else None
+    """A text, no longer than that. (Half an emoji, which a page's script may leave of one, isn't in
+    UTF-8: "?".)"""
+    if not isinstance(given, str) or not given:
+        return None
+    return given[:most].encode("utf-8", "replace").decode()

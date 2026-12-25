@@ -28,13 +28,14 @@ import pytest
 from dlui_browser import desktops, extension, jail, picture, protocol, settings, stun
 from PIL import Image
 
+from dlui.filehosts.browser import LINE
 from tests.browser.recipes import FORMS, SCRIPTED
 from tests.test_sandbox import ATTEMPT, Echo, jailed, listeners, run  # noqa: F401
 
 for name in ("Xlib", "Xlib.ext"):  # (in the image alone: the display's a stand-in's here)
     sys.modules.setdefault(name, MagicMock())
 from dlui_browser import screen  # noqa: E402
-from dlui_browser.__main__ import _typed  # noqa: E402
+from dlui_browser.__main__ import _typed, line  # noqa: E402
 from dlui_browser.run import Run  # noqa: E402
 
 BROWSER = Path(__file__).parents[2] / "browser"
@@ -574,6 +575,20 @@ async def test_a_press_moves_before_clicking_and_writes_hold_each_key(monkeypatc
 
 
 # --- its extension -----------------------------------------------------------------------------
+
+
+def test_what_dl_ui_is_told_fits_its_line():
+    """However much a page has to it: a line too long ends what's said, for every browser."""
+    assert protocol.MOST == LINE
+    said = {"say": "ended", "run": "a1", "how": "failed", "why": "nothing to press"}
+    html, picture_ = "\u6f22" * (1 << 20), "A" * (14 << 20)
+    whole = {**said, "html": html, "picture": "A" * (5 << 20)}
+    assert json.loads(line(whole)) == whole
+    assert json.loads(line({**whole, "picture": picture_})) == {**whole, "picture": None}
+    assert json.loads(line({**said, "html": html * 6})) == {**said, "html": None}
+    assert line({"say": "captcha", "run": "a1", "picture": "A" * (17 << 20)}) is None
+    assert json.loads(line({**said, "why": "\ud83d"}))["why"] == "?"  # (half a letter)
+    assert protocol.words("New \ud83d") == "New ?"
 
 
 async def test_what_the_extension_says_is_heard(tmp_path):
