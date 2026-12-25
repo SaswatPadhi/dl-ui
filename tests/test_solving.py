@@ -1,0 +1,602 @@
+"""File hosts' downloads (queue/solving.py): whose turn it is, the captcha the user solves in
+dl-ui's browser, what becomes of a download by how that ended, and its file. The browser's
+container is a stand-in (tests/support/browser.py), and the host the tests' file server, by a
+recipe of the user's."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import platform
+import threading
+import time
+import zipfile
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from dlui.app import create_app
+from dlui.filehosts import browser as the_browser
+from dlui.filehosts.hosts import KNOWN, PLUGINS
+from tests.conftest import wait_job
+from tests.support.browser import HEADERS, StandIn, Visit
+from tests.support.servers import Socks5Proxy, make_payload
+
+RECIPE = {
+    "name": "Stand",
+    "links": r"^https?://[^/]+/stand/(?<id>\w+)(?:/(?<name>[^/?#]+?)(?:\.html)?(?=[?#]|$))?",
+    "pages": r"^https?://[^/]+/stand/",
+    "steps": [{"name": "free", "press": "a.free"}],
+}
+
+
+def recipe(settings, **more: Any) -> None:
+    folder = settings.config_dir / PLUGINS
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "stand.json").write_text(json.dumps({**RECIPE, **more}))
+
+
+@pytest.fixture
+def settings(settings, file_server, monkeypatch):
+    """A dl-ui with a folder to share with its browser, and the stand-in host's recipe."""
+    # (the browser's image is for Intel and AMD alone: its stand-in, for this machine)
+    monkeypatch.setattr(the_browser, "_MACHINES", (platform.machine(),))
+    settings.browser_dir.mkdir()
+    settings.proxy_test_url = file_server.url("/ip")
+    recipe(settings)
+    yield settings
+    KNOWN.look(settings.config_dir / "none")
+
+
+@pytest.fixture
+def add(client, file_server) -> Callable[..., dict]:
+    def one(name: str, **more: Any) -> dict:
+        url = file_server.url(f"/stand/{name}/{name}.rar.html")
+        res = client.post("/api/jobs", json={"url": url, **more})
+        assert res.status_code == 201, res.text
+        return res.json()[0]
+
+    return one
+
+
+def until(client, job: dict, check: Callable[[dict], Any], timeout: float = 20) -> dict:
+    deadline = time.monotonic() + timeout
+    while not check(now := client.get(f"/api/jobs/{job['id']}").json()):
+        assert time.monotonic() < deadline, f"never so: {now}"
+        time.sleep(0.02)
+    return now
+
+
+def state(client, job: dict, name: str | None) -> dict:
+    """The job, once that's what its card says of its captcha (None: nothing)."""
+    return until(client, job, lambda now: (now["solve"] or {}).get("state") == name)
+
+
+def solve(client, *jobs: dict) -> None:
+    """The user's tap on Solve."""
+    for job in jobs:
+        state(client, job, "ready")
+    ids = [job["id"] for job in jobs]
+    assert client.post("/api/jobs/solve", json={"ids": ids}).json() == {"solving": ids}
+
+
+def tap(client, job: dict, x: float = 30, y: float = 40) -> None:
+    until(client, job, lambda now: (now["solve"] or {}).get("picture"))
+    points = [[x, y, True, 0], [x, y, False, 80]]
+    res = client.post(f"/api/jobs/{job['id']}/captcha", json={"points": points})
+    assert res.status_code == 204, res.text
+
+
+def log(client, job: dict) -> str:
+    return client.get(f"/api/jobs/{job['id']}/log").text
+
+
+def solved(to: Callable[[Visit], str]) -> Callable[[Visit], None]:
+    """A captcha, tapped once: it leads to the file at ``to(visit)``."""
+
+    def script(visit: Visit) -> None:
+        visit.captcha()
+        visit.tapped()
+        visit.captcha(None)
+        visit.leads_to(to(visit))
+
+    return script
+
+
+def ends(how: str, **more: Any) -> Callable[[Visit], None]:
+    return lambda visit: visit.ends(how, **more)
+
+
+def saved(settings, name: str) -> Path:
+    return settings.download_dir / "127.0.0.1" / name
+
+
+# --- a captcha, solved ----------------------------------------------------------------------------
+
+
+def test_a_captcha_is_solved_and_its_file_comes(client, settings, file_server, add):
+    file, hands = file_server.url("/files/a.rar?size=300000&delay=0.3"), []
+
+    def script(visit: Visit) -> None:
+        visit.say("pressed", step="free")
+        visit.say("wait", seconds=30)
+        hands.append(visit.told.get(timeout=20))  # (nothing: till the test has seen the countdown)
+        visit.captcha("white", seconds=120)
+        hands.append(visit.tapped())
+        visit.captcha("red", seconds=110, typing=True)
+        hands.append(visit.heard("write")["text"])
+        visit.captcha(None)
+        visit.leads_to(file)
+
+    with StandIn(settings.browser_dir, script) as browser:
+        job = add("a")
+        assert (job["tool"], job["site"], job["title"]) == ("filehost", "Stand", "a.rar")
+        assert client.get(f"/api/jobs/{job['id']}/captcha").status_code == 404
+        solve(client, job)
+        going = until(client, job, lambda now: (now["solve"] or {}).get("phase") == "countdown")
+        assert going["status"] == "running" and going["stats"]["stage"] == "Stand's countdown"
+        assert 25 < going["solve"]["left"] <= going["solve"]["of"] == 30
+        browser.seen[0].told.put({"do": "go on"})
+
+        until(client, job, lambda now: now["solve"].get("picture") == 1)
+        white = client.get(f"/api/jobs/{job['id']}/captcha")
+        assert (white.headers["content-type"], white.content[:4]) == ("image/png", b"\x89PNG")
+        assert client.post(f"/api/jobs/{job['id']}/captcha", json={"text": "x"}).status_code == 409
+        tap(client, job)
+        red = until(client, job, lambda now: now["solve"].get("picture") == 2)["solve"]
+        assert (red["width"], red["height"], red["typing"], red["of"]) == (300, 80, True, 120)
+        assert client.get(f"/api/jobs/{job['id']}/captcha").content != white.content
+        res = client.post(f"/api/jobs/{job['id']}/captcha", json={"text": "7Kq"})
+        assert res.status_code == 204
+        done = wait_job(client, job["id"])
+    assert done["status"] == "completed", log(client, job)
+    assert hands[1:] == [(30, 40), "7Kq"]
+    assert (done["title"], done["solve"], done["attempts"]) == ("a.rar", None, 1)
+    assert saved(settings, "a.rar").read_bytes() == make_payload("a.rar", 300000)
+    # What its browser was told; and the file's host was asked for it once, as that browser would
+    order = browser.seen[0].order
+    assert order["link"] == job["url"] and order["relay"] == f"{order['run']}.sock"
+    assert order["recipe"] == {key: RECIPE[key] for key in ("pages", "steps")}
+    assert order["exit"].items() >= {"address": "203.0.113.7", "timezone": "Europe/Berlin"}.items()
+    asked = [h for _, path, h in file_server.requests if path.startswith("/files/a.rar")]
+    assert [dict(HEADERS) | {"Host": f"127.0.0.1:{file_server.port}"}] == asked
+    # Nothing's left of it: no socket, no link; and its log says how it went, with no secret in it
+    assert [p.name for p in settings.browser_dir.iterdir()] == ["control.sock"]
+    assert not (settings.jobs_dir / job["id"] / "link.json").exists()
+    said = log(client, job)
+    assert "pressed: free" in said and "a captcha to solve" in said and "session=" not in said
+
+
+def test_what_isnt_a_touch_is_turned_down(client, settings, add):
+    with StandIn(settings.browser_dir, lambda visit: visit.captcha() or visit.tapped()):
+        solve(client, job := add("a"))
+        until(client, job, lambda now: now["solve"].get("picture"))
+        for body in (
+            {"points": [[-1, 0, True, 0]]},
+            {"points": [[1, 1, True]]},
+            {"text": "é"},
+            {"text": "x" * 401},
+        ):
+            assert client.post(f"/api/jobs/{job['id']}/captcha", json=body).status_code == 422
+        client.post(f"/api/jobs/{job['id']}/cancel")
+
+
+# --- whose turn it is -----------------------------------------------------------------------------
+
+
+def test_one_at_a_time_for_a_host_through_a_profile(client, settings, file_server, add):
+    file = file_server.url("/files/a.rar?size=400000&rate=200000")
+    with StandIn(settings.browser_dir, solved(lambda visit: file)):
+        first, second, third = add("a"), add("b"), add("c")
+        assert state(client, first, "ready")["solve"] == {
+            "state": "ready",
+            "host": "Stand",
+            "place": 1,
+        }
+        assert state(client, second, "line")["solve"]["place"] == 2
+        assert client.post("/api/jobs/solve", json={"ids": [second["id"]]}).status_code == 409
+        # Another's put first: it's that one's turn
+        client.post(f"/api/jobs/{third['id']}/next")
+        state(client, third, "ready")
+        assert state(client, first, "line")["solve"]["place"] == 2
+        solve(client, third)
+        tap(client, third)
+        until(client, third, lambda now: now["stats"].get("bytes_done"))
+        assert state(client, first, "line")["solve"]["place"] == 1  # (the third's file comes still)
+        assert wait_job(client, third["id"])["status"] == "completed"
+        state(client, first, "ready")
+        state(client, second, "line")
+
+
+def test_others_go_on_as_they_would(client, settings, file_server, add):
+    """A captcha that waits takes no slot; one being solved starts whatever else runs."""
+    client.put("/api/settings", json={"max_active": 1})
+    slow = file_server.url("/files/slow.bin?size=3000000&rate=600000")
+    with StandIn(settings.browser_dir, solved(lambda visit: file_server.url("/files/a.rar"))):
+        waits = add("a")
+        state(client, waits, "ready")
+        other = client.post("/api/jobs", json={"url": slow, "tool": "curl"}).json()[0]
+        until(client, other, lambda now: now["status"] == "running")
+        solve(client, waits)
+        tap(client, waits)
+        assert wait_job(client, waits["id"])["status"] == "completed"
+        assert client.get(f"/api/jobs/{other['id']}").json()["status"] == "running"
+
+
+def test_as_many_at_once_as_theres_room_for(client, settings, file_server, add):
+    """The others whose turn it is go after them; closed, they're to be solved again."""
+    other = {**RECIPE, "name": "Other", "links": r"/other/(?<id>\w+)"}
+    (settings.config_dir / PLUGINS / "other.json").write_text(json.dumps(other))
+    KNOWN.look(settings.config_dir)
+    with StandIn(settings.browser_dir, lambda v: v.captcha() or v.tapped(), room=1) as browser:
+        one = add("a")
+        two = client.post("/api/jobs", json={"url": file_server.url("/other/b")}).json()[0]
+        solve(client, one, two)
+        until(client, one, lambda now: now["solve"].get("picture"))
+        state(client, two, "told")
+        assert len(browser.visits) == 1
+        res = client.post("/api/jobs/solve/stop", json={"ids": [one["id"]]})
+        assert res.status_code == 204
+        seen = []
+        until(client, two, lambda now: seen.append(now["solve"]) or now["solve"].get("picture"))
+        assert {said["state"] for said in seen} <= {"told", "going"}  # (nothing else between)
+        assert state(client, one, "ready")["attempts"] == 0
+        client.post("/api/jobs/solve/stop", json={"ids": [one["id"], two["id"]]})
+        state(client, two, "ready")
+
+
+def test_closed_before_its_begun_or_once_its_answered(client, settings, file_server, add):
+    """Closed at once, there's no browser; answered, or with nothing to answer, it goes on by
+    itself."""
+    answered = threading.Event()
+
+    def script(visit: Visit) -> None:
+        if visit.order["link"].endswith("a.rar.html"):
+            visit.captcha()
+            visit.tapped()
+            visit.captcha(None)
+            visit.say("wait", seconds=60)
+        else:  # (a host that asks for none)
+            visit.say("wait", seconds=60, alone=True)
+        assert answered.wait(20)
+        visit.leads_to(file_server.url("/files/a.rar"))
+
+    with StandIn(settings.browser_dir, script) as browser:
+        job = add("a")
+        for _ in range(2):  # (its run hardly under way)
+            solve(client, job)
+            client.post("/api/jobs/solve/stop", json={"ids": [job["id"]]})
+            state(client, job, "ready")
+        seen = len(browser.seen)
+        solve(client, job)
+        tap(client, job)
+        for one in (job, add("b")):
+            if one is not job:
+                answered.clear()
+                solve(client, one)
+            now = until(client, one, lambda now: now["solve"].get("phase") == "countdown")["solve"]
+            assert now["solved"] is True and "picture" not in now
+            client.post("/api/jobs/solve/stop", json={"ids": [one["id"]]})
+            answered.set()
+            assert wait_job(client, one["id"])["status"] == "completed"
+        assert len(browser.seen) == seen + 2
+
+
+def test_a_plugin_that_goes_and_comes_back(client, settings, monkeypatch, add):
+    """Without it, its downloads say so; with it, they go on."""
+    monkeypatch.setattr("dlui.queue.solving.LOOK", 0.1)
+    with StandIn(settings.browser_dir, ends("late")):
+        state(client, job := add("a"), "ready")
+        plugin = settings.config_dir / PLUGINS / "stand.json"
+        text = plugin.read_text()
+        plugin.write_text("{")
+        client.post(f"/api/jobs/{job['id']}/pause")
+        client.post(f"/api/jobs/{job['id']}/resume")
+        assert "no plugin" in state(client, job, "off")["solve"]["why"]
+        tools = {tool["id"]: tool for tool in client.get("/api/tools").json()}
+        assert tools["filehost"]["plugins"] == ["stand"] and tools["filehost"]["status"]["wrong"]
+        plugin.write_text(text)
+        state(client, job, "ready")
+
+
+def test_a_hosts_wait(client, settings, file_server, add):
+    """Till it's over, the next one waits; "Retry now" goes by the host's word, not dl-ui's; it's
+    kept for the next dl-ui; and another profile's address has none."""
+    recipe(settings, between=3600)
+    KNOWN.look(settings.config_dir)
+    scripts = [
+        solved(lambda visit: file_server.url("/files/a.rar")),
+        ends("limit", text="Wait 90 s", seconds=90),
+    ]
+    with StandIn(settings.browser_dir, lambda visit: scripts.pop(0)(visit)):
+        first, second = add("a"), add("b")
+        solve(client, first)
+        tap(client, first)
+        assert wait_job(client, first["id"])["status"] == "completed"
+        waits = state(client, second, "wait")
+        left = datetime.fromisoformat(waits["solve"]["until"]) - datetime.now(UTC)
+        assert 3500 < left.total_seconds() <= 3600
+        client.post(f"/api/jobs/{second['id']}/next")
+        solve(client, second)
+        until(client, second, lambda now: "Wait 90 s" in log(client, second))
+        waits = state(client, second, "wait")
+        left = datetime.fromisoformat(waits["solve"]["until"]) - datetime.now(UTC)
+        assert 80 < left.total_seconds() <= 91
+        assert (waits["status"], waits["attempts"], waits["error"]) == ("queued", 0, None)
+
+
+# --- how else it ends -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("how", ["gone", "refused"])
+def test_what_the_host_wont_give_fails_for_good(client, settings, add, how):
+    with StandIn(settings.browser_dir, ends(how, text="File  not\nfound")):
+        solve(client, job := add("a"))
+        failed = wait_job(client, job["id"])
+    assert (failed["status"], failed["error"]) == ("failed", "Stand: File not found")
+    assert failed["retry_at"] is None and failed["solve"] is None
+
+
+def test_a_page_it_doesnt_know_is_kept(client, settings, add):
+    """The browser's failed at it: its page can be had, to mend the recipe by; a retry asks for the
+    captcha again."""
+    page = {"address": "https://stand.test/new", "title": "New look", "status": 200}
+    ended = {"why": "free: nothing to press", "page": page, "html": "<p>New look"}
+    png = "iVBORw0KGgo="
+
+    def script(visit: Visit) -> None:
+        visit.say("pressed", step="first")
+        visit.ends("failed", **ended, picture=png)
+
+    with StandIn(settings.browser_dir, script):
+        solve(client, job := add("a"))
+        failed = wait_job(client, job["id"])
+        assert (failed["status"], failed["stats"]["page"]) == ("failed", True)
+        assert failed["error"] == "Its page: free: nothing to press"
+        res = client.get(f"/api/jobs/{job['id']}/page")
+        assert res.headers["content-type"] == "application/zip"
+        with zipfile.ZipFile(io.BytesIO(res.content)) as pack:
+            assert sorted(pack.namelist()) == ["page.html", "page.json", "page.png"]
+            assert pack.read("page.html") == b"<p>New look"
+            said = json.loads(pack.read("page.json"))
+        assert (said["address"], said["steps"], said["host"]) == (
+            page["address"],
+            ["first"],
+            "stand",
+        )
+        assert said["recipe"]["steps"] == RECIPE["steps"] and said["link"] == job["url"]
+        client.post(f"/api/jobs/{job['id']}/retry")
+        state(client, job, "ready")
+    assert client.get(f"/api/jobs/{add('b')['id']}/page").status_code == 404
+
+
+def test_nobody_there_to_solve_it(client, settings, add):
+    """Too late, it's to be solved again, and no more are asked for."""
+
+    def script(visit: Visit) -> None:
+        visit.captcha(seconds=0.1)
+        time.sleep(0.1)
+        visit.ends("late")
+
+    with StandIn(settings.browser_dir, script) as browser:
+        solve(client, job := add("a"))
+        until(client, job, lambda now: "wasn't answered in time" in log(client, job))
+        again = state(client, job, "ready")
+        assert (again["status"], again["attempts"], len(browser.seen)) == ("queued", 0, 1)
+
+
+def test_the_browser_comes_and_goes(client, settings, add):
+    job = add("a")
+    assert state(client, job, "off")["solve"]["why"] == "dl-ui's browser isn't running"
+    res = client.post("/api/jobs/solve", json={"ids": [job["id"]]})
+    assert (res.status_code, res.json()["detail"]) == (503, "dl-ui's browser isn't running")
+    with StandIn(settings.browser_dir, lambda visit: visit.captcha() or visit.tapped()):
+        solve(client, job)
+        until(client, job, lambda now: now["solve"].get("picture"))
+    off = state(client, job, "off")  # (it went away as it was solved: no failed try)
+    assert (off["status"], off["attempts"]) == ("queued", 0)
+    with StandIn(settings.browser_dir, ends("late"), protocol=2):
+        until(client, job, lambda now: "update it" in now["solve"]["why"])
+    with StandIn(settings.browser_dir, ends("late"), problem="it has no memory"):
+        until(client, job, lambda now: now["solve"]["why"] == "it has no memory")
+    with StandIn(settings.browser_dir, ends("late")):
+        state(client, job, "ready")
+
+
+def test_settings_say_how_the_browser_is(client, settings):
+    def said() -> dict:
+        tools = {tool["id"]: tool for tool in client.get("/api/tools").json()}
+        assert "status" not in tools["curl"] or tools["curl"]["status"] is None
+        return tools["filehost"]["status"]
+
+    assert said() == {
+        "set_up": True,
+        "problem": "dl-ui's browser isn't running",
+        "firefox": None,
+        "stale": False,
+        "wrong": {},
+    }
+    with StandIn(settings.browser_dir, ends("late"), built="2020-01-01"):
+        deadline = time.monotonic() + 10
+        while (now := said())["problem"]:
+            assert time.monotonic() < deadline
+        assert (now["firefox"], now["stale"]) == ("162.0.2", True)
+
+
+# --- its link -------------------------------------------------------------------------------------
+
+
+def test_paused_it_carries_on_with_its_link(client, settings, file_server, add):
+    """No other captcha: it's asked for the rest. Nor is there one for a dl-ui started since."""
+    file = file_server.url("/files/a.rar?size=2000000&rate=500000")
+    with StandIn(settings.browser_dir, solved(lambda visit: file)) as browser:
+        solve(client, job := add("a"))
+        tap(client, job)
+        until(client, job, lambda now: (now["stats"].get("bytes_done") or 0) > 400_000)
+        client.post(f"/api/jobs/{job['id']}/pause")
+        paused = until(client, job, lambda now: now["status"] == "paused")
+        assert paused["solve"] is None and paused["resumable"] is True
+        client.post(f"/api/jobs/{job['id']}/resume")
+        assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
+        assert len(browser.seen) == 1
+    asked = [h.get("Range") for _, path, h in file_server.requests if path.startswith("/files/a.")]
+    assert asked[0] is None and len(asked) == 2 and int(asked[1][6:-1]) > 400_000
+    assert saved(settings, "a.rar").read_bytes() == make_payload("a.rar", 2000000)
+
+
+def test_paused_as_its_captcha_waits(client, settings, add):
+    with StandIn(settings.browser_dir, lambda visit: visit.captcha() or visit.tapped()) as browser:
+        solve(client, job := add("a"))
+        until(client, job, lambda now: now["solve"].get("picture"))
+        client.post(f"/api/jobs/{job['id']}/pause")
+        paused = until(client, job, lambda now: now["status"] == "paused")
+        assert (paused["solve"], paused["error"]) == (None, None)
+        until(client, job, lambda now: not browser.visits)
+        client.post(f"/api/jobs/{job['id']}/resume")
+        state(client, job, "ready")
+
+
+def test_a_link_thats_dead(client, settings, file_server, add):
+    """One that never led to its file fails; one that did, before a pause, takes another captcha."""
+    page = file_server.url("/page")
+    files = [page, file_server.url("/files/b.rar?size=2000000&rate=500000&refuse=1")]
+    with StandIn(settings.browser_dir, solved(lambda visit: files.pop(0))):
+        solve(client, job := add("a"))
+        tap(client, job)
+        failed = wait_job(client, job["id"])
+        assert failed["status"] == "failed" and "Hello" in failed["error"], failed
+        client.post(f"/api/jobs/{job['id']}/cancel")
+
+        solve(client, other := add("b"))
+        tap(client, other)
+        until(client, other, lambda now: (now["stats"].get("bytes_done") or 0) > 400_000)
+        client.post(f"/api/jobs/{other['id']}/pause")
+        until(client, other, lambda now: now["status"] == "paused")
+        link = settings.jobs_dir / other["id"] / "link.json"
+        kept = json.loads(link.read_text())
+        link.write_text(json.dumps({**kept, "url": page}))  # (it leads there from now on)
+        client.post(f"/api/jobs/{other['id']}/resume")
+        again = state(client, other, "ready")
+        assert (again["status"], again["attempts"], again["error"]) == ("queued", 0, None)
+        assert not link.exists()
+
+
+def test_a_file_saved_before_takes_no_captcha(client, settings, file_server, add):
+    with StandIn(settings.browser_dir, solved(lambda visit: file_server.url("/files/a.rar"))) as b:
+        solve(client, job := add("a"))
+        tap(client, job)
+        assert wait_job(client, job["id"])["status"] == "completed"
+        client.delete(f"/api/jobs/{job['id']}")
+        assert wait_job(client, add("a")["id"])["status"] == "completed"
+        assert len(b.seen) == 1
+        saved(settings, "a.rar").unlink()
+        client.delete(f"/api/jobs/{client.get('/api/jobs').json()[0]['id']}")
+        state(client, add("a"), "ready")
+
+
+# --- its profile ----------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def two(client, file_server):
+    """Two proxies, each of a profile's: they alone know the stand-in host by its name."""
+    known = {"hosts": ("stand.test",), "ports": {80: file_server.port}}
+    with Socks5Proxy(**known) as a, Socks5Proxy(**known) as b:
+        ids = []
+        for name, proxy in (("A", a), ("B", b)):
+            res = client.post("/api/proxies", json={"name": name, "url": proxy.url()})
+            ids.append(res.json()["id"])
+        yield (ids[0], a), (ids[1], b)
+
+
+def test_all_of_it_goes_its_profiles_way(client, settings, two):
+    """The address its browser is told it has, all its browser asks for, and the file."""
+    settings.proxy_test_url = "http://stand.test/ip"
+    (id_a, a), (_, b) = two
+
+    def script(visit: Visit) -> None:
+        assert b"<title>Hello</title>" in visit.get("stand.test", "/page")
+        for own in ("localhost", "127.0.0.1", "192.168.1.1", "nas.lan"):
+            assert visit.connect(own, 80)[0] == 5  # refused, as if nothing were there
+        assert visit.connect("firefox.settings.services.mozilla.com", 443)[0] == 2
+        visit.captcha()
+        visit.tapped()
+        visit.leads_to("http://stand.test/files/a.rar")
+
+    with StandIn(settings.browser_dir, script):
+        body = {"url": "http://stand.test/stand/a/a.rar.html", "proxy": id_a}
+        solve(client, job := client.post("/api/jobs", json=body).json()[0])
+        tap(client, job)
+        assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
+    asked = [(kind, host, port) for kind, host, port in a.connections]
+    assert asked == [("domain", "stand.test", 80)] * 3  # its address, its page, its file
+    assert not b.connections
+    assert "Firefox's own, turned down" in log(client, job)
+
+
+def test_a_link_isnt_used_through_another_profile(client, settings, two):
+    """It's its host's word to one address: after a move to another, it takes a new one. (And a
+    host's wait there is no wait here.)"""
+    (id_a, _), (id_b, _) = two
+    recipe(settings, between=3600)
+    KNOWN.look(settings.config_dir)
+    file = "http://stand.test/files/a.rar?size=3000000&rate=300000"
+    with StandIn(settings.browser_dir, solved(lambda visit: file)):
+        body = {"url": "http://stand.test/stand/a/a.rar.html", "proxy": id_a}
+        solve(client, job := client.post("/api/jobs", json=body).json()[0])
+        tap(client, job)
+        until(client, job, lambda now: now["stats"].get("bytes_done"))
+        body = {"url": "http://stand.test/stand/b/b.rar.html", "proxy": id_a}
+        state(client, client.post("/api/jobs", json=body).json()[0], "line")
+        client.post(f"/api/jobs/{job['id']}/cancel")
+        until(client, job, lambda now: now["status"] == "cancelled")
+        client.post(f"/api/jobs/{job['id']}/retry", json={"proxy": id_b})
+        state(client, job, "ready")
+        # The profile itself goes to another proxy: what ran through it starts over there
+        solve(client, job)
+        tap(client, job)
+        until(client, job, lambda now: (now["stats"].get("bytes_done") or 0) > 1000)
+        with Socks5Proxy(hosts=("stand.test",), ports={80: 9}) as c:
+            body = {"name": "B", "url": c.url()}
+            assert client.put(f"/api/proxies/{id_b}", json=body).status_code == 200
+            again = state(client, job, "ready")
+            assert (again["status"], again["attempts"]) == ("queued", 0)
+            assert not c.connections
+
+
+# --- a dl-ui without it ---------------------------------------------------------------------------
+
+
+def test_with_no_browser_set_up_its_links_are_turned_down(settings):
+    settings.browser_dir.rmdir()
+    with TestClient(create_app(settings)) as client:
+        for tool in ("auto", "filehost"):
+            body = {"url": "https://media.test/stand/0a1b2c/a.rar.html", "tool": tool}
+            res = client.post("/api/jobs", json=body)
+            assert res.status_code == 422 and "browser isn't set up" in res.text, res.text
+        tools = {tool["id"]: tool for tool in client.get("/api/tools").json()}
+        assert tools["filehost"]["status"]["set_up"] is False
+
+
+def test_on_a_processor_its_not_for(settings, monkeypatch):
+    """dl-ui runs on ARM too; its browser doesn't."""
+    monkeypatch.setattr(the_browser, "_MACHINES", ())
+    with TestClient(create_app(settings)) as client:
+        res = client.post("/api/jobs", json={"url": "https://media.test/stand/0a1b2c/a.rar.html"})
+        assert res.status_code == 422 and "needs an Intel or AMD processor" in res.text, res.text
+        status = {t["id"]: t["status"] for t in client.get("/api/tools").json()}["filehost"]
+        assert status["set_up"] is False and not list(settings.browser_dir.iterdir())
+
+
+def test_a_folder_it_cant_share(settings):
+    """dl-ui starts all the same (the folder is there, but not dl-ui's to write in)."""
+    settings.browser_dir.chmod(0o500)
+    with TestClient(create_app(settings)) as client:
+        why = {t["id"]: t["status"] for t in client.get("/api/tools").json()}["filehost"]
+    if os.geteuid():  # (root writes anywhere)
+        assert why["set_up"] is False and "can't write" in why["problem"]

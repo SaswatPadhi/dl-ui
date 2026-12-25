@@ -125,6 +125,7 @@ async def delete_proxy(proxy_id: str, svc: Svc) -> None:
     await svc.manager.dispatcher.set_profile_max_active({proxy_id: None})
     await svc.manager.lookup_turns.set({proxy_id: None}, {proxy_id: None})
     await svc.manager.quotas.clear(proxy_id)
+    await svc.manager.solving.forget_profile(proxy_id)
     svc.manager.forget_cache(profile)
     await publish_proxies(svc)
 

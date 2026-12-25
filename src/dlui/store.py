@@ -288,15 +288,18 @@ class Store:
         full: Collection[str] = (),
         held: tuple[Collection[str], Collection[str]] = ((), ()),
         running: Collection[str] = (),
+        solved: tuple[Collection[str], Collection[str]] = ((), ()),
     ) -> Job | None:
         """Atomically mark the next due queued job as running and return it (or a finished
         one whose files that failed are due to be tried again), skipping the jobs of the proxy
         profiles that are ``full``, and those of ``held``'s tools on its profiles (MEGA's, on
         those whose transfer quota is used up), and those whose runs aren't over (``running``:
         a run saves how it ended just before, and a copy of a job saved as it waited may say it
-        waits still); one for files asked for now first (``grab``, or ``first``: resumed as it
-        waited for them)."""
+        waits still); and of ``solved``'s tools (file hosts'), all but its jobs (the user is needed
+        for the others: ``claim``); one for files asked for now first (``grab``, or ``first``:
+        resumed as it waited for them)."""
         tools, profiles = held
+        each = [json.dumps(list(some)) for some in solved]
         row = await self.db.fetchone(
             f"""
             UPDATE jobs
@@ -309,14 +312,35 @@ class Store:
                             AND proxy_id NOT IN ({", ".join("?" * len(full))})
                             AND NOT (tool IN ({", ".join("?" * len(tools))})
                                      AND proxy_id IN ({", ".join("?" * len(profiles))}))
+                            AND (tool NOT IN {_EACH} OR id IN {_EACH})
                           ORDER BY json_extract(stats, '$.grab') IS NULL
                                    AND json_extract(stats, '$.first') IS NULL, created_at, rowid
                           LIMIT 1)
             RETURNING *
             """,
-            (stamp := now(), stamp, stamp, *running, *full, *tools, *profiles),
+            (stamp := now(), stamp, stamp, *running, *full, *tools, *profiles, *each),
         )
         return Job.from_row(row) if row else None
+
+    async def claim(self, job_id: str) -> Job | None:
+        """Atomically mark this queued job as running and return it, whatever its place in line;
+        None if it isn't queued (any more)."""
+        row = await self.db.fetchone(
+            "UPDATE jobs SET status = 'running', started_at = ?, attempts = attempts + 1,"
+            " retry_at = NULL, error = NULL, exit_code = NULL, finished_at = NULL"
+            " WHERE id = ? AND status = 'queued' RETURNING *",
+            (now(), job_id),
+        )
+        return Job.from_row(row) if row else None
+
+    async def unfinished_of(self, tools: Collection[str]) -> list[Job]:
+        """The jobs of ``tools`` that wait or run, first in line first."""
+        rows = await self.db.fetchall(
+            f"SELECT * FROM jobs WHERE tool IN {_EACH} AND status IN ('queued', 'running')"
+            " ORDER BY created_at, rowid",
+            (json.dumps(list(tools)),),
+        )
+        return [Job.from_row(row) for row in rows]
 
     async def finish_waiting(self, job_id: str) -> Job | None:
         """Mark a job that waits or is paused, and never ran, finished: its files listed and all

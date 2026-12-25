@@ -216,9 +216,17 @@ class Run:
         that can't resume keeps the old one)."""
         job = self.job
         tool = self.tool or self.manager.registry.get(job.tool)
-        return self.manager.limit_of(job) != self.limit and tool.resumable(
-            job.url, job.options, self.state.stats
+        return (
+            self.manager.limit_of(job) != self.limit
+            and not tool.needs_solving  # (its link may work but once)
+            and tool.resumable(job.url, job.options, self.state.stats)
         )
+
+    def show(self, stage: str | None, title: str | None = None) -> None:
+        """What it's at, before its tool runs, and what its file is called: on the pages open."""
+        self.state.set_title(title)
+        self.state.update(stage=stage)
+        self._show()
 
     # --- from its claim to how it ends ------------------------------------------
 
@@ -250,6 +258,7 @@ class Run:
         finally:
             del manager.active[job.id]
             self.settled.set()
+            manager.solving.ended(job.id)
         manager.publish_queue()
         manager.dispatcher.wake()  # a slot is free, and a retry may be due sooner
 
@@ -419,6 +428,8 @@ class Run:
         while True:
             ctx.proxy, ctx.cache_dir, ctx.reach = await self.commands.profile(job)  # as it is now
             ctx.cookies = self.commands.cookies(job, ctx.cache_dir)
+            if outcome := await self._solved_first():
+                return outcome, returncode
             ctx.selection = await self._batch(tried)
             if ctx.selection is None:  # (a selection is without them already)
                 ctx.skip = frozenset(_keys(self.slow_out | (self.slow - self.slow_tried)))
@@ -457,6 +468,12 @@ class Run:
                 self.slow_tried |= self.slow  # the rest are in: those too slow, once more
             else:
                 return self._slow_outcome(outcome), returncode
+
+    async def _solved_first(self) -> Outcome | None:
+        """A file host's link: the captcha solved by the user, in a browser of its own
+        (``Solving.lead``). None once it has what that leads to (another tool's: at once); else how
+        the run ends."""
+        return await self.manager.solving.lead(self) if self.tool.needs_solving else None
 
     async def _ask_first(self) -> Outcome | None:
         """A run's link, Auto's pick on a hunch, its site not asked yet what it is: asked now

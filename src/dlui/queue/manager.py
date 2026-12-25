@@ -42,6 +42,7 @@ from dlui.queue.partials import Partials
 from dlui.queue.pictures import Pictures
 from dlui.queue.quotas import Quotas
 from dlui.queue.runs import Run, kept_stats
+from dlui.queue.solving import Solving
 from dlui.queue.sorting import Order
 from dlui.queue.tasks import Tasks
 from dlui.queue.titles import Titles
@@ -95,6 +96,7 @@ class JobManager:
         self.tasks = Tasks(self)
         self.pictures = Pictures(self)
         self.listings = Listings(self)
+        self.solving = Solving(self)
         self.titles = Titles(self)
         self.partials = Partials(self)
         self.choosing = Choosing(self)
@@ -141,6 +143,7 @@ class JobManager:
         )
         self.anonymous_volumes = await asyncio.to_thread(storage.anonymous_volumes, self.settings)
         await self.pictures.relay.start()
+        await self.solving.start()
         await self.dispatcher.start()
         self._refresher = asyncio.create_task(self.listings.refresh_due())
         self._purger = asyncio.create_task(self.partials.purge_hourly())
@@ -197,6 +200,7 @@ class JobManager:
         await self.copies.stop()
         self.pictures.relay.stop()
         await self.dispatcher.finish()
+        await self.solving.stop()
 
     # --- queue state -----------------------------------------------------------
 
@@ -338,12 +342,14 @@ class JobManager:
                 data["retry_at"] = max(job.retry_at or "", until)
         else:  # (its tool gone: which of them are secret isn't known, so none is shown)
             data["options"] = {key: MASK if value else value for key, value in job.options.items()}
+        data["solve"] = self.solving.shown(job)  # its captcha: whose turn, how far (None: none)
         return data
 
     def publish(self, job: Job) -> None:
         """Show a job as it is now, on the pages open."""
         self.bus.publish("job", self.job_api(job))
         self.tasks.published(job)
+        self.solving.published(job)
 
     async def save(self, job: Job) -> None:
         await self.store.save_job(job)
@@ -431,7 +437,8 @@ class JobManager:
         unfinished = await self._unfinished_jobs()
 
         def look() -> tuple[list[str], list[str], set[tuple[str, str]]]:
-            sites = [site_label(job.url) for job in jobs]
+            own = [self.registry.get(job.tool).site(job.url) for job in jobs]
+            sites = [site or site_label(job.url) for site, job in zip(own, jobs, strict=True)]
             keys = [same_key(job.url) for job in jobs]
             return sites, keys, {(same_key(j.url), j.tool) for j in unfinished}
 
@@ -452,7 +459,9 @@ class JobManager:
             await self.store.add_job(job)
             self.titles.start(job)  # its title first (or what its site says it is), paused or not;
             self.listings.start(job)  # its files at once, waiting or not (a run waits for them)
-            self.publish(job)
+            if not self.solving.takes(job):
+                self.publish(job)
+        await self.solving.added(jobs)
         self.dispatcher.wake()
         return jobs
 
@@ -548,6 +557,7 @@ class JobManager:
                 job.created_at = before.isoformat(timespec="seconds")
             job.retry_at = None
             await self.save(job)
+            await self.solving.forget_wait(job)
         self.dispatcher.wake()
         return job
 
@@ -700,6 +710,7 @@ class JobManager:
         """A profile goes to another proxy now: what goes through it starts over that way
         (downloads resume), so that nothing more goes the old way, and its old cache goes."""
         self.pictures.moved(old.id)
+        await self.solving.forget_profile(old.id)
         for run in self.active.values():
             if run.job.proxy_id == old.id:
                 run.restart()
@@ -793,6 +804,7 @@ class JobManager:
         self.pictures.forget(job_id)
         self.files.on_change(job_id)  # (no longer watched)
         self.bus.publish("job_removed", {"id": job_id})
+        self.solving.removed(job_id)
         self.tasks.removed(job_id)
         self.copies.removed(job_id)
         await asyncio.to_thread(self._delete, job_id)  # (thousands of pictures, on a NAS)

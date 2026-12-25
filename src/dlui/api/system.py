@@ -48,6 +48,7 @@ def tools_payload(svc: Services) -> list[dict[str, Any]]:
     return [
         {**d.describe(), "version": versions.get(d.id), "checked": d.id in versions}
         | {"plugins": d.plugins(config), "plugin_notes": notes.get(d.id, {})}
+        | {"status": d.status()}
         for d in svc.registry.all()
     ]
 

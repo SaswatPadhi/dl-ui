@@ -179,13 +179,26 @@ class Dispatcher:
             return None
         async with self.manager.claiming:
             job = await self.store.claim_next(
-                self._full(), self.manager.quotas.waiting(), tuple(self.manager.active)
+                self._full(),
+                self.manager.quotas.waiting(),
+                tuple(self.manager.active),
+                self.manager.solving.solved(),
             )
             if job and (self.paused or self.manager.stopping):  # (as it was claimed: put back)
                 job.status, job.started_at, job.attempts = QUEUED, None, job.attempts - 1
                 await self.store.save_job(job)
                 return None
             return job
+
+    async def start_now(self, job_id: str) -> bool:
+        """Start a job that waits, whatever its place in line and however many run: one whose
+        captcha the user is there to solve (its link is good for a while alone). Whether it was
+        there to start."""
+        async with self.manager.claiming:
+            job = None if job_id in self.manager.active else await self.store.claim(job_id)
+            if job:
+                self._start(job)
+        return job is not None
 
     def _full(self) -> list[str]:
         """The proxy profiles that run as many downloads as they may."""
