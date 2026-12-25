@@ -7,7 +7,7 @@
 // focus, stays so as it changes.
 
 import { on, profile, proxyBadge, state, UNTITLED } from "./state.js";
-import { $, api, duration, esc, toast } from "./util.js";
+import { $, api, compact, duration, esc, toast } from "./util.js";
 
 const modalEl = $("#tasks-modal");
 const tree = $("#tasks-tree");
@@ -28,11 +28,16 @@ let timer = null;
 let looks = 0; // the last look's number: an earlier one's answer, come late, is dropped
 let open = false;
 
-/** How many tasks are under way or wait to start, on the navbar's button for them: as the server
- * says, in the state it sends first, then as that changes. */
+/** How many tasks are under way or wait to start, on the navbar's button for them (short: "13 K"; the
+ * button says how many exactly): as the server says, in the state it sends first, then as that
+ * changes. */
 on("tasks", () => {
-  $("#tasks-count").textContent = state.tasks;
-  $("#tasks-count").classList.toggle("d-none", !state.tasks);
+  const badge = $("#tasks-count");
+  const button = badge.closest("button");
+  badge.textContent = compact(state.tasks);
+  badge.classList.toggle("d-none", !state.tasks);
+  button.title = state.tasks ? `Running tasks (${state.tasks.toLocaleString()})` : "Running tasks";
+  button.setAttribute("aria-label", button.title);
 });
 
 const plural = (n, one) => `${n.toLocaleString()} ${one}${n === 1 ? "" : "s"}`;

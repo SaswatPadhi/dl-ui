@@ -11,7 +11,7 @@ import { openDownloads } from "./downloads.js";
 import { openFiles } from "./jobfiles.js";
 import { openOptions } from "./jobsheet.js";
 import { ACTIVE, emit, on, profile, proxyBadge, sortedJobs, state, toolName, UNTITLED } from "./state.js";
-import { $, api, bytes, clock, copyLink, esc, eta, format, parseSpeed, speed, stamp, storage, toast } from "./util.js";
+import { $, api, bytes, clock, compact, copyLink, esc, eta, format, parseSpeed, speed, stamp, storage, toast } from "./util.js";
 
 const list = $("#jobs");
 const nodes = new Map(); // job id -> element
@@ -451,7 +451,7 @@ function renderEye(hidden) {
   eye.title = `${showHidden ? "Hide" : "Show"} hidden downloads (${hidden.toLocaleString()})`;
   eye.setAttribute("aria-label", eye.title);
   const badge = $("#hidden-count");
-  badge.textContent = hidden ? hidden.toLocaleString() : "";
+  badge.textContent = hidden ? compact(hidden) : ""; // (short: its button's title says how many exactly)
   badge.classList.toggle("d-none", !hidden);
 }
 

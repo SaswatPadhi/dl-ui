@@ -44,6 +44,26 @@ def test_the_navbar_counts_the_tasks_as_the_server_says(browser, monkeypatch):
         assert not page.errors
 
 
+def test_the_navbars_counts_are_short(browser, monkeypatch):
+    """The navbar's counts take little room: past 999, in thousands (to a tenth under ten), then
+    millions, a hair space before the unit; the button says how many there are exactly."""
+    monkeypatch.setattr("dlui.queue.tasks.TELL_EVERY", 0.05)
+    monkeypatch.setattr(copies.Copies, "unhashed", lambda self: {copies.FOLDER: 12_950})
+    with serve() as site:
+        page = open_page(browser, site.url, DESKTOP)
+        until(page, f"() => ({BADGE})() === '13\\u200aK'")
+        button = "[data-bs-target='#tasks-modal']"
+        assert page.get_attribute(button, "title") == "Running tasks (12,950)"
+        counts = [999, 1000, 1049, 1050, 9949, 9950, 999_499, 999_500, 1_250_000]
+        short = "async (ns) => ns.map((await import('./js/util.js')).compact)"
+        assert page.evaluate(short, counts) == [
+            *("999", "1\u200aK", "1\u200aK", "1.1\u200aK", "9.9\u200aK", "10\u200aK"),
+            *("999\u200aK", "1\u200aM", "1.3\u200aM"),
+        ]
+        page.context.close()
+        assert not page.errors
+
+
 def test_the_download_folders_hashing_shows_as_its_own(browser, monkeypatch):
     """The download folder's hashing (of its files no job lists) shows in the running tasks as an
     entry of its own, not counted as a job: a picture being fingerprinted, and how many wait;

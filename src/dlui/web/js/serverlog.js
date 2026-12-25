@@ -4,7 +4,7 @@
 // down, what's being read stays put, and a button in the title bar counts them and goes there.
 
 import { jobTitle, state } from "./state.js";
-import { $, api, copyText, debounce, esc, storage, toast, when } from "./util.js";
+import { $, api, compact, copyText, debounce, esc, storage, toast, when } from "./util.js";
 
 const modalEl = $("#server-log-modal");
 const box = $("#server-log-lines");
@@ -69,7 +69,8 @@ function showMore() {
 function levels(counts, logged) {
   for (const badge of modalEl.querySelectorAll("[data-count]")) {
     const n = (counts[badge.dataset.count] || 0) + (badge.dataset.count === "ERROR" ? counts.CRITICAL || 0 : 0);
-    badge.textContent = n ? n.toLocaleString() : "";
+    badge.textContent = n ? compact(n) : ""; // (short; on hover, how many exactly)
+    badge.title = n ? n.toLocaleString() : "";
   }
   const names = Object.keys(NAMES);
   const from = names.indexOf(logged);

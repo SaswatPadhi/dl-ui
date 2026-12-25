@@ -139,6 +139,19 @@ export const storage = {
 };
 
 const UNITS = ["B", "KB", "MB", "GB", "TB"];
+const SHORT = [["K", 1e3], ["M", 1e6], ["G", 1e9]];
+
+/** A count, short enough for a badge: as it is up to 999; past that in thousands, millions or
+ * billions, to a tenth under ten ("1.5 K", "13 K", "1.3 M"), a hair space before the unit. */
+export function compact(n) {
+  let text = String(n);
+  for (const [unit, size] of SHORT) {
+    if (n < size * 0.9995) break; // (999.5 of the one before is 1 of this one, rounded)
+    const value = n / size;
+    text = `${value < 9.95 ? Math.round(value * 10) / 10 : Math.round(value)}\u200a${unit}`;
+  }
+  return text;
+}
 
 export function bytes(n) {
   if (n == null || !isFinite(n)) return "";
