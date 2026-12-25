@@ -4085,6 +4085,37 @@ def test_clips_cut_without_hashes_get_them_from_themselves(
         wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 1]])  # (by their clips, again)
 
 
+def test_the_download_folders_fingerprints_stopped_stay_stopped_as_its_files_are_read_again(
+    settings, registry, monkeypatch
+):
+    """The download folder's pictures whose fingerprints were stopped from the running tasks, one
+    being made and one waiting, aren't fingerprinted as they're read again (their whole checksums
+    had, say), till dl-ui starts again or they change."""
+    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    (folder := settings.download_dir / "x").mkdir(parents=True)
+    for n in range(2):
+        scene(n).save(folder / f"{n}.png")
+    go, made, measure = threading.Event(), [], thumbs.measure
+
+    async def holding(*args, **kwargs):
+        await asyncio.to_thread(go.wait, 30)
+        made.append(args[0])
+        return await measure(*args, **kwargs)
+
+    monkeypatch.setattr(thumbs, "measure", holding)
+    with TestClient(create_app(settings, registry)) as client, contextlib.ExitStack() as later:
+        later.callback(go.set)
+        copies_ = client.app.state.services.manager.copies
+        wait_until(lambda: len(copies_._unmeasured) == 1)  # (one being made, one waiting)
+        stop = {"job": "downloads", "kind": "hashing"}
+        assert client.post("/api/tasks/stop", json=stop).status_code == 200
+        go.set()
+        wait_until(lambda: copies_._measuring is None)
+        for n in range(2):
+            client.portal.call(copies_._read_now, f"x/{n}.png")
+        assert (copies_._measuring, made) == (None, [])
+
+
 def _flipped(data: bytes, *at: int) -> bytes:
     """``data`` with a bit of each of these bytes changed."""
     changed = bytearray(data)

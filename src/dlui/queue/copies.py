@@ -449,6 +449,7 @@ class Copies:
         wait, as the running tasks ask: not till dl-ui starts again (the download folder's
         pictures, as they change, too)."""
         if job_id == FOLDER:
+            self._unmeasurable.update(self._unmeasured.values())  # (not as they're read again)
             self._unmeasured.clear()
             self._unsummable.update(path for path, _ in self._sum_todo())
             self._sum_recount()
@@ -761,9 +762,11 @@ class Copies:
                 if not self._unmeasured:
                     break
                 path = next(iter(self._unmeasured))
-                work = self._measured(path, self._unmeasured.pop(path))
+                name = self._unmeasured.pop(path)
                 try:
-                    await self._hashing(FOLDER, path.rpartition("/")[2], work)
+                    work = self._measured(path, name)
+                    if await self._hashing(FOLDER, path.rpartition("/")[2], work) is None:
+                        self._unmeasurable.add(name)  # (stopped: not as it's read again, either)
                 except OSError as exc:  # (no process to spare, say: as it's walked again)
                     log.debug("couldn't fingerprint %s: %s", path, exc)
         finally:
