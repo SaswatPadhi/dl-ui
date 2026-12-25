@@ -19,6 +19,8 @@ from dlui.proxies import DIRECT_ID
 from dlui.store import QUEUED, RUNNING, Job
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from dlui.queue import JobManager
 
 log = logging.getLogger(__name__)
@@ -297,18 +299,18 @@ class Tasks:
             elif task_id.startswith(f"{PICTURES}:"):
                 stop_fetching(thumbs, thumbs / f"{task_id.partition(':')[2]}.webp")
             elif task_id.startswith(f"{HASHING}:"):
-                stop_framing(clips, clips / f"{task_id.partition(':')[2]}.mp4")
+                if (clip := clips / f"{task_id.partition(':')[2]}.mp4") in framing():
+                    self.manager.copies.hold_back([clip])
+                stop_framing(clips, clip)
         elif kind:
             self.stop(job_id, kind)
             if kind == PICTURES:
                 stop_fetching(thumbs)
             elif kind == HASHING:
-                stop_framing(clips)
-                self.manager.copies.stop_hashing(job_id)
+                self._stop_hashing(job_id, clips)
         else:
             self.stop(job_id, HASHING)
-            stop_framing(clips)
-            self.manager.copies.stop_hashing(job_id)
+            self._stop_hashing(job_id, clips)
             if job_id == FOLDER:
                 return
             self.manager.listings.stop(job_id)
@@ -324,6 +326,13 @@ class Tasks:
             ):
                 job.listing = None  # listed when it's paused again, or its files are asked for
             await self.manager.listings.save(job_id, job.listing)
+
+    def _stop_hashing(self, job_id: str, clips: Path) -> None:
+        """Stop a job's hashing (or the download folder's: FOLDER), of its clips (in ``clips``)
+        as they're cut too, and what waits: not again till dl-ui starts again."""
+        self.manager.copies.hold_back([clip for clip in framing() if clip.parent == clips])
+        self.manager.copies.stop_hashing(job_id)
+        stop_framing(clips)
 
     async def _pause_quietly(self, job_id: str) -> None:
         """Pause a job's download, under way or in line, from the running tasks: nothing the

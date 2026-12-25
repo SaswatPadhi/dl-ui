@@ -3834,17 +3834,18 @@ def test_hashing_shows_among_the_running_tasks(settings, registry, file_server, 
     """Hashing shows among the running tasks while it's under way: a job's clips' frames under the
     job, the download folder's (of its files no job lists) under a job of its own, through no
     proxy, with how many of its pictures wait their turn; and it stops from there, one at a time
-    or all of it, those waiting too."""
+    or all of it, those waiting too: not again till dl-ui starts again (as the job's files are
+    gathered again, say)."""
     monkeypatch.setattr(copies, "FIRST_WALK", 0)
-    go = threading.Event()
+    go, held = threading.Event(), asyncio.Event()  # (the pool's threads, as few as can be)
     keep, measure = previews.keep_frames, thumbs.measure
 
-    def keep_frames(clip, root, start):
+    def keep_frames(clip, root, start):  # (in a thread: as they are)
         go.wait(30)
         return keep(clip, root, start)
 
     async def measuring(file, picture, root):
-        await asyncio.to_thread(go.wait, 30)
+        await held.wait()
         return await measure(file, picture, root)
 
     async def source(self, item, options, ctx, run):
@@ -3876,6 +3877,7 @@ def test_hashing_shows_among_the_running_tasks(settings, registry, file_server, 
 
     with TestClient(create_app(settings, registry)) as client, contextlib.ExitStack() as later:
         later.callback(go.set)  # (before dl-ui stops: its threads, done)
+        later.callback(client.portal.call, held.set)
         client.post("/api/queue/pause")
         job = add(client, files="a.mp4")["id"]
         client.post(f"/api/jobs/{job}/pause")
@@ -3901,8 +3903,11 @@ def test_hashing_shows_among_the_running_tasks(settings, registry, file_server, 
                 if group["kind"] == "hashing"
             )
 
+        copies_ = client.app.state.services.manager.copies
         stop(job=job, task=tasks(job)[0]["id"])
         wait_until(lambda: hashing()[mine] == (clips[1:], 0))
+        client.portal.call(copies_._gather, job)  # (its clip without, not fingerprinted from it)
+        assert hashing()[mine] == (clips[1:], 0)
         [picture] = [task["id"] for task in tasks("downloads") if task["what"] == measured]
         stop(job="downloads", task=picture)  # (the next one's turn)
         wait_until(lambda: len(hashing()[folder][0]) == 2 and hashing()[folder][1] == 1)
@@ -3911,6 +3916,8 @@ def test_hashing_shows_among_the_running_tasks(settings, registry, file_server, 
         wait_until(lambda: folder not in hashing())
         stop(job=job)
         wait_until(lambda: hashing() == {})
+        client.portal.call(copies_._gather, job)
+        assert hashing() == {}
 
 
 def test_videos_are_compared_by_the_clips_they_share(client, file_server, monkeypatch):

@@ -112,6 +112,9 @@ class Copies:
         # stopped): what each is, and where it starts in its video; those FFmpeg couldn't read
         self._unframed: dict[Path, tuple[str, float]] = {}
         self._unframeable: set[Path] = set()
+        # Pictures and clips whose fingerprinting was stopped from the running tasks: not looked
+        # at again till dl-ui starts again (as a job's files are gathered, say: stopping saves it)
+        self._stopped: set[Path] = set()
         self._reframing: asyncio.Task[None] | None = None
         self._work: asyncio.Task[None] | None = None
         self._fixing: asyncio.Task[None] | None = None  # (fingerprints them)
@@ -319,7 +322,7 @@ class Copies:
                 if f"{picture.stem}.phash" in kept and (found := thumbs.fingerprint(picture, root)):
                     read[picture] = found
                     break
-                if picture.name in kept:
+                if picture.name in kept and picture not in self._stopped:
                     unread[picture] = item.name
             own = found is None or url == mine  # (else a thumbnail's: a site's picture of it)
             key = key_of(job_id, item)
@@ -368,12 +371,13 @@ class Copies:
         ``folder`` (its names: ``kept``), those whose frames' fingerprints are kept, with them;
         those read anew, in ``framed``; those cut without, in ``unframed``: what each is (a clip
         of the file ``name``), and where it starts in it (as far as its ``duration`` tells)."""
-        root = self.manager.settings.download_dir
+        root, cutting = self.manager.settings.download_dir, thumbs.framing()
         found = []
         for n in range(MOST_CLIPS):
             hashed, clip = folder / f"{clips}-{n}.phash", folder / f"{clips}-{n}.mp4"
             if hashed.name not in kept:
-                if clip.name in kept and clip not in self._unframeable:  # (cut without)
+                left = clip not in self._unframeable and clip not in self._stopped
+                if clip.name in kept and left and clip not in cutting:  # (cut without)
                     at = previews.starts(duration())  # (as it was cut, as far as it's known)
                     unframed[clip] = (f"{name} · clip {n + 1}", at[n] if n < len(at) else 1.0)
                 continue
@@ -394,16 +398,18 @@ class Copies:
                 picture = next(iter(self._unread))
                 name = self._unread.pop(picture)
                 with contextlib.suppress(OSError):
-                    await self._hashing(
-                        picture.parent.parent.name, name, thumbs.refingerprint(picture, root)
-                    )
+                    work = thumbs.refingerprint(picture, root)
+                    await self._hashing(picture.parent.parent.name, name, work, picture)
         finally:
             self._fixing = None
 
-    async def _hashing(self, job_id: str, what: str, work: Coroutine[Any, Any, _T]) -> _T | None:
+    async def _hashing(
+        self, job_id: str, what: str, work: Coroutine[Any, Any, _T], kept: Path | None = None
+    ) -> _T | None:
         """``work``, fingerprinting a file (``what``) of a job's (or the download folder's:
-        FOLDER), shown among its running tasks while it's under way: None if it's stopped there
-        (done again as it's needed: as its job's files are gathered, or a window lacks it)."""
+        FOLDER), shown among its running tasks while it's under way: None if it's stopped there,
+        and then what it was of (``kept``: a picture, or a clip) isn't again till dl-ui starts
+        again."""
         task = asyncio.create_task(work)
         with self.manager.tasks.doing(job_id, HASHING, what, task.cancel) as shown:
             shown.began = time.time()
@@ -413,6 +419,8 @@ class Copies:
                 if (me := asyncio.current_task()) and me.cancelling():
                     task.cancel()
                     raise
+                if kept is not None:
+                    self._stopped.add(kept)
                 return None
 
     def unhashed(self) -> dict[str, int]:
@@ -424,13 +432,21 @@ class Copies:
 
     def stop_hashing(self, job_id: str) -> None:
         """A job's files (or the download folder's: FOLDER) waiting to be fingerprinted no longer
-        wait, as the running tasks ask: they're found again as they're needed (as its files are
-        gathered, or a window lacks them)."""
+        wait, as the running tasks ask: not till dl-ui starts again (the download folder's
+        pictures, as they change, too)."""
         if job_id == FOLDER:
             self._unmeasured.clear()
-        for waiting in (self._unread, self._unframed):
-            for kept in [kept for kept in waiting if self._owner(kept) == job_id]:
-                del waiting[kept]
+        self.hold_back(
+            [kept for kept in [*self._unread, *self._unframed] if self._owner(kept) == job_id]
+        )
+
+    def hold_back(self, kept: Iterable[Path]) -> None:
+        """These pictures and clips aren't fingerprinted again till dl-ui starts again (theirs was
+        stopped from the running tasks: a clip's as it's cut, say, not to be redone from it)."""
+        for one in kept:
+            self._stopped.add(one)
+            self._unread.pop(one, None)
+            self._unframed.pop(one, None)
 
     def _owner(self, kept: Path) -> str:
         """Whose a picture or clip kept is: its job's, or the download folder's (FOLDER)."""
@@ -464,9 +480,8 @@ class Copies:
                 ):  # (as it's cut, those it was cut with: or done since)
                     continue
                 try:
-                    await self._hashing(
-                        self._owner(clip), what, thumbs.frames_from(clip, root, start)
-                    )
+                    work = thumbs.frames_from(clip, root, start)
+                    await self._hashing(self._owner(clip), what, work, clip)
                 except TimeoutError:  # (no CPU to spare, as downloads run: as it's read again)
                     continue
                 except OSError as exc:  # (not one FFmpeg reads: not again, till dl-ui starts again)
