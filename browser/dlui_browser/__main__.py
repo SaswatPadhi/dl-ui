@@ -106,7 +106,8 @@ class Driver:
             if run is None:  # (it has just ended)
                 return None
             if do == "point":
-                run.point(message.get("x"), message.get("y"), message.get("down") is True)
+                spot = message.get("x"), message.get("y")
+                self._later(run.point(*spot, message.get("down") is True))
             elif do == "write":
                 self._later(run.write(_typed(message.get("text"))))
             elif do == "end":
@@ -150,10 +151,10 @@ class Driver:
 
 
 def _typed(text: object) -> str:
-    """What's typed for the user: no control characters, and what a keyboard has of ASCII."""
-    if not isinstance(text, str) or len(text) > 200:
+    """What's typed for the user: what a keyboard has of ASCII, with Enter and Backspace."""
+    if not isinstance(text, str) or len(text) > 400:
         raise Wrong("text isn't a short one")
-    if not all(letter == "\n" or " " <= letter <= "~" for letter in text):
+    if not all(letter in "\n\b" or " " <= letter <= "~" for letter in text):
         raise Wrong("text has letters that can't be typed here")
     return text
 

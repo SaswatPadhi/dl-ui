@@ -11,16 +11,17 @@
   const AGAIN = 15_000; // ms till a button that did nothing is pressed again
   const { captcha } = RUN.recipe;
 
-  // Captchas' own frames, by their addresses: the box to tick, or the challenge it opened
-  const FRAMES = [
-    /^https?:\/\/www\.(google\.com|recaptcha\.net)\/recaptcha\/(api2|enterprise)\/(anchor|bframe)/,
-    /^https?:\/\/([\w-]+\.)*hcaptcha\.com\/captcha\//,
-    /^https?:\/\/challenges\.cloudflare\.com\//,
+  // Captchas' own frames, by their addresses (the box to tick, or the challenge it opened), each
+  // with the field its answer goes to
+  const KNOWN = [
+    [
+      /^https?:\/\/www\.(google\.com|recaptcha\.net)\/recaptcha\/(api2|enterprise)\/(anchor|bframe)/,
+      '[name="g-recaptcha-response"]',
+    ],
+    [/^https?:\/\/([\w-]+\.)*hcaptcha\.com\/captcha\//, '[name="h-captcha-response"]'],
+    [/^https?:\/\/challenges\.cloudflare\.com\//, '[name="cf-turnstile-response"]'],
   ];
   const HIDDEN = /[?&#](size=invisible|frame=checkbox-invisible)/; // (a badge, nothing to tick)
-  const ANSWERS = ["g-recaptcha-response", "h-captcha-response", "cf-turnstile-response"]
-    .map((name) => `[name="${name}"]`)
-    .join();
   const FIELDS = 'input:not([type]), input[type="text"], input[type="number"], input[type="tel"]';
 
   const say = (what) => browser.runtime.sendMessage(what).catch(() => {});
@@ -30,6 +31,7 @@
   let busy = Date.now(); // when something last happened here
   let until = 0; // when the page's countdown ends
   let shown = "null"; // the captcha's box, as it was last said
+  let asked = null; // the known one it was, if it was one: its frame, and its answer's field
   let words = null; // the page's text, as this look at it found it
   let over = false;
 
@@ -75,21 +77,32 @@
     }
   }
 
-  const answered = () => [...document.querySelectorAll(ANSWERS)].some(({ value }) => value);
+  /** Whether a known one is answered: by the field nearest to it, its own; or, for a challenge,
+   * which opens elsewhere on the page, by all of its kind there are. */
+  function answered([frame, field]) {
+    const up = (element) => element.parentElement ?? element.getRootNode().host;
+    for (let at = up(frame); at && at !== document.body; at = up(at)) {
+      const own = at.querySelectorAll(field);
+      if (own.length) return [...own].some(({ value }) => value);
+    }
+    const all = [...document.querySelectorAll(field)];
+    return all.length > 0 && all.every(({ value }) => value);
+  }
 
   /** The captcha to be answered, if there's one: a known one's box (its challenge, the bigger,
    * once that's open), or the recipe's. */
   function asking() {
-    let [box, at] = [null, null];
-    if (!answered()) {
-      for (const frame of frames()) {
-        if (!FRAMES.some((known) => known.test(frame.src)) || HIDDEN.test(frame.src)) continue;
-        const place = seen(frame);
-        const bigger = place && (!at || place.width * place.height > at.width * at.height);
-        if (bigger && place.width >= 40 && place.height >= 40) [box, at] = [frame, place];
-      }
+    let [found, at] = [null, null];
+    for (const frame of frames()) {
+      const field = KNOWN.find(([address]) => address.test(frame.src))?.[1];
+      if (!field || HIDDEN.test(frame.src) || answered([frame, field])) continue;
+      const place = seen(frame);
+      const bigger = place && (!at || place.width * place.height > at.width * at.height);
+      if (bigger && place.width >= 40 && place.height >= 40) [found, at] = [[frame, field], place];
     }
-    return box ?? (captcha.box ? find(captcha.box) : null) ?? null;
+    const box = found?.[0] ?? (captcha.box ? find(captcha.box) : null) ?? null;
+    if (box) asked = found;
+    return box;
   }
 
   /** Where it is on the display, scrolled to if it's out of sight. */
@@ -182,7 +195,7 @@
     const box = asking();
     const place = box && show(box);
     if (JSON.stringify(place) !== shown) {
-      if (shown !== "null" && !box && answered()) say({ solved: true });
+      if (shown !== "null" && !box && asked && answered(asked)) say({ solved: true });
       shown = JSON.stringify(place);
       say({ captcha: place });
     }
@@ -216,6 +229,9 @@
   }
 
   // Once the page is read, or after a while: what's on it can keep it from ever being
-  const read = new Promise((resolve) => addEventListener("DOMContentLoaded", resolve));
+  const read = new Promise((resolve) => {
+    if (document.readyState === "loading") addEventListener("DOMContentLoaded", resolve);
+    else resolve();
+  });
   Promise.race([read, sleep(15_000)]).then(start);
 })();

@@ -46,8 +46,8 @@ class Order:
 
 def order(message: dict, shared: Path = SHARED) -> Order:
     relay = message.get("relay")
-    if not isinstance(relay, str) or not _NAME.fullmatch(relay):
-        raise Wrong(f"relay isn't a socket's name: {relay!r}")
+    if not isinstance(relay, str) or not _NAME.fullmatch(relay) or relay == CONTROL:
+        raise Wrong(f"relay isn't a run's socket: {relay!r}")
     link = message.get("link")
     if not isinstance(link, str) or not _LINK.fullmatch(link):
         raise Wrong("link isn't one a browser opens (http or https, in ASCII)")
@@ -59,13 +59,14 @@ def order(message: dict, shared: Path = SHARED) -> Order:
     except ValueError:
         address = None  # (IPv6: address servers are asked over IPv4)
     trip = exit_.get("trip")
+    trip = number(trip, 5) if isinstance(trip, int | float) else 0.1
     return Order(
         run=name(message),
         link=link,
         relay=str(shared / relay),
         recipe=recipe(message.get("recipe")),
         address=address,
-        trip=min(5.0, max(0.0, trip)) if isinstance(trip, int | float) else 0.1,
+        trip=trip,
         timezone=_zone(exit_.get("timezone")),
     )
 
@@ -145,7 +146,7 @@ def _text(given: object, where: str) -> str:
 def _seconds(given: object, where: str) -> float | None:
     if given is None:
         return None
-    if not isinstance(given, int | float) or not 0 < given <= 7 * 86400:
+    if isinstance(given, bool) or not isinstance(given, int | float) or not 0 < given <= 604_800:
         raise Wrong(f"{where} isn't a number of seconds")
     return float(given)
 
@@ -161,21 +162,32 @@ def link(given: object) -> dict:
     if not isinstance(given, dict) or not _LINK.fullmatch(str(given.get("url"))):
         raise Wrong("the file's link isn't one")
     headers = given.get("headers")
-    if not isinstance(headers, list) or len(headers) > 100:
+    if not isinstance(headers, list) or not 0 < len(headers) <= 100:
         raise Wrong("the file's request has no headers")
-    pairs = [(str(name), str(value)) for name, value in headers]
-    if any(len(name) + len(value) > 16_000 or _LINES.search(name + value) for name, value in pairs):
+    if not all(map(_header, headers)):
         raise Wrong("the file's request has headers that aren't")
-    method = "POST" if given.get("method") == "POST" else "GET"
-    return {
-        "url": given["url"],
-        "method": method,
-        "headers": pairs,
-        "asked": bool(given.get("asked")),
-    }
+    method, body = given.get("method"), given.get("body")
+    if method not in ("GET", "POST") or not (body is None or method == "POST"):
+        raise Wrong(f"the file is asked for in a way that isn't known ({method})")
+    if method == "POST" and not (isinstance(body, str) and _FORM.fullmatch(body)):
+        raise Wrong("the file is asked for with more than a form's fields, which isn't known")
+    asked = {"url": given["url"], "method": method, "headers": headers}
+    return {**asked, **({"body": body} if body else {}), "asked": given.get("asked") is True}
 
 
-_LINES = re.compile(r"[\r\n\0]")
+_TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,200}")  # (RFC 9110's, a header's name)
+_VALUE = re.compile(r"[^\x00-\x08\x0a-\x1f\x7f]{0,16000}")
+_FORM = re.compile(r"[!-~]{0,100000}")  # (a form's fields, as they're sent: urlencoded)
+
+
+def _header(given: object) -> bool:
+    """Whether it's one: its name, and its value."""
+    if not isinstance(given, list) or len(given) != 2:
+        return False
+    name, value = given
+    if not isinstance(name, str) or not isinstance(value, str):
+        return False
+    return bool(_TOKEN.fullmatch(name) and _VALUE.fullmatch(value))
 
 
 def box(given: object, screen: tuple[int, int]) -> tuple[int, int, int, int] | None:
@@ -190,7 +202,7 @@ def box(given: object, screen: tuple[int, int]) -> tuple[int, int, int, int] | N
 
 def number(given: object, most: float) -> float:
     """One from 0 to ``most`` (0, if it isn't one)."""
-    if not isinstance(given, int | float) or given != given:
+    if isinstance(given, bool) or not isinstance(given, int | float) or given != given:
         return 0
     return max(0, min(most, given))
 

@@ -79,11 +79,11 @@ class _Handler(BaseHTTPRequestHandler):
     def page(self, title: str, body: str, **headers: str) -> None:
         self.answer(PAGE.format(title=title, body=body), **headers)
 
-    def file(self, key: str) -> None:
+    def file(self, key: str, anyones: bool = False) -> None:
         """Once, for the one who has the page's cookie."""
         if key in self.server.used:
             return self.answer("Link used already", 403)
-        if "session=" not in (self.headers.get("Cookie") or ""):
+        if not anyones and "session=" not in (self.headers.get("Cookie") or ""):
             return self.answer("Not yours", 403)
         self.server.used.add(key)
         name = 'attachment; filename="part1.rar"'
@@ -96,6 +96,8 @@ class _Handler(BaseHTTPRequestHandler):
         if host in ("challenges.cloudflare.com", "newassets.hcaptcha.com"):
             return self.answer(WIDGET)
         if host == "ads.test":
+            if path == "/cdn/part9.rar":  # (or somebody else's place for a host's files)
+                return self.file(path, anyones=True)
             return self.page("ADS", "Buy!")
         if (FOLDER / f"{path[1:]}.html").is_file():
             return self.answer((FOLDER / f"{path[1:]}.html").read_bytes())
@@ -129,6 +131,43 @@ class _Handler(BaseHTTPRequestHandler):
             style = "position:relative;width:250px;height:150px;background:#eee"
             form = f"<form id=own method=post action=/own style='{style}'>{field}{slider}{button}"
             return self.page("Captcha", f"{FILLER * 5}{form}</form>", **cookie)
+        if path == "/direct":  # (no page at all: a file, elsewhere)
+            return self.answer("", 302, Location="https://ads.test/cdn/part9.rar")
+        if path == "/tab":  # (its steps are in a new tab, by a form)
+            hidden = "<input type=hidden name=op value=download1>"
+            button = "<input type=submit name=method_free value='Free Download'>"
+            form = f"<form method=post target=_blank action=/part1>{hidden}{button}</form>"
+            video = "<iframe src=/clip></iframe>"  # (not the file, whatever it is)
+            return self.page("part1.rar", form + video, **cookie)
+        if path == "/clip":
+            return self.answer(b"\0" * 100, Content_Type="video/mp4")
+        if path == "/form":  # (the file's what a form is answered with)
+            fields = "".join(
+                f"<input type=hidden name='{name}' value='{value}'>"
+                for name, value in (
+                    ("op", "get"),
+                    ("name", "Café & co.rar"),
+                    ("7", "a"),
+                    ("op", "x"),
+                )
+            )
+            button = "<button id=btn_download>Download</button>"
+            form = f"<form method=post action=/files/ab/part1.rar>{fields}{button}</form>"
+            return self.page("part1.rar", form, **cookie)
+        if path == "/both":  # (a captcha, and once it's answered, another kind's)
+            more = json.dumps(HCAPTCHA).replace("</", "<\\/")
+            script = f"""const more = {more};
+              const timer = setInterval(() => {{
+                if (!document.querySelector("[name=cf-turnstile-response]").value) return;
+                clearInterval(timer);
+                const place = document.querySelector("#more");
+                place.innerHTML = more;
+                const script = document.createElement("script");
+                script.textContent = place.querySelector("script").textContent;
+                place.append(script);
+              }}, 100);"""
+            form = self.form("both", "/both", f"{TURNSTILE}<div id=more></div>")
+            return self.page("Captchas", f"{form}<script>{script}</script>", **cookie)
         if path == "/surprise":
             return self.page("A file", "<a class=btn-free href='/get?id=7'>Slow download</a>")
         if path == "/get":  # (an address that no recipe knows)
@@ -163,6 +202,12 @@ class _Handler(BaseHTTPRequestHandler):
             script = f"function link() {{ return '{link}' }}"
             button = "<a class=download href='#' onclick='location = link()'>Click here</a>"
             return self.page("Your link", f"{button}<script>{script}</script>")
+        if self.path == "/both":
+            both = all(fields.get(f"{kind}-response") for kind in ("cf-turnstile", "h-captcha"))
+            return self.page("part1.rar", "Premium only" if both else f"Wrong captcha: {fields}")
+        if self.path == "/files/ab/part1.rar":
+            self.server.sent.append(sent)
+            return self.file(self.path)
         if self.path == "/own":
             solved = fields.get("code") == "W8k-q!" and int(fields.get("slide", 0)) >= 90
             return self.page("part1.rar", "Premium only" if solved else f"Wrong captcha: {fields}")
@@ -183,6 +228,7 @@ class _Handler(BaseHTTPRequestHandler):
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
     asked: list[Asked]
+    sent: list[str]
     used: set[str]
     found: queue.Queue[dict]
 
@@ -198,11 +244,13 @@ class _Server(ThreadingHTTPServer):
 
 class Hosts(_Threaded):
     """All of them, on one port of this machine, over TLS. ``asked``: what they were asked for;
-    ``found``: what the tests' own pages (*.html, beside this) found."""
+    ``sent``: the fields of the form that a file is the answer to; ``found``: what the tests' own
+    pages (*.html, beside this) found."""
 
     def __init__(self) -> None:
         self._server = _Server()
         self._server.asked = self.asked = []
+        self._server.sent = self.sent = []
         self._server.found = self.found = queue.Queue()
         self._server.used = set()
         self.port = self._server.server_address[1]

@@ -27,6 +27,7 @@ SILENCE = 120  # seconds the page may say nothing (longer than page.js's own PAT
 ANSWER = 900  # seconds a captcha waits for the user, where its host doesn't say
 LONGEST = 2 * 3600  # seconds a run may last
 LOOK = 0.25  # seconds between two looks at the captcha
+ANOTHER = 5  # seconds without any, from which on the next is another, with its own time
 WEEK = 7 * 86400
 
 
@@ -45,6 +46,7 @@ class Run:
         self._captcha: tuple[int, int, int, int] | None = None  # where it is on the display
         self._typing = False  # whether it has a field to type in
         self._answer_by: float | None = None  # when it's too late to answer it
+        self._gone = 0.0  # when there was none any more
         self._hands = asyncio.Lock()  # one thing pressed or typed at a time
         self._task: asyncio.Task | None = None
         self._stopped = False
@@ -90,6 +92,7 @@ class Run:
         finally:
             for task in tasks:
                 task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _follow(self) -> dict:
         """What the extension says, one thing after another, up to what ends it."""
@@ -165,11 +168,16 @@ class Run:
         """A captcha is there, or another part of it (a challenge it opened), or none any more."""
         before, self._captcha = self._captcha, protocol.box(where, self.browser.desktop.screen)
         self._typing = isinstance(where, dict) and where.get("typing") is True
+        if before and not self._captcha:
+            self._gone = time.monotonic()
+            if self.browser.screen:
+                self.browser.screen.release()  # (the user's finger may be down on it still)
+            self.say("captcha", picture=None)
+        elif self._captcha and not before and time.monotonic() - self._gone > ANOTHER:
+            self._answer_by = None  # (another one: not the same, drawn again)
         if self._captcha and self._answer_by is None:
             within = self.order.recipe["captcha"]["within"] or ANSWER
             self._answer_by = time.monotonic() + within
-        if before and not self._captcha:
-            self.say("captcha", picture=None)
 
     async def _show(self) -> None:
         """Its picture, each time it changes."""
@@ -196,12 +204,13 @@ class Run:
             ):
                 last = (box, pixels)
 
-    def point(self, x: object, y: object, down: bool) -> None:
-        """The user's finger, on its picture: never out of it."""
-        if self._captcha and not self._hands.locked():
-            left, top, width, height = self._captcha
-            across, along = protocol.number(x, width - 1), protocol.number(y, height - 1)
-            self.browser.screen.point(left + int(across), top + int(along), down)
+    async def point(self, x: object, y: object, down: bool) -> None:
+        """The user's finger, on its picture: never out of it. (After what's typed before.)"""
+        async with self._hands:
+            if self._captcha:
+                left, top, width, height = self._captcha
+                across, along = protocol.number(x, width - 1), protocol.number(y, height - 1)
+                self.browser.screen.point(left + int(across), top + int(along), down)
 
     async def write(self, text: str) -> None:
         """What they typed, into its field (which they've tapped)."""

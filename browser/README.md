@@ -57,7 +57,7 @@ dl-ui listens on `control.sock` in the folder they share, and the browser's cont
 
 | `how` | |
 |---|---|
-| `link` | The file's request, as Firefox had it ready: `link` has its `url`, `method` and `headers`, all of them, in their order. `asked`: the host has been asked for it once already, which a link that works once may not outlive |
+| `link` | The file's request, as Firefox had it ready: `link` has its `url`, `method`, `headers` (all of them, in their order) and, by a form (`POST`), its fields as they're sent (`body`). `asked`: the host has been asked for it once already, which a link that works once may not outlive |
 | `limit` | Not now: the host's `text`, and the `seconds` till it is |
 | `gone`, `refused` | There's no such file, or not without paying: the host's `text` |
 | `late` | The captcha wasn't answered in time. Nothing was sent |
@@ -70,7 +70,7 @@ dl-ui listens on `control.sock` in the folder they share, and the browser's cont
 |---|---|
 | `run` | A new one: its name (`run`); `relay`, the name of its socket in the shared folder (SOCKS5, host names and all); `link`; `exit`, what's known of its profile's: `address`, `timezone`, and `trip`, the seconds there and back; and the host's `recipe` |
 | `point` | The user's finger on the captcha's picture: `x`, `y`, and whether it's `down`. A tap is one that is, and one that isn't |
-| `write` | `text` they typed, into the field they tapped: 200 letters at most, of ASCII's |
+| `write` | `text` they typed, into the field they tapped: 400 keys at most, ASCII's letters, Enter (`\n`) and Backspace (`\b`) |
 | `end` | That's enough |
 
 What a page made the browser say is the page's word, more or less. The container takes only what it knows of it, and dl-ui should too.
@@ -94,7 +94,7 @@ How to go about a host. They come with each run, so that a host's change needs n
 }
 ```
 
-- **`pages`**: the host's own pages, which the steps are for.
+- **`pages`**: the host's own pages, which the steps are for. One that opens in a new tab is the run's from then on; any other site's there is an ad, and closed.
 - **`file`**: the addresses of files. They're never asked for here: their requests are handed over.
 - **`steps`**: a few times a second, the first that applies is done.
   - `press`: a button, once it's there to be pressed. If its click lands on something over it, such as an ad, it's pressed again. `wait`: the countdown it starts.

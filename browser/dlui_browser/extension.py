@@ -42,9 +42,10 @@ async def listen(path: str, heard: Callable[[dict], None]) -> asyncio.Server:
         try:
             await _socks(reader, writer)
             while (body := await _request(reader)) is not None:
-                writer.write(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n")
                 if isinstance(said := json.loads(body), dict):
                     heard(said)
+                # (after that: what couldn't be heard now, it says again)
+                writer.write(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n")
         except gone:
             pass
         finally:

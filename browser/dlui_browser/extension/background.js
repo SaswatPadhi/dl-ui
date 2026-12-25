@@ -5,8 +5,10 @@
 
 const DRIVER = "http://driver.invalid/"; // (a made-up host, which the driver's socket is)
 const SELF = browser.runtime.getURL("");
-// What Firefox shows as a page of its own; anything else it would save
+// What Firefox shows as a page of its own; anything else it would save. (It'd play a video or a sound
+// too: for a host, that's the file, but not in a frame of its page, an ad's say.)
 const SHOWN = /^(text\/|image\/|application\/(xhtml\+xml|xml|json|javascript|pdf)\b)/i;
+const PLAYED = /^(video|audio)\//i;
 const ALL = { urls: ["<all_urls>"] };
 
 let ours = null; // the run's tab
@@ -14,6 +16,7 @@ let files = []; // the addresses of files, as the recipe tells them
 let pages = null; // and of the host's pages
 let status = null; // the page's, as its host sent it
 const sent = new Map(); // the headers of the pages asked for, by their requests
+const forms = new Map(); // and the fields sent with them, if any
 
 // --- the way out ------------------------------------------------------------------------------
 
@@ -58,11 +61,23 @@ browser.runtime.onMessage.addListener((what, sender) => {
 const isFile = (url) => files.some((file) => file.test(url));
 const documents = { ...ALL, types: ["main_frame", "sub_frame", "other"] }; // (other: saved links)
 
-function hand({ url, method, type }, given, asked) {
+/** A form's fields as they're sent, by a POST; none, if that isn't as long as Firefox has it (with a
+ * file among them, say, or in another encoding than UTF-8): such can't be made again. */
+function fields(requestId, headers) {
+  const given = Object.entries(forms.get(requestId)?.formData ?? {});
+  const body = `${new URLSearchParams(given.flatMap(([name, values]) => values.map((v) => [name, v])))}`;
+  const size = headers.find(([name]) => name.toLowerCase() === "content-length")?.[1];
+  return body.length === Number(size) ? body : undefined;
+}
+
+function hand({ requestId, url, method, type }, given, asked) {
   const headers = given.map(({ name, value }) => [name, value]);
+  const more = method === "POST" ? { body: fields(requestId, headers) } : {};
   // Firefox adds one more, last, once extensions have seen them all
-  headers.push(["Priority", type === "sub_frame" ? "u=4" : "u=0, i"]);
-  tell({ link: { url, method, asked, headers } });
+  if (!headers.some(([name]) => name.toLowerCase() === "priority")) {
+    headers.push(["Priority", type === "sub_frame" ? "u=4" : "u=0, i"]);
+  }
+  tell({ link: { url, method, asked, headers, ...more } });
 }
 
 // The file itself is never asked for here, as many a link works once: its request is stopped as
@@ -78,7 +93,15 @@ browser.webRequest.onBeforeSendHeaders.addListener(
 );
 
 // One the recipe doesn't know by its address shows as it's answered: too late for a link that
-// works once, which is said (`asked`). Only the host's own pages lead to one.
+// works once, which is said (`asked`). Only the host's own pages lead to one, or the link itself,
+// typed (which comes from no page), wherever it's sent on to.
+browser.webRequest.onBeforeRequest.addListener(
+  ({ requestId, method, requestBody }) => {
+    if (method === "POST" && requestBody) forms.set(requestId, requestBody);
+  },
+  documents,
+  ["requestBody"],
+);
 browser.webRequest.onSendHeaders.addListener(
   ({ requestId, requestHeaders }) => sent.set(requestId, requestHeaders),
   documents,
@@ -91,8 +114,10 @@ browser.webRequest.onHeadersReceived.addListener(
     if (request.type === "main_frame" && request.tabId === ours) status = request.statusCode;
     const type = header("content-type");
     const saved = /^\s*attachment/i.test(header("content-disposition"));
-    if (request.statusCode >= 300 || !(saved || (type && !SHOWN.test(type)))) return {};
-    if (pages?.test(request.originUrl ?? request.url)) {
+    const shown = SHOWN.test(type) || (request.type !== "main_frame" && PLAYED.test(type));
+    if (![200, 206].includes(request.statusCode) || !(saved || (type && !shown))) return {};
+    const { originUrl } = request;
+    if (originUrl === undefined ? request.tabId === ours : pages?.test(originUrl)) {
       hand(request, sent.get(request.requestId) ?? [], true);
     }
     return { cancel: true };
@@ -100,9 +125,13 @@ browser.webRequest.onHeadersReceived.addListener(
   documents,
   ["blocking", "responseHeaders"],
 );
-browser.webRequest.onCompleted.addListener(({ requestId }) => sent.delete(requestId), documents);
-browser.webRequest.onErrorOccurred.addListener(({ requestId, tabId, type, url, error }) => {
+function forget(requestId) {
   sent.delete(requestId);
+  forms.delete(requestId);
+}
+browser.webRequest.onCompleted.addListener(({ requestId }) => forget(requestId), documents);
+browser.webRequest.onErrorOccurred.addListener(({ requestId, tabId, type, url, error }) => {
+  forget(requestId);
   if (type !== "main_frame" || tabId !== ours || isFile(url)) return;
   if (error !== "NS_BINDING_ABORTED") tell({ lost: error }); // (another page came first)
 }, documents);
@@ -110,12 +139,19 @@ browser.webRequest.onErrorOccurred.addListener(({ requestId, tabId, type, url, e
 // --- other tabs -------------------------------------------------------------------------------
 
 // Hosts' pages open others over themselves, for ads, as one presses a button. They're closed, as a
-// person would close them, but before they're asked for; a page of the host's own comes over here
-// instead.
+// person would close them, but before they're asked for. One that opens a page of the host's own is
+// the run's from then on (that page asked for as it was: by a form, from where it came), and the
+// one it came from is closed.
+function leave(id) {
+  setTimeout(() => id !== ours && browser.tabs.remove(id).catch(() => {}), 5000);
+}
+function show(id) {
+  browser.tabs.update(id, { active: true }).catch(() => {});
+}
 browser.tabs.onCreated.addListener(({ id }) => {
   if (ours === null || id === ours) return;
-  browser.tabs.update(ours, { active: true }).catch(() => {});
-  setTimeout(() => browser.tabs.remove(id).catch(() => {}), 5000); // (one that stays empty)
+  show(ours);
+  leave(id); // (one that stays empty)
 });
 browser.webRequest.onBeforeRequest.addListener(
   ({ tabId, type, url }) => {
@@ -123,7 +159,12 @@ browser.webRequest.onBeforeRequest.addListener(
     if (ours === null || tabId === ours || tabId < 0) return {};
     if (type === "main_frame") {
       if (isFile(url)) return {}; // (stopped above)
-      if (pages?.test(url)) browser.tabs.update(ours, { url }).catch(() => {});
+      if (pages?.test(url)) {
+        leave(ours);
+        show((ours = tabId));
+        tell({ loading: true });
+        return {};
+      }
       browser.tabs.remove(tabId).catch(() => {});
     }
     return { cancel: true };

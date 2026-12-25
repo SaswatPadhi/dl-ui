@@ -24,6 +24,7 @@ class Screen:
         self.x = display.Display(name)
         self.root = self.x.screen().root
         self.pressed = False
+        self.at = (0, 0)
 
     def close(self) -> None:
         self.x.close()
@@ -81,19 +82,26 @@ class Screen:
     async def write(self, text: str) -> None:
         """Text typed into the page, where its cursor is, at a person's pace (ASCII alone, whose
         letters are their own keysyms)."""
+        keys = {"\n": XK.XK_Return, "\b": XK.XK_BackSpace}
         for letter in text:
-            self._key(XK.XK_Return if letter == "\n" else ord(letter))
+            self._key(keys.get(letter, ord(letter)))
             await asyncio.sleep(random.uniform(0.05, 0.16))
 
     # --- the mouse ------------------------------------------------------------------------------
 
     def point(self, x: int, y: int, down: bool) -> None:
         """The mouse, moved there, its button down or up."""
+        self.at = (x, y)
         xtest.fake_input(self.x, X.MotionNotify, 0, x=x, y=y)
         if down != self.pressed:
             xtest.fake_input(self.x, X.ButtonPress if down else X.ButtonRelease, 1)
             self.pressed = down
         self.x.sync()
+
+    def release(self) -> None:
+        """Its button up, if it's down, where it is."""
+        if self.pressed:
+            self.point(*self.at, False)
 
     async def press(self, x: int, y: int) -> None:
         """A click there, as long as one lasts."""

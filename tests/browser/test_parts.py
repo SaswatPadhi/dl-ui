@@ -32,6 +32,8 @@ from tests.test_sandbox import ATTEMPT, Echo, jailed, listeners, run  # noqa: F4
 
 for name in ("Xlib", "Xlib.ext"):  # (in the image alone: the display's a stand-in's here)
     sys.modules.setdefault(name, MagicMock())
+from dlui_browser.__main__ import _typed  # noqa: E402
+from dlui_browser.run import Run  # noqa: E402
 
 BROWSER = Path(__file__).parents[2] / "browser"
 ORDER = {
@@ -69,6 +71,7 @@ def test_an_order():
         ({"link": "https://media.test/\n"}, "link"),
         ({"link": "https://médias.test/"}, "link"),
         ({"relay": "../control.sock"}, "relay"),
+        ({"relay": "control.sock"}, "relay"),
         ({"relay": None}, "relay"),
         ({"run": "a/b"}, "run"),
         ({"exit": "Amsterdam"}, "exit"),
@@ -76,6 +79,8 @@ def test_an_order():
         ({"recipe": {**SCRIPTED, "pages": ""}}, "pages"),
         ({"recipe": {**SCRIPTED, "script": "alert(1)"}}, "doesn't know: script"),
         ({"recipe": {**SCRIPTED, "captcha": {"within": -1}}}, "within"),
+        ({"recipe": {**SCRIPTED, "captcha": {"within": True}}}, "within"),
+        ({"recipe": {**SCRIPTED, "captcha": {"within": float("inf")}}}, "within"),
         (
             {"recipe": {**SCRIPTED, "steps": [{"name": "first"}]}},
             r"step 1 \(first\) does one thing",
@@ -91,12 +96,24 @@ def test_an_order_that_isnt_one(changed, why):
 
 def test_what_the_extension_says_is_taken_as_a_pages_word():
     given = {"url": "https://media.test/a", "headers": [["Host", "media.test"]], "method": "GET"}
-    link = {**given, "headers": [("Host", "media.test")], "asked": False}
-    assert protocol.link({**given, "more": 1}) == link
+    assert protocol.link({**given, "more": 1}) == {**given, "asked": False}
+    form = {**given, "method": "POST", "body": "a=1&b=%20", "asked": True}
+    assert protocol.link(form) == form
     for wrong in (
         {"url": "file:///etc/passwd"},
         {"url": "https://media.test/a\r\nX: 1"},
+        {"method": "PUT"},
+        {"method": "POST"},  # (with what can't be sent again: a file, say)
+        {"method": "POST", "body": "a=1\r\n"},
+        {"body": "a=1"},
         {"headers": [["X", "1\r\nHost: elsewhere"]]},
+        {"headers": [["X", "1"], "Y"]},
+        {"headers": [["X", "1", "2"]]},
+        {"headers": [["X", None]]},
+        {"headers": [["", "1"]]},
+        {"headers": [["X: 1", "2"]]},
+        {"headers": [["X", "\x7f"]]},
+        {"headers": []},
         {"headers": None},
         {"headers": [["X", "1"]] * 200},
     ):
@@ -107,7 +124,9 @@ def test_what_the_extension_says_is_taken_as_a_pages_word():
     assert protocol.box(at, screen) == (10, 1000, 300, 80)  # (what there is of it)
     for nowhere in (None, {}, {**at, "y": 1080}, {**at, "width": -5}, {**at, "x": "10; rm"}):
         assert protocol.box(nowhere, screen) in (None, (0, 1000, 300, 80))
-    assert protocol.number(float("nan"), 5) == protocol.number(None, 5) == 0
+    for nothing in (float("nan"), None, "3", True):
+        assert protocol.number(nothing, 5) == 0
+    assert protocol.number(float("inf"), 5) == 5
     assert protocol.words("x" * 900) == "x" * 500 and protocol.words(7) is None
 
 
@@ -323,6 +342,80 @@ async def test_an_address_servers_ports_are_its_own():
             sock = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
             with sock, pytest.raises(OSError, match="in use"):
                 sock.bind((host, port))
+
+
+# --- a run -------------------------------------------------------------------------------------
+
+
+class Pointer:
+    """A display's mouse and keyboard, as a run moves them."""
+
+    def __init__(self) -> None:
+        self.did: list[object] = []
+        self.pressed = False
+
+    def point(self, x: int, y: int, down: bool) -> None:
+        self.pressed = down
+        self.did.append((x, y, down))
+
+    def release(self) -> None:
+        if self.pressed:
+            self.point(0, 0, False)
+
+    async def write(self, text: str) -> None:
+        await asyncio.sleep(0.01)
+        self.did.append(text)
+
+
+def a_run(**captcha: object) -> tuple[Run, Pointer, list[dict]]:
+    said: list[dict] = []
+    order = protocol.order({**ORDER, "recipe": {**FORMS, "captcha": captcha}})
+    one = Run(order, 1, lambda message: said.append(message) or True)
+    one.browser.screen = pointer = Pointer()
+    return one, pointer, said
+
+
+BOX = {"x": 100, "y": 50, "width": 300, "height": 80, "typing": True}
+
+
+async def test_the_users_hand_is_followed_in_its_order():
+    """What's typed first, then where they tap after it; never out of the captcha; and a button
+    they still hold as it goes is let go."""
+    one, pointer, said = a_run()
+    one._asked(BOX)
+    doing = [one.write("abc"), one.point(10, 10, True), one.point(999, 999, True)]
+    await asyncio.gather(*map(asyncio.create_task, doing))
+    assert pointer.did == ["abc", (110, 60, True), (399, 129, True)] and pointer.pressed
+    one._asked(None)
+    assert pointer.did[-1] == (0, 0, False)
+    assert said == [{"say": "captcha", "run": "a1", "picture": None}]
+    await one.point(10, 10, True)
+    assert not pointer.pressed
+
+
+def test_each_captcha_has_its_own_time(monkeypatch):
+    """One that's drawn again hasn't any more; the next one has, whatever became of the first."""
+    now = 1000.0
+    monkeypatch.setattr("dlui_browser.run.time.monotonic", lambda: now)
+    one, _, _ = a_run(box="#tiles", within=60)
+    one._asked(BOX)
+    assert one._answer_by == 1060
+    now = 1030
+    one._asked(None)
+    now = 1032
+    one._asked({**BOX, "x": 0})
+    assert one._answer_by == 1060
+    one._asked(None)
+    now = 1500
+    one._asked(BOX)
+    assert one._answer_by == 1560
+
+
+def test_what_the_user_types_is_what_a_keyboard_has():
+    assert _typed("7Kq \n\b~") == "7Kq \n\b~"
+    for wrong in (None, 7, "é", "\t", "\x1b", "x" * 401):
+        with pytest.raises(protocol.Wrong):
+            _typed(wrong)
 
 
 # --- its extension -----------------------------------------------------------------------------

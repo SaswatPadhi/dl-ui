@@ -9,6 +9,7 @@ import io
 import json
 import ssl
 import time
+from urllib.parse import parse_qsl
 
 from PIL import Image
 
@@ -37,7 +38,7 @@ def solve(run, width: int) -> None:
 
 
 def fetched(link: dict, hosts: Hosts) -> tuple[int, bytes]:
-    """The file, asked for as dl-ui's curl would: by its link and its headers alone."""
+    """The file, asked for as dl-ui's curl would: by its link, its headers and a form's fields."""
     context = ssl.create_default_context(cafile=str(AUTHORITY))
     conn = http.client.HTTPSConnection("127.0.0.1", hosts.port, context=context)
     context.check_hostname = False
@@ -45,7 +46,7 @@ def fetched(link: dict, hosts: Hosts) -> tuple[int, bytes]:
     conn.putrequest(link["method"], path, skip_host=True, skip_accept_encoding=True)
     for name, value in link["headers"]:
         conn.putheader(name, value)
-    conn.endheaders()
+    conn.endheaders(link.get("body", "").encode())
     answer = conn.getresponse()
     return answer.status, answer.read()
 
@@ -101,14 +102,14 @@ def test_a_captcha_of_the_hosts_own(half, hosts):
         assert (shown["width"], shown["height"], shown["typing"]) == (250, 150, True)
         time.sleep(0.5)
         run.tap(60, 20)
-        run.write("W8k-q!")
-        time.sleep(1.5)
+        run.write("W8k-xy\b\bq!")  # (mended as it's typed)
         run.point(18, 68, True)
         for x in range(20, 240, 20):
             run.point(x, 68, True)
         run.point(240, 68, False)
         run.tap(50, 120)
-        assert run.next("ended")["how"] == "refused"
+        ended = run.next("ended")
+        assert ended["how"] == "refused", ended.get("html")
 
 
 def test_a_file_the_recipe_doesnt_know_is_handed_over_as_asked_for(half, hosts):
@@ -121,6 +122,59 @@ def test_a_file_the_recipe_doesnt_know_is_handed_over_as_asked_for(half, hosts):
     # As it was asked for, so are what's handed over: each header, in its place
     asked = next(asked for asked in hosts.asked if asked.path == "/get?id=7")
     assert [tuple(header) for header in link["headers"]] == asked.headers
+
+
+def test_a_link_thats_a_file_elsewhere(half, hosts):
+    """Typed, it comes from no page of the host's: it's the file all the same."""
+    with half.run("https://media.test/direct", SCRIPTED, hosts.port) as run:
+        ended = run.next("ended")
+    assert ended["how"] == "link", ended.get("why")
+    assert ended["link"]["url"] == "https://ads.test/cdn/part9.rar" and ended["link"]["asked"]
+
+
+def test_a_file_thats_a_forms_answer(half, hosts):
+    """Its fields are handed over as Firefox sends them, and the host hasn't had them."""
+    with half.run("https://media.test/form", FORMS, hosts.port) as run:
+        ended = run.next("ended")
+    link = ended["link"]
+    assert ended["how"] == "link" and (link["method"], link["asked"]) == ("POST", False)
+    assert not hosts.sent
+    headers = dict(link["headers"])
+    assert headers["Origin"] == "https://media.test"
+    assert headers["Content-Type"] == "application/x-www-form-urlencoded"
+    assert int(headers["Content-Length"]) == len(link["body"])
+    assert fetched(link, hosts) == (200, FILE)
+    given = [("op", "get"), ("name", "Café & co.rar"), ("7", "a"), ("op", "x")]
+    assert sorted(parse_qsl(hosts.sent[0])) == sorted(given)
+
+
+def test_a_host_goes_on_in_a_new_tab(half, hosts):
+    """That's the run's then, its page asked for once, as that form does; what a frame of the page
+    plays isn't the file."""
+    with half.run("https://media.test/tab", FORMS, hosts.port) as run:
+        assert run.next("wait")["seconds"] == 2
+        solve(run, 302)
+        solve(run, 400)
+        ended = run.next("ended")
+    assert ended["how"] == "link", ended.get("why")
+    assert ended["link"]["url"] == "https://media.test/files/9f/part1.rar"
+    pages = [(asked.verb, asked.path, dict(asked.headers)) for asked in hosts.asked]
+    pages = [page for page in pages if page[1] in ("/tab", "/part1")]
+    assert [page[:2] for page in pages] == [("GET", "/tab"), ("POST", "/part1"), ("POST", "/part1")]
+    assert pages[1][2]["Referer"] == "https://media.test/tab"
+    assert pages[1][2]["Sec-Fetch-Site"] == "same-origin"
+
+
+def test_one_captcha_after_another_on_a_page(half, hosts):
+    """The answer to the first isn't one to the second, which has the user's time anew."""
+    steps = [{"refused": "Premium only"}, {"press": "#btn_download"}]
+    recipe = {"pages": SCRIPTED["pages"], "captcha": {"within": 60}, "steps": steps}
+    with half.run("https://media.test/both", recipe, hosts.port) as run:
+        solve(run, 300)
+        solve(run, 302)
+        solve(run, 400)
+        ended = run.next("ended")
+        assert ended["how"] == "refused", ended.get("html")
 
 
 def test_a_host_says_why_there_is_no_file(half, hosts):
