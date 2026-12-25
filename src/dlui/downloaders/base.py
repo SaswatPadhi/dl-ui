@@ -262,6 +262,9 @@ class Downloader:
     # each link's download saved, and a download of the link has it already while it's there
     # as it was (``saved_stats``: its job's stats then).
     remembers_saved = False
+    # Its downloads begin with a browser, and the user, who solves a captcha there (a file host's):
+    # none starts by itself but one that has its link already (``queue.solving``)
+    needs_solving = False
     # Files a lookup (details_command) gets at once: other jobs' take turns between them.
     details_chunk = 50
     # Whether those are videos, as many as Settings has for the job's profile (yt-dlp's)
@@ -322,6 +325,10 @@ class Downloader:
     def refuses(self, url: str) -> str | None:
         """Why it can't take ``url`` at all (said as the job's added, rather than once it runs);
         None if it may."""
+        return None
+
+    def site(self, url: str) -> str | None:
+        """What the site of ``url`` is called, where the tool knows better than its address."""
         return None
 
     def knows_site(self, url: str) -> bool:
@@ -641,6 +648,11 @@ class Downloader:
                 await proc.wait()
         first = out.decode("utf-8", "replace").strip().splitlines()
         return self.parse_version(first[0]) if first else None
+
+    def status(self) -> dict[str, Any] | None:
+        """How it is now, where that changes as dl-ui runs (a file host's: its browser's there, or
+        not), for Settings; None: its version says it all."""
+        return None
 
     def parse_version(self, first_line: str) -> str:
         return first_line.strip()

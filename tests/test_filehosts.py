@@ -4,15 +4,25 @@ for as its Firefox would have (``downloaders/filehost_run.py``), from a stand-in
 
 from __future__ import annotations
 
+import http.server
 import json
-from collections.abc import Iterator
+import socket
+import subprocess
+import sys
+import threading
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from dlui.downloaders import default_registry
+from dlui.downloaders.filehost_run import numbered, safe_name
+from dlui.downloaders.matchers import same_key
 from dlui.filehosts import browser
 from dlui.filehosts.hosts import KNOWN, PLUGINS, Hosts
+from tests.support.browser import HEADERS
+from tests.support.servers import HttpProxy, Socks5Proxy, make_payload
 
 # --- whose links are whose ------------------------------------------------------------------------
 
@@ -40,6 +50,39 @@ def plugins(config: Path, **given: Any) -> Hosts:
 def none_after(tmp_path) -> Iterator[None]:
     yield
     KNOWN.look(tmp_path / "none")
+
+
+@pytest.mark.parametrize(
+    ("link", "id_", "name"),
+    [
+        ("https://first.test/file/0a1B/Some.File.part1.rar.html", "0a1B", "Some.File.part1.rar"),
+        ("http://www.first.test/file/0a1B/A%20film.mkv?from=there", "0a1B", "A film.mkv"),
+        ("https://first.test/file/0a1B/..%2F..%2Fetc%2Fpasswd", "0a1B", "passwd"),
+        ("https://FIRST.test/file/0a1B/", "0a1B", None),
+    ],
+)
+def test_a_link_is_its_hosts(tmp_path, link, id_, name):
+    host = plugins(tmp_path, first=FIRST).of(link)
+    assert (host.id, host.of(link)["id"], host.file_name(link)) == ("first", id_, name)
+    assert same_key(link) == same_key(link.replace("https:", "http:")) == f"first {id_}"
+    tool = default_registry().resolve(link)
+    assert (tool.id, tool.site(link), tool.initial_title(link, {})) == ("filehost", "First", name)
+
+
+def test_other_links_arent(tmp_path):
+    """A host's own pages neither, but a file's; nor any, without a plugin for it."""
+    link = "https://first.test/file/0a1B"
+    tool = default_registry().get("filehost")
+    assert not tool.score(link) and "plugin" in tool.refuses(link)
+    plugins(tmp_path, first=FIRST)
+    assert tool.score(link) and tool.refuses(link) is None
+    others = (
+        "https://first.test/",
+        "https://first.test/premium",
+        "https://notfirst.test/file/0a1B",
+    )
+    for other in (*others, "https://example.com/first.test/file/0a1B"):
+        assert KNOWN.of(other) is None and not tool.score(other), other
 
 
 def test_plugins_are_taken_as_they_are_now(tmp_path):
@@ -115,3 +158,223 @@ def test_words_and_numbers():
     assert browser.words(7) is None and browser.words(" \n") is None
     assert [browser.number(n) for n in (True, "1", None, float("nan"), -1)] == [None] * 5
     assert browser.number(float("inf")) is None and browser.number(10**9) == 7 * 86400
+
+
+# --- its file -------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("said", "name"),
+    [
+        ("a.rar", "a.rar"),
+        ("../../etc/passwd", "passwd"),
+        ("C:\\films\\a.mkv", "a.mkv"),
+        ("..hidden", "hidden"),
+        ("a\0b\n.zip", "ab.zip"),
+        (" / ", None),
+        ("", None),
+        ("é" * 150 + ".rar", "é" * 98 + ".rar"),
+    ],
+)
+def test_a_files_name_is_a_name_alone(said, name):
+    assert safe_name(said) == name
+
+
+def test_a_name_thats_taken_is_numbered():
+    names = {"a.rar": "a (1).rar", "a.tar.gz": "a (1).tar.gz", "a": "a (1)", ".a": ".a (1)"}
+    assert {name: numbered(name, 1) for name in names} == names
+
+
+FILE = make_payload("a.rar", 1_500_000)
+Asked = tuple[str, str, list[tuple[str, str]], bytes]  # how, what, its headers, what was sent
+
+
+class _Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    asked: list[Asked]
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+    def say(self, status: int, body: bytes = b"", **headers: str) -> None:
+        self.send_response(status)
+        for name, value in {**headers, "Content_Length": str(len(body))}.items():
+            self.send_header(name.replace("_", "-"), value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self) -> None:
+        self.do_GET()
+
+    def do_GET(self) -> None:
+        sent = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.asked.append((self.command, self.path, self.headers.items(), sent))
+        what, at = self.path.split("?")[0], self.headers.get("Range")
+        page = {"Content_Type": "text/html; charset=utf-8"}
+        if what == "/on":  # (to another host)
+            port = self.server.server_address[1]
+            return self.say(302, b"there", Location=f"http://b.test:{port}/file")
+        if what == "/page":
+            return self.say(200, b"<html><title>Limit &amp; wait</title>" + b"x" * 90_000, **page)
+        if what == "/word":
+            return self.say(200, b"volume is downloaded already", Content_Type="text/plain")
+        if what in ("/403", "/503"):
+            return self.say(int(what[1:]), b"<p>No <b>way</b>", **page)
+        if what == "/empty":
+            return self.say(200, Content_Disposition="attachment; filename=empty.bin")
+        if what == "/named":
+            name = "attachment; filename=\"x\"; filename*=UTF-8''Caf%C3%A9%20%281%29.rar"
+            return self.say(200, FILE, Content_Disposition=name)
+        if what == "/cut":  # (600 KB of it at a time)
+            start = int(at[6:-1]) if at else 0
+            self.send_response(206 if at else 200)
+            if at:
+                self.send_header("Content-Range", f"bytes {start}-{len(FILE) - 1}/{len(FILE)}")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Type", "application/x-rar")
+            self.send_header("Content-Length", str(len(FILE) - start))
+            self.end_headers()
+            self.wfile.write(FILE[start : start + 600_000])
+            self.close_connection = True
+            return None
+        return self.say(200, FILE, Content_Type="application/x-rar")
+
+
+@pytest.fixture
+def host() -> Iterator[tuple[int, list[Asked]]]:
+    """The host's port, and what it's asked for."""
+
+    class Handler(_Handler):
+        asked: list[Asked] = []
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server.server_address[1], Handler.asked
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.fixture
+def proxy() -> Iterator[Socks5Proxy]:
+    with Socks5Proxy(hosts=("a.test", "b.test"), username="u", password="p") as proxy:
+        yield proxy
+
+
+@pytest.fixture
+def fetch(host, proxy, tmp_path) -> Callable[..., tuple[int, list[dict]]]:
+    """A run of it: its exit code, and what it said."""
+    port, _ = host
+
+    def one(path: str, **more: Any) -> tuple[int, list[dict]]:
+        spec = {
+            "url": f"http://a.test:{port}{path}",
+            "headers": [["Host", f"a.test:{port}"], *HEADERS],
+            "body": None,
+            "impersonate": "firefox147",
+            "curves": "X25519MLKEM768:X25519:P-256:P-384:P-521",
+            "proxy": proxy.url(),
+            "folder": str(tmp_path / "a.test"),
+            "tag": "0123456789",
+            "name": None,
+            "title": "told.rar",
+            "resume": True,
+            "limit": None,
+        }
+        (given := tmp_path / "spec.json").write_text(json.dumps({**spec, **more}))
+        run = Path(browser.__file__).parents[1] / "downloaders" / "filehost_run.py"
+        argv = [sys.executable, "-I", str(run), str(given)]
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+        assert not done.stderr, done.stderr
+        lines = [line.removeprefix("[dlui-filehost] ") for line in done.stdout.splitlines()]
+        return done.returncode, [said for said in map(json.loads, lines) if "got" not in said]
+
+    return one
+
+
+def there(tmp_path: Path) -> dict[str, int]:
+    folder = tmp_path / "a.test"
+    return {p.name: p.stat().st_size for p in sorted(folder.iterdir())} if folder.is_dir() else {}
+
+
+def test_its_asked_for_as_firefox_would_have(fetch, host, proxy, tmp_path):
+    """The headers as they were given, in their order, and no other; through the proxy alone."""
+    port, asked = host
+    code, said = fetch("/file")
+    assert code == 0 and said[-1] == {"done": str(tmp_path / "a.test" / "told.rar")}
+    assert (tmp_path / "a.test" / "told.rar").read_bytes() == FILE
+    how, path, headers, _ = asked[0]
+    assert (how, path) == ("GET", "/file")
+    assert headers == [("Host", f"a.test:{port}"), *map(tuple, HEADERS)]
+    assert proxy.connections == [("domain", "a.test", port)]
+    with HttpProxy(hosts=("a.test",)) as other:
+        assert fetch("/file", proxy=other.url())[0] == 0
+        assert other.connections == [("connect", "a.test", port)]
+    assert there(tmp_path) == {"told (1).rar": len(FILE), "told.rar": len(FILE)}
+
+
+def test_by_a_form(fetch, host):
+    """Its fields are sent with it; not on to where it's sent from there, by a plain request."""
+    port, asked = host
+    form = [
+        ["Host", f"a.test:{port}"],
+        *HEADERS[:4],
+        ["Content-Type", "application/x-www-form-urlencoded"],
+        ["Content-Length", "9"],
+        ["Origin", "http://a.test"],
+        *HEADERS[4:],
+    ]
+    assert fetch("/file", headers=form, body="a=1&b=%20")[0] == 0
+    assert asked[0] == ("POST", "/file", [tuple(pair) for pair in form], b"a=1&b=%20")
+    assert fetch("/on", headers=form, body="a=1&b=%20")[0] == 0
+    how, _, headers, sent = asked[-1]
+    assert (how, sent) == ("GET", b"")
+    names = [name for name, _ in HEADERS if name != "Cookie"]
+    assert [name for name, _ in headers] == ["Host", *names]
+
+
+def test_another_host_gets_no_cookies(fetch, host):
+    port, asked = host
+    assert fetch("/on")[0] == 0
+    headers = dict(asked[-1][2])
+    assert headers["Host"] == f"b.test:{port}" and "Cookie" not in headers
+
+
+def test_what_came_is_kept_for_the_next(fetch, host, tmp_path):
+    """Cut off, it goes on from there, to a whole file; one named by its host is named so."""
+    _, asked = host
+    for size in (600_000, 1_200_000):
+        code, said = fetch("/cut")
+        assert code == 1 and "failed" in said[-1]
+        assert there(tmp_path) == {"told.rar.0123456789.part": size}
+    code, said = fetch("/cut")
+    assert code == 0 and said[0]["had"] == 1_200_000 and said[0]["ranges"] is True
+    ranges = [dict(headers).get("Range") for _, _, headers, _ in asked]
+    assert ranges == [None, "bytes=600000-", "bytes=1200000-"]
+    assert [name for name, _ in asked[-1][2]][-2:] == ["Range", "Priority"]
+    assert (tmp_path / "a.test" / "told.rar").read_bytes() == FILE
+    assert fetch("/named")[0] == 0 and "Café (1).rar" in there(tmp_path)
+    assert fetch("/named", name="mine.rar")[0] == 0 and "mine.rar" in there(tmp_path)
+    assert fetch("/empty")[0] == 0 and there(tmp_path)["empty.bin"] == 0
+
+
+@pytest.mark.parametrize(
+    ("path", "code", "why"),
+    [
+        ("/page", 3, "Limit & wait"),
+        ("/word", 3, "volume is downloaded already"),
+        ("/403", 3, "HTTP 403: No way"),
+        ("/503", 1, "HTTP 503: No way"),
+    ],
+)
+def test_what_comes_instead_of_a_file(fetch, tmp_path, path, code, why):
+    """It isn't saved; whether the link's dead by it, or may do yet."""
+    ended, said = fetch(path)
+    assert ended == code and why in said[-1]["dead" if code == 3 else "failed"], said
+    assert there(tmp_path) == {}
+
+
+def test_a_proxy_that_isnt_there(fetch, host, tmp_path):
+    with socket.socket() as sock:  # (a port that nobody listens at)
+        sock.bind(("127.0.0.1", 0))
+        code, said = fetch("/file", proxy=f"socks5h://127.0.0.1:{sock.getsockname()[1]}")
+    assert code == 1 and "failed" in said[-1] and not host[1] and there(tmp_path) == {}

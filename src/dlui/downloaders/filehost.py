@@ -1,0 +1,229 @@
+"""File hosts: their free downloads, each of one file, whose captcha the user solves. dl-ui's
+browser goes through the host's pages, by its recipe, a plugin of the user's
+(``filehosts.hosts``), up to the request for the file (``queue.solving``); then dl-ui's own runner
+(``filehost_run``) makes that request, in the job's jail, and saves the file as ``<host>/<name>``.
+
+The link the browser leads to is kept in the job's folder till its file is in, for the job to carry
+on with it (after a pause, say): it's its host's word to one browser, at one address, so it's never
+used through another profile's.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+from dlui import safefs
+from dlui.downloaders.base import (
+    RATE_LIMIT,
+    Item,
+    JobState,
+    Outcome,
+    RunContext,
+    fit_name,
+    host_folder,
+)
+from dlui.downloaders.curl import Curl, OneFile
+from dlui.downloaders.matchers import same_key
+from dlui.downloaders.rates import kept_rate
+from dlui.errors import UserError
+from dlui.filehosts.browser import Browser
+from dlui.filehosts.hosts import KNOWN
+from dlui.jail.sandbox import Secret
+
+_RUN = Path(__file__).with_name("filehost_run.py")
+_NOTE = "[dlui-filehost] "  # (the runner's)
+_LINK = "link.json"  # in the job's folder
+
+
+class FileHost(OneFile):
+    id = "filehost"
+    name = "file host"
+    homepage = "https://github.com/SaswatPadhi/dl-ui#file-hosts"
+    description = "File hosts' free downloads, whose captchas you solve. Each host is a plugin."
+    options = (
+        next(option for option in Curl.options if option.key == "filename"),
+        RATE_LIMIT,
+    )
+    # Its runs go on as these change, and get them the next time: a link may work but once
+    lists_alone = frozenset({"filename", "rate_limit"})
+    needs_solving = True
+
+    def __init__(self) -> None:
+        self.browser: Browser | None = None  # dl-ui's, once it has started
+
+    # --- the links it's for -----------------------------------------------------------------------
+
+    def score(self, url: str) -> int:
+        """A link of a host there's a recipe for: over a file's by its name (curl's, 100), which
+        many of theirs look like."""
+        KNOWN.look()  # (one just put there)
+        return 120 if KNOWN.of(url) else 0
+
+    def refuses(self, url: str) -> str | None:
+        if not KNOWN.of(url):
+            return "there's no plugin for this host"
+        off = self.browser and self.browser.off
+        return f"{off} (README: File hosts)" if off else None
+
+    def site(self, url: str) -> str | None:
+        host = KNOWN.of(url)
+        return host.name if host else None
+
+    def initial_title(self, url: str, options: dict[str, Any]) -> str | None:
+        host = KNOWN.of(url)
+        return options.get("filename") or (host.file_name(url) if host else None)
+
+    def plugins(self, config_dir: Path) -> list[str]:
+        """The recipes, those that aren't any too (``status`` says why)."""
+        KNOWN.look(config_dir)
+        return KNOWN.plugins
+
+    async def version(self) -> str | None:
+        """The browser's Firefox, while it's there (``status``)."""
+        return None
+
+    def status(self) -> dict[str, Any] | None:
+        """What there is of the browser, as it is now; and what's wrong with which recipe."""
+        return self.browser and {**self.browser.public(), "wrong": KNOWN.wrong}
+
+    # --- its link ---------------------------------------------------------------------------------
+
+    @staticmethod
+    def keep_link(ctx: RunContext, link: dict[str, Any], curl: dict[str, str]) -> None:
+        """The file's request, as the browser handed it over (``filehosts.browser.link``), with
+        how to say hello as that one did (``curl``)."""
+        kept = {**link, "curl": curl, "via": _via(ctx), "used": False}
+        safefs.write(ctx.job_dir / _LINK, ctx.job_dir, json.dumps(kept))
+
+    @staticmethod
+    def kept_link(ctx: RunContext) -> dict[str, Any] | None:
+        """The one it has, through its profile as that is now."""
+        try:
+            kept = json.loads(safefs.text(ctx.job_dir / _LINK, ctx.job_dir) or "null")
+        except ValueError:
+            return None
+        return kept if isinstance(kept, dict) and kept.get("via") == _via(ctx) else None
+
+    @staticmethod
+    def drop_link(job_dir: Path) -> None:
+        safefs.unlink(job_dir / _LINK, job_dir)
+
+    @staticmethod
+    def has_link(job_dir: Path) -> bool:
+        return safefs.is_file(job_dir / _LINK, job_dir)
+
+    # --- downloading ------------------------------------------------------------------------------
+
+    def build_command(self, url: str, options: dict[str, Any], ctx: RunContext) -> list[str]:
+        if not (link := self.kept_link(ctx)):
+            raise UserError("Its link is needed first: solve its captcha")
+        name = options.get("filename")
+        spec = {
+            "url": link["url"],
+            "headers": link["headers"],
+            "body": link["body"],
+            **link["curl"],
+            "proxy": ctx.proxy and ctx.proxy.url,
+            "folder": str(ctx.download_dir / host_folder(url)),
+            "tag": _tag(url),
+            "name": fit_name(name) if name else None,
+            "title": self.initial_title(url, {}),
+            "resume": ctx.last.get("ranges") is not False,
+            "limit": kept_rate(options.get("rate_limit")),
+        }
+        python = sys.executable or "python3"
+        return [python, "-I", str(_RUN), Secret("its-link.json", json.dumps(spec))]
+
+    def parse_line(
+        self, line: str, stream: str, state: JobState, ctx: RunContext
+    ) -> bool | str | None:
+        if stream != "out" or not line.startswith(_NOTE):
+            return None
+        try:
+            said = json.loads(line[len(_NOTE) :])
+        except ValueError:
+            return None
+        if "got" in said:
+            self._how_far(state, said["got"], said.get("speed"))
+            return True
+        if "file" in said:
+            return self._begins(said, state, ctx)
+        if "done" in said:
+            path = os.path.normpath(said["done"])
+            if os.path.dirname(path) != os.path.normpath(ctx.download_dir / host_folder(ctx.url)):
+                return f"[file host] not its file: {path}"  # (it's in its folder, or none is)
+            state.update(partial=None, output=os.path.basename(path))
+            state.add_file(path)
+            state.set_title(os.path.basename(path))
+            self._how_far(state, state.notes.get("size") or 0, None)
+            return f"[file host] saved {path}"
+        if why := said.get("dead"):
+            state.notes["dead"] = True
+            state.add_error(why)
+            return f"[file host] its link doesn't lead to the file: {why}"
+        state.add_error(why := str(said.get("failed") or "it failed"))
+        return f"[file host] {why}"
+
+    def _begins(self, said: dict[str, Any], state: JobState, ctx: RunContext) -> str:
+        """The file comes: its link works."""
+        part, had, size = str(said["file"]), said.get("had") or 0, said.get("size")
+        state.notes["size"] = size
+        state.update(ranges=bool(said.get("ranges")), partial=part, bytes_total=size)
+        state.set_title(os.path.basename(part).removesuffix(f".{_tag(ctx.url)}.part"))
+        self._how_far(state, had, None)
+        if link := self.kept_link(ctx):
+            safefs.write(ctx.job_dir / _LINK, ctx.job_dir, json.dumps({**link, "used": True}))
+        after = f", after the {had:,} there are" if had else ""
+        whole = f"{size:,} bytes" if size is not None else "as much as comes"
+        note = "" if said.get("ranges") else " (its host can't resume it)"
+        return f"[file host] the file comes: {whole}{after}{note}"
+
+    @staticmethod
+    def _how_far(state: JobState, got: int, speed: int | None) -> None:
+        size = state.notes.get("size")
+        eta = round((size - got) / speed) if size and speed and got <= size else None
+        state.update(stage="downloading", bytes_done=got, speed=speed, eta=eta)
+        state.set_progress(100 * got / size if size else None)
+
+    def finish(self, returncode: int, state: JobState, ctx: RunContext) -> Outcome:
+        """Its link goes once its file's in, or it leads to none. One that never led to it:
+        failed, as another would. One that did before (it had been paused, say): it takes
+        another, and that's no failed try."""
+        outcome = super().finish(returncode, state, ctx)
+        if outcome.ok or state.notes.get("dead"):
+            link = self.kept_link(ctx)
+            self.drop_link(ctx.job_dir)
+            if not outcome.ok:
+                once = bool(link and link.get("used"))
+                return Outcome(ok=False, error=outcome.error, permanent=not once, again=once)
+        return outcome
+
+    def resumable(self, url: str, options: dict[str, Any], stats: dict[str, Any]) -> bool | None:
+        return stats.get("ranges")
+
+    def leftovers(
+        self, ctx: RunContext, items: list[Item], stats: dict[str, Any]
+    ) -> dict[str, list[str]]:
+        """Its partial file: named by its link, so that a download of the same one finds it."""
+        folder, end = ctx.download_dir / host_folder(ctx.url), f".{_tag(ctx.url)}.part"
+        try:
+            names = safefs.listed(folder, ctx.download_dir) or {}
+        except OSError:
+            return {}
+        found = [str(folder / n) for n in sorted(names) if n.endswith(end)]
+        return {ctx.url: found} if found else {}
+
+
+def _via(ctx: RunContext) -> str:
+    """The profile, at its address: its cache's name (``proxies.cache_key``)."""
+    return ctx.cache_dir.name if ctx.cache_dir else ""
+
+
+def _tag(url: str) -> str:
+    """What a link's partial file is named by, however the link's written."""
+    return hashlib.sha256(same_key(url).encode()).hexdigest()[:10]
