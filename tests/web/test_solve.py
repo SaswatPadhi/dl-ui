@@ -43,6 +43,7 @@ class Solving:
         self.script: Callable[[Visit], None] = lambda visit: visit.ends("late")
         self.pages: list[Page] = []
         self.url = ""
+        self.container: StandIn
 
     def page(self, viewport: dict, **context: Any) -> Page:
         self.pages.append(page := open_page(self.browser, self.url, viewport, **context))
@@ -78,8 +79,9 @@ def served(browser: Any) -> Iterator[Solving]:
         solving = Solving(files, browser)
         with (
             serve_app(create_app(settings, default_registry())) as port,
-            StandIn(settings.browser_dir, lambda visit: solving.script(visit)),
+            StandIn(settings.browser_dir, lambda visit: solving.script(visit)) as container,
         ):
+            solving.container = container
             solving.url = f"http://127.0.0.1:{port}/"
             yield solving
             for page in solving.pages:
@@ -263,6 +265,15 @@ def seconds(page: Page) -> int:
     return 60 * int(minutes) + int(rest)
 
 
+def told(page: Page, what: str, *ids: str) -> None:
+    """Solve (or ``solve/stop``), as another of the user's devices would tell it."""
+    page.evaluate(
+        """([what, ids]) => fetch(`api/jobs/${what}`, {method: 'POST', body: JSON.stringify({ids}),
+          headers: {'content-type': 'application/json'}})""",
+        [what, ids],
+    )
+
+
 def test_the_time_left_goes_on(solving: Solving) -> None:
     """Whatever comes meanwhile of another download's: its captcha, as it changes. Its bar too."""
     over = threading.Event()
@@ -288,6 +299,37 @@ def test_the_time_left_goes_on(solving: Solving) -> None:
     assert page.evaluate(f"{scale} .progress-bar')).transform).a") < 0.96
     page.keyboard.press("Escape")
     over.set()
+
+
+def test_closed_at_once_its_browser_goes(solving: Solving) -> None:
+    """However slow the way is: what's told goes in its order."""
+    solving.script = lambda visit: visit.captcha("white") or visit.tapped()
+    page = solving.page(DESKTOP)
+    [job] = solving.add(page, "/one/a/a.rar")
+    card = f'.job[data-id="{job}"]'
+    page.wait_for_selector(f"{card} .solve")
+    slow: list[Any] = []
+    page.route("**/api/jobs/solve", slow.append)
+    page.click(f"{card} .solve")
+    until(page, OPEN)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(500)
+    slow[0].continue_()
+    page.wait_for_timeout(1000)
+    page.locator(f"{card}.status-queued .solve").wait_for(timeout=5000)
+    assert not solving.container.visits  # (closed, if it was opened at all)
+
+
+def test_one_that_isnt_begun_after_all(solving: Solving) -> None:
+    """Paused by another of the user's devices, say: the sheet doesn't wait for it."""
+    solving.script = lambda visit: visit.captcha("white") or visit.tapped()
+    page = solving.page(DESKTOP)
+    first, second = solving.add(page, "/one/a/a.rar", "/two/b/b.rar")
+    page.wait_for_selector(f'.job[data-id="{first}"] .solve')
+    page.route("**/api/jobs/solve", lambda r: r.fulfill(json={"solving": [second]}))
+    page.click(f'.job[data-id="{first}"] .solve')
+    until(page, "() => document.querySelector('#solve-title').textContent === 'b.rar'")
+    page.keyboard.press("Escape")
 
 
 def test_a_countdowns_end_is_when_it_is(solving: Solving) -> None:
@@ -446,9 +488,7 @@ def test_one_that_cant_be_begun_leaves_the_others(solving: Solving) -> None:
     first, second = solving.add(page, "/one/a/a.rar", "/two/b/b.rar")
     here = f'.job[data-id="{first}"] .solve'
     page.wait_for_selector(here)
-    told = """(ids) => fetch('api/jobs/solve', {method: 'POST', body: JSON.stringify({ids}),
-      headers: {'content-type': 'application/json'}})"""
-    page.evaluate(told, [second])  # (by another of the user's devices, say)
+    told(page, "solve", second)
     until(page, f"""() => document.querySelector('.job[data-id="{second}"].status-running')""")
     stops: list[Any] = []
     page.route("**/api/jobs/solve", lambda r: r.fulfill(status=409, json={"detail": "Not now"}))
@@ -480,9 +520,7 @@ def test_closed_elsewhere_or_too_late(solving: Solving) -> None:
     first, _ = solving.add(page, "/one/a/a.rar", "/two/b/b.rar")
     page.click(f'.job[data-id="{first}"] .solve')
     until(page, ASKS)
-    stop = """(ids) => fetch('api/jobs/solve/stop', {method: 'POST', body: JSON.stringify({ids}),
-      headers: {'content-type': 'application/json'}})"""
-    page.evaluate(stop, [first])
+    told(page, "solve/stop", first)
     until(page, "() => document.querySelector('#solve-title').textContent === 'b.rar'")
     assert page.locator(".toast").count() == 0
     late.set()

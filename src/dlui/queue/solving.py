@@ -360,23 +360,31 @@ class Solving:
         """Open a browser for each of these jobs whose turn it is, as many at once as there's room
         for, the others after them; and come to those that have one (they started by themselves, or
         somebody was here before). Those it's for."""
+        self._can_solve()
+        async with self._turns:
+            await self._look()
+            self._can_solve()  # (still)
+            ids = list(dict.fromkeys(ids))
+            ready = [i for i in ids if (self._shown.get(i) or {}).get("state") == "ready"]
+            there = {*self._told, *self._begun} & {*ids}
+            for job_id in there & {*self._going}:
+                self._come_to(job_id)
+            for job_id in ready:
+                self._why.pop(job_id, None)
+            self._told += ready
+            there |= await self._start_told()
+            await self._look()
+            if not (there := there | {*self._told} & {*ids}):
+                self._can_solve()
+                raise JobError("There's no captcha to solve for it now")
+        return [i for i in ids if i in there]
+
+    def _can_solve(self) -> None:
+        """Whether any can be solved now, or a JobError that says why not."""
         if self.browser.problem:
             raise JobError(self.browser.problem, 503)
         if self.manager.dispatcher.paused:
             raise JobError("The queue is held: resume it first")
-        async with self._turns:
-            await self._look()
-            ids = list(dict.fromkeys(ids))
-            ready = [i for i in ids if (self._shown.get(i) or {}).get("state") == "ready"]
-            there = {*self._told, *self._begun} & {*ids}
-            if not ready and not there:
-                raise JobError("There's no captcha to solve for it now")
-            for job_id in there & {*self._going}:
-                self._come_to(job_id)
-            self._told += ready
-            await self._start_told()
-            await self._look()
-        return [i for i in ids if i in there or i in ready]
 
     def _come_to(self, job_id: str) -> Going:
         """The user's at a job's browser: it stays open for them."""
@@ -387,8 +395,10 @@ class Solving:
                 self.manager.publish(job.job)
         return going
 
-    async def _start_told(self) -> None:
-        """Those told to be solved, begun as there's room for their browsers (just looked at)."""
+    async def _start_told(self) -> set[str]:
+        """Those told to be solved, begun as there's room for their browsers (just looked at):
+        which have been."""
+        begun = set()
         while self._told and len(self._begun) < self.browser.room:
             job_id = self._told.pop(0)
             self._begun.add(job_id)
@@ -396,21 +406,26 @@ class Solving:
             try:
                 started = await self.manager.dispatcher.start_now(job_id)
             finally:
-                if not started:  # (paused meanwhile, say)
+                if started:
+                    begun.add(job_id)
+                else:  # (paused meanwhile, say)
                     self._begun.discard(job_id)
                     self._due.set()
+        return begun
 
-    def close(self, ids: Collection[str]) -> None:
+    async def close(self, ids: Collection[str]) -> None:
         """Enough of these jobs' captchas: their browsers go, before anything's sent, and it's
-        their turn again. One that's answered goes on (a cancel stops it, as any other)."""
-        self._told = [job_id for job_id in self._told if job_id not in ids]
-        for job_id in ids:
-            if going := self._going.get(job_id):
-                if not going.solved:
-                    going.take()
-                    going.stop.set()
-            else:  # (its run has only just started)
-                self._begun.discard(job_id)
+        their turn again. One that's answered goes on (a cancel stops it, as any other). (After
+        what's under way: one that's being told only now, ``solve``, is closed too.)"""
+        async with self._turns:
+            self._told = [job_id for job_id in self._told if job_id not in ids]
+            for job_id in ids:
+                if going := self._going.get(job_id):
+                    if not going.solved:
+                        going.take()
+                        going.stop.set()
+                else:  # (its run has only just started)
+                    self._begun.discard(job_id)
         self._due.set()
 
     def picture(self, job_id: str) -> Captcha:

@@ -34,19 +34,27 @@ export async function openSolve(id) {
   sheet.showModal();
   opened(sheet);
   if (!ready.length) return;
+  let solving = [];
   try {
-    await come(ready);
+    ({ solving } = await tell("", ready));
   } catch (e) {
     toast(e.message);
-    if (!sheet.open || opening !== times) return; // (closed meanwhile, or opened for another)
-    ids = ids.filter((i) => begun.has(i)); // (the others are there to be solved still)
-    draw();
   }
+  if (!sheet.open || opening !== times) return; // (closed meanwhile, or opened for another)
+  ids = ids.filter((i) => begun.has(i) || solving.includes(i)); // (the others are to be solved still)
+  draw();
 }
 
+let told = Promise.resolve(); // when dl-ui has all it was told till now
+
 /** The user's here for these: those that are ready are begun; those that started by themselves, and have a
- * captcha all the same, stay open for them. */
-const come = (those) => api("/jobs/solve", { method: "POST", body: { ids: those } });
+ * captcha all the same, stay open for them. Or (``/stop``) they've had enough of them. One thing after
+ * another, however slow the way is: closed at once, they're closed after they're begun. */
+function tell(what, those) {
+  const answer = told.then(() => api(`/jobs/solve${what}`, { method: "POST", body: { ids: those } }));
+  told = answer.catch(() => {});
+  return answer;
+}
 
 const VERDICT = 8000; // ms that a captcha that's answered is waited for, to be back (a wrong answer's)
 
@@ -65,7 +73,7 @@ function follow(id, job) {
     const alone = job?.solve?.alone; // (one that started by itself has a captcha, and the user's here)
     if (!sheet.open || !asks(id) || !(begun.has(id) || alone)) return;
     ids.push(id); // (or it's back)
-    if (alone) come([id]).catch(() => {}); // (gone meanwhile: it says so itself)
+    if (alone) tell("", [id]).catch(() => {}); // (gone meanwhile: it says so itself)
   }
   const at = job?.solve?.state;
   if (at === "line" && job.solve.place == null) return; // (just back in line: what for, in a moment)
@@ -283,7 +291,7 @@ sheet.addEventListener("close", () => {
   drop();
   box.hidden = true;
   box.replaceChildren();
-  if (left.length) api("/jobs/solve/stop", { method: "POST", body: { ids: left } }).catch((e) => toast(e.message));
+  if (left.length) tell("/stop", left).catch((e) => toast(e.message));
 });
 
 on("job", ({ job }) => follow(job.id, job));

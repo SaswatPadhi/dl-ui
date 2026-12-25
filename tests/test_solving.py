@@ -15,7 +15,7 @@ import sqlite3
 import threading
 import time
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,6 +27,7 @@ from fastapi.testclient import TestClient
 from dlui.app import create_app
 from dlui.filehosts import browser as the_browser
 from dlui.filehosts.hosts import KNOWN, PLUGINS
+from dlui.queue.solving import Solving
 from dlui.store import Store
 from tests.conftest import wait_job
 from tests.support.browser import HEADERS, StandIn, Visit
@@ -292,6 +293,70 @@ def test_the_queue_held_begins_none(client, settings, add, other):
         client.post("/api/queue/resume")
         time.sleep(0.5)
         assert len(browser.seen) == 1 and state(client, two, "ready")
+
+
+@pytest.fixture
+def looked_at(client, monkeypatch) -> Iterator[tuple[threading.Event, threading.Event]]:
+    """The lines, as a ``solve()`` looks at them, once the first event is cleared: it's set then,
+    and that waits for the second one."""
+    begun, over = threading.Event(), threading.Event()
+    solve, look, solving = Solving.solve, Solving._look, set()
+    begun.set()
+
+    async def told(self: Solving, ids: list[str]) -> list[str]:
+        solving.add(asyncio.current_task())
+        return await solve(self, ids)
+
+    async def slow(self: Solving) -> None:
+        await look(self)
+        if asyncio.current_task() in solving and not begun.is_set():
+            begun.set()
+            await asyncio.to_thread(over.wait, 20)
+
+    monkeypatch.setattr(Solving, "solve", told)
+    monkeypatch.setattr(Solving, "_look", slow)
+    yield begun, over
+    over.set()
+
+
+def test_closed_as_its_told_theres_no_browser(client, settings, add, looked_at):
+    """The sheet's closed before Solve has got through: what it opens isn't left for nobody."""
+    begun, over = looked_at
+    with StandIn(settings.browser_dir, lambda v: v.captcha() or v.tapped()) as browser:
+        state(client, job := add("a"), "ready")
+        ask = {"json": {"ids": [job["id"]]}}
+        with ThreadPoolExecutor() as pool:
+            begun.clear()
+            solving = pool.submit(client.post, "/api/jobs/solve", **ask)
+            assert begun.wait(10)
+            closing = pool.submit(client.post, "/api/jobs/solve/stop", **ask)
+            time.sleep(0.3)
+            over.set()
+            assert (solving.result().status_code, closing.result().status_code) == (200, 204)
+        time.sleep(0.5)
+        assert state(client, job, "ready") and not browser.visits
+
+
+def test_held_as_its_told_it_says_so(client, settings, add, looked_at):
+    """Not that it's being solved, when it isn't."""
+    begun, over = looked_at
+    with StandIn(settings.browser_dir, lambda v: v.captcha() or v.tapped()) as browser:
+        state(client, job := add("a"), "ready")
+        with ThreadPoolExecutor() as pool:
+            begun.clear()
+            ask = {"json": {"ids": [job["id"]]}}
+            solving = pool.submit(client.post, "/api/jobs/solve", **ask)
+            assert begun.wait(10)
+            client.post("/api/queue/pause")
+            over.set()
+            res = solving.result()
+        assert (res.status_code, res.json()["detail"]) == (
+            409,
+            "The queue is held: resume it first",
+        )
+        client.post("/api/queue/resume")
+        time.sleep(0.3)
+        assert state(client, job, "ready") and not browser.seen
 
 
 def test_dl_ui_begins_none_as_it_stops(settings, registry, file_server):
@@ -633,6 +698,21 @@ def test_the_browser_comes_and_goes(client, settings, add):
         until(client, job, lambda now: now["solve"].get("picture"))
         client.post("/api/jobs/solve/stop", json={"ids": [job["id"]]})
         assert "why" not in state(client, job, "ready")["solve"]  # (the user knows)
+
+
+def test_why_is_of_the_last_time_alone(client, settings, add, other):
+    """Told to be solved again, and the browser gone before it began: not that it was too late."""
+    with StandIn(settings.browser_dir, ends("late")):
+        solve(client, job := add("a"))
+        until(client, job, lambda now: "wasn't answered in time" in log(client, job))
+        assert state(client, job, "ready")["solve"]["why"] == "its captcha wasn't answered in time"
+    script = lambda v: v.captcha() or v.tapped()  # noqa: E731
+    with StandIn(settings.browser_dir, script, room=1):
+        solve(client, busy := other(), job)
+        until(client, busy, lambda now: now["solve"].get("picture"))
+        state(client, job, "told")
+    with StandIn(settings.browser_dir, script):
+        assert "answered" not in state(client, job, "ready")["solve"].get("why", "")
 
 
 def test_the_browser_goes_as_ones_to_begin(client, settings, add, monkeypatch):

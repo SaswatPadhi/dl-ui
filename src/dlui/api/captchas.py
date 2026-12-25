@@ -45,7 +45,7 @@ async def solve(body: JobsToSolve, svc: Svc) -> dict[str, Any]:
 @router.post("/jobs/solve/stop", status_code=204)
 async def stop_solving(body: JobsToSolve, svc: Svc) -> None:
     """Close these downloads' browsers, before anything's sent: they wait to be solved again."""
-    svc.manager.solving.close(body.ids)
+    await svc.manager.solving.close(body.ids)
 
 
 @router.get("/jobs/{job_id}/captcha")
