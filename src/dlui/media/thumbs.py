@@ -69,11 +69,13 @@ class Fetch:
 
 
 _fetching: dict[Path, Fetch] = {}  # by where it's kept
-_told: list[Callable[[Path], None]] = []  # as a picture's fingerprint is kept (queue.copies)
+_told: list[Callable[[Path], None]] = []  # as a fingerprint is kept (queue.copies)
+_framing: set[asyncio.Task[None]] = set()  # clips' frames being fingerprinted (in threads)
 
 
 def listen(told: Callable[[Path], None]) -> None:
-    """Have ``told`` told of each picture whose fingerprint is kept from now on: where it is."""
+    """Have ``told`` told of each picture whose fingerprint is kept from now on, or clip whose
+    frames' are (``tell``): where it is."""
     _told.append(told)
 
 
@@ -366,8 +368,31 @@ async def _keep_fingerprint(said: bytes, picture: Path, root: Path) -> None:
         await asyncio.to_thread(safefs.write, picture.with_suffix(".phash"), root, hashed)
     except OSError:  # (a full disk, say)
         return
+    tell(picture)
+
+
+def tell(kept: Path) -> None:
+    """A fingerprint was kept beside ``kept``: a picture's, or a clip's frames' (``frames_later``).
+    Those who listen are told."""
     for told in list(_told):
-        told(picture)
+        told(kept)
+
+
+def frames_later(clip: Path, root: Path, start: float) -> None:
+    """Fingerprint the frames a clip was cut with (``previews.keep_frames``: it was cut from
+    ``start`` seconds into its video), in a thread, once it's shown: nothing waits for it, not a
+    window's preview, nor the next clip's turn to be cut. Those who listen are told then."""
+    task = asyncio.create_task(_frames(clip, root, start))
+    _framing.add(task)
+    task.add_done_callback(_framing.discard)
+
+
+async def _frames(clip: Path, root: Path, start: float) -> None:
+    try:
+        if await asyncio.to_thread(previews.keep_frames, clip, root, start):
+            tell(clip)
+    except Exception:  # (a bug: its frames aren't known, for now)
+        log.exception("couldn't fingerprint the frames of %s", clip.name)
 
 
 def fingerprint(picture: Path, root: Path) -> Fingerprint | None:

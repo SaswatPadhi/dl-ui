@@ -354,13 +354,15 @@ def bomb() -> bytes:
 
 
 @functools.cache
-def video(seconds: int, index_last: bool = False) -> bytes:
-    """A real video of ``seconds``: a test pattern in H.264, 320x240, its index first (or last,
-    as cameras write it)."""
+def video(seconds: int, index_last: bool = False, source: str = "testsrc") -> bytes:
+    """A real video of ``seconds``: a test pattern in H.264 (``source``, FFmpeg's: another one's
+    another video, "color=c=black" nothing at all), 320x240, its index first (or last, as
+    cameras write it)."""
     with tempfile.TemporaryDirectory() as tmp:
         out = os.path.join(tmp, "video.mp4")
         argv = ["ffmpeg", "-v", "error", "-f", "lavfi"]
-        argv += ["-i", f"testsrc=duration={seconds}:size=320x240:rate=25", "-c:v", "libx264"]
+        size = f"{':' if '=' in source else '='}duration={seconds}:size=320x240:rate=25"
+        argv += ["-i", f"{source}{size}", "-c:v", "libx264"]
         argv += [
             "-preset",
             "ultrafast",

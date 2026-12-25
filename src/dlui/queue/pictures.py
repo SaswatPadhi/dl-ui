@@ -35,7 +35,15 @@ from dlui.media.previews import (
     preview_id,
     starts,
 )
-from dlui.media.thumbs import fetching, from_url, makedirs, stop_fetching, thumb_id, thumbnail
+from dlui.media.thumbs import (
+    fetching,
+    frames_later,
+    from_url,
+    makedirs,
+    stop_fetching,
+    thumb_id,
+    thumbnail,
+)
 from dlui.queue.tasks import CLIPS, PICTURES, done_by
 from dlui.queue.turns import AHEAD, Turns
 from dlui.store import QUEUED, Job, now
@@ -375,8 +383,10 @@ class Pictures:
                         makedirs(folder, root)  # downloaded: cut from it, not fetched
                         file = f"file:{here}"
                         at = starts(item.duration or await length(file, root) or 0.0)
-                        cutting = n < len(at) and await cut(file, at[n], path, root)
-                        return path if cutting else None
+                        if not (n < len(at) and await cut(file, at[n], path, root)):
+                            return None
+                        frames_later(path, root, at[n])  # (once it's shown)
+                        return path
                     if previews.spared(tool.quota, done=False):  # (Settings: not MEGA's)
                         return None
                     if tool.quota and (until := self.manager.quotas.until(job.proxy_id)):
@@ -394,6 +404,7 @@ class Pictures:
                                 video.duration = await length(url, root) or 0.0
                             at = starts(video.duration)
                             if n < len(at) and await cut(url, at[n], path, root):
+                                frames_later(path, root, at[n])  # (once it's shown)
                                 return path
                             self.relay.check(url)  # (a part that didn't come: not none, for now)
                             return None  # (none from past its end)

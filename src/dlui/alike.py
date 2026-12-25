@@ -34,6 +34,32 @@ PICTURE_APART = 6  # bits, at most, between two that look alike enough without t
 _PARTS = 7  # of a fingerprint: PICTURE_APART bits apart, one of them is the same
 
 
+# The 8 lowest frequencies of a 32-point DCT (type II), at each of its points (as shrink.py's)
+_COS = [[math.cos(math.pi * k * (2 * n + 1) / 64) for n in range(32)] for k in range(8)]
+FRAME = 32  # pixels a side: a video's frame, as FFmpeg makes it to be fingerprinted (in gray)
+FLAT = 3.0  # gray levels, its pixels' spread at least: under it, a frame has nothing in it
+
+
+def looks_of(gray: bytes) -> int | None:
+    """The fingerprint of a video's frame (FRAME x FRAME gray pixels, a byte each, as FFmpeg
+    writes them: worked out here, from them alone), as shrink.py's of a picture (``phash``,
+    of its 32 x 32 gray copy). None for one with nothing in it (a black screen, say): it would
+    look like any other."""
+    if len(gray) != FRAME * FRAME:
+        return None
+    mean = sum(gray) / len(gray)
+    if (sum((p - mean) ** 2 for p in gray) / len(gray)) ** 0.5 < FLAT:
+        return None
+    rows = [gray[n * FRAME : n * FRAME + FRAME] for n in range(FRAME)]
+    across = [[sum(c * p for c, p in zip(cos, row, strict=True)) for cos in _COS] for row in rows]
+    low = [
+        sum(c * a[k] for c, a in zip(cos, across, strict=True)) for cos in _COS for k in range(8)
+    ]
+    middle = sorted(low)
+    median = (middle[31] + middle[32]) / 2
+    return sum(1 << (63 - n) for n, value in enumerate(low) if value > median)
+
+
 def looks(a: int, b: int) -> float:
     """How alike two fingerprints are: 1 the same, 0 for half their bits apart or more (as for
     pictures unlike, at random)."""

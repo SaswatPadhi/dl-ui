@@ -32,7 +32,7 @@ from urllib.parse import urlsplit
 
 from Cryptodome.Cipher import AES
 
-from dlui import safefs
+from dlui import alike, safefs
 from dlui.downloaders import Item, Media, RunContext
 from dlui.downloaders.base import fetch_args
 from dlui.errors import OverQuota
@@ -545,31 +545,82 @@ async def frame(url: str, at: float, path: Path, size: int, root: Path) -> bool:
     return code == 0 and max(map(int, re.findall(r"^frame=(\d+)", out, re.M)), default=0) > 0
 
 
+# A clip's frames that are fingerprinted, so many a second (any moment of it, an eighth of a second
+# from one, at most), as they're fingerprinted: alike.FRAME pixels a side, in gray, a byte each
+FRAME_RATE = 4
+_TINY = f"fps={FRAME_RATE},scale={alike.FRAME}:{alike.FRAME}:flags=area,format=gray"
+_PIXELS = alike.FRAME * alike.FRAME  # (a frame's bytes)
+_MOST_FRAMES = FRAME_RATE * 10  # (of a clip: 10 seconds, at most)
+_LOOKS = re.compile(r"[0-9a-f]{16}")  # (a frame's fingerprint, as it's kept)
+
+
 async def cut(url: str, start: float, path: Path, root: Path) -> bool:
     """Cut a clip of the video at ``url`` (the relay's, or a downloaded file's) from ``start``
     seconds into ``path`` (dl-ui's, in the downloads: ``root``): its picture only, at most
-    HEIGHT high, in H.264, which every browser plays. False if there's none (from past its
-    end). Raises OSError if FFmpeg couldn't (its site refused, say), which may be for now
-    only."""
-    part = path.with_name(f"{path.stem}-{secrets.token_hex(4)}.part")
+    HEIGHT high, in H.264, which every browser plays. Its frames, FRAME_RATE a second, are left
+    beside it as FFmpeg's raw gray pixels, to be fingerprinted once it's shown (``keep_frames``:
+    the CPU's, not the disk's nor the network's, as the clip itself is read once). False if
+    there's none (from past its end). Raises OSError if FFmpeg couldn't (its site refused, say),
+    which may be for now only."""
+    part = path.with_name(f"{path.stem}-{(token := secrets.token_hex(4))}.part")
+    gray = path.with_name(f"{path.stem}-{token}.gray")
     args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", *_only(url), *_ONE_THREAD]
+    args += ["-progress", "pipe:1", "-nostats"]  # how many pictures it wrote: past its end, none
     seconds = str(chosen.clip_seconds)
     args += ["-ss", f"{start:.2f}", "-i", url, "-t", seconds, "-map", "0:v:0", "-an", "-sn"]
     args += ["-vf", f"scale=-2:min({HEIGHT}\\,ih)", *_ONE_THREAD, "-filter_threads", "1"]
     args += ["-c:v", "libx264", "-preset", "veryfast"]
-    args += ["-crf", "30", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4"]
-    args += [
-        "-progress",
-        "pipe:1",
-        "-nostats",
-    ]  # how many pictures it wrote: from past its end, none
-    code, out, err = await _run("ffmpeg", *args, str(part), url=url, root=root, output=part)
+    args += ["-crf", "30", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-f", "mp4", str(part)]
+    args += ["-map", "0:v:0", "-an", "-sn", "-vf", _TINY, "-t", seconds, "-f", "rawvideo"]
+    code, out, err = await _run("ffmpeg", *args, str(gray), url=url, root=root, output=part)
     try:
         if code == 0 and max(map(int, re.findall(r"^frame=(\d+)", out, re.M)), default=0):
             safefs.rename(part, path, root)
+            with contextlib.suppress(OSError):  # (its frames aren't, for now: it is)
+                safefs.rename(gray, path.with_suffix(".gray"), root)
             return True
         if code == 0 and not err:  # no pictures, and nothing went wrong: from past its end
             return False
     finally:
         safefs.unlink(part, root)
+        safefs.unlink(gray, root)
     raise OSError(f"FFmpeg couldn't cut a clip from {start}s: {err}")
+
+
+def keep_frames(clip: Path, root: Path, start: float) -> bool:
+    """Fingerprint a clip's frames, as ``cut`` left them beside it (``<clip>.gray``), from their
+    raw gray pixels (``alike.looks_of``: nothing parsed here), and keep the fingerprints there
+    instead (``<clip>.phash``: ``frames_of`` reads them), each once, those with nothing in them
+    (a black screen) left out; with "start" after them, for a clip from the video's start
+    (``start``: 0, to the hundredth of a second, as FFmpeg was told). False if there were none
+    to fingerprint (or they couldn't be kept: a full disk, say). In a thread: a few ms of CPU."""
+    gray = clip.with_suffix(".gray")
+    try:
+        if (pixels := safefs.read(gray, root, limit=_MOST_FRAMES * _PIXELS)) is None:
+            return False
+        frames = (alike.looks_of(pixels[n : n + _PIXELS]) for n in range(0, len(pixels), _PIXELS))
+        looks = [f"{f:016x}" for f in dict.fromkeys(frames) if f is not None]
+        if looks and round(start, 2) == 0:
+            looks.append("start")
+        safefs.write(clip.with_suffix(".phash"), root, " ".join(looks))
+        return True
+    except OSError:
+        return False
+    finally:
+        with contextlib.suppress(OSError):
+            safefs.unlink(gray, root)
+
+
+def frames_of(kept: Path, root: Path) -> tuple[bool, tuple[int, ...]] | None:
+    """A clip's frames' fingerprints, as ``keep_frames`` kept them (``kept``: ``<clip>.phash``):
+    whether the clip is from the video's start (a short video's, or one of unknown length's: its
+    only one), and what they look like. None for one with nothing in them, or that can't be
+    read."""
+    with contextlib.suppress(OSError, ValueError):
+        if (said := safefs.read(kept, root, limit=_MOST_FRAMES * 17 + 6)) is not None:
+            words = said.decode().split()
+            at_start = words[-1:] == ["start"]
+            looks = words[: len(words) - at_start]
+            if looks and all(_LOOKS.fullmatch(f) for f in looks):
+                return at_start, tuple(int(f, 16) for f in looks)
+    return None

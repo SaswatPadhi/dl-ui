@@ -44,7 +44,7 @@ from dlui.queue.tasks import Tasks
 from dlui.store import Job, now
 from tests.conftest import refresh_listing, wait_job, wait_listed
 from tests.support.dummy import Dummy, routes
-from tests.support.servers import FAKE_HOST, Socks5Proxy, picture, scene, serve_app
+from tests.support.servers import FAKE_HOST, Socks5Proxy, picture, scene, serve_app, video
 
 JSON = {"content-type": "application/json"}
 
@@ -3780,6 +3780,54 @@ def test_pictures_and_videos_are_told_as_the_downloads_window_tells_them(
     monkeypatch.setitem(_LISTED, "b", [("My clip (1)", 1), ("song (1).mp3", 2), ("a (1).jxl", 3)])
     jobs = _pictured(client, file_server, monkeypatch, fetched=False)
     wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 0], None, [2, 0]])  # (by their names)
+
+
+def test_a_clip_is_shown_before_its_frames_are_fingerprinted(
+    client, settings, file_server, monkeypatch
+):
+    """A clip goes to the window that asks for it as soon as it's cut, a job's or the download
+    folder's: its frames are fingerprinted after that, in a thread (nothing waits for them), and
+    that's told."""
+    order, go, told = [], threading.Event(), []
+    keep = previews.keep_frames
+
+    def keep_frames(clip, root, start):
+        go.wait(10)  # (till it's shown; if it's waited for instead, in a while: before)
+        order.append("fingerprinted")
+        return keep(clip, root, start)
+
+    async def source(self, item, options, ctx, run):
+        return Media(file_server.url(f"/videos/{item.key}.mp4?seconds=20"), duration=20.0)
+
+    monkeypatch.setattr(previews, "keep_frames", keep_frames)
+    monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
+    monkeypatch.setattr(Dummy, "preview_source", source)
+    monkeypatch.setattr(previews.Relay, "serving", _serving)
+    monkeypatch.setattr(previews, "chosen", previews.Choice(prefetch=0))
+    client.post("/api/queue/pause")
+    job = add(client, files="a.mp4")
+    client.post(f"/api/jobs/{job['id']}/pause")
+    wait_listed(client, job["id"])
+    (settings.download_dir / "x").mkdir()
+    (settings.download_dir / "x" / "v.mp4").write_bytes(video(20))
+    thumbs.listen(told.append)
+    try:
+        for n, clip in enumerate(
+            (f"/api/jobs/{job['id']}/items/0/preview/0", "/api/clips/0/x/v.mp4")
+        ):
+            assert client.get(clip).status_code == 200
+            order.append("shown")
+            go.set()
+            wait_until(lambda n=n: len(told) == n + 1)
+            go.clear()
+    finally:
+        thumbs.unlisten(told.append)
+    assert order == ["shown", "fingerprinted"] * 2
+    assert all(
+        clip.suffix == ".mp4"
+        and previews.frames_of(clip.with_suffix(".phash"), settings.download_dir)
+        for clip in told
+    )
 
 
 def test_a_job_removed_as_its_files_are_gathered_is_no_longer_compared(

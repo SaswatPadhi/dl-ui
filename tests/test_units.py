@@ -24,7 +24,7 @@ from typing import Any
 import pytest
 from PIL import Image
 
-from dlui import safefs
+from dlui import alike, safefs
 from dlui.agents import user_agent
 from dlui.config import Settings
 from dlui.db import Database
@@ -2661,6 +2661,48 @@ def test_a_downloaded_pictures_fingerprint_is_kept_without_its_picture(tmp_path,
     assert asyncio.run(thumbs.measure(tmp_path / "b.jpg", kept.with_stem("b"), tmp_path)) is None
     assert asyncio.run(thumbs.measure(tmp_path / "c.jpg", kept.with_stem("c"), tmp_path)) is None
     assert [p.name for p in kept.parent.iterdir()] == ["key.phash"]
+
+
+def test_a_clips_frames_are_fingerprinted_once_its_cut(tmp_path):
+    """A clip's frames, FRAME_RATE a second, are left beside it as it's cut (FFmpeg's raw gray
+    pixels), to be fingerprinted after (``keep_frames``): as from the video itself at those
+    moments, each once, and whether the clip is from its start; then they're gone. None with
+    nothing in them (a black screen); none at all for a clip from past the video's end."""
+    for name, source in (("v.mp4", "testsrc"), ("black.mp4", "color=c=black")):
+        (tmp_path / name).write_bytes(video(20, source=source))
+    kept = tmp_path / ".dl-ui"
+    thumbs.makedirs(kept, tmp_path)
+
+    def cut(name: str, start: float) -> bool:
+        clip = kept / f"{name}-{start}.mp4"
+        if not asyncio.run(previews.cut(f"file:{tmp_path / name}", start, clip, tmp_path)):
+            return False
+        assert clip.with_suffix(".gray").exists() and not clip.with_suffix(".phash").exists()
+        return previews.keep_frames(clip, tmp_path, start)
+
+    assert cut("v.mp4", 4.0) and cut("v.mp4", 0.0) and cut("black.mp4", 4.0)
+    assert not cut("v.mp4", 30.0)
+    tiny = ["-vf", "fps=4,scale=32:32:flags=area,format=gray", "-f", "rawvideo", "-"]
+
+    def frames(start: float) -> tuple[int, ...]:
+        at = ["-ss", f"{start:.2f}", "-i", str(tmp_path / "v.mp4"), "-t", "2", *tiny]
+        said = subprocess.run(["ffmpeg", "-v", "error", *at], capture_output=True).stdout
+        looks = (alike.looks_of(said[n : n + 1024]) for n in range(0, len(said), 1024))
+        return tuple(dict.fromkeys(f for f in looks if f is not None))
+
+    def kept_of(clip: str) -> tuple[bool, tuple[int, ...]] | None:
+        return previews.frames_of(kept / f"{clip}.phash", tmp_path)
+
+    assert kept_of("v.mp4-4.0") == (False, frames(4.0)) and len(frames(4.0)) > 1
+    assert kept_of("v.mp4-0.0") == (True, frames(0.0)) and kept_of("black.mp4-4.0") is None
+    assert sorted(p.name for p in kept.iterdir()) == [
+        "black.mp4-4.0.mp4",
+        "black.mp4-4.0.phash",
+        "v.mp4-0.0.mp4",
+        "v.mp4-0.0.phash",
+        "v.mp4-4.0.mp4",
+        "v.mp4-4.0.phash",
+    ]
 
 
 async def test_a_downloaded_files_picture_is_made_from_it(tmp_path):
