@@ -17,7 +17,7 @@ How dl-ui is built, and the rules its code keeps. Why it's so is in [GOALS.md](G
 ```
 
 - **One process.** The web server and the queue share one event loop; uvicorn runs one worker, as the queue lives in it.
-- **Another container, if wanted:** dl-ui's browser, for file hosts, without a network ([browser/](../browser/README.md)); the two talk over local sockets in a volume they share.
+- **Another container, if wanted:** dl-ui's browser, for file hosts, without a network ([BROWSER.md](BROWSER.md)); the two talk over local sockets in a volume they share. Its driver is a package of its own, `src/dlui_browser/`, which uses dl-ui's jail.
 - **One subprocess per run** (a download, a listing, a lookup, a picture's fetch, a clip), in its own process group and its own jail. A tool that hangs or crashes can't take dl-ui down; cancelling stops its whole group; the tools' command lines are the contract, so they update on their own.
 - **Live updates** go out as Server-Sent Events, at most twice a second per job; the page changes in place, only where something changed. The running tasks' count (the navbar's) goes out as it changes: what it's made of is looked at every second while a page is open, and counted again only once that changed.
 
@@ -145,7 +145,7 @@ Static files with no build step: Bootstrap 5.3, Bootstrap Icons and plain ES mod
 ## Docker and releases
 
 - **Image:** `padhihomelab/alpine-base` (tini, su-exec): dl-ui runs as `DOCKER_UID`/`DOCKER_GID`, with Python, FFmpeg, Deno, curl and megatools (built from its source in a stage of its own). amd64 and arm64.
-- **The browser's image** (`browser/`, amd64 alone) is built, tested and published by itself, as Firefox changes (`browser.yml`).
+- **The browser's image** (`docker/dlui_browser/`, amd64 alone) is built, tested and published by itself, as Firefox changes (`browser.yml`).
 - **Volumes:** `/config` (keep it on a local disk: SQLite needs working locks) and `/downloads` (may be a share); `/run/dl-ui-browser`, where there's a browser. The entrypoint takes ownership of `/config`, and of `/downloads`' top alone.
 - **CI** (every push): ruff and the tests on amd64 and arm64. **Docker:** a smoke test of the image (sign-in, a subpath, real downloads through a SOCKS5 profile), the whole suite in it, a vulnerability scan, then the images.
 - **Tags:** `main` publishes `testing`; a tag `vX.Y` (annotated, on the commit that sets the version in `pyproject.toml`) publishes `X.Y` and `latest`, and a GitHub release with the tag's message as its notes. The latest release is rebuilt daily as yt-dlp or gallery-dl change.

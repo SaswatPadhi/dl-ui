@@ -93,14 +93,14 @@ A plugin that works around a bug can name its issue, on GitHub or Codeberg, in a
 
 It's no longer loaded once the installed tool has the fix, and Settings strikes it through. dl-ui asks about these issues as it starts, then once a day.
 
-A **file host's** plugin is no code but a recipe, in JSON, for dl-ui's browser: `file-host/plugins/<host>.json` ([how to write one](../browser/README.md#recipes)).
+A **file host's** plugin is no code but a recipe, in JSON, for dl-ui's browser: `file-host/plugins/<host>.json` ([how to write one](BROWSER.md#recipes)).
 
 ## The browser
 
-dl-ui's optional [browser](../browser/README.md), for file hosts, is an image of its own. Its folder is `browser/`, and its tests are `tests/browser`:
+dl-ui's optional [browser](BROWSER.md), for file hosts, is an image of its own. Its tests are `tests/browser`:
 
 ```sh
-docker build -f browser/Dockerfile -t dl-ui-browser .
+docker build -f docker/dlui_browser/Dockerfile -t dl-ui-browser .
 # the driver's parts
 uv run pytest tests/browser
 # and the image (Docker, 7 minutes)
@@ -108,12 +108,12 @@ DLUI_BROWSER_IMAGE=dl-ui-browser uv run pytest tests/browser
 ```
 
 - One of them, over HTTP/2, needs `uv pip install h2` first.
-- With `DLUI_BROWSER_OPTIONS="-v $PWD/browser/dlui_browser:/opt/dl-ui/dlui_browser:ro"`, they run the driver as it is in the folder, rather than the image's.
+- With `DLUI_BROWSER_OPTIONS="-v $PWD/src/dlui_browser:/opt/dl-ui/dlui_browser:ro"`, they run the driver as it is in the folder, rather than the image's.
 
-In `browser/`:
+Where it is:
 
-- `dlui_browser/`: the driver, all that the container runs, and its extension for Firefox (`extension/`).
-- `Dockerfile`, `firefox.sh` (fetched and its signature checked), `fonts.py` (the desktops'), `pick.py` with `keep.txt` (the image, picked file by file out of a whole Ubuntu: a package's new timer or startup script can't come along).
+- `src/dlui_browser/`: the driver, all that the container runs, and its extension for Firefox (`extension/`). It uses dl-ui's jail (`src/dlui/jail/`); dl-ui's own package and image have none of it.
+- `docker/dlui_browser/`: `Dockerfile`, Firefox's `policies.json`, `firefox.sh` (fetched and its signature checked), `fonts.py` (the desktops'), `pick.py` with `keep.txt` (the image, picked file by file out of a whole Ubuntu: a package's new timer or startup script can't come along).
 
 CI builds and tests it whenever something of it changes, publishes it as dl-ui's image is (`testing`, a release's `X.Y` and `latest`), and looks for a new Firefox every day. A test that fails with a new Firefox says what a page or a host could tell by it.
 

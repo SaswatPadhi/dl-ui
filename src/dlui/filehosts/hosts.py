@@ -1,5 +1,5 @@
 """File hosts, each by its recipe: which links are its, how long it wants between two free
-downloads, and how to go about its pages, which is the browser's to do (browser/README.md,
+downloads, and how to go about its pages, which is the browser's to do (docs/BROWSER.md,
 *Recipes*). dl-ui comes with none: they're the user's plugins, a file each
 (``/config/file-host/plugins/<host>.json``), taken as they are whenever they're needed, so that one
 just mended is the one tried.

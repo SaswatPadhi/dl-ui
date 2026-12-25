@@ -1,4 +1,4 @@
-"""The parts of the browser's driver (browser/dlui_browser), each by itself: what it takes from
+"""The parts of the browser's driver (src/dlui_browser), each by itself: what it takes from
 dl-ui and from a page, the desktops it draws, its jail, its address server, its extension's line;
 and how its image is picked. The whole of it is in test_image.py and test_leaks.py.
 """
@@ -25,10 +25,10 @@ from unittest.mock import MagicMock
 
 import pick
 import pytest
-from dlui_browser import desktops, extension, jail, picture, protocol, settings, stun
 from PIL import Image
 
 from dlui.filehosts.browser import LINE
+from dlui_browser import desktops, extension, jail, picture, protocol, settings, stun
 from tests.browser.recipes import FORMS, SCRIPTED
 from tests.test_sandbox import ATTEMPT, Echo, jailed, listeners, run  # noqa: F401
 
@@ -38,7 +38,7 @@ from dlui_browser import screen  # noqa: E402
 from dlui_browser.__main__ import _typed, line  # noqa: E402
 from dlui_browser.run import Run  # noqa: E402
 
-BROWSER = Path(__file__).parents[2] / "browser"
+ROOT = Path(__file__).parents[2]
 ORDER = {
     "run": "a1",
     "relay": "a1.sock",
@@ -311,7 +311,7 @@ def test_the_driver_starts_nothing_outside_the_jail():
     starts = re.compile(r"subprocess_\w+|\bsubprocess\.\w+\(|os\.(?:system|popen|exec|spawn|fork)")
     found = {
         path.name: sorted(set(starts.findall(path.read_text())))
-        for path in (BROWSER / "dlui_browser").glob("*.py")
+        for path in (ROOT / "src/dlui_browser").glob("*.py")
     }
     assert {name for name, those in found.items() if those} == {"hold.py"}  # (in the jail)
 

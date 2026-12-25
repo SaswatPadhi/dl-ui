@@ -168,11 +168,11 @@ On a port other than 443 (`https://example.com:8443`), the `Host` header must ke
 
 ## File hosts
 
-**Optional.** These downloads need a second container, dl-ui's [browser](browser/README.md); everything else works without it.
+**Optional.** These downloads need a second container, dl-ui's [browser](docs/BROWSER.md); everything else works without it.
 
 A host's free download takes a countdown, a captcha, then a link that works once. The browser goes through those pages, and you solve the captcha where dl-ui is open, on a phone too; then the file downloads by itself. No account and no solving service.
 
-- **Each host is a plugin** of your own; dl-ui comes with none. It's a small JSON file, `/config/file-host/plugins/<host>.json`, that says which links are the host's and what to press on its pages ([how to write one](browser/README.md#recipes)). That folder can be one of yours, mounted there, read-only too. Settings lists the plugins; one that's changed is taken as it is at once.
+- **Each host is a plugin** of your own; dl-ui comes with none. It's a small JSON file, `/config/file-host/plugins/<host>.json`, that says which links are the host's and what to press on its pages ([how to write one](docs/BROWSER.md#recipes)). That folder can be one of yours, mounted there, read-only too. Settings lists the plugins; one that's changed is taken as it is at once.
 - **Solve** is on a download's card once it's its turn: hosts let an address have one free download at a time, and most want a wait between two. Each proxy profile has its own turns and waits. Where a host mostly asks for nothing, its plugin can say so (`alone`): its downloads start by themselves, and have Solve only if a captcha comes all the same.
 - **When a host changes its pages,** its downloads fail, and the card has the page to download: what its plugin is mended by.
 

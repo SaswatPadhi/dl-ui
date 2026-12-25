@@ -1,17 +1,19 @@
 name: Browser
 
-# The browser's image (browser/) on GHCR, tagged as dl-ui's is (docker.yml), but at a pace of its own:
+# The browser's image (docker/dlui_browser/, src/dlui_browser/) on GHCR, tagged as dl-ui's is
+# (docker.yml), but at a pace of its own:
 #   main    -> testing
 #   feat/X  -> testing-feat-X
 #   vX.Y    -> X.Y (and latest, if it's the newest release)
 # as something in it changes; and daily, the latest release again, if Mozilla has a new Firefox. For
-# Intel and AMD alone (browser/README.md).
+# Intel and AMD alone (docs/BROWSER.md).
 on:
   push:
     branches: [main, "feat/**"]
     tags: ["v*"]
     paths: &paths
-      - "browser/**"
+      - "docker/dlui_browser/**"
+      - "src/dlui_browser/**"
       - "tests/browser/**"
       - "src/dlui/jail/**"
       - "src/dlui/safefs.py"
@@ -71,7 +73,7 @@ jobs:
           fi
           # (a release from before there was a browser has none)
           there=true
-          [[ -f browser/Dockerfile ]] || there=false
+          [[ -f docker/dlui_browser/Dockerfile ]] || there=false
           {
             echo "version=$version"
             echo "revision=$(git rev-parse HEAD)"
@@ -109,7 +111,7 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
-          file: browser/Dockerfile
+          file: docker/dlui_browser/Dockerfile
           platforms: linux/amd64
           load: true
           tags: dl-ui-browser:test

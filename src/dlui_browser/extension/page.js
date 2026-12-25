@@ -1,8 +1,8 @@
 "use strict";
-// What's done on the host's pages, by its recipe (README.md): it looks at the page a few times a
-// second, and does the first step that applies. It finds what to press and where the captcha is;
-// the pressing is the driver's, by the display's own mouse. It runs in a world of its own, which
-// the page doesn't see, and changes nothing in it.
+// What's done on the host's pages, by its recipe (docs/BROWSER.md): it looks at the page a few
+// times a second, and does the first step that applies. It finds what to press and where the
+// captcha is; the pressing is the driver's, by the display's own mouse. It runs in a world of its
+// own, which the page doesn't see, and changes nothing in it.
 /* global RUN */
 
 (() => {

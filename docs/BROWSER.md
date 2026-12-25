@@ -2,7 +2,7 @@
 
 An optional container beside dl-ui, for links that need a browser: file hosts whose free downloads have a countdown and a captcha. For each link it opens a Firefox that has never been anywhere, does the host's steps, has the user solve the captcha, and hands dl-ui the request for the file, for its curl to make. Then there's nothing left of that browser.
 
-How to add it is in [dl-ui's README](../README.md#adding-the-browser); how to build and test it, in [docs/DEVELOPMENT.md](../docs/DEVELOPMENT.md#the-browser).
+How to add it is in [dl-ui's README](../README.md#adding-the-browser); how to build and test it, in [DEVELOPMENT.md](DEVELOPMENT.md#the-browser).
 
 - **No network.** The container has none at all. Firefox's way out is a local socket of dl-ui's, one for each browser, which leads through that download's proxy profile. With dl-ui gone, it leads nowhere.
 - **Jailed,** each in dl-ui's own jail (`src/dlui/jail`), so that browsers on different profiles can't get to each other. (Before Linux 6.12, one that a page has taken over could end another's, and no more than that.)

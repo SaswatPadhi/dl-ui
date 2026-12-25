@@ -1,4 +1,4 @@
-"""dl-ui's half, for the browser's image to be tried with (browser/README.md): the folder of
+"""dl-ui's half, for the browser's image to be tried with (docs/BROWSER.md): the folder of
 sockets they share, the messages, and each run's relay, which leads to servers of the tests'.
 """
 
@@ -33,7 +33,8 @@ if Path("/proc/net/if_inet6").exists():  # (else the container doesn't start wit
 
 
 def given_options() -> list[str]:
-    """``docker run``'s, as the environment has them (this folder's code, mounted: README.md)."""
+    """``docker run``'s, as the environment has them: this repository's driver, mounted over the
+    image's, say (docs/DEVELOPMENT.md)."""
     return os.environ.get("DLUI_BROWSER_OPTIONS", "").split()
 
 
@@ -136,7 +137,7 @@ class Half:
 
     def _policies(self) -> Path:
         """The image's own, and the tests' certificates trusted."""
-        policies = json.loads((ROOT / "browser/policies.json").read_text())
+        policies = json.loads((ROOT / "docker/dlui_browser/policies.json").read_text())
         policies["policies"]["Certificates"] = {"Install": ["/etc/firefox/tests.pem"]}
         path = self.folder / "policies.json"
         path.write_text(json.dumps(policies))

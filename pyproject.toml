@@ -43,6 +43,7 @@ dev = [
 requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
+# (src/dlui_browser, beside it, is for the browser's image alone)
 [tool.hatch.build.targets.wheel]
 packages = ["src/dlui"]
 

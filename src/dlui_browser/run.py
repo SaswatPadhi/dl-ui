@@ -80,7 +80,7 @@ class Run:
             self._task.cancel()
 
     async def _browse(self) -> dict:
-        """How it ended, as dl-ui is told (README.md)."""
+        """How it ended, as dl-ui is told (docs/BROWSER.md)."""
         await self.browser.start()
         await self.browser.screen.open(self.order.link)
         self.say("opened", desktop=dataclasses.asdict(self.browser.desktop))

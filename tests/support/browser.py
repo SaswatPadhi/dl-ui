@@ -1,4 +1,4 @@
-"""A stand-in for the browser's container (browser/README.md, *Communication protocol*): its end of
+"""A stand-in for the browser's container (docs/BROWSER.md, *Communication protocol*): its end of
 the line, and for each link, what a test has a browser do there."""
 
 from __future__ import annotations

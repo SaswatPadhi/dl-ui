@@ -1,6 +1,7 @@
 # All that this image is made of
 *
-!browser
+!docker/dlui_browser
+!src/dlui_browser
 !src/dlui/jail
 !src/dlui/safefs.py
 **/__pycache__

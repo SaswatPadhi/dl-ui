@@ -8,7 +8,9 @@ data
 docs
 scripts
 !scripts/megatools
+docker/dlui_browser
+src/dlui_browser
 Dockerfile
 .dockerignore
 # (tests/ is there for the test stage alone: the image has none of it; scripts/megatools/, for
-# megatools' build)
+# megatools' build. The browser has an image of its own: docker/dlui_browser/Dockerfile)

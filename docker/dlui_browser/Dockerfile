@@ -1,7 +1,7 @@
-# dl-ui's browser container (README.md, beside this): Mozilla's Firefox as it comes, with what it
+# dl-ui's browser container (docs/BROWSER.md): Mozilla's Firefox as it comes, with what it
 # needs of Ubuntu 24.04, picked file by file, and the driver that has it do dl-ui's links.
 #
-#   docker build -f browser/Dockerfile -t dl-ui-browser .      (from the repository's root)
+#   docker build -f docker/dlui_browser/Dockerfile -t dl-ui-browser .     (from the repository's root)
 #
 # CI passes FIREFOX_VERSION, Mozilla's newest release. For Intel and AMD alone: on ARM, a page can
 # tell the processor by its arithmetic, and hardly anyone browses with Firefox there.
@@ -15,7 +15,7 @@ FROM ubuntu:24.04 AS firefox
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl gnupg xz-utils
 
-COPY browser/firefox.sh /
+COPY docker/dlui_browser/firefox.sh /
 ARG FIREFOX_VERSION
 ARG FIREFOX_SITE=""
 RUN sh /firefox.sh "$FIREFOX_VERSION" /opt
@@ -27,7 +27,7 @@ FROM ubuntu:24.04 AS fonts
 RUN apt-get update \
  && apt-get install -y --no-install-recommends fontconfig python3
 
-COPY browser/fonts.py /
+COPY docker/dlui_browser/fonts.py /
 RUN python3 /fonts.py /opt/fonts
 
 
@@ -64,11 +64,11 @@ RUN apt-get update \
 
 COPY --from=firefox /opt/firefox /opt/firefox
 COPY --from=fonts /opt/fonts /opt/fonts
-COPY browser/policies.json /etc/firefox/policies/policies.json
+COPY docker/dlui_browser/policies.json /etc/firefox/policies/policies.json
 COPY src/dlui/jail/__init__.py src/dlui/jail/jailer.py src/dlui/jail/sandbox.py /opt/dl-ui/dlui/jail/
 COPY src/dlui/safefs.py /opt/dl-ui/dlui/
-COPY browser/dlui_browser /opt/dl-ui/dlui_browser
-COPY browser/pick.py browser/keep.txt /
+COPY src/dlui_browser /opt/dl-ui/dlui_browser
+COPY docker/dlui_browser/pick.py docker/dlui_browser/keep.txt /
 
 # (dl-ui's own __init__ says its version, which this isn't. And only the driver starts the voices:
 # Firefox would by itself, for a desktop without any.)

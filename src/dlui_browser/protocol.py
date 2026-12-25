@@ -1,5 +1,5 @@
-"""What dl-ui and this container say to each other, as README.md has it: JSON, a line each, on a
-socket of dl-ui's in the folder they share. What dl-ui sends is checked here, as its half may be
+"""What dl-ui and this container say to each other, as docs/BROWSER.md has it: JSON, a line each, on
+a socket of dl-ui's in the folder they share. What dl-ui sends is checked here, as its half may be
 of another version: anything that isn't as it should be ends that run, saying what.
 """
 
@@ -29,7 +29,7 @@ _LINK = re.compile(r"https?://[!-~]{1,8000}")
 
 
 class Wrong(ValueError):
-    """What dl-ui sent isn't as README.md says."""
+    """What dl-ui sent isn't as docs/BROWSER.md says."""
 
 
 @dataclass(frozen=True)

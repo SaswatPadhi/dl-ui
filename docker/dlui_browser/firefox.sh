@@ -10,7 +10,7 @@
 set -eu
 
 version=$1 folder=$2
-[ "$(uname -m)" = x86_64 ] || { echo "The browser's image is for x86_64 alone (README.md)"; exit 1; }
+[ "$(uname -m)" = x86_64 ] || { echo "The browser's image is for x86_64 alone (docs/BROWSER.md)"; exit 1; }
 site=${FIREFOX_SITE:-https://archive.mozilla.org/pub/firefox/releases}
 # Mozilla Software Releases <release@mozilla.com>, the primary key's: the one that signs changes
 # every other year, and is signed by it

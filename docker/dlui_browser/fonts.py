@@ -1,6 +1,6 @@
-"""Makes the sets of fonts for the browsers' desktops (``dlui_browser/desktops.json``): those that
-Ubuntu's desktop comes with, in two of its releases, each with its own rules for fontconfig, and
-each again with the DejaVu ones that Java's runtime brings along. With exactly these, a page
+"""Makes the sets of fonts for the browsers' desktops (``src/dlui_browser/desktops.json``): those
+that Ubuntu's desktop comes with, in two of its releases, each with its own rules for fontconfig,
+and each again with the DejaVu ones that Java's runtime brings along. With exactly these, a page
 measures the text sizes that so many of Linux's Firefox users have; one font more or less, and
 hardly anyone has them.
 

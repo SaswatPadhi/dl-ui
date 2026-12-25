@@ -1,7 +1,7 @@
-"""dl-ui's browser: a container of its own (browser/), which opens a file host's link, has the user
-solve its captcha, and hands over the request for the file. This is dl-ui's end of the line between
-them, as browser/README.md has it (*Communication protocol*): a local socket in a folder they
-share, that dl-ui listens on and the container connects to; JSON, a line each.
+"""dl-ui's browser: a container of its own (its driver: src/dlui_browser), which opens a file host's
+link, has the user solve its captcha, and hands over the request for the file. This is dl-ui's end
+of the line between them, as docs/BROWSER.md has it (*Communication protocol*): a local socket in a
+folder they share, that dl-ui listens on and the container connects to; JSON, a line each.
 
 What the container says is a web page's word, more or less: it's taken as that.
 """
