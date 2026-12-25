@@ -21,6 +21,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from html.parser import HTMLParser
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import quote, unquote, urljoin
 
 import httpx2
@@ -3683,7 +3684,8 @@ def test_what_an_open_copies_window_lacks_is_fetched(client, file_server, monkey
     def asked(idx: int) -> dict:
         return client.get(f"/api/dupes?job={jobs['a']}&idx={idx}").json()
 
-    assert asked(0)["comparing"] and asked(0)["copies"][0]["visual"] is None
+    first = asked(0)  # (once: asked again, what it lacked may have come)
+    assert first["comparing"] and first["copies"][0]["visual"] is None
     wait_until(lambda: not asked(0)["comparing"])
     assert asked(0)["copies"][0]["visual"] == 1
     assert asked(2)["comparing"]
@@ -3695,9 +3697,11 @@ def test_what_an_open_copies_window_lacks_is_fetched(client, file_server, monkey
 def test_an_open_windows_lack_is_fetched_first_while_it_asks(client, file_server, monkeypatch):
     """What an open copies window lacks is fetched first, before what the file picker asks for,
     as long as it asks again within LEASE: then, a fetch still waiting its turn isn't."""
-    monkeypatch.setattr(copies, "LEASE", 0.3)
+    monkeypatch.setattr(copies, "LEASE", 0.1)  # (and as often, it's looked at)
     jobs = _pictured(client, file_server, monkeypatch, fetched=False)
     wait_until(lambda: _dupes(client, jobs["a"])[0] == [2, 0])
+    now = [time.monotonic()]  # (the lease's clock: the test's, that moves as it says alone)
+    monkeypatch.setattr(copies, "time", SimpleNamespace(monotonic=lambda: now[0]))
     waited, gone = [], []
 
     async def waiting(self, job_id, idx, rank=0):  # (its turn never comes)
@@ -3709,10 +3713,12 @@ def test_an_open_windows_lack_is_fetched_first_while_it_asks(client, file_server
             raise
 
     monkeypatch.setattr(pictures.Pictures, "thumbnail", waiting)
-    for _ in range(4):  # (asked again within LEASE: kept)
+    for _ in range(4):  # (asked again within LEASE, twice that in all, looked at meanwhile: kept)
         assert client.get(f"/api/dupes?job={jobs['a']}&idx=0").json()["comparing"]
+        now[0] += 0.05
         time.sleep(0.15)
     assert sorted(waited) == sorted([(jobs["a"], 0, -1), (jobs["b"], 0, -1)]) and not gone
+    now[0] += 0.2  # (asked no more)
     wait_until(lambda: len(gone) == 2)
     failed = []
 
