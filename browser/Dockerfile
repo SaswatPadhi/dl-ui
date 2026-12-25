@@ -1,0 +1,100 @@
+# dl-ui's browser container (README.md, beside this): Mozilla's Firefox as it comes, with what it
+# needs of Ubuntu 24.04, picked file by file, and the driver that has it do dl-ui's links.
+#
+#   docker build -f browser/Dockerfile -t dl-ui-browser .      (from the repository's root)
+#
+# CI passes FIREFOX_VERSION, Mozilla's newest release. For Intel and AMD alone: on ARM, a page can
+# tell the processor by its arithmetic, and hardly anyone browses with Firefox there.
+
+ARG FIREFOX_VERSION=162.0.2
+
+
+# ---- Firefox, its signature checked ------------------------------------------------------
+FROM ubuntu:24.04 AS firefox
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl gnupg xz-utils
+
+COPY browser/firefox.sh /
+ARG FIREFOX_VERSION
+ARG FIREFOX_SITE=""
+RUN sh /firefox.sh "$FIREFOX_VERSION" /opt
+
+
+# ---- The desktops' fonts -------------------------------------------------------------------
+FROM ubuntu:24.04 AS fonts
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends fontconfig python3
+
+COPY browser/fonts.py /
+RUN python3 /fonts.py /opt/fonts
+
+
+# ---- A whole system, and what's picked of it (keep.txt) ----------------------------------
+FROM ubuntu:24.04 AS whole
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      dash \
+      libavcodec60 \
+      libegl-mesa0 \
+      libegl1 \
+      libgbm1 \
+      libgl1 \
+      libgl1-mesa-dri \
+      libglx-mesa0 \
+      libgtk-3-0t64 \
+      libpci3 \
+      libspeechd2 \
+      libva-drm2 \
+      libva-x11-2 \
+      libva2 \
+      libxss1 \
+      libxtst6 \
+      pulseaudio \
+      python3 \
+      python3-xlib \
+      speech-dispatcher \
+      speech-dispatcher-espeak-ng \
+      tini \
+      tzdata \
+      x11-xkb-utils \
+      xvfb
+
+COPY --from=firefox /opt/firefox /opt/firefox
+COPY --from=fonts /opt/fonts /opt/fonts
+COPY browser/policies.json /etc/firefox/policies/policies.json
+COPY src/dlui/jail/__init__.py src/dlui/jail/jailer.py src/dlui/jail/sandbox.py /opt/dl-ui/dlui/jail/
+COPY src/dlui/safefs.py /opt/dl-ui/dlui/
+COPY browser/dlui_browser /opt/dl-ui/dlui_browser
+COPY browser/pick.py browser/keep.txt /
+
+# (dl-ui's own __init__ says its version, which this isn't. And only the driver starts the voices:
+# Firefox would by itself, for a desktop without any.)
+RUN touch /opt/dl-ui/dlui/__init__.py \
+ && echo DisableAutoSpawn >> /etc/speech-dispatcher/speechd.conf \
+ && python3 /pick.py /keep.txt /image \
+ && diff -r /opt/firefox /image/opt/firefox
+
+
+# ---- The image -----------------------------------------------------------------------------
+FROM scratch
+
+COPY --from=whole /image /
+
+ENV PATH=/usr/bin \
+    LANG=C.UTF-8 \
+    PYTHONPATH=/opt/dl-ui \
+    PYTHONDONTWRITEBYTECODE=1
+
+ARG FIREFOX_VERSION
+LABEL org.opencontainers.image.title="dl-ui-browser" \
+      org.opencontainers.image.description="The browser that dl-ui opens file hosts' pages in, sealed off from the network" \
+      org.opencontainers.image.source="https://github.com/SaswatPadhi/dl-ui" \
+      io.github.dl-ui.firefox="${FIREFOX_VERSION}"
+
+USER 1000:1000
+
+ENTRYPOINT [ "tini", "--" ]
+CMD [ "python3", "-m", "dlui_browser" ]

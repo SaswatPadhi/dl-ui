@@ -1,0 +1,178 @@
+"""All the container runs: it connects to dl-ui, by a socket in the folder they share, says what it
+is, and has a browser do each link it's handed (``run``). With no dl-ui there, it waits for one;
+as dl-ui goes away, its browsers go too."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import os
+import signal
+from collections.abc import Coroutine
+from pathlib import Path
+
+from dlui_browser import browser, jail, stun
+from dlui_browser.protocol import CONTROL, CURL, PROTOCOL, SHARED, Wrong, name, order
+from dlui_browser.run import Run
+
+log = logging.getLogger("dlui_browser")
+
+LINE = 2 << 20  # bytes dl-ui may say at once
+BEHIND = 8 << 20  # bytes not yet read by dl-ui, from which on the captcha's pictures wait
+MOST = 8  # browsers at once
+EACH, REST = 750 << 20, 250 << 20  # bytes of memory for each, and for all else
+# The container's memory limit (its cgroup's): in cgroups' version 2, and in version 1
+LIMITS = ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes")
+
+
+def room(limits: tuple[str, ...] = LIMITS) -> int:
+    """How many browsers at once there's memory for: the container's, if it has a limit."""
+    memory = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    for limit in limits:
+        with contextlib.suppress(OSError, ValueError):  # ("max": none)
+            memory = min(memory, int(Path(limit).read_text()))
+    return max(1, min(MOST, (memory - REST) // EACH))
+
+
+class Driver:
+    def __init__(self) -> None:
+        self.runs: dict[str, Run] = {}
+        self.writer: asyncio.StreamWriter | None = None
+        self.room = room()
+        self._tasks: set[asyncio.Task] = set()
+
+    def say(self, message: dict) -> bool:
+        """Tell dl-ui; whether it's been told (a captcha's picture isn't, if it lags behind: it'll
+        be told of a later one)."""
+        if self.writer is None or self.writer.is_closing():
+            return False
+        behind = self.writer.transport.get_write_buffer_size() > BEHIND
+        if behind and message["say"] == "captcha" and message["picture"]:
+            return False
+        self.writer.write(json.dumps(message).encode() + b"\n")
+        return True
+
+    def seen(self, inode: int | None) -> stun.Seen | None:
+        """What an address server sees of the browser that a UDP socket is of."""
+        for run in self.runs.values():
+            jailed = run.browser.jail
+            if jailed and inode in jailed.datagrams and run.order.address:
+                return stun.Seen(run.order.address, run.order.trip)
+        return None
+
+    # --- dl-ui ----------------------------------------------------------------------------------
+
+    async def serve(self, hello: dict) -> None:
+        """Do what dl-ui says, for as long as it's there; then connect again."""
+        away = False
+        while True:
+            try:
+                path = str(SHARED / CONTROL)
+                reader, self.writer = await asyncio.open_unix_connection(path, limit=LINE)
+            except OSError as exc:
+                if not away:
+                    log.info("waiting for dl-ui (%s: %s)", path, exc.strerror)
+                away = True
+                await asyncio.sleep(0.5)
+                continue
+            away = False
+            log.info("connected to dl-ui")
+            try:
+                self.say(hello)
+                while line := await reader.readline():
+                    self.obey(line)
+            except (ConnectionError, ValueError) as exc:  # (ValueError: too long a line)
+                log.warning("dl-ui: %s", exc)
+            finally:
+                self.writer.close()
+                await self.stop()
+            log.info("dl-ui went away")
+
+    def obey(self, line: bytes) -> None:
+        try:
+            message = json.loads(line)
+            if not isinstance(message, dict):
+                raise Wrong("not an object")
+        except ValueError as exc:
+            return log.warning("dl-ui said what isn't a message: %s", exc)
+        do = message.get("do")
+        try:
+            if do == "run":
+                return self.start(message)
+            run = self.runs.get(name(message))
+            if run is None:  # (it has just ended)
+                return None
+            if do == "point":
+                run.point(message.get("x"), message.get("y"), message.get("down") is True)
+            elif do == "write":
+                self._later(run.write(_typed(message.get("text"))))
+            elif do == "end":
+                run.stop()
+            else:
+                log.warning("dl-ui asked for something this browser doesn't know: %r", do)
+        except Wrong as exc:
+            log.warning("dl-ui asked for something wrong: %s", exc)
+            if do == "run":
+                failed = {"say": "ended", "how": "failed", "why": str(exc)}
+                self.say({**failed, "run": str(message.get("run"))[:64]})
+        return None
+
+    def start(self, message: dict) -> None:
+        asked = order(message)
+        if asked.run in self.runs:
+            raise Wrong("that run is going on already")
+        if len(self.runs) >= self.room:
+            raise Wrong(f"there's no room for another browser (it has memory for {self.room})")
+        slots = {run.browser.slot for run in self.runs.values()}
+        slot = min(set(range(1, MOST + 1)) - slots)
+        self.runs[asked.run] = Run(asked, slot, self.say)
+        self._later(self._go(asked.run))
+
+    async def _go(self, run: str) -> None:
+        try:
+            await self.runs[run].go()
+        finally:
+            del self.runs[run]
+
+    def _later(self, work: Coroutine) -> None:
+        task = asyncio.create_task(work)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def stop(self) -> None:
+        """Every browser gone."""
+        for run in self.runs.values():
+            run.stop()
+        await asyncio.gather(*self._tasks, return_exceptions=True)
+
+
+def _typed(text: object) -> str:
+    """What's typed for the user: no control characters, and what a keyboard has of ASCII."""
+    if not isinstance(text, str) or len(text) > 200:
+        raise Wrong("text isn't a short one")
+    if not all(letter == "\n" or " " <= letter <= "~" for letter in text):
+        raise Wrong("text has letters that can't be typed here")
+    return text
+
+
+async def main() -> None:
+    problem = await jail.problem()
+    if problem:
+        log.error("%s", problem)
+    driver = Driver()
+    await stun.serve(driver.seen)
+    hello = {"say": "hello", "protocol": PROTOCOL, **browser.version()}
+    hello |= {"curl": CURL, "room": driver.room, "problem": problem}
+    log.info("Firefox %s, for %d at once", hello["firefox"], driver.room)
+    serving = asyncio.create_task(driver.serve(hello))
+    for told in (signal.SIGTERM, signal.SIGINT):
+        asyncio.get_running_loop().add_signal_handler(told, serving.cancel)
+    with contextlib.suppress(asyncio.CancelledError):
+        await serving
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    asyncio.run(main())

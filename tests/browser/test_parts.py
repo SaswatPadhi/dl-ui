@@ -1,0 +1,366 @@
+"""The parts of the browser's driver (browser/dlui_browser), each by itself: what it takes from
+dl-ui and from a page, the desktops it draws, its jail, its address server, its extension's line;
+and how its image is picked. The whole of it is in test_image.py and test_leaks.py.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import os
+import random
+import re
+import shutil
+import socket
+import stat
+import struct
+import subprocess
+import sys
+import threading
+from collections import Counter
+from pathlib import Path
+
+import pick
+import pytest
+from dlui_browser import desktops, extension, jail, picture, protocol, settings, stun
+from PIL import Image
+
+from tests.browser.recipes import FORMS, SCRIPTED
+from tests.test_sandbox import ATTEMPT, Echo, jailed, listeners, run  # noqa: F401
+
+BROWSER = Path(__file__).parents[2] / "browser"
+ORDER = {
+    "run": "a1",
+    "relay": "a1.sock",
+    "link": "https://media.test/file/abc",
+    "exit": {"address": "203.0.113.9", "trip": 0.06, "timezone": "Europe/Amsterdam"},
+    "recipe": SCRIPTED,
+}
+
+
+# --- what dl-ui says --------------------------------------------------------------------------
+
+
+def test_an_order():
+    order = protocol.order(ORDER)
+    assert (order.run, order.link) == ("a1", "https://media.test/file/abc")
+    assert order.relay == "/run/dl-ui-browser/a1.sock"
+    assert (order.address, order.trip, order.timezone) == ("203.0.113.9", 0.06, "Europe/Amsterdam")
+    assert order.recipe["captcha"] == {"box": None, "within": 60}
+    assert [step["name"] for step in order.recipe["steps"]] == [
+        *("gone", "limit", "start", "answer", "link")
+    ]
+    # What isn't known of the exit: no address, and UTC
+    for given in ({}, {"exit": None}, {"exit": {"address": "2001:db8::1", "timezone": "Mars"}}):
+        order = protocol.order({**{k: v for k, v in ORDER.items() if k != "exit"}, **given})
+        assert (order.address, order.timezone) == (None, "UTC")
+    assert protocol.order({**ORDER, "recipe": FORMS}).recipe["captcha"]["within"] is None
+
+
+@pytest.mark.parametrize(
+    ("changed", "why"),
+    [
+        ({"link": "javascript:alert(1)"}, "link"),
+        ({"link": "https://media.test/\n"}, "link"),
+        ({"link": "https://médias.test/"}, "link"),
+        ({"relay": "../control.sock"}, "relay"),
+        ({"relay": None}, "relay"),
+        ({"run": "a/b"}, "run"),
+        ({"exit": "Amsterdam"}, "exit"),
+        ({"recipe": None}, "recipe"),
+        ({"recipe": {**SCRIPTED, "pages": ""}}, "pages"),
+        ({"recipe": {**SCRIPTED, "script": "alert(1)"}}, "doesn't know: script"),
+        ({"recipe": {**SCRIPTED, "captcha": {"within": -1}}}, "within"),
+        (
+            {"recipe": {**SCRIPTED, "steps": [{"name": "first"}]}},
+            r"step 1 \(first\) does one thing",
+        ),
+        ({"recipe": {**SCRIPTED, "steps": [{"press": "a", "gone": "b"}]}}, "step 1 does one thing"),
+        ({"recipe": {**SCRIPTED, "steps": [{"press": 1}]}}, "step 1: press"),
+    ],
+)
+def test_an_order_that_isnt_one(changed, why):
+    with pytest.raises(protocol.Wrong, match=why):
+        protocol.order({**ORDER, **changed})
+
+
+def test_what_the_extension_says_is_taken_as_a_pages_word():
+    given = {"url": "https://media.test/a", "headers": [["Host", "media.test"]], "method": "GET"}
+    link = {**given, "headers": [("Host", "media.test")], "asked": False}
+    assert protocol.link({**given, "more": 1}) == link
+    for wrong in (
+        {"url": "file:///etc/passwd"},
+        {"url": "https://media.test/a\r\nX: 1"},
+        {"headers": [["X", "1\r\nHost: elsewhere"]]},
+        {"headers": None},
+        {"headers": [["X", "1"]] * 200},
+    ):
+        with pytest.raises(protocol.Wrong):
+            protocol.link({**given, **wrong})
+    screen = (1920, 1080)
+    at = {"x": 10, "y": 1000, "width": 300, "height": 200}
+    assert protocol.box(at, screen) == (10, 1000, 300, 80)  # (what there is of it)
+    for nowhere in (None, {}, {**at, "y": 1080}, {**at, "width": -5}, {**at, "x": "10; rm"}):
+        assert protocol.box(nowhere, screen) in (None, (0, 1000, 300, 80))
+    assert protocol.number(float("nan"), 5) == protocol.number(None, 5) == 0
+    assert protocol.words("x" * 900) == "x" * 500 and protocol.words(7) is None
+
+
+# --- the desktops --------------------------------------------------------------------------------
+
+
+def test_desktops_are_drawn_by_how_common_they_are():
+    chance = random.Random(1)
+    drawn = [desktops.draw(8, chance) for _ in range(4000)]
+    kinds = Counter(desktop.kind for desktop in drawn)
+    assert set(kinds) == {"ubuntu", "mint", "xubuntu", "kde"}
+    assert 0.6 < kinds["ubuntu"] / len(drawn) < 0.76
+    assert len(set(drawn)) > 500  # (two runs are hardly ever alike)
+    for desktop in drawn:
+        assert desktop.processors <= 8
+        x, y, width, height = desktop.window
+        assert x + width <= desktop.screen[0] and y + height <= desktop.screen[1]
+        assert desktop.fonts.startswith("noble") or not desktop.voices  # (22.04's are others)
+        assert not (desktop.kind == "mint" and desktop.ubuntu)
+    ubuntu = next(d for d in drawn if d.kind == "ubuntu" and d.screen == (1920, 1080))
+    assert ubuntu.window[2:] in ((1854, 1048), (1850, 1053))
+    assert {desktops.draw(1, chance).processors for _ in range(20)} == {1}
+
+
+def test_a_desktops_settings():
+    desktop = next(d for d in iter(lambda: desktops.draw(4), None) if d.ubuntu and not d.dark)
+    told = desktop.settings("163.0.1")
+    name = "Mozilla/5.0 (X11; Ubuntu; Linux x86_64; rv:163.0) Gecko/20100101 Firefox/163.0"
+    assert told["general.useragent.override"] == name
+    assert told["general.appversion.override"] == "5.0 (X11; Ubuntu)"
+    lines = settings.user_js(told).splitlines()
+    assert 'user_pref("network.proxy.type", 0);' in lines
+    assert f'user_pref("ui.accentcolor", "{desktop.accent}");' in lines
+    assert 'user_pref("ui.systemUsesDarkTheme", 0);' in lines
+    assert all(re.fullmatch(r'user_pref\("[\w.-]+", .+\);', line) for line in lines)
+
+
+# --- the jail -------------------------------------------------------------------------------------
+
+
+@jailed
+def test_a_jail_reaches_the_local_sockets_it_names(tmp_path):
+    """And no other: one it doesn't name isn't there, nor one without a path (an abstract one)."""
+    named, other = str(tmp_path / "named"), str(tmp_path / "other")
+    servers = {path: socket.socket(socket.AF_UNIX) for path in (named, other, "\0dl-ui-test")}
+    for path, server in servers.items():
+        server.bind(path)
+        server.listen()
+
+    def answer() -> None:
+        for _ in range(2):
+            conn, _ = servers[named].accept()
+            with conn:
+                conn.sendall(conn.recv(10))
+
+    threading.Thread(target=answer, daemon=True).start()
+    code = (
+        ATTEMPT
+        + """
+def talk(path, blocking=True):
+    s = socket.socket(socket.AF_UNIX)
+    s.setblocking(blocking)
+    s.connect(path)
+    flags = bool(fcntl.fcntl(s, fcntl.F_GETFL) & os.O_NONBLOCK)
+    s.setblocking(True)
+    s.sendall(b"hi")
+    return [s.recv(2).decode(), flags]
+attempt("named", lambda: talk(sys.argv[1]))
+attempt("nonblocking", lambda: talk(sys.argv[1], False))
+attempt("other", lambda: talk(sys.argv[2]))
+attempt("abstract", lambda: talk("\\0dl-ui-test"))
+print(json.dumps(found))
+"""
+    )
+    jailed_ = jail.Jail(to=jail.Nowhere(), sockets=frozenset({named}), quiet=True)
+    found = run(code, jailed_, named, other)
+    for server in servers.values():
+        server.close()
+    assert found == {
+        "named": ["hi", False],
+        "nonblocking": ["hi", True],
+        "other": "ENOENT",
+        "abstract": "ENOENT",
+    }
+
+
+@jailed
+def test_a_jails_udp_hears_address_servers_alone(listeners):  # noqa: F811
+    """Its sockets send, but hear nothing: not another jail, say; only STUN's messages from the
+    ports it's told of. It can't take that off, and it connects to no address."""
+    _, elsewhere = listeners
+    server, other = Echo(), Echo()
+    code = (
+        ATTEMPT
+        + """
+server, other, tcp = map(int, sys.argv[1:])
+STUN = struct.pack(">HHI", 0x0101, 0, 0x2112A442) + bytes(12)
+def ask(port, message, connected):
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.settimeout(1)
+    if connected:
+        s.connect(("127.0.0.1", port))
+        s.send(message)
+    else:
+        s.sendto(message, ("127.0.0.1", port))
+    try:
+        return "heard" if s.recv(100) == message else "something else"
+    except TimeoutError:
+        return "nothing"
+for connected in (False, True):
+    how = "connected" if connected else "sent"
+    attempt(f"a server's, {how}", lambda: ask(server, STUN, connected))
+    attempt(f"not STUN, {how}", lambda: ask(server, bytes(20), connected))
+    attempt(f"another's, {how}", lambda: ask(other, STUN, connected))
+def unfilter():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.setsockopt(socket.SOL_SOCKET, 27, 0)  # SO_DETACH_FILTER
+attempt("the filter off", unfilter)
+attempt("tcp", lambda: socket.create_connection(("127.0.0.1", tcp), 5).close())
+print(json.dumps(found))
+"""
+    )
+    hears = jail.Jail(to=jail.Nowhere(), hears=(1, server.port), quiet=True)
+    found = run(code, hears, server.port, other.port, elsewhere.port)
+    none = run(code, jail.Jail(to=jail.Nowhere(), quiet=True), server.port, other.port, 9)
+    server.sock.close()
+    other.sock.close()
+    assert found == {
+        **{f"a server's, {how}": "heard" for how in ("sent", "connected")},
+        **{f"not STUN, {how}": "nothing" for how in ("sent", "connected")},
+        **{f"another's, {how}": "nothing" for how in ("sent", "connected")},
+        "the filter off": "EPERM",
+        "tcp": "EPERM",
+    }
+    assert elsewhere.taken == 0
+    assert set(none.values()) == {"EAFNOSUPPORT", "EPERM"} and none["tcp"] == "EPERM"
+
+
+def test_the_driver_starts_nothing_outside_the_jail():
+    """As dl-ui itself (test_sandbox.py): what it starts, it starts by ``jail.spawn``."""
+    starts = re.compile(r"subprocess_\w+|\bsubprocess\.\w+\(|os\.(?:system|popen|exec|spawn|fork)")
+    found = {
+        path.name: sorted(set(starts.findall(path.read_text())))
+        for path in (BROWSER / "dlui_browser").glob("*.py")
+    }
+    assert {name for name, those in found.items() if those} == {"hold.py"}  # (in the jail)
+
+
+# --- its address server ------------------------------------------------------------------------
+
+
+async def test_an_address_server_answers_with_the_exits_address(monkeypatch):
+    """The one whose socket asked, and nobody else."""
+    ours, others = (socket.socket(socket.AF_INET, socket.SOCK_DGRAM) for _ in range(2))
+    for sock in (ours, others):
+        sock.bind(("127.0.0.1", 0))
+        sock.setblocking(False)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    mine = os.fstat(ours.fileno()).st_ino
+    assert stun.inode(ours.getsockname()[1]) == mine
+    await stun.serve(
+        lambda inode: stun.Seen("203.0.113.9", 0.05) if inode == mine else None, (port,)
+    )
+    loop = asyncio.get_running_loop()
+    request = struct.pack(">HHI", 0x0001, 0, stun.COOKIE) + b"twelve bytes"
+    began = loop.time()
+    for sock, sent in ((others, request), (ours, b"\0" * 20), (ours, request)):
+        sock.sendto(sent, ("127.0.0.1", port))
+    said = await asyncio.wait_for(loop.sock_recv(ours, 100), 5)
+    assert loop.time() - began >= 0.05
+    kind, size, cookie = struct.unpack_from(">HHI", said)
+    assert (kind, size, cookie, said[8:20]) == (0x0101, 12, stun.COOKIE, b"twelve bytes")
+    family, at, address = struct.unpack_from(">BHI", said, 25)
+    assert (family, at ^ 0x2112) == (1, ours.getsockname()[1])
+    assert socket.inet_ntoa(struct.pack(">I", address ^ stun.COOKIE)) == "203.0.113.9"
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(loop.sock_recv(others, 100), 0.3)
+    ours.close()
+    others.close()
+
+
+# --- its extension -----------------------------------------------------------------------------
+
+
+async def test_what_the_extension_says_is_heard(tmp_path):
+    """As Firefox sends it: SOCKS5, for a host that isn't there, then HTTP."""
+    heard: list[dict] = []
+    server = await extension.listen(str(tmp_path / "driver"), heard.append)
+    reader, writer = await asyncio.open_unix_connection(str(tmp_path / "driver"))
+    writer.write(b"\5\1\0")
+    assert await reader.readexactly(2) == b"\5\0"
+    name = b"driver.invalid"
+    writer.write(b"\5\1\0\3" + bytes([len(name)]) + name + b"\0\x50")
+    assert (await reader.readexactly(10))[:2] == b"\5\0"
+    for said in ({"ready": True}, {"wait": 5}, []):
+        body = json.dumps(said).encode()
+        head = f"POST / HTTP/1.1\r\nHost: driver.invalid\r\nContent-Length: {len(body)}\r\n\r\n"
+        writer.write(head.encode() + body)
+        assert (await reader.readuntil(b"\r\n\r\n")).startswith(b"HTTP/1.1 204 ")
+    assert heard == [{"ready": True}, {"wait": 5}]
+    writer.write(b"POST / HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n")
+    assert await reader.read() == b""  # (too much at once: hung up on)
+    server.close()
+
+
+def test_a_runs_extension_has_its_recipe_and_its_sockets(tmp_path):
+    recipe = protocol.recipe(SCRIPTED)
+    extension.write(tmp_path / "x", relay="/run/a.sock", driver="/runs/1/driver", recipe=recipe)
+    text = (tmp_path / "x/run.js").read_text()
+    given = json.loads(text[text.index("{") : text.rindex("}") + 1])
+    assert given["relay"] == "file:///run/a.sock" and given["driver"] == "file:///runs/1/driver"
+    assert given["recipe"] == recipe
+    manifest = json.loads((tmp_path / "x/manifest.json").read_text())
+    named = {*manifest["background"]["scripts"], *manifest["content_scripts"][0]["js"]}
+    assert named <= {path.name for path in (tmp_path / "x").iterdir()}
+
+
+def test_a_picture():
+    red, blue = b"\0\0\xff\0", b"\xff\0\0\0"  # (as X has them)
+    shown = Image.open(io.BytesIO(picture.png((red * 2 + blue) * 2, 3, 2)))
+    assert shown.size == (3, 2)
+    assert [shown.getpixel((x, 1)) for x in range(3)] == [(255, 0, 0)] * 2 + [(0, 0, 255)]
+
+
+# --- its image ----------------------------------------------------------------------------------
+
+
+@pytest.mark.skipif(not shutil.which("ldd") or sys.platform != "linux", reason="needs ldd")
+def test_a_program_is_picked_with_its_libraries(tmp_path):
+    """Those it names itself, as the loader finds them; no more of a folder than is asked for;
+    nothing setuid."""
+    program = os.path.realpath(shutil.which("sh"))
+    names = pick.needed(program)
+    listed = subprocess.run(["ldd", program], capture_output=True, text=True, check=True).stdout
+    assert names and all(name in listed for name in names)
+    assert pick.needed(__file__) == []
+    source = tmp_path / "source"
+    (source / "more").mkdir(parents=True)
+    (source / "tool").write_text("x")
+    (source / "tool").chmod(0o4755)
+    (source / "more/kept").write_text("x")
+    (source / "more/left").write_text("x")
+    (source / "link").symlink_to("more/kept")
+    os.utime(source / "more", (10**9, 10**9))
+    picker = pick.Picker(str(tmp_path / "image"))
+    (tmp_path / "image").mkdir()
+    picker.pick(f"{source}/link")
+    picker.pick(f"{source}/more but */left")
+    picker.pick(f"{source}/tool")
+    with pytest.raises(SystemExit, match="there's no"):
+        picker.pick(f"{source}/none")
+    picker.finish()
+    image = Path(f"{tmp_path}/image{source}")
+    assert sorted(str(p.relative_to(image)) for p in image.rglob("*")) == [
+        *("link", "more", "more/kept", "tool")
+    ]
+    assert stat.S_IMODE((image / "tool").stat().st_mode) == 0o755
+    assert (image / "more").stat().st_mtime == 10**9

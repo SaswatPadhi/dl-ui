@@ -1,0 +1,15 @@
+{
+  "manifest_version": 2,
+  "name": "dl-ui",
+  "version": "1",
+  "browser_specific_settings": {"gecko": {"id": "browser@dl-ui", "strict_min_version": "140.0"}},
+  "permissions": ["proxy", "tabs", "webRequest", "webRequestBlocking", "<all_urls>"],
+  "background": {"scripts": ["run.js", "background.js"]},
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["run.js", "page.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

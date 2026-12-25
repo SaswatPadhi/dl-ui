@@ -1,0 +1,199 @@
+"""What dl-ui and this container say to each other, as README.md has it: JSON, a line each, on a
+socket of dl-ui's in the folder they share. What dl-ui sends is checked here, as its half may be
+of another version: anything that isn't as it should be ends that run, saying what.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+PROTOCOL = 1  # a number more when dl-ui's half has to change with this one
+SHARED = Path("/run/dl-ui-browser")
+CONTROL = "control.sock"
+
+# How dl-ui's curl (curl_cffi) says hello as this Firefox does: what it calls it, and the curves it
+# has to offer besides (SSL_EC_CURVES). They go with Firefox's version, not with dl-ui's: the
+# image's tests compare the two.
+CURL = {
+    "impersonate": "firefox155",
+    "curves": "X25519MLKEM768:X25519:P-256:P-384:P-521",
+}
+
+_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+_LINK = re.compile(r"https?://[!-~]{1,8000}")
+
+
+class Wrong(ValueError):
+    """What dl-ui sent isn't as README.md says."""
+
+
+@dataclass(frozen=True)
+class Order:
+    """A run dl-ui asks for."""
+
+    run: str
+    link: str
+    relay: str  # its way out, a socket of dl-ui's
+    recipe: dict
+    address: str | None = None  # its exit's, IPv4 (None: not known, or IPv6 alone)
+    trip: float = 0.1  # seconds there and back
+    timezone: str = "UTC"
+
+
+def order(message: dict, shared: Path = SHARED) -> Order:
+    relay = message.get("relay")
+    if not isinstance(relay, str) or not _NAME.fullmatch(relay):
+        raise Wrong(f"relay isn't a socket's name: {relay!r}")
+    link = message.get("link")
+    if not isinstance(link, str) or not _LINK.fullmatch(link):
+        raise Wrong("link isn't one a browser opens (http or https, in ASCII)")
+    exit_ = message.get("exit") or {}
+    if not isinstance(exit_, dict):
+        raise Wrong("exit isn't an object")
+    try:
+        address = str(ipaddress.IPv4Address(exit_["address"])) if exit_.get("address") else None
+    except ValueError:
+        address = None  # (IPv6: address servers are asked over IPv4)
+    trip = exit_.get("trip")
+    return Order(
+        run=name(message),
+        link=link,
+        relay=str(shared / relay),
+        recipe=recipe(message.get("recipe")),
+        address=address,
+        trip=min(5.0, max(0.0, trip)) if isinstance(trip, int | float) else 0.1,
+        timezone=_zone(exit_.get("timezone")),
+    )
+
+
+def name(message: dict) -> str:
+    """The run a message is about."""
+    run = message.get("run")
+    if not isinstance(run, str) or not _NAME.fullmatch(run):
+        raise Wrong(f"run isn't a run's name: {run!r}")
+    return run
+
+
+def _zone(given: object) -> str:
+    """A time zone there is (UTC, else)."""
+    try:
+        return ZoneInfo(given).key if isinstance(given, str) and given else "UTC"
+    except (KeyError, ValueError, OSError):  # (not one, or a path out of the zones' folder)
+        return "UTC"
+
+
+# --- a host's recipe --------------------------------------------------------------------------
+
+DEEDS = ("press", "limit", "gone", "refused")
+PATTERNS = ("on", "wait", "limit", "gone", "refused")  # (the others name elements: CSS)
+
+
+def recipe(given: object) -> dict:
+    """A host's steps, as the extension takes them (extension/page.js): each field there, and no
+    other. Its patterns are JavaScript's, so they're compiled there."""
+    if not isinstance(given, dict):
+        raise Wrong("recipe isn't an object")
+    _known(given, "recipe", ("pages", "file", "captcha", "steps"))
+    captcha = given.get("captcha") or {}
+    if not isinstance(captcha, dict):
+        raise Wrong("recipe: captcha isn't an object")
+    _known(captcha, "captcha", ("box", "within"))
+    files, steps = given.get("file") or [], given.get("steps") or []
+    if not isinstance(files, list) or not isinstance(steps, list) or len(steps) > 100:
+        raise Wrong("recipe: file and steps are lists")
+    return {
+        "pages": _text(given.get("pages"), "recipe: pages"),
+        "file": [_text(pattern, "recipe: file") for pattern in files],
+        "captcha": {
+            "box": _text(captcha["box"], "captcha: box") if captcha.get("box") else None,
+            "within": _seconds(captcha.get("within"), "captcha: within"),
+        },
+        "steps": [_step(step, f"step {i}") for i, step in enumerate(steps, 1)],
+    }
+
+
+def _step(given: object, where: str) -> dict:
+    if not isinstance(given, dict):
+        raise Wrong(f"{where} isn't an object")
+    where = f"{where} ({given['name']})" if isinstance(given.get("name"), str) else where
+    _known(given, where, ("name", "on", "wait", "seconds", *DEEDS))
+    deeds = [deed for deed in DEEDS if deed in given]
+    if len(deeds) > 1 or not (deeds or "wait" in given):
+        raise Wrong(f"{where} does one thing: {', '.join(DEEDS)}, or wait")
+    step = {key: _text(given[key], f"{where}: {key}") for key in given if key != "seconds"}
+    step.setdefault("name", deeds[0] if deeds else "wait")
+    if (seconds := _seconds(given.get("seconds"), f"{where}: seconds")) is not None:
+        step["seconds"] = seconds
+    return step
+
+
+def _known(given: dict, where: str, fields: tuple[str, ...]) -> None:
+    if more := [str(key) for key in given if key not in fields]:
+        raise Wrong(f"{where} has what this browser doesn't know: {', '.join(more)}")
+
+
+def _text(given: object, where: str) -> str:
+    if not isinstance(given, str) or not 0 < len(given) <= 4000:
+        raise Wrong(f"{where} isn't a text")
+    return given
+
+
+def _seconds(given: object, where: str) -> float | None:
+    if given is None:
+        return None
+    if not isinstance(given, int | float) or not 0 < given <= 7 * 86400:
+        raise Wrong(f"{where} isn't a number of seconds")
+    return float(given)
+
+
+# --- what the extension says --------------------------------------------------------------------
+
+# It's a page's word, more or less: a page that broke out of Firefox's own sandbox could say
+# anything. So only what's known of it is taken, as small as it should be.
+
+
+def link(given: object) -> dict:
+    """The file's request, as Firefox had it ready."""
+    if not isinstance(given, dict) or not _LINK.fullmatch(str(given.get("url"))):
+        raise Wrong("the file's link isn't one")
+    headers = given.get("headers")
+    if not isinstance(headers, list) or len(headers) > 100:
+        raise Wrong("the file's request has no headers")
+    pairs = [(str(name), str(value)) for name, value in headers]
+    if any(len(name) + len(value) > 16_000 or _LINES.search(name + value) for name, value in pairs):
+        raise Wrong("the file's request has headers that aren't")
+    method = "POST" if given.get("method") == "POST" else "GET"
+    return {
+        "url": given["url"],
+        "method": method,
+        "headers": pairs,
+        "asked": bool(given.get("asked")),
+    }
+
+
+_LINES = re.compile(r"[\r\n\0]")
+
+
+def box(given: object, screen: tuple[int, int]) -> tuple[int, int, int, int] | None:
+    """A part of the display, no more than there is of it (None: nothing of it)."""
+    if not isinstance(given, dict):
+        return None
+    x, y, width, height = (number(given.get(k), 1e5) for k in ("x", "y", "width", "height"))
+    x, y = int(x), int(y)
+    width, height = min(int(width), screen[0] - x), min(int(height), screen[1] - y)
+    return (x, y, width, height) if width > 0 and height > 0 else None
+
+
+def number(given: object, most: float) -> float:
+    """One from 0 to ``most`` (0, if it isn't one)."""
+    if not isinstance(given, int | float) or given != given:
+        return 0
+    return max(0, min(most, given))
+
+
+def words(given: object, most: int = 500) -> str | None:
+    return given[:most] if isinstance(given, str) and given else None

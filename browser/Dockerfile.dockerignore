@@ -1,0 +1,6 @@
+# All that this image is made of
+*
+!browser
+!src/dlui/jail
+!src/dlui/safefs.py
+**/__pycache__

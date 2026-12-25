@@ -1,0 +1,88 @@
+# The browser's image, file by file (pick.py): with the libraries each is linked to, this is all
+# that's in it.
+
+# The loader, which every program names
+/usr/lib64/ld-linux-x86-64.so.2
+
+# What runs first, and ends what's left behind
+/usr/bin/tini
+
+# The driver, and dl-ui's jail
+/usr/bin/python3
+/usr/lib/python3.12 but */__pycache__ */test */tests */idlelib */ensurepip */lib2to3 */pydoc_data */tkinter */turtledemo */EXTERNALLY-MANAGED */sitecustomize.py */distutils */_distutils_hack */config-3.12-*
+/usr/lib/python3/dist-packages/Xlib but */__pycache__
+/usr/lib/python3/dist-packages/six.py
+/etc/python3.12
+/opt/dl-ui
+
+# The display. Xvfb has xkbcomp make its keyboard's map, and starts it through sh.
+/usr/bin/Xvfb
+/usr/bin/xkbcomp
+/usr/bin/dash
+/usr/bin/sh
+/usr/share/X11/xkb
+/usr/share/X11/locale
+/usr/lib/xorg
+/var/lib/xkb
+
+# The sound
+/usr/bin/pulseaudio
+/usr/lib/pulse-*/modules/module-null-sink.so
+/usr/lib/pulse-*/modules/module-native-protocol-unix.so
+/usr/lib/pulse-*/modules/libprotocol-native.so
+
+# The voices: Ubuntu's own speech service
+/usr/bin/speech-dispatcher
+/usr/lib/speech-dispatcher-modules
+/etc/speech-dispatcher/speechd.conf
+/etc/speech-dispatcher/modules
+/etc/speech-dispatcher/clients
+/usr/share/speech-dispatcher/locale
+/usr/lib/x86_64-linux-gnu/espeak-ng-data
+/usr/lib/x86_64-linux-gnu/speech-dispatcher/spd_pulse.so
+
+# Firefox as Mozilla ships it, all of it, and its policies beside it
+/opt/firefox
+/etc/firefox
+
+# What it opens by name
+/usr/lib/x86_64-linux-gnu/libGL.so.1
+/usr/lib/x86_64-linux-gnu/libEGL.so.1
+/usr/lib/x86_64-linux-gnu/libGLX.so.0
+/usr/lib/x86_64-linux-gnu/libGLX_mesa.so.0
+/usr/lib/x86_64-linux-gnu/libEGL_mesa.so.0
+/usr/lib/x86_64-linux-gnu/libgallium-*.so
+/usr/lib/x86_64-linux-gnu/dri/swrast_dri.so
+/usr/lib/x86_64-linux-gnu/dri/kms_swrast_dri.so
+/usr/lib/x86_64-linux-gnu/gbm
+/usr/lib/x86_64-linux-gnu/libgbm.so.1
+/usr/share/glvnd
+/usr/share/drirc.d
+/usr/share/libdrm
+/usr/lib/x86_64-linux-gnu/libavcodec.so.60
+/usr/lib/x86_64-linux-gnu/libavutil.so.58
+/usr/lib/x86_64-linux-gnu/libpulse.so.0
+/usr/lib/x86_64-linux-gnu/libspeechd.so.2
+/usr/lib/x86_64-linux-gnu/libva*.so.2
+/usr/lib/x86_64-linux-gnu/libpci.so.3
+/usr/lib/x86_64-linux-gnu/libudev.so.1
+/usr/lib/x86_64-linux-gnu/libXss.so.1
+/usr/lib/x86_64-linux-gnu/libXtst.so.6
+/usr/lib/x86_64-linux-gnu/libgtk-3.so.0
+/usr/lib/x86_64-linux-gnu/libX11-xcb.so.1
+/usr/lib/x86_64-linux-gnu/libnss_files.so.2
+/usr/lib/x86_64-linux-gnu/libnss_dns.so.2
+/usr/lib/x86_64-linux-gnu/libresolv.so.2
+
+# The desktops' fonts (fonts.py), time zones, the C locale, and what GTK asks of a system
+/opt/fonts
+/usr/share/zoneinfo but */right */posix
+/usr/lib/locale/C.utf8
+/usr/share/glib-2.0/schemas/gschemas.compiled
+/usr/share/icons/hicolor/index.theme
+/etc/ld.so.cache
+/etc/ld.so.conf
+/etc/ld.so.conf.d
+/usr/lib/os-release
+/etc/os-release
+/etc/localtime

@@ -1,0 +1,114 @@
+{
+  "about": "How common Linux's desktops are among Firefox's users with software graphics, in percent and shares of 1: from the tables of Mozilla's fingerprinting study (fingerprinting.study, Firefox 149, 1.84 million on Linux). Each set of fonts gives the very text sizes that so many of them have.",
+  "sets": [
+    {
+      "fonts": "noble",
+      "font": "Ubuntu Sans 11",
+      "share": 27.4,
+      "looks": [
+        ["ubuntu", "#e95420", 60.9],
+        ["mint", "#1f9ede", 18.7],
+        ["ubuntu", "#0073e5", 1.4],
+        ["mint", "#35a854", 1.1],
+        ["mint", "#0c75de", 0.8],
+        ["ubuntu", "#da3450", 0.7],
+        ["ubuntu", "#7764d8", 0.5]
+      ]
+    },
+    {
+      "fonts": "noble-java",
+      "font": "Ubuntu Sans 11",
+      "share": 8.2,
+      "looks": [
+        ["ubuntu", "#e95420", 73.5],
+        ["mint", "#1f9ede", 9.7],
+        ["ubuntu", "#0073e5", 2.2],
+        ["ubuntu", "#7764d8", 1.1],
+        ["ubuntu", "#da3450", 1.0],
+        ["mint", "#35a854", 0.8],
+        ["mint", "#0c75de", 0.6]
+      ]
+    },
+    {
+      "fonts": "jammy",
+      "font": "Ubuntu 11",
+      "share": 9.5,
+      "looks": [
+        ["ubuntu", "#e95420", 71.1],
+        ["mint", "#1f9ede", 12.3],
+        ["ubuntu", "#0073e5", 1.8],
+        ["ubuntu", "#da3450", 0.8],
+        ["ubuntu", "#7764d8", 0.6],
+        ["mint", "#35a854", 0.6],
+        ["mint", "#0c75de", 0.5]
+      ]
+    },
+    {
+      "fonts": "jammy-java",
+      "font": "Ubuntu 11",
+      "share": 6.0,
+      "looks": [
+        ["ubuntu", "#e95420", 66.6],
+        ["mint", "#1f9ede", 3.7],
+        ["ubuntu", "#0073e5", 1.8],
+        ["ubuntu", "#da3450", 0.9],
+        ["ubuntu", "#7764d8", 0.7]
+      ]
+    },
+    {
+      "fonts": "noble",
+      "font": "Noto Sans 10",
+      "share": 5.5,
+      "looks": [
+        ["xubuntu", "#398ee7", 62.7],
+        ["kde", "#3daee9", 25.0],
+        ["xubuntu", "#145ba6", 4.3]
+      ]
+    },
+    {
+      "fonts": "noble-java",
+      "font": "Noto Sans 10",
+      "share": 3.5,
+      "looks": [
+        ["xubuntu", "#398ee7", 44.8],
+        ["kde", "#3daee9", 20.8],
+        ["xubuntu", "#145ba6", 4.7]
+      ]
+    }
+  ],
+  "accents": {
+    "#e95420": {"text": "#ffffff", "dark": 0.15, "ubuntu": 0.96},
+    "#0073e5": {"text": "#ffffff", "dark": 0.39, "ubuntu": 0.95},
+    "#7764d8": {"text": "#ffffff", "dark": 0.48, "ubuntu": 0.93},
+    "#da3450": {"text": "#ffffff", "dark": 0.43, "ubuntu": 0.95},
+    "#1f9ede": {"text": "#ffffff", "dark": 0.08, "ubuntu": 0},
+    "#35a854": {"text": "#ffffff", "dark": 0.3, "ubuntu": 0},
+    "#0c75de": {"text": "#ffffff", "dark": 0.29, "ubuntu": 0},
+    "#3daee9": {"text": "#fcfcfc", "dark": 0.37, "ubuntu": 0.29},
+    "#398ee7": {"text": "#ffffff", "dark": 0.01, "ubuntu": 0.74},
+    "#145ba6": {"text": "#ffffff", "dark": 0.77, "ubuntu": 0.71}
+  },
+  "panels": {
+    "ubuntu": {"left": 66, "top": 32},
+    "ubuntu 22.04": {"left": 70, "top": 27},
+    "mint": {"bottom": 40, "x11": true},
+    "kde": {"bottom": 44},
+    "xubuntu": {"top": 25, "x11": true}
+  },
+  "screens": [
+    [1920, 1080, 48.1],
+    [1366, 768, 11.4],
+    [2560, 1440, 6.9],
+    [1920, 1200, 5.5],
+    [1600, 900, 3.6]
+  ],
+  "processors": [
+    [4, 26.6],
+    [2, 21.3],
+    [8, 15.7],
+    [16, 6.8],
+    [12, 6.2],
+    [6, 5.4]
+  ],
+  "voices": 0.68
+}
