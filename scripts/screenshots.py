@@ -585,6 +585,9 @@ def main() -> None:
             mobile.wait_for_timeout(1500)
             moving(mobile)
             mobile.screenshot(path=OUT / "mobile.png")
+            signed_out = "() => fetch('api/auth/logout', {method: 'POST'}).then((r) => r.ok)"
+            assert mobile.evaluate(signed_out)  # (Settings shows this device's sign-in alone)
+            phone.close()
 
             page.set_viewport_size({"width": 1280, "height": 1600})  # (all of Settings)
             page.click("[data-bs-target='#settings-modal']")
