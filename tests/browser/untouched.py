@@ -38,7 +38,8 @@ settings.EVERY = {
     "network.proxy.socks": f"file://{RELAY}",
     "network.proxy.socks_remote_dns": True,
 }
-desktops.Desktop.settings = lambda desktop, version: {}
+# (The processors alone are the desktop's: the machine may have more of them)
+desktops.Desktop.settings = lambda desktop, _: {"dom.maxHardwareConcurrency": desktop.processors}
 debugger.install = install
 order = protocol.Order("untouched", LINK, RELAY, recipe={}, timezone="Europe/Amsterdam")
 firefox = browser.Browser(order, slot=1)
