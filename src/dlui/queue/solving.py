@@ -697,7 +697,7 @@ class Solving:
         }
         safefs.write(folder / PAGE["said"], folder, json.dumps(said, indent=2, ensure_ascii=False))
         if isinstance(source, str):
-            safefs.write(folder / PAGE["source"], folder, source)
+            safefs.write(folder / PAGE["source"], folder, source.encode("utf-8", "replace"))
         with contextlib.suppress(ValueError, TypeError):
             if (data := base64.b64decode(picture)).startswith(b"\x89PNG"):
                 safefs.write(folder / PAGE["picture"], folder, data)

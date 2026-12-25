@@ -573,6 +573,30 @@ def test_a_page_it_doesnt_know_is_kept(client, settings, add):
     assert client.get(f"/api/jobs/{add('b')['id']}/page").status_code == 404
 
 
+def test_half_a_letter_from_a_page_does_no_harm(client, settings, add):
+    """As a page's script leaves one, cutting a text short in the middle of an emoji: no UTF-8 has
+    it, so neither the database nor a file would."""
+    half = "New \ud83d"
+
+    def script(visit: Visit) -> None:
+        visit.say("title", text=half)
+        visit.say("pressed", step=half)
+        page = {"address": "https://stand.test/new", "title": half, "status": 200}
+        visit.ends("failed", why="nothing to press", page=page, html=f"<p>{half}")
+
+    url = "http://127.0.0.1:9/other/0"
+    (settings.config_dir / PLUGINS / "other.json").write_text(json.dumps(OTHER))
+    KNOWN.look(settings.config_dir)
+    with StandIn(settings.browser_dir, script):
+        solve(client, job := client.post("/api/jobs", json={"url": url}).json()[0])
+        failed = wait_job(client, job["id"])
+    assert (failed["status"], failed["title"]) == ("failed", "New ?"), failed
+    assert failed["error"] == "Its page: nothing to press"
+    res = client.get(f"/api/jobs/{job['id']}/page")
+    with zipfile.ZipFile(io.BytesIO(res.content)) as pack:
+        assert pack.read("page.html").decode() == "<p>New ?"
+
+
 def test_nobody_there_to_solve_it(client, settings, add):
     """Too late, it's to be solved again, and no more are asked for."""
 

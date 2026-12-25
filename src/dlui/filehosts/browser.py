@@ -307,8 +307,11 @@ def _header(said: Any) -> bool:
 
 
 def words(said: Any, most: int = 500) -> str | None:
-    """A text, on one line and no longer than that; None if it isn't one."""
-    return " ".join(said[: 4 * most].split())[:most] or None if isinstance(said, str) else None
+    """A text, on one line and no longer than that; None if it isn't one. (Half an emoji, which a
+    page's script may leave of one, no file or database would take: "?".)"""
+    if not isinstance(said, str):
+        return None
+    return " ".join(said[: 4 * most].split())[:most].encode("utf-8", "replace").decode() or None
 
 
 def number(said: Any, most: float = 7 * 86400) -> float | None:
