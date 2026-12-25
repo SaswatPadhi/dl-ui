@@ -38,9 +38,11 @@ import time
 from collections import deque
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, unquote_to_bytes, urljoin, urlsplit
+from urllib.parse import SplitResult, unquote, unquote_to_bytes, urljoin, urlsplit
 
 from curl_cffi import Curl, CurlError, CurlHttpVersion, CurlOpt
+
+from dlui.filehosts.relay_run import known, local
 
 NOTE = "[dlui-filehost] "
 DONE, FAILED, DEAD = 0, 1, 3  # exit codes
@@ -51,6 +53,9 @@ _BUSY = frozenset({408, 425, 429, 500, 502, 503, 504})  # answers that may be ot
 _PAGES = frozenset({"text/html", "application/xhtml+xml", "application/json"})
 _SAID = 1 << 16  # bytes of a page that comes instead of the file, to say what it says
 _SHORT = 4096  # a plain text no longer than that is a word of the host's, not a file
+_PORTS = {"http": ":80", "https": ":443"}  # that go without saying
+# What Firefox says over https alone
+_SECURE = frozenset({"sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site", "sec-fetch-user"})
 
 
 class Dead(Exception):
@@ -70,11 +75,14 @@ class Answer:
 
     def add(self, line: bytes) -> None:
         name, _, value = line.partition(b":")
+        name, value = name.strip().lower(), value.strip()
+        if name == b"location":  # (a space, say, is taken for what it should be, as by Firefox)
+            value = re.sub(rb"[^!-~]", lambda found: b"%%%02X" % ord(found[0]), value)
         try:
-            text = value.strip().decode("utf-8")
+            text = value.decode("utf-8")
         except UnicodeDecodeError:
-            text = value.strip().decode("latin-1")
-        self.headers.setdefault(name.strip().decode("latin-1").lower(), text)
+            text = value.decode("latin-1")
+        self.headers.setdefault(name.decode("latin-1"), text)
 
     @property
     def onward(self) -> str | None:
@@ -223,11 +231,12 @@ class Download:
         if self.spec["body"] is not None:
             self.body = self.spec["body"].encode()
         for _ in range(_HOPS):
+            place(url, out=self.spec["proxy"] is not None)
             answer = self._ask(url, headers)
             if onward := answer.onward:
                 if self.body is not None and answer.status not in (307, 308):
                     self.body, headers = None, plain(headers)  # (a form's answer: looked at)
-                url, headers = sent_on(url, headers, urljoin(url, onward))
+                url, headers = sent_on(url, headers, onward)
             elif answer.status == 416 and self.had:
                 if answer.whole == self.had:  # (all of it had come before)
                     return self._finish()
@@ -404,16 +413,52 @@ def plain(headers: list[list[str]]) -> list[list[str]]:
     return [pair for pair in headers if pair[0].lower() not in form]
 
 
-def sent_on(url: str, headers: list[list[str]], to: str) -> tuple[str, list[list[str]]]:
-    """A request sent on, as a browser goes there: another host gets no cookies of the first's."""
-    here, there = (urlsplit(link).netloc.rpartition("@")[2].lower() for link in (url, to))
-    if urlsplit(to).scheme.lower() not in ("http", "https") or not there:
+def place(url: str, out: bool = False) -> SplitResult:
+    """Where a link leads. Nowhere, and it's dead; and so it is (``out``) if that's a local network,
+    which would be the proxy's (with none, a jail keeps it off this one's)."""
+    try:
+        parts = urlsplit(url)
+        host = known(parts.hostname or "") if parts.scheme in _PORTS else None
+    except ValueError:  # ("http://[", say)
+        host = None
+    if host is None:
         raise Dead("its link leads nowhere a file could be")
-    if here == there:
+    if out and local(host):
+        raise Dead("its link leads to a local address")
+    return parts
+
+
+def named(parts: SplitResult) -> str:
+    """A link's host, as a request for it says it."""
+    return parts.netloc.rpartition("@")[2].lower().removesuffix(_PORTS[parts.scheme])
+
+
+def sent_on(url: str, headers: list[list[str]], onward: str) -> tuple[str, list[list[str]]]:
+    """A request sent on, as Firefox goes there. Another host gets no cookies of the first's, and
+    of the page it comes from, no more than its host. Over http, nothing's said that was for https
+    alone: the cookies among it, as only Firefox knows which of them may be."""
+    try:
+        to = urljoin(url, onward)
+    except ValueError:
+        to = ""
+    here, there = place(url), place(to)
+    if (here.scheme, named(here)) == (there.scheme, named(there)):
         return to, headers
-    same_site = here.split(".")[-2:] == there.split(".")[-2:]
-    changed = {"host": there, "sec-fetch-site": "same-site" if same_site else "cross-site"}
-    kept = [pair for pair in headers if pair[0].lower() not in ("cookie", "authorization")]
+    said = {name.lower(): value for name, value in headers}
+    page = urlsplit(said.get("referer", ""))
+    changed = {"host": named(there), "referer": f"{page.scheme}://{page.netloc}/"}
+    left = {"authorization"}
+    if here.hostname != there.hostname or (here.scheme, there.scheme) == ("https", "http"):
+        left.add("cookie")
+    if there.scheme == "http":
+        changed["accept-encoding"] = "gzip, deflate"
+        left |= _SECURE
+        if page.scheme == "https":
+            left.add("referer")
+    if said.get("sec-fetch-site") in ("same-origin", "same-site"):  # (else it stays what it was)
+        sites = [(at.scheme, str(at.hostname).split(".")[-2:]) for at in (here, there)]
+        changed["sec-fetch-site"] = "same-site" if sites[0] == sites[1] else "cross-site"
+    kept = [pair for pair in headers if pair[0].lower() not in left]
     return to, [[name, changed.get(name.lower(), value)] for name, value in kept]
 
 

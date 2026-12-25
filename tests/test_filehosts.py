@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 
 from dlui.downloaders import default_registry
-from dlui.downloaders.filehost_run import numbered, safe_name
+from dlui.downloaders.filehost_run import Dead, numbered, safe_name, sent_on
 from dlui.downloaders.matchers import same_key
 from dlui.filehosts import browser
 from dlui.filehosts.hosts import KNOWN, PLUGINS, Hosts
@@ -364,9 +364,18 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         self.asked.append((self.command, self.path, self.headers.items(), sent))
         what, at = self.path.split("?")[0], self.headers.get("Range")
         page = {"Content_Type": "text/html; charset=utf-8"}
+        port = self.server.server_address[1]
         if what == "/on":  # (to another host)
-            port = self.server.server_address[1]
             return self.say(302, b"there", Location=f"http://b.test:{port}/file")
+        if what == "/in":  # (to one of the proxy's own network)
+            return self.say(302, b"there", Location=f"http://127.0.0.1:{port}/file")
+        if what == "/disguised":
+            return self.say(302, b"there", Location=f"http://127.1:{port}/file")
+        if what == "/nowhere":
+            return self.say(302, b"there", Location="http://[b.test/file")
+        if what == "/spaced":  # (as hosts send them, and Firefox takes them)
+            there = "/file/A caf\u00e9 (1).rar?a=b c&d=%20"
+            return self.say(302, b"there", Location=there.encode().decode("latin-1"))
         if what == "/page":
             return self.say(200, b"<html><title>Limit &amp; wait</title>" + b"x" * 90_000, **page)
         if what == "/word":
@@ -481,7 +490,7 @@ def test_by_a_form(fetch, host):
     assert fetch("/on", headers=form, body="a=1&b=%20")[0] == 0
     how, _, headers, sent = asked[-1]
     assert (how, sent) == ("GET", b"")
-    names = [name for name, _ in HEADERS if name != "Cookie"]
+    names = [name for name, _ in HEADERS if name not in ("Cookie", "Sec-Fetch-Dest")]
     assert [name for name, _ in headers] == ["Host", *names]
 
 
@@ -490,6 +499,95 @@ def test_another_host_gets_no_cookies(fetch, host):
     assert fetch("/on")[0] == 0
     headers = dict(asked[-1][2])
     assert headers["Host"] == f"b.test:{port}" and "Cookie" not in headers
+
+
+def test_it_isnt_led_into_the_proxys_network(fetch, host, tmp_path):
+    """Neither by its link nor by where that sends it on to: nothing's asked for there."""
+    port, asked = host
+    for link in ("http://127.0.0.1", "http://nas", "http://0x7f.1", "http://127.1", "http://["):
+        code, said = fetch("", url=f"{link}:{port}/file")
+        assert code == 3 and "leads" in said[-1]["dead"] and not asked
+    for path in ("/in", "/disguised"):
+        code, said = fetch(path)
+        assert code == 3 and "leads" in said[-1]["dead"]
+    assert [path for _, path, _, _ in asked] == ["/in", "/disguised"] and there(tmp_path) == {}
+
+
+def test_its_sent_on_as_firefox_goes(fetch, host, tmp_path):
+    _, asked = host
+    assert fetch("/spaced")[0] == 0
+    assert asked[-1][1] == "/file/A%20caf%C3%A9%20(1).rar?a=b%20c&d=%20"
+    code, said = fetch("/nowhere")
+    assert code == 3 and "nowhere" in said[-1]["dead"]
+
+
+PAGE = ["Referer", "https://a.test/b?c=d"]
+SITE = ["Sec-Fetch-Site", "same-origin"]
+
+
+@pytest.mark.parametrize(
+    ("onward", "to", "changed"),
+    [
+        ("/e", "https://a.test/e", {}),
+        ("https://a.test:443/e", "https://a.test:443/e", {}),
+        (
+            "https://a.test:8443/e",
+            "https://a.test:8443/e",
+            {"Host": "a.test:8443", "Referer": "https://a.test/", "Sec-Fetch-Site": "same-site"},
+        ),
+        (
+            "//F.a.test/e",
+            "https://F.a.test/e",
+            {
+                **{"Host": "f.a.test", "Referer": "https://a.test/", "Cookie": None},
+                "Sec-Fetch-Site": "same-site",
+            },
+        ),
+        (
+            "https://b.test/e",
+            "https://b.test/e",
+            {
+                **{"Host": "b.test", "Referer": "https://a.test/", "Cookie": None},
+                "Sec-Fetch-Site": "cross-site",
+            },
+        ),
+        *(
+            (
+                f"http://{host}/e",
+                f"http://{host}/e",
+                {
+                    **{"Host": host, "Referer": None, "Cookie": None, "Sec-Fetch-Dest": None},
+                    **{"Accept-Encoding": "gzip, deflate", "Sec-Fetch-Site": None},
+                },
+            )
+            for host in ("a.test", "b.test")
+        ),
+    ],
+)
+def test_a_request_is_sent_on_as_firefox_would(onward, to, changed):
+    """As the real one did (162), on hosts of the tests'."""
+    headers = [["Host", "a.test"], *HEADERS[:4], PAGE, *HEADERS[4:6], SITE, *HEADERS[6:]]
+    expected = [[name, changed.get(name, value)] for name, value in headers]
+    given = [*headers, ["Authorization", "Basic eA=="]]
+    link, sent = sent_on("https://a.test/dl", given, onward)
+    assert link == to and [pair for pair in sent if pair[0] != "Authorization"] == [
+        pair for pair in expected if pair[1] is not None
+    ]
+    assert (given[-1] in sent) == (not changed)
+
+
+def test_what_a_request_was_stays_so():
+    """Of a link that was typed; or once it has been to another site, back at the first."""
+    typed = [["Sec-Fetch-Site", "none"]]
+    assert sent_on("https://a.test/a", typed, "https://b.test/b")[1] == typed
+    elsewhere = [["Sec-Fetch-Site", "cross-site"], ["Referer", "https://a.test/"]]
+    assert sent_on("https://b.test/b", elsewhere, "https://a.test/c")[1] == elsewhere
+
+
+@pytest.mark.parametrize("onward", ["ftp://a.test/b", "file:///b", "http://[a.test/b"])
+def test_nowhere_a_file_could_be(onward):
+    with pytest.raises(Dead):
+        sent_on("https://a.test/a", HEADERS, onward)
 
 
 def test_what_came_is_kept_for_the_next(fetch, host, tmp_path):
