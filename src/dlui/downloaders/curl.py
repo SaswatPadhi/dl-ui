@@ -283,7 +283,51 @@ def user_config(ctx: RunContext) -> list[str]:
     return ["-K", str(path)]
 
 
-class Curl(Downloader):
+class OneFile(Downloader):
+    """A tool whose downloads are of one file each (curl's, a file host's): listed once it's saved,
+    to see and play in the file picker (keyed by the link)."""
+
+    can_list = True
+    one_file = True
+    remembers_saved = True
+
+    @staticmethod
+    def _saved(ctx: RunContext) -> str | None:
+        """The file the job's runs saved last, if one did."""
+        return ctx.files[-1] if ctx.files else None
+
+    async def list_items(
+        self,
+        url: str,
+        options: dict[str, Any],
+        ctx: RunContext,
+        run: Callable[..., Awaitable[str]],
+        found: Callable[[list[Item]], Awaitable[None]] | None = None,
+    ) -> list[Item] | None:
+        """Its one file, once a run has saved it (nothing is run): none before."""
+        if not (path := self._saved(ctx)):
+            return None
+        return [Item(key=url, name=os.path.basename(path), url=url)]
+
+    def done_keys(self, ctx: RunContext) -> set[str]:
+        return {ctx.url} if self._saved(ctx) else set()
+
+    def paths(self, ctx: RunContext, items: list[Item]) -> dict[str, str]:
+        path = self._saved(ctx)
+        if not (path and safefs.is_file(Path(path), ctx.download_dir)):
+            return {}
+        return {item.key: path for item in items if item.key == ctx.url}
+
+    def previews(self, item: Item) -> bool:
+        """Its file's, downloaded (cut from it): none, it's not (in the trash, say), as there's
+        nowhere else to cut them from (and none, taken for good, would stay after)."""
+        return item.done and os.path.splitext(item.name)[1][1:].lower() in _VIDEOS
+
+    def saved_stats(self, path: str) -> dict[str, Any]:
+        return {"output": os.path.basename(path), "partial": None}
+
+
+class Curl(OneFile):
     id = "curl"
     name = "curl"
     binary = "curl"
@@ -294,10 +338,6 @@ class Curl(Downloader):
         r"not supported|URL rejected|illegal format|The file does not exist"
         r"|denied you to change to the given directory"
     )
-    remembers_saved = True
-    # Listed once saved: its one file, to see and play in the file picker (keyed by the link).
-    can_list = True
-    one_file = True
     # Auto's for a link no site claims, on a hunch: its server says whether it's a file
     probes = True
     options = (
@@ -495,38 +535,6 @@ class Curl(Downloader):
         fresh = [(when, path) for when, path in fresh if time.time() - when < 5]
         return str(max(fresh)[1]) if fresh else None
 
-    @staticmethod
-    def _saved(ctx: RunContext) -> str | None:
-        """The file the job's runs saved last, if one did."""
-        return ctx.files[-1] if ctx.files else None
-
-    async def list_items(
-        self,
-        url: str,
-        options: dict[str, Any],
-        ctx: RunContext,
-        run: Callable[..., Awaitable[str]],
-        found: Callable[[list[Item]], Awaitable[None]] | None = None,
-    ) -> list[Item] | None:
-        """Its one file, once a run has saved it (nothing is run): none before."""
-        if not (path := self._saved(ctx)):
-            return None
-        return [Item(key=url, name=os.path.basename(path), url=url)]
-
-    def done_keys(self, ctx: RunContext) -> set[str]:
-        return {ctx.url} if self._saved(ctx) else set()
-
-    def paths(self, ctx: RunContext, items: list[Item]) -> dict[str, str]:
-        path = self._saved(ctx)
-        if not (path and safefs.is_file(Path(path), ctx.download_dir)):
-            return {}
-        return {item.key: path for item in items if item.key == ctx.url}
-
-    def previews(self, item: Item) -> bool:
-        """Its file's, downloaded (cut from it): none, it's not (in the trash, say), as there's
-        nowhere else to cut them from (and none, taken for good, would stay after)."""
-        return item.done and os.path.splitext(item.name)[1][1:].lower() in _VIDEOS
-
     def resumable(self, url: str, options: dict[str, Any], stats: dict[str, Any]) -> bool | None:
         # A name the server gives can't resume (-J); one known up front, if the server can.
         return stats.get("ranges") if self.output_name(url, options) else False
@@ -560,9 +568,6 @@ class Curl(Downloader):
             if os.path.basename(folder) == host_folder(url) and _named(own, name):
                 return {"output": own, "partial": path}
         return {}
-
-    def saved_stats(self, path: str) -> dict[str, Any]:
-        return {"output": os.path.basename(path), "partial": None}
 
     def removed(self, url: str, stats: dict[str, Any], download_dir: Path) -> None:
         if own := stats.get("output"):  # the name it claimed, if none of the file came
