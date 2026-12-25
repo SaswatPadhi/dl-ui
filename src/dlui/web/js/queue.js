@@ -3,13 +3,16 @@
 // buttons soon after one on them, which changed them, is a double tap's second: it doesn't land on
 // the button that took the first one's place (Remove, where Cancel was). A job's title opens its file
 // picker (its folder, once it's finished with nothing left to choose); the icon before it copies its
-// link. A card's eye hides the job from the queue (it goes on as it was), on every device: the eye
-// above (in the navbar, per browser) shows hidden ones again, their eyes shut, as it's open.
+// link. A file host's download waits for the user to solve its captcha (solve.js), once it's its turn at
+// its host: its card has Solve then. A card's eye hides the job from the queue (it goes on as it was),
+// on every device: the eye above (in the navbar, per browser) shows hidden ones again, their eyes shut,
+// as it's open.
 
 import { ask } from "./ask.js";
 import { openDownloads } from "./downloads.js";
 import { openFiles } from "./jobfiles.js";
 import { openOptions } from "./jobsheet.js";
+import { needsYou, openSolve } from "./solve.js";
 import { ACTIVE, emit, on, profile, proxyBadge, siteBadge, sortedJobs, state, toolName, UNTITLED } from "./state.js";
 import { $, api, bytes, clock, compact, copyLink, esc, eta, format, parseSpeed, speed, stamp, storage, toast } from "./util.js";
 
@@ -32,6 +35,8 @@ const STATUS = {
  * the running tasks' pause stops them. */
 const lightning = (job) => (job.status === "running" || job.status === "queued") && job.stats?.grab?.length > 0;
 const LIGHTNING = ["bi-lightning-charge-fill", "text-warning", "Paused, getting files now"];
+/** One that needs the user, for its captcha: counted by itself, waiting for them or as they solve it. */
+const CAPTCHA = ["bi-puzzle-fill", "text-primary", "Captcha needed"];
 
 /** A value that never breaks across lines, e.g. "ETA 3:33". */
 const tight = (text) => text.replaceAll(" ", "\u00a0");
@@ -66,8 +71,10 @@ function statsHtml(job) {
   // The first part, in its status's color: failed, or waiting to be tried again
   const mark = job.status === "failed" ? "text-danger" : job.status === "queued" && retrying ? "text-gold" : "";
   const parts = [];
-  if (running && s.stage && s.stage !== "downloading" && s.stage !== "downloaded") parts.push(s.stage);
-  if (job.status === "queued") parts.push(retrying || (inLine.has(job.id) ? placeText(job.id) : ""));
+  const solve = job.solve ? captchaText(job) : null;
+  if (solve) parts.push(solve[0]);
+  else if (running && s.stage && s.stage !== "downloading" && s.stage !== "downloaded") parts.push(s.stage);
+  if (job.status === "queued" && !solve) parts.push(retrying || (inLine.has(job.id) ? placeText(job.id) : ""));
   else if (finished) parts.push(retrying ? `${finished} (${retrying})` : finished); // (and its files that failed)
   else if (retrying) parts.push(retrying);
   if (more) parts.push(l.in_line ? "in line to list files…" : "listing files…");
@@ -102,9 +109,26 @@ function statsHtml(job) {
   // How much its files take, over all its runs (of jobs done before dl-ui kept that: the last run's)
   else if (job.status === "completed") parts.push(sizes(0, s.saved ?? (job.file_count > 1 ? null : s.bytes_total || s.bytes_done), false, true));
   if (job.status === "failed" && job.attempts > 1) parts.push(count(job.attempts, "attempt"));
+  if (job.status === "failed" && s.page) parts.push("its page is kept");
   if (running && !parts.some(Boolean) && !(job.progress > 0)) parts.push("starting…"); // (else its bar says how far)
-  return parts.filter(Boolean).map((part, i) => (i === 0 && mark ? `<span class="${mark}">${esc(part)}</span>` : esc(part)))
+  const ink = solve ? solve[1] : mark;
+  return parts.filter(Boolean).map((part, i) => (i === 0 && ink ? `<span class="${ink}">${esc(part)}</span>` : esc(part)))
     .join(" · ");
+}
+
+/** What a file host's download says of its captcha, and in what color: that it needs the user; where it
+ * is in line for its host (one at a time through a profile); till when its host has it wait; how its
+ * browser gets on; or that there's none to use. */
+function captchaText(job) {
+  const { state: at, host, place, until, why, phase, picture, left } = job.solve;
+  if (at === "wait") return [tight(`${host}'s wait: ${clock(until, true)}`), "text-gold"];
+  if (at === "off") return [why, "text-gold"];
+  if (at === "line") return [tight(`${place > 1 ? `#${place}` : "next"} for ${host}`), ""];
+  if (at === "going" && picture == null) {
+    const ends = phase === "countdown" && left ? `: ${clock(new Date(Date.now() + left * 1000))}` : "";
+    return [{ countdown: tight(`${host}'s countdown${ends}`), sent: `waiting for ${host}…` }[phase] ?? `opening ${host}…`, ""];
+  }
+  return ["Captcha needed", "text-primary fw-semibold"];
 }
 
 /** When a job was added, with its day: "Dec 15, 4:31 PM" (another year's with it), as its card's time
@@ -141,7 +165,7 @@ let inLine = new Map(); // id -> [place, profile] (profile: the full one it wait
  * from before 1.7, which tie by where they're shown); the ids of those whose place changed. */
 function lineUp() {
   const grabs = (job) => (job.stats?.grab?.length > 0 || job.stats?.first?.length > 0 ? 0 : 1); // (files asked for now: first)
-  const waiting = [...state.jobs.values()].filter((job) => job.status === "queued" && !job.retry_at)
+  const waiting = [...state.jobs.values()].filter((job) => job.status === "queued" && !job.retry_at && !job.solve)
     .sort((a, b) => grabs(a) - grabs(b)
       || (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : a.position - b.position));
   const going = new Map(); // profile -> its downloads running, and those before in line to
@@ -164,6 +188,7 @@ function lineUp() {
 
 /** First in line, a job whose profile is full still waits for one of its downloads to end: say so. */
 function waitsForProfile(job) {
+  if (job?.solve) return; // (a file host's: its captcha comes first, whatever runs)
   const p = job && profile(job.proxy);
   let running = 0;
   for (const other of state.jobs.values()) running += other.status === "running" && other.proxy === job?.proxy;
@@ -231,10 +256,14 @@ function actions(job) {
   if (lightning(job)) {
     return group(button("resume", "bi-play-fill", "Resume: the rest too, once these are in", id, "btn-outline-success")) + last;
   }
+  if (needsYou(job)) {
+    return group(`<button type="button" class="btn btn-primary solve" data-action="solve" data-id="${id}"
+      aria-haspopup="dialog"><i class="bi bi-puzzle-fill" aria-hidden="true"></i> Solve</button>`) + last;
+  }
   if (ACTIVE.has(job.status)) {
     const pause = button("pause", "bi-pause-fill", "Pause (choose files, resume later)", id);
-    const now = job.retry_at ? button("next", "bi-arrow-clockwise", "Retry now", id)
-      : inLine.get(job.id)?.[0] > 1 ? button("next", "bi-chevron-double-up", "Start next", id) : "";
+    const now = job.retry_at || job.solve?.state === "wait" ? button("next", "bi-arrow-clockwise", "Retry now", id)
+      : (inLine.get(job.id)?.[0] ?? job.solve?.place) > 1 ? button("next", "bi-chevron-double-up", "Start next", id) : "";
     return group(now, pause) + last;
   }
   if (job.status === "paused") {
@@ -244,6 +273,10 @@ function actions(job) {
   // (failed for those alone: its run ended well, no error of its own).
   const done = job.status === "completed" || (job.status === "failed" && !job.error);
   if (job.status === "completed" && !unavailable(job) && !failedFiles(job)) return last;
+  // The page that dl-ui's browser gave up on, at a file host: what its recipe is mended by
+  const what = "Download the page it gave up on (to mend its host's recipe by)";
+  const page = job.status === "failed" && job.stats?.page ? group(`<a class="btn btn-outline-secondary" href="api/jobs/${id}/page"
+    download title="${what}" aria-label="${what}"><i class="bi bi-file-earmark-zip"></i></a>`) : "";
   const again = [failedFiles(job) && "the files that failed", unavailable(job) && "the unavailable files"].filter(Boolean).join(" and ");
   const toolItems = [{ id: "auto", name: "Auto" }, ...state.tools]
     .map((t) => `<li><button class="dropdown-item" type="button" data-action="retry" data-id="${id}" data-tool="${esc(t.id)}">
@@ -263,7 +296,7 @@ function actions(job) {
         <li><h6 class="dropdown-header">Retry via</h6></li>${proxyItems}
       </ul>
     </div>
-    ${last}`;
+    ${page}${last}`;
 }
 
 /** A card gone from the queue. */
@@ -324,7 +357,7 @@ function drawBar(el, job) {
   const grab = lightning(job);
   const tone = grab ? "paused" : job.status;
   const still = grab ? job.status !== "running" : job.status in STILL;
-  el.hidden = job.status !== "running" && !still;
+  el.hidden = (job.status !== "running" && !still) || job.solve != null; // (nothing comes till it's solved)
   if (el.hidden) return;
   const value = still ? grabbed(job) ?? 0 : grabbed(job);
   const bar = el.firstElementChild;
@@ -351,7 +384,7 @@ function render(job) {
     el.innerHTML = CARD;
     nodes.set(job.id, el);
   }
-  const [icon, color, label] = lightning(job) ? LIGHTNING : STATUS[job.status] || STATUS.queued;
+  const [icon, color, label] = lightning(job) ? LIGHTNING : needsYou(job) ? CAPTCHA : STATUS[job.status] || STATUS.queued;
   const how = pick(job);
   el.className = `list-group-item job status-${job.status}${how ? " job-clickable" : ""}`;
   el.dataset.id = job.id;
@@ -416,20 +449,21 @@ function allButtons(shown = [...state.jobs.values()].filter(inQueue)) {
 }
 
 function renderHeader() {
-  const c = { running: 0, queued: 0, paused: 0, completed: 0, failed: 0, cancelled: 0 };
+  const c = { captcha: 0, running: 0, queued: 0, paused: 0, completed: 0, failed: 0, cancelled: 0 };
   const jobs = [...state.jobs.values()];
   const shown = jobs.filter(inQueue);
   for (const job of shown) {
-    const status = lightning(job) ? "paused" : job.status;
+    const status = lightning(job) ? "paused" : needsYou(job) ? "captcha" : job.status;
     c[status] = (c[status] || 0) + 1;
   }
   // Each in its status icon's color (queued and cancelled: gray, as the rest of the line; paused,
   // a darker yellow, as text; on phones, its status icon stands in for the word)
-  const words = { running: "running", queued: "queued", paused: "paused", completed: "done", failed: "failed", cancelled: "cancelled" };
-  const ink = (status) => (status === "paused" ? "text-gold" : STATUS[status][1]);
+  const words = { captcha: c.captcha === 1 ? "captcha" : "captchas", running: "running", queued: "queued", paused: "paused", completed: "done", failed: "failed", cancelled: "cancelled" };
+  const icons = { captcha: CAPTCHA, ...STATUS };
+  const ink = (status) => (status === "paused" ? "text-gold" : icons[status][1]);
   $("#queue-counts").innerHTML = Object.entries(words).filter(([status]) => c[status])
     .map(([status, word]) => {
-      const [icon, iconColor] = STATUS[status];
+      const [icon, iconColor] = icons[status];
       return `<span class="${ink(status)}" title="${c[status]} ${word}"><i class="bi ${icon} ${iconColor} d-sm-none me-1" aria-hidden="true"></i>${c[status]}<span class="d-none d-sm-inline"> ${word}</span><span class="visually-hidden d-sm-none"> ${word}</span></span>`;
     }).join(" · ");
   $("#clear-btn").disabled = !jobs.some(clears);
@@ -596,7 +630,8 @@ list.addEventListener("click", async (ev) => {
   const { action, id, tool, proxy } = btn.dataset;
   try {
     if (["cancel", "pause", "resume", "next"].includes(action)) await api(`/jobs/${id}/${action}`, { method: "POST" });
-    if (action === "next") waitsForProfile(state.jobs.get(id));
+    if (action === "solve") await openSolve(id);
+    else if (action === "next") waitsForProfile(state.jobs.get(id));
     else if (action === "copy") await copyLink(state.jobs.get(id)?.url);
     else if (action === "hide") await hide(state.jobs.get(id), ev.detail === 0);
     else if (action === "retry") {
@@ -724,11 +759,12 @@ on("jobs", () => {
   renderAll();
 });
 on("job", ({ job, prev }) => {
-  const moved = !prev || prev.status !== job.status || prev.retry_at !== job.retry_at || prev.created_at !== job.created_at;
+  const moved = !prev || prev.status !== job.status || prev.retry_at !== job.retry_at || prev.created_at !== job.created_at
+    || !prev.solve !== !job.solve;
   if (moved) relined(); // (others' places in line, and its own)
   render(job);
   if (!prev || prev.hidden !== job.hidden) soon(ORDER); // a new job: on top; one hidden: out of the list
-  else if (prev.status !== job.status || lightning(prev) !== lightning(job)) soon(HEADER); // it stays where it is
+  else if (prev.status !== job.status || lightning(prev) !== lightning(job) || needsYou(prev) !== needsYou(job)) soon(HEADER); // it stays where it is
   else soon(TOTALS); // its speed
 });
 on("job_removed", (id) => { // that card alone: the others stay as they are (a menu open in one, say)

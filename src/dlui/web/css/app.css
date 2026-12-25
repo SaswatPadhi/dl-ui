@@ -167,6 +167,7 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
 .tool-curl { --tool: #cde6ff; }
 .tool-megatools { --tool: #e6dcff; }
 .tool-opendir { --tool: #ffe4b3; }
+.tool-filehost { --tool: #bfeeee; }
 
 .proxy { background: var(--proxy); color: #fff; font-weight: 500; border-color: var(--proxy); }
 .proxy-blue { --proxy: #2563eb; }
@@ -395,6 +396,7 @@ div.tool-head > .tool-marker { visibility: hidden; }
 .job .progress { grid-area: 1 / 3; }
 .job .actions { grid-area: 1 / 4; display: flex; gap: .25rem; }
 .job .actions > .way { margin-left: .25rem; } /* its way out, the last: a little apart */
+.job .actions .btn.solve { padding-inline: .9rem; }
 .job .actions [data-action="folder"]:disabled { --bs-btn-disabled-opacity: .38; }
 .job .stats { grid-area: 2 / 2 / 3 / -1; font-variant-numeric: tabular-nums; } /* digits as wide as each other: no wobble */
 /* Yellow text: a darker gold on a light background, where Bootstrap's yellow is hard to read
@@ -950,6 +952,21 @@ dialog.sheet > form { display: flex; flex-direction: column; min-height: 0; }
   dialog.sheet { width: 100%; max-width: 100%; max-height: 85dvh; margin: auto 0 0; border-radius: var(--bs-border-radius-lg) var(--bs-border-radius-lg) 0 0; }
 }
 [data-bs-theme="dark"] dialog.sheet { background: var(--bs-tertiary-bg); }
+/* A captcha's (solve.js): its host and profile; its picture as big as it is there, or as fits, the page
+   not scrolling under a finger on it; the time left under it */
+.solve-via { display: flex; align-items: center; gap: .5rem; margin-bottom: .85rem; }
+.solve-wait { display: flex; align-items: center; justify-content: center; gap: .5rem; min-height: 5rem; color: var(--bs-secondary-color); }
+#solve-sheet { --most: calc(100dvh - 2rem); max-height: var(--most); }
+@media (max-width: 575.98px) { #solve-sheet { --most: 92dvh; } }
+.solve-box { width: min(100%, var(--w) * 1px, (var(--most) - 15.5rem) * var(--w) / var(--h)); aspect-ratio: var(--w) / var(--h); margin: .25rem auto;
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: default; }
+.solve-box img { display: block; width: 100%; height: 100%; pointer-events: none; }
+.solve-toasts { position: fixed; top: 0; right: 0; } /* (off the picture, at the screen's top) */
+.solve-typing { max-width: 20rem; margin: .75rem auto 0; }
+.solve-left { margin-top: 1rem; text-align: center; }
+.solve-left .progress { height: 3px; margin-bottom: .25rem; }
+.solve-left .progress-bar { width: 100%; transform-origin: left; }
+:is(.solve-wait, .solve-box, .solve-typing, .solve-left)[hidden] { display: none; }
 /* A link's (linksheet.js): the link, in the box's type; its tools' chips, the one chosen as it is, the
    others in outline */
 .link-title { font-family: var(--bs-font-monospace); font-size: .8rem; font-weight: 400; min-width: 0; }

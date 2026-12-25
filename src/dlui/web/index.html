@@ -419,6 +419,37 @@
     </form>
   </dialog>
 
+  <!-- Solving file hosts' captchas, one after another (solve.js): the picture of each, with the time left; what's
+       typed goes into the field tapped in it -->
+  <dialog id="solve-sheet" class="sheet" aria-labelledby="solve-title">
+    <form method="dialog" autocomplete="off">
+      <div class="sheet-head">
+        <h2 class="h6 m-0 text-truncate" id="solve-title"></h2>
+        <button type="button" class="btn-close" data-close aria-label="Close"></button>
+      </div>
+      <div class="sheet-body">
+        <div class="solve-via" id="solve-via"></div>
+        <div class="solve-wait" id="solve-wait"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+          <span id="solve-note" role="status"></span></div>
+        <div class="solve-box" id="solve-box" hidden></div>
+        <div class="input-group solve-typing" id="solve-typing" hidden>
+          <input class="form-control" id="solve-text" type="text" maxlength="200" pattern="[ -~]*" autocapitalize="off"
+            autocorrect="off" spellcheck="false" placeholder="Tap its field above, then type" aria-label="Type into it">
+          <button class="btn btn-outline-secondary" type="submit">Type</button>
+        </div>
+        <div class="solve-left" id="solve-left" hidden>
+          <div class="progress"><div class="progress-bar"></div></div>
+          <div class="small text-body-secondary"></div>
+        </div>
+      </div>
+      <div class="sheet-foot">
+        <span class="small text-body-secondary me-auto align-self-center" id="solve-more"></span>
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-close>Cancel</button>
+      </div>
+    </form>
+    <div class="toast-container toasts solve-toasts p-3"></div>
+  </dialog>
+
   <!-- Settings: proxy profiles, API tokens, tools, theme and signing out -->
   <div class="modal fade" id="settings-modal" tabindex="-1" aria-labelledby="settings-title" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-fullscreen-sm-down modal-dialog-scrollable">

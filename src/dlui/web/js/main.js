@@ -92,6 +92,10 @@ const HANDLERS = {
     state.tasks = count;
     emit("tasks");
   },
+  browser(status) { // (dl-ui's own, for file hosts: it's there, or gone)
+    state.tools = state.tools.map((tool) => (tool.status ? { ...tool, status } : tool));
+    emit("tools");
+  },
   tools(tools) { // (their plugins, once a look upstream finds a bug they work around is fixed)
     state.tools = tools;
     emit("tools");

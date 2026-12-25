@@ -1,0 +1,250 @@
+"""Solving file hosts' captchas on the page: their cards, and the sheet their pictures come to,
+where a finger or a mouse, and what's typed, go on to dl-ui's browser (a stand-in's here)."""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import platform
+import tempfile
+import threading
+import zipfile
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from dlui.app import create_app
+from dlui.config import Settings
+from dlui.downloaders import default_registry
+from dlui.filehosts import browser as the_browser
+from dlui.filehosts.hosts import KNOWN, PLUGINS
+from dlui.jail import sandbox
+from tests.support.browser import StandIn, Visit
+from tests.support.servers import FileServer, picture, serve_app
+from tests.web.conftest import DESKTOP, PASSWORD, PHONE, Page, open_page, until
+
+LINKS = r"^https?://[^/]+/{}/(?<id>\w+)(/(?<name>[^/?#]+))?$"
+ASKS = "() => document.querySelector('#solve-box img') !== null"
+OPEN = "() => document.querySelector('#solve-sheet').open"
+
+
+class Solving:
+    """dl-ui with a stand-in's browser, whose ``script`` a test sets, and two hosts of its own."""
+
+    def __init__(self, files: FileServer, browser: Any) -> None:
+        self.files, self.browser = files, browser
+        self.script: Callable[[Visit], None] = lambda visit: visit.ends("late")
+        self.pages: list[Page] = []
+        self.url = ""
+
+    def page(self, viewport: dict, **context: Any) -> Page:
+        self.pages.append(page := open_page(self.browser, self.url, viewport, **context))
+        return page
+
+    def add(self, page: Page, *links: str) -> list[str]:
+        """Downloads of links to the hosts' (``/one/a/a.rar``, say): their ids."""
+        script = """async (url) => {
+          const headers = {'content-type': 'application/json'}, body = JSON.stringify({url});
+          const res = await fetch('api/jobs', {method: 'POST', headers, body});
+          return (await res.json())[0].id; }"""
+        return [page.evaluate(script, self.files.url(link)) for link in links]
+
+
+@contextmanager
+def served(browser: Any) -> Iterator[Solving]:
+    with tempfile.TemporaryDirectory(prefix="dlui-web-") as tmp, FileServer() as files:
+        root = Path(tmp)
+        settings = Settings(
+            config_dir=root / "config",
+            download_dir=root / "downloads",
+            browser_dir=root / "b",
+            min_free_gb=0,
+            password=PASSWORD,
+            proxy_test_url=files.url("/ip"),
+        )
+        settings.browser_dir.mkdir()
+        (recipes := settings.config_dir / PLUGINS).mkdir(parents=True)
+        for name in ("One", "Two"):
+            recipe = {"name": name, "links": LINKS.format(name.lower()), "pages": ".", "steps": []}
+            (recipes / f"{name.lower()}.json").write_text(json.dumps(recipe))
+        solving = Solving(files, browser)
+        with (
+            serve_app(create_app(settings, default_registry())) as port,
+            StandIn(settings.browser_dir, lambda visit: solving.script(visit)),
+        ):
+            solving.url = f"http://127.0.0.1:{port}/"
+            yield solving
+            for page in solving.pages:
+                page.context.close()
+                assert not page.errors
+        KNOWN.look(root / "none")
+
+
+@pytest.fixture
+def solving(browser: Any, monkeypatch: Any) -> Iterator[Solving]:
+    monkeypatch.setattr(sandbox, "EXTRA_REACH", {"127.0.0.1", "::1"})
+    monkeypatch.setattr(the_browser, "_MACHINES", (platform.machine(),))  # (as its stand-in is)
+    with served(browser) as solving:
+        yield solving
+
+
+def at(page: Page, x: float, y: float) -> tuple[float, float]:
+    """A place on the captcha's picture, on the page."""
+    box = page.locator("#solve-box").bounding_box()
+    w, h = page.evaluate(
+        """() => ['--w', '--h'].map((name) =>
+          Number(document.querySelector('#solve-box').style.getPropertyValue(name)))"""
+    )
+    return box["x"] + x * box["width"] / w, box["y"] + y * box["height"] / h
+
+
+def big(visit: Visit) -> None:
+    """A captcha wider and taller than a phone's sheet."""
+    look = base64.b64encode(picture("green", (500, 700))).decode()
+    visit.say("captcha", picture=look, width=500, height=700)
+
+
+def test_captchas_one_after_another(solving: Solving) -> None:
+    """On a phone: Solve opens those ready, and the sheet has them in turn, by touch; then it
+    closes: what's left of each, its host's countdown, say, needs nobody."""
+    hands: dict[str, Any] = {}
+    over = threading.Event()
+
+    def script(visit: Visit) -> None:
+        name = visit.order["link"].split("/")[-1]
+        if name == "a.rar":
+            visit.captcha("white", seconds=90)
+            hands["box"] = visit.tapped()
+            big(visit)
+            hands["big"] = visit.tapped()
+            visit.captcha(None)
+            visit.say("wait", seconds=3000)
+            assert over.wait(30)
+        else:
+            visit.captcha("white", typing=True)
+            hands["field"], hands["typed"] = visit.tapped(), visit.heard("write")["text"]
+            visit.captcha(None)
+        visit.leads_to(solving.files.url(f"/files/{name}?size=1000"))
+
+    solving.script = script
+    page = solving.page(PHONE, has_touch=True, is_mobile=True)
+    links = ("/one/a/a.rar", "/two/b/b.rar", "/one/c/c.rar")
+    first, second, third = solving.add(page, *links)
+    card = f'.job[data-id="{first}"]'
+    page.wait_for_selector(f"{card} .solve")
+    assert page.inner_text(f"{card} .stats") == "Captcha needed"
+    assert page.inner_text(f'.job[data-id="{third}"] .stats').replace("\xa0", " ") == "#2 for One"
+    assert "2 captchas" in page.inner_text("#queue-counts").replace("\n", " ")
+    page.tap(f"{card} .solve")
+    until(page, ASKS)
+    assert page.inner_text("#solve-title") == "a.rar"
+    assert page.inner_text("#solve-via").split() == ["One", "Direct"]
+    assert page.inner_text("#solve-more") == "1 more after this"
+    assert page.inner_text("#solve-left").endswith(" left")
+    page.touchscreen.tap(*at(page, 27, 39))
+    until(
+        page, "() => document.querySelector('#solve-box').style.getPropertyValue('--w') === '500'"
+    )
+    until(page, "() => document.querySelector('#solve-box img').naturalWidth === 500")
+    sheet, box = (page.locator(e).bounding_box() for e in ("#solve-sheet", "#solve-box"))
+    assert box["x"] >= sheet["x"] and box["width"] <= sheet["width"]  # as big as fits, all of it
+    assert box["y"] + box["height"] < sheet["y"] + sheet["height"] <= PHONE["height"]
+    assert abs(box["width"] / box["height"] - 500 / 700) < 0.01
+    page.touchscreen.tap(*at(page, 450, 650))
+    until(page, "() => document.querySelector('#solve-title').textContent === 'b.rar'")
+    until(page, ASKS)
+    page.touchscreen.tap(*at(page, 100, 20))
+    page.fill("#solve-text", "7Kq")
+    page.press("#solve-text", "Enter")
+    until(page, f"() => !({OPEN})()", timeout=15_000)
+    stats = page.inner_text(f"{card} .stats").replace("\xa0", " ")
+    assert stats.startswith("One's countdown: "), stats
+    assert page.locator(f'{card} [data-action="pause"]').count() == 1
+    over.set()
+    # (Their files: tests/test_solving.py's. The runner isn't found here: Playwright is, of a
+    # Python environment laid over dl-ui's.)
+    for job in (first, second):
+        until(page, f"""() => !document.querySelector('.job[data-id="{job}"] .solve')""")
+    assert hands["typed"] == "7Kq"
+    for name, (x, y) in {"box": (27, 39), "big": (450, 650), "field": (100, 20)}.items():
+        assert abs(hands[name][0] - x) < 2 and abs(hands[name][1] - y) < 2, (name, hands)
+
+
+def test_closed_it_leaves_them(solving: Solving) -> None:
+    """With a mouse: it's followed on the picture, held down too; Esc closes the sheet, and what
+    wasn't solved waits for it again, by the name its page gave it."""
+    hands: list[Any] = []
+    came, gone = threading.Event(), threading.Event()
+
+    def script(visit: Visit) -> None:
+        visit.captcha("white")
+        visit.say("title", text="Part 1")
+        hands.append(visit.dragged())
+        came.set()
+        try:
+            while True:
+                visit.heard("point")
+        finally:
+            gone.set()
+
+    solving.script = script
+    page = solving.page(DESKTOP)
+    [job] = solving.add(page, "/one/a")
+    page.click(f'.job[data-id="{job}"] .solve')
+    until(page, ASKS)
+    until(page, "() => document.querySelector('#solve-title').textContent === 'Part 1'")
+    page.mouse.move(*at(page, 20, 40))
+    page.mouse.down()
+    for step in range(1, 13):  # (at a hand's pace: those within 12 ms of each other count as one)
+        page.mouse.move(*at(page, 20 + 230 * step / 12, 40 + 5 * step / 12))
+        page.wait_for_timeout(20)
+    page.mouse.up()
+    assert came.wait(5)
+    page.keyboard.press("Escape")
+    assert gone.wait(5)
+    page.wait_for_selector(f'.job[data-id="{job}"] .solve')
+    until(page, f"""() => document.querySelector('.job[data-id="{job}"].status-queued')""")
+    assert "Part 1" in page.inner_text(f'.job[data-id="{job}"]')
+    way = hands[0]
+    assert abs(way[0][0] - 20) < 2 and abs(way[-1][0] - 250) < 2 and len(way) > 6
+    assert [x for x, _ in way] == sorted(x for x, _ in way)  # in its order
+
+
+def test_a_page_that_isnt_known_and_a_hosts_wait(solving: Solving) -> None:
+    """Said over the sheet, which closes; the page is to be had from the failed card, the wait's end
+    is on the other's, which can be tried sooner."""
+
+    def script(visit: Visit) -> None:
+        if "/one/" in visit.order["link"]:
+            visit.ends("failed", why="nothing to press", page={"title": "New"}, html="<p>New")
+        else:
+            visit.ends("limit", text="Wait", seconds=7000)
+
+    solving.script = script
+    page = solving.page(DESKTOP)
+    failed, waits = solving.add(page, "/one/a/a.rar", "/two/b/b.rar")
+    page.wait_for_selector(f'.job[data-id="{waits}"] .solve')
+    page.click(f'.job[data-id="{failed}"] .solve')
+    until(page, f"() => !({OPEN})()")
+    toasts = page.locator(".toast-body").all_inner_texts()
+    assert any("nothing to press" in said for said in toasts), toasts
+    assert any(said.startswith("Two has you wait till ") for said in toasts), toasts
+    card = page.locator(f'.job[data-id="{waits}"]')
+    assert card.locator(".stats").inner_text().startswith("Two's wait: ".replace(" ", "\xa0"))
+    with page.expect_download() as download:
+        page.click(f'.job[data-id="{failed}"] a[download]')
+    with zipfile.ZipFile(io.BytesIO(Path(download.value.path()).read_bytes())) as pack:
+        assert "page.html" in pack.namelist()
+    card.locator('[data-action="next"]').click()
+    page.wait_for_selector(f'.job[data-id="{waits}"] .solve')
+
+
+def test_settings_have_its_firefox(solving: Solving) -> None:
+    page = solving.page(DESKTOP)
+    page.click('[data-bs-target="#settings-modal"]')
+    row = page.locator(".tool-row", has=page.locator(".tool-filehost"))
+    assert row.locator(".tool-version").inner_text() == "Firefox 162.0.2"

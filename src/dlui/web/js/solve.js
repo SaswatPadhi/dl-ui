@@ -1,0 +1,268 @@
+// Solving file hosts' captchas: a sheet over the queue, from a card's Solve. dl-ui's browser opens the
+// download's page, and those of the others whose turn it is, as many at once as there's room for, so that
+// a host's countdown goes on for all of them meanwhile. Their captchas come here one after another, each
+// as a picture that changes as it does there; the user's finger goes to it as it moves, and what they
+// type. Closed (✕, Cancel, Esc, a tap beside it, back), it leaves those not solved: they wait to be, again.
+
+import { opened } from "./back.js";
+import { closes } from "./sheet.js";
+import { on, profile, proxyBadge, sortedJobs, state, UNTITLED } from "./state.js";
+import { $, api, clock, duration, esc, keepToasts, toast } from "./util.js";
+
+const sheet = $("#solve-sheet");
+const box = $("#solve-box"); // around a captcha's picture
+let ids = []; // those to solve, in order: the one tapped first
+let begun = new Set(); // those of them that dl-ui has told it's at
+const answered = new Map(); // and those whose answer the host is looking at: a timer
+let now = null; // the one shown
+
+/** Whether a download needs the user: its captcha is there to be solved, or will be (not once it's
+ * answered, unless it's back). */
+export const needsYou = ({ solve }) => ["ready", "told", "going"].includes(solve?.state) && !(solve.solved && solve.picture == null);
+/** Whether its captcha is there, now. */
+const asks = (id) => state.jobs.get(id)?.solve?.picture != null;
+
+/** Open the sheet for a download's captcha, those of the others that need the user after it. */
+export async function openSolve(id) {
+  ids = [id, ...sortedJobs().filter((job) => job.id !== id && needsYou(job)).map((job) => job.id)];
+  begun = new Set(ids.filter((i) => state.jobs.get(i)?.solve?.state !== "ready"));
+  now = id;
+  const ready = ids.filter((i) => !begun.has(i));
+  draw();
+  sheet.showModal();
+  opened(sheet);
+  if (!ready.length) return;
+  try {
+    await api("/jobs/solve", { method: "POST", body: { ids: ready } });
+  } catch (e) {
+    toast(e.message);
+    if (sheet.open) sheet.close();
+  }
+}
+
+const VERDICT = 8000; // ms that a captcha that's answered is waited for, to be back (a wrong answer's)
+
+/** One of them is done with: the sheet goes on to the next. */
+function done(id) {
+  clearTimeout(answered.get(id));
+  answered.delete(id);
+  ids = ids.filter((i) => i !== id);
+  if (sheet.open) draw();
+}
+
+/** What became of one of them since: gone from the sheet once it's not the user's any more. An
+ * answer is, once its host goes on by it (to a countdown, say), or in a while. */
+function follow(id, job) {
+  if (!ids.includes(id)) {
+    if (!sheet.open || !begun.has(id) || !asks(id)) return;
+    ids.push(id); // (it's back)
+  }
+  const at = job?.solve?.state;
+  if (at === "line" && job.solve.place == null) return; // (just back in line: what for, in a moment)
+  if (at === "going" && !needsYou(job)) {
+    if (job.solve.phase === "countdown") return done(id);
+    if (!answered.has(id)) answered.set(id, setTimeout(done, VERDICT, id));
+  } else {
+    clearTimeout(answered.get(id));
+    answered.delete(id);
+  }
+  if (at === "told" || at === "going") begun.add(id);
+  else if (at !== "ready" || begun.has(id)) { // (ready still: not begun yet)
+    ids = ids.filter((i) => i !== id);
+    const title = job?.title || UNTITLED;
+    if (at === "ready") toast(`${title}: its captcha wasn't answered in time`);
+    else if (at === "wait") toast(`${job.solve.host} has you wait till ${clock(job.solve.until, true)}`, "secondary");
+    else if (at === "off") toast(job.solve.why);
+    else if (job?.status === "failed") toast(`${title}: ${job.error}`);
+  }
+  if (sheet.open) draw();
+}
+
+const HEAD_START = 700; // ms that the one shown has, for its captcha to come, before another's is shown
+let other = 0; // since when another's has been there, and not its own (performance.now()'s clock)
+
+/** Which is shown: the one that was, for as long as it asks for the user, or no other does; else the
+ * next that does; else the first (their pages opening, or their hosts' countdowns). */
+function pick() {
+  if (now && ids.includes(now)) {
+    const alone = asks(now) || !ids.some(asks);
+    if (alone) other = 0;
+    else other ||= performance.now();
+    const more = alone ? 0 : other + HEAD_START - performance.now();
+    if (more > 0) setTimeout(() => { if (sheet.open) draw(); }, more + 1);
+    if (alone || more > 0) return now;
+  }
+  other = 0;
+  return ids.find(asks) ?? ids[0] ?? null;
+}
+
+// --- what's shown -------------------------------------------------------------------------------------
+
+let shown = null; // the one drawn last
+let ends = null; // when its countdown ends, or it's too late (performance.now()'s clock)
+let ticking = 0;
+
+function draw() {
+  const id = pick();
+  const job = state.jobs.get(id);
+  if (!job) return sheet.close(); // (all solved)
+  if (id !== shown) {
+    now = shown = id;
+    $("#solve-via").innerHTML = `<span class="badge rounded-pill site">${esc(job.site)}</span>${proxyBadge(profile(job.proxy))}`;
+    $("#solve-text").value = "";
+    drop(); // (what's still to be done to the last one)
+  }
+  $("#solve-title").textContent = $("#solve-title").title = job.title || UNTITLED; // (its page may say it)
+  const { host, phase, picture, width, height, typing, left, of } = job.solve || {};
+  const there = picture != null;
+  $("#solve-note").textContent = there ? "" : { countdown: `${host} has you wait`, sent: `Waiting for ${host}…` }[phase]
+    ?? `Opening ${host || job.site}…`;
+  $("#solve-wait").hidden = there;
+  $("#solve-wait .spinner-border").hidden = phase === "countdown";
+  $("#solve-typing").hidden = !(there && typing);
+  box.hidden = !there;
+  if (there) {
+    box.style.setProperty("--w", width);
+    box.style.setProperty("--h", height);
+    look(`api/jobs/${id}/captcha?n=${picture}`);
+  } else box.replaceChildren();
+  timed(left, of);
+  const more = ids.length - 1;
+  $("#solve-more").textContent = more ? `${more} more after this` : "";
+  return undefined;
+}
+
+/** The time left, as a bar and in words; none, where it has no limit. */
+function timed(left, of) {
+  const bar = $("#solve-left");
+  bar.hidden = left == null || !of;
+  ends = bar.hidden ? null : performance.now() + left * 1000;
+  clearInterval(ticking);
+  if (bar.hidden) return;
+  const line = bar.querySelector(".progress-bar");
+  line.style.transition = "none";
+  line.style.transform = `scaleX(${Math.min(left / of, 1)})`;
+  void getComputedStyle(line).transform; // (from there on)
+  line.style.transition = `transform ${left}s linear`;
+  line.style.transform = "scaleX(0)";
+  const say = () => { bar.lastElementChild.textContent = `${duration(Math.max(0, (ends - performance.now()) / 1000))} left`; };
+  say();
+  ticking = setInterval(say, 250);
+}
+
+let wanted = ""; // the picture to show, by its address
+let looking = false;
+
+/** A captcha's picture as it is now: the last one stays till the next is there (those between, as it
+ * changes faster than they come, are passed over). */
+async function look(at) {
+  wanted = at;
+  if (looking) return;
+  looking = true;
+  for (let src = ""; src !== wanted && !box.hidden;) {
+    src = wanted;
+    const img = new Image();
+    img.alt = "The captcha: tap or drag in it as on its page";
+    img.draggable = false;
+    img.src = src;
+    try {
+      await img.decode();
+      if (!box.hidden && wanted.split("?")[0] === src.split("?")[0]) box.replaceChildren(img); // (its own still)
+    } catch { /* solved meanwhile, or another there already */ }
+  }
+  looking = false;
+}
+
+// --- the user's hand ----------------------------------------------------------------------------------
+
+let way = []; // where the finger (or the mouse) went, still to be sent: [x, y, down, ms since the last]
+let last = 0; // when it was there last
+let sending = null; // while it is: a promise, till all of it has been
+let down = false;
+let typed = ""; // into the field, last
+
+/** Nothing more of it to be sent (another captcha's there). */
+function drop() {
+  way = [];
+  down = false;
+  typed = "";
+}
+
+/** A point of its way, on the picture as it is there; sent on, one batch after another, for them to
+ * arrive in their order. */
+function point(ev, pressed) {
+  if (ev.timeStamp - last < 12 && pressed === down) return; // (as many as a screen shows)
+  const at = box.getBoundingClientRect();
+  const [w, h] = ["--w", "--h"].map((name) => Number(box.style.getPropertyValue(name)));
+  const across = Math.min(Math.max((ev.clientX - at.left) / at.width, 0), 1) * w;
+  const along = Math.min(Math.max((ev.clientY - at.top) / at.height, 0), 1) * h;
+  // (it has been waited for already, if there's none on its way)
+  const since = way.length || sending ? Math.min(ev.timeStamp - last, 60_000) : 0;
+  way.push([Math.round(across * 10) / 10, Math.round(along * 10) / 10, pressed, Math.max(0, Math.round(since))]);
+  last = ev.timeStamp;
+  down = pressed;
+  send();
+}
+
+async function sendAll() {
+  while (way.length && now) await hand({ points: way.splice(0, 200) });
+}
+/** Its way, sent on: over once all of it is there. */
+function send() {
+  sending ??= sendAll().finally(() => { sending = null; });
+  return sending;
+}
+
+/** What the user does goes to the captcha shown. */
+async function hand(body) {
+  try {
+    await api(`/jobs/${now}/captcha`, { method: "POST", body });
+  } catch (e) {
+    if (e.status !== 404) toast(e.message); // (404: it's gone meanwhile)
+  }
+}
+
+box.addEventListener("pointerdown", (ev) => {
+  if (!ev.isPrimary || ev.button) return;
+  ev.preventDefault(); // (no selection, nor the picture dragged)
+  if (document.activeElement === $("#solve-text")) $("#solve-text").blur(); // (a phone's keyboard)
+  box.setPointerCapture(ev.pointerId);
+  point(ev, true);
+});
+box.addEventListener("pointermove", (ev) => { if (ev.isPrimary && (down || ev.pointerType === "mouse")) point(ev, down); });
+for (const type of ["pointerup", "pointercancel"]) {
+  box.addEventListener(type, (ev) => { if (ev.isPrimary && down) point(ev, false); });
+}
+box.addEventListener("contextmenu", (ev) => ev.preventDefault()); // (a long press)
+
+/** What's typed goes into the field tapped in the picture (once that tap has got there), all at once:
+ * typed again, in place of what was before. */
+$("#solve-sheet form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const [id, text, before] = [now, $("#solve-text").value, typed];
+  if ($("#solve-typing").hidden || text === before) return;
+  typed = text;
+  await send();
+  if (now === id) hand({ text: "\b".repeat(before.length) + text });
+});
+
+closes(sheet);
+sheet.addEventListener("close", () => {
+  if (sheet.open) return; // (opened again meanwhile)
+  keepToasts(sheet);
+  clearInterval(ticking);
+  // (one that's been answered goes on by itself)
+  const left = ids.filter((id) => state.jobs.has(id) && needsYou(state.jobs.get(id)));
+  for (const timer of answered.values()) clearTimeout(timer);
+  answered.clear();
+  begun.clear();
+  ids = [];
+  now = shown = null;
+  drop();
+  box.replaceChildren();
+  if (left.length) api("/jobs/solve/stop", { method: "POST", body: { ids: left } }).catch((e) => toast(e.message));
+});
+
+on("job", ({ job }) => follow(job.id, job));
+on("job_removed", (id) => follow(id, null));
+on("jobs", () => { for (const id of ids) follow(id, state.jobs.get(id)); }); // (back after a while cut off)

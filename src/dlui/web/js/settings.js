@@ -143,16 +143,26 @@ function renderPickers(color, icon) {
     <label class="btn btn-outline-secondary" for="icon-${i}" title="${i}"><i class="bi bi-${i}"></i></label>`).join("");
 }
 
-/** A plugin, by name, with the bugs upstream it works around (their issues, linked), if it says;
- * struck through, warned of, once the tool installed has them fixed: it isn't loaded then. */
+/** A plugin that isn't loaded: struck through, warned of, saying why. */
+const unloaded = (name, why) => `<span title="${esc(why)}"><i class="bi bi-exclamation-triangle-fill text-warning" role="img"
+  aria-label="${esc(why)}"></i> <s>${esc(name)}</s></span>`;
+
+/** A plugin, by name, with the bugs upstream it works around (their issues, linked), if it says; not
+ * loaded once the tool installed has them fixed (nor a file host's recipe that isn't one). */
 function plugin(t, name) {
+  if (t.status?.wrong?.[name]) return `${unloaded(name, t.status.wrong[name])} (${esc(t.status.wrong[name])})`;
   const note = t.plugin_notes?.[name];
   const issues = (note?.issues || []).map((issue) => ` <a href="${esc(issue.url)}" target="_blank" rel="noopener"
     class="link-secondary">#${esc(issue.number)}</a>`).join("");
   if (!note?.fixed_in) return `${esc(name)}${issues}`;
-  const why = `Fixed in ${t.name} ${note.fixed_in}: not loaded`;
-  return `<span title="${esc(why)}"><i class="bi bi-exclamation-triangle-fill text-warning" role="img"
-    aria-label="${esc(why)}"></i> <s>${esc(name)}</s></span>${issues}`;
+  return `${unloaded(name, `Fixed in ${t.name} ${note.fixed_in}: not loaded`)}${issues}`;
+}
+
+/** dl-ui's own browser, which file hosts' downloads begin in: its Firefox, or why it can't be used. */
+function browserIs({ set_up: setUp, problem, firefox, stale }) {
+  if (problem) return setUp ? `<span class="text-danger">${esc(problem)}</span>` : esc(problem);
+  const old = "Its Firefox is old: update dl-ui's browser";
+  return `Firefox ${esc(firefox)}${stale ? ` <i class="bi bi-exclamation-triangle-fill text-warning" role="img" title="${old}" aria-label="${old}"></i>` : ""}`;
 }
 
 let defaultsOpen = null; // the tool whose options' defaults are open: one at a time
@@ -160,7 +170,7 @@ let defaultsOpen = null; // the tool whose options' defaults are open: one at a 
 /** A tool: its chip and version, what it does and its plugins; under them, folded as Auto is, its
  * options' defaults (new downloads', as this device remembers them), its line the fold's. */
 function toolRow(t) {
-  const version = t.version ? esc(t.version) : t.checked ? '<span class="text-danger">not installed</span>' : "checking…";
+  const version = t.status ? browserIs(t.status) : t.version ? esc(t.version) : t.checked ? '<span class="text-danger">not installed</span>' : "checking…";
   const plugins = t.plugins?.length
     ? `<div class="text-body-secondary">Detected plugins: ${t.plugins.map((name) => plugin(t, name)).join(", ")}</div>` : "";
   const defaults = t.options.some((o) => !o.per_link) ? toolDefaults(t, "def") : null;
