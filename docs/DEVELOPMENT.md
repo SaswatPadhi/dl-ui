@@ -45,6 +45,8 @@ uv run --with playwright pytest tests/web
 - Wait for what a test looks for (`until`), not for a set time.
 - One that fails now and then is best run as it failed: many times, beside others (`-n 4`).
 
+**dl-ui's browser** has tests of its own, for file hosts (`tests/browser`), which need Docker and its image: [browser/](../browser/README.md#working-on-it).
+
 **The README's screenshots** are retaken against the tests' servers, in Google Chrome:
 
 ```sh
@@ -90,6 +92,8 @@ A plugin that works around a bug can name its issue, on GitHub or Codeberg, in a
 ```
 
 It's no longer loaded once the installed tool has the fix, and Settings strikes it through. dl-ui asks about these issues as it starts, then once a day.
+
+A **file host's** plugin is no code but a recipe, in JSON, for dl-ui's browser: `file-host/plugins/<host>.json` ([how to write one](../browser/README.md#recipes)).
 
 ## Releasing
 

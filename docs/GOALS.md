@@ -6,14 +6,14 @@ What dl-ui is for, the rules it keeps, and the decisions behind it, a line each.
 
 Downloading from the web to a home server, from a phone as easily as from a desktop, without leaking who's asking.
 
-- Paste links: dl-ui picks the tool (yt-dlp, gallery-dl, megatools, curl, open-dir) and a proxy profile, and a live queue follows.
+- Paste links: dl-ui picks the tool (yt-dlp, gallery-dl, megatools, curl, open-dir; its own browser, for file hosts) and a proxy profile, and a live queue follows.
 - Choose a playlist's, gallery's or folder's files, before or while they download; pause anything; get a channel's new files as they come.
 - Look through the downloads, play them, delete and restore them, in the same window as a download's files.
 - Nothing leaks: every connection a download makes goes through its profile, as the kernel keeps it.
 
 ## Rules
 
-- **Simple to run.** One container, two volumes, sensible defaults.
+- **Simple to run.** One container, two volumes, sensible defaults. (A browser, for file hosts, is a container more, for who wants it.)
 - **Few taps.** Essentials visible with their defaults, exceptions a tap away, no pagination.
 - **Precise and concise.** Each control says what it does, in as few words as it takes.
 - **Secure by default.** Sign-in required, unprivileged, every tool jailed.
@@ -90,12 +90,15 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **Clear done** removes completed and cancelled jobs; failed ones stay.
 
 **The tools**
-- **Auto.** Direct file links go to curl, MEGA's to megatools; sites both yt-dlp and gallery-dl know, to the one Settings prefers (gallery-dl), the other on the sites it lists; then whichever knows the site; a folder's link to open-dir on a hunch, yt-dlp if it isn't a listing; any other link to curl on a hunch, yt-dlp if its server says it's a web page (open-dir, a folder's), so that a download link without a file's name is saved as a file, not handed to yt-dlp's generic extractor.
+- **Auto.** Direct file links go to curl, MEGA's to megatools, those of file hosts with a plugin to the browser; sites both yt-dlp and gallery-dl know, to the one Settings prefers (gallery-dl), the other on the sites it lists; then whichever knows the site; a folder's link to open-dir on a hunch, yt-dlp if it isn't a listing; any other link to curl on a hunch, yt-dlp if its server says it's a web page (open-dir, a folder's), so that a download link without a file's name is saved as a file, not handed to yt-dlp's generic extractor.
 - **Best is the biggest.** yt-dlp merges the best video and audio up to the size chosen, whatever their codecs.
 - **gallery-dl's files are their paths**, without the extension, in listings, filters and records alike.
 - **curl: one file a job**, its name claimed as it starts (`name (1)` if taken), resumed where the server allows; a link's file saved before completes at once.
 - **MEGA with megatools**, built from its signed source with dl-ui's patches (the job's browser, MEGA's quota); keys, pictures and clips through MEGA's API, in Python.
 - **Open directories** with curl and a crawler of dl-ui's own, not wget2: 20 folders deep, 100,000 files, 5,000 folders.
+- **File hosts in a real browser**: Mozilla's Firefox as it ships, in a container of its own without a network, new for each download and gone after. The user solves the captchas; no solving service, no premium, nothing faked. Never two downloads of a host at once through a profile, and nothing asked of a host till the user's there.
+- **curl downloads what the browser found**: Firefox stops at the file's request, and curl_cffi makes it, as the same browser would, through the same profile, once.
+- **A host is a plugin**, a JSON recipe in `/config`, none of them in the repo, nor any host's name: one that changes needs neither a new dl-ui nor a new image.
 - **Plugins from `/config`**, run in their tools' jails, never in dl-ui; one whose upstream bug is fixed isn't loaded.
 
 **Proxies and security**

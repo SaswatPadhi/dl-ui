@@ -8,8 +8,6 @@ A container of its own for links that need a browser: file hosts whose free down
 - **As any other.** Each is on a real Linux desktop, drawn by how common it is. What a page can't see is switched off; what it can see is as Mozilla ships it, which the tests compare.
 - **For Intel and AMD alone.** On ARM, a page can tell the processor by its arithmetic, and hardly anyone browses with Firefox there.
 
-dl-ui doesn't use it yet: this is its half of the two.
-
 ## Running it
 
 ```yaml
@@ -38,7 +36,7 @@ volumes:
   browser:
 ```
 
-It needs what dl-ui needs of the kernel (Linux 6.0 or later, with Landlock); from Linux 6.12 on, a page that took a browser over can't end another's either. At rest, it's one small Python process. Where Docker goes by SELinux (Fedora's can be told to), two containers only talk through a socket if both services have the same label: `security_opt: ["label=level:s0:c100,c200"]`. That hasn't been tried.
+Then `docker compose up -d`, and Settings has its Firefox beside the *file host* tool. It needs what dl-ui needs of the kernel (Linux 6.0 or later, with Landlock); from Linux 6.12 on, a page that took a browser over can't end another's either. At rest, it's one small Python process. Where Docker goes by SELinux (Fedora's can be told to), two containers only talk through a socket if both services have the same label: `security_opt: ["label=level:s0:c100,c200"]`. That hasn't been tried.
 
 ## What the two say
 
@@ -78,10 +76,13 @@ What a page made the browser say is the page's word, more or less. The container
 
 ## Recipes
 
-How to go about a host. They come with each run, so that a host's change needs no new image. Patterns are JavaScript's, whatever the case of the letters; elements are named by CSS selectors.
+How to go about a host: dl-ui's plugins for them, `/config/file-host/plugins/<host>.json`. They come with each run, so that a host's change needs no new image. Patterns are JavaScript's, whatever the case of the letters; elements are named by CSS selectors.
 
 ```json
 {
+  "name": "Example",
+  "links": "^https?://example\\.com/file/(?<id>\\w+)(/(?<name>[^/?#]+))?",
+  "between": 7200,
   "pages": "^https?://([^/]+\\.)?example\\.com/",
   "file": ["^https?://[^/]+\\.example\\.com/dl/"],
   "title": "h1.name",
@@ -96,6 +97,7 @@ How to go about a host. They come with each run, so that a host's change needs n
 }
 ```
 
+- **`name`**, **`links`** and **`between`** are for dl-ui alone: what the host is called; which links are its, with what one is of in the group `id` (however the link is written) and, where it says, the file's `name`; and how many seconds it wants from one free download to the next, if it does. So are **`like`**, another plugin that this one has all else of (a sister site: `"like": "example"`), and **`notes`**, yours.
 - **`pages`**: the host's own pages, which the steps are for. One that opens in a new tab is the run's from then on; any other site's there is an ad, and closed.
 - **`file`**: the addresses of files. They're never asked for here: their requests are handed over.
 - **`title`**: what has the file's name on the page, for its card to have one before the file comes.
@@ -112,8 +114,10 @@ How to go about a host. They come with each run, so that a host's change needs n
 ```sh
 docker build -f browser/Dockerfile -t dl-ui-browser .
 uv run pytest tests/browser                                         # the driver's parts
-DLUI_BROWSER_IMAGE=dl-ui-browser uv run pytest tests/browser        # and the image (Docker, 5 minutes)
+DLUI_BROWSER_IMAGE=dl-ui-browser uv run pytest tests/browser        # and the image (Docker, 7 minutes)
 ```
+
+One of them, over HTTP/2, needs `uv pip install h2` first.
 
 With `DLUI_BROWSER_OPTIONS="-v $PWD/browser/dlui_browser:/opt/dl-ui/dlui_browser:ro"`, the tests run what's in this folder rather than what's in the image.
 

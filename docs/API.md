@@ -6,6 +6,7 @@ Everything the web UI does goes through a JSON API under `/api`, which scripts a
 - [Adding downloads](#adding-downloads)
 - [Jobs](#jobs)
 - [Choosing files](#choosing-files)
+- [File hosts' captchas](#file-hosts-captchas)
 - [The download folder](#the-download-folder)
 - [Queue and settings](#queue-and-settings)
 - [Proxy profiles](#proxy-profiles)
@@ -53,7 +54,7 @@ curl -H "Authorization: Bearer $DLUI_TOKEN" -H 'Content-Type: application/json' 
 | Field | Default | What it is |
 |---|---|---|
 | `url` or `urls` | | a link, or a list of up to 500; links on one line with spaces between them are each one, and a link with spaces in it has them as `%20` |
-| `tool` | `auto` | `ytdlp`, `gallerydl`, `megatools`, `curl` or `opendir`; `auto` picks one for each link (for a link to a folder that no site's tool claims, `opendir`: if its page isn't a listing, the tool it would pick next takes the job over, with its options as given, and the job's `tool` says so; for another link no site claims, `curl`, whose server is asked as the job is added: if it's a web page, `ytdlp` takes it over, or `opendir` for a page at a folder's link) |
+| `tool` | `auto` | `ytdlp`, `gallerydl`, `megatools`, `filehost`, `curl` or `opendir`; `auto` picks one for each link (for a link to a folder that no site's tool claims, `opendir`: if its page isn't a listing, the tool it would pick next takes the job over, with its options as given, and the job's `tool` says so; for another link no site claims, `curl`, whose server is asked as the job is added: if it's a web page, `ytdlp` takes it over, or `opendir` for a page at a folder's link) |
 | `options` | | each tool's, by its id: `{"ytdlp": {"quality": "720"}}`; with a `tool` given, its own alone: `{"quality": "720"}` |
 | `proxy` | the default profile | a profile's id, `direct`, `round-robin` (every profile in turn, Direct first) or `round-robin-proxied` (all but Direct) |
 | `cookies` | none | the name of a cookies file in `/config/cookies` |
@@ -69,6 +70,7 @@ Each tool's options, as `GET /api/tools` lists them:
 | `ytdlp` | `quality` (`best`, `2160`, `1440`, `1080`, `720`, `480` or `audio`), `container` (`mp4`, `mkv`, `webm`), `audio_format` (`m4a`, `mp3`, `opus`, `flac`), `subtitles`, `sub_langs` (`en.*,de`), `auto_subs` (the site's automatic ones too, for languages with no others; `true`), `embed_metadata` (`true`), `embed_thumbnail` (`true`; not into `webm`), `cut_sponsor`, `cut_selfpromo`, `cut_interaction` (SponsorBlock's segments of each, cut out: paid promotions, unpaid self-promotion, reminders to like or subscribe), `rate_limit` |
 | `gallerydl` | `password` (a protected folder's or album's: Gofile, Koofr, Filester, Chevereto sites; as gallery-dl's `--password` gives it, in a file of its own, never on its command line or in the log), `rate_limit` |
 | `curl` | `filename`, `referer`, `ftp_tls`, `rate_limit` |
+| `filehost` | `filename`, `rate_limit` (as each run starts: one under way keeps its own) |
 | `opendir` | `depth`, `files`, `folders` (how far its listing goes), `ftp_tls`, `rate_limit` |
 
 `rate_limit` is a download's own speed limit, such as `"5M"` or `"500k"`, up to `"1024G"`. `ftp_tls` is an FTP link's TLS: `offered` (TLS if the server offers it, any certificate), `required` (its certificate checked) or `any` (required, any certificate); an `ftps://` link has it from the start, its certificate checked unless `any`. curl saves to `<host>/<file>`; a name taken already is `<file> (1)`, and so on, never another job's file. A file on disk already is skipped, whichever the tool; a playlist's link gets its videos (to choose from), a video's link inside a playlist the video alone; gallery-dl goes into a folder's subfolders, always (`recursive`). Options from before 3.4 are still taken, as those that took their place: yt-dlp's `embed` as both `embed_…`, `sponsorblock` as `cut_sponsor`; yt-dlp's `playlist` and `archive`, gallery-dl's `range`, `images_only` and `archive`, and curl's `user_agent` (the browser chosen, `agent`, is curl's too) are left out.
@@ -107,6 +109,7 @@ A job:
 | `listing` | its files, once listed: `state` (`listing`, `ready` or `error`), how many there are, are chosen and are done (and of those chosen, have `failed`), and their sizes (`size_all`, of all of them still there, chosen or not: `unsized_all` have none); while they're being listed, how many are `found` so far (those are listed already); `cut`, where its listing's limits stopped it, with how far it went (an open directory's: `{"files": 100000}`, `depth`, `folders`), more files being there |
 | `position`, `resumable` | its place in the queue (smallest on top); `false` if pausing starts its download over |
 | `refresh_hours` | how many hours apart it looks for new files, its files listed again; `0`: never |
+| `solve` | a file host's captcha, whose turn it is and how it goes ([below](#file-hosts-captchas)); `null` for any other's |
 | `hidden` | hidden from the queue (the page shows it again as asked); on every device |
 | `created_at`, `started_at`, `finished_at` | when it came in line (added, or retried; to the microsecond: waiting jobs start in that order), last started and finished |
 | `added_at` | when it was added (a retry doesn't change it); links added at once have the same |
@@ -132,6 +135,27 @@ A job:
 | `POST /api/dupes/ignore`, `/api/dupes/unignore` | the same body: those copies aren't the file's (nor once downloaded), or may be again |
 | `GET /api/dupes/sets` | every file that has copies, in `sets` (the Duplicates window's): each the `file` to keep, the best of them (the most pixels, where they're known; then the biggest, one that's downloaded unless another's a tenth bigger), as `GET /api/dupes` has it (but `saved`), and its `copies`, each a copy of that one itself, the best first: where it is (`path`, or `job` and `idx`), `name`, `size` (null: not known), `overall` (null: alike by their names alone, so far) and `twin`, the first file of the set that's the same bytes, if one before it is (`0`: the one to keep, `1`: the first copy). A copy of two files kept is in both sets. `comparing`: some files are still to be compared. Tagged: `304` while the same |
 | `POST /api/dupes/sets/trash` | `{"sets": [{"file": …, "copies": […]}]}`: each a file that stays, and copies of it that go, as `POST /api/dupes/trash` has them go (and answers). A file that stays never goes, whatever another set says; and a copy goes only while the file that stays is there: downloaded, if the copy is; else chosen, at least (it's `failed`, otherwise) |
+
+## File hosts' captchas
+
+A file host's download (`tool`: `filehost`) begins in dl-ui's browser, where its captcha is solved by you. Its `solve` says how that is (`null`: nothing to solve, its file comes, say):
+
+| `state` | |
+|---|---|
+| `ready` | its captcha can be solved now: it's its turn at its `host`, through its profile |
+| `line` | another's turn first: its `place` in that line |
+| `wait` | its host's wait, `until` when; `POST /api/jobs/{id}/next` asks the host sooner |
+| `told` | told to be solved, in line for a browser |
+| `going` | its browser's open: `phase` is `opening`, `countdown`, `captcha` or `sent`, with the seconds `left` `of` so many, where there's a limit, and whether its captcha is `solved` (it goes on by itself). While there's a captcha, `picture` counts its changes; it's so `width` and `height`, and with `typing`, has a field to type in |
+| `off` | `why` there's no browser to solve it in |
+
+| Endpoint | What it does |
+|---|---|
+| `POST /api/jobs/solve` | `{"ids": [...]}`: open a browser for each of these that's `ready`, as many at once as there's room for, the others after them. Answers `{"solving": [ids]}` (`409`: none is, `503`: there's no browser) |
+| `POST /api/jobs/solve/stop` | `{"ids": [...]}`: close theirs, before anything's sent; they're to be solved again. Those solved go on |
+| `GET /api/jobs/{id}/captcha` | its captcha as it looks now (PNG); `404` while there's none |
+| `POST /api/jobs/{id}/captcha` | your hand on it: `{"points": [[x, y, down, ms], ...]}`, the way of a finger or a mouse on that picture, whether it's down, and the milliseconds since the point before (400 at most); or `{"text": "7Kq"}`, typed into the field tapped (`\b`: Backspace) |
+| `GET /api/jobs/{id}/page` | the page its browser gave up on (`stats.page`), as a ZIP: its source, its picture, and what was done till then |
 
 ## The download folder
 
@@ -172,7 +196,7 @@ What's deleted stays in the trash for 30 days, then it's purged (every hour, dl-
 | `PUT /api/settings` | any of `default_proxy`, `speed_limit` (each download's: `"5M"`, up to `"1024G"`; `""` for none), `max_active` (downloads at once, 1 to 32), `profile_max_active` (`{"direct": 1}`; `null` for as many as overall), `profile_lookups` (lookups at once through a profile, of sizes and of pictures and clips ahead of time, 1 to 32: `{"direct": 8}`; `null` for 4) and `profile_lookup_videos` (the videos a yt-dlp lookup through it extracts in a run, 1 to 100; `null` for 10), and `auto`: where yt-dlp and gallery-dl both know a link's site, the one `auto` picks, `{"prefer": "gallerydl", "except": ["tiktok.com", …]}`, but the other on the sites of `except` (domains, each with its subdomains; at most 1000), either one alone, `null` for its default; and `previews`, how the file picker's pictures and clips are fetched, any of: `prefetch` (the first files of each order whose pictures and first clips are fetched before the picker opens, 0 to 500; 0: none), `pictures_at_once` (each download's, 1 to 16), `prefetch_clips`, `prefetch_quota` (MEGA's too: its transfer quota counts them; with `clips_quota` alone), `clips_at_once` (each download's, 1 to 8), `clips_quota` (clips of MEGA's videos not downloaded, and frames of those without a picture: `true` by default; `false`, none), `clip_seconds` (1 to 10), `clip_count` (1 to 8, spread evenly) or `clip_places` (where each clip starts, 1 to 8 fractions of a video from 0 to under 1, in order) and `sleep` (seconds before each request to a site for a picture or a clip, at random, at most; 0 to 10); and `duplicates`, when files are copies, any of: `fingerprints` and `checksums` (made at once, 1 to 8: fingerprints, of each kind), `overall` (the threshold, 0.5 to 1), `weight` (of what they look like, overall, 0 to 1: their names count the rest), `named` (the threshold of names alone, while what one looks like isn't known, 0.5 to 1), `shapes` and `lengths` (overall, times how close their shapes are, and videos' lengths), `visual` (what they look like, shown as alike over it, 0.5 to 1), `crop` (a thumbnail this far off its file's shape at most is compared by what it looks like, 0 to 0.2), `picture_apart` (bits, 0 to 10: pictures looked for by what they look like so far apart at most, further by their names; which copies are found doesn't change) and `frame_apart` (bits, 0 to 6: videos' frames of the same moment so far apart at most), files compared anew as it changes; `reset`, all as by default first; `restarting` in the answer: running downloads starting over where they stopped, to take a new speed limit; `previews` and `duplicates` in it (and in the queue's state, `queue` events), as Settings has them |
 | `GET /api/state` | everything at once: jobs, the queue, profiles, tools, cookies files, browsers, `auto` as it is and as it is to begin with (`auto_defaults`), and how much is in the trash (`trash`: `{"count", "size"}`) |
 | `GET /api/cookies` | the cookies files in `/config/cookies`, as they are now |
-| `GET /api/tools` | the tools, their versions and their options; `can_list`: its jobs' files can be listed, `one_file`: a job's is the one file it saved, once saved (curl), `folders`: its files are named by their paths from the folder they all share (`photos/1.jpg`: megatools, gallery-dl, opendir), `plugins`: the names of the user's plugins, as they're in `/config` now, and `plugin_notes`: of those that name bugs of the tool they work around (`# dl-ui: until <issue>`), by name, those issues (`issues`: `url`, `number`) and the version installed if it has them all fixed (`fixed_in`: the plugin isn't loaded then; else null). Plugins' issues not looked at yet are, as it's asked; a `tools` event sends the tools again if that changes them |
+| `GET /api/tools` | the tools, their versions and their options; `can_list`: its jobs' files can be listed, `one_file`: a job's is the one file it saved, once saved (curl), `folders`: its files are named by their paths from the folder they all share (`photos/1.jpg`: megatools, gallery-dl, opendir), `plugins`: the names of the user's plugins, as they're in `/config` now, and `plugin_notes`: of those that name bugs of the tool they work around (`# dl-ui: until <issue>`), by name, those issues (`issues`: `url`, `number`) and the version installed if it has them all fixed (`fixed_in`: the plugin isn't loaded then; else null). Plugins' issues not looked at yet are, as it's asked; a `tools` event sends the tools again if that changes them. `status`, of `filehost`: dl-ui's browser, whether it's `set_up`, its `problem` (null: none), its `firefox` and whether that's `stale`; and which of its plugins are `wrong`, and why |
 | `POST /api/resolve` | `{"urls": [...]}`: the tool `auto` would pick for each; where it picks it on a hunch, `fallback`: the tool that takes the link over if it's a web page |
 
 ## Proxy profiles
@@ -208,7 +232,7 @@ A task's `began` is `null` while it waits its turn, and `waiting` counts those y
 
 ## Live updates
 
-`GET /api/events` is a stream of Server-Sent Events: `state` first (as `GET /api/state` answers), then `job` (a job, changed), `job_removed` (`{"id"}`), `order` (`{"positions"}`, after sorting), `queue` (paused or not and why, downloads running, free space, the queue's `sort`, `anonymous_volumes`: dl-ui's folders that Docker made as nothing was mounted there, and `mega_quota`: by profile, until when MEGA's transfer quota is used up on it) `proxies` (as `GET /api/proxies` answers), `auto` (`{"prefer", "except"}`, changed), `trash` (`{"count", "size"}`, as things go in or out, or are counted) and `tools` (as `GET /api/tools` answers, once a look at plugins' issues changes what it says). It ends as dl-ui stops; browsers connect again by themselves.
+`GET /api/events` is a stream of Server-Sent Events: `state` first (as `GET /api/state` answers), then `job` (a job, changed), `job_removed` (`{"id"}`), `order` (`{"positions"}`, after sorting), `queue` (paused or not and why, downloads running, free space, the queue's `sort`, `anonymous_volumes`: dl-ui's folders that Docker made as nothing was mounted there, and `mega_quota`: by profile, until when MEGA's transfer quota is used up on it) `proxies` (as `GET /api/proxies` answers), `auto` (`{"prefer", "except"}`, changed), `trash` (`{"count", "size"}`, as things go in or out, or are counted), `browser` (the file hosts' tool's `status`, as dl-ui's browser comes or goes) and `tools` (as `GET /api/tools` answers, once a look at plugins' issues changes what it says). It ends as dl-ui stops; browsers connect again by themselves.
 
 ## Errors
 

@@ -17,6 +17,7 @@ How dl-ui is built, and the rules its code keeps. Why it's so is in [GOALS.md](G
 ```
 
 - **One process.** The web server and the queue share one event loop; uvicorn runs one worker, as the queue lives in it.
+- **Another container, if wanted:** dl-ui's browser, for file hosts, without a network ([browser/](../browser/README.md)); the two talk over local sockets in a volume they share.
 - **One subprocess per run** (a download, a listing, a lookup, a picture's fetch, a clip), in its own process group and its own jail. A tool that hangs or crashes can't take dl-ui down; cancelling stops its whole group; the tools' command lines are the contract, so they update on their own.
 - **Live updates** go out as Server-Sent Events, at most twice a second per job; the page changes in place, only where something changed. The running tasks' count (the navbar's) goes out as it changes: what it's made of is looked at every second while a page is open, and counted again only once that changed.
 
@@ -26,6 +27,7 @@ Modules, in `src/dlui/`: `app.py` (the app, request guard), `config.py`, `store.
 - `disk/`: the download folder looked through and watched, the trash, whether there's room and what's mounted.
 - `media/`: pictures and clips.
 - `downloaders/`: a module for each tool, and what they share.
+- `filehosts/`: file hosts' recipes (the user's plugins), the line to dl-ui's browser, and each browser's way out.
 - `jail/`: how every other program is run.
 
 ## Jobs
@@ -51,14 +53,22 @@ A job is a link, a tool, its options, a proxy profile (and cookies, and a browse
 - **Progress** (`queue/progress.py`) of a listed job is of all its chosen files, over all its runs: the downloaded files' sizes, and how far the current one is.
 - **Kept paths:** a job keeps where its files went (`job.files`: up to 500; its count stays exact), and each listed file where it is (`items.path`).
 
-Modules, in `queue/`: `manager.py` (what's asked of jobs), `dispatcher.py`, `runs.py` (a job's run, from its claim to how it ended), `writing.py` (what its tool is writing, deleted under it, say), `listings.py` (jobs' files: listed, their sizes, listed again), `titles.py`, `hunches.py` (links that aren't their tool's kind after all), `commands.py` (what the tools run with, side commands, their lines in the log), `tasks.py` (the running tasks), `turns.py`, `sorting.py` (the queue's order), `files.py` (where their downloaded files are), `partials.py` (removed downloads' partial files); and `downloaders/base.py`.
+Modules, in `queue/`: `manager.py` (what's asked of jobs), `dispatcher.py`, `runs.py` (a job's run, from its claim to how it ended), `writing.py` (what its tool is writing, deleted under it, say), `listings.py` (jobs' files: listed, their sizes, listed again), `titles.py`, `hunches.py` (links that aren't their tool's kind after all), `commands.py` (what the tools run with, side commands, their lines in the log), `tasks.py` (the running tasks), `turns.py`, `sorting.py` (the queue's order), `files.py` (where their downloaded files are), `partials.py` (removed downloads' partial files), `solving.py` (file hosts' captchas: whose turn, and their browsers); and `downloaders/base.py`.
+
+### A file host's captcha
+
+- **Turns** (`queue/solving.py`): a host lets an address have one free download at a time, so each host has a line of its own through each profile. The first is *ready* once none of its line runs and the host's wait is over (what it said, or its recipe's `between`; kept over restarts). Nothing's asked of the host till the user says to solve it.
+- **Solve** opens dl-ui's browser for every download that's ready, the one tapped first, as many at once as its container has memory for. Each is a run of its job, started whatever else runs, as its link is good for a while alone.
+- **A run's browser:** its exit's address and time zone are looked up through the profile, a relay is started for it (`filehosts/relay.py`), and the container is given the link and the recipe. It says what it does (in the job's log) and sends the captcha's picture as it changes; the page sends the user's touches back. It ends with the file's request, or with why there is none.
+- **The file:** its request is kept in the job's folder, tied to its profile's address, till the file is in: a pause resumes with it, without another captcha. It's made again by curl_cffi, which says hello as that Firefox does, with its headers in their order (`downloaders/filehost_run.py`).
+- **How it ends otherwise:** a host's limit, a captcha closed or not answered in time, or a link that stopped working halfway puts the job back in its line, no failed try. No such file, premium alone, or a page that no step is for fails it; that page is kept, to download from its card.
 
 ## The tools
 
 Each tool is a `Downloader` (`downloaders/`): its options (`OptionSpec`, from which the page draws its controls, essential ones first), its command line, a parser for its output, and, if it lists files, how to list them, look them up, and find what it downloaded. A new tool is one class.
 
 **Auto** picks a link's tool as it's queued (`registry.py`, `matchers.py`), by the tools' own offline matchers:
-1. A direct file link goes to curl; MEGA's links to megatools.
+1. A direct file link goes to curl; MEGA's links to megatools; those of file hosts that there's a plugin for to the file host tool.
 2. A site both yt-dlp and gallery-dl know goes to the one Settings prefers (gallery-dl), or the other on the sites Settings lists for it (video sites, at first).
 3. Else gallery-dl if it knows the site, else yt-dlp if it does.
 4. A link to a folder goes to open-dir, on a hunch: if its page isn't a listing, the job goes to yt-dlp.
@@ -71,9 +81,10 @@ Each tool is a `Downloader` (`downloaders/`): its options (`OptionSpec`, from wh
 | gallery-dl | its own layout | Files keyed by their paths without the extension; chosen files as a filter in a config file; records each file |
 | curl | `<host>/<name>` | One file a job, its name claimed as it starts (`name (1)` if taken); resumes where the server sends parts of files, else starts over and says so (⚠) |
 | megatools | `mega/<folder>/…` | Built in the image from its signed source, with dl-ui's patches (the job's browser, MEGA's quota); a driver chooses a folder's files; keys, pictures and clips through MEGA's API (`mega.py`); its transfer quota, by profile (`queue/quotas.py`) |
+| file host | `<host>/<name>` | One file a job, once its captcha is solved; never named over another (`name (1)`); resumes where its host lets free downloads; not started again for a new speed limit, as its link may work once |
 | open-dir | `<host>/<path>` | A folder's files as its server lists them (or an S3 bucket's, or an FTP server's: `MLSD`, else `LIST` as `ls -l` writes it, two folders at once at most), with curl and a crawler of dl-ui's own (`opendir_run.py`); 20 deep, 100,000 files, 5,000 folders at most |
 
-- **The user's plugins** come from `/config/<tool>/plugins`, run in the tool's jail, never in dl-ui. A plugin that names the bug it works around (`# dl-ui: until <issue>`) isn't loaded once the installed tool has it fixed (`upstream.py`).
+- **The user's plugins** come from `/config/<tool>/plugins`, run in the tool's jail, never in dl-ui (a file host's runs nowhere: it's data, `filehosts/hosts.py`). A plugin that names the bug it works around (`# dl-ui: until <issue>`) isn't loaded once the installed tool has it fixed (`upstream.py`).
 - **The user's config files** (`/config/yt-dlp/config`, `/config/gallery-dl/config.json`, `/config/curl/curlrc`, `/config/megatools/megarc`) are read too, but can't take a tool around its profile (the jail lets it reach its proxy alone). No command-line flag comes from the page.
 
 ## Proxies and the jail
@@ -84,6 +95,7 @@ A profile is a name, a proxy URL (`socks5h://`, `http://`, `https://`; never `so
 - **Nothing ties profiles together:** each has its own caches and cookies (`/config/cache/profiles/<profile>`).
 - **Never Direct by mistake:** the default profile, or one in use, can't be deleted; a job whose profile is gone fails.
 - **The jail** (`jail/sandbox.py`, `jail/jailer.py`): every process dl-ui starts runs under Landlock (its files: the system, the downloads, its job's folder and its profile's cache) and seccomp (its sockets). Its `connect()`s wait on dl-ui's broker, which makes them itself: to its proxy alone; Direct, to public addresses alone (and its link's own host), never to dl-ui, the LAN or a cloud's metadata. No DNS of its own. Linux 6.0 or later, which dl-ui checks as it starts.
+- **dl-ui's browser** has no network: each browser's only way out is its run's relay, SOCKS5 on a local socket, jailed as a tool of that profile's is. It turns down local addresses and Firefox's own calls.
 - **FFmpeg** goes through `http://` proxies only, so through others it reads from dl-ui's relay (below), or stops rather than leak (`jail/ffmpeg.py`).
 - **FTP** goes passive, its data's connections to the server's own address, whatever a config file says (active, the server would connect back, around the proxy); through an `http(s)://` proxy, tunneled (`CONNECT`). TLS as the link's tool's *FTP TLS* says: `ftp://` takes it if offered (any certificate: no worse than none), or requires it; `ftps://` has it from the start.
 - **dl-ui itself connects nowhere.** What it fetches (pictures, MEGA's API, the plugins' issues) is fetched by curl in a jail.
@@ -118,6 +130,7 @@ Static files with no build step: Bootstrap 5.3, Bootstrap Icons and plain ES mod
 - **Queue:** one list of cards, new ones on top, staying where they are until **Sort**: by status, by when added (links added at once in the order given) or saved, by name, by size, by tool or by proxy profile (each tool's or profile's as the sort before had them, else by name), a menu of them by name, as the file picker's buttons are, the one chosen last marked with its arrow on every device (chosen again, the other way round); none chosen yet, Added, newest first, while the queue is in that order (as it is till sorted). A card: its status, title (tap: its files; once it's finished with nothing left to choose, its folder), site, profile and tool (tap: its own options, and its log), and when it was added (today's, the time alone: at midnight, its day again); under its status, its eye (hide it, or show it again); its progress and stats in the same words whatever its state; its buttons (pause or resume, retry, its files' folder; then, a little apart, cancel, or remove in red once it's finished).
 - **Files** (`files.js`; `tiles.js`, the list as it's drawn; `clips.js`, a video's clips): one window five ways: a job's files (`jobfiles.js`: to choose, as a list or a grid of pictures), the download folder (`downloads.js`), the trash (`trash.js`; `folderfiles.js`, what these share), and a file's copies (`dupes.js`, planned for 3.7: opened by a file's icon, `layers.js`, a layer for each copy and the downloaded ones black; in place, and back to where it was, what was chosen and searched for there kept, the same files in view; the file first, then the others, by how alike they are overall, to see or by name, or by their length, size, resolution or date; what's chosen ignored, or gone: to the trash, or no longer chosen), and every set of copies (`sets.js`, from the navbar: a stack each, the best copy on top, by how much space the others take, how alike they are, how many, or by name; tapped, its copies; all but the best of those chosen gone, or, with none chosen, the exact copies of all of them: a hundred in a request). Each time it's opened, or goes from one to another, what it shows is an object made anew: nothing of one is left for the next, and an answer that comes late draws nothing once another is shown. A folder at a time, the way there in the title (the trash's folders too), *Listing…* till it's in; listed again every second, the download folder's by its tag (304 while it's as it was, then less often, every 5 s at most), what changed drawn again alone; its footer, how many things are there and how big they are; Search through every folder below; orders as fit (as listed, name, size, date, saved, deleted, length). A video's clips play as the mouse rests on it (800 ms, moving 4 px at most: none as it moves across one, however slowly), a strip under its picture from the first, a segment for each (faint till it's cut; tapped: that one, over and over); any other tile's picture is as tall as a video's and its strip. A job's folders have its files' buttons: 🗑 (all of the folder to the trash, its partial files too, its files no longer chosen; Undo), ⚡ (those chosen and left, now), a tile's in its corners (🗑 at the top right, ⚡ at the bottom right), a row's side by side (🗑 the last); a long press chooses all of a folder, or none. A file tapped plays in the viewer (`viewer.js`: titled by its name alone; the browser's own players, PDFs, pages rebuilt with nothing that runs, text).
 - **Settings:** speed limit and downloads at once; Auto's preference; Previews; Duplicates (`duplicates.js`: fingerprints and checksums made at once; when files are copies: thresholds, what they look like against their names, shapes' and lengths' penalties; folded, the rest; each saved as it's changed, a slider as it's let go: on a touch screen, as it's slid); proxy profiles (test: exit IP, place, latency); sign-ins and API tokens; the tools, each its chip (as the queue shows it), its version and plugins, and its options' defaults folded under its line, as Auto is (one tool's open at a time).
+- **Captchas** (`solve.js`): a sheet over the queue, from a card's Solve: each one's picture, as it changes, takes the user's finger or mouse as it moves, and what they type; countdowns go on side by side, captchas come one after another. Closed, those not solved wait again.
 - **Tasks** (those running, or waiting) from the navbar, on top as the page scrolls (on a wide screen, the add form too, below it), and from there, over it, **Log** (dl-ui's own); a dialog closes with Back; questions are dialogs of dl-ui's own.
 - **On a phone:** stacked, 16 px fields (no zoom), installable as an app.
 
@@ -131,13 +144,14 @@ Static files with no build step: Bootstrap 5.3, Bootstrap Icons and plain ES mod
 ## Docker and releases
 
 - **Image:** `padhihomelab/alpine-base` (tini, su-exec): dl-ui runs as `DOCKER_UID`/`DOCKER_GID`, with Python, FFmpeg, Deno, curl and megatools (built from its source in a stage of its own). amd64 and arm64.
-- **Volumes:** `/config` (keep it on a local disk: SQLite needs working locks) and `/downloads` (may be a share). The entrypoint takes ownership of `/config`, and of `/downloads`' top alone.
+- **The browser's image** (`browser/`, amd64 alone) is built, tested and published by itself, as Firefox changes (`browser.yml`).
+- **Volumes:** `/config` (keep it on a local disk: SQLite needs working locks) and `/downloads` (may be a share); `/run/dl-ui-browser`, where there's a browser. The entrypoint takes ownership of `/config`, and of `/downloads`' top alone.
 - **CI** (every push): ruff and the tests on amd64 and arm64. **Docker:** a smoke test of the image (sign-in, a subpath, real downloads through a SOCKS5 profile), the whole suite in it, a vulnerability scan, then the images.
 - **Tags:** `main` publishes `testing`; a tag `vX.Y` (annotated, on the commit that sets the version in `pyproject.toml`) publishes `X.Y` and `latest`, and a GitHub release with the tag's message as its notes. The latest release is rebuilt daily as yt-dlp or gallery-dl change.
 
 ## Tests
 
-`tests/`: unit tests (each tool's command lines and parsers, on real captured output), the API, integration with the real tools through local proxies and test servers (MEGA's stand-in included), resilience (tools that crash or hang, full disks, restarts), leaks (two profiles that reach the same hosts, so a request going the wrong way shows), links the tools could make, and the jail itself. `tests/web/`: the page itself, in Chromium and in WebKit, Safari's engine (Playwright): the links box, the sheets, options, the cards and the navbar, the file windows, a finger's touch (in Chromium). The screenshots in the README come from `scripts/screenshots.py`.
+`tests/`: unit tests (each tool's command lines and parsers, on real captured output), the API, integration with the real tools through local proxies and test servers (MEGA's stand-in included), resilience (tools that crash or hang, full disks, restarts), leaks (two profiles that reach the same hosts, so a request going the wrong way shows), links the tools could make, file hosts' captchas with a stand-in for the browser's container, and the jail itself. `tests/browser/`: the browser's image, on stand-in hosts: what a page and a host can tell of it, and both containers together. `tests/web/`: the page itself, in Chromium and in WebKit, Safari's engine (Playwright): the links box, the sheets, options, the cards and the navbar, the file windows, the captchas' sheet, a finger's touch (in Chromium). The screenshots in the README come from `scripts/screenshots.py`.
 
 ## Invariants
 

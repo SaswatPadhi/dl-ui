@@ -15,6 +15,7 @@ A self-hosted web app that queues links for [yt-dlp], [gallery-dl], [megatools] 
 ## Features
 
 - **1,500+ sites, and any direct link:** yt-dlp for videos and playlists, gallery-dl for galleries, megatools for MEGA, curl for files (HTTP or FTP), and open-dir for open directories (*Index of /* pages, S3 buckets, FTP folders). A link's tool and options can also be set by hand. `example.com/page` works without `https://`.
+- **File hosts:** their free downloads, through a real browser in a container of its own. You solve the captcha in dl-ui, on a phone too ([more](#file-hosts)).
 - **Proxy profiles:** SOCKS and HTTP proxies, each with its exit location and its own limits, picked per download or spread across links. The kernel enforces them: a download can connect only to its proxy ([more](#proxy-profiles-security-and-privacy)).
 - **File browser:** pick a playlist's, gallery's or folder's files by size, thumbnail and video preview, before or during the download, and check for new ones later. Browse, search and sort what's downloaded the same way, and open it right there: videos, music, pictures, PDFs, pages and text. Deleted files stay in a trash for 30 days.
 - **Duplicates:** pictures and videos found twice, by how they look, their names or their bytes, before they're downloaded too. Go through them in sets, and clear the extra copies.
@@ -142,7 +143,7 @@ On a port other than 443 (`https://example.com:8443`), the `Host` header must ke
 | `DLUI_TRUSTED_PROXIES` | `127.0.0.1,::1` | Reverse proxies whose forwarded headers are trusted (IPs or CIDRs, comma-separated). Any machine there can say it's any client. |
 | `DLUI_ALLOWED_HOSTS` | — | With `DLUI_AUTH=none` only: host names to accept besides IPs and local names. |
 | `DLUI_MIN_FREE_GB` | `2` | Downloads wait while `/downloads` has less free space than this. |
-| `DLUI_PROXY_TEST_URL` | [GeoJS] | What a profile's **Test** fetches, to show where it exits. |
+| `DLUI_PROXY_TEST_URL` | [GeoJS] | What a profile's **Test** fetches, to show where it exits. A [file host](#file-hosts)'s browser gets its time zone from there. |
 | `DLUI_LOG_LEVEL` | `info` | How much the server log says (`docker compose logs`). |
 | `DOCKER_UID` / `DOCKER_GID` | `12345` / `23456` | User and group that run dl-ui and own its files (see [padhihomelab/alpine-base]). |
 | `UMASK` | `022` | Permissions of new files. |
@@ -154,7 +155,7 @@ On a port other than 443 (`https://example.com:8443`), the `Host` header must ke
 - `/config`: the database, logs and caches. These can be added by hand:
   - **Cookies**, picked per download: `cookies/*.txt`
   - **The tools' own options:** `yt-dlp/config`, `gallery-dl/config.json`, `megatools/megarc`, and `curl/curlrc` (open-dir's too)
-  - **Plugins:** `yt-dlp/plugins` and `gallery-dl/plugins` ([more](docs/DEVELOPMENT.md#plugins))
+  - **Plugins:** `yt-dlp/plugins` and `gallery-dl/plugins` ([more](docs/DEVELOPMENT.md#plugins)), and `file-host/plugins` ([file hosts](#file-hosts))
 
 ## Open directories
 
@@ -162,6 +163,15 @@ On a port other than 443 (`https://example.com:8443`), the `Host` header must ke
 - **Listings:** *Index of /* pages (Apache, nginx, lighttpd, LiteSpeed, Python, Node, rclone, Tomcat, Jetty, IIS), Caddy and miniserve, similar pages of their own, and S3 buckets (MinIO, R2, B2, Google Cloud Storage; `?prefix=` for a folder), subfolders included. A link's credentials (`user:password@`) go to its host alone, never on a command line.
 - **FTP and FTPS:** folders (ending with `/`) go to open-dir (`MLSD`, or `LIST`), files by name to curl; other links are checked when added. `ftp://` uses TLS when the server offers it, and the *FTP TLS* option can require it; `ftps://` uses it from the start. Video previews come in parts (`REST`), before the download. Passive mode only; HTTP proxies are tunneled (`CONNECT`). No SFTP.
 - **Files:** one at a time, as `<name>.<tag>.part` until complete (the same link added again resumes it). A file already there counts as downloaded, unless its size differs: then the new one is numbered.
+
+## File hosts
+
+A host's free download takes a countdown, a captcha, then a link that works once. dl-ui's browser, in a container of its own, goes through those pages, and you solve the captcha where dl-ui is open, on a phone too; then the file downloads by itself. No account and no solving service.
+
+- **To set it up,** add that container and the volume the two share, as in [browser/](browser/README.md#running-it) (Intel and AMD only).
+- **Each host is a plugin** of your own; dl-ui comes with none. It's a small JSON file, `/config/file-host/plugins/<host>.json`, that says which links are the host's and what to press on its pages ([how to write one](browser/README.md#recipes)). That folder can be one of yours, mounted there, read-only too. Settings lists the plugins; one that's changed is taken as it is at once.
+- **Solve** is on a download's card once it's its turn: hosts let an address have one free download at a time, and most want a wait between two. Each proxy profile has its own turns and waits.
+- **When a host changes its pages,** its downloads fail, and the card has the page to download: what its plugin is mended by.
 
 ## Proxy profiles, security and privacy
 
