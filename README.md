@@ -14,11 +14,9 @@ A self-hosted web app that queues links for [yt-dlp], [gallery-dl], [megatools] 
 
 ## Features
 
-- **A tool for each link:** yt-dlp for videos and playlists, gallery-dl for galleries, megatools for MEGA, curl for files (HTTP or FTP), and open-dir for open directories (*Index of /* pages, S3 buckets, FTP folders). A link's tool and options can also be set by hand. `example.com/page` works without `https://`.
-- **Proxy profiles:** SOCKS and HTTP proxies, each with its exit location and its own limits, picked per download or spread across links.
-- **Enforced by the kernel:** a download can connect only to its proxy ([more](#proxy-profiles-security-and-privacy)).
-- **File picker:** a playlist's videos, a gallery's pictures, or a MEGA folder's or open directory's files, with sizes, thumbnails and video previews, chosen before or during the download. A download can check its link for new files.
-- **Downloads folder:** browse, search and sort it; play videos and music; open pictures, PDFs, pages and text. Deleted files stay in a trash for 30 days.
+- **1,500+ sites, and any direct link:** yt-dlp for videos and playlists, gallery-dl for galleries, megatools for MEGA, curl for files (HTTP or FTP), and open-dir for open directories (*Index of /* pages, S3 buckets, FTP folders). A link's tool and options can also be set by hand. `example.com/page` works without `https://`.
+- **Proxy profiles:** SOCKS and HTTP proxies, each with its exit location and its own limits, picked per download or spread across links. The kernel enforces them: a download can connect only to its proxy ([more](#proxy-profiles-security-and-privacy)).
+- **File browser:** pick a playlist's, gallery's or folder's files by size, thumbnail and video preview, before or during the download, and check for new ones later. Browse, search and sort what's downloaded the same way, and open it right there: videos, music, pictures, PDFs, pages and text. Deleted files stay in a trash for 30 days.
 - **Retries and resumes:** downloads survive restarts, and wait while the disk is low or MEGA's transfer quota is used up. A failed or slow file is retried on its own without holding up the rest.
 - **Phones:** installs to the home screen; light and dark themes.
 - **API:** everything the page does, through a JSON [API](docs/API.md).
@@ -132,18 +130,19 @@ On a port other than 443 (`https://example.com:8443`), the `Host` header must ke
 | `UMASK` | `022` | Permissions of new files. |
 | `TZ` | `UTC` | Time zone. |
 
-How many downloads run at once, and how fast, is set at the top of **Settings**.
-
 **Folders.** Mount both; otherwise Docker keeps them in a hidden volume that's easily lost (dl-ui warns about it).
+
 - `/downloads`: yt-dlp's files by site and uploader, gallery-dl's by site, curl's by host, megatools' under `mega/`, open directories' as `<host>/<path>`. Thumbnails and previews go in a hidden `.dl-ui` folder.
-- `/config`: the database, logs and caches. Optional: `cookies/*.txt` (picked per download); `yt-dlp/config`, `gallery-dl/config.json`, `curl/curlrc` (open-dir's too) and `megatools/megarc` for other options; plugins in `yt-dlp/plugins` (`<package>/yt_dlp_plugins/extractor/*.py`, or a `.zip` of it) and `gallery-dl/plugins` (`*.py`), listed in Settings. A plugin with a line `# dl-ui: until https://github.com/<owner>/<repo>/issues/<n>` (or Codeberg's) stops loading once the installed tool has that fix; dl-ui checks those issues once a day.
+- `/config`: the database, logs and caches. These can be added by hand:
+  - **Cookies**, picked per download: `cookies/*.txt`
+  - **The tools' own options:** `yt-dlp/config`, `gallery-dl/config.json`, `megatools/megarc`, and `curl/curlrc` (open-dir's too)
+  - **Plugins:** `yt-dlp/plugins` and `gallery-dl/plugins` ([more](docs/DEVELOPMENT.md#plugins))
 
 ## Open directories
 
 - **Auto:** a link to a folder (ending with `/`) that no site's tool claims goes to open-dir; if the page isn't a listing, yt-dlp takes it. Other unclaimed links go to curl, which asks the server first: a folder goes to open-dir.
-- **Listings:** *Index of /* pages (Apache, nginx, lighttpd, LiteSpeed, Python, Node, rclone, Tomcat, Jetty, IIS), Caddy and miniserve, similar pages of their own, and S3 buckets (MinIO, R2, B2, Google Cloud Storage; `?prefix=` for a folder). A link's credentials (`user:password@`) go to its host alone, never on a command line.
+- **Listings:** *Index of /* pages (Apache, nginx, lighttpd, LiteSpeed, Python, Node, rclone, Tomcat, Jetty, IIS), Caddy and miniserve, similar pages of their own, and S3 buckets (MinIO, R2, B2, Google Cloud Storage; `?prefix=` for a folder), subfolders included. A link's credentials (`user:password@`) go to its host alone, never on a command line.
 - **FTP and FTPS:** folders (ending with `/`) go to open-dir (`MLSD`, or `LIST`), files by name to curl; other links are checked when added. `ftp://` uses TLS when the server offers it, and the *FTP TLS* option can require it; `ftps://` uses it from the start. Video previews come in parts (`REST`), before the download. Passive mode only; HTTP proxies are tunneled (`CONNECT`). No SFTP.
-- **Limits:** only the folder's own files and subfolders are followed. A listing stops at 20 folders deep, 100,000 files or 5,000 folders (raised under *More*).
 - **Files:** one at a time, as `<name>.<tag>.part` until complete (the same link added again resumes it). A file already there counts as downloaded, unless its size differs: then the new one is numbered.
 
 ## Proxy profiles, security and privacy
@@ -153,7 +152,7 @@ Add profiles in **Settings** (the sliders icon): a name, a proxy URL (`socks5h:/
 - **Kernel-enforced:** each download runs in a jail enforced by Linux. Through a proxy, it can connect to that proxy alone and can't look up names itself, so neither the IP address nor DNS lookups leak. Direct, it reaches the Internet alone: not dl-ui, the LAN or other local services (a pasted link to a LAN server still works). Anything else is blocked, and the download stops, saying why.
 - **Profiles kept apart:** each has its own cookies and site data, and a proxy's password goes to no other download. The tools can't read dl-ui's database or other profiles' cookies, and can write only to the downloads folder and their own, nor get dl-ui to write elsewhere through a symlink.
 - **Defaults:** sign-in required, revocable API tokens, a non-root user, and pages that load nothing from other sites.
-- **No telemetry**, in dl-ui or the tools. The only request dl-ui makes on its own is the plugin issue check (above), if a plugin names one.
+- **No telemetry**, in dl-ui or the tools. The only request dl-ui makes on its own is to ask whether a bug that a plugin names is fixed ([more](docs/DEVELOPMENT.md#plugins)).
 
 **Direct** (no proxy) is red. For isolation that doesn't depend on dl-ui, give it a network whose only way out is a VPN or proxy ([recipes](#isolation-by-the-network)).
 
@@ -220,32 +219,9 @@ networks:
 
 </details>
 
-## Development
+---
 
-Needs [uv] and curl. For MEGA, build megatools with dl-ui's patches, as the image does: `sh scripts/megatools/build.sh ~/megatools`, then add `~/megatools/usr/bin` to `PATH` (MEGA's tests are skipped without it).
-
-```sh
-uv sync
-DLUI_AUTH=none DLUI_CONFIG_DIR=data/config DLUI_DOWNLOAD_DIR=data/downloads uv run dlui
-# then open http://localhost:8080
-
-uv run pytest -n auto                              # all the tests, offline, on every core
-uv run --with playwright pytest tests/web          # the page's, in a browser (Playwright's Chromium, or Chrome)
-uv run ruff check . && uv run ruff format --check .
-uv run --with playwright python scripts/screenshots.py   # the screenshots, again (uses Google Chrome)
-```
-
-The tests run the real tools against local servers, through a local proxy that alone can resolve the test host, so a download passes only if it went through the proxy. CI runs them on amd64 and arm64, and in the image. The browser tests (`tests/web`) need Playwright, and are skipped without it; with `DLUI_WEB_BROWSER=webkit`, they run in WebKit, Safari's engine, as CI does too.
-
-**Releasing.** Set the version in `pyproject.toml` (then run `uv lock`), commit, and push an annotated tag, e.g. `git tag -a v1.1 -m "What changed" && git push origin v1.1`. CI publishes the `1.1` image (and `latest`, if it's the newest release) and a GitHub release with the tag's message as its notes.
-
-**Adding a downloader.** Subclass `dlui.downloaders.Downloader` (`src/dlui/downloaders/curl.py` is a compact example) and register it in `registry.py`, or ship it as a package of its own under the `dlui.downloaders` entry-point group.
-
-How dl-ui works is in [docs/PLAN.md](docs/PLAN.md); what it's for, the rules it keeps and the decisions behind it, in [docs/GOALS.md](docs/GOALS.md).
-
-## License
-
-[MIT](LICENSE)
+dl-ui is released under the [MIT license](LICENSE); to build, test or extend it, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 [curl]: https://curl.se
 [gallery-dl]: https://github.com/mikf/gallery-dl
@@ -253,5 +229,4 @@ How dl-ui works is in [docs/PLAN.md](docs/PLAN.md); what it's for, the rules it 
 [gluetun]: https://github.com/qdm12/gluetun
 [megatools]: https://xff.cz/megatools/
 [padhihomelab/alpine-base]: https://github.com/padhi-homelab/docker_alpine-base
-[uv]: https://docs.astral.sh/uv/
 [yt-dlp]: https://github.com/yt-dlp/yt-dlp

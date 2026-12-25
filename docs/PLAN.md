@@ -1,6 +1,6 @@
 # How dl-ui works
 
-How dl-ui is built, and the rules its code keeps. Why it's so is in [GOALS.md](GOALS.md); the API for scripts in [API.md](API.md). Details live in the code's docstrings: each section names the modules to read.
+How dl-ui is built, and the rules its code keeps. Why it's so is in [GOALS.md](GOALS.md); the API for scripts in [API.md](API.md); how to run, test and release it in [DEVELOPMENT.md](DEVELOPMENT.md). Details live in the code's docstrings: each section names the modules to read.
 
 ## Overview
 

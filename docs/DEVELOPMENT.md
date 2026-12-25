@@ -1,0 +1,108 @@
+# Development
+
+How dl-ui works, and the rules its code keeps, is in [PLAN.md](PLAN.md); what it's for, and why it's so, in [GOALS.md](GOALS.md); the API in [API.md](API.md).
+
+## Running it
+
+It needs Linux 6.0 or later with Landlock, as the image does (the tools' jail is the kernel's), [uv], curl and FFmpeg.
+
+```sh
+uv sync
+DLUI_AUTH=none DLUI_CONFIG_DIR=data/config DLUI_DOWNLOAD_DIR=data/downloads uv run dlui
+# then open http://localhost:8080
+```
+
+The page is plain JavaScript modules, with no build step: reload it to see a change.
+
+For MEGA, build megatools with dl-ui's patches, as the image does (a distribution's has none of them):
+
+```sh
+# what the build needs, on Debian and Ubuntu
+sudo apt install build-essential gpg meson ninja-build pkg-config \
+  libglib2.0-dev libcurl4-openssl-dev libssl-dev
+sh scripts/megatools/build.sh ~/megatools
+export PATH="$HOME/megatools/usr/bin:$PATH"
+```
+
+## Tests
+
+```sh
+uv run pytest -n auto                          # all but the page's, offline, on every core
+uv run pytest tests/test_trash.py -k folder    # some of them
+uv run ruff check . && uv run ruff format --check .
+```
+
+They run the real tools against local servers, through a local proxy that alone can resolve the test host, so a download passes only if it went through the proxy. MEGA's are skipped without megatools. CI runs them all on amd64 and arm64, and in the image.
+
+**The page's tests** (`tests/web`) run in a browser, and are skipped where there's none:
+
+```sh
+uv run --with playwright playwright install chromium    # (or Google Chrome, as installed)
+uv run --with playwright pytest tests/web
+```
+
+- `DLUI_WEB_BROWSER=webkit` runs them in WebKit, Safari's engine. CI runs both.
+- Wait for what a test looks for (`until`), not for a set time.
+- One that fails now and then is best run as it failed: many times, beside others (`-n 4`).
+
+**The README's screenshots** are retaken against the tests' servers, in Google Chrome:
+
+```sh
+uv run --with playwright python scripts/screenshots.py
+```
+
+Keep those that show something new. Settings lists the tools, so megatools has to be on `PATH`, or it's shown as not installed.
+
+## Changing it
+
+- **PLAN.md goes with the code:** a change to how dl-ui works changes it too. Its *Invariants* are what every change keeps, and its layout says which package may import which.
+- **A commit is one change**, with a conventional subject (`fix(web): …`). Moving code and changing it are two commits.
+- **Tests guard what dl-ui does**, not how it looks.
+
+## Adding a downloader
+
+Subclass `dlui.downloaders.Downloader`. It needs:
+
+- `id`, `name`, `binary`, `homepage` and `description`, and its `options`
+- `score(url)`: how well it fits a link, for Auto (0: not at all)
+- `build_command(url, options, ctx)`: the command that downloads it, run in the tools' jail, through the job's profile
+- `parse_line(…)`: its progress, files and errors, from what it prints
+- `can_list` and `list_items(…)`, if its files can be chosen from
+
+The smallest one is the tests' stand-in, `tests/support/dummy.py`. Register it in `downloaders/registry.py`, or ship it as a package of its own, installed beside dl-ui:
+
+```toml
+[project.entry-points."dlui.downloaders"]
+mytool = "my_package:MyTool"
+```
+
+## Plugins
+
+yt-dlp's and gallery-dl's own plugins go in `/config`. They run in the tool's jail, never in dl-ui, and are listed in Settings.
+
+- **yt-dlp:** `yt-dlp/plugins/<package>/yt_dlp_plugins/extractor/*.py`, or `yt-dlp/plugins/<package>.zip`
+- **gallery-dl:** `gallery-dl/plugins/*.py`
+
+A plugin that works around a bug can name its issue, on GitHub or Codeberg, in a line of its source:
+
+```python
+# dl-ui: until https://github.com/<owner>/<repo>/issues/<n>
+```
+
+It's no longer loaded once the installed tool has the fix, and Settings strikes it through. dl-ui asks about these issues as it starts, then once a day.
+
+## Releasing
+
+1. **Set the version** in `pyproject.toml`, and run `uv lock`. It's also in `docs/API.md` (the answer of `/api/health`) and in the table of `docs/GOALS.md`.
+2. **open-dir has a version of its own**, `VERSION` in `downloaders/opendir.py`. A release that changes what it does raises the second number, once; the first is for what people rely on, such as where files are saved.
+3. **Retake Settings' screenshot**, which shows the version (`uv sync` first, or it's the old one).
+4. **Commit, push**, and wait for CI and Docker to pass.
+5. **Push an annotated tag** on that commit, with the release's notes as its message:
+
+```sh
+git tag -s v1.1 --cleanup=whitespace -F notes.md && git push origin v1.1
+```
+
+CI publishes the `1.1` image (and `latest`, if it's the newest release), and a GitHub release with those notes. `--cleanup=whitespace` keeps their headings, which git takes for comments; `-s` signs the tag.
+
+[uv]: https://docs.astral.sh/uv/
