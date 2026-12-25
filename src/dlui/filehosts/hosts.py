@@ -1,0 +1,148 @@
+"""File hosts, each by its recipe: which links are its, how long it wants between two free
+downloads, and how to go about its pages, which is the browser's to do (browser/README.md,
+*Recipes*). dl-ui comes with none: they're the user's plugins, a file each
+(``/config/file-host/plugins/<host>.json``), taken as they are whenever they're needed, so that one
+just mended is the one tried.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import time
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from urllib.parse import unquote
+
+log = logging.getLogger(__name__)
+
+PLUGINS = Path("file-host", "plugins")  # in /config
+OURS = ("name", "links", "between", "like", "notes")  # what's dl-ui's: the rest is the browser's
+LONGEST = 7 * 86400  # seconds between two downloads
+BIGGEST = 1 << 20  # bytes of a recipe
+_GROUP = re.compile(r"\(\?<(?=[A-Za-z_])")  # a named group, as JavaScript writes it
+
+
+class NotOne(ValueError):
+    """A recipe that isn't one: what's wrong with it."""
+
+
+@dataclass(frozen=True)
+class Host:
+    id: str  # its file's name, without .json
+    name: str  # as the host writes it
+    links: re.Pattern[str]  # with what a link is of in its group ``id``, and its file's ``name``
+    between: float  # seconds from one free download's start to the next's, through an address
+    recipe: dict[str, Any]  # the browser's
+
+    @classmethod
+    def made(cls, id_: str, given: dict[str, Any]) -> Host:
+        """One as its file has it. What's the browser's in it, the browser checks."""
+        try:
+            links = re.compile(_GROUP.sub("(?P<", given["links"]), re.I)
+        except (KeyError, TypeError, re.error) as exc:
+            raise NotOne(f"links isn't a pattern ({exc})") from None
+        name, between = given.get("name"), given.get("between", 0)
+        if not isinstance(name, str) or not 0 < len(name.strip()) <= 40:
+            raise NotOne("it has no name")
+        if type(between) not in (int, float) or not 0 <= between <= LONGEST:
+            raise NotOne("between isn't a number of seconds, a week's at most")
+        recipe = {key: value for key, value in given.items() if key not in OURS}
+        return cls(id_, name.strip(), links, float(between), recipe)
+
+    def of(self, url: str) -> dict[str, str | None] | None:
+        """What a link of this host's says (its pattern's groups); None for another's."""
+        found = self.links.search(url.strip())
+        return found and found.groupdict()
+
+    def file_name(self, url: str) -> str | None:
+        """Its file's name, where the link says it."""
+        name = re.split(r"[/\\]", unquote((self.of(url) or {}).get("name") or ""))[-1]
+        return re.sub(r"[\x00-\x1f\x7f]", "", name).strip() or None
+
+
+def _files(folder: Path) -> dict[str, tuple[Path, int, int]]:
+    """The files of recipes in a folder, by their names: each with its size and when it changed."""
+    found = {}
+    try:
+        for path in sorted(folder.iterdir()):
+            if path.suffix == ".json" and path.name[0] != "." and path.is_file():
+                info = path.stat()
+                found[path.stem] = (path, info.st_size, info.st_mtime_ns)
+    except OSError:  # (no such folder)
+        pass
+    return found
+
+
+def _read(files: dict[str, tuple[Path, int, int]]) -> tuple[dict[str, Host], dict[str, str]]:
+    """The hosts of those files, and those that aren't recipes: why. One that's ``like`` another
+    has all of that one's but what it says itself (a site of the same system's)."""
+    given: dict[str, dict[str, Any]] = {}
+    made, wrong = {}, {}
+    for id_, (path, size, _) in files.items():
+        try:
+            if size > BIGGEST:
+                raise NotOne("it's too big for one")
+            given[id_] = json.loads(path.read_text("utf-8"))
+            if not isinstance(given[id_], dict):
+                raise NotOne("it isn't an object")
+        except (OSError, ValueError) as exc:
+            given.pop(id_, None)
+            wrong[id_] = str(exc)
+    for id_, own in given.items():
+        like = own.get("like")
+        try:
+            if like is not None and like not in given:
+                raise NotOne(f"there's no {like!r} for it to be like")
+            made[id_] = Host.made(id_, {**given.get(like, {}), **own} if like else own)
+        except NotOne as exc:
+            wrong[id_] = str(exc)
+    return made, wrong
+
+
+class Hosts:
+    """Those there's a recipe for."""
+
+    def __init__(self) -> None:
+        self.plugins: list[str] = []  # their files' names
+        self.wrong: dict[str, str] = {}  # those of them that aren't recipes: why
+        self._all: dict[str, Host] = {}
+        self._folder: Path | None = None
+        self._files: dict[str, tuple[Path, int, int]] = {}  # as they were read
+        self._looked = 0.0
+
+    def __iter__(self) -> Iterator[Host]:
+        return iter(self._all.values())
+
+    def look(self, config_dir: Path | None = None) -> None:
+        """Take the recipes as they are now, in ``config_dir``; without it, where they were, if
+        they weren't looked at this very second (as it's asked for each link)."""
+        if config_dir is not None:
+            self._folder = config_dir / PLUGINS
+        elif self._folder is None or time.monotonic() - self._looked < 1:
+            return
+        self._looked = time.monotonic()
+        if (files := _files(self._folder)) == self._files:
+            return
+        made, wrong = _read(files)
+        for id_, why in wrong.items():
+            if wrong != self.wrong:
+                log.warning("%s isn't a recipe: %s", files[id_][0], why)
+        self._all, self.wrong, self.plugins, self._files = made, wrong, sorted(files), files
+
+    def of(self, url: str) -> Host | None:
+        """The host a link is of; None if there's no recipe for it."""
+        return next((host for host in self if host.of(url) is not None), None)
+
+    def file(self, url: str) -> str | None:
+        """What a link is of, however it's written ("host 1f0…"), where its host's recipe says
+        which part of it that is."""
+        host = self.of(url)
+        id_ = host and (host.of(url) or {}).get("id")
+        return f"{host.id} {id_}" if host and id_ else None
+
+
+KNOWN = Hosts()

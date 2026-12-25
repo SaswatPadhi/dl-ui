@@ -250,11 +250,12 @@ def test_masking_and_redaction():
 
 def test_exit_info():
     geojs = '{"ip": "203.0.113.7", "city": "Frankfurt am Main", "country": "Germany",'
-    geojs += ' "country_code": "DE", "organization_name": "Unknown"}'
+    geojs += ' "country_code": "DE", "organization_name": "Unknown", "timezone": "Europe/Berlin"}'
     assert exit_info(geojs) == {
         "ip": "203.0.113.7",
         "place": "Frankfurt am Main, Germany",
         "country_code": "DE",
+        "timezone": "Europe/Berlin",
         "org": None,
     }
     # GeoJS often knows no city for a hosting provider's address.

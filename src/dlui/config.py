@@ -47,6 +47,9 @@ class Settings(BaseSettings):
     # header (DNS-rebinding guard). "*" turns the check off.
     allowed_hosts: str = ""
 
+    # The folder shared with dl-ui's browser, which file hosts' links take (README: File hosts)
+    browser_dir: Path = Path("/run/dl-ui-browser")
+
     min_free_gb: float = Field(default=2.0, ge=0)
     proxy_test_url: str = GEO_URL
     log_level: str = "info"

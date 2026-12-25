@@ -57,6 +57,7 @@ def settings(tmp_path) -> Settings:
     return Settings(
         config_dir=tmp_path / "config",
         download_dir=tmp_path / "downloads",
+        browser_dir=tmp_path / "b",  # (none there: dl-ui's browser isn't set up)
         min_free_gb=0,
         auth="none",
     )

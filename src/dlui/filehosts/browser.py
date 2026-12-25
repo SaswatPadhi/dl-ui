@@ -1,0 +1,316 @@
+"""dl-ui's browser: a container of its own (browser/), which opens a file host's link, has the user
+solve its captcha, and hands over the request for the file. This is dl-ui's end of the line between
+them, as browser/README.md has it (*What the two say*): a local socket in a folder they share, that
+dl-ui listens on and the container connects to; JSON, a line each.
+
+What the container says is a web page's word, more or less: it's taken as that.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import binascii
+import contextlib
+import json
+import logging
+import os
+import platform
+import re
+import secrets
+import time
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+log = logging.getLogger(__name__)
+
+PROTOCOLS = (1,)  # that dl-ui speaks (the last two there were, once there are)
+CONTROL = "control.sock"
+LINE = 16 << 20  # bytes the container may say at once (a page given up on, with its picture)
+STALE = 35  # days after which its Firefox is behind (a new one comes every two weeks)
+GOODBYE = 20  # seconds a browser may take to go, told to
+_MACHINES = ("x86_64", "AMD64")  # that there's an image for
+
+_LINK = re.compile(r"https?://[!-~]{1,8000}")
+_TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]{1,200}")  # (RFC 9110's, a header's name)
+_VALUE = re.compile(r"[^\x00-\x08\x0a-\x1f\x7f]{0,16000}")
+_FORM = re.compile(r"[!-~]{0,100000}")  # (a form's fields, as they're sent: urlencoded)
+
+
+class Lost(Exception):
+    """A browser that ended without a word (its container stopped, say)."""
+
+
+class Browser:
+    """The container, as far as dl-ui knows: there or not, and what it said of itself; and the
+    browsers it has open (``Session``)."""
+
+    def __init__(self, folder: Path, changed: Callable[[], None] = lambda: None) -> None:
+        self.folder = folder
+        self.changed = changed  # told as it comes, or goes
+        self.hello: dict[str, Any] | None = None  # what it said first; None: it isn't there
+        self.off: str | None = "dl-ui hasn't started"  # why there can't be one; None: there can
+        self.sessions: dict[str, Session] = {}
+        self._server: asyncio.Server | None = None
+        self._writer: asyncio.StreamWriter | None = None
+        self._turn = asyncio.Lock()  # one container at a time (a second waits for the first to go)
+        self._serving: set[asyncio.Task[None]] = set()
+
+    async def start(self) -> None:
+        """Listen for it, if there's a folder to share with one (a volume, mounted in both)."""
+        self.off = await asyncio.to_thread(self._ready)
+        if self.off:
+            return
+        path = self.folder / CONTROL
+        self._server = await asyncio.start_unix_server(self._serve, path, limit=LINE)
+        path.chmod(0o666)  # (the container's user is another)
+
+    def _ready(self) -> str | None:
+        """Why the folder won't do; what a dl-ui before this one left in it goes."""
+        if platform.machine() not in _MACHINES:
+            return "dl-ui's browser needs an Intel or AMD processor"
+        if not self.folder.is_dir():
+            return "dl-ui's browser isn't set up"
+        if not os.access(self.folder, os.W_OK):
+            return f"dl-ui can't write to {self.folder}, which it shares with its browser"
+        for left in self.folder.glob("*.sock"):
+            with contextlib.suppress(OSError):
+                left.unlink()
+        return None
+
+    async def stop(self) -> None:
+        if self._server:
+            self._server.close()
+        for task in list(self._serving):
+            task.cancel()
+        await asyncio.gather(*self._serving, return_exceptions=True)
+        with contextlib.suppress(OSError):
+            (self.folder / CONTROL).unlink()
+
+    # --- how it is --------------------------------------------------------------------------------
+
+    @property
+    def problem(self) -> str | None:
+        """Why it can't open a link now; None if it can."""
+        if self.off:
+            return self.off
+        if self.hello is None:
+            return "dl-ui's browser isn't running"
+        if self.hello["protocol"] not in PROTOCOLS:
+            old, new = "dl-ui's browser", "dl-ui"
+            if self.hello["protocol"] > PROTOCOLS[-1]:
+                old, new = new, old
+            return f"{old} is too old for this {new}: update it"
+        return self.hello["problem"]
+
+    @property
+    def room(self) -> int:
+        """How many browsers at once it has memory for."""
+        return 0 if self.problem or not self.hello else self.hello["room"]
+
+    def public(self) -> dict[str, Any]:
+        """What Settings says of it."""
+        hello = self.hello or {}
+        return {
+            "set_up": self.off is None,
+            "problem": self.problem,
+            "firefox": hello.get("firefox"),
+            "stale": _age(hello.get("built")) > STALE,
+        }
+
+    # --- the line ---------------------------------------------------------------------------------
+
+    async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        task = asyncio.current_task()
+        assert task
+        self._serving.add(task)
+        try:
+            async with self._turn:
+                await self._hear(reader, writer)
+        except asyncio.CancelledError:  # (dl-ui stops)
+            pass
+        except (OSError, ValueError) as exc:  # (ValueError: a line too long, or not JSON)
+            log.warning("dl-ui's browser: %s", exc)
+        finally:
+            self._serving.discard(task)
+            writer.close()
+
+    async def _hear(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        if not (line := await reader.readline()):
+            return
+        hello = _hello(json.loads(line))
+        self.hello, self._writer = hello, writer
+        log.info(
+            "dl-ui's browser is there: Firefox %s, room for %d at once%s",
+            *(hello["firefox"], hello["room"], f" ({why})" if (why := self.problem) else ""),
+        )
+        self.changed()
+        try:
+            while line := await reader.readline():
+                said = json.loads(line)
+                if isinstance(said, dict) and (session := self.sessions.get(str(said.get("run")))):
+                    session.heard(said)
+        finally:
+            self.hello = self._writer = None
+            for session in self.sessions.values():
+                session.heard({"say": "ended", "how": "lost"})
+            log.info("dl-ui's browser went away")
+            self.changed()
+
+    def say(self, **message: Any) -> None:
+        """Tell the container (nothing, if it isn't there: its sessions have been told)."""
+        if self._writer and not self._writer.is_closing():
+            self._writer.write(json.dumps(message).encode() + b"\n")
+
+    @contextlib.asynccontextmanager
+    async def open(self, name: str, **order: Any) -> AsyncIterator[Session]:
+        """A browser of a run's own, for as long as the block lasts: ``name`` is the run's, and
+        ``order`` what the container is told of it. There's nothing left of it after."""
+        session = self.sessions[name] = Session(self, name)
+        self.say(do="run", run=name, **order)
+        try:
+            yield session
+        finally:
+            try:
+                if not session.ended.is_set():
+                    self.say(do="end", run=name)
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(session.ended.wait(), GOODBYE)
+            finally:
+                del self.sessions[name]
+
+
+def new_name() -> str:
+    """One for a run, and its socket: no two alike."""
+    return secrets.token_hex(8)
+
+
+@dataclass
+class Captcha:
+    """What's to be solved, as it looks now."""
+
+    picture: bytes  # PNG
+    width: int
+    height: int
+    typing: bool  # it has a field to type in
+    until: float | None  # when it's too late (time.time()), if its host has it so
+
+
+@dataclass(eq=False)
+class Session:
+    """A browser that's open, for one run."""
+
+    browser: Browser
+    name: str
+    said: asyncio.Queue[dict[str, Any]] = field(default_factory=asyncio.Queue)
+    ended: asyncio.Event = field(default_factory=asyncio.Event)
+    captcha: Captcha | None = None
+    looks: int = 0  # how often it has changed
+
+    def heard(self, message: dict[str, Any]) -> None:
+        """What the container says of it: a captcha as it is now is kept, the last alone."""
+        if self.ended.is_set():
+            return
+        if message.get("say") == "captcha":
+            self.captcha = _captcha(message)
+            self.looks += 1
+            message = {"say": "captcha"}
+        elif message.get("say") == "ended":
+            self.captcha = None
+            self.ended.set()
+        if self.said.qsize() < 1000:  # (a page can make it say a lot)
+            self.said.put_nowait(message)
+
+    async def next(self) -> dict[str, Any]:
+        """The next thing said. The last one is how it ended."""
+        return await self.said.get()
+
+    def point(self, x: float, y: float, down: bool) -> None:
+        """The user's finger, on the captcha's picture."""
+        self.browser.say(do="point", run=self.name, x=x, y=y, down=down)
+
+    def write(self, text: str) -> None:
+        self.browser.say(do="write", run=self.name, text=text)
+
+
+# --- what it says, as far as it's what it should be ---------------------------------------------
+
+
+def _hello(said: Any) -> dict[str, Any]:
+    if not isinstance(said, dict) or said.get("say") != "hello":
+        raise ValueError("it didn't say hello")
+    curl = said.get("curl") if isinstance(said.get("curl"), dict) else {}
+    room = said.get("room")
+    return {
+        "protocol": said["protocol"] if isinstance(said.get("protocol"), int) else 0,
+        "firefox": words(said.get("firefox"), 40) or "?",
+        "built": words(said.get("built"), 10),
+        "curl": {key: words(curl.get(key), 200) or "" for key in ("impersonate", "curves")},
+        "room": min(max(room, 0), 32) if isinstance(room, int) else 1,
+        "problem": words(said.get("problem"), 500),
+    }
+
+
+def _age(built: str | None) -> int:
+    """How many days ago its Firefox was the newest (0, if it doesn't say)."""
+    with contextlib.suppress(ValueError):
+        return (date.today() - date.fromisoformat(built or "")).days
+    return 0
+
+
+def _captcha(said: dict[str, Any]) -> Captcha | None:
+    picture, width, height = said.get("picture"), said.get("width"), said.get("height")
+    if not (isinstance(picture, str) and isinstance(width, int) and isinstance(height, int)):
+        return None
+    try:
+        data = base64.b64decode(picture, validate=True)
+    except (binascii.Error, ValueError):
+        return None
+    if not data.startswith(b"\x89PNG\r\n\x1a\n") or not (0 < width < 10_000 > height > 0):
+        return None
+    left = number(said.get("seconds"))
+    until = None if left is None else time.time() + left
+    return Captcha(data, width, height, said.get("typing") is True, until)
+
+
+def link(said: Any) -> dict[str, Any] | None:
+    """The file's request, as Firefox had it ready: its ``url`` and ``headers``, a form's fields
+    (``body``; None: it's not a form's), and whether its host has been ``asked`` for it already;
+    None if it isn't one that can be made again."""
+    if not isinstance(said, dict):
+        return None
+    url, headers = said.get("url"), said.get("headers")
+    if not isinstance(url, str) or not _LINK.fullmatch(url) or not isinstance(headers, list):
+        return None
+    if not 0 < len(headers) <= 100 or not all(map(_header, headers)):
+        return None
+    method, body = said.get("method"), said.get("body")
+    if method == "POST":
+        body = body or ""
+        if not isinstance(body, str) or not _FORM.fullmatch(body):
+            return None
+    elif method != "GET" or body is not None:
+        return None
+    return {"url": url, "headers": headers, "body": body, "asked": said.get("asked") is True}
+
+
+def _header(said: Any) -> bool:
+    """Whether it's one: its name, and its value."""
+    if not isinstance(said, list) or len(said) != 2 or not all(isinstance(s, str) for s in said):
+        return False
+    return bool(_TOKEN.fullmatch(said[0]) and _VALUE.fullmatch(said[1]))
+
+
+def words(said: Any, most: int = 500) -> str | None:
+    """A text, on one line and no longer than that; None if it isn't one."""
+    return " ".join(said[: 4 * most].split())[:most] or None if isinstance(said, str) else None
+
+
+def number(said: Any, most: float = 7 * 86400) -> float | None:
+    """A number from 0 to ``most``; None if it isn't one."""
+    if isinstance(said, bool) or not isinstance(said, int | float) or not 0 <= said < float("inf"):
+        return None
+    return min(said, most)

@@ -20,6 +20,11 @@ chown -R "$DOCKER_USER:$DOCKER_GROUP" /config 2>/dev/null \
     || echo "note: some of /config keeps its owner (is it mounted read-only?)" >&2
 chmod 700 /config
 
+# Where dl-ui meets its browser, if it has one (README: File hosts): its sockets are dl-ui's.
+if [ -d /run/dl-ui-browser ]; then
+    chown "$DOCKER_USER:$DOCKER_GROUP" /run/dl-ui-browser
+fi
+
 # /downloads may be a large shared folder: never recurse into it, and only take
 # over its top level when the user cannot write there yet.
 if [ -d /downloads ] && ! su-exec "$DOCKER_USER" test -w /downloads; then

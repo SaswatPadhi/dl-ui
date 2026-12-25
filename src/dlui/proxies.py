@@ -202,7 +202,7 @@ def scrubbed_env(base: dict[str, str], proxy: str | None = None) -> dict[str, st
 
 
 def exit_info(body: str) -> dict[str, Any] | None:
-    """Exit IP, place and network from a geo-IP reply (GeoJS, or ipinfo-style
+    """Exit IP, place, time zone and network from a geo-IP reply (GeoJS, or ipinfo-style
     JSON) or a bare IP address; None if ``body`` has no IP address."""
     try:
         data = json.loads(body)
@@ -220,6 +220,7 @@ def exit_info(body: str) -> dict[str, Any] | None:
         "ip": ip,
         "place": ", ".join(dict.fromkeys(place)),
         "country_code": data.get("country_code"),
+        "timezone": data.get("timezone"),  # ("Europe/Berlin")
         "org": None if org == "Unknown" else org,
     }
 
@@ -233,8 +234,8 @@ async def fetch(
 ) -> dict[str, Any]:
     """GET ``url`` with curl (sending ``headers``, "Name: value"), through the proxy (``None``:
     directly), in a jail that reaches the proxy alone (``what``: what it's for, as its log and
-    refusals say)."""
-    failed = {"ok": False, "http_code": None, "seconds": None, "body": ""}
+    refusals say). ``trip``: the seconds there and back, once connected."""
+    failed = {"ok": False, "http_code": None, "seconds": None, "trip": None, "body": ""}
     proxy, reach = await sandbox.pinned(proxy_url and ProxyProfile("", "", proxy_url))
     argv = ["curl", "-q", "-sS", "--max-time", "20", "--proto", "=http,https"]
     argv += curl_proxy_args(proxy and proxy.url)
@@ -266,7 +267,15 @@ async def fetch(
     ok = proc.returncode == 0 and 200 <= code < 400
     error = None if ok else redact(err.decode("utf-8", "replace").strip() or f"HTTP {code}")
     seconds = round(info["time_total"], 3) if "time_total" in info else None
-    return {"ok": ok, "http_code": code or None, "seconds": seconds, "error": error, "body": body}
+    trip = info.get("time_starttransfer", 0) - info.get("time_pretransfer", 0)
+    return {
+        "ok": ok,
+        "http_code": code or None,
+        "seconds": seconds,
+        "trip": round(trip, 3) if trip > 0 else None,
+        "error": error,
+        "body": body,
+    }
 
 
 async def check_proxy(proxy_url: str | None, test_url: str, env: dict[str, str]) -> dict[str, Any]:

@@ -1,0 +1,263 @@
+"""A browser's way out: a SOCKS5 proxy on a local socket, which leads through its run's proxy
+profile, or straight on for Direct.
+
+dl-ui listens on that socket, and hands it to this program as its standard input. It runs one for
+each browser, in a jail that reaches the profile's proxy and nothing else (``relay``): whatever a
+page does, or Firefox by itself, goes that way or nowhere.
+
+It has the standard library alone. What it's asked for, it says, a line of JSON for each host:
+
+- ``{"host": "example.com"}``: the first time it's asked for
+- ``{"failed": "example.com", "why": …}``: the first time it couldn't be reached
+- ``{"own": "…"}``: Firefox's own calls (to Mozilla, say), turned down: it's told to make none, but
+  a new version may think of one
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import contextlib
+import ipaddress
+import json
+import socket
+import ssl
+import struct
+import sys
+from collections.abc import Awaitable, Callable
+from urllib.parse import unquote, urlsplit
+
+CONNECT = 30  # seconds to connect, and to be let through
+Streams = tuple[asyncio.StreamReader, asyncio.StreamWriter]
+
+# SOCKS5's answers
+DONE, FAILED, FORBIDDEN, UNREACHABLE, REFUSED, UNKNOWN = 0, 1, 2, 4, 5, 7
+
+# What Firefox asks for by itself: hosts, or all of a domain's
+OWN = frozenset(
+    "detectportal.firefox.com aus5.mozilla.org addons.mozilla.org ads.mozilla.org "
+    "ciscobinary.openh264.org safebrowsing.googleapis.com".split()
+)
+OWNS = (
+    *(".services.mozilla.com", ".cdn.mozilla.net", ".telemetry.mozilla.org"),
+    *(".addons.mozilla.org", ".prod.mozaws.net", ".prod.cloudops.mozgcp.net"),
+)
+# Names only a local network answers for (as dl-ui's ``sandbox.local_name`` has them)
+LOCAL = (".lan", ".local", ".home.arpa", ".internal", ".localhost")
+
+
+class Unreached(Exception):
+    """A host that isn't reached: why, as SOCKS5 says it."""
+
+    def __init__(self, code: int, why: str) -> None:
+        super().__init__(why)
+        self.code = code
+
+
+def local(host: str) -> bool:
+    """Whether a host is this machine, or on a local network (this one's, or the proxy's): no
+    page has any business there, and one that tries learns nothing."""
+    try:
+        return not ipaddress.ip_address(host.split("%")[0]).is_global
+    except ValueError:
+        host = host.lower().rstrip(".")
+        return host == "localhost" or "." not in host or host.endswith(LOCAL)
+
+
+def own(host: str) -> bool:
+    host = host.lower().rstrip(".")
+    return host in OWN or host.endswith(OWNS)
+
+
+# --- what a browser asks ------------------------------------------------------------------------
+
+
+async def asked(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> tuple[str, int]:
+    """Where to, as SOCKS5 has it (without a sign-in: the socket is this browser's alone)."""
+    version, methods = await reader.readexactly(2)
+    if version != 5 or 0 not in await reader.readexactly(methods):
+        raise ConnectionError("not SOCKS5")
+    writer.write(b"\x05\x00")
+    version, command, _, kind = await reader.readexactly(4)
+    if kind == 1:
+        host = socket.inet_ntop(socket.AF_INET, await reader.readexactly(4))
+    elif kind == 4:
+        host = socket.inet_ntop(socket.AF_INET6, await reader.readexactly(16))
+    else:
+        host = (await reader.readexactly((await reader.readexactly(1))[0])).decode("ascii")
+    port = struct.unpack("!H", await reader.readexactly(2))[0]
+    if version != 5 or command != 1:
+        answer(writer, UNKNOWN)
+        raise ConnectionError("not a connection")
+    return host, port
+
+
+def answer(writer: asyncio.StreamWriter, code: int) -> None:
+    writer.write(bytes([5, code, 0, 1, 0, 0, 0, 0, 0, 0]))
+
+
+# --- the ways on --------------------------------------------------------------------------------
+
+
+async def to_proxy(host: str | None, port: int | None, **how: ssl.SSLContext | None) -> Streams:
+    try:
+        return await asyncio.open_connection(host, port, **how)
+    except OSError as exc:
+        why = exc.strerror or str(exc)
+        raise Unreached(FAILED, f"the proxy can't be reached ({why})") from None
+
+
+async def straight(host: str, port: int) -> Streams:
+    """For Direct: the jail lets it to public addresses alone."""
+    return await asyncio.open_connection(host, port, happy_eyeballs_delay=0.25)
+
+
+def through_socks(proxy: str) -> Callable[[str, int], Awaitable[Streams]]:
+    to = urlsplit(proxy)
+    user, password = (unquote(part or "").encode() for part in (to.username, to.password))
+
+    async def way(host: str, port: int) -> Streams:
+        reader, writer = await to_proxy(to.hostname, to.port)
+        try:
+            writer.write(b"\x05\x02\x00\x02" if user else b"\x05\x01\x00")
+            _, method = await reader.readexactly(2)
+            if method == 2:
+                sign_in = bytes([1, len(user)]) + user + bytes([len(password)]) + password
+                writer.write(sign_in)
+                if (await reader.readexactly(2))[1]:
+                    raise Unreached(FAILED, "the proxy turned down its user or password")
+            elif method:
+                raise Unreached(FAILED, "the proxy wants another sign-in")
+            writer.write(b"\x05\x01\x00" + address(host) + struct.pack("!H", port))
+            _, code, _, kind = await reader.readexactly(4)
+            if code:
+                raise Unreached(code, f"the proxy couldn't reach it (SOCKS error {code})")
+            size = {1: 4, 4: 16}.get(kind) or (await reader.readexactly(1))[0]
+            await reader.readexactly(size + 2)
+        except BaseException:
+            writer.close()
+            raise
+        return reader, writer
+
+    return way
+
+
+def address(host: str) -> bytes:
+    """A host as SOCKS5 has it: names are the proxy's to look up."""
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        name = host.encode("ascii")
+        return bytes([3, len(name)]) + name
+    return bytes([1 if ip.version == 4 else 4]) + ip.packed
+
+
+def through_http(proxy: str) -> Callable[[str, int], Awaitable[Streams]]:
+    to = urlsplit(proxy)
+    more = ""
+    if to.username:
+        user = f"{unquote(to.username)}:{unquote(to.password or '')}"
+        more = f"Proxy-Authorization: Basic {base64.b64encode(user.encode()).decode()}\r\n"
+    tls = ssl.create_default_context() if to.scheme == "https" else None
+
+    async def way(host: str, port: int) -> Streams:
+        reader, writer = await to_proxy(to.hostname, to.port, ssl=tls)
+        try:
+            where = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+            writer.write(f"CONNECT {where} HTTP/1.1\r\nHost: {where}\r\n{more}\r\n".encode())
+            head = await reader.readuntil(b"\r\n\r\n")
+            status = int(head.split(None, 2)[1])
+            if status // 100 != 2:
+                code = UNREACHABLE if status in (502, 503, 504) else FAILED
+                raise Unreached(code, f"the proxy couldn't reach it (HTTP {status})")
+        except BaseException:
+            writer.close()
+            raise
+        return reader, writer
+
+    return way
+
+
+# --- each connection ----------------------------------------------------------------------------
+
+
+class Relay:
+    def __init__(self, proxy: str | None, mine: list[str]) -> None:
+        if proxy is None:
+            self.way: Callable[[str, int], Awaitable[Streams]] = straight
+        else:
+            scheme = urlsplit(proxy).scheme
+            self.way = (through_socks if scheme == "socks5h" else through_http)(proxy)
+        self.mine = frozenset(mine)  # local addresses that the link itself is at
+        self.said: set[tuple[str, str]] = set()
+
+    def say(self, what: str, host: str, **more: str) -> None:
+        """Each thing of a host once."""
+        if (what, host) not in self.said and len(self.said) < 2000:
+            self.said.add((what, host))
+            print(json.dumps({what: host[:300], **more}), flush=True)
+
+    async def serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        with contextlib.suppress(OSError, EOFError, ValueError):
+            try:
+                host, port = await asyncio.wait_for(asked(reader, writer), CONNECT)
+                try:
+                    streams = await asyncio.wait_for(self.reach(host, port), CONNECT)
+                except Unreached as exc:
+                    answer(writer, exc.code)
+                    await writer.drain()
+                    return
+                answer(writer, DONE)
+                await both(reader, writer, *streams)
+            finally:
+                writer.close()
+
+    async def reach(self, host: str, port: int) -> Streams:
+        if own(host):
+            self.say("own", host)
+            raise Unreached(FORBIDDEN, "Firefox's own")
+        if local(host) and host not in self.mine:
+            raise Unreached(REFUSED, "a local address")
+        self.say("host", host)
+        try:
+            return await self.way(host, port)
+        except Unreached as exc:
+            self.say("failed", host, why=str(exc))
+            raise
+        except (OSError, EOFError, ValueError) as exc:  # (its proxy gone, say)
+            why = getattr(exc, "strerror", None) or str(exc) or type(exc).__name__
+            self.say("failed", host, why=why)
+            raise Unreached(REFUSED, why) from None
+
+
+async def both(*ends: asyncio.StreamReader | asyncio.StreamWriter) -> None:
+    """What either end says, to the other, till both are done."""
+    reader, writer, there, onward = ends
+    try:
+        await asyncio.gather(pour(reader, onward), pour(there, writer))
+    finally:
+        onward.close()
+
+
+async def pour(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    while data := await reader.read(1 << 16):
+        writer.write(data)
+        await writer.drain()
+    if writer.can_write_eof():
+        writer.write_eof()
+    else:  # (TLS has no such thing: the proxy's connection ends whole)
+        writer.close()
+
+
+async def main(spec: dict) -> None:
+    relay = Relay(spec["proxy"], spec["mine"])
+    listener = socket.socket(fileno=0)
+    server = await asyncio.start_unix_server(relay.serve, sock=listener)
+    await server.serve_forever()
+
+
+if __name__ == "__main__":
+    with open(sys.argv[1], encoding="utf-8") as given:
+        order = json.load(given)
+    with contextlib.suppress(KeyboardInterrupt):
+        asyncio.run(main(order))

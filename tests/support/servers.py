@@ -64,6 +64,7 @@ GEO = {
     "city": "Frankfurt am Main",
     "country": "Germany",
     "country_code": "DE",
+    "timezone": "Europe/Berlin",
     "organization_name": "Example Hosting",
 }
 
