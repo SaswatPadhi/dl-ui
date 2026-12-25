@@ -137,8 +137,10 @@ class Solving:
         self._told: list[str] = []  # by the user, to be solved: in line for a browser
         self._begun: set[str] = set()  # those whose runs have started for it
         self._going: dict[str, Going] = {}
+        self._why: dict[str, str] = {}  # why a job's is to be solved again
         self._known: dict[str, tuple[Any, ...]] = {}  # what a job's place in line goes by
         self._due = asyncio.Event()
+        self._turns = asyncio.Lock()  # the lines are gone through by one at a time
         self._keeping: asyncio.Task[None] | None = None
 
     async def start(self) -> None:
@@ -208,8 +210,13 @@ class Solving:
 
     def removed(self, job_id: str) -> None:
         self._there.discard(job_id)
+        self._why.pop(job_id, None)
         if self._known.pop(job_id, None):
             self._due.set()
+
+    def held(self) -> None:
+        """The queue's held: none of those told begins (``_look``)."""
+        self._due.set()
 
     def _browser_changed(self) -> None:
         if self.browser.problem:  # (the user isn't left with those it can't open)
@@ -224,19 +231,25 @@ class Solving:
             ends = [datetime.fromisoformat(until).timestamp() for until in self._until.values()]
             soonest = min((max(0.0, end - time.time()) for end in ends), default=None)
             if any(said and said.get("why") == NO_PLUGIN for said in self._shown.values()):
-                soonest = min(soonest or LOOK, LOOK)  # (one may be put there)
+                soonest = LOOK if soonest is None else min(soonest, LOOK)  # (one may be put there)
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._due.wait(), soonest and soonest + 0.1)
             self._due.clear()
             try:
                 await self._line_up()
-                await self._start_told()
             except Exception:
                 log.exception("couldn't tell whose turn it is at the file hosts")
                 await asyncio.sleep(1)
 
     async def _line_up(self) -> None:
-        """What each job that waits is told (shown on its card)."""
+        """The lines as they are now; and those told to be solved, begun as there's room."""
+        async with self._turns:
+            await self._look()
+            await self._start_told()
+
+    async def _look(self) -> None:
+        """What each job that waits is told (shown on its card), and what's to become of it: those
+        told to be solved are so for as long as it's their turn."""
         jobs = await self.store.unfinished_of(self.tools)
         if jobs:
             await asyncio.to_thread(KNOWN.look, self.settings.config_dir)
@@ -244,21 +257,25 @@ class Solving:
         solved = await asyncio.to_thread(
             lambda: {j.id for j in jobs if j.id in self._there or FileHost.has_link(folder / j.id)}
         )
+        # (Nothing's waited for from here on: all of it is as it is now)
         before = self._solved | self._alone
-        self._solved, self._alone = solved, set()
-        room = self.browser.room - len(self._begun) - len(self._told)
+        self._solved = solved
         self._until = {line: until for line, until in self._until.items() if until > now()}
+        held = self.manager.dispatcher.paused or self.manager.stopping
         busy: set[Line] = set()
         waiting: list[tuple[Job, Host | None]] = []
+        shown: dict[str, dict[str, Any] | None] = {}
         for job in jobs:
             host = KNOWN.of(job.url)
-            if job.status == RUNNING or job.id in self._solved or job.id in self.manager.active:
+            if job.status == RUNNING or job.id in solved or job.id in self.manager.active:
+                if job.id in solved:
+                    shown[job.id] = None
                 if host and not job.retry_at:
                     busy.add((host.id, job.proxy_id))
             else:
                 waiting.append((job, host))
         places: dict[Line, int] = {}
-        shown: dict[str, dict[str, Any] | None] = {}
+        told, alone = set(), []
         for job, host in waiting:
             if host is None:
                 shown[job.id] = {"state": "off", "why": NO_PLUGIN}
@@ -268,25 +285,32 @@ class Solving:
             said: dict[str, Any] | None = {"state": "line", "host": host.name, "place": place}
             if self.browser.problem:
                 said |= {"state": "off", "why": self.browser.problem}
-            elif job.id in self._told:
-                said["state"] = "told"
             elif place == 1 and line not in busy:
                 if until := self._until.get(line):
                     said |= {"state": "wait", "until": until}
+                elif job.id in self._told and not held:
+                    said["state"] = "told"
+                    told.add(job.id)
                 elif not host.alone or line in self._asked:
                     said["state"] = "ready"
+                    if why := self._why.get(job.id):
+                        said["why"] = why
                 else:
                     said = None
-                    if room > 0:  # (else it's its turn once a browser has gone)
-                        room -= 1
-                        self._alone.add(job.id)
+                    alone.append(job.id)
             shown[job.id] = said
+        self._told = [job_id for job_id in self._told if job_id in told]
+        # (The others by themselves are for once a browser has gone)
+        room = self.browser.room - len(self._begun) - len(self._told)
+        self._alone = set(alone[: max(room, 0)])
         last, self._shown = self._shown, shown
-        for job, _ in waiting:
-            if last.get(job.id, {}) != shown[job.id] and job.id not in self.manager.active:
-                self.manager.publish(job)
         if (self._solved | self._alone) - before:
             self.manager.dispatcher.wake()
+        for job in jobs:
+            changed = last.get(job.id, {}) != shown.get(job.id, {})
+            if changed and job.status == QUEUED and job.id not in self.manager.active:
+                with contextlib.suppress(JobError):  # (as it is by now: paused, say, or removed)
+                    self.manager.publish(await self.manager.get_job(job.id))
 
     def shown(self, job: Job) -> dict[str, Any] | None:
         """What a job's card says of its captcha; None once there's nothing to say: its file
@@ -334,24 +358,25 @@ class Solving:
 
     async def solve(self, ids: Sequence[str]) -> list[str]:
         """Open a browser for each of these jobs whose turn it is, as many at once as there's room
-        for, the others after them; and come to those that have one, having started by themselves.
-        Those it's for."""
+        for, the others after them; and come to those that have one (they started by themselves, or
+        somebody was here before). Those it's for."""
         if self.browser.problem:
             raise JobError(self.browser.problem, 503)
         if self.manager.dispatcher.paused:
             raise JobError("The queue is held: resume it first")
-        await self._line_up()
-        ids = list(dict.fromkeys(ids))
-        going = [i for i in ids if i in self._going and self._going[i].alone]
-        ready = [i for i in ids if (self._shown.get(i) or {}).get("state") == "ready"]
-        if not ready and not going:
-            raise JobError("There's no captcha to solve for it now")
-        for job_id in going:
-            self._come_to(job_id)
-        self._told += ready
-        await self._start_told()
-        await self._line_up()
-        return going + ready
+        async with self._turns:
+            await self._look()
+            ids = list(dict.fromkeys(ids))
+            ready = [i for i in ids if (self._shown.get(i) or {}).get("state") == "ready"]
+            there = {*self._told, *self._begun} & {*ids}
+            if not ready and not there:
+                raise JobError("There's no captcha to solve for it now")
+            for job_id in there & {*self._going}:
+                self._come_to(job_id)
+            self._told += ready
+            await self._start_told()
+            await self._look()
+        return [i for i in ids if i in there or i in ready]
 
     def _come_to(self, job_id: str) -> Going:
         """The user's at a job's browser: it stays open for them."""
@@ -363,7 +388,7 @@ class Solving:
         return going
 
     async def _start_told(self) -> None:
-        """Those told to be solved, started as there's room for their browsers."""
+        """Those told to be solved, begun as there's room for their browsers (just looked at)."""
         while self._told and len(self._begun) < self.browser.room:
             job_id = self._told.pop(0)
             self._begun.add(job_id)
@@ -428,6 +453,7 @@ class Solving:
         self._there.discard(job.id)  # (its file from before isn't there now)
         self._solved.discard(job.id)
         self._alone.discard(job.id)
+        self._why.pop(job.id, None)
         host = KNOWN.of(job.url)
         if alone := job.id not in self._begun:
             if not self._may_go_alone(host, job.proxy_id):  # (its link is gone, say)
@@ -628,13 +654,17 @@ class Solving:
         if how == "late":  # (nobody's there: no more of them are asked for)
             if not going.alone:
                 self._told.clear()
+            self._why[run.job.id] = "its captcha wasn't answered in time"
             return AGAIN, "it wasn't answered in time: nothing was sent"
         if how == "stopped":
             nobody = "nobody was there to solve it: " if going.alone else ""
             return AGAIN, f"{nobody}closed, nothing was sent"
         if how == "lost":
-            gone = "dl-ui's browser went away"  # (by itself, it's tried again as others are)
-            return (Outcome(ok=False, error=gone) if going.alone else AGAIN), gone
+            gone = "dl-ui's browser went away"
+            if going.alone:  # (tried again, as others are)
+                return Outcome(ok=False, error=gone), gone
+            self._why[run.job.id] = gone
+            return AGAIN, gone
         why = words(ended.get("why")) or "the browser failed, without a word"
         if kept := await asyncio.to_thread(self._keep_page, run.job, going, ended, why):
             run.state.update(page=True)

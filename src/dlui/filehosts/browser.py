@@ -160,17 +160,19 @@ class Browser:
             log.info("dl-ui's browser went away")
             self.changed()
 
-    def say(self, **message: Any) -> None:
-        """Tell the container (nothing, if it isn't there: its sessions have been told)."""
-        if self._writer and not self._writer.is_closing():
+    def say(self, **message: Any) -> bool:
+        """Tell the container. Whether it's there to be told (else its sessions know, by now)."""
+        if there := self._writer is not None and not self._writer.is_closing():
             self._writer.write(json.dumps(message).encode() + b"\n")
+        return there
 
     @contextlib.asynccontextmanager
     async def open(self, name: str, **order: Any) -> AsyncIterator[Session]:
         """A browser of a run's own, for as long as the block lasts: ``name`` is the run's, and
         ``order`` what the container is told of it. There's nothing left of it after."""
         session = self.sessions[name] = Session(self, name)
-        self.say(do="run", run=name, **order)
+        if not self.say(do="run", run=name, **order):  # (it has just gone)
+            session.heard({"say": "ended", "how": "lost"})
         try:
             yield session
         finally:
@@ -218,10 +220,10 @@ class Session:
             self.captcha = _captcha(message)
             self.looks += 1
             message = {"say": "captcha"}
-        elif message.get("say") == "ended":
+        elif message.get("say") == "ended":  # (the last thing there is: heard, whatever was)
             self.captcha = None
             self.ended.set()
-        if self.said.qsize() < 1000:  # (a page can make it say a lot)
+        if self.said.qsize() < 1000 or self.ended.is_set():  # (a page can make it say a lot)
             self.said.put_nowait(message)
 
     async def next(self) -> dict[str, Any]:

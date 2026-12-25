@@ -93,13 +93,13 @@ def _read(files: dict[str, tuple[Path, int, int]]) -> tuple[dict[str, Host], dic
             given[id_] = json.loads(path.read_text("utf-8"))
             if not isinstance(given[id_], dict):
                 raise NotOne("it isn't an object")
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RecursionError) as exc:
             given.pop(id_, None)
             wrong[id_] = str(exc)
     for id_, own in given.items():
         like = own.get("like")
         try:
-            if like is not None and like not in given:
+            if like is not None and not (isinstance(like, str) and like in given):
                 raise NotOne(f"there's no {like!r} for it to be like")
             made[id_] = Host.made(id_, {**given.get(like, {}), **own} if like else own)
         except NotOne as exc:

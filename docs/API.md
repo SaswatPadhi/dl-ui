@@ -142,7 +142,7 @@ A file host's download (`tool`: `filehost`) begins in dl-ui's browser, where its
 
 | `state` | |
 |---|---|
-| `ready` | its captcha can be solved now: it's its turn at its `host`, through its profile |
+| `ready` | its captcha can be solved now: it's its turn at its `host`, through its profile. `why` it's to be solved again, if it wasn't in time, or its browser went away |
 | `line` | another's turn first: its `place` in that line |
 | `wait` | its host's wait, `until` when; `POST /api/jobs/{id}/next` asks the host sooner |
 | `told` | told to be solved, in line for a browser |

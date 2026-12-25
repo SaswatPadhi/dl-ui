@@ -5,14 +5,18 @@ recipe of the user's."""
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import io
 import json
 import os
 import platform
+import sqlite3
 import threading
 import time
 import zipfile
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -23,6 +27,7 @@ from fastapi.testclient import TestClient
 from dlui.app import create_app
 from dlui.filehosts import browser as the_browser
 from dlui.filehosts.hosts import KNOWN, PLUGINS
+from dlui.store import Store
 from tests.conftest import wait_job
 from tests.support.browser import HEADERS, StandIn, Visit
 from tests.support.servers import Socks5Proxy, make_payload
@@ -33,6 +38,7 @@ RECIPE = {
     "pages": r"^https?://[^/]+/stand/",
     "steps": [{"name": "free", "press": "a.free"}],
 }
+OTHER = {**RECIPE, "name": "Other", "links": r"/other/(?<id>\w+)"}
 
 
 def recipe(settings, **more: Any) -> None:
@@ -228,15 +234,19 @@ def test_others_go_on_as_they_would(client, settings, file_server, add):
         assert client.get(f"/api/jobs/{other['id']}").json()["status"] == "running"
 
 
-def test_as_many_at_once_as_theres_room_for(client, settings, file_server, add):
-    """The others whose turn it is go after them; closed, they're to be solved again."""
-    other = {**RECIPE, "name": "Other", "links": r"/other/(?<id>\w+)"}
-    (settings.config_dir / PLUGINS / "other.json").write_text(json.dumps(other))
+@pytest.fixture
+def other(client, settings, file_server) -> Callable[[], dict]:
+    """A download of another host's, which its own plugin is for."""
+    (settings.config_dir / PLUGINS / "other.json").write_text(json.dumps(OTHER))
     KNOWN.look(settings.config_dir)
+    url = file_server.url("/other/b")
+    return lambda: client.post("/api/jobs", json={"url": url}).json()[0]
+
+
+def test_as_many_at_once_as_theres_room_for(client, settings, add, other):
+    """The others whose turn it is go after them; closed, they're to be solved again."""
     with StandIn(settings.browser_dir, lambda v: v.captcha() or v.tapped(), room=1) as browser:
-        one = add("a")
-        two = client.post("/api/jobs", json={"url": file_server.url("/other/b")}).json()[0]
-        solve(client, one, two)
+        solve(client, one := add("a"), two := other())
         until(client, one, lambda now: now["solve"].get("picture"))
         state(client, two, "told")
         assert len(browser.visits) == 1
@@ -248,6 +258,80 @@ def test_as_many_at_once_as_theres_room_for(client, settings, file_server, add):
         assert state(client, one, "ready")["attempts"] == 0
         client.post("/api/jobs/solve/stop", json={"ids": [one["id"], two["id"]]})
         state(client, two, "ready")
+
+
+def test_told_twice_at_once_its_begun_once(client, settings, add, monkeypatch):
+    """By two of the user's devices, or a tap that's sent again."""
+    claim = Store.claim
+
+    async def slow(store: Store, job_id: str) -> Any:
+        await asyncio.sleep(0.2)
+        return await claim(store, job_id)
+
+    monkeypatch.setattr(Store, "claim", slow)
+    with StandIn(settings.browser_dir, lambda v: v.captcha() or v.tapped()) as browser:
+        state(client, job := add("a"), "ready")
+        ask = {"url": "/api/jobs/solve", "json": {"ids": [job["id"]]}}
+        with ThreadPoolExecutor() as pool:
+            asked = [pool.submit(client.post, **ask) for _ in range(3)]
+            assert {one.result().status_code for one in asked} == {200}
+        until(client, job, lambda now: (now["solve"] or {}).get("picture"))
+        time.sleep(0.5)
+        assert state(client, job, "going") and len(browser.seen) == 1
+
+
+def test_the_queue_held_begins_none(client, settings, add, other):
+    """Nor those told already: they're to be solved again, once it's resumed."""
+    with StandIn(settings.browser_dir, lambda v: v.captcha() or v.tapped(), room=1) as browser:
+        solve(client, one := add("a"), two := other())
+        until(client, one, lambda now: now["solve"].get("picture"))
+        state(client, two, "told")
+        client.post("/api/queue/pause")
+        for job in (one, two):
+            assert state(client, job, "ready")["status"] == "queued"
+        client.post("/api/queue/resume")
+        time.sleep(0.5)
+        assert len(browser.seen) == 1 and state(client, two, "ready")
+
+
+def test_dl_ui_begins_none_as_it_stops(settings, registry, file_server):
+    (settings.config_dir / PLUGINS / "other.json").write_text(json.dumps(OTHER))
+    with contextlib.ExitStack() as stack:
+        with TestClient(create_app(settings, registry)) as client:
+            script = lambda v: v.captcha() or v.tapped()  # noqa: E731
+            browser = stack.enter_context(StandIn(settings.browser_dir, script, room=1))
+            urls = [file_server.url(path) for path in ("/stand/a", "/other/b")]
+            one, two = (client.post("/api/jobs", json={"url": url}).json()[0] for url in urls)
+            solve(client, one, two)
+            until(client, one, lambda now: now["solve"].get("picture"))
+            state(client, two, "told")
+        with contextlib.closing(sqlite3.connect(settings.db_path)) as db:
+            left = db.execute("SELECT status, attempts FROM jobs WHERE id = ?", (two["id"],))
+            assert left.fetchall() == [("queued", 0)]
+        assert len(browser.seen) == 1
+
+
+def test_told_as_long_as_its_its_turn(client, settings, add, other):
+    """Another that's put before it, or a pause, and it isn't any more: it's for the user to say
+    again. Never two of a host's at once through a profile."""
+    with StandIn(settings.browser_dir, lambda v: v.captcha() or v.tapped(), room=1) as browser:
+        first, second = add("a"), add("b")
+        solve(client, busy := other(), first)
+        until(client, busy, lambda now: now["solve"].get("picture"))
+        state(client, first, "told")
+        client.post(f"/api/jobs/{second['id']}/next")
+        state(client, first, "line")
+        solve(client, second)
+        client.post(f"/api/jobs/{second['id']}/pause")
+        client.post(f"/api/jobs/{second['id']}/resume")
+        state(client, second, "ready")
+        client.post("/api/jobs/solve/stop", json={"ids": [busy["id"]]})
+        until(client, busy, lambda now: not browser.visits)
+        time.sleep(0.5)
+        assert len(browser.seen) == 1 and state(client, second, "ready")
+        solve(client, second)
+        until(client, second, lambda now: now["solve"].get("picture"))
+        assert state(client, first, "line") and len(browser.seen) == 2
 
 
 def test_closed_before_its_begun_or_once_its_answered(client, settings, file_server, add):
@@ -502,6 +586,7 @@ def test_nobody_there_to_solve_it(client, settings, add):
         until(client, job, lambda now: "wasn't answered in time" in log(client, job))
         again = state(client, job, "ready")
         assert (again["status"], again["attempts"], len(browser.seen)) == ("queued", 0, 1)
+        assert again["solve"]["why"] == "its captcha wasn't answered in time"
 
 
 def test_the_browser_comes_and_goes(client, settings, add):
@@ -518,8 +603,32 @@ def test_the_browser_comes_and_goes(client, settings, add):
         until(client, job, lambda now: "update it" in now["solve"]["why"])
     with StandIn(settings.browser_dir, ends("late"), problem="it has no memory"):
         until(client, job, lambda now: now["solve"]["why"] == "it has no memory")
+    with StandIn(settings.browser_dir, lambda visit: visit.captcha() or visit.tapped()):
+        assert state(client, job, "ready")["solve"]["why"] == "dl-ui's browser went away"
+        solve(client, job)
+        until(client, job, lambda now: now["solve"].get("picture"))
+        client.post("/api/jobs/solve/stop", json={"ids": [job["id"]]})
+        assert "why" not in state(client, job, "ready")["solve"]  # (the user knows)
+
+
+def test_the_browser_goes_as_ones_to_begin(client, settings, add, monkeypatch):
+    """While its exit's address was looked up: it's to be solved again once there's a browser,
+    not waited for till the end of time."""
+    looks, gone = threading.Event(), threading.Event()
+
+    async def look(*_: Any) -> dict:
+        looks.set()
+        await asyncio.to_thread(gone.wait, 20)
+        return {}
+
+    monkeypatch.setattr("dlui.queue.solving.check_proxy", look)
     with StandIn(settings.browser_dir, ends("late")):
-        state(client, job, "ready")
+        solve(client, job := add("a"))
+        assert looks.wait(20)
+    until(client, add("b"), lambda now: (now["solve"] or {}).get("state") == "off")
+    gone.set()
+    assert state(client, job, "off")["attempts"] == 0
+    assert "went away" in log(client, job)
 
 
 def test_settings_say_how_the_browser_is(client, settings):
@@ -561,6 +670,31 @@ def test_paused_it_carries_on_with_its_link(client, settings, file_server, add):
     asked = [h.get("Range") for _, path, h in file_server.requests if path.startswith("/files/a.")]
     assert asked[0] is None and len(asked) == 2 and int(asked[1][6:-1]) > 400_000
     assert saved(settings, "a.rar").read_bytes() == make_payload("a.rar", 2000000)
+
+
+def test_resumed_with_its_link_it_waits_as_others_do(
+    client, settings, file_server, add, monkeypatch
+):
+    """In the queue's line, not its host's: that's what its card says, and so the pages open."""
+    file = file_server.url("/files/a.rar?size=2000000&rate=500000")
+    slow = file_server.url("/files/slow.bin?size=9000000&rate=600000")
+    client.put("/api/settings", json={"max_active": 1})
+    with StandIn(settings.browser_dir, solved(lambda visit: file)):
+        solve(client, job := add("a"))
+        tap(client, job)
+        until(client, job, lambda now: (now["stats"].get("bytes_done") or 0) > 400_000)
+        client.post(f"/api/jobs/{job['id']}/pause")
+        until(client, job, lambda now: now["status"] == "paused")
+        busy = client.post("/api/jobs", json={"url": slow, "tool": "curl"}).json()[0]
+        until(client, busy, lambda now: now["status"] == "running")
+        bus = client.app.state.services.manager.bus
+        shown, publish = [], bus.publish
+        monkeypatch.setattr(bus, "publish", lambda *said: shown.append(said) or publish(*said))
+        client.post(f"/api/jobs/{job['id']}/resume")
+        assert state(client, job, None)["status"] == "queued"
+        time.sleep(0.3)
+        last = [said for topic, said in shown if topic == "job" and said["id"] == job["id"]][-1]
+        assert (last["status"], last["solve"]) == ("queued", None)
 
 
 def test_paused_as_its_captcha_waits(client, settings, add):

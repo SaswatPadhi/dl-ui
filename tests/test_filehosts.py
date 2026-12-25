@@ -5,6 +5,7 @@ gets by its way out (``filehosts/relay_run.py``), and a file asked for as its Fi
 
 from __future__ import annotations
 
+import asyncio
 import http.server
 import json
 import socket
@@ -100,9 +101,11 @@ def test_plugins_are_taken_as_they_are_now(tmp_path):
         "nameless": {"links": "x"},
         "wrong": {"name": "Wrong", "links": "("},
         "orphan": {"like": "nobody", "name": "Orphan"},
+        "odd": {"like": ["first"], "name": "Odd"},
         "never": {"name": "Never", "links": "x", "between": "an hour"},
         "maybe": {"name": "Maybe", "links": "x", "alone": "mostly"},
         "broken": "{",
+        "deep": "[" * 200_000,
         "list": "[]",
         "huge": json.dumps({**FIRST, "notes": "x" * (1 << 20)}),
     }
@@ -159,6 +162,37 @@ def test_a_files_request_is_taken_as_it_is():
 )
 def test_what_isnt_a_files_request(wrong):
     assert browser.link({**GET, **wrong}) is None
+
+
+def heard(session: browser.Session) -> dict:
+    """The last thing that's said of a browser, soon."""
+
+    async def all_of_it() -> dict:
+        async with asyncio.timeout(5):
+            while (said := await session.next())["say"] != "ended":
+                pass
+        return said
+
+    return asyncio.run(all_of_it())
+
+
+def test_how_it_ended_is_heard_whatever_was_said_before(tmp_path):
+    session = browser.Session(browser.Browser(tmp_path), "one")
+    for _ in range(5000):
+        session.heard({"say": "pressed", "step": "x"})
+    session.heard({"say": "ended", "how": "link"})
+    session.heard({"say": "ended", "how": "lost"})
+    assert heard(session)["how"] == "link"
+
+
+def test_a_browser_that_isnt_there_any_more_says_so(tmp_path):
+    """Its container has just gone: nothing's waited for, nor as it's closed."""
+
+    async def asked() -> dict:
+        async with asyncio.timeout(5), browser.Browser(tmp_path).open("one") as session:
+            return await session.next()
+
+    assert asyncio.run(asked()) == {"say": "ended", "how": "lost"}
 
 
 def test_words_and_numbers():

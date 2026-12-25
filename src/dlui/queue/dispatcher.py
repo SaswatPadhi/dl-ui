@@ -102,6 +102,7 @@ class Dispatcher:
         if not problem:
             await self.store.set_setting("paused", "1")
         self.manager.publish_queue()
+        self.manager.solving.held()
         for run in self.manager.active.values():
             run.hold()
         self.wake()  # (for the dispatcher to wait for that, not for a job to start)
@@ -192,13 +193,19 @@ class Dispatcher:
 
     async def start_now(self, job_id: str) -> bool:
         """Start a job that waits, whatever its place in line and however many run: one whose
-        captcha the user is there to solve (its link is good for a while alone). Whether it was
-        there to start."""
+        captcha the user is there to solve (its link is good for a while alone). Whether it has:
+        not in a queue that's held, nor one that isn't there to start."""
         async with self.manager.claiming:
-            job = None if job_id in self.manager.active else await self.store.claim(job_id)
-            if job:
-                self._start(job)
-        return job is not None
+            if self.paused or self.manager.stopping or job_id in self.manager.active:
+                return False
+            if not (job := await self.store.claim(job_id)):
+                return False
+            if self.paused or self.manager.stopping:  # (as it was claimed: put back)
+                job.status, job.started_at, job.attempts = QUEUED, None, job.attempts - 1
+                await self.store.save_job(job)
+                return False
+            self._start(job)
+        return True
 
     def _full(self) -> list[str]:
         """The proxy profiles that run as many downloads as they may."""
