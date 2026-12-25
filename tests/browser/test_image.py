@@ -129,6 +129,20 @@ def test_a_captcha_thats_typed_into_another_sites_frame(half, hosts):
     assert ended["how"] == "refused", ended.get("html")
 
 
+def test_a_key_thats_held_down_isnt_repeated(half, hosts):
+    """By its display: what's typed would have a letter more than once, if the machine stalls as
+    its key is down."""
+    code = """
+import os
+from Xlib.display import Display
+shown = [Display(f":{name[1:]}") for name in os.listdir("/tmp/.X11-unix")]
+print([one.get_keyboard_control().global_auto_repeat for one in shown])
+"""
+    with half.run("https://media.test/own", {**FORMS, "steps": []}, hosts.port) as run:
+        run.next("opened")
+        assert set(json.loads(half.python(code))) == {0}
+
+
 def test_a_host_that_has_nothing_to_solve(half, hosts):
     """Its button is told from the others by its words; from its countdown on, nobody's needed."""
     steps = [

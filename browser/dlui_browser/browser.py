@@ -73,8 +73,8 @@ class Browser:
 
         display, seen = f":{self.slot}", DISPLAYS / f"X{self.slot}"
         width, height = desktop.screen
-        await self._spawn(
-            f"Xvfb {display} -screen 0 {width}x{height}x24 -nolisten tcp -ac",
+        await self._spawn(  # (-r: a key that's down for long isn't typed again and again)
+            f"Xvfb {display} -screen 0 {width}x{height}x24 -nolisten tcp -ac -r",
             self._jail("its display", write="/tmp"),
         )
         await self._there(seen)
