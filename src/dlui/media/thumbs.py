@@ -68,9 +68,18 @@ class Fetch:
     whole: bool = False  # the file itself: its download too
 
 
+@dataclass
+class Framing:
+    """A clip's frames being fingerprinted (``frames_later``), as the running tasks show it."""
+
+    task: asyncio.Task[None]
+    what: str  # the file it's a clip of, and which clip
+    began: float  # time.time()
+
+
 _fetching: dict[Path, Fetch] = {}  # by where it's kept
 _told: list[Callable[[Path], None]] = []  # as a fingerprint is kept (queue.copies)
-_framing: set[asyncio.Task[None]] = set()  # clips' frames being fingerprinted (in threads)
+_framing: dict[Path, Framing] = {}  # by the clip
 
 
 def listen(told: Callable[[Path], None]) -> None:
@@ -378,13 +387,28 @@ def tell(kept: Path) -> None:
         told(kept)
 
 
-def frames_later(clip: Path, root: Path, start: float) -> None:
+def frames_later(clip: Path, root: Path, start: float, what: str) -> None:
     """Fingerprint the frames a clip was cut with (``previews.keep_frames``: it was cut from
     ``start`` seconds into its video), in a thread, once it's shown: nothing waits for it, not a
-    window's preview, nor the next clip's turn to be cut. Those who listen are told then."""
+    window's preview, nor the next clip's turn to be cut. Those who listen are told then. Shown
+    among the running tasks as ``what`` (``framing``)."""
     task = asyncio.create_task(_frames(clip, root, start))
-    _framing.add(task)
-    task.add_done_callback(_framing.discard)
+    _framing[clip] = Framing(task, what, time.time())
+    task.add_done_callback(lambda done: _framing.pop(clip) if _framing[clip].task is done else None)
+
+
+def framing() -> dict[Path, Framing]:
+    """The clips whose frames are being fingerprinted, by where each is."""
+    return dict(_framing)
+
+
+def stop_framing(folder: Path, clip: Path | None = None) -> None:
+    """Stop fingerprinting the frames of the clips in ``folder`` (or of the one at ``clip``
+    alone), as the running tasks ask: nobody's told of them (a thread can't be stopped: what it
+    keeps is found as the clip's video is compared again)."""
+    for kept, under_way in list(_framing.items()):
+        if kept.parent == folder and clip in (None, kept):
+            under_way.task.cancel()
 
 
 async def _frames(clip: Path, root: Path, start: float) -> None:

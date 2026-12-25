@@ -3830,6 +3830,89 @@ def test_a_clip_is_shown_before_its_frames_are_fingerprinted(
     )
 
 
+def test_hashing_shows_among_the_running_tasks(settings, registry, file_server, monkeypatch):
+    """Hashing shows among the running tasks while it's under way: a job's clips' frames under the
+    job, the download folder's (of its files no job lists) under a job of its own, through no
+    proxy, with how many of its pictures wait their turn; and it stops from there, one at a time
+    or all of it, those waiting too."""
+    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    go = threading.Event()
+    keep, measure = previews.keep_frames, thumbs.measure
+
+    def keep_frames(clip, root, start):
+        go.wait(30)
+        return keep(clip, root, start)
+
+    async def measuring(file, picture, root):
+        await asyncio.to_thread(go.wait, 30)
+        return await measure(file, picture, root)
+
+    async def source(self, item, options, ctx, run):
+        return Media(file_server.url(f"/videos/{item.key}.mp4?seconds=20"), duration=20.0)
+
+    monkeypatch.setattr(previews, "keep_frames", keep_frames)
+    monkeypatch.setattr(thumbs, "measure", measuring)
+    monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
+    monkeypatch.setattr(Dummy, "preview_source", source)
+    monkeypatch.setattr(previews.Relay, "serving", _serving)
+    monkeypatch.setattr(previews, "chosen", previews.Choice(prefetch=0))
+    (folder := settings.download_dir / "x").mkdir(parents=True)
+    (folder / "v.mp4").write_bytes(video(20))
+    for n in range(3):
+        scene(n).save(folder / f"{n}.jpg")
+
+    def hashing() -> dict[tuple[str, str], tuple[list[str], int]]:
+        shown = client.get("/api/tasks").json()
+        return {
+            (p["profile"], job["id"]): ([t["what"] for t in group["tasks"]], group["waiting"])
+            for p in shown
+            for job in p["jobs"]
+            for group in job["groups"]
+            if group["kind"] == "hashing"
+        }
+
+    def stop(**what) -> None:
+        assert client.post("/api/tasks/stop", json=what).status_code == 200
+
+    with TestClient(create_app(settings, registry)) as client, contextlib.ExitStack() as later:
+        later.callback(go.set)  # (before dl-ui stops: its threads, done)
+        client.post("/api/queue/pause")
+        job = add(client, files="a.mp4")["id"]
+        client.post(f"/api/jobs/{job}/pause")
+        wait_listed(client, job)
+        for n in range(2):
+            assert client.get(f"/api/jobs/{job}/items/0/preview/{n}").status_code == 200
+        assert client.get("/api/clips/0/x/v.mp4").status_code == 200
+        mine, folder, clip = ("direct", job), ("direct", "downloads"), "v.mp4 · clip 1"
+        name = client.get(f"/api/jobs/{job}/items").json()[0]["name"]
+        wait_until(lambda: len(hashing().get(folder, ([], 0))[0]) == 2)  # (a picture, and v's)
+        [measured] = set(hashing()[folder][0]) - {clip}
+        assert measured in {"0.jpg", "1.jpg", "2.jpg"}  # (the others waiting their turn)
+        clips = [f"{name} · clip {n}" for n in (1, 2)]
+        assert hashing() == {mine: (clips, 0), folder: (hashing()[folder][0], 2)}
+
+        def tasks(job_id: str) -> list[dict]:
+            return next(
+                group["tasks"]
+                for profile in client.get("/api/tasks").json()
+                for shown in profile["jobs"]
+                if shown["id"] == job_id
+                for group in shown["groups"]
+                if group["kind"] == "hashing"
+            )
+
+        stop(job=job, task=tasks(job)[0]["id"])
+        wait_until(lambda: hashing()[mine] == (clips[1:], 0))
+        [picture] = [task["id"] for task in tasks("downloads") if task["what"] == measured]
+        stop(job="downloads", task=picture)  # (the next one's turn)
+        wait_until(lambda: len(hashing()[folder][0]) == 2 and hashing()[folder][1] == 1)
+        assert measured not in hashing()[folder][0]
+        stop(job="downloads", kind="hashing")
+        wait_until(lambda: folder not in hashing())
+        stop(job=job)
+        wait_until(lambda: hashing() == {})
+
+
 def test_videos_are_compared_by_the_clips_they_share(client, file_server, monkeypatch):
     """A video is compared by what it looks like as its clips are cut (from the file, downloaded;
     else through the relay), told as each is: the same video under another name is a copy;

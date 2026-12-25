@@ -28,10 +28,11 @@ import contextlib
 import functools
 import logging
 import time
-from collections.abc import Awaitable, Callable, Iterable
+from collections import Counter
+from collections.abc import Awaitable, Callable, Coroutine, Iterable
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from dlui import alike, safefs
 from dlui.alike import Clip, Index, Likeness, Print
@@ -39,6 +40,7 @@ from dlui.disk import browse, peeks
 from dlui.media import previews, thumbs
 from dlui.media.previews import MOST_CLIPS, preview_id
 from dlui.media.thumbs import thumb_id
+from dlui.queue.tasks import FOLDER, HASHING
 
 if TYPE_CHECKING:
     from dlui.disk.peeks import Peeks
@@ -46,6 +48,7 @@ if TYPE_CHECKING:
     from dlui.queue import JobManager
 
 log = logging.getLogger(__name__)
+_T = TypeVar("_T")
 
 AGAIN_AFTER = 1.0  # s: a job's files are gathered again once its changes stop for so long
 LEASE = 10.0  # s: what an open copies window lacks is fetched first, while it asks within this
@@ -104,7 +107,7 @@ class Copies:
         self._read: dict[Path, thumbs.Fingerprint] = {}  # pictures' fingerprints, read once
         self._framed: dict[Path, previews.Frames | None] = {}  # clips' frames', read once
         self._due: dict[str, asyncio.Task[None]] = {}  # jobs to gather again, soon
-        self._unread: dict[Path, None] = {}  # pictures kept from before fingerprints (in order)
+        self._unread: dict[Path, str] = {}  # pictures kept from before fingerprints (their files)
         self._work: asyncio.Task[None] | None = None
         self._fixing: asyncio.Task[None] | None = None  # (fingerprints them)
         self._wanted: dict[str, float] = {}  # by file: till when an open window lacks its picture
@@ -255,7 +258,7 @@ class Copies:
                 return
             self._read.update(read)
             self._framed.update(framed)
-            self._unread.update(dict.fromkeys(unread))
+            self._unread.update(unread)
             if self._unread and not self._fixing:
                 self._fixing = asyncio.create_task(self._refingerprint())
             by_idx = {item.idx: key for item in items if (key := key_of(job_id, item)) in prints}
@@ -280,18 +283,18 @@ class Copies:
         dict[str, Print],
         dict[Path, thumbs.Fingerprint],
         dict[Path, previews.Frames | None],
-        list[Path],
+        dict[Path, str],
     ]:
         """What's compared of a job's files (its folder of pictures and clips: ``folder``): those
         chosen or downloaded, pictures and videos, with what their pictures kept look like (one of
         the file itself first, downloaded), and videos' clips' frames; the fingerprints read anew,
-        and the frames'; and the pictures kept from before fingerprints. (In a thread: it reads,
-        and changes nothing.)"""
+        and the frames'; and the pictures kept from before fingerprints (their files' names). (In a
+        thread: it reads, and changes nothing.)"""
         root = self.manager.settings.download_dir
         clips = folder / "previews"
         folder /= "thumbs"
         kept, cut = (self._names(f, root) for f in (folder, clips))
-        prints, read, framed, unread = {}, {}, {}, []
+        prints, read, framed, unread = {}, {}, {}, {}
         for item in items:
             if (
                 item.gone
@@ -310,7 +313,7 @@ class Copies:
                     read[picture] = found
                     break
                 if picture.name in kept:
-                    unread.append(picture)
+                    unread[picture] = item.name
             own = found is None or url == mine  # (else a thumbnail's: a site's picture of it)
             key = key_of(job_id, item)
             prints[key] = Print(
@@ -354,16 +357,49 @@ class Copies:
 
     async def _refingerprint(self) -> None:
         """Fingerprint the pictures kept from before fingerprints, one at a time, those of the
-        files compared alone; each tells as it's done (``fingerprinted``)."""
+        files compared alone, each shown among its job's running tasks as it is; each tells as
+        it's done (``fingerprinted``)."""
         root = self.manager.settings.download_dir
         try:
             while self._unread:
                 picture = next(iter(self._unread))
-                del self._unread[picture]
+                name = self._unread.pop(picture)
                 with contextlib.suppress(OSError):
-                    await thumbs.refingerprint(picture, root)
+                    await self._hashing(
+                        picture.parent.parent.name, name, thumbs.refingerprint(picture, root)
+                    )
         finally:
             self._fixing = None
+
+    async def _hashing(self, job_id: str, what: str, work: Coroutine[Any, Any, _T]) -> _T | None:
+        """``work``, fingerprinting a file (``what``) of a job's (or the download folder's:
+        FOLDER), shown among its running tasks while it's under way: None if it's stopped there
+        (done again as it's needed: as its job's files are gathered, or a window lacks it)."""
+        task = asyncio.create_task(work)
+        with self.manager.tasks.doing(job_id, HASHING, what, task.cancel) as shown:
+            shown.began = time.time()
+            try:
+                return await task
+            except asyncio.CancelledError:
+                if (me := asyncio.current_task()) and me.cancelling():
+                    task.cancel()
+                    raise
+                return None
+
+    def unhashed(self) -> dict[str, int]:
+        """How many files wait to be fingerprinted, by job (FOLDER: the download folder's), as the
+        running tasks show them."""
+        waiting = Counter(picture.parent.parent.name for picture in self._unread)
+        return dict(waiting) | ({FOLDER: len(self._unmeasured)} if self._unmeasured else {})
+
+    def stop_hashing(self, job_id: str) -> None:
+        """A job's files (or the download folder's: FOLDER) waiting to be fingerprinted no longer
+        wait, as the running tasks ask: they're found again as they're needed (as its files are
+        gathered, or a window lacks them)."""
+        if job_id == FOLDER:
+            self._unmeasured.clear()
+        for picture in [p for p in self._unread if p.parent.parent.name == job_id]:
+            del self._unread[picture]
 
     # --- the download folder ---------------------------------------------------------------------
 
@@ -469,8 +505,9 @@ class Copies:
                 if not self._unmeasured:
                     break
                 path = next(iter(self._unmeasured))
+                work = self._measured(path, self._unmeasured.pop(path))
                 try:
-                    await self._measured(path, self._unmeasured.pop(path))
+                    await self._hashing(FOLDER, path.rpartition("/")[2], work)
                 except OSError as exc:  # (no process to spare, say: as it's walked again)
                     log.debug("couldn't fingerprint %s: %s", path, exc)
         finally:

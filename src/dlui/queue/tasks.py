@@ -12,8 +12,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
+from dlui.disk import peeks
 from dlui.errors import JobError
-from dlui.media.thumbs import fetching, stop_fetching
+from dlui.media.thumbs import fetching, framing, stop_fetching, stop_framing
 from dlui.proxies import DIRECT_ID
 from dlui.store import QUEUED, RUNNING, Job
 
@@ -25,7 +26,11 @@ log = logging.getLogger(__name__)
 # A job's download, and its background work, by kind, as the running tasks window shows them
 DOWNLOAD = "download"
 FILES, SIZES, PICTURES, CLIPS, TITLE = "files", "sizes", "pictures", "clips", "title"
-KINDS = (DOWNLOAD, FILES, SIZES, PICTURES, CLIPS, TITLE)  # (in the window's order)
+HASHING = "hashing"  # (fingerprints: pictures' and clips' frames', as files are compared)
+KINDS = (DOWNLOAD, FILES, SIZES, PICTURES, CLIPS, HASHING, TITLE)  # (in the window's order)
+# The download folder's own work (its files that no job lists), shown as a job's, through no proxy:
+# as no job's id can be (10 hex digits)
+FOLDER = "downloads"
 # A run's stage as it waits for its files to be listed: its file list alone (FILES) shows, not a
 # download, which hasn't begun
 LISTING_FIRST = "listing its files"
@@ -39,8 +44,9 @@ class Task:
     when it's needed (a job's files, when they're asked for, say)."""
 
     id: str
-    job_id: str
-    kind: str  # FILES, SIZES, PICTURES, CLIPS or TITLE (DOWNLOAD: Tasks.shown() adds those)
+    job_id: str  # (FOLDER: the download folder's)
+    # FILES, SIZES, PICTURES, CLIPS, HASHING or TITLE (DOWNLOAD: Tasks.shown() adds those)
+    kind: str
     what: str
     stop: Callable[[], object]
     began: float | None = None  # time.time()
@@ -198,10 +204,17 @@ class Tasks:
         for path, fetch in fetching().items():  # pictures, kept by thumbs
             job_id = path.parent.parent.name
             add(job_id, PICTURES, f"{PICTURES}:{path.stem}", fetch.name, fetch.began)
-        for (job_id, kind), waiting in self.waiting.items():
-            if count := waiting():
+        folder = self.manager.settings.previews_dir / peeks.FILES  # (the download folder's)
+        for path, under_way in framing().items():  # clips' frames, fingerprinted by thumbs
+            job_id = FOLDER if path.parent == folder else path.parent.parent.name
+            add(job_id, HASHING, f"{HASHING}:{path.stem}", under_way.what, under_way.began)
+        waiting = [(key, count()) for key, count in self.waiting.items()]
+        waiting += [((job_id, HASHING), n) for job_id, n in self.manager.copies.unhashed().items()]
+        for (job_id, kind), count in waiting:
+            if count:
                 jobs.setdefault(job_id, {}).setdefault(kind, {"tasks": [], "waiting": 0})
                 jobs[job_id][kind]["waiting"] += count
+        profiles_of[FOLDER] = DIRECT_ID
         return {
             job_id: (profile, {kind: kinds[kind] for kind in KINDS if kind in kinds})
             for job_id, kinds in jobs.items()
@@ -240,7 +253,8 @@ class Tasks:
             for job_id, run in self.manager.active.items()
         )
         waiting = sorted((key, count()) for key, count in self.waiting.items())
-        return self._changes, runs, len(self.under_way), len(fetching()), waiting
+        hashing = len(framing()), sorted(self.manager.copies.unhashed().items())
+        return self._changes, runs, len(self.under_way), len(fetching()), waiting, hashing
 
     async def telling(self) -> None:
         """Tell the pages how many tasks there are as that changes (as a lookup's parts are found,
@@ -272,20 +286,35 @@ class Tasks:
         when the file picker asks for them, or when the job is paused again or dl-ui restarts; a
         download, when it's resumed."""
         thumbs = self.manager.pictures.folder(job_id) / "thumbs"
-        if task_id == f"{DOWNLOAD}:{job_id}" or kind == DOWNLOAD or not (task_id or kind):
+        clips = self.manager.pictures.folder(job_id) / "previews"
+        if job_id == FOLDER:  # (its hashing alone, whatever's asked)
+            clips, kind = self.manager.settings.previews_dir / peeks.FILES, kind and HASHING
+        elif task_id == f"{DOWNLOAD}:{job_id}" or kind == DOWNLOAD or not (task_id or kind):
             await self._pause_quietly(job_id)
         if task_id:
             if (task := self.under_way.get(task_id)) and task.job_id == job_id:
                 task.stop()
             elif task_id.startswith(f"{PICTURES}:"):
                 stop_fetching(thumbs, thumbs / f"{task_id.partition(':')[2]}.webp")
+            elif task_id.startswith(f"{HASHING}:"):
+                stop_framing(clips, clips / f"{task_id.partition(':')[2]}.mp4")
         elif kind:
             self.stop(job_id, kind)
             if kind == PICTURES:
                 stop_fetching(thumbs)
+            elif kind == HASHING:
+                stop_framing(clips)
+                self.manager.copies.stop_hashing(job_id)
         else:
+            self.stop(job_id, HASHING)
+            stop_framing(clips)
+            self.manager.copies.stop_hashing(job_id)
+            if job_id == FOLDER:
+                return
             self.manager.listings.stop(job_id)
             self.manager.titles.stop(job_id)
+        if job_id == FOLDER:
+            return
         with contextlib.suppress(JobError):  # (the job is gone)
             job = await self.manager.get_job(job_id)
             if (

@@ -1,7 +1,15 @@
-"""The running tasks, in a browser: their count on the navbar's button."""
+"""The running tasks, in a browser: their count on the navbar's button, and their window."""
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import io
+import threading
+
+from dlui.media import thumbs
+from dlui.queue import copies
+from tests.support.servers import scene
 from tests.web.conftest import DESKTOP, NOWHERE, open_page, serve, until
 
 BADGE = """() => { const badge = document.querySelector('#tasks-count');
@@ -32,5 +40,48 @@ def test_the_navbar_counts_the_tasks_as_the_server_says(browser, monkeypatch):
         page.evaluate("(id) => fetch(`api/jobs/${id}`, { method: 'DELETE' })", job)
         until(page, f"() => ({BADGE})() === ''")
         assert not asked
+        page.context.close()
+        assert not page.errors
+
+
+def test_the_download_folders_hashing_shows_as_its_own(browser, monkeypatch):
+    """The download folder's hashing (of its files no job lists) shows in the running tasks as an
+    entry of its own, not counted as a job: a picture being fingerprinted, and how many wait;
+    one stopped, the next one's fingerprinted, and the navbar's count is told; all of it, none."""
+    go, measure = threading.Event(), thumbs.measure
+
+    async def measuring(file, picture, root):
+        await asyncio.to_thread(go.wait, 30)
+        return await measure(file, picture, root)
+
+    def jpeg(seed: int) -> bytes:
+        scene(seed).save(saved := io.BytesIO(), "JPEG")
+        return saved.getvalue()
+
+    def summed(text: str) -> str:
+        return f"() => document.querySelector('#tasks-summary').textContent === '{text}'"
+
+    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(thumbs, "measure", measuring)
+    monkeypatch.setattr("dlui.queue.tasks.TELL_EVERY", 0.05)
+    names = "(s) => [...document.querySelectorAll(`#tasks-tree ${s}`)].map((e) => e.textContent)"
+    named = "> details > summary > .task-name"
+    with (
+        serve(kept={f"x/{n}.jpg": jpeg(n) for n in range(3)}) as site,
+        contextlib.ExitStack() as later,
+    ):
+        later.callback(go.set)  # (before dl-ui stops: its threads, done)
+        page = open_page(browser, site.url, DESKTOP)
+        page.click("[data-bs-target='#tasks-modal']")
+        until(page, summed("1 running · 2 waiting"))
+        assert page.evaluate(names, f".task-job {named}") == ["Downloads folder"]
+        assert page.evaluate(names, f".task-group {named}") == ["Hashing"]
+        until(page, f"() => ({BADGE})() === '3'")
+        page.click("#tasks-tree .task-item .task-stop")  # (the next one's turn)
+        until(page, summed("1 running · 1 waiting"))
+        until(page, f"() => ({BADGE})() === '2'")
+        page.click("#tasks-tree .task-job > .task-stop")  # (all of it)
+        until(page, f"() => ({BADGE})() === ''")
+        until(page, "() => !document.querySelector('#tasks-tree .task-job')")
         page.context.close()
         assert not page.errors

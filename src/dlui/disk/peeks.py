@@ -222,7 +222,7 @@ class Peeks:
         if not cut:
             return None
         self._clips.setdefault(path.stem.rpartition("-")[0], set()).add(n)  # (its clips_id)
-        thumbs.frames_later(path, self.root, at[n])  # (once it's shown)
+        thumbs.frames_later(path, self.root, at[n], f"{real.name} · clip {n + 1}")
         return path
 
     async def _find(self) -> None:

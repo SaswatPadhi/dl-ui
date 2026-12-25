@@ -28,10 +28,13 @@ class ResolveRequest(BaseModel):
     urls: list[str] = Field(default_factory=list, max_length=MAX_URLS)
 
 
+_Kind = Literal["download", "files", "sizes", "pictures", "clips", "hashing", "title"]
+
+
 class TasksStop(BaseModel):
     profile: str | None = None  # all of its jobs' (or:)
     job: str | None = None
-    kind: Literal["download", "files", "sizes", "pictures", "clips", "title"] | None = None  # all
+    kind: _Kind | None = None  # all
     task: str | None = None  # one of them
 
 

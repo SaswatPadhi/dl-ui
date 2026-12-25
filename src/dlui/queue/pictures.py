@@ -385,7 +385,7 @@ class Pictures:
                         at = starts(item.duration or await length(file, root) or 0.0)
                         if not (n < len(at) and await cut(file, at[n], path, root)):
                             return None
-                        frames_later(path, root, at[n])  # (once it's shown)
+                        frames_later(path, root, at[n], what)  # (once it's shown)
                         return path
                     if previews.spared(tool.quota, done=False):  # (Settings: not MEGA's)
                         return None
@@ -404,7 +404,7 @@ class Pictures:
                                 video.duration = await length(url, root) or 0.0
                             at = starts(video.duration)
                             if n < len(at) and await cut(url, at[n], path, root):
-                                frames_later(path, root, at[n])  # (once it's shown)
+                                frames_later(path, root, at[n], what)  # (once it's shown)
                                 return path
                             self.relay.check(url)  # (a part that didn't come: not none, for now)
                             return None  # (none from past its end)

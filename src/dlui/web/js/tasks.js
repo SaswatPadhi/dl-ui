@@ -1,9 +1,10 @@
 // Running tasks: downloads, and what dl-ui does in the background, as a tree: each proxy profile it
 // goes through, each job, each kind of work (its download, file list, file sizes, thumbnails,
-// previews, title), then each task (how long it has run, or that it waits its turn), and how many
-// more wait to start. Any of it stops, at any level (a download pauses, keeping what it has):
-// what's stopped is done again when it's needed. Live while open (every second); what's folded,
-// and what has focus, stays so as it changes.
+// previews, hashing, title), then each task (how long it has run, or that it waits its turn), and
+// how many more wait to start; the Downloads folder's hashing (its files no job lists) as a job of
+// its own. Any of it stops, at any level (a download pauses, keeping what it has): what's stopped
+// is done again when it's needed. Live while open (every second); what's folded, and what has
+// focus, stays so as it changes.
 
 import { on, profile, proxyBadge, state, UNTITLED } from "./state.js";
 import { $, api, duration, esc, toast } from "./util.js";
@@ -16,8 +17,12 @@ const KINDS = {
   sizes: ["File sizes", "rulers"],
   pictures: ["Thumbnails", "image"],
   clips: ["Previews", "film"],
+  hashing: ["Hashing", "fingerprint"],
   title: ["Title", "type"],
 };
+const FOLDER = "downloads"; // (the Downloads folder's own work, as the server names it)
+/** The jobs, as they're counted: not the Downloads folder's work. */
+const jobsOf = (jobs) => jobs.filter((j) => j.id !== FOLDER);
 const EVERY = 1000; // ms between looks
 let timer = null;
 let looks = 0; // the last look's number: an earlier one's answer, come late, is dropped
@@ -101,7 +106,8 @@ function updateProfile(el, group) {
   }
   label(el, `Stop all via “${p.name}”`);
   const { text } = counts(group.jobs.flatMap((j) => j.groups));
-  put(el.querySelector(".task-meta"), [plural(group.jobs.length, "job"), text].join(" · "));
+  const jobs = jobsOf(group.jobs).length;
+  put(el.querySelector(".task-meta"), [jobs && plural(jobs, "job"), text].filter(Boolean).join(" · "));
   reconcile(el.querySelector(".task-jobs"), group.jobs, (j) => j.id, makeJob, updateJob);
 }
 
@@ -119,10 +125,12 @@ function updateJob(el, job) {
   const site = el.querySelector(".site");
   put(site, known?.site || "");
   site.classList.toggle("d-none", !known?.site);
-  const title = known ? known.title || UNTITLED : job.id;
+  const folder = job.id === FOLDER;
+  const title = folder ? "Downloads folder" : known ? known.title || UNTITLED : job.id;
   put(el.querySelector(".task-name"), title);
   el.querySelector(".task-name").classList.toggle("untitled", Boolean(known && !known.title));
-  label(el, known?.title ? `Stop all of “${known.title}”` : "Stop all of this job's work");
+  label(el, folder ? "Stop all of the Downloads folder's work"
+    : known?.title ? `Stop all of “${known.title}”` : "Stop all of this job's work");
   const status = known && !["queued", "running"].includes(known.status) ? known.status : ""; // (its download says)
   put(el.querySelector(".task-meta"), [status, counts(job.groups).text].filter(Boolean).join(" · "));
   reconcile(el.querySelector(".task-groups"), job.groups, (g) => `${job.id}:${g.kind}`,
@@ -170,7 +178,8 @@ function render(profiles) {
   $("#tasks-empty").classList.toggle("d-none", profiles.length > 0);
   const jobs = profiles.flatMap((p) => p.jobs);
   const all = counts(jobs.flatMap((j) => j.groups));
-  $("#tasks-summary").textContent = jobs.length ? [plural(jobs.length, "job"), all.text].join(" · ") : "";
+  const counted = jobsOf(jobs).length;
+  $("#tasks-summary").textContent = [counted && plural(counted, "job"), jobs.length && all.text].filter(Boolean).join(" · ");
 }
 
 async function look() {
