@@ -2,8 +2,8 @@
 // options (as it was added with them, or saved since; none if dl-ui no longer has its tool), and how
 // often its files are listed again by themselves, for new ones (never, at first: so many hours apart,
 // after everything else), saved together; when they last were, and a button that lists them again now;
-// Log, its log (the sheet closed, nothing saved). Closed otherwise (✕, Cancel, Esc, a tap beside it,
-// back), nothing changes. On a phone, it comes up from the bottom, the queue still in view above it.
+// Job log, its log (the sheet closed, nothing saved). Closed otherwise (✕, Cancel, Esc, a tap beside
+// it, back), nothing changes. On a phone, it comes up from the bottom, the queue still in view above it.
 
 import { opened } from "./back.js";
 import { openLog } from "./log.js";

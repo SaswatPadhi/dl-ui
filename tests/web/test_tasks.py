@@ -53,7 +53,7 @@ def test_the_navbars_counts_are_short(browser, monkeypatch):
         page = open_page(browser, site.url, DESKTOP)
         until(page, f"() => ({BADGE})() === '13\\u200aK'")
         button = "[data-bs-target='#tasks-modal']"
-        assert page.get_attribute(button, "title") == "Running tasks (12,950)"
+        assert page.get_attribute(button, "title") == "Tasks (12,950)"
         counts = [999, 1000, 1049, 1050, 9949, 9950, 999_499, 999_500, 1_250_000]
         short = "async (ns) => ns.map((await import('./js/util.js')).compact)"
         assert page.evaluate(short, counts) == [

@@ -36,7 +36,7 @@ on("tasks", () => {
   const button = badge.closest("button");
   badge.textContent = compact(state.tasks);
   badge.classList.toggle("d-none", !state.tasks);
-  button.title = state.tasks ? `Running tasks (${state.tasks.toLocaleString()})` : "Running tasks";
+  button.title = state.tasks ? `Tasks (${state.tasks.toLocaleString()})` : "Tasks";
   button.setAttribute("aria-label", button.title);
 });
 
