@@ -52,10 +52,11 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 | 3.3 | Open directories; downloads added again; plugins that bow out |
 | 3.4 | The download folder and the file picker, one window; downloads follow the disk |
 | 3.5 | Each link's own tool and options; the tools' defaults in Settings |
+| 3.6 | FTP and FTPS links; a security review and a functional one, fixed; the code in packages |
 
 ## Next
 
-- **3.6:** download groups and duplicate review.
+- **3.7:** download groups and duplicate review.
 - **Ideas** (nothing promised): per-site proxy rules; a profile's health, and a queue held while it's down; fallback profiles; presets (*Music: m4a, Direct*); subscriptions; a share target, an iOS Shortcut, a bookmarklet; notifications (ntfy, Apprise, a webhook); more tools as plugins (aria2c, spotdl, gdown, wget); cookie files uploaded in Settings.
 
 ## Decisions
