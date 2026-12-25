@@ -350,21 +350,21 @@ def touch_icon(browser: Browser) -> None:
 
 
 def balance(readme: Path) -> None:
-    """Make the screenshots side by side in the README (a paragraph of them) as tall as each
-    other, as they are now: each row's widths, keeping about their total."""
-    row = re.compile(
-        r'<p align="center">(?:\s*<img src="docs/screenshots/[^>]+>\s*(?:&nbsp;)*)+\s*</p>'
-    )
-    shot = re.compile(r'(<img src="docs/screenshots/([\w-]+\.png)"[^>]*? width=")(\d+)(")')
+    """Make the screenshots side by side in the README (a paragraph of them) as tall as each other,
+    and as wide as the page together: all of them in a row, or on a phone two at a time (their
+    ``<source>``'s width). What's left of 100% is between them (``hspace``, and a space)."""
+    row = re.compile(r'<p align="center">\s*(?:<picture>.*?</picture>\s*)+</p>', re.S)
+    shot = re.compile(r'<img src="docs/screenshots/([\w-]+\.png)"')
+
+    def share(aspects: list[float], total: float) -> list[float]:
+        return [total * aspect / sum(aspects) for aspect in aspects]
 
     def even(match: re.Match[str]) -> str:
-        shots = shot.findall(match[0])
-        if len(shots) < 2:
-            return match[0]
-        aspects = [(lambda w, h: w / h)(*Image.open(OUT / name).size) for _, name, _, _ in shots]
-        height = sum(int(width) for _, _, width, _ in shots) / sum(aspects)
-        widths = iter(round(height * aspect) for aspect in aspects)  # (each as tall)
-        return shot.sub(lambda m: f"{m[1]}{next(widths)}{m[4]}", match[0])
+        sizes = [Image.open(OUT / name).size for name in shot.findall(match[0])]
+        aspects = [width / height for width, height in sizes]
+        phone = [w for i in range(0, len(aspects), 2) for w in share(aspects[i : i + 2], 95)]
+        widths = iter(w for pair in zip(phone, share(aspects, 92.5), strict=True) for w in pair)
+        return re.sub(r'width="[\d.]+%"', lambda _: f'width="{next(widths):.2f}%"', match[0])
 
     text = readme.read_text("utf-8")
     readme.write_text(row.sub(even, text), "utf-8")
