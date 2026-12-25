@@ -19,6 +19,8 @@ dependencies = [
     "pydantic-settings>=2.6",
     # gallery-dl talks to SOCKS proxies through requests + PySocks
     "pysocks>=1.7.1",
+    # how alike files' names are, for their copies
+    "rapidfuzz>=4.0",
     "uvicorn>=0.34",
     "yt-dlp[default,curl-cffi]>=2026.11.23",
 ]

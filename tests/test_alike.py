@@ -1,0 +1,142 @@
+"""How alike files are, and which are copies of which (``dlui.alike``)."""
+
+from __future__ import annotations
+
+import random
+
+from dlui import alike
+from dlui.alike import Index, Likeness, Print, compare, name_of, named
+
+
+def test_names_as_theyre_compared():
+    """A name's stem, folded, without what copies' names get; its numbers have to be the same."""
+    assert name_of("IMG_4021 (1).JPG") == name_of("img-4021.jpeg") == "img 4021"
+    assert name_of("Sunset [dQw4w9WgXcQ].mp4") == name_of("sunset 1080p copy.webm") == "sunset"
+    assert name_of("Ｆｕｌｌ　Ｗｉｄｔｈ.png") == "full width"
+    assert name_of("a/b/[abc123].jpg") == ""
+    assert named(name_of("IMG_4021.jpg"), name_of("IMG_4024.jpg")) == 0  # (88% by its letters)
+    assert named(name_of("Episode 07.mkv"), name_of("episode 7.mp4")) == 1
+    assert named(name_of("[a].jpg"), name_of("[b].jpg")) == 0  # (nothing to go by)
+    assert 0.85 < named(name_of("Summer at the lake.jpg"), name_of("Summer at a lake.jpg")) < 1
+
+
+def test_how_alike_two_files_are():
+    """By what they look like, three times as much as by their names; less as their shapes or,
+    videos, their lengths differ. Exact copies are alike whatever else; a picture and a video
+    are never compared; what isn't known yet, isn't."""
+    one = Print("a", video=False, name="sunset", picture=0, width=800, height=600)
+    assert compare(one, Print("b", False, "sunset", picture=0b111, width=400, height=300)) == (
+        Likeness(visual=1 - 3 / 32, named=1, overall=(3 * (1 - 3 / 32) + 1) / 4)
+    )
+    wide = compare(one, Print("b", False, "sunset", picture=0, width=1600, height=600))
+    assert wide.overall == 0.5  # (4:3 against 8:3)
+    assert compare(one, Print("b", False, "x", picture=(1 << 32) - 1)).visual == 0  # (half apart)
+    assert compare(one, Print("b", True, "sunset")) is None
+    assert compare(one, Print("b", False, "sunset")) == Likeness(None, 1, None)
+    exact = compare(Print("a", False, "x", checksum="ab"), Print("b", False, "y", checksum="ab"))
+    assert exact.exact and exact.overall == 1
+    video = Print("a", True, "trip", frames=(0, 0, None), duration=60)
+    longer = compare(video, Print("b", True, "trip", frames=(0, 0b1111, 5), duration=120))
+    assert longer.visual == (1 + 1 - 4 / 32) / 2 and longer.overall == (3 * longer.visual + 1) / 8
+
+
+def test_what_makes_a_copy():
+    """Exact; or overall over its threshold; or, while what one looks like isn't known yet, a
+    name over its own."""
+    assert Likeness(0.1, 0, 0.1, exact=True).copy()
+    assert Likeness(0.8, 0.5, 0.725).copy() and not Likeness(0.8, 0.4, 0.69).copy()
+    assert Likeness(None, 0.9, None).copy() and not Likeness(None, 0.8, None).copy()
+    assert not Likeness(0.2, 1, 0.4).copy()  # (looked at: not, however alike its name)
+
+
+def prints(rng: random.Random, n: int) -> list[Print]:
+    """Files around the thresholds: fingerprints a few bits from one another or not at all,
+    names alike, unlike, or with other numbers, shapes and lengths of their own, a few the same
+    bytes, a few of them still to be seen."""
+    words = ["sunset", "beach", "summer at the lake", "summer at a lake", "trip", "cat", "dog"]
+    looks = [rng.getrandbits(64) for _ in range(12)]
+    made = []
+    for key in range(n):
+        video = rng.random() < 0.3
+        name = rng.choice(words) + rng.choice(["", " 1", " 2", " 12"]) + rng.choice(["", "s"])
+
+        def near() -> int | None:
+            if rng.random() < 0.15:
+                return None
+            flipped = rng.sample(range(64), rng.randrange(14))
+            return rng.choice(looks) ^ sum(1 << bit for bit in flipped)
+
+        made.append(
+            Print(
+                str(key),
+                video,
+                name_of(name),
+                picture=None if video else near(),
+                frames=tuple(near() for _ in range(3)) if video else (),
+                checksum=rng.choice([None] * 8 + ["x", "y"]),
+                width=rng.choice([None, 800, 600]),
+                height=rng.choice([None, 600]),
+                duration=rng.choice([None, 60, 62, 120]) if video else None,
+            )
+        )
+    return made
+
+
+def test_copies_are_found_without_comparing_every_pair():
+    """What could be a copy (candidates) takes in every copy, there are few others, and those
+    found are those comparing every pair finds, as files are added and removed."""
+    rng = random.Random(7)
+    files = prints(rng, 400)
+    index = Index()
+    for p in files:
+        index.add(p)
+    looked = 0
+    for p in files:
+        want = {
+            q.key for q in files if q.key != p.key and (alike := compare(p, q)) and alike.copy()
+        }
+        assert set(index.copies(p)) == want, p
+        looked += len(index.candidates(p))
+    assert looked < len(files) ** 2 / 4  # (most pairs never compared)
+    gone, kept = files[::2], files[1::2]
+    for p in gone:
+        index.remove(p.key)
+    for p in kept:
+        want = {q.key for q in kept if q.key != p.key and (alike := compare(p, q)) and alike.copy()}
+        assert set(index.copies(p)) == want
+    for p in kept:
+        index.remove(p.key)
+    assert (index.prints, index._looks, index._names, index._bytes) == ({}, {}, {}, {})
+
+
+def test_a_name_too_unlike_to_be_compared_makes_no_copy():
+    """Under NAME_CUTOFF, a name can't make a copy of a file more than PICTURE_APART bits from it,
+    however alike else: so those aren't looked at."""
+    apart = (1 << alike.PICTURE_APART + 1) - 1
+    best = Likeness(alike.looks(0, apart), alike.NAME_CUTOFF - 0.01, None)
+    overall = (3 * best.visual + best.named) / 4
+    assert not Likeness(best.visual, best.named, overall).copy()
+
+
+def test_copies_at_the_edges_of_what_is_looked_at():
+    """A copy PICTURE_APART bits apart, its name under NAME_CUTOFF but alike enough, is found by
+    what it looks like, however its bits are spread; one a bit further apart, by its name just
+    over the cutoff, though no part of their fingerprints is the same."""
+    by_looks = sum(1 << bit for bit in (0, 11, 22, 33, 44, 55))  # (each in a part of 6 of its own)
+    by_name = sum(1 << bit for bit in (0, 9, 18, 27, 37, 46, 55))  # (one in each part)
+    assert (by_looks.bit_count(), by_name.bit_count()) == (
+        alike.PICTURE_APART,
+        alike.PICTURE_APART + 1,
+    )
+    under, over = ("summer lake", "lake view"), ("red barn", "barn owl")
+    assert named(*map(name_of, under)) < alike.NAME_CUTOFF < named(*map(name_of, over))
+    for (one, other), apart in ((under, by_looks), (over, by_name)):
+        a, b = (
+            Print("a", False, name_of(one), picture=0),
+            Print("b", False, name_of(other), picture=apart),
+        )
+        assert compare(a, b).copy()
+        index = Index()
+        index.add(a)
+        index.add(b)
+        assert set(index.copies(a)) == {"b"} and set(index.copies(b)) == {"a"}

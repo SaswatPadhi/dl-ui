@@ -1,0 +1,230 @@
+"""How alike two files are, and so whether one is a copy of the other.
+
+A picture is compared with pictures alone, a video with videos: by what they look like (a
+picture's fingerprint, ``media.shrink.phash``, 64 bits; a video's, those of its frames at its
+clips' places), by their names, and by their bytes (exact copies, both downloaded).
+
+Overall, two files are as alike as (3 x what they look like + their names) / 4, times how close
+their shapes are (the narrower's over the wider's) and, videos, their lengths (the shorter over
+the longer); exact copies, 1. One is a copy of the other if they're exact copies, if overall
+they're over its threshold, or, while what one of them looks like isn't known yet, if their
+names are over theirs: that's still to be seen.
+
+Most pairs are never compared. One over the overall threshold either looks much like the other
+(PICTURE_APART bits apart at most, so a part of their fingerprints is the same: ``Index``), or
+has a name much like its (NAME_CUTOFF or more: among the names with its numbers).
+"""
+
+from __future__ import annotations
+
+import itertools
+import math
+import re
+import unicodedata
+from dataclasses import dataclass
+
+from rapidfuzz import fuzz, process
+
+THRESHOLDS = {"overall": 0.7, "visual": 0.9, "named": 0.85}  # (over which they're alike)
+BITS = 64  # a fingerprint's
+PICTURE_APART = 6  # bits, at most, between two that look alike enough without their names
+_PARTS = 7  # of a fingerprint: PICTURE_APART bits apart, one of them is the same
+
+
+def looks(a: int, b: int) -> float:
+    """How alike two fingerprints are: 1 the same, 0 for half their bits apart or more (as for
+    pictures unlike, at random)."""
+    return max(0.0, 1 - (a ^ b).bit_count() / (BITS / 2))
+
+
+# Under it, a name too unlike to make a copy of a file that doesn't look like it at all closely
+# (more than PICTURE_APART bits apart): overall, they wouldn't reach the threshold
+NAME_CUTOFF = (
+    math.floor(100 * (4 * THRESHOLDS["overall"] - 3 * looks(0, (1 << PICTURE_APART + 1) - 1))) / 100
+)
+
+_EXTENSION = re.compile(r"\.[^\W_]{1,5}$")
+_BRACKETED = re.compile(r"\[[^\]]*\]|\{[^}]*\}")  # ids: [dQw4w9WgXcQ]
+_COPIED = re.compile(r"\(\d{1,3}\)|\bcopy\b")  # what a copy's name gets: (1), copy
+_QUALITY = re.compile(r"\b(?:\d{3,4}p|[2-8]k|u?hd|fhd|hq)\b")  # 1080p, 4k
+_NUMBER = re.compile(r"\d+")
+
+
+def name_of(name: str) -> str:
+    """A file's name as it's compared: its stem, its letters folded (case, width, accents' ways
+    of being written), without what copies' names add (ids in brackets, (1), copy, a quality),
+    any run of what isn't a letter or a digit one space, and numbers as they are (007 is 7)."""
+    stem = _EXTENSION.sub("", name.rpartition("/")[2])
+    folded = unicodedata.normalize("NFKC", stem).casefold()
+    for added in (_BRACKETED, _COPIED, _QUALITY):
+        folded = added.sub(" ", folded)
+    folded = _NUMBER.sub(lambda number: str(int(number[0])), folded)
+    return " ".join(re.sub(r"[\W_]+", " ", folded).split())
+
+
+def numbers(name: str) -> tuple[int, ...]:
+    """The numbers in a name (``name_of``'s), in order."""
+    return tuple(int(n) for n in _NUMBER.findall(name))
+
+
+def named(a: str, b: str) -> float:
+    """How alike two names are (``name_of``'s), 0 to 1. Unlike, whatever else, if their numbers
+    aren't the same (a camera's pictures, a series' episodes); a name of nothing, unlike any."""
+    if not a or not b or numbers(a) != numbers(b):
+        return 0.0
+    return fuzz.ratio(a, b) / 100
+
+
+def closeness(a: float | None, b: float | None) -> float:
+    """The smaller of two sizes over the larger; 1 if one isn't known."""
+    if not a or not b or a <= 0 or b <= 0:
+        return 1.0
+    return min(a, b) / max(a, b)
+
+
+@dataclass(frozen=True)
+class Print:
+    """What a file is compared by, as far as it's known."""
+
+    key: str  # which file it is
+    video: bool  # (else a picture)
+    name: str  # as compared (name_of's)
+    picture: int | None = None  # a picture's fingerprint
+    frames: tuple[int | None, ...] = ()  # a video's: its frames', at its clips' places
+    checksum: str | None = None  # its bytes' (SHA-256): downloaded
+    width: int | None = None
+    height: int | None = None
+    duration: float | None = None  # seconds, a video's
+
+    def seen(self) -> bool:
+        """Whether what it looks like is known."""
+        return (
+            self.picture is not None if not self.video else any(f is not None for f in self.frames)
+        )
+
+
+@dataclass(frozen=True)
+class Likeness:
+    """How alike two files are, 0 to 1."""
+
+    visual: float | None  # what they look like; None while one of them isn't known
+    named: float
+    overall: float | None  # (None as visual is)
+    exact: bool = False  # the same bytes
+
+    def copy(self) -> bool:
+        """Whether one is a copy of the other (or may well be, as far as it's known)."""
+        if self.exact or (self.overall is not None and self.overall >= THRESHOLDS["overall"]):
+            return True
+        return self.visual is None and self.named >= THRESHOLDS["named"]
+
+
+def compare(a: Print, b: Print) -> Likeness | None:
+    """How alike two files are; None if they're of two kinds (a picture, a video)."""
+    if a.video != b.video:
+        return None
+    names = named(a.name, b.name)
+    if a.checksum and a.checksum == b.checksum:
+        return Likeness(1.0, names, 1.0, exact=True)
+    if not a.video:
+        visual = (
+            looks(a.picture, b.picture) if a.picture is not None and b.picture is not None else None
+        )
+    else:
+        both = [
+            looks(x, y)
+            for x, y in zip(a.frames, b.frames, strict=False)
+            if x is not None and y is not None
+        ]
+        visual = sum(both) / len(both) if both else None
+    if visual is None:
+        return Likeness(None, names, None)
+    shape = closeness(*(p.width / p.height if p.width and p.height else None for p in (a, b)))
+    length = closeness(a.duration, b.duration) if a.video else 1.0
+    return Likeness(visual, names, (3 * visual + names) / 4 * shape * length)
+
+
+def _parts(fingerprint: int) -> list[tuple[int, int]]:
+    """A fingerprint in _PARTS parts, each with where it is."""
+    edges = [round(n * BITS / _PARTS) for n in range(_PARTS + 1)]
+    return [
+        (n, fingerprint >> lo & (1 << hi - lo) - 1)
+        for n, (lo, hi) in enumerate(itertools.pairwise(edges))
+    ]
+
+
+class Index:
+    """The files as they're compared: each one's ``Print``, and what finds those that could be its
+    copies without looking at all the others (``candidates``)."""
+
+    def __init__(self) -> None:
+        self.prints: dict[str, Print] = {}
+        self._looks: dict[
+            tuple[bool, int, int, int], set[str]
+        ] = {}  # (video, place, part, its bits)
+        self._names: dict[tuple[bool, tuple[int, ...]], dict[str, str]] = {}  # by their numbers
+        self._bytes: dict[str, set[str]] = {}  # by checksum
+
+    def _keys(
+        self, p: Print
+    ) -> tuple[list[tuple[bool, int, int, int]], tuple[bool, tuple[int, ...]] | None]:
+        prints = [p.picture] if not p.video else list(p.frames)
+        looks = [
+            (p.video, place, *part)
+            for place, f in enumerate(prints)
+            if f is not None
+            for part in _parts(f)
+        ]
+        return looks, ((p.video, numbers(p.name)) if p.name else None)
+
+    def add(self, p: Print) -> None:
+        """A file, or what's known of it now."""
+        self.remove(p.key)
+        self.prints[p.key] = p
+        looks, names = self._keys(p)
+        for key in looks:
+            self._looks.setdefault(key, set()).add(p.key)
+        if names:
+            self._names.setdefault(names, {})[p.key] = p.name
+        if p.checksum:
+            self._bytes.setdefault(p.checksum, set()).add(p.key)
+
+    def remove(self, key: str) -> None:
+        """A file no longer compared (gone, say)."""
+        if (p := self.prints.pop(key, None)) is None:
+            return
+        looks, names = self._keys(p)
+        for found in looks:
+            keys = self._looks[found]
+            keys.discard(key)
+            if not keys:
+                del self._looks[found]
+        if names:
+            group = self._names[names]
+            del group[key]
+            if not group:
+                del self._names[names]
+        if p.checksum:
+            same = self._bytes[p.checksum]
+            same.discard(key)
+            if not same:
+                del self._bytes[p.checksum]
+
+    def candidates(self, p: Print) -> set[str]:
+        """The files that could be copies of ``p``: all others are too unlike to be."""
+        looks, names = self._keys(p)
+        found = set().union(*(self._looks.get(key, ()) for key in looks))
+        if names and (group := self._names.get(names)):
+            alike = process.extract(
+                p.name, group, scorer=fuzz.ratio, score_cutoff=100 * NAME_CUTOFF, limit=None
+            )
+            found.update(key for _, _, key in alike)
+        if p.checksum:
+            found |= self._bytes.get(p.checksum, set())
+        found.discard(p.key)
+        return found
+
+    def copies(self, p: Print) -> dict[str, Likeness]:
+        """The files that are copies of ``p`` (or may well be), and how alike each is."""
+        alike = {key: compare(p, self.prints[key]) for key in self.candidates(p)}
+        return {key: likeness for key, likeness in alike.items() if likeness and likeness.copy()}
