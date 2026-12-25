@@ -35,7 +35,7 @@ from dlui.errors import JobError
 from dlui.filehosts.browser import Browser, Captcha, Session, link, new_name, number, words
 from dlui.filehosts.hosts import KNOWN, Host
 from dlui.filehosts.relay import way_out
-from dlui.proxies import check_proxy, redact
+from dlui.proxies import DIRECT_ID, cache_key, check_proxy, redact
 from dlui.store import QUEUED, RUNNING, Job, now
 
 if TYPE_CHECKING:
@@ -260,10 +260,15 @@ class Solving:
         jobs = await self.store.unfinished_of(self.tools)
         if jobs:
             await asyncio.to_thread(KNOWN.look, self.settings.config_dir)
+        ways = {proxy.id: cache_key(proxy) for proxy in await self.store.list_proxies()}
+        ways[DIRECT_ID] = cache_key(None)
         folder = self.settings.jobs_dir
-        solved = await asyncio.to_thread(
-            lambda: {j.id for j in jobs if j.id in self._there or FileHost.has_link(folder / j.id)}
-        )
+
+        def with_link(job: Job) -> bool:
+            way = ways.get(job.proxy_id)  # (as it is now: a link's no good by another)
+            return job.id in self._there or FileHost.has_link(folder / job.id, way)
+
+        solved = await asyncio.to_thread(lambda: {job.id for job in jobs if with_link(job)})
         # (Nothing's waited for from here on: all of it is as it is now)
         before, self._solved, moment = self._solved, solved, now()
         self._until = {line: until for line, until in self._until.items() if until > now()}

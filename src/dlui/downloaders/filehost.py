@@ -103,19 +103,16 @@ class FileHost(OneFile):
     @staticmethod
     def kept_link(ctx: RunContext) -> dict[str, Any] | None:
         """The one it has, through its profile as that is now."""
-        try:
-            kept = json.loads(safefs.text(ctx.job_dir / _LINK, ctx.job_dir) or "null")
-        except ValueError:
-            return None
-        return kept if isinstance(kept, dict) and kept.get("via") == _via(ctx) else None
+        return _kept(ctx.job_dir, _via(ctx))
 
     @staticmethod
     def drop_link(job_dir: Path) -> None:
         safefs.unlink(job_dir / _LINK, job_dir)
 
     @staticmethod
-    def has_link(job_dir: Path) -> bool:
-        return safefs.is_file(job_dir / _LINK, job_dir)
+    def has_link(job_dir: Path, via: str | None) -> bool:
+        """Whether a job has one, by its profile's address (``proxies.cache_key``)."""
+        return safefs.is_file(job_dir / _LINK, job_dir) and _kept(job_dir, via) is not None
 
     # --- downloading ------------------------------------------------------------------------------
 
@@ -217,6 +214,15 @@ class FileHost(OneFile):
             return {}
         found = [str(folder / n) for n in sorted(names) if n.endswith(end)]
         return {ctx.url: found} if found else {}
+
+
+def _kept(job_dir: Path, via: str | None) -> dict[str, Any] | None:
+    """The link kept in a job's folder, if it's for that address."""
+    try:
+        kept = json.loads(safefs.text(job_dir / _LINK, job_dir) or "null")
+    except ValueError:
+        return None
+    return kept if isinstance(kept, dict) and kept.get("via") == via else None
 
 
 def _via(ctx: RunContext) -> str:

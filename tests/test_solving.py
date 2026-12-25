@@ -981,6 +981,31 @@ def test_all_of_it_goes_its_profiles_way(client, settings, two):
     assert "Firefox's own, turned down" in log(client, job)
 
 
+def test_moved_it_needs_its_captcha_at_once(client, settings, two, file_server):
+    """Its link's for another address: it's said now, not once it's its turn in the queue."""
+    (id_a, _), _ = two
+    client.put("/api/settings", json={"max_active": 1})
+    file = "http://stand.test/files/a.rar?size=3000000&rate=300000"
+    with StandIn(settings.browser_dir, solved(lambda visit: file)):
+        body = {"url": "http://stand.test/stand/a/a.rar.html", "proxy": id_a}
+        solve(client, job := client.post("/api/jobs", json=body).json()[0])
+        tap(client, job)
+        until(client, job, lambda now: now["stats"].get("bytes_done"))
+        client.post(f"/api/jobs/{job['id']}/pause")
+        until(client, job, lambda now: now["status"] == "paused")
+        slow = file_server.url("/files/slow.bin?size=9000000&rate=300000")
+        busy = client.post("/api/jobs", json={"url": slow, "tool": "curl"}).json()[0]
+        until(client, busy, lambda now: now["status"] == "running")
+        client.post(f"/api/jobs/{job['id']}/resume")
+        time.sleep(0.5)
+        assert client.get(f"/api/jobs/{job['id']}").json()["solve"] is None  # (it has its link)
+        with Socks5Proxy(hosts=("stand.test",), ports={80: file_server.port}) as c:
+            res = client.put(f"/api/proxies/{id_a}", json={"name": "A", "url": c.url()})
+            assert res.status_code == 200, res.text
+            state(client, job, "ready")
+            assert client.get(f"/api/jobs/{busy['id']}").json()["status"] == "running"
+
+
 def test_a_link_isnt_used_through_another_profile(client, settings, two):
     """It's its host's word to one address: after a move to another, it takes a new one. (And a
     host's wait there is no wait here.)"""
