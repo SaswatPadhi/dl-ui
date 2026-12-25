@@ -661,6 +661,18 @@ class Downloader:
 # --- helpers shared by plugins -------------------------------------------
 
 
+def mended(said: Any) -> Any:
+    """What a tool said in JSON, as text that can be written: half an emoji in it (a site that cuts
+    a title short can leave one), which Python's json reads but no database, log or page takes,
+    is "?"."""
+    text = json.dumps(said, ensure_ascii=False)
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        return json.loads(text.encode("utf-8", "replace"))
+    return said
+
+
 def shared_names(paths: list[str]) -> dict[str, str]:
     """Files' names, from the folder they all share: "photos/1.jpg" of "Trip/photos/1.jpg",
     "1.jpg" of all of them in "Trip/photos" (megatools' and open-dir's records' paths)."""

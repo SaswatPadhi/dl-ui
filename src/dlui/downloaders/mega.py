@@ -25,7 +25,7 @@ from typing import Any
 
 from Cryptodome.Cipher import AES
 
-from dlui.downloaders.base import Media, RunContext, fetch_args
+from dlui.downloaders.base import Media, RunContext, fetch_args, mended
 from dlui.downloaders.megatools_run import link_key
 from dlui.errors import OverQuota
 from dlui.jail import sandbox
@@ -344,7 +344,7 @@ def _attributes(attributes: Any, key: bytes) -> dict[str, Any] | None:
     if not plain.startswith(b"MEGA{"):
         return None
     try:
-        found = json.loads(plain[4:].rstrip(b"\0").decode("utf-8", "replace"))
+        found = mended(json.loads(plain[4:].rstrip(b"\0").decode("utf-8", "replace")))
     except ValueError:
         return None
     return found if isinstance(found, dict) else None

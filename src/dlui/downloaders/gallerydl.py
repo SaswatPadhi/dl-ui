@@ -33,6 +33,7 @@ from dlui.downloaders.base import (
     given_plugins,
     is_web_url,
     limit_rate,
+    mended,
     size_in,
 )
 from dlui.downloaders.matchers import gallerydl_category
@@ -258,7 +259,7 @@ class GalleryDl(Downloader):
         def add(line: str) -> str | None:
             """The key of the file a line of the listing tells of, if it's new to it."""
             try:
-                info = json.loads(line)
+                info = mended(json.loads(line))
             except ValueError:
                 return None
             key = os.path.splitext(info["path"])[0]
@@ -335,7 +336,7 @@ class GalleryDl(Downloader):
         argv = [*self._shared(options, ctx), "--range", "1", "--print", _LISTING, *_link(url)]
         for line in (await run(argv)).splitlines():
             try:
-                path = json.loads(line)["path"]
+                path = mended(json.loads(line))["path"]
             except (ValueError, KeyError, TypeError):
                 continue
             return _folder_title(os.path.dirname(path)) or os.path.basename(path)

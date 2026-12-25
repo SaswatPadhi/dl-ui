@@ -769,6 +769,90 @@ def test_the_users_plugins(client, settings, file_server):
     assert all(agent == browser for path, agent in asked if "/pics" in path), asked
 
 
+# Titles their site cut short in the middle of an emoji: yt-dlp's plugin's, a playlist...
+CUT_PLAYLIST = r"""
+from yt_dlp.extractor.common import InfoExtractor
+
+
+class CutVideoIE(InfoExtractor):
+    _VALID_URL = r"(?P<root>https?://[^/]+)/cut-video/(?P<id>\w+)"
+
+    def _real_extract(self, url):
+        root, video_id = self._match_valid_url(url).group("root", "id")
+        url = f"{root}/files/{video_id}.mp4?size=6000"
+        return {"id": video_id, "title": "Its page's", "url": url, "ext": "mp4"}
+
+
+class CutListIE(InfoExtractor):
+    _VALID_URL = r"(?P<root>https?://[^/]+)/cut-list"
+
+    def _real_extract(self, url):
+        root = self._match_valid_url(url)["root"]
+        videos = [
+            self.url_result(f"{root}/cut-video/{video_id}", CutVideoIE, video_id, title)
+            for video_id, title in (("one", "Whole \U0001f600"), ("two", "Cut \ud83d"))
+        ]
+        return self.playlist_result(videos, "list", "Videos \ud83d")
+"""
+# ... and gallery-dl's, an album
+CUT_ALBUM = r"""
+from gallery_dl.extractor.common import Extractor, Message
+
+
+class CutAlbumExtractor(Extractor):
+    category = "cut"
+    subcategory = "album"
+    pattern = r"(https?://[^/]+)/cut-album"
+    directory_fmt = ("{category}", "{album}")
+    filename_fmt = "{name}.{extension}"
+    archive_fmt = "{name}"
+
+    def items(self):
+        root = self.groups[0]
+        yield Message.Directory, "", {"album": "Pictures \ud83d"}
+        for name in ("Whole \U0001f600", "Cut \ud83d"):
+            info = {"album": "Pictures \ud83d", "name": name, "extension": "jpg"}
+            yield Message.Url, f"{root}/files/{len(name)}.jpg?size=3000", info
+"""
+
+
+@pytest.fixture
+def cut_titles(settings) -> None:
+    videos = settings.config_dir / "yt-dlp" / "plugins" / "cut" / "yt_dlp_plugins" / "extractor"
+    pictures = settings.config_dir / "gallery-dl" / "plugins"
+    for folder, plugin in ((videos, CUT_PLAYLIST), (pictures, CUT_ALBUM)):
+        folder.mkdir(parents=True)
+        (folder / "cut.py").write_text(plugin)
+
+
+@pytest.mark.parametrize(
+    ("tool", "path", "title", "names"),
+    [
+        ("ytdlp", "/cut-list", "Videos ?", ["Whole \U0001f600", "Cut ?"]),
+        ("gallerydl", "/cut-album", "Pictures ?", ["Whole \U0001f600.jpg", "Cut ?.jpg"]),
+    ],
+)
+def test_half_an_emoji_in_a_title_hides_no_listing(
+    client, file_server, cut_titles, tool, path, title, names
+):
+    """The tools tell of one as its site has it, and Python's json reads it, but the database takes
+    no such text, nor does a log: it's a question mark."""
+    job = wait_listed(client, queue(client, file_server.url(path), tool, paused=True)["id"])
+    log = client.get(f"/api/jobs/{job['id']}/log").text
+    assert (job["listing"]["state"], job["title"]) == ("ready", title), log
+    assert [i["name"] for i in client.get(f"/api/jobs/{job['id']}/items").json()] == names
+
+
+def test_half_an_emoji_in_a_playlists_title_leaves_no_job_running(client, file_server, cut_titles):
+    """yt-dlp tells its title with its progress too, which couldn't be saved then, nor that the job
+    ended. (yt-dlp can't name a file by one, but gets a playlist from its listing, as dl-ui has
+    it.)"""
+    job = queue(client, file_server.url("/cut-list"), "ytdlp")
+    done = wait_job(client, job["id"], timeout=60)
+    log = client.get(f"/api/jobs/{job['id']}/log").text
+    assert (done["status"], done["title"], done["file_count"]) == ("completed", "Videos ?", 2), log
+
+
 def test_choose_gallery_files_with_the_same_name(client, settings, file_server, monkeypatch):
     # Both pictures on the page are "pic.png"; saved as 1_pic.png and 2_pic.png, they
     # are two files to choose from, each with its size and picture, via the proxy. Each

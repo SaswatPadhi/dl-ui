@@ -29,6 +29,7 @@ from dlui.downloaders.base import (
     Media,
     RunContext,
     find_binary,
+    mended,
     shared_names,
     size_in,
 )
@@ -200,7 +201,7 @@ class Megatools(Downloader):
         files = []
         for line in (await run(self._run(options, ctx, spec))).splitlines():
             try:
-                info = json.loads(line)
+                info = mended(json.loads(line))
             except ValueError:
                 continue
             if isinstance(info, dict) and info.get("key") and info.get("path"):
@@ -339,7 +340,7 @@ class Megatools(Downloader):
     ) -> bool | str | None:
         if line.startswith(_NOTE):
             try:
-                note = json.loads(line[len(_NOTE) :])
+                note = mended(json.loads(line[len(_NOTE) :]))
             except ValueError:
                 return None
             return self._note(note, state, ctx) if isinstance(note, dict) else None
@@ -589,7 +590,7 @@ def _record(ctx: RunContext) -> dict[str, str]:
     lines = record.decode("utf-8", "surrogateescape").splitlines()
     for line in lines:
         try:
-            entry = json.loads(line)
+            entry = mended(json.loads(line))
             found[entry["key"]] = entry["path"]
         except (ValueError, KeyError, TypeError):
             continue

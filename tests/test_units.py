@@ -51,6 +51,7 @@ from dlui.downloaders.base import (
     fetch_args,
     fit_name,
     limit_rate,
+    mended,
     url_basename,
 )
 from dlui.downloaders.matchers import site_label
@@ -3560,6 +3561,15 @@ def test_gallerydl_paths_found_by_listing(tmp_path):
     }
 
 
+def test_a_tools_json_can_be_written():
+    """Half an emoji in it (a title its site cut short) is "?", whatever has it; what has none is
+    left as it is."""
+    cut = {"title": "New \ud83d", "of": [1, None, "\ude00 \U0001f600"], "\ud83d": 0.5}
+    assert mended(cut) == {"title": "New ?", "of": [1, None, "? \U0001f600"], "?": 0.5}
+    whole = json.loads('{"title": "New \\ud83d\\ude00"}')
+    assert mended(whole) is whole and whole["title"] == "New \U0001f600"
+
+
 # --- megatools ---------------------------------------------------------------------------------
 
 
@@ -3579,6 +3589,29 @@ def test_megatools_notes_are_its_runs_own(tmp_path, capsys):
     for path in ("../a.bin", "/etc/passwd", "f/../../a.bin", "."):
         MEGA.parse_line(_note(done="k", path=path), "out", state, c)
     assert state.files == []
+
+
+async def test_a_mega_name_that_isnt_text(tmp_path):
+    """A name with half an emoji in it, as MEGA's JSON may have one, or bytes that aren't UTF-8
+    (kept as they are by megatools' runner, for its file's name): what isn't text is "?", in a
+    listing and as it's saved, not what no database or page takes."""
+    from Cryptodome.Cipher import AES
+
+    path = b"Trip\xff/New \xed\xa0\xbd.jpg".decode("utf-8", "surrogateescape")
+
+    async def run(argv, **_):
+        return json.dumps({"key": "k", "path": path}) if "megatools" in str(argv) else "-3"
+
+    c, state = ctx(tmp_path, url=MEGA_FOLDER), JobState()
+    [item] = await MEGA.list_items(MEGA_FOLDER, MEGA.validate({}), c, run)
+    assert (item.name, item.data["path"]) == ("New ???.jpg", "Trip?/New ???.jpg")
+    assert MEGA.listing_title([item], c) == "Trip?"
+    MEGA.parse_line(_note(done="k", path=path), "out", state, c)
+    assert state.title == "Trip?"
+    assert state.files == [str(c.download_dir / "mega" / "Trip?" / "New ???.jpg")]
+    named = b'MEGA{"n": "New \\ud83d"}'  # (its API's, encrypted: a collection's files)
+    data = AES.new(bytes(16), AES.MODE_CBC, iv=bytes(16)).encrypt(named.ljust(32, b"\0"))
+    assert mega._attributes(mega.b64encode(data), bytes(16)) == {"n": "New ?"}
 
 
 def test_megatools_command(tmp_path):

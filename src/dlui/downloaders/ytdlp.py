@@ -33,6 +33,7 @@ from dlui.downloaders.base import (
     is_direct_file_url,
     is_web_url,
     limit_rate,
+    mended,
     safe_segment,
     size_in,
 )
@@ -359,9 +360,8 @@ class YtDlp(Downloader):
         JSON document tells of none before it ends.)"""
 
         async def flat(target: str) -> dict[str, Any]:
-            return json.loads(
-                await run([*self._shared(options, ctx), "--flat-playlist", "-J", *_link(target)])
-            )
+            argv = [*self._shared(options, ctx), "--flat-playlist", "-J", *_link(target)]
+            return mended(json.loads(await run(argv)))
 
         info = await flat(url)
         if "entries" not in info:
@@ -415,7 +415,7 @@ class YtDlp(Downloader):
 
         def read(line: str) -> tuple[Item, dict[str, Any]] | None:
             try:
-                info = json.loads(line)
+                info = mended(json.loads(line))
                 item = videos[info["playlist_index"] - 1]  # the cut-down playlist's order
             except (ValueError, LookupError, TypeError):
                 return None
@@ -444,7 +444,7 @@ class YtDlp(Downloader):
         fields = "%(.{playlist_index,playlist_title,playlist_channel,playlist_uploader,title})j"
         out = await run([*argv, "--print", fields, *_link(url)])
         try:
-            info = json.loads(out.strip().split("\n")[0])
+            info = mended(json.loads(out.strip().split("\n")[0]))
         except ValueError:
             return None
         if info.get("playlist_index") is None:  # a video on its own: its own
@@ -652,7 +652,7 @@ class YtDlp(Downloader):
         try:
             progress, end = _decoder.raw_decode(payload)
             rest = payload[end:].lstrip()
-            info = _decoder.raw_decode(rest)[0] if rest else {}
+            info = mended(_decoder.raw_decode(rest)[0]) if rest else {}
         except ValueError:
             return None
         done = progress.get("downloaded_bytes")
