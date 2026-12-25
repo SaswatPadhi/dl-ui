@@ -347,6 +347,20 @@ def test_storage_trouble_holds_downloads_under_way(settings, registry, monkeypat
         assert client.get("/api/state").json()["queue"]["paused"] is False
 
 
+def test_an_idle_queue_held_for_storage_goes_on_by_itself(settings, registry, monkeypatch):
+    """With nothing under way whose end would have it looked at again."""
+    monkeypatch.setattr(dispatcher, "STORAGE_CHECK_INTERVAL", 0.2)
+    monkeypatch.setattr(dispatcher, "SPACE_INTERVAL", 0.1)
+    with TestClient(create_app(settings, registry)) as client:
+        monkeypatch.setattr(storage, "MIN_CONFIG_FREE", 2**62)
+        assert "Less than 50 MB free" in paused(client)["reason"]
+        monkeypatch.setattr(storage, "MIN_CONFIG_FREE", 0)
+        deadline = time.monotonic() + 10
+        while client.get("/api/state").json()["queue"]["paused"]:
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+
+
 def test_missing_downloads_folder(settings, registry):
     settings.ensure_dirs()
     with TestClient(create_app(settings, registry)) as c:

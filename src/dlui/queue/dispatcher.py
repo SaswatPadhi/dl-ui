@@ -104,6 +104,7 @@ class Dispatcher:
         self.manager.publish_queue()
         for run in self.manager.active.values():
             run.hold()
+        self.wake()  # (for the dispatcher to wait for that, not for a job to start)
 
     async def resume(self) -> None:
         self.paused, self.reason = False, None
@@ -199,8 +200,8 @@ class Dispatcher:
         if job := await self._claim():
             return job
         self._wakeup.clear()
-        # Check again after clearing: a job (or stop()) may have arrived meanwhile.
-        if (job := await self._claim()) or self.manager.stopping:
+        # Check again after clearing: a job (or stop(), or hold()) may have arrived meanwhile.
+        if (job := await self._claim()) or self.manager.stopping or self.paused:
             return job
         timeout, quotas = None, self.manager.quotas
         if self._free():  # (when a retry is due, or a profile's MEGA quota ends)
