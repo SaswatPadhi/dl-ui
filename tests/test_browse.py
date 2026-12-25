@@ -236,7 +236,9 @@ def test_a_preview_that_took_too_long_is_made_next_time(client, settings, monkey
     root = settings.download_dir
     (root / "site").mkdir()
     (root / "site" / "clip.mp4").write_bytes(video(20))
-    monkeypatch.setattr(previews, "_TIMEOUT_HERE", 0.001)  # (none could, in that)
+    # (None could, in no time: in a moment, one may, through before it's waited for, the loop held
+    # up as it started)
+    monkeypatch.setattr(previews, "_TIMEOUT_HERE", 0)
     assert client.get("/api/thumbs/site/clip.mp4").status_code == 404
     assert client.get("/api/clips/0/site/clip.mp4").status_code == 503  # (for now: asked again)
     clip = {e["name"]: e for e in listing(client, "site")["entries"]}["clip.mp4"]

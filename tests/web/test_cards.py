@@ -317,6 +317,9 @@ def test_the_navbar_stays_on_top(device, request):
     below it on a desktop; what's focused from under it comes to rest below it; its own buttons
     focused, the page stays where it is."""
     page = request.getfixturevalue(device)
+    # Scrolled at once, as with less motion: a focus that comes while a smooth scroll (the page's
+    # way) still goes on, WebKit at times doesn't scroll to
+    page.emulate_media(reduced_motion="reduce")
     page.wait_for_selector("#jobs .job:nth-child(30)")
     page.evaluate("() => scrollBy(0, 1500)")
     until(page, "() => scrollY > 1000")
@@ -341,7 +344,8 @@ def test_the_navbar_stays_on_top(device, request):
         nav["bottom"],
     )
     assert under
-    assert settled(page, RECT, "#under-the-navbar")["top"] >= nav["bottom"]
+    # (where it comes to rest: in WebKit, a moment after it's focused)
+    until(page, f"() => ({RECT})('#under-the-navbar').top >= {nav['bottom']}")
     y = settled(page, "() => scrollY")
     page.focus('#app-view > nav [data-bs-target="#settings-modal"]')
     page.wait_for_timeout(300)
@@ -349,4 +353,4 @@ def test_the_navbar_stays_on_top(device, request):
     page.evaluate("() => document.querySelector('#offline-banner').classList.remove('d-none')")
     banner = settled(page, RECT, "#offline-banner")
     assert banner["top"] == 0
-    assert abs(settled(page, RECT, "#app-view > nav")["top"] - banner["bottom"]) < 0.6
+    until(page, f"() => Math.abs(({RECT})('#app-view > nav').top - {banner['bottom']}) < 0.6")

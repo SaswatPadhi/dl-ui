@@ -132,11 +132,15 @@ def test_deep_in_a_folder_in_the_trash(page, site):
     the folders between are one menu, that goes to each; an empty one says so; ".." isn't purged
     (Delete there: nothing)."""
     (site.downloads / "g" / "a" / "b" / "c").mkdir(parents=True)
+    (site.downloads / "g" / "z.bin").write_bytes(b"x" * 1000)  # (a size to count)
     page.click("#open-downloads")
     page.wait_for_selector("#files-modal.show")
     assert (
         page.evaluate("async () => (await fetch('api/files/g', {method: 'DELETE'})).status") == 200
     )
+    # Its size, counted once it's there: the last the trash tells of it. Told with the trash shown,
+    # it's listed again (its first listing, if still on its way, then old, and that one held)
+    until(page, "() => document.querySelector('#files-trash').title.startsWith('Trash: 1 item, ')")
     trash, later = re.compile(r"/api/trash$"), []
 
     def first_alone(route):  # (those after it, polls: held, till what it said is looked at)
