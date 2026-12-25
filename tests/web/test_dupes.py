@@ -281,6 +281,35 @@ def test_copies_in_their_orders_to_the_trash_or_ignored_and_back(browser):
         assert not page.errors
 
 
+def test_exact_copies_come_before_those_as_alike(browser):
+    """A copy of the same bytes, by whatever name, comes before one 100% alike (looks and name),
+    most alike first, overall and by looks; least alike first, after it."""
+    files = [Item(name, name) for name in ("a.jpg", "b.jpg")]
+    files[1].done = True
+    alike = COPIES[1] | {
+        "path": "misc/b.jpeg",
+        "name": "b.jpeg",
+        "visual": 1,
+        "named": 1,
+        "overall": 1,
+    }
+    exact = COPIES[0] | {"name": "dump/IMG_0001.jpg", "named": 0.3}
+    with serve(jobs=[gallery()], items={"done00": files}) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.route("**/jobs/done00/items*", counted("idx", {1: [3, 3]}))
+        answer = {"file": FILE, "copies": [alike, exact]}
+        page.route("**/api/dupes?*", lambda route: route.fulfill(json=answer))
+        page.click(CARD)
+        page.click(f"{row('b.jpg')} [data-dupes]")
+        shown(page, ["b.jpg", "IMG_0001.jpg", "b.jpeg"])
+        page.click("#files-modal [data-sort=overall]")
+        shown(page, ["b.jpg", "b.jpeg", "IMG_0001.jpg"])
+        page.click("#files-modal [data-sort=visual]")
+        shown(page, ["b.jpg", "IMG_0001.jpg", "b.jpeg"])
+        page.context.close()
+        assert not page.errors
+
+
 def test_files_in_downloads_show_their_copies_too(browser):
     """A file of the download folder's with copies has the icon too: tapped, that file's copies, by
     its path; back, the folder it's in."""

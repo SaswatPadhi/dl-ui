@@ -203,11 +203,15 @@ export class Files {
 
   /** What's shown, in its order: "..", then its folders, then its files (by size or saved time, folders
    * and files together: the biggest or latest first, whatever it is). Unknown last. */
+  /** What a file (or folder) is put in order by, in an order (``key``): its value of it (a folder's,
+   * as listed: its first file's number). */
+  sortValue(it, key) { return key === "listed" ? (it.folder ? it.first : it.idx) : it[key]; }
+
   sorted() {
     const all = [...[...this.extra.values()].filter((it) => it.folder), ...this.found()];
     const key = keyOf(this.drawn);
     const dir = this.drawn.startsWith("-") ? -1 : 1;
-    const value = (it) => (key === "listed" ? (it.folder ? it.first : it.idx) : it[key]);
+    const value = (it) => this.sortValue(it, key);
     all.sort((a, b) => {
       if (key !== "size" && key !== "saved" && key !== "deleted" && Boolean(a.folder) !== Boolean(b.folder)) return a.folder ? -1 : 1;
       const x = value(a), y = value(b);

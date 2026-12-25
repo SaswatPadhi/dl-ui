@@ -125,6 +125,12 @@ class Dupes extends FolderFiles {
     return query ? this.items.filter((it) => it.name.toLowerCase().includes(query)) : this.items;
   }
 
+  /** An exact copy (the same bytes) is more alike than any other, overall and by its looks: before
+   * those 100% alike. */
+  sortValue(it, key) {
+    return it.exact && (key === "overall" || key === "visual") ? Infinity : super.sortValue(it, key);
+  }
+
   /** The file itself first, whatever the order. */
   sorted() {
     const all = super.sorted();
