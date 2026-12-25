@@ -59,7 +59,8 @@ class Screen:
         self.x = display.Display(name)
         self.root = self.x.screen().root
         self.pressed = False
-        self.at = (0, 0)
+        there = self.root.query_pointer()  # (in its middle, at first)
+        self.at = (there.root_x, there.root_y)
 
     def close(self) -> None:
         self.x.close()

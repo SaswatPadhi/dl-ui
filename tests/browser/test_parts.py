@@ -446,6 +446,16 @@ def test_what_the_user_types_is_what_a_keyboard_has():
             _typed(wrong)
 
 
+def test_the_mouse_is_where_the_display_has_it(monkeypatch):
+    """In its middle, as a run begins. Taken to be in a corner, it would cross the page's top on
+    its first way, and open a menu there that's in the way of the click."""
+    there = MagicMock(root_x=960, root_y=540)
+    shown = MagicMock()
+    shown.Display().screen().root.query_pointer.return_value = there
+    monkeypatch.setattr(screen, "display", shown)
+    assert screen.Screen(":1").at == (960, 540)
+
+
 def test_a_mouse_moves_along_a_curve():
     assert screen._curve((10, 20), (10, 20)) == [(10, 20)]
     path = screen._curve((100, 100), (600, 400), random.Random(1))
