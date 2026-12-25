@@ -97,6 +97,8 @@ def expected(arch: str, net: str, truncate: bool, nr: int, args: list[int]) -> i
         return errno_(errno.ENOSYS)
     if name in ("ptrace", "process_vm_readv", "process_vm_writev", "pidfd_getfd"):
         return errno_(errno.EPERM)
+    if name in ("shmget", "semget", "msgget"):  # (what two jails would share)
+        return errno_(errno.EPERM)
     if name == "truncate" and not truncate:
         return errno_(errno.EACCES)
     return RET_ALLOW
@@ -324,14 +326,21 @@ attempt("unix raw", lambda: socket.socket(socket.AF_UNIX, socket.SOCK_RAW).close
 attempt("fast open", lambda: socket.socket().sendto(b"x", 0x20000000, ("127.0.0.1", other)))
 attempt("io_uring", lambda: call(425, 8, ctypes.create_string_buffer(120)))
 attempt("ptrace", lambda: call(PTRACE, 0, 0, 0, 0))
+attempt("shared memory", lambda: call(SHMGET, 1234, 4096, 0o1666))
+def queue():
+    if libc.mq_open(b"/dl-ui", os.O_CREAT | os.O_RDWR, 0o666, None) < 0:
+        raise OSError(ctypes.get_errno(), "mq_open")
+attempt("a queue", queue)
 def child():
     code = f"import socket; socket.create_connection(('127.0.0.1', {other}), 5)"
     run = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True)
     return run.stderr.decode().strip().splitlines()[-1]
 attempt("child", child)
 print(json.dumps(found))
-""".replace("PTRACE", str(ARCHES[os.uname().machine][1]["ptrace"]))
+"""
     )
+    for name in ("ptrace", "shmget"):
+        code = code.replace(name.upper(), str(ARCHES[os.uname().machine][1][name]))
     found = run(code, jail_to(proxy.port), proxy.port, elsewhere.port, tmp_path / "local.sock")
     server.close()
     assert found == {
@@ -348,6 +357,8 @@ print(json.dumps(found))
         "fast open": errno.errorcode[errno.EOPNOTSUPP],
         "io_uring": "ENOSYS",
         "ptrace": "EPERM",
+        "shared memory": "EPERM",
+        "a queue": "EACCES",  # (POSIX's: a file that it may not write, to Landlock)
         "child": "PermissionError: [Errno 1] Operation not permitted",
     }
     assert elsewhere.taken == 0

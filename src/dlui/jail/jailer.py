@@ -25,8 +25,9 @@ the tool's.
   ``"direct"`` (Direct jobs), UDP for DNS, whose sockets the broker makes (so it knows them
   as it connects them), and TCP to where ``sandbox.Direct`` says.
 - Always: no io_uring (its connections go around seccomp), no ``ptrace`` or
-  ``process_vm_*``, and another architecture's system calls kill the process. Where
-  Landlock can't stop ``truncate()`` (before 6.2), seccomp refuses it.
+  ``process_vm_*``, nor System V's shared memory, queues and semaphores (which any two jails
+  would share: POSIX's are files, which Landlock has), and another architecture's system calls
+  kill the process. Where Landlock can't stop ``truncate()`` (before 6.2), seccomp refuses it.
 - **Priorities** (``idle``: viewing's work, such as a preview's FFmpeg): the lowest there are,
   for the CPU (``SCHED_IDLE``: only what nothing else wants) and the disk (the idle class), for
   all it starts too, so that downloads go as fast as they would without it. As far as they're
@@ -65,6 +66,9 @@ ARCHES = {
             "process_vm_writev": 311,
             "seccomp": 317,
             "sched_setscheduler": 144,
+            "shmget": 29,
+            "semget": 64,
+            "msgget": 68,
             "ioprio_set": 251,
         },
         0x40000000,
@@ -83,6 +87,9 @@ ARCHES = {
             "process_vm_writev": 271,
             "seccomp": 277,
             "sched_setscheduler": 119,
+            "shmget": 194,
+            "semget": 190,
+            "msgget": 186,
             "ioprio_set": 30,
         },
         None,
@@ -157,6 +164,8 @@ def program(arch: str, net: str, truncate: bool = True) -> list[tuple[int, int, 
     for name in ("io_uring_setup", "io_uring_enter", "io_uring_register"):
         op(JEQ, nr[name], "enosys")
     for name in ("ptrace", "process_vm_readv", "process_vm_writev", "pidfd_getfd"):
+        op(JEQ, nr[name], "eperm")
+    for name in ("shmget", "semget", "msgget"):
         op(JEQ, nr[name], "eperm")
     if not truncate:
         op(JEQ, nr["truncate"], "eacces")

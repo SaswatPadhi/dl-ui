@@ -367,8 +367,12 @@ class Broker:
             return self._reply(listener, nid, errno.EAFNOSUPPORT)
         if kind & 0xF != socket.SOCK_DGRAM or protocol not in (0, socket.IPPROTO_UDP):
             return self._reply(listener, nid, errno.EPROTONOSUPPORT)
-        made = socket.SOCK_DGRAM | (kind & socket.SOCK_NONBLOCK)
-        with socket.socket(family, made, protocol) as sock:
+        try:
+            sock = self._datagram(jail, family, protocol)
+        except OSError as exc:  # (a system without IPv6, say)
+            return self._reply(listener, nid, exc.errno or errno.EPERM)
+        with sock:
+            sock.setblocking(not kind & socket.SOCK_NONBLOCK)
             jail.datagrams.add(os.fstat(sock.fileno()).st_ino)
             cloexec = os.O_CLOEXEC if kind & socket.SOCK_CLOEXEC else 0
             addfd = struct.pack("=QIIII", nid, _ADDFD_FLAG_SEND, sock.fileno(), 0, cloexec)
@@ -376,6 +380,10 @@ class Broker:
                 fcntl.ioctl(listener, _ADDFD, addfd)
             except OSError as exc:  # (too many open, say; or the call given up meanwhile)
                 self._reply(listener, nid, exc.errno or errno.EPERM)
+
+    def _datagram(self, jail: Jail, family: int, protocol: int = 0) -> socket.socket:
+        """A UDP socket for a jail."""
+        return socket.socket(family, socket.SOCK_DGRAM, protocol)
 
     def _connect(self, listener: int, jail: Jail, nid: int, pid: int, args: tuple) -> None:
         tool_fd = ctypes.c_int(args[0] & 0xFFFFFFFF).value
