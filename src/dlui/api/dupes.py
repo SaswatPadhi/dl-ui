@@ -110,9 +110,10 @@ async def get_dupes(
     with ``job``; ``GET /files``, with ``path``), with its ``width`` and ``height`` where known,
     and each copy with how alike it is to the file, 0 to 1: ``visual`` (what they look like),
     ``named`` and ``overall`` (null while what one looks like isn't known yet), ``exact`` (the
-    same bytes). ``comparing``: whether what some look like is still to be known; ``thresholds``,
-    over which they're alike. 404 for a file that's not compared (but a picture or a video, chosen
-    or downloaded). It's tagged (``ETag``): asked again with that tag, 304 while it's the same."""
+    same bytes). ``comparing``: whether what some look like is on its way (their pictures,
+    fetched first while the window asks: ``Copies.want``); ``thresholds``, over which they're
+    alike. 404 for a file that's not compared (but a picture or a video, chosen or downloaded).
+    It's tagged (``ETag``): asked again with that tag, 304 while it's the same."""
     try:
         ref = Ref(job=job, idx=idx, path=path)
     except ValueError as exc:
@@ -137,10 +138,11 @@ async def get_dupes(
             | {"exact": likeness.exact, "visual": likeness.visual, "named": likeness.named}
             | {"overall": likeness.overall}
         )
+    lacking = [k for k in (key, *alike) if (p := copies.index.prints.get(k)) and not p.seen()]
     answer = {
         "file": file | {"width": own.width, "height": own.height},
         "copies": found,
-        "comparing": not own.seen() or any(it.visual is None for it in alike.values()),
+        "comparing": copies.want(lacking),  # (what they look like on its way, first)
         "thresholds": THRESHOLDS,
     }
     body = json.dumps(answer, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()

@@ -15,6 +15,7 @@ import asyncio
 import contextlib
 import logging
 import mimetypes
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -30,6 +31,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 AGAIN_AFTER = 1.0  # s: a job's files are gathered again once its changes stop for so long
+LEASE = 10.0  # s: what an open copies window lacks is fetched first, while it asks within this
+RESTING = 300.0  # s: a file whose picture couldn't be had isn't asked for again before this
 
 
 def video(name: str) -> bool | None:
@@ -61,6 +64,9 @@ class Copies:
         self._unread: dict[Path, None] = {}  # pictures kept from before fingerprints (in order)
         self._work: asyncio.Task[None] | None = None
         self._fixing: asyncio.Task[None] | None = None  # (fingerprints them)
+        self._wanted: dict[str, float] = {}  # by file: till when an open window lacks its picture
+        self._getting: dict[str, asyncio.Task[None]] = {}  # (fetching it)
+        self._unseen: dict[str, float] = {}  # by file: till when its picture isn't asked for
 
     def start(self) -> None:
         """Gather every job's files, in the background, and those of each as it changes (the
@@ -72,7 +78,8 @@ class Copies:
     async def stop(self) -> None:
         self.manager.store.written = lambda job_id: None
         thumbs.unlisten(self.fingerprinted)
-        tasks = [task for task in (self._work, self._fixing, *self._due.values()) if task]
+        tasks = [self._work, self._fixing, *self._due.values(), *self._getting.values()]
+        tasks = [task for task in tasks if task]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -249,6 +256,51 @@ class Copies:
             for other, likeness in self.pairs.get(key, {}).items()
             if (min(key, other), max(key, other)) not in self.ignored
         }
+
+    # --- what an open window lacks --------------------------------------------------------------
+
+    def want(self, keys: list[str]) -> bool:
+        """An open copies window lacks what these files look like: their pictures are fetched first
+        (before those the file picker asks for), as long as it asks again within LEASE; then those
+        waiting their turn aren't, and those under way finish. Whether any is on its way."""
+        now = time.monotonic()
+        for key in keys:
+            if self._unseen.get(key, 0) > now or (where := self._where(key)) is None:
+                continue
+            self._wanted[key] = now + LEASE
+            if key not in self._getting:
+                self._getting[key] = asyncio.create_task(self._get(key, *where))
+        return any(key in self._getting for key in keys)
+
+    def _where(self, key: str) -> tuple[str, int] | None:
+        """A job's file a file compared is (downloaded: any job's that has it)."""
+        for job_id in self._owners.get(key, ()):
+            for idx, of in self._keys.get(job_id, {}).items():
+                if of == key:
+                    return job_id, idx
+        return None
+
+    async def _get(self, key: str, job_id: str, idx: int) -> None:
+        fetching = asyncio.create_task(self.manager.pictures.thumbnail(job_id, idx, rank=-1))
+        try:
+            while not fetching.done():
+                if self._wanted.get(key, 0) < time.monotonic():  # (no window asks: none more)
+                    fetching.cancel()
+                    break
+                await asyncio.wait({fetching}, timeout=min(1.0, LEASE))
+            try:
+                await fetching
+            except asyncio.CancelledError:
+                if (me := asyncio.current_task()) and me.cancelling():
+                    raise
+                return
+            except Exception:  # (it has none, or it failed: not asked for again for a while)
+                self._unseen[key] = time.monotonic() + RESTING
+                return
+            await self._gather(job_id)  # (what it looks like: known as the window asks next)
+        finally:
+            self._getting.pop(key, None)
+            self._wanted.pop(key, None)
 
     def counts(self, key: str) -> list[int] | None:
         """How many copies a file has, itself among them, and how many of those are downloaded;

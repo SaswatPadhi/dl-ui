@@ -117,8 +117,10 @@ class Pictures:
         self._sources: dict[tuple[str, str], tuple[float, Media | NoSourceNow | None]] = {}
         self._profile_gen: dict[str, int] = {}  # bumped when a profile's proxy changes
 
-    async def thumbnail(self, job_id: str, idx: int) -> Path:
-        """A small picture of a listed file (see _picture), fetched or made once."""
+    async def thumbnail(self, job_id: str, idx: int, rank: int = 0) -> Path:
+        """A small picture of a listed file (see _picture), fetched or made once: before those
+        fetched ahead of time, and (``rank`` -1) before others asked for (an open copies
+        window's)."""
         job = await self.manager.get_job(job_id)
         item = await self.store.get_item(job_id, idx)
         tool = self.registry.find(job.tool)
@@ -130,7 +132,7 @@ class Pictures:
             if self._profile_gen.get(job.proxy_id, 0) == gen:
                 break
             job = await self.manager.get_job(job_id)
-        turn = self._turns_of(job_id, PICTURES)(lambda: 0)  # (before those prefetched)
+        turn = self._turns_of(job_id, PICTURES)(lambda: rank)  # (before those prefetched)
         if not (path := await self._picture(job, tool, ctx, item, turn)):
             raise JobError("Couldn't get a picture of this file", 404)
         return path

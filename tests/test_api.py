@@ -34,7 +34,7 @@ from dlui.disk import browse
 from dlui.downloaders import Item, Media, default_registry
 from dlui.downloaders.options import OptionSpec
 from dlui.downloaders.registry import EXCEPTIONS
-from dlui.errors import NoSourceNow
+from dlui.errors import JobError, NoSourceNow
 from dlui.jail import sandbox
 from dlui.media import previews, thumbs
 from dlui.proxies import MASK, ProxyProfile
@@ -3542,9 +3542,11 @@ _LISTED = {
 }
 
 
-def _pictured(client, file_server, monkeypatch, paths: bool = False) -> dict[str, str]:
-    """Two jobs whose files are _LISTED, waiting, their pictures fetched: their ids. ``paths``:
-    their tool says where their files are, downloaded (for the trash)."""
+def _pictured(
+    client, file_server, monkeypatch, paths: bool = False, fetched: bool = True
+) -> dict[str, str]:
+    """Two jobs whose files are _LISTED, waiting, their pictures fetched (or not): their ids.
+    ``paths``: their tool says where their files are, downloaded (for the trash)."""
     monkeypatch.setattr(copies, "AGAIN_AFTER", 0.02)
     monkeypatch.setattr(previews, "chosen", previews.Choice(prefetch=0))  # (asked for alone)
 
@@ -3570,7 +3572,7 @@ def _pictured(client, file_server, monkeypatch, paths: bool = False) -> dict[str
         body = {"url": f"https://a.b/{name}", "tool": "dummy", "paused": True}
         jobs[name] = client.post("/api/jobs", json=body).json()[0]["id"]
         wait_listed(client, jobs[name])
-        for idx in range(3):
+        for idx in range(3 if fetched else 0):
             assert client.get(f"/api/jobs/{jobs[name]}/items/{idx}/thumb").status_code == 200
     return jobs
 
@@ -3668,6 +3670,62 @@ def test_a_files_copies_as_their_windows_list_them(client, file_server, monkeypa
     wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 1], None, None])
     client.post(f"/api/jobs/{jobs['a']}/items/choose", json={"items": [1]})
     wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 1], [2, 1], None])
+
+
+def test_what_an_open_copies_window_lacks_is_fetched(client, file_server, monkeypatch):
+    """Only what's there is compared: files of the same name are copies till their pictures say,
+    and those of other names aren't. A copies window opened fetches what it lacks (those of the
+    file and its copies alone), and they're compared as they come."""
+    jobs = _pictured(client, file_server, monkeypatch, fetched=False)
+    wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 0], None, [2, 0]])  # (by their names)
+    monkeypatch.setattr(copies, "AGAIN_AFTER", 60)  # (as one is fetched, gathered again at once)
+
+    def asked(idx: int) -> dict:
+        return client.get(f"/api/dupes?job={jobs['a']}&idx={idx}").json()
+
+    assert asked(0)["comparing"] and asked(0)["copies"][0]["visual"] is None
+    wait_until(lambda: not asked(0)["comparing"])
+    assert asked(0)["copies"][0]["visual"] == 1
+    assert asked(2)["comparing"]
+    wait_until(lambda: not asked(2)["comparing"])
+    assert asked(2)["copies"] == []  # (unlike)
+    assert _dupes(client, jobs["a"]) == [[2, 0], None, None]  # (cat's and dog's: never fetched)
+
+
+def test_an_open_windows_lack_is_fetched_first_while_it_asks(client, file_server, monkeypatch):
+    """What an open copies window lacks is fetched first, before what the file picker asks for,
+    as long as it asks again within LEASE: then, a fetch still waiting its turn isn't."""
+    monkeypatch.setattr(copies, "LEASE", 0.3)
+    jobs = _pictured(client, file_server, monkeypatch, fetched=False)
+    wait_until(lambda: _dupes(client, jobs["a"])[0] == [2, 0])
+    waited, gone = [], []
+
+    async def waiting(self, job_id, idx, rank=0):  # (its turn never comes)
+        waited.append((job_id, idx, rank))
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            gone.append((job_id, idx))
+            raise
+
+    monkeypatch.setattr(pictures.Pictures, "thumbnail", waiting)
+    for _ in range(4):  # (asked again within LEASE: kept)
+        assert client.get(f"/api/dupes?job={jobs['a']}&idx=0").json()["comparing"]
+        time.sleep(0.15)
+    assert sorted(waited) == sorted([(jobs["a"], 0, -1), (jobs["b"], 0, -1)]) and not gone
+    wait_until(lambda: len(gone) == 2)
+    failed = []
+
+    async def failing(self, job_id, idx, rank=0):  # (there's none)
+        failed.append(idx)
+        raise JobError("Couldn't get a picture of this file", 404)
+
+    monkeypatch.setattr(pictures.Pictures, "thumbnail", failing)
+    client.get(f"/api/dupes?job={jobs['a']}&idx=2")
+    wait_until(lambda: len(failed) == 2)  # (beach's, both)
+    for _ in range(3):
+        assert not client.get(f"/api/dupes?job={jobs['a']}&idx=2").json()["comparing"]
+    assert len(failed) == 2  # (not asked for again, for a while)
 
 
 def test_pictures_kept_before_fingerprints_get_theirs(settings, registry, file_server, monkeypatch):
