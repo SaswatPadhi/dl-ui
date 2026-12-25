@@ -27,6 +27,7 @@ import tempfile
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -165,8 +166,8 @@ POSTS, POSTS_DONE = 60, 23
 COPIED = 7
 COPIES = {  # where, how big (pixels, bytes), and when
     "deviantart/skyline-nights/aurora-over-the-ridge.jpg": ((1920, 1280), 2_870_000, "2026-11-14"),
-    "Wallpapers/northern lights 4k.jpg": ((3840, 2560), 7_940_000, "2026-12-02"),
 }
+EXACT = f"Backups/phone/IMG_{4021 + COPIED * 3}.jpg"  # and the same bytes as it: an exact copy
 # A link just added, its title being found (the running tasks: removed before the queue's shots)
 VIMEO = finished(
     0,
@@ -307,6 +308,10 @@ async def seed(settings: Settings, proxy_port: int) -> None:
         os.truncate(copy, size)  # (as big as such a photo is: zeros past its end)
         stamp = datetime.fromisoformat(f"{date}T21:30:00+00:00").timestamp()
         os.utime(copy, (stamp, stamp))
+    (exact := settings.download_dir / EXACT).parent.mkdir(parents=True, exist_ok=True)
+    exact.write_bytes((album / f"IMG_{4021 + COPIED * 3}.jpg").read_bytes())
+    stamp = datetime.fromisoformat("2026-12-20T09:12:00+00:00").timestamp()
+    os.utime(exact, (stamp, stamp))
     await store.add_job(VIMEO)
     listed = (datetime.now(UTC) - timedelta(hours=2)).isoformat(timespec="seconds")
     for job, items in ((CHANNEL, videos), (ALBUM, photos)):
@@ -618,6 +623,14 @@ def main() -> None:
                 page.click(f"#files-list :is(.file-row, .file-tile):has-text('{folder}')")
             tile = f"#files-list :is(.file-row, .file-tile):has-text('{copied}')"
             page.wait_for_selector(f"{tile} [data-dupes]", timeout=60000)
+            asked = json.dumps(f"api/dupes?path={quote(f'{ALBUM_DIR}/{copied}')}")
+            exact = f"async () => (await (await fetch({asked})).json()).copies.some((c) => c.exact)"
+            for _ in range(600):  # (its checksums made, in the background)
+                if page.evaluate(exact):
+                    break
+                page.wait_for_timeout(100)
+            else:
+                raise RuntimeError(f"{EXACT} was never found the same bytes as {copied}")
             page.click(f"{tile} [data-dupes]")
             page.set_viewport_size({"width": 1280, "height": 1400})  # (all of them)
             page.click("#files-modal [data-view='grid']")  # (their pictures, two to a row)
@@ -625,7 +638,7 @@ def main() -> None:
             page.click("#files-modal .files-cols [data-cols='2']")
             page.wait_for_function(
                 "document.querySelectorAll('#files-list .file-tile, #files-list .file-row')"
-                f".length === {1 + len(COPIES) + 1}"
+                f".length === {1 + len(COPIES) + 2}"
             )
             page.wait_for_function(
                 "[...document.querySelectorAll('#files-list img')].every((i) => i.complete)"
