@@ -127,6 +127,7 @@ class Copies:
         self._summing: asyncio.Task[None] | None = None
         self._sum_pass: list[tuple[str, bool]] = []  # (those to be had, as the pass began)
         self._sum_next = 0  # (the first of them not under way yet, nor passed over)
+        self._sum_left = 0  # (how many from there are still to be had: ``_sum_recount``)
         self._reframing: asyncio.Task[None] | None = None
         self._work: asyncio.Task[None] | None = None
         self._fixing: asyncio.Task[None] | None = None  # (fingerprints them)
@@ -440,7 +441,7 @@ class Copies:
         """How many files wait to be fingerprinted, by job (FOLDER: the download folder's: its
         checksums too), as the running tasks show them."""
         waiting = Counter(map(self._owner, [*self._unread, *self._unframed]))
-        waiting[FOLDER] += len(self._unmeasured) + len(self._sum_pass) - self._sum_next
+        waiting[FOLDER] += len(self._unmeasured) + max(0, self._sum_left)
         return {job_id: n for job_id, n in waiting.items() if n}
 
     def stop_hashing(self, job_id: str) -> None:
@@ -450,6 +451,7 @@ class Copies:
         if job_id == FOLDER:
             self._unmeasured.clear()
             self._unsummable.update(path for path, _ in self._sum_todo())
+            self._sum_recount()
         self.hold_back(
             [kept for kept in [*self._unread, *self._unframed] if self._owner(kept) == job_id]
         )
@@ -562,16 +564,24 @@ class Copies:
         last = None  # (a pass that made none: the next one, the same, isn't gone through)
         try:
             while (todo := self._sum_todo()) and todo != last:
-                self._sum_pass, self._sum_next, last = todo, 0, todo
+                self._sum_pass, self._sum_next, self._sum_left, last = todo, 0, len(todo), todo
                 for path, wholly in todo:
                     if self._sum_due(path, wholly):
                         await self.manager.pictures.unviewed()
                     self._sum_next += 1  # (under way, or passed over)
                     if self._sum_due(path, wholly):  # (still: the folder walked meanwhile, say)
+                        self._sum_left -= 1
                         await self._sum_one(path, wholly)
                         last = None
         finally:
-            self._summing, self._sum_pass, self._sum_next = None, [], 0
+            self._summing, self._sum_pass, self._sum_next, self._sum_left = None, [], 0, 0
+
+    def _sum_recount(self) -> None:
+        """Count again how many of the pass's checksums not under way yet are still to be had, as
+        some may no longer be: their files changed or gone as the folder's walked, or stopped, or
+        the only ones whose partial ones theirs were the same as stopped (a pass's partial ones
+        all come before its whole ones: else nothing makes more of them due as it goes on)."""
+        self._sum_left = sum(self._sum_due(p, w) for p, w in self._sum_pass[self._sum_next :])
 
     async def _sum_one(self, path: str, wholly: bool) -> None:
         """Make a file's partial checksum (or its whole one: ``wholly``, at the lowest
@@ -590,6 +600,7 @@ class Copies:
             return
         if made is None:
             self._unsummable.add(path)
+            self._sum_recount()
             return
         part, full = (self._sums[path][0], made) if wholly else (made, None)
         self._sums[path] = (part, full)
@@ -599,6 +610,7 @@ class Copies:
         except OSError as exc:  # (a full disk, say)
             log.debug("couldn't keep the checksum of %s: %s", path, exc)
             self._unsummable.add(path)
+            self._sum_recount()
             return
         if wholly:
             await self._read_now(path)
@@ -648,6 +660,7 @@ class Copies:
                         self._unmeasured.pop(path, None)
             await self._shown([f"p:{path}" for path in was if path not in files])
             await self._read_disk(changed)
+            self._sum_recount()
             self._sum_later()  # (of the same size as others now, say)
 
     async def _read_disk(self, files: dict[str, tuple[int, str]]) -> None:

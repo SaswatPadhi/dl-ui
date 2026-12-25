@@ -4195,60 +4195,72 @@ def test_a_jobs_downloaded_file_is_an_exact_copy_of_one_of_the_same_bytes(
 def test_checksums_stopped_from_the_running_tasks_stay_stopped(settings, registry, monkeypatch):
     """Checksums stopped from the running tasks aren't made again (till dl-ui starts again, or
     their files change): one, and then the whole ones of those its partial one was the same as,
-    if none other's is; or all of the download folder's, those waiting their turn too."""
+    if none other's is (those of others still are); or all of the download folder's, those
+    waiting their turn too, no longer shown waiting (nor those of files gone meanwhile) though
+    what windows show is being made."""
     monkeypatch.setattr(copies, "FIRST_WALK", 0)
-    data = random.Random(8).randbytes(1 << 16)
+    data, other = (random.Random(n).randbytes(1 << 16) for n in (8, 9))
     (folder := settings.download_dir / "x").mkdir(parents=True)
-    for name in ("p.mp4", "q.mp4"):
-        (folder / name).write_bytes(data)
+    for name, content in (("p.mp4", data), ("q.mp4", data), ("u.mp4", other), ("v.mp4", other)):
+        (folder / name).write_bytes(content)
     held, gates = _holding(monkeypatch)
-    partly, partial, open_ = [], sums.partial, threading.Event()
-    open_.set()
+    partly, partial, idle = [], sums.partial, threading.Event()
+    idle.set()
 
-    def holding(root, rel, size):  # (in a thread)
+    def counting(root, rel, size):  # (in a thread)
         partly.append(rel)
-        open_.wait(30)
         return partial(root, rel, size)
 
-    monkeypatch.setattr(sums, "partial", holding)
+    async def unviewed(self):  # (what windows show, made: while it's set)
+        await asyncio.to_thread(idle.wait, 30)
+
+    monkeypatch.setattr(sums, "partial", counting)
+    monkeypatch.setattr(pictures.Pictures, "unviewed", unviewed)
 
     def stop(**what) -> None:
         assert client.post("/api/tasks/stop", json={"job": "downloads", **what}).status_code == 200
 
-    def first_task() -> str:
-        return next(
-            task["id"]
+    def hashing() -> list[tuple[list[str], int]]:  # (the download folder's: under way, waiting)
+        return [
+            ([task["id"] for task in group["tasks"]], group["waiting"])
             for profile in client.get("/api/tasks").json()
             for job in profile["jobs"]
             if job["id"] == "downloads"
             for group in job["groups"]
-            for task in group["tasks"]
-        )
+        ]
 
     with TestClient(create_app(settings, registry)) as client, contextlib.ExitStack() as later:
-        later.callback(open_.set)
+        later.callback(idle.set)
         later.callback(lambda: gates[-1].set())
         copies_ = client.app.state.services.manager.copies
         wait_until(lambda: held)
-        stop(task=first_task())
+        [([task], _)] = hashing()
+        stop(task=task)
+        wait_until(lambda: len(held) == 2)  # (the other two's first: neither of its pair's)
+        assert [waiting for _, waiting in hashing()] == [1]
         gates[-1].set()
         wait_until(lambda: copies_._summing is None)
-        assert (len(held), _sums_kept(settings)) == (1, [1, 1])  # (nor the other's whole one)
-        open_.clear()
-        names = ["r.mp4", "s.mp4", "t.mp4"]
-        for name in names:
+        assert (len(held), _sums_kept(settings)) == (3, [1, 1, 2, 2])
+        idle.clear()
+        for name in ("r.mp4", "s.mp4", "t.mp4"):
             (folder / name).write_bytes(data + b"!")
         client.portal.call(copies_.walk_soon)
-        wait_until(lambda: len(partly) == 3)  # (p's, q's, and the first of these)
-        stop(kind="hashing")  # (and the others', waiting)
-        open_.set()
+        wait_until(lambda: hashing() == [([], 3)])  # (their partial ones, after the windows')
+        (folder / "r.mp4").unlink()
+        client.portal.call(copies_.walk_soon)
+        wait_until(lambda: hashing() == [([], 2)])  # (r's no longer: it's gone)
+        stop(kind="hashing")
+        assert hashing() == []
+        idle.set()
         wait_until(lambda: copies_._summing is None)
-        assert (len(partly), len(held), _sums_kept(settings)) == (3, 1, [1, 1])
-        assert _counted(client, "x") == dict.fromkeys(["p.mp4", "q.mp4", *names])
+        assert (len(partly), len(held), _sums_kept(settings)) == (4, 3, [1, 1, 2, 2])
+        names = ["p.mp4", "q.mp4", "u.mp4", "v.mp4", "s.mp4", "t.mp4"]
+        pair = names[2:4] if held[0].rpartition("/")[2] in names[:2] else names[:2]  # (not stopped)
+        assert _counted(client, "x") == dict.fromkeys(names) | {name: [2, 2] for name in pair}
         (changed := settings.download_dir / held[0]).write_bytes(_flipped(data, 0))  # (stopped)
         os.utime(changed, (when := changed.stat().st_mtime + 5, when))
         client.portal.call(copies_.walk_soon)
-        wait_until(lambda: _sums_kept(settings) == [1, 1, 1])  # (as it is now, too)
+        wait_until(lambda: _sums_kept(settings) == [1, 1, 1, 2, 2])  # (as it is now, too)
 
 
 def test_a_file_changed_as_its_checksum_is_made_is_had_again(settings, registry, monkeypatch):
