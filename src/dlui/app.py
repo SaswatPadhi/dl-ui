@@ -28,7 +28,9 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from dlui import __version__
-from dlui.api import publish_tools, router, set_session_cookie
+from dlui.api import router
+from dlui.api.auth import set_session_cookie
+from dlui.api.system import publish_tools
 from dlui.auth import SESSION_COOKIE, Authenticator
 from dlui.config import ConfigError, Settings, get_settings
 from dlui.db import Database

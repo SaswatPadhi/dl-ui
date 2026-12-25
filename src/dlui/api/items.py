@@ -1,0 +1,216 @@
+"""A job's files, as its tool listed them: which to download, their pictures and clips, opened once
+they're on disk, and sent to the trash."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import asdict
+from typing import Annotated, Any
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi import Path as PathParam
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+
+from dlui import safefs
+from dlui.api.common import MOST_AT_ONCE, Route, Svc, kept, shown
+from dlui.errors import JobError
+from dlui.media import previews
+from dlui.media.previews import MOST_CLIPS, preview_id
+from dlui.media.thumbs import thumb_id
+from dlui.queue.pictures import pictured
+from dlui.services import Services
+
+router = APIRouter(route_class=Route)
+
+# A listed file's index: as SQLite can hold it (a bigger one would fail there: a 500)
+Index = Annotated[int, Field(ge=0, lt=2**31)]
+IndexParam = Annotated[int, PathParam(ge=0, lt=2**31)]
+
+
+class ItemsIn(BaseModel):
+    items: list[Index] = Field(min_length=1, max_length=MOST_AT_ONCE)  # listed files' indexes
+
+
+class SelectionIn(BaseModel):
+    selected: list[Index] = Field(max_length=1_000_000)  # indexes of the items to download
+    # How many files the choice was made from: those after them (found meanwhile, while the
+    # files are being listed) are chosen if all of those are.
+    seen: int | None = Field(default=None, ge=0)
+
+
+@router.get("/jobs/{job_id}/folder")
+async def get_job_folder(job_id: str, svc: Svc) -> dict[str, str]:
+    """The download folder holding a job's downloaded files ("" for the top)."""
+    folder = await svc.manager.files.folder(job_id)
+    if folder is None:
+        raise HTTPException(404, "No downloaded files yet")
+    return {"path": folder}
+
+
+@router.get("/jobs/{job_id}/items")
+async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str, Any]]:
+    """The job's listed files, to choose which to download. ``thumb`` names the
+    file's picture, if it has one (one fetched before, else a downloaded picture's or video's
+    own, made from the file, else its site's), and ``pictured`` says whether it's there already;
+    ``preview`` names its clips, if it may be a video (see below), and ``clips`` which
+    of them are cut already. ``thumb`` and ``preview`` are null once dl-ui has found
+    there's none (a picture it gave up on, a file its tool finds no video in); ``thumb`` is
+    null too for a file not chosen whose picture is the file itself (fetched, it would be
+    downloaded: tools' ``whole``). A running
+    job's ``stats.downloading`` holds the ``key`` of the file it is on. ``check``: first,
+    files marked downloaded that are no longer on disk aren't (nor chosen), as dl-ui finds them
+    by itself as they're deleted (``deleted``: its file was deleted, other than to the trash,
+    or purged from it; not downloaded, nor chosen: chosen again, it's downloaded again).
+    ``trashed``: its file is in the trash (not downloaded, nor chosen: chosen again, it's put
+    back)."""
+    if check:
+        await svc.manager.files.check(job_id)
+    job = await svc.manager.get_job(job_id)
+    tool = svc.registry.find(job.tool)
+    pictures = await asyncio.to_thread(svc.manager.pictures.kept, job_id, "thumbs")
+    clips = await asyncio.to_thread(svc.manager.pictures.kept, job_id, "previews")
+    trashed = await svc.trash.trashed(job_id)
+    count = len(previews.chosen.clip_places)  # (each video's clips, as Settings has them)
+    items = []
+    for item in await svc.manager.items(job_id):
+        remote = item.thumb and thumb_id(item.thumb)
+        local = thumb_id(f"file:{item.key}")  # made from the file itself, downloaded
+        own = item.done and tool is not None and pictured(tool, item)  # (else none's made)
+        video = thumb_id(f"video:{item.key}") if tool and tool.previews(item) else None
+        spared = bool(tool and previews.spared(tool.quota, item.done))  # (but those made)
+        if remote and f"{remote}.webp" in pictures:  # fetched before: as it is
+            thumb = remote
+        elif video and f"{video}.webp" in pictures:  # grabbed from remote video before: as it is
+            thumb = video
+        elif f"{local}.webp" in pictures or (own and f"{local}.none" not in pictures):
+            thumb = local  # (or made before, of a file not downloaded now: in the trash, say)
+        elif tool and not item.selected and tool.whole(item):  # fetched, it'd be downloaded
+            thumb = None
+        elif remote:
+            thumb = remote if f"{remote}.none" not in pictures else None
+        else:
+            thumb = video if video and not spared and f"{video}.none" not in pictures else None
+        preview = preview_id(item) if tool and tool.previews(item) and not spared else None
+        preview = None if f"{preview}{previews.NO_CLIPS}" in clips else preview
+        cut = [n for n in range(count) if f"{preview}-{n}.mp4" in clips] if preview else []
+        items.append(
+            {k: v for k, v in asdict(item).items() if k not in ("url", "data", "path")}
+            | {"thumb": thumb, "pictured": bool(thumb) and f"{thumb}.webp" in pictures}
+            | {"preview": preview, "clips": cut, "trashed": item.idx in trashed}
+        )
+    return items
+
+
+@router.put("/jobs/{job_id}/items")
+async def select_items(job_id: str, body: SelectionIn, svc: Svc) -> dict[str, Any]:
+    """Choose which listed files to download. Those in the trash that are chosen are put back
+    (downloaded again, as they were); those no longer there, downloaded again."""
+    await svc.manager.get_job(job_id)  # (404 first)
+    await svc.trash.bring_back(job_id, set(body.selected))
+    return svc.manager.job_api(
+        await svc.manager.choosing.select(job_id, set(body.selected), body.seen)
+    )
+
+
+@router.post("/jobs/{job_id}/items/choose")
+async def choose_again(job_id: str, body: ItemsIn, svc: Svc) -> dict[str, Any]:
+    """Choose a job's files again (``items``: a folder's that were, put back from the trash),
+    the job as it is: a finished one isn't re-opened, as ``PUT /jobs/{id}/items`` re-opens it;
+    a running one gets them once it's done with those it's on."""
+    return svc.manager.job_api(await svc.manager.choosing.rechoose(job_id, body.items))
+
+
+async def _now(svc: Services, job_id: str, asked: set[int]) -> dict[str, Any]:
+    """Files asked for now: those in the trash put back, as when they're chosen again (nothing
+    fetched); the others downloaded now (``Choosing.download_now``)."""
+    await svc.manager.get_job(job_id)  # (404 first)
+    if left := asked - await svc.trash.bring_back(job_id, asked):
+        return svc.manager.job_api(await svc.manager.choosing.download_now(job_id, left))
+    await svc.manager.files.changed(job_id)
+    return svc.manager.job_api(await svc.manager.get_job(job_id))
+
+
+@router.post("/jobs/{job_id}/items/{idx}/now")
+async def download_now(job_id: str, idx: IndexParam, svc: Svc) -> dict[str, Any]:
+    """Download a listed file now: a running job's next, then the others as before; a paused
+    job's alone, ahead of the jobs waiting, then it's paused again (``POST /jobs/{id}/now``).
+    One in the trash is put back, as it was."""
+    return await _now(svc, job_id, {idx})
+
+
+@router.post("/jobs/{job_id}/now")
+async def download_many_now(job_id: str, body: ItemsIn, svc: Svc) -> dict[str, Any]:
+    """Download listed files now (``items``: a folder's, say), as ``POST
+    /jobs/{id}/items/{idx}/now`` does one: a running job's next, at once, then the others as
+    before; a paused job's alone, ahead of the jobs waiting, then it's paused again, its other
+    files chosen as they were. Those downloaded already, or that the site no longer has, aren't
+    asked for (409 if none is left); those in the trash are put back, as they were."""
+    return await _now(svc, job_id, set(body.items))
+
+
+@router.get("/jobs/{job_id}/items/{idx}/thumb")
+async def get_thumb(job_id: str, idx: IndexParam, svc: Svc) -> FileResponse:
+    """A listed file's picture. Clients add ``?v=<thumb>``: it changes with the picture."""
+    return await kept(await svc.manager.pictures.thumbnail(job_id, idx), svc, "image/webp")
+
+
+@router.get("/jobs/{job_id}/items/{idx}/preview/{n}")
+async def get_preview(
+    job_id: str, idx: IndexParam, n: Annotated[int, PathParam(ge=0, lt=MOST_CLIPS)], svc: Svc
+) -> FileResponse:
+    """A short clip of a listed video, the ``n``th from across it (as many as Settings has a
+    video's clips), cut as it's first asked for (through the job's proxy): played one after
+    another, they preview the video. A short video has one; 404 for none. Clients add
+    ``?v=<preview>``: it changes with the file, and with Settings' clips."""
+    if n >= (count := len(previews.chosen.clip_places)):
+        raise HTTPException(422, f"A video has {count} clips")
+    return await kept(await svc.manager.pictures.preview(job_id, idx, n), svc, "video/mp4")
+
+
+@router.head("/jobs/{job_id}/items/{idx}/file", include_in_schema=False)  # (its type alone)
+@router.get("/jobs/{job_id}/items/{idx}/file")
+async def get_file(job_id: str, idx: IndexParam, request: Request, svc: Svc) -> FileResponse:
+    """A downloaded file, to play or view as the browser shows it: a picture, a video or music,
+    a PDF, or text (a page's, as its text), as it is (in parts as they're asked for: seeking a
+    video), each browser showing what it can; 415 for other files. Its ``Content-Type`` says
+    which it is (a ``HEAD`` asks that alone). The file a running job is on now, as far as it
+    has it (its tool's partial file, where it can say: gallery-dl's, yt-dlp's, megatools'), as
+    what it's to be, never kept (it grows)."""
+    try:
+        path = await svc.manager.files.downloaded(job_id, idx)
+        name, cache = path.name, "private, max-age=600"
+    except JobError:
+        if not (partial := await svc.manager.files.downloading(job_id, idx)):
+            raise
+        (path, name), cache = partial, "no-store"
+    try:  # (in the downloads alone, whatever a link on its way points to by now)
+        fd, info, _ = await asyncio.to_thread(safefs.served, path, svc.settings.download_dir)
+    except FileNotFoundError:
+        raise HTTPException(404, "This file isn't there anymore") from None
+    return await shown(fd, info, name, cache, request)
+
+
+@router.delete("/jobs/{job_id}/items/{idx}/file")
+async def delete_file(job_id: str, idx: IndexParam, svc: Svc) -> dict[str, Any]:
+    """Move a job's downloaded file to the trash, as ``DELETE /files/{path}`` does; or the one
+    it's downloading, as far as it has it: no longer chosen, its tool running again without it,
+    once that tool has stopped (409 if it didn't in time)."""
+    return await svc.trash.delete_item(job_id, idx)
+
+
+@router.delete("/jobs/{job_id}/folders/{folder:path}")
+async def delete_job_folder(job_id: str, folder: str, svc: Svc) -> dict[str, Any]:
+    """Move a job's folder (``folder``, as its listing names it: "Album/Disc 1") to the trash,
+    all of it: the folder its downloaded files are in, an entry of its own, partial files too
+    (``DELETE /files/{path}`` leaves those); none of its files are chosen anymore. Where its
+    tool doesn't keep its listing's folders, each of its downloaded files instead, as
+    ``DELETE /jobs/{id}/items/{idx}/file`` moves one. It answers the trash's
+    ``entries`` (as ``GET /trash`` lists them), ``failed`` (those that weren't moved: ``path``,
+    ``status``, ``error``), and ``unchosen``: those of its files that were chosen (and weren't
+    downloaded), to choose again as it's put back (``POST /jobs/{id}/items/choose``). 404 for a
+    folder it doesn't have, or with nothing of it downloaded; nothing moved, its files are
+    chosen again, and it says why, as ``DELETE /files/{path}`` would."""
+    answer = await svc.trash.delete_folder(job_id, folder.strip("/"))
+    svc.totals.changed()
+    return answer

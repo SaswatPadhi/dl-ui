@@ -1,7 +1,7 @@
 // What a link is, in text: one with its scheme (http://, https://, ftp:// or ftps://), or one without, a host and a path
 // ("example.com/page", "192.168.1.5:8080/files/"), or a host that begins with www. ("www.example.com").
 // Without its scheme, it's taken as https://, but as http:// for an IP address or localhost (a server
-// at home, most likely). The API takes links so too (api.py: with_scheme).
+// at home, most likely). The API takes links so too (api/common.py: with_scheme).
 
 const HOST = String.raw`(?:(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z](?:[a-z0-9-]*[a-z0-9])?|(?:\d{1,3}\.){3}\d{1,3}|localhost)(?::\d{1,5})?`;
 const CHARS = String.raw`[^\s<>"'\x60]`; // (what a link in text is made of: no space, no quote)

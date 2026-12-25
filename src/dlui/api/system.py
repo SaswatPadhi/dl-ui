@@ -1,0 +1,194 @@
+"""dl-ui itself: its state and live events, the tools, its log, the running tasks, and the queue
+held."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import AsyncIterable
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, HTTPException, Query
+from fastapi.sse import EventSourceResponse, ServerSentEvent
+from pydantic import BaseModel, Field
+
+from dlui import __version__
+from dlui.agents import AGENTS
+from dlui.api.common import MAX_URLS, Route, Svc, is_link, list_cookies, with_scheme
+from dlui.api.proxies import proxies_payload
+from dlui.downloaders.registry import Preference
+from dlui.events import CLOSED
+from dlui.serverlog import SIZE
+from dlui.services import Services
+
+router = APIRouter(route_class=Route)
+
+
+class ResolveRequest(BaseModel):
+    urls: list[str] = Field(default_factory=list, max_length=MAX_URLS)
+
+
+class TasksStop(BaseModel):
+    profile: str | None = None  # all of its jobs' (or:)
+    job: str | None = None
+    kind: Literal["download", "files", "sizes", "pictures", "clips", "title"] | None = None  # all
+    task: str | None = None  # one of them
+
+
+def tools_payload(svc: Services) -> list[dict[str, Any]]:
+    """The tools, each with its version, and the user's plugins it loads, as they are now (a
+    look in /config: in a thread): of those that name the bugs upstream that they work around,
+    those bugs (``issues``), and the version that has them all fixed, if that's installed (the
+    plugin isn't loaded: ``fixed_in``)."""
+    versions, config = svc.registry.versions, svc.settings.config_dir
+    notes = svc.upstream.notes(svc.upstream.plugins())
+    return [
+        {**d.describe(), "version": versions.get(d.id), "checked": d.id in versions}
+        | {"plugins": d.plugins(config), "plugin_notes": notes.get(d.id, {})}
+        for d in svc.registry.all()
+    ]
+
+
+async def publish_tools(svc: Services) -> None:
+    svc.bus.publish("tools", await asyncio.to_thread(tools_payload, svc))
+
+
+async def state_payload(svc: Services) -> dict[str, Any]:
+    return {
+        "version": __version__,
+        "jobs": [svc.manager.job_api(j) for j in await svc.manager.list_jobs()],
+        "queue": svc.manager.queue_state(),
+        "proxies": await proxies_payload(svc),
+        "tools": await asyncio.to_thread(tools_payload, svc),
+        "cookies": list_cookies(svc),
+        "agents": [{"id": key, "name": name} for key, (name, _) in AGENTS.items()],
+        "auto": svc.registry.preference.public(),
+        "auto_defaults": Preference().public(),
+        "trash": await svc.trash.summary(),
+        "tasks": await svc.manager.tasks.count(),  # (the navbar's; then as it changes: "tasks")
+    }
+
+
+@router.get("/health")
+async def health() -> dict[str, Any]:
+    return {"ok": True, "version": __version__}
+
+
+@router.get("/state")
+async def get_state(svc: Svc) -> dict[str, Any]:
+    return await state_payload(svc)
+
+
+@router.get("/tools")
+async def get_tools(svc: Svc) -> list[dict[str, Any]]:
+    """The tools (``tools_payload``). Plugins' bugs that weren't looked at yet are, now (as
+    Settings opens: a plugin just added, say), and the tools are sent again if that changes them
+    (an event)."""
+    tools = await asyncio.to_thread(tools_payload, svc)
+    unasked = [
+        issue["url"]
+        for tool in tools
+        for note in tool["plugin_notes"].values()
+        for issue in note["issues"]
+        if issue["url"] not in svc.upstream.issues
+    ]
+    if unasked:
+        svc.upstream.look()
+    return tools
+
+
+@router.get("/cookies")
+async def get_cookies(svc: Svc) -> list[str]:
+    """The cookie files to choose from (``/config/cookies/*.txt``), as they are now: the page
+    looks again as it's shown, so that files added since are there without a reload."""
+    return await asyncio.to_thread(list_cookies, svc)
+
+
+@router.post("/resolve")
+async def resolve(body: ResolveRequest, svc: Svc) -> list[dict[str, Any]]:
+    """The tool that automatic selection picks for each URL (offline, no network); where it
+    picks it on a hunch, the one that takes the link over if it's a web page (``fallback``)."""
+
+    def pick(given: str) -> dict[str, Any]:
+        url = with_scheme(given)  # (as it was given, in the answer)
+        if not is_link(url):
+            return {"url": given, "tool": None}
+        tool = svc.registry.resolve(url)
+        found: dict[str, Any] = {"url": given, "tool": tool.id}
+        if fallback := svc.registry.fallback(url, tool):
+            found["fallback"] = fallback["tool"]
+        return found
+
+    return await asyncio.to_thread(lambda: [pick(url.strip()) for url in body.urls])
+
+
+@router.get("/events", response_class=EventSourceResponse)
+async def events(svc: Svc) -> AsyncIterable[ServerSentEvent]:
+    """Live updates. The first event is a full snapshot ("state")."""
+    queue = svc.bus.subscribe()
+    try:
+        if svc.bus.closed:  # shutting down
+            return
+        yield ServerSentEvent(event="state", data=await state_payload(svc), retry=3000)
+        while True:
+            name, data = await queue.get()
+            if name == CLOSED or svc.bus.closed:
+                return
+            if name == "resync":  # this client fell behind
+                name, data = "state", await state_payload(svc)
+            yield ServerSentEvent(event=name, data=data)
+    finally:
+        svc.bus.unsubscribe(queue)
+
+
+@router.get("/logs")
+async def get_logs(
+    svc: Svc,
+    level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO",
+    limit: Annotated[int, Query(ge=1, le=SIZE)] = 500,
+    after: int = 0,
+    text: str = "",
+) -> dict[str, Any]:
+    """dl-ui's own log (the server's, but its line for each request): the last ``limit`` lines at
+    ``level`` or above, after line ``after``, with ``text`` in them (or naming a job whose title
+    has it); how many lines of each level are kept; and the level dl-ui logs from
+    (``DLUI_LOG_LEVEL``)."""
+    logged = logging.getLevelName(logging.getLogger("dlui").getEffectiveLevel())
+    titled = await svc.store.titled(text) if text else []  # (shown after their ids)
+    return svc.log.lines(level, limit, after, text, titled) | {"logged": logged}
+
+
+@router.get("/tasks")
+async def get_tasks(svc: Svc) -> list[dict[str, Any]]:
+    """Jobs' downloads and background work (the running tasks window): by the proxy profile it
+    goes through, by job, then by kind (``download``, under way or in line; ``files``,
+    ``sizes``, ``pictures``, ``clips``, ``title``), each task (when it began; null while it
+    waits its turn), and how many more wait to start."""
+    return await svc.manager.tasks.shown()
+
+
+@router.post("/tasks/stop")
+async def stop_tasks(body: TasksStop, svc: Svc) -> list[dict[str, Any]]:
+    """Stop downloads (they pause, keeping what they have) and background work: all that goes
+    through a ``profile``; or a ``job``'s, all of it, all of a ``kind``, or one ``task``. It's
+    done again when it's needed (a job's files, when its file picker asks for them, say)."""
+    if body.job:
+        await svc.manager.tasks.stop_job(body.job, body.kind, body.task)
+    elif body.profile:
+        await svc.manager.tasks.stop_profile(body.profile)
+    else:
+        raise HTTPException(422, "Say what to stop: a job, or a proxy profile")
+    return await svc.manager.tasks.shown()
+
+
+@router.post("/queue/pause")
+async def pause_queue(svc: Svc) -> dict[str, Any]:
+    """Hold the queue: nothing new starts, and running downloads wait to carry on."""
+    await svc.manager.dispatcher.hold()
+    return svc.manager.queue_state()
+
+
+@router.post("/queue/resume")
+async def resume_queue(svc: Svc) -> dict[str, Any]:
+    await svc.manager.dispatcher.resume()
+    return svc.manager.queue_state()

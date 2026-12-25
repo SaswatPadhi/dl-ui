@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from dlui import api
+from dlui.api.common import Opened
 from dlui.disk import browse, peeks
 from dlui.media import previews
 from tests.support.servers import picture, video
@@ -269,7 +269,7 @@ def test_the_downloads_files_are_sent_as_they_are(client, settings):
     assert client.get("/js/files.js", headers=gzip).headers["content-encoding"] == "gzip"
     part = client.get("/api/files/site/paper.pdf", headers={**gzip, "Range": "bytes=9-12"})
     assert part.status_code == 206 and part.content == b"xxxx"
-    assert api.Opened.chunk_size == 1 << 20
+    assert Opened.chunk_size == 1 << 20
 
 
 def test_the_files_pictures_and_clips_outlive_the_jobs_cleanup(client, settings):

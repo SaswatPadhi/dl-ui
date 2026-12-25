@@ -1,0 +1,139 @@
+"""The settings, changed."""
+
+from __future__ import annotations
+
+import json
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from dlui.api.common import Route, Svc
+from dlui.api.proxies import default_proxy_id, publish_proxies, resolve_proxy_id
+from dlui.downloaders.rates import parse_rate
+from dlui.downloaders.registry import BOTH, MAX_EXCEPTIONS, Preference
+from dlui.media import previews
+from dlui.services import Services
+
+router = APIRouter(route_class=Route)
+
+AtOnce = Annotated[int, Field(ge=1, le=32)]  # downloads at once (and lookups)
+LookupVideos = Annotated[int, Field(ge=1, le=100)]  # videos a yt-dlp lookup extracts in a run
+
+
+class AutoIn(BaseModel):
+    """Where yt-dlp and gallery-dl both know a link's site: the one Auto picks, but the other
+    on the sites ``except`` names (domains, each with its subdomains). Either one alone
+    changes; null: its default."""
+
+    model_config = ConfigDict(populate_by_name=True)
+    prefer: Literal[BOTH] | None = None
+    exceptions: list[Annotated[str, StringConstraints(max_length=300)]] | None = Field(
+        default=None, alias="except", max_length=MAX_EXCEPTIONS
+    )
+
+
+class PreviewsIn(BaseModel):
+    """How the file picker's pictures and clips are fetched (``previews.Choice``): what's
+    given changes, the rest stays. A ``clip_count`` alone spreads that many clips evenly."""
+
+    prefetch: int | None = None  # the first files of each order, prefetched; 0: none
+    pictures_at_once: int | None = None  # each download's
+    prefetch_clips: bool | None = None  # their videos' first clips too
+    prefetch_quota: bool | None = None  # and of sites with a transfer quota (MEGA's)
+    clips_at_once: int | None = None  # each download's
+    clips_quota: bool | None = None  # of sites with a transfer quota (MEGA's) too, not downloaded
+    clip_seconds: int | None = None
+    clip_count: int | None = None
+    clip_places: list[float] | None = None  # fractions of a video, in order
+    sleep: float | None = None  # seconds before each request to a site, at random, at most
+
+
+class SettingsIn(BaseModel):
+    default_proxy: str | None = None
+    # Each download's, unless it has a limit of its own: "5M"; "" or null: none. Moved from
+    # one speed to another, it moves the downloads' own limits in proportion.
+    speed_limit: str | int | None = None
+    max_active: AtOnce | None = None  # downloads at once
+    # And per proxy profile, e.g. {"direct": 1}; null: as many as overall.
+    profile_max_active: dict[str, AtOnce | None] | None = None
+    # Per proxy profile: lookups at once (of sizes, and pictures and clips ahead of time), and
+    # the videos a yt-dlp lookup extracts in a run, e.g. {"direct": 8}; null: as by default (4, 10)
+    profile_lookups: dict[str, AtOnce | None] | None = None
+    profile_lookup_videos: dict[str, LookupVideos | None] | None = None
+    auto: AutoIn | None = None
+    previews: PreviewsIn | None = None
+
+
+def speed(value: str | int | None) -> int | None:
+    """A speed limit in bytes/s, from "5M", "500K" or a number."""
+    try:
+        return parse_rate(value)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+
+@router.put("/settings")
+async def update_settings(body: SettingsIn, svc: Svc) -> dict[str, Any]:
+    """Change the settings given: the default profile, the speed limit of each download,
+    how many downloads run at once (overall and per profile), Auto's, and how previews are
+    fetched. ``restarting``: how many running downloads start over (where they stopped) to
+    take a new speed limit."""
+    manager = svc.manager
+    restarting = 0
+    if body.previews is not None:  # (first: none of the others changes if it's refused)
+        try:
+            choice = previews.chosen.changed(body.previews.model_dump(exclude_unset=True))
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(422, str(exc)) from None
+        await manager.set_previews(choice)
+    if body.default_proxy is not None:
+        proxy_id = await resolve_proxy_id(svc, body.default_proxy)
+        await svc.store.set_setting("default_proxy", proxy_id)
+    if "speed_limit" in body.model_fields_set:
+        await manager.set_speed_limit(speed(body.speed_limit))
+        restarting = manager.taking_new_limit()
+    if body.max_active is not None:
+        await manager.dispatcher.set_max_active(body.max_active)
+    if body.profile_max_active:
+        for proxy_id in body.profile_max_active:
+            await resolve_proxy_id(svc, proxy_id)  # an unknown profile: 422
+        await manager.dispatcher.set_profile_max_active(body.profile_max_active)
+    lookups, videos = body.profile_lookups or {}, body.profile_lookup_videos or {}
+    if lookups or videos:
+        for proxy_id in {*lookups, *videos}:
+            await resolve_proxy_id(svc, proxy_id)
+        await manager.lookup_turns.set(lookups, videos)
+    if body.default_proxy is not None or body.profile_max_active or lookups or videos:
+        await publish_proxies(svc)
+    if body.auto is not None:
+        await set_auto(svc, body.auto)
+    return {
+        "default_proxy": await default_proxy_id(svc),
+        "speed_limit": manager.speed_limit,
+        "max_active": manager.dispatcher.max_active,
+        "profile_max_active": manager.dispatcher.profile_max_active,
+        "profile_lookups": manager.lookup_turns.lookups,  # (where set)
+        "profile_lookup_videos": manager.lookup_turns.videos,
+        "auto": svc.registry.preference.public(),
+        "previews": previews.chosen.public(),
+        "restarting": restarting,  # running downloads starting over to take the new limit
+    }
+
+
+async def set_auto(svc: Services, body: AutoIn) -> None:
+    """Auto's preference changed as ``body`` says (what it leaves out, as it was), saved, and
+    told to every page."""
+    now = svc.registry.preference
+    given = body.model_fields_set
+    try:
+        preference = Preference.made(
+            body.prefer if "prefer" in given else now.tool,
+            body.exceptions if "exceptions" in given else list(now.exceptions),
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    svc.registry.preference = preference
+    await svc.store.set_setting("auto_prefer", preference.tool)
+    await svc.store.set_setting("auto_except", json.dumps(preference.exceptions))
+    svc.bus.publish("auto", preference.public())

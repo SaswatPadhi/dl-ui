@@ -4412,12 +4412,16 @@ def test_settings_default_proxy(client):
 
 def test_text_that_isnt_unicode_is_turned_down(client):
     """A lone surrogate, which Python's json reads but nothing can write (the database, a log):
-    turned down as JSON that doesn't parse is, wherever it is, with nothing saved; a pair (an
-    emoji) is text as any."""
+    turned down as JSON that doesn't parse is, wherever it is and by each part of the API, with
+    nothing saved; a pair (an emoji) is text as any."""
     lone, pair = "\\ud800", "\\ud83d\\ude00"
     for method, url, body in (
         ("post", "/api/jobs", '{"urls": ["https://a.b/c", "https://a.b/%s"], "tool": "dummy"}'),
         ("post", "/api/jobs", '{"url": "https://a.b/c", "tool": "dummy", "options": {"%s": 1}}'),
+        ("put", "/api/jobs/x/items", '{"selected": [], "%s": 1}'),
+        ("post", "/api/files/delete", '{"paths": ["a%s"]}'),
+        ("post", "/api/trash/restore", '{"ids": ["%s"]}'),
+        ("post", "/api/resolve", '{"urls": ["https://a.b/%s"]}'),
         ("post", "/api/proxies", '{"name": "a%s", "url": "http://p.lan:3128"}'),
         ("post", "/api/auth/tokens", '{"name": "a%s"}'),
         ("put", "/api/settings", '{"auto": {"except": ["a%s.com"]}}'),
