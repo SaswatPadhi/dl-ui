@@ -14,7 +14,7 @@ from dlui.downloaders import Item
 from dlui.errors import JobError, UserError
 
 if TYPE_CHECKING:
-    from dlui.runs import Run
+    from dlui.queue.runs import Run
 
 log = logging.getLogger(__name__)
 

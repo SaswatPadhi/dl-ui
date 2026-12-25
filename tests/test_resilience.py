@@ -20,10 +20,11 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from dlui import dispatcher, runs, storage
+from dlui import storage
 from dlui.app import create_app
 from dlui.config import ConfigError
 from dlui.downloaders import Item, RunContext
+from dlui.queue import dispatcher, runs
 from dlui.runner import run_process
 from dlui.sandbox import Jail
 from dlui.store import Store

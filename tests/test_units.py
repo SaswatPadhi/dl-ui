@@ -24,9 +24,8 @@ from typing import Any
 import pytest
 from PIL import Image
 
-from dlui import mega, partials, previews, progress, queue, safefs, sandbox, storage, tasks, thumbs
+from dlui import mega, previews, safefs, sandbox, storage, thumbs
 from dlui.agents import user_agent
-from dlui.commands import logged_command
 from dlui.config import Settings
 from dlui.db import Database
 from dlui.downloaders import (
@@ -64,11 +63,10 @@ from dlui.downloaders.megatools_run import (
     size_of,
 )
 from dlui.downloaders.registry import EXCEPTIONS, Preference, domain
-from dlui.errors import NoSourceNow, OverQuota, UserError
+from dlui.errors import JobError, NoSourceNow, OverQuota, UserError
 from dlui.ffmpeg import around
 from dlui.options import OptionError, OptionSpec, validate_options
 from dlui.previews import rest as REST  # (the tests' own does nothing: conftest)
-from dlui.progress import Pace
 from dlui.proxies import (
     GEO_URL,
     ProxyError,
@@ -81,13 +79,16 @@ from dlui.proxies import (
     scrubbed_env,
     submitted_url,
 )
+from dlui.queue import JobManager, partials, progress, tasks
+from dlui.queue.commands import logged_command
+from dlui.queue.progress import Pace
+from dlui.queue.runs import Run
+from dlui.queue.tasks import PICTURES, SIZES
+from dlui.queue.turns import AHEAD, Shared, Turns
 from dlui.rates import MOST, format_rate, kept_rate, parse_rate
-from dlui.runs import Run
 from dlui.sandbox import Secret
 from dlui.storage import anonymous_volume
-from dlui.store import FIRST, GRAB, Job, Store
-from dlui.tasks import PICTURES, SIZES
-from dlui.turns import AHEAD, Shared, Turns
+from dlui.store import FIRST, GRAB, PAUSED, QUEUED, RUNNING, Job, Store
 from tests.support.servers import video
 
 REG = default_registry()
@@ -4085,7 +4086,7 @@ async def test_title_never_reverts_to_none_on_stale_save_or_active_update(tmp_pa
     from dlui.downloaders import Registry
     from dlui.events import EventBus
     from dlui.queue import JobManager
-    from dlui.runs import Run
+    from dlui.queue.runs import Run
     from dlui.store import Job, Store
 
     downloads = tmp_path / "downloads"
@@ -4382,7 +4383,7 @@ def test_gallerydl_pins_embedded_ytdl_proxy_and_cachedir(tmp_path):
 def test_tools_environment_isolates_xdg_cache_home(tmp_path):
     """The tools' environment has each profile's own XDG_CACHE_HOME: none share /config/cache."""
     settings = Settings(download_dir=tmp_path / "dl", config_dir=tmp_path / "cfg")
-    mgr = queue.JobManager(settings, store=None, registry=default_registry(), bus=None)  # type: ignore[arg-type]
+    mgr = JobManager(settings, store=None, registry=default_registry(), bus=None)  # type: ignore[arg-type]
     job_dir = tmp_path / "job"
     job_dir.mkdir()
     cache = tmp_path / "cfg" / "cache" / "profiles" / "p1"
@@ -4451,7 +4452,7 @@ async def test_proxy_moved_evicts_cached_sources_and_video_frame_quota_msg(tmp_p
     try:
         store = Store(db)
         settings = Settings(download_dir=downloads, config_dir=config)
-        mgr = queue.JobManager(settings, store, default_registry(), EventBus())
+        mgr = JobManager(settings, store, default_registry(), EventBus())
         old = ProxyProfile("p1", "P1", "http://10.0.0.1:8080")
         job = Job(
             id="j1",
@@ -4497,7 +4498,7 @@ async def _manager(tmp_path: Path) -> Any:
         settings = Settings(
             download_dir=tmp_path / "downloads", config_dir=tmp_path / "config", min_free_gb=0
         )
-        yield queue.JobManager(settings, Store(db), default_registry(), EventBus())
+        yield JobManager(settings, Store(db), default_registry(), EventBus())
     finally:
         await db.close()
 
@@ -4511,7 +4512,7 @@ async def test_a_job_whose_run_isnt_over_isnt_claimed_again(tmp_path):
         job = await mgr.dispatcher._claim()
         assert job and job.id == "j1"
         mgr.active["j1"] = Run(mgr, job)
-        await mgr.store.save_job(replace(job, status=queue.QUEUED))
+        await mgr.store.save_job(replace(job, status=QUEUED))
         assert await mgr.dispatcher._claim() is None
         del mgr.active["j1"]  # (its run's over)
         assert (again := await mgr.dispatcher._claim()) and again.id == "j1"
@@ -4633,7 +4634,7 @@ async def test_a_link_taken_over_as_its_job_changes(tmp_path, monkeypatch, meanw
             assert (other, saved.tool) == (None, "ytdlp")
             return
         assert other and other.id == "opendir"
-        status = queue.PAUSED if meanwhile == "paused" else queue.RUNNING
+        status = PAUSED if meanwhile == "paused" else RUNNING
         assert (saved.status, saved.tool) == (status, "opendir")
         if meanwhile == "claimed":
             await runs[0]
@@ -4733,7 +4734,7 @@ async def test_whats_asked_of_a_job_as_its_claimed(tmp_path, monkeypatch, claime
         try:
             await ask(mgr)
             refused = False
-        except queue.JobError:
+        except JobError:
             refused = True
         looked.clear()
         mgr.dispatcher.wake()

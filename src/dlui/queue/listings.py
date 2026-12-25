@@ -13,15 +13,15 @@ from collections.abc import Awaitable, Callable, Coroutine
 from typing import TYPE_CHECKING, Any
 
 from dlui import sandbox
-from dlui.commands import Logged
 from dlui.downloaders import Downloader, Item, RunContext
 from dlui.downloaders.base import Unsuited
 from dlui.errors import JobError, UserError
 from dlui.proxies import DIRECT_ID, redact
+from dlui.queue.commands import Logged
+from dlui.queue.tasks import FILES, SIZES, Task, done_by, track
+from dlui.queue.turns import Turns
 from dlui.runner import run_process
 from dlui.store import CANCELLED, COMPLETED, FINISHED, MAX_REFRESH_HOURS, Job, now
-from dlui.tasks import FILES, SIZES, Task, done_by, track
-from dlui.turns import Turns
 
 if TYPE_CHECKING:
     from dlui.queue import JobManager

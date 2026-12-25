@@ -28,17 +28,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from dlui import (
-    browse,
-    listings,
-    partials,
-    pictures,
-    previews,
-    progress,
-    runs,
-    sandbox,
-    thumbs,
-)
+from dlui import browse, previews, sandbox, thumbs
 from dlui.app import create_app, host_allowed
 from dlui.db import MIGRATIONS
 from dlui.downloaders import Item, Media, default_registry
@@ -46,8 +36,9 @@ from dlui.downloaders.registry import EXCEPTIONS
 from dlui.errors import NoSourceNow
 from dlui.options import OptionSpec
 from dlui.proxies import MASK, ProxyProfile
+from dlui.queue import listings, partials, pictures, progress, runs
+from dlui.queue.tasks import Tasks
 from dlui.store import Job, now
-from dlui.tasks import Tasks
 from tests.conftest import refresh_listing, wait_job, wait_listed
 from tests.support.dummy import Dummy, routes
 from tests.support.servers import FAKE_HOST, Socks5Proxy, picture, serve_app
@@ -4660,7 +4651,7 @@ def test_pages_are_told_how_many_tasks_there_are(settings, registry, monkeypatch
     """The navbar's count of the running tasks, as their window counts them: in the state a page
     is sent first, then over the event stream as it changes, once for each change. It's counted
     again only once what it's made of changes, and not at all while no page is open."""
-    monkeypatch.setattr("dlui.tasks.TELL_EVERY", 0.02)
+    monkeypatch.setattr("dlui.queue.tasks.TELL_EVERY", 0.02)
     counted: list[int] = []
     count = Tasks.count
 

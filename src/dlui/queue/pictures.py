@@ -33,10 +33,10 @@ from dlui.previews import (
     preview_id,
     starts,
 )
+from dlui.queue.tasks import CLIPS, PICTURES, done_by
+from dlui.queue.turns import AHEAD, Turns
 from dlui.store import QUEUED, Job, now
-from dlui.tasks import CLIPS, PICTURES, done_by
 from dlui.thumbs import fetching, from_url, makedirs, stop_fetching, thumb_id, thumbnail
-from dlui.turns import AHEAD, Turns
 
 if TYPE_CHECKING:
     from dlui.queue import JobManager

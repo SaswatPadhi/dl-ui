@@ -9,12 +9,12 @@ import logging
 import time
 from typing import TYPE_CHECKING
 
-from dlui.commands import Logged
 from dlui.downloaders import Downloader
 from dlui.errors import JobError, UserError
-from dlui.listings import MAX_LISTINGS
+from dlui.queue.commands import Logged
+from dlui.queue.listings import MAX_LISTINGS
+from dlui.queue.tasks import TITLE, track
 from dlui.store import PAUSED, QUEUED, Job
-from dlui.tasks import TITLE, track
 
 if TYPE_CHECKING:
     from dlui.queue import JobManager

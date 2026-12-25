@@ -31,7 +31,6 @@ from dlui.downloaders.registry import BOTH, MAX_EXCEPTIONS, Preference
 from dlui.errors import JobError, UserError
 from dlui.events import CLOSED
 from dlui.peeks import SHOWN
-from dlui.pictures import pictured
 from dlui.previews import MOST_CLIPS, preview_id
 from dlui.proxies import (
     COLORS,
@@ -43,6 +42,7 @@ from dlui.proxies import (
     check_proxy,
     submitted_url,
 )
+from dlui.queue.pictures import pictured
 from dlui.rates import parse_rate
 from dlui.serverlog import SIZE
 from dlui.services import Services

@@ -14,7 +14,8 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from dlui import runs, safefs, storage, trash
+from dlui import safefs, storage, trash
+from dlui.queue import runs
 from dlui.store import now
 from tests.conftest import wait_job, wait_listed
 from tests.support.dummy import Dummy

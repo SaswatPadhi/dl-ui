@@ -9,10 +9,10 @@ import logging
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from dlui.commands import Logged
 from dlui.downloaders import Downloader
 from dlui.downloaders.base import Unsuited
 from dlui.errors import JobError, UserError
+from dlui.queue.commands import Logged
 from dlui.store import PAUSED, QUEUED, Job
 
 if TYPE_CHECKING:

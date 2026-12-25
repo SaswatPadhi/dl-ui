@@ -1,4 +1,4 @@
-"""The queue's sorts (dlui.sorting): names as people read them, sizes as the jobs' cards show
+"""The queue's sorts (dlui.queue.sorting): names as people read them, sizes as the jobs' cards show
 them, and each sort either way round, those that tie as they were."""
 
 from __future__ import annotations
@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from dlui.sorting import SORTS, natural, shown_size, sort_jobs
+from dlui.queue.sorting import SORTS, natural, shown_size, sort_jobs
 from dlui.store import Job
 
 

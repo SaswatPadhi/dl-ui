@@ -18,7 +18,7 @@ ADDED = """async (url) => {
 def test_the_navbar_counts_the_tasks_as_the_server_says(browser, monkeypatch):
     """The navbar's count of the running tasks is the server's: as the page opens, then as it
     changes (a download in line, then none); the page never asks for it."""
-    monkeypatch.setattr("dlui.tasks.TELL_EVERY", 0.05)
+    monkeypatch.setattr("dlui.queue.tasks.TELL_EVERY", 0.05)
     with serve() as site:
         page = open_page(browser, site.url, DESKTOP)
         asked = []
