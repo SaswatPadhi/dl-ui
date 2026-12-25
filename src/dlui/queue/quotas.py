@@ -9,7 +9,7 @@ import json
 import logging
 from typing import TYPE_CHECKING
 
-from dlui import mega
+from dlui.downloaders import mega
 from dlui.errors import JobError, OverQuota, UserError
 from dlui.store import WAIT_UNTIL, now
 

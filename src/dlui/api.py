@@ -29,6 +29,7 @@ from dlui.auth import SESSION_COOKIE
 from dlui.disk import browse
 from dlui.disk.peeks import SHOWN
 from dlui.downloaders import AUTO, Downloader
+from dlui.downloaders.rates import parse_rate
 from dlui.downloaders.registry import BOTH, MAX_EXCEPTIONS, Preference
 from dlui.errors import JobError, UserError
 from dlui.events import CLOSED
@@ -46,7 +47,6 @@ from dlui.proxies import (
     submitted_url,
 )
 from dlui.queue.pictures import pictured
-from dlui.rates import parse_rate
 from dlui.serverlog import SIZE
 from dlui.services import Services
 from dlui.store import MAX_REFRESH_HOURS

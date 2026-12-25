@@ -61,8 +61,8 @@ from dlui.downloaders.opendir_run import (
     origin,
     safe_path,
 )
+from dlui.downloaders.options import OptionSpec
 from dlui.errors import UserError
-from dlui.options import OptionSpec
 from dlui.proxies import curl_proxy_args, curl_quoted
 
 # Runs the listing and the downloads for dl-ui (see there), with the standard library only: -I.

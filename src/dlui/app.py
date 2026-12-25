@@ -38,6 +38,7 @@ from dlui.disk.trash import Trash
 from dlui.disk.watch import Watcher
 from dlui.downloaders import Registry, default_registry
 from dlui.downloaders.matchers import warm_up
+from dlui.downloaders.upstream import Upstream
 from dlui.errors import UserError
 from dlui.events import EventBus
 from dlui.jail import sandbox
@@ -46,7 +47,6 @@ from dlui.queue import JobManager
 from dlui.serverlog import ServerLog
 from dlui.services import Services
 from dlui.store import Store
-from dlui.upstream import Upstream
 
 log = logging.getLogger("dlui")
 

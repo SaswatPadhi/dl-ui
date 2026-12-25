@@ -1,7 +1,7 @@
-"""megatools: files and folders shared on MEGA (they come encrypted; megatools decrypts them
-as it downloads, and checks them). What megatools doesn't do, dl-ui asks MEGA's API itself
-(``dlui.mega``): its files' keys and the pictures MEGA keeps of them, and their parts, for
-clips, before they're downloaded."""
+"""megatools: files and folders shared on MEGA (they come encrypted; megatools decrypts them as
+it downloads, and checks them). What megatools doesn't do, dl-ui asks MEGA's API itself
+(``mega``): its files' keys and the pictures MEGA keeps of them, and their parts, for clips,
+before they're downloaded."""
 
 from __future__ import annotations
 
@@ -18,7 +18,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from dlui import mega, safefs
+from dlui import safefs
+from dlui.downloaders import mega
 from dlui.downloaders.base import (
     RATE_LIMIT,
     Downloader,
@@ -39,9 +40,9 @@ from dlui.downloaders.megatools_run import (
     on_mega,
     size_of,
 )
+from dlui.downloaders.rates import kept_rate
 from dlui.errors import UserError
 from dlui.jail.sandbox import Secret
-from dlui.rates import kept_rate
 
 log = logging.getLogger(__name__)
 

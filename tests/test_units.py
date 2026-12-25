@@ -24,7 +24,7 @@ from typing import Any
 import pytest
 from PIL import Image
 
-from dlui import mega, safefs
+from dlui import safefs
 from dlui.agents import user_agent
 from dlui.config import Settings
 from dlui.db import Database
@@ -36,6 +36,7 @@ from dlui.downloaders import (
     RunContext,
     default_registry,
     gallerydl,
+    mega,
     megatools,
     megatools_run,
     opendir,
@@ -64,6 +65,8 @@ from dlui.downloaders.megatools_run import (
     parse_tree,
     size_of,
 )
+from dlui.downloaders.options import OptionError, OptionSpec, validate_options
+from dlui.downloaders.rates import MOST, format_rate, kept_rate, parse_rate
 from dlui.downloaders.registry import EXCEPTIONS, Preference, domain
 from dlui.errors import JobError, NoSourceNow, OverQuota, UserError
 from dlui.jail import sandbox
@@ -71,7 +74,6 @@ from dlui.jail.ffmpeg import around
 from dlui.jail.sandbox import Secret
 from dlui.media import previews, thumbs
 from dlui.media.previews import rest as REST  # (the tests' own does nothing: conftest)
-from dlui.options import OptionError, OptionSpec, validate_options
 from dlui.proxies import (
     GEO_URL,
     ProxyError,
@@ -90,7 +92,6 @@ from dlui.queue.progress import Pace
 from dlui.queue.runs import Run
 from dlui.queue.tasks import PICTURES, SIZES
 from dlui.queue.turns import AHEAD, Shared, Turns
-from dlui.rates import MOST, format_rate, kept_rate, parse_rate
 from dlui.store import FIRST, GRAB, PAUSED, QUEUED, RUNNING, Job, Store
 from tests.support.servers import video
 

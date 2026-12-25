@@ -36,9 +36,9 @@ from dlui.downloaders.base import (
     size_in,
 )
 from dlui.downloaders.matchers import gallerydl_category
+from dlui.downloaders.options import OptionSpec
 from dlui.downloaders.ytdlp import plugin_entries as ytdlp_plugins
 from dlui.jail.sandbox import Secret
-from dlui.options import OptionSpec
 
 _LOG_LINE = re.compile(r"^\[(?P<source>[^\]]+)\]\[(?P<level>\w+)\] (?P<message>.*)$")
 # The downloader warns why a file fails, try by try ("… (2/5)"); the error that

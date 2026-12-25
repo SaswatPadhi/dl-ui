@@ -21,13 +21,14 @@ from dlui.disk import peeks, storage
 from dlui.downloaders import AUTO, Downloader, Item, Registry
 from dlui.downloaders.base import forget_failed, forget_gone
 from dlui.downloaders.matchers import same_key, site_label
+from dlui.downloaders.options import masked, unmasked
+from dlui.downloaders.rates import MOST, format_rate, kept_rate
 from dlui.downloaders.registry import Preference
 from dlui.errors import JobError, UserError
 from dlui.events import EventBus
 from dlui.media import previews
 from dlui.media.previews import Choice
 from dlui.media.thumbs import fetching, makedirs
-from dlui.options import masked, unmasked
 from dlui.proxies import MASK, ProxyProfile, cache_key
 from dlui.queue.choosing import Choosing
 from dlui.queue.commands import Commands
@@ -43,7 +44,6 @@ from dlui.queue.sorting import Order
 from dlui.queue.tasks import Tasks
 from dlui.queue.titles import Titles
 from dlui.queue.turns import ProfileTurns
-from dlui.rates import MOST, format_rate, kept_rate
 from dlui.store import (
     CANCELLED,
     COMPLETED,

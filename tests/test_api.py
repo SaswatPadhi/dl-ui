@@ -32,11 +32,11 @@ from dlui.app import create_app, host_allowed
 from dlui.db import MIGRATIONS
 from dlui.disk import browse
 from dlui.downloaders import Item, Media, default_registry
+from dlui.downloaders.options import OptionSpec
 from dlui.downloaders.registry import EXCEPTIONS
 from dlui.errors import NoSourceNow
 from dlui.jail import sandbox
 from dlui.media import previews, thumbs
-from dlui.options import OptionSpec
 from dlui.proxies import MASK, ProxyProfile
 from dlui.queue import listings, partials, pictures, progress, runs
 from dlui.queue.tasks import Tasks

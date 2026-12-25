@@ -27,11 +27,11 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 
 from dlui import safefs
 from dlui.agents import user_agent
+from dlui.downloaders.options import OptionError, OptionSpec, validate_options
+from dlui.downloaders.rates import kept_rate, parse_rate
 from dlui.errors import UserError
 from dlui.jail import sandbox
-from dlui.options import OptionError, OptionSpec, validate_options
 from dlui.proxies import ProxyProfile, curl_proxy_args, redact, scrubbed_env
-from dlui.rates import kept_rate, parse_rate
 
 MAX_FILES_KEPT = 500  # paths stored per job; the count is always exact
 # HTTP statuses that a retry won't change. 403 is retried: sites also use it for
@@ -873,12 +873,12 @@ def safe_segment(text: str, fallback: str = "unknown") -> str:
 
 
 PLUGINS = "plugins"  # in /config/cache: what dl-ui gives the tools of their plugins (given_plugins)
-SKIPPED = "skipped.json"  # there: the plugins not loaded, by tool (dlui.upstream)
+SKIPPED = "skipped.json"  # there: the plugins not loaded, by tool (upstream.py)
 
 
 def skipped_plugins(config_dir: Path, tool: str) -> frozenset[str]:
     """The user's plugins of a tool that aren't loaded, by name: those whose bugs are all fixed
-    in the tool installed (``dlui.upstream`` notes them)."""
+    in the tool installed (``upstream`` notes them)."""
     try:
         found = json.loads((config_dir / "cache" / PLUGINS / SKIPPED).read_text("utf-8"))
         return frozenset(name for name in found.get(tool, ()) if isinstance(name, str))

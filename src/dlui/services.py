@@ -11,11 +11,11 @@ from dlui.disk.peeks import Peeks
 from dlui.disk.trash import Trash
 from dlui.disk.watch import Watcher
 from dlui.downloaders import Registry
+from dlui.downloaders.upstream import Upstream
 from dlui.events import EventBus
 from dlui.queue import JobManager
 from dlui.serverlog import ServerLog
 from dlui.store import Store
-from dlui.upstream import Upstream
 
 
 @dataclass

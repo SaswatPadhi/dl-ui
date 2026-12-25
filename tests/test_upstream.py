@@ -1,5 +1,6 @@
-"""Plugins' upstream bugs (dlui.upstream): a plugin names the issue it works around; once the tool
-installed has it fixed, the plugin isn't loaded, and Settings strikes it through."""
+"""Plugins' upstream bugs (dlui.downloaders.upstream): a plugin names the issue it works
+around; once the tool installed has it fixed, the plugin isn't loaded, and Settings strikes it
+through."""
 
 from __future__ import annotations
 
@@ -13,8 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from dlui import upstream
-from dlui.downloaders import RunContext, default_registry
+from dlui.downloaders import RunContext, default_registry, upstream
 from dlui.downloaders.base import given_plugins, skipped_plugins
 from dlui.downloaders.gallerydl import GalleryDl, plugin_modules
 from dlui.downloaders.ytdlp import plugin_entries

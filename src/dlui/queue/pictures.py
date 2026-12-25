@@ -17,9 +17,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from dlui import mega, safefs
+from dlui import safefs
 from dlui.disk import browse, peeks
-from dlui.downloaders import Downloader, Item, Media, RunContext
+from dlui.downloaders import Downloader, Item, Media, RunContext, mega
 from dlui.downloaders.base import downloaded_path
 from dlui.errors import JobError, NoSourceNow, OverQuota
 from dlui.media import previews

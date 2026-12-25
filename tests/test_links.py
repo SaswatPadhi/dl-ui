@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from dlui.app import create_app
 from dlui.downloaders import RunContext, default_registry
-from dlui.options import validate_options
+from dlui.downloaders.options import validate_options
 from dlui.proxies import ProxyProfile
 from tests.conftest import wait_listed
 

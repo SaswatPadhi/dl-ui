@@ -16,7 +16,7 @@ from typing import Any
 
 from dlui.downloaders import Downloader, Item, JobState, RunContext
 from dlui.downloaders.base import Details
-from dlui.options import OptionSpec
+from dlui.downloaders.options import OptionSpec
 
 _SCRIPT = """
 import socket, sys, time

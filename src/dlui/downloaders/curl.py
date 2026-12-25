@@ -32,8 +32,8 @@ from dlui.downloaders.base import (
     limit_rate,
     url_basename,
 )
+from dlui.downloaders.options import OptionSpec
 from dlui.jail.sandbox import Secret
-from dlui.options import OptionSpec
 from dlui.proxies import curl_proxy_args, curl_quoted
 
 _RESULT = "[dlui-result] "
