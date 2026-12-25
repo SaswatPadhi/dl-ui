@@ -1,0 +1,225 @@
+"""Each file's copies: the files of every job, chosen or downloaded, pictures and videos alone,
+compared as what they look like comes to be known (``dlui.alike``), and how many copies each has.
+
+What's compared of a file is what's there already: its job's listing, and the fingerprint kept
+beside its picture (``media.thumbs``) as that's made; nothing is fetched for it. A job's files are
+gathered again as they change (the store tells as it writes them: listed, chosen, downloaded,
+trashed), or as a picture of one is fingerprinted. Nothing of it is kept: it's gathered again as
+dl-ui starts, a job at a time, in the background, and a picture kept from before fingerprints is
+fingerprinted as it's found.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import mimetypes
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from dlui import alike, safefs
+from dlui.alike import Index, Likeness, Print
+from dlui.media import thumbs
+from dlui.media.thumbs import thumb_id
+
+if TYPE_CHECKING:
+    from dlui.downloaders import Item
+    from dlui.queue import JobManager
+
+log = logging.getLogger(__name__)
+
+AGAIN_AFTER = 1.0  # s: a job's files are gathered again once its changes stop for so long
+
+
+def video(name: str) -> bool | None:
+    """Whether a file is a video (True) or a picture (False) by its name; None for neither."""
+    kind = mimetypes.guess_type(name)[0] or ""
+    return True if kind.startswith("video/") else False if kind.startswith("image/") else None
+
+
+def key_of(job_id: str, item: Item) -> str:
+    """Which file a job's file is, as compared: downloaded, where it is (the same file, whichever
+    jobs have it); else its job and its number."""
+    return f"p:{item.path}" if item.done and item.path else f"j:{job_id}:{item.idx}"
+
+
+class Copies:
+    """The files compared (``index``), their copies (``pairs``, both ways), and whose they are."""
+
+    def __init__(self, manager: JobManager) -> None:
+        self.manager = manager
+        self.index = Index()
+        self.pairs: dict[str, dict[str, Likeness]] = {}  # by file: its copies, how alike each is
+        self._owners: dict[str, set[str]] = {}  # by file: the jobs that have it
+        self._files: dict[str, set[str]] = {}  # by job: its files compared
+        self._removed: set[str] = set()  # jobs (as a gathering under way may end after)
+        self._read: dict[Path, thumbs.Fingerprint] = {}  # pictures' fingerprints, read once
+        self._due: dict[str, asyncio.Task[None]] = {}  # jobs to gather again, soon
+        self._unread: dict[Path, None] = {}  # pictures kept from before fingerprints (in order)
+        self._work: asyncio.Task[None] | None = None
+        self._fixing: asyncio.Task[None] | None = None  # (fingerprints them)
+
+    def start(self) -> None:
+        """Gather every job's files, in the background, and those of each as it changes (the
+        store tells as it writes them)."""
+        self.manager.store.written = self.written
+        thumbs.listen(self.fingerprinted)
+        self._work = asyncio.create_task(self._gather_all())
+
+    async def stop(self) -> None:
+        self.manager.store.written = lambda job_id: None
+        thumbs.unlisten(self.fingerprinted)
+        tasks = [task for task in (self._work, self._fixing, *self._due.values()) if task]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def _gather_all(self) -> None:
+        for job_id, *_ in await self.manager.store.job_heads():
+            with contextlib.suppress(Exception):  # (gone meanwhile, say: as it changes)
+                await self._gather(job_id)
+
+    # --- as things change ----------------------------------------------------------------------
+
+    def written(self, job_id: str) -> None:
+        """A job's files were written (``Store.written``): gathered again soon."""
+        self._soon(job_id)
+
+    def fingerprinted(self, picture: Path) -> None:
+        """A picture's fingerprint was kept: its job's files are gathered again soon."""
+        self._read.pop(picture, None)
+        if picture.parent.name == "thumbs":
+            self._soon(picture.parent.parent.name)
+
+    def removed(self, job_id: str) -> None:
+        """A job removed: its files are no longer compared (but those another job has too)."""
+        self._removed.add(job_id)
+        if task := self._due.pop(job_id, None):
+            task.cancel()
+        for key in self._files.pop(job_id, set()):
+            self._disown(key, job_id)
+
+    def _soon(self, job_id: str) -> None:
+        if job_id not in self._due and job_id not in self._removed:
+            self._due[job_id] = asyncio.create_task(self._later(job_id))
+
+    async def _later(self, job_id: str) -> None:
+        await asyncio.sleep(AGAIN_AFTER)
+        self._due.pop(job_id, None)
+        try:
+            await self._gather(job_id)
+        except Exception:  # (gone meanwhile, say: removed)
+            log.debug("couldn't gather job %s's files to compare", job_id, exc_info=True)
+
+    # --- gathering -----------------------------------------------------------------------------
+
+    async def _gather(self, job_id: str) -> None:
+        """A job's files, as they are now, compared."""
+        items = await self.manager.store.list_items(job_id)
+        folder = self.manager.pictures.folder(job_id) / "thumbs"
+        prints, read, unread = await asyncio.to_thread(self._prints, job_id, items, folder)
+        if job_id in self._removed:  # (meanwhile)
+            return
+        self._read.update(read)
+        self._unread.update(dict.fromkeys(unread))
+        if self._unread and not self._fixing:
+            self._fixing = asyncio.create_task(self._refingerprint())
+        was = self._files.get(job_id, set())
+        for key in was - prints.keys():
+            self._disown(key, job_id)
+        for key, p in prints.items():
+            self._owners.setdefault(key, set()).add(job_id)
+            if self.index.prints.get(key) != p:
+                self._put(p)
+        self._files[job_id] = set(prints)
+
+    def _prints(
+        self, job_id: str, items: list[Item], folder: Path
+    ) -> tuple[dict[str, Print], dict[Path, thumbs.Fingerprint], list[Path]]:
+        """What's compared of a job's files: those chosen or downloaded, pictures and videos, with
+        what their pictures kept look like (a picture's own first: from the file, downloaded); the
+        fingerprints read anew; and the pictures kept from before fingerprints. (In a thread: it
+        reads, and changes nothing.)"""
+        root = self.manager.settings.download_dir
+        try:
+            kept = safefs.names(folder, root)
+        except OSError:  # (none yet)
+            kept = set()
+        prints, read, unread = {}, {}, []
+        for item in items:
+            if (
+                item.gone
+                or not (item.selected or item.done)
+                or (moving := video(item.name)) is None
+            ):
+                continue
+            found = None
+            for url in () if moving else (f"file:{item.key}", item.thumb, f"video:{item.key}"):
+                if not url:  # (a video's is its frames': its cover isn't)
+                    continue
+                picture = folder / f"{thumb_id(url)}.webp"
+                if found := self._read.get(picture):
+                    break
+                if f"{picture.stem}.phash" in kept and (found := thumbs.fingerprint(picture, root)):
+                    read[picture] = found
+                    break
+                if picture.name in kept:
+                    unread.append(picture)
+            key = key_of(job_id, item)
+            prints[key] = Print(
+                key,
+                moving,
+                alike.name_of(item.name),
+                picture=found.looks if found else None,
+                width=found.width if found else None,
+                height=found.height if found else None,
+                duration=item.duration,
+            )
+        return prints, read, unread
+
+    async def _refingerprint(self) -> None:
+        """Fingerprint the pictures kept from before fingerprints, one at a time, those of the
+        files compared alone; each tells as it's done (``fingerprinted``)."""
+        root = self.manager.settings.download_dir
+        try:
+            while self._unread:
+                picture = next(iter(self._unread))
+                del self._unread[picture]
+                with contextlib.suppress(OSError):
+                    await thumbs.refingerprint(picture, root)
+        finally:
+            self._fixing = None
+
+    # --- the copies ----------------------------------------------------------------------------
+
+    def _put(self, p: Print) -> None:
+        """A file compared as it is now: its copies anew."""
+        self._unpair(p.key)
+        self.index.add(p)
+        copies = self.index.copies(p)
+        self.pairs[p.key] = copies
+        for other, likeness in copies.items():
+            self.pairs.setdefault(other, {})[p.key] = likeness
+
+    def _unpair(self, key: str) -> None:
+        for other in self.pairs.pop(key, {}):
+            if (theirs := self.pairs.get(other)) is not None:
+                theirs.pop(key, None)
+
+    def _disown(self, key: str, job_id: str) -> None:
+        """A file no longer a job's: no longer compared, if it's no other's."""
+        owners = self._owners.get(key, set())
+        owners.discard(job_id)
+        if not owners:
+            self._owners.pop(key, None)
+            self._unpair(key)
+            self.index.remove(key)
+
+    def counts(self, key: str) -> list[int] | None:
+        """How many copies a file has, itself among them, and how many of those are downloaded;
+        None if it has no other."""
+        if not (copies := self.pairs.get(key)):
+            return None
+        downloaded = sum(k.startswith("p:") for k in (key, *copies))
+        return [1 + len(copies), downloaded]

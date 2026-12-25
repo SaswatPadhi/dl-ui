@@ -6,7 +6,6 @@ import asyncio
 import contextlib
 import json
 import os
-import random
 import re
 import shlex
 import socket
@@ -23,7 +22,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image
 
 from dlui import safefs
 from dlui.agents import user_agent
@@ -94,7 +93,7 @@ from dlui.queue.runs import Run
 from dlui.queue.tasks import PICTURES, SIZES
 from dlui.queue.turns import AHEAD, Shared, Turns
 from dlui.store import FIRST, GRAB, PAUSED, QUEUED, RUNNING, Job, Store
-from tests.support.servers import video
+from tests.support.servers import scene, video
 
 REG = default_registry()
 YT, GDL, CURL = REG.get("ytdlp"), REG.get("gallerydl"), REG.get("curl")
@@ -2590,17 +2589,6 @@ def test_pictures_are_decoded_in_a_jail_of_their_own(tmp_path, monkeypatch):
     assert (jail.to, jail.read, jail.write) == (frozenset(), (read,), (write,))
 
 
-def scene(seed: int, size: tuple[int, int] = (800, 600)) -> Image.Image:
-    """A picture with something in it: discs of their own colours, at places of their own."""
-    rng = random.Random(seed)
-    image = Image.new("RGB", size, tuple(rng.randrange(256) for _ in range(3)))
-    draw = ImageDraw.Draw(image)
-    for _ in range(12):
-        x, y, r = rng.randrange(size[0]), rng.randrange(size[1]), rng.randrange(30, 200)
-        draw.ellipse((x - r, y - r, x + r, y + r), fill=tuple(rng.randrange(256) for _ in range(3)))
-    return image
-
-
 def test_a_pictures_fingerprint_is_kept_beside_it(tmp_path, monkeypatch):
     """What a picture looks like is said by its decoder as it's made: alike for a copy of it,
     smaller and saved again, unlike for another picture. Kept beside it; one made before
@@ -2614,7 +2602,16 @@ def test_a_pictures_fingerprint_is_kept_beside_it(tmp_path, monkeypatch):
     big, small, other = (
         thumbs.fingerprint(tmp_path / f"{n}.webp", tmp_path) for n in ("big", "small", "other")
     )
-    assert (big ^ small).bit_count() <= 4 and (big ^ other).bit_count() >= 16
+    assert ((big.width, big.height), (small.width, small.height)) == ((800, 600), (400, 300))
+    turned = Image.Exif()
+    turned[0x0112] = 6  # (a quarter turn: shown 600 wide)
+    scene(1).save(tmp_path / "turned.jpg", exif=turned)
+    assert asyncio.run(thumbs._shrink(tmp_path / "turned.jpg", tmp_path / "turned.webp", tmp_path))
+    shown = thumbs.fingerprint(tmp_path / "turned.webp", tmp_path)
+    assert (shown.width, shown.height) == (600, 800)
+    assert (big.looks ^ small.looks).bit_count() <= 4 and (
+        big.looks ^ other.looks
+    ).bit_count() >= 16
     (tmp_path / "big.phash").unlink()
     assert thumbs.fingerprint(tmp_path / "big.webp", tmp_path) is None
     jails = []
@@ -2627,7 +2624,10 @@ def test_a_pictures_fingerprint_is_kept_beside_it(tmp_path, monkeypatch):
     monkeypatch.setattr(sandbox, "spawn", spying)
     again = asyncio.run(thumbs.refingerprint(tmp_path / "big.webp", tmp_path))
     assert again == thumbs.fingerprint(tmp_path / "big.webp", tmp_path)
-    assert (again ^ big).bit_count() <= 2  # (from the picture kept: as it was, or nearly)
+    assert (
+        again.looks ^ big.looks
+    ).bit_count() <= 2  # (from the picture kept: as it was, or nearly)
+    assert (again.width, again.height) == (None, None)  # (the picture kept's isn't its own)
     [jail] = jails
     read = sandbox.Beneath(tmp_path, tmp_path / "big.webp")
     assert (jail.to, jail.read, jail.write) == (frozenset(), (read,), ())
@@ -2662,6 +2662,47 @@ async def test_a_downloaded_files_picture_is_made_from_it(tmp_path):
         "notes.zip",
         "shot.png",
     ]  # (no frames left behind)
+
+
+async def test_the_store_tells_of_each_job_whose_files_it_writes(tmp_path):
+    """Whatever writes a job's files (listed, chosen, downloaded, deleted, gone, to the trash and
+    back) tells of it (``Store.written``), as their copies are found by what they are now."""
+    db = Database(tmp_path / "db.sqlite")
+    await db.connect()
+    try:
+        await _tells(Store(db))
+    finally:
+        await db.close()
+
+
+async def _tells(store: Store) -> None:
+    told = []
+    store.written = told.append
+    for job in ("j", "k"):
+        await store.add_job(Job(job, f"https://s.test/{job}", "dummy", "dummy"))
+    await store.add_trash("t", "x", folder=True)
+    writes = {
+        "save_items": lambda: store.save_items("j", [Item("a", "a.jpg"), Item("b", "b.jpg")]),
+        "merge_items": lambda: store.merge_items("j", [Item("c", "c.jpg")], True),
+        "update_items": lambda: store.update_items("j", {0: {"name": "A.jpg"}}),
+        "choose_items": lambda: store.choose_items("j", {0}, 2, False),
+        "unselect_items": lambda: store.unselect_items("j", [1]),
+        "select_items": lambda: store.select_items("j", [1]),
+        "mark_done": lambda: store.mark_done("j", {"a"}),
+        "found_at": lambda: store.found_at("j", {0: "x/a.jpg"}),
+        "mark_deleted": lambda: store.mark_deleted("j", [0]),
+        "mark_back": lambda: store.mark_back("j", [0]),
+        "mark_gone": lambda: store.mark_gone("j", {"b": "Removed"}),
+        "clear_gone": lambda: store.clear_gone("j"),
+        "trash_items": lambda: store.trash_items("t", [("j", 0, "x/a.jpg"), ("k", 0, "y.jpg")]),
+        "untrash_items": lambda: store.untrash_items([("j", 0)], True),
+        "purged_items": lambda: store.purged_items([("k", 0, "y.jpg")]),
+    }
+    jobs = {"trash_items": {"j", "k"}, "purged_items": {"k"}}
+    for what, write in writes.items():
+        told.clear()
+        await write()
+        assert set(told) == jobs.get(what, {"j"}), what
 
 
 def test_pictures_never_make_the_download_folder(tmp_path):

@@ -44,7 +44,18 @@ _SHRINK = Path(__file__).with_name("shrink.py")
 SIZE = 720  # pixels, the longer side: sharp in the file picker's big pictures
 MAX_PIXELS = 50_000_000  # bigger pictures aren't decoded
 MAX_DOWNLOAD = "25M"
-_FINGERPRINT = re.compile(r"[0-9a-f]{16}")  # (shrink.phash's, as printed)
+# A picture's fingerprint (shrink.phash's, as printed), then its own width and height
+_FINGERPRINT = re.compile(r"([0-9a-f]{16})(?: ([1-9][0-9]{0,5}) ([1-9][0-9]{0,5}))?")
+
+
+@dataclass(frozen=True)
+class Fingerprint:
+    """What a picture looks like (``shrink.phash``: 64 bits, alike for pictures alike), and its
+    own size, as it was decoded (None for one made from the picture kept: its size isn't)."""
+
+    looks: int
+    width: int | None = None
+    height: int | None = None
 
 
 @dataclass
@@ -58,6 +69,18 @@ class Fetch:
 
 
 _fetching: dict[Path, Fetch] = {}  # by where it's kept
+_told: list[Callable[[Path], None]] = []  # as a picture's fingerprint is kept (queue.copies)
+
+
+def listen(told: Callable[[Path], None]) -> None:
+    """Have ``told`` told of each picture whose fingerprint is kept from now on: where it is."""
+    _told.append(told)
+
+
+def unlisten(told: Callable[[Path], None]) -> None:
+    """``told`` told no more (``listen``)."""
+    with contextlib.suppress(ValueError):
+        _told.remove(told)
 
 
 def thumb_id(url: str) -> str:
@@ -337,22 +360,27 @@ async def _shrink(
 async def _keep_fingerprint(said: bytes, picture: Path, root: Path) -> None:
     """Keep the fingerprint the decoder ``said`` beside the ``picture`` it's of (without one, it's
     made again from the picture: ``refingerprint``)."""
-    if _FINGERPRINT.fullmatch(hashed := said.decode(errors="replace").strip()):
-        with contextlib.suppress(OSError):  # (a full disk, say)
-            await asyncio.to_thread(safefs.write, picture.with_suffix(".phash"), root, hashed)
+    if not _FINGERPRINT.fullmatch(hashed := said.decode(errors="replace").strip()):
+        return
+    try:
+        await asyncio.to_thread(safefs.write, picture.with_suffix(".phash"), root, hashed)
+    except OSError:  # (a full disk, say)
+        return
+    for told in list(_told):
+        told(picture)
 
 
-def fingerprint(picture: Path, root: Path) -> int | None:
-    """What the picture kept at ``picture`` looks like (``shrink.phash``: 64 bits, alike for
-    pictures alike); None if it has no fingerprint yet."""
+def fingerprint(picture: Path, root: Path) -> Fingerprint | None:
+    """The fingerprint of the picture kept at ``picture``; None if it has none yet."""
     with contextlib.suppress(OSError):
         said = safefs.read(picture.with_suffix(".phash"), root, limit=64)
-        if said and _FINGERPRINT.fullmatch(hashed := said.decode(errors="replace").strip()):
-            return int(hashed, 16)
+        if said and (kept := _FINGERPRINT.fullmatch(said.decode(errors="replace").strip())):
+            width, height = (int(n) if n else None for n in kept.group(2, 3))
+            return Fingerprint(int(kept[1], 16), width, height)
     return None
 
 
-async def refingerprint(picture: Path, root: Path) -> int | None:
+async def refingerprint(picture: Path, root: Path) -> Fingerprint | None:
     """The fingerprint of a picture kept before pictures had them, made from it by the decoder,
     in its jail (that reads the picture alone, and writes nothing), and kept beside it; None if
     it isn't there, or isn't a picture."""

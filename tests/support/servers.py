@@ -25,6 +25,7 @@ import json
 import mimetypes
 import os
 import posixpath
+import random
 import re
 import socket
 import socketserver
@@ -43,7 +44,7 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import uvicorn
-from PIL import Image
+from PIL import Image, ImageDraw
 
 try:
     from tests.support import listings
@@ -197,6 +198,12 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
             return
         if match := re.fullmatch(r"/pics/(\w+)/\w+\.(?:png|v\d+)", parts.path):  # in that color
             self._send_bytes(picture(match[1]), "image/png", head)
+            return
+        if match := re.fullmatch(r"/scenes/(\d+)\.png", parts.path):  # with something in it
+            width, height = map(int, query.get("size", ["800x600"])[0].split("x"))
+            buf = io.BytesIO()
+            scene(int(match[1]), (width, height)).save(buf, "PNG")
+            self._send_bytes(buf.getvalue(), "image/png", head)
             return
         if parts.path.startswith(("/od/", "/s3/")):  # open directories (listings.py)
             if not (served := self._open_directory(parts.path, query, head)):
@@ -370,6 +377,18 @@ def video(seconds: int, index_last: bool = False) -> bytes:
 
 
 @functools.cache
+def scene(seed: int, size: tuple[int, int] = (800, 600)) -> Image.Image:
+    """A picture with something in it, as ``seed`` has it: discs of their own colours, at places
+    of their own. (A picture of one color looks like any other: there's nothing in it.)"""
+    rng = random.Random(seed)
+    image = Image.new("RGB", (800, 600), tuple(rng.randrange(256) for _ in range(3)))
+    draw = ImageDraw.Draw(image)
+    for _ in range(12):
+        x, y, r = rng.randrange(800), rng.randrange(600), rng.randrange(30, 200)
+        draw.ellipse((x - r, y - r, x + r, y + r), fill=tuple(rng.randrange(256) for _ in range(3)))
+    return image.resize(size) if size != (800, 600) else image
+
+
 def picture(color: str, size: tuple[int, int] = (800, 600)) -> bytes:
     """A PNG picture of one color."""
     buf = io.BytesIO()

@@ -5,7 +5,8 @@
 Pictures come from anywhere, so they're decoded here, never in dl-ui: a bug of a decoder's
 (Pillow's, or a library's of its) gets no further than this jail, which connects nowhere,
 reads SOURCE and writes DEST's folder alone. The longer side SIZE pixels at most, as WebP.
-Exit code 0: DEST written, whole, and its fingerprint printed (``phash``: 16 hex digits); 1:
+Exit code 0: DEST written, whole, and its fingerprint printed (``phash``: 16 hex digits), then
+its own width and height (as it's shown: turned as its EXIF says); 1:
 SOURCE isn't a picture that Pillow reads, or has more than MAX_PIXELS; 2: DEST couldn't be
 written (a full disk: maybe next time). Run as
 
@@ -49,6 +50,9 @@ def shrink(source: Path, dest: Path, size: int, max_pixels: int) -> int:
         with Image.open(source) as image:
             if image.width * image.height > max_pixels:
                 return 1
+            width, height = image.size  # (as it's shown: turned, below)
+            if image.getexif().get(0x0112) in (5, 6, 7, 8):  # (a quarter turn)
+                width, height = height, width
             image.draft("RGB", (size, size))  # JPEG: decode at a fraction of the size
             image.thumbnail((size, size))
             small = ImageOps.exif_transpose(image).convert("RGBA")
@@ -64,7 +68,7 @@ def shrink(source: Path, dest: Path, size: int, max_pixels: int) -> int:
         return 2
     finally:
         part.unlink(missing_ok=True)  # what's left of it on a full disk
-    print(f"{hashed:016x}")
+    print(f"{hashed:016x} {width} {height}")
     return 0
 
 

@@ -32,6 +32,7 @@ from dlui.media.thumbs import fetching, makedirs
 from dlui.proxies import MASK, ProxyProfile, cache_key
 from dlui.queue.choosing import Choosing
 from dlui.queue.commands import Commands
+from dlui.queue.copies import Copies
 from dlui.queue.dispatcher import Dispatcher
 from dlui.queue.files import Files
 from dlui.queue.hunches import Hunches
@@ -96,6 +97,7 @@ class JobManager:
         self.titles = Titles(self)
         self.partials = Partials(self)
         self.choosing = Choosing(self)
+        self.copies = Copies(self)  # each file's copies
         self.dispatcher = Dispatcher(self)
         self.active: dict[str, Run] = {}  # by job: those running
         self.anonymous_volumes: list[str] = []  # where Docker made them: /downloads, say
@@ -140,6 +142,7 @@ class JobManager:
         self._refresher = asyncio.create_task(self.listings.refresh_due())
         self._purger = asyncio.create_task(self.partials.purge_hourly())
         self._telling = asyncio.create_task(self.tasks.telling())
+        self.copies.start()
         for job in await self.store.list_jobs():  # what a restart cut short
             if job.status in (QUEUED, PAUSED):
                 self.titles.start(job)  # (unless it has its title)
@@ -188,6 +191,7 @@ class JobManager:
         for fetch in fetching().values():  # pictures, of any job
             fetch.task.cancel()
         await asyncio.gather(*side, return_exceptions=True)
+        await self.copies.stop()
         self.pictures.relay.stop()
         await self.dispatcher.finish()
 
@@ -777,6 +781,7 @@ class JobManager:
         self.files.on_change(job_id)  # (no longer watched)
         self.bus.publish("job_removed", {"id": job_id})
         self.tasks.removed(job_id)
+        self.copies.removed(job_id)
         await asyncio.to_thread(self._delete, job_id)  # (thousands of pictures, on a NAS)
 
     def _delete(self, job_id: str) -> None:

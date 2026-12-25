@@ -38,7 +38,7 @@ from dlui.errors import NoSourceNow
 from dlui.jail import sandbox
 from dlui.media import previews, thumbs
 from dlui.proxies import MASK, ProxyProfile
-from dlui.queue import listings, partials, pictures, progress, runs
+from dlui.queue import copies, listings, partials, pictures, progress, runs
 from dlui.queue.tasks import Tasks
 from dlui.store import Job, now
 from tests.conftest import refresh_listing, wait_job, wait_listed
@@ -3532,6 +3532,99 @@ def test_pictures_fetched_stay_as_their_files_links_change(client, file_server, 
     for idx in range(3):
         assert client.get(f"{items}/{idx}/thumb").status_code == 200
     assert fetched() == before + 1  # (b's alone)
+
+
+# Files of two jobs, and the pictures each has (``/scenes/``): a picture and its copy, of
+# another name; the same picture, other names; the same name, other pictures
+_LISTED = {
+    "a": [("sunset.jpg", 1), ("cat.jpg", 2), ("beach.jpg", 4)],
+    "b": [("Sunset (1).jpg", 1), ("dog.jpg", 2), ("beach.jpg", 5)],
+}
+
+
+def _pictured(client, file_server, monkeypatch, paths: bool = False) -> dict[str, str]:
+    """Two jobs whose files are _LISTED, waiting, their pictures fetched: their ids. ``paths``:
+    their tool says where their files are, downloaded (for the trash)."""
+    monkeypatch.setattr(copies, "AGAIN_AFTER", 0.02)
+    monkeypatch.setattr(previews, "chosen", previews.Choice(prefetch=0))  # (asked for alone)
+
+    async def list_items(self, url, options, ctx, run, found=None):
+        return [
+            Item(
+                f"k{n}",
+                name,
+                url=f"http://127.0.0.1:9/{name}",
+                thumb=file_server.url(f"/scenes/{seed}.png"),
+            )
+            for n, (name, seed) in enumerate(_LISTED[url.rpartition("/")[2]])
+        ]
+
+    def found(self, ctx, items):
+        return {item.key: str(ctx.download_dir / item.path) for item in items if item.path}
+
+    monkeypatch.setattr(Dummy, "list_items", list_items)
+    if paths:
+        monkeypatch.setattr(Dummy, "paths", found)
+    jobs = {}
+    for name in _LISTED:
+        body = {"url": f"https://a.b/{name}", "tool": "dummy", "paused": True}
+        jobs[name] = client.post("/api/jobs", json=body).json()[0]["id"]
+        wait_listed(client, jobs[name])
+        for idx in range(3):
+            assert client.get(f"/api/jobs/{jobs[name]}/items/{idx}/thumb").status_code == 200
+    return jobs
+
+
+def _dupes(client, job_id: str) -> list:
+    """How many copies each of a job's files has (and how many are downloaded)."""
+    return [item["dupes"] for item in client.get(f"/api/jobs/{job_id}/items").json()]
+
+
+def test_a_files_copies_are_counted_among_the_jobs_files(client, file_server, monkeypatch):
+    """A picture's copies among every job's files, chosen or downloaded: found by what they look
+    like as their pictures are fingerprinted (the same picture, whatever their names), and by
+    their names (the same name, till both pictures are there: then, unlike, no copy); counted on
+    each, with how many are downloaded. A file unchosen is no copy, nor is one of a job removed."""
+    jobs = _pictured(client, file_server, monkeypatch, paths=True)
+
+    def dupes(name: str) -> list:
+        return _dupes(client, jobs[name])
+
+    wait_until(lambda: dupes("a") == dupes("b") == [[2, 0], [2, 0], None])
+    client.put(f"/api/jobs/{jobs['b']}/items", json={"selected": [1, 2]})
+    wait_until(lambda: dupes("a") == [None, [2, 0], None])
+    client.put(f"/api/jobs/{jobs['b']}/items", json={"selected": [0, 1, 2]})
+    wait_until(lambda: dupes("a") == [[2, 0], [2, 0], None])
+    services = client.app.state.services
+    (services.settings.download_dir / "b").mkdir()
+    (services.settings.download_dir / "b" / "Sunset (1).jpg").write_bytes(b"its bytes")
+    client.portal.call(services.store.mark_done, jobs["b"], {"k0"})
+    client.portal.call(services.store.found_at, jobs["b"], {0: "b/Sunset (1).jpg"})
+    wait_until(lambda: dupes("a") == dupes("b") == [[2, 1], [2, 0], None])
+    trashed = client.delete(f"/api/jobs/{jobs['b']}/items/0/file")
+    assert trashed.status_code == 200, trashed.text
+    wait_until(lambda: dupes("a") == [None, [2, 0], None])  # (in the trash: neither now)
+    assert client.post("/api/trash/restore", json={"ids": [trashed.json()["id"]]}).json()[
+        "restored"
+    ]
+    wait_until(lambda: dupes("a") == [[2, 1], [2, 0], None])
+    client.delete(f"/api/jobs/{jobs['b']}")
+    wait_until(lambda: dupes("a") == [None, None, None])
+
+
+def test_pictures_kept_before_fingerprints_get_theirs(settings, registry, file_server, monkeypatch):
+    """Pictures an older dl-ui kept have no fingerprints: as dl-ui starts, they're fingerprinted,
+    from themselves, one at a time, and their files' copies are found by them."""
+    with TestClient(create_app(settings, registry)) as client:
+        jobs = _pictured(client, file_server, monkeypatch)
+        wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 0], [2, 0], None])
+    kept = list(settings.previews_dir.rglob("*.phash"))
+    assert len(kept) == 6
+    for fingerprint in kept:
+        fingerprint.unlink()
+    with TestClient(create_app(settings, registry)) as client:
+        wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 0], [2, 0], None])
+        assert sorted(settings.previews_dir.rglob("*.phash")) == sorted(kept)
 
 
 def test_a_run_from_links_listed_a_while_ago_lists_them_again_first(client, monkeypatch):

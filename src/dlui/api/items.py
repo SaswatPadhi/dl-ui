@@ -18,6 +18,7 @@ from dlui.errors import JobError
 from dlui.media import previews
 from dlui.media.previews import MOST_CLIPS, preview_id
 from dlui.media.thumbs import thumb_id
+from dlui.queue.copies import key_of
 from dlui.queue.pictures import pictured
 from dlui.services import Services
 
@@ -63,7 +64,8 @@ async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str
     by itself as they're deleted (``deleted``: its file was deleted, other than to the trash,
     or purged from it; not downloaded, nor chosen: chosen again, it's downloaded again).
     ``trashed``: its file is in the trash (not downloaded, nor chosen: chosen again, it's put
-    back)."""
+    back). ``dupes``: how many copies of it there are, itself among them, and how many of those
+    are downloaded (``queue.copies``); null if it has none."""
     if check:
         await svc.manager.files.check(job_id)
     job = await svc.manager.get_job(job_id)
@@ -72,6 +74,7 @@ async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str
     clips = await asyncio.to_thread(svc.manager.pictures.kept, job_id, "previews")
     trashed = await svc.trash.trashed(job_id)
     count = len(previews.chosen.clip_places)  # (each video's clips, as Settings has them)
+    copies = svc.manager.copies
     items = []
     for item in await svc.manager.items(job_id):
         remote = item.thumb and thumb_id(item.thumb)
@@ -98,6 +101,7 @@ async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str
             {k: v for k, v in asdict(item).items() if k not in ("url", "data", "path")}
             | {"thumb": thumb, "pictured": bool(thumb) and f"{thumb}.webp" in pictures}
             | {"preview": preview, "clips": cut, "trashed": item.idx in trashed}
+            | {"dupes": copies.counts(key_of(job_id, item))}
         )
     return items
 

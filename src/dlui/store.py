@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
 import secrets
-from collections.abc import Collection, Iterable
+from collections.abc import Awaitable, Callable, Collection, Iterable
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Concatenate, ParamSpec, TypeVar
 
 from dlui.db import Database
 from dlui.downloaders import Item
@@ -140,9 +141,34 @@ def _encode(job: Job) -> dict[str, Any]:
     return {k: json.dumps(v) if k in _JSON_FIELDS else v for k, v in asdict(job).items()}
 
 
+def _nobody(job_id: str) -> None:
+    """(Who's told of a job's files written, at first: nobody.)"""
+
+
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
+
+
+def _writes(
+    method: Callable[Concatenate[Store, str, _P], Awaitable[_R]],
+) -> Callable[Concatenate[Store, str, _P], Awaitable[_R]]:
+    """A method that writes a job's files, the job's id first: the store tells (``written``) as
+    they're written, as their copies are found by what they are (``queue.copies``)."""
+
+    @functools.wraps(method)
+    async def writing(store: Store, job_id: str, *args: _P.args, **kwargs: _P.kwargs) -> _R:
+        try:
+            return await method(store, job_id, *args, **kwargs)
+        finally:
+            store.written(job_id)
+
+    return writing
+
+
 class Store:
     def __init__(self, db: Database) -> None:
         self.db = db
+        self.written: Callable[[str], None] = _nobody  # told of each job whose files are written
 
     # --- jobs -------------------------------------------------------------
 
@@ -385,6 +411,7 @@ class Store:
             "UPDATE jobs SET listing = ? WHERE id = ?", (json.dumps(listing), job_id)
         )
 
+    @_writes
     async def save_items(self, job_id: str, items: list[Item]) -> None:
         """Replace a job's listing."""
         async with self.db.transaction():
@@ -402,6 +429,7 @@ class Store:
                 ],
             )
 
+    @_writes
     async def merge_items(
         self, job_id: str, items: list[Item], chosen: bool | None = None, new: bool = True
     ) -> list[int]:
@@ -507,6 +535,7 @@ class Store:
             (job_id, json.dumps(sorted(idxs))),
         )
 
+    @_writes
     async def update_items(
         self, job_id: str, details: dict[int, dict[str, Any]], undone_only: bool = False
     ) -> None:
@@ -533,6 +562,7 @@ class Store:
             "UPDATE items SET size = NULL WHERE job_id = ? AND NOT done", (job_id,)
         )
 
+    @_writes
     async def choose_items(self, job_id: str, selected: set[int], last: int, rest: bool) -> None:
         """Choose which items to download: ``selected``, of those up to ``last`` (which the choice
         was made of), and those after it, found since, all of them or none (``rest``). Downloaded
@@ -546,6 +576,7 @@ class Store:
             (*given, *given, job_id),
         )
 
+    @_writes
     async def select_items(self, job_id: str, idxs: Collection[int]) -> None:
         """Those of ``idxs`` chosen as well (the others as they are; downloaded and deleted ones as
         ``choose_items`` has them)."""
@@ -555,6 +586,7 @@ class Store:
             (job_id, json.dumps(sorted(idxs))),
         )
 
+    @_writes
     async def unselect_items(self, job_id: str, idxs: Collection[int]) -> None:
         """Those of ``idxs`` not chosen anymore (the others as they are); downloaded ones stay
         as they are."""
@@ -563,6 +595,7 @@ class Store:
             (job_id, json.dumps(sorted(idxs))),
         )
 
+    @_writes
     async def mark_done(
         self, job_id: str, keys: set[str], moved: Collection[str] = ()
     ) -> list[Item]:
@@ -604,6 +637,7 @@ class Store:
             (job_id, json.dumps(list(keys)), job_id),
         )
 
+    @_writes
     async def found_at(self, job_id: str, paths: dict[int, str]) -> None:
         """Where downloaded items' files were found: ``{idx: path}`` (as the downloads name
         them)."""
@@ -612,6 +646,7 @@ class Store:
             [(path, job_id, idx) for idx, path in paths.items()],
         )
 
+    @_writes
     async def mark_deleted(self, job_id: str, idxs: Collection[int]) -> None:
         """Downloaded items whose files are no longer there: deleted, not downloaded, nor
         chosen, to be chosen again (their paths kept)."""
@@ -635,6 +670,7 @@ class Store:
             (job_id,),
         )
 
+    @_writes
     async def mark_back(self, job_id: str, idxs: Collection[int]) -> None:
         """Deleted items whose files are back where they were: downloaded (and chosen) again."""
         await self.db.execute(
@@ -643,6 +679,7 @@ class Store:
             (job_id, json.dumps(list(idxs))),
         )
 
+    @_writes
     async def mark_gone(self, job_id: str, gone: dict[str, str]) -> None:
         """Mark the items that the site no longer has: ``{key: why}``."""
         await self.db.executemany(
@@ -663,6 +700,7 @@ class Store:
                 [(why, job_id, key) for key, why in failed.items()],
             )
 
+    @_writes
     async def clear_gone(self, job_id: str) -> None:
         await self.db.execute("UPDATE items SET gone = NULL WHERE job_id = ?", (job_id,))
 
@@ -732,6 +770,7 @@ class Store:
                     for job_id, idx, path in items
                 ],
             )
+        self._wrote({job_id for job_id, *_ in items})
 
     async def trashed(self, job_id: str) -> dict[int, tuple[str, str]]:
         """A job's files in the trash: ``{idx: (trash_id, path)}``."""
@@ -760,6 +799,7 @@ class Store:
             await self.db.executemany(
                 "DELETE FROM trashed_items WHERE job_id = ? AND idx = ?", items
             )
+        self._wrote({job_id for job_id, _ in items})
 
     async def purged_items(self, items: Collection[tuple[str, int, str]]) -> None:
         """Jobs' files in the trash purged (or taken out of it, as dl-ui didn't): deleted,
@@ -774,6 +814,12 @@ class Store:
                 "DELETE FROM trashed_items WHERE job_id = ? AND idx = ?",
                 [(job_id, idx) for job_id, idx, _ in items],
             )
+        self._wrote({job_id for job_id, *_ in items})
+
+    def _wrote(self, jobs: Iterable[str]) -> None:
+        """Tell of the files of ``jobs`` written (``written``)."""
+        for job_id in jobs:
+            self.written(job_id)
 
     # --- partial files held, and files saved -------------------------------
 
