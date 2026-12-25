@@ -3769,6 +3769,19 @@ def test_pictures_kept_before_fingerprints_get_theirs(settings, registry, file_s
         assert sorted(settings.previews_dir.rglob("*.phash")) == sorted(kept)
 
 
+def test_pictures_and_videos_are_told_as_the_downloads_window_tells_them(
+    client, file_server, monkeypatch
+):
+    """Pictures and videos are told by their names as the Downloads window tells them, whatever
+    Python's types say; a job's file of a name that says nothing, a video if its tool says it may
+    be (yt-dlp's, named by their titles); music not, whatever its tool says."""
+    monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
+    monkeypatch.setitem(_LISTED, "a", [("My clip", 1), ("song.mp3", 2), ("a.jxl", 3)])
+    monkeypatch.setitem(_LISTED, "b", [("My clip (1)", 1), ("song (1).mp3", 2), ("a (1).jxl", 3)])
+    jobs = _pictured(client, file_server, monkeypatch, fetched=False)
+    wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 0], None, [2, 0]])  # (by their names)
+
+
 def test_a_job_removed_as_its_files_are_gathered_is_no_longer_compared(
     client, file_server, monkeypatch
 ):

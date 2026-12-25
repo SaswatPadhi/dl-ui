@@ -25,7 +25,6 @@ import asyncio
 import contextlib
 import functools
 import logging
-import mimetypes
 import time
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import replace
@@ -40,7 +39,7 @@ from dlui.media.thumbs import thumb_id
 
 if TYPE_CHECKING:
     from dlui.disk.peeks import Peeks
-    from dlui.downloaders import Item
+    from dlui.downloaders import Downloader, Item
     from dlui.queue import JobManager
 
 log = logging.getLogger(__name__)
@@ -53,10 +52,14 @@ WALK_EVERY = 300.0  # s: it's walked again (for what others put there, or took a
 SLICE = 0.02  # s: compared at once at most, the loop let go of then (thousands of files)
 
 
-def video(name: str) -> bool | None:
-    """Whether a file is a video (True) or a picture (False) by its name; None for neither."""
-    kind = mimetypes.guess_type(name)[0] or ""
-    return True if kind.startswith("video/") else False if kind.startswith("image/") else None
+def video(name: str, tool: Downloader | None = None, item: Item | None = None) -> bool | None:
+    """Whether a file is a video (True) or a picture (False) by its name, as the Downloads window
+    has them (``browse.kind``: whatever Python's types say there); None for neither. A job's file
+    of a name that says nothing (yt-dlp's, named by their titles), a video if its tool says it
+    may be (as its picture's made of it: ``pictures.pictured``)."""
+    if (kind := browse.kind(name)) is None and tool and item and tool.previews(item):
+        return True
+    return True if kind == "video" else False if kind == "image" else None
 
 
 def key_of(job_id: str, item: Item) -> str:
@@ -205,9 +208,13 @@ class Copies:
     async def _gather(self, job_id: str) -> None:
         """A job's files, as they are now, compared."""
         async with self._lock:
+            job = await self.manager.store.get_job(job_id)
+            tool = self.manager.registry.find(job.tool) if job else None
             items = await self.manager.store.list_items(job_id)
             folder = self.manager.pictures.folder(job_id) / "thumbs"
-            prints, read, unread = await asyncio.to_thread(self._prints, job_id, items, folder)
+            prints, read, unread = await asyncio.to_thread(
+                self._prints, job_id, items, folder, tool
+            )
             if job_id in self._removed:  # (meanwhile)
                 return
             self._read.update(read)
@@ -231,7 +238,7 @@ class Copies:
             await self._shown([*gone, *prints])
 
     def _prints(
-        self, job_id: str, items: list[Item], folder: Path
+        self, job_id: str, items: list[Item], folder: Path, tool: Downloader | None
     ) -> tuple[dict[str, Print], dict[Path, thumbs.Fingerprint], list[Path]]:
         """What's compared of a job's files: those chosen or downloaded, pictures and videos, with
         what their pictures kept look like (a picture's own first: from the file, downloaded); the
@@ -247,7 +254,7 @@ class Copies:
             if (
                 item.gone
                 or not (item.selected or item.done)
-                or (moving := video(item.name)) is None
+                or (moving := video(item.name, tool, item)) is None
             ):
                 continue
             found, mine = None, f"file:{item.key}"  # (its picture made from the file itself)
