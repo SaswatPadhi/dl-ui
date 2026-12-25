@@ -37,6 +37,7 @@ from dlui.media.previews import (
 )
 from dlui.media.thumbs import (
     fetching,
+    frame_later,
     frames_later,
     from_url,
     makedirs,
@@ -180,16 +181,13 @@ class Pictures:
             if path := await thumbnail(mine, ctx, folder, slots, item.name, here, item.duration):
                 return path
 
-        async def _defer_quota(_path: Path) -> bool:
-            raise OSError("video frame deferred by quota setting")
-
         can_frame = bool(tool and not item.done and tool.previews(item))
         if tool and previews.spared(tool.quota, item.done):
             allow_frame = False  # (not even on demand)
         fallback = (
             functools.partial(self._video_frame, job, tool, ctx, item, idle=idle)
             if can_frame and allow_frame
-            else _defer_quota
+            else frame_later  # (an ask that may grab it does so: one ahead of time doesn't)
             if can_frame
             else None
         )

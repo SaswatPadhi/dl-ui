@@ -2215,7 +2215,8 @@ def test_video_frame_thumbnail_fallback(client, file_server, settings, monkeypat
     permanently (404) fall back to grabbing a single frame via the relay at clip_places[0] *
     duration (reusing clip 0 locally if already cut). Transient 503 thumbnail errors stay
     transient without pulling video bytes, unseekable servers are marked .none, and quota tools
-    skip video-frame prefetch unless prefetch_quota is enabled."""
+    skip video-frame prefetch unless prefetch_quota is enabled (an ask answered meanwhile by such
+    a fetch ahead of time grabs the frame itself)."""
     from dlui.media.previews import preview_id
 
     caplog.set_level(logging.INFO, logger="dlui")  # (that says when pictures ahead of time are in)
@@ -2337,7 +2338,44 @@ def test_video_frame_thumbnail_fallback(client, file_server, settings, monkeypat
     assert client.get(f"/api/jobs/{quota_job['id']}/items/0/thumb").status_code == 200
     assert "mega.mp4" in sources
 
-    # Case 6: Settings' clips without "MEGA too": none of a quota tool's videos not downloaded,
+    # Case 6: asked for as such a fetch ahead of time is under way, the ask is answered by it
+    #         (which grabs no frame over the quota), and asks again itself: it grabs the frame
+    held, go, keep = [], threading.Event(), thumbs._keep
+    joined, thumbnail = [], pictures.thumbnail
+
+    async def holding(url, ctx, path, slots, *args):
+        if "late404" in url and args[5] is thumbs.frame_later:  # (ahead of time: held)
+            held.append(path)
+            await asyncio.to_thread(go.wait, 30)
+        return await keep(url, ctx, path, slots, *args)
+
+    async def asking(url, *args, fallback=None, **kwargs):
+        answer = asyncio.ensure_future(thumbnail(url, *args, fallback=fallback, **kwargs))
+        await asyncio.sleep(0)  # (the fetch under way, joined)
+        if "late404" in url and fallback is not thumbs.frame_later:
+            joined.append(url)
+        return await answer
+
+    monkeypatch.setattr(thumbs, "_keep", holding)
+    monkeypatch.setattr(pictures, "thumbnail", asking)
+    thumb = file_server.url("/pics/red/late404.png?status=404")
+    late = add(client, "https://a.b/v7", files="late.mp4", thumb=thumb)
+    client.post(f"/api/jobs/{late['id']}/pause")
+    wait_listed(client, late["id"])
+    try:
+        wait_until(lambda: held)
+        with concurrent.futures.ThreadPoolExecutor() as pool:
+            answer = pool.submit(client.get, f"/api/jobs/{late['id']}/items/0/thumb")
+            wait_until(lambda: joined)
+            go.set()
+            assert answer.result(timeout=30).status_code == 200
+    finally:
+        go.set()
+    assert "late.mp4" in sources
+    monkeypatch.setattr(thumbs, "_keep", keep)
+    monkeypatch.setattr(pictures, "thumbnail", thumbnail)
+
+    # Case 7: Settings' clips without "MEGA too": none of a quota tool's videos not downloaded,
     #         nor a frame of one, on demand either (prefetching them on: as off); those made
     #         before are still shown
     monkeypatch.setattr(

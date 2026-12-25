@@ -66,6 +66,7 @@ class Fetch:
     name: str  # of the file it's a picture of
     began: float | None = None  # when it began (time.time()); None while it waits its turn
     whole: bool = False  # the file itself: its download too
+    later: bool = False  # its video's frame left to an ask that may grab it (``frame_later``)
 
 
 @dataclass
@@ -114,6 +115,13 @@ def makedirs(folder: Path, root: Path, own: bool = True) -> None:
         safefs.makedirs(folder, root, safefs.LINKS)
 
 
+async def frame_later(_path: Path) -> bool:
+    """The fallback of an ask that may not grab a video's frame itself (ahead of time, over a
+    quota: Settings' Prefetch has MEGA's off): none for now, none kept (it may be had later).
+    An ask that may, answered meanwhile by the fetch this began, asks again (``thumbnail``)."""
+    raise OSError("video frame deferred by quota setting")
+
+
 async def thumbnail(
     url: str,
     ctx: RunContext,
@@ -146,14 +154,22 @@ async def thumbnail(
         return None
     if not (fetch := _fetching.get(path)):
         work = _keep(url, ctx, path, slots, file, duration, whole, rate, get, fallback, refused)
-        fetch = _fetching[path] = Fetch(asyncio.create_task(work), name, whole=whole is not None)
+        task, later = asyncio.create_task(work), fallback is frame_later
+        fetch = _fetching[path] = Fetch(task, name, whole=whole is not None, later=later)
         fetch.task.add_done_callback(lambda _: _fetching.pop(path, None))
     try:
-        return path if await asyncio.shield(fetch.task) else None  # kept on, if this goes
+        if await asyncio.shield(fetch.task):  # (kept on, if this goes)
+            return path
     except asyncio.CancelledError:
         if (me := asyncio.current_task()) and me.cancelling():
             raise
         return None  # stopped: its job is gone, say, or goes another way now
+    if fetch.later and fallback is not None and fallback is not frame_later:
+        # (answered by a fetch that left its video's frame to an ask that may grab it: this one,
+        # which asks again, none under way now)
+        args = (file, duration, whole, rate, get, fallback, refused)
+        return await thumbnail(url, ctx, folder, slots, name, *args)
+    return None
 
 
 def fetching() -> dict[Path, Fetch]:
