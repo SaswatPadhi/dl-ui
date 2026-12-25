@@ -512,6 +512,7 @@ class Solving:
         what = f"job {run.job.id}'s browser"
 
         def heard(said: dict[str, str]) -> None:
+            said = {key: words(text) or "?" for key, text in said.items()}
             if host := said.get("host"):
                 going.say(f"-> {host}")
             elif host := said.get("failed"):

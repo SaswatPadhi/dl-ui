@@ -1,12 +1,15 @@
 """File hosts, by their parts: which links are theirs and what those are of (``filehosts.hosts``),
-what the browser's container says, as far as it's taken (``filehosts.browser``), and a file asked
-for as its Firefox would have (``downloaders/filehost_run.py``), from a stand-in host."""
+what the browser's container says, as far as it's taken (``filehosts.browser``), where a browser
+gets by its way out (``filehosts/relay_run.py``), and a file asked for as its Firefox would have
+(``downloaders/filehost_run.py``), from a stand-in host."""
 
 from __future__ import annotations
 
 import http.server
 import json
 import socket
+import socketserver
+import struct
 import subprocess
 import sys
 import threading
@@ -163,6 +166,151 @@ def test_words_and_numbers():
     assert browser.words(7) is None and browser.words(" \n") is None
     assert [browser.number(n) for n in (True, "1", None, float("nan"), -1)] == [None] * 5
     assert browser.number(float("inf")) is None and browser.number(10**9) == 7 * 86400
+
+
+# --- a browser's way out --------------------------------------------------------------------------
+
+
+class _Heard(socketserver.BaseRequestHandler):
+    """An HTTP proxy that reaches nothing: what it's told."""
+
+    said: list[str]
+
+    def handle(self) -> None:
+        self.request.settimeout(20)
+        told = b""
+        while not told.endswith(b"\r\n\r\n") and (data := self.request.recv(4096)):
+            told += data
+        self.said.append(told.decode())
+        self.request.sendall(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
+
+
+@pytest.fixture
+def way(tmp_path) -> Iterator[Callable[[int, str], tuple[int, list[str], list[dict]]]]:
+    """One through an HTTP proxy, asked for a host (as SOCKS5 has it: which kind of address it is,
+    and that): its answer, what the proxy was told, and what the relay said of it."""
+
+    class Heard(_Heard):
+        said: list[str] = []
+
+    server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Heard)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    spec = {"proxy": f"http://user:secret@127.0.0.1:{server.server_address[1]}", "mine": []}
+    (given := tmp_path / "way.json").write_text(json.dumps(spec))
+    run = Path(browser.__file__).with_name("relay_run.py")
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(str(tmp_path / "way.sock"))
+        listener.listen()
+        argv = [sys.executable, "-I", "-S", str(run), str(given)]
+        relay = subprocess.Popen(argv, stdin=listener, stdout=subprocess.PIPE, text=True)
+
+    def ask(kind: int, host: str) -> tuple[int, list[str], list[dict]]:
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.settimeout(20)
+            sock.connect(str(tmp_path / "way.sock"))
+            if kind in (1, 4):
+                name = socket.inet_pton(socket.AF_INET if kind == 1 else socket.AF_INET6, host)
+            else:
+                name = bytes([len(host.encode())]) + host.encode()
+            sock.sendall(
+                b"\x05\x01\x00\x05\x01\x00" + bytes([kind]) + name + struct.pack("!H", 443)
+            )
+            answers = sock.makefile("rb").read(12)
+        relay.kill()
+        said = relay.communicate()[0].splitlines()
+        return answers[3], Heard.said, [json.loads(line) for line in said]
+
+    yield ask
+    relay.kill()
+    relay.wait()
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.mark.parametrize(
+    ("kind", "host", "as_"),
+    [
+        (3, "media.test", "media.test"),
+        (3, "xn--caf-dma.media.test.", "xn--caf-dma.media.test."),
+        (3, "r3---sn_a.media.test", "r3---sn_a.media.test"),
+        (3, "1.media.test", "1.media.test"),
+        (3, "93.184.216.34", "93.184.216.34"),
+        (1, "93.184.216.34", "93.184.216.34"),
+        (3, "2606:4700:0::1111", "[2606:4700::1111]"),
+        (4, "2606:4700::1111", "[2606:4700::1111]"),
+    ],
+)
+def test_a_host_out_there_is_the_proxys_to_reach(way, kind, host, as_):
+    code, told, said = way(kind, host)
+    sign_in = "Proxy-Authorization: Basic dXNlcjpzZWNyZXQ="
+    assert told == [f"CONNECT {as_}:443 HTTP/1.1\r\nHost: {as_}:443\r\n{sign_in}\r\n\r\n"]
+    assert code == 4 and [list(line) for line in said] == [["host"], ["failed", "why"]]
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        *(
+            "127.0.0.1",
+            "127.0.0.1.",
+            "127.1",
+            "0177.0.0.1",
+            "0x7f.0.0.1",
+            "0x7f000001",
+            "017700000001",
+        ),
+        *(
+            "2130706433",
+            "0",
+            "0.0.0.0",
+            "10.0.0.1",
+            "192.168.1",
+            "169.254.169.254",
+            "169.254.43518",
+        ),
+        *("::1", "[::1]", "::ffff:127.0.0.1", "[::ffff:127.0.0.1]", "::7f00:1", "64:ff9b::7f00:1"),
+        *("fe80::1", "fe80::1%eth0", "fd00::1", "localhost", "LOCALHOST.", "nas", "nas.home.arpa"),
+        *("metadata.google.internal", "dl-ui.lan", "a.localhost."),
+    ],
+)
+def test_nothing_local_is_asked_of_the_proxy(way, host):
+    """However it's written: a proxy may look it up as the C library does, which takes many ways
+    (a browser has only the first of them)."""
+    code, told, said = way(3, host)
+    assert code and told == []
+    assert said in ([], [{"failed": repr(host), "why": "that isn't a host"}])
+
+
+@pytest.mark.parametrize(
+    ("kind", "host"),
+    [
+        (
+            3,
+            "media.test:80 HTTP/1.1\r\nX: 1\r\n\r\nGET http://media.test/ HTTP/1.1\r\nHost: a.test",
+        ),
+        (3, "2606:4700::1111%1 HTTP/1.1\r\nX: 1\r\nY: "),
+        (3, "media.test\n=== exit code 0"),
+        (3, "media.test\x1b[2J"),
+        (3, "me dia.test"),
+        (3, "media.test:80"),
+        (3, "media.test/a"),
+        (3, "user@media.test"),
+        (3, "media..test"),
+        (3, "."),
+        (3, ""),
+        (3, "caf\u00e9.test"),
+        (3, f"{'a' * 64}.test"),
+        (0, "media.test"),
+        (2, "media.test"),
+        (5, "media.test"),
+    ],
+)
+def test_what_isnt_a_host_gets_nowhere(way, kind, host):
+    """Only a browser that's been taken over asks so. Not a word of it reaches the proxy, which
+    would take a line of it for dl-ui's own; and the log has it with its line's ends spelled out."""
+    code, told, said = way(kind, host)
+    assert code and told == []
+    assert [line["failed"].isprintable() for line in said] == ([True] if kind == 3 else [])
 
 
 # --- its file -------------------------------------------------------------------------------------

@@ -20,6 +20,7 @@ import base64
 import contextlib
 import ipaddress
 import json
+import re
 import socket
 import ssl
 import struct
@@ -31,7 +32,7 @@ CONNECT = 30  # seconds to connect, and to be let through
 Streams = tuple[asyncio.StreamReader, asyncio.StreamWriter]
 
 # SOCKS5's answers
-DONE, FAILED, FORBIDDEN, UNREACHABLE, REFUSED, UNKNOWN = 0, 1, 2, 4, 5, 7
+DONE, FAILED, FORBIDDEN, UNREACHABLE, REFUSED, UNKNOWN, STRANGE = 0, 1, 2, 4, 5, 7, 8
 
 # What Firefox asks for by itself: hosts, or all of a domain's
 OWN = frozenset(
@@ -44,6 +45,11 @@ OWNS = (
 )
 # Names only a local network answers for (as dl-ui's ``sandbox.local_name`` has them)
 LOCAL = (".lan", ".local", ".home.arpa", ".internal", ".localhost")
+# A host's name (another script's letters come in ASCII: "xn--caf-dma.example")
+NAME = re.compile(r"([a-z0-9_-]{1,63}\.)*[a-z0-9_-]{1,63}\.?", re.I)
+# What none ends in: an address's last part, however that's written ("127.1", "0x7f.0x1")
+NUMBER = re.compile(r"\d+|0x[0-9a-f]*", re.I)
+INTERNET = ipaddress.ip_network("2000::/3")  # IPv6's, as far as it's given out
 
 
 class Unreached(Exception):
@@ -54,14 +60,34 @@ class Unreached(Exception):
         self.code = code
 
 
-def local(host: str) -> bool:
-    """Whether a host is this machine, or on a local network (this one's, or the proxy's): no
-    page has any business there, and one that tries learns nothing."""
+def known(text: str) -> str | None:
+    """The host that's asked for: a name, or an address, as those are written (an IPv4 one in
+    IPv6's clothes as what it is). None for anything else, which no browser says by itself: an
+    address in disguise (``127.1``, which a browser makes ``127.0.0.1``, and a proxy may too), or
+    what would say more than a host to a proxy, or in a log (a line's end)."""
     try:
-        return not ipaddress.ip_address(host.split("%")[0]).is_global
+        ip = ipaddress.ip_address(text)
     except ValueError:
-        host = host.lower().rstrip(".")
-        return host == "localhost" or "." not in host or host.endswith(LOCAL)
+        last = text.removesuffix(".").rpartition(".")[2]
+        name = len(text) < 255 and NAME.fullmatch(text) and not NUMBER.fullmatch(last)
+        return text if name else None
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.scope_id:
+            return None
+        ip = ip.ipv4_mapped or ip
+    return str(ip)
+
+
+def local(host: str) -> bool:
+    """Whether a host (a ``known`` one) is this machine, or on a local network (this one's, or the
+    proxy's): no page has any business there, and one that tries learns nothing. (Not whether a
+    name leads there: it's the proxy's to look up.)"""
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        name = host.lower().rstrip(".")
+        return "." not in name or name.endswith(LOCAL)
+    return not ip.is_global or (ip.version == 6 and ip not in INTERNET)
 
 
 def own(host: str) -> bool:
@@ -73,7 +99,8 @@ def own(host: str) -> bool:
 
 
 async def asked(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> tuple[str, int]:
-    """Where to, as SOCKS5 has it (without a sign-in: the socket is this browser's alone)."""
+    """Where to, as SOCKS5 has it (without a sign-in: the socket is this browser's alone). It's
+    what the browser says, whatever that is (``known``)."""
     version, methods = await reader.readexactly(2)
     if version != 5 or 0 not in await reader.readexactly(methods):
         raise ConnectionError("not SOCKS5")
@@ -83,8 +110,11 @@ async def asked(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> t
         host = socket.inet_ntop(socket.AF_INET, await reader.readexactly(4))
     elif kind == 4:
         host = socket.inet_ntop(socket.AF_INET6, await reader.readexactly(16))
+    elif kind == 3:
+        host = (await reader.readexactly((await reader.readexactly(1))[0])).decode("latin-1")
     else:
-        host = (await reader.readexactly((await reader.readexactly(1))[0])).decode("ascii")
+        answer(writer, STRANGE)
+        raise ConnectionError("no kind of address there is")
     port = struct.unpack("!H", await reader.readexactly(2))[0]
     if version != 5 or command != 1:
         answer(writer, UNKNOWN)
@@ -212,7 +242,10 @@ class Relay:
             finally:
                 writer.close()
 
-    async def reach(self, host: str, port: int) -> Streams:
+    async def reach(self, text: str, port: int) -> Streams:
+        if (host := known(text)) is None:
+            self.say("failed", ascii(text), why=(why := "that isn't a host"))
+            raise Unreached(FAILED, why)
         if own(host):
             self.say("own", host)
             raise Unreached(FORBIDDEN, "Firefox's own")
