@@ -187,3 +187,12 @@ async def shown(
             **({"X-Page": "1"} if browse.kind(name) == "page" else {}),
         },
     )
+
+
+def names_tag(header: str | None, tag: str) -> bool:
+    """Whether an If-None-Match names ``tag``: compared weakly, as a reverse proxy that compresses
+    the answer makes it weak (``W/"..."``); "*", any."""
+    return any(
+        named.strip() == "*" or named.strip().removeprefix("W/") == tag
+        for named in (header or "").split(",")
+    )

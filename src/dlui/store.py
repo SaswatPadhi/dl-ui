@@ -821,6 +821,36 @@ class Store:
         for job_id in jobs:
             self.written(job_id)
 
+    # --- files said not to be copies of each other --------------------------------------
+
+    async def ignored(self) -> set[tuple[str, str]]:
+        """The pairs of files said not to be copies of each other, the lesser first."""
+        rows = await self.db.fetchall("SELECT a, b FROM ignored")
+        return {(row["a"], row["b"]) for row in rows}
+
+    async def ignore(self, pairs: Collection[tuple[str, str]]) -> None:
+        """Files said not to be copies of each other (each pair the lesser first)."""
+        await self.db.executemany("INSERT OR IGNORE INTO ignored (a, b) VALUES (?, ?)", pairs)
+
+    async def unignore(self, pairs: Collection[tuple[str, str]]) -> None:
+        """Files no longer said not to be copies of each other."""
+        await self.db.executemany("DELETE FROM ignored WHERE a = ? AND b = ?", pairs)
+
+    async def rekey_ignored(self, was: str, now: str) -> None:
+        """A file known by another name as compared (``was``: a job's file; ``now``: its path, as
+        it's downloaded): what it was said not to be a copy of, it still isn't."""
+        async with self.db.transaction():
+            rows = await self.db.fetchall(
+                "DELETE FROM ignored WHERE a = ? OR b = ? RETURNING a, b", (was, was)
+            )
+            pairs = {
+                tuple(sorted((now, row["b"] if row["a"] == was else row["a"]))) for row in rows
+            }
+            await self.db.executemany(
+                "INSERT OR IGNORE INTO ignored (a, b) VALUES (?, ?)",
+                [pair for pair in pairs if pair[0] != pair[1]],
+            )
+
     # --- partial files held, and files saved -------------------------------
 
     async def hold(self, held: Iterable[tuple[str, str, str, str]]) -> None:

@@ -14,7 +14,7 @@ from fastapi import Path as PathParam
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, StringConstraints
 
-from dlui.api.common import MOST_AT_ONCE, Route, Svc, kept, shown
+from dlui.api.common import MOST_AT_ONCE, Route, Svc, kept, names_tag, shown
 from dlui.disk import browse
 from dlui.errors import UserError
 from dlui.media import previews
@@ -90,18 +90,9 @@ async def list_folder(
     body = json.dumps(answer, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
     tag = f'"{hashlib.blake2b(body, digest_size=12).hexdigest()}"'
     headers = {"ETag": tag, "Cache-Control": "no-store"}  # (the page asks if it's the same)
-    if _names_tag(request.headers.get("if-none-match"), tag):
+    if names_tag(request.headers.get("if-none-match"), tag):
         return Response(status_code=304, headers=headers)
     return Response(body, media_type="application/json", headers=headers)
-
-
-def _names_tag(header: str | None, tag: str) -> bool:
-    """Whether an If-None-Match names ``tag``: compared weakly, as a reverse proxy that compresses
-    the answer makes it weak (``W/"..."``); "*", any."""
-    return any(
-        named.strip() == "*" or named.strip().removeprefix("W/") == tag
-        for named in (header or "").split(",")
-    )
 
 
 @router.get("/thumbs/{path:path}")

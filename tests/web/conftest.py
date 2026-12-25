@@ -78,9 +78,11 @@ def serve(
     jobs: Iterable[Job] = (),
     items: dict[str, list[Item]] | None = None,
     files: Iterable[str] = (),
+    kept: dict[str, bytes] | None = None,
 ) -> Iterator[Site]:
     """dl-ui, served from a folder of its own, with so many finished downloads (and ``jobs``,
-    with the files listed of those ``items`` has), and ``files`` in its download folder."""
+    with the files listed of those ``items`` has), ``files`` in its download folder, and what it
+    ``kept`` there of its own (pictures, by where they are), as it starts."""
     with tempfile.TemporaryDirectory(prefix="dlui-web-") as tmp:
         settings = Settings(
             config_dir=Path(tmp) / "config",
@@ -96,6 +98,9 @@ def serve(
         for name in files:  # (there before it looks: else they'd be deleted, as far as it knows)
             (path := settings.download_dir / name).parent.mkdir(parents=True, exist_ok=True)
             path.write_text("x")
+        for name, data in (kept or {}).items():
+            (path := settings.download_dir / name).parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
         with serve_app(create_app(settings, default_registry())) as port:
             yield Site(f"http://127.0.0.1:{port}/", settings.download_dir)
 

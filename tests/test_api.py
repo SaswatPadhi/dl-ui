@@ -3612,6 +3612,64 @@ def test_a_files_copies_are_counted_among_the_jobs_files(client, file_server, mo
     wait_until(lambda: dupes("a") == [None, None, None])
 
 
+def test_a_files_copies_as_their_windows_list_them(client, file_server, monkeypatch):
+    """A file's copies, each as its own window lists it, with how alike it is to the file, tagged
+    (304 while they're the same). Ignored, a copy isn't one (nor once downloaded), till it's
+    unignored. Those chosen go: downloaded ones to the trash, the others no longer chosen; and
+    they're put back, chosen again."""
+    jobs = _pictured(client, file_server, monkeypatch, paths=True)
+    wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 0], [2, 0], None])
+    asked = client.get(f"/api/dupes?job={jobs['a']}&idx=0")
+    answer = asked.json()
+    file, [copy] = answer["file"], answer["copies"]
+    assert (file["job"], file["idx"], file["name"], file["width"], file["height"]) == (
+        jobs["a"],
+        0,
+        "sunset.jpg",
+        800,
+        600,
+    )
+    assert (copy["job"], copy["idx"], copy["name"], copy["pictured"]) == (
+        jobs["b"],
+        0,
+        "Sunset (1).jpg",
+        True,
+    )
+    likeness = {k: copy[k] for k in ("exact", "visual", "named", "overall")}
+    assert likeness == {"exact": False, "visual": 1, "named": 1, "overall": 1}
+    assert answer["comparing"] is False and answer["thresholds"]["overall"] == 0.7
+    again = {"If-None-Match": asked.headers["ETag"]}
+    assert client.get(f"/api/dupes?job={jobs['a']}&idx=0", headers=again).status_code == 304
+    assert client.get(f"/api/dupes?job={jobs['a']}&idx=9").status_code == 404
+    assert client.get(f"/api/dupes?job={jobs['a']}&idx=2").json()["copies"] == []  # (beach's)
+
+    cats = {"file": {"job": jobs["a"], "idx": 1}, "copies": [{"job": jobs["b"], "idx": 1}]}
+    assert client.post("/api/dupes/ignore", json=cats).json() == {"ignored": 1}
+    assert _dupes(client, jobs["a"]) == [[2, 0], None, None]
+    services = client.app.state.services
+    (services.settings.download_dir / "b").mkdir()
+    for name in ("Sunset (1).jpg", "dog.jpg"):
+        (services.settings.download_dir / "b" / name).write_bytes(b"its bytes")
+    client.portal.call(services.store.mark_done, jobs["b"], {"k0", "k1"})
+    client.portal.call(services.store.found_at, jobs["b"], {0: "b/Sunset (1).jpg", 1: "b/dog.jpg"})
+    wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 1], None, None])  # (dog's, downloaded too)
+    assert client.post("/api/dupes/unignore", json=cats).json() == {"unignored": 1}  # (its path)
+    assert _dupes(client, jobs["a"]) == [[2, 1], [2, 1], None]
+
+    sunsets = {"file": {"job": jobs["a"], "idx": 0}, "copies": [{"path": "b/Sunset (1).jpg"}]}
+    gone = client.post("/api/dupes/trash", json=sunsets).json()
+    assert (len(gone["entries"]), gone["unchosen"], gone["failed"]) == (1, [], [])
+    wait_until(lambda: _dupes(client, jobs["a"]) == [None, [2, 1], None])
+    client.post("/api/trash/restore", json={"ids": [gone["entries"][0]["id"]]})
+    wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 1], [2, 1], None])
+    beach = {"file": {"job": jobs["b"], "idx": 1}, "copies": [{"job": jobs["a"], "idx": 1}]}
+    gone = client.post("/api/dupes/trash", json=beach).json()
+    assert gone == {"entries": [], "unchosen": [{"job": jobs["a"], "idx": 1}], "failed": []}
+    wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 1], None, None])
+    client.post(f"/api/jobs/{jobs['a']}/items/choose", json={"items": [1]})
+    wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 1], [2, 1], None])
+
+
 def test_pictures_kept_before_fingerprints_get_theirs(settings, registry, file_server, monkeypatch):
     """Pictures an older dl-ui kept have no fingerprints: as dl-ui starts, they're fingerprinted,
     from themselves, one at a time, and their files' copies are found by them."""

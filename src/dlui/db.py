@@ -270,6 +270,17 @@ MIGRATIONS: list[str] = [
                 THEN json_extract(listing, '$.failed') > 0
                 ELSE json_extract(stats, '$.files_failed') > 0 END;
     """,
+    """
+    -- Two files said not to be copies of each other (Ignore, in a file's copies), by which they
+    -- are as compared (queue.copies: "p:<path>", downloaded; "j:<job>:<idx>"), the first the
+    -- lesser (3.7).
+    CREATE TABLE ignored (
+        a TEXT NOT NULL,
+        b TEXT NOT NULL,
+        PRIMARY KEY (a, b),
+        CHECK (a < b)
+    );
+    """,
 ]
 
 

@@ -51,8 +51,10 @@ class Copies:
         self.manager = manager
         self.index = Index()
         self.pairs: dict[str, dict[str, Likeness]] = {}  # by file: its copies, how alike each is
+        self.ignored: set[tuple[str, str]] = set()  # pairs said not to be copies (the lesser first)
         self._owners: dict[str, set[str]] = {}  # by file: the jobs that have it
         self._files: dict[str, set[str]] = {}  # by job: its files compared
+        self._keys: dict[str, dict[int, str]] = {}  # by job: which file each of its files is
         self._removed: set[str] = set()  # jobs (as a gathering under way may end after)
         self._read: dict[Path, thumbs.Fingerprint] = {}  # pictures' fingerprints, read once
         self._due: dict[str, asyncio.Task[None]] = {}  # jobs to gather again, soon
@@ -76,6 +78,7 @@ class Copies:
         await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _gather_all(self) -> None:
+        self.ignored = await self.manager.store.ignored()
         for job_id, *_ in await self.manager.store.job_heads():
             with contextlib.suppress(Exception):  # (gone meanwhile, say: as it changes)
                 await self._gather(job_id)
@@ -97,6 +100,7 @@ class Copies:
         self._removed.add(job_id)
         if task := self._due.pop(job_id, None):
             task.cancel()
+        self._keys.pop(job_id, None)
         for key in self._files.pop(job_id, set()):
             self._disown(key, job_id)
 
@@ -125,6 +129,11 @@ class Copies:
         self._unread.update(dict.fromkeys(unread))
         if self._unread and not self._fixing:
             self._fixing = asyncio.create_task(self._refingerprint())
+        by_idx = {item.idx: key for item in items if (key := key_of(job_id, item)) in prints}
+        for idx, key in self._keys.get(job_id, {}).items():  # downloaded since: its path now
+            if key.startswith("j:") and (now := by_idx.get(idx)) and now.startswith("p:"):
+                await self._rekey(key, now)
+        self._keys[job_id] = by_idx
         was = self._files.get(job_id, set())
         for key in was - prints.keys():
             self._disown(key, job_id)
@@ -216,10 +225,35 @@ class Copies:
             self._unpair(key)
             self.index.remove(key)
 
+    async def _rekey(self, was: str, now: str) -> None:
+        """A job's file downloaded, known by its path now: what it was said not to be a copy of,
+        it still isn't."""
+        if not any(was in pair for pair in self.ignored):
+            return
+        await self.manager.store.rekey_ignored(was, now)
+        self.ignored = await self.manager.store.ignored()
+
+    def ignore(self, pairs: set[tuple[str, str]]) -> None:
+        """Files said not to be copies of each other (each pair the lesser first)."""
+        self.ignored |= pairs
+
+    def unignore(self, pairs: set[tuple[str, str]]) -> None:
+        """Files no longer said not to be."""
+        self.ignored -= pairs
+
+    def copies_of(self, key: str) -> dict[str, Likeness]:
+        """A file's copies (or files that may well be), and how alike each is, but those it was
+        said not to be a copy of."""
+        return {
+            other: likeness
+            for other, likeness in self.pairs.get(key, {}).items()
+            if (min(key, other), max(key, other)) not in self.ignored
+        }
+
     def counts(self, key: str) -> list[int] | None:
         """How many copies a file has, itself among them, and how many of those are downloaded;
         None if it has no other."""
-        if not (copies := self.pairs.get(key)):
+        if not (copies := self.copies_of(key)):
             return None
         downloaded = sum(k.startswith("p:") for k in (key, *copies))
         return [1 + len(copies), downloaded]

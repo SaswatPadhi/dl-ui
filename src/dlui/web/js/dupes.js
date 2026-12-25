@@ -9,7 +9,7 @@
 // those downloaded to the trash, the others no longer chosen; Undo puts them back. Asked for again
 // every second while it's still being compared, else now and then.
 //
-// From the server (planned, v3.7): GET /dupes?job=&idx= (a job's file) or ?path= (Downloads'), its
+// From the server: GET /dupes?job=&idx= (a job's file) or ?path= (Downloads'), its
 // ``file`` and its ``copies``, each as its own window lists it (where it is: ``job`` and ``idx``, or
 // ``path``) with how alike it is (``exact``; ``visual``, ``named`` and ``overall``, 0 to 1, or null
 // while still to come), whether it's still ``comparing``, and the ``thresholds`` over which they're
@@ -42,6 +42,7 @@ function entryOf(copy, own = false) {
 
 class Dupes extends FolderFiles {
   here = "";
+  tag = null; // its copies as last listed, as the server tags them (ETag)
   comparing = false;
   thresholds = THRESHOLDS;
   asking = false; // (whether to close, the choice it came from not saved)
@@ -89,7 +90,12 @@ class Dupes extends FolderFiles {
     const where = this.of.path != null ? `path=${encodeURIComponent(this.of.path)}` : `job=${this.of.job}&idx=${this.of.idx}`;
     let answer;
     try {
-      answer = await api(`/dupes?${where}`);
+      const asked = await api(`/dupes?${where}`, { since: this.tag, withHeaders: true });
+      if (!this.shown || ask !== this.asks) return;
+      this.failing = false;
+      if (asked.body === null) return; // (as it was: the server says so by its tag)
+      answer = asked.body;
+      this.tag = asked.headers.get("ETag");
     } catch (e) {
       if (!this.shown || ask !== this.asks) return;
       if (e.status === 404) return this.back(); // (the file's gone)
@@ -97,7 +103,6 @@ class Dupes extends FolderFiles {
       this.failing = true;
       return;
     }
-    if (!this.shown || ask !== this.asks) return;
     this.comparing = Boolean(answer.comparing);
     this.thresholds = { ...THRESHOLDS, ...answer.thresholds };
     const fresh = [entryOf(answer.file, true), ...answer.copies.map((copy) => entryOf(copy))];

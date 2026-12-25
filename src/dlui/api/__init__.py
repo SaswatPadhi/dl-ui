@@ -3,8 +3,8 @@ models above its routes."""
 
 from fastapi import APIRouter
 
-from dlui.api import auth, files, items, jobs, proxies, settings, system, trash
+from dlui.api import auth, dupes, files, items, jobs, proxies, settings, system, trash
 
 router = APIRouter(prefix="/api")
-for part in (system, jobs, items, files, trash, proxies, settings, auth):
+for part in (system, jobs, items, dupes, files, trash, proxies, settings, auth):
     router.include_router(part.router)

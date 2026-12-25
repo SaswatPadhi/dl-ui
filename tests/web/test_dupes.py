@@ -5,10 +5,14 @@ says of copies (planned) is answered here."""
 
 from __future__ import annotations
 
+import io
 import re
 from typing import Any
 
 from dlui.downloaders import Item
+from dlui.media import shrink
+from dlui.media.thumbs import thumb_id
+from tests.support.servers import scene
 from tests.web.conftest import DESKTOP, NAMES, gallery, open_page, serve, until
 
 CARD = ".job[data-id=done00]"
@@ -306,5 +310,45 @@ def test_files_in_downloads_show_their_copies_too(browser):
         page.keyboard.press("Backspace")
         until(page, f"() => ({WINDOW})() === 'downloads'")
         until(page, "() => document.querySelector('#files-path .here')?.textContent === 'misc'")
+        page.context.close()
+        assert not page.errors
+
+
+def test_copies_as_the_server_finds_them(browser):
+    """With nothing answered for it: files of two jobs whose pictures are the same (kept, with
+    their fingerprints) are copies, as the server finds them. The window shows them, how alike;
+    Ignore takes the copy away, and Undo brings it back."""
+    kept, items = {}, {}
+    files = {"done00": [("sunset.jpg", 1), ("cat.jpg", 2)], "done01": [("Sunset (1).jpg", 1)]}
+    for job, listed in files.items():
+        items[job] = []
+        for n, (name, seed) in enumerate(listed):
+            url = f"http://127.0.0.1:9/{job}/{seed}.png"
+            items[job].append(Item(f"k{n}", name, thumb=url))
+            picture, buf = scene(seed), io.BytesIO()
+            picture.save(buf, "WEBP")
+            kept[f".dl-ui/{job}/thumbs/{thumb_id(url)}.webp"] = buf.getvalue()
+            said = f"{shrink.phash(picture):016x} {picture.width} {picture.height}"
+            kept[f".dl-ui/{job}/thumbs/{thumb_id(url)}.phash"] = said.encode()
+    with serve(jobs=[gallery(0), gallery(1)], items=items, kept=kept) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        tags = []  # (each asking of the window's, after its first, with the tag it was given)
+        page.on(
+            "request",
+            lambda r: "/api/dupes?" in r.url and tags.append(r.headers.get("if-none-match")),
+        )
+        page.click(CARD)
+        until(page, f"() => ({ICONS})().length")
+        assert page.evaluate(ICONS) == [["sunset.jpg", "Duplicates: 2 copies, none downloaded"]]
+        page.click(f"{row('sunset.jpg')} [data-dupes]")
+        shown(page, ["sunset.jpg", "Sunset (1).jpg"])
+        copy = row("Sunset (1).jpg")
+        assert page.get_attribute(f"{copy} .dupe-pill", "title") == "100% alike overall"
+        page.check(f"{copy} input")
+        page.click("#dupes-ignore")
+        shown(page, ["sunset.jpg"])
+        page.click(".toast .btn:has-text('Undo')")
+        shown(page, ["sunset.jpg", "Sunset (1).jpg"])
+        assert tags[0] is None and all(tags[1:]) and len(tags) >= 3
         page.context.close()
         assert not page.errors

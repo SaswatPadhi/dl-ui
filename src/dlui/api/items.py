@@ -4,7 +4,7 @@ they're on disk, and sent to the trash."""
 from __future__ import annotations
 
 import asyncio
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Request
@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from dlui import safefs
 from dlui.api.common import MOST_AT_ONCE, Route, Svc, kept, shown
+from dlui.downloaders import Downloader, Item
 from dlui.errors import JobError
 from dlui.media import previews
 from dlui.media.previews import MOST_CLIPS, preview_id
@@ -68,42 +69,62 @@ async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str
     are downloaded (``queue.copies``); null if it has none."""
     if check:
         await svc.manager.files.check(job_id)
+    seen = await seen_of(svc, job_id)
+    return [shown_item(job_id, item, seen, svc) for item in await svc.manager.items(job_id)]
+
+
+@dataclass(frozen=True)
+class Seen:
+    """What there is of a job's files' pictures and clips, as their window shows them."""
+
+    tool: Downloader | None
+    pictures: set[str]  # kept: their names
+    clips: set[str]
+    trashed: dict[int, tuple[str, str]]
+    count: int  # each video's clips, as Settings has them
+
+
+async def seen_of(svc: Services, job_id: str) -> Seen:
+    """What there is of a job's files' pictures and clips (404 for a job that isn't there)."""
     job = await svc.manager.get_job(job_id)
-    tool = svc.registry.find(job.tool)
-    pictures = await asyncio.to_thread(svc.manager.pictures.kept, job_id, "thumbs")
-    clips = await asyncio.to_thread(svc.manager.pictures.kept, job_id, "previews")
-    trashed = await svc.trash.trashed(job_id)
-    count = len(previews.chosen.clip_places)  # (each video's clips, as Settings has them)
-    copies = svc.manager.copies
-    items = []
-    for item in await svc.manager.items(job_id):
-        remote = item.thumb and thumb_id(item.thumb)
-        local = thumb_id(f"file:{item.key}")  # made from the file itself, downloaded
-        own = item.done and tool is not None and pictured(tool, item)  # (else none's made)
-        video = thumb_id(f"video:{item.key}") if tool and tool.previews(item) else None
-        spared = bool(tool and previews.spared(tool.quota, item.done))  # (but those made)
-        if remote and f"{remote}.webp" in pictures:  # fetched before: as it is
-            thumb = remote
-        elif video and f"{video}.webp" in pictures:  # grabbed from remote video before: as it is
-            thumb = video
-        elif f"{local}.webp" in pictures or (own and f"{local}.none" not in pictures):
-            thumb = local  # (or made before, of a file not downloaded now: in the trash, say)
-        elif tool and not item.selected and tool.whole(item):  # fetched, it'd be downloaded
-            thumb = None
-        elif remote:
-            thumb = remote if f"{remote}.none" not in pictures else None
-        else:
-            thumb = video if video and not spared and f"{video}.none" not in pictures else None
-        preview = preview_id(item) if tool and tool.previews(item) and not spared else None
-        preview = None if f"{preview}{previews.NO_CLIPS}" in clips else preview
-        cut = [n for n in range(count) if f"{preview}-{n}.mp4" in clips] if preview else []
-        items.append(
-            {k: v for k, v in asdict(item).items() if k not in ("url", "data", "path")}
-            | {"thumb": thumb, "pictured": bool(thumb) and f"{thumb}.webp" in pictures}
-            | {"preview": preview, "clips": cut, "trashed": item.idx in trashed}
-            | {"dupes": copies.counts(key_of(job_id, item))}
-        )
-    return items
+    return Seen(
+        svc.registry.find(job.tool),
+        await asyncio.to_thread(svc.manager.pictures.kept, job_id, "thumbs"),
+        await asyncio.to_thread(svc.manager.pictures.kept, job_id, "previews"),
+        await svc.trash.trashed(job_id),
+        len(previews.chosen.clip_places),
+    )
+
+
+def shown_item(job_id: str, item: Item, seen: Seen, svc: Services) -> dict[str, Any]:
+    """A job's file, as its window shows it (``GET /jobs/{id}/items``)."""
+    tool, pictures, clips = seen.tool, seen.pictures, seen.clips
+    remote = item.thumb and thumb_id(item.thumb)
+    local = thumb_id(f"file:{item.key}")  # made from the file itself, downloaded
+    own = item.done and tool is not None and pictured(tool, item)  # (else none's made)
+    video = thumb_id(f"video:{item.key}") if tool and tool.previews(item) else None
+    spared = bool(tool and previews.spared(tool.quota, item.done))  # (but those made)
+    if remote and f"{remote}.webp" in pictures:  # fetched before: as it is
+        thumb = remote
+    elif video and f"{video}.webp" in pictures:  # grabbed from remote video before: as it is
+        thumb = video
+    elif f"{local}.webp" in pictures or (own and f"{local}.none" not in pictures):
+        thumb = local  # (or made before, of a file not downloaded now: in the trash, say)
+    elif tool and not item.selected and tool.whole(item):  # fetched, it'd be downloaded
+        thumb = None
+    elif remote:
+        thumb = remote if f"{remote}.none" not in pictures else None
+    else:
+        thumb = video if video and not spared and f"{video}.none" not in pictures else None
+    preview = preview_id(item) if tool and tool.previews(item) and not spared else None
+    preview = None if f"{preview}{previews.NO_CLIPS}" in clips else preview
+    cut = [n for n in range(seen.count) if f"{preview}-{n}.mp4" in clips] if preview else []
+    return (
+        {k: v for k, v in asdict(item).items() if k not in ("url", "data", "path")}
+        | {"thumb": thumb, "pictured": bool(thumb) and f"{thumb}.webp" in pictures}
+        | {"preview": preview, "clips": cut, "trashed": item.idx in seen.trashed}
+        | {"dupes": svc.manager.copies.counts(key_of(job_id, item))}
+    )
 
 
 @router.put("/jobs/{job_id}/items")
