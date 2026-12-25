@@ -124,7 +124,7 @@ async def get_dupes(
     if (own := copies.index.prints.get(key)) is None:
         raise HTTPException(404, "Not a picture or a video compared")
     entries = _Entries(svc)
-    file = await (entries.of_path(ref.path) if ref.path is not None else entries.of_job(job, idx))
+    file = await (entries.of_path(key[2:]) if ref.path is not None else entries.of_job(job, idx))
     if file is None:
         raise HTTPException(404, "No such file")
     alike = copies.copies_of(key)

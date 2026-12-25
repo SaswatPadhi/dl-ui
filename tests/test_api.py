@@ -3883,6 +3883,8 @@ def test_what_an_open_copies_window_of_the_download_folders_lacks_is_made_first(
         wait_until(lambda: not asked()["comparing"])
         assert [(c["path"], c["visual"]) for c in asked()["copies"]] == [("x/Sunset (1).jpg", 1)]
         assert (asked()["file"]["width"], asked()["file"]["height"]) == (800, 600)  # (its own)
+        roundabout = client.get("/api/dupes", params={"path": "x//./sunset.jpg"}).json()
+        assert roundabout["file"] == asked()["file"]  # (as its path is said plainly)
         assert _counted(client, "x")["sunset (2).jpg"] is None  # (unlike)
         assert len(list((settings.previews_dir / peeks.FILES).glob("*.webp"))) == 3
 
