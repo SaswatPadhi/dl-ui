@@ -14,8 +14,10 @@ if [ -n "${ENTRYPOINT_RUN_AS_ROOT:-}" ]; then
     exit 0
 fi
 
-# /config is small and private to dl-ui (database, logs, cookies, caches).
-chown -R "$DOCKER_USER:$DOCKER_GROUP" /config
+# /config is small and private to dl-ui (database, logs, cookies, caches). What's mounted in it
+# read-only (plugins, say) stays as it is.
+chown -R "$DOCKER_USER:$DOCKER_GROUP" /config 2>/dev/null \
+    || echo "note: some of /config keeps its owner (is it mounted read-only?)" >&2
 chmod 700 /config
 
 # /downloads may be a large shared folder: never recurse into it, and only take
