@@ -45,7 +45,7 @@ uv run --with playwright pytest tests/web
 - Wait for what a test looks for (`until`), not for a set time.
 - One that fails now and then is best run as it failed: many times, beside others (`-n 4`).
 
-**dl-ui's browser** has tests of its own, for file hosts (`tests/browser`), which need Docker and its image: [browser/](../browser/README.md#working-on-it).
+**dl-ui's browser** has tests of its own, which need Docker and its image ([below](#the-browser)).
 
 **The README's screenshots** are retaken against the tests' servers, in Google Chrome:
 
@@ -94,6 +94,28 @@ A plugin that works around a bug can name its issue, on GitHub or Codeberg, in a
 It's no longer loaded once the installed tool has the fix, and Settings strikes it through. dl-ui asks about these issues as it starts, then once a day.
 
 A **file host's** plugin is no code but a recipe, in JSON, for dl-ui's browser: `file-host/plugins/<host>.json` ([how to write one](../browser/README.md#recipes)).
+
+## The browser
+
+dl-ui's optional [browser](../browser/README.md), for file hosts, is an image of its own. Its folder is `browser/`, and its tests are `tests/browser`:
+
+```sh
+docker build -f browser/Dockerfile -t dl-ui-browser .
+# the driver's parts
+uv run pytest tests/browser
+# and the image (Docker, 7 minutes)
+DLUI_BROWSER_IMAGE=dl-ui-browser uv run pytest tests/browser
+```
+
+- One of them, over HTTP/2, needs `uv pip install h2` first.
+- With `DLUI_BROWSER_OPTIONS="-v $PWD/browser/dlui_browser:/opt/dl-ui/dlui_browser:ro"`, they run the driver as it is in the folder, rather than the image's.
+
+In `browser/`:
+
+- `dlui_browser/`: the driver, all that the container runs, and its extension for Firefox (`extension/`).
+- `Dockerfile`, `firefox.sh` (fetched and its signature checked), `fonts.py` (the desktops'), `pick.py` with `keep.txt` (the image, picked file by file out of a whole Ubuntu: a package's new timer or startup script can't come along).
+
+CI builds and tests it whenever something of it changes, publishes it as dl-ui's image is (`testing`, a release's `X.Y` and `latest`), and looks for a new Firefox every day. A test that fails with a new Firefox says what a page or a host could tell by it.
 
 ## Releasing
 

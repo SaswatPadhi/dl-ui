@@ -15,7 +15,7 @@ A self-hosted web app that queues links for [yt-dlp], [gallery-dl], [megatools] 
 ## Features
 
 - **1,500+ sites, and any direct link:** yt-dlp for videos and playlists, gallery-dl for galleries, megatools for MEGA, curl for files (HTTP or FTP), and open-dir for open directories (*Index of /* pages, S3 buckets, FTP folders). A link's tool and options can also be set by hand. `example.com/page` works without `https://`.
-- **File hosts:** their free downloads, through a real browser in a container of its own. You solve the captcha in dl-ui, on a phone too ([more](#file-hosts)).
+- **File hosts** (optional): their free downloads, through a real browser in a second container. You solve the captcha in dl-ui, on a phone too ([more](#file-hosts)).
 - **Proxy profiles:** SOCKS and HTTP proxies, each with its exit location and its own limits, picked per download or spread across links. The kernel enforces them: a download can connect only to its proxy ([more](#proxy-profiles-security-and-privacy)).
 - **File browser:** pick a playlist's, gallery's or folder's files by size, thumbnail and video preview, before or during the download, and check for new ones later. Browse, search and sort what's downloaded the same way, and open it right there: videos, music, pictures, PDFs, pages and text. Deleted files stay in a trash for 30 days.
 - **Duplicates:** pictures and videos found twice, by how they look, their names or their bytes, before they're downloaded too. Go through them in sets, and clear the extra copies.
@@ -83,6 +83,8 @@ services:
 Start it with `docker compose up -d`, open `http://<host>:8080`, and sign in as `admin`.
 
 It needs Linux 6.0 or later with Landlock (on in Debian, Ubuntu, Fedora, Alpine and TrueNAS SCALE); without it, dl-ui won't start. `latest` is the newest release (also `padhi/dl-ui` on Docker Hub), rebuilt when yt-dlp or gallery-dl release. Update with `docker compose pull && docker compose up -d`.
+
+**One container is all dl-ui needs.** A second one, its browser, is optional: only [file hosts](#file-hosts)' downloads go through it.
 
 **Behind a reverse proxy:** serve it at a host's root, or under a subpath with `DLUI_BASE_PATH=/dl-ui` (the proxy may keep or strip the prefix). A reverse proxy on another machine or container must be in `DLUI_TRUSTED_PROXIES` (`172.16.0.0/12` for Docker's networks) for its forwarded headers to count.
 
@@ -166,12 +168,50 @@ On a port other than 443 (`https://example.com:8443`), the `Host` header must ke
 
 ## File hosts
 
-A host's free download takes a countdown, a captcha, then a link that works once. dl-ui's browser, in a container of its own, goes through those pages, and you solve the captcha where dl-ui is open, on a phone too; then the file downloads by itself. No account and no solving service.
+**Optional.** These downloads need a second container, dl-ui's [browser](browser/README.md); everything else works without it.
 
-- **To set it up,** add that container and the volume the two share, as in [browser/](browser/README.md#running-it) (Intel and AMD only).
+A host's free download takes a countdown, a captcha, then a link that works once. The browser goes through those pages, and you solve the captcha where dl-ui is open, on a phone too; then the file downloads by itself. No account and no solving service.
+
 - **Each host is a plugin** of your own; dl-ui comes with none. It's a small JSON file, `/config/file-host/plugins/<host>.json`, that says which links are the host's and what to press on its pages ([how to write one](browser/README.md#recipes)). That folder can be one of yours, mounted there, read-only too. Settings lists the plugins; one that's changed is taken as it is at once.
 - **Solve** is on a download's card once it's its turn: hosts let an address have one free download at a time, and most want a wait between two. Each proxy profile has its own turns and waits. Where a host mostly asks for nothing, its plugin can say so (`alone`): its downloads start by themselves, and have Solve only if a captcha comes all the same.
 - **When a host changes its pages,** its downloads fail, and the card has the page to download: what its plugin is mended by.
+
+### Adding the browser
+
+Add it to dl-ui's compose file, with the volume that the two share. It's for Intel and AMD processors alone.
+
+```yaml
+services:
+  dl-ui:
+    # … as above, plus:
+    volumes:
+      - browser:/run/dl-ui-browser
+
+  # optional: for file hosts alone
+  browser:
+    image: ghcr.io/saswatpadhi/dl-ui-browser
+    restart: unless-stopped
+    network_mode: none
+    # leave these two lines out if the host has no IPv6
+    sysctls:
+      net.ipv6.conf.all.disable_ipv6: 1
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev,mode=1777,size=16m
+      - /runs:noexec,nosuid,nodev,mode=1777,size=2g
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 2048
+    # about 750 MB for each browser open at once
+    mem_limit: 2500m
+    volumes:
+      - browser:/run/dl-ui-browser:ro
+
+volumes:
+  browser:
+```
+
+After `docker compose up -d`, Settings has its Firefox beside the *file host* tool. At rest, it's one small Python process. Where Docker goes by SELinux (Fedora's can be told to), the two only talk if both services have the same label: `security_opt: ["label=level:s0:c100,c200"]`. That hasn't been tried.
 
 ## Proxy profiles, security and privacy
 

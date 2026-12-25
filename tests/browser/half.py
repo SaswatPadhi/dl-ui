@@ -23,7 +23,7 @@ from tests.support.servers import _ProxyState, _Socks5Handler, _Threaded
 
 ROOT = Path(__file__).parents[2]
 EXIT = {"address": "203.0.113.9", "trip": 0.06, "timezone": "Europe/Amsterdam"}
-# As the compose file in browser/README.md has it
+# As the compose file in README.md has it (Adding the browser)
 SEALED = """--network none --read-only --cap-drop ALL --security-opt no-new-privileges
     --tmpfs /tmp:noexec,nosuid,nodev,mode=1777,size=16m
     --tmpfs /runs:noexec,nosuid,nodev,mode=1777,size=2g
