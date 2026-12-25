@@ -97,7 +97,7 @@ How to go about a host: dl-ui's plugins for them, `/config/file-host/plugins/<ho
 }
 ```
 
-- **`name`**, **`links`** and **`between`** are for dl-ui alone: what the host is called; which links are its, with what one is of in the group `id` (however the link is written) and, where it says, the file's `name`; and how many seconds it wants from one free download to the next, if it does. So are **`like`**, another plugin that this one has all else of (a sister site: `"like": "example"`), and **`notes`**, yours.
+- **`name`**, **`links`** and **`between`** are for dl-ui alone: what the host is called; which links are its, with what one is of in the group `id` (however the link is written) and, where it says, the file's `name`; and how many seconds it wants from one free download to the next, if it does. So are **`alone`** (`true`: it mostly asks for nothing that's seen, so its downloads start by themselves, and ask for the user only if a captcha comes), **`like`**, another plugin that this one has all else of (a sister site: `"like": "example"`), and **`notes`**, yours.
 - **`pages`**: the host's own pages, which the steps are for. One that opens in a new tab is the run's from then on; any other site's there is an ad, and closed.
 - **`file`**: the addresses of files. They're never asked for here: their requests are handed over.
 - **`title`**: what has the file's name on the page, for its card to have one before the file comes.

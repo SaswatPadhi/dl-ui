@@ -20,7 +20,7 @@ from urllib.parse import unquote
 log = logging.getLogger(__name__)
 
 PLUGINS = Path("file-host", "plugins")  # in /config
-OURS = ("name", "links", "between", "like", "notes")  # what's dl-ui's: the rest is the browser's
+OURS = ("name", "links", "between", "alone", "like", "notes")  # dl-ui's: the rest, the browser's
 LONGEST = 7 * 86400  # seconds between two downloads
 BIGGEST = 1 << 20  # bytes of a recipe
 _GROUP = re.compile(r"\(\?<(?=[A-Za-z_])")  # a named group, as JavaScript writes it
@@ -36,6 +36,7 @@ class Host:
     name: str  # as the host writes it
     links: re.Pattern[str]  # with what a link is of in its group ``id``, and its file's ``name``
     between: float  # seconds from one free download's start to the next's, through an address
+    alone: bool  # it mostly asks for nothing that's seen: its downloads start by themselves
     recipe: dict[str, Any]  # the browser's
 
     @classmethod
@@ -46,12 +47,15 @@ class Host:
         except (KeyError, TypeError, re.error) as exc:
             raise NotOne(f"links isn't a pattern ({exc})") from None
         name, between = given.get("name"), given.get("between", 0)
+        alone = given.get("alone", False)
         if not isinstance(name, str) or not 0 < len(name.strip()) <= 40:
             raise NotOne("it has no name")
         if type(between) not in (int, float) or not 0 <= between <= LONGEST:
             raise NotOne("between isn't a number of seconds, a week's at most")
+        if not isinstance(alone, bool):
+            raise NotOne("alone isn't true or false")
         recipe = {key: value for key, value in given.items() if key not in OURS}
-        return cls(id_, name.strip(), links, float(between), recipe)
+        return cls(id_, name.strip(), links, float(between), alone, recipe)
 
     def of(self, url: str) -> dict[str, str | None] | None:
         """What a link of this host's says (its pattern's groups); None for another's."""

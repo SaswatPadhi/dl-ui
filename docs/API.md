@@ -138,7 +138,7 @@ A job:
 
 ## File hosts' captchas
 
-A file host's download (`tool`: `filehost`) begins in dl-ui's browser, where its captcha is solved by you. Its `solve` says how that is (`null`: nothing to solve, its file comes, say):
+A file host's download (`tool`: `filehost`) begins in dl-ui's browser, where its captcha is solved by you. Its `solve` says how that is (`null`: there's nothing to solve, as its file comes, or it starts by itself):
 
 | `state` | |
 |---|---|
@@ -146,12 +146,12 @@ A file host's download (`tool`: `filehost`) begins in dl-ui's browser, where its
 | `line` | another's turn first: its `place` in that line |
 | `wait` | its host's wait, `until` when; `POST /api/jobs/{id}/next` asks the host sooner |
 | `told` | told to be solved, in line for a browser |
-| `going` | its browser's open: `phase` is `opening`, `countdown`, `captcha` or `sent`, with the seconds `left` `of` so many, where there's a limit, and whether its captcha is `solved` (it goes on by itself). While there's a captcha, `picture` counts its changes; it's so `width` and `height`, and with `typing`, has a field to type in |
+| `going` | its browser's open: `phase` is `opening`, `countdown`, `captcha` or `sent`, with the seconds `left` `of` so many, where there's a limit, and whether its captcha is `solved` (it goes on by itself). One that started by itself is `alone` till somebody comes to its captcha. While there's a captcha, `picture` counts its changes; it's so `width` and `height`, and with `typing`, has a field to type in |
 | `off` | `why` there's no browser to solve it in |
 
 | Endpoint | What it does |
 |---|---|
-| `POST /api/jobs/solve` | `{"ids": [...]}`: open a browser for each of these that's `ready`, as many at once as there's room for, the others after them. Answers `{"solving": [ids]}` (`409`: none is, `503`: there's no browser) |
+| `POST /api/jobs/solve` | `{"ids": [...]}`: open a browser for each of these that's `ready`, as many at once as there's room for, the others after them; one that's `alone` stays open for you (else its captcha is closed in 3 minutes). Answers `{"solving": [ids]}` (`409`: none is, `503`: there's no browser) |
 | `POST /api/jobs/solve/stop` | `{"ids": [...]}`: close theirs, before anything's sent; they're to be solved again. Those solved go on |
 | `GET /api/jobs/{id}/captcha` | its captcha as it looks now (PNG); `404` while there's none |
 | `POST /api/jobs/{id}/captcha` | your hand on it: `{"points": [[x, y, down, ms], ...]}`, the way of a finger or a mouse on that picture, whether it's down, and the milliseconds since the point before (400 at most); or `{"text": "7Kq"}`, typed into the field tapped (`\b`: Backspace) |

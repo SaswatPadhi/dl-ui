@@ -33,7 +33,8 @@ OPEN = "() => document.querySelector('#solve-sheet').open"
 
 
 class Solving:
-    """dl-ui with a stand-in's browser, whose ``script`` a test sets, and two hosts of its own."""
+    """dl-ui with a stand-in's browser, whose ``script`` a test sets, and three hosts of its own,
+    the last one's downloads starting by themselves."""
 
     def __init__(self, files: FileServer, browser: Any) -> None:
         self.files, self.browser = files, browser
@@ -68,8 +69,9 @@ def served(browser: Any) -> Iterator[Solving]:
         )
         settings.browser_dir.mkdir()
         (recipes := settings.config_dir / PLUGINS).mkdir(parents=True)
-        for name in ("One", "Two"):
+        for name in ("One", "Two", "Three"):
             recipe = {"name": name, "links": LINKS.format(name.lower()), "pages": ".", "steps": []}
+            recipe["alone"] = name == "Three"
             (recipes / f"{name.lower()}.json").write_text(json.dumps(recipe))
         solving = Solving(files, browser)
         with (
@@ -212,6 +214,41 @@ def test_closed_it_leaves_them(solving: Solving) -> None:
     way = hands[0]
     assert abs(way[0][0] - 20) < 2 and abs(way[-1][0] - 250) < 2 and len(way) > 6
     assert [x for x, _ in way] == sorted(x for x, _ in way)  # in its order
+
+
+def test_one_that_started_by_itself_has_a_captcha(solving: Solving) -> None:
+    """Its card has Solve only then. With the sheet open for another, it's the next there."""
+    comes, hands = threading.Event(), []
+
+    def script(visit: Visit) -> None:
+        name = visit.order["link"].split("/")[-1]
+        if name == "c.rar":
+            visit.say("wait", seconds=3000)
+            assert comes.wait(20)
+        visit.captcha("white")
+        hands.append((name, visit.tapped()))
+        visit.captcha(None)
+        visit.leads_to(solving.files.url(f"/files/{name}?size=1000"))
+
+    solving.script = script
+    page = solving.page(DESKTOP)
+    [own] = solving.add(page, "/three/c/c.rar")
+    card = f'.job[data-id="{own}"]'
+    page.locator(f"{card} .stats", has_text="countdown").wait_for()
+    assert page.locator(f"{card} .solve").count() == 0
+    [first] = solving.add(page, "/one/a/a.rar")
+    page.click(f'.job[data-id="{first}"] .solve')
+    until(page, ASKS)
+    assert page.inner_text("#solve-more") == ""
+    comes.set()
+    until(page, "() => document.querySelector('#solve-more').textContent === '1 more after this'")
+    page.wait_for_selector(f"{card} .solve")
+    page.mouse.click(*at(page, 40, 30))
+    until(page, "() => document.querySelector('#solve-title').textContent === 'c.rar'")
+    until(page, ASKS)
+    page.mouse.click(*at(page, 60, 50))
+    until(page, f"() => !({OPEN})()", timeout=15_000)
+    assert [name for name, _ in hands] == ["a.rar", "c.rar"]
 
 
 def test_a_page_that_isnt_known_and_a_hosts_wait(solving: Solving) -> None:

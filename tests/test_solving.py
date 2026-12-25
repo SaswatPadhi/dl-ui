@@ -330,6 +330,120 @@ def test_a_hosts_wait(client, settings, file_server, add):
         assert (waits["status"], waits["attempts"], waits["error"]) == ("queued", 0, None)
 
 
+# --- a host that mostly asks for nothing ----------------------------------------------------------
+
+
+@pytest.fixture
+def alone(settings) -> None:
+    """The stand-in host is one."""
+    recipe(settings, alone=True)
+    KNOWN.look(settings.config_dir)
+
+
+def test_with_nothing_to_solve_they_start_by_themselves(client, settings, file_server, add, alone):
+    """One after another, each once its host's wait is over; and in the queue's turn."""
+    client.put("/api/settings", json={"max_active": 1})
+    waits = [1.0]  # (the host's, before the second)
+
+    def script(visit: Visit) -> None:
+        if visit.order["link"].endswith("b.rar.html") and waits:
+            return visit.ends("limit", text="Wait a second", seconds=waits.pop())
+        visit.say("wait", seconds=1, alone=True)
+        return visit.leads_to(file_server.url(f"/files/{visit.order['link'][-10:-5]}?size=5000"))
+
+    slow = file_server.url("/files/slow.bin?size=900000&rate=600000")
+    other = client.post("/api/jobs", json={"url": slow, "tool": "curl"}).json()[0]
+    with StandIn(settings.browser_dir, script) as browser:
+        first, second = add("a"), add("b")
+        now = client.get(f"/api/jobs/{first['id']}").json()
+        assert (now["status"], now["solve"], browser.seen) == ("queued", None, [])  # (as any other)
+        assert state(client, second, "line")["solve"]["place"] == 2
+        assert wait_job(client, other["id"])["status"] == "completed"
+        for job in (first, second):
+            done = wait_job(client, job["id"])
+            assert (done["status"], done["attempts"]) == ("completed", 1), log(client, job)
+        assert [visit.order["link"][-10:-9] for visit in browser.seen] == ["a", "b", "b"]
+    assert "its host's pages, by itself" in log(client, first)
+
+
+def test_a_captcha_that_comes_all_the_same(client, settings, file_server, add, alone, monkeypatch):
+    """It waits for the user for a while; unanswered, no more of them are asked for, till one's
+    solved. Then they start by themselves again."""
+    monkeypatch.setattr("dlui.queue.solving.ALONE", 0.5)
+    asks = [True, True, False]
+
+    def script(visit: Visit) -> None:
+        if asks.pop(0):
+            visit.captcha()
+            visit.tapped()
+            visit.captcha(None)
+        visit.leads_to(file_server.url(f"/files/{visit.order['link'][-10:-5]}?size=5000"))
+
+    with StandIn(settings.browser_dir, script) as browser:
+        first, second = add("a"), add("b")
+        seen = until(client, first, lambda now: (now["solve"] or {}).get("picture"))["solve"]
+        assert (seen["alone"], seen["solved"]) == (True, False)
+        left = state(client, first, "ready")  # (nobody came)
+        assert (left["status"], left["attempts"]) == ("queued", 0)
+        assert "nobody was there" in log(client, first)
+        time.sleep(1)
+        assert len(browser.seen) == 1 and state(client, second, "line")
+        solve(client, first)
+        until(client, first, lambda now: (now["solve"] or {}).get("picture"))
+        time.sleep(1)  # (longer than nobody's waited for: the user's there)
+        tap(client, first)
+        for job in (first, second):
+            assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
+        assert len(browser.seen) == 3
+
+
+def test_the_user_comes_to_a_captcha_thats_there(
+    client, settings, file_server, add, alone, monkeypatch
+):
+    monkeypatch.setattr("dlui.queue.solving.ALONE", 1.0)
+    to = file_server.url("/files/a.rar")
+    with StandIn(settings.browser_dir, solved(lambda visit: to)) as browser:
+        job = add("a")
+        until(client, job, lambda now: (now["solve"] or {}).get("picture"))
+        res = client.post("/api/jobs/solve", json={"ids": [job["id"]]})
+        assert res.json() == {"solving": [job["id"]]}
+        assert until(client, job, lambda now: not now["solve"]["alone"])["solve"]["picture"]
+        time.sleep(1.5)
+        tap(client, job)
+        assert wait_job(client, job["id"])["status"] == "completed"
+        assert len(browser.seen) == 1
+
+
+def test_at_another_address_they_start_by_themselves_again(
+    client, settings, add, alone, monkeypatch
+):
+    """That host's captcha went unanswered at the one its profile led to before."""
+    monkeypatch.setattr("dlui.queue.solving.ALONE", 0.3)
+    with (
+        Socks5Proxy() as first,
+        Socks5Proxy() as second,
+        StandIn(settings.browser_dir, lambda visit: visit.captcha() or visit.tapped()) as browser,
+    ):
+        given = {"name": "Away", "url": first.url()}
+        away = client.post("/api/proxies", json=given).json()["id"]
+        state(client, job := add("a", proxy=away), "ready")
+        assert len(browser.seen) == 1
+        res = client.put(f"/api/proxies/{away}", json={**given, "url": second.url()})
+        assert res.status_code == 200, res.text
+        until(client, job, lambda now: len(browser.seen) == 2)
+        state(client, job, "ready")
+
+
+def test_a_browser_that_goes_as_nobodys_there_is_a_failed_try(client, settings, add, alone):
+    """Tried again as any other download is: not at once, over and over."""
+    with StandIn(settings.browser_dir, lambda visit: visit.told.get(timeout=20)) as browser:
+        job = add("a")
+        until(client, job, lambda now: (now["solve"] or {}).get("state") == "going")
+        until(client, job, lambda now: browser.seen)
+    again = until(client, job, lambda now: now["retry_at"])
+    assert (again["status"], again["error"]) == ("queued", "dl-ui's browser went away")
+
+
 # --- how else it ends -----------------------------------------------------------------------------
 
 

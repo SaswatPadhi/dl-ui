@@ -90,11 +90,15 @@ def test_plugins_are_taken_as_they_are_now(tmp_path):
     recipe says why."""
     given = {
         "first": FIRST,
-        "sister": {"like": "first", "name": "Sister", "links": "^https?://sister\\.test/"},
+        "sister": {
+            **{"like": "first", "name": "Sister", "links": "^https?://sister\\.test/"},
+            "alone": True,
+        },
         "nameless": {"links": "x"},
         "wrong": {"name": "Wrong", "links": "("},
         "orphan": {"like": "nobody", "name": "Orphan"},
         "never": {"name": "Never", "links": "x", "between": "an hour"},
+        "maybe": {"name": "Maybe", "links": "x", "alone": "mostly"},
         "broken": "{",
         "list": "[]",
         "huge": json.dumps({**FIRST, "notes": "x" * (1 << 20)}),
@@ -103,6 +107,7 @@ def test_plugins_are_taken_as_they_are_now(tmp_path):
     (tmp_path / PLUGINS / "notes.txt").write_text("not one")
     assert hosts.of("https://sister.test/a").recipe == {k: FIRST[k] for k in ("pages", "steps")}
     assert hosts.of("https://sister.test/a").between == 3600
+    assert [host.alone for host in hosts] == [False, True]
     assert hosts.plugins == sorted(given)
     assert set(hosts.wrong) == set(given) - {"first", "sister"}
     assert "nobody" in hosts.wrong["orphan"] and "pattern" in hosts.wrong["wrong"]

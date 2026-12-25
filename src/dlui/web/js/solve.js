@@ -27,18 +27,22 @@ export async function openSolve(id) {
   ids = [id, ...sortedJobs().filter((job) => job.id !== id && needsYou(job)).map((job) => job.id)];
   begun = new Set(ids.filter((i) => state.jobs.get(i)?.solve?.state !== "ready"));
   now = id;
-  const ready = ids.filter((i) => !begun.has(i));
+  const ready = ids.filter((i) => !begun.has(i) || state.jobs.get(i)?.solve?.alone);
   draw();
   sheet.showModal();
   opened(sheet);
   if (!ready.length) return;
   try {
-    await api("/jobs/solve", { method: "POST", body: { ids: ready } });
+    await come(ready);
   } catch (e) {
     toast(e.message);
     if (sheet.open) sheet.close();
   }
 }
+
+/** The user's here for these: those that are ready are begun; those that started by themselves, and have a
+ * captcha all the same, stay open for them. */
+const come = (those) => api("/jobs/solve", { method: "POST", body: { ids: those } });
 
 const VERDICT = 8000; // ms that a captcha that's answered is waited for, to be back (a wrong answer's)
 
@@ -54,8 +58,10 @@ function done(id) {
  * answer is, once its host goes on by it (to a countdown, say), or in a while. */
 function follow(id, job) {
   if (!ids.includes(id)) {
-    if (!sheet.open || !begun.has(id) || !asks(id)) return;
-    ids.push(id); // (it's back)
+    const alone = job?.solve?.alone; // (one that started by itself has a captcha, and the user's here)
+    if (!sheet.open || !asks(id) || !(begun.has(id) || alone)) return;
+    ids.push(id); // (or it's back)
+    if (alone) come([id]).catch(() => {}); // (gone meanwhile: it says so itself)
   }
   const at = job?.solve?.state;
   if (at === "line" && job.solve.place == null) return; // (just back in line: what for, in a moment)
