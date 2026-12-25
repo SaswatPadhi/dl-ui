@@ -359,6 +359,10 @@ def test_what_isnt_a_host_gets_nowhere(way, kind, host):
         ("../../etc/passwd", "passwd"),
         ("C:\\films\\a.mkv", "a.mkv"),
         ("..hidden", "hidden"),
+        (". .bashrc", "bashrc"),
+        (" . . a.rar ", "a.rar"),
+        (". ..", None),
+        (". .", None),
         ("a\0b\n.zip", "ab.zip"),
         (" / ", None),
         ("", None),
@@ -637,6 +641,14 @@ def test_what_a_request_was_stays_so():
     assert sent_on("https://a.test/a", typed, "https://b.test/b")[1] == typed
     elsewhere = [["Sec-Fetch-Site", "cross-site"], ["Referer", "https://a.test/"]]
     assert sent_on("https://b.test/b", elsewhere, "https://a.test/c")[1] == elsewhere
+
+
+@pytest.mark.parametrize("page", ["", "http://[a.test/b", "about:blank"])
+def test_the_page_its_from_if_that_is_one(page):
+    """Else there's none, for another host."""
+    given = [["Host", "a.test"], ["Referer", page], ["Accept", "*/*"]]
+    _, sent = sent_on("https://a.test/a", given, "https://b.test/b")
+    assert sent == [["Host", "b.test"], ["Accept", "*/*"]]
 
 
 @pytest.mark.parametrize("onward", ["ftp://a.test/b", "file:///b", "http://[a.test/b"])

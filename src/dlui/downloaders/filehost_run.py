@@ -138,7 +138,7 @@ def safe_name(text: str | None) -> str | None:
     """A file's name out of what a host, or a link, calls it: never a path, nor hidden, and short
     enough for a disk; None if there's nothing of it."""
     name = re.split(r"[/\\]", text or "")[-1]
-    name = re.sub(r"[\x00-\x1f\x7f]", "", name).strip().lstrip(".").strip()
+    name = re.sub(r"^[\s.]+|\s+$", "", re.sub(r"[\x00-\x1f\x7f]", "", name))
     if len(name.encode()) <= 200:
         return name or None
     stem, dot, ext = name.rpartition(".")
@@ -454,9 +454,12 @@ def sent_on(url: str, headers: list[list[str]], onward: str) -> tuple[str, list[
     if (here.scheme, named(here)) == (there.scheme, named(there)):
         return to, headers
     said = {name.lower(): value for name, value in headers}
-    page = urlsplit(said.get("referer", ""))
+    try:
+        page = urlsplit(said.get("referer", ""))
+    except ValueError:  # (not one: said no further)
+        page = urlsplit("")
     changed = {"host": named(there), "referer": f"{page.scheme}://{page.netloc}/"}
-    left = {"authorization"}
+    left = {"authorization"} | ({"referer"} if page.scheme not in _PORTS else set())
     if here.hostname != there.hostname or (here.scheme, there.scheme) == ("https", "http"):
         left.add("cookie")
     if there.scheme == "http":
