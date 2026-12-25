@@ -2210,7 +2210,7 @@ def test_files_with_no_picture_or_clips_are_listed_without(client, file_server, 
     assert client.get(f"/api/jobs/{pic['id']}/items").json()[0]["pictured"]
 
 
-def test_video_frame_thumbnail_fallback(client, file_server, settings, monkeypatch):
+def test_video_frame_thumbnail_fallback(client, file_server, settings, monkeypatch, caplog):
     """Videos without thumbnails (e.g. open directories) or whose remote thumbnail fails
     permanently (404) fall back to grabbing a single frame via the relay at clip_places[0] *
     duration (reusing clip 0 locally if already cut). Transient 503 thumbnail errors stay
@@ -2218,6 +2218,7 @@ def test_video_frame_thumbnail_fallback(client, file_server, settings, monkeypat
     skip video-frame prefetch unless prefetch_quota is enabled."""
     from dlui.media.previews import preview_id
 
+    caplog.set_level(logging.INFO, logger="dlui")  # (that says when pictures ahead of time are in)
     frames: list[tuple[str, float]] = []
     sources: list[str] = []
 
@@ -2327,10 +2328,9 @@ def test_video_frame_thumbnail_fallback(client, file_server, settings, monkeypat
     )
     client.post(f"/api/jobs/{quota_job['id']}/pause")
     wait_listed(client, quota_job["id"])
-    # Wait briefly for _ahead prefetch to complete its picture stage
-    wait_until(
-        lambda: quota_job["id"] not in client.app.state.services.manager.pictures.prefetching
-    )
+    # Its pictures fetched ahead of time, done: not just not begun yet (an ask while that one's
+    # fetch is under way is answered by it, which grabs no frame over the quota)
+    wait_until(lambda: f"job {quota_job['id']}: pictures and previews" in caplog.text)
     assert "mega.mp4" not in sources  # prefetch did NOT pull video frame over quota
     assert client.get(f"/api/jobs/{quota_job['id']}/items").json()[0]["thumb"] is not None
     # On-demand request DOES grab the frame
