@@ -307,6 +307,7 @@ def test_a_host_out_there_is_the_proxys_to_reach(way, kind, host, as_):
         *("::1", "[::1]", "::ffff:127.0.0.1", "[::ffff:127.0.0.1]", "::7f00:1", "64:ff9b::7f00:1"),
         *("fe80::1", "fe80::1%eth0", "fd00::1", "localhost", "LOCALHOST.", "nas", "nas.home.arpa"),
         *("metadata.google.internal", "dl-ui.lan", "a.localhost."),
+        *("224.0.0.1", "ff02::1", "fec0::1"),
     ],
 )
 def test_nothing_local_is_asked_of_the_proxy(way, host):

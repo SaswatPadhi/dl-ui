@@ -87,7 +87,7 @@ def local(host: str) -> bool:
     except ValueError:
         name = host.lower().rstrip(".")
         return "." not in name or name.endswith(LOCAL)
-    return not ip.is_global or (ip.version == 6 and ip not in INTERNET)
+    return not ip.is_global or ip.is_multicast or (ip.version == 6 and ip not in INTERNET)
 
 
 def own(host: str) -> bool:
