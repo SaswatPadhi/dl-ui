@@ -3,7 +3,9 @@
 Runs dl-ui against the local test servers (no network access needed): a few
 finished downloads are seeded into the history, and two live downloads (a
 video and an open directory) run through a local SOCKS5 proxy. The UI is then
-captured in headless Chrome.
+captured in headless Chrome. The running tasks window shows the live downloads
+as they are, and the other kinds of work staged beside them (each as dl-ui
+words it): they'd need the sites themselves.
 
     uv run --with playwright python scripts/screenshots.py
 
@@ -39,23 +41,36 @@ from dlui.downloaders import Item  # noqa: E402
 from dlui.media.previews import preview_id  # noqa: E402
 from dlui.media.thumbs import thumb_id  # noqa: E402
 from dlui.proxies import ProxyProfile  # noqa: E402
+from dlui.queue import copies  # noqa: E402
+from dlui.queue.tasks import CLIPS, FILES, FOLDER, HASHING, PICTURES, SIZES, TITLE, Task  # noqa: E402
 from dlui.store import Job, Store  # noqa: E402
 from tests.support import listings  # noqa: E402
 from tests.support.servers import PROXY_ENV, FileServer, Socks5Proxy, serve_app  # noqa: E402
 
 OUT = ROOT / "docs" / "screenshots"
-SHOTS = ("overview", "settings", "files", "files-grid", "mobile", "explorer", "viewer")
+SHOTS = (
+    "overview",
+    "settings",
+    "files",
+    "files-grid",
+    "mobile",
+    "explorer",
+    "viewer",
+    "dupes",
+    "tasks",
+)
 WEB = ROOT / "src" / "dlui" / "web"
 PASSWORD = "demo-password"
 HOSTS = ("media.example.net", "archive.example.org", "ip.example.org")
 
 # An open directory of the Apollo 11 mission's photos, downloading live: the file server's tree
-# for this run, listed as nginx lists a folder, its files sent at 9 MB/s (illustrative sizes).
+# for this run, listed as nginx lists a folder, its files sent at 9 MB/s (illustrative sizes: each
+# takes a couple of seconds, so that how far into its file a download is shows).
 APOLLO = "/od/nginx+rate9000000/nasa/apollo-11/"
 APOLLO_TREE = {
     "nasa/": {
         "apollo-11/": {
-            f"AS11-40-{5850 + n}.jpg": 6_100_000 + (n * 1_337_000) % 5_000_000 for n in range(40)
+            f"AS11-40-{5850 + n}.jpg": 14_100_000 + (n * 1_337_000) % 10_000_000 for n in range(36)
         }
     }
 }
@@ -146,6 +161,21 @@ ON_DISK = 9  # the first ones, in the downloads folder
 CLIPS_OF = {5: (24, 5), 10: (72, 3), 14: (48, 1)}  # timelapse videos: seconds, clips cut so far
 # The failed profile's posts: listed, the first downloaded before its site said no more (its bar)
 POSTS, POSTS_DONE = 60, 23
+# One of the album's pictures, kept elsewhere too, bigger and named otherwise (its copies window)
+COPIED = 7
+COPIES = {  # where, how big (pixels, bytes), and when
+    "deviantart/skyline-nights/aurora-over-the-ridge.jpg": ((1920, 1280), 2_870_000, "2026-11-14"),
+    "Wallpapers/northern lights 4k.jpg": ((3840, 2560), 7_940_000, "2026-12-02"),
+}
+# A link just added, its title being found (the running tasks: removed before the queue's shots)
+VIMEO = finished(
+    0,
+    "https://vimeo.com/channels/staffpicks/1084537",
+    "ytdlp",
+    status="paused",
+    finished_at=None,
+    proxy_id="vps-fra",
+)
 
 
 def night_sky(n: int) -> Image.Image:
@@ -271,6 +301,13 @@ async def seed(settings: Settings, proxy_port: int) -> None:
         clips.mkdir(exist_ok=True)
         for clip in range(cut):
             (clips / f"{preview_id(item)}-{clip}.mp4").touch()
+    for path, (pixels, size, date) in COPIES.items():  # (as other sites, or a hand, saved it)
+        (copy := settings.download_dir / path).parent.mkdir(parents=True, exist_ok=True)
+        night_sky(COPIED).resize(pixels, Image.Resampling.LANCZOS).save(copy, quality=90)
+        os.truncate(copy, size)  # (as big as such a photo is: zeros past its end)
+        stamp = datetime.fromisoformat(f"{date}T21:30:00+00:00").timestamp()
+        os.utime(copy, (stamp, stamp))
+    await store.add_job(VIMEO)
     listed = (datetime.now(UTC) - timedelta(hours=2)).isoformat(timespec="seconds")
     for job, items in ((CHANNEL, videos), (ALBUM, photos)):
         await store.add_job(job)
@@ -341,6 +378,39 @@ def downloading(page: Page, job_id: str, key: str, done: int, size: int) -> None
     )
 
 
+def staged(manager) -> list[str]:
+    """Work of every kind but downloads among the running tasks, as dl-ui words it, beside the
+    live downloads (in the server alone: its jobs', and the download folder's), begun a moment
+    ago (again, as it's staged again): each one's id, to take it away again."""
+    now, ids = time.time(), []
+
+    def task(job_id: str, kind: str, what: str, ago: float | None) -> None:
+        shown = Task(f"staged-{len(ids)}", job_id, kind, what, lambda: None)
+        shown.began = None if ago is None else now - ago
+        manager.tasks.under_way[shown.id] = shown
+        ids.append(shown.id)
+
+    task(VIMEO.id, TITLE, "Finding its title", 3)
+    task(CHANNEL.id, FILES, "Listing again with yt-dlp · 38 found", 12)
+    task(CHANNEL.id, SIZES, "Files 11–20 of 40", 2)
+    manager.tasks.waiting[CHANNEL.id, SIZES] = lambda: 2
+    for name, ago in (("IMG_4045.jpg", 1), ("IMG_4048.jpg", 0.5), ("IMG_4054.jpg", None)):
+        task(ALBUM.id, PICTURES, name, ago)
+    task(ALBUM.id, CLIPS, "VID_4051.mp4 · clip 2", 4)
+    task(ALBUM.id, HASHING, "VID_4036.mp4 · clip 4", 0.2)
+    manager.tasks.waiting[ALBUM.id, HASHING] = lambda: 6
+    task(FOLDER, HASHING, "aurora-over-the-ridge.jpg", 1)
+    manager.tasks.waiting[FOLDER, HASHING] = lambda: 3
+    return ids
+
+
+def unstaged(manager, ids: list[str]) -> None:
+    for task_id in ids:
+        manager.tasks.under_way.pop(task_id, None)
+    for key in ((CHANNEL.id, SIZES), (ALBUM.id, HASHING), (FOLDER, HASHING)):
+        manager.tasks.waiting.pop(key, None)
+
+
 def touch_icon(browser: Browser) -> None:
     """A 180 px PNG of the icon, full-bleed (iOS rounds the corners itself)."""
     svg = (WEB / "icon.svg").read_text().replace('rx="16"', 'rx="0"')
@@ -377,6 +447,7 @@ def main() -> None:
     tmp = Path(tempfile.mkdtemp(prefix="dlui-screenshots-"))
     listings.TREE = APOLLO_TREE  # (in this run alone: the tests keep theirs)
 
+    copies.FIRST_WALK = 0  # (the download folder's pictures compared at once: their copies window)
     with FileServer() as files, local_proxy() as proxy:
         settings = Settings(
             config_dir=tmp / "config",
@@ -388,7 +459,8 @@ def main() -> None:
         settings.ensure_dirs()
         asyncio.run(seed(settings, proxy.port))
 
-        with serve_app(create_app(settings)) as port, sync_playwright() as pw:
+        app = create_app(settings)
+        with serve_app(app) as port, sync_playwright() as pw:
             base = f"http://127.0.0.1:{port}/"
             channel = os.environ.get("DLUI_SCREENSHOT_CHANNEL", "chrome")
             browser = pw.chromium.launch(channel=channel)
@@ -405,7 +477,7 @@ def main() -> None:
             def queue(body: dict) -> None:
                 page.request.post(f"{base}api/jobs", data=body)
 
-            video = "/files/Big%20Buck%20Bunny.mp4?size=276000000&rate=9500000"
+            video = "/files/Big%20Buck%20Bunny.mp4?size=691000000&rate=9500000"  # (its 4K)
             queue(
                 {
                     "url": files.url(video, host=HOSTS[0]),
@@ -438,6 +510,49 @@ def main() -> None:
 
             wait_for(lambda: len(progress()) == 2 and min(progress()) > 30)
             moving(page)
+            # The running tasks: the live downloads, and every other kind of work beside them,
+            # staged as each download is far enough into its file to say so
+            manager = app.state.services.manager
+            page.set_viewport_size({"width": 1280, "height": 2400})  # (all of it)
+            page.click("[data-bs-target='#tasks-modal']")
+            texts = "#tasks-tree .task-group[data-kind=download] .task-item .task-name"
+            title = "#tasks-tree .task-group[data-kind='title']"
+            for _ in range(8):  # (else as it is: they're live)
+                ids = staged(manager)
+                page.wait_for_selector(title)
+                page.wait_for_timeout(1100)  # (shown as the next look has it, every second)
+                said = page.locator(texts).all_inner_texts()
+                if len(said) == 2 and all(re.search(r" [1-9]\d*%$", each) for each in said):
+                    break
+                unstaged(manager, ids)
+                page.wait_for_selector(title, state="detached")
+            else:
+                ids = staged(manager)
+                page.wait_for_selector(title)
+            spare = page.evaluate(  # (the window as tall as what's in it)
+                """() => {
+                  const body = document.querySelector('#tasks-modal .modal-body');
+                  const tree = document.querySelector('#tasks-tree');
+                  const pad = parseFloat(getComputedStyle(body).paddingBottom);
+                  const end = (el) => el.getBoundingClientRect().bottom;
+                  return end(body) - pad - end(tree);
+                }"""
+            )
+            page.set_viewport_size({"width": 1280, "height": 2400 - math.floor(spare)})
+            page.mouse.move(1, 1)
+            page.wait_for_timeout(400)
+            page.locator("#tasks-modal .modal-content").screenshot(path=OUT / "tasks.png")
+            page.click("#tasks-modal .btn-close")
+            page.wait_for_selector("#tasks-modal", state="hidden")
+            unstaged(manager, ids)
+            page.set_viewport_size({"width": 1280, "height": 800})
+            page.request.delete(f"{base}api/jobs/{VIMEO.id}")  # (the running tasks' alone)
+            page.wait_for_selector(f".job[data-id='{VIMEO.id}']", state="detached")
+            page.wait_for_function(  # (the navbar's count: the downloads' alone again)
+                "document.querySelector('#tasks-count').textContent === '2'"
+            )
+            moving(page)
+
             # By status: running ones first, then paused, failed, completed
             page.click("#sort-btn")
             page.click("#sort-menu [data-sort='status']")  # (first: downloading first)
@@ -454,6 +569,17 @@ def main() -> None:
             print(f"overview: the form ends at {panes[0]:.0f} px, the queue at {panes[1]:.0f} px")
             clip = {"x": 0, "y": 0, "width": 1280, "height": height}
             page.screenshot(path=OUT / "overview.png", clip=clip, full_page=True)
+
+            # The queue on a phone, dark, while the downloads are still live
+            phone = browser.new_context(
+                viewport={"width": 390, "height": 844}, device_scale_factor=3, is_mobile=True
+            )
+            phone.add_init_script("localStorage.setItem('dlui.theme', JSON.stringify('dark'))")
+            mobile = phone.new_page()
+            sign_in(mobile, base)
+            mobile.wait_for_timeout(1500)
+            moving(mobile)
+            mobile.screenshot(path=OUT / "mobile.png")
 
             page.set_viewport_size({"width": 1280, "height": 1600})  # (all of Settings)
             page.click("[data-bs-target='#settings-modal']")
@@ -481,6 +607,33 @@ def main() -> None:
             page.wait_for_timeout(400)
             page.locator("#files-modal .modal-content").screenshot(path=OUT / "files-grid.png")
 
+            # A picture's copies: in Flickr's album (not downloaded yet), and elsewhere in the
+            # downloads, bigger, named otherwise; how alike each is
+            page.click("#files-modal .btn-close")
+            page.wait_for_selector("#files-modal", state="hidden")
+            page.click("#open-downloads")
+            copied = f"IMG_{4021 + COPIED * 3}.jpg"
+            page.wait_for_selector("#files-path")
+            for folder in ALBUM_DIR.split("/"):
+                page.click(f"#files-list :is(.file-row, .file-tile):has-text('{folder}')")
+            tile = f"#files-list :is(.file-row, .file-tile):has-text('{copied}')"
+            page.wait_for_selector(f"{tile} [data-dupes]", timeout=60000)
+            page.click(f"{tile} [data-dupes]")
+            page.set_viewport_size({"width": 1280, "height": 1400})  # (all of them)
+            page.click("#files-modal [data-view='grid']")  # (their pictures, two to a row)
+            page.click("#files-cols-menu")
+            page.click("#files-modal .files-cols [data-cols='2']")
+            page.wait_for_function(
+                "document.querySelectorAll('#files-list .file-tile, #files-list .file-row')"
+                f".length === {1 + len(COPIES) + 1}"
+            )
+            page.wait_for_function(
+                "[...document.querySelectorAll('#files-list img')].every((i) => i.complete)"
+            )
+            page.mouse.move(1, 1)
+            page.wait_for_timeout(1500)  # (its rings, as they're drawn)
+            page.locator("#files-modal .modal-content").screenshot(path=OUT / "dupes.png")
+
             # The channel's videos on a phone, beside the gallery's pictures in the README
             small = browser.new_context(
                 viewport={"width": 390, "height": 780}, device_scale_factor=3, is_mobile=True
@@ -494,16 +647,6 @@ def main() -> None:
             page.wait_for_selector("#files-list .ring")
             page.wait_for_timeout(400)
             page.screenshot(path=OUT / "files.png")
-
-            phone = browser.new_context(
-                viewport={"width": 390, "height": 844}, device_scale_factor=3, is_mobile=True
-            )
-            phone.add_init_script("localStorage.setItem('dlui.theme', JSON.stringify('dark'))")
-            mobile = phone.new_page()
-            sign_in(mobile, base)
-            mobile.wait_for_timeout(1500)
-            moving(mobile)
-            mobile.screenshot(path=OUT / "mobile.png")
 
             # The downloads folder on a phone, at the album's (its pictures, two to a row, made
             # as they come into view), and one of its pictures shown

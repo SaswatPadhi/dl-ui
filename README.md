@@ -48,6 +48,15 @@ A self-hosted web app that queues links for [yt-dlp], [gallery-dl], [megatools] 
     <img src="docs/screenshots/settings.png" alt="Settings: the speed limit and downloads at once, how previews are fetched, the tools with their versions and default options, proxy profiles with a successful test, this device's sign-in, and API tokens" width="34.53%" hspace="0.75%"></picture></a>
 </p>
 
+<p align="center">
+  <a href="docs/screenshots/dupes.png"><picture>
+    <source media="(max-width: 767px)" srcset="docs/screenshots/dupes.png" width="51.53%">
+    <img src="docs/screenshots/dupes.png" alt="A picture's copies: in an album not downloaded yet, and elsewhere in the downloads, bigger and named otherwise, each with how alike it looks and is named" width="50.18%" hspace="0.75%"></picture></a>
+  <a href="docs/screenshots/tasks.png"><picture>
+    <source media="(max-width: 767px)" srcset="docs/screenshots/tasks.png" width="43.47%">
+    <img src="docs/screenshots/tasks.png" alt="The running tasks, by proxy profile and download: downloads, a file list, file sizes, thumbnails, previews, hashing and a title being found" width="42.32%" hspace="0.75%"></picture></a>
+</p>
+
 </details>
 
 ## Quick start
