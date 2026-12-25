@@ -1,0 +1,155 @@
+name: Browser
+
+# The browser's image (browser/) on GHCR, tagged as dl-ui's is (docker.yml), but at a pace of its own:
+#   main    -> testing
+#   feat/X  -> testing-feat-X
+#   vX.Y    -> X.Y (and latest, if it's the newest release)
+# as something in it changes; and daily, the latest release again, if Mozilla has a new Firefox. For
+# Intel and AMD alone (browser/README.md).
+on:
+  push:
+    branches: [main, "feat/**"]
+    tags: ["v*"]
+    paths: &paths
+      - "browser/**"
+      - "tests/browser/**"
+      - "src/dlui/jail/**"
+      - "src/dlui/safefs.py"
+      - ".github/workflows/browser.yml"
+  pull_request:
+    paths: *paths
+  schedule:
+    - cron: "23 11 * * *"
+  workflow_dispatch: # builds the latest release now
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-${{ github.ref }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/feat/') }}
+
+env:
+  IMAGE: ghcr.io/saswatpadhi/dl-ui-browser
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # with the tags, to find the latest release
+
+      - name: Version and tags
+        id: release
+        run: |
+          set -euo pipefail
+          newest=$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+(\.[0-9]+)*$' | head -1 || true)
+          tag=""
+          if [[ $GITHUB_REF == refs/tags/v* ]]; then
+            tag=${GITHUB_REF#refs/tags/}
+          elif [[ $GITHUB_EVENT_NAME == schedule || $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
+            tag=$newest
+          fi
+          version=testing
+          if [[ -n $tag ]]; then
+            git checkout -q "$tag"
+            version=${tag#v}
+          elif [[ $GITHUB_REF == refs/heads/feat/* ]]; then
+            suffix=$(printf '%s' "${GITHUB_REF#refs/heads/feat/}" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9._-]+/-/g; s/^-+|-+$//g')
+            version="testing-feat-${suffix}"
+          fi
+          tags=("$IMAGE:$version")
+          if [[ -n $tag && $tag == "$newest" ]]; then
+            tags+=("$IMAGE:latest")
+          fi
+          # (a release from before there was a browser has none)
+          there=true
+          [[ -f browser/Dockerfile ]] || there=false
+          {
+            echo "version=$version"
+            echo "revision=$(git rev-parse HEAD)"
+            echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "tags=${tags[*]}"
+            echo "there=$there"
+          } >> "$GITHUB_OUTPUT"
+          echo "dl-ui's browser $version: ${tags[*]}"
+
+      - name: Mozilla's newest Firefox, and whether the latest image has it
+        id: firefox
+        if: steps.release.outputs.there == 'true'
+        env:
+          CREDS: ${{ github.actor }}:${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          newest=$(curl -fsS https://product-details.mozilla.org/1.0/firefox_versions.json | jq -r .LATEST_FIREFOX_VERSION)
+          [[ $newest =~ ^[0-9]+(\.[0-9]+)+$ ]]
+          build=true
+          if [[ $GITHUB_EVENT_NAME == schedule ]]; then
+            has=$(skopeo inspect --no-tags --creds "$CREDS" "docker://$IMAGE:latest" 2>/dev/null | jq -r '.Labels["io.github.dl-ui.firefox"] // ""' || true)
+            [[ $has != "$newest" ]] || build=false
+          fi
+          {
+            echo "version=$newest"
+            echo "build=$build"
+          } >> "$GITHUB_OUTPUT"
+          echo "Firefox $newest (build: $build)"
+
+      - uses: docker/setup-buildx-action@v4
+        if: steps.firefox.outputs.build == 'true'
+
+      - name: Build
+        if: steps.firefox.outputs.build == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: browser/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: dl-ui-browser:test
+          build-args: FIREFOX_VERSION=${{ steps.firefox.outputs.version }}
+          labels: |
+            org.opencontainers.image.version=${{ steps.release.outputs.version }}
+            org.opencontainers.image.revision=${{ steps.release.outputs.revision }}
+            org.opencontainers.image.created=${{ steps.release.outputs.created }}
+
+      # setup-uv has no floating major tags after v7, so pin the full version.
+      - uses: astral-sh/setup-uv@v10.4.2
+        if: steps.firefox.outputs.build == 'true'
+        with:
+          python-version: "3.14"
+          enable-cache: true
+
+      # Whole runs on stand-in hosts, and what a page and a host can tell of them: a new Firefox
+      # that shows something new, or says hello otherwise than dl-ui's curl, isn't published.
+      - name: Test
+        if: steps.firefox.outputs.build == 'true'
+        timeout-minutes: 20
+        env:
+          DLUI_BROWSER_IMAGE: dl-ui-browser:test
+        run: |
+          uv sync --locked
+          uv run pytest -q -rs tests/browser
+
+      - name: Log in to GHCR
+        if: steps.firefox.outputs.build == 'true' && github.event_name != 'pull_request'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The very image that was tested
+      - name: Publish
+        if: steps.firefox.outputs.build == 'true' && github.event_name != 'pull_request'
+        env:
+          TAGS: ${{ steps.release.outputs.tags }}
+        run: |
+          set -euo pipefail
+          for tag in $TAGS; do
+            docker tag dl-ui-browser:test "$tag"
+            docker push "$tag"
+          done
