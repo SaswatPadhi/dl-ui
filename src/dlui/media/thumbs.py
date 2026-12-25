@@ -394,7 +394,12 @@ def frames_later(clip: Path, root: Path, start: float, what: str) -> None:
     among the running tasks as ``what`` (``framing``)."""
     task = asyncio.create_task(_frames(clip, root, start))
     _framing[clip] = Framing(task, what, time.time())
-    task.add_done_callback(lambda done: _framing.pop(clip) if _framing[clip].task is done else None)
+
+    def done(_: asyncio.Task[None]) -> None:  # (its own run alone: the clip may be cut again)
+        if (under_way := _framing.get(clip)) is not None and under_way.task is task:
+            del _framing[clip]
+
+    task.add_done_callback(done)
 
 
 def framing() -> dict[Path, Framing]:

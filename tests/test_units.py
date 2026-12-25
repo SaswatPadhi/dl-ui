@@ -2702,6 +2702,39 @@ def test_what_ffmpeg_began_of_a_clip_is_gone_as_its_stopped(tmp_path, monkeypatc
     assert list(kept.iterdir()) == []
 
 
+def test_a_clips_frames_fingerprinted_twice_at_once_end_quietly(tmp_path, monkeypatch):
+    """A clip cut again as its frames are still being fingerprinted: whichever run ends first,
+    the later one is among the running tasks while it's under way, and neither after; nothing
+    fails."""
+    clip, gates = tmp_path / "v.mp4", []
+
+    async def frames(clip: Path, root: Path, start: float) -> None:
+        gates.append(gate := asyncio.Event())
+        await gate.wait()
+
+    monkeypatch.setattr(thumbs, "_frames", frames)
+
+    async def twice(order: list[int]) -> tuple[list[dict], list[int | None]]:
+        failed: list[dict] = []
+        asyncio.get_running_loop().set_exception_handler(lambda _, said: failed.append(said))
+        gates.clear()
+        runs = []
+        for _ in range(2):
+            thumbs.frames_later(clip, tmp_path, 0.0, "v.mp4")
+            runs.append(thumbs.framing()[clip].task)
+        await asyncio.sleep(0)  # (both begun)
+        shown = []
+        for n in order:
+            gates[n].set()
+            await runs[n]
+            under_way = thumbs.framing().get(clip)
+            shown.append(None if under_way is None else runs.index(under_way.task))
+        return failed, shown
+
+    assert asyncio.run(twice([1, 0])) == ([], [None, None])
+    assert asyncio.run(twice([0, 1])) == ([], [1, None])
+
+
 def test_a_clips_frames_are_fingerprinted_once_its_cut(tmp_path):
     """A clip's frames, FRAME_RATE a second, are left beside it as it's cut (FFmpeg's raw gray
     pixels), to be fingerprinted after (``keep_frames``): as from the video itself at those
