@@ -53,6 +53,9 @@ _FAILED_KEY = "[dlui-failed] "  # printed at the error event: the key of the fil
 _GONE = re.compile(r"'((?:404|410) [^']*)' for |(Invalid response)$")
 # The status of a cause that has one: why a file failed, without the link it failed at
 _STATUS = re.compile(r"'(\d{3} [^']*)' for ")
+# Why a file failed whose folder another run of gallery-dl made at the same moment: it gives up on
+# the file then, as the folder's there (its PathFormat.open, as of 1.32)
+_FOLDER_THERE = "FileExistsError: "
 # Where a run that failed stopped, where its site's extractor can go on from there (X/Twitter,
 # Instagram, Pixiv, Patreon, as of 1.32): its next run's start
 _CURSOR = re.compile(r"Use '-o cursor=(.+?)' to continue downloading")
@@ -509,10 +512,14 @@ class GalleryDl(Downloader):
 
     def finish(self, returncode: int, state: JobState, ctx: RunContext) -> Outcome:
         """As every tool's; a run that went through it all (its files that failed aside) has
-        no cursor to go on from: the next starts at the start."""
+        no cursor to go on from: the next starts at the start. A file it gave up on for its
+        folder, just made by another run: once more."""
         outcome = super().finish(returncode, state, ctx)
         if outcome.ok or outcome.permanent:
             state.stats.pop("cursor", None)
+        failed = state.failed_files
+        if state.failed == len(state.gone) + len(failed):  # (through it all)
+            outcome.once_more = frozenset(k for k in failed if failed[k].startswith(_FOLDER_THERE))
         return outcome
 
     def poll(self, state: JobState, ctx: RunContext) -> None:

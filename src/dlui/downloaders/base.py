@@ -211,6 +211,9 @@ class Outcome:
     # It runs again at once, as it is now, and that isn't a try: another tool took its link over
     # (Auto's next pick, its link not its tool's kind after all).
     again: bool = False
+    # Files that failed by something that's over by now, by their keys: its tool runs again for
+    # them at once, once
+    once_more: frozenset[str] = frozenset()
 
 
 class Downloader:

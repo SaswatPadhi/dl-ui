@@ -408,6 +408,7 @@ class Run:
         first, or files chosen while it ran."""
         job, tool, ctx = self.job, self.tool, self.ctx
         tried: set[int] = set()  # files of runs that ended by themselves
+        retried: set[str] = set()  # those tried again at once, by their keys (Outcome.once_more)
         returncode = None
         if self.manager.hunches.probes(job) and (outcome := await self._ask_first()):
             return outcome, returncode
@@ -443,6 +444,11 @@ class Run:
             if self.again and not self.ending:
                 self.again = False
                 self.told_to_stop.clear()
+            elif not stopped and (more := outcome.once_more - retried):
+                retried |= more
+                others = {item.idx for item in ctx.selection or () if item.key not in more}
+                tried |= others
+                self.first -= others
             elif outcome.ok and self.batch is not None and not stopped:
                 tried |= self.batch
                 self.first -= self.batch

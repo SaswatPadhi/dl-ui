@@ -30,6 +30,7 @@ from dlui import previews, proxies, sandbox
 from dlui.agents import user_agent
 from dlui.app import create_app
 from dlui.downloaders import RunContext
+from dlui.downloaders.gallerydl import GalleryDl
 from tests.conftest import refresh_listing, wait_job, wait_listed, wait_tasks
 from tests.support.servers import (
     FAKE_HOST,
@@ -1355,6 +1356,32 @@ def test_gallery_file_gone_fails_for_good(client, file_server):
     assert done["error"].endswith(
         f"'404 Not Found' for '{file_server.url('/files/gone.jpg')}?status=404'"
     )
+
+
+@pytest.mark.parametrize("made", [True, False])
+def test_a_folder_made_by_another_run_at_once(client, settings, file_server, monkeypatch, made):
+    """gallery-dl gives up on a file whose folder another run of it makes as it's about to (here, a
+    link to nowhere has its name: the folder it is by the next run, or never): the file is tried
+    again at once, but once, then in a minute, as any."""
+    folder, finish = settings.download_dir / "directlink", GalleryDl.finish
+
+    def finished(*args):
+        if made and folder.is_symlink():
+            folder.unlink()
+            folder.mkdir()
+        return finish(*args)
+
+    monkeypatch.setattr(GalleryDl, "finish", finished)
+    folder.symlink_to("nowhere")
+    job = queue(client, file_server.url("/files/pic.jpg?size=3000"), "gallerydl")
+    for _ in range(300):
+        done = client.get(f"/api/jobs/{job['id']}").json()
+        if done["status"] == "completed" or done["retry_at"]:
+            break
+        time.sleep(0.1)
+    log = client.get(f"/api/jobs/{job['id']}/log").text
+    assert done["status"] == ("completed" if made else "queued"), log
+    assert done["attempts"] == 1 and log.count("=== attempt 1 ") == 2, log
 
 
 @pytest.mark.parametrize("tool", ["curl", "ytdlp", "gallerydl"])
