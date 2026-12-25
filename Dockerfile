@@ -82,9 +82,9 @@ RUN apk add --no-cache --update \
 
 COPY --from=build /opt/dl-ui /opt/dl-ui
 COPY --from=megatools /out/usr/bin/megatools /usr/local/bin/megatools
-COPY docker/dl-ui.sh \
+COPY docker/dlui/dl-ui.sh \
      /usr/local/bin/dl-ui
-COPY docker/entrypoint-scripts \
+COPY docker/dlui/entrypoint-scripts \
      /etc/docker-entrypoint.d/99-dl-ui
 
 RUN chmod +x /usr/local/bin/dl-ui \
