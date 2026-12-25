@@ -50,8 +50,9 @@ dl-ui listens on `control.sock` in the folder they share, and the browser's cont
 |---|---|
 | `hello` | First of all: `protocol` (1), `firefox` (162.0.2) and the day it was `built`; `curl`, how `curl_cffi` says hello as that Firefox does; `room`, how many browsers at once there's memory for; `problem`, why nothing works here (`null`: it does) |
 | `opened` | The link is being opened, on this `desktop` |
+| `title` | What the page calls the file: `text` |
 | `pressed` | A `step` of the recipe is done: its name |
-| `wait` | The host's countdown began: `seconds` |
+| `wait` | The host's countdown began: `seconds`; `alone`: the user isn't needed after it either |
 | `captcha` | Its `picture` (PNG, base64), each time it changes, `width` by `height`; `typing`: it has a text field; `seconds` left to answer it, if the recipe has a limit. No `picture`: it's answered, or gone |
 | `ended` | `how`, below. Nothing's left of that browser by then |
 
@@ -83,6 +84,7 @@ How to go about a host. They come with each run, so that a host's change needs n
 {
   "pages": "^https?://([^/]+\\.)?example\\.com/",
   "file": ["^https?://[^/]+\\.example\\.com/dl/"],
+  "title": "h1.name",
   "captcha": {"box": "#tiles", "within": 100},
   "steps": [
     {"gone": "File not found"},
@@ -96,12 +98,14 @@ How to go about a host. They come with each run, so that a host's change needs n
 
 - **`pages`**: the host's own pages, which the steps are for. One that opens in a new tab is the run's from then on; any other site's there is an ad, and closed.
 - **`file`**: the addresses of files. They're never asked for here: their requests are handed over.
+- **`title`**: what has the file's name on the page, for its card to have one before the file comes.
 - **`steps`**: a few times a second, the first that applies is done.
-  - `press`: a button, once it's there to be pressed. If its click lands on something over it, such as an ad, it's pressed again. `wait`: the countdown it starts.
+  - `press`: a button, once it's there to be pressed; with `says`, the one of those named whose words are such (`"press": "button", "says": "^Free"`). If its click lands on something over it, such as an ad, it's pressed again. `wait`: the countdown it starts.
   - `wait` by itself: a countdown that's on the page.
-  - `limit`, `gone`, `refused`: words on the page that end it. A limit's length is in the pattern's groups (`hours`, `minutes`, `seconds`, or the first, in seconds), or else in `seconds`.
+  - `alone`, with either: by then the captcha is solved, if there was any to see, so the user needn't stay.
+  - `limit`, `gone`, `refused`: words on the page that end it. A limit's length is in the pattern's groups (`days`, `hours`, `minutes`, `seconds`, or the first, in seconds), or else in `seconds`.
   - `on`: only at these addresses. `name`: what it's called in `pressed`, and where it fails.
-- **`captcha`**: Cloudflare's, hCaptcha's and Google's are found by themselves, on any page, and nothing's pressed until one is answered. `box`: another kind's, with its own button in it. `within`: how many seconds an answer is good for; then the browser is closed, before anything is sent.
+- **`captcha`**: Cloudflare's, hCaptcha's and Google's are found by themselves, on any page, and nothing's pressed until one is answered (nor before it has come, where the page has its place). `box`: another kind's, with its own button in it; what the selector names is shown, all of it together. `within`: how many seconds an answer is good for; then the browser is closed, before anything is sent.
 
 ## Working on it
 

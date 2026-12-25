@@ -90,7 +90,7 @@ def _zone(given: object) -> str:
 # --- a host's recipe --------------------------------------------------------------------------
 
 DEEDS = ("press", "limit", "gone", "refused")
-PATTERNS = ("on", "wait", "limit", "gone", "refused")  # (the others name elements: CSS)
+PATTERNS = ("on", "says", "wait", "limit", "gone", "refused")  # (the others name elements: CSS)
 
 
 def recipe(given: object) -> dict:
@@ -98,7 +98,7 @@ def recipe(given: object) -> dict:
     other. Its patterns are JavaScript's, so they're compiled there."""
     if not isinstance(given, dict):
         raise Wrong("recipe isn't an object")
-    _known(given, "recipe", ("pages", "file", "captcha", "steps"))
+    _known(given, "recipe", ("pages", "file", "title", "captcha", "steps"))
     captcha = given.get("captcha") or {}
     if not isinstance(captcha, dict):
         raise Wrong("recipe: captcha isn't an object")
@@ -109,6 +109,7 @@ def recipe(given: object) -> dict:
     return {
         "pages": _text(given.get("pages"), "recipe: pages"),
         "file": [_text(pattern, "recipe: file") for pattern in files],
+        "title": _text(given["title"], "recipe: title") if given.get("title") else None,
         "captcha": {
             "box": _text(captcha["box"], "captcha: box") if captcha.get("box") else None,
             "within": _seconds(captcha.get("within"), "captcha: within"),
@@ -121,12 +122,14 @@ def _step(given: object, where: str) -> dict:
     if not isinstance(given, dict):
         raise Wrong(f"{where} isn't an object")
     where = f"{where} ({given['name']})" if isinstance(given.get("name"), str) else where
-    _known(given, where, ("name", "on", "wait", "seconds", *DEEDS))
+    _known(given, where, ("name", "on", "says", "wait", "alone", "seconds", *DEEDS))
     deeds = [deed for deed in DEEDS if deed in given]
     if len(deeds) > 1 or not (deeds or "wait" in given):
         raise Wrong(f"{where} does one thing: {', '.join(DEEDS)}, or wait")
-    step = {key: _text(given[key], f"{where}: {key}") for key in given if key != "seconds"}
+    texts = [key for key in given if key not in ("seconds", "alone")]
+    step = {key: _text(given[key], f"{where}: {key}") for key in texts}
     step.setdefault("name", deeds[0] if deeds else "wait")
+    step["alone"] = given.get("alone") is True
     if (seconds := _seconds(given.get("seconds"), f"{where}: seconds")) is not None:
         step["seconds"] = seconds
     return step

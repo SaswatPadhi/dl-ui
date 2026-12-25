@@ -112,9 +112,11 @@ class Run:
             if "pressed" in said:
                 self.say("pressed", step=protocol.words(said["pressed"], 100))
             if wait:  # (that a button started, or the page itself)
-                self.say("wait", seconds=wait)
+                self.say("wait", seconds=wait, alone=said.get("alone") is True)
             if "page" in said:
                 self._at(said["page"])
+            elif "title" in said:
+                self.say("title", text=protocol.words(said["title"], 300))
             elif "press" in said:
                 await self._press(said["press"])
             elif "captcha" in said:

@@ -9,6 +9,8 @@
   const TICK = 250; // ms between two looks
   const PATIENCE = 45_000; // ms with nothing to do on a page, till it's given up on
   const AGAIN = 15_000; // ms till a button that did nothing is pressed again
+  const CALM = 1000; // ms after a captcha is answered, till something's pressed: another may come
+  const COMING = 20_000; // ms that one has to come, where its place is there
   const { captcha } = RUN.recipe;
 
   // Captchas' own frames, by their addresses (the box to tick, or the challenge it opened), each
@@ -22,17 +24,22 @@
     [/^https?:\/\/challenges\.cloudflare\.com\//, '[name="cf-turnstile-response"]'],
   ];
   const HIDDEN = /[?&#](size=invisible|frame=checkbox-invisible)/; // (a badge, nothing to tick)
+  // Where one is to be, once its own script has come and put it there
+  const PLACE = ':is(.cf-turnstile, .g-recaptcha, .h-captcha)[data-sitekey]:not([data-size="invisible"])';
   const FIELDS = 'input:not([type]), input[type="text"], input[type="number"], input[type="tel"]';
 
   const say = (what) => browser.runtime.sendMessage(what).catch(() => {});
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+  const began = Date.now();
   let steps = [];
-  let busy = Date.now(); // when something last happened here
+  let busy = began; // when something last happened here
   let until = 0; // when the page's countdown ends
   let shown = "null"; // the captcha's box, as it was last said
   let asked = null; // the known one it was, if it was one: its frame, and its answer's field
+  let last = 0; // when there was one last
   let words = null; // the page's text, as this look at it found it
+  let title = null; // what it calls the file, as it was last said
   let over = false;
 
   // --- the page ---------------------------------------------------------------------------------
@@ -45,10 +52,14 @@
     return width >= 4 && height >= 4 && there ? { x, y, width, height } : null;
   }
 
-  const find = (selector) =>
-    [...document.querySelectorAll(selector)].find(
+  const all = (selector) =>
+    [...document.querySelectorAll(selector)].filter(
       (e) => !e.matches(':disabled, [aria-disabled="true"]') && seen(e),
     );
+  const find = (selector) => all(selector)[0];
+  /** What a step presses: of what its selector names, the first that says what it's to say. */
+  const button = ({ press, says }) =>
+    all(press).find((e) => !says || says.test((e.innerText || e.value || "").trim()));
   const text = () => (words ??= document.body?.innerText ?? "");
   const source = () => document.documentElement.outerHTML;
 
@@ -56,11 +67,12 @@
   const spot = (x, y) =>
     [mozInnerScreenX + x, mozInnerScreenY + y].map((at) => Math.round(at * devicePixelRatio));
 
-  /** The seconds a pattern found: its groups `hours`, `minutes` and `seconds`, or its first. */
+  /** The seconds a pattern found: its groups `days`, `hours`, `minutes` and `seconds`, or its first. */
   function seconds(found) {
-    const { hours, minutes, seconds: rest } = found?.groups ?? {};
-    if (hours || minutes || rest) {
-      return 3600 * Number(hours ?? 0) + 60 * Number(minutes ?? 0) + Number(rest ?? 0);
+    const { days, hours, minutes, seconds: rest } = found?.groups ?? {};
+    if (days || hours || minutes || rest) {
+      const all = 24 * Number(days ?? 0) + Number(hours ?? 0);
+      return 3600 * all + 60 * Number(minutes ?? 0) + Number(rest ?? 0);
     }
     return Number.parseInt(found?.[1], 10) || null;
   }
@@ -85,12 +97,12 @@
       const own = at.querySelectorAll(field);
       if (own.length) return [...own].some(({ value }) => value);
     }
-    const all = [...document.querySelectorAll(field)];
-    return all.length > 0 && all.every(({ value }) => value);
+    const fields = [...document.querySelectorAll(field)];
+    return fields.length > 0 && fields.every(({ value }) => value);
   }
 
   /** The captcha to be answered, if there's one: a known one's box (its challenge, the bigger,
-   * once that's open), or the recipe's. */
+   * once that's open), or what the recipe names, all of it. */
   function asking() {
     let [found, at] = [null, null];
     for (const frame of frames()) {
@@ -100,23 +112,45 @@
       const bigger = place && (!at || place.width * place.height > at.width * at.height);
       if (bigger && place.width >= 40 && place.height >= 40) [found, at] = [[frame, field], place];
     }
-    const box = found?.[0] ?? (captcha.box ? find(captcha.box) : null) ?? null;
-    if (box) asked = found;
-    return box;
+    const parts = found ? [found[0]] : captcha.box ? all(captcha.box) : [];
+    if (parts.length) asked = found;
+    return parts.length ? parts : null;
+  }
+
+  /** Whether one is to come yet: its place is empty. */
+  const coming = () =>
+    Date.now() < began + COMING &&
+    [...document.querySelectorAll(PLACE)].some(
+      (place) => place.checkVisibility() && !place.querySelector('iframe, [name$="-response"]'),
+    );
+
+  /** What's around elements, with a little room where they're several. */
+  function around(parts) {
+    const boxes = parts.map((part) => part.getBoundingClientRect());
+    const edge = parts.length > 1 ? 8 : 0;
+    const x = Math.min(...boxes.map(({ left }) => left)) - edge;
+    const y = Math.min(...boxes.map(({ top }) => top)) - edge;
+    const width = Math.max(...boxes.map(({ right }) => right)) + edge - x;
+    const height = Math.max(...boxes.map(({ bottom }) => bottom)) + edge - y;
+    return { x, y, width, height };
   }
 
   /** Where it is on the display, scrolled to if it's out of sight. */
-  function show(box) {
-    let { x, y, width, height } = box.getBoundingClientRect();
+  function show(parts) {
+    let { x, y, width, height } = around(parts);
     if (y < 0 || x < 0 || y + height > innerHeight || x + width > innerWidth) {
       const block = height > innerHeight ? "start" : "center";
-      box.scrollIntoView({ block, inline: "nearest", behavior: "instant" });
-      ({ x, y, width, height } = box.getBoundingClientRect());
+      parts[0].scrollIntoView({ block, inline: "nearest", behavior: "instant" });
+      if (parts.length > 1) {
+        const top = around(parts).y - Math.max(0, (innerHeight - height) / 2);
+        scrollBy({ top, behavior: "instant" });
+      }
+      ({ x, y, width, height } = around(parts));
     }
     const [left, top] = [Math.max(0, x), Math.max(0, y)];
     const [right, bottom] = [Math.min(innerWidth, x + width), Math.min(innerHeight, y + height)];
     const [from, to] = [spot(left, top), spot(right, bottom)];
-    const typing = [...box.querySelectorAll(FIELDS)].some(seen);
+    const typing = parts.some((part) => part.matches(FIELDS) || [...part.querySelectorAll(FIELDS)].some(seen));
     return { x: from[0], y: from[1], width: to[0] - from[0], height: to[1] - from[1], typing };
   }
 
@@ -140,7 +174,7 @@
 
   async function press(step) {
     for (let tries = 0; tries < 6; tries++) {
-      const element = find(step.press);
+      const element = button(step);
       if (!element) return; // (the page has moved on)
       element.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
       await sleep(200);
@@ -153,7 +187,7 @@
         step.pressed = { at: Date.now(), times: (step.pressed?.times ?? 0) + 1 };
         busy = Date.now();
         if (wait) until = busy + 1000 * wait;
-        say({ pressed: step.name, wait });
+        say({ pressed: step.name, wait, alone: step.alone });
         return;
       }
     } // (else something was over it: an ad, gone with that click)
@@ -180,27 +214,30 @@
       if (left) {
         step.told = true;
         until = Date.now() + 1000 * left;
-        say({ wait: left });
+        say({ wait: left, alone: step.alone });
       }
       return false; // (the page counts by itself: the others may apply meanwhile)
     }
     // (a captcha is answered before anything's pressed)
-    if (waiting || !mayPress(step) || !find(step.press)) return false;
+    if (waiting || !mayPress(step) || !button(step)) return false;
     await press(step);
     return true;
   }
 
   async function look() {
     words = null;
-    const box = asking();
-    const place = box && show(box);
+    const named = RUN.recipe.title && find(RUN.recipe.title)?.textContent.replace(/\s+/g, " ").trim();
+    if (named && named !== title) say({ title: (title = named).slice(0, 300) });
+    const parts = asking();
+    const place = parts && show(parts);
     if (JSON.stringify(place) !== shown) {
-      if (shown !== "null" && !box && asked && answered(asked)) say({ solved: true });
+      if (shown !== "null" && !parts && asked && answered(asked)) say({ solved: true });
       shown = JSON.stringify(place);
       say({ captcha: place });
     }
-    if (box) busy = Date.now();
-    for (const step of steps) if (await apply(step, box)) return;
+    if (parts) busy = last = Date.now();
+    const waiting = parts || Date.now() < last + CALM || coming();
+    for (const step of steps) if (await apply(step, waiting)) return;
     if (Date.now() > Math.max(busy, until) + PATIENCE) stuck("nothing on this page was a step");
   }
 

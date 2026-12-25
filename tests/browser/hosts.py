@@ -26,15 +26,17 @@ FILE = b"Rar!" * 1000
 
 PAGE = "<!doctype html><title>{title}</title><body style='font:16px sans-serif'>{body}"
 FILLER = "".join(f"<p style='height:80px;background:#{c}'>AD</p>" for c in ("c99", "9c9", "99c"))
-TURNSTILE = """<div class="cf-turnstile" style="width:300px;height:65px;margin:9px 90px"></div>
-<input type=hidden name=cf-turnstile-response><script>{
-const frame = document.createElement("iframe");
-frame.src = "https://challenges.cloudflare.com/turnstile";
-frame.style = "border:0;width:300px;height:65px";
-document.querySelector(".cf-turnstile").attachShadow({mode: "closed"}).append(frame);
-addEventListener("message", ({data}) => {
-  document.querySelector("[name=cf-turnstile-response]").value = data;
-})}</script>"""
+TURNSTILE = """<div class="cf-turnstile" data-sitekey=0x4 style="margin:9px 90px"></div><script>
+setTimeout(() => {  // (its own script comes after the page's)
+  const [box, frame, field] = ["div", "iframe", "input"].map((e) => document.createElement(e));
+  frame.src = "https://challenges.cloudflare.com/turnstile";
+  frame.style = "border:0;width:300px;height:65px";
+  box.attachShadow({mode: "closed"}).append(frame);
+  field.type = "hidden";
+  field.name = "cf-turnstile-response";
+  document.querySelector(".cf-turnstile").append(box, field);
+  addEventListener("message", ({data}) => { field.value = data; });
+}, 1500)</script>"""
 HCAPTCHA = """<div style="position:relative"><iframe id=box style="border:0;width:302px;height:76px"
  src="https://newassets.hcaptcha.com/captcha/v1/static#frame=checkbox"></iframe>
 <div id=over style="visibility:hidden;position:absolute;left:40px;top:10px"><iframe
@@ -130,7 +132,8 @@ class _Handler(BaseHTTPRequestHandler):
             button = "<button style='position:absolute;left:10px;top:110px;width:80px'>Go</button>"
             style = "position:relative;width:250px;height:150px;background:#eee"
             form = f"<form id=own method=post action=/own style='{style}'>{field}{slider}{button}"
-            return self.page("Captcha", f"{FILLER * 5}{form}</form>", **cookie)
+            name = "<h1 class=name>\n  Part <b>1</b>\n</h1>"
+            return self.page("Captcha", f"{name}{FILLER * 5}{form}</form>", **cookie)
         if path == "/direct":  # (no page at all: a file, elsewhere)
             return self.answer("", 302, Location="https://ads.test/cdn/part9.rar")
         if path == "/tab":  # (its steps are in a new tab, by a form)
@@ -158,7 +161,7 @@ class _Handler(BaseHTTPRequestHandler):
             more = json.dumps(HCAPTCHA).replace("</", "<\\/")
             script = f"""const more = {more};
               const timer = setInterval(() => {{
-                if (!document.querySelector("[name=cf-turnstile-response]").value) return;
+                if (!document.querySelector("[name=cf-turnstile-response]")?.value) return;
                 clearInterval(timer);
                 const place = document.querySelector("#more");
                 place.innerHTML = more;
@@ -168,6 +171,15 @@ class _Handler(BaseHTTPRequestHandler):
               }}, 100);"""
             form = self.form("both", "/both", f"{TURNSTILE}<div id=more></div>")
             return self.page("Captchas", f"{form}<script>{script}</script>", **cookie)
+        if path == "/alone":  # (nothing to solve, and buttons that only their words tell apart)
+            script = """const go = (e) => {
+              if (!/^Slow/.test(e.target.closest("button").innerText)) return location = "/new";
+              e.target.closest("div").innerHTML = "<p>Your download starts in 00:00:02</p>";
+              setTimeout(() => location = "/files/a0/part1.rar", 2000);
+            }"""
+            buttons = "<button>Fast<br>Premium</button> <button>\n Slow <b>for free</b></button>"
+            body = f"<div onclick='go(event)'>{buttons}</div><script>{script}</script>"
+            return self.page("part1.rar", body, **cookie)
         if path == "/surprise":
             return self.page("A file", "<a class=btn-free href='/get?id=7'>Slow download</a>")
         if path == "/get":  # (an address that no recipe knows)

@@ -62,6 +62,13 @@ def test_an_order():
         order = protocol.order({**{k: v for k, v in ORDER.items() if k != "exit"}, **given})
         assert (order.address, order.timezone) == (None, "UTC")
     assert protocol.order({**ORDER, "recipe": FORMS}).recipe["captcha"]["within"] is None
+    alone = {
+        **FORMS,
+        "steps": [{"wait": "in (\\d+)", "alone": True}, {"press": "a", "says": "^Go"}],
+    }
+    first, second = protocol.order({**ORDER, "recipe": alone}).recipe["steps"]
+    assert first == {"name": "wait", "wait": "in (\\d+)", "alone": True}
+    assert second == {"name": "press", "press": "a", "says": "^Go", "alone": False}
 
 
 @pytest.mark.parametrize(

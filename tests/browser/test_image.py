@@ -97,7 +97,9 @@ def test_a_captcha_of_the_hosts_own(half, hosts):
     """Its box is shown, with its button: the user types in it, and drags in it, as on any page;
     what they press sends it."""
     recipe = {**FORMS, "captcha": {"box": "#own"}, "steps": [{"refused": "Premium only"}]}
+    recipe["title"] = ".name"
     with half.run("https://media.test/own", recipe, hosts.port) as run:
+        assert run.next("title")["text"] == "Part 1"
         shown = run.next("captcha")
         assert (shown["width"], shown["height"], shown["typing"]) == (250, 150, True)
         time.sleep(0.5)
@@ -110,6 +112,21 @@ def test_a_captcha_of_the_hosts_own(half, hosts):
         run.tap(50, 120)
         ended = run.next("ended")
         assert ended["how"] == "refused", ended.get("html")
+
+
+def test_a_host_that_has_nothing_to_solve(half, hosts):
+    """Its button is told from the others by its words; from its countdown on, nobody's needed."""
+    steps = [
+        {"name": "slow", "press": "button", "says": r"^slow\s+for free$"},
+        {"wait": r"starts in (?<hours>\d+):(?<minutes>\d+):(?<seconds>\d+)", "alone": True},
+    ]
+    with half.run("https://media.test/alone", {**FORMS, "steps": steps}, hosts.port) as run:
+        assert run.next("pressed")["step"] == "slow"
+        wait = run.next("wait")
+        assert (wait["seconds"], wait["alone"]) == (2, True)
+        ended = run.next("ended")
+    assert ended["how"] == "link" and "captcha" not in run.heard
+    assert ended["link"]["url"] == "https://media.test/files/a0/part1.rar"
 
 
 def test_a_file_the_recipe_doesnt_know_is_handed_over_as_asked_for(half, hosts):
