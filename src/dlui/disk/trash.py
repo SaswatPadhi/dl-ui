@@ -202,15 +202,6 @@ class Trash:
 
     # --- deleting --------------------------------------------------------------
 
-    def _rel(self, path: str) -> str | None:
-        """A tool's word for where a file is, as the downloads name it ("a/b.jpg"), if it's in
-        them (as it's written); else None."""
-        for root in (os.path.normpath(self.settings.download_dir), str(self.base)):
-            full = os.path.normpath(os.path.join(root, path))
-            if full.startswith(os.path.join(root, "")):
-                return os.path.relpath(full, root)
-        return None
-
     async def _files_of(self, job: Job) -> dict[str, list[int]]:
         """Where a job's downloaded files are, as the downloads name them: ``{path:
         [idx]}``. As found before, while the job is as it was then (its state, and how many of
@@ -223,7 +214,7 @@ class Trash:
             return kept[1]
         found: dict[str, list[int]] = {}
         for where, idxs in (await self.manager.files.where(job)).items():
-            if idxs and (at := self._rel(where)):
+            if idxs and (at := browse.downloads_path(where, self.settings.download_dir)):
                 found.setdefault(at, []).extend(idxs)
         self._where[job.id] = (stamp, found)
         return found
