@@ -14,6 +14,7 @@ import "./queue.js";
 import "./serverlog.js";
 import "./sets.js";
 import "./settings.js";
+import { closeSolve } from "./solve.js";
 import "./tasks.js";
 import { came, emit, state } from "./state.js";
 import { $, api, storage } from "./util.js";
@@ -148,6 +149,7 @@ function showLogin(message = "") {
   closeViewer();
   closeOptions();
   closeLink();
+  closeSolve();
   document.querySelectorAll(".modal.show").forEach((el) => bootstrap.Modal.getInstance(el)?.hide());
   $("#login-view").classList.remove("d-none");
   $("#login-error").textContent = message; // (its line kept, empty: the card doesn't move)

@@ -265,6 +265,12 @@ def seconds(page: Page) -> int:
     return 60 * int(minutes) + int(rest)
 
 
+def left(page: Page) -> float:
+    """How much of the time its bar shows, of 1."""
+    of = "getComputedStyle(document.querySelector('#solve-left .progress-bar')).transform"
+    return page.evaluate(f"() => new DOMMatrix({of}).a")
+
+
 def told(page: Page, what: str, *ids: str) -> None:
     """Solve (or ``solve/stop``), as another of the user's devices would tell it."""
     page.evaluate(
@@ -294,11 +300,31 @@ def test_the_time_left_goes_on(solving: Solving) -> None:
     page.click(f'.job[data-id="{first}"] .solve')
     until(page, ASKS)
     page.wait_for_timeout(4000)
-    assert shown(page) == "a.rar" and seconds(page) <= 57
-    scale = "() => new DOMMatrix(getComputedStyle(document.querySelector('#solve-left"
-    assert page.evaluate(f"{scale} .progress-bar')).transform).a") < 0.96
+    assert shown(page) == "a.rar" and seconds(page) <= 57 and left(page) < 0.96
     page.keyboard.press("Escape")
     over.set()
+
+
+def test_the_time_left_of_one_thats_there(solving: Solving) -> None:
+    """Opened for a captcha that's been there for a while, its bar goes on from there too."""
+
+    def script(visit: Visit) -> None:
+        visit.captcha("white", seconds=60)
+        visit.tapped()
+
+    solving.script = script
+    page = solving.page(DESKTOP)
+    [job] = solving.add(page, "/one/a/a.rar")
+    card = f'.job[data-id="{job}"]'
+    page.wait_for_selector(f"{card} .solve")
+    told(page, "solve", job)  # (by another of the user's devices, say)
+    until(page, f"() => document.querySelector('{card}.status-running') !== null")
+    page.wait_for_timeout(1000)
+    page.click(f"{card} .solve")
+    until(page, ASKS)
+    page.wait_for_timeout(500)
+    assert 50 <= seconds(page) < 60 and 0.8 < left(page) < 1
+    page.keyboard.press("Escape")
 
 
 def test_closed_at_once_its_browser_goes(solving: Solving) -> None:
@@ -330,6 +356,23 @@ def test_one_that_isnt_begun_after_all(solving: Solving) -> None:
     page.click(f'.job[data-id="{first}"] .solve')
     until(page, "() => document.querySelector('#solve-title').textContent === 'b.rar'")
     page.keyboard.press("Escape")
+
+
+def test_signed_out_meanwhile(solving: Solving) -> None:
+    """The sign-in isn't under the sheet; and nothing more's asked, which only it could."""
+    solving.script = lambda visit: visit.captcha("white") or visit.tapped()
+    page = solving.page(DESKTOP)
+    [job] = solving.add(page, "/one/a/a.rar")
+    page.click(f'.job[data-id="{job}"] .solve')
+    until(page, ASKS)
+    stops: list[str] = []
+    page.on("request", lambda r: stops.append(r.url) if r.url.endswith("/solve/stop") else None)
+    page.context.clear_cookies()
+    page.evaluate("() => import('./js/util.js').then(({api}) => api('/jobs').catch(() => {}))")
+    page.wait_for_selector("#login-view:not(.d-none)")
+    until(page, f"() => !({OPEN})()")
+    page.wait_for_timeout(300)
+    assert not stops and "session has ended" in page.inner_text("#login-error")
 
 
 def test_a_countdowns_end_is_when_it_is(solving: Solving) -> None:

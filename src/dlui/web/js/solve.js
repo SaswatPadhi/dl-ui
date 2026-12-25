@@ -17,6 +17,8 @@ const answered = new Map(); // and those whose answer the host is looking at: a 
 let now = null; // the one shown
 let times = 0; // that the sheet has been opened
 
+export const closeSolve = () => sheet.open && sheet.close();
+
 /** Whether a download needs the user: its captcha is there to be solved, or will be (not once it's
  * answered, unless it's back). */
 export const needsYou = ({ solve }) => ["ready", "told", "going"].includes(solve?.state) && !(solve.solved && solve.picture == null);
@@ -25,14 +27,15 @@ const asks = (id) => state.jobs.get(id)?.solve?.picture != null;
 
 /** Open the sheet for a download's captcha, those of the others that need the user after it. */
 export async function openSolve(id) {
+  if (!state.jobs.has(id)) return;
   ids = [id, ...sortedJobs().filter((job) => job.id !== id && needsYou(job)).map((job) => job.id)];
   begun = new Set(ids.filter((i) => state.jobs.get(i)?.solve?.state !== "ready"));
   now = id;
   const ready = ids.filter((i) => !begun.has(i) || state.jobs.get(i)?.solve?.alone);
   const opening = ++times;
-  draw();
-  sheet.showModal();
+  sheet.showModal(); // (first: its bar only goes on from where the time is once it's seen)
   opened(sheet);
+  draw();
   if (!ready.length) return;
   let solving = [];
   try {
@@ -291,6 +294,7 @@ sheet.addEventListener("close", () => {
   drop();
   box.hidden = true;
   box.replaceChildren();
+  if ($("#app-view").classList.contains("d-none")) return; // (signed out: nothing more can be asked)
   if (left.length) tell("/stop", left).catch((e) => toast(e.message));
 });
 
