@@ -53,6 +53,9 @@ LOOKUP_PAUSE = (30.0, 300.0)
 # downloads from them (yt-dlp's, of a playlist listed with its formats) before its tool runs. Not
 # sooner: so fresh, they hadn't (a file gone from its site is turned down so too)
 RELIST_AFTER = 3600.0
+# Why a file that was listed through another profile isn't to be had, where its list through its
+# job's own doesn't have it: the only links to it were given to the other
+UNLISTED = "Not in its list, as this profile gets it"
 
 
 class _Feed:
@@ -229,18 +232,17 @@ class Listings:
 
     async def elsewhere(self, job: Job, downloads: bool = False) -> bool:
         """Whether a listed job has files to come whose links, as its listing found them, were
-        given to another profile (``Commands.anothers``): it's to be listed again, for its own.
+        given to another profile (``RunContext.anothers``): it's to be listed again, for its own.
         ``downloads``: only those that its tool downloads by those links, not just their pictures
         and clips."""
         tool = self.registry.find(job.tool)
         if not (tool and job.listing and job.listing["state"] == "ready"):
             return False
+        if downloads and tool.reads_again:
+            return False
         with contextlib.suppress(JobError):  # (its profile is gone: nothing goes through it)
             _, ctx = await self.commands.context(job)
-            theirs = tool.downloads_listed if downloads else tool.listed_source
-            return self.commands.anothers(ctx) and any(
-                theirs(item) for item in await self.store.list_items(job.id, pending=True)
-            )
+            return bool(ctx.via) and await self.store.has_anothers(job.id, ctx.via)
         return False
 
     async def forget_sizes(self, job: Job) -> Job:
@@ -500,8 +502,6 @@ class Listings:
                 redact(job.url),
             )
             self.manager.publish(await self.manager.get_job(job_id))  # no longer in line
-            if not refresh:
-                self.commands.note_listed(ctx)
             done, gone = downloader.done_keys(ctx), downloader.gone_keys(ctx)
             # Files listed from disk, which the site may know by other keys: as they are.
             aliases = downloader.aliases(ctx)
@@ -514,6 +514,7 @@ class Listings:
                         item.key = aliases[item.key]
                     item.done = item.done or item.key in done
                     item.gone = None if item.done else gone.get(item.key)
+                    item.via = ctx.via if downloader.listed_link(item) else None
 
             waiting: list[Item] = []  # found, not shown yet
             shown, what = 0.0, task.what if task else ""
@@ -547,7 +548,6 @@ class Listings:
                 return None, None  # the tool can't list this one
             if not items:
                 raise UserError("No files found")
-            self.commands.note_listed(ctx)
             done, gone = downloader.done_keys(ctx), downloader.gone_keys(ctx)  # (by now)
             mark(items)
             downloaded = [i for i in items if i.done]
@@ -563,6 +563,8 @@ class Listings:
             if refresh:  # new files: chosen if all of an unfinished job's are, and marked new
                 chosen = False if job.status in FINISHED else None
                 fetched = await self.pictures.fetched(job_id)
+                for item in items:  # (a picture that's there keeps its link: it's kept by that)
+                    item.thumb = item.thumb or fetched.get(item.key)
                 added = await self.store.merge_items(job_id, items, chosen)
                 await self.pictures.carry(job_id, fetched, items)
                 self.pictures.renewed(job_id, downloader, items)
@@ -573,6 +575,8 @@ class Listings:
                 await self.store.merge_items(job_id, items, new=False)
                 await self.store.mark_done(job_id, {i.key for i in items if i.done})
                 await self.store.mark_gone(job_id, {i.key: i.gone for i in items if i.gone})
+            if ctx.via:  # (those listed through another alone: as far as this one's told, gone)
+                await self.store.mark_unlisted(job_id, ctx.via, UNLISTED)
             if title := downloader.listing_title(items, ctx):  # e.g. the playlist's
                 await self.manager.set_title(job_id, title)
             took = time.monotonic() - began
@@ -709,6 +713,7 @@ class Listings:
                     i
                     for i in await self.store.list_items(job_id)
                     if i.size is None and not i.done and (only is None or i.idx in only)
+                    if not ctx.anothers(i)
                 ]
             )
             items.sort(key=lambda i: not i.new)  # (listed again: the rest after the new ones)

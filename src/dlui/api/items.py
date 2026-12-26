@@ -120,7 +120,7 @@ def shown_item(job_id: str, item: Item, seen: Seen, svc: Services) -> dict[str, 
     preview = None if f"{preview}{previews.NO_CLIPS}" in clips else preview
     cut = [n for n in range(seen.count) if f"{preview}-{n}.mp4" in clips] if preview else []
     return (
-        {k: v for k, v in asdict(item).items() if k not in ("url", "data", "path")}
+        {k: v for k, v in asdict(item).items() if k not in ("url", "data", "path", "via")}
         | {"thumb": thumb, "pictured": bool(thumb) and f"{thumb}.webp" in pictures}
         | {"preview": preview, "clips": cut, "trashed": item.idx in seen.trashed}
         | {"dupes": svc.manager.copies.counts(key_of(job_id, item))}

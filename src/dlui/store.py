@@ -42,7 +42,7 @@ _JSON_FIELDS = ("options", "stats", "files", "listing", "fallback")
 _SET_ALONE = ("listing", "options", "fallback")
 _PROXY_COLUMNS = "id, name, url, color, icon"
 _ITEM_COLUMNS = (
-    "idx, key, name, size, duration, date, url, thumb, data, selected, done, gone, failed, new"
+    "idx, key, name, size, duration, date, url, thumb, data, selected, done, gone, failed, new, via"
 )
 _SELECT_ITEMS = f"SELECT {_ITEM_COLUMNS}, path, deleted FROM items"
 # A list given as JSON, one variable, however long (one each would be SQLite's limit: 32,766)
@@ -468,13 +468,13 @@ class Store:
         async with self.db.transaction():
             await self.db.execute("DELETE FROM items WHERE job_id = ?", (job_id,))
             await self.db.executemany(
-                f"INSERT INTO items (job_id, {_ITEM_COLUMNS}) VALUES ({', '.join('?' * 15)})",
+                f"INSERT INTO items (job_id, {_ITEM_COLUMNS}) VALUES ({', '.join('?' * 16)})",
                 [
                     (
                         *(job_id, i, it.key, it.name, it.size, it.duration, it.date, it.url),
                         it.thumb,
                         json.dumps(it.data) if it.data is not None else None,
-                        *(it.selected, it.done, it.gone, it.failed, it.new),
+                        *(it.selected, it.done, it.gone, it.failed, it.new, it.via),
                     )
                     for i, it in enumerate(items)
                 ],
@@ -488,7 +488,8 @@ class Store:
         (None: if all of the job's are, as they are then, a choice made meanwhile too; those
         downloaded already, chosen), and marked ``new``; and take the others' names, links,
         pictures and such from it (sites' links expire; a picture found since stays where it
-        has none). Return the new ones' idx (set on them too)."""
+        has none). Of what another profile was told of them (``via``), neither the pictures' links
+        stay, nor that they're gone. Return the new ones' idx (set on them too)."""
         async with self.db.transaction():  # (another listing's merge waits: idx stay unique)
             rows = await self.db.fetchall(
                 "SELECT key, idx, selected, gone FROM items WHERE job_id = ?", (job_id,)
@@ -501,7 +502,8 @@ class Store:
             await self.db.executemany(
                 # (a name that stands in for a title doesn't replace one found since)
                 "UPDATE items SET name = CASE WHEN :titled THEN :name ELSE name END, url = :url,"
-                " thumb = coalesce(:thumb, thumb), data = :data,"
+                " thumb = coalesce(:thumb, CASE WHEN via IS :via THEN thumb END), data = :data,"
+                " gone = CASE WHEN via IS :via THEN gone ELSE :gone END, via = :via,"
                 " duration = coalesce(:duration, duration),"
                 " date = coalesce(:date, date),"
                 " size = CASE WHEN done THEN size ELSE coalesce(:size, size) END"
@@ -509,7 +511,7 @@ class Store:
                 [
                     {"titled": it.titled, "name": it.name, "url": it.url, "thumb": it.thumb}
                     | {"data": data[i], "duration": it.duration, "date": it.date, "size": it.size}
-                    | {"job_id": job_id, "key": it.key}
+                    | {"job_id": job_id, "key": it.key, "via": it.via, "gone": it.gone}
                     for i, it in enumerate(items)
                     if it.key in known
                 ],
@@ -518,12 +520,12 @@ class Store:
             for n, (_, it) in enumerate(added):
                 it.idx = start + n
             await self.db.executemany(
-                f"INSERT INTO items (job_id, {_ITEM_COLUMNS}) VALUES ({', '.join('?' * 15)})",
+                f"INSERT INTO items (job_id, {_ITEM_COLUMNS}) VALUES ({', '.join('?' * 16)})",
                 [
                     (
                         *(job_id, start + n, it.key, it.name, it.size, it.duration, it.date),
                         *(it.url, it.thumb, data[i], chosen or it.done, it.done, it.gone),
-                        *(it.failed, new),
+                        *(it.failed, new, it.via),
                     )
                     for n, (i, it) in enumerate(added)
                 ],
@@ -735,6 +737,31 @@ class Store:
         await self.db.executemany(
             "UPDATE items SET gone = ? WHERE job_id = ? AND key = ? AND NOT done",
             [(why, job_id, key) for key, why in gone.items()],
+        )
+
+    async def name_via(self, profile: str, via: str) -> None:
+        """Whom files' links were given to, where that's a profile by its id (as they were listed
+        by a dl-ui before 3.8): it at its address (``RunContext.via``)."""
+        await self.db.execute("UPDATE items SET via = ? WHERE via = ?", (via, profile))
+
+    async def has_anothers(self, job_id: str, via: str) -> bool:
+        """Whether a job has files to come (as pending ones are: ``list_items``) whose links were
+        given to another profile than ``via``."""
+        row = await self.db.fetchone(
+            "SELECT 1 FROM items WHERE job_id = ? AND via != ? AND selected AND NOT done"
+            " AND gone IS NULL LIMIT 1",
+            (job_id, via),
+        )
+        return row is not None
+
+    @_writes
+    async def mark_unlisted(self, job_id: str, via: str, why: str) -> None:
+        """Mark a job's files to come whose links were given to another profile than ``via``
+        alone: gone, as far as that one is told (but those deleted, till they're chosen again)."""
+        await self.db.execute(
+            "UPDATE items SET gone = ? WHERE job_id = ? AND via != ? AND gone IS NULL AND NOT done"
+            " AND NOT deleted AND idx NOT IN (SELECT idx FROM trashed_items WHERE job_id = ?)",
+            (why, job_id, via, job_id),
         )
 
     async def mark_failed(self, job_id: str, failed: dict[str, str]) -> None:

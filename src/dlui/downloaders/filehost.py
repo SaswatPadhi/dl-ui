@@ -98,13 +98,13 @@ class FileHost(OneFile):
     def keep_link(ctx: RunContext, link: dict[str, Any], curl: dict[str, str]) -> None:
         """The file's request, as the browser handed it over (``filehosts.browser.link``), with
         how to say hello as that one did (``curl``)."""
-        kept = {**link, "curl": curl, "via": _via(ctx), "used": False}
+        kept = {**link, "curl": curl, "via": ctx.via, "used": False}
         safefs.write(ctx.job_dir / _LINK, ctx.job_dir, json.dumps(kept))
 
     @staticmethod
     def kept_link(ctx: RunContext) -> dict[str, Any] | None:
         """The one it has, through its profile as that is now."""
-        return _kept(ctx.job_dir, _via(ctx))
+        return _kept(ctx.job_dir, ctx.via)
 
     @staticmethod
     def drop_link(job_dir: Path) -> None:
@@ -224,11 +224,6 @@ def _kept(job_dir: Path, via: str | None) -> dict[str, Any] | None:
     except ValueError:
         return None
     return kept if isinstance(kept, dict) and kept.get("via") == via else None
-
-
-def _via(ctx: RunContext) -> str:
-    """The profile, at its address: its cache's name (``proxies.cache_key``)."""
-    return ctx.cache_dir.name if ctx.cache_dir else ""
 
 
 def _tag(url: str) -> str:

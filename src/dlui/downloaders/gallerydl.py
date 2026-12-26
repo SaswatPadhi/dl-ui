@@ -107,6 +107,7 @@ class GalleryDl(Downloader):
     can_list = True
     folders = True  # (by where it saves them: a host's folders, a manga's chapters, say)
     skips = True
+    reads_again = True
     details_chunk = 100  # files whose sizes a lookup asks for at once
     permanent_errors = re.compile(
         r"NotFoundError|Authentication|Authorization|AuthRequired|Unsupported URL"

@@ -24,7 +24,6 @@ from dlui.store import Job, Store, now
 
 LINE_LIMIT = 1 << 24  # bytes in a line of a listing's output, at most
 SHOWN_LINES = 20  # of a lookup's output that goes to the log (a title's), at most
-LISTED_THROUGH = "listed-through"  # in a job's folder: its profile's cache's name (cache_key) then
 
 # A side command's lines for the job's log, as job_log keeps them: what it is, when it began,
 # its command, and what it said
@@ -108,18 +107,6 @@ class Commands:
             safefs.write(copy, cache, source.read_bytes())
             safefs.write(seen, cache, version)
         return copy
-
-    def note_listed(self, ctx: RunContext) -> None:
-        """A job's files are listed through its profile, as it is now (``anothers``)."""
-        if ctx.cache_dir:
-            safefs.write(ctx.job_dir / LISTED_THROUGH, ctx.job_dir, ctx.cache_dir.name)
-
-    def anothers(self, ctx: RunContext) -> bool:
-        """Whether a job's files were listed through another profile than its own now (or that at
-        another address): what the site gave with them (links it signed, a session's cookies)
-        isn't to reach it through this one (``cache_key``). They're listed again first."""
-        was = safefs.text(ctx.job_dir / LISTED_THROUGH, ctx.job_dir)
-        return bool(was) and ctx.cache_dir is not None and was != ctx.cache_dir.name
 
     async def context(self, job: Job) -> tuple[Downloader, RunContext]:
         if job.tool not in self.registry:

@@ -194,6 +194,28 @@ def test_listings_counted_before_301_are_counted_again(settings, registry):
         assert again | listing == again  # (the rest as it was)
 
 
+def test_files_listed_before_38_are_their_jobs_profiles(settings, registry):
+    """Whom their links were given to: the profile their job has as dl-ui is updated, at its
+    address (``RunContext.via``), so that they aren't used through another."""
+    with TestClient(create_app(settings, registry)) as c:
+        body = {"url": "https://a.b/g", "tool": "dummy", "paused": True, "options": {"files": "a"}}
+        one = {"name": "One", "url": "http://127.0.0.1:9001"}
+        for way in (c.post("/api/proxies", json=one).json()["id"], "direct"):
+            wait_listed(c, c.post("/api/jobs", json={**body, "proxy": way}).json()[0]["id"])
+            body["url"] += "g"
+    db = sqlite3.connect(settings.db_path)
+    db.execute("UPDATE jobs SET tool = 'ytdlp'")
+    rewind(db, before("items ADD COLUMN via"))
+    db.close()
+    with TestClient(create_app(settings, registry)):
+        pass
+    db = sqlite3.connect(settings.db_path)
+    caches = sorted(path.name for path in (settings.config_dir / "cache" / "profiles").iterdir())
+    assert sorted(via for (via,) in db.execute("SELECT via FROM items")) == caches
+    assert caches[0] == "direct" and caches[1].startswith("one-")
+    db.close()
+
+
 def test_a_profiles_mega_quota_is_kept_across_restarts(settings, registry):
     """Until when MEGA's transfer quota is used up on each profile: kept, as long as it's to come;
     in the queue's state; forgotten as it's checked again and isn't, or its profile is deleted."""
@@ -4770,12 +4792,12 @@ def test_a_run_from_links_listed_a_while_ago_lists_them_again_first(client, monk
 
 
 def test_a_run_by_links_listed_through_another_profile_lists_them_again_first(
-    client, settings, monkeypatch
+    client, settings, monkeypatch, tmp_path
 ):
-    """The links a job's tool downloads its files from, as its listing found them, may be signed
-    for the profile it was listed through: one that goes through another by then (or its own, at
-    another address) has its files listed again before its tool runs; and it doesn't run if they
-    can't be."""
+    """The links a job's tool downloads its files from, as its listing found them (their pages'
+    too), may be made for the profile it was listed through: one that goes through another by then
+    (or its own, at another address) has its files listed again before its tool runs, and those
+    that this one's list lacks aren't had through it; and it doesn't run if they can't be."""
     fails = []
     real = Dummy.list_items
 
@@ -4785,15 +4807,14 @@ def test_a_run_by_links_listed_through_another_profile_lists_them_again_first(
         return await real(self, url, options, ctx, run, found)
 
     monkeypatch.setattr(Dummy, "list_items", list_items)
-    monkeypatch.setattr(Dummy, "downloads_listed", lambda self, item: True)
-    monkeypatch.setattr(Dummy, "listed_source", lambda self, item: True)
+    monkeypatch.setattr(Dummy, "listed_link", lambda self, item: True)
 
     def profile(name, port, how="POST", at=""):
         body = {"name": name, "url": f"http://127.0.0.1:{port}"}
         return client.request(how, f"/api/proxies{at}", json=body).json()["id"]
 
-    def listed(n):
-        body = {"url": f"https://a.b/{n}", "tool": "dummy", "options": {"files": "a,b"}}
+    def listed(n, files="a,b"):
+        body = {"url": f"https://a.b/{n}", "tool": "dummy", "options": {"files": files}}
         job = client.post("/api/jobs", json={**body, "proxy": one, "paused": True}).json()[0]
         wait_listed(client, job["id"], looked_up=False)
         return job["id"]
@@ -4816,7 +4837,21 @@ def test_a_run_by_links_listed_through_another_profile_lists_them_again_first(
     client.post(f"/api/jobs/{job}/resume")
     assert wait_job(client, job)["status"] == "completed"
     assert ways(job) == ["list 9001", "list 9003", "run 9003"]
-    job = listed(4)
+
+    (names := tmp_path / "names").write_text("a,b")
+    job = listed(4, f"@{names}")
+    names.write_text("b,c")
+    client.post(f"/api/jobs/{job}/cancel")
+    client.post(f"/api/jobs/{job}/retry", json={"proxy": two})
+    assert wait_job(client, job)["status"] == "completed"
+    a, *others = client.get(f"/api/jobs/{job}/items").json()
+    assert "Not in its list" in a["gone"] and all(item["done"] for item in others)
+    client.post(f"/api/jobs/{job}/retry", json={"proxy": one})  # (whose link it is)
+    assert wait_job(client, job)["status"] == "completed"
+    assert ways(job) == ["list 9003", "list 9002", "run 9002", "run 9003"]
+    assert (settings.jobs_dir / job / "done.txt").read_text() == "b\nc\na\n"
+
+    job = listed(5)
     fails.append(True)
     client.post(f"/api/jobs/{job}/cancel")
     client.post(f"/api/jobs/{job}/retry", json={"proxy": two})
@@ -4842,6 +4877,7 @@ def test_nothing_is_asked_for_by_links_listed_through_another_profile(
         return True
 
     monkeypatch.setattr(Dummy, "listed_source", lambda self, item: True)
+    monkeypatch.setattr(Dummy, "reads_again", True)
     monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
     monkeypatch.setattr(Dummy, "preview_source", source)
     monkeypatch.setattr(previews.Relay, "serving", _serving)

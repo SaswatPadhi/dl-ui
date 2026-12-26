@@ -92,6 +92,9 @@ class Item:
     titled: bool = True
     path: str | None = None  # where its file was found, downloaded (as the downloads name it)
     deleted: bool = False  # its file was deleted since (not into dl-ui's trash): not downloaded
+    # Whom its links were given to (``RunContext.via``), as it was listed, if it's asked for by
+    # any (``Downloader.listed_link``)
+    via: str | None = None
 
 
 @dataclass
@@ -160,6 +163,17 @@ class RunContext:
         said += tuple(e for line in lines if (e := entry(line)) is not None)
         self._records[name] = (file, end), said
         return said
+
+    @property
+    def via(self) -> str | None:
+        """Whom what a site gives is given to: the job's profile, at its address (as its cache is
+        named: ``proxies.cache_key``)."""
+        return self.cache_dir.name if self.cache_dir else None
+
+    def anothers(self, item: Item) -> bool:
+        """Whether a file's links were given to another than this: its site could tell by them that
+        both are one, so nothing's asked for by them. Its job's files are listed again first."""
+        return None not in (item.via, self.via) and item.via != self.via
 
 
 # A command line, and what each of its output lines says about which item.
@@ -263,6 +277,9 @@ class Downloader:
     permanent_errors: re.Pattern[str] | None = None
     can_list = False  # implements list_items()
     skips = False  # leaves the files of ``RunContext.skip`` out of a run of everything
+    # Its runs read their link's pages again, and download by the links found there, not by those
+    # its listing found (gallery-dl's)
+    reads_again = False
     # Its listing is the one file a job of it saved, once saved: to see and play in the file
     # picker, with nothing to choose (nor to look for again).
     one_file = False
@@ -516,11 +533,16 @@ class Downloader:
         anew each time (a playlist's listed as a link to it: yt-dlp extracts it again)."""
         return False
 
+    def listed_link(self, item: Item) -> bool:
+        """Whether a file is asked for by any link that its listing found: its video's and its
+        picture's, or its page's, which doesn't expire, but which a site may have made for who
+        asked all the same: not for another profile, so (``RunContext.anothers``)."""
+        return self.listed_source(item)
+
     def downloads_listed(self, item: Item) -> bool:
         """Whether a run downloads a file from the links its listing found, which may expire:
-        found again by listing the job's files again before it runs, once they're old. Not
-        where it reads the file's page again as it runs (gallery-dl's), finding them anew."""
-        return False
+        found again by listing the job's files again before it runs, once they're old."""
+        return self.listed_source(item) and not self.reads_again
 
     def gone_keys(self, ctx: RunContext) -> dict[str, str]:
         """Keys of the items whose site no longer has them, with why: they aren't

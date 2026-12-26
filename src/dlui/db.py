@@ -302,6 +302,14 @@ MIGRATIONS: list[str] = [
         PRIMARY KEY (a, b)
     ) WITHOUT ROWID;
     """,
+    """
+    -- The profile (as its cache is named, by its address too) that a listed file's links were
+    -- given to, if it's asked for by any: it isn't, by them, through another (3.8). Of those
+    -- listed before, the one their job has, by its id: named so as dl-ui starts.
+    ALTER TABLE items ADD COLUMN via TEXT;
+    UPDATE items SET via = (SELECT proxy_id FROM jobs WHERE id = job_id)
+     WHERE job_id IN (SELECT id FROM jobs WHERE tool IN ('ytdlp', 'gallerydl'));
+    """,
 ]
 
 

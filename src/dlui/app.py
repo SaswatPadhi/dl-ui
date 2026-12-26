@@ -44,7 +44,7 @@ from dlui.downloaders.upstream import Upstream
 from dlui.errors import UserError
 from dlui.events import EventBus
 from dlui.jail import sandbox
-from dlui.proxies import remote_dns
+from dlui.proxies import cache_key, remote_dns
 from dlui.queue import JobManager
 from dlui.serverlog import ServerLog
 from dlui.services import Services
@@ -232,13 +232,15 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         if ended := await auth.sign_out_if_changed():
             log.warning("The username or password changed: signed out %d session(s)", ended)
         for profile in await store.list_proxies():
-            if (url := remote_dns(profile.url)) != profile.url:
-                await store.update_proxy(replace(profile, url=url))
+            now = replace(profile, url=remote_dns(profile.url))
+            if now != profile:
+                await store.update_proxy(now)
                 log.warning(
                     "Proxy profile %r is socks5h:// now: socks5:// looked up host names here, "
                     "around the proxy",
                     profile.name,
                 )
+            await store.name_via(now.id, cache_key(now))  # (of files listed before 3.8)
         trash = Trash(manager)
         upstream = Upstream(registry, store, settings.config_dir)
         base = settings.download_dir.resolve()

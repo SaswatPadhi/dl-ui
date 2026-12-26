@@ -1759,7 +1759,8 @@ async def test_where_videos_are_for_previews(tmp_path):
     assert GDL.listed_source(video) and not YT.listed_source(Item("a", "A"))
     assert YT.listed_source(Item("a", "A", data={"id": "a", "formats": []}))
     for link in ("url", "url_transparent"):
-        assert not YT.listed_source(Item("a", "A", data={"_type": link, "url": "https://v/a"}))
+        listed = Item("a", "A", data={"_type": link, "url": "https://v/a"})
+        assert not YT.listed_source(listed) and YT.listed_link(listed)
 
 
 async def test_looked_up_sizes_leave_downloaded_files_as_on_disk(tmp_path):
