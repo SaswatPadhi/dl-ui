@@ -999,13 +999,14 @@ def test_a_downloaded_file_deleted_from_disk_can_be_had_again(client, settings, 
 
 def test_files_moved_by_post_processing_stay_downloaded(client, settings, file_server):
     """Files a tool's own post-processing moves away (--exec in its config) are downloaded,
-    as it said, though not where it said: never downloaded again, nor taken for deleted.
-    (Within the downloads: the tools' jail writes nowhere else.)"""
+    as it said, though not where it said: never downloaded again, nor taken for deleted, however
+    long the move takes (to another drive, say). (Within the downloads: the tools' jail writes
+    nowhere else.)"""
     elsewhere = settings.download_dir / "library"
     elsewhere.mkdir()
     config = settings.config_dir / "yt-dlp" / "config"
     config.parent.mkdir(parents=True, exist_ok=True)
-    config.write_text(f'--exec "mv -t {elsewhere}"\n')
+    config.write_text(f'--exec "sleep 1; mv -t {elsewhere}"\n')
     body = {"url": file_server.url("/feed.xml"), "tool": "ytdlp", "paused": True}
     job = wait_listed(
         client, client.post("/api/jobs", json={**body, "options": NO_EMBED}).json()[0]["id"]

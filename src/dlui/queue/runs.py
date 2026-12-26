@@ -703,7 +703,7 @@ class Run:
             state.dirty = False
             try:
                 if self.listed:  # listed files, live
-                    self.done = tool.done_keys(ctx)
+                    self.done = self._done_with()
                     marks = len(self.done), len(state.gone), len(state.failed_files)
                     if marks != marked:
                         marked = marks
@@ -740,6 +740,14 @@ class Run:
 
     # --- its files: downloaded, too slow, failed ----------------------------------
 
+    def _done_with(self) -> set[str]:
+        """The keys of the files its tool saved, as its record says, and is done with: not the one
+        it's on still, which its own post-processing may be moving away (--exec)."""
+        saved = self.tool.done_keys(self.ctx)
+        if self.tool_running:
+            saved.difference_update(self.state.stats.get("downloading") or ())
+        return saved
+
     async def _mark(self) -> None:
         """Mark the listed files that are downloaded (``done``), with their sizes on disk, and
         those that are gone. Not on disk, a file its tool said was downloaded before this run
@@ -748,7 +756,7 @@ class Run:
         if not self.listed:
             self.done = set()
             return
-        done, moved = tool.done_keys(ctx), set()
+        done, moved = self._done_with(), set()
         # Of those not marked yet, those on disk: a file deleted (or moved) since its tool
         # got it isn't downloaded anymore, so that it can be chosen again (and one that a
         # download archive skipped isn't either). But one this run saved is, wherever it is
