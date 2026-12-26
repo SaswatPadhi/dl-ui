@@ -34,6 +34,8 @@
    page, which would scroll it as the navbar's own buttons are focused (in the padding, as they always
    are). Not what's in the links box, which scrolls itself. */
 #app-view > .navbar { top: var(--banner-height, 0px); }
+.navbar-groups { gap: .875rem; }
+.navbar-group { display: flex; gap: .3125rem; }
 main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height, 0px) + var(--navbar-height, 0px) + .5rem); }
 
 /* Only while sticky: on narrow screens .card is position: relative, and top would push it onto the queue. */

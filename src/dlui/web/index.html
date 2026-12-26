@@ -48,19 +48,24 @@
   <div id="app-view" class="d-none">
   <!-- On top as the page scrolls (app.css) -->
   <nav class="navbar sticky-top border-bottom bg-body-tertiary py-1">
-    <div class="container-xxl gap-2 flex-nowrap">
+    <!-- In light groups: the queue's eye; the files; dl-ui itself -->
+    <div class="container-xxl navbar-groups flex-nowrap">
       <span class="navbar-brand fw-semibold d-flex align-items-center gap-2 me-auto">
         <img src="icon.svg" width="28" height="28" alt=""> <span>dl-ui</span>
         <span id="conn" class="conn-dot" role="img" title="Connecting…" aria-label="Connecting…"></span>
       </span>
-      <button class="btn btn-sm btn-outline-secondary position-relative" type="button" data-bs-toggle="modal" data-bs-target="#tasks-modal" title="Tasks" aria-label="Tasks"><i class="bi bi-cpu"></i><span
-        id="tasks-count" class="badge rounded-pill text-bg-primary number d-none"></span></button>
       <button class="btn btn-sm btn-outline-secondary position-relative" type="button" id="hidden-btn" aria-pressed="false"
         title="Show hidden downloads" aria-label="Show hidden downloads"><i class="bi bi-eye-slash"></i><span
         id="hidden-count" class="badge rounded-pill text-bg-secondary number d-none"></span></button>
-      <button class="btn btn-sm btn-outline-secondary" type="button" id="open-downloads" title="Downloads" aria-label="Downloads"><i class="bi bi-folder2-open"></i></button>
-      <button class="btn btn-sm btn-outline-secondary" type="button" id="open-dupes" title="Duplicates" aria-label="Duplicates"></button><!-- (its icon: sets.js) -->
-      <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#settings-modal" title="Settings" aria-label="Settings"><i class="bi bi-sliders"></i></button>
+      <div class="navbar-group">
+        <button class="btn btn-sm btn-outline-secondary" type="button" id="open-dupes" title="Duplicates" aria-label="Duplicates"></button><!-- (its icon: sets.js) -->
+        <button class="btn btn-sm btn-outline-secondary" type="button" id="open-downloads" title="Downloads" aria-label="Downloads"><i class="bi bi-folder2-open"></i></button>
+      </div>
+      <div class="navbar-group">
+        <button class="btn btn-sm btn-outline-secondary position-relative" type="button" data-bs-toggle="modal" data-bs-target="#tasks-modal" title="Tasks" aria-label="Tasks"><i class="bi bi-cpu"></i><span
+          id="tasks-count" class="badge rounded-pill text-bg-primary number d-none"></span></button>
+        <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#settings-modal" title="Settings" aria-label="Settings"><i class="bi bi-sliders"></i></button>
+      </div>
     </div>
   </nav>
 
