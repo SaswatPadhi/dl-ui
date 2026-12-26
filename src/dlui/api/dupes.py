@@ -1,21 +1,30 @@
 """A file's copies (``queue.copies``): of a job's file, or of one in the downloads, each as its own
 window lists it, with how alike it is to the file; and those chosen, gone (to the trash, or no
-longer chosen) or said not to be copies."""
+longer chosen) or said not to be copies. And every file that has copies, in sets of them
+(``queue.sets``), and the extra ones of the sets chosen, gone."""
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import os
+import stat
+import time
+from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any
+from weakref import WeakKeyDictionary
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, model_validator
 
+from dlui.alike import Print
 from dlui.api.common import MOST_AT_ONCE, Route, Svc, Tagged
 from dlui.api.items import Index, Seen, seen_of, shown_item
 from dlui.disk import browse
 from dlui.errors import JobError, UserError
-from dlui.queue.copies import key_of
+from dlui.queue.copies import Copies, key_of
 from dlui.services import Services
 
 router = APIRouter(route_class=Route)
@@ -39,6 +48,10 @@ class Ref(BaseModel):
 class DupesIn(BaseModel):
     file: Ref  # the one whose copies they are
     copies: list[Ref] = Field(min_length=1, max_length=MOST_AT_ONCE)
+
+
+class SetsIn(BaseModel):
+    sets: list[DupesIn] = Field(min_length=1, max_length=MOST_AT_ONCE)  # (``file``: one that stays)
 
 
 async def _key(svc: Services, ref: Ref) -> str:
@@ -65,15 +78,20 @@ class _Entries:
         self.folders: dict[str, dict[str, dict[str, Any]]] = {}
 
     async def of_job(self, job_id: str, idx: int) -> dict[str, Any] | None:
-        item = await self.svc.manager.store.get_item(job_id, idx)
-        if item is None:
-            return None
-        if job_id not in self.seen:
+        return (await self.of_jobs(job_id, [idx])).get(idx)
+
+    async def of_jobs(self, job_id: str, idxs: list[int]) -> dict[int, dict[str, Any]]:
+        """A job's files, those that are there, by their numbers."""
+        items = await self.svc.manager.store.get_items(job_id, idxs)
+        if items and job_id not in self.seen:
             try:
                 self.seen[job_id] = await seen_of(self.svc, job_id)
             except JobError:  # (removed meanwhile)
-                return None
-        return shown_item(job_id, item, self.seen[job_id], self.svc) | {"job": job_id}
+                return {}
+        return {
+            item.idx: shown_item(job_id, item, self.seen[job_id], self.svc) | {"job": job_id}
+            for item in items
+        }
 
     async def of_path(self, path: str) -> dict[str, Any] | None:
         folder, _, name = path.rpartition("/")
@@ -92,6 +110,51 @@ class _Entries:
             return await self.of_path(key[2:])
         _, job_id, idx = key.split(":")
         return await self.of_job(job_id, int(idx))
+
+    async def of_all(self, keys: Iterable[str]) -> dict[str, dict[str, Any]]:
+        """Files from all over as their windows list them, those that are there, by which each is
+        as compared: each job's asked for at once, and the downloads' as they were when they were
+        last walked (their folders aren't listed; so without when each was ``saved``)."""
+        jobs: dict[str, list[int]] = {}
+        paths = []
+        for key in keys:
+            if key.startswith("p:"):
+                paths.append(key[2:])
+            else:
+                _, job_id, idx = key.split(":")
+                jobs.setdefault(job_id, []).append(int(idx))
+        found = {}
+        for job_id, idxs in jobs.items():
+            for idx, entry in (await self.of_jobs(job_id, idxs)).items():
+                found[f"j:{job_id}:{idx}"] = entry
+        about = {path: self.svc.manager.copies.on_disk(path) for path in paths}
+        if fresh := [path for path, known in about.items() if known is None]:  # (come since)
+            about |= await asyncio.to_thread(self._looked_up, fresh)
+        await self.svc.peeks.known()
+        for path, known in about.items():
+            if known is None:
+                continue
+            entry = {"name": (name := PurePosixPath(path).name), "size": known[0]}
+            entry |= {"modified": known[1], "kind": browse.kind(name)}
+            found[f"p:{path}"] = entry | self.svc.peeks.about(path, entry) | {"path": path}
+        return found
+
+    def _looked_up(self, paths: list[str]) -> dict[str, tuple[int, str] | None]:
+        """Files of the downloads' sizes and times (None: it isn't there). (In a thread.)"""
+        base = self.svc.settings.download_dir.resolve()
+        found: dict[str, tuple[int, str] | None] = dict.fromkeys(paths)
+        for path in paths:
+            with contextlib.suppress(OSError):  # (gone meanwhile)
+                info = os.stat(real) if (real := browse.resolve(base, path)) else None
+                if info and stat.S_ISREG(info.st_mode):
+                    found[path] = (info.st_size, browse.stamp(info))
+        return found
+
+
+def _sides(p: Print | None) -> dict[str, int | None]:
+    """A picture's ``width`` and ``height`` where they're known: its own (not a thumbnail's)."""
+    own = p if p and p.own else None
+    return {"width": own.width if own else None, "height": own.height if own else None}
 
 
 @router.get("/dupes")
@@ -129,25 +192,92 @@ async def get_dupes(
     for other, likeness in alike.items():
         if (entry := await entries.of(other)) is None:
             continue
-        p = copies.index.prints.get(other)
         found.append(
             entry
-            | {
-                "width": p.width if p and p.own else None,
-                "height": p.height if p and p.own else None,
-            }
+            | _sides(copies.index.prints.get(other))
             | {"exact": likeness.exact, "visual": likeness.visual, "named": likeness.named}
             | {"overall": likeness.overall}
         )
     lacking = [k for k in (key, *alike) if (p := copies.index.prints.get(k)) and not p.seen()]
     answer = {
-        "file": file
-        | {"width": own.width if own.own else None, "height": own.height if own.own else None},
+        "file": file | _sides(own),
         "copies": found,
         "comparing": copies.want(lacking),  # (what they look like on its way, first)
         "thresholds": copies.rules.thresholds(),
     }
     return Tagged(answer).to(request)
+
+
+@dataclass
+class _Sets:
+    """The sets of copies as they were last listed."""
+
+    answer: Tagged
+    as_of: tuple[int, bool]
+    acts: int
+    at: float
+    took: float
+
+    def hold(self, copies: Copies) -> bool:
+        """Whether they do for who asks again: while they're the same (but not for longer than
+        RELISTED: their pictures may not be). As copies are found (tens of thousands of files
+        being fingerprinted), listing them doesn't take more than a tenth of the time. What a
+        window did shows at once."""
+        if self.acts != copies.acts:
+            return False
+        same = self.as_of == (copies.version, copies.comparing())
+        age = time.monotonic() - self.at
+        return age < RELISTED and (same or age < 10 * self.took)
+
+
+RELISTED = 10.0  # s
+_listed: WeakKeyDictionary[Copies, _Sets] = WeakKeyDictionary()
+
+
+@router.get("/dupes/sets")
+async def get_sets(request: Request, svc: Svc) -> Response:
+    """Every file that has copies, in sets of them (``queue.sets``): ``sets``, each the ``file`` to
+    keep, the best of them, as ``GET /dupes`` has it (but when one in the downloads was
+    ``saved``), and its ``copies``, the others, the best first: where each is (``path``, or
+    ``job`` and ``idx``), its ``name`` and ``size`` (null while that isn't known), how alike it
+    is to the file kept, 0 to 1 (``overall``: null while only their names are known to be), and
+    its ``twin``, the first file of the set that's the same bytes, if one before it is (0: the
+    file kept; 1: the first copy...): it's one too many, whatever else goes. ``comparing``:
+    whether there are files still to be compared. It's tagged (``ETag``): asked again with that
+    tag, 304 while it's the same."""
+    copies = svc.manager.copies
+    if not (was := _listed.get(copies)) or not was.hold(copies):
+        as_of, acts, began = (copies.version, copies.comparing()), copies.acts, time.monotonic()
+        answer = Tagged({"sets": await _sets(svc), "comparing": as_of[1]})
+        now = time.monotonic()
+        was = _listed[copies] = _Sets(answer, as_of, acts, now, now - began)
+    return was.answer.to(request)
+
+
+async def _sets(svc: Services) -> list[dict[str, Any]]:
+    """The sets of copies, as ``GET /dupes/sets`` has them."""
+    copies = svc.manager.copies
+    sets = await copies.sets()
+    files = await _Entries(svc).of_all(one.kept for one in sets)
+
+    def listed(key: str) -> dict[str, Any]:
+        if key.startswith("p:"):
+            return {"path": key[2:], "name": PurePosixPath(key).name}
+        _, job_id, idx = key.split(":")
+        return {"job": job_id, "idx": int(idx), "name": copies.listed(key)[0]}
+
+    return [
+        {
+            "file": file | _sides(copies.index.prints.get(one.kept)),
+            "copies": [
+                listed(extra.key)
+                | {"size": extra.size, "overall": extra.overall, "twin": extra.twin}
+                for extra in one.extras
+            ],
+        }
+        for one in sets
+        if (file := files.get(one.kept)) is not None  # (else it went meanwhile)
+    ]
 
 
 async def _where(svc: Services, ref: Ref) -> tuple[str | None, str | None, int | None, str]:
@@ -168,15 +298,22 @@ async def trash_dupes(body: DupesIn, svc: Svc) -> dict[str, Any]:
     to the trash, each an entry of its own there (``entries``: their ``id``s, to put them back),
     the others no longer chosen (``unchosen``: their ``job`` and ``idx``, to choose them again).
     ``failed``: those that couldn't (``name``, ``error``)."""
+    return await _gone(svc, body.copies)
+
+
+async def _gone(svc: Services, refs: Iterable[Ref]) -> dict[str, list[dict[str, Any]]]:
+    """These files, gone, as ``POST /dupes/trash`` says."""
     entries: list[dict[str, Any]] = []
     unchosen: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []
     drop: dict[str, dict[int, str]] = {}
-    for ref in body.copies:
+    went = []
+    for ref in refs:
         try:
             path, job_id, idx, name = await _where(svc, ref)
             if path is not None:
                 entries.append({"id": (await svc.trash.delete(path, whole=False))["id"]})
+                went.append(f"p:{path}")
             elif job_id is not None and idx is not None:
                 drop.setdefault(job_id, {})[idx] = name
         except UserError as exc:
@@ -188,9 +325,60 @@ async def trash_dupes(body: DupesIn, svc: Svc) -> dict[str, Any]:
             failed += [{"name": name, "error": str(exc)} for name in names.values()]
             continue
         unchosen += [{"job": job_id, "idx": idx} for idx in dropped]
+        went += [f"j:{job_id}:{idx}" for idx in dropped]
     if entries:
         svc.totals.changed()
+    svc.manager.copies.went(went)
     return {"entries": entries, "unchosen": unchosen, "failed": failed}
+
+
+async def _there(svc: Services, ref: Ref) -> tuple[str, bool] | None:
+    """Which file it is, as compared, and whether it's downloaded; None if it isn't there: neither
+    downloaded, nor to be (chosen, and not found to be gone)."""
+    if (path := ref.path) is None:
+        item = await svc.manager.store.get_item(ref.job, ref.idx)
+        if item is None or item.gone or not (item.selected or item.done):
+            return None
+        if not (path := item.path if item.done else None):
+            return key_of(ref.job, item), False
+    parts = PurePosixPath(path).parts
+    base = svc.settings.download_dir.resolve()
+    real = await asyncio.to_thread(browse.resolve, base, "/".join(parts))
+    if real is None or not await asyncio.to_thread(os.path.isfile, real):
+        return None
+    return "p:" + "/".join(parts), True
+
+
+@router.post("/dupes/sets/trash")
+async def trash_extras(body: SetsIn, svc: Svc) -> dict[str, Any]:
+    """The extra files of sets of copies go, as ``POST /dupes/trash`` has them go, and it answers
+    as that does. ``sets``: each a ``file`` that stays, and those of its ``copies`` that go. A
+    file that stays in one of them never goes, whatever another says. And none goes that isn't
+    left a copy: one that's downloaded, only while the file that stays is too; another, while
+    that's to be, at least (else it's ``failed``)."""
+    staying = [await _there(svc, one.file) for one in body.sets]
+    stay = {found[0] for found in staying if found}
+    going: dict[str, Ref] = {}  # (each once: a file may be in two sets)
+    failed: dict[str, str] = {}  # (which, and why: unless it goes from another)
+    for one, stays in zip(body.sets, staying, strict=True):
+        for ref in one.copies:
+            name = ref.path or f"{ref.job}:{ref.idx}"
+            if (found := await _there(svc, ref)) is None:
+                failed[name] = "This file isn't there anymore"
+                continue
+            key, here = found
+            if key in stay:
+                continue
+            if stays is None:
+                failed[name] = "The copy that stays isn't there anymore"
+            elif here and not stays[1]:
+                failed[name] = "The copy that stays isn't downloaded yet"
+            else:
+                going[key] = ref
+    answer = await _gone(svc, going.values())
+    went = {ref.path or f"{ref.job}:{ref.idx}" for ref in going.values()}
+    answer["failed"] += [{"name": n, "error": why} for n, why in failed.items() if n not in went]
+    return answer
 
 
 async def _pairs(svc: Services, body: DupesIn) -> set[tuple[str, str]]:

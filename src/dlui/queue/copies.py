@@ -40,6 +40,7 @@ from dlui.disk import browse, peeks, sums
 from dlui.media import previews, thumbs
 from dlui.media.previews import MOST_CLIPS, preview_id
 from dlui.media.thumbs import thumb_id
+from dlui.queue.sets import CopySet, File, sets_of
 from dlui.queue.tasks import FOLDER, HASHING
 
 if TYPE_CHECKING:
@@ -156,6 +157,10 @@ class Copies:
         self.index = Index(self.rules)
         self.pairs: dict[str, dict[str, Likeness]] = {}  # by file: its copies, how alike each is
         self.ignored: set[tuple[str, str]] = set()  # pairs said not to be copies (the lesser first)
+        # Goes up as any of that changes, or a file's name or size: what's made of them all (the
+        # sets of copies) is made again then alone
+        self.version = 0
+        self.acts = 0  # (and this, as it's by what a window did: to be seen at once)
         self._owners: dict[str, set[str]] = {}  # by file: the jobs that have it
         self._files: dict[str, set[str]] = {}  # by job: its files compared
         self._keys: dict[str, dict[int, str]] = {}  # by job: which file each of its files is
@@ -189,6 +194,7 @@ class Copies:
         self._unseen: dict[str, float] = {}  # by file: till when its picture isn't asked for
         self._lock = asyncio.Lock()  # (gathered one at a time: a job's files, or the folder's)
         self._from_jobs: dict[str, Print] = {}  # by file: what's compared of it, from its job's
+        self._listed: dict[str, tuple[str, int | None]] = {}  # (its name and size there)
         # The download folder's files: by path, their size and time (as listings say), and what's
         # compared of each (by file); its small copies' names (peeks.key_of's) for its pictures;
         # those whose fingerprints are to be made, and those that couldn't be (till they change)
@@ -202,6 +208,8 @@ class Copies:
         self._unmeasurable: set[str] = set()  # (by name)
         self._redo: set[str] = set()  # paths whose fingerprints were kept: read again soon
         self._walk_soon = asyncio.Event()
+        self._walk_first = asyncio.Event()  # (the first one now: a window asks for all copies)
+        self._walked = False  # (once, since dl-ui started)
         self._walking: asyncio.Task[None] | None = None
         self._measuring: asyncio.Task[None] | None = None
         self._redoing: asyncio.Task[None] | None = None
@@ -237,7 +245,7 @@ class Copies:
         await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _gather_all(self) -> None:
-        self.ignored = await self.manager.store.ignored()
+        self._ignoring(await self.manager.store.ignored())
         for job_id, *_ in await self.manager.store.job_heads():
             with contextlib.suppress(Exception):  # (gone meanwhile, say: as it changes)
                 await self._gather(job_id)
@@ -420,6 +428,10 @@ class Copies:
             gone = self._files.get(job_id, set()) - prints.keys()
             for key in gone:
                 self._disown(key, job_id)
+            listed = {key: (i.name, i.size) for i in items if (key := by_idx.get(i.idx))}
+            if any(self._listed.get(key) != about for key, about in listed.items()):
+                self._listed.update(listed)
+                self.version += 1
             for key, p in prints.items():
                 self._owners.setdefault(key, set()).add(job_id)
                 self._from_jobs[key] = p
@@ -734,7 +746,9 @@ class Copies:
         (gone, say), or is stopped, isn't again till dl-ui starts again, or the file changes. A
         whole one's compared by at once: two files of the same bytes are exact copies."""
         assert self._peeks
-        root, about = self.manager.settings.download_dir, self._disk[path]
+        root, about = self.manager.settings.download_dir, self._disk.get(path)
+        if about is None:  # (gone since it was its turn)
+            return
         if wholly:
             work = sums.whole(root, path)
         else:
@@ -767,13 +781,15 @@ class Copies:
         self._walk_soon.set()
 
     async def _walk_now_and_then(self) -> None:
-        await asyncio.sleep(FIRST_WALK)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self._walk_first.wait(), FIRST_WALK)
         while True:
             self._walk_soon.clear()
             try:
                 await self._walk()
             except Exception:  # (a bug: logged; walked again, later)
                 log.exception("couldn't compare the download folder's files")
+            self._walked = True  # (or it isn't there)
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._walk_soon.wait(), WALK_EVERY)
             await asyncio.sleep(AGAIN_AFTER)  # (all of what's moved: a folder's files, say)
@@ -787,6 +803,8 @@ class Copies:
         files = (await asyncio.to_thread(browse.totals, base, _compared)).files
         async with self._lock:
             was, self._disk = self._disk, files
+            if was != files:
+                self.version += 1
             self._clips_for = None  # (its videos' clips' names, found again)
             sizes: dict[int, list[str]] = {}
             for path, (size, _) in files.items():
@@ -796,16 +814,21 @@ class Copies:
             changed = {path: about for path, about in files.items() if was.get(path) != about}
             for path, about in was.items():
                 if files.get(path) != about:
-                    self._kept_as.pop(peeks.key_of(path, *about), None)
-                    self._sums.pop(path, None)  # (had again, as it is now)
-                    self._unsummable.discard(path)
-                    if path not in files:
-                        self._from_disk.pop(f"p:{path}", None)
-                        self._unmeasured.pop(path, None)
+                    self._forget(path, about, gone=path not in files)
             await self._shown([f"p:{path}" for path in was if path not in files])
             await self._read_disk(changed)
             self._sum_recount()
             self._sum_later()  # (of the same size as others now, say)
+
+    def _forget(self, path: str, about: tuple[int, str], gone: bool) -> None:
+        """A file of the download folder isn't what it was (``about``: its size and time then), or
+        it's gone."""
+        self._kept_as.pop(peeks.key_of(path, *about), None)
+        self._sums.pop(path, None)  # (had again, as it is now)
+        self._unsummable.discard(path)
+        if gone:
+            self._from_disk.pop(f"p:{path}", None)
+            self._unmeasured.pop(path, None)
 
     async def _read_disk(self, files: dict[str, tuple[int, str]]) -> None:
         """What's compared of these files of the download folder (by path: their sizes and
@@ -986,6 +1009,7 @@ class Copies:
                 self.index.remove(key)
                 if self._indexing is not None:
                     self._indexing.remove(key)
+                self.version += 1
         elif self.index.prints.get(key) != p:
             self._put(p)
 
@@ -999,6 +1023,7 @@ class Copies:
 
     def _pair(self, p: Print) -> None:
         """A file's copies, as the index finds them, both ways."""
+        self.version += 1
         copies = self.index.copies(p)
         self.pairs[p.key] = copies
         for other, likeness in copies.items():
@@ -1017,6 +1042,7 @@ class Copies:
         if not owners:
             self._owners.pop(key, None)
             self._from_jobs.pop(key, None)
+            self._listed.pop(key, None)
 
     async def _rekey(self, was: str, now: str) -> None:
         """A job's file downloaded, known by its path now: what it was said not to be a copy of,
@@ -1024,15 +1050,32 @@ class Copies:
         if not any(was in pair for pair in self.ignored):
             return
         await self.manager.store.rekey_ignored(was, now)
-        self.ignored = await self.manager.store.ignored()
+        self._ignoring(await self.manager.store.ignored())
+
+    def _ignoring(self, pairs: set[tuple[str, str]]) -> None:
+        self.ignored = pairs
+        self.version += 1
 
     def ignore(self, pairs: set[tuple[str, str]]) -> None:
         """Files said not to be copies of each other (each pair the lesser first)."""
-        self.ignored |= pairs
+        self._ignoring(self.ignored | pairs)
+        self.acts += 1
 
     def unignore(self, pairs: set[tuple[str, str]]) -> None:
         """Files no longer said not to be."""
-        self.ignored -= pairs
+        self._ignoring(self.ignored - pairs)
+        self.acts += 1
+
+    def went(self, keys: Iterable[str]) -> None:
+        """Files just moved to the trash, or no longer chosen: copies of none from now on, not only
+        once their jobs' are gathered again and the download folder's walked. (Both are soon, as
+        they change: a file put back meanwhile is compared again then.)"""
+        for key in keys:
+            if key.startswith("p:") and (about := self._disk.pop(path := key[2:], None)):
+                self._forget(path, about, gone=True)
+            self._from_jobs.pop(key, None)
+            self._show(key)
+        self.acts += 1
 
     def copies_of(self, key: str) -> dict[str, Likeness]:
         """A file's copies (or files that may well be), and how alike each is, but those it was
@@ -1042,6 +1085,41 @@ class Copies:
             for other, likeness in self.pairs.get(key, {}).items()
             if (min(key, other), max(key, other)) not in self.ignored
         }
+
+    # --- the sets they make --------------------------------------------------------------------
+
+    async def sets(self) -> list[CopySet]:
+        """Every file that has copies, in sets: one to keep, and its copies (``queue.sets``)."""
+        self._walk_first.set()  # (dl-ui just started: the download folder's files are wanted now)
+        pairs = {key: found for key in self.pairs if (found := self.copies_of(key))}
+        files = {key: self._known(key) for key in pairs}
+        return await asyncio.to_thread(sets_of, pairs, files)
+
+    def _known(self, key: str) -> File:
+        """What tells how good a file is, as far as it's known."""
+        p, here = self.index.prints[key], key.startswith("p:")
+        name, size = self.listed(key)
+        if here:
+            name, size = key, self._disk[key[2:]][0] if key[2:] in self._disk else size
+        pixels = p.width * p.height if p.own and p.width and p.height else None
+        return File(size, pixels, here, name.rpartition("/")[2])
+
+    def listed(self, key: str) -> tuple[str, int | None]:
+        """A job's file's name and size, as its job lists it ("" for one that no job has)."""
+        return self._listed.get(key, ("", None))
+
+    def on_disk(self, path: str) -> tuple[int, str] | None:
+        """A file of the download folder's size and time (as listings say), as it was last walked;
+        None for one that wasn't there then, or isn't compared."""
+        return self._disk.get(path)
+
+    def comparing(self) -> bool:
+        """Whether some files are still to be compared: those of the jobs and of the download
+        folder, till they're all found as dl-ui starts; all of them again, as Settings' duplicates
+        change; and those waiting to be fingerprinted."""
+        if not self._work or not self._work.done() or (self._peeks and not self._walked):
+            return True
+        return self._rematching is not None or bool(self.unhashed())
 
     # --- what an open window lacks --------------------------------------------------------------
 

@@ -3714,6 +3714,143 @@ def test_a_files_copies_as_their_windows_list_them(client, file_server, monkeypa
     wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 1], [2, 1], None])
 
 
+def _sets(client) -> dict[str, list[dict]]:
+    """The sets of copies there are: by where the file kept in each is, its copies."""
+    return {_at(one["file"]): one["copies"] for one in client.get("/api/dupes/sets").json()["sets"]}
+
+
+def _at(file: dict) -> str:
+    """Where a file is, as the sets have it."""
+    return file.get("path") or f"{file['job']}:{file['idx']}"
+
+
+def test_every_file_that_has_copies_is_in_a_set(client, file_server, monkeypatch):
+    """The files that have copies, in sets of them, chosen or downloaded: the one to keep as its
+    window lists it, the others by where they are, with how alike they are to it and how big they
+    are, if that's known. One that's downloaded is kept unless another's clearly bigger."""
+    jobs = _pictured(client, file_server, monkeypatch, paths=True)
+    a, b = jobs["a"], jobs["b"]
+    wait_until(lambda: len(_sets(client)) == 2)  # (the sunsets, the cat and the dog)
+    asked = client.get("/api/dupes/sets")
+    assert asked.json()["comparing"] in (True, False)
+    again = {"If-None-Match": asked.headers["ETag"]}
+    wait_until(lambda: client.get("/api/dupes/sets", headers=again).status_code == 304)
+    sunset = next(one for one in asked.json()["sets"] if one["file"]["name"] == "sunset.jpg")
+    assert (_at(sunset["file"]), sunset["file"]["thumb"] is not None) == (f"{a}:0", True)
+    assert (sunset["file"]["dupes"], sunset["file"]["selected"]) == ([2, 0], True)
+    assert sunset["copies"] == [
+        {"job": b, "idx": 0, "name": "Sunset (1).jpg", "size": None, "overall": 1, "twin": None}
+    ]
+
+    services = client.app.state.services
+    client.portal.call(services.store.update_items, a, {0: {"size": 5000}})
+    (services.settings.download_dir / "b").mkdir()
+    (services.settings.download_dir / "b" / "Sunset (1).jpg").write_bytes(b"x" * 4900)
+    client.portal.call(services.store.mark_done, b, {"k0"})
+    client.portal.call(services.store.update_items, b, {0: {"size": 4900}})
+    client.portal.call(services.store.found_at, b, {0: "b/Sunset (1).jpg"})
+    wait_until(lambda: "b/Sunset (1).jpg" in _sets(client))  # (not much smaller: it's kept)
+    kept = next(
+        one["file"]
+        for one in client.get("/api/dupes/sets").json()["sets"]
+        if one["file"].get("path") == "b/Sunset (1).jpg"
+    )
+    assert (kept["name"], kept["size"], kept["kind"]) == ("Sunset (1).jpg", 4900, "image")
+    assert client.get("/api/thumbs/b/Sunset (1).jpg", params={"v": kept["thumb"]}).status_code in (
+        200,
+        404,  # (these bytes are no picture)
+    )
+    [copy] = _sets(client)["b/Sunset (1).jpg"]
+    assert (_at(copy), copy["size"], copy["overall"]) == (f"{a}:0", 5000, 1)
+    client.portal.call(services.store.update_items, a, {0: {"size": 9000}})
+    wait_until(lambda: f"{a}:0" in _sets(client))  # (clearly bigger: that one is)
+
+    cats = {"file": {"job": a, "idx": 1}, "copies": [{"job": b, "idx": 1}]}
+    client.post("/api/dupes/ignore", json=cats)
+    assert list(_sets(client)) == [f"{a}:0"]
+    client.post("/api/dupes/unignore", json=cats)
+    assert len(_sets(client)) == 2
+    client.put("/api/settings", json={"duplicates": {"overall": 0.8}})  # (the cat and the dog: 75%)
+    wait_until(lambda: list(_sets(client)) == [f"{a}:0"])
+    client.put("/api/settings", json={"duplicates": {"overall": 0.7}})
+    wait_until(lambda: len(_sets(client)) == 2)
+    client.delete(f"/api/jobs/{b}")
+    wait_until(lambda: _sets(client) == {})
+
+
+def test_a_sets_extra_copies_go_and_come_back(settings, registry, file_server, monkeypatch):
+    """What's extra in sets of copies goes, as copies chosen do: downloaded, to the trash; to be,
+    no longer chosen; at once no copies of what stays. A file that stays in a set never goes, nor
+    does one that wouldn't leave a copy behind: what stays must be there, and downloaded if what
+    goes is."""
+    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(copies, "AGAIN_AFTER", 0.02)
+    data = random.Random(3).randbytes(1 << 16)
+    (folder := settings.download_dir / "x").mkdir(parents=True)
+    for name in ("sunset.jpg", "sunset (1).jpg", "copy of it.jpg"):
+        (folder / name).write_bytes(data)  # (no picture: the same bytes)
+
+    def trash(*sets: tuple[dict, list[dict]]) -> dict:
+        body = {"sets": [{"file": file, "copies": copies} for file, copies in sets]}
+        answer = client.post("/api/dupes/sets/trash", json=body)
+        assert answer.status_code == 200, answer.text
+        return answer.json()
+
+    def path(name: str) -> dict:
+        return {"path": f"x/{name}"}
+
+    with TestClient(create_app(settings, registry)) as client:
+        wait_until(lambda: [c["twin"] for c in _sets(client).get("x/sunset.jpg", [])] == [0, 0])
+        jobs = _pictured(client, file_server, monkeypatch, paths=True)
+        a, b = jobs["a"], jobs["b"]
+        # (the jobs' sunsets, sure of each other, are a set; and by their names may be in this one)
+        wait_until(lambda: len(_sets(client)) == 3)
+        assert {_at(c) for c in _sets(client)["x/sunset.jpg"]} == {
+            "x/sunset (1).jpg",
+            "x/copy of it.jpg",
+            f"{a}:0",
+            f"{b}:0",
+        }
+        # a file that stays never goes; one goes once, though it's in two sets
+        gone = trash(
+            (path("sunset.jpg"), [path("sunset (1).jpg"), path("copy of it.jpg")]),
+            (path("copy of it.jpg"), [path("sunset.jpg"), path("sunset (1).jpg")]),
+        )
+        assert (len(gone["entries"]), gone["unchosen"], gone["failed"]) == (1, [], [])
+        assert sorted(p.name for p in folder.iterdir()) == ["copy of it.jpg", "sunset.jpg"]
+        assert "x/sunset (1).jpg" not in {_at(c) for c in _sets(client)["x/sunset.jpg"]}  # (now)
+        ids = [entry["id"] for entry in gone["entries"]]
+        client.post("/api/trash/restore", json={"ids": ids})
+        wait_until(
+            lambda: (
+                {_at(c) for c in _sets(client)["x/sunset.jpg"]}
+                >= {"x/sunset (1).jpg", "x/copy of it.jpg"}
+            )
+        )
+        # those to be: no longer chosen, and chosen again
+        gone = trash((path("sunset.jpg"), [{"job": a, "idx": 0}, {"job": b, "idx": 0}]))
+        assert gone["entries"] == gone["failed"] == []
+        assert gone["unchosen"] == [{"job": a, "idx": 0}, {"job": b, "idx": 0}]
+        assert all("path" in c for c in _sets(client)["x/sunset.jpg"])
+        client.post(f"/api/jobs/{a}/items/choose", json={"items": [0]})
+        wait_until(lambda: f"{a}:0" in {_at(c) for c in _sets(client)["x/sunset.jpg"]})
+        # nothing that's here goes for one that isn't yet, nor for one that's gone
+        gone = trash(({"job": a, "idx": 0}, [path("sunset.jpg"), {"job": b, "idx": 1}]))
+        assert (gone["entries"], gone["unchosen"]) == ([], [{"job": b, "idx": 1}])
+        why = "The copy that stays isn't downloaded yet"
+        assert gone["failed"] == [{"name": "x/sunset.jpg", "error": why}]
+        (folder / "copy of it.jpg").unlink()
+        outside = [{"path": "../x/sunset.jpg"}, {"path": "/etc/passwd"}, {"job": "none", "idx": 0}]
+        for stays in (path("copy of it.jpg"), *outside):
+            gone = trash((stays, [path("sunset.jpg")]))
+            why = "The copy that stays isn't there anymore"
+            assert gone["failed"] == [{"name": "x/sunset.jpg", "error": why}]
+        gone = trash((path("sunset.jpg"), [path("copy of it.jpg"), *outside]))
+        assert [f["error"] for f in gone["failed"]] == ["This file isn't there anymore"] * 4
+        assert sorted(p.name for p in folder.iterdir()) == ["sunset (1).jpg", "sunset.jpg"]
+        assert client.post("/api/dupes/sets/trash", json={"sets": []}).status_code == 422
+
+
 def test_what_an_open_copies_window_lacks_is_fetched(client, file_server, monkeypatch):
     """Only what's there is compared: files of the same name are copies till their pictures say,
     and those of other names aren't. A copies window opened fetches what it lacks (those of the
