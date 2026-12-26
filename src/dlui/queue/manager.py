@@ -405,7 +405,7 @@ class JobManager:
         refresh_hours: float = 0,
         fallback: dict[str, Any] | None = None,
     ) -> Job:
-        options = downloader.validate(raw_options)
+        url, options = downloader.taken(url, downloader.validate(raw_options))
         return Job(
             id=new_job_id(),
             url=url,

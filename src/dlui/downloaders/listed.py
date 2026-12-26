@@ -98,8 +98,8 @@ class ListedFiles(Downloader):
         urls = "".join(f'url = {curl_quoted(f.url)}\noutput = "/dev/null"\n' for f in files)  # type: ignore[arg-type]
         config = ctx.job_dir / f"sizes-{files[0].idx}.curlrc"  # (a part's: others run too)
         safefs.write(config, ctx.job_dir, urls)
-        argv = [*fetch_args(ctx), *own, *credentials(ctx.url), "--head", "--rate", "2/s"]
-        argv += ["--connect-timeout", "10"]
+        argv = [*fetch_args(ctx, *(f.url for f in files)), *own, *credentials(ctx.url)]  # type: ignore[misc]
+        argv += ["--head", "--rate", "2/s", "--connect-timeout", "10"]
         said = "%{urlnum}\t%{http_code}\t%header{content-length}\t%{content_type}\n"
         argv += ["--write-out", said]
 

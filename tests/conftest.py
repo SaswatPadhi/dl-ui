@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from dlui.app import create_app
 from dlui.config import Settings
 from dlui.downloaders import default_registry
+from dlui.downloaders.cyberdl import Cyberdl
 from dlui.jail import sandbox
 from dlui.media import previews
 from tests.support.dummy import Dummy
@@ -49,6 +50,14 @@ def local_sites(monkeypatch) -> None:
     """The tests' servers, on this machine, stand in for sites: Direct jobs reach them (a test
     of where Direct reaches takes them away)."""
     monkeypatch.setattr(sandbox, "EXTRA_REACH", {"127.0.0.1", "::1"})
+
+
+@pytest.fixture(autouse=True)
+def cyberdrop_dl_apart(request, monkeypatch) -> None:
+    """cyberdrop-dl isn't there but in tests of its own (``test_cyberdl``): it takes seconds to say
+    its version, as each test's dl-ui starts."""
+    if not request.module.__name__.endswith("test_cyberdl"):
+        monkeypatch.setattr(Cyberdl, "_python", lambda self: None)
 
 
 @pytest.fixture

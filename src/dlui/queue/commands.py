@@ -115,6 +115,7 @@ class Commands:
         cookies = self.cookies(job, cache)
         job_dir = self.settings.jobs_dir / job.id
         job_dir.mkdir(parents=True, exist_ok=True)
+        tool = self.registry.get(job.tool)
         ctx = RunContext(
             url=job.url,
             download_dir=self.settings.download_dir,
@@ -128,9 +129,10 @@ class Commands:
             files=list(job.files),
             reach=reach,
             tool=job.tool,
+            installed=tool.installed_in(),
             lookups=self.lookups_of(job.proxy_id),
         )
-        return self.registry.get(job.tool), ctx
+        return tool, ctx
 
     def on_disk(self, job: Job) -> RunContext:
         """A context to find a job's downloaded files with, on disk: nothing is fetched (no

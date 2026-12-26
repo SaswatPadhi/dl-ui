@@ -36,6 +36,7 @@ from dlui.downloaders import (
     Item,
     Media,
     RunContext,
+    cyberdl,
     default_registry,
     gallerydl,
     listed,
@@ -3273,6 +3274,29 @@ def test_auto_prefers_as_the_settings_say():
 
     reg.add(Better())  # a tool that knows a link better than both: its
     assert reg.resolve(x).id == "better" and reg.resolve(reddit).id == "ytdlp"
+
+
+def test_what_cyberdrop_dl_says_of_a_file_is_a_web_link_and_headers():
+    """curl is told of a file by what cyberdrop-dl says of it, in a config file: nothing else gets
+    there (a line of its own, a local file, headers read from one)."""
+
+    def said(**more):
+        return cyberdl._item({"key": "k", "path": "Trip/a.jpg", **more}, "https://a.b/s/1")
+
+    item = said(
+        url="https://a.b/a.jpg", headers={"Referer": "https://a.b/", "@/etc/x": "", "X": "1\n"}
+    )
+    assert (item.url, item.thumb) == ("https://a.b/a.jpg", "https://a.b/a.jpg")
+    assert item.data == {"path": "a.b/Trip/a.jpg", "headers": {"Referer": "https://a.b/"}}
+    for wrong in (
+        'https://a.b/"\nproxy = ""',
+        "file:///etc/x",
+        "https:///x",
+        "https://a.b/ x",
+        None,
+    ):
+        assert said(url=wrong) is None, wrong
+    assert said(url="https://a.b/a.jpg", thumb="file:///etc/x").thumb is None
 
 
 @pytest.mark.parametrize(

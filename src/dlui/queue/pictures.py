@@ -13,6 +13,7 @@ import math
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -204,6 +205,9 @@ class Pictures:
             return await thumbnail(
                 item.thumb, ctx, folder, slots, item.name, get=get, fallback=fallback
             )
+
+        if tool:
+            ctx = replace(ctx, own=tool.asks_with(item, item.thumb, ctx))
 
         async def refused() -> None:  # (its link as its listing found it: listed again)
             if tool and tool.listed_source(item):

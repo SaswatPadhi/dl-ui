@@ -247,14 +247,17 @@ def tools_jail(ctx: RunContext, what: str, **kwargs) -> Jail:
         "curl": ("curl",),
         "megatools": ("megatools",),
         "opendir": ("curl",),  # (curl's, which it runs)
+        "cyberdl": ("cyberdrop-dl", "curl"),
     }
     read = [ctx.config_dir / name for name in config.get(ctx.tool, ())]
     # Their plugins, which may be links to folders elsewhere (see the tools' _shared), and dl-ui's
     # folders of links to those it gives them, while some aren't loaded (given_plugins)
-    plugins = [name for name in config.get(ctx.tool, ()) if name in ("yt-dlp", "gallery-dl")]
+    pluggable = ("yt-dlp", "gallery-dl", "cyberdrop-dl")
+    plugins = [name for name in config.get(ctx.tool, ()) if name in pluggable]
     read += [ctx.config_dir / name / "plugins" for name in plugins]
     if plugins:
         read.append(ctx.config_dir / "cache" / "plugins")
+    read += ctx.installed
     write = [ctx.download_dir, ctx.job_dir]
     if ctx.cache_dir:
         write.append(ctx.cache_dir)

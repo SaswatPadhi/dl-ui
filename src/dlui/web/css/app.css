@@ -170,6 +170,7 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
 .tool-megatools { --tool: #e6dcff; }
 .tool-opendir { --tool: #ffe4b3; }
 .tool-filehost { --tool: #bfeeee; }
+.tool-cyberdl { --tool: #e6efa0; }
 
 .proxy { background: var(--proxy); color: #fff; font-weight: 500; border-color: var(--proxy); }
 .proxy-blue { --proxy: #2563eb; }

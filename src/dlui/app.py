@@ -269,7 +269,12 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         await peeks.start()
         await watcher.start()
         ready = asyncio.create_task(dupes.keep_ready(svc))
-        for coro in (registry.detect_versions(), asyncio.to_thread(warm_up)):
+
+        async def versions() -> None:
+            await registry.detect_versions()
+            await publish_tools(svc)  # (some take seconds to say theirs)
+
+        for coro in (versions(), asyncio.to_thread(warm_up)):
             task = asyncio.create_task(coro)
             background.add(task)
             task.add_done_callback(background.discard)
