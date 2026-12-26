@@ -279,14 +279,17 @@ def test_ftp_tls_as_chosen(client, settings, served, monkeypatch):
             ({"implicit": True}, "ftps", "any", (True, True)),
         ],
     }
-    for trusted, kinds in cases.items():
-        for name in ("CURL_CA_BUNDLE", "SSL_CERT_FILE"):
-            if trusted:
-                monkeypatch.setenv(name, FTPS_PEM)
-            else:
-                monkeypatch.delenv(name, raising=False)
-        servers = [FtpServer(served, **server).__enter__() for server, *_ in kinds]
-        try:
+    # Open till the end: one on an earlier one's port would have its link, downloaded already.
+    every: list[FtpServer] = []
+    try:
+        for trusted, kinds in cases.items():
+            for name in ("CURL_CA_BUNDLE", "SSL_CERT_FILE"):
+                if trusted:
+                    monkeypatch.setenv(name, FTPS_PEM)
+                else:
+                    monkeypatch.delenv(name, raising=False)
+            servers = [FtpServer(served, **server).__enter__() for server, *_ in kinds]
+            every += servers
             jobs = [
                 add(client, ftp.url("/pub/README", scheme=scheme), "curl", options={"ftp_tls": tls})
                 for ftp, (_, scheme, tls, _) in zip(servers, kinds, strict=True)
@@ -303,9 +306,9 @@ def test_ftp_tls_as_chosen(client, settings, served, monkeypatch):
                     now["error"],
                 )
                 client.post(f"/api/jobs/{job['id']}/cancel")
-        finally:
-            for ftp in servers:
-                ftp.__exit__(None, None, None)
+    finally:
+        for ftp in every:
+            ftp.__exit__(None, None, None)
 
 
 def test_an_ftps_servers_folder(client, settings, served, monkeypatch):
