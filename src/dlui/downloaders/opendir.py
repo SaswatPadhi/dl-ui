@@ -6,13 +6,9 @@ one at a time."""
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
-import shlex
-import sys
-import time
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
@@ -21,71 +17,33 @@ from urllib.parse import parse_qsl, quote, unquote, urlsplit
 
 from dlui import safefs
 from dlui.downloaders.base import (
-    BROWSER_AGENT,
     RATE_LIMIT,
     Details,
-    Downloader,
-    Folders,
     Item,
-    JobState,
     Media,
     RunContext,
     Unsuited,
     bare_url,
     common_folder,
-    fetch_args,
-    find_binary,
     host_folder,
-    limit_rate,
-    shared_names,
-    size_in,
 )
-from dlui.downloaders.curl import (
-    _METER,
-    _RETRYING,
-    FTP_TLS,
-    SSL_WARNING,
-    Curl,
-    _seconds,
-    _size,
-    credentials,
-    ftp,
-    protocols,
-    user_config,
-)
-from dlui.downloaders.matchers import same_key
-from dlui.downloaders.opendir_run import (
-    NOTE,
-    below,
-    canonical,
-    folder_of,
-    local,
-    origin,
-    safe_path,
-)
+from dlui.downloaders.curl import FTP_TLS, Curl, credentials, ftp, protocols
+from dlui.downloaders.listed import DONE, ListedFiles
+from dlui.downloaders.opendir_run import below, canonical, folder_of, local, origin, safe_path
 from dlui.downloaders.options import OptionSpec
 from dlui.errors import UserError
-from dlui.proxies import curl_proxy_args, curl_quoted
 
-# Runs the listing and the downloads for dl-ui (see there), with the standard library only: -I.
-_RUN = Path(__file__).with_name("opendir_run.py")
-_DONE = "done.jsonl"  # in the job's folder: the files saved (or there already), a JSON line each
 _CUT = "listing.json"  # in the job's folder: where its last listing stopped, if it did
 _LIMITS = ("depth", "files", "folders")  # (its options': a listing stops at them)
-_VIDEOS = frozenset("mp4 m4v mov webm mkv ogv flv avi wmv".split())  # (gallery-dl's)
 # Pictures a browser shows (and dl-ui's jail decodes): fetched whole, they're downloads.
 _PICTURES = frozenset("jpg jpeg png gif webp avif bmp".split())
-_BUSY = frozenset({"000", "408", "429", "500", "502", "503", "504"})  # (gallery-dl's lookups')
-# Seconds a file may come to nothing yet (curl's meter, anew at each file: "0 0 0 …") before its
-# download's speed is taken for none: a file starting, its last file's speed, as most do at once
-_QUIET = 5.0
 
 
 def _choices(*values: int) -> tuple[tuple[str, str], ...]:
     return tuple((str(value), f"{value:,}") for value in values)
 
 
-class OpenDirectory(Downloader):
+class OpenDirectory(ListedFiles):
     id = "opendir"
     name = "open-dir"
     binary = "curl"
@@ -98,8 +56,8 @@ class OpenDirectory(Downloader):
         "A folder's files, as its web server lists them (Index of /…), an S3 bucket's or an FTP "
         "server's."
     )
-    can_list = True
-    folders = True  # (by their paths in the folder)
+    # Runs the listing and the downloads (see there), with the standard library only: -I.
+    runner = Path(__file__).with_name("opendir_run.py")
     tentative = True  # (Auto's, for a web link to a folder: yt-dlp's if it isn't a listing)
     # Not a listing, or not there, or web pages in its files' place: no retry changes that. (A 403
     # may: a server's rate limit.)
@@ -158,10 +116,6 @@ class OpenDirectory(Downloader):
     def refuses(self, url: str) -> str | None:
         return None if canonical(url) else "An open directory is at an http(s) or ftp(s) link"
 
-    def lists_first(self, url: str) -> bool:
-        """Always: it downloads the files listed, by their links."""
-        return True
-
     async def version(self) -> str | None:
         """Its own, while curl is there to download its files (else it isn't installed)."""
         return self.VERSION if await super().version() else None
@@ -177,28 +131,6 @@ class OpenDirectory(Downloader):
             if name := next((p for p in reversed(path.split("/")) if p), ""):
                 return name
         return parts.hostname
-
-    # --- curl, as the job runs it --------------------------------------------------------
-
-    def _curl(self, options: dict[str, Any], ctx: RunContext) -> list[str]:
-        """curl, with the options of all its runs for the job: the user's config file, its
-        proxy (last: over anything else), its cookies and its browser, and the link's
-        credentials, if it has any (in a file of its own: a command line is anyone's to read)."""
-        argv = [find_binary(self.binary), "-q", *user_config(ctx)]  # (-q first: no ~/.curlrc)
-        argv += ["--location", "--max-redirs", "10", "--connect-timeout", "30"]
-        argv += [*protocols(ctx.url, options), "--user-agent", ctx.user_agent or BROWSER_AGENT]
-        argv += limit_rate(options.get("rate_limit") or "")
-        if ctx.cookies:
-            argv += ["--cookie", str(ctx.cookies)]
-        argv += credentials(ctx.url)
-        return argv + curl_proxy_args(ctx.proxy and ctx.proxy.url)
-
-    def _run(self, options: dict[str, Any], ctx: RunContext, spec: dict[str, Any]) -> list[str]:
-        """opendir_run, to do what ``spec`` says (written to the job's folder)."""
-        path = ctx.job_dir / f"opendir-{spec['mode']}.json"
-        safefs.write(path, ctx.job_dir, json.dumps(spec, ensure_ascii=False))
-        python = sys.executable or "python3"
-        return [python, "-I", str(_RUN), str(path), *self._curl(options, ctx)]
 
     # --- listing --------------------------------------------------------------------------
 
@@ -258,210 +190,12 @@ class OpenDirectory(Downloader):
     def details_command(
         self, options: dict[str, Any], ctx: RunContext, items: list[Item]
     ) -> Details:
-        """HEAD requests for the sizes a listing lacked (Python's): one at a time, at most two a
-        second, over a connection kept alive (as gallery-dl's lookups). (An FTP server's say
-        them all.)"""
-        files = [item for item in items if canonical(item.url or "") and not ftp(item.url or "")]
-        if not files:
-            return None
-        urls = "".join(f'url = {curl_quoted(f.url)}\noutput = "/dev/null"\n' for f in files)  # type: ignore[arg-type]
-        config = ctx.job_dir / f"sizes-{files[0].idx}.curlrc"  # (a part's: others run too)
-        safefs.write(config, ctx.job_dir, urls)
-        argv = [*fetch_args(ctx), *credentials(ctx.url), "--head", "--rate", "2/s"]
-        argv += ["--connect-timeout", "10"]
-        argv += ["--write-out", "%{urlnum}\t%{http_code}\t%header{content-length}\n"]
-
-        def read(line: str) -> tuple[Item, dict[str, Any] | None] | None:
-            num, status, length = [*line.split("\t"), "", ""][:3]
-            if not num.isdigit() or int(num) >= len(files):
-                return None
-            if status in _BUSY:  # (000: no answer)
-                return files[int(num)], None
-            if status[:1] == "2" and length.isdigit():
-                return files[int(num)], {"size": int(length)}
-            return None
-
-        return [*argv, "-K", str(config)], read
-
-    # --- downloading ----------------------------------------------------------------------
-
-    def build_command(self, url: str, options: dict[str, Any], ctx: RunContext) -> list[str]:
-        files = [
-            {
-                "key": item.key,
-                "url": item.url,
-                "path": (item.data or {}).get("path"),
-                "size": item.size,
-                "exact": bool((item.data or {}).get("exact")),
-            }
-            for item in ctx.selection or ()
-        ]
-        spec = {
-            "mode": "get",
-            "dir": str(ctx.job_dir),
-            "root": str(ctx.download_dir),
-            "tag": _tag(ctx.url),
-            "done": str(ctx.job_dir / _DONE),
-            "files": files,
-        }
-        return self._run(options, ctx, spec)
-
-    def parse_line(
-        self, line: str, stream: str, state: JobState, ctx: RunContext
-    ) -> bool | str | None:
-        if line.startswith(NOTE):
-            try:
-                note = json.loads(line[len(NOTE) :])
-            except ValueError:
-                return None
-            return self._note(note, state, ctx) if isinstance(note, dict) else None
-        if match := _METER.match(line):
-            done, total = _size(match["recv"]), _size(match["total"])
-            had = state.notes.get("had", 0)
-            if state.stats.get("downloading"):
-                state.update(file_bytes=had + done, stage="downloading")
-                if total:
-                    state.update(file_size=had + total)
-                now = time.monotonic()
-                if done:  # (its speed now; one too quick for curl to say one: its average)
-                    state.notes["flowed"] = now
-                    speed = _size(match["speed"]) or _size(match["avg"])
-                    state.update(speed=speed, eta=_seconds(match["t_left"]))
-                elif now - state.notes.get("flowed", now - _QUIET) >= _QUIET:  # (a stall)
-                    state.update(speed=0, eta=None)
-                self._how_far(state)
-            return True
-        if "% Total" in line or line.lstrip().startswith("Dload") or line.startswith("** "):
-            return True  # (the meter's heads; "** Resuming transfer from byte position")
-        if line.startswith(SSL_WARNING):
-            return True  # (FTP's TLS, as asked)
-        if match := _RETRYING.search(line):  # its server is busy, say: curl tries again
-            state.update(stage=f"no answer, or a busy server: trying again in {match[1]} s")
-        return None
-
-    def _note(self, note: dict[str, Any], state: JobState, ctx: RunContext) -> bool | str:
-        """One of opendir_run's own lines."""
-        if "run" in note:
-            return f"$ {shlex.join(str(a) for a in note['run'])}"
-        if "files" in note:
-            state.notes["files"] = note["files"]
-            return True
-        if "file" in note:  # it starts on a file
-            had = note.get("had") or 0
-            state.notes |= {"had": had, "writing": note.get("path")}
-            name = os.path.basename(note.get("path") or "") or note["file"]
-            state.update(downloading=[note["file"]], current=name, file_bytes=had)
-            state.update(file_size=_listed_size(note["file"], ctx), stage="downloading")
-            self._how_far(state)
-            return True
-        if "gone" in note:
-            state.failed += 1
-            self.note_gone(state, ctx, note["gone"], f"Removed ({note.get('why') or 'gone'})")
-            self._end_file(state)
-            return f"[opendir] {_name_of(note['gone'], ctx)}: {note.get('why')}: no longer there"
-        if "failed" in note:
-            state.failed += 1
-            self.note_failed(state, ctx, note["failed"], note.get("why") or "Failed")
-            self._end_file(state)
-            return f"[opendir] {_name_of(note['failed'], ctx)}: {note.get('why')}"
-        key = note.get("done") or note.get("present")
-        if not key or not isinstance(note.get("path"), str) or not safe_path(note["path"]):
-            return True  # (a file in the downloads, or none)
-        path = str(ctx.download_dir / note["path"])
-        state.add_file(path)
-        if "present" in note:
-            state.update(files_skipped=state.stats.get("files_skipped", 0) + 1)
-            text = f"[opendir] {note['path']} is there already"
-        else:
-            state.notes["saved"] = state.notes.get("saved", 0) + (
-                size_in(path, ctx.download_dir) or 0
-            )
-            state.update(files_done=state.stats.get("files_done", 0) + 1)
-            text = f"[opendir] saved {path}"
-        self._end_file(state)
-        return text
-
-    def _end_file(self, state: JobState) -> None:
-        state.update(downloading=[], file_bytes=None, file_size=None)
-        state.notes |= {"had": 0, "writing": None}
-        self._how_far(state)
-
-    @staticmethod
-    def _how_far(state: JobState) -> None:
-        """How far the run is with its files, and its bytes so far (a listed job's: the queue
-        says, by its listing)."""
-        stats = state.stats
-        on = bool(stats.get("downloading"))  # a file, not saved yet
-        size, got = stats.get("file_size"), stats.get("file_bytes") if on else None
-        state.update(bytes_done=state.notes.get("saved", 0) + (got or 0))
-        if not (files := state.notes.get("files")):
-            return
-        handled = stats.get("files_done", 0) + stats.get("files_skipped", 0) + state.failed
-        part = min(got / size, 1) if size and got is not None else 0
-        state.set_progress(100 * min(handled + part, files) / files)
-
-    # --- the files, on disk ---------------------------------------------------------------
-
-    def done_keys(self, ctx: RunContext) -> set[str]:
-        return set(_record(ctx))
-
-    def downloaded_items(self, ctx: RunContext) -> list[Item] | None:
-        """Those its record has, still there, as big as they are, named from the folder they
-        share."""
-        record = _record(ctx)
-        folders = Folders((str(ctx.download_dir / p) for p in record.values()), ctx.download_dir)
-        there = {k: p for k, p in record.items() if folders.is_file(str(ctx.download_dir / p))}
-        if not there:
-            return None
-        names = shared_names(list(there.values()))
-        items = []
-        for key, path in there.items():
-            if (size := size_in(path, ctx.download_dir)) is not None:
-                data = {"path": path}
-                items.append(Item(key, names[path], size=size, url=key, done=True, data=data))
-        return items or None
-
-    def paths(self, ctx: RunContext, items: list[Item]) -> dict[str, str]:
-        """Where its record says (a name that was taken numbered, as the runner numbered it)."""
-        record = _record(ctx)
-        wanted = {i.key: str(ctx.download_dir / record[i.key]) for i in items if i.key in record}
-        folders = Folders(wanted.values(), ctx.download_dir)
-        return {key: path for key, path in wanted.items() if folders.is_file(path)}
-
-    def partial(self, ctx: RunContext, item: Item, state: JobState) -> str | None:
-        """``<file>.<tag>.part`` (``_tag``), where the run is writing it (its name numbered, if
-        it was taken), else where the listing would put it."""
-        writing = (
-            state.notes.get("writing") if item.key in state.stats.get("downloading", ()) else None
-        )
-        path = writing or (item.data or {}).get("path")
-        if not path or not safe_path(path):
-            return None
-        part = ctx.download_dir / f"{path}.{_tag(ctx.url)}.part"
-        return str(part) if safefs.is_file(part, ctx.download_dir) else None
-
-    def leftovers(
-        self, ctx: RunContext, items: list[Item], stats: dict[str, Any]
-    ) -> dict[str, list[str]]:
-        """The job's partial files (``partial``) of the files listed."""
-        tag = _tag(ctx.url)
-        parts = {
-            item.key: str(ctx.download_dir / f"{path}.{tag}.part")
-            for item in items
-            if (path := (item.data or {}).get("path")) and safe_path(path)
-        }
-        folders = Folders(parts.values(), ctx.download_dir)
-        return {key: [part] for key, part in parts.items() if folders.is_file(part)}
+        """HEAD requests for the sizes a listing lacked (Python's). (An FTP server's say them
+        all.)"""
+        links = [(item, item.url or "") for item in items]
+        return self._sizes([item for item, url in links if canonical(url) and not ftp(url)], ctx)
 
     # --- pictures and clips ---------------------------------------------------------------
-
-    def whole(self, item: Item) -> bool:
-        """A picture's picture is the file itself: fetching it is downloading it."""
-        return item.thumb is not None and item.thumb == item.url
-
-    def destination(self, ctx: RunContext, item: Item) -> Path | None:
-        path = (item.data or {}).get("path")
-        return ctx.download_dir / path if path and safe_path(path) else None
 
     def folder(self, ctx: RunContext, items: list[Item], saved: list[str]) -> str | None:
         all_paths = [
@@ -494,11 +228,7 @@ class OpenDirectory(Downloader):
             for key in keys
             if (path := local_path(key))
         )
-        safefs.append(ctx.job_dir / _DONE, ctx.job_dir, lines)
-
-    def previews(self, item: Item) -> bool:
-        video = os.path.splitext(item.name)[1][1:].lower() in _VIDEOS
-        return video and (bool(canonical(item.url or "")) or item.done)
+        safefs.append(ctx.job_dir / DONE, ctx.job_dir, lines)
 
     async def preview_source(
         self,
@@ -580,35 +310,3 @@ def local_path(url: str) -> str | None:
     if not names or None in names:
         return None
     return "/".join([host_folder(url), *names])  # type: ignore[list-item]
-
-
-def _tag(url: str) -> str:
-    """What a job's partial files are named by (``<file>.<tag>.part``): its link's, however it's
-    written (``same_key``), so that a download of the same link carries on from them (a removed
-    one's, held: ``Partials``), but never another's."""
-    return hashlib.sha256(same_key(url).encode()).hexdigest()[:10]
-
-
-def _record(ctx: RunContext) -> dict[str, str]:
-    """The job's record of its files saved (or there already): where each is, from the
-    downloads, by key; in the order they came."""
-    return dict(ctx.record(_DONE, _saved))
-
-
-def _saved(line: bytes) -> tuple[str, str] | None:
-    """A line of it: a file's key, and where it is."""
-    try:
-        entry = json.loads(line.decode("utf-8", "replace"))
-    except ValueError:
-        return None
-    path = entry.get("path") if isinstance(entry, dict) else None
-    return (str(entry.get("key")), path) if isinstance(path, str) and safe_path(path) else None
-
-
-def _name_of(key: str, ctx: RunContext) -> str:
-    """A chosen file's name, as listed."""
-    return next((item.name for item in ctx.selection or () if item.key == key), key)
-
-
-def _listed_size(key: str, ctx: RunContext) -> int | None:
-    return next((item.size for item in ctx.selection or () if item.key == key), None)

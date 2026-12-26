@@ -38,6 +38,7 @@ from dlui.downloaders import (
     RunContext,
     default_registry,
     gallerydl,
+    listed,
     mega,
     megatools,
     megatools_run,
@@ -1358,7 +1359,7 @@ def test_an_open_directorys_speed_holds_as_each_of_its_files_starts(monkeypatch)
     none once nothing has come for 5 s (a stall). A file too quick for curl to say a speed as it
     ends: its average."""
     clock = [100.0]
-    monkeypatch.setattr(opendir.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(listed.time, "monotonic", lambda: clock[0])
     tool, state = opendir.OpenDirectory(), JobState()
     state.update(downloading=["https://a.b/1.jpg"])
 

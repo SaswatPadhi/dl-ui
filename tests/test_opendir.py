@@ -17,7 +17,8 @@ from fastapi.testclient import TestClient
 
 from dlui.downloaders import JobState, RunContext
 from dlui.downloaders import opendir_run as run
-from dlui.downloaders.opendir import OpenDirectory, _tag
+from dlui.downloaders.listed import tag
+from dlui.downloaders.opendir import OpenDirectory
 from tests.conftest import refresh_listing, wait_job, wait_listed, wait_tasks
 from tests.support import listings
 from tests.support.servers import FAKE_HOST, make_payload
@@ -242,7 +243,7 @@ def test_a_download_paused_carries_on_where_it_was(client, settings, file_server
     """Its file's part (its link's: ``<name>.<tag>.part``) is carried on, not started over."""
     url = file_server.url("/od/nginx+slow/")
     job = queue(client, url)
-    part = settings.download_dir / "127.0.0.1" / "od" / "nginx+slow" / f"big.bin.{_tag(url)}.part"
+    part = settings.download_dir / "127.0.0.1" / "od" / "nginx+slow" / f"big.bin.{tag(url)}.part"
     for _ in range(300):
         if part.is_file() and part.stat().st_size > 60_000:
             break
@@ -267,7 +268,7 @@ def test_a_server_that_cant_resume_sends_the_file_again(client, settings, file_s
     job = queue(client, url, paused=True)
     wait_listed(client, job["id"])
     top.joinpath("sub", "deep").mkdir(parents=True)
-    top.joinpath("sub", "deep", f"x.bin.{_tag(url)}.part").write_bytes(b"x" * 100)
+    top.joinpath("sub", "deep", f"x.bin.{tag(url)}.part").write_bytes(b"x" * 100)
     client.post(f"/api/jobs/{job['id']}/resume")
     done = wait_job(client, job["id"], timeout=60)
     assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
@@ -294,7 +295,7 @@ def test_a_web_page_isnt_saved_as_a_listed_file(client, settings, file_server):
     job = queue(client, url, paused=True)
     wait_listed(client, job["id"])
     top.joinpath("sub", "deep").mkdir(parents=True)
-    part = top / "sub" / "deep" / f"x.bin.{_tag(url)}.part"
+    part = top / "sub" / "deep" / f"x.bin.{tag(url)}.part"
     part.write_bytes(b"x" * 100)
     client.post(f"/api/jobs/{job['id']}/resume")
     done = wait_job(client, job["id"], timeout=60)
@@ -330,7 +331,7 @@ def test_a_removed_downloads_part_is_carried_on_by_its_link(client, settings, fi
     url = file_server.url("/od/apache+slow/")
     job = queue(client, url)
     folder = settings.download_dir / "127.0.0.1" / "od" / "apache+slow"
-    part = folder / f"big.bin.{_tag(url)}.part"
+    part = folder / f"big.bin.{tag(url)}.part"
     for _ in range(300):
         if part.is_file() and part.stat().st_size:
             break

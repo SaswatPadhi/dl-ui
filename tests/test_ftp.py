@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from dlui.downloaders import JobState, RunContext, default_registry
 from dlui.downloaders import opendir_run as run
-from dlui.downloaders.opendir import _tag
+from dlui.downloaders.listed import tag
 from dlui.jail import sandbox
 from tests.conftest import refresh_listing, wait_job, wait_listed
 from tests.support.servers import FAKE_HOST, FTPS_PEM, FtpServer, HttpProxy, make_payload, video
@@ -172,7 +172,7 @@ def test_an_ftp_download_carries_on(client, settings, served, rest):
         url = ftp.url("/pub/")
         job = add(client, url, paused=True)
         wait_listed(client, job["id"], looked_up=False)
-        part = settings.download_dir / "127.0.0.1" / "pub" / f"big.bin.{_tag(url)}.part"
+        part = settings.download_dir / "127.0.0.1" / "pub" / f"big.bin.{tag(url)}.part"
         part.parent.mkdir(parents=True)
         part.write_bytes(PUB["big.bin"][:100_000])
         client.post(f"/api/jobs/{job['id']}/resume")
