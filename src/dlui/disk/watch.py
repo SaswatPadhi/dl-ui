@@ -11,10 +11,11 @@ inotify watches a folder alone, not what's below it. A change of a name that's o
 folder deleted is a change for each file in it). A job's files downloaded since are found where
 they are, and watched, as it marks them (``learn``).
 
-What inotify can't see is looked for every ``SWEEP`` seconds: on a network share (NFS, SMB:
-what another machine changes there), once its watches run out (``max_user_watches``), or once
-the downloads' drive went away (unmounted); and once at start, as what changed while dl-ui was
-stopped, and after its queue overflowed.
+What inotify can't see is looked for every ``SWEEP`` seconds (a tenth of the time, at most: a
+look at 60,000 files takes 9 s): on a network share (NFS, SMB: what another machine changes
+there), once its watches run out (``max_user_watches``), or once the downloads' drive went away
+(unmounted); and once at start, as what changed while dl-ui was stopped, and after its queue
+overflowed.
 """
 
 from __future__ import annotations
@@ -113,6 +114,7 @@ class Watcher:
         self._learning: set[str] = set()  # jobs to find the files of, where they are now
         self._learned: dict[str, float] = {}  # when each was last (monotonic)
         self._everything = False  # all jobs, to check
+        self._took = 0.0  # how long that took the last time, s
         self._full = False  # inotify's watches ran out
         self._wake = asyncio.Event()
         self._task: asyncio.Task | None = None
@@ -160,7 +162,7 @@ class Watcher:
 
     async def _sweep(self) -> None:
         while True:
-            await asyncio.sleep(SWEEP)
+            await asyncio.sleep(max(SWEEP, 10 * self._took))
             self._everything = True
             self._wake.set()
 
@@ -171,7 +173,8 @@ class Watcher:
             await self._wake.wait()
             await asyncio.sleep(SETTLE)
             self._wake.clear()
-            if self._everything:
+            began = time.monotonic()
+            if everything := self._everything:
                 self._everything = False
                 try:
                     jobs = {job.id for job in await self.manager.list_jobs()}
@@ -200,6 +203,8 @@ class Watcher:
                 self._set(job_id, paths or set())
                 if paths is None:
                     self._learned.pop(job_id, None)
+            if everything:
+                self._took = time.monotonic() - began
 
     # --- what's watched --------------------------------------------------------------
 
