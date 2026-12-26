@@ -30,6 +30,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from dlui import alike
 from dlui.app import create_app, host_allowed
 from dlui.db import MIGRATIONS
 from dlui.disk import browse, peeks, sums
@@ -5400,6 +5401,93 @@ def test_previews_settings(settings, registry):
         assert choice["clips_quota"] is False
 
 
+def test_duplicates_settings(settings, registry, file_server, monkeypatch):
+    """When files are copies, as Settings has it: changed one by one (or all as by default first:
+    reset), files compared anew as it changes, refused if it isn't one Settings offers (nothing
+    else of the same request changed then), kept across restarts."""
+    with TestClient(create_app(settings, registry)) as client:
+        jobs = _pictured(client, file_server, monkeypatch)
+
+        def put(**changes):
+            return client.put("/api/settings", json={"duplicates": changes})
+
+        wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 0], [2, 0], None])
+        res = put(weight=0.5)  # (the cat and the dog look alike, by unlike names: 75%, then 50%)
+        assert res.json()["duplicates"] == alike.Rules(weight=0.5).public()
+        assert client.get("/api/state").json()["queue"]["duplicates"] == res.json()["duplicates"]
+        wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 0], None, None])
+        assert put(picture_apart=10, visual=0.95).status_code == 200  # (looked for further)
+        asked = client.get(f"/api/dupes?job={jobs['a']}&idx=0").json()
+        assert asked["thresholds"] == {"overall": 0.7, "visual": 0.95, "named": 0.85}
+        assert _dupes(client, jobs["a"]) == [[2, 0], None, None]
+        sleep = previews.chosen.sleep
+        for wrong in ({"overall": 0.4}, {"fingerprints": 0}, {"shapes": None}):
+            body = {"duplicates": wrong, "previews": {"sleep": sleep + 1}}
+            res = client.put("/api/settings", json=body)
+            assert res.status_code == 422, (wrong, res.text)
+        assert previews.chosen.sleep == sleep
+    with TestClient(create_app(settings, registry)) as again:  # (a restart)
+        rules = alike.Rules(weight=0.5, picture_apart=10, visual=0.95)
+        assert again.put("/api/settings", json={}).json()["duplicates"] == rules.public()
+        wait_until(lambda: _dupes(again, jobs["a"]) == [[2, 0], None, None])
+        res = again.put("/api/settings", json={"duplicates": {"reset": True, "checksums": 2}})
+        assert res.json()["duplicates"] == alike.Rules(checksums=2).public()
+        wait_until(lambda: _dupes(again, jobs["a"]) == [[2, 0], [2, 0], None])
+
+
+def test_files_are_fingerprinted_and_checksummed_as_many_at_once_as_settings_say(
+    settings, registry, monkeypatch
+):
+    """The download folder's pictures are fingerprinted, and its files checksummed, as many at once
+    as Settings says: one of each, by default; more as soon as it says so, or as more come."""
+    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    (folder := settings.download_dir / "x").mkdir(parents=True)
+    for n in range(3):
+        (folder / f"{n}.mp4").write_bytes(b"the same bytes" * 1000)
+    for n in range(2):
+        scene(n).save(folder / f"{n}.jpg")
+    held, gates = _holding(monkeypatch)  # (whole checksums)
+    measuring, measure, gate = [], thumbs.measure, threading.Event()
+
+    async def holding(real, kept, root):
+        measuring.append(real.name)
+        await asyncio.to_thread(gate.wait, 30)
+        return await measure(real, kept, root)
+
+    monkeypatch.setattr(thumbs, "measure", holding)
+
+    def hashing() -> list[tuple[int, int]]:  # (the download folder's: under way, waiting)
+        return [
+            (len(group["tasks"]), group["waiting"])
+            for profile in client.get("/api/tasks").json()
+            for job in profile["jobs"]
+            if job["id"] == "downloads"
+            for group in job["groups"]
+        ]
+
+    def at_once(**changes) -> None:
+        assert client.put("/api/settings", json={"duplicates": changes}).status_code == 200
+
+    with TestClient(create_app(settings, registry)) as client, contextlib.ExitStack() as later:
+        later.callback(gate.set)
+        later.callback(lambda: gates[-1].set())
+        wait_until(lambda: measuring and held)
+        assert hashing() == [(2, 3)]  # (a picture, a checksum; a picture, two checksums waiting)
+        at_once(fingerprints=3)
+        wait_until(lambda: len(measuring) == 2)
+        scene(2).save(folder / "2.jpg")
+        client.portal.call(client.app.state.services.manager.copies.walk_soon)
+        wait_until(lambda: len(measuring) == 3)  # (as it's found: there's room)
+        assert (len(held), hashing()) == (1, [(4, 2)])
+        at_once(checksums=3)
+        wait_until(lambda: len(held) == 3)
+        gate.set()
+        gates[-1].set()
+        mp4s = {f"{n}.mp4": [3, 3] for n in range(3)}  # (exact copies: three, downloaded)
+        jpgs = dict.fromkeys(f"{n}.jpg" for n in range(3))
+        wait_until(lambda: _counted(client, "x") == jpgs | mp4s and hashing() == [])
+
+
 def test_a_sites_requests_rest(client, file_server, monkeypatch):
     """Before each request to a site for a picture (prefetched, or asked for), a while at
     random up to Settings' sleep (previews.rest); none for a picture kept already."""
@@ -5431,6 +5519,7 @@ def test_settings_default_proxy(client):
         "profile_lookup_videos": {},
         "auto": {"prefer": "gallerydl", "except": list(EXCEPTIONS)},
         "previews": previews.Choice().public(),
+        "duplicates": alike.Rules().public(),
         "restarting": 0,  # (no new speed limit)
     }
 

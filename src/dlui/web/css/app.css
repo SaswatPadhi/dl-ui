@@ -263,6 +263,24 @@ div.tool-head > .tool-marker { visibility: hidden; }
 .tool-about, .tool-options { grid-column: 2; }
 .tool-options { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .5rem; }
 .tool-options[hidden] { display: none; }
+/* Duplicates: each setting's label to its left (above it, on a phone); a slider's value after it, the
+   weighting's two ends either side of it; Advanced folded, at first, as Auto is */
+.dd-grid { display: grid; grid-template-columns: 12rem minmax(0, 1fr); align-items: center; gap: .65rem 1rem; font-size: .875rem; }
+.dd-control { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem .6rem; min-width: 0; }
+.dd-control .form-range { flex: 1 1 10rem; min-width: 7rem; max-width: 20rem; touch-action: pan-y; }
+.dd-balance { flex-wrap: nowrap; }
+.dd-balance .form-range { flex: 1 1 0; min-width: 4rem; }
+.dd-value { min-width: 3.2rem; font-variant-numeric: tabular-nums; }
+.dd-end { color: var(--bs-secondary-color); }
+.dd-grid > .dd-top { align-self: start; }
+.dd-switches { display: flex; flex-direction: column; gap: .35rem; }
+.dd-switches .form-switch { margin: 0; }
+#dd-fold:not([open]) > summary { margin-bottom: 0; }
+.dd-reset { font-size: .875rem; margin-top: .75rem; }
+@media (max-width: 575.98px) {
+  .dd-grid { grid-template-columns: minmax(0, 1fr); gap: .3rem; }
+  .dd-grid > .dd-label { margin-top: .55rem; color: var(--bs-secondary-color); }
+}
 /* Auto, under the tools: folded, at first; folded, no room under its heading */
 #auto-fold:not([open]) > summary { margin-bottom: 0; }
 /* Auto's pick, and the sites where it picks the other tool: each with its label to its left */

@@ -5,41 +5,35 @@ picture's fingerprint, ``media.shrink.phash``, 64 bits; a video's, the clips the
 their clips' frames, wherever they are, and of their pictures), by their names, and by their
 bytes (exact copies, both downloaded).
 
-Overall, two files are as alike as (3 x what they look like + their names) / 4, times how close
-their shapes are (the narrower's over the wider's) and, videos, their lengths (the shorter over
-the longer); exact copies, 1. One is a copy of the other if they're exact copies, if overall
-they're over its threshold, or, while what one of them looks like isn't known yet, if their
-names are over theirs: that's still to be seen.
+Overall, two files are as alike as what they look like and their names are, each counting as
+Settings has it (``Rules``: 3 to 1, by default), times how close their shapes are (the narrower's
+over the wider's) and, videos, their lengths (the shorter over the longer); exact copies, 1. One is
+a copy of the other if they're exact copies, if overall they're over its threshold, or, while what
+one of them looks like isn't known yet, if their names are over theirs: that's still to be seen.
 
 Most pairs are never compared. One over the overall threshold either looks much like the other
-(PICTURE_APART bits apart at most; a video, a frame of it FRAME_APART bits from one of the
-other's: so a part of their fingerprints is the same, ``Index``), or has a name much like its
-(NAME_CUTOFF or more: among the names with its numbers).
+(``Rules.look_apart`` bits apart at most; a video, a frame of it ``frame_apart`` bits from one of
+the other's: so a part of their fingerprints is the same, ``Index``), or has a name much like its
+(``Rules.name_cutoff`` or more: among the names with its numbers).
 """
 
 from __future__ import annotations
 
 import functools
 import itertools
+import json
+import logging
 import math
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, fields, replace
+from typing import Any
 
 from rapidfuzz import fuzz, process
 
-THRESHOLDS = {"overall": 0.7, "visual": 0.9, "named": 0.85}  # (over which they're alike)
-# Of two shapes, the narrower over the wider, at least, for a thumbnail to be of the same picture
-# as a file it's compared with (its sides rounded): under it, it's cropped (a square of a photo)
-SAME_SHAPE = 0.97
+log = logging.getLogger("dlui")
+
 BITS = 64  # a fingerprint's
-PICTURE_APART = 6  # bits, at most, between two that look alike enough without their names
-_PARTS = 7  # of a fingerprint: PICTURE_APART bits apart, one of them is the same
-# Bits, at most, between two videos' frames of the same moment (near twins); a frame's fingerprint
-# in so many parts that, FRAME_APART bits apart, one of them is the same (a video has dozens of
-# frames: parts of fewer bits, a picture's, would find some of nearly every other video's)
-FRAME_APART = 2
-_FRAME_PARTS = FRAME_APART + 1
 
 
 # The 8 lowest frequencies of a 32-point DCT (type II), at each of its points (as shrink.py's)
@@ -74,14 +68,118 @@ def looks(a: int, b: int) -> float:
     return max(0.0, 1 - (a ^ b).bit_count() / (BITS / 2))
 
 
-# Under it, a name too unlike to make a copy of a file that doesn't look like it at all closely
-# (more than PICTURE_APART bits apart): overall, they wouldn't reach the threshold
-NAME_CUTOFF = (
-    math.floor(100 * (4 * THRESHOLDS["overall"] - 3 * looks(0, (1 << PICTURE_APART + 1) - 1))) / 100
-)
-# Bits apart, at most, of two pictures that may be copies: further, they wouldn't reach the
-# overall threshold, whatever their names
-MOST_APART = math.floor(BITS / 2 * (1 - (4 * THRESHOLDS["overall"] - 1) / 3))
+@dataclass(frozen=True)
+class Rules:
+    """When files are copies, as Settings has it (Duplicates): overall, over ``overall``, what
+    they look like counting ``weight`` of it (their names, the rest), times how close their shapes
+    are (with ``shapes``) and videos' lengths (with ``lengths``); by their names alone, over
+    ``named``, while what one of them looks like isn't known. What they look like is shown as alike
+    over ``visual``. A thumbnail of another shape than the file it's compared with (the narrower
+    over the wider, under 1 - ``crop``) is cropped: what it looks like isn't compared. Pictures are
+    looked for by what they look like ``picture_apart`` bits apart at most (further, by their
+    names: which copies are found doesn't change, only how), and videos' frames are of the same
+    moment ``frame_apart`` bits apart at most (near twins: their fingerprints in one part more than
+    that, one of them is the same). And so many files are fingerprinted at once (``fingerprints``,
+    of each kind: copies.py), and checksummed (``checksums``)."""
+
+    fingerprints: int = 1
+    checksums: int = 1
+    overall: float = 0.7
+    weight: float = 0.75
+    named: float = 0.85
+    shapes: bool = True
+    lengths: bool = True
+    visual: float = 0.9
+    crop: float = 0.03
+    picture_apart: int = 6
+    frame_apart: int = 2  # (fewer than pictures': a video has dozens of frames)
+
+    def __post_init__(self) -> None:
+        """Raises ValueError if it isn't one Settings offers."""
+        counts = (self.fingerprints, self.checksums, self.picture_apart, self.frame_apart)
+        shares = (self.overall, self.weight, self.named, self.visual, self.crop)
+        if any(isinstance(n, bool) or not isinstance(n, int) for n in counts):
+            raise ValueError("Counts are whole numbers")
+        if any(isinstance(n, bool) or not isinstance(n, int | float) for n in shares):
+            raise ValueError("Shares are numbers")
+        if not (isinstance(self.shapes, bool) and isinstance(self.lengths, bool)):
+            raise ValueError("Shapes and lengths count, or not")
+        if not (1 <= self.fingerprints <= 8 and 1 <= self.checksums <= 8):
+            raise ValueError("1 to 8 fingerprints, and checksums, at once")
+        if not all(
+            math.isfinite(s) and 0.5 <= s <= 1 for s in (self.overall, self.named, self.visual)
+        ):
+            raise ValueError("Thresholds from 50% to 100%")
+        if not (math.isfinite(self.weight) and 0 <= self.weight <= 1):
+            raise ValueError("What they look like counts 0% to 100%")
+        if not (math.isfinite(self.crop) and 0 <= self.crop <= 0.2):
+            raise ValueError("A thumbnail's shape, 0% to 20% off at most")
+        if not (0 <= self.picture_apart <= 10 and 0 <= self.frame_apart <= 6):
+            raise ValueError("Pictures 0 to 10 bits apart, and frames 0 to 6")
+
+    def public(self) -> dict[str, Any]:
+        return asdict(self)
+
+    def changed(self, changes: dict[str, Any]) -> Rules:
+        """These, as ``changes`` say (as the API's settings name them). Raises ValueError if that
+        isn't one Settings offers, TypeError if it names none."""
+        return replace(self, **changes)
+
+    @classmethod
+    def loaded(cls, text: str | None) -> Rules:
+        """As saved (``public``, JSON); what's missing or no longer offered, as by default."""
+        rules = cls()
+        try:
+            saved = json.loads(text) if text else {}
+        except ValueError:
+            return rules
+        for name, value in saved.items() if isinstance(saved, dict) else ():
+            try:
+                rules = rules.changed({name: value})
+            except (TypeError, ValueError):  # (an older dl-ui's, or not one)
+                log.warning("Settings' duplicates: %s isn't %r, as saved", name, value)
+        return rules
+
+    def matching(self) -> tuple[Any, ...]:
+        """What tells which files are copies: changed, they're compared anew."""
+        shown = {"fingerprints", "checksums", "visual"}
+        return tuple(getattr(self, f.name) for f in fields(self) if f.name not in shown)
+
+    def thresholds(self) -> dict[str, float]:
+        """Over which they're alike: overall, by what they look like, by their names."""
+        return {"overall": self.overall, "visual": self.visual, "named": self.named}
+
+    @functools.cached_property
+    def look_apart(self) -> int:
+        """Bits apart, at most, of pictures looked for by what they look like: ``picture_apart``,
+        or further while what they look like alone makes copies of them (a name counting too
+        little to make up for it, as copies of no name alike, with other numbers, aren't found by
+        it): ``name_cutoff`` finds the rest."""
+        apart = self.picture_apart
+        while self.weight * looks(0, (1 << apart + 1) - 1) >= self.overall:  # (as ``compare``'s)
+            apart += 1
+        return apart
+
+    @functools.cached_property
+    def name_cutoff(self) -> float:
+        """Under it, a name too unlike to make a copy of a file that doesn't look like it at all
+        closely (more than ``look_apart`` bits apart): overall, they wouldn't reach the threshold,
+        nor by their names alone (``named``: where what one looks like isn't told)."""
+        if self.weight >= 1:  # (names don't count overall)
+            return self.named
+        far = looks(0, (1 << self.look_apart + 1) - 1)
+        least = math.floor(100 * (self.overall - self.weight * far) / (1 - self.weight)) / 100
+        return min(self.named, least)
+
+    @functools.cached_property
+    def most_apart(self) -> int:
+        """Bits apart, at most, of two pictures that may be copies: further, they wouldn't reach
+        the overall threshold, whatever their names."""
+        least = (self.overall - (1 - self.weight)) / self.weight if self.weight else 0
+        return BITS if least <= 0 else math.floor(BITS / 2 * (1 - least))
+
+
+DEFAULT = Rules()
 
 _EXTENSION = re.compile(r"\.[^\W_]{1,5}$")
 _BRACKETED = re.compile(r"\[[^\]]*\]|\{[^}]*\}")  # ids: [dQw4w9WgXcQ]
@@ -169,14 +267,14 @@ class Likeness:
     overall: float | None  # (None as visual is)
     exact: bool = False  # the same bytes
 
-    def copy(self) -> bool:
+    def copy(self, rules: Rules = DEFAULT) -> bool:
         """Whether one is a copy of the other (or may well be, as far as it's known)."""
-        if self.exact or (self.overall is not None and self.overall >= THRESHOLDS["overall"]):
+        if self.exact or (self.overall is not None and self.overall >= rules.overall):
             return True
-        return self.visual is None and self.named >= THRESHOLDS["named"]
+        return self.visual is None and self.named >= rules.named
 
 
-def compare(a: Print, b: Print) -> Likeness | None:
+def compare(a: Print, b: Print, rules: Rules = DEFAULT) -> Likeness | None:
     """How alike two files are; None if they're of two kinds (a picture, a video)."""
     if a.video != b.video:
         return None
@@ -185,22 +283,25 @@ def compare(a: Print, b: Print) -> Likeness | None:
         return Likeness(1.0, names, 1.0, exact=True)
     if not a.video:
         visual = None
-        if a.picture is not None and b.picture is not None and _comparable(a, b):
+        if a.picture is not None and b.picture is not None and _comparable(a, b, rules):
             visual = looks(a.picture, b.picture)
     else:
-        visual = _shared(a, b)
+        visual = _shared(a, b, rules)
     if visual is None:
         return Likeness(None, names, None)
-    shape = closeness(*(_shape(p) if p.own else None for p in (a, b)))  # (a thumbnail's isn't its)
-    length = closeness(a.duration, b.duration) if a.video else 1.0
-    return Likeness(visual, names, (3 * visual + names) / 4 * shape * length)
+    shape = 1.0
+    if rules.shapes:  # (a thumbnail's isn't its)
+        shape = closeness(*(_shape(p) if p.own else None for p in (a, b)))
+    length = closeness(a.duration, b.duration) if a.video and rules.lengths else 1.0
+    overall = (rules.weight * visual + (1 - rules.weight) * names) * shape * length
+    return Likeness(visual, names, overall)
 
 
-def _shared(a: Print, b: Print) -> float | None:
+def _shared(a: Print, b: Print, rules: Rules = DEFAULT) -> float | None:
     """How much of two videos is the same footage, as far as their clips show: of each clip of
     either, how alike its frame closest to one of the other's is (any frame of any of its clips,
-    or its picture: at any moment), if they're near twins (FRAME_APART bits apart, at most); over
-    the clips of both. A clip without a twin counts against them only if the other has clips of
+    or its picture: at any moment), if they're near twins (``frame_apart`` bits apart, at most);
+    over the clips of both. A clip without a twin counts against them only if the other has clips of
     the same parts of a video (both from the start, or both from Settings' places): else they
     were cut from other moments. A picture (a site's cover, maybe) counts only for them, as a
     clip of one frame with a twin. None if nothing counts."""
@@ -214,7 +315,7 @@ def _shared(a: Print, b: Print) -> float | None:
             clips.append(((mine.picture,), False))
         for some, against in clips:
             apart = min((x ^ y).bit_count() for x in some for y in frames)
-            if apart <= FRAME_APART:
+            if apart <= rules.frame_apart:
                 got, counted = got + 1 - apart / (BITS / 2), counted + 1
             elif against:
                 counted += 1
@@ -226,25 +327,26 @@ def _shape(p: Print) -> float | None:
     return p.width / p.height if p.width and p.height else None
 
 
-def _comparable(a: Print, b: Print) -> bool:
+def _comparable(a: Print, b: Print, rules: Rules = DEFAULT) -> bool:
     """Whether two pictures' fingerprints tell how alike they look: not where one is a thumbnail
-    of another shape than the other picture (cropped: a square of a photo, say)."""
-    return (a.own and b.own) or closeness(_shape(a), _shape(b)) >= SAME_SHAPE
+    of another shape than the other picture (cropped: a square of a photo, say; their sides are
+    rounded, so a little off is the same)."""
+    return (a.own and b.own) or closeness(_shape(a), _shape(b)) >= 1 - rules.crop
 
 
-def _unlike(a: Print, b: Print, score: float | None) -> bool:
+def _unlike(a: Print, b: Print, score: float | None, rules: Rules = DEFAULT) -> bool:
     """Whether two files can't be copies, as it's quickly told (``compare`` tells the rest):
-    pictures further apart than MOST_APART; or, how alike they look not known (or not told: a
+    pictures further apart than ``most_apart``; or, how alike they look not known (or not told: a
     cropped thumbnail), names under the threshold (``score``: fuzz.ratio's, where their names
     found them)."""
     if a.checksum and a.checksum == b.checksum:
         return False
     if a.video != b.video:
         return True
-    if not a.video and a.picture is not None and b.picture is not None and _comparable(a, b):
-        return (a.picture ^ b.picture).bit_count() > MOST_APART
+    if not a.video and a.picture is not None and b.picture is not None and _comparable(a, b, rules):
+        return (a.picture ^ b.picture).bit_count() > rules.most_apart
     both = a.video and a.footage and b.footage
-    return not both and score is not None and score < 100 * THRESHOLDS["named"]
+    return not both and score is not None and score < 100 * rules.named
 
 
 def _parts(fingerprint: int, parts: int) -> list[tuple[int, int]]:
@@ -260,7 +362,8 @@ class Index:
     """The files as they're compared: each one's ``Print``, and what finds those that could be its
     copies without looking at all the others (``candidates``)."""
 
-    def __init__(self) -> None:
+    def __init__(self, rules: Rules = DEFAULT) -> None:
+        self.rules = rules  # (their fingerprints' parts by its ``look_apart``, ``frame_apart``)
         self.prints: dict[str, Print] = {}
         self._looks: dict[tuple[bool, int, int], set[str]] = {}  # (video, part, its bits)
         self._names: dict[tuple[bool, tuple[int, ...]], dict[str, str]] = {}  # by their numbers
@@ -270,11 +373,12 @@ class Index:
         self, p: Print
     ) -> tuple[set[tuple[bool, int, int]], tuple[bool, tuple[int, ...]] | None]:
         """What finds a file: the parts of its fingerprints (a picture's; a video's frames' and
-        picture's, of fewer bits apart: ``FRAME_APART``), and its name's numbers."""
+        picture's, of fewer bits apart: ``frame_apart``), and its name's numbers."""
         if p.video:
-            looks = {(True, *part) for f in p.footage for part in _parts(f, _FRAME_PARTS)}
+            parts = self.rules.frame_apart + 1
+            looks = {(True, *part) for f in p.footage for part in _parts(f, parts)}
         else:
-            prints = () if p.picture is None else _parts(p.picture, _PARTS)
+            prints = () if p.picture is None else _parts(p.picture, self.rules.look_apart + 1)
             looks = {(False, *part) for part in prints}
         return looks, ((p.video, numbers(p.name)) if p.name else None)
 
@@ -322,7 +426,7 @@ class Index:
         looks, names = self._keys(p)
         found = dict.fromkeys(set().union(*(self._looks.get(key, ()) for key in looks)))
         if names and (group := self._names.get(names)):
-            cutoff = NAME_CUTOFF if p.seen() else THRESHOLDS["named"]
+            cutoff = self.rules.name_cutoff if p.seen() else self.rules.named
             alike = process.extract(
                 p.name, group, scorer=fuzz.ratio, score_cutoff=100 * cutoff, limit=None
             )
@@ -338,6 +442,10 @@ class Index:
         found = {}
         for key, score in self._candidates(p).items():
             other = self.prints[key]
-            if not _unlike(p, other, score) and (likeness := compare(p, other)) and likeness.copy():
+            if (
+                not _unlike(p, other, score, self.rules)
+                and (likeness := compare(p, other, self.rules))
+                and likeness.copy(self.rules)
+            ):
                 found[key] = likeness
         return found

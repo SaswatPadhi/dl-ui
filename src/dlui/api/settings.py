@@ -8,6 +8,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from dlui.alike import DEFAULT
 from dlui.api.common import Route, Svc
 from dlui.api.proxies import default_proxy_id, publish_proxies, resolve_proxy_id
 from dlui.downloaders.rates import parse_rate
@@ -49,6 +50,24 @@ class PreviewsIn(BaseModel):
     sleep: float | None = None  # seconds before each request to a site, at random, at most
 
 
+class DuplicatesIn(BaseModel):
+    """When files are copies (``alike.Rules``): what's given changes, the rest stays; ``reset``,
+    all as by default first."""
+
+    reset: bool = False
+    fingerprints: int | None = None  # at once, of each kind
+    checksums: int | None = None  # at once
+    overall: float | None = None  # alike overall, over it: copies
+    weight: float | None = None  # of what they look like, overall (their names: the rest)
+    named: float | None = None  # by names alone, over it, while what one looks like isn't known
+    shapes: bool | None = None  # overall, times how close their shapes are
+    lengths: bool | None = None  # videos', times how close their lengths are
+    visual: float | None = None  # what they look like, shown as alike over it
+    crop: float | None = None  # a thumbnail's shape, this far off its file's at most: compared
+    picture_apart: int | None = None  # bits: pictures found by what they look like
+    frame_apart: int | None = None  # bits: videos' frames of the same moment
+
+
 class SettingsIn(BaseModel):
     default_proxy: str | None = None
     # Each download's, unless it has a limit of its own: "5M"; "" or null: none. Moved from
@@ -63,6 +82,7 @@ class SettingsIn(BaseModel):
     profile_lookup_videos: dict[str, LookupVideos | None] | None = None
     auto: AutoIn | None = None
     previews: PreviewsIn | None = None
+    duplicates: DuplicatesIn | None = None
 
 
 def speed(value: str | int | None) -> int | None:
@@ -76,17 +96,26 @@ def speed(value: str | int | None) -> int | None:
 @router.put("/settings")
 async def update_settings(body: SettingsIn, svc: Svc) -> dict[str, Any]:
     """Change the settings given: the default profile, the speed limit of each download,
-    how many downloads run at once (overall and per profile), Auto's, and how previews are
-    fetched. ``restarting``: how many running downloads start over (where they stopped) to
-    take a new speed limit."""
+    how many downloads run at once (overall and per profile), Auto's, how previews are
+    fetched, and when files are copies. ``restarting``: how many running downloads start over
+    (where they stopped) to take a new speed limit."""
     manager = svc.manager
     restarting = 0
-    if body.previews is not None:  # (first: none of the others changes if it's refused)
+    rules = None  # (first: none of the others changes if these are refused)
+    if body.duplicates is not None:
+        changes = body.duplicates.model_dump(exclude_unset=True, exclude={"reset"})
+        try:
+            rules = (DEFAULT if body.duplicates.reset else manager.copies.rules).changed(changes)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(422, str(exc)) from None
+    if body.previews is not None:
         try:
             choice = previews.chosen.changed(body.previews.model_dump(exclude_unset=True))
         except (TypeError, ValueError) as exc:
             raise HTTPException(422, str(exc)) from None
         await manager.set_previews(choice)
+    if rules is not None:
+        await manager.set_duplicates(rules)
     if body.default_proxy is not None:
         proxy_id = await resolve_proxy_id(svc, body.default_proxy)
         await svc.store.set_setting("default_proxy", proxy_id)
@@ -117,6 +146,7 @@ async def update_settings(body: SettingsIn, svc: Svc) -> dict[str, Any]:
         "profile_lookup_videos": manager.lookup_turns.videos,
         "auto": svc.registry.preference.public(),
         "previews": previews.chosen.public(),
+        "duplicates": manager.copies.rules.public(),
         "restarting": restarting,  # running downloads starting over to take the new limit
     }
 

@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import json
 import os
+import random
 import re
 import shlex
 import socket
@@ -88,7 +89,7 @@ from dlui.proxies import (
     scrubbed_env,
     submitted_url,
 )
-from dlui.queue import JobManager, partials, progress, tasks
+from dlui.queue import JobManager, copies, partials, progress, tasks
 from dlui.queue.commands import logged_command
 from dlui.queue.progress import Pace
 from dlui.queue.runs import Run
@@ -96,6 +97,7 @@ from dlui.queue.tasks import PICTURES, SIZES
 from dlui.queue.turns import AHEAD, Shared, Turns
 from dlui.store import FIRST, GRAB, PAUSED, QUEUED, RUNNING, Job, Store
 from tests.support.servers import scene, video
+from tests.test_alike import prints
 
 REG = default_registry()
 YT, GDL, CURL = REG.get("ytdlp"), REG.get("gallerydl"), REG.get("curl")
@@ -2701,6 +2703,67 @@ def test_what_ffmpeg_began_of_a_clip_is_gone_as_its_stopped(tmp_path, monkeypatc
     with pytest.raises(TimeoutError):
         asyncio.run(previews.grays(kept / "v.mp4", tmp_path))
     assert list(kept.iterdir()) == []
+
+
+async def test_fingerprints_and_checksums_under_way_stop_with_their_loop():
+    """Those under way (as many at once as Settings says) stop as their loop does (dl-ui stopping,
+    say): they aren't waited for."""
+    crew, under_way, both = copies._Crew(lambda: 2), [], asyncio.Event()
+
+    async def work() -> None:
+        under_way.append(asyncio.current_task())
+        if len(under_way) == 2:
+            both.set()
+        await asyncio.Event().wait()  # (till it's stopped)
+
+    async def loop() -> None:
+        async with crew:
+            crew.go(work())
+            crew.go(work())
+            await crew.room()  # (none: two are under way)
+
+    looping = asyncio.create_task(loop())
+    await both.wait()
+    looping.cancel()
+    await asyncio.wait_for(asyncio.gather(looping, return_exceptions=True), 5)
+    assert [task.cancelled() for task in under_way] == [True, True] and not crew.busy
+
+
+async def test_files_are_compared_anew_as_settings_change_and_as_they_come_and_go(monkeypatch):
+    """Settings changed, every file is compared anew, a slice at a time (in a new index, first,
+    where their fingerprints' parts change); files that come and go meanwhile are compared as they
+    are then: in the end, their copies are those the new rules make."""
+    monkeypatch.setattr(copies, "SLICE", -1)  # (a file at a time)
+    files = prints(random.Random(7), 60)
+    mine, rules = copies.Copies(None), alike.Rules(overall=0.6, picture_apart=10)
+
+    def shown(p: alike.Print, there: bool) -> None:
+        if there:
+            mine._from_jobs[p.key] = p
+        else:
+            del mine._from_jobs[p.key]
+        mine._show(p.key)
+
+    for p in files[:50]:
+        shown(p, True)
+    mine.choose(rules)
+    await asyncio.sleep(0)
+    assert mine._indexing is not None  # (its new index begun)
+    for p in files[50:]:
+        shown(p, True)
+    for p in files[:5]:
+        shown(p, False)
+    await mine._rematching
+    kept = files[5:]
+    assert set(mine.index.prints) == {p.key for p in kept} and mine._indexing is None
+
+    def copies_of(p: alike.Print) -> set[str]:
+        return {
+            q.key for q in kept if q != p and (a := alike.compare(p, q, rules)) and a.copy(rules)
+        }
+
+    found = {key: set(them) for key, them in mine.pairs.items() if them}
+    assert found == {p.key: them for p in kept if (them := copies_of(p))}
 
 
 def test_a_clips_frames_fingerprinted_twice_at_once_end_quietly(tmp_path, monkeypatch):

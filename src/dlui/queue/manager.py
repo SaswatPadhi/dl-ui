@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from dlui import safefs
+from dlui.alike import Rules
 from dlui.config import Settings
 from dlui.disk import peeks, storage
 from dlui.downloaders import AUTO, Downloader, Item, Registry
@@ -133,6 +134,8 @@ class JobManager:
         await self.quotas.start()
         if saved := await self.store.get_setting("previews"):  # (else as it is: by default)
             previews.choose(Choice.loaded(saved))
+        if saved := await self.store.get_setting("duplicates"):
+            self.copies.choose(Rules.loaded(saved))
         self.registry.preference = Preference.loaded(
             await self.store.get_setting("auto_prefer"), await self.store.get_setting("auto_except")
         )
@@ -213,6 +216,7 @@ class JobManager:
             "speed_limit": self.speed_limit,  # bytes/s, each download without a limit of its own
             "sort": self.order.sorted_by,  # the sort last chosen: None till one is
             "previews": previews.chosen.public(),  # how they're fetched (Settings)
+            "duplicates": self.copies.rules.public(),  # when files are copies (Settings)
             "mega_quota": self.quotas.used_up(),  # by profile: until when MEGA's quota is used up
             "anonymous_volumes": self.anonymous_volumes,  # e.g. ["/downloads"]: nothing mounted
         }
@@ -240,6 +244,13 @@ class JobManager:
         """How many running downloads start over to take their new speed limit (those that
         can resume: the others keep the old one until they next start)."""
         return sum(run.takes_new_limit() for run in self.active.values())
+
+    async def set_duplicates(self, rules: Rules) -> None:
+        """Tell copies as Settings' ``rules`` say from now on (saved): files compared anew, if
+        that's changed, and as many fingerprinted, and checksummed, at once as they say."""
+        self.copies.choose(rules)
+        await self.store.set_setting("duplicates", json.dumps(rules.public()))
+        self.publish_queue()
 
     async def set_previews(self, choice: Choice) -> None:
         """Fetch previews as Settings' ``choice`` says from now on (saved): each download's

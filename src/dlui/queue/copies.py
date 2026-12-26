@@ -15,10 +15,10 @@ The download folder's files are found by walking it: FIRST_WALK after dl-ui star
 WALK_EVERY then, and soon after something's moved to the trash or out of it. What's known of each
 is kept where the Downloads window keeps its small copies (``disk.peeks``), by its path, size and
 time; a picture there whose fingerprint isn't kept yet gets it from the file, without that copy,
-in the background, one at a time, at the lowest priorities, and not while what a window shows is
-being made. A downloaded file is one file compared, whichever jobs have it, the download folder
-too: what its jobs' listings say of it, with the fingerprint the folder's kept of it if they
-have none.
+in the background, as many at once as Settings says (one, by default: ``Rules.fingerprints``), at
+the lowest priorities, and not while what a window shows is being made. A downloaded file is one
+file compared, whichever jobs have it, the download folder too: what its jobs' listings say of it,
+with the fingerprint the folder's kept of it if they have none.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from dlui import alike, safefs
-from dlui.alike import Clip, Index, Likeness, Print
+from dlui.alike import Clip, Index, Likeness, Print, Rules
 from dlui.disk import browse, peeks, sums
 from dlui.media import previews, thumbs
 from dlui.media.previews import MOST_CLIPS, preview_id
@@ -56,6 +56,58 @@ RESTING = 300.0  # s: a file whose picture couldn't be had isn't asked for again
 FIRST_WALK = 60.0  # s after dl-ui starts: the download folder's files are compared from then on
 WALK_EVERY = 300.0  # s: it's walked again (for what others put there, or took away)
 SLICE = 0.02  # s: compared at once at most, the loop let go of then (thousands of files)
+
+
+class _Crew:
+    """Up to ``size()`` jobs at once (Settings', as it is as each starts), each a task; those under
+    way as it's left (stopped) stopped too."""
+
+    def __init__(self, size: Callable[[], int]) -> None:
+        self._size = size
+        self._doing: set[asyncio.Task[Any]] = set()
+        self._done = asyncio.Event()  # (one done, or woken: there may be more to start)
+
+    @property
+    def busy(self) -> bool:
+        return bool(self._doing)
+
+    def wake(self) -> None:
+        """There may be more to start now: more to do, or more at once (Settings changed)."""
+        self._done.set()
+
+    async def wait(self) -> None:
+        """Till one is done, or it's woken."""
+        self._done.clear()
+        await self._done.wait()
+
+    async def room(self) -> None:
+        """Till fewer are under way than there may be."""
+        while len(self._doing) >= self._size():
+            await self.wait()
+
+    def go(self, work: Coroutine[Any, Any, Any]) -> None:
+        task = asyncio.create_task(work)
+        self._doing.add(task)
+        task.add_done_callback(self._ended)
+
+    def _ended(self, task: asyncio.Task[Any]) -> None:
+        self._doing.discard(task)
+        if not task.cancelled() and (exc := task.exception()) is not None:
+            log.warning("couldn't fingerprint or checksum a file: %s", exc, exc_info=exc)
+        self._done.set()
+
+    async def idle(self) -> None:
+        """Till none is under way."""
+        while self._doing:
+            await self.wait()
+
+    async def __aenter__(self) -> _Crew:
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        for task in self._doing:
+            task.cancel()
+        await asyncio.gather(*self._doing, return_exceptions=True)
 
 
 def video(name: str, tool: Downloader | None = None, item: Item | None = None) -> bool | None:
@@ -100,7 +152,8 @@ class Copies:
 
     def __init__(self, manager: JobManager) -> None:
         self.manager = manager
-        self.index = Index()
+        self.rules = alike.DEFAULT  # (Settings': ``choose``)
+        self.index = Index(self.rules)
         self.pairs: dict[str, dict[str, Likeness]] = {}  # by file: its copies, how alike each is
         self.ignored: set[tuple[str, str]] = set()  # pairs said not to be copies (the lesser first)
         self._owners: dict[str, set[str]] = {}  # by file: the jobs that have it
@@ -153,6 +206,9 @@ class Copies:
         self._measuring: asyncio.Task[None] | None = None
         self._redoing: asyncio.Task[None] | None = None
         self._tasks: set[asyncio.Task[None]] = set()  # (others, under way)
+        self._rematching: asyncio.Task[None] | None = None
+        self._indexing: Index | None = None  # (being made, as Settings' changed: ``_rematch``)
+        self._crews: set[_Crew] = set()  # (fingerprinting, checksumming: as many as Settings says)
 
     def downloads(self, peeks: Peeks) -> None:
         """Compare the download folder's files too, with what the Downloads window keeps of them
@@ -173,6 +229,7 @@ class Copies:
         thumbs.unlisten(self.fingerprinted)
         tasks = [self._work, self._fixing, *self._due.values(), *self._getting.values()]
         tasks += [self._walking, self._measuring, self._redoing, self._reframing, self._summing]
+        tasks += [self._rematching]
         tasks += self._tasks
         tasks = [task for task in tasks if task]
         for task in tasks:
@@ -184,6 +241,74 @@ class Copies:
         for job_id, *_ in await self.manager.store.job_heads():
             with contextlib.suppress(Exception):  # (gone meanwhile, say: as it changes)
                 await self._gather(job_id)
+
+    def choose(self, rules: Rules) -> None:
+        """Settings' duplicates from now on: files compared anew if what tells copies changed (in
+        the background: ``_rematch``), and as many fingerprinted, and checksummed, at once as they
+        say (those under way finish first, if that's fewer)."""
+        was, self.rules = self.rules, rules
+        self._wake()
+        if rules.matching() == was.matching():
+            return
+        if self._rematching:  # (and the index it was making, if it was)
+            self._rematching.cancel()
+            self._indexing = None
+        if self.index.prints:
+            self._rematching = asyncio.create_task(self._rematch(rules))
+        else:  # (none to compare anew: as dl-ui starts, say)
+            self._rematching, self.index = None, Index(rules)
+
+    async def _rematch(self, rules: Rules) -> None:
+        """Every file's copies anew, as ``rules`` say: their fingerprints in other parts first, if
+        those change (a new index, made from the old one, which it follows meanwhile: ``_put``);
+        at most SLICE at once, the loop let go of then."""
+        loop = asyncio.get_running_loop()
+        began = loop.time()
+
+        async def slice_() -> None:
+            nonlocal began
+            if loop.time() - began > SLICE:
+                await asyncio.sleep(0)
+                began = loop.time()
+
+        try:
+            now = self.index.rules
+            if (rules.look_apart, rules.frame_apart) != (now.look_apart, now.frame_apart):
+                self._indexing = Index(rules)
+                for key in list(self.index.prints):
+                    if (p := self.index.prints.get(key)) is not None:  # (still: gone meanwhile)
+                        self._indexing.add(p)
+                    await slice_()
+                self.index, self._indexing = self._indexing, None
+            self.index.rules = rules
+            for key in list(self.index.prints):
+                if (p := self.index.prints.get(key)) is not None:
+                    self._unpair(key)
+                    self._pair(p)
+                await slice_()
+        finally:
+            if self._rematching is asyncio.current_task():
+                self._rematching, self._indexing = None, None
+
+    def _wake(self) -> None:
+        """There may be more to start now (more to do, or more at once): crews waiting see."""
+        for crew in self._crews:
+            crew.wake()
+
+    def _crew(self, size: Callable[[], int]) -> contextlib.AbstractAsyncContextManager[_Crew]:
+        """A crew of so many at once (``size``), woken as Settings change."""
+
+        @contextlib.asynccontextmanager
+        async def crewed() -> Any:
+            crew = _Crew(size)
+            self._crews.add(crew)
+            try:
+                async with crew:
+                    yield crew
+            finally:
+                self._crews.discard(crew)
+
+        return crewed()
 
     # --- as things change ----------------------------------------------------------------------
 
@@ -284,6 +409,7 @@ class Copies:
             if self._unread and not self._fixing:
                 self._fixing = asyncio.create_task(self._refingerprint())
             self._reframe_later(unframed)
+            self._wake()  # (more to do: those under way go on, and there may be room)
             by_idx = {item.idx: key for item in items if (key := key_of(job_id, item)) in prints}
             for idx, key in self._keys.get(job_id, {}).items():  # downloaded since: its path now
                 if key.startswith("j:") and (now := by_idx.get(idx)) and now.startswith("p:"):
@@ -403,19 +529,26 @@ class Copies:
         return tuple(found)
 
     async def _refingerprint(self) -> None:
-        """Fingerprint the pictures kept from before fingerprints, one at a time, those of the
-        files compared alone, each shown among its job's running tasks as it is; each tells as
-        it's done (``fingerprinted``)."""
-        root = self.manager.settings.download_dir
+        """Fingerprint the pictures kept from before fingerprints, as many at once as Settings
+        says (``Rules.fingerprints``), those of the files compared alone, each shown among its
+        job's running tasks as it is; each tells as it's done (``fingerprinted``)."""
         try:
-            while self._unread:
-                picture = next(iter(self._unread))
-                name = self._unread.pop(picture)
-                with contextlib.suppress(OSError):
-                    work = thumbs.refingerprint(picture, root)
-                    await self._hashing(picture.parent.parent.name, name, work, picture)
+            async with self._crew(lambda: self.rules.fingerprints) as crew:
+                while self._unread or crew.busy:
+                    if not self._unread:
+                        await crew.wait()  # (more may come meanwhile)
+                        continue
+                    await crew.room()
+                    if self._unread:
+                        picture = next(iter(self._unread))
+                        crew.go(self._refingerprint_one(picture, self._unread.pop(picture)))
         finally:
             self._fixing = None
+
+    async def _refingerprint_one(self, picture: Path, name: str) -> None:
+        with contextlib.suppress(OSError):
+            work = thumbs.refingerprint(picture, self.manager.settings.download_dir)
+            await self._hashing(picture.parent.parent.name, name, work, picture)
 
     async def _hashing(
         self, job_id: str, what: str, work: Coroutine[Any, Any, _T], kept: Path | None = None
@@ -480,32 +613,38 @@ class Copies:
 
     async def _reframe(self) -> None:
         """Fingerprint the frames of the clips cut without them (an older dl-ui's, or their
-        fingerprinting stopped) from the clips themselves, one at a time, at the lowest
-        priorities, and not while what a window shows is being made; each shown among the running
-        tasks of its job (or the download folder's) as it is, and told as it's done
-        (``fingerprinted``)."""
-        root = self.manager.settings.download_dir
+        fingerprinting stopped) from the clips themselves, as many at once as Settings says
+        (``Rules.fingerprints``), at the lowest priorities, and not while what a window shows is
+        being made; each shown among the running tasks of its job (or the download folder's) as it
+        is, and told as it's done (``fingerprinted``)."""
         try:
-            while self._unframed:
-                await self.manager.pictures.unviewed()
-                if not self._unframed:
-                    break
-                clip = next(iter(self._unframed))
-                what, start = self._unframed.pop(clip)
-                if clip in thumbs.framing() or await asyncio.to_thread(
-                    safefs.exists, clip.with_suffix(".phash"), root
-                ):  # (as it's cut, those it was cut with: or done since)
-                    continue
-                try:
-                    work = thumbs.frames_from(clip, root, start)
-                    await self._hashing(self._owner(clip), what, work, clip)
-                except TimeoutError:  # (no CPU to spare, as downloads run: as it's read again)
-                    continue
-                except OSError as exc:  # (not one FFmpeg reads: not again, till dl-ui starts again)
-                    log.debug("couldn't fingerprint the frames of %s: %s", clip.name, exc)
-                    self._unframeable.add(clip)
+            async with self._crew(lambda: self.rules.fingerprints) as crew:
+                while self._unframed or crew.busy:
+                    if not self._unframed:
+                        await crew.wait()  # (more may come meanwhile)
+                        continue
+                    await crew.room()
+                    await self.manager.pictures.unviewed()
+                    if self._unframed:
+                        clip = next(iter(self._unframed))
+                        crew.go(self._reframe_one(clip, *self._unframed.pop(clip)))
         finally:
             self._reframing = None
+
+    async def _reframe_one(self, clip: Path, what: str, start: float) -> None:
+        root = self.manager.settings.download_dir
+        if clip in thumbs.framing() or await asyncio.to_thread(
+            safefs.exists, clip.with_suffix(".phash"), root
+        ):  # (as it's cut, those it was cut with: or done since)
+            return
+        try:
+            work = thumbs.frames_from(clip, root, start)
+            await self._hashing(self._owner(clip), what, work, clip)
+        except TimeoutError:  # (no CPU to spare, as downloads run: as it's read again)
+            return
+        except OSError as exc:  # (not one FFmpeg reads: not again, till dl-ui starts again)
+            log.debug("couldn't fingerprint the frames of %s: %s", clip.name, exc)
+            self._unframeable.add(clip)
 
     def _sum_todo(self) -> list[tuple[str, bool]]:
         """The download folder's files whose checksums are to be had, in order: of each file of the
@@ -559,21 +698,25 @@ class Copies:
         )
 
     async def _sum(self) -> None:
-        """Make the download folder's files' checksums, one at a time, and not while what a
-        window shows is being made: those to be had (``_sum_todo``), then those to be had then
-        (the whole ones of files whose partial ones are the same), till there are none."""
+        """Make the download folder's files' checksums, as many at once as Settings says
+        (``Rules.checksums``), and not while what a window shows is being made: those to be had
+        (``_sum_todo``), then those to be had then (the whole ones of files whose partial ones
+        are the same: a pass's all made first), till there are none."""
         last = None  # (a pass that made none: the next one, the same, isn't gone through)
         try:
-            while (todo := self._sum_todo()) and todo != last:
-                self._sum_pass, self._sum_next, self._sum_left, last = todo, 0, len(todo), todo
-                for path, wholly in todo:
-                    if self._sum_due(path, wholly):
-                        await self.manager.pictures.unviewed()
-                    self._sum_next += 1  # (under way, or passed over)
-                    if self._sum_due(path, wholly):  # (still: the folder walked meanwhile, say)
-                        self._sum_left -= 1
-                        await self._sum_one(path, wholly)
-                        last = None
+            async with self._crew(lambda: self.rules.checksums) as crew:
+                while (todo := self._sum_todo()) and todo != last:
+                    self._sum_pass, self._sum_next, self._sum_left, last = todo, 0, len(todo), todo
+                    for path, wholly in todo:
+                        if self._sum_due(path, wholly):
+                            await crew.room()
+                            await self.manager.pictures.unviewed()
+                        self._sum_next += 1  # (under way, or passed over)
+                        if self._sum_due(path, wholly):  # (still: the folder walked meanwhile)
+                            self._sum_left -= 1
+                            crew.go(self._sum_one(path, wholly))
+                            last = None
+                    await crew.idle()
         finally:
             self._summing, self._sum_pass, self._sum_next, self._sum_left = None, [], 0, 0
 
@@ -685,6 +828,7 @@ class Copies:
                 self._unmeasured[path] = name
         if self._unmeasured and not self._measuring:
             self._measuring = asyncio.create_task(self._measure())
+        self._wake()  # (more to do: those under way go on, and there may be room)
         await self._shown(prints)
 
     def _disk_prints(
@@ -754,23 +898,30 @@ class Copies:
 
     async def _measure(self) -> None:
         """Fingerprint the download folder's pictures whose fingerprints aren't kept, from the
-        files, one at a time, at the lowest priorities, and not while what a window shows is
-        being made; each tells as it's kept (``fingerprinted``)."""
+        files, as many at once as Settings says (``Rules.fingerprints``), at the lowest
+        priorities, and not while what a window shows is being made; each tells as it's kept
+        (``fingerprinted``)."""
         try:
-            while self._unmeasured:
-                await self.manager.pictures.unviewed()
-                if not self._unmeasured:
-                    break
-                path = next(iter(self._unmeasured))
-                name = self._unmeasured.pop(path)
-                try:
-                    work = self._measured(path, name)
-                    if await self._hashing(FOLDER, path.rpartition("/")[2], work) is None:
-                        self._unmeasurable.add(name)  # (stopped: not as it's read again, either)
-                except OSError as exc:  # (no process to spare, say: as it's walked again)
-                    log.debug("couldn't fingerprint %s: %s", path, exc)
+            async with self._crew(lambda: self.rules.fingerprints) as crew:
+                while self._unmeasured or crew.busy:
+                    if not self._unmeasured:
+                        await crew.wait()  # (more may come meanwhile)
+                        continue
+                    await crew.room()
+                    await self.manager.pictures.unviewed()
+                    if self._unmeasured:
+                        path = next(iter(self._unmeasured))
+                        crew.go(self._measure_one(path, self._unmeasured.pop(path)))
         finally:
             self._measuring = None
+
+    async def _measure_one(self, path: str, name: str) -> None:
+        try:
+            work = self._measured(path, name)
+            if await self._hashing(FOLDER, path.rpartition("/")[2], work) is None:
+                self._unmeasurable.add(name)  # (stopped: not as it's read again, either)
+        except OSError as exc:  # (no process to spare, say: as it's walked again)
+            log.debug("couldn't fingerprint %s: %s", path, exc)
 
     async def _measured(self, path: str, name: str) -> thumbs.Fingerprint | None:
         """The fingerprint of a picture of the download folder's (``name``: where it's kept with
@@ -833,6 +984,8 @@ class Copies:
             if key in self.index.prints:
                 self._unpair(key)
                 self.index.remove(key)
+                if self._indexing is not None:
+                    self._indexing.remove(key)
         elif self.index.prints.get(key) != p:
             self._put(p)
 
@@ -840,6 +993,12 @@ class Copies:
         """A file compared as it is now: its copies anew."""
         self._unpair(p.key)
         self.index.add(p)
+        if self._indexing is not None:
+            self._indexing.add(p)
+        self._pair(p)
+
+    def _pair(self, p: Print) -> None:
+        """A file's copies, as the index finds them, both ways."""
         copies = self.index.copies(p)
         self.pairs[p.key] = copies
         for other, likeness in copies.items():

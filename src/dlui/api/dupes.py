@@ -13,7 +13,6 @@ from typing import Annotated, Any
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, model_validator
 
-from dlui.alike import THRESHOLDS
 from dlui.api.common import MOST_AT_ONCE, Route, Svc, names_tag
 from dlui.api.items import Index, Seen, seen_of, shown_item
 from dlui.disk import browse
@@ -148,7 +147,7 @@ async def get_dupes(
         | {"width": own.width if own.own else None, "height": own.height if own.own else None},
         "copies": found,
         "comparing": copies.want(lacking),  # (what they look like on its way, first)
-        "thresholds": THRESHOLDS,
+        "thresholds": copies.rules.thresholds(),
     }
     body = json.dumps(answer, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
     tag = f'"{hashlib.blake2b(body, digest_size=12).hexdigest()}"'

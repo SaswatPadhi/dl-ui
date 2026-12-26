@@ -4,6 +4,7 @@ import { dismissAll } from "./ask.js";
 import "./auto.js";
 import "./back.js";
 import "./dupes.js";
+import "./duplicates.js";
 import "./form.js";
 import { closeOptions } from "./jobsheet.js";
 import { closeLink } from "./linksheet.js";

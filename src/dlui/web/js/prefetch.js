@@ -41,8 +41,8 @@ async function save(changes) {
 }
 
 /** A dropdown of ``choices`` with ``value`` chosen, its button showing ``icon`` and the value as
- * ``text`` writes it. */
-function pick(el, value, choices, header, icon, text = String) {
+ * ``text`` writes it (Duplicates' too: duplicates.js). */
+export function pick(el, value, choices, header, icon, text = String) {
   const all = [...new Set([...choices, value])].sort((a, b) => a - b);
   const item = (n) => `<li><button type="button" class="dropdown-item${n === value ? " active" : ""}"
     data-value="${n}">${esc(text(n))}</button></li>`;

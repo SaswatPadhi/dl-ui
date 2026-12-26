@@ -483,6 +483,59 @@
             </div>
           </section>
 
+          <!-- When files are copies: how many are fingerprinted and checksummed at once, the thresholds,
+               what counts, and, folded, the rest (duplicates.js) -->
+          <section id="duplicates">
+            <h3 class="h6">Duplicates</h3>
+            <h4 class="settings-sub">Hashing</h4>
+            <div class="dd-grid">
+              <span id="dd-fingerprints-label" class="dd-label">Fingerprints</span>
+              <div class="dd-control"><div id="dd-fingerprints" class="dropdown" role="group" aria-labelledby="dd-fingerprints-label"></div><span
+                class="dd-end">at a time</span></div>
+              <span id="dd-checksums-label" class="dd-label">Checksums</span>
+              <div class="dd-control"><div id="dd-checksums" class="dropdown" role="group" aria-labelledby="dd-checksums-label"></div><span
+                class="dd-end">at a time</span></div>
+            </div>
+            <h4 class="settings-sub">Matching</h4>
+            <div class="dd-grid">
+              <label for="dd-overall" class="dd-label">Match threshold</label>
+              <div class="dd-control"><input id="dd-overall" class="form-range" type="range" min="50" max="100" step="1"><output
+                for="dd-overall" class="dd-value"></output></div>
+              <label for="dd-weight" class="dd-label">Weighting</label>
+              <div class="dd-control dd-balance"><span class="dd-end" aria-hidden="true">Appearance</span><input id="dd-weight"
+                class="form-range" type="range" min="0" max="100" step="1" aria-label="Weighting: appearance to name"><span
+                class="dd-end" aria-hidden="true">Name</span><output for="dd-weight" class="dd-value"></output></div>
+              <label for="dd-named" class="dd-label">Name-only threshold</label>
+              <div class="dd-control"><input id="dd-named" class="form-range" type="range" min="50" max="100" step="1"><output
+                for="dd-named" class="dd-value"></output></div>
+              <span class="dd-label dd-top">Penalize</span>
+              <div class="dd-switches">
+                <div class="form-check form-switch"><input id="dd-shapes" class="form-check-input" type="checkbox" role="switch"><label
+                  class="form-check-label" for="dd-shapes">Different aspect ratios</label></div>
+                <div class="form-check form-switch"><input id="dd-lengths" class="form-check-input" type="checkbox" role="switch"><label
+                  class="form-check-label" for="dd-lengths">Different video lengths</label></div>
+              </div>
+            </div>
+            <details id="dd-fold">
+              <summary class="settings-sub">Advanced</summary>
+              <div class="dd-grid">
+                <label for="dd-visual" class="dd-label">Highlight appearance at</label>
+                <div class="dd-control"><input id="dd-visual" class="form-range" type="range" min="50" max="100" step="1"><output
+                  for="dd-visual" class="dd-value"></output></div>
+                <label for="dd-crop" class="dd-label">Thumbnail crop tolerance</label>
+                <div class="dd-control"><input id="dd-crop" class="form-range" type="range" min="0" max="20" step="1"><output
+                  for="dd-crop" class="dd-value"></output></div>
+                <span id="dd-picture-label" class="dd-label">Image tolerance</span>
+                <div class="dd-control"><div id="dd-picture-apart" class="dropdown" role="group" aria-labelledby="dd-picture-label"></div><span
+                  class="dd-end">bits</span></div>
+                <span id="dd-frame-label" class="dd-label">Video frame tolerance</span>
+                <div class="dd-control"><div id="dd-frame-apart" class="dropdown" role="group" aria-labelledby="dd-frame-label"></div><span
+                  class="dd-end">bits</span></div>
+              </div>
+            </details>
+            <button id="dd-reset" type="button" class="btn btn-link btn-sm p-0 dd-reset">Reset to defaults</button>
+          </section>
+
           <!-- The tools: each one's version, and its options' defaults (new downloads', as this device
                remembers them: form.js), one tool's open at a time (settings.js); then, folded,
                where yt-dlp and gallery-dl both know a site, the one Auto picks, but the other on the
