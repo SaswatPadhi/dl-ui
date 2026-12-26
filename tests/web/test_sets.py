@@ -12,11 +12,13 @@ from typing import Any
 from dlui.queue import copies
 from tests.support.servers import scene
 from tests.web.conftest import (
+    CORNERS,
     DESKTOP,
     PHONE,
     TOP,
     Hand,
     open_page,
+    rounded,
     scrolled_to,
     serve,
     settled,
@@ -135,6 +137,7 @@ def test_the_sets_of_copies_in_their_orders_searched_and_as_a_list(browser):
             ".map((b) => b.textContent.trim())"
         )
         assert buttons == ["Extra", "Alike", "Copies", "Name"]
+        assert page.evaluate(CORNERS) == rounded(4)
 
         page.fill("#files-filter", "dusk")  # (one of its copies' names)
         shown(page, ["harbour.jpg"])

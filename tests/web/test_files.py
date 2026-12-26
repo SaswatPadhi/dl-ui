@@ -9,7 +9,18 @@ import re
 
 from dlui.downloaders import Item
 from tests.support.servers import picture
-from tests.web.conftest import DESKTOP, MARK, NAMES, PHONE, gallery, open_page, serve, until
+from tests.web.conftest import (
+    CORNERS,
+    DESKTOP,
+    MARK,
+    NAMES,
+    PHONE,
+    gallery,
+    open_page,
+    rounded,
+    serve,
+    until,
+)
 
 COUNT = "() => document.querySelector('#files-count').textContent"
 NONE = """() => { const none = document.querySelector('#files-none');
@@ -179,6 +190,23 @@ def test_a_file_is_taken_to_be_as_high_as_its_own_windows(browser):
             page.click("#files-modal .btn-close")
             page.wait_for_selector("#files-modal", state="hidden")
         assert seen[0] != seen[1]  # (else this tells nothing)
+        page.context.close()
+        assert not page.errors
+
+
+def test_the_sort_buttons_shown_are_a_group(browser):
+    """Of the sort buttons, those that sort by nothing the files have are hidden: the others are a
+    group all the same, round at both ends, in a job's window and in Downloads'."""
+    items = {"done00": [Item(name, name) for name in ("a.jpg", "b.jpg")]}
+    with serve(jobs=[gallery()], items=items, files=["a.txt"]) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        for opened, shown in ((".job[data-id=done00]", 2), ("#open-downloads", 4)):
+            page.click(opened)
+            page.wait_for_selector("#files-list [data-idx]")
+            groups = f"JSON.stringify(({CORNERS})())"
+            until(page, f"(groups) => {groups} === JSON.stringify(groups)", rounded(shown))
+            page.click("#files-modal .btn-close")
+            page.wait_for_selector("#files-modal", state="hidden")
         page.context.close()
         assert not page.errors
 

@@ -500,9 +500,11 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 #sort-menu { --bs-dropdown-min-width: 0; --bs-dropdown-link-active-bg: var(--bs-secondary);
   --bs-dropdown-link-active-color: #fff; }
 #sort-menu .dropdown-item:not(.active) .bi { visibility: hidden; }
-.files-order > :not(:has(~ :not([hidden]))) { /* keys no file has are hidden: the last one shown ends the group */
+/* Keys no file has are hidden: the last one shown ends the group, and the first one starts it (over
+   Bootstrap's own, by which one between others has no corners: it takes an id) */
+#files-modal .files-order > :not(:has(~ :not([hidden]))) {
   border-top-right-radius: var(--bs-btn-border-radius); border-bottom-right-radius: var(--bs-btn-border-radius); }
-.files-order > :not([hidden], :not([hidden]) ~ *) { margin-left: 0; /* and the first one starts it */
+#files-modal .files-order > :not([hidden], :not([hidden]) ~ *) { margin-left: 0;
   border-top-left-radius: var(--bs-btn-border-radius); border-bottom-left-radius: var(--bs-btn-border-radius); }
 @media (max-width: 991.98px) { #files-sort { flex-basis: 100%; } .files-order .btn { padding-inline: .25rem; } } /* filling a row */
 /* A file's copies' two: a row of their own, side by side while there's room, else a row each, filled */

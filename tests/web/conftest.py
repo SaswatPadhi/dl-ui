@@ -311,6 +311,20 @@ def settled(page: Any, script: str, arg: Any = None) -> Any:
     return values[-1]
 
 
+# The sort buttons shown in the file window, a list for each group of them: whether each has round
+# corners [at its left, at its right]
+CORNERS = """() => [...document.querySelectorAll('#files-modal .files-order')]
+  .filter((group) => group.checkVisibility())
+  .map((group) => [...group.children].filter((btn) => !btn.hidden)
+    .map((btn) => ['Left', 'Right'].map((side) =>
+      parseFloat(getComputedStyle(btn)[`borderTop${side}Radius`]) > 0)))"""
+
+
+def rounded(*groups: int) -> list[list[list[bool]]]:
+    """CORNERS of groups of so many buttons: round at the ends of each alone."""
+    return [[[n == 0, n == size - 1] for n in range(size)] for size in groups]
+
+
 # How far down the window something is
 TOP = "(sel) => Math.round(document.querySelector(sel).getBoundingClientRect().top)"
 
