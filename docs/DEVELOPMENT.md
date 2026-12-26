@@ -45,6 +45,13 @@ uv run --with playwright pytest tests/web
 - Wait for what a test looks for (`until`), not for a set time.
 - One that fails now and then is best run as it failed: many times, beside others (`-n 4`).
 
+**The leak check** (`tests/image`) runs dl-ui's image on a network of Docker's that leads nowhere. Every tool lists, shows and downloads files through two profiles and Direct, while each packet that leaves is noted, and secrets are planted for the sites to find. CI runs it on every image, before it's published:
+
+```sh
+docker build -t dl-ui .
+DLUI_IMAGE=dl-ui uv run pytest tests/image    # Linux, 3 minutes
+```
+
 **dl-ui's browser** has tests of its own, which need Docker and its image ([below](#the-browser)).
 
 **The README's screenshots** are retaken against the tests' servers, in Google Chrome:
@@ -70,6 +77,8 @@ Subclass `dlui.downloaders.Downloader`. It needs:
 - `build_command(url, options, ctx)`: the command that downloads it, run in the tools' jail, through the job's profile
 - `parse_line(…)`: its progress, files and errors, from what it prints
 - `can_list` and `list_items(…)`, if its files can be chosen from
+
+It also needs a link in the leak check (`LINKS`, in `tests/image/test_leaks.py`): an image with a tool that isn't looked at fails it.
 
 The smallest one is the tests' stand-in, `tests/support/dummy.py`. Register it in `downloaders/registry.py`, or ship it as a package of its own, installed beside dl-ui:
 

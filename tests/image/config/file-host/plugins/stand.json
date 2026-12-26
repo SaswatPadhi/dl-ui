@@ -1,0 +1,7 @@
+{
+  "name": "Stand",
+  "links": "^http://[^/]+/stand/(?<id>[\\w.]+)",
+  "pages": "^http://[^/]+/",
+  "steps": [{"name": "free", "press": "a.free"}],
+  "alone": true
+}

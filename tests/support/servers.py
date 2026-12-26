@@ -193,8 +193,10 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
             if "slow" in query:  # two big ones, sent slowly
                 big = "?size=1000000&rate=250000"
                 page = f'<img src="/files/red.jpg{big}"> <img src="/files/blue.jpg{big}">'
-            if "video" in query:  # and a video
-                page += ' <video src="/videos/clip.mp4?seconds=20"></video>'
+            for n in range(int(query.get("video", ["0"])[0])):  # and so many videos
+                page += f' <video src="/videos/clip{n or ""}.mp4?seconds=20"></video>'
+            if at := query.get("at"):  # its files on another site ("http://b.test")
+                page = page.replace('src="', f'src="{at[0]}')
             self._send_bytes(page.encode(), "text/html", head)
             return
         if match := re.fullmatch(r"/pics/(\w+)/\w+\.(?:png|v\d+)", parts.path):  # in that color
@@ -421,17 +423,18 @@ def _feed(host: str, query: dict[str, list[str]]) -> str:
     episodes that are no longer there; ``size`` and ``rate`` (bytes per second) of each;
     ``noranges``: their server can't send a part of one; ``notitles``: neither it nor its
     episodes have titles (as some sites' playlists list their videos: by their links);
-    ``pages``: its episodes are their pages' links, without their pictures (their pages have)."""
+    ``pages``: its episodes are their pages' links, without their pictures (their pages have);
+    with ``video``, two more that are."""
     slow, size, rate = (query.get(key, [default])[0] for key, default in _FEED)
     kind = "videos" if "video" in query else "files"  # real videos, or bytes
     title = "" if "notitles" in query else "<title>{}</title>".format
-    if "pages" in query:
-        items = "".join(
-            f"<item><title>Episode {n}</title><link>http://{host}/episode.html?n={n}</link></item>"
-            for n in (1, 2)
-        )
-        return f'<?xml version="1.0"?><rss version="2.0"><channel>{items}</channel></rss>'
-    items = "".join(
+    pages = "".join(
+        f"<item><title>Episode {n}</title><link>http://{host}/episode.html?n={n}</link></item>"
+        for n in (((4, 5) if "video" in query else (1, 2)) if "pages" in query else ())
+    )
+    if pages and "video" not in query:
+        return f'<?xml version="1.0"?><rss version="2.0"><channel>{pages}</channel></rss>'
+    items = pages + "".join(
         f"<item>{title and title(f'Episode {n}')}"
         f"<pubDate>Mon, 0{n} Nov 2026 10:00:00 GMT</pubDate>"
         f"<itunes:duration>{'0:20' if kind == 'videos' else f'{n}:00'}</itunes:duration>"
@@ -595,7 +598,7 @@ class _Socks5Server(socketserver.ThreadingTCPServer):
 
 
 class Socks5Proxy(_Threaded):
-    """SOCKS5 proxy on 127.0.0.1 that resolves ``media.test`` to 127.0.0.1.
+    """SOCKS5 proxy on 127.0.0.1 (or ``at``) that resolves ``media.test`` to 127.0.0.1.
 
     ``hosts`` adds more fake host names that only the proxy can resolve, and
     ``ports`` connects to other ports than asked, e.g. ``{80: file_server.port}``.
@@ -608,17 +611,18 @@ class Socks5Proxy(_Threaded):
         port: int = 0,
         hosts: tuple[str, ...] = (),
         ports: dict[int, int] | None = None,
+        at: str = "127.0.0.1",
     ) -> None:
-        self._server = _Socks5Server(("127.0.0.1", port), _Socks5Handler)
+        self._server = _Socks5Server((at, port), _Socks5Handler)
         hosts = dict.fromkeys((FAKE_HOST, "localhost", *hosts), "127.0.0.1")
         self.state = self._server.state = _ProxyState(hosts, ports or {}, username, password)
         self.connections, self.logins = self.state.connections, self.state.logins
-        self.port = self._server.server_address[1]
+        self.at, self.port = self._server.server_address
 
     def url(self, scheme: str = "socks5h") -> str:
         st = self.state
         auth = f"{st.username}:{st.password}@" if st.username is not None else ""
-        return f"{scheme}://{auth}127.0.0.1:{self.port}"
+        return f"{scheme}://{auth}{self.at}:{self.port}"
 
 
 class _ConnectHandler(socketserver.StreamRequestHandler):
@@ -651,10 +655,13 @@ class _ConnectHandler(socketserver.StreamRequestHandler):
             host, _, number = head[1].rpartition(":")
             port = int(number)
         state.connections.append(("connect" if head[0] == "CONNECT" else "get", host, port))
+        at = state.hosts.get(host, host)
+        if at not in ("127.0.0.1", "::1", "localhost"):
+            # Never let tests reach the real network.
+            self.wfile.write(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+            return
         try:
-            upstream = socket.create_connection(
-                (state.hosts.get(host, host), state.ports.get(port, port)), timeout=10
-            )
+            upstream = socket.create_connection((at, state.ports.get(port, port)), timeout=10)
         except OSError:
             self.wfile.write(b"HTTP/1.1 502 Bad Gateway\r\n\r\n")
             return
@@ -677,7 +684,8 @@ class _ConnectHandler(socketserver.StreamRequestHandler):
 
 
 class HttpProxy(_Threaded):
-    """HTTP proxy on 127.0.0.1 that tunnels with CONNECT, and resolves ``media.test``."""
+    """HTTP proxy on 127.0.0.1 (or ``at``) that tunnels with CONNECT, and resolves
+    ``media.test``."""
 
     def __init__(
         self,
@@ -685,17 +693,18 @@ class HttpProxy(_Threaded):
         password: str | None = None,
         hosts: tuple[str, ...] = (),
         ports: dict[int, int] | None = None,
+        at: str = "127.0.0.1",
     ) -> None:
-        self._server = _Socks5Server(("127.0.0.1", 0), _ConnectHandler)
+        self._server = _Socks5Server((at, 0), _ConnectHandler)
         hosts = dict.fromkeys((FAKE_HOST, "localhost", *hosts), "127.0.0.1")
         self.state = self._server.state = _ProxyState(hosts, ports or {}, username, password)
         self.connections, self.logins = self.state.connections, self.state.logins
-        self.port = self._server.server_address[1]
+        self.at, self.port = self._server.server_address
 
     def url(self) -> str:
         st = self.state
         auth = f"{st.username}:{st.password}@" if st.username is not None else ""
-        return f"http://{auth}127.0.0.1:{self.port}"
+        return f"http://{auth}{self.at}:{self.port}"
 
 
 # The tests' FTPS servers' certificate (self-signed: media.test, localhost, 127.0.0.1) and its key

@@ -39,6 +39,7 @@ jobs:
       ghcr_tags: ${{ steps.release.outputs.ghcr_tags }}
       hub_tags: ${{ steps.release.outputs.hub_tags }}
       has_test: ${{ steps.release.outputs.has_test }}
+      has_leaks: ${{ steps.release.outputs.has_leaks }}
       ytdlp: ${{ steps.versions.outputs.ytdlp }}
       gallerydl: ${{ steps.versions.outputs.gallerydl }}
       skip: ${{ steps.check.outputs.skip }}
@@ -90,6 +91,10 @@ jobs:
           if grep -qE '^FROM runtime AS test$' Dockerfile; then
             has_test=true
           fi
+          has_leaks=false
+          if [[ -f tests/image/test_leaks.py ]]; then
+            has_leaks=true
+          fi
           {
             echo "version=$version"
             echo "revision=$revision"
@@ -98,6 +103,7 @@ jobs:
             echo "ghcr_tags=${ghcr_tags[*]}"
             echo "hub_tags=${hub_tags[*]}"
             echo "has_test=$has_test"
+            echo "has_leaks=$has_leaks"
           } >> "$GITHUB_OUTPUT"
           echo "dl-ui $version ($revision): ${ghcr_tags[*]}"
 
@@ -276,6 +282,58 @@ jobs:
         timeout-minutes: 30
         run: docker run --rm dl-ui:tests
 
+  # Every tool's downloads, in the image as it's published, on a network that leads nowhere: what
+  # leaves it, and what the stand-ins for sites are told (tests/image). One that leaks isn't
+  # published, nor one with a tool that isn't looked at. A release from before is rebuilt without.
+  leaks:
+    needs: [prepare, smoke]
+    if: needs.prepare.outputs.skip != 'true' && needs.prepare.outputs.has_leaks == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.checkout_ref }}
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build ${{ matrix.arch }} image for the leak check
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: dl-ui:test
+          build-args: |
+            YTDLP_VERSION=${{ needs.prepare.outputs.ytdlp }}
+            GALLERYDL_VERSION=${{ needs.prepare.outputs.gallerydl }}
+          cache-from: type=gha,scope=build-${{ matrix.arch }}
+
+      # setup-uv has no floating major tags after v7, so pin the full version.
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.14"
+          enable-cache: true
+
+      # The sites' videos are made with it.
+      - name: FFmpeg
+        run: command -v ffmpeg || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg; }
+
+      - name: Leaks
+        timeout-minutes: 20
+        env:
+          DLUI_IMAGE: dl-ui:test
+        run: uv run --locked pytest -q -rs tests/image
+
   # Known vulnerabilities, reported in the repository's Security tab (not a failure).
   scan:
     needs: [prepare, smoke]
@@ -317,7 +375,7 @@ jobs:
 
   # Push each architecture natively by digest from the warm per-arch BuildKit cache.
   publish:
-    needs: [prepare, smoke, test]
+    needs: [prepare, smoke, test, leaks]
     if: >-
       always()
       && !cancelled()
@@ -326,6 +384,7 @@ jobs:
       && needs.prepare.outputs.skip != 'true'
       && needs.smoke.result == 'success'
       && (needs.test.result == 'success' || needs.test.result == 'skipped')
+      && (needs.leaks.result == 'success' || needs.leaks.result == 'skipped')
     strategy:
       fail-fast: false
       matrix:
