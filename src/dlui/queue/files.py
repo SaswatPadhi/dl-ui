@@ -92,10 +92,10 @@ class Files:
         if not (job.listing and job.listing["state"] == "ready" and tool and finds_files(tool)):
             return None
         root, ctx = self.settings.download_dir, self.commands.on_disk(job)
-        done = await self.store.done_on_disk(job_id)  # (not those moved away)
+        done = await self.store.done_on_disk(job_id, unfound=not check)  # (not those moved away)
         await self._located(job_id, tool, ctx, [item for item in done if not item.path])
-        deleted = await self.store.deleted_items(job_id)
         if check and not await asyncio.to_thread(safefs.empty, root):
+            deleted = await self.store.deleted_items(job_id)
             paths = [item.path for item in (*done, *deleted) if item.path]
             there = await asyncio.to_thread(_files_there, root, paths)
             gone = [item for item in done if item.path not in there]
@@ -119,7 +119,7 @@ class Files:
                 # (its listing alone: the job may have changed, or been removed, meanwhile)
                 with contextlib.suppress(JobError):
                     await self.manager.listings.recount(job_id)
-        return {item.path for item in (*done, *deleted) if item.path}
+        return await self.store.paths(job_id)
 
     async def _located(
         self, job_id: str, tool: Downloader, ctx: RunContext, items: list[Item]

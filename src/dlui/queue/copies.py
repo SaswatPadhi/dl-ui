@@ -199,6 +199,7 @@ class Copies:
         self._read: dict[Path, thumbs.Fingerprint] = {}  # pictures' fingerprints, read once
         self._framed: dict[Path, previews.Frames | None] = {}  # clips' frames', read once
         self._due: dict[str, asyncio.Task[None]] = {}  # jobs to gather again, soon
+        self._took: dict[str, float] = {}  # how long that took each the last time, s
         self._unread: dict[Path, str] = {}  # pictures kept from before fingerprints (their files)
         # Clips without their frames' fingerprints (an older dl-ui's, or their fingerprinting
         # stopped): what each is, and where it starts in its video; those FFmpeg couldn't read
@@ -513,6 +514,7 @@ class Copies:
         self._removed.add(job_id)
         if task := self._due.pop(job_id, None):
             task.cancel()
+        self._took.pop(job_id, None)
         self._keys.pop(job_id, None)
         later = []
         for key in self._files.pop(job_id, set()):
@@ -534,7 +536,8 @@ class Copies:
             self._due[job_id] = asyncio.create_task(self._later(job_id))
 
     async def _later(self, job_id: str) -> None:
-        await asyncio.sleep(AGAIN_AFTER)
+        # (a tenth of the time, at most: one that downloads thousands of files changes all along)
+        await asyncio.sleep(max(AGAIN_AFTER, 10 * self._took.get(job_id, 0)))
         self._due.pop(job_id, None)
         try:
             await self._gather(job_id)
@@ -547,6 +550,7 @@ class Copies:
         """A job's files, as they are now, compared (``known``: what was known of them as dl-ui
         started, not read again from their small files, as far as it is what those say)."""
         async with self._lock:
+            began = asyncio.get_running_loop().time()
             job = await self.manager.store.get_job(job_id)
             tool = self.manager.registry.find(job.tool) if job else None
             items = await self.manager.store.list_items(job_id)
@@ -584,6 +588,7 @@ class Copies:
                 self._from_jobs[key] = p
             self._files[job_id] = set(prints)
             await self._shown([*gone, *prints])
+            self._took[job_id] = asyncio.get_running_loop().time() - began
 
     def _prints(
         self,

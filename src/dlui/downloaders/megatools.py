@@ -585,16 +585,16 @@ def _size_on_disk(path: str, folder: Path) -> int | None:
 def _record(ctx: RunContext) -> dict[str, str]:
     """The job's record of its files saved (or there already): where each is, from the
     downloads' "mega" folder, by key; in the order they came."""
-    found: dict[str, str] = {}
-    record = safefs.read(ctx.job_dir / _DONE, ctx.job_dir) or b""
-    lines = record.decode("utf-8", "surrogateescape").splitlines()
-    for line in lines:
-        try:
-            entry = mended(json.loads(line))
-            found[entry["key"]] = entry["path"]
-        except (ValueError, KeyError, TypeError):
-            continue
-    return found
+    return dict(ctx.record(_DONE, _saved))
+
+
+def _saved(line: bytes) -> tuple[str, str] | None:
+    """A line of it: a file's key, and where it is."""
+    try:
+        entry = mended(json.loads(line.decode("utf-8", "surrogateescape")))
+        return entry["key"], entry["path"]
+    except (ValueError, KeyError, TypeError):
+        return None
 
 
 def _name_of(key: str, ctx: RunContext) -> str | None:

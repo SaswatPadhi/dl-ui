@@ -22,7 +22,7 @@ import time
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 from dlui import safefs
@@ -32,6 +32,8 @@ from dlui.downloaders.rates import kept_rate, parse_rate
 from dlui.errors import UserError
 from dlui.jail import sandbox
 from dlui.proxies import ProxyProfile, curl_proxy_args, redact, scrubbed_env
+
+_T = TypeVar("_T")
 
 MAX_FILES_KEPT = 500  # paths stored per job; the count is always exact
 # HTTP statuses that a retry won't change. 403 is retried: sites also use it for
@@ -140,6 +142,24 @@ class RunContext:
     # The run's own, which nothing a site sends can have: a mark of the lines a tool's run says
     # itself, among those it passes on from a site (curl's result, among a server's headers)
     token: str = field(default_factory=lambda: secrets.token_hex(8))
+    # What its records say, as far as they were read, and how far that is (``record``)
+    _records: dict[str, tuple[tuple[int, int], tuple[Any, ...]]] = field(
+        default_factory=dict, repr=False
+    )
+
+    def record(self, name: str, entry: Callable[[bytes], _T | None]) -> tuple[_T, ...]:
+        """What the lines of a record in the job's folder say (``entry``: None for a line that says
+        nothing), in the order they came. A tool adds one for each file it saves, and it's asked
+        for as each is: it's read on from where it was read to, not all of it again."""
+        was, said = self._records.get(name, ((0, 0), ()))
+        more, (file, start) = safefs.read_on(self.job_dir / name, self.job_dir, was)
+        lines = more.split(b"\n")
+        end = start + len(more) - len(lines.pop())  # (a line still being written: later)
+        if start == 0:
+            said = ()
+        said += tuple(e for line in lines if (e := entry(line)) is not None)
+        self._records[name] = (file, end), said
+        return said
 
 
 # A command line, and what each of its output lines says about which item.

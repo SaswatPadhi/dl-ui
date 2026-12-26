@@ -52,6 +52,32 @@ def test_reads_never_through_a_link(tree):
         safefs.read(db, root)  # (not in it, as written)
 
 
+def test_reads_on_what_was_added(tree):
+    """A file that's only added to, read on from where it was read to: what was added alone; all
+    of it, once it's another file, or shorter. As any is read: never through a link."""
+    root, db = tree
+    record = root / "a" / "done.txt"
+    assert safefs.read_on(record, root) == (b"", (0, 0))  # (not there yet)
+    record.write_bytes(b"one\ntw")
+    file = record.stat().st_ino
+    assert safefs.read_on(record, root) == (b"one\ntw", (file, 0))
+    safefs.append(record, root, b"o\n")
+    assert safefs.read_on(record, root, (file, 4)) == (b"two\n", (file, 4))
+    assert safefs.read_on(record, root, (file, 8)) == (b"", (file, 8))
+    record.write_bytes(b"new\n")  # (the same file, shorter)
+    assert safefs.read_on(record, root, (file, 8)) == (b"new\n", (file, 0))
+    safefs.write(record, root, b"another one\n")
+    assert safefs.read_on(record, root, (file, 4)) == (b"another one\n", (record.stat().st_ino, 0))
+    with pytest.raises(OSError) as raised:
+        safefs.read_on(record, root, limit=11)
+    assert raised.value.errno == errno.EFBIG
+    record.unlink()
+    record.symlink_to(db)
+    os.mkfifo(root / "pipe")
+    for path in (record, root / "pipe", root / "a"):
+        assert safefs.read_on(path, root) == (b"", (0, 0)), path
+
+
 def test_writes_replace_a_link_never_through_it(tree):
     root, db = tree
     (root / "a" / "sel.json").symlink_to(db)

@@ -135,6 +135,42 @@ def flag(argv: list[str], name: str) -> str | None:
     return argv[idx[-1] + 1] if idx else None
 
 
+def test_a_record_is_read_on_as_it_grows(tmp_path):
+    """What a tool's record says of the files it saved: each line read once, when it's whole; all
+    of it again once it's another file."""
+    c, read = ctx(tmp_path), []
+
+    def entry(line: bytes) -> str | None:
+        read.append(line)
+        return None if line == b"-" else line.decode()
+
+    assert c.record("done.txt", entry) == ()
+    (record := c.job_dir / "done.txt").write_text("a\n-\nb\nhal")
+    assert c.record("done.txt", entry) == ("a", "b")
+    with record.open("a") as adding:
+        adding.write("f\nc\n")
+    for _ in range(2):
+        assert c.record("done.txt", entry) == ("a", "b", "half", "c")
+    assert read == [b"a", b"-", b"b", b"half", b"c"]
+    record.unlink()
+    record.write_text("z\n")
+    assert c.record("done.txt", entry) == ("z",)
+    record.unlink()
+    assert c.record("done.txt", entry) == ()
+
+
+def test_a_record_has_names_with_unicodes_line_breaks(tmp_path):
+    """A file whose name has one of Unicode's own line breaks is downloaded too, as its tool's
+    record says: a line of it ends where the tool ended it."""
+    c, name = ctx(tmp_path), "a\u2028b\x85c.jpg"
+    (c.job_dir / "done.jsonl").write_text(
+        json.dumps({"key": "k", "path": name}, ensure_ascii=False) + "\n"
+    )
+    assert MEGA.done_keys(c) == {"k"}
+    (c.job_dir / "done.txt").write_text(f"{name}\n")
+    assert GDL.done_keys(c) == {name}
+
+
 def values(argv: list[str], name: str) -> list[str]:
     """The values following each occurrence of ``name`` in argv."""
     return [argv[i + 1] for i, a in enumerate(argv[:-1]) if a == name]

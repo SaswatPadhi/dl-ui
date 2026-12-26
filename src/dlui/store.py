@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import json
 import os
@@ -46,6 +47,7 @@ _ITEM_COLUMNS = (
 _SELECT_ITEMS = f"SELECT {_ITEM_COLUMNS}, path, deleted FROM items"
 # A list given as JSON, one variable, however long (one each would be SQLite's limit: 32,766)
 _EACH = "(SELECT value FROM json_each(?))"
+MANY = 1000  # items: more are made of their rows in a thread (20,000 take 0.1 s)
 
 
 MAX_REFRESH_HOURS = 24 * 365  # a job's files listed again a year apart, at most
@@ -141,6 +143,23 @@ def _relative(path: str, root: Path) -> str:
 
 def _encode(job: Job) -> dict[str, Any]:
     return {k: json.dumps(v) if k in _JSON_FIELDS else v for k, v in asdict(job).items()}
+
+
+def _items_of(rows: Iterable[aiosqlite.Row]) -> list[Item]:
+    return [
+        Item(
+            **{
+                **row,
+                "data": json.loads(row["data"]) if row["data"] else None,
+                "selected": bool(row["selected"]),
+                "done": bool(row["done"]),
+                "new": bool(row["new"]),
+                # (an aiosqlite row: ``in`` looks through its values)
+                **({"deleted": bool(row["deleted"])} if "deleted" in row.keys() else {}),  # noqa: SIM118
+            }
+        )
+        for row in rows
+    ]
 
 
 def _nobody(job_id: str) -> None:
@@ -541,20 +560,9 @@ class Store:
     async def _items(self, sql: str, params: tuple) -> list[Item]:
         """The items that ``sql`` returns, with all of their columns."""
         rows = await self.db.fetchall(sql, params)
-        return [
-            Item(
-                **{
-                    **row,
-                    "data": json.loads(row["data"]) if row["data"] else None,
-                    "selected": bool(row["selected"]),
-                    "done": bool(row["done"]),
-                    "new": bool(row["new"]),
-                    # (an aiosqlite row: ``in`` looks through its values)
-                    **({"deleted": bool(row["deleted"])} if "deleted" in row.keys() else {}),  # noqa: SIM118
-                }
-            )
-            for row in rows
-        ]
+        if len(rows) > MANY:
+            return await asyncio.to_thread(_items_of, rows)
+        return _items_of(rows)
 
     async def get_item(self, job_id: str, idx: int) -> Item | None:
         items = await self._items(f"{_SELECT_ITEMS} WHERE job_id = ? AND idx = ?", (job_id, idx))
@@ -645,12 +653,22 @@ class Store:
             (json.dumps(list(moved)), job_id, json.dumps(list(keys))),
         )
 
-    async def done_on_disk(self, job_id: str) -> list[Item]:
+    async def done_on_disk(self, job_id: str, unfound: bool = False) -> list[Item]:
         """The items marked downloaded that were where their tool saved them (not those its
-        own post-processing moved away)."""
+        own post-processing moved away); ``unfound``: those alone whose path isn't known yet."""
+        where = " AND path IS NULL" if unfound else ""
         return await self._items(
-            f"{_SELECT_ITEMS} WHERE job_id = ? AND done AND NOT moved ORDER BY idx", (job_id,)
+            f"{_SELECT_ITEMS} WHERE job_id = ? AND done AND NOT moved{where} ORDER BY idx",
+            (job_id,),
         )
+
+    async def paths(self, job_id: str) -> set[str]:
+        """Where a job's files are in the downloads, and those deleted were, where that's known."""
+        there = "(done AND NOT moved OR deleted) AND path IS NOT NULL"
+        rows = await self.db.fetchall(
+            f"SELECT path FROM items WHERE job_id = ? AND {there}", (job_id,)
+        )
+        return {row["path"] for row in rows}
 
     async def undone(self, job_id: str, keys: set[str]) -> list[Item]:
         """The items of ``keys`` that aren't marked downloaded, whatever else they are (in the

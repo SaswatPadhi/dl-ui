@@ -605,8 +605,8 @@ def _part(key: str, ctx: RunContext, extension: str = "") -> str | None:
 def _done(ctx: RunContext) -> list[str]:
     """The keys in the job's record of the files it downloaded or found, in the order they
     came, each once."""
-    lines = safefs.text(ctx.job_dir / _DONE, ctx.job_dir).split("\n")  # (a key a line)
-    return list(dict.fromkeys(line for line in lines if line))
+    keys = ctx.record(_DONE, lambda line: line.decode("utf-8", "replace") or None)  # (a line each)
+    return list(dict.fromkeys(keys))
 
 
 def _in_downloads(key: str) -> bool:

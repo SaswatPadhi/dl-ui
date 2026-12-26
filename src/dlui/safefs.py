@@ -185,6 +185,33 @@ def read(path: Path, root: Path, limit: int = LIMIT, resolve: int = STRICT) -> b
     return b"".join(chunks)
 
 
+def read_on(
+    path: Path, root: Path, was: tuple[int, int] = (0, 0), limit: int = LIMIT
+) -> tuple[bytes, tuple[int, int]]:
+    """What the regular file at ``path``, one that's only ever added to, holds past where it was
+    read to before (``was``: which file it was, and how far), and from where that is (as ``was``):
+    from its start, if it's another file, or shorter now. Nothing for no file."""
+    try:
+        fd = opened(path, root)
+    except OSError as exc:
+        if exc.errno in UNREACHABLE:
+            return b"", (0, 0)
+        raise
+    with _closing(fd):
+        try:
+            info = _regular(fd, path)
+        except OSError:
+            return b"", (0, 0)
+        start = was[1] if was[0] == info.st_ino and was[1] <= info.st_size else 0
+        if info.st_size > limit:
+            raise OSError(errno.EFBIG, f"more than {limit} bytes", str(path))
+        chunks, at = [], start
+        while at < info.st_size and (chunk := os.pread(fd, info.st_size - at, at)):
+            chunks.append(chunk)
+            at += len(chunk)
+    return b"".join(chunks), (info.st_ino, start)
+
+
 def text(path: Path, root: Path, limit: int = LIMIT, resolve: int = STRICT) -> str:
     """``read``, as UTF-8 (what isn't, replaced); "" for no file."""
     data = read(path, root, limit, resolve)

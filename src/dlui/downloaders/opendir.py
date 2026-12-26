@@ -592,20 +592,17 @@ def _tag(url: str) -> str:
 def _record(ctx: RunContext) -> dict[str, str]:
     """The job's record of its files saved (or there already): where each is, from the
     downloads, by key; in the order they came."""
-    found: dict[str, str] = {}
-    record = safefs.read(ctx.job_dir / _DONE, ctx.job_dir) or b""
-    for line in record.decode("utf-8", "replace").splitlines():
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        if (
-            isinstance(entry, dict)
-            and isinstance(entry.get("path"), str)
-            and safe_path(entry["path"])
-        ):
-            found[str(entry.get("key"))] = entry["path"]
-    return found
+    return dict(ctx.record(_DONE, _saved))
+
+
+def _saved(line: bytes) -> tuple[str, str] | None:
+    """A line of it: a file's key, and where it is."""
+    try:
+        entry = json.loads(line.decode("utf-8", "replace"))
+    except ValueError:
+        return None
+    path = entry.get("path") if isinstance(entry, dict) else None
+    return (str(entry.get("key")), path) if isinstance(path, str) and safe_path(path) else None
 
 
 def _name_of(key: str, ctx: RunContext) -> str:

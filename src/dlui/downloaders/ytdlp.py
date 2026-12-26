@@ -782,10 +782,14 @@ def _named_id(video: str) -> str:
     return video.encode()[:40].decode("utf-8", "ignore")
 
 
-def _lines(ctx: RunContext) -> list[list[str]]:
+def _lines(ctx: RunContext) -> tuple[list[str], ...]:
     """The (id, webpage URL, path) lines that downloads have written."""
-    lines = safefs.text(ctx.job_dir / _FILES, ctx.job_dir).split("\n")
-    return [row for row in (line.split("\t") for line in lines) if len(row) == 3]
+    return ctx.record(_FILES, _line)
+
+
+def _line(line: bytes) -> list[str] | None:
+    row = line.decode("utf-8", "replace").split("\t")
+    return row if len(row) == 3 else None
 
 
 def _playlist(ctx: RunContext) -> dict[str, Any] | None:

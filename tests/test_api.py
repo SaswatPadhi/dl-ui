@@ -4559,6 +4559,32 @@ def test_a_job_removed_as_its_files_are_gathered_is_no_longer_compared(
     assert _dupes(client, jobs["b"]) == [None, None, None]
 
 
+def test_a_job_whose_files_take_long_to_gather_is_gathered_less_often(
+    client, file_server, monkeypatch
+):
+    """A job's files are gathered again soon after they're written, but for a tenth of the time at
+    most: one that downloads thousands of them writes one all along."""
+    jobs = _pictured(client, file_server, monkeypatch)
+    wait_until(lambda: _dupes(client, jobs["b"]) == [[2, 0], [2, 0], None])
+    services = client.app.state.services
+    copies_, gathered = services.manager.copies, []
+    wait_until(lambda: not copies_._due)
+    gather = copies_._gather
+
+    async def told(job_id):
+        gathered.append(job_id)
+        await gather(job_id)
+
+    monkeypatch.setattr(copies_, "_gather", told)
+    assert 0 < copies_._took[jobs["a"]] < 5
+    copies_._took[jobs["a"]] = 60.0
+    for job in (jobs["a"], jobs["b"]):
+        client.portal.call(services.store.update_items, job, {0: {"size": 5}})
+    wait_until(lambda: jobs["b"] in gathered)
+    time.sleep(0.2)
+    assert jobs["a"] not in gathered and jobs["a"] in copies_._due
+
+
 def _counted(client, path: str) -> dict:
     """How many copies each file of a folder of the download folder has (by its name)."""
     entries = client.get("/api/files", params={"path": path}).json()["entries"]
