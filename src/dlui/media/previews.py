@@ -335,14 +335,18 @@ class Relay:
                 if plain:  # MEGA's: a piece at a time, by its place in the URL, decrypted
                     last, piece = min(at + piece - 1, end), min(2 * piece, _PIECES)
                     proc = await _curl(media, ctx, *_SAYS_TIME_LEFT, url=f"{media.url}/{at}-{last}")
-                else:
-                    proc = await _curl(media, ctx, "-r", f"{at}-{end}")
-                came = 0
-                while proc.stdout and (chunk := await proc.stdout.read(1 << 16)):
+                else:  # as a page's video is played from there: on and on, till that's enough
+                    last = end
+                    proc = await _curl(media, ctx, "-r", f"{at}-", kind="video")
+                assert proc.stdout and proc.stderr
+                came, wants = 0, last - at + 1
+                while came < wants and (chunk := await proc.stdout.read(1 << 16)):
+                    chunk = chunk[: wants - came]
                     came += len(chunk)
                     writer.write(plain(chunk) if plain else chunk)
                     await writer.drain()
-                if (code := await proc.wait()) and proc.stderr and token in self._files:
+                code = await proc.wait() if plain or came < wants else 0
+                if code and token in self._files:
                     self._failed[token] = _why(code, await proc.stderr.read())  # cut short
                     break
                 if not (plain and came):  # (a site's part comes at once)
@@ -380,13 +384,13 @@ def _reply(writer: asyncio.StreamWriter, status: str, headers: str = "") -> None
 
 
 async def _curl(
-    media: Media, ctx: RunContext, *args: str, url: str | None = None
+    media: Media, ctx: RunContext, *args: str, url: str | None = None, kind: str = "script"
 ) -> asyncio.subprocess.Process:
     """curl, fetching (part of) ``media`` (at ``url``, if given: a part's own) as the job
     fetches its files: through its proxy, with its cookies, and the headers that the video
-    needs."""
+    needs; for what (``kind``) its page would (``look.headers``)."""
     if media.ctr is None:
-        argv = fetch_args(ctx, url or media.url, own=media.headers, part=True)
+        argv = fetch_args(ctx, url or media.url, kind=kind, own=media.headers, part=True)
     else:  # MEGA's storage: as megatools asks, with nothing of the job's
         ctx = replace(ctx, cookies=None)
         argv = [find_binary("curl"), "-q", *header_args(media.headers), *side_args(ctx)]

@@ -6,6 +6,7 @@ it succeeds only if the tool really went through the proxy with remote DNS.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import contextlib
 import gzip
@@ -1191,6 +1192,11 @@ def test_previews_of_a_gallerys_video(client, settings, file_server, tmp_path):
         assert cut() == [[0, 1, 2, 3, 4] if item is video else [] for item in files]
         sized = [r for r in file_server.requests if r[2].get("Range") == "bytes=0-0"]
         assert len(sized) == 1  # how big it is: asked once, for all of its clips
+        # The rest as a page's video is played: from a place in it, on and on
+        parts = [h for *_, h in file_server.requests if h.get("Range", "bytes=0-0") != "bytes=0-0"]
+        assert len(parts) >= 5
+        assert all(re.fullmatch(r"bytes=\d+-", h["Range"]) for h in parts)
+        assert all(h["Accept"].startswith("video/") for h in parts)
         assert probe(clips[1].content, tmp_path) == {"codec": "h264", "height": 240, "seconds": 2}
         assert client.get(f"{items}/{video['idx']}/preview/5").status_code == 422  # five
         picture = next(i for i in files if i is not video)
@@ -1458,6 +1464,31 @@ async def test_the_relay_says_what_the_videos_server_answered(file_server, tmp_p
         assert time.monotonic() - began < 5  # (all of it would take 25 s)
     finally:
         relay.stop()
+
+
+async def test_a_part_of_a_video_is_read_till_it_is_enough(file_server, tmp_path):
+    """A site's video is asked for from a place in it on, as a page's player does; once the part
+    that FFmpeg wants has come, curl is stopped, however much more comes: that's no failure."""
+    relay = previews.Relay()
+    local = sandbox.Direct(frozenset({"127.0.0.1"}))  # (its server: a site, standing in)
+    ctx = RunContext("https://a.b/c", tmp_path, tmp_path, tmp_path, proxy=None, reach=local)
+    size = 50_000_000  # (at 4 MB a second)
+    media = previews.Media(file_server.url(f"/files/v.mp4?size={size}&rate=4000000"))
+    await relay.start()
+    try:
+        async with relay.serving(media, ctx) as url:
+            reader, writer = await asyncio.open_connection("127.0.0.1", relay.port)
+            token, began = url.rsplit("/", 1)[1], time.monotonic()
+            writer.write(f"GET /{token} HTTP/1.1\r\nRange: bytes=1000-300999\r\n\r\n".encode())
+            answer = await asyncio.wait_for(reader.read(), 10)
+            head, _, part = answer.partition(b"\r\n\r\n")
+            writer.close()
+            assert time.monotonic() - began < 5 and b" 206 " in head
+            assert part == make_payload("v.mp4", size)[1000:301_000]
+            relay.check(url)
+    finally:
+        relay.stop()
+    assert [h["Range"] for *_, h in file_server.requests] == ["bytes=0-0", "bytes=1000-"]
 
 
 async def test_a_videos_headers_stay_off_curls_command_line(file_server, tmp_path, monkeypatch):
