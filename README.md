@@ -178,7 +178,7 @@ A host's free download takes a countdown, a captcha, then a link that works once
 
 ### Adding the browser
 
-Add it to dl-ui's compose file, with the volume that the two share. It's for Intel and AMD processors alone.
+Add it to dl-ui's compose file, with the volume that the two share. It's for Intel and AMD processors alone. The image is on Docker Hub too, `padhi/dl-ui-browser`; a release's tag says its dl-ui and its Firefox (`3.8_162.0.2`).
 
 ```yaml
 services:

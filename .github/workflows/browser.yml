@@ -1,7 +1,7 @@
 name: Browser
 
-# The browser's image (docker/dlui_browser/, src/dlui_browser/) on GHCR, named by the dl-ui it goes
-# with, and by the Firefox in it, which has a pace of its own:
+# The browser's image (docker/dlui_browser/, src/dlui_browser/) on GHCR and Docker Hub, named by the
+# dl-ui it goes with, and by the Firefox in it, which has a pace of its own:
 #   main    -> testing
 #   feat/X  -> testing-feat-X
 #   vX.Y    -> X.Y_<Firefox's version>: 3.8_162.0.2, say (and latest, if it's the newest release)
@@ -36,6 +36,9 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/saswatpadhi/dl-ui-browser
+  DOCKER_HUB_IMAGE: padhi/dl-ui-browser
+  # Whether Docker Hub's secrets are set (docker.yml has them too): the log-in alone is given them.
+  HUB: ${{ secrets.DOCKER_HUB_USERNAME != '' }}
 
 jobs:
   image:
@@ -99,8 +102,13 @@ jobs:
           fi
           name=$NAME
           [[ $name != *_ ]] || name+=$newest # (a release's)
-          tags=("$IMAGE:$name")
-          [[ $LATEST != true ]] || tags+=("$IMAGE:latest")
+          images=("$IMAGE")
+          [[ $HUB != true ]] || images+=("$DOCKER_HUB_IMAGE")
+          tags=()
+          for image in "${images[@]}"; do
+            tags+=("$image:$name")
+            [[ $LATEST != true ]] || tags+=("$image:latest")
+          done
           {
             echo "version=$newest"
             echo "build=$build"
@@ -154,6 +162,13 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Log in to Docker Hub
+        if: env.HUB == 'true' && steps.firefox.outputs.build == 'true' && github.event_name != 'pull_request'
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKER_HUB_USERNAME }}
+          password: ${{ secrets.DOCKER_HUB_PASSWORD }}
+
       # The very image that was tested
       - name: Publish
         if: steps.firefox.outputs.build == 'true' && github.event_name != 'pull_request'
@@ -165,3 +180,17 @@ jobs:
             docker tag dl-ui-browser:test "$tag"
             docker push "$tag"
           done
+
+      - name: Update the Docker Hub description
+        if: >-
+          env.HUB == 'true' && steps.firefox.outputs.build == 'true' && github.event_name != 'pull_request'
+          && !startsWith(github.ref, 'refs/heads/feat/')
+        continue-on-error: true # cosmetic: it must not hold up a release
+        uses: peter-evans/dockerhub-description@v5
+        with:
+          username: ${{ secrets.DOCKER_HUB_USERNAME }}
+          password: ${{ secrets.DOCKER_HUB_PASSWORD }}
+          repository: ${{ env.DOCKER_HUB_IMAGE }}
+          short-description: The browser for dl-ui's file host downloads, in a container without a network
+          readme-filepath: docs/BROWSER.md
+          enable-url-completion: true

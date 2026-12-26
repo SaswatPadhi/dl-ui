@@ -115,7 +115,7 @@ Where it is:
 - `src/dlui_browser/`: the driver, all that the container runs, and its extension for Firefox (`extension/`). It uses dl-ui's jail (`src/dlui/jail/`); dl-ui's own package and image have none of it.
 - `docker/dlui_browser/`: `Dockerfile`, Firefox's `policies.json`, `firefox.sh` (fetched and its signature checked), `fonts.py` (the desktops'), `pick.py` with `keep.txt` (the image, picked file by file out of a whole Ubuntu: a package's new timer or startup script can't come along).
 
-CI builds and tests it whenever something of it changes, publishes it as `testing`, or a release's by its version and its Firefox's (`3.8_162.0.2`, say, and `latest`), and looks for a new Firefox every day. A test that fails with a new Firefox says what a page or a host could tell by it.
+CI builds and tests it whenever something of it changes, publishes it on GHCR and Docker Hub (`testing`, or a release's by its version and its Firefox's: `3.8_162.0.2`, say, and `latest`), and looks for a new Firefox every day. A test that fails with a new Firefox says what a page or a host could tell by it.
 
 ## Releasing
 
