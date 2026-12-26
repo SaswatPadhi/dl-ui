@@ -305,7 +305,7 @@ async def _fetch(
         downloading += ["--limit-rate", str(rate)]
     proc = await sandbox.spawn(
         [
-            *fetch_args(ctx),
+            *fetch_args(ctx, url),
             *downloading,
             *("--fail", "--max-filesize", MAX_DOWNLOAD, "--output", str(download)),
             *("--write-out", "%{http_code}\t%{content_type}", "--", url),

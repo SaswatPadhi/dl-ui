@@ -303,7 +303,8 @@ class GalleryDl(Downloader):
         )
         config = ctx.job_dir / f"sizes-{files[0].idx}.curlrc"  # (a part's: others run too)
         safefs.write(config, ctx.job_dir, urls)
-        argv = [*fetch_args(ctx), "--head", "--rate", "2/s", "--connect-timeout", "10"]
+        argv = [*fetch_args(ctx, *(f.url for f in files))]  # type: ignore[misc]
+        argv += ["--head", "--rate", "2/s", "--connect-timeout", "10"]
         argv += [
             "--write-out",
             "%{urlnum}\t%{http_code}\t%header{content-length}\t%{content_type}\n",

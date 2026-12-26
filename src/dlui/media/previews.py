@@ -387,7 +387,7 @@ async def _curl(
     needs (in a config file of their own: a command line is anyone's to read)."""
     if media.ctr is not None:  # MEGA storage: no cookies or job-URL referer (mega.media sets UA)
         ctx = replace(ctx, cookies=None, url="https://mega.nz/")
-    argv = [*fetch_args(ctx), *media.args, "--fail", *args]
+    argv = [*fetch_args(ctx, url or media.url), *media.args, "--fail", *args]
     headers = [
         f"header = {curl_quoted(f'{name}: {value}')}\n"
         for name, value in media.headers.items()

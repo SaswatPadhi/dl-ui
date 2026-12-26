@@ -3976,6 +3976,22 @@ def test_no_referer_carries_a_links_credentials(tmp_path):
     assert not any("s3cret" in str(arg) for arg in argv)
 
 
+@pytest.mark.parametrize(
+    ("links", "told"),
+    [
+        (["https://h.test/1.jpg"], "https://h.test/g?key=1"),
+        (["https://cdn.h.test/1.jpg"], "https://h.test/"),
+        (["https://h.test/1.jpg", "http://h.test/2.jpg"], "https://h.test/"),
+        (["https://h.test:8443/1.jpg"], "https://h.test/"),
+    ],
+)
+def test_another_site_is_told_a_pages_site_alone(tmp_path, links, told):
+    """As a browser has it: which page a picture's asked for from (a key in its link, say) is for
+    the page's own site."""
+    argv = fetch_args(ctx(tmp_path, url="https://me:s3cret@h.test/g?key=1#2"), *links)
+    assert argv[argv.index("--referer") + 1] == told
+
+
 def test_mega_links_answers_and_pictures(tmp_path):
     """MEGA's links' keys, its API's commands (which never send the link's key) and answers,
     the pictures it keeps of a file and one in its reply (each: its handle, its length, it,

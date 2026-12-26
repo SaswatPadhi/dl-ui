@@ -818,13 +818,21 @@ def bare_url(url: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc.rsplit("@", 1)[-1], parts.path, parts.query, ""))
 
 
-def fetch_args(ctx: RunContext) -> list[str]:
-    """curl options to fetch a job's files on the side (sizes, pictures) as its page
-    would: through the job's proxy, with its cookies."""
+def referer(url: str, links: Iterable[str]) -> str:
+    """The page at ``url`` as a browser there says where it asks for ``links`` from: its address
+    to its own site, but to another its site's alone, as the rest is none of that one's business
+    (which page it is, a key in it)."""
+    page = bare_url(url)
+    site = "/".join(page.split("/", 3)[:3])
+    return page if all("/".join(link.split("/", 3)[:3]) == site for link in links) else f"{site}/"
+
+
+def fetch_args(ctx: RunContext, *links: str) -> list[str]:
+    """curl options to fetch a job's files (at ``links``) on the side (sizes, pictures) as its
+    page would: through the job's proxy, with its cookies."""
     argv = [find_binary("curl"), "-q", "-sS", "--globoff", "--location", "--max-time", "30"]
     argv += ["--proto", "=http,https", "--proto-redir", "=http,https"]
-    # (its page's address, as a browser sends it: never what's after its "#", such as a key)
-    argv += ["--user-agent", ctx.user_agent or BROWSER_AGENT, "--referer", bare_url(ctx.url)]
+    argv += ["--user-agent", ctx.user_agent or BROWSER_AGENT, "--referer", referer(ctx.url, links)]
     argv += curl_proxy_args(ctx.proxy and ctx.proxy.url)
     if ctx.cookies:
         argv += ["--cookie", str(ctx.cookies)]
