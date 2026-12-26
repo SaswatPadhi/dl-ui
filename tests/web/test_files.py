@@ -486,19 +486,46 @@ def test_a_late_answer_leaves_what_is_shown_by_then_alone(browser):
         assert not page.errors
 
 
+# The window's all there: faded in
+OPENED = """() => document.querySelector('#files-modal.show')
+  && !document.querySelector('#files-modal .modal-dialog').getAnimations().length"""
+
+
 def test_search_keeps_the_focus_as_its_window_opens(page):
     """Tapped while the window's still fading in, Search has the focus once it's open too (what was
     typed next was lost); else the window has it, for keys."""
     focused = "() => document.activeElement.id"
-    faded = """() => document.querySelector('#files-modal.show')
-      && !document.querySelector('#files-modal .modal-dialog').getAnimations().length"""
     page.click("#open-downloads")
     page.wait_for_selector("#files-filter")  # (there, if hardly to be seen yet)
     page.focus("#files-filter")
-    until(page, faded)
+    until(page, OPENED)
     page.wait_for_timeout(300)
     assert page.evaluate(focused) == "files-filter"
     page.keyboard.press("Escape")
     page.wait_for_selector("#files-modal", state="hidden")
     page.click("#open-downloads")
     until(page, f"() => ({focused})() === 'files-modal'")
+
+
+def test_downloads_opened_again_show_what_they_were(browser):
+    """The download folder's files, as its window is opened again: as they were listed last, at
+    once, however long the server takes; then as they are."""
+    names = "() => [...document.querySelectorAll('#files-list [data-idx]')].map((e) => e.innerText)"
+    with serve(files=["a.txt", "b.txt"]) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.click("#open-downloads")
+        until(page, f"() => ({names})().length === 2")
+        until(page, OPENED)
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#files-modal", state="hidden")
+        (site.downloads / "c.txt").write_text("x")
+        held = []
+        page.route("**/api/files?*", held.append)
+        page.click("#open-downloads")
+        page.wait_for_selector("#files-list [data-idx] >> text=b.txt")
+        assert len(page.evaluate(names)) == 2 and page.is_hidden("#files-none")
+        held[0].continue_()
+        page.unroute("**/api/files?*")
+        until(page, f"() => ({names})().length === 3")
+        page.context.close()
+        assert not page.errors

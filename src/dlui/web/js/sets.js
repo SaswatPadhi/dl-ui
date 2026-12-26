@@ -112,6 +112,14 @@ class Sets extends FolderFiles {
 
   pace() { return Math.min(POLL * 2 ** this.unchanged, POLL_MOST); }
 
+  kept(part) { return { ...super.kept(part), tag: this.tag, comparing: this.comparing }; }
+
+  recall(was) {
+    this.tag = was.tag;
+    this.comparing = was.comparing;
+    super.recall(was);
+  }
+
   /** Something was done with them (one was put back, say): seen to soon, and again soon after. */
   again() {
     this.unchanged = 0;

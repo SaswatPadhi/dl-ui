@@ -49,6 +49,8 @@ class Downloads extends FolderFiles {
 
   get at() { return this.going ?? this.here; }
 
+  get last() { return `${super.last}\n${nameQuery()}`; } // (the server's asked for a search's finds)
+
   /** The same folder, opened again. */
   anew() { return new Downloads(this.at, this.remember); }
 

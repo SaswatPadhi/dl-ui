@@ -19,6 +19,11 @@ const ICONS = {
 const numbers = new Map(); // path (or trash id) -> number
 export const numberOf = (key) => numbers.get(key) ?? numbers.set(key, numbers.size).get(key);
 
+// What each place was listed as last, while the page is open: shown at once as its window opens again,
+// and as it's listed anew, in place. (An answer may take a while: a big library's, a slow disk's.)
+const lasts = new Map(); // a kind of files and a place of its (last) -> what it was (kept), the oldest first
+const LASTS = 20;
+
 /** When a file finished downloading or was deleted, as a time today ("4:48 PM"), month/day/time
  * this year ("Dec 14, 12:15 AM"), or calendar date in prior years ("Nov 2, 2025"). */
 export function savedAt(iso) {
@@ -64,7 +69,21 @@ export class FolderFiles extends Files {
     trash.setAttribute("aria-pressed", this.kind === "trash");
   }
 
-  start() { this.list().finally(() => this.poll()); }
+  start() {
+    const was = !this.got && lasts.get(this.last);
+    if (was) this.recall(was);
+    this.list().finally(() => this.poll());
+  }
+
+  /** What it's listed as now is kept by, for it to be shown as it's opened next: its kind, and the place
+   * shown. */
+  get last() { return `${this.kind}\n${this.key(this.at)}`; }
+
+  /** What's kept of that (``part``: take's). */
+  kept(part) { return { items: this.items, part }; }
+
+  /** Shown as it was last, till it's listed. */
+  recall({ items, part }) { this.take(items, { part }); }
 
   leave() { clearTimeout(this.polling); }
 
@@ -105,6 +124,9 @@ export class FolderFiles extends Files {
     if (!same || resort || top || this.drawn !== this.wanted()) this.render(moved || top);
     else if (differ.length || first) this.update(differ); // (as it was: nothing to draw again)
     this.spot = null; // (none of what was there is, else)
+    lasts.delete(this.last); // (the latest last)
+    lasts.set(this.last, this.kept(part));
+    if (lasts.size > LASTS) lasts.delete(lasts.keys().next().value);
   }
 
   /** Whether they're in their order again as what it's by changes (folders' sizes, as they're counted). */

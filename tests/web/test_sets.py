@@ -456,3 +456,35 @@ def test_exact_extras_go_and_come_back_as_the_server_has_them(browser, monkeypat
         assert there() == ["a/sunset.png"]
         page.context.close()
         assert not page.errors
+
+
+def test_duplicates_opened_again_show_what_they_were(browser):
+    """Every set of copies, as the window is opened again: as they were listed last, at once,
+    however long the server takes; then as they are (asked for by their tag)."""
+    with serve() as site:
+        page = open_page(browser, site.url, DESKTOP)
+        asked: list[Any] = []
+
+        def answer(route: Any) -> None:
+            asked.append(route)
+            if len(asked) == 1:
+                route.fulfill(
+                    json={"sets": [MOON, HARBOUR], "comparing": False}, headers={"ETag": '"1"'}
+                )
+
+        page.route("**/api/dupes/sets", answer)
+        page.click("#open-dupes")
+        shown(page, ["moon.jpg", "harbour.jpg"])
+        page.wait_for_timeout(500)  # (open: as it's fading in, it can't be closed)
+        page.click("#files-modal .btn-close")
+        page.wait_for_selector("#files-modal", state="hidden")
+        held = len(asked)
+        page.click("#open-dupes")
+        page.wait_for_selector(tile("harbour.jpg"))
+        shown(page, ["moon.jpg", "harbour.jpg"])
+        assert page.is_hidden("#files-none")
+        assert asked[held].request.headers["if-none-match"] == '"1"'
+        asked[held].fulfill(json={"sets": [MOON], "comparing": False}, headers={"ETag": '"2"'})
+        shown(page, ["moon.jpg"])
+        page.context.close()
+        assert not page.errors
