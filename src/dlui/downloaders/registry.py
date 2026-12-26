@@ -10,7 +10,7 @@ from importlib.metadata import entry_points
 from typing import Any
 from urllib.parse import urlsplit
 
-from dlui.downloaders.base import Downloader
+from dlui.downloaders.base import Downloader, is_web_url
 from dlui.downloaders.curl import Curl
 from dlui.downloaders.cyberdl import Cyberdl
 from dlui.downloaders.filehost import FileHost
@@ -29,6 +29,8 @@ ENTRY_POINT_GROUP = "dlui.downloaders"
 # own: Auto picks the one the settings prefer, but the other on the sites they name.
 BOTH = ("gallerydl", "ytdlp")
 FOLDERS = "opendir"  # the tool that lists a folder's files (a page at a folder's link may be one)
+SHARES = "cyberdl"  # the tool that lists what's shared on the sites the settings give it
+RECIPES = "filehost"  # the tool for hosts that the user has a recipe for: before any other there
 PREFERRED = "gallerydl"  # (galleries' pictures as well as their videos, which it hands yt-dlp)
 # yt-dlp's on video sites, by default (where gallery-dl knows one only by its posts, say)
 EXCEPTIONS = (
@@ -36,6 +38,16 @@ EXCEPTIONS = (
     *("dailymotion.com", "dai.ly", "soundcloud.com", "bandcamp.com", "nicovideo.jp", "nico.ms"),
     *("rumble.com", "odysee.com", "lbry.tv", "streamable.com", "kick.com", "mixcloud.com"),
     *("bitchute.com", "vk.com", "vk.ru", "vkvideo.ru", "ted.com"),
+)
+# cyberdrop-dl's, by default: sites that files are shared on, which the others don't know, or only
+# for their videos
+SHARING = (
+    *("dropbox.com", "drive.google.com", "docs.google.com", "drive.usercontent.google.com"),
+    *("photos.google.com", "photos.app.goo.gl", "1drv.ms", "onedrive.live.com", "box.com"),
+    *("pcloud.com", "pcloud.link", "pc.cd", "disk.yandex.com", "disk.yandex.ru", "yadi.sk"),
+    *("cloud.mail.ru", "mediafire.com", "1fichier.com", "buzzheavier.com", "bzzhr.co", "send.now"),
+    *("transfer.it", "upload.ee", "rootz.so", "origrid.io", "iceyfile.com", "nova.storage"),
+    *("picdrop.com", "apkmirror.com"),
 )
 MAX_EXCEPTIONS = 1000
 _DOMAIN = re.compile(r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}")
@@ -73,42 +85,70 @@ def host(url: str) -> str:
 
 @dataclass(frozen=True)
 class Preference:
-    """Where yt-dlp and gallery-dl both know a link's site: Auto picks ``tool``, but the other
-    on the sites of ``exceptions`` (domains, each with its subdomains)."""
+    """What Auto picks by the settings' word. Where yt-dlp and gallery-dl both know a link's site:
+    ``tool``, but the other on the sites of ``exceptions``. And cyberdrop-dl for the links of the
+    sites of ``sharing``. (Domains, each with its subdomains.)"""
 
     tool: str = PREFERRED
     exceptions: tuple[str, ...] = EXCEPTIONS
+    sharing: tuple[str, ...] = SHARING
 
     def pick(self, url: str) -> str:
-        at = host(url)
-        excepted = any(at == d or at.endswith(f".{d}") for d in self.exceptions)
+        excepted = _among(url, self.exceptions)
         return next(t for t in BOTH if t != self.tool) if excepted else self.tool
 
-    @classmethod
-    def made(cls, tool: str | None, exceptions: list[str] | None) -> Preference:
-        """One as given, its domains written as ``domain`` writes them (each once, in their
-        order); None for either: the default. ValueError for a tool or a line that isn't one."""
-        if tool is not None and tool not in BOTH:
-            raise ValueError(f"Auto prefers one of {', '.join(BOTH)}, not {tool!r}")
-        if exceptions is not None and len(exceptions) > MAX_EXCEPTIONS:
-            raise ValueError(f"At most {MAX_EXCEPTIONS} sites")
-        lines = [] if exceptions is None else [e for e in exceptions if e.strip()]
-        return cls(
-            tool or PREFERRED,
-            EXCEPTIONS if exceptions is None else tuple(dict.fromkeys(map(domain, lines))),
-        )
+    def shares(self, url: str) -> bool:
+        return _among(url, self.sharing)
 
     @classmethod
-    def loaded(cls, tool: str | None, exceptions: str | None) -> Preference:
+    def made(
+        cls,
+        tool: str | None,
+        exceptions: list[str] | None,
+        sharing: list[str] | None = None,
+    ) -> Preference:
+        """One as given, its domains written as ``domain`` writes them (each once, in their
+        order); None for any of it: the default. ValueError for a tool or a line that isn't one."""
+        if tool is not None and tool not in BOTH:
+            raise ValueError(f"Auto prefers one of {', '.join(BOTH)}, not {tool!r}")
+        return cls(tool or PREFERRED, _sites(exceptions, EXCEPTIONS), _sites(sharing, SHARING))
+
+    @classmethod
+    def loaded(
+        cls, tool: str | None, exceptions: str | None, sharing: str | None = None
+    ) -> Preference:
         """One as the settings keep it; the default where they don't (or keep it wrong)."""
         try:
-            return cls.made(tool, None if exceptions is None else json.loads(exceptions))
+            return cls.made(tool, json.loads(exceptions or "null"), json.loads(sharing or "null"))
         except (ValueError, TypeError, AttributeError):
             log.warning("Auto's preference in the settings isn't one: the default instead")
             return cls()
 
+    def kept(self) -> dict[str, str]:
+        """It as the settings keep it, by their names: a list that's the default is kept as such,
+        for that to be a newer dl-ui's."""
+        exceptions = None if self.exceptions == EXCEPTIONS else self.exceptions
+        sharing = None if self.sharing == SHARING else self.sharing
+        lists = {"auto_except": json.dumps(exceptions), "auto_cyberdl": json.dumps(sharing)}
+        return {"auto_prefer": self.tool, **lists}
+
     def public(self) -> dict[str, object]:
-        return {"prefer": self.tool, "except": list(self.exceptions)}
+        lists = {"except": list(self.exceptions), "cyberdl": list(self.sharing)}
+        return {"prefer": self.tool, **lists}
+
+
+def _sites(lines: list[str] | None, default: tuple[str, ...]) -> tuple[str, ...]:
+    if lines is None:
+        return default
+    if len(lines) > MAX_EXCEPTIONS:
+        raise ValueError(f"At most {MAX_EXCEPTIONS} sites")
+    return tuple(dict.fromkeys(domain(line) for line in lines if line.strip()))
+
+
+def _among(url: str, domains: tuple[str, ...]) -> bool:
+    """Whether a link is on one of these sites, or a subdomain of one."""
+    at = host(url)
+    return any(at == d or at.endswith(f".{d}") for d in domains)
 
 
 class Registry:
@@ -140,15 +180,27 @@ class Registry:
     def resolve(self, url: str, without: str = "") -> Downloader:
         """The best tool for ``url`` (but ``without``): the one that scores it highest (ties: the
         earlier registered), but where that's yt-dlp or gallery-dl and both know its site, the
-        one the preference picks."""
+        one the preference picks; and cyberdrop-dl, if it's installed, for the sites it's given
+        there, but for a host that the user has a recipe for."""
         return self._best(url, [tool for tool in self._tools.values() if tool.id != without])
 
     def _best(self, url: str, tools: list[Downloader]) -> Downloader:
         best = max(tools, key=lambda downloader: downloader.score(url))
+        shares = next((tool for tool in tools if tool.id == SHARES), None)
+        if shares and best.id != RECIPES and self._shared(url):
+            return shares
         pair = [self._tools.get(tool) for tool in BOTH]
         if best.id in BOTH and all(t is not None and t.knows_site(url) for t in pair):
             return self._tools[self.preference.pick(url)]
         return best
+
+    def _shared(self, url: str) -> bool:
+        """Whether Auto gives ``url`` to cyberdrop-dl: the site is one of its, and it's there."""
+        if not (is_web_url(url) and self.preference.shares(url)):
+            return False
+        if SHARES in self.versions:
+            return bool(self.versions[SHARES])
+        return bool(self._tools[SHARES].installed_in())  # (dl-ui starts: its version takes seconds)
 
     def fallback(
         self, url: str, tool: Downloader, given: dict[str, Any] | None = None

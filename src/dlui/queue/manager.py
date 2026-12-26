@@ -138,9 +138,8 @@ class JobManager:
             previews.choose(Choice.loaded(saved))
         if saved := await self.store.get_setting("duplicates"):
             self.copies.choose(Rules.loaded(saved))
-        self.registry.preference = Preference.loaded(
-            await self.store.get_setting("auto_prefer"), await self.store.get_setting("auto_except")
-        )
+        kept = [await self.store.get_setting(name) for name in Preference().kept()]
+        self.registry.preference = Preference.loaded(*kept)
         self.anonymous_volumes = await asyncio.to_thread(storage.anonymous_volumes, self.settings)
         await self.pictures.relay.start()
         await self.solving.start()

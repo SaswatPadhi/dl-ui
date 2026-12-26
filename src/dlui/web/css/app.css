@@ -338,7 +338,7 @@ div.tool-head > .tool-marker { visibility: hidden; }
 }
 .auto-sites .site button > .bi, .auto-sites .site button > .bi::before { display: block; }
 .auto-sites .site button:hover, .auto-sites .site button:focus-visible { opacity: 1; color: var(--bs-body-color); }
-#auto-add { flex: 0 1 12rem; min-width: 8rem; }
+.auto-sites input { flex: 0 1 12rem; min-width: 8rem; }
 .conn-dot.ok { background: var(--bs-success); }
 .conn-dot.bad { background: var(--bs-danger); }
 

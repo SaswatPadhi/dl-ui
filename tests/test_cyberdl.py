@@ -345,3 +345,20 @@ def test_a_plugin_that_fails_and_links_it_lists_nothing_of(client, settings, sha
     }.items():
         done = wait_job(client, queue(client, link, through)["id"])
         assert (done["status"], done["error"], done["attempts"]) == ("failed", why, 1)
+
+
+def test_auto_gives_it_its_sites_links(client, settings, shares, through):
+    """A link of a site that the settings give it is its, as soon as dl-ui starts, and one that it
+    has nothing for goes to the tool that would have had it otherwise, which isn't one of its
+    tries."""
+    client.app.state.services.registry.versions.clear()  # (it takes seconds to say its own)
+    client.put("/api/settings", json={"auto": {"cyberdl": [HOST]}})
+    shares.shares["Ours"] = {"a.zip": 100}
+    job = queue(client, f"http://{HOST}/s/Ours", through, tool="auto")
+    assert (job["tool"], job["site"]) == ("cyberdl", HOST)
+    assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
+    job = queue(client, f"http://{HOST}/odd/one.zip", through, tool="auto")
+    assert job["tool"] == "cyberdl"
+    done = wait_job(client, job["id"])
+    assert (done["tool"], done["status"], done["attempts"]) == ("curl", "failed", 1), done
+    assert "cyberdrop-dl has nothing for this link: curl takes it over" in log(client, job)

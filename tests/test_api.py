@@ -37,7 +37,7 @@ from dlui.db import MIGRATIONS
 from dlui.disk import browse, peeks, sums
 from dlui.downloaders import Item, Media, default_registry
 from dlui.downloaders.options import OptionSpec
-from dlui.downloaders.registry import EXCEPTIONS
+from dlui.downloaders.registry import EXCEPTIONS, SHARING, Preference
 from dlui.errors import JobError, NoSourceNow, UserError
 from dlui.jail import sandbox
 from dlui.media import previews, thumbs
@@ -5864,7 +5864,7 @@ def test_settings_default_proxy(client):
         "profile_max_active": {},
         "profile_lookups": {},
         "profile_lookup_videos": {},
-        "auto": {"prefer": "gallerydl", "except": list(EXCEPTIONS)},
+        "auto": Preference().public(),
         "previews": previews.Choice().public(),
         "duplicates": alike.Rules().public(),
         "restarting": 0,  # (no new speed limit)
@@ -5932,7 +5932,7 @@ def test_auto_picks_as_set(settings, registry):
     def auto(client: TestClient, **body) -> httpx2.Response:
         return client.put("/api/settings", json={"auto": body})
 
-    defaults = {"prefer": "gallerydl", "except": list(EXCEPTIONS)}
+    defaults = {"prefer": "gallerydl", "except": list(EXCEPTIONS), "cyberdl": list(SHARING)}
     with TestClient(create_app(settings, registry)) as client:
         state = client.get("/api/state").json()
         assert state["auto"] == state["auto_defaults"] == defaults
@@ -5942,13 +5942,14 @@ def test_auto_picks_as_set(settings, registry):
         assert auto(client, prefer="ytdlp").json()["auto"] == {**defaults, "prefer": "ytdlp"}
         assert picks(client) == ["ytdlp", "gallerydl"]
         res = auto(client, **{"except": [" https://www.X.com/someone ", "", "x.com"]})
-        assert res.json()["auto"] == {"prefer": "ytdlp", "except": ["x.com"]}
+        mine = {**defaults, "prefer": "ytdlp", "except": ["x.com"]}
+        assert res.json()["auto"] == mine
         assert picks(client) == ["gallerydl", "ytdlp"]
         sent = [events.get_nowait() for _ in range(events.qsize())]
         bus.unsubscribe(events)
         assert [data for name, data in sent if name == "auto"] == [
             {**defaults, "prefer": "ytdlp"},
-            {"prefer": "ytdlp", "except": ["x.com"]},
+            mine,
         ]
         client.post("/api/queue/pause")  # (as queued: Auto's pick, for each)
         jobs = client.post("/api/jobs", json={"url": f"{x}\n{tiktok}", "tool": "auto"}).json()
@@ -5960,15 +5961,20 @@ def test_auto_picks_as_set(settings, registry):
             ({"except": ["x.com"] * 1001}, "at most 1000"),
             ({"except": "x.com"}, "valid list"),
             ({"except": ["x" * 301]}, "at most 300"),
+            ({"cyberdl": ["not a domain"]}, "Not a site's domain: 'not a domain'"),
         ):
             res = auto(client, **body)
             assert res.status_code == 422 and why in res.text, (body, res.text)
-        assert client.get("/api/state").json()["auto"] == {"prefer": "ytdlp", "except": ["x.com"]}
+        assert client.get("/api/state").json()["auto"] == mine
     with TestClient(create_app(settings, registry)) as client:  # kept
-        assert client.get("/api/state").json()["auto"] == {"prefer": "ytdlp", "except": ["x.com"]}
-        assert auto(client, **{"except": []}).json()["auto"] == {"prefer": "ytdlp", "except": []}
+        assert client.get("/api/state").json()["auto"] == mine
+        assert auto(client, **{"except": []}).json()["auto"] == {**mine, "except": []}
         assert picks(client) == ["ytdlp", "ytdlp"]
-        assert auto(client, prefer=None, **{"except": None}).json()["auto"] == defaults
+        shares = {"cyberdl": ["https://www.Files.example/s/1", "box.com"]}
+        cloud = auto(client, **shares).json()["auto"]["cyberdl"]
+        assert cloud == ["files.example", "box.com"]
+        back = {"prefer": None, "except": None, "cyberdl": None}
+        assert auto(client, **back).json()["auto"] == defaults
     with TestClient(create_app(settings, registry)) as client:
         assert client.get("/api/state").json()["auto"] == defaults
 

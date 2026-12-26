@@ -57,6 +57,7 @@ from dlui.downloaders.base import (
     mended,
     url_basename,
 )
+from dlui.downloaders.filehost import FileHost
 from dlui.downloaders.matchers import site_label
 from dlui.downloaders.megatools_run import (
     NO_COLLECTIONS,
@@ -72,7 +73,7 @@ from dlui.downloaders.megatools_run import (
 )
 from dlui.downloaders.options import OptionError, OptionSpec, validate_options
 from dlui.downloaders.rates import MOST, format_rate, kept_rate, parse_rate
-from dlui.downloaders.registry import EXCEPTIONS, Preference, domain
+from dlui.downloaders.registry import EXCEPTIONS, SHARING, Preference, domain
 from dlui.errors import JobError, NoSourceNow, OverQuota, UserError
 from dlui.jail import sandbox
 from dlui.jail.ffmpeg import around
@@ -3299,6 +3300,34 @@ def test_what_cyberdrop_dl_says_of_a_file_is_a_web_link_and_headers():
     assert said(url="https://a.b/a.jpg", thumb="file:///etc/x").thumb is None
 
 
+def test_auto_gives_cyberdrop_dl_the_sites_that_files_are_shared_on(tmp_path, monkeypatch):
+    """The links of the sites the settings name for it, whatever they look like (a file's by its
+    name, one that yt-dlp plays the videos of), on a hunch: it may know no such link, and then the
+    tool that would have had it does. Not where it isn't installed, nor of a host that the user
+    has a recipe for, nor what isn't a web link."""
+    reg = default_registry()
+    links = {
+        "https://www.dropbox.com/scl/fi/abc/report.pdf?rlkey=k&dl=0": "curl",
+        "https://www.dropbox.com/scl/fo/key/hash?rlkey=k&dl=0": "ytdlp",
+        "https://drive.google.com/drive/folders/1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7": "ytdlp",
+        "https://1fichier.com/?abcdefghij": "ytdlp",  # (then: open-dir's, on a hunch too)
+    }
+    others = ["https://x.com/user/status/123456789", "https://example.com/a.zip", MEGA_FILE]
+    before = {url: reg.resolve(url).id for url in [*links, *others]}
+    assert "cyberdl" not in before.values()
+    reg.versions["cyberdl"] = "10.18.0"
+    shares = reg.get("cyberdl")
+    for url, after in links.items():
+        assert reg.resolve(url) is shares and reg.fallback(url, shares)["tool"] == after, url
+    assert {url: reg.resolve(url).id for url in others} == {url: before[url] for url in others}
+    assert reg.resolve("ftp://dropbox.com/a/").id == "opendir"
+    reg.preference = Preference.made(None, None, ["example.com"])
+    assert reg.resolve("https://files.example.com/a.zip") is shares
+    assert reg.resolve(next(iter(links))).id == "curl"
+    monkeypatch.setattr(FileHost, "score", lambda self, url: 120 if "example.com" in url else 0)
+    assert reg.resolve("https://files.example.com/a.zip").id == "filehost"
+
+
 @pytest.mark.parametrize(
     ("text", "written"),
     [
@@ -3357,6 +3386,15 @@ def test_auto_preference_made_and_kept():
     assert Preference.loaded(None, None) == Preference()
     for tool, sites in (("nope", None), (None, "{bad json"), (None, "[1, 2]"), (None, '"x.com"')):
         assert Preference.loaded(tool, sites) == Preference()
+    # Kept, and back: a list that's the default as that, to be a newer dl-ui's then
+    for mine in (made, Preference(), Preference.made(None, [], []), Preference("ytdlp")):
+        assert Preference.loaded(*mine.kept().values()) == mine
+    assert Preference("ytdlp").kept() == {
+        "auto_prefer": "ytdlp",
+        "auto_except": "null",
+        "auto_cyberdl": "null",
+    }
+    assert len({domain(site) for site in SHARING}) == len(SHARING)
     # A link's host as its domains are written: its case, IDNA, a dot at its end
     bucher = Preference.made("ytdlp", ["bücher.de"])
     assert bucher.pick("https://WWW.Bücher.de./x") == bucher.pick("http://bücher.de") == "gallerydl"
