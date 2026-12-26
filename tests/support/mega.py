@@ -4,10 +4,10 @@ It answers what megatools asks of MEGA's API for public links (``a:g`` for a fil
 folder's files, ``a:f`` for a folder's tree), with files and names encrypted as MEGA has
 them, and serves the files' data, encrypted, part by part, as MEGA's storage servers do. And
 what dl-ui asks it: the pictures MEGA keeps of a file (``a:ufa``, then the picture: its
-handle, its length and it, encrypted with the file's key), the parts of a file (GET), and a
-collection (a shared album: ``a:aft``, its name and its files' keys, names and pictures,
-encrypted as MEGA's apps encrypt a Set's), whose files megatools downloads (``a:g`` by their
-nodes, with the collection's handle). Its links are MEGA's: ``https://mega.nz/file/<handle>#<key>``,
+handle, its length and it, encrypted with the file's key), and a collection (a shared album:
+``a:aft``, its name and its files' keys, names and pictures, encrypted as MEGA's apps encrypt a
+Set's), whose files megatools downloads (``a:g`` by their nodes, with the collection's handle).
+Its links are MEGA's: ``https://mega.nz/file/<handle>#<key>``,
 ``https://mega.nz/folder/<handle>#<key>``, ``https://mega.nz/collection/<handle>#<key>``.
 
 Files can be ``gone`` (the API says ENOENT) or ``blocked`` (EBLOCKED); their data can come
@@ -222,7 +222,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         parts = urlsplit(self.path)
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         mega.requests.append((parts.path, parse_qs(parts.query), body))
-        mega.agents.append((parts.path, self.headers.get("User-Agent", "")))
+        mega.asked.append((parts.path, self.headers.items()))
         if parts.path == "/cs":
             try:
                 commands = json.loads(body)
@@ -237,14 +237,6 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self._data(parts.path)
         if parts.path.startswith("/fa/"):  # pictures, by their handles (8 bytes each)
             return self._pictures(body)
-        self.send_error(404)
-
-    def do_GET(self) -> None:
-        parts = urlsplit(self.path)
-        self.server.mega.gets.append(parts.path)
-        self.server.mega.agents.append((parts.path, self.headers.get("User-Agent", "")))
-        if parts.path.startswith("/dl/"):
-            return self._data(parts.path)
         self.send_error(404)
 
     def _pictures(self, handles: bytes) -> None:
@@ -321,8 +313,7 @@ class MegaServer:
         self.time_left: int | None = 1234
         self.quota_api: dict[str, int | None] = {}
         self.pictures: dict[bytes, tuple[Node, bytes]] = {}  # each picture's file and data
-        self.gets: list[str] = []  # the parts asked for by GET (dl-ui's, for clips): their paths
-        self.agents: list[tuple[str, str]] = []  # each request's path and User-Agent
+        self.asked: list[tuple[str, list[tuple[str, str]]]] = []  # each one's path and headers
 
     def __enter__(self) -> MegaServer:
         threading.Thread(target=self._server.serve_forever, daemon=True).start()

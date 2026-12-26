@@ -67,12 +67,12 @@ def eventually(check: Callable[[], Any], timeout: float = 30) -> Any:
 
 
 def parts(mega: MegaServer) -> list[tuple[str, tuple[int, int]]]:
-    """The parts of files asked for by GET (dl-ui's, for clips): of which file (handle), from
-    which byte to which."""
+    """The parts of files asked for: of which file (handle), from which byte to which."""
     found = []
-    for path in mega.gets:
-        start, _, end = path.rsplit("/", 1)[1].partition("-")
-        found.append((mega.downloads[path.split("/")[2]].handle, (int(start), int(end))))
+    for path, _, _ in mega.requests:
+        if path.startswith("/dl/"):
+            start, _, end = path.rsplit("/", 1)[1].partition("-")
+            found.append((mega.downloads[path.split("/")[2]].handle, (int(start), int(end))))
     return found
 
 
@@ -84,11 +84,7 @@ def api_commands(mega: MegaServer) -> list[dict]:
 
 def fetched(mega: MegaServer) -> list[tuple[str, int]]:
     """The data asked for: of which file (handle), from which byte."""
-    return [
-        (mega.downloads[path.split("/")[2]].handle, int(path.rsplit("/", 1)[1].split("-")[0]))
-        for path, _, _ in mega.requests
-        if path.startswith("/dl/")
-    ]
+    return [(handle, start) for handle, (start, _) in parts(mega)]
 
 
 def test_a_file_link(client, settings, mega):
@@ -384,7 +380,7 @@ def test_pictures_and_clips_before_its_files_are_downloaded(client, settings, me
     assert [bool(files[name]["preview"]) for name in files] == [n == "film.mp4" for n in files]
     eventually(lambda: all(i["pictured"] for i in items(client, job) if i["thumb"]))
     eventually(lambda: not client.get("/api/tasks").json())  # (done ahead of time)
-    assert not mega.gets and not [i for i in items(client, job) if i["clips"]]  # (no clips)
+    assert not parts(mega) and not [i for i in items(client, job) if i["clips"]]  # (no clips)
     base = f"/api/jobs/{job['id']}/items"
 
     def pixel(name: str) -> tuple[int, ...]:
@@ -470,8 +466,8 @@ def test_a_collection_thats_gone(client, mega):
 
 
 def test_mega_sees_one_program(client, mega, monkeypatch):
-    """Each request of a job to MEGA says it's megatools': its listing and download, and dl-ui's
-    own (the files' keys, pictures and a video's parts)."""
+    """Each request of a job to MEGA is megatools', in all that MEGA's told: its listing and
+    download, and dl-ui's own (the files' keys, pictures and a video's parts)."""
     monkeypatch.setattr(previews, "_PIECE", 16 * 1024)
     film = video(4)
     share = mega.share_folder("Album", {"red.jpg": b"jpeg", "film.mp4": film})
@@ -485,9 +481,17 @@ def test_mega_sees_one_program(client, mega, monkeypatch):
     assert res.headers["content-type"] == "video/mp4", res.text
     client.post(f"/api/jobs/{job['id']}/resume")
     assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
-    sent = {path.split("/")[1]: ua for path, ua in mega.agents}  # (by kind: cs, fa, dl)
-    assert set(sent) == {"cs", "fa", "dl"}, mega.agents
-    assert {ua for _, ua in mega.agents} == {mega_api.AGENT}, mega.agents
+    said: dict[str, set[tuple]] = {}  # by kind (cs, dl, fa): the ways it's asked
+    for path, headers in mega.asked:
+        way = tuple((k, v) for k, v in headers if k not in ("Host", "Content-Length"))
+        said.setdefault(path.split("/")[1], set()).add(way)
+    assert {kind: len(ways) for kind, ways in said.items()} == {"cs": 1, "dl": 1, "fa": 1}, said
+    [api], [picture_of] = said["cs"], said["fa"]
+    assert [pair for pair in picture_of if pair not in api] == [
+        ("Content-Type", "application/octet-stream")
+    ]
+    queries = [query for path, query, _ in mega.requests if path == "/cs"]
+    assert {" ".join(query) for query in queries} == {"id v lang domain n"}
 
 
 def test_a_file_links_picture(client, mega):

@@ -3996,7 +3996,7 @@ def test_mega_links_answers_and_pictures(tmp_path):
         ctx(tmp_path, url=shared), mega.link(shared), mega.listing(mega.link(shared))
     )
     assert command[-1].endswith("&n=AbCdEfGh") and json.loads(flag(command, "--data-binary")) == [
-        {"a": "f", "c": 1, "r": 1, "ca": 1}
+        {"a": "f", "c": 1, "r": 1}
     ]
     assert not any(mega.b64encode(folder) in str(arg) for arg in command)
     assert mega.link("https://mega.nz/file/AbCdEfGh#tooshort") is None

@@ -32,10 +32,18 @@ from dlui.jail import sandbox
 from dlui.proxies import redact, scrubbed_env
 
 API = "https://g.api.mega.co.nz/"  # (MEGATOOLS_API_URL, as megatools has it: a stand-in, say)
-# The User-Agent megatools sends (built in: Firefox's), which dl-ui's own requests to MEGA send too:
-# MEGA sees one program for each job, whoever asks
-AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:137.0) Gecko/20100101 Firefox/137.0"
-HEADERS = {"User-Agent": AGENT, "Referer": "https://mega.nz/"}
+# How megatools asks (its User-Agent's built in: Firefox's), and dl-ui's own requests to MEGA too:
+# MEGA sees one program for each job, whoever asks. The rest is libcurl's, which both are on.
+HEADERS = {
+    "Cache-Control": "no-cache",
+    "Accept": "*/*",
+    "DNT": "1",
+    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:137.0) Gecko/20100101 Firefox/137.0",
+    "Pragma": "no-cache",
+    "Origin": "https://mega.nz",
+    "Accept-Language": "en-US;q=0.8,en;q=0.3",
+}
+_ASKS = ("--compressed", "--referer", "https://mega.nz/")
 PICTURE = "mega:"  # a listed file's ``thumb``: this, then MEGA's picture of it ("1*<handle>")
 PREVIEW, THUMBNAIL = 1, 0  # the pictures MEGA keeps of a file, by their types in its "fa"
 MAX_PICTURE = 16 << 20  # bytes MEGA may send for a picture (its SDK's own limit)
@@ -118,7 +126,7 @@ def listing(link: Link) -> dict[str, Any]:
     (its "Set": its name, and its files' keys, names, sizes and pictures); a file link's file's
     pictures (its key is the link's)."""
     if link.kind == "folder":
-        return {"a": "f", "c": 1, "r": 1, "ca": 1}
+        return {"a": "f", "c": 1, "r": 1}
     if link.kind == "collection":
         return {"a": "aft", "v": 2}  # (2: with its files' own, not only theirs in it)
     return {"a": "g", "p": link.handle}
@@ -138,11 +146,12 @@ def argv(
     the job's cookies, as megatools sends neither."""
     api = os.environ.get("MEGATOOLS_API_URL") or API
     of = {"folder": f"&n={link.handle}", "collection": f"&s={link.handle}"}.get(link.kind, "")
-    url = f"{api.rstrip('/')}/cs?id={secrets.randbelow(1 << 30)}{of}"
+    asks = f"id={secrets.randbelow(1 << 30)}&v=3&lang=en&domain=meganz{of}"
+    said = json.dumps([command], separators=(", ", ":"))  # (as megatools writes it, too)
     return [
-        *_curl(ctx),
-        *("--fail", "--max-time", str(seconds), "-H", "Content-Type: application/json"),
-        *("--data-binary", json.dumps([command]), "--", url),
+        *_curl(ctx, "application/json"),
+        *("--fail", "--max-time", str(seconds), "--data-binary", said),
+        *("--", f"{api.rstrip('/')}/cs?{asks}"),
     ]
 
 
@@ -261,8 +270,8 @@ async def fetch_picture(ctx: RunContext, link: Link, key: bytes, picture: str) -
     if not isinstance(url, str) or not url.startswith(("https://", "http://")):
         raise OSError("MEGA didn't say where its picture is")
     wanted = b64decode(handle)
-    command = [*_curl(ctx), "--fail", "--max-filesize", str(MAX_PICTURE)]
-    command += ["-H", "Content-Type: application/octet-stream", "--data-binary", "@-"]
+    command = [*_curl(ctx, "application/octet-stream"), "--fail"]
+    command += ["--max-filesize", str(MAX_PICTURE), "--data-binary", "@-"]
     reply = await _run(ctx, [*command, "--", f"{url}/{int(kind)}"], wanted)
     return picture_in(reply, wanted, file_key(key)[0])
 
@@ -295,7 +304,8 @@ def media(reply: Any, key: bytes) -> Media | None:
         raise OSError("MEGA didn't say where the file is")
     if not isinstance(size, int) or size < 0:
         raise OSError("MEGA didn't say how big the file is")
-    return Media(url, HEADERS, size=size, ctr=file_key(key)) if size else None
+    args = (*_ASKS, "--data-binary", "")  # (each part's a POST of nothing)
+    return Media(url, HEADERS, size=size, ctr=file_key(key), args=args) if size else None
 
 
 def _node_key(node: dict[str, Any], share: bytes) -> bytes | None:
@@ -388,10 +398,14 @@ def _text(value: Any) -> str:
     return value if isinstance(value, str) else ""
 
 
-def _curl(ctx: RunContext) -> list[str]:
-    """curl's options for MEGA, through the job's profile, as megatools asks: with neither the link
-    (its key is after the "#") nor the job's cookies."""
-    argv = [find_binary("curl"), "-q", *header_args(HEADERS)]
+def _curl(ctx: RunContext, sends: str) -> list[str]:
+    """curl's options to send MEGA something (of the type ``sends``), through the job's profile, as
+    megatools does: with neither the link (its key is after the "#") nor the job's cookies."""
+    headers = {}
+    for name, value in HEADERS.items():
+        headers |= {"Content-Type": sends} if name == "Origin" else {}
+        headers[name] = value
+    argv = [find_binary("curl"), "-q", *_ASKS, *header_args(headers)]
     return [*argv, *side_args(replace(ctx, cookies=None))]
 
 
