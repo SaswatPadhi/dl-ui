@@ -170,13 +170,13 @@ async def get_dupes(
     """A file's copies: a job's (``job`` and ``idx``) or one in the downloads (``path``). The
     ``file`` and each of its ``copies`` as its own window lists it (``GET /jobs/{id}/items``,
     with ``job``; ``GET /files``, with ``path``), with its ``width`` and ``height`` where known
-    (its own: not a thumbnail's, its site's picture of it), and each copy with how alike it is
-    to the file, 0 to 1: ``visual`` (what they look like),
-    ``named`` and ``overall`` (null while what one looks like isn't known yet), ``exact`` (the
-    same bytes). ``comparing``: whether what some look like is on its way (their pictures,
-    fetched first while the window asks: ``Copies.want``); ``thresholds``, over which they're
-    alike. 404 for a file that's not compared (but a picture or a video, chosen or downloaded).
-    It's tagged (``ETag``): asked again with that tag, 304 while it's the same."""
+    (its own: not a thumbnail's, its site's picture of it) and the ``tool`` of the job that has it
+    (null: none has), and each copy with how alike it is to the file, 0 to 1: ``visual`` (what
+    they look like), ``named`` and ``overall`` (null while what one looks like isn't known yet),
+    ``exact`` (the same bytes). ``comparing``: whether what some look like is on its way (their
+    pictures, fetched first while the window asks: ``Copies.want``); ``thresholds``, over which
+    they're alike. 404 for a file that's not compared (but a picture or a video, chosen or
+    downloaded). It's tagged (``ETag``): asked again with that tag, 304 while it's the same."""
     try:
         ref = Ref(job=job, idx=idx, path=path)
     except ValueError as exc:
@@ -190,6 +190,12 @@ async def get_dupes(
     if file is None:
         raise HTTPException(404, "No such file")
     alike = copies.copies_of(key)
+    whose = {k: copies.jobs_of(k) for k in (key, *alike)}
+    tools = await svc.manager.store.tools_of({job for jobs in whose.values() for job in jobs})
+
+    def tool(k: str) -> str | None:
+        return next((name for job, name in tools.items() if job in whose[k]), None)
+
     found = []
     for other, likeness in alike.items():
         if (entry := await entries.of(other)) is None:
@@ -197,12 +203,13 @@ async def get_dupes(
         found.append(
             entry
             | _sides(copies.index.prints.get(other))
+            | {"tool": tool(other)}
             | {"exact": likeness.exact, "visual": likeness.visual, "named": likeness.named}
             | {"overall": likeness.overall}
         )
     lacking = [k for k in (key, *alike) if (p := copies.index.prints.get(k)) and not p.seen()]
     answer = {
-        "file": file | _sides(own),
+        "file": file | _sides(own) | {"tool": tool(key)},
         "copies": found,
         "comparing": copies.want(lacking),  # (what they look like on its way, first)
         "thresholds": copies.rules.thresholds(),

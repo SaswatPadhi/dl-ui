@@ -9,6 +9,8 @@ import io
 import re
 from typing import Any
 
+import pytest
+
 from dlui.downloaders import Item
 from dlui.media import shrink
 from dlui.media.thumbs import thumb_id
@@ -22,6 +24,7 @@ from tests.web.conftest import (
     open_page,
     scrolled_to,
     serve,
+    settled,
     stays,
     until,
 )
@@ -215,6 +218,87 @@ def test_a_copy_still_compared_fills_in_as_it_is(browser):
         assert len(asks) == 2
         page.clock.run_for(12000)
         asked(page, asks, 3)
+        page.context.close()
+        assert not page.errors
+
+
+# Where each tile's picture, its tool's chip and its rings are, and the first of these (null: none):
+# [left, right, top, bottom]; and what the chip says: its words, how big they are, whether there's
+# an ellipsis for them, and what it says hovered
+BOX = """(el) => {
+  if (!el) return null;
+  const { left, right, top, bottom } = el.getBoundingClientRect();
+  return [left, right, top, bottom]; }"""
+MARKS = f"""() => [...document.querySelectorAll('#files-list .file-tile')].map((tile) => {{
+  const [pic, chip, rings, ring] = ['.pic', '.pic > .tool', '.pic > .dupe-rings', '.dupe-ring']
+    .map((part) => tile.querySelector(part));
+  const said = chip && {{ words: chip.textContent, title: chip.title,
+    size: parseFloat(getComputedStyle(chip).fontSize),
+    dots: getComputedStyle(chip, '::after').content !== 'none' }};
+  return [...[pic, chip, rings, ring].map({BOX}), said]; }})"""
+# The same of each row in the list: the row, its rings and its chip
+SIDES = f"""() => [...document.querySelectorAll('#files-list .file-row')].map((row) =>
+  [row, row.querySelector('.dupe-rings'), row.querySelector('.tool')].map({BOX}))"""
+
+
+@pytest.mark.parametrize("width", [320, 390, 1280])
+def test_a_copys_tool_is_beside_its_rings(browser, width):
+    """Each copy's tool, the one that its download has (none: it's in the download folder alone). In
+    the grid, a chip at its picture's bottom left, on its rings' middle line and clear of them,
+    however many to a row: they're smaller on smaller tiles; where there's no room for its name,
+    the chip has an ellipsis for it, and says it hovered. In the list, under its rings, both
+    together on the row's middle line, at its end."""
+    tools = ["curl", "gallerydl", None, "megatools"]
+    names = ["curl", "gallery-dl", None, "megatools"]
+    file, *found = (it | {"tool": tool} for it, tool in zip([FILE, *COPIES], tools, strict=True))
+    files = [Item("a.jpg", "a.jpg"), Item("b.jpg", "b.jpg", done=True)]
+    with serve(jobs=[gallery()], items={"done00": files}) as site:
+        page = open_page(browser, site.url, {"width": width, "height": 800})
+        page.route("**/jobs/done00/items*", counted("idx", {1: [4, 3]}))
+        page.route(
+            "**/api/dupes?*", lambda route: route.fulfill(json={"file": file, "copies": found})
+        )
+        page.click(CARD)
+        page.click(f"{row('b.jpg')} [data-dupes]")
+        until(page, f"() => ({WINDOW})() === 'dupes'")
+        smallest = 24.0  # (px: how big a ring is at most)
+        for cols in range(1, 5):
+            choose = "(n) => document.querySelector(`#files-modal [data-cols='${n}']`).click()"
+            page.evaluate(choose, cols)
+            until(page, "() => document.querySelectorAll('#files-list .file-tile').length === 4")
+            tiles = settled(page, MARKS)
+            assert [said and (said["words"], said["title"]) for *_, said in tiles] == [
+                name and (name, name) for name in names
+            ]
+            for (left, right, top, bottom), chip, rings, ring, said in tiles:
+                if chip:
+                    assert left < chip[0] < left + 8 and top < chip[2] and chip[3] < bottom
+                    assert said["dots"] == (said["size"] == 0)
+                if rings:
+                    assert right - 8 < rings[1] < right and rings[3] < bottom
+                    size = ring[1] - ring[0]
+                    assert 12 <= round(size, 1) <= min(24, max(12, round(0.12 * (right - left), 1)))
+                    smallest = min(smallest, size)
+                if chip and rings:
+                    assert abs((chip[2] + chip[3]) - (rings[2] + rings[3])) < 1.2
+                    assert chip[1] + 4 < rings[0]
+            assert [bool(rings) for _, _, rings, _, _ in tiles] == [False, True, True, True]
+            dots = {said["dots"] for *_, said in tiles if said}
+            assert len(dots) == 1  # (all of them, or none)
+            assert not (dots == {True} and (width == 1280 or cols < 3))
+        assert smallest < 24 and dots == {width < 600}  # (four to a row)
+
+        page.click("#files-modal [data-view=list]")
+        until(page, "() => document.querySelectorAll('#files-list .file-row').length === 4")
+        ends = set()
+        for row_, rings, chip in settled(page, SIDES):
+            parts = [part for part in (rings, chip) if part]
+            middle = (min(part[2] for part in parts) + max(part[3] for part in parts)) / 2
+            assert abs(middle - (row_[2] + row_[3]) / 2) <= 1
+            ends |= {round(part[1]) for part in parts}
+            if rings and chip:
+                assert rings[3] < chip[2]
+        assert max(ends) - min(ends) <= 1
         page.context.close()
         assert not page.errors
 

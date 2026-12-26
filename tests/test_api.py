@@ -3704,6 +3704,7 @@ def test_a_files_copies_as_their_windows_list_them(client, file_server, monkeypa
     likeness = {k: copy[k] for k in ("exact", "visual", "named", "overall")}
     assert likeness == {"exact": False, "visual": 1, "named": 1, "overall": 1}
     assert (copy["width"], copy["height"]) == (None, None)  # (nor its)
+    assert (file["tool"], copy["tool"]) == ("dummy", "dummy")
     assert answer["comparing"] is False and answer["thresholds"]["overall"] == 0.7
     again = {"If-None-Match": asked.headers["ETag"]}
     assert client.get(f"/api/dupes?job={jobs['a']}&idx=0", headers=again).status_code == 304

@@ -735,18 +735,32 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 .file-row .under .dupe-pill.hot { background: var(--dup-hot-bg); }
 .file-row .under .dupe-pill.own { background: var(--bs-primary-bg-subtle); }
 .dupe-rings { display: inline-flex; align-items: center; gap: .3rem; }
-.file-tile .pic > .dupe-rings { position: absolute; right: .4rem; bottom: .4rem; z-index: 2; gap: .2rem; padding: .15rem; border-radius: 1rem;
-  background: rgba(var(--bs-body-bg-rgb), .85); }
-.dupe-ring { position: relative; flex: none; display: inline-grid; place-items: center; width: 1.5rem; height: 1.5rem; }
+/* (in the grid, as big as its tile lets them be: smaller, the more there are to a row) */
+.file-tile .pic { --ring: clamp(.75rem, 12cqi, 1.5rem); --edge: clamp(.25rem, 3.6cqi, .4rem); }
+.file-tile .pic > .dupe-rings { position: absolute; right: var(--edge); bottom: var(--edge); z-index: 2; gap: calc(var(--ring) * .13);
+  padding: calc(var(--ring) * .1); border-radius: 1rem; background: rgba(var(--bs-body-bg-rgb), .85); }
+/* With which tool it's downloaded: at its picture's bottom left, on the rings' middle line (an ellipsis for its
+   name, in a dot of its color as big as one of them, where that has no room beside them); in the list, under them,
+   both together on the row's, and at its end (so that the rings are a column, whatever's under them) */
+.file-tile .pic > .tool { position: absolute; left: var(--edge); bottom: calc(var(--edge) + var(--ring) * .6); z-index: 2; translate: 0 50%;
+  font-size: clamp(.5rem, 6cqi, .625rem); }
+@container (max-width: 6rem) {
+  .file-tile .pic > .tool { display: grid; place-items: center; width: calc(var(--ring) * 1.2); height: calc(var(--ring) * 1.2); padding: 0; font-size: 0;
+    border: calc(var(--ring) * .1) solid rgba(var(--bs-body-bg-rgb), .85); background-clip: padding-box; }
+  .file-tile .pic > .tool::after { content: "\f5d4"; font: calc(var(--ring) * .75) / 1 "bootstrap-icons"; } /* (three-dots) */
+}
+.dupe-side { display: flex; flex-direction: column; align-items: flex-end; gap: .3rem; }
+.dupe-side > .tool { font-size: .625rem; }
+.dupe-ring { --size: var(--ring, 1.5rem); position: relative; flex: none; display: inline-grid; place-items: center; width: var(--size); height: var(--size); }
 .dupe-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); fill: none; stroke-width: 2.5; }
 .dupe-ring .track { stroke: var(--bs-border-color); }
 .dupe-ring .arc { stroke: var(--dup-ring); stroke-linecap: round; }
 .dupe-ring.off .arc { stroke: var(--bs-secondary-color); opacity: .55; }
 .dupe-ring.wait .track { stroke-dasharray: 2.4 2.84; }
 /* (each glyph centred on itself: an icon's own box, not a line's; the name's capitals, not its line) */
-.dupe-ring > .bi { display: block; font-size: .625rem; line-height: 1; color: var(--bs-body-color); }
+.dupe-ring > .bi { display: block; font-size: calc(var(--size) * .4167); line-height: 1; color: var(--bs-body-color); }
 .dupe-ring > .bi::before { display: block; vertical-align: 0; }
-.dupe-ring > .aa { display: block; font-size: .5625rem; font-weight: 700; line-height: 1; letter-spacing: -.02em; color: var(--bs-body-color);
+.dupe-ring > .aa { display: block; font-size: calc(var(--size) * .375); font-weight: 700; line-height: 1; letter-spacing: -.02em; color: var(--bs-body-color);
   text-box: trim-both cap alphabetic; }
 .dupe-ring:is(.off, .wait) > :is(.bi, .aa) { color: var(--bs-secondary-color); }
 .meta b { font-weight: 600; color: var(--bs-body-color); }

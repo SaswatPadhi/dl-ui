@@ -57,7 +57,7 @@ MOON = {
     ],
 }
 HARBOUR = {
-    "file": here("a/harbour.jpg", 5_000_000),
+    "file": here("a/harbour.jpg", 12_000_000),
     "copies": [to_be("done00", 1, "x/Harbour at dusk.jpg", None, overall=0.91, twin=None)],
 }
 AURORA = {
@@ -103,8 +103,9 @@ OWN = "() => document.querySelector('#files-list .dupe-pill.own')?.textContent"
 def test_the_sets_of_copies_in_their_orders_searched_and_as_a_list(browser):
     """The button in the page's bar, as big as the others, shows every set of copies: a stack each,
     those with the most extra first; the title says how many there are, and how much they take (a
-    "+" while a size isn't known), of those searched for alone. By how alike they are (exact ones
-    before any), how many, or their names, too; and as a list, as every file window's are."""
+    "+" while a size isn't known), of those searched for alone. By how much space all of each
+    takes (each says that, then), how alike they are (exact ones before any), how many, or their
+    names, too; and as a list, as every file window's are."""
     with serve() as site:
         page = open_page(browser, site.url, DESKTOP)
         planned(page, [SUNRISE, AURORA, HARBOUR, MOON])
@@ -120,14 +121,22 @@ def test_the_sets_of_copies_in_their_orders_searched_and_as_a_list(browser):
         shown(page, ["moon.jpg", "aurora.jpg", "harbour.jpg", "sunrise.jpg"])
         assert page.inner_text("#files-path").strip() == "Duplicates"
         says(page, "· 4 sets · 20.0 MB+ extra", "Trash exact extras · 17.2 MB")
-        assert page.evaluate(
-            """() => [...document.querySelectorAll('.stack')].map((el) => ['.dupe-pill', '.meta']
-              .map((part) => el.querySelector(part).textContent.replaceAll('\\u00a0', ' ')))"""
-        ) == [
+        marks = """() => [...document.querySelectorAll('.stack')].map((el) =>
+          ['.dupe-pill', '.meta'].map((part) =>
+            el.querySelector(part).textContent.replaceAll('\\u00a0', ' ')))"""
+        assert page.evaluate(marks) == [
             ["Exact", "3 copies · 17.2 MB extra"],
             ["88%", "3 copies · 2.9 MB extra"],
             ["91%", "2 copies"],  # (how much isn't known)
             ["", "2 copies"],  # (nor whether they are)
+        ]
+        page.click("#files-sort [data-sort=space]")
+        shown(page, ["moon.jpg", "harbour.jpg", "aurora.jpg", "sunrise.jpg"])
+        assert page.evaluate(marks) == [
+            ["Exact", "3 copies · 25.7 MB total"],
+            ["91%", "2 copies · 11.4 MB+ total"],
+            ["88%", "3 copies · 10.5 MB total"],
+            ["", "2 copies · 1.8 MB total"],
         ]
         for order, names in {
             "alike": ["moon.jpg", "harbour.jpg", "aurora.jpg", "sunrise.jpg"],
@@ -142,8 +151,8 @@ def test_the_sets_of_copies_in_their_orders_searched_and_as_a_list(browser):
             "() => [...document.querySelectorAll('#files-sort button')].filter((b) => !b.hidden)"
             ".map((b) => b.textContent.trim())"
         )
-        assert buttons == ["Extra", "Alike", "Copies", "Name"]
-        assert page.evaluate(CORNERS) == rounded(4)
+        assert buttons == ["Extra", "Space", "Alike", "Copies", "Name"]
+        assert page.evaluate(CORNERS) == rounded(5)
 
         page.fill("#files-filter", "dusk")  # (one of its copies' names)
         shown(page, ["harbour.jpg"])

@@ -299,6 +299,16 @@ class Store:
         )
         return [(r["id"], r["status"], r["proxy_id"], r["retry_at"]) for r in rows]
 
+    async def tools_of(self, job_ids: Collection[str]) -> dict[str, str]:
+        """With which tool each of these jobs downloads, once one's chosen; in the queue's order,
+        top first."""
+        rows = await self.db.fetchall(
+            f"SELECT id, tool FROM jobs WHERE id IN {_EACH} AND tool IS NOT NULL"
+            " ORDER BY position, created_at DESC",
+            (json.dumps(list(job_ids)),),
+        )
+        return {r["id"]: r["tool"] for r in rows}
+
     async def set_positions(self, positions: dict[str, int]) -> None:
         await self.db.executemany(
             "UPDATE jobs SET position = ? WHERE id = ?", [(n, i) for i, n in positions.items()]

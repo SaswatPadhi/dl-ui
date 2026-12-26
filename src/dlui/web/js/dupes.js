@@ -5,10 +5,10 @@
 // others, the surest first (or by how alike they look, or their names are; or by their length, size,
 // resolution or date). On each, how alike it is to the file: overall (Exact for the same bytes; ⌛ while
 // it's still being compared), and its picture's (a video's, its clips') and its name's, as rings, amber
-// over their thresholds. Under its name, its properties, those better than the file's in bold. Those
-// chosen can be ignored (they aren't copies of it), or go: those downloaded to the trash, the others no
-// longer chosen; Undo puts them back. Asked for again every second while it's still being compared (or
-// something's just been done with them), else now and then.
+// over their thresholds; and with which tool it's downloaded. Under its name, its properties, those
+// better than the file's in bold. Those chosen can be ignored (they aren't copies of it), or go: those
+// downloaded to the trash, the others no longer chosen; Undo puts them back. Asked for again every
+// second while it's still being compared (or something's just been done with them), else now and then.
 //
 // From the server: GET /dupes?job=&idx= (a job's file) or ?path= (Downloads'), its
 // ``file`` and its ``copies``, each as its own window lists it (where it is: ``job`` and ``idx``, or
@@ -23,6 +23,7 @@
 import { address, baseName, current, entryAt, hollow, list, nameQuery, put, show, stepBack, stepIn, stepUp, tiles, UNFOUND } from "./files.js";
 import { FolderFiles, POLL, numberOf } from "./folderfiles.js";
 import { layers } from "./layers.js";
+import { toolBadge } from "./state.js";
 import { $, api, bytes, day, duration, esc, inParts, storage, toast } from "./util.js";
 
 const COMPARING = POLL; // ms between askings while it's still being compared (as a folder's)
@@ -247,16 +248,18 @@ class Dupes extends FolderFiles {
 
   dupesOf() { return null; }
 
-  /** In the grid, the headline at its tile's top right and the rings at its picture's bottom right; in
-   * the list, the headline under what's said of it and the rings at its right. A downloaded copy plays
-   * as it's tapped (till one's chosen); another's tap chooses it. */
+  /** In the grid, the headline at its tile's top right, the rings at its picture's bottom right, and with
+   * which tool it's downloaded at its bottom left; in the list, the headline under what's said of it, and
+   * at its right the rings, and the tool under them. A downloaded copy plays as it's tapped (till one's
+   * chosen); another's tap chooses it. */
   marks(it) {
     const headline = this.headline(it);
     const rings = it.own ? "" : `<span class="dupe-rings">${this.ring(it.exact ? 1 : it.visual, "visual", it)}${
       this.ring(it.named, "named", it)}</span>`;
+    const tool = it.tool ? toolBadge(it.tool, true) : "";
     const keys = it.done ? undefined : "";
-    if (this.view === "list") return { bottom: rings, under: headline, keys };
-    return { top: headline, bottom: rings, keys };
+    if (this.view !== "list") return { top: headline, bottom: tool + rings, keys };
+    return { bottom: rings || tool ? `<span class="dupe-side">${rings}${tool}</span>` : "", under: headline, keys };
   }
 
   /** This file (a set's: the best of them); else how alike it is to it. */

@@ -31,15 +31,20 @@ function setOf({ file, copies }) {
   const key = `set:${keyOf(ref)}`;
   const rest = copies.map((copy) => ({ ...copy, ref: refOf(copy) }));
   const sure = rest.filter((copy) => copy.overall != null); // (else by their names alone, so far)
-  const sizes = sure.map((copy) => copy.size).filter((size) => size != null);
+  const known = (copies) => copies.map((copy) => copy.size).filter((size) => size != null);
+  const sum = (sizes) => (sizes.length ? sizes.reduce((all, size) => all + size, 0) : null);
+  const sizes = known(sure);
+  const all = known([file, ...copies]);
   const names = [file, ...copies].map((copy) => baseName(copy.name).toLowerCase());
   return {
     ...file, ref, key, idx: numberOf(key), name: baseName(file.name), rest,
     names: [...new Set(names)],
     copies: 1 + rest.length,
     dupes: [1 + rest.length, [ref, ...rest.map((copy) => copy.ref)].filter((at) => at.path != null).length],
-    extra: sizes.length ? sizes.reduce((sum, size) => sum + size, 0) : null,
+    extra: sum(sizes),
     more: sizes.length < sure.length, // (some aren't known to be so big)
+    space: sum(all), // (all of them take)
+    bigger: all.length < 1 + copies.length,
     alike: sure.length ? Math.min(...sure.map((copy) => copy.overall)) : null,
     exact: rest.every((copy) => copy.twin != null),
   };
@@ -53,7 +58,7 @@ function extras(sets) {
 }
 
 /** "918 MB+ extra": a "+" while it isn't known how big some of them are; nothing while none is. */
-const extraOf = (size, more) => (size ? `${bytes(size)}${more ? "+" : ""}<span class="word"> extra</span>` : "");
+const extraOf = (size, more, word = "extra") => (size ? `${bytes(size)}${more ? "+" : ""}<span class="word"> ${word}</span>` : "");
 
 /** What goes of some sets (``exact``: the same bytes as another alone; else all but the best), each once:
  * {copy, left}, it and what stays for it. */
@@ -97,7 +102,7 @@ class Sets extends FolderFiles {
 
   get prefs() { return "dlui.sets"; }
 
-  get orders() { return ["extra", "alike", "copies", "name"]; }
+  get orders() { return ["extra", "space", "alike", "copies", "name"]; }
 
   get firstOrder() { return "-extra"; }
 
@@ -190,11 +195,12 @@ class Sets extends FolderFiles {
     return this.view === "list" ? { bottom: pill, keys } : { cls: " stack", top: pill, keys };
   }
 
-  /** "4 copies · 12.4 MB extra" (on a narrow tile, how much alone: its icon tells how many). */
+  /** "4 copies · 12.4 MB extra" (on a narrow tile, how much alone: its icon tells how many); in the order
+   * of how much space they take, that: "4 copies · 16.5 MB total". */
   meta(it) {
-    const extra = extraOf(it.extra, it.more);
+    const size = keyOrder(this.drawn) === "space" ? extraOf(it.space, it.bigger, "total") : extraOf(it.extra, it.more);
     const copies = `${it.copies.toLocaleString()} copies`;
-    return extra ? `<span class="fits">${copies} · </span>${extra}` : copies;
+    return size ? `<span class="fits">${copies} · </span>${size}` : copies;
   }
 
   icon(it) { return it.duration != null || it.preview || it.kind === "video" ? "bi-film" : "bi-image"; }

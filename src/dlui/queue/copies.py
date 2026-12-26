@@ -1416,6 +1416,10 @@ class Copies:
             self._getting.pop(key, None)
             self._wanted.pop(key, None)
 
+    def jobs_of(self, key: str) -> Collection[str]:
+        """The jobs that have a file (none: it's in the download folder alone)."""
+        return self._owners.get(key, ())
+
     def counts(self, key: str) -> list[int] | None:
         """How many copies a file has, itself among them, and how many of those are downloaded;
         None if it has no other."""

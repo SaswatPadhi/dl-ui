@@ -34,7 +34,7 @@ const narrow = matchMedia("(max-width: 575.98px)").matches;
 // file's copies, the most alike, and the most pixels, first; of sets of them, those with the most extra.
 const START = {
   listed: "listed", name: "name", size: "-size", date: "-date", saved: "-saved", deleted: "-deleted", duration: "-duration",
-  overall: "-overall", visual: "-visual", named: "-named", pixels: "-pixels", extra: "-extra", alike: "-alike", copies: "-copies",
+  overall: "-overall", visual: "-visual", named: "-named", pixels: "-pixels", extra: "-extra", space: "-space", alike: "-alike", copies: "-copies",
 };
 const TITLES = {
   listed: "As listed", "-listed": "As listed, reversed", name: "Name, A to Z", "-name": "Name, Z to A",
@@ -44,7 +44,7 @@ const TITLES = {
   duration: "Shortest first", "-duration": "Longest first",
   overall: "Least alike first", "-overall": "Most alike first", visual: "Look least alike first", "-visual": "Look most alike first",
   named: "Names least alike first", "-named": "Names most alike first", pixels: "Fewest pixels first", "-pixels": "Most pixels first",
-  extra: "Least extra first", "-extra": "Most extra first", alike: "Least alike first", "-alike": "Most alike first",
+  extra: "Least extra first", "-extra": "Most extra first", space: "Least space first", "-space": "Most space first", alike: "Least alike first", "-alike": "Most alike first",
   copies: "Fewest copies first", "-copies": "Most copies first",
 };
 // Shown among the files, numbered past them: ".." (this one), and a job's folders
