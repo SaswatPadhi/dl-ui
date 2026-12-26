@@ -535,9 +535,13 @@ class Run:
             return None
         if not self.listed:
             self.listings.start(job)  # (unless under way: since it was added, say)
-        again = self.listings.links_old(job) and any(
-            # (the links it downloads from: as they're now)
-            map(tool.downloads_listed, await self.store.list_items(job.id, pending=True))
+        elsewhere = await self.listings.elsewhere(job, downloads=True)  # (another profile's)
+        again = elsewhere or (
+            self.listings.links_old(job)
+            and any(
+                # (the links it downloads from: as they're now)
+                map(tool.downloads_listed, await self.store.list_items(job.id, pending=True))
+            )
         )
         if again:
             log.info("job %s: its files listed again before it runs, for their links", job.id)
@@ -565,6 +569,8 @@ class Run:
         if job.tool != tool.id:  # (Auto's next pick, its link not this tool's kind)
             return Outcome(ok=False, again=True)
         if self.listed:
+            if elsewhere and await self.listings.elsewhere(job, downloads=True):
+                return Outcome(ok=False, error="Couldn't list its files again, through its profile")
             return None
         if not tool.lists_first(job.url):
             return None  # (all of its link's files, as they come: unlisted)

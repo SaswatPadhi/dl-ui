@@ -184,6 +184,8 @@ class Listings:
         picker waits: its files, or its sizes, go first."""
         job = await self.manager.get_job(job_id)
         self._asked.add(job_id)
+        if await self.elsewhere(job):
+            self.again(job)
         if self.start(job):
             return await self.save(job_id, job.listing)
         if job_id not in self.under_way:  # (nothing to wait for)
@@ -224,6 +226,22 @@ class Listings:
             and job.listing.get("listed_at", "") <= now(-RELIST_AFTER)
             and self._refreshed.get(job.id, 0) <= time.time() - RELIST_AFTER
         )
+
+    async def elsewhere(self, job: Job, downloads: bool = False) -> bool:
+        """Whether a listed job has files to come whose links, as its listing found them, were
+        given to another profile (``Commands.anothers``): it's to be listed again, for its own.
+        ``downloads``: only those that its tool downloads by those links, not just their pictures
+        and clips."""
+        tool = self.registry.find(job.tool)
+        if not (tool and job.listing and job.listing["state"] == "ready"):
+            return False
+        with contextlib.suppress(JobError):  # (its profile is gone: nothing goes through it)
+            _, ctx = await self.commands.context(job)
+            theirs = tool.downloads_listed if downloads else tool.listed_source
+            return self.commands.anothers(ctx) and any(
+                theirs(item) for item in await self.store.list_items(job.id, pending=True)
+            )
+        return False
 
     async def forget_sizes(self, job: Job) -> Job:
         """Forget the sizes of a listed job's files not downloaded yet: looked up again."""
@@ -482,6 +500,8 @@ class Listings:
                 redact(job.url),
             )
             self.manager.publish(await self.manager.get_job(job_id))  # no longer in line
+            if not refresh:
+                self.commands.note_listed(ctx)
             done, gone = downloader.done_keys(ctx), downloader.gone_keys(ctx)
             # Files listed from disk, which the site may know by other keys: as they are.
             aliases = downloader.aliases(ctx)
@@ -527,6 +547,7 @@ class Listings:
                 return None, None  # the tool can't list this one
             if not items:
                 raise UserError("No files found")
+            self.commands.note_listed(ctx)
             done, gone = downloader.done_keys(ctx), downloader.gone_keys(ctx)  # (by now)
             mark(items)
             downloaded = [i for i in items if i.done]
@@ -678,6 +699,8 @@ class Listings:
         me = object()  # (this lookup, as _looking_up has it)
         try:
             job = await self.manager.get_job(job_id)
+            if await self.elsewhere(job):
+                return  # (not by another profile's links: once they're listed again)
             _, ctx = await self.commands.context(job)
             items = (
                 []

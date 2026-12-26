@@ -181,6 +181,8 @@ class Pictures:
             if path := await thumbnail(mine, ctx, folder, slots, item.name, here, item.duration):
                 return path
 
+        if tool and tool.listed_source(item) and self.commands.anothers(ctx):
+            return None  # (its link isn't its profile's: once it's listed again)
         can_frame = bool(tool and not item.done and tool.previews(item))
         if tool and previews.spared(tool.quota, item.done):
             allow_frame = False  # (not even on demand)
@@ -435,6 +437,8 @@ class Pictures:
         ``idle``: at the lowest priorities, ahead of time, as FFmpeg cuts clips). Raises ClipLater
         if it found none of one file just now (NoSourceNow), till it's asked again (after
         NO_SOURCE_TTL)."""
+        if tool.listed_source(item) and self.commands.anothers(ctx):
+            raise ClipLater("its link isn't its profile's: once it's listed again")
         key = (job.id, preview_id(item))
         if found := self._sources.get(key):
             at, video = found

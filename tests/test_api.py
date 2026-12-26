@@ -37,7 +37,7 @@ from dlui.disk import browse, peeks, sums
 from dlui.downloaders import Item, Media, default_registry
 from dlui.downloaders.options import OptionSpec
 from dlui.downloaders.registry import EXCEPTIONS
-from dlui.errors import JobError, NoSourceNow
+from dlui.errors import JobError, NoSourceNow, UserError
 from dlui.jail import sandbox
 from dlui.media import previews, thumbs
 from dlui.proxies import MASK, ProxyProfile
@@ -4707,6 +4707,116 @@ def test_a_run_from_links_listed_a_while_ago_lists_them_again_first(client, monk
     monkeypatch.setattr(Dummy, "downloads_listed", lambda self, item: True)
     assert run(2, old=False) == 1
     assert run(3, old=True) == 2
+
+
+def test_a_run_by_links_listed_through_another_profile_lists_them_again_first(
+    client, settings, monkeypatch
+):
+    """The links a job's tool downloads its files from, as its listing found them, may be signed
+    for the profile it was listed through: one that goes through another by then (or its own, at
+    another address) has its files listed again before its tool runs; and it doesn't run if they
+    can't be."""
+    fails = []
+    real = Dummy.list_items
+
+    async def list_items(self, url, options, ctx, run, found=None):
+        if fails:
+            raise UserError("no answer")
+        return await real(self, url, options, ctx, run, found)
+
+    monkeypatch.setattr(Dummy, "list_items", list_items)
+    monkeypatch.setattr(Dummy, "downloads_listed", lambda self, item: True)
+    monkeypatch.setattr(Dummy, "listed_source", lambda self, item: True)
+
+    def profile(name, port, how="POST", at=""):
+        body = {"name": name, "url": f"http://127.0.0.1:{port}"}
+        return client.request(how, f"/api/proxies{at}", json=body).json()["id"]
+
+    def listed(n):
+        body = {"url": f"https://a.b/{n}", "tool": "dummy", "options": {"files": "a,b"}}
+        job = client.post("/api/jobs", json={**body, "proxy": one, "paused": True}).json()[0]
+        wait_listed(client, job["id"], looked_up=False)
+        return job["id"]
+
+    def ways(job):
+        return [f"{step} {way[-4:]}" for step, way, _ in routes(settings.jobs_dir / job)]
+
+    one, two = profile("One", 9001), profile("Two", 9002)
+    job = listed(1)
+    client.post(f"/api/jobs/{job}/cancel")
+    client.post(f"/api/jobs/{job}/retry", json={"proxy": two})
+    assert wait_job(client, job)["status"] == "completed"
+    assert ways(job) == ["list 9001", "list 9002", "run 9002"]
+    job = listed(2)
+    client.post(f"/api/jobs/{job}/resume")
+    assert wait_job(client, job)["status"] == "completed"
+    assert ways(job) == ["list 9001", "run 9001"]  # (its own profile's: as they are)
+    job = listed(3)
+    profile("One", 9003, "PUT", f"/{one}")
+    client.post(f"/api/jobs/{job}/resume")
+    assert wait_job(client, job)["status"] == "completed"
+    assert ways(job) == ["list 9001", "list 9003", "run 9003"]
+    job = listed(4)
+    fails.append(True)
+    client.post(f"/api/jobs/{job}/cancel")
+    client.post(f"/api/jobs/{job}/retry", json={"proxy": two})
+    wait_until(lambda: client.get(f"/api/jobs/{job}").json()["retry_at"])
+    assert "through its profile" in client.get(f"/api/jobs/{job}").json()["error"]
+    assert ways(job) == ["list 9003"]
+
+
+def test_nothing_is_asked_for_by_links_listed_through_another_profile(
+    client, settings, file_server, monkeypatch
+):
+    """Nor are a job's pictures, clips and sizes, where they're asked for by its listing's links
+    (gallery-dl's, whose runs read its pages again): not till its files are listed again through
+    its profile as it is, as their window opens."""
+    cuts = []
+
+    async def source(self, item, options, ctx, run):
+        return previews.Media(item.thumb, duration=30.0)
+
+    async def cut(url, start, path, root):
+        cuts.append(url)
+        path.write_bytes(b"clip")
+        return True
+
+    monkeypatch.setattr(Dummy, "listed_source", lambda self, item: True)
+    monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
+    monkeypatch.setattr(Dummy, "preview_source", source)
+    monkeypatch.setattr(previews.Relay, "serving", _serving)
+    monkeypatch.setattr(pictures, "cut", cut)
+    monkeypatch.setattr(pictures, "firsts", lambda items, count=None: [])  # none ahead of time
+    profile = {"name": "One", "url": "http://127.0.0.1:9001"}
+    one = client.post("/api/proxies", json=profile).json()["id"]
+    client.post("/api/queue/pause")
+    options = {"files": "a", "thumb": file_server.url("/pics/red/{name}.png")}
+    options |= {"look_up": True, "busy": "!a"}  # (its size: not to be had yet)
+
+    def steps(job, by):
+        return [step for step, way, _ in routes(settings.jobs_dir / job) if way == by]
+
+    def moved(url):
+        body = {"url": url, "tool": "dummy", "options": options, "proxy": one}
+        job = client.post("/api/jobs", json=body).json()[0]["id"]
+        wait_until(lambda: "look up" in steps(job, profile["url"]))
+        client.post(f"/api/jobs/{job}/cancel")
+        client.post(f"/api/jobs/{job}/retry", json={"proxy": "direct"})
+        return job
+
+    job, other = moved("https://a.b/c"), moved("https://a.b/d")
+    asked, item = file_server.requests, f"/api/jobs/{job}/items/0"
+    assert client.get(f"{item}/thumb").status_code == 404
+    assert client.get(f"{item}/preview/0").status_code == 503
+    assert not asked and not cuts
+    client.post(f"/api/jobs/{job}/list")
+    wait_until(lambda: not client.get(f"/api/jobs/{job}").json()["listing"].get("refreshing"))
+    assert client.get(f"{item}/thumb").status_code == 200
+    assert client.get(f"{item}/preview/0").status_code == 200
+    assert steps(job, "direct")[0] == "list"
+    client.post("/api/queue/resume")
+    assert wait_job(client, other)["status"] == "completed"
+    assert steps(other, "direct") == ["run"]
 
 
 def test_a_clip_whose_cut_was_stopped_is_for_later(client, monkeypatch):
