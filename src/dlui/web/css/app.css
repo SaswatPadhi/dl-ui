@@ -522,7 +522,7 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 /* The download folder's (and the trash's): tapped, things open; tapping a checkbox (or long-pressing
    on touch) selects them, matching Trash and Job File Picker consistently. A job's folders, long-pressed: all of their
    files chosen, or none (no text of theirs selected, nor the browser's menu) */
-#files-modal:is([data-window="downloads"], [data-window="trash"], [data-window="dupes"]) #files-list [data-idx],
+#files-modal:is([data-window="downloads"], [data-window="trash"], [data-window="dupes"], [data-window="sets"]) #files-list [data-idx],
 #files-modal[data-window="job"] #files-list [data-open] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 /* A search's find: the folder it's in, before what's said of it */
 .meta .where { color: var(--bs-body-color); }
@@ -641,6 +641,26 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 .title-line > .dupes { margin-top: .2em; }
 .title-line > .dupes .layers { width: 1.1em; height: 1.1em; }
 @media (pointer: coarse) { .dupes::after { content: ""; position: absolute; inset: -.5rem -.4rem; } }
+/* The same icon in the page's bar, as big as its others, and in the title of the window it opens
+   (sets.js), its top layer's as what's behind it; how many there are, right after that. A set of copies:
+   a stack, the edges of two more behind its picture; in the list, how alike they are at its right. */
+:is(.navbar, .sets-title) .layers { --dup-white: transparent; width: 1.15em; height: 1.15em; vertical-align: -.2em; }
+.navbar .layers { margin: -.075em; } /* (an icon's place is 1em) */
+.sets-title .layers { margin-right: .1em; }
+#files-modal[data-window="sets"] .crumbs { flex: none; }
+#files-modal[data-window="sets"] #files-title { gap: .25rem; }
+.file-tile .fits { display: none; } /* (as wide a tile as "4 copies · 12.4 MB extra" is, with its icon) */
+@container (min-width: 9.75rem) { .file-tile .fits { display: inline; } }
+@media (max-width: 349.98px) { :is(#sets-summary, #sets-count) .word { display: none; } } /* (the narrowest phones do without) */
+#sets-count { flex: 1 1 0; } /* (beside the button, however long that is) */
+.file-row .acts .dupe-pill { --pill: 1.2rem; padding-inline: .45rem; border-radius: .6rem; font-size: .6875rem; }
+.file-row .acts .dupe-pill:not(.hot) { background: var(--bs-secondary-bg); }
+.file-tile.stack { padding-top: .85rem; }
+.file-tile.stack::before, .file-tile.stack::after { content: ""; position: absolute; top: .2rem; inset-inline: 11%; height: .25rem;
+  border-radius: .25rem .25rem 0 0; background: var(--bs-secondary-color); opacity: .35; }
+.file-tile.stack::after { top: .525rem; inset-inline: 6%; opacity: .6; }
+.file-tile.stack > input { top: 1.15rem; }
+.file-tile.stack > .dupe-pill { top: 1rem; }
 /* A file's copies, in the window (dupes.js): the file's icon and name, the way back before them; on
    each copy, how alike it is: its headline (this file, Exact, ⌛, or how alike overall) at its tile's top
    right, or under what's said of it in the list, smaller; its picture's (or clips') and its name's rings

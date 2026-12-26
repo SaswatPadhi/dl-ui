@@ -1,11 +1,13 @@
 // Files, a folder at a time, as a list or as a grid of pictures (one to six per row), in any order;
 // the way there is the title (its first folder whole, those between as "…", the one shown), a
 // ".." first in each folder goes up one (as Backspace or Alt+↑ do), and Search finds names in the
-// folder and every folder below it. One window, for three uses:
+// folder and every folder below it. One window, for a few uses:
 //
 // - a job's files (jobfiles.js), to choose which to download;
 // - the download folder's (downloads.js), to choose what to delete;
-// - the trash's (trash.js), to choose what to put back, or to purge.
+// - the trash's (trash.js), to choose what to put back, or to purge;
+// - every file that has copies (sets.js), to choose which are cleared of them, and a file's copies
+//   (dupes.js), from any of those.
 //
 // Each time it's opened, or goes from one to another, what it shows is an object made anew (Files),
 // with all that changes in it: its files, those chosen, where among them it is, their order. So
@@ -29,10 +31,10 @@ export const list = $("#files-list");
 const orderEls = [...modalEl.querySelectorAll(".files-order")]; // their buttons, one for each key (each kind's own)
 const narrow = matchMedia("(max-width: 575.98px)").matches;
 // A key chosen anew starts the way most wanted: names A to Z, the largest, newest, longest first; of a
-// file's copies, the most alike, and the most pixels, first.
+// file's copies, the most alike, and the most pixels, first; of sets of them, those with the most extra.
 const START = {
   listed: "listed", name: "name", size: "-size", date: "-date", saved: "-saved", deleted: "-deleted", duration: "-duration",
-  overall: "-overall", visual: "-visual", named: "-named", pixels: "-pixels",
+  overall: "-overall", visual: "-visual", named: "-named", pixels: "-pixels", extra: "-extra", alike: "-alike", copies: "-copies",
 };
 const TITLES = {
   listed: "As listed", "-listed": "As listed, reversed", name: "Name, A to Z", "-name": "Name, Z to A",
@@ -42,6 +44,8 @@ const TITLES = {
   duration: "Shortest first", "-duration": "Longest first",
   overall: "Least alike first", "-overall": "Most alike first", visual: "Look least alike first", "-visual": "Look most alike first",
   named: "Names least alike first", "-named": "Names most alike first", pixels: "Fewest pixels first", "-pixels": "Most pixels first",
+  extra: "Least extra first", "-extra": "Most extra first", alike: "Least alike first", "-alike": "Most alike first",
+  copies: "Fewest copies first", "-copies": "Most copies first",
 };
 // Shown among the files, numbered past them: ".." (this one), and a job's folders
 export const EXTRA = 2 ** 30;
@@ -668,7 +672,7 @@ list.addEventListener("keydown", (ev) => {
 // A folder tapped (but on its box, or its buttons), or "..": it's shown.
 list.addEventListener("click", (ev) => {
   const el = ev.target.closest("[data-open], [data-up]");
-  if (!el || ev.target.closest("input, [data-now], [data-bin]") || (el.matches("[data-open]") && current.choosing(ev))) return;
+  if (!el || ev.target.closest("input, [data-now], [data-bin], [data-dupes]") || (el.matches("[data-open]") && current.choosing(ev))) return;
   ev.preventDefault(); // (its box stays as it is)
   const it = entryAt(el);
   if (it) current.into(it);

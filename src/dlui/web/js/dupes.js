@@ -1,13 +1,14 @@
 // A file's copies, in the file window (files.js): opened by its icon (layers.js), from a job's files or
-// Downloads, in their place, and back to where it was (the way back, its title's first, Backspace: the
-// same files in view, and searched for; what was chosen there, but not saved, is kept: closing asks
-// first, as there). The file itself first, whatever the order; then the others, the surest first (or by how alike they look, or their
-// names are; or by their length, size, resolution or date). On each, how alike it is to the file:
-// overall (Exact for the same bytes; ⌛ while it's still being compared), and its picture's (a video's,
-// its clips') and its name's, as rings, amber over their thresholds. Under its name, its properties,
-// those better than the file's in bold. Those chosen can be ignored (they aren't copies of it), or go:
-// those downloaded to the trash, the others no longer chosen; Undo puts them back. Asked for again
-// every second while it's still being compared, else now and then.
+// Downloads, or from the sets of them (sets.js), in their place, and back to where it was (the way back,
+// its title's first, Backspace: the same files in view, and searched for; what was chosen there, but not
+// saved, is kept: closing asks first, as there). The file itself first, whatever the order; then the
+// others, the surest first (or by how alike they look, or their names are; or by their length, size,
+// resolution or date). On each, how alike it is to the file: overall (Exact for the same bytes; ⌛ while
+// it's still being compared), and its picture's (a video's, its clips') and its name's, as rings, amber
+// over their thresholds. Under its name, its properties, those better than the file's in bold. Those
+// chosen can be ignored (they aren't copies of it), or go: those downloaded to the trash, the others no
+// longer chosen; Undo puts them back. Asked for again every second while it's still being compared (or
+// something's just been done with them), else now and then.
 //
 // From the server: GET /dupes?job=&idx= (a job's file) or ?path= (Downloads'), its
 // ``file`` and its ``copies``, each as its own window lists it (where it is: ``job`` and ``idx``, or
@@ -21,21 +22,70 @@
 import { address, baseName, current, entryAt, list, nameQuery, put, show, stepBack, stepIn, stepUp, tiles } from "./files.js";
 import { FolderFiles, POLL, numberOf } from "./folderfiles.js";
 import { layers } from "./layers.js";
-import { $, api, bytes, day, duration, esc, storage, toast } from "./util.js";
+import { $, api, bytes, day, duration, esc, inParts, storage, toast } from "./util.js";
 
 const COMPARING = POLL; // ms between askings while it's still being compared (as a folder's)
 const COMPARED = 15000; // and after
 const SETTLING = 10000; // but once something's done with them, every second for so long: it shows soon after
 const THRESHOLDS = { overall: 0.7, visual: 0.9, named: 0.85 }; // (the server's, once it says)
 const RING = 2 * Math.PI * 10; // a ring's length (its radius: 10 of 24)
+const MOST_SAID = 3; // of those that couldn't go
+const BACK_AT_ONCE = 500; // files put back in one request
 const TICK = '<i class="bi bi-check-circle-fill text-success" role="img" title="downloaded" aria-label="downloaded"></i> ';
 
+/** Where a copy is, as the server's asked for it: in Downloads, or among a job's files. */
+export const refOf = (copy) => (copy.path != null ? { path: copy.path } : { job: copy.job, idx: copy.idx });
+
 /** What a copy is known by: where it is. */
-const keyOf = (ref) => (ref.path != null ? `dupe:${ref.path}` : `dupe:${ref.job}:${ref.idx}`);
+export const keyOf = (ref) => (ref.path != null ? `dupe:${ref.path}` : `dupe:${ref.job}:${ref.idx}`);
+
+/** A copy's picture (``thumb``, its name), its clips (``preview``) and itself, by where it is. */
+export const pictureOf = (ref, thumb) => (ref.path != null ? `api/thumbs/${address(ref.path)}?v=${thumb}`
+  : `api/jobs/${ref.job}/items/${ref.idx}/thumb?v=${thumb}`);
+export const clipOf = (ref, n, preview) => (ref.path != null ? `api/clips/${n}/${address(ref.path)}?v=${preview}`
+  : `api/jobs/${ref.job}/items/${ref.idx}/preview/${n}?v=${preview}`);
+
+/** How alike copies are, as a pill: Exact (the same bytes); ⌛ while that isn't known yet; else how alike
+ * overall, ``said`` of it, amber over the threshold (``hot``). */
+export function likeness({ exact, overall }, hot, said = "alike overall") {
+  if (exact) return '<span class="dupe-pill hot" title="The same file, byte for byte">Exact</span>';
+  if (overall == null) {
+    return '<span class="dupe-pill" role="img" title="Still comparing" aria-label="Still comparing"><i class="bi bi-hourglass-split"></i></span>';
+  }
+  const pct = Math.round(100 * overall);
+  return `<span class="dupe-pill number${overall >= hot ? " hot" : ""}" title="${pct}% ${said}">${pct}%</span>`;
+}
+
+/** What went of ``files`` (``answer``, the server's: POST /dupes/trash), said: those downloaded, to the
+ * trash; the others, no longer chosen. Undo puts them back: the ones in the trash, and the others chosen
+ * again (``undone()``, then). */
+export function sayGone(files, answer, undone = () => {}) {
+  const { entries = [], unchosen = [], failed = [] } = answer;
+  for (const one of failed.slice(0, MOST_SAID)) toast(`${one.name}: ${one.error}`);
+  if (failed.length > MOST_SAID) toast(`${(failed.length - MOST_SAID).toLocaleString()} more stayed where they are`);
+  if (!entries.length && !unchosen.length) return;
+  const said = files.length === 1 ? `${files[0].name}: ${entries.length ? "moved to the trash" : "no longer chosen"}`
+    : [entries.length && `${entries.length.toLocaleString()} moved to the trash`,
+      unchosen.length && `${unchosen.length.toLocaleString()} no longer chosen`].filter(Boolean).join(", ");
+  toast(said, "dark", { label: "Undo", run: async () => {
+    try {
+      const missed = [];
+      await inParts(entries.map((entry) => entry.id), BACK_AT_ONCE, async (ids) => {
+        missed.push(...(await api("/trash/restore", { method: "POST", body: { ids } })).failed);
+      });
+      for (const one of missed.slice(0, MOST_SAID)) toast(one.error);
+      for (const [job, items] of byJob(unchosen)) await api(`/jobs/${job}/items/choose`, { method: "POST", body: { items } });
+      undone();
+    } catch (e) {
+      toast(e.message);
+    }
+    current?.again();
+  } });
+}
 
 /** A copy (or the file), as the server has it: numbered once for all, by where it is. */
 function entryOf(copy, own = false) {
-  const ref = copy.path != null ? { path: copy.path } : { job: copy.job, idx: copy.idx };
+  const ref = refOf(copy);
   const key = keyOf(ref);
   const pixels = copy.width && copy.height ? copy.width * copy.height : null;
   // (one of the download folder's, as its window lists it: downloaded, its date when it last changed)
@@ -194,16 +244,9 @@ class Dupes extends FolderFiles {
     return { top: headline, bottom: rings, keys };
   }
 
-  /** This file; Exact (the same bytes); ⌛ while it's still being compared; else how alike it is
-   * overall. */
+  /** This file (a set's: the best of them); else how alike it is to it. */
   headline(it) {
-    if (it.own) return '<span class="dupe-pill own">This file</span>';
-    if (it.exact) return '<span class="dupe-pill hot" title="The same file, byte for byte">Exact</span>';
-    if (it.overall == null) {
-      return '<span class="dupe-pill" role="img" title="Still comparing" aria-label="Still comparing"><i class="bi bi-hourglass-split"></i></span>';
-    }
-    const pct = Math.round(100 * it.overall);
-    return `<span class="dupe-pill number${it.overall >= this.thresholds.overall ? " hot" : ""}" title="${pct}% alike overall">${pct}%</span>`;
+    return it.own ? `<span class="dupe-pill own">${this.from.best ? "Best" : "This file"}</span>` : likeness(it, this.thresholds.overall);
   }
 
   /** How alike a copy's picture (a video's: its clips) or name is, as a ring round one; dashed, still to
@@ -241,16 +284,9 @@ class Dupes extends FolderFiles {
   /** With no picture (yet): a video's, a picture's (it has a resolution), or a file's. */
   icon(it) { return it.duration != null || it.preview ? "bi-film" : it.pixels ? "bi-image" : "bi-file-earmark"; }
 
-  picture(it) {
-    if (!it.thumb) return null;
-    return it.ref.path != null ? `api/thumbs/${address(it.ref.path)}?v=${it.thumb}`
-      : `api/jobs/${it.ref.job}/items/${it.ref.idx}/thumb?v=${it.thumb}`;
-  }
+  picture(it) { return it.thumb ? pictureOf(it.ref, it.thumb) : null; }
 
-  clip(it, n) {
-    return it.ref.path != null ? `api/clips/${n}/${address(it.ref.path)}?v=${it.preview}`
-      : `api/jobs/${it.ref.job}/items/${it.ref.idx}/preview/${n}?v=${it.preview}`;
-  }
+  clip(it, n) { return clipOf(it.ref, n, it.preview); }
 
   src(it) { return it.ref.path != null ? `/files/${address(it.ref.path)}` : `/jobs/${it.ref.job}/items/${it.ref.idx}/file`; }
 
@@ -283,28 +319,11 @@ class Dupes extends FolderFiles {
       toast(e.message);
       return;
     }
-    for (const failed of answer.failed || []) toast(`${failed.name}: ${failed.error}`);
     const unchosen = answer.unchosen || [];
     this.unchoose(unchosen, true);
     for (const it of files) this.chosen.delete(it.idx);
     this.again();
-    const binned = (answer.entries || []).length;
-    const said = files.length === 1 ? `${files[0].name}: ${binned ? "moved to the trash" : "no longer chosen"}`
-      : [binned && `${binned.toLocaleString()} moved to the trash`, unchosen.length && `${unchosen.length.toLocaleString()} no longer chosen`]
-        .filter(Boolean).join(", ");
-    toast(said, "dark", { label: "Undo", run: async () => {
-      try {
-        if (binned) {
-          const back = await api("/trash/restore", { method: "POST", body: { ids: answer.entries.map((entry) => entry.id) } });
-          for (const failed of back.failed) toast(failed.error);
-        }
-        for (const [job, items] of byJob(unchosen)) await api(`/jobs/${job}/items/choose`, { method: "POST", body: { items } });
-        this.unchoose(unchosen, false);
-      } catch (e) {
-        toast(e.message);
-      }
-      if (current instanceof Dupes) current.again();
-    } });
+    sayGone(files, answer, () => this.unchoose(unchosen, false));
   }
 
   /** Copies no longer chosen (or chosen again): so in the window it came from, if they're its job's. */

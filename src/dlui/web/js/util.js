@@ -91,6 +91,12 @@ export function keepToasts(dialog) {
   if (toasts.length) document.getElementById("toasts").append(...toasts);
 }
 
+/** ``each(part, done)`` of ``all``, so many at a time, one after another: each answer comes soon, however
+ * many there are in all (a reverse proxy waits a minute for one, say). */
+export async function inParts(all, most, each) {
+  for (let done = 0; done < all.length; done += most) await each(all.slice(done, done + most), done);
+}
+
 /** Whether a key moves what's chosen to the trash: Delete, or ⌘⌫ (a Mac's, as its Finder has it). */
 export const deletes = (ev) => !ev.altKey && !ev.ctrlKey && !ev.shiftKey
   && ((ev.key === "Delete" && !ev.metaKey) || (ev.key === "Backspace" && ev.metaKey));

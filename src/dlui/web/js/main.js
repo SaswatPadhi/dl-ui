@@ -12,6 +12,7 @@ import "./limits.js";
 import "./prefetch.js";
 import "./queue.js";
 import "./serverlog.js";
+import "./sets.js";
 import "./settings.js";
 import "./tasks.js";
 import { emit, state } from "./state.js";

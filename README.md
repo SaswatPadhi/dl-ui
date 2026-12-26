@@ -17,6 +17,7 @@ A self-hosted web app that queues links for [yt-dlp], [gallery-dl], [megatools] 
 - **1,500+ sites, and any direct link:** yt-dlp for videos and playlists, gallery-dl for galleries, megatools for MEGA, curl for files (HTTP or FTP), and open-dir for open directories (*Index of /* pages, S3 buckets, FTP folders). A link's tool and options can also be set by hand. `example.com/page` works without `https://`.
 - **Proxy profiles:** SOCKS and HTTP proxies, each with its exit location and its own limits, picked per download or spread across links. The kernel enforces them: a download can connect only to its proxy ([more](#proxy-profiles-security-and-privacy)).
 - **File browser:** pick a playlist's, gallery's or folder's files by size, thumbnail and video preview, before or during the download, and check for new ones later. Browse, search and sort what's downloaded the same way, and open it right there: videos, music, pictures, PDFs, pages and text. Deleted files stay in a trash for 30 days.
+- **Duplicates:** pictures and videos found twice, by how they look, their names or their bytes, before they're downloaded too. Go through them in sets, and clear the extra copies.
 - **Retries and resumes:** downloads survive restarts, and wait while the disk is low or MEGA's transfer quota is used up. A failed or slow file is retried on its own without holding up the rest.
 - **Phones:** installs to the home screen; light and dark themes.
 - **API:** everything the page does, through a JSON [API](docs/API.md).

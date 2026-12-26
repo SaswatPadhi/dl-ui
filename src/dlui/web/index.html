@@ -59,6 +59,7 @@
         title="Show hidden downloads" aria-label="Show hidden downloads"><i class="bi bi-eye-slash"></i><span
         id="hidden-count" class="badge rounded-pill text-bg-secondary number d-none"></span></button>
       <button class="btn btn-sm btn-outline-secondary" type="button" id="open-downloads" title="Downloads" aria-label="Downloads"><i class="bi bi-folder2-open"></i></button>
+      <button class="btn btn-sm btn-outline-secondary" type="button" id="open-dupes" title="Duplicates" aria-label="Duplicates"></button><!-- (its icon: sets.js) -->
       <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#settings-modal" title="Settings" aria-label="Settings"><i class="bi bi-sliders"></i></button>
     </div>
   </nav>
@@ -221,7 +222,8 @@
         <div class="modal-header py-2 flex-wrap">
           <h2 class="modal-title h6 min-w-0" id="files-title"><button type="button" class="copy-link job-copy" id="files-copy"
             data-mode="job" title="Copy the link" aria-label="Copy the link"><i class="bi bi-copy small" aria-hidden="true"></i></button><span
-            class="crumbs" id="files-path"></span></h2>
+            class="crumbs" id="files-path"></span><small class="fw-normal text-body-secondary text-truncate" id="sets-summary"
+            data-mode="sets"></small></h2>
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
           <!-- A tag line: with which tool, from which site, on which profile -->
           <div class="files-tagline" id="files-via" data-mode="job trash dupes"></div>
@@ -258,7 +260,10 @@
           </div>
           <!-- The order: the chosen key, pressed again, turns it round; a row of its own but on a desktop.
                A file's copies' (dupes.js): two, by how alike each is to it, and by what each is -->
-          <div id="files-sort" class="btn-group btn-group-sm files-order" role="group" aria-label="Order" data-mode="job downloads trash">
+          <div id="files-sort" class="btn-group btn-group-sm files-order" role="group" aria-label="Order" data-mode="job downloads trash sets">
+            <button type="button" class="btn btn-outline-secondary" data-sort="extra"><i class="bi" aria-hidden="true"></i> Extra</button>
+            <button type="button" class="btn btn-outline-secondary" data-sort="alike"><i class="bi" aria-hidden="true"></i> Alike</button>
+            <button type="button" class="btn btn-outline-secondary" data-sort="copies"><i class="bi" aria-hidden="true"></i> Copies</button>
             <button type="button" class="btn btn-outline-secondary" data-sort="listed"><i class="bi" aria-hidden="true"></i> Listed</button>
             <button type="button" class="btn btn-outline-secondary" data-sort="name"><i class="bi" aria-hidden="true"></i> Name</button>
             <button type="button" class="btn btn-outline-secondary" data-sort="size"><i class="bi" aria-hidden="true"></i> Size</button>
@@ -324,6 +329,10 @@
           <span id="dupes-count" class="small text-body-secondary me-auto" data-mode="dupes"></span>
           <button id="dupes-ignore" type="button" class="btn btn-sm btn-outline-secondary" data-mode="dupes" disabled>Ignore</button>
           <button id="dupes-trash" type="button" class="btn btn-sm btn-danger" data-mode="dupes" disabled>Trash</button>
+          <!-- The sets of copies': how many are chosen, and what's extra in them, gone (or of all of them,
+               the exact copies) -->
+          <span id="sets-count" class="small text-body-secondary text-truncate me-auto" data-mode="sets"></span>
+          <button id="sets-trash" type="button" class="btn btn-sm btn-danger" data-mode="sets" disabled></button>
         </div>
       </div>
     </div>
