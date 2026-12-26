@@ -772,6 +772,7 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 [data-bs-theme="dark"] .log-agent { color: #a98eda; }
 .log-url { color: var(--bs-success-text-emphasis); }
 .log-failed { color: var(--bs-danger-text-emphasis); }
+@media (max-width: 374.98px) { .log-job { display: none; } } /* (a job's id alone, in its log's footer: no room) */
 
 /* Settings' lists: consistent card padding across tabs. */
 #settings-modal .list-group { --bs-list-group-item-padding-x: .75rem; --bs-list-group-item-padding-y: .55rem; }

@@ -40,7 +40,7 @@ def test_a_logs_runs_all_hidden_say_so_after_its_files(browser):
 
 
 def test_a_logs_footer_on_a_phone_is_a_line(browser):
-    """The runs shown, the job's id, Copy and Close: all of them side by side."""
+    """The runs shown, the job's id and Copy, side by side: the ✕ at the top closes it."""
     job = finished_job(0)
     job.id = "0123456789"  # (as long as they are)
     with serve(jobs=[job]) as site:
@@ -48,14 +48,17 @@ def test_a_logs_footer_on_a_phone_is_a_line(browser):
         page.click("#jobs .job .job-tool")
         page.click("#job-sheet-log")
         page.wait_for_selector("#log-modal.show")
-        assert page.inner_text("#log-id") == "0123456789"
+        assert page.inner_text("#log-id") == "job 0123456789"
+        assert page.inner_text("#log-copy").strip() == "Copy"
         until(
             page,
             """() => {
               const parts = document.querySelectorAll('#log-modal .modal-footer > :is(div, .btn)');
               const tops = [...parts].map((el) => el.getBoundingClientRect().top);
-              return tops.length === 3 && Math.max(...tops) - Math.min(...tops) < 10; }""",
+              return tops.length === 2 && Math.abs(tops[0] - tops[1]) < 10; }""",
         )
+        page.click("#log-modal .btn-close")
+        page.wait_for_selector("#log-modal", state="hidden")
         page.context.close()
         assert not page.errors
 
