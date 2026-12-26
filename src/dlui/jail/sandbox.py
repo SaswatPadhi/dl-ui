@@ -6,6 +6,8 @@ keeps, whatever the tool does. This is dl-ui's side of it:
 - ``spawn``: start a process in its jail.
 - ``Secret``: an argument that names a file in memory, for what a command line mustn't say
   (any process can read one).
+- ``Listener``: an argument that names a socket on 127.0.0.1, for a process to serve what's in its
+  own jail (``downloaders.httpproxy``).
 - ``Broker``: answers the jails' ``connect()`` calls. Where the jail may go, it connects a
   socket of its own (``TCP_NODELAY`` and keepalive, as the tools set them; the tool's
   socket's non-blocking and close-on-exec flags) and puts it in place of the tool's
@@ -558,6 +560,16 @@ class Secret(str):
         return secret
 
 
+class Listener(str):
+    """An argument that names a socket (its descriptor) on 127.0.0.1, listening, for the process
+    to serve another it starts in its jail (an HTTP proxy, for a tool that can't use SOCKS):
+    ``spawn`` opens it, so that its port is its own from the start, and lets the jail connect
+    there too. Another job's jail can't. Till then, and in logs, it reads ``<name>``."""
+
+    def __new__(cls, name: str) -> Listener:
+        return super().__new__(cls, f"<{name}>")
+
+
 def _memfd(secret: Secret) -> int:
     fd = os.memfd_create(f"dl-ui-{secret[1:-1]}", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
     try:
@@ -577,18 +589,24 @@ async def spawn(
 ) -> asyncio.subprocess.Process:
     """``asyncio.create_subprocess_exec(*argv, env=env, **kwargs)``, in ``jail``. A tool
     that isn't installed raises ``FileNotFoundError``, as it does. Each ``Secret`` in
-    ``argv`` becomes a file of the process's own."""
+    ``argv`` becomes a file of the process's own, each ``Listener`` a socket it listens at."""
     if not shutil.which(argv[0], path=env.get("PATH")):
         raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), argv[0])
     jail.loop = asyncio.get_running_loop()
     with contextlib.ExitStack() as stack:
-        secrets: list[int] = []
+        given: list[int] = []
         named = []
         for arg in argv:
             if isinstance(arg, Secret):
-                secrets.append(fd := _memfd(arg))
+                given.append(fd := _memfd(arg))
                 stack.callback(os.close, fd)
                 arg = f"/proc/self/fd/{fd}"
+            elif isinstance(arg, Listener):
+                listener = stack.enter_context(socket.create_server(("127.0.0.1", 0)))
+                given.append(listener.fileno())
+                arg = str(listener.fileno())
+                if not isinstance(jail.to, Direct):
+                    jail.to |= {address(*listener.getsockname())}
             named.append(arg)
         held: list[int] = []
 
@@ -605,7 +623,7 @@ async def spawn(
             "read": [rule(p) for p in [*readable(), *jail.read]],
             "write": [rule(p) for p in writable(jail.write)],
             "net": "direct" if isinstance(jail.to, Direct) else "proxy",
-            "keep": secrets,  # (all else the jailer has is closed as the tool starts)
+            "keep": given,  # (all else the jailer has is closed as the tool starts)
             "idle": jail.idle and IDLE,
         }
         ours, theirs = socket.socketpair()
@@ -621,7 +639,7 @@ async def spawn(
                 "--",
                 *named,
                 env=env,
-                pass_fds=(theirs.fileno(), *secrets, *held),
+                pass_fds=(theirs.fileno(), *given, *held),
                 **kwargs,
             )
         finally:
