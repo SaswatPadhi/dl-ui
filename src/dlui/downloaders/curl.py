@@ -250,10 +250,8 @@ def credentials(url: str) -> list[str]:
 
 def _asked_as(options: dict[str, Any], ctx: RunContext) -> list[str]:
     """How the job's requests go, as its download's and its server's questions alike: their
-    Referer, user agent and cookies, and its proxy (after any config file)."""
+    Referer and cookies, and its proxy (after any config file)."""
     argv = ["--referer", options["referer"]] if options.get("referer") else []
-    if ctx.user_agent:
-        argv += ["--user-agent", ctx.user_agent]
     if ctx.cookies:
         argv += ["--cookie", str(ctx.cookies)]
     return argv + curl_proxy_args(ctx.proxy and ctx.proxy.url)
@@ -384,7 +382,7 @@ class Curl(OneFile):
         ),
         FTP_TLS,
     )
-    retired = {"user_agent": ()}  # (the browser chosen beside the proxy, as every tool's)
+    retired = {"user_agent": ()}
 
     def score(self, url: str) -> int:
         """A link to a file (by its name): 100. Another web link no site's tool claims, or an FTP

@@ -187,15 +187,12 @@ class GalleryDl(Downloader):
         argv += ["-o", "recursive=true"]
         if ctx.cookies:
             argv += ["--cookies", str(ctx.cookies)]
-        if ctx.user_agent:
-            argv += ["--user-agent", ctx.user_agent]
         if ctx.cache_dir:
             argv += ["-o", f"cache.file={ctx.cache_dir / 'gallery-dl.sqlite3'}"]
         # The profile's proxy (null: Direct), in a config file of its own (a command line
         # is anyone's to read), after the user's: its top-level key beats any extractor's.
         # Some sites' videos go to yt-dlp, which gallery-dl gives its proxy; its geo checks
-        # and its FFmpeg keep to it too, whatever the config file says, and it presents
-        # itself as the job's browser (gallery-dl gives it cookies alone).
+        # and its FFmpeg keep to it too, whatever the config file says.
         proxy = ctx.proxy.url if ctx.proxy else None
         raw = {"proxy": proxy or "", "geo_verification_proxy": proxy or ""}
         settings: dict[str, Any] = {"proxy": proxy, "downloader": {"ytdl": {"raw-options": raw}}}
@@ -207,8 +204,6 @@ class GalleryDl(Downloader):
         if password := options.get("password"):
             argv += ["-c", Secret("password.json", json.dumps({"password": password}))]
         ytdl = {}
-        if ctx.user_agent:
-            ytdl["http_headers"] = json.dumps({"User-Agent": ctx.user_agent})
         if ctx.cache_dir:
             ytdl["cachedir"] = str(ctx.cache_dir / "yt-dlp")
         if ctx.ffmpeg:

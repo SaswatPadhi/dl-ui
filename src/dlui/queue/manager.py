@@ -401,7 +401,6 @@ class JobManager:
         proxy_id: str,
         cookies: str | None,
         paused: bool = False,
-        agent: str = "",
         refresh_hours: float = 0,
         fallback: dict[str, Any] | None = None,
     ) -> Job:
@@ -414,7 +413,6 @@ class JobManager:
             options=options,
             proxy_id=proxy_id,
             cookies=cookies,
-            agent=agent,
             title=downloader.initial_title(url, options),
             status=PAUSED if paused else QUEUED,
             # Listed at once, whether it waits or not (but a single file, once it's saved)

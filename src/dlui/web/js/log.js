@@ -65,16 +65,13 @@ function took(from, to) {
   return `${Math.floor(s / 3600)} h ${Math.floor(s / 60) % 60} m`;
 }
 
-/** A command line, its tool, proxy, speed limit (every tool's --limit-rate), user agent and link
- * in color. */
+/** A command line, its tool, proxy, speed limit (every tool's --limit-rate) and link in color. */
 function command(line) {
   const words = line.slice(2).match(/(?:'[^']*'|"[^"]*"|[^\s'"]+)+/g) || [];
   let after = ""; // the kind of the flag whose value comes next
   return "$ " + words.map((word, i) => {
     const text = esc(word);
-    const flag = /^--(?:geo-verification-|no)?proxy$/.test(word) ? "proxy" : word === "--limit-rate" ? "limit"
-      : word === "--user-agent" || (word === "--add-headers" && /^["']?User-Agent:/i.test(words[i + 1] || "")) ? "agent"
-      : "";
+    const flag = /^--(?:geo-verification-|no)?proxy$/.test(word) ? "proxy" : word === "--limit-rate" ? "limit" : "";
     const kind = i === 0 ? "tool"
       : words[i - 1] === "--" ? "url"
       : word === "proxy=null" ? "proxy"

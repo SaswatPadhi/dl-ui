@@ -13,7 +13,6 @@ from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 
 from dlui import safefs
-from dlui.agents import user_agent
 from dlui.config import Settings
 from dlui.downloaders import Downloader, Registry, RunContext
 from dlui.errors import JobError, UserError
@@ -122,7 +121,6 @@ class Commands:
             job_dir=job_dir,
             proxy=proxy,
             cookies=cookies,
-            user_agent=user_agent(job.agent),
             cache_dir=cache,
             ffmpeg=folder(),
             files=list(job.files),

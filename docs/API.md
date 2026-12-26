@@ -58,7 +58,6 @@ curl -H "Authorization: Bearer $DLUI_TOKEN" -H 'Content-Type: application/json' 
 | `options` | | each tool's, by its id: `{"ytdlp": {"quality": "720"}}`; with a `tool` given, its own alone: `{"quality": "720"}` |
 | `proxy` | the default profile | a profile's id, `direct`, `round-robin` (every profile in turn, Direct first) or `round-robin-proxied` (all but Direct) |
 | `cookies` | none | the name of a cookies file in `/config/cookies` |
-| `agent` | the tool's own | a browser to present as (`GET /api/state` lists them), or `random` |
 | `paused` | `false` | add them paused: their files are listed, to choose from, and they start once resumed |
 | `refresh_hours` | `0` | look for new files: their files are listed again so many hours apart (as `PATCH /api/jobs/{id}` sets), a year (8760) at most; `0`: never |
 | `own` | | a link's own `tool` and `options`, by link, over the request's (as the add form's sheet for a link sets them): `{"https://…": {"tool": "gallerydl", "options": {"gallerydl": {"range": "1-5"}}}}`; its options over the request's, option by option, flat for its own tool too; without a `tool`, the request's. A file name (curl's `filename`) goes with one link: each its own, never one for several |
@@ -102,7 +101,7 @@ A job:
 | `id`, `url`, `site`, `title` | `site` is the link's (*YouTube*); `title`, once known |
 | `status` | `queued`, `running`, `paused`, `completed`, `failed` or `cancelled`; `failed` with no `error`: its run ended well but for files of it that failed (not for good), till they're in |
 | `tool`, `requested_tool` | the tool it runs with, and the one asked for (`auto`, say) |
-| `proxy`, `cookies`, `agent`, `options` | how it downloads; a secret option that's set (gallery-dl's `password`) shows as `••••`, which, given back (`PATCH`, `retry` with the same tool), stands for the one it has |
+| `proxy`, `cookies`, `options` | how it downloads; a secret option that's set (gallery-dl's `password`) shows as `••••`, which, given back (`PATCH`, `retry` with the same tool), stands for the one it has |
 | `progress`, `stats` | how far it is (0 to 100), and its bytes, speed, ETA and file counts (`files_failed`: how many of its files failed, not for good) |
 | `files` | its downloaded files, under `/downloads` (the first 20, but in `GET /api/jobs/{id}`) |
 | `error`, `exit_code`, `attempts`, `retry_at` | why it failed, and when it's tried again (one failed for its files alone: when those are) |

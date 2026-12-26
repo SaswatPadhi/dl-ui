@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-import random
 import re
 from typing import Any, Literal
 from urllib.parse import quote
@@ -13,7 +12,6 @@ from fastapi import APIRouter, HTTPException, Response
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field, model_validator
 
-from dlui.agents import AGENTS
 from dlui.api.common import MAX_URLS, Route, Svc, is_link, list_cookies, with_scheme
 from dlui.api.proxies import resolve_proxy_id
 from dlui.downloaders import AUTO, Downloader
@@ -23,7 +21,6 @@ from dlui.store import MAX_REFRESH_HOURS
 
 router = APIRouter(route_class=Route)
 
-RANDOM = "random"  # the browser choice that picks one for each link
 MAX_URL_LENGTH = 4000
 
 
@@ -47,9 +44,6 @@ class JobCreate(BaseModel):
     # over every profile in turn, "round-robin-proxied" over every one but Direct.
     proxy: str | None = None
     cookies: str | None = None
-    # A browser to present as (GET /state lists them); "random": any, for each link; "": the
-    # tool's own user agent.
-    agent: str = ""
     paused: bool = False  # add without starting; the job's files are listed to choose from
     # Its files listed again every so many hours, for new ones; 0: never
     refresh_hours: float = Field(default=0, ge=0, le=MAX_REFRESH_HOURS)
@@ -171,9 +165,6 @@ async def create_jobs(body: JobCreate, svc: Svc) -> list[dict[str, Any]]:
     else:
         proxy_ids = [await resolve_proxy_id(svc, body.proxy)] * len(urls)
     cookies = check_cookies(svc, body.cookies)
-    if body.agent and body.agent not in (*AGENTS, RANDOM):
-        raise HTTPException(422, f"Unknown browser {body.agent!r}")
-    agents = [random.choice(list(AGENTS)) if body.agent == RANDOM else body.agent for _ in urls]
 
     def pick(url: str) -> tuple[str, str, Downloader, dict[str, Any], dict[str, Any] | None]:
         """A link's tool as asked for, its tool, and its options by tool id; and where Auto
@@ -189,9 +180,7 @@ async def create_jobs(body: JobCreate, svc: Svc) -> list[dict[str, Any]]:
         if why := downloader.refuses(url):
             raise HTTPException(422, f"{url}: {why}")
     jobs = []
-    for (url, asked, downloader, given, fallback), proxy_id, agent in zip(
-        picked, proxy_ids, agents, strict=True
-    ):
+    for (url, asked, downloader, given, fallback), proxy_id in zip(picked, proxy_ids, strict=True):
         raw = given.get(downloader.id)
         if raw is not None and not isinstance(raw, dict):
             raise HTTPException(422, f"options.{downloader.id} must be an object")
@@ -204,7 +193,6 @@ async def create_jobs(body: JobCreate, svc: Svc) -> list[dict[str, Any]]:
                 proxy_id,
                 cookies,
                 body.paused,
-                agent,
                 body.refresh_hours,
                 fallback,
             )

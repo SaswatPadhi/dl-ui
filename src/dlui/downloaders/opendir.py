@@ -186,7 +186,7 @@ class OpenDirectory(Downloader):
         credentials, if it has any (in a file of its own: a command line is anyone's to read)."""
         argv = [find_binary(self.binary), "-q", *user_config(ctx)]  # (-q first: no ~/.curlrc)
         argv += ["--location", "--max-redirs", "10", "--connect-timeout", "30"]
-        argv += [*protocols(ctx.url, options), "--user-agent", ctx.user_agent or BROWSER_AGENT]
+        argv += [*protocols(ctx.url, options), "--user-agent", BROWSER_AGENT]
         argv += limit_rate(options.get("rate_limit") or "")
         if ctx.cookies:
             argv += ["--cookie", str(ctx.cookies)]

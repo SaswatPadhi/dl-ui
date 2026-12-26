@@ -9,7 +9,6 @@ export const state = {
   proxies: { default: "direct", profiles: [], colors: [], icons: [] },
   tools: [],
   cookies: [],
-  agents: [], // browsers that downloads can present themselves as
   auto: null, // where yt-dlp and gallery-dl both know a site: {prefer, except} (auto.js)
   auto_defaults: null, // and as it is unless changed
   auth: { enabled: false, authenticated: true, user: null },

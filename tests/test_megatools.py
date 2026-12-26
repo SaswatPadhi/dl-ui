@@ -18,7 +18,6 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from dlui.agents import user_agent
 from dlui.downloaders import mega as mega_api
 from dlui.media import previews
 from tests.conftest import wait_job, wait_listed
@@ -470,16 +469,14 @@ def test_a_collection_thats_gone(client, mega):
     assert listing["state"] == "error" and "not on MEGA" in listing["error"], listing
 
 
-@pytest.mark.parametrize("agent", ["chrome-windows", ""])
-def test_megas_requests_send_the_jobs_browser(client, mega, monkeypatch, agent):
-    """Each request of a job to MEGA sends the User-Agent of the browser chosen for it, else
-    megatools' own (its listing and download, and dl-ui's: the files' keys, pictures and a
-    video's parts), as megatools sends it too (dl-ui's has it read it from its config file)."""
+def test_mega_sees_one_program(client, mega, monkeypatch):
+    """Each request of a job to MEGA says it's megatools': its listing and download, and dl-ui's
+    own (the files' keys, pictures and a video's parts)."""
     monkeypatch.setattr(previews, "_PIECE", 16 * 1024)
     film = video(4)
     share = mega.share_folder("Album", {"red.jpg": b"jpeg", "film.mp4": film})
     mega.add_picture(share.node("red.jpg"), 1, picture("red"))
-    job = queue(client, share.link, paused=True, agent=agent)
+    job = queue(client, share.link, paused=True)
     wait_listed(client, job["id"])
     files = {item["name"]: item for item in items(client, job)}
     # red.jpg's MEGA picture is prefetched; film.mp4's video-frame fallback is deferred for quota
@@ -490,8 +487,7 @@ def test_megas_requests_send_the_jobs_browser(client, mega, monkeypatch, agent):
     assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
     sent = {path.split("/")[1]: ua for path, ua in mega.agents}  # (by kind: cs, fa, dl)
     assert set(sent) == {"cs", "fa", "dl"}, mega.agents
-    want = user_agent(agent) or mega_api.AGENT
-    assert {ua for _, ua in mega.agents} == {want}, mega.agents
+    assert {ua for _, ua in mega.agents} == {mega_api.AGENT}, mega.agents
 
 
 def test_a_file_links_picture(client, mega):

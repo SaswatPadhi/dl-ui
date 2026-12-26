@@ -300,8 +300,6 @@ class YtDlp(Downloader):
                 argv += ["-S", ",".join(sort)]
         if ctx.cookies:
             argv += ["--cookies", str(ctx.cookies)]
-        if ctx.user_agent:
-            argv += ["--add-headers", f"User-Agent:{ctx.user_agent}"]
         if ctx.cache_dir:
             argv += ["--cache-dir", str(ctx.cache_dir / "yt-dlp")]
         if ctx.ffmpeg:

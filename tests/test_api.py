@@ -5492,13 +5492,7 @@ def test_a_links_own_tool_and_options(client):
     assert [j["options"]["filename"] for j in res.json()] == ["x.bin", "y.bin"]
 
 
-def test_browsers_and_round_robin(client):
-    agents = {a["id"]: a["name"] for a in client.get("/api/state").json()["agents"]}
-    assert agents["samsung-android"] == "Samsung Browser (Android)" and len(agents) == 9
-    body = {"url": "https://a.b/c", "tool": "dummy", "agent": "edge-linux"}
-    assert client.post("/api/jobs", json=body).json()[0]["agent"] == "edge-linux"
-    assert client.post("/api/jobs", json={**body, "agent": "netscape"}).status_code == 422
-
+def test_round_robin(client):
     def spread(proxy, *urls):
         res = client.post("/api/jobs", json={"urls": urls, "tool": "dummy", "proxy": proxy})
         return [job["proxy"] for job in res.json()] if res.status_code == 201 else res.status_code
@@ -5516,12 +5510,11 @@ def test_browsers_and_round_robin(client):
     assert spread("round-robin-proxied", "https://a.b/6", "https://a.b/7") == ["a", "b"]
 
 
-def test_random_browsers(client):
-    agents = {a["id"] for a in client.get("/api/state").json()["agents"]}
-    urls = [f"https://a.b/{n}" for n in range(12)]
-    res = client.post("/api/jobs", json={"urls": urls, "tool": "dummy", "agent": "random"})
-    picked = [job["agent"] for job in res.json()]
-    assert set(picked) <= agents and len(set(picked)) > 1  # one for each link
+def test_a_browser_chosen_as_before_is_let_be(client):
+    """An app or a script that still names one (till 3.9, a download could look like another)."""
+    body = {"url": "https://a.b/c", "tool": "dummy", "agent": "edge-linux"}
+    res = client.post("/api/jobs", json=body)
+    assert res.status_code == 201 and "agent" not in res.json()[0], res.text
 
 
 def running(client: TestClient) -> list[dict]:

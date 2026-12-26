@@ -79,7 +79,6 @@ class Job:
     options: dict[str, Any] = field(default_factory=dict)
     proxy_id: str = DIRECT_ID
     cookies: str | None = None
-    agent: str = ""  # a browser in agents.AGENTS to present as; "": the tool's own
     status: str = QUEUED
     title: str | None = None  # the video's, playlist's, gallery's or file's
     site: str | None = None  # where the link points, as people call it: "YouTube"
@@ -120,6 +119,7 @@ class Job:
     @classmethod
     def from_row(cls, row: Any) -> Job:
         data = dict(row)
+        data.pop("agent", None)  # (a browser to look like, chosen: till 3.9)
         read = {key: data[key] for key in _SET_ALONE}  # (as read: see save_job)
         for key in _JSON_FIELDS:
             data[key] = json.loads(data[key])

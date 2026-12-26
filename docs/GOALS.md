@@ -94,7 +94,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **Best is the biggest.** yt-dlp merges the best video and audio up to the size chosen, whatever their codecs.
 - **gallery-dl's files are their paths**, without the extension, in listings, filters and records alike.
 - **curl: one file a job**, its name claimed as it starts (`name (1)` if taken), resumed where the server allows; a link's file saved before completes at once.
-- **MEGA with megatools**, built from its signed source with dl-ui's patches (the job's browser, MEGA's quota); keys, pictures and clips through MEGA's API, in Python.
+- **MEGA with megatools**, built from its signed source with dl-ui's patches (MEGA's quota, its collections); keys, pictures and clips through MEGA's API, in Python.
 - **Open directories** with curl and a crawler of dl-ui's own, not wget2: 20 folders deep, 100,000 files, 5,000 folders.
 - **File hosts in a real browser**: Mozilla's Firefox as it ships, in a container of its own without a network, new for each download and gone after. The user solves the captchas; no solving service, no premium, nothing faked. Never two downloads of a host at once through a profile, and nothing asked of a host till the user's there, but of one that mostly asks for nothing back (its plugin says so).
 - **curl downloads what the browser found**: Firefox stops at the file's request, and curl_cffi makes it, as the same browser would, through the same profile, once.

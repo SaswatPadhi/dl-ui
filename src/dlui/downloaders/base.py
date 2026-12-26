@@ -26,7 +26,6 @@ from typing import Any, TypeVar
 from urllib.parse import unquote, urlsplit, urlunsplit
 
 from dlui import safefs
-from dlui.agents import user_agent
 from dlui.downloaders.options import OptionError, OptionSpec, validate_options
 from dlui.downloaders.rates import kept_rate, parse_rate
 from dlui.errors import UserError
@@ -43,7 +42,7 @@ PERMANENT_STATUS = frozenset({400, 401, 404, 405, 410, 451})
 # curl: "The requested URL returned error: 404"
 _HTTP_STATUS = re.compile(r"(?:HTTP Error |returned error: |')(\d{3})\b")
 # Some sites turn away curl's own User-Agent.
-BROWSER_AGENT = user_agent("firefox-windows")
+BROWSER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:161.0) Gecko/20100101 Firefox/161.0"
 # In the job directory: the files that the site no longer has, "key\twhy" per line; and those
 # that failed to download, but not for good, "key\ttries\twhy" (how many runs they failed in).
 _GONE = "gone.tsv"
@@ -124,7 +123,6 @@ class RunContext:
     job_dir: Path  # per-job scratch directory (exists, writable)
     proxy: ProxyProfile | None  # None = Direct; at its address (sandbox.pinned)
     cookies: Path | None = None
-    user_agent: str | None = None  # None: the tool's own
     # The listed items chosen for download and not downloaded yet; None: everything.
     selection: list[Item] | None = None
     # Files to leave out of this run, by key: too slow, tried again once the rest are in (a
@@ -834,7 +832,7 @@ def fetch_args(ctx: RunContext, *links: str) -> list[str]:
     page would: through the job's proxy, with its cookies."""
     argv = [find_binary("curl"), "-q", "-sS", "--globoff", "--location", "--max-time", "30"]
     argv += ["--proto", "=http,https", "--proto-redir", "=http,https"]
-    argv += ["--user-agent", ctx.user_agent or BROWSER_AGENT]
+    argv += ["--user-agent", BROWSER_AGENT]
     if said := referer(ctx.url, links):
         argv += ["--referer", said]
     argv += curl_proxy_args(ctx.proxy and ctx.proxy.url)

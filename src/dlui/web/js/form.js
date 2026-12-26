@@ -31,7 +31,6 @@ let unsaved = false; // the box changed since it was last kept (keep)
 let proxyChosen = saved.proxy || null; // explicit pick; null = follow the default
 let proxyShown = null; // as shown: the pick, else the default
 let cookiesChosen = saved.cookies || ""; // as picked, whether the list has it or not (yet)
-let agentChosen = saved.agent || "";
 // Proxy choices that spread the links over the profiles in turn.
 const TURNS = {
   "round-robin": { name: "Round robin", icon: "arrow-repeat" },
@@ -105,7 +104,6 @@ function remember() {
   storage.set(KEY, {
     proxy: proxyChosen,
     cookies: cookiesChosen || null,
-    agent: agentChosen,
     options: state.tools.length ? options : saved.options,
   });
 }
@@ -180,12 +178,6 @@ function follow() {
 
 // --- rendering ------------------------------------------------------------------
 
-/** Options for a select, with lines between their groups. */
-const optionGroups = (groups, current) => groups.filter((group) => group.length)
-  .map((group) => group.map(({ id, name }) =>
-    `<option value="${esc(id)}" ${id === current ? "selected" : ""}>${esc(name)}</option>`).join(""))
-  .join("<hr>");
-
 /** A choice's chip: a profile's, as it's shown everywhere; a way of taking turns, in outline
  * (it's no profile: each link gets one). */
 const chip = (id) => TURNS[id]
@@ -205,12 +197,6 @@ function renderProxyPicker() {
   $("#proxy-menu").innerHTML = [[direct], others, turns].filter((group) => group.length && group[0])
     .map((group) => group.map(item).join("")).join('<li role="none"><hr class="dropdown-divider"></li>');
   $("#proxy-chosen").innerHTML = chip(proxyShown);
-}
-
-/** The tool's own user agent, the browsers, then one of them at random for each link. */
-function renderAgents() {
-  const agents = [{ id: "", name: "Default user agent" }, ...state.agents];
-  $("#agent-select").innerHTML = optionGroups([agents, [{ id: "random", name: "Random user agent" }]], agentChosen);
 }
 
 function renderCookies() {
@@ -368,7 +354,6 @@ async function submit(ev, paused = false) {
             urls: urls.slice(i, i + AT_ONCE),
             proxy: proxyShown,
             cookies: $("#cookies-select").value || null,
-            agent: $("#agent-select").value,
             options: values, // (each tool's, as Settings has them)
             own: Object.fromEntries(urls.slice(i, i + AT_ONCE).filter((url) => own.has(url)).map((url) => {
               const { tool, options } = own.get(url);
@@ -441,10 +426,6 @@ $("#cookies-select").addEventListener("change", (ev) => {
   cookiesChosen = ev.target.value;
   remember();
 });
-$("#agent-select").addEventListener("change", (ev) => {
-  agentChosen = ev.target.value;
-  remember();
-});
 // Cookie files added since: there as the page is shown again, or the list is opened
 document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && lookForCookies());
 $("#cookies-select").addEventListener("focus", lookForCookies);
@@ -453,7 +434,6 @@ on("tools", () => {
   initValues();
   renderCounts();
   renderCookies();
-  renderAgents();
   links.paint();
 });
 on("auto", () => { // (its choices, as they are: each link's pick asked for again)

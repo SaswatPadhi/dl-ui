@@ -13,7 +13,6 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import BaseModel, Field
 
 from dlui import __version__
-from dlui.agents import AGENTS
 from dlui.api.common import MAX_URLS, Route, Svc, is_link, list_cookies, with_scheme
 from dlui.api.proxies import proxies_payload
 from dlui.downloaders.registry import Preference
@@ -65,7 +64,6 @@ async def state_payload(svc: Services) -> dict[str, Any]:
         "proxies": await proxies_payload(svc),
         "tools": await asyncio.to_thread(tools_payload, svc),
         "cookies": list_cookies(svc),
-        "agents": [{"id": key, "name": name} for key, (name, _) in AGENTS.items()],
         "auto": svc.registry.preference.public(),
         "auto_defaults": Preference().public(),
         "trash": await svc.trash.summary(),

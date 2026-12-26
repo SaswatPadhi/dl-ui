@@ -27,7 +27,6 @@ import pytest
 from PIL import Image
 
 from dlui import alike, safefs
-from dlui.agents import user_agent
 from dlui.config import Settings
 from dlui.db import Database
 from dlui.disk import storage, sums
@@ -193,14 +192,6 @@ def gallerydl_proxy(argv: list[str]) -> Any:
     return json.loads(secret(argv, "-c"))["proxy"]
 
 
-def ytdl_option(argv: list[str], key: str) -> Any:
-    """An option gallery-dl gives the yt-dlp it hands videos to, on its command line."""
-    prefix = f"downloader.ytdl.raw-options.{key}="
-    found = [v.removeprefix(prefix) for v in values(argv, "-o") if v.startswith(prefix)]
-    assert len(found) <= 1, found
-    return json.loads(found[0]) if found else None
-
-
 # --- options ----------------------------------------------------------------
 
 
@@ -222,6 +213,8 @@ def test_options_fill_defaults_and_coerce():
 def test_every_plugin_default_validates():
     for downloader in REG.all():
         validate_options(downloader.options, {})
+    # An option a tool no longer has is dropped (curl's own, before 3.4)
+    assert CURL.validate({"user_agent": "Mine/1.0"}) == CURL.validate({})
 
 
 # --- proxy URLs --------------------------------------------------------------------------------
@@ -1062,28 +1055,6 @@ def test_keys_with_other_line_breaks(tmp_path):
     assert GDL.gone_keys(c) == {key: "404 Not Found"}
     (c.job_dir / gallerydl._DONE).write_text(f"{key}\nsite/u/c\n", "utf-8")
     assert GDL.done_keys(c) == {key, "site/u/c"}
-
-
-def test_tools_present_the_chosen_browser(tmp_path):
-    c = ctx(tmp_path)
-    c.user_agent = user_agent("edge-linux")
-    assert "Edg/" in c.user_agent and "Linux" in c.user_agent
-    argv = YT.build_command("https://vimeo.com/1", validate_options(YT.options, {}), c)
-    assert flag(argv, "--add-headers") == f"User-Agent:{c.user_agent}"
-    argv = GDL.build_command("https://x.com/u", validate_options(GDL.options, {}), c)
-    assert flag(argv, "--user-agent") == c.user_agent
-    # and the yt-dlp it hands videos to, as it does its proxy and cookies
-    assert ytdl_option(argv, "http_headers") == {"User-Agent": c.user_agent}
-    argv = CURL.build_command("https://ex.com/a.zip", validate_options(CURL.options, {}), c)
-    assert flag(argv, "--user-agent") == c.user_agent
-    retired = CURL.validate({"user_agent": "Mine/1.0"})  # (curl's own, before 3.4: gone)
-    assert (
-        flag(CURL.build_command("https://ex.com/a.zip", retired, c), "--user-agent") == c.user_agent
-    )
-    assert user_agent("") is None and user_agent("netscape") is None  # the tools' own
-    c.user_agent = None
-    argv = GDL.build_command("https://x.com/u", validate_options(GDL.options, {}), c)
-    assert "--user-agent" not in argv and ytdl_option(argv, "http_headers") is None
 
 
 def test_tools_load_the_users_plugins(tmp_path):
@@ -3150,7 +3121,6 @@ async def test_curl_asks_whether_a_link_on_a_hunch_is_a_file(tmp_path, answers, 
 
     options = CURL.validate({"referer": "https://ex.com/"})
     context = ctx(tmp_path, url="https://ex.com/d", cookies=tmp_path / "cookies.txt")
-    context.user_agent = "Mine/1.0"
     assert await CURL.probe("https://ex.com/d", options, context, run) == Probed(found)
     assert len(asked) == len(answers)
     head = asked[0]
@@ -3159,7 +3129,7 @@ async def test_curl_asks_whether_a_link_on_a_hunch_is_a_file(tmp_path, answers, 
         and flag(head, "-o") == "/dev/null"
         and head[-2:] == ["--", "https://ex.com/d"]
     )
-    assert (flag(head, "--referer"), flag(head, "--user-agent")) == ("https://ex.com/", "Mine/1.0")
+    assert flag(head, "--referer") == "https://ex.com/"
     assert flag(head, "--cookie") == str(context.cookies)
     assert flag(head, "--proto-redir") == "=http,https" and "--location" in head
     assert "--globoff" in head  # (the link as it is, its brackets too)
@@ -3734,21 +3704,17 @@ def test_megatools_command(tmp_path):
     }
     assert (c.download_dir / "mega").is_dir() and argv[5] == "dl"
     assert "--no-ask-password" in argv and "--proxy" not in argv
-    own = f"UserAgent={mega.AGENT}"  # (the tool's: megatools')
-    assert (
-        secret(argv, "--config") == f"[Network]\nProxy={SOCKS.url}\n{own}\n"
-    )  # (no file of the user's)
+    # (no file of the user's)
+    assert secret(argv, "--config") == f"[Network]\nProxy={SOCKS.url}\n"
     assert flag(argv, "--limit-speed") == "410"  # KiB/s
     # The files chosen, by their keys; Direct: no proxy (the environment has none)
     rc = c.config_dir / "megatools" / "megarc"
     rc.parent.mkdir(parents=True)
     rc.write_text("[Login]\nUsername = me\n[Network]\nProxy = socks5h://elsewhere:1080\n")
     chosen = replace(c, proxy=None, selection=[Item("hhhhhhhn", "a.txt"), Item("hhhhhhhx", "b")])
-    chosen.user_agent = "Mozilla/5.0 (Chosen)"
     argv = MEGA.build_command(MEGA_FOLDER, validate_options(MEGA.options, {}), chosen)
     assert json.loads(Path(argv[3]).read_text())["keys"] == ["hhhhhhhn", "hhhhhhhx"]
-    mine = "UserAgent=Mozilla/5.0 (Chosen)"
-    assert secret(argv, "--config") == f"[Login]\nUsername = me\n[Network]\n{mine}\n\n"
+    assert secret(argv, "--config") == "[Login]\nUsername = me\n[Network]\n\n"
     assert "--proxy" not in argv and "--limit-speed" not in argv
     assert MEGA.parse_version("megatools 1.12.3 - command line tools for Mega.nz") == "1.12.3"
     assert MEGA.version_args == ("dl", "--version")  # (megatools --version: its usage)
@@ -3757,7 +3723,7 @@ def test_megatools_command(tmp_path):
 def test_megatools_config_file_gets_the_profiles_proxy(tmp_path):
     """megatools reads one config file: the user's, with the profile's proxy in place of
     any it names in [Network] (as GLib reads it: other groups', comments and translations
-    are no proxy of megatools'), and none for Direct; and the job's User-Agent, likewise."""
+    are no proxy of megatools'), and none for Direct."""
     rc = tmp_path / "megarc"
     assert megatools.megarc(rc, None) == "\n"  # (none of the user's)
     assert megatools.megarc(rc, "http://u:p@h:1") == "[Network]\nProxy=http://u:p@h:1\n"
@@ -3774,13 +3740,6 @@ def test_megatools_config_file_gets_the_profiles_proxy(tmp_path):
     assert megatools.megarc(rc, None) == kept.format("")
     proxied = megatools.megarc(rc, "socks5h://u:p\\q@h:1")
     assert proxied == kept.format("Proxy=socks5h://u:p\\\\q@h:1\n")  # (GLib's escapes)
-    assert megatools.megarc(tmp_path / "none", None, "Mozilla/5.0 (X)") == (
-        "[Network]\nUserAgent=Mozilla/5.0 (X)\n"
-    )
-    rc.write_text("[Network]\nUserAgent = theirs\nSpeedLimit=5\n")
-    assert megatools.megarc(rc, "http://h:1", "Mozilla/5.0 (X)") == (
-        "[Network]\nProxy=http://h:1\nUserAgent=Mozilla/5.0 (X)\nSpeedLimit=5\n\n"
-    )
 
 
 def test_megatools_reads_its_output():
@@ -3939,14 +3898,14 @@ def test_over_megas_transfer_quota_the_files_are_tried_again_when_it_said(tmp_pa
     }
 
 
-def test_megas_answers_over_the_transfer_quota(tmp_path):
+def test_megas_answers_over_the_transfer_quota():
     """MEGA's word that its transfer quota is used up, and how long to wait where it says: its
     API's (EOVERQUOTA, "tl"), and its storage's (509, X-MEGA-Time-Left, as curl says it)."""
     with pytest.raises(OverQuota) as over:
         mega.answer("[-17]")
     assert over.value.wait is None
     with pytest.raises(OverQuota) as over:
-        mega.media({"e": -17, "tl": 99}, b"k" * 32, ctx(tmp_path))
+        mega.media({"e": -17, "tl": 99}, b"k" * 32)
     assert over.value.wait == 99
     said = b"curl: (22) The requested URL returned error: 509\nx-mega-time-left: 77\n"
     why = previews._why(22, said)

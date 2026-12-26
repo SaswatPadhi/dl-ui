@@ -27,7 +27,6 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from dlui import proxies
-from dlui.agents import user_agent
 from dlui.app import create_app
 from dlui.downloaders import RunContext
 from dlui.downloaders.gallerydl import GalleryDl
@@ -815,22 +814,13 @@ def test_the_users_plugins(client, settings, file_server):
         "solo.mp4", 6000
     )
 
-    job = queue(
-        client, file_server.url("/plugged-gallery/pics"), "gallerydl", agent="firefox-linux"
-    )
+    job = queue(client, file_server.url("/plugged-gallery/pics"), "gallerydl")
     done = wait_job(client, job["id"], timeout=90)
     log = client.get(f"/api/jobs/{job['id']}/log").text
     assert done["status"] == "completed", log
     assert sorted(done["files"]) == ["plugged/pics.jpg", "plugged/picsv.mp4"], log
     for name, size in (("pics.jpg", 3000), ("picsv.mp4", 6000)):
         assert (settings.download_dir / "plugged" / name).read_bytes() == make_payload(name, size)
-    browser = user_agent("firefox-linux")
-    asked = [(path, headers.get("User-Agent")) for _, path, headers in file_server.requests]
-    assert {path.split("?")[0] for path, _ in asked if "/pics" in path} == {
-        "/files/pics.jpg",
-        "/files/picsv.mp4",
-    }
-    assert all(agent == browser for path, agent in asked if "/pics" in path), asked
 
 
 # Titles their site cut short in the middle of an emoji: yt-dlp's plugin's, a playlist...
