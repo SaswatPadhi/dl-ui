@@ -40,13 +40,13 @@ A self-hosted web app that queues links for [yt-dlp], [gallery-dl], [megatools] 
 <p align="center">
   <a href="docs/screenshots/explorer.png"><picture>
     <source media="(max-width: 767px)" srcset="docs/screenshots/explorer.png" width="47.50%">
-    <img src="docs/screenshots/explorer.png" alt="The downloads folder on a phone: a gallery's pictures and a video, as tiles, the way there its title" width="31.58%" hspace="0.75%"></picture></a>
+    <img src="docs/screenshots/explorer.png" alt="The downloads folder on a phone: a gallery's pictures and a video, as tiles, the way there its title" width="19.85%" hspace="0.75%"></picture></a>
   <a href="docs/screenshots/viewer.png"><picture>
     <source media="(max-width: 767px)" srcset="docs/screenshots/viewer.png" width="47.50%">
-    <img src="docs/screenshots/viewer.png" alt="One of its pictures, in the viewer" width="31.58%" hspace="0.75%"></picture></a>
+    <img src="docs/screenshots/viewer.png" alt="One of its pictures, in the viewer" width="19.85%" hspace="0.75%"></picture></a>
   <a href="docs/screenshots/settings.png"><picture>
     <source media="(max-width: 767px)" srcset="docs/screenshots/settings.png" width="95.00%">
-    <img src="docs/screenshots/settings.png" alt="Settings: the speed limit and downloads at once, how previews are fetched, how duplicates are found, the tools with their versions and default options, proxy profiles with a successful test, this device's sign-in, and API tokens" width="29.34%" hspace="0.75%"></picture></a>
+    <img src="docs/screenshots/settings.png" alt="Settings: the speed limit, downloads at once and how previews are fetched, with duplicates, tools, proxies and the account in tabs of their own" width="52.80%" hspace="0.75%"></picture></a>
 </p>
 
 <p align="center">
