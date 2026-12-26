@@ -11,9 +11,10 @@ the tool's.
   outside its jail, and from Linux 6.12 can't signal one. A path ``/proc/self/fd/N`` is one
   dl-ui opened itself (in a folder the tools write too: never through a link), whose rule
   is for what it opened.
-- **Descriptors**: none crosses into the tool but stdio and ``keep`` (files in memory that
-  its command line names): dl-ui's for rules, and any the jailer's Python opened (libffi's
-  trampolines keep the Python binary open, in some builds), are closed as the tool starts.
+- **Descriptors**: none crosses into the tool but stdio and ``keep`` (files in memory, and
+  sockets to listen at, that its command line names): dl-ui's for rules, and any the jailer's
+  Python opened (libffi's trampolines keep the Python binary open, in some builds), are closed
+  as the tool starts.
 - **Network** (seccomp): sockets for the Internet only as TCP, and no raw, packet or other
   kinds of socket; local (Unix) ones only as streams (a datagram goes where it says, without
   ``connect()``). Every ``connect()`` waits for dl-ui's broker (``sandbox.Broker``), to which

@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import functools
 import ipaddress
 import json
 import re
@@ -182,16 +183,22 @@ def address(host: str) -> bytes:
     return bytes([1 if ip.version == 4 else 4]) + ip.packed
 
 
-def through_http(proxy: str) -> Callable[[str, int], Awaitable[Streams]]:
+def at_http(proxy: str) -> tuple[Callable[[], Awaitable[Streams]], str]:
+    """An HTTP proxy: what connects to it, and what signs a request in there (a header's line)."""
     to = urlsplit(proxy)
     more = ""
     if to.username:
         user = f"{unquote(to.username)}:{unquote(to.password or '')}"
         more = f"Proxy-Authorization: Basic {base64.b64encode(user.encode()).decode()}\r\n"
     tls = ssl.create_default_context() if to.scheme == "https" else None
+    return functools.partial(to_proxy, to.hostname, to.port, ssl=tls), more
+
+
+def through_http(proxy: str) -> Callable[[str, int], Awaitable[Streams]]:
+    connect, more = at_http(proxy)
 
     async def way(host: str, port: int) -> Streams:
-        reader, writer = await to_proxy(to.hostname, to.port, ssl=tls)
+        reader, writer = await connect()
         try:
             where = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
             writer.write(f"CONNECT {where} HTTP/1.1\r\nHost: {where}\r\n{more}\r\n".encode())

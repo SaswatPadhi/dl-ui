@@ -747,6 +747,53 @@ sys.stdin.read()  # (till the other jail has tried)
     assert not any("dl-ui-test" in link for link in kept)
 
 
+@jailed
+def test_a_listener_is_its_own_jails_alone(listeners):
+    """A ``Listener`` (where a tool's own HTTP proxy is served to it) is a socket on this machine
+    that its process has from the start, which the processes of its jail can connect to: not
+    another jail's, nor does it let its own anywhere else. dl-ui keeps none open."""
+    holder = (
+        ATTEMPT
+        + """
+sock = socket.socket(fileno=int(sys.argv[1]))
+port = sock.getsockname()[1]
+child = "import socket, sys; print(socket.create_connection(('127.0.0.1', int(sys.argv[1])), 5))"
+child = [sys.executable, "-I", "-c", child]
+attempt("port", lambda: port)
+attempt("own", lambda: subprocess.run([*child, str(port)], stdout=subprocess.DEVNULL).returncode)
+attempt("elsewhere", lambda: socket.create_connection(("127.0.0.1", int(sys.argv[2])), 5))
+print(json.dumps(found), flush=True)
+sys.stdin.read()  # (till the other jail has tried)
+"""
+    )
+    other = ATTEMPT + (
+        "attempt('port', lambda: socket.create_connection(('127.0.0.1', int(sys.argv[1])), 5))\n"
+        "print(json.dumps(found))"
+    )
+    proxy, elsewhere = listeners
+
+    async def go() -> tuple[dict, dict]:
+        pipe = asyncio.subprocess.PIPE
+        argv = [sys.executable, "-I", "-c", holder, sandbox.Listener("test"), str(elsewhere.port)]
+        proc = await sandbox.spawn(argv, jail_to(proxy.port), env=ENV, stdin=pipe, stdout=pipe)
+        try:
+            found = json.loads(await asyncio.wait_for(proc.stdout.readline(), 60))
+            argv = [sys.executable, "-I", "-c", other, str(found["port"])]
+            peer = await sandbox.spawn(argv, jail_to(proxy.port), env=ENV, stdout=pipe)
+            tried = json.loads((await asyncio.wait_for(peer.communicate(), 60))[0])
+        finally:
+            proc.stdin.close()
+            await proc.wait()
+        return found, tried
+
+    found, tried = asyncio.run(go())
+    port = found.pop("port")
+    assert found == {"own": 0, "elsewhere": "EPERM"} and elsewhere.taken == 0
+    assert tried == {"port": "EPERM"}
+    with pytest.raises(ConnectionRefusedError):  # (it went with its process)
+        socket.create_connection(("127.0.0.1", port), 5)
+
+
 def test_dl_ui_starts_only_where_the_jail_works(monkeypatch):
     """Its check runs a probe in a jail: one that gets out of it stops dl-ui starting; so does
     a kernel (or a container's seccomp) without openat2, by which dl-ui opens what's in the
