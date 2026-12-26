@@ -25,6 +25,7 @@ import { $, api, bytes, day, duration, esc, storage, toast } from "./util.js";
 
 const COMPARING = POLL; // ms between askings while it's still being compared (as a folder's)
 const COMPARED = 15000; // and after
+const SETTLING = 10000; // but once something's done with them, every second for so long: it shows soon after
 const THRESHOLDS = { overall: 0.7, visual: 0.9, named: 0.85 }; // (the server's, once it says)
 const RING = 2 * Math.PI * 10; // a ring's length (its radius: 10 of 24)
 const TICK = '<i class="bi bi-check-circle-fill text-success" role="img" title="downloaded" aria-label="downloaded"></i> ';
@@ -48,6 +49,7 @@ class Dupes extends FolderFiles {
   comparing = false;
   thresholds = THRESHOLDS;
   asking = false; // (whether to close, the choice it came from not saved)
+  settled = 0; // when what was done with them last has shown, surely
 
   /** ``from``: the window it's opened from, shown again on the way back; ``it``: its file. */
   constructor(from, it) {
@@ -83,7 +85,13 @@ class Dupes extends FolderFiles {
     if (storage.get(`${this.prefs}.cols`, null) == null) this.cols = this.from.cols;
   }
 
-  pace() { return this.comparing ? COMPARING : COMPARED; }
+  pace() { return this.comparing || Date.now() < this.settled ? COMPARING : COMPARED; }
+
+  /** Something was done with them (one was put back, say): seen to every second for a while. */
+  again() {
+    this.settled = Date.now() + SETTLING;
+    this.list().finally(() => this.poll());
+  }
 
   /** Its copies, as the server has them now; once it has none, the way back. */
   async list() {
@@ -279,7 +287,7 @@ class Dupes extends FolderFiles {
     const unchosen = answer.unchosen || [];
     this.unchoose(unchosen, true);
     for (const it of files) this.chosen.delete(it.idx);
-    this.list();
+    this.again();
     const binned = (answer.entries || []).length;
     const said = files.length === 1 ? `${files[0].name}: ${binned ? "moved to the trash" : "no longer chosen"}`
       : [binned && `${binned.toLocaleString()} moved to the trash`, unchosen.length && `${unchosen.length.toLocaleString()} no longer chosen`]

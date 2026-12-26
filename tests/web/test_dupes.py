@@ -281,6 +281,48 @@ def test_copies_in_their_orders_to_the_trash_or_ignored_and_back(browser):
         assert not page.errors
 
 
+def test_a_copy_put_back_is_shown_soon(browser):
+    """A copy moved to the trash and put back by Undo is in the window again within a second or so
+    of the server having it (it looks for it anew first), not as it's asked again by and by."""
+    left, soon = COPIES, 0  # (those there are; and how many asks till they're all back)
+
+    def listed(route: Any) -> None:
+        nonlocal left, soon
+        soon -= 1
+        left = COPIES if soon == 0 else left
+        route.fulfill(json={"file": FILE, "copies": left})
+
+    def trashed(route: Any) -> None:
+        nonlocal left
+        left = COPIES[1:]
+        route.fulfill(json={"entries": [{"id": "t1"}], "unchosen": [], "failed": []})
+
+    def restored(route: Any) -> None:
+        nonlocal soon
+        soon = 3
+        route.fulfill(json={"restored": [], "failed": []})
+
+    files = [Item(name, name) for name in ("a.jpg", "b.jpg")]
+    files[1].done = True
+    with serve(jobs=[gallery()], items={"done00": files}) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.route("**/jobs/done00/items*", counted("idx", {1: [4, 3]}))
+        page.route("**/api/dupes?*", listed)
+        page.route("**/api/dupes/trash", trashed)
+        page.route("**/api/trash/restore", restored)
+        page.click(CARD)
+        page.click(f"{row('b.jpg')} [data-dupes]")
+        there = ["b.jpg", "b.jpg", "b-full.jpg", "b (1).jpg"]
+        shown(page, there)
+        page.check(f"{at(2)} input")
+        page.click("#dupes-trash")
+        shown(page, [there[0], *there[2:]])
+        page.click(".toast .btn:has-text('Undo')")
+        shown(page, there)
+        page.context.close()
+        assert not page.errors
+
+
 def test_exact_copies_come_before_those_as_alike(browser):
     """A copy of the same bytes comes before one 100% alike (by looks and name), most alike first,
     overall and by looks, and moves there as it's found to be one; least alike first, after it."""
