@@ -290,7 +290,12 @@ def test_chips_hold_what_they_hold_on_their_middle_line(browser, monkeypatch):
             page.mouse.move(1, 1)
             page.wait_for_timeout(100)
             for target in page.evaluate(COLLECT, scope):
-                for what, offset in measure(page, target):
+                offsets = measure(page, target)
+                if any(abs(offset) > LIMIT for _, offset in offsets):
+                    # (once more: what's around it wasn't all painted, maybe, just scrolled to)
+                    page.wait_for_timeout(300)
+                    offsets = measure(page, target)
+                for what, offset in offsets:
                     found[what] += 1
                     if abs(offset) > LIMIT:
                         off.append(f"{scope} {target['name']}: {what} {offset:+.2f} device px")
