@@ -12,7 +12,8 @@ copies too, of which nothing's sure: which file is kept is told by the others, w
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterator, Mapping
+import itertools
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -30,6 +31,7 @@ class File(NamedTuple):
     pixels: int | None  # a picture's own
     here: bool  # downloaded
     name: str = ""
+    checksum: str | None = None
 
 
 @dataclass(frozen=True)
@@ -51,10 +53,23 @@ class CopySet:
 
 
 def sets_of(
-    pairs: Mapping[str, Mapping[str, Likeness]], files: Mapping[str, File]
+    pairs: Mapping[str, Mapping[str, Likeness]],
+    files: Mapping[str, File],
+    groups: Mapping[str, Collection[str]] | None = None,
+    apart: Collection[tuple[str, str]] = (),
+    overall: Callable[[str, str], float] = lambda a, b: 1.0,
 ) -> list[CopySet]:
     """The sets that files (``files``: what's known of each) make by their copies (``pairs``, both
-    ways: each file that has any, and how alike they are)."""
+    ways: each file that has any, and how alike they are). Those of a file's group (``groups``) are
+    copies of it too, all the same as it, too many to be in ``pairs`` (how alike they are:
+    ``overall``); but those said not to be (``apart``: each pair, the lesser first)."""
+    groups = groups or {}
+
+    def same(key: str, other: str) -> bool:
+        return not apart or (min(key, other), max(key, other)) not in apart
+
+    def mates(key: str) -> Iterator[str]:
+        return (other for other in groups.get(key, ()) if other != key and same(key, other))
 
     def order(key: str) -> tuple[float, int, int, int, str]:
         """The biggest first (one that's here, as if CLEARLY as big as it is), then the one with
@@ -77,25 +92,34 @@ def sets_of(
                 key, been = first, set()
                 while key not in been:
                     been.add(key)
-                    key = best([key, *(other for other in copies[key] if other in left)])
-                left.difference_update((key, *copies[key]))
+                    both = itertools.chain(copies.get(key, ()), mates(key))
+                    key = best([key, *(other for other in both if other in left)])
+                left.difference_update((key, *copies.get(key, ()), *mates(key)))
                 yield key
 
     sure = {
         key: [other for other, likeness in found.items() if likeness.overall is not None]
         for key, found in pairs.items()
     }
-    keep = list(kept(sure, {key for key, found in sure.items() if found}))
-    shown = {each for key in keep for each in (key, *pairs[key])}
+    keep = list(kept(sure, {key for key, found in sure.items() if found} | groups.keys()))
+    shown = {each for key in keep for each in (key, *pairs.get(key, ()), *mates(key))}
     keep += kept(pairs, pairs.keys() - shown)  # (by their names alone)
 
     sets = []
     for key in keep:
+        mine = {**dict.fromkeys(mates(key)), **pairs.get(key, {})}
         extras, before = [], {key: 0}
-        for other in sorted(pairs[key], key=lambda k: (-(files[k].pixels or 0), *order(k))):
-            same = (before[k] for k, each in pairs[other].items() if each.exact and k in before)
-            twin = min(same, default=None)
-            extras.append(Extra(other, files[other].size, pairs[key][other].overall, twin))
+        grouped = {files[key].checksum: [key]} if key in groups else {}  # (those before, by bytes)
+        for other in sorted(mine, key=lambda k: (-(files[k].pixels or 0), *order(k))):
+            exact = [
+                before[k] for k, to in pairs.get(other, {}).items() if to.exact and k in before
+            ]
+            if other in groups and (checksum := files[other].checksum):
+                first = (before[k] for k in grouped.setdefault(checksum, []) if same(k, other))
+                exact += itertools.islice(first, 1)
+                grouped[checksum].append(other)
+            alike = overall(key, other) if (how := mine[other]) is None else how.overall
+            extras.append(Extra(other, files[other].size, alike, min(exact, default=None)))
             before[other] = len(extras)
         sets.append(CopySet(key, tuple(extras)))
     return sets

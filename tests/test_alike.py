@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import random
 from collections import Counter
@@ -201,6 +202,7 @@ def test_copies_are_found_without_comparing_every_pair(rules):
     index = Index(rules)
     for p in files:
         index.add(p)
+    assert max(map(len, index._same.values())) < alike.MANY
     assert {p.key: index.copies(p) for p in files} == every_pair(files, rules)
     looked = sum(len(index.candidates(p)) for p in files)
     assert looked < len(files) ** 2 / 4  # (most pairs never compared)
@@ -210,29 +212,108 @@ def test_copies_are_found_without_comparing_every_pair(rules):
     assert {p.key: index.copies(p) for p in kept} == every_pair(kept, rules)
     for p in kept:
         index.remove(p.key)
-    left = (index._looks, index._numbered, index._frames, index._names, index._bytes, index.prints)
+    left = (index._looks, index._numbered, index._frames, index._names, index._same, index.prints)
     assert left == ({},) * 6
 
 
+@pytest.mark.parametrize("many", [alike.MANY, 2], ids=["", "groups"])
 @pytest.mark.parametrize("rules", RULES.values(), ids=RULES)
-def test_copies_are_kept_up_as_files_come_and_go(rules):
+def test_copies_are_kept_up_as_files_come_and_go(rules, many, monkeypatch):
     """Each file's copies, both ways, as files come, change and go (``queue.copies``), are those
     comparing every pair of them finds in the end: whichever way they came, and whoever else's
-    copies that changed (those of a name that matches too many files, or no longer does)."""
-    rng, copies = random.Random(11), Copies(None)
-    copies.choose(rules)
-    files, changed = prints(rng, 300), prints(random.Random(12), 300)
-    for n in range(0, 300, 2):  # (what it looks like alone, as it's known, say)
-        changed[n] = replace(files[n], picture=changed[n].picture)
-    for n in rng.sample(range(300), 600, counts=[2] * 300):
-        copies._from_jobs[key] = (changed if (key := str(n)) in copies._from_jobs else files)[n]
-        copies._show(key)
-    for key in rng.sample(sorted(copies._from_jobs), 100):
-        del copies._from_jobs[key]
-        copies._show(key)
+    copies that changed (those of a name that matches too many files, or no longer does; those
+    that are all the same, once they're many, a group). So are how many there are, and the sets
+    they make, but for those said not to be copies."""
+
+    def kept(many: int) -> Copies:
+        monkeypatch.setattr(alike, "MANY", many)
+        rng, copies = random.Random(11), Copies(None)
+        copies.choose(rules)
+        files, changed = prints(rng, 300), prints(random.Random(12), 300)
+        for n in range(0, 300, 2):  # (what it looks like alone, as it's known, say)
+            changed[n] = replace(files[n], picture=changed[n].picture)
+        for n in rng.sample(range(300), 600, counts=[2] * 300):
+            copies._from_jobs[key] = (changed if (key := str(n)) in copies._from_jobs else files)[n]
+            copies._show(key)
+        for key in rng.sample(sorted(copies._from_jobs), 100):
+            del copies._from_jobs[key]
+            copies._show(key)
+        return copies
+
+    copies = kept(many)
     left = every_pair(list(copies._from_jobs.values()), rules)
-    assert {key: copies.pairs.get(key, {}) for key in left} == left
-    assert not copies.pairs.keys() - left.keys()
+    grouped = [key for key, p in copies.index.prints.items() if copies.index.group(p)]
+    assert len(grouped) > 30 if many == 2 else not grouped
+    for _ in range(2):
+        assert {key: copies.copies_of(key) for key in left} == left
+        counts = {key: [1 + len(them), 0] if them else None for key, them in left.items()}
+        assert {key: copies.counts(key) for key in left} == counts
+        rng = random.Random(3)
+        some = [key for key in left if left[key]]
+        pairs = {tuple(sorted((a, rng.choice(list(left[a]))))) for a in rng.sample(some, 20)}
+        copies.ignore(pairs)  # (and once more)
+        for a, b in pairs:
+            del left[a][b], left[b][a]
+    assert not {key for key, them in copies.pairs.items() if them} - left.keys()
+
+
+def test_many_files_that_are_all_the_same_are_a_group(monkeypatch):
+    """Files of the same bytes, or pictures that look just the same, are copies of each other each,
+    up to MANY; one more, and they're a group, told once: none is among another's copies then. One
+    that's in two groups has both. Each time, it's told whose copies that changes."""
+    monkeypatch.setattr(alike, "MANY", 3)
+    index = Index()
+    bytes_ = [Print(f"b{n}", False, f"file {n}", checksum="x") for n in range(4)]
+    looks = [Print(f"l{n}", False, f"other {n + 9}", picture=7) for n in range(4)]
+    for files in (bytes_, looks):
+        *few, last = files
+        keys = {p.key for p in files}
+        for p in few:
+            assert index.add(p) == set()
+        assert index.copies(few[0]).keys() == keys - {few[0].key, last.key}
+        assert not index.group(few[0])
+        assert index.add(last) == keys - {last.key}
+        assert [set(index.group(p)) for p in files] == [keys] * 4
+        assert not any(index.copies(p) for p in files)
+        assert index.group(few[0]) is index.group(last)  # (told once)
+        assert index.remove(last.key) == keys - {last.key}
+        assert index.copies(few[0]).keys() == keys - {few[0].key, last.key}
+        index.add(last)
+    index.add(both := Print("both", False, "one more", picture=7, checksum="x"))
+    assert set(index.group(both)) == {p.key for p in (*bytes_, *looks, both)}
+    index.add(more := Print("more", False, "yet another", picture=7))
+    assert set(index.group(both)) == {p.key for p in (*bytes_, *looks, both, more)}
+    index.remove("more")
+    assert set(index.group(both)) == {p.key for p in (*bytes_, *looks, both)}
+    assert set(index.group(looks[0])) == {p.key for p in (*looks, both)}
+
+
+@pytest.mark.parametrize("rules", RULES.values(), ids=RULES)
+def test_sets_of_files_that_are_all_the_same(rules, monkeypatch):
+    """The sets files make are the same whether those that are all the same are each a copy of each,
+    or, being many, a group; but for those said not to be copies."""
+    found = []
+    for many in (10_000, 2):
+        monkeypatch.setattr(alike, "MANY", many)
+        copies = Copies(None)
+        copies.choose(rules)
+        rng = random.Random(5)
+        for p in prints(rng, 250):
+            key = f"p:{p.key}.jpg"
+            if rng.random() < 0.1:  # (these look just the same; some are the same bytes as others)
+                p = replace(p, picture=1, width=None, height=None)
+            copies._from_jobs[key] = replace(p, key=key)
+            copies._listed[key] = (f"{p.name}.jpg", rng.choice([None, 5, 9]))
+            copies._show(key)
+        assert any(copies.index.group(p) for p in copies.index.prints.values()) == (many == 2)
+        found.append(asyncio.run(copies.sets()))
+        one = max(found[-1], key=lambda one: len(one.extras))
+        keys = [extra.key for extra in one.extras]
+        apart = [(one.kept, key) for key in rng.sample(keys, 3)]
+        apart += [rng.sample(keys, 2) for _ in range(20)]
+        copies.ignore({tuple(sorted(pair)) for pair in apart})
+        found.append(asyncio.run(copies.sets()))
+    assert found[0] != found[1] and found[:2] == found[2:]
 
 
 def test_a_name_that_matches_many_files_says_nothing_of_them():

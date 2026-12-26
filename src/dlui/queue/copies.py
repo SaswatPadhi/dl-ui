@@ -185,6 +185,9 @@ class Copies:
         self.index = Index(self.rules)
         self.pairs: dict[str, dict[str, Likeness]] = {}  # by file: its copies, how alike each is
         self.ignored: set[tuple[str, str]] = set()  # pairs said not to be copies (the lesser first)
+        self._told: set[str] = set()  # (the files in them)
+        # As of which version: how many of a group's files are downloaded (``counts``)
+        self._grouped: tuple[int, dict[int, int]] = (0, {})
         # Goes up as any of that changes, or a file's name or size: what's made of them all (the
         # sets of copies) is made again then alone
         self.version = 0
@@ -303,7 +306,9 @@ class Copies:
     def _compared_by(self) -> str:
         """What the files are compared by, as far as what's kept of them goes: another dl-ui's, or
         clips cut otherwise (Settings'), aren't as these are; copies by other rules aren't."""
-        return json.dumps([compared.VERSION, previews.clips_id(""), *self.rules.matching()])
+        return json.dumps(
+            [compared.VERSION, previews.clips_id(""), alike.MANY, *self.rules.matching()]
+        )
 
     async def _recall(self) -> None:
         """The files compared as they were kept, and their copies; if they were compared by other
@@ -425,6 +430,7 @@ class Copies:
                         self._indexing.add(p)
                     began = await _rested(began)
                 self.index, self._indexing = self._indexing, None
+                self.version += 1
             self.index.rules = rules
             for key in list(self.index.prints):
                 if (p := self.index.prints.get(key)) is not None:
@@ -1235,7 +1241,7 @@ class Copies:
         self._ignoring(await self.manager.store.ignored())
 
     def _ignoring(self, pairs: set[tuple[str, str]]) -> None:
-        self.ignored = pairs
+        self.ignored, self._told = pairs, {key for pair in pairs for key in pair}
         self.version += 1
 
     def ignore(self, pairs: set[tuple[str, str]]) -> None:
@@ -1263,11 +1269,16 @@ class Copies:
     def copies_of(self, key: str) -> dict[str, Likeness]:
         """A file's copies (or files that may well be), and how alike each is, but those it was
         said not to be a copy of."""
+        there = self.index.prints
+        group = self.index.group(there[key]) if key in there else {}
+        same = {k: alike.compare(there[key], there[k], self.rules) for k in group if k != key}
         return {
-            other: likeness
-            for other, likeness in self.pairs.get(key, {}).items()
-            if (min(key, other), max(key, other)) not in self.ignored
+            k: how for k, how in {**self.pairs.get(key, {}), **same}.items() if self._is(key, k)
         }
+
+    def _is(self, key: str, other: str) -> bool:
+        """Whether two files weren't said not to be copies."""
+        return not self.ignored or (min(key, other), max(key, other)) not in self.ignored
 
     # --- the sets they make --------------------------------------------------------------------
 
@@ -1277,9 +1288,23 @@ class Copies:
 
     async def sets(self) -> list[CopySet]:
         """Every file that has copies, in sets: one to keep, and its copies (``queue.sets``)."""
-        pairs = {key: found for key in self.pairs if (found := self.copies_of(key))}
-        files = {key: self._known(key) for key in pairs}
-        return await asyncio.to_thread(sets_of, pairs, files)
+        pairs = {
+            key: found
+            for key, them in self.pairs.items()
+            if (found := {k: how for k, how in them.items() if self._is(key, k)})
+        }
+        there = dict(self.index.prints)  # (as they are now: they change meanwhile)
+        groups: dict[str, Collection[str]] = {}
+        for key, p in there.items():
+            if key not in groups and (group := self.index.group(p)):
+                whole = tuple(group)
+                groups |= {k: whole for k in whole if self.index.group(there[k]) is group}
+        files = {key: self._known(key) for key in pairs.keys() | groups.keys()}
+
+        def overall(a: str, b: str) -> float:
+            return alike.compare(there[a], there[b], self.rules).overall
+
+        return await asyncio.to_thread(sets_of, pairs, files, groups, self.ignored, overall)
 
     def _known(self, key: str) -> File:
         """What tells how good a file is, as far as it's known."""
@@ -1288,7 +1313,7 @@ class Copies:
         if here:
             name, size = key, self._disk[key[2:]][0] if key[2:] in self._disk else size
         pixels = p.width * p.height if p.own and p.width and p.height else None
-        return File(size, pixels, here, name.rpartition("/")[2])
+        return File(size, pixels, here, name.rpartition("/")[2], p.checksum)
 
     def listed(self, key: str) -> tuple[str, int | None]:
         """A job's file's name and size, as its job lists it ("" for one that no job has)."""
@@ -1378,7 +1403,21 @@ class Copies:
     def counts(self, key: str) -> list[int] | None:
         """How many copies a file has, itself among them, and how many of those are downloaded;
         None if it has no other."""
-        if not (copies := self.copies_of(key)):
-            return None
-        downloaded = sum(k.startswith("p:") for k in (key, *copies))
-        return [1 + len(copies), downloaded]
+        p = self.index.prints.get(key)
+        group = self.index.group(p) if p else ()
+        if group and key in self._told:  # (some of them aren't, maybe)
+            copies = {key, *self.copies_of(key)}
+            return [len(copies), _here(copies)] if len(copies) > 1 else None
+        copies = [key, *(k for k in self.pairs.get(key, ()) if self._is(key, k))]
+        if group:
+            if self._grouped[0] != self.version:
+                self._grouped = (self.version, {})
+            if (here := self._grouped[1].get(id(group))) is None:
+                here = self._grouped[1][id(group)] = _here(group)
+            return [len(copies) - 1 + len(group), _here(copies[1:]) + here]
+        return [len(copies), _here(copies)] if len(copies) > 1 else None
+
+
+def _here(keys: Iterable[str]) -> int:
+    """How many of these files are downloaded."""
+    return sum(key.startswith("p:") for key in keys)

@@ -17,6 +17,10 @@ Most pairs are never compared. Two pictures over the overall threshold look much
 (``Rules.look_apart`` bits apart at most: a part of their fingerprints is the same), or their
 names, of the same numbers, make up for it (``Rules.most_apart``); of two videos, a frame of each
 is of the same moment (``frame_apart``: a part of those is the same). See ``Index``.
+
+Files that are all the same, past MANY of them (a site's picture for those it removed, a blank
+page), are copies of one another as a group, not each of each: a thousand would make half a million
+pairs.
 """
 
 from __future__ import annotations
@@ -28,7 +32,7 @@ import logging
 import math
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import asdict, dataclass, field, fields, replace
 from typing import Any
 
@@ -37,6 +41,7 @@ from rapidfuzz import fuzz, process
 log = logging.getLogger("dlui")
 
 BITS = 64  # a fingerprint's
+MANY = 50  # files all the same: each one's copies up to so many, past it a group (``Index.group``)
 
 
 # The 8 lowest frequencies of a 32-point DCT (type II), at each of its points (as shrink.py's)
@@ -365,16 +370,22 @@ class Index:
         self._frames: dict[tuple[int, int], set[str]] = {}
         # Files' names: pictures' or videos', by the numbers in them
         self._names: dict[tuple[bool, tuple[int, ...]], dict[str, _Name]] = {}
-        self._bytes: dict[str, set[str]] = {}  # by checksum
+        # Those that are the same, in the order they came: by what (``_same_by``); and by two of
+        # those, where both have MANY (``group``)
+        self._same: dict[Any, dict[str, None]] = {}
+        self._both: dict[Any, dict[str, None]] = {}
 
     @staticmethod
     def made_for(rules: Rules) -> tuple[Any, ...]:
-        """What an index is made for: how many parts fingerprints are in, and which names match."""
-        return rules.look_apart, rules.frame_apart, rules.named
+        """What an index is made for: how many parts fingerprints are in, which names match, and
+        whether two pictures that look just the same are copies whatever their names."""
+        same = rules.weight >= rules.overall
+        return rules.look_apart, rules.frame_apart, rules.named, same
 
     def add(self, p: Print) -> set[str]:
         """A file, or what's known of it now. The others whose copies may change by that: those
-        whose names match too many files from now on, or no longer do (``telling``)."""
+        whose names match too many files from now on, or no longer do (``telling``); and those
+        that are a group from now on, or no longer (``group``)."""
         was, others = self.prints.get(p.key), set()
         renamed = was is None or (was.video, was.name) != (p.video, p.name)
         if renamed or was.footage != p.footage:
@@ -382,10 +393,13 @@ class Index:
             self._look(p)
         if renamed:
             others = self._unname(was) | self._name(p)
-        if was is None or was.checksum != p.checksum:
-            self._unsum(was)
-            if p.checksum:
-                self._bytes.setdefault(p.checksum, set()).add(p.key)
+        before, now = self._same_by(was) if was else (), self._same_by(p)
+        for by in before:
+            if by not in now:
+                others |= self._leave(by, p.key)
+        for by in now:
+            if by not in before:
+                others |= self._join(by, p.key)
         self.prints[p.key] = p
         return others - {p.key}
 
@@ -394,8 +408,10 @@ class Index:
         ``add``'s."""
         p = self.prints.pop(key, None)
         self._unlook(p)
-        self._unsum(p)
-        return self._unname(p)
+        others = self._unname(p)
+        for by in self._same_by(p) if p else ():
+            others |= self._leave(by, key)
+        return others
 
     def _look(self, p: Print) -> None:
         if p.video:
@@ -421,9 +437,38 @@ class Index:
             return {part for f in p.footage for part in _parts(f, self.rules.frame_apart + 1)}
         return set() if p.picture is None else {*_parts(p.picture, self.rules.look_apart + 1)}
 
-    def _unsum(self, p: Print | None) -> None:
-        if p and p.checksum:
-            _drop(self._bytes, p.checksum, p.key)
+    def _same_by(self, p: Print) -> tuple[Any, ...]:
+        """By what others are the same as a file: its bytes; and a picture, its fingerprint and the
+        size of what it's of, if those alone make copies, whatever their names."""
+        same: list[Any] = [(p.video, p.checksum)] if p.checksum else []
+        if not p.video and p.picture is not None and self.rules.weight >= self.rules.overall:
+            same.append((p.picture, p.width, p.height))
+        return tuple(same)
+
+    def _join(self, by: Any, key: str) -> set[str]:
+        """One more of those that are the same: all of them, as they're a group from now on."""
+        same = self._same.setdefault(by, {})
+        same[key] = None
+        self._both.clear()
+        return set(same) if len(same) == MANY + 1 else set()
+
+    def _leave(self, by: Any, key: str) -> set[str]:
+        """One fewer of those: the others, as they're no longer a group."""
+        same = self._same[by]
+        _drop(self._same, by, key)
+        self._both.clear()
+        return set(same) if len(same) == MANY else set()
+
+    def group(self, p: Print) -> Collection[str]:
+        """The files that are all the same as ``p``, itself among them, where they're more than MANY
+        (else none): copies of one another, which ``copies`` leaves to be told so. (The same object
+        for each of them, till one comes or goes.)"""
+        big = tuple(by for by in self._same_by(p) if len(self._same.get(by, ())) > MANY)
+        if len(big) < 2:
+            return self._same[big[0]] if big else ()
+        if big not in self._both:
+            self._both[big] = self._same[big[0]] | self._same[big[1]]
+        return self._both[big]
 
     def _group(self, p: Print) -> dict[str, _Name]:
         """The names with the numbers a file's has, of files of its kind."""
@@ -489,11 +534,11 @@ class Index:
                     key for key, other in pictures.items() if (look ^ other).bit_count() <= apart
                 )
         if p.checksum:
-            found |= self._bytes[p.checksum]
+            found.update(self._same[p.video, p.checksum])
         if p.name:
             found |= self._by_name(p)
         found.discard(p.key)
-        return found
+        return found.difference(self.group(p))
 
     def _by_name(self, p: Print) -> set[str]:
         """The files that could be copies of ``p`` for their names, whatever they look like."""
@@ -508,7 +553,8 @@ class Index:
         return found
 
     def copies(self, p: Print) -> dict[str, Likeness]:
-        """The files that are copies of ``p`` (or may well be), and how alike each is."""
+        """The files that are copies of ``p`` (or may well be), and how alike each is; but those of
+        its ``group``."""
         found = {}
         for key in self.candidates(p):
             other = self.prints[key]
