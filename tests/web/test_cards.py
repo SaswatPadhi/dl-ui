@@ -355,3 +355,36 @@ def test_the_navbar_stays_on_top(device, request):
     banner = settled(page, RECT, "#offline-banner")
     assert banner["top"] == 0
     until(page, f"() => Math.abs(({RECT})('#app-view > nav').top - {banner['bottom']}) < 0.6")
+
+
+# A download running, so far on (of 100), as the live updates would say; and how its bar goes there:
+# in how many steps, if it slides; how far along it's to be; and how its light goes
+RUNS = """async ([id, progress]) => {
+  const { emit, state } = await import('./js/state.js');
+  const prev = state.jobs.get(id);
+  const job = { ...prev, status: 'running', progress, listing: null };
+  state.jobs.set(id, job);
+  emit('job', { job, prev });
+  const bar = document.querySelector(`.job[data-id="${id}"] .progress-bar`);
+  return [bar.getAnimations().length ? bar.style.transitionTimingFunction : null,
+    bar.style.transform, getComputedStyle(bar, '::after').animationTimingFunction];
+}"""
+
+
+def test_a_bar_slides_by_steps_that_show(page):
+    """On by a thousandth of its length at a time, about a pixel; by one alone, there at once; and
+    by less, not till it's one. Its light goes by steps too while there's little of it to cross.
+    (Firefox draws its whole window again for each frame in which nothing to be seen changes: a
+    gallery's bar, taken on by less than a pixel by each of its files, kept a processor busy.)"""
+    page.wait_for_selector(card("done29"))
+
+    def runs(progress: float) -> list[str | None]:
+        return page.evaluate(RUNS, ["done29", progress])
+
+    assert runs(10) == [None, "scaleX(0.1)", "ease-in-out"]  # (where it is, first)
+    assert runs(12) == ["steps(20)", "scaleX(0.12)", "ease-in-out"]
+    bar = f"document.querySelector('{card('done29')} .progress-bar')"
+    until(page, f"() => !{bar}.getAnimations().length")
+    assert runs(12.04) == [None, "scaleX(0.12)", "ease-in-out"]
+    assert runs(12.08) == [None, "scaleX(0.121)", "ease-in-out"]
+    assert runs(2)[2] == "steps(40)"

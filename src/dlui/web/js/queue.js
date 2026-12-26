@@ -340,7 +340,25 @@ function put(el, html) {
   if (before && BUTTONS.some((c) => el.classList.contains(c))) changed.set(el, performance.now()); // (events' timeStamp's clock)
 }
 
-/** A running job's bar: how far it is, or stripes while that isn't known. */
+const places = new WeakMap(); // a bar -> how far it's drawn, in thousandths
+const SHORT = 50; // so long, the light crossing it goes by steps too (else it eases in and out)
+
+/** Slide a bar on to ``to`` (0 to 1): over a second (app.css), a thousandth of its length at a time (about
+ * a pixel); by just one, or the first time, at once. Firefox draws its whole window again for each frame
+ * of a slide in which nothing to be seen changes: with no graphics card to do it, on a big screen, a
+ * gallery's bar took a processor to itself, each file that came taking it on by less than a pixel. */
+function slide(bar, to) {
+  const at = Math.round(1000 * to);
+  const from = places.get(bar);
+  if (at === from) return;
+  const steps = Math.abs(at - (from ?? at));
+  bar.style.transition = steps > 1 ? "" : "none";
+  if (steps > 1) bar.style.transitionTimingFunction = `steps(${steps})`;
+  bar.style.transform = `scaleX(${at / 1000})`;
+  bar.style.setProperty("--light", at < SHORT ? `steps(${2 * at || 1})` : ""); // (it goes twice the bar's length)
+  places.set(bar, at);
+}
+
 /** How much of a job is downloaded, 0 to 100, or null if that isn't known: as it runs, as its
  * tool says (and of a listed job's chosen files, all of its runs); else of a listed one's chosen
  * files, by their sizes where all are known (else by how many), or as far as its last run got. */
@@ -361,21 +379,23 @@ function drawBar(el, job) {
   const tone = grab ? "paused" : job.status;
   const still = grab ? job.status !== "running" : job.status in STILL;
   el.hidden = (job.status !== "running" && !still) || job.solve != null; // (nothing comes till it's solved)
-  if (el.hidden) return;
-  const value = still ? grabbed(job) ?? 0 : grabbed(job);
   const bar = el.firstElementChild;
+  if (el.hidden) {
+    places.delete(bar); // (shown again, it's where it is by then at once)
+    return;
+  }
+  const value = still ? grabbed(job) ?? 0 : grabbed(job);
   for (const [status, color] of Object.entries(STILL)) bar.classList.toggle(color, tone === status);
   const known = value != null;
   bar.classList.toggle("flowing", !still && known);
-  const scale = `scaleX(${known ? Math.min(Math.max(value, 0), 100) / 100 : 1})`;
+  const to = known ? Math.min(Math.max(value, 0), 100) / 100 : 1;
   if (bar.classList.contains("progress-bar-striped") === known) { // stripes to a bar, or back: at once
     bar.classList.toggle("progress-bar-striped", !known);
     bar.classList.toggle("progress-bar-animated", !known);
-    bar.style.transition = "none";
-    bar.style.transform = scale;
-    void getComputedStyle(bar).transform; // (that scale, before sliding again)
-    bar.style.transition = "";
-  } else bar.style.transform = scale;
+    places.delete(bar);
+    slide(bar, to);
+    void getComputedStyle(bar).transform; // (there, before it slides again)
+  } else slide(bar, to);
   if (known) el.setAttribute("aria-valuenow", value);
   else el.removeAttribute("aria-valuenow");
 }

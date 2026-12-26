@@ -171,7 +171,7 @@ function timed(job) {
   line.style.transition = "none";
   line.style.transform = `scaleX(${Math.min(left / of, 1)})`;
   void getComputedStyle(line).transform; // (from there on)
-  line.style.transition = `transform ${left}s linear`;
+  line.style.transition = `transform ${left}s steps(${Math.ceil(1000 * Math.min(left / of, 1))})`; // (as the queue's bars: queue.js, slide)
   line.style.transform = "scaleX(0)";
   const say = () => { bar.lastElementChild.textContent = `${duration(Math.max(0, (till - performance.now()) / 1000))} left`; };
   say();

@@ -414,14 +414,14 @@ div.tool-head > .tool-marker { visibility: hidden; }
 .job .badge { font-size: .7rem; }
 /* A border like the site chip's, so as tall as it: stretched to it, its text sat above its middle. */
 .job .proxy { border: 1px solid var(--proxy); }
-.job .progress { height: 4px; --bs-progress-bar-transition: transform 1s linear; } /* sliding on between updates */
+.job .progress { height: 4px; --bs-progress-bar-transition: transform 1s linear; } /* sliding on between updates (queue.js: slide) */
 /* How far, as a scale: sliding, it lays nothing out again (by its width, each frame laid out every
    card of a long queue). */
 .job .progress-bar { width: 100%; transform-origin: left; position: relative; }
 /* A running download's bar: a soft light sweeping along what's downloaded (none where motion is to
    be reduced). A paused one's (yellow), a failed one's (red) and a cancelled one's (gray) stay still. */
 .job .progress-bar.flowing::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%);
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .45), transparent); animation: bar-flow 2.4s ease-in-out infinite; }
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .45), transparent); animation: bar-flow 2.4s var(--light, ease-in-out) infinite; }
 @keyframes bar-flow { to { transform: translateX(100%); } }
 @media (prefers-reduced-motion: reduce) { .job .progress-bar.flowing::after { display: none; } }
 @media (min-width: 576px) { .job :is(.eye, .actions) .btn { padding: .1rem .4rem; } } /* full size for fingers */
