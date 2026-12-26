@@ -472,7 +472,9 @@ def test_downloads_copies_as_the_server_finds_them(browser, monkeypatch):
 
 def test_back_from_a_files_copies_is_where_it_was(browser):
     """In a job's files, and in Downloads, searched and scrolled: a file's copies shown, and back,
-    what was searched for is there still, and the file where it was."""
+    what was searched for is there still, and the file where it was; where those above it turn out
+    higher than they were taken to be, too, once they're laid out (a moment later, in Safari, which
+    then moves what's under them)."""
     names = [f"{i:03d}.jpg" for i in range(400)]
     items = {"done00": [Item(name, name) for name in names]}
     with serve(jobs=[gallery()], items=items, files=[f"d/{name}" for name in names]) as site:
@@ -483,6 +485,15 @@ def test_back_from_a_files_copies_is_where_it_was(browser):
             "**/api/dupes?*", lambda route: route.fulfill(json={"file": FILE, "copies": COPIES})
         )
         page.evaluate("() => localStorage.setItem('dlui.explorer.path', JSON.stringify('d'))")
+        # (as in WebKit: Chromium keeps what's in view where it is by itself)
+        page.add_style_tag(content="#files-modal .modal-body { overflow-anchor: none; }")
+        grow = """(window) => { let frames = 0; const list = document.querySelector('#files-list');
+          const look = () => {
+            if (document.querySelector('#files-modal').dataset.window === window
+              && list.querySelector("[title='373.jpg']") && ++frames === 4) {
+              list.style.setProperty('--file-in', '80px');
+            } else requestAnimationFrame(look); };
+          look(); }"""
         for opened, window in ((CARD, "job"), ("#open-downloads", "downloads")):
             page.click(opened)
             until(page, f"(window) => ({WINDOW})() === window", window)
@@ -492,9 +503,12 @@ def test_back_from_a_files_copies_is_where_it_was(browser):
             page.click(f"{row('373.jpg')} [data-dupes]")
             until(page, f"() => ({WINDOW})() === 'dupes'")
             assert page.input_value("#files-filter") == ""
+            page.evaluate(grow, window)
             page.click("#files-path [data-to]")
             until(page, f"(window) => ({WINDOW})() === window", window)
-            until(page, "(sel) => document.querySelector(sel)", row("373.jpg"))
+            until(
+                page, "() => document.querySelector('#files-list').style.cssText.includes('80px')"
+            )
             assert abs(settled(page, TOP, row("373.jpg")) - was) <= 2, window
             assert page.input_value("#files-filter") == "3", window
             page.click("#files-modal .btn-close")

@@ -157,6 +157,32 @@ def test_files_stay_where_they_are_as_theyre_drawn(browser):
         assert not page.errors
 
 
+def test_a_file_is_taken_to_be_as_high_as_its_own_windows(browser):
+    """Files out of view are taken to be as high as one that's shown: of the window they're in (the
+    download folder's say more of a file than those of a job whose sizes aren't known), not of the
+    one shown before, by which they moved as they came into view."""
+    names = [f"{i:03d}.jpg" for i in range(300)]
+    items = {"done00": [Item(name, name) for name in names]}
+    with serve(jobs=[gallery()], items=items, files=[f"d/{name}" for name in names]) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.evaluate("() => localStorage.setItem('dlui.explorer.path', JSON.stringify('d'))")
+        # (how high a file is, once it's what they're taken to be)
+        height = """() => { const list = document.querySelector('#files-list');
+          const row = list.querySelector('.file-row:nth-child(4)');
+          const taken = Math.round(parseFloat(list.style.getPropertyValue('--file-h')));
+          return row && Math.round(row.getBoundingClientRect().height) === taken && taken; }"""
+        seen = []
+        for opened in (".job[data-id=done00]", "#open-downloads"):
+            page.click(opened)
+            page.wait_for_selector("#files-list .file-row:nth-child(4)")
+            seen.append(until(page, height))
+            page.click("#files-modal .btn-close")
+            page.wait_for_selector("#files-modal", state="hidden")
+        assert seen[0] != seen[1]  # (else this tells nothing)
+        page.context.close()
+        assert not page.errors
+
+
 def test_a_folder_on_its_way_says_so(page, site):
     """Until a folder's first listing comes, the window says it's being listed, not empty."""
     (site.downloads / "g").mkdir()

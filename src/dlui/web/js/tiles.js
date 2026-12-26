@@ -18,6 +18,7 @@ const FEW = 30;
 // browsers open six connections to a server, and the page needs some for everything else. They
 // wait while the clips of a video hovered or swiped across are on their way: those come first.
 const LOADING = 3;
+const SETTLING = 500; // ms: a file come back to is held where it was for so long (show)
 
 /** Shows files in ``list``. ``files``, what it shows, says: ``entry(idx)``, a file by its number;
  * ``draw(it)``, its markup; ``hides(it)``, whether it's hidden: [by an eye, or by that or for having no
@@ -27,12 +28,13 @@ export function tileList(list, files) {
   const body = list.parentElement; // it scrolls
   let view = "list"; // or "grid"
   let cols = 4; // to a row, in the grid
+  let kind = ""; // which window's files (each has as many lines to a file as it says of one)
   let shown = new Map(); // idx -> the markup shown for it, to redraw only what changed
   let tiles = null; // idx -> its tile, in the list's order: found once for all until they're drawn anew
   let placed = []; // the files' numbers, in the order they're drawn (those still to come too)
   let ready = 0; // how many of them are drawn: the others come a part at a time (drawPart)
   let drawing = 0; // the drawing under way (its number): a new one stops the last one's parts
-  let measured = ""; // the view and number per row whose files' height is known (--file-h)
+  let measured = ""; // the view, number per row and kind whose files' height is known (--file-h)
   const loaded = new Set(); // pictures' URLs: drawn again, they show at once
   let loading = 0;
   // The pictures still to load, in the list's order: each {img, tile, seen} (seen: its tile shown;
@@ -175,14 +177,14 @@ export function tileList(list, files) {
     for (const name of ["--file-h", "--file-in"]) list.style.removeProperty(name);
   }
 
-  /** Show the files numbered ``idxs``, in that order (``as``: {view, cols}); ``top``: from the top, or
-   * from where a file was in view (``at``: ``spot``'s; it has the focus then). Whether it is. */
+  /** Show the files numbered ``idxs``, in that order (``as``: {view, cols, kind}); ``top``: from the top,
+   * or from where a file was in view (``at``: ``spot``'s; it has the focus then). Whether it is. */
   function show(idxs, as, top = false, at = null) {
-    ({ view, cols } = as);
+    ({ view, cols, kind } = as);
     if (top) body.scrollTop = 0;
     list.className = view === "list" ? "list-group list-group-flush" : "files-grid";
     list.style.setProperty("--cols", cols);
-    if (measured !== `${view} ${cols}`) forget(); // (another view's)
+    if (measured !== `${view} ${cols} ${kind}`) forget(); // (another view's, or window's)
     // At first, as many as reach as far down as the list is scrolled (by a file's height, once it's
     // known), so that it stays there
     const height = parseFloat(list.style.getPropertyValue("--file-h"));
@@ -200,14 +202,21 @@ export function tileList(list, files) {
     drawPart(++drawing, Math.max(PART, rows * (view === "list" ? 1 : cols), back == null ? 0 : idxs.indexOf(back) + PART));
     if (was) (was[1] ? document.getElementById(`file-${was[0]}`) : tileMap().get(was[0]))?.focus({ preventScroll: true });
     if (back == null) return false;
+    // Held there for a moment: those above it have their own heights only once they're laid out (a long
+    // name's two lines), and Safari moves what's under them then (other browsers don't)
+    measure();
     const mine = drawing;
-    const settle = () => {
+    const since = performance.now();
+    let left = null; // how far down it was scrolled last
+    const hold = () => {
       const tile = mine === drawing && tileMap().get(back);
-      if (tile) body.scrollTop += downTo(tile) - at.top;
+      if (!tile || (left !== null && body.scrollTop !== left)) return; // (scrolled by hand: let go)
+      body.scrollTop += downTo(tile) - at.top;
+      left = body.scrollTop;
+      if (performance.now() - since < SETTLING) requestAnimationFrame(hold);
     };
-    settle();
+    hold();
     tileMap().get(back)?.focus({ preventScroll: true });
-    requestAnimationFrame(() => requestAnimationFrame(settle)); // (those above it as high as they are, once shown)
     return true;
   }
 
@@ -403,7 +412,7 @@ export function tileList(list, files) {
   // that, for each view and number per row, or they'd all move as it's known. What's in it apart
   // (--file-in): the browser adds a file's own padding and border to that.
   function measure() {
-    const as = `${view} ${cols}`;
+    const as = `${view} ${cols} ${kind}`;
     if (measured === as) return;
     const [first, second] = list.querySelectorAll("[data-idx]:not(.d-none)");
     const el = second ?? first; // (the first row has no line over it)
