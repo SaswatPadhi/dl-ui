@@ -253,6 +253,8 @@ def open_page(browser: Any, base: str, viewport: dict, **context: Any) -> Page:
     page.fill("#login-pass", PASSWORD)
     page.click("#login-btn")
     page.wait_for_selector("#conn.ok")
+    # (the icons' font: what's measured before it's in moves as it comes)
+    page.evaluate("() => document.fonts.load('1em bootstrap-icons').then(() => true)")
     return page
 
 
@@ -302,13 +304,22 @@ def until(page: Any, script: str, arg: Any = None, timeout: float = 5000) -> Any
 
 def settled(page: Any, script: str, arg: Any = None) -> Any:
     """What ``script`` returns once it's the same three times running, 50 ms apart (a smooth
-    scroll over, say)."""
+    scroll over, say). Not for what's still to begin, which may take longer: ``until`` or
+    ``stays``, with what's to come of it."""
     values = [page.evaluate(script, arg)]
     while len(values) < 3 or values[-1] != values[-2] or values[-2] != values[-3]:
         assert len(values) < 100, f"never settled: {values[-5:]}"
         page.wait_for_timeout(50)
         values.append(page.evaluate(script, arg))
     return values[-1]
+
+
+def stays(page: Any, script: str, arg: Any = None) -> None:
+    """``script`` comes true, and is so half a second later still (a list where it was, say: come to
+    rest there, not on its way past)."""
+    until(page, script, arg)
+    page.wait_for_timeout(500)
+    assert page.evaluate(script, arg), f"no longer: {script}"
 
 
 # The sort buttons shown in the file window, a list for each group of them: whether each has round
@@ -325,8 +336,10 @@ def rounded(*groups: int) -> list[list[list[bool]]]:
     return [[[n == 0, n == size - 1] for n in range(size)] for size in groups]
 
 
-# How far down the window something is
-TOP = "(sel) => Math.round(document.querySelector(sel).getBoundingClientRect().top)"
+# How far down the window something is (not a number, while it isn't there), and whether it's so far
+# down, or near enough: browsers round
+TOP = "(sel) => Math.round(document.querySelector(sel)?.getBoundingClientRect().top)"
+AT = f"([sel, top]) => Math.abs(({TOP})(sel) - top) <= 2"
 
 
 def scrolled_to(page: Any, selector: str) -> int:

@@ -15,14 +15,14 @@ from dlui.media.thumbs import thumb_id
 from dlui.queue import copies
 from tests.support.servers import scene
 from tests.web.conftest import (
+    AT,
     DESKTOP,
     NAMES,
-    TOP,
     gallery,
     open_page,
     scrolled_to,
     serve,
-    settled,
+    stays,
     until,
 )
 
@@ -509,7 +509,7 @@ def test_back_from_a_files_copies_is_where_it_was(browser):
             until(
                 page, "() => document.querySelector('#files-list').style.cssText.includes('80px')"
             )
-            assert abs(settled(page, TOP, row("373.jpg")) - was) <= 2, window
+            stays(page, AT, [row("373.jpg"), was])
             assert page.input_value("#files-filter") == "3", window
             page.click("#files-modal .btn-close")
             page.wait_for_selector("#files-modal", state="hidden")

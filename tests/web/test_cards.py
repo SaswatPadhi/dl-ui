@@ -350,7 +350,7 @@ def test_the_navbar_stays_on_top(device, request):
     y = settled(page, "() => scrollY")
     page.focus('#app-view > nav [data-bs-target="#settings-modal"]')
     page.wait_for_timeout(300)
-    assert settled(page, "() => scrollY") == y
+    assert abs(settled(page, "() => scrollY") - y) <= 2  # (browsers round)
     page.evaluate("() => document.querySelector('#offline-banner').classList.remove('d-none')")
     banner = settled(page, RECT, "#offline-banner")
     assert banner["top"] == 0

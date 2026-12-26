@@ -56,7 +56,7 @@ def test_a_swipe_across_videos_plays_their_clips(browser):
         hand.down("#files-list [data-idx='4'] .pic")
         hand.move(5, -300)
         hand.up()
-        assert page.evaluate(SCROLLED) > 100
+        until(page, f"() => ({SCROLLED})() > 100")
         page.wait_for_timeout(LONG)
         assert not page.query_selector("#files-list video")
         page.evaluate("() => { document.querySelector('#files-modal .modal-body').scrollTop = 0; }")

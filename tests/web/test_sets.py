@@ -12,6 +12,7 @@ from typing import Any
 from dlui.queue import copies
 from tests.support.servers import scene
 from tests.web.conftest import (
+    AT,
     CORNERS,
     DESKTOP,
     PHONE,
@@ -21,9 +22,10 @@ from tests.web.conftest import (
     rounded,
     scrolled_to,
     serve,
-    settled,
+    stays,
     until,
 )
+from tests.web.test_dupes import asked
 
 WINDOW = "() => document.querySelector('#files-modal').dataset.window"
 # The names of the sets shown, in their order
@@ -107,7 +109,7 @@ def test_the_sets_of_copies_in_their_orders_searched_and_as_a_list(browser):
         page = open_page(browser, site.url, DESKTOP)
         planned(page, [SUNRISE, AURORA, HARBOUR, MOON])
         size = """(sel) => { const { width, height, top } = document.querySelector(sel)
-          .getBoundingClientRect(); return [width, height, top]; }"""
+          .getBoundingClientRect(); return [width, height, top].map(Math.round); }"""
         # (once the others' icons, a font's, are there)
         until(
             page,
@@ -312,7 +314,8 @@ def test_thousands_of_extras_go_a_part_at_a_time(browser):
         page.click("#sets-trash")
         page.wait_for_selector(".toast:has-text('Not now')")
         page.click(".toast:has-text('200 moved to the trash') .btn:has-text('Undo')")
-        page.wait_for_timeout(300)
+        asked(page, back, 1)
+        page.wait_for_timeout(300)  # (for a second one, were there any)
         assert [len(ids) for ids in back] == [200]
         page.context.close()
         assert not page.errors
@@ -361,7 +364,7 @@ def test_back_from_a_set_is_where_it_was(browser):
             else:
                 page.go_back()
             until(page, f"() => ({WINDOW})() === 'sets'")
-            assert abs(settled(page, TOP, tile(name)) - was) <= 2, how
+            stays(page, AT, [tile(name), was])
             assert page.input_value("#files-filter") == "0"
             assert page.inner_text("#sets-summary") == count
             if how == "title":  # (held there for a moment, but not from a hand that scrolls on)
@@ -371,8 +374,7 @@ def test_back_from_a_set_is_where_it_was(browser):
                 until(page, f"() => ({WINDOW})() === 'sets'")
                 page.mouse.move(600, 500)
                 page.mouse.wheel(0, -300)
-                # (some 300 pixels: Safari's, a line more, as those above it are laid out)
-                assert settled(page, TOP, tile(name)) - was > 200
+                until(page, f"([sel, top]) => ({TOP})(sel) - top > 200", [tile(name), was])
             page.context.close()
             assert not page.errors
 

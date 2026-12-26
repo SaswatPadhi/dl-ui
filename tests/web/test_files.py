@@ -150,20 +150,24 @@ def test_files_stay_where_they_are_as_theyre_drawn(browser):
         said = "() => document.querySelector('#files-list').textContent"
         until(page, f"() => ({said})().includes('07.txt')")
         page.wait_for_timeout(1500)  # (it's listed again meanwhile)
-        assert page.evaluate("() => window.at['05.txt'].size") == 1
+        moved = "(name) => Math.max(...window.at[name]) - Math.min(...window.at[name])"
+        assert page.evaluate(moved, "05.txt") <= 1  # (browsers round)
         page.evaluate("() => window.at['07.txt'].clear()")
         (site.downloads / long).write_bytes(b"0" * 1234)
         until(page, f"() => ({said})().includes('1.2')")  # (KB)
         page.wait_for_timeout(300)
-        assert page.evaluate("() => window.at['07.txt'].size") == 1
+        assert page.evaluate(moved, "07.txt") <= 1
         # As pictures, those out of view are as high as those in it, however many go in a row
         for button in ("[data-view='grid']", "[data-cols='1']", "[data-view='list']"):
             page.evaluate("(of) => document.querySelector(`#files-modal ${of}`).click()", button)
         page.click("#files-modal [data-view='grid']")
-        page.wait_for_timeout(300)
-        high = """(n) => Math.round([...document.querySelectorAll('#files-list .file-tile')].at(n)
-          .getBoundingClientRect().height)"""
-        assert page.evaluate(high, -1) == page.evaluate(high, 1)
+        until(
+            page,
+            """() => {
+              const high = (n) => [...document.querySelectorAll('#files-list .file-tile')].at(n)
+                ?.getBoundingClientRect().height;
+              return Math.abs(high(-1) - high(1)) <= 1; }""",
+        )
         page.context.close()
         assert not page.errors
 

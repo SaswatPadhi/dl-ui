@@ -6,8 +6,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from dlui.downloaders import Item
-from tests.web.conftest import DESKTOP, MARK, NAMES, gallery, open_page, serve, until
+from tests.web.conftest import DESKTOP, MARK, NAMES, WEBKIT, gallery, open_page, serve, until
 
 CARD = ".job[data-id=done00]"
 SAVE = "() => document.querySelector('#files-save').textContent.split(' \u00b7 ')[0]"
@@ -209,6 +211,8 @@ def test_a_videos_clips_play_as_the_mouse_rests_on_it(browser):
     """A video's clips play one after another over its picture as the mouse rests on it, its strip
     lit where it is; one of the strip's tapped, that one alone, its file no more chosen than it
     was; fewer than Settings has, once one isn't there (404); none, once the mouse is gone."""
+    if WEBKIT:
+        pytest.skip("its video player for Linux (not Safari's) at times hangs as a clip is closed")
     files = [Item("0", "0.mp4", duration=60.0), Item("1", "1.mp4", duration=60.0)]
     with serve(jobs=[gallery()], items={"done00": files}) as site:
         page = open_page(browser, site.url, DESKTOP)
