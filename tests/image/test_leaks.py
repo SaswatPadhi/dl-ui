@@ -17,7 +17,7 @@ import pytest
 
 from tests.conftest import wait_job, wait_listed, wait_tasks
 from tests.image.conftest import HAS_BROWSER, HERE, UNSAID, DlUi, until
-from tests.image.world import ELSEWHERE, MOVED, WAYS, password
+from tests.image.world import ELSEWHERE, MOVED, SHARES, WAYS, password
 
 SITE = "http://{site}:{port}"
 SECRETLY = "http://me:planted-password-for-{site}@{site}:{port}"
@@ -31,6 +31,10 @@ LINKS = {
         f"{SITE}/gallery.html?video=1",
         # (its files on another site, which isn't to be told its link)
         f"{SITE}/gallery.html?video=1&key=planted-key-for-{{site}}&at=http://{ELSEWHERE}:{{port}}",
+    ],
+    "cyberdl": [
+        f"http://{SHARES}:{{port}}/s/{{site}}?password=planted-password-for-{SHARES}",
+        f"http://{SHARES}:{{port}}/s/Posed-{{site}}",
     ],
     "megatools": ["{share}"],
     "filehost": [f"{SITE}/stand/{{site}}"],

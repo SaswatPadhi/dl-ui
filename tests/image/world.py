@@ -20,11 +20,14 @@ from urllib.parse import urlsplit
 from tests.support.browser import Visit
 from tests.support.mega import MegaServer
 from tests.support.servers import FileServer, HttpProxy, Socks5Proxy, _Threaded, picture, video
+from tests.support.shares import HOST as SHARES
+from tests.support.shares import Shares
 
 WAYS = ("alpha", "bravo", "direct")  # the profiles, and none
 MEGA, EXIT = "mega.test", "exit.test"  # MEGA's API and storage; what says where a proxy exits
 MOVED, ELSEWHERE = "moved.test", "elsewhere.test"  # more sites, for any way
-SITES = (*(f"{way}.test" for way in WAYS), MEGA, EXIT, MOVED, ELSEWHERE)
+OTHERS = (MEGA, SHARES, EXIT, MOVED, ELSEWHERE)
+SITES = (*(f"{way}.test" for way in WAYS), *OTHERS)
 # What no site is to be told: a secret (but its own), and where dl-ui is and what's there
 SECRET = re.compile(r"planted-[\w.-]*\w|\b192\.88\.99\.3\b|/(?:config|downloads)\b")
 
@@ -118,8 +121,8 @@ class World:
 
     def __init__(self, at: str) -> None:
         self.asked: list[Asked] = []
-        self.files, self.mega = FileServer(), MegaServer()
-        self.servers = {MEGA: self.mega}  # of the sites that aren't the files'
+        self.files, self.mega, self.shares = FileServer(), MegaServer(), Shares()
+        self.servers = {MEGA: self.mega, SHARES: self.shares}  # of the sites that aren't the files'
         gates = {way: _Way("127.0.0.1", way, self) for way in ("alpha", "bravo")}
         gates["direct"] = _Way(at, "direct", self)
         self.port = gates["direct"].port
@@ -128,7 +131,8 @@ class World:
             "alpha": Socks5Proxy("alpha", password("alpha"), hosts=SITES, at=at, **leads["alpha"]),
             "bravo": HttpProxy("bravo", password("bravo"), hosts=SITES, at=at, **leads["bravo"]),
         }
-        self._running = [self.files, self.mega, *gates.values(), *self.proxies.values()]
+        servers = (self.files, self.mega, self.shares)
+        self._running = [*servers, *gates.values(), *self.proxies.values()]
 
     def __enter__(self) -> World:
         for server in self._running:
@@ -140,8 +144,13 @@ class World:
             server.__exit__(*exc)
 
     def share(self, name: str) -> str:
-        """A link to a folder of MEGA's, of its own."""
+        """Files shared as ``name``: where cyberdrop-dl finds them, behind a password, and one that
+        it asks for as a browser would; and on MEGA, whose link it returns."""
         files = {"red.jpg": picture("red"), "sub/blue.jpg": picture("blue"), "clip.mp4": video(20)}
+        for shared in (name, f"Posed-{name}"):
+            there = f"http://{ELSEWHERE}:{self.port}/files/{shared}.bin"
+            self.shares.shares[shared] = {**files, "there.bin": there}
+        self.shares.locked[name] = f"planted-password-for-{SHARES}"
         share = self.mega.share_folder(name, files)
         for node in share.nodes:
             if not node.folder:
@@ -153,7 +162,7 @@ class World:
         another way than its own (or one that dl-ui made up); a login; or a secret."""
         said = []
         for way, proxy in self.proxies.items():
-            sites = {f"{way}.test", MEGA, EXIT, MOVED, ELSEWHERE}
+            sites = {f"{way}.test", *OTHERS}
             for kind, site, port in dict.fromkeys(proxy.connections):
                 if site not in sites or port != self.port or kind.startswith("ip"):
                     said.append(f"{way}'s proxy was asked for {site}:{port} ({kind})")

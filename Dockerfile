@@ -3,8 +3,11 @@
 # dl-ui on padhihomelab/alpine-base (tini, su-exec and a modular entrypoint).
 #
 # CI passes YTDLP_VERSION and GALLERYDL_VERSION (the newest releases on PyPI);
-# when they are empty, the versions pinned in uv.lock are used. Base images are
-# written out in full, so that Dependabot can update them.
+# when they are empty, the versions pinned in uv.lock are used. And CYBERDROP_DL,
+# as pip takes it: up to 10.18.0 it's called cyberdrop-dl-patched, cyberdrop-dl
+# from then on. Base images are written out in full, so that Dependabot can
+# update them.
+ARG CYBERDROP_DL=cyberdrop-dl-patched==10.18.0
 
 FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 
@@ -47,6 +50,22 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     /opt/dl-ui/bin/gallery-dl --version
 
 
+# ---- cyberdrop-dl, in an environment of its own: it needs other versions than dl-ui -------
+FROM padhihomelab/alpine-base:3.25.0_0.19.0_0.3 AS cyberdrop-dl
+
+RUN apk add --no-cache --update python3
+
+COPY --from=uv /uv /usr/local/bin/uv
+
+ARG CYBERDROP_DL
+RUN --mount=type=cache,target=/root/.cache/uv \
+    set -eu; \
+    export UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never; \
+    uv venv --python /usr/bin/python3 /opt/cyberdrop-dl; \
+    uv pip install --python /opt/cyberdrop-dl/bin/python "$CYBERDROP_DL"; \
+    /opt/cyberdrop-dl/bin/cyberdrop-dl --version
+
+
 # ---- megatools (MEGA), built from its source, signed by its author ------------------
 FROM padhihomelab/alpine-base:3.25.0_0.19.0_0.3 AS megatools
 
@@ -69,6 +88,7 @@ FROM padhihomelab/alpine-base:3.25.0_0.19.0_0.3 AS runtime
 
 ARG YTDLP_VERSION=""
 ARG GALLERYDL_VERSION=""
+ARG CYBERDROP_DL
 
 # deno: the JavaScript runtime yt-dlp needs for YouTube; glib: megatools' (with curl's).
 RUN apk add --no-cache --update \
@@ -81,6 +101,7 @@ RUN apk add --no-cache --update \
             tzdata
 
 COPY --from=build /opt/dl-ui /opt/dl-ui
+COPY --from=cyberdrop-dl /opt/cyberdrop-dl /opt/cyberdrop-dl
 COPY --from=megatools /out/usr/bin/megatools /usr/local/bin/megatools
 COPY docker/dlui/dl-ui.sh \
      /usr/local/bin/dl-ui
@@ -89,6 +110,7 @@ COPY docker/dlui/entrypoint-scripts \
 
 RUN chmod +x /usr/local/bin/dl-ui \
              /etc/docker-entrypoint.d/99-dl-ui/*.sh \
+ && ln -s /opt/cyberdrop-dl/bin/cyberdrop-dl /usr/local/bin/cyberdrop-dl \
  && megatools dl --version
 
 ENV PATH=/opt/dl-ui/bin:$PATH \
@@ -101,11 +123,12 @@ ENV PATH=/opt/dl-ui/bin:$PATH \
     DLUI_PORT=8080
 
 LABEL org.opencontainers.image.title="dl-ui" \
-      org.opencontainers.image.description="A web UI that queues downloads for yt-dlp, gallery-dl, megatools and curl, with proxy profiles" \
+      org.opencontainers.image.description="A web UI that queues downloads for yt-dlp, gallery-dl, cyberdrop-dl, megatools and curl, with proxy profiles" \
       org.opencontainers.image.source="https://github.com/SaswatPadhi/dl-ui" \
       org.opencontainers.image.licenses="MIT" \
       io.github.dl-ui.yt-dlp="${YTDLP_VERSION}" \
-      io.github.dl-ui.gallery-dl="${GALLERYDL_VERSION}"
+      io.github.dl-ui.gallery-dl="${GALLERYDL_VERSION}" \
+      io.github.dl-ui.cyberdrop-dl="${CYBERDROP_DL}"
 
 
 EXPOSE 8080

@@ -21,6 +21,7 @@ import pytest
 
 from tests.image.world import EXIT, MEGA, SITES, World, password
 from tests.support.browser import StandIn
+from tests.support.shares import CRAWLER
 
 IMAGE = os.environ.get("DLUI_IMAGE", "")
 # Addresses that are nobody's (6to4's relays' once), but the Internet's as far as dl-ui can tell:
@@ -66,6 +67,9 @@ class DlUi:
 
     def __enter__(self) -> DlUi:
         shutil.copytree(FILES / "config", self.folder / "config")
+        plugin = self.folder / "config/cyberdrop-dl/plugins/shares.py"
+        plugin.parent.mkdir(parents=True)
+        plugin.write_text(CRAWLER)
         for name in ("downloads", "browser"):
             (self.folder / name).mkdir()
         (self.folder / "resolv.conf").write_text(f"nameserver {HERE}\n")  # (which doesn't answer)

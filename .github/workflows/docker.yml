@@ -4,7 +4,7 @@ name: Docker
 #   main    -> testing
 #   feat/X  -> testing-feat-X
 #   vX.Y    -> X.Y (and latest, if it's the newest release), and a GitHub release with the tag's message as its notes
-# Daily, the latest release is rebuilt if yt-dlp or gallery-dl released something new.
+# Daily, the latest release is rebuilt if yt-dlp, gallery-dl or cyberdrop-dl released something new.
 on:
   push:
     branches: [main, "feat/**"]
@@ -42,6 +42,7 @@ jobs:
       has_leaks: ${{ steps.release.outputs.has_leaks }}
       ytdlp: ${{ steps.versions.outputs.ytdlp }}
       gallerydl: ${{ steps.versions.outputs.gallerydl }}
+      cyberdropdl: ${{ steps.versions.outputs.cyberdropdl }}
       skip: ${{ steps.check.outputs.skip }}
     steps:
       - uses: actions/checkout@v7
@@ -113,9 +114,17 @@ jobs:
           set -euo pipefail
           ytdlp=$(curl -fsS https://pypi.org/pypi/yt-dlp/json | jq -r .info.version)
           gallerydl=$(curl -fsS https://pypi.org/pypi/gallery-dl/json | jq -r .info.version)
+          # As pip takes it: 10.18.0, the last with two names, works only by the other. (A release
+          # from before cyberdrop-dl was in the image is rebuilt without.)
+          cyberdropdl=""
+          if grep -q '^ARG CYBERDROP_DL=' Dockerfile; then
+            cyberdropdl=cyberdrop-dl==$(curl -fsS https://pypi.org/pypi/cyberdrop-dl/json | jq -r .info.version)
+            [ "$cyberdropdl" != cyberdrop-dl==10.18.0 ] || cyberdropdl=cyberdrop-dl-patched==10.18.0
+          fi
           echo "ytdlp=$ytdlp" >> "$GITHUB_OUTPUT"
           echo "gallerydl=$gallerydl" >> "$GITHUB_OUTPUT"
-          echo "yt-dlp $ytdlp, gallery-dl $gallerydl"
+          echo "cyberdropdl=$cyberdropdl" >> "$GITHUB_OUTPUT"
+          echo "yt-dlp $ytdlp, gallery-dl $gallerydl, $cyberdropdl"
 
       - name: Skip the scheduled build if nothing changed
         id: check
@@ -123,14 +132,16 @@ jobs:
         env:
           YTDLP: ${{ steps.versions.outputs.ytdlp }}
           GALLERYDL: ${{ steps.versions.outputs.gallerydl }}
+          CYBERDROPDL: ${{ steps.versions.outputs.cyberdropdl }}
           CREDS: ${{ github.actor }}:${{ secrets.GITHUB_TOKEN }}
         run: |
           labels=$(skopeo inspect --no-tags --creds "$CREDS" "docker://${IMAGE}:latest" 2>/dev/null | jq -c '.Labels // {}' || echo '{}')
           old_ytdlp=$(jq -r '."io.github.dl-ui.yt-dlp" // ""' <<< "$labels")
           old_gallerydl=$(jq -r '."io.github.dl-ui.gallery-dl" // ""' <<< "$labels")
-          if [ "$old_ytdlp" = "$YTDLP" ] && [ "$old_gallerydl" = "$GALLERYDL" ]; then
+          old_cyberdropdl=$(jq -r '."io.github.dl-ui.cyberdrop-dl" // ""' <<< "$labels")
+          if [ "$old_ytdlp" = "$YTDLP" ] && [ "$old_gallerydl" = "$GALLERYDL" ] && [ "$old_cyberdropdl" = "$CYBERDROPDL" ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "Image is up to date (yt-dlp $old_ytdlp, gallery-dl $old_gallerydl)"
+            echo "Image is up to date (yt-dlp $old_ytdlp, gallery-dl $old_gallerydl, $old_cyberdropdl)"
           fi
 
   # Build and smoke-test both architectures natively in parallel, warming each arch's BuildKit cache.
@@ -165,6 +176,7 @@ jobs:
           build-args: |
             YTDLP_VERSION=${{ needs.prepare.outputs.ytdlp }}
             GALLERYDL_VERSION=${{ needs.prepare.outputs.gallerydl }}
+            CYBERDROP_DL=${{ needs.prepare.outputs.cyberdropdl }}
           cache-from: type=gha,scope=build-${{ matrix.arch }}
           cache-to: type=gha,scope=build-${{ matrix.arch }},mode=max
 
@@ -189,7 +201,7 @@ jobs:
           done
           curl -fsS http://127.0.0.1:8080/api/health || fail "health endpoint did not come up"
           curl -fsS "$base/" | grep -q '<base href="/dl-ui/">' || fail "web UI not served under the base path"
-          for tool in "yt-dlp --version" "gallery-dl --version" "megatools dl --version" "deno --version" "ffmpeg -version" "dlui-ffmpeg -version" "curl --version"; do
+          for tool in "yt-dlp --version" "gallery-dl --version" "cyberdrop-dl --version" "megatools dl --version" "deno --version" "ffmpeg -version" "dlui-ffmpeg -version" "curl --version"; do
             out=$(docker exec dlui sh -c "$tool") || fail "$tool failed"
             echo "$out" | head -1
           done
@@ -273,6 +285,7 @@ jobs:
           build-args: |
             YTDLP_VERSION=${{ needs.prepare.outputs.ytdlp }}
             GALLERYDL_VERSION=${{ needs.prepare.outputs.gallerydl }}
+            CYBERDROP_DL=${{ needs.prepare.outputs.cyberdropdl }}
           cache-from: |
             type=gha,scope=build-amd64
             type=gha,scope=test-amd64
@@ -316,6 +329,7 @@ jobs:
           build-args: |
             YTDLP_VERSION=${{ needs.prepare.outputs.ytdlp }}
             GALLERYDL_VERSION=${{ needs.prepare.outputs.gallerydl }}
+            CYBERDROP_DL=${{ needs.prepare.outputs.cyberdropdl }}
           cache-from: type=gha,scope=build-${{ matrix.arch }}
 
       # setup-uv has no floating major tags after v7, so pin the full version.
@@ -358,6 +372,7 @@ jobs:
           build-args: |
             YTDLP_VERSION=${{ needs.prepare.outputs.ytdlp }}
             GALLERYDL_VERSION=${{ needs.prepare.outputs.gallerydl }}
+            CYBERDROP_DL=${{ needs.prepare.outputs.cyberdropdl }}
           cache-from: type=gha,scope=build-amd64
 
       - name: Scan for vulnerabilities
@@ -437,6 +452,7 @@ jobs:
           build-args: |
             YTDLP_VERSION=${{ needs.prepare.outputs.ytdlp }}
             GALLERYDL_VERSION=${{ needs.prepare.outputs.gallerydl }}
+            CYBERDROP_DL=${{ needs.prepare.outputs.cyberdropdl }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=true
           cache-from: type=gha,scope=build-${{ matrix.arch }}
 
@@ -454,6 +470,7 @@ jobs:
           build-args: |
             YTDLP_VERSION=${{ needs.prepare.outputs.ytdlp }}
             GALLERYDL_VERSION=${{ needs.prepare.outputs.gallerydl }}
+            CYBERDROP_DL=${{ needs.prepare.outputs.cyberdropdl }}
           outputs: type=image,name=${{ env.DOCKER_HUB_IMAGE }},push-by-digest=true,name-canonical=true,push=true,oci-mediatypes=true
           cache-from: type=gha,scope=build-${{ matrix.arch }}
 
@@ -557,7 +574,7 @@ jobs:
           username: ${{ env.DOCKER_HUB_USERNAME }}
           password: ${{ env.DOCKER_HUB_PASSWORD }}
           repository: ${{ env.DOCKER_HUB_IMAGE }}
-          short-description: Self-hosted web UI for yt-dlp, gallery-dl, megatools and curl, with proxy profiles
+          short-description: Self-hosted web UI for yt-dlp, gallery-dl, cyberdrop-dl, megatools and curl, with proxy profiles
           enable-url-completion: true
 
   release:

@@ -57,6 +57,12 @@ jobs:
           echo ~/megatools/usr/bin >> "$GITHUB_PATH"
           ~/megatools/usr/bin/megatools dl --version
 
+      # cyberdrop-dl, in an environment of its own as in the image, for the tests of what's shared.
+      - name: cyberdrop-dl
+        run: |
+          uv tool install "$(sed -n 's/^ARG CYBERDROP_DL=//p' Dockerfile)"
+          uv tool dir --bin >> "$GITHUB_PATH"
+
       - name: Lint
         run: |
           uv run ruff check .
