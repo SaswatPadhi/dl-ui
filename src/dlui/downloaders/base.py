@@ -818,13 +818,15 @@ def bare_url(url: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc.rsplit("@", 1)[-1], parts.path, parts.query, ""))
 
 
-def referer(url: str, links: Iterable[str]) -> str:
-    """The page at ``url`` as a browser there says where it asks for ``links`` from: its address
-    to its own site, but to another its site's alone, as the rest is none of that one's business
-    (which page it is, a key in it)."""
-    page = bare_url(url)
-    site = "/".join(page.split("/", 3)[:3])
-    return page if all("/".join(link.split("/", 3)[:3]) == site for link in links) else f"{site}/"
+def referer(url: str, links: Iterable[str]) -> str | None:
+    """What's said of where ``links`` are asked for from, the page at ``url``: its site alone, as
+    browsers tell another one, whose business the rest isn't (which page it is, a key in it). The
+    page's own site is told no more: it may send what's asked for on to another, and curl says
+    the same there. Nothing (None) to http:// from https://, as it'd be said in the clear."""
+    site = "/".join(bare_url(url).split("/", 3)[:3])
+    if site.lower().startswith("https:") and any(link.startswith("http:") for link in links):
+        return None
+    return f"{site}/"
 
 
 def fetch_args(ctx: RunContext, *links: str) -> list[str]:
@@ -832,7 +834,9 @@ def fetch_args(ctx: RunContext, *links: str) -> list[str]:
     page would: through the job's proxy, with its cookies."""
     argv = [find_binary("curl"), "-q", "-sS", "--globoff", "--location", "--max-time", "30"]
     argv += ["--proto", "=http,https", "--proto-redir", "=http,https"]
-    argv += ["--user-agent", ctx.user_agent or BROWSER_AGENT, "--referer", referer(ctx.url, links)]
+    argv += ["--user-agent", ctx.user_agent or BROWSER_AGENT]
+    if said := referer(ctx.url, links):
+        argv += ["--referer", said]
     argv += curl_proxy_args(ctx.proxy and ctx.proxy.url)
     if ctx.cookies:
         argv += ["--cookie", str(ctx.cookies)]

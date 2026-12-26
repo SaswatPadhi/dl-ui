@@ -3965,7 +3965,7 @@ def test_megas_answers_over_the_transfer_quota(tmp_path):
 def test_no_referer_carries_whats_after_a_links_hash(tmp_path):
     """A browser never sends what's after a page's "#" (MEGA's key, say), nor does dl-ui."""
     argv = fetch_args(ctx(tmp_path, url="https://mega.nz/folder/AbCdEfGh#SeCrEtKeY"))
-    assert argv[argv.index("--referer") + 1] == "https://mega.nz/folder/AbCdEfGh"
+    assert argv[argv.index("--referer") + 1] == "https://mega.nz/"
     assert not any("SeCrEtKeY" in str(arg) for arg in argv)
 
 
@@ -3973,24 +3973,28 @@ def test_no_referer_carries_a_links_credentials(tmp_path):
     """Nor its credentials (``user:password@``), which a browser never sends either, and which a
     command line would show."""
     argv = fetch_args(ctx(tmp_path, url="https://me:s3cret@h/a/?x=1#key"))
-    assert argv[argv.index("--referer") + 1] == "https://h/a/?x=1"
+    assert argv[argv.index("--referer") + 1] == "https://h/"
     assert not any("s3cret" in str(arg) for arg in argv)
 
 
 @pytest.mark.parametrize(
-    ("links", "told"),
+    ("page", "links", "told"),
     [
-        (["https://h.test/1.jpg"], "https://h.test/g?key=1"),
-        (["https://cdn.h.test/1.jpg"], "https://h.test/"),
-        (["https://h.test/1.jpg", "http://h.test/2.jpg"], "https://h.test/"),
-        (["https://h.test:8443/1.jpg"], "https://h.test/"),
+        ("https://h.test/g?key=1", [], "https://h.test/"),
+        ("https://h.test/g?key=1", ["https://h.test/1.jpg"], "https://h.test/"),
+        ("https://h.test/g?key=1", ["https://cdn.h.test/1.jpg"], "https://h.test/"),
+        ("https://h.test/g?key=1", ["https://h.test:8443/1.jpg"], "https://h.test/"),
+        ("https://h.test/g?key=1", ["https://h.test/1.jpg", "http://h.test/2.jpg"], None),
+        ("http://h.test:81/g?key=1", ["http://h.test/1.jpg"], "http://h.test:81/"),
+        ("http://h.test/g?key=1", ["https://h.test/1.jpg"], "http://h.test/"),
     ],
 )
-def test_another_site_is_told_a_pages_site_alone(tmp_path, links, told):
-    """As a browser has it: which page a picture's asked for from (a key in its link, say) is for
-    the page's own site."""
-    argv = fetch_args(ctx(tmp_path, url="https://me:s3cret@h.test/g?key=1#2"), *links)
-    assert argv[argv.index("--referer") + 1] == told
+def test_a_site_is_told_a_pages_site_alone(tmp_path, page, links, told):
+    """Which page a picture's asked for from (a key in its link, say) no site is told, not the
+    page's own, which may send it on to another: curl says the same there. In the clear, to
+    http:// from https://, nothing's said, as browsers have it."""
+    argv = fetch_args(ctx(tmp_path, url=page), *links)
+    assert argv[argv.index("--referer") + 1 :][:1] == [told] if told else "--referer" not in argv
 
 
 def test_mega_links_answers_and_pictures(tmp_path):
