@@ -275,6 +275,17 @@ def test_a_server_that_cant_resume_sends_the_file_again(client, settings, file_s
     assert not list(top.rglob("*.part"))
 
 
+def test_a_download_whose_files_all_fail_says_why(client, file_server):
+    """Its files fail, each for a while (its server refuses them): it's tried again later, and says
+    what its last one failed of, not only that it did."""
+    job = queue(client, file_server.url("/od/nginx+refuse/sub/deep/"))
+    for _ in range(300):
+        if (found := client.get(f"/api/jobs/{job['id']}").json())["retry_at"]:
+            break
+        time.sleep(0.1)
+    assert (found["status"], found["error"]) == ("queued", "The requested URL returned error: 403")
+
+
 def test_files_there_already(client, settings, file_server):
     """A file at its path counts as downloaded (it isn't fetched); one whose exact listed size
     differs is another, kept: the download is saved beside it, numbered."""

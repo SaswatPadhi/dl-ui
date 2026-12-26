@@ -608,7 +608,9 @@ class Downloader:
         if returncode == 0:
             return Outcome(ok=True)
         files = len(state.gone) + len(state.failed_files)
+        why = f"{self.name} exited with code {returncode}"
         if files and state.failed == files:  # only files failed (gone, or this time)
+            why = next(reversed(state.failed_files.values()), why)  # (as the last one did)
             if self.done_keys(ctx):
                 return Outcome(ok=True)  # the job has others: done, but those
             if not state.failed_files:  # all of them gone
@@ -616,9 +618,7 @@ class Downloader:
                     state.errors[-1] if state.errors else next(iter(state.gone.values()))
                 )
                 return Outcome(ok=False, error=error, permanent=True)
-        error = redact(
-            state.errors[-1] if state.errors else f"{self.name} exited with code {returncode}"
-        )
+        error = redact(state.errors[-1] if state.errors else why)
         return Outcome(ok=False, error=error, permanent=self.is_permanent(error))
 
     def is_permanent(self, error: str) -> bool:

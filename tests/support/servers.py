@@ -303,6 +303,9 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
                     query["rate"] = [option[4:]]
             if "noranges" in how:
                 query["noranges"] = [""]
+            if "refuse" in how and not rest.endswith("/"):  # (its files, not its listings)
+                self.send_error(403)
+                return None
             found = listings.find(unquote(rest))
             if found.kind == "redirect":
                 self.send_response(301)
