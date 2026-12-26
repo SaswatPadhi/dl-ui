@@ -89,10 +89,120 @@ def test_the_counts_fit_after_the_windows_title(browser, width):
         assert not page.errors
 
 
+# The names of the running tasks window's nodes of a class, and whether each has a stop button
+NODES = """(cls) => [...document.querySelectorAll(`#tasks-tree .${cls}`)].map((el) =>
+  [el.querySelector('.task-name').textContent.trim(),
+    el.querySelector(':scope > .task-stop').checkVisibility()])"""
+BEGAN = "2026-12-26T10:00:00+00:00"
+
+
+def test_the_servers_own_work_has_a_section_of_its_own(browser):
+    """What dl-ui does that no job asked for comes last, under Server: the download folder's
+    hashing, and all files compared with each other, which has nothing to stop it by; neither
+    counted as a job."""
+
+    def task(what: str, **more: object) -> dict:
+        return {"id": what, "what": what, "began": BEGAN, **more}
+
+    def job(name: str, kind: str, waiting: int, *tasks: dict) -> dict:
+        return {"id": name, "groups": [{"kind": kind, "tasks": tasks, "waiting": waiting}]}
+
+    comparing = job("duplicates", "comparing", 0, task("60,231 files · 43%", stops=False))
+    planned = [
+        {"profile": "direct", "jobs": [job("done00", "sizes", 0, task("a.jpg"))]},
+        {
+            "profile": ":server",
+            "jobs": [job("downloads", "hashing", 7, task("Old/b.jpg")), comparing],
+        },
+    ]
+    stopped = []
+    with serve(finished=1) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.route("**/api/tasks", lambda route: route.fulfill(json=planned))
+        page.route(
+            "**/api/tasks/stop",
+            lambda route: (stopped.append(route.request.post_data_json), route.fulfill(json=[])),
+        )
+        page.click("[data-bs-target='#tasks-modal']")
+        page.wait_for_selector("#tasks-modal.show .task-profile[data-profile=':server']")
+        assert page.evaluate(NODES, "task-profile") == [["Direct", True], ["Server", True]]
+        assert page.evaluate(NODES, "task-job") == [
+            ["00.bin", True],
+            ["Downloads/", True],
+            ["Duplicates", False],
+        ]
+        assert page.evaluate(NODES, "task-group") == [
+            ["File sizes", True],
+            ["Hashing", True],
+            ["Comparing", False],
+        ]
+        assert page.evaluate(NODES, "task-item") == [
+            ["a.jpg", True],
+            ["Old/b.jpg", True],
+            ["60,231 files · 43%", False],
+        ]
+        assert page.inner_text("#tasks-summary") == "· 1 job · 3 running · 7 waiting"
+        page.click(".task-profile[data-profile=':server'] > .task-stop")
+        until(page, "() => !!document.querySelector('.task-profile.stopping')")
+        assert stopped == [{"profile": ":server", "job": None, "kind": None, "task": None}]
+        planned[1]["jobs"] = [comparing]
+        until(page, f"() => ({NODES})('task-job').length === 2")
+        assert page.evaluate(NODES, "task-profile") == [["Direct", True], ["Server", False]]
+        page.context.close()
+        assert not page.errors
+
+
+@pytest.mark.parametrize("width", [320, 1280])
+def test_all_tasks_fold_and_unfold_at_once(browser, width):
+    """At the footer's end, Collapse all and Expand all: every profile, job and kind of work, and
+    what comes after that too, till the window's opened again; there's nothing to fold while
+    nothing runs. On the narrowest phone they're in the footer's one line, beside Log."""
+    task = {"id": "1", "what": "a.jpg", "began": BEGAN}
+
+    def job(name: str) -> dict:
+        return {"id": name, "groups": [{"kind": "sizes", "tasks": [task], "waiting": 0}]}
+
+    planned: list[dict] = []
+    folds = """() => [...document.querySelectorAll('#tasks-tree details')].map((el) => el.open)"""
+    with serve(finished=2) as site:
+        page = open_page(browser, site.url, {"width": width, "height": 700})
+        page.route("**/api/tasks", lambda route: route.fulfill(json=planned))
+        page.click("[data-bs-target='#tasks-modal']")
+        page.wait_for_selector("#tasks-empty:not(.d-none)")
+        for fold in ("all", "none"):
+            assert page.is_disabled(f"#tasks-folds [data-fold={fold}]")
+        planned.append({"profile": "direct", "jobs": [job("done00")]})
+        until(page, f"() => ({folds})().join() === 'true,true,true'")
+        rows = """() => [...document.querySelectorAll('#tasks-modal .modal-footer button')]
+          .map((el) => el.getBoundingClientRect()).map((r) => [r.left, r.right, r.top])"""
+        log, collapse, expand = page.evaluate(rows)
+        assert log[2] == collapse[2] == expand[2]
+        assert log[0] >= 0 and log[1] < collapse[0] < expand[0]
+        end = page.evaluate(
+            "() => document.querySelector('#tasks-tree').getBoundingClientRect().right"
+        )
+        assert abs(expand[1] - end) < 1
+
+        page.click("#tasks-folds [data-fold=all]")
+        assert page.evaluate(folds) == [False] * 3
+        planned[0]["jobs"].append(job("done01"))
+        until(page, f"() => ({folds})().length === 5")
+        assert page.evaluate(folds) == [False] * 5
+        page.click("#tasks-folds [data-fold=none]")
+        assert page.evaluate(folds) == [True] * 5
+        page.click("#tasks-folds [data-fold=all]")
+        page.click("#tasks-modal .btn-close")
+        page.wait_for_selector("#tasks-modal", state="hidden")
+        page.click("[data-bs-target='#tasks-modal']")
+        until(page, f"() => ({folds})().join() === 'true,true,true,true,true'")
+        page.context.close()
+        assert not page.errors
+
+
 def test_the_download_folders_hashing_shows_as_its_own(browser, monkeypatch):
     """The download folder's hashing (of its files no job lists) shows in the running tasks as an
-    entry of its own, not counted as a job: a picture being fingerprinted, and how many wait;
-    one stopped, the next one's fingerprinted, and the navbar's count is told; all of it, none."""
+    entry of its own: a picture being fingerprinted, and how many wait; one stopped, the next one's
+    fingerprinted, and the navbar's count is told; all of it, none."""
     go, measure = threading.Event(), thumbs.measure
 
     async def measuring(file, picture, root):
@@ -119,7 +229,7 @@ def test_the_download_folders_hashing_shows_as_its_own(browser, monkeypatch):
         page = open_page(browser, site.url, DESKTOP)
         page.click("[data-bs-target='#tasks-modal']")
         until(page, summed("1 running · 2 waiting"))
-        assert page.evaluate(names, f".task-job {named}") == ["Downloads folder"]
+        assert page.evaluate(names, f".task-job {named}") == ["Downloads/"]
         assert page.evaluate(names, f".task-group {named}") == ["Hashing"]
         until(page, f"() => ({BADGE})() === '3'")
         page.click("#tasks-tree .task-item .task-stop")  # (the next one's turn)

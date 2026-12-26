@@ -28,7 +28,7 @@ class ResolveRequest(BaseModel):
     urls: list[str] = Field(default_factory=list, max_length=MAX_URLS)
 
 
-_Kind = Literal["download", "files", "sizes", "pictures", "clips", "hashing", "title"]
+_Kind = Literal["download", "files", "sizes", "pictures", "clips", "hashing", "comparing", "title"]
 
 
 class TasksStop(BaseModel):
@@ -166,16 +166,19 @@ async def get_logs(
 async def get_tasks(svc: Svc) -> list[dict[str, Any]]:
     """Jobs' downloads and background work (the running tasks window): by the proxy profile it
     goes through, by job, then by kind (``download``, under way or in line; ``files``,
-    ``sizes``, ``pictures``, ``clips``, ``title``), each task (when it began; null while it
-    waits its turn), and how many more wait to start."""
+    ``sizes``, ``pictures``, ``clips``, ``hashing``, ``title``), each task (when it began; null
+    while it waits its turn), and how many more wait to start. And dl-ui's own, as if it went
+    through a profile (``:server``): the download folder's (``downloads``), and all files compared
+    with each other (``duplicates``: ``comparing``), which can't be stopped (``stops``: false)."""
     return await svc.manager.tasks.shown()
 
 
 @router.post("/tasks/stop")
 async def stop_tasks(body: TasksStop, svc: Svc) -> list[dict[str, Any]]:
     """Stop downloads (they pause, keeping what they have) and background work: all that goes
-    through a ``profile``; or a ``job``'s, all of it, all of a ``kind``, or one ``task``. It's
-    done again when it's needed (a job's files, when its file picker asks for them, say)."""
+    through a ``profile`` (``:server``: dl-ui's own); or a ``job``'s (``downloads``: the download
+    folder's), all of it, all of a ``kind``, or one ``task``. It's done again when it's needed (a
+    job's files, when its file picker asks for them, say)."""
     if body.job:
         await svc.manager.tasks.stop_job(body.job, body.kind, body.task)
     elif body.profile:

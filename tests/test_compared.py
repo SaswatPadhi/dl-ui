@@ -20,6 +20,7 @@ from dlui.disk import sums
 from dlui.media import thumbs
 from dlui.queue import compared, copies
 from dlui.queue.copies import Copies
+from dlui.queue.tasks import Tasks
 from dlui.store import Store
 from tests.test_alike import every_pair, prints
 from tests.test_api import _dupes, _pictured, scene, wait_until
@@ -111,7 +112,7 @@ def test_copies_are_kept_whole_or_found_again(tmp_path, monkeypatch):
         rules, there = alike.DEFAULT, {}
 
         async def started() -> Copies:
-            mine = Copies(SimpleNamespace(store=store))
+            mine = Copies(SimpleNamespace(store=store, tasks=Tasks(None)))
             mine.choose(rules)
             await mine._recall()
             for key in {*mine._from_jobs, *mine._from_disk, *there}:  # (gathered, and walked)

@@ -1,16 +1,18 @@
 // Running tasks: downloads, and what dl-ui does in the background, as a tree: each proxy profile it
 // goes through, each job, each kind of work (its download, file list, file sizes, thumbnails,
 // previews, hashing, title), then each task (how long it has run, or that it waits its turn), and
-// how many more wait to start; the Downloads folder's hashing (its files no job lists) as a job of
-// its own. Any of it stops, at any level (a download pauses, keeping what it has): what's stopped
-// is done again when it's needed. Live while open (every second); what's folded, and what has
-// focus, stays so as it changes.
+// how many more wait to start. The server's own work comes last, as if through a profile of its own:
+// the Downloads folder's (its files no job lists), and all files compared with each other. Any of it
+// stops, at any level (a download pauses, keeping what it has), but what can't be: what's stopped is
+// done again when it's needed. Live while open (every second); what's folded, and what has focus,
+// stays so as it changes; all of it folds, or unfolds, at once.
 
 import { numeric, on, profile, proxyBadge, state, UNTITLED } from "./state.js";
 import { $, api, compact, duration, esc, toast } from "./util.js";
 
 const modalEl = $("#tasks-modal");
 const tree = $("#tasks-tree");
+const folds = $("#tasks-folds");
 const KINDS = {
   download: ["Download", "download"],
   files: ["File list", "list-ul"],
@@ -18,15 +20,23 @@ const KINDS = {
   pictures: ["Thumbnails", "image"],
   clips: ["Previews", "film"],
   hashing: ["Hashing", "fingerprint"],
+  comparing: ["Comparing", "intersect"],
   title: ["Title", "type"],
 };
-const FOLDER = "downloads"; // (the Downloads folder's own work, as the server names it)
-/** The jobs, as they're counted: not the Downloads folder's work. */
-const jobsOf = (jobs) => jobs.filter((j) => j.id !== FOLDER);
+// The server's own work, as the server names it: its profile, and what it's on, as jobs
+const SERVER = ":server";
+const OWN = { downloads: "Downloads/", duplicates: "Duplicates" };
+/** The jobs, as they're counted: not the server's own work. */
+const jobsOf = (jobs) => jobs.filter((j) => !OWN[j.id]);
+/** A profile's chip, or the server's. */
+const chipOf = (id) => (id === SERVER
+  ? '<span class="badge proxy server"><i class="bi bi-hdd-rack" aria-hidden="true"></i> Server</span>' : proxyBadge(profile(id)));
 const EVERY = 1000; // ms between looks
 let timer = null;
 let looks = 0; // the last look's number: an earlier one's answer, come late, is dropped
 let open = false;
+let failing = false; // (a failed look is said once, until one works again)
+let folded = false; // whether what comes is folded: once all was, till all's unfolded (or it's opened anew)
 
 /** How many tasks are under way or wait to start, on the navbar's button for them (short: "13 K"; the
  * button says how many exactly): as the server says, in the state it sends first, then as that
@@ -89,6 +99,8 @@ function reconcile(parent, items, key, make, update) {
   had.forEach((el) => el.remove());
 }
 
+const details = () => `<details${folded ? "" : " open"}>`;
+
 function node(tag, cls, data, html) {
   const el = document.createElement(tag);
   el.className = `task-node ${cls}`;
@@ -106,8 +118,14 @@ function label(el, text) {
   }
 }
 
+/** Its stop button is there only while there's something of it that can be stopped: a task of ``groups``
+ * (or one yet to start). */
+function stoppable(el, groups) {
+  el.querySelector(":scope > .task-stop").hidden = !groups.some((g) => g.waiting || g.tasks.some((t) => t.stops !== false));
+}
+
 function makeProfile(group) {
-  return node("section", "task-profile", { key: group.profile, profile: group.profile }, `<details open>
+  return node("section", "task-profile", { key: group.profile, profile: group.profile }, `${details()}
       <summary class="task-row"><i class="bi bi-chevron-right chev" aria-hidden="true"></i>
         <span class="task-name"></span><span class="task-meta"></span></summary>
       <div class="task-jobs"></div>
@@ -115,20 +133,17 @@ function makeProfile(group) {
 }
 
 function updateProfile(el, group) {
-  const p = profile(group.profile);
-  const name = el.querySelector(".task-name");
-  if (name.dataset.badge !== proxyBadge(p)) {
-    name.dataset.badge = proxyBadge(p);
-    name.innerHTML = proxyBadge(p);
-  }
-  label(el, `Stop all via “${p.name}”`);
+  draw(el.querySelector(".task-name"), chipOf(group.profile));
+  label(el, group.profile === SERVER ? "Stop all of the server's" : `Stop all via “${profile(group.profile).name}”`);
   const jobs = jobsOf(group.jobs).length;
-  draw(el.querySelector(".task-meta"), line({ jobs, ...counts(group.jobs.flatMap((j) => j.groups)) }));
+  const groups = group.jobs.flatMap((j) => j.groups);
+  stoppable(el, groups);
+  draw(el.querySelector(".task-meta"), line({ jobs, ...counts(groups) }));
   reconcile(el.querySelector(".task-jobs"), group.jobs, (j) => j.id, makeJob, updateJob);
 }
 
 function makeJob(job) {
-  return node("div", "task-job", { key: job.id, job: job.id }, `<details open>
+  return node("div", "task-job", { key: job.id, job: job.id }, `${details()}
       <summary class="task-row"><i class="bi bi-chevron-right chev" aria-hidden="true"></i>
         <span class="badge rounded-pill site"></span><span class="task-name fw-medium"></span>
         <span class="task-meta"></span></summary>
@@ -142,12 +157,11 @@ function updateJob(el, job) {
   put(site, known?.site || "");
   site.classList.toggle("d-none", !known?.site);
   site.classList.toggle("number", numeric(known?.site || ""));
-  const folder = job.id === FOLDER;
-  const title = folder ? "Downloads folder" : known ? known.title || UNTITLED : job.id;
+  const title = OWN[job.id] ?? (known ? known.title || UNTITLED : job.id);
   put(el.querySelector(".task-name"), title);
   el.querySelector(".task-name").classList.toggle("untitled", Boolean(known && !known.title));
-  label(el, folder ? "Stop all of the Downloads folder's work"
-    : known?.title ? `Stop all of “${known.title}”` : "Stop all of this job's work");
+  label(el, OWN[job.id] || known?.title ? `Stop all of “${title}”` : "Stop all of this job's work");
+  stoppable(el, job.groups);
   const status = known && !["queued", "running"].includes(known.status) ? known.status : ""; // (its download says)
   draw(el.querySelector(".task-meta"), line({ status, ...counts(job.groups) }));
   reconcile(el.querySelector(".task-groups"), job.groups, (g) => `${job.id}:${g.kind}`,
@@ -156,7 +170,7 @@ function updateJob(el, job) {
 
 function makeGroup(job, group) {
   const [name, icon] = KINDS[group.kind] || [group.kind, "gear"];
-  return node("div", "task-group", { key: `${job.id}:${group.kind}`, job: job.id, kind: group.kind }, `<details open>
+  return node("div", "task-group", { key: `${job.id}:${group.kind}`, job: job.id, kind: group.kind }, `${details()}
       <summary class="task-row"><i class="bi bi-chevron-right chev" aria-hidden="true"></i>
         <i class="bi bi-${icon} kind" aria-hidden="true"></i><span class="task-name">${esc(name)}</span>
         <span class="task-meta"></span></summary>
@@ -166,6 +180,7 @@ function makeGroup(job, group) {
 
 function updateGroup(el, group) {
   draw(el.querySelector(".task-meta"), line(counts([group])));
+  stoppable(el, [group]);
   const { job, kind } = el.dataset;
   reconcile(el.querySelector(".task-list"), group.tasks, (t) => t.id, (t) => makeTask(job, kind, t), updateTask);
 }
@@ -184,6 +199,7 @@ function updateTask(el, task) {
     state_.innerHTML = running ? `<span class="spinner-border text-primary" aria-hidden="true"></span>`
       : `<i class="bi bi-hourglass-split" aria-hidden="true"></i>`;
   }
+  el.querySelector(":scope > .task-stop").hidden = task.stops === false;
   put(el.querySelector(".task-name"), task.what);
   el.querySelector(".task-name").title = task.what;
   put(el.querySelector(".task-meta"), running ? duration((Date.now() - Date.parse(task.began)) / 1000) : "waiting");
@@ -192,6 +208,7 @@ function updateTask(el, task) {
 function render(profiles) {
   reconcile(tree, profiles, (p) => p.profile, makeProfile, updateProfile);
   $("#tasks-empty").classList.toggle("d-none", profiles.length > 0);
+  for (const button of folds.children) button.disabled = !profiles.length;
   const jobs = profiles.flatMap((p) => p.jobs);
   const all = line({ jobs: jobsOf(jobs).length, ...counts(jobs.flatMap((j) => j.groups)) });
   draw($("#tasks-summary"), all && `· ${all}`);
@@ -204,10 +221,11 @@ async function look() {
     const profiles = await api("/tasks");
     if (!open || mine !== looks) return;
     render(profiles);
-    $("#tasks-error").textContent = "";
+    failing = false;
   } catch (e) {
     if (!open || mine !== looks) return;
-    $("#tasks-error").textContent = e.message;
+    if (!failing && !e.unreachable) toast(e.message);
+    failing = true;
   }
   timer = setTimeout(look, EVERY);
 }
@@ -234,12 +252,20 @@ tree.addEventListener("click", async (ev) => {
   }
 });
 
+// Collapse all, Expand all: what's there, at every level, and what comes from then on
+folds.addEventListener("click", (ev) => {
+  const button = ev.target.closest("[data-fold]");
+  if (!button) return;
+  folded = button.dataset.fold === "all";
+  for (const el of tree.querySelectorAll("details")) el.open = !folded;
+});
+
 modalEl.addEventListener("show.bs.modal", () => {
   open = true;
+  folded = failing = false;
   tree.textContent = "";
   $("#tasks-empty").classList.add("d-none");
   draw($("#tasks-summary"), "");
-  $("#tasks-error").textContent = "";
   look();
 });
 

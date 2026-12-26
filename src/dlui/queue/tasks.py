@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import itertools
 import logging
+import time
 from collections.abc import Callable, Coroutine, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -29,29 +31,37 @@ log = logging.getLogger(__name__)
 DOWNLOAD = "download"
 FILES, SIZES, PICTURES, CLIPS, TITLE = "files", "sizes", "pictures", "clips", "title"
 HASHING = "hashing"  # (fingerprints: pictures' and clips' frames', as files are compared)
-KINDS = (DOWNLOAD, FILES, SIZES, PICTURES, CLIPS, HASHING, TITLE)  # (in the window's order)
-# The download folder's own work (its files that no job lists), shown as a job's, through no proxy:
-# as no job's id can be (10 hex digits)
-FOLDER = "downloads"
+COMPARING = "comparing"  # (all files with each other: as dl-ui starts, or Settings' rules change)
+KINDS = (DOWNLOAD, FILES, SIZES, PICTURES, CLIPS, HASHING, COMPARING, TITLE)  # (in that order)
+# dl-ui's own work, no job's, by what it's on, as jobs' is by job: the download folder's files that
+# no job lists, and all files' copies; as if it went through a profile of its own (SERVER). None
+# of these can be a job's id (10 hex digits), nor a profile's (a slug)
+FOLDER, DUPLICATES = "downloads", "duplicates"
+SERVER, OWN = ":server", (FOLDER, DUPLICATES)  # (in the window's order)
 # A run's stage as it waits for its files to be listed: its file list alone (FILES) shows, not a
 # download, which hasn't begun
 LISTING_FIRST = "listing its files"
 TELL_EVERY = 1.0  # s: what the navbar's count is made of, looked at so often while a page is open
+LASTING = 1.0  # s: work that's mostly over in no time shows once it has taken so long
 
 
 @dataclass
 class Task:
     """A piece of a job's background work, as the running tasks window shows it: what it's
     on, and when it began (None while it waits its turn). ``stop`` stops it: it's done again
-    when it's needed (a job's files, when they're asked for, say)."""
+    when it's needed (a job's files, when they're asked for, say); None: it can't be stopped."""
 
     id: str
-    job_id: str  # (FOLDER: the download folder's)
-    # FILES, SIZES, PICTURES, CLIPS, HASHING or TITLE (DOWNLOAD: Tasks.shown() adds those)
-    kind: str
+    job_id: str  # (or one of OWN: dl-ui's own)
+    kind: str  # one of KINDS (but DOWNLOAD: Tasks.shown() adds those)
     what: str
-    stop: Callable[[], object]
+    stop: Callable[[], object] | None
     began: float | None = None  # time.time()
+
+    def far(self, done: int, total: int, of: str) -> None:
+        """How far it is: "60,231 files · 43%" (``of``: "file")."""
+        plural = "" if total == 1 else "s"
+        self.what = f"{total:,} {of}{plural} · {100 * done // max(1, total)}%"
 
 
 def done_by(doing: dict[str, object], job_id: str, me: object) -> None:
@@ -125,6 +135,19 @@ class Tasks:
         finally:
             del self.under_way[task.id]
 
+    @contextlib.contextmanager
+    def lasting(self, job_id: str, kind: str) -> Iterator[Task]:
+        """As ``doing``, of dl-ui's own work that can't be stopped, and is mostly over in no time:
+        shown once it has taken LASTING s (or it'd flash by), with how far it is (``Task.far``)."""
+        task = Task(str(next(self._ids)), job_id, kind, "", None, time.time())
+        show = functools.partial(self.under_way.__setitem__, task.id, task)
+        showing = asyncio.get_running_loop().call_later(LASTING, show)
+        try:
+            yield task
+        finally:
+            showing.cancel()
+            self.under_way.pop(task.id, None)
+
     async def stage(self, job_id: str, kind: str, work: Coroutine[Any, Any, None]) -> None:
         """A stage of a job's background work, in a task of its own: stopped alone (from the
         running tasks), the stages after it go on."""
@@ -146,7 +169,8 @@ class Tasks:
         if stage := self._stages.get((job_id, kind)):
             stage.cancel()
         for task in [t for t in self.under_way.values() if (t.job_id, t.kind) == (job_id, kind)]:
-            task.stop()
+            if task.stop:
+                task.stop()
 
     # --- the window ---------------------------------------------------------------
 
@@ -154,12 +178,11 @@ class Tasks:
         """What the window shows: jobs' downloads (under way, or in line) and background work, by
         the proxy profile it goes through (in their order), by job (in the queue's), then by kind:
         each task (what it's on, and when it began; None while it waits its turn), and how many
-        more wait to start (a lookup's parts, say)."""
+        more wait to start (a lookup's parts, say); and then dl-ui's own (SERVER)."""
         jobs = self._gathered(await self.manager.store.job_heads())
         profiles: dict[str, list[dict[str, Any]]] = {}
-        for job_id, (profile, kinds) in sorted(
-            jobs.items(), key=lambda j: self.manager.order.positions.get(j[0], 0)
-        ):
+        order = dict(self.manager.order.positions) | {own: n for n, own in enumerate(OWN)}
+        for job_id, (profile, kinds) in sorted(jobs.items(), key=lambda j: order.get(j[0], 0)):
             groups = [
                 {
                     "kind": kind,
@@ -184,10 +207,13 @@ class Tasks:
         wait to start. A job that's gone isn't there: what it had under way stops."""
         jobs: dict[str, dict[str, dict[str, Any]]] = {}
 
-        def add(job_id: str, kind: str, task_id: str, what: str, began: float | None) -> None:
+        def add(
+            job_id: str, kind: str, task_id: str, what: str, began: float | None, stops: bool = True
+        ) -> None:
             group = jobs.setdefault(job_id, {}).setdefault(kind, {"tasks": [], "waiting": 0})
             began_at = began and datetime.fromtimestamp(began, UTC).isoformat()
-            group["tasks"].append({"id": task_id, "what": what, "began": began_at})
+            task = {"id": task_id, "what": what, "began": began_at}
+            group["tasks"].append(task if stops else task | {"stops": False})
 
         profiles_of = {job_id: profile for job_id, _, profile, _ in heads}
         for job_id, status, _, retry_at in heads:  # downloads (not one waiting for its file list)
@@ -202,7 +228,7 @@ class Tasks:
                 what = _downloading(run.job) if run else _in_line(retry_at)
                 add(job_id, DOWNLOAD, f"{DOWNLOAD}:{job_id}", what, None)
         for task in self.under_way.values():
-            add(task.job_id, task.kind, task.id, task.what, task.began)
+            add(task.job_id, task.kind, task.id, task.what, task.began, task.stop is not None)
         for path, fetch in fetching().items():  # pictures, kept by thumbs
             job_id = path.parent.parent.name
             add(job_id, PICTURES, f"{PICTURES}:{path.stem}", fetch.name, fetch.began)
@@ -216,7 +242,7 @@ class Tasks:
             if count:
                 jobs.setdefault(job_id, {}).setdefault(kind, {"tasks": [], "waiting": 0})
                 jobs[job_id][kind]["waiting"] += count
-        profiles_of[FOLDER] = DIRECT_ID
+        profiles_of |= dict.fromkeys(OWN, SERVER)
         return {
             job_id: (profile, {kind: kinds[kind] for kind in KINDS if kind in kinds})
             for job_id, kinds in jobs.items()
@@ -287,7 +313,9 @@ class Tasks:
         """Stop a job's download (it pauses) and background work (from the window): all of it, all
         of a ``kind``, or one task. What's stopped is done again when it's needed: its files, say,
         when the file picker asks for them, or when the job is paused again or dl-ui restarts; a
-        download, when it's resumed."""
+        download, when it's resumed. Of dl-ui's own, the download folder's (FOLDER) alone."""
+        if job_id == DUPLICATES:
+            return
         thumbs = self.manager.pictures.folder(job_id) / "thumbs"
         clips = self.manager.pictures.folder(job_id) / "previews"
         if job_id == FOLDER:  # (its hashing alone, whatever's asked)
@@ -295,7 +323,7 @@ class Tasks:
         elif task_id == f"{DOWNLOAD}:{job_id}" or kind == DOWNLOAD or not (task_id or kind):
             await self._pause_quietly(job_id)
         if task_id:
-            if (task := self.under_way.get(task_id)) and task.job_id == job_id:
+            if (task := self.under_way.get(task_id)) and task.job_id == job_id and task.stop:
                 task.stop()
             elif task_id.startswith(f"{PICTURES}:"):
                 stop_fetching(thumbs, thumbs / f"{task_id.partition(':')[2]}.webp")
@@ -346,9 +374,9 @@ class Tasks:
                 await self.manager.pause_job(job_id, quiet=True)
 
     async def stop_profile(self, profile: str) -> None:
-        """Stop all that goes through a proxy profile (from the window): its jobs' downloads
-        pause, those in line first (so that none starts as the others stop), and their background
-        work stops."""
+        """Stop all that goes through a proxy profile (from the window; or dl-ui's own work,
+        SERVER, what of it can be): its jobs' downloads pause, those in line first (so that none
+        starts as the others stop), and their background work stops."""
         groups = [group for group in await self.shown() if group["profile"] == profile]
         jobs = [job["id"] for group in groups for job in group["jobs"]]
         for job_id in sorted(jobs, key=lambda job_id: job_id in self.manager.active):

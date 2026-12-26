@@ -47,7 +47,7 @@ from dlui.media.previews import MOST_CLIPS, preview_id
 from dlui.media.thumbs import thumb_id
 from dlui.queue import compared
 from dlui.queue.sets import CopySet, File, sets_of
-from dlui.queue.tasks import FOLDER, HASHING
+from dlui.queue.tasks import COMPARING, DUPLICATES, FOLDER, HASHING, Task
 
 if TYPE_CHECKING:
     from dlui.disk.peeks import Peeks
@@ -289,15 +289,21 @@ class Copies:
             except Exception as exc:  # (compared again, then, as dl-ui starts)
                 log.warning("couldn't keep the files compared: %s", exc or "no time left")
 
+    def _comparing(self) -> contextlib.AbstractContextManager[Task]:
+        """All files compared: among the running tasks, if that takes long."""
+        return self.manager.tasks.lasting(DUPLICATES, COMPARING)
+
     async def _gather_all(self) -> None:
         """Every job's files, as dl-ui starts, over those kept as it stopped."""
         async with self._lock:  # (at once: nothing's gathered, nor walked, before those are there)
             self._ignoring(await self.manager.store.ignored())
             await self._recall()
         self._keeping = asyncio.create_task(self._keep_as_they_change())
-        for job_id, *_ in await self.manager.store.job_heads():
-            with contextlib.suppress(Exception):  # (gone meanwhile, say: as it changes)
-                await self._gather(job_id, self._from_jobs)
+        with self._comparing() as task:
+            for n, (job_id, *_) in enumerate(heads := await self.manager.store.job_heads()):
+                task.far(n, len(heads), "download")
+                with contextlib.suppress(Exception):  # (gone meanwhile, say: as it changes)
+                    await self._gather(job_id, self._from_jobs)
         for key in self._from_jobs.keys() - self._owners.keys():  # (no job's anymore)
             self._disown(key, "")
             self._show(key)
@@ -340,9 +346,11 @@ class Copies:
             )  # (gone meanwhile, some)
             self._kept_by = by
         else:
-            for key in list(there):
-                self._pair(there[key])
-                began = await _rested(began)
+            with self._comparing() as task:
+                for n, key in enumerate(keys := list(there)):
+                    task.far(n, len(keys), "file")
+                    self._pair(there[key])
+                    began = await _rested(began)
         self.version += 1
         self.recalled = bool(there)
 
@@ -423,21 +431,24 @@ class Copies:
         a while at a time (``_rested``)."""
         began = asyncio.get_running_loop().time()
         try:
-            now = self.index.rules
-            if Index.made_for(rules) != Index.made_for(now):
-                self._indexing = Index(rules)
-                for key in list(self.index.prints):
-                    if (p := self.index.prints.get(key)) is not None:  # (still: gone meanwhile)
-                        self._indexing.add(p)
+            with self._comparing() as task:
+                task.far(0, len(self.index.prints), "file")
+                now = self.index.rules
+                if Index.made_for(rules) != Index.made_for(now):
+                    self._indexing = Index(rules)
+                    for key in list(self.index.prints):
+                        if (p := self.index.prints.get(key)) is not None:  # (still: gone meanwhile)
+                            self._indexing.add(p)
+                        began = await _rested(began)
+                    self.index, self._indexing = self._indexing, None
+                    self.version += 1
+                self.index.rules = rules
+                for n, key in enumerate(keys := list(self.index.prints)):
+                    task.far(n, len(keys), "file")
+                    if (p := self.index.prints.get(key)) is not None:
+                        self._unpair(key)
+                        self._pair(p)
                     began = await _rested(began)
-                self.index, self._indexing = self._indexing, None
-                self.version += 1
-            self.index.rules = rules
-            for key in list(self.index.prints):
-                if (p := self.index.prints.get(key)) is not None:
-                    self._unpair(key)
-                    self._pair(p)
-                began = await _rested(began)
         finally:
             if self._rematching is asyncio.current_task():
                 self._rematching, self._indexing = None, None

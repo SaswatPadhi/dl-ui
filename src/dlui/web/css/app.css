@@ -831,14 +831,15 @@ summary { cursor: pointer; }
 }
 .navbar .btn:focus-visible:not(#hidden-btn) { box-shadow: none; }
 @media (hover: none) {
-  .navbar .btn:hover:not(.active) {
+  :is(.navbar, #tasks-folds) .btn:hover:not(.active, :active) {
     color: var(--bs-btn-color); background-color: var(--bs-btn-bg); border-color: var(--bs-btn-border-color);
   }
 }
 /* The file window's toggles (the trash, the views, the orders) look on, filled, only while they're on:
    hovered with a mouse, one that's off is tinted (Bootstrap fills it, as if it were on); focused from
-   the keys, a ring and that tint; a phone keeps the button last tapped hovered: as it is. */
-#files-modal .btn-outline-secondary[aria-pressed] {
+   the keys, a ring and that tint; a phone keeps the button last tapped hovered: as it is. So too what
+   folds all tasks, or unfolds them: neither's a state. */
+:is(#files-modal .btn-outline-secondary[aria-pressed], #tasks-folds .btn) {
   --bs-btn-hover-color: var(--bs-body-color);
   --bs-btn-hover-bg: var(--bs-secondary-bg);
   --bs-btn-hover-border-color: var(--bs-btn-border-color);
@@ -906,6 +907,7 @@ summary { cursor: pointer; }
 /* A profile's chip, on its line's middle, no taller than its words would be */
 .task-profile > details > summary > .task-name { display: flex; align-items: center; min-height: 1.5em; }
 .task-profile > details > summary .badge { font-size: .8125rem; }
+.proxy.server { --proxy: var(--bs-secondary-color); color: var(--bs-body-bg); } /* (the server's own: none of a profile's colors) */
 @keyframes task-in { from { opacity: 0; transform: translateY(-.25rem); } }
 @media (prefers-reduced-motion: reduce) { .task-node { animation: none; } }
 .task-job { border: var(--bs-border-width) solid var(--bs-border-color); border-radius: var(--bs-border-radius-lg); background: var(--bs-body-bg); }
@@ -936,6 +938,7 @@ details[open] > summary .chev { transform: rotate(90deg); }
   --bs-btn-active-color: var(--bs-danger-text-emphasis); --bs-btn-active-bg: var(--bs-danger-bg-subtle); --bs-btn-active-border-color: var(--bs-danger);
   --bs-btn-focus-shadow-rgb: var(--bs-danger-rgb); --bs-btn-disabled-color: var(--bs-secondary-color); --bs-btn-disabled-border-color: transparent; }
 .task-stop::after { content: ""; position: absolute; inset: -.125rem -.25rem; }
+.task-stop[hidden] { display: none; } /* (what can't be stopped) */
 .task-node.stopping > details, .task-node.stopping > .task-row { opacity: .45; }
 
 /* A question (ask.js), over everything: as a dialog's own card, its buttons at its end. */

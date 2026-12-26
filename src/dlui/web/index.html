@@ -878,9 +878,12 @@
             <div class="small">Downloads, and files being listed, sizes looked up, thumbnails fetched, previews cut and files hashed show up here.</div>
           </div>
         </div>
-        <div class="modal-footer flex-nowrap py-2">
+        <div class="modal-footer py-2">
           <button id="open-server-log" type="button" class="btn btn-sm btn-outline-secondary text-nowrap"><i class="bi bi-terminal"></i> Log</button>
-          <span id="tasks-error" class="small text-danger me-auto"></span>
+          <div id="tasks-folds" class="btn-group btn-group-sm ms-auto" role="group" aria-label="All tasks">
+            <button type="button" class="btn btn-outline-secondary text-nowrap" data-fold="all"><i class="bi bi-arrows-collapse" aria-hidden="true"></i> Collapse all</button>
+            <button type="button" class="btn btn-outline-secondary text-nowrap" data-fold="none"><i class="bi bi-arrows-expand" aria-hidden="true"></i> Expand all</button>
+          </div>
         </div>
       </div>
     </div>

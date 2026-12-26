@@ -42,7 +42,7 @@ from dlui.errors import JobError, NoSourceNow, UserError
 from dlui.jail import sandbox
 from dlui.media import previews, thumbs
 from dlui.proxies import MASK, ProxyProfile
-from dlui.queue import copies, listings, partials, pictures, progress, runs
+from dlui.queue import copies, listings, partials, pictures, progress, runs, tasks
 from dlui.queue.tasks import Tasks
 from dlui.store import Job, now
 from tests.conftest import refresh_listing, wait_job, wait_listed
@@ -3737,6 +3737,50 @@ def test_a_files_copies_as_their_windows_list_them(client, file_server, monkeypa
     wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 1], [2, 1], None])
 
 
+def test_all_files_compared_anew_show_as_dl_uis_own(client, file_server, monkeypatch):
+    """Files compared with each other anew, as Settings' thresholds change, show among the running
+    tasks once that takes long, not before: as dl-ui's own, after the jobs', how far it is and with
+    no way to stop it; and no longer once they are."""
+    jobs = _pictured(client, file_server, monkeypatch)
+    wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 0], [2, 0], None])
+    wait_until(lambda: client.get("/api/tasks").json() == [])
+    go, rested, mine = asyncio.Event(), copies._rested, client.app.state.services.manager.copies
+
+    async def resting(began: float) -> float:
+        await go.wait()
+        return await rested(began)
+
+    def choose(overall: float) -> None:
+        client.portal.call(go.clear)
+        changes = {"duplicates": {"overall": overall}}
+        assert client.put("/api/settings", json=changes).status_code == 200
+        assert mine._rematching is not None
+
+    monkeypatch.setattr(copies, "_rested", resting)
+    monkeypatch.setattr(tasks, "LASTING", 60)
+    choose(0.8)
+    assert client.get("/api/tasks").json() == []
+    client.portal.call(go.set)
+    wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 0], None, None])  # (the cat, the dog: 75%)
+    wait_until(lambda: mine._rematching is None)
+
+    monkeypatch.setattr(tasks, "LASTING", 0)
+    choose(0.7)
+    wait_until(lambda: client.get("/api/tasks").json())
+    for body in ({"profile": ":server"}, {"job": "duplicates"}):  # (nothing of it stops)
+        assert client.post("/api/tasks/stop", json=body).status_code == 200
+        [own] = client.get("/api/tasks").json()
+        [job] = own["jobs"]
+        [group] = job["groups"]
+        [task] = group["tasks"]
+        assert (own["profile"], job["id"], group["kind"]) == (":server", "duplicates", "comparing")
+        assert (task["what"], task["stops"], group["waiting"]) == ("6 files · 0%", False, 0)
+        assert task["began"]
+    client.portal.call(go.set)
+    wait_until(lambda: client.get("/api/tasks").json() == [])
+    assert _dupes(client, jobs["a"]) == [[2, 0], [2, 0], None]
+
+
 def _sets(client) -> dict[str, list[dict]]:
     """The sets of copies there are: by where the file kept in each is, its copies."""
     return {_at(one["file"]): one["copies"] for one in client.get("/api/dupes/sets").json()["sets"]}
@@ -4121,7 +4165,7 @@ def test_hashing_shows_among_the_running_tasks(settings, registry, file_server, 
         for n in range(2):
             assert client.get(f"/api/jobs/{job}/items/0/preview/{n}").status_code == 200
         assert client.get("/api/clips/0/x/v.mp4").status_code == 200
-        mine, folder, clip = ("direct", job), ("direct", "downloads"), "v.mp4 · clip 1"
+        mine, folder, clip = ("direct", job), (":server", "downloads"), "v.mp4 · clip 1"
         name = client.get(f"/api/jobs/{job}/items").json()[0]["name"]
         wait_until(lambda: len(hashing().get(folder, ([], 0))[0]) == 2)  # (a picture, and v's)
         [measured] = set(hashing()[folder][0]) - {clip}
@@ -4148,8 +4192,9 @@ def test_hashing_shows_among_the_running_tasks(settings, registry, file_server, 
         stop(job="downloads", task=picture)  # (the next one's turn)
         wait_until(lambda: len(hashing()[folder][0]) == 2 and hashing()[folder][1] == 1)
         assert measured not in hashing()[folder][0]
-        stop(job="downloads", kind="hashing")
+        stop(profile=":server")  # (all of it)
         wait_until(lambda: folder not in hashing())
+        assert mine in hashing()
         stop(job=job)
         wait_until(lambda: hashing() == {})
         client.portal.call(copies_._gather, job)

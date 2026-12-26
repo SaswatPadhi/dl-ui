@@ -2773,7 +2773,8 @@ async def test_files_are_compared_anew_as_settings_change_and_as_they_come_and_g
     are then: in the end, their copies are those the new rules make."""
     monkeypatch.setattr(copies, "SLICE", -1)  # (a file at a time)
     files = prints(random.Random(7), 60)
-    mine, rules = copies.Copies(None), alike.Rules(overall=0.6, picture_apart=10)
+    manager = SimpleNamespace(tasks=tasks.Tasks(None))
+    mine, rules = copies.Copies(manager), alike.Rules(overall=0.6, picture_apart=10)
 
     def shown(p: alike.Print, there: bool) -> None:
         if there:
