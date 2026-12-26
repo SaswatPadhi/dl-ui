@@ -59,6 +59,8 @@ class DlUi:
     def __init__(self, world: World, folder: Path) -> None:
         self.world, self.folder = world, folder
         self.downloads = folder / "downloads"
+        # Those that Direct goes to: a profile's own, only its proxy knows
+        self.direct = [site for site in SITES if site.removesuffix(".test") not in world.proxies]
         self.api = httpx2.Client(base_url=f"http://{THERE}:8080", trust_env=False, timeout=90)
         self._read = 0  # of its log, so far
 
@@ -69,9 +71,8 @@ class DlUi:
         (self.folder / "resolv.conf").write_text(f"nameserver {HERE}\n")  # (which doesn't answer)
         resolver = ["-v", f"{self.folder}/resolv.conf:/etc/resolv.conf:ro"]
         network = ["--network", NAME, "--ip", THERE, "--hostname", "planted-name-of-its-machine"]
-        for site in SITES:  # those that Direct goes to: a profile's own, only its proxy knows
-            if site.removesuffix(".test") not in self.world.proxies:
-                network += ["--add-host", f"{site}:{HERE}"]
+        for site in self.direct:
+            network += ["--add-host", f"{site}:{HERE}"]
         network += ["--cap-add", "NET_ADMIN", *resolver, "-v", f"{FILES}/packets.py:/packets.py:ro"]
         notes = ["--entrypoint", "python3", IMAGE, "-I", "/packets.py", HERE]
         docker("run", "-d", "--name", PACKETS, *network, *notes)
@@ -134,11 +135,14 @@ class DlUi:
 
     def leaks(self, *ways: str) -> list[str]:
         """What leaked since this was last asked, of downloads through ``ways``: packets to
-        anywhere but where those lead, tries that dl-ui's jail stopped, secrets in its log, and
-        what the world was told that it shouldn't have been."""
+        anywhere but where those lead (for Direct, its sites' names are looked up too), tries that
+        dl-ui's jail stopped, secrets in its log, and what the world was told that it shouldn't
+        have been."""
         ports = {way: proxy.port for way, proxy in self.world.proxies.items()}
         ports["direct"] = self.world.port
         stray = self.packets() - {("tcp", HERE, ports[way]) for way in ways}
+        if "direct" in ways:
+            stray -= {("lookup", site, 53) for site in self.direct}
         log = docker("logs", NAME)[self._read :]
         self._read += len(log)
         found = [f"a packet to {to}:{port} ({kind})" for kind, to, port in sorted(stray)]
@@ -147,7 +151,8 @@ class DlUi:
         return found + self.world.told()
 
     def packets(self) -> set[tuple[str, str, int]]:
-        """Where packets went since this was last asked: of what kind, to which address and port."""
+        """Where packets went since this was last asked: of what kind, to which address (or name,
+        looked up) and port."""
         before = self._noted().count(MARKED)
         docker("exec", PACKETS, "python3", "-c", MARKER)
         noted = until(lambda: (now := self._noted()).count(MARKED) > before and now, "no marker")

@@ -1,6 +1,6 @@
 """What leaves dl-ui's network, a line each: every connection begun (its first packet) and every
-packet of anything but TCP. It runs in a container that dl-ui's image shares its network with
-(``conftest``), from before dl-ui starts there."""
+packet of anything but TCP, a name's lookup with the name. It runs in a container that dl-ui's image
+shares its network with (``conftest``), from before dl-ui starts there."""
 
 import socket
 import struct
@@ -29,4 +29,10 @@ while True:
     if kind == "tcp" and data[end + 13] & 0x12 != 0x02:  # (not a SYN alone)
         continue
     port = struct.unpack("!H", data[end + 2 : end + 4])[0] if kind in ("tcp", "udp") else 0
+    if (kind, port) == ("udp", 53):  # (after UDP's header and DNS's: each label, its length first)
+        name, at = [], end + 20
+        while length := data[at]:
+            name.append(data[at + 1 : at + 1 + length].decode("latin-1"))
+            at += 1 + length
+        kind, to = "lookup", ".".join(name).lower()
     print(kind, to, port, flush=True)
