@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 import random
+from collections import Counter
 from dataclasses import replace
 
 import pytest
 
 from dlui import alike
 from dlui.alike import Clip, Index, Likeness, Print, Rules, compare, name_of, named
+from dlui.queue.copies import Copies
 
 
 def test_names_as_theyre_compared():
@@ -112,7 +114,13 @@ def test_rules_as_saved():
     saved = json.dumps({"overall": 0.8, "weight": 2, "crop": "x", "gone": 1})
     assert Rules.loaded(saved) == Rules(overall=0.8)
     assert Rules.loaded("{") == Rules.loaded(None) == Rules.loaded("[]") == alike.DEFAULT
-    for wrong in ({"fingerprints": 0}, {"checksums": True}, {"named": float("nan")}, {"crop": 0.3}):
+    for wrong in (
+        {"fingerprints": 0},
+        {"checksums": True},
+        {"named": float("nan")},
+        {"named_most": 4},
+        {"crop": 0.3},
+    ):
         with pytest.raises(ValueError):
             alike.DEFAULT.changed(wrong)
 
@@ -158,48 +166,96 @@ def prints(rng: random.Random, n: int) -> list[Print]:
     return made
 
 
-@pytest.mark.parametrize(
-    "rules",
-    [
-        alike.DEFAULT,
-        Rules(overall=0.95, weight=0.9, named=0.6, crop=0, picture_apart=2, frame_apart=0),
-        Rules(overall=0.5, weight=0, named=0.5, shapes=False),
-        Rules(weight=1, lengths=False, crop=0.2, frame_apart=6),
-        Rules(overall=0.6, weight=0.8, named=0.5, frame_apart=4),
-    ],
-    ids=["default", "strict", "names", "looks", "loose"],
-)
+def every_pair(files: list[Print], rules: Rules) -> dict[str, dict[str, Likeness]]:
+    """Each file's copies, by comparing every pair: but those alike by their names alone, where
+    one's name matches too many files."""
+    pairs = [(p, q) for p in files for q in files if p.key != q.key and p.video == q.video]
+    matches = Counter(p.key for p, q in pairs if named(p.name, q.name) >= rules.named)
+    found: dict[str, dict[str, Likeness]] = {p.key: {} for p in files}
+    for p, q in pairs:
+        likeness = compare(p, q, rules)
+        told = likeness.visual is not None or (
+            max(matches[p.key], matches[q.key]) <= rules.named_most
+        )
+        if likeness.copy(rules) and told:
+            found[p.key][q.key] = likeness
+    return found
+
+
+RULES = {
+    "default": alike.DEFAULT,
+    "strict": Rules(overall=0.95, weight=0.9, named=0.6, crop=0, picture_apart=2, frame_apart=0),
+    "names": Rules(overall=0.5, weight=0, named=0.55, named_most=20, shapes=False),
+    "looks": Rules(weight=1, named_most=100, lengths=False, crop=0.2, frame_apart=6),
+    "loose": Rules(overall=0.6, weight=0.8, named=0.5, named_most=5, frame_apart=4),
+}
+
+
+@pytest.mark.parametrize("rules", RULES.values(), ids=RULES)
 def test_copies_are_found_without_comparing_every_pair(rules):
     """What could be a copy (candidates) takes in every copy, there are few others, and those
     found are those comparing every pair finds, as files are added and removed: whatever Settings
     has (what makes a copy; how far apart pictures are looked for by what they look like changes
     only how)."""
-    rng = random.Random(7)
-    files = prints(rng, 400)
+    files = prints(random.Random(7), 400)
     index = Index(rules)
     for p in files:
         index.add(p)
-
-    def copies(p: Print, among: list[Print]) -> set[str]:
-        return {
-            q.key
-            for q in among
-            if q.key != p.key and (alike := compare(p, q, rules)) and alike.copy(rules)
-        }
-
-    looked = 0
-    for p in files:
-        assert set(index.copies(p)) == copies(p, files), p
-        looked += len(index.candidates(p))
+    assert {p.key: index.copies(p) for p in files} == every_pair(files, rules)
+    looked = sum(len(index.candidates(p)) for p in files)
     assert looked < len(files) ** 2 / 4  # (most pairs never compared)
     gone, kept = files[::2], files[1::2]
     for p in gone:
         index.remove(p.key)
-    for p in kept:
-        assert set(index.copies(p)) == copies(p, kept)
+    assert {p.key: index.copies(p) for p in kept} == every_pair(kept, rules)
     for p in kept:
         index.remove(p.key)
-    assert (index.prints, index._looks, index._names, index._bytes) == ({}, {}, {}, {})
+    left = (index._looks, index._numbered, index._frames, index._names, index._bytes, index.prints)
+    assert left == ({},) * 6
+
+
+@pytest.mark.parametrize("rules", RULES.values(), ids=RULES)
+def test_copies_are_kept_up_as_files_come_and_go(rules):
+    """Each file's copies, both ways, as files come, change and go (``queue.copies``), are those
+    comparing every pair of them finds in the end: whichever way they came, and whoever else's
+    copies that changed (those of a name that matches too many files, or no longer does)."""
+    rng, copies = random.Random(11), Copies(None)
+    copies.choose(rules)
+    files, changed = prints(rng, 300), prints(random.Random(12), 300)
+    for n in range(0, 300, 2):  # (what it looks like alone, as it's known, say)
+        changed[n] = replace(files[n], picture=changed[n].picture)
+    for n in rng.sample(range(300), 600, counts=[2] * 300):
+        copies._from_jobs[key] = (changed if (key := str(n)) in copies._from_jobs else files)[n]
+        copies._show(key)
+    for key in rng.sample(sorted(copies._from_jobs), 100):
+        del copies._from_jobs[key]
+        copies._show(key)
+    left = every_pair(list(copies._from_jobs.values()), rules)
+    assert {key: copies.pairs.get(key, {}) for key in left} == left
+    assert not copies.pairs.keys() - left.keys()
+
+
+def test_a_name_that_matches_many_files_says_nothing_of_them():
+    """A name that matches more files than Settings has it ("01.jpg", in every gallery) makes copies
+    of none of them by itself, nor does a name like it; what they look like still does. As one
+    goes, or has another name, it's told whose copies that changes: they're found by it again."""
+    index = Index(Rules(named_most=5))
+    *few, last = (Print(f"k{n}", False, "photo of 1") for n in range(7))
+    keys = {p.key for p in few}
+    for p in few:
+        assert index.add(p) == set()
+    assert index.copies(few[0]).keys() == keys - {"k0"}
+    assert index.add(last) == keys
+    assert not any(index.copies(p) for p in (*few, last))
+    for n in (0, 1):  # (seen since: nearly the same picture)
+        assert index.add(replace(few[n], picture=n)) == set()
+    assert index.copies(index.prints["k0"]).keys() == {"k1"}
+    assert index.add(replace(last, name="sunset")) == keys
+    assert index.copies(few[2]).keys() == keys - {"k2"}
+    assert index.add(Print("like", False, "photos of 1")) == keys
+    assert not index.copies(few[2])
+    assert index.remove("like") == index.add(last) == index.remove("k6") == keys
+    assert index.copies(few[2]).keys() == keys - {"k2"}
 
 
 def test_a_videos_frames_find_its_copies_and_few_others():
@@ -217,51 +273,31 @@ def test_a_videos_frames_find_its_copies_and_few_others():
         index.add(p)
     assert sum(len(index.candidates(p)) for p in videos) < len(videos) ** 2 / 100
     twin = videos[7].clips[3].frames[5] ^ 0b11  # (2 bits off: another moment of another clip)
-    copy = Print("c", True, "x", clips=(*clips(2), Clip((twin,))))
+    index.add(copy := Print("c", True, "x", clips=(*clips(2), Clip((twin,)))))
     assert "7" in index.candidates(copy)
 
 
-def test_a_name_too_unlike_to_be_compared_makes_no_copy():
-    """Under name_cutoff, a name can't make a copy of a file more than picture_apart bits from it,
-    however alike else: so those aren't looked at (by default, as before Settings had them)."""
-    assert (alike.DEFAULT.name_cutoff, alike.DEFAULT.most_apart) == (0.45, 12)
-    apart = (1 << alike.DEFAULT.picture_apart + 1) - 1
-    best = Likeness(alike.looks(0, apart), alike.DEFAULT.name_cutoff - 0.01, None)
-    overall = (3 * best.visual + best.named) / 4
-    assert not Likeness(best.visual, best.named, overall).copy()
-
-
-def test_copies_at_the_edges_of_what_is_looked_at():
-    """A copy picture_apart bits apart, its name under name_cutoff but alike enough, is found by
-    what it looks like, however its bits are spread; one a bit further apart, by its name just
-    over the cutoff, though no part of their fingerprints is the same. Where what they look like
-    alone makes copies further apart (names counting for nothing), they're looked for further."""
-    by_looks = sum(1 << bit for bit in (0, 11, 22, 33, 44, 55))  # (each in a part of 6 of its own)
-    by_name = sum(1 << bit for bit in (0, 9, 18, 27, 37, 46, 55))  # (one in each part)
-    assert (by_looks.bit_count(), by_name.bit_count()) == (
-        alike.DEFAULT.picture_apart,
-        alike.DEFAULT.picture_apart + 1,
-    )
-    under, over = ("summer lake", "lake view"), ("red barn", "barn owl")
-    assert named(*map(name_of, under)) < alike.DEFAULT.name_cutoff < named(*map(name_of, over))
-    for (one, other), apart in ((under, by_looks), (over, by_name)):
-        a, b = (
-            Print("a", False, name_of(one), picture=0),
-            Print("b", False, name_of(other), picture=apart),
-        )
-        assert compare(a, b).copy()
-        index = Index()
-        index.add(a)
-        index.add(b)
-        assert set(index.copies(a)) == {"b"} and set(index.copies(b)) == {"a"}
-    looks_alone = Rules(overall=0.75, weight=1)  # (8 bits apart: 75% alike, a copy)
-    spread = sum(1 << bit for bit in range(0, 64, 8))  # (one in each part of 8)
-    a, b = Print("a", False, "cat", picture=0), Print("b", False, "dog", picture=spread)
-    assert compare(a, b, looks_alone).copy(looks_alone)
-    index = Index(looks_alone)
+@pytest.mark.parametrize(
+    ("rules", "one", "other", "bits"),
+    [
+        (Rules(picture_apart=0), "cat 1", "dog 2", (0, 63)),
+        (alike.DEFAULT, "red barn", "barn owl", (0, 9, 18, 27, 37, 46, 55)),
+        (Rules(overall=0.75, weight=1), "cat 1", "dog 2", range(0, 64, 8)),
+    ],
+    ids=["by looks", "by the name too", "by looks alone"],
+)
+def test_copies_at_the_edges_of_what_is_looked_at(rules, one, other, bits):
+    """A copy whose name has other numbers is found by what it looks like, as far apart as that
+    alone makes it one, however its bits are spread (names may count for nothing: further then).
+    One whose name makes up for how unlike it looks is found though no part of their fingerprints
+    is the same."""
+    a = Print("a", False, name_of(one), picture=0)
+    b = Print("b", False, name_of(other), picture=sum(1 << bit for bit in bits))
+    assert compare(a, b, rules).copy(rules)
+    index = Index(rules)
     index.add(a)
     index.add(b)
-    assert set(index.copies(a)) == {"b"}
+    assert set(index.copies(a)) == {"b"} and set(index.copies(b)) == {"a"}
 
 
 def test_a_thumbnails_size_isnt_the_files():

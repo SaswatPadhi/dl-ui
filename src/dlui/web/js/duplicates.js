@@ -17,13 +17,14 @@ const DROPDOWNS = { "dd-fingerprints": "fingerprints", "dd-checksums": "checksum
 const percent = (share) => Math.round(share * 100);
 const share = (n) => n / 100;
 const shown = (n) => `${n}%`;
-// Each slider's setting; its place (0 to 100) of the setting's, and the setting's of its place; and
-// its place as it's shown, and as it's read out. The weighting's place is the names' share.
+// Each slider's setting; its place of the setting's, and the setting's of its place; and its place
+// as it's shown, and as it's read out. The weighting's place is the names' share.
 const SLIDERS = {
   "dd-overall": ["overall", percent, share, shown, shown],
   "dd-weight": ["weight", (w) => 100 - percent(w), (n) => (100 - n) / 100, (n) => `${100 - n} / ${n}`,
     (n) => `Appearance ${100 - n}%, name ${n}%`],
   "dd-named": ["named", percent, share, shown, shown],
+  "dd-named-most": ["named_most", Number, Number, String, String],
   "dd-visual": ["visual", percent, share, shown, shown],
   "dd-crop": ["crop", percent, share, shown, shown],
 };
@@ -47,7 +48,7 @@ async function save(changes) {
 /** Show where a slider is. */
 function show(slider) {
   const n = Number(slider.value);
-  slider.closest(".set-ctrl").querySelector("output").textContent = SLIDERS[slider.id][3](n);
+  box.querySelector(`output[for="${slider.id}"]`).textContent = SLIDERS[slider.id][3](n);
   slider.setAttribute("aria-valuetext", SLIDERS[slider.id][4](n));
 }
 

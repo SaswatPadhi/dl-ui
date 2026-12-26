@@ -13,7 +13,7 @@ SHOWN = """() => [
     .map((el) => el.textContent.trim()),
   ...[...document.querySelectorAll('#duplicates [role=switch]')].map((el) => el.checked)]"""
 SHOWS = f"(want) => JSON.stringify(({SHOWN})()) === JSON.stringify(want)"
-DEFAULTS = ["1", "1", "70%", "75 / 25", "85%", "90%", "3%", "6", "2", True, True]
+DEFAULTS = ["1", "1", "70%", "75 / 25", "85%", "10", "90%", "3%", "6", "2", True, True]
 
 
 def test_duplicates_are_saved_as_theyre_changed(page):
@@ -32,9 +32,13 @@ def test_duplicates_are_saved_as_theyre_changed(page):
     assert page.evaluate(SHOWN)[2] == "72%"  # (as it's moved)
     page.focus("#dd-weight")
     page.keyboard.press("ArrowLeft")
-    saved = "(r) => r.fingerprints === 3 && !r.shapes && r.overall === 0.72 && r.weight === 0.76"
+    page.focus("#dd-named-most")
+    page.keyboard.press("ArrowRight")
+    saved = """(r) => r.fingerprints === 3 && !r.shapes && r.overall === 0.72 && r.weight === 0.76
+      && r.named_most === 15"""
     until(page, f"async () => ({saved})(await ({RULES})())")
-    until(page, SHOWS, ["3", "1", "72%", "76 / 24", "85%", "90%", "3%", "6", "2", False, True])
+    now = ["3", "1", "72%", "76 / 24", "85%", "15", "90%", "3%", "6", "2", False, True]
+    until(page, SHOWS, now)
     page.evaluate("""() => fetch('api/settings', {method: 'PUT',
       headers: {'content-type': 'application/json'}, body: '{"duplicates": {"named": 0.9}}'})""")
     until(page, f"() => ({SHOWN})()[4] === '90%'")

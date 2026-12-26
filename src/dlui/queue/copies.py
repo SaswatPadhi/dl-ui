@@ -284,7 +284,7 @@ class Copies:
         began = asyncio.get_running_loop().time()
         try:
             now = self.index.rules
-            if (rules.look_apart, rules.frame_apart) != (now.look_apart, now.frame_apart):
+            if Index.made_for(rules) != Index.made_for(now):
                 self._indexing = Index(rules)
                 for key in list(self.index.prints):
                     if (p := self.index.prints.get(key)) is not None:  # (still: gone meanwhile)
@@ -1006,20 +1006,28 @@ class Copies:
         if (p := _merged(self._from_jobs.get(key), self._from_disk.get(key))) is None:
             if key in self.index.prints:
                 self._unpair(key)
-                self.index.remove(key)
+                others = self.index.remove(key)
                 if self._indexing is not None:
                     self._indexing.remove(key)
                 self.version += 1
+                self._pair_again(others)
         elif self.index.prints.get(key) != p:
             self._put(p)
 
     def _put(self, p: Print) -> None:
         """A file compared as it is now: its copies anew."""
         self._unpair(p.key)
-        self.index.add(p)
+        others = self.index.add(p)
         if self._indexing is not None:
             self._indexing.add(p)
         self._pair(p)
+        self._pair_again(others)
+
+    def _pair_again(self, keys: Iterable[str]) -> None:
+        """These files' copies anew, as another came or went (their name: ``Index.add``)."""
+        for key in keys:
+            self._unpair(key)
+            self._pair(self.index.prints[key])
 
     def _pair(self, p: Print) -> None:
         """A file's copies, as the index finds them, both ways."""

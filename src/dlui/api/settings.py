@@ -60,6 +60,7 @@ class DuplicatesIn(BaseModel):
     overall: float | None = None  # alike overall, over it: copies
     weight: float | None = None  # of what they look like, overall (their names: the rest)
     named: float | None = None  # by names alone, over it, while what one looks like isn't known
+    named_most: int | None = None  # but for a name that matches more files than this
     shapes: bool | None = None  # overall, times how close their shapes are
     lengths: bool | None = None  # videos', times how close their lengths are
     visual: float | None = None  # what they look like, shown as alike over it

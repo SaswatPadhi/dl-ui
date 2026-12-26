@@ -664,12 +664,20 @@
                     </div>
                     <div class="list-group-item set-row set-row-range">
                       <div class="set-meta">
-                        <label for="dd-named" class="set-title">Name-only threshold</label>
+                        <span class="set-title">Name-only matches</span>
                         <span class="set-desc">Used before a preview exists</span>
                       </div>
-                      <div class="set-ctrl set-slider">
+                      <div class="set-ctrl set-balance">
+                        <div class="dd-balance-head">
+                          <label for="dd-named">Threshold</label>
+                          <output for="dd-named" class="dd-value"></output>
+                        </div>
                         <input id="dd-named" class="form-range" type="range" min="50" max="100" step="1">
-                        <output for="dd-named" class="dd-value"></output>
+                        <div class="dd-balance-head">
+                          <label for="dd-named-most">Max. matches</label>
+                          <output for="dd-named-most" class="dd-value"></output>
+                        </div>
+                        <input id="dd-named-most" class="form-range" type="range" min="5" max="100" step="5">
                       </div>
                     </div>
                     <div class="list-group-item set-row">

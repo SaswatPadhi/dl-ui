@@ -250,6 +250,7 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
 #speed-text { flex: 0 0 5.25rem; padding-inline: .4rem; text-align: end; font-variant-numeric: tabular-nums; }
 .set-balance { flex-direction: column; align-items: stretch; gap: .2rem; width: 14.5rem; max-width: 100%; }
 .dd-balance-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; font-size: .78rem; color: var(--bs-secondary-color); }
+.form-range + .dd-balance-head { margin-top: .35rem; } /* (another slider's, under one) */
 .dd-balance-head .dd-value { min-width: 0; color: var(--bs-body-color); font-weight: 500; }
 .dd-value { min-width: 2.6rem; text-align: end; font-size: .8125rem; font-weight: 500; font-variant-numeric: tabular-nums; }
 .dd-switches { flex-direction: column; align-items: flex-end; gap: .3rem; }

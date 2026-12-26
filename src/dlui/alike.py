@@ -10,11 +10,13 @@ Settings has it (``Rules``: 3 to 1, by default), times how close their shapes ar
 over the wider's) and, videos, their lengths (the shorter over the longer); exact copies, 1. One is
 a copy of the other if they're exact copies, if overall they're over its threshold, or, while what
 one of them looks like isn't known yet, if their names are over theirs: that's still to be seen.
+But a name that matches many files' (more than ``Rules.named_most``: "01.jpg", one in every
+gallery) says nothing of any of them by itself.
 
-Most pairs are never compared. One over the overall threshold either looks much like the other
-(``Rules.look_apart`` bits apart at most; a video, a frame of it ``frame_apart`` bits from one of
-the other's: so a part of their fingerprints is the same, ``Index``), or has a name much like its
-(``Rules.name_cutoff`` or more: among the names with its numbers).
+Most pairs are never compared. Two pictures over the overall threshold look much like each other
+(``Rules.look_apart`` bits apart at most: a part of their fingerprints is the same), or their
+names, of the same numbers, make up for it (``Rules.most_apart``); of two videos, a frame of each
+is of the same moment (``frame_apart``: a part of those is the same). See ``Index``.
 """
 
 from __future__ import annotations
@@ -26,7 +28,8 @@ import logging
 import math
 import re
 import unicodedata
-from dataclasses import asdict, dataclass, fields, replace
+from collections.abc import Iterable
+from dataclasses import asdict, dataclass, field, fields, replace
 from typing import Any
 
 from rapidfuzz import fuzz, process
@@ -73,20 +76,22 @@ class Rules:
     """When files are copies, as Settings has it (Duplicates): overall, over ``overall``, what
     they look like counting ``weight`` of it (their names, the rest), times how close their shapes
     are (with ``shapes``) and videos' lengths (with ``lengths``); by their names alone, over
-    ``named``, while what one of them looks like isn't known. What they look like is shown as alike
-    over ``visual``. A thumbnail of another shape than the file it's compared with (the narrower
-    over the wider, under 1 - ``crop``) is cropped: what it looks like isn't compared. Pictures are
-    looked for by what they look like ``picture_apart`` bits apart at most (further, by their
-    names: which copies are found doesn't change, only how), and videos' frames are of the same
-    moment ``frame_apart`` bits apart at most (near twins: their fingerprints in one part more than
-    that, one of them is the same). And so many files are fingerprinted at once (``fingerprints``,
-    of each kind: copies.py), and checksummed (``checksums``)."""
+    ``named``, while what one of them looks like isn't known: those of names with no more matches
+    than ``named_most``. What they look like is shown as alike over ``visual``. A thumbnail of
+    another shape than the file it's compared with (the narrower over the wider, under 1 -
+    ``crop``) is cropped: what it looks like isn't compared. Pictures are looked for by what they
+    look like ``picture_apart`` bits apart at most (further, by their names: which copies are found
+    doesn't change, only how), and videos' frames are of the same moment ``frame_apart`` bits apart
+    at most (near twins: their fingerprints in one part more than that, one of them is the same).
+    And so many files are fingerprinted at once (``fingerprints``, of each kind: copies.py), and
+    checksummed (``checksums``)."""
 
     fingerprints: int = 1
     checksums: int = 1
     overall: float = 0.7
     weight: float = 0.75
     named: float = 0.85
+    named_most: int = 10
     shapes: bool = True
     lengths: bool = True
     visual: float = 0.9
@@ -96,7 +101,8 @@ class Rules:
 
     def __post_init__(self) -> None:
         """Raises ValueError if it isn't one Settings offers."""
-        counts = (self.fingerprints, self.checksums, self.picture_apart, self.frame_apart)
+        counts = (self.fingerprints, self.checksums, self.named_most)
+        counts += (self.picture_apart, self.frame_apart)
         shares = (self.overall, self.weight, self.named, self.visual, self.crop)
         if any(isinstance(n, bool) or not isinstance(n, int) for n in counts):
             raise ValueError("Counts are whole numbers")
@@ -110,6 +116,8 @@ class Rules:
             math.isfinite(s) and 0.5 <= s <= 1 for s in (self.overall, self.named, self.visual)
         ):
             raise ValueError("Thresholds from 50% to 100%")
+        if not 5 <= self.named_most <= 100:
+            raise ValueError("5 to 100 matches by their names alone, at most")
         if not (math.isfinite(self.weight) and 0 <= self.weight <= 1):
             raise ValueError("What they look like counts 0% to 100%")
         if not (math.isfinite(self.crop) and 0 <= self.crop <= 0.2):
@@ -152,24 +160,12 @@ class Rules:
     @functools.cached_property
     def look_apart(self) -> int:
         """Bits apart, at most, of pictures looked for by what they look like: ``picture_apart``,
-        or further while what they look like alone makes copies of them (a name counting too
-        little to make up for it, as copies of no name alike, with other numbers, aren't found by
-        it): ``name_cutoff`` finds the rest."""
+        or further while what they look like alone makes copies of them, whatever their names.
+        Those further still are looked for among names of the same numbers alone."""
         apart = self.picture_apart
         while self.weight * looks(0, (1 << apart + 1) - 1) >= self.overall:  # (as ``compare``'s)
             apart += 1
         return apart
-
-    @functools.cached_property
-    def name_cutoff(self) -> float:
-        """Under it, a name too unlike to make a copy of a file that doesn't look like it at all
-        closely (more than ``look_apart`` bits apart): overall, they wouldn't reach the threshold,
-        nor by their names alone (``named``: where what one looks like isn't told)."""
-        if self.weight >= 1:  # (names don't count overall)
-            return self.named
-        far = looks(0, (1 << self.look_apart + 1) - 1)
-        least = math.floor(100 * (self.overall - self.weight * far) / (1 - self.weight)) / 100
-        return min(self.named, least)
 
     @functools.cached_property
     def most_apart(self) -> int:
@@ -200,6 +196,7 @@ def name_of(name: str) -> str:
     return " ".join(re.sub(r"[\W_]+", " ", folded).split())
 
 
+@functools.lru_cache(1 << 14)
 def numbers(name: str) -> tuple[int, ...]:
     """The numbers in a name (``name_of``'s), in order."""
     return tuple(int(n) for n in _NUMBER.findall(name))
@@ -334,21 +331,6 @@ def _comparable(a: Print, b: Print, rules: Rules = DEFAULT) -> bool:
     return (a.own and b.own) or closeness(_shape(a), _shape(b)) >= 1 - rules.crop
 
 
-def _unlike(a: Print, b: Print, score: float | None, rules: Rules = DEFAULT) -> bool:
-    """Whether two files can't be copies, as it's quickly told (``compare`` tells the rest):
-    pictures further apart than ``most_apart``; or, how alike they look not known (or not told: a
-    cropped thumbnail), names under the threshold (``score``: fuzz.ratio's, where their names
-    found them)."""
-    if a.checksum and a.checksum == b.checksum:
-        return False
-    if a.video != b.video:
-        return True
-    if not a.video and a.picture is not None and b.picture is not None and _comparable(a, b, rules):
-        return (a.picture ^ b.picture).bit_count() > rules.most_apart
-    both = a.video and a.footage and b.footage
-    return not both and score is not None and score < 100 * rules.named
-
-
 def _parts(fingerprint: int, parts: int) -> list[tuple[int, int]]:
     """A fingerprint in so many ``parts``, each with where it is."""
     edges = [round(n * BITS / parts) for n in range(parts + 1)]
@@ -358,94 +340,197 @@ def _parts(fingerprint: int, parts: int) -> list[tuple[int, int]]:
     ]
 
 
+@dataclass
+class _Name:
+    """A name some files have: those files, the names like it, over Settings' threshold (itself not
+    among them), and how many files have one of these, or it."""
+
+    files: set[str] = field(default_factory=set)
+    like: set[str] = field(default_factory=set)
+    many: int = 0
+
+
 class Index:
     """The files as they're compared: each one's ``Print``, and what finds those that could be its
-    copies without looking at all the others (``candidates``)."""
+    copies without looking at all the others (``candidates``). It's made for some rules
+    (``made_for``); it goes by the others as they are (``rules``)."""
 
     def __init__(self, rules: Rules = DEFAULT) -> None:
-        self.rules = rules  # (their fingerprints' parts by its ``look_apart``, ``frame_apart``)
+        self.rules = rules
         self.prints: dict[str, Print] = {}
-        self._looks: dict[tuple[bool, int, int], set[str]] = {}  # (video, part, its bits)
-        self._names: dict[tuple[bool, tuple[int, ...]], dict[str, str]] = {}  # by their numbers
+        # Pictures' fingerprints, by each part of them (which part, and its bits), and by the
+        # numbers in their names; and the videos, by each part of their frames'
+        self._looks: dict[tuple[int, int], dict[str, int]] = {}
+        self._numbered: dict[tuple[int, ...], dict[str, int]] = {}
+        self._frames: dict[tuple[int, int], set[str]] = {}
+        # Files' names: pictures' or videos', by the numbers in them
+        self._names: dict[tuple[bool, tuple[int, ...]], dict[str, _Name]] = {}
         self._bytes: dict[str, set[str]] = {}  # by checksum
 
-    def _keys(
-        self, p: Print
-    ) -> tuple[set[tuple[bool, int, int]], tuple[bool, tuple[int, ...]] | None]:
-        """What finds a file: the parts of its fingerprints (a picture's; a video's frames' and
-        picture's, of fewer bits apart: ``frame_apart``), and its name's numbers."""
-        if p.video:
-            parts = self.rules.frame_apart + 1
-            looks = {(True, *part) for f in p.footage for part in _parts(f, parts)}
-        else:
-            prints = () if p.picture is None else _parts(p.picture, self.rules.look_apart + 1)
-            looks = {(False, *part) for part in prints}
-        return looks, ((p.video, numbers(p.name)) if p.name else None)
+    @staticmethod
+    def made_for(rules: Rules) -> tuple[Any, ...]:
+        """What an index is made for: how many parts fingerprints are in, and which names match."""
+        return rules.look_apart, rules.frame_apart, rules.named
 
-    def add(self, p: Print) -> None:
-        """A file, or what's known of it now."""
-        self.remove(p.key)
+    def add(self, p: Print) -> set[str]:
+        """A file, or what's known of it now. The others whose copies may change by that: those
+        whose names match too many files from now on, or no longer do (``telling``)."""
+        was, others = self.prints.get(p.key), set()
+        renamed = was is None or (was.video, was.name) != (p.video, p.name)
+        if renamed or was.footage != p.footage:
+            self._unlook(was)
+            self._look(p)
+        if renamed:
+            others = self._unname(was) | self._name(p)
+        if was is None or was.checksum != p.checksum:
+            self._unsum(was)
+            if p.checksum:
+                self._bytes.setdefault(p.checksum, set()).add(p.key)
         self.prints[p.key] = p
-        looks, names = self._keys(p)
-        for key in looks:
-            self._looks.setdefault(key, set()).add(p.key)
-        if names:
-            self._names.setdefault(names, {})[p.key] = p.name
-        if p.checksum:
-            self._bytes.setdefault(p.checksum, set()).add(p.key)
+        return others - {p.key}
 
-    def remove(self, key: str) -> None:
-        """A file no longer compared (gone, say)."""
-        if (p := self.prints.pop(key, None)) is None:
+    def remove(self, key: str) -> set[str]:
+        """A file no longer compared (gone, say). The others whose copies may change by that, as
+        ``add``'s."""
+        p = self.prints.pop(key, None)
+        self._unlook(p)
+        self._unsum(p)
+        return self._unname(p)
+
+    def _look(self, p: Print) -> None:
+        if p.video:
+            for part in self._parts(p):
+                self._frames.setdefault(part, set()).add(p.key)
+        elif p.picture is not None:
+            for part in self._parts(p):
+                self._looks.setdefault(part, {})[p.key] = p.picture
+            self._numbered.setdefault(numbers(p.name), {})[p.key] = p.picture
+
+    def _unlook(self, p: Print | None) -> None:
+        if p is None:
             return
-        looks, names = self._keys(p)
-        for found in looks:
-            keys = self._looks[found]
-            keys.discard(key)
-            if not keys:
-                del self._looks[found]
-        if names:
-            group = self._names[names]
-            del group[key]
-            if not group:
-                del self._names[names]
-        if p.checksum:
-            same = self._bytes[p.checksum]
-            same.discard(key)
-            if not same:
-                del self._bytes[p.checksum]
+        for part in self._parts(p):
+            _drop(self._frames if p.video else self._looks, part, p.key)
+        if not p.video and p.picture is not None:
+            _drop(self._numbered, numbers(p.name), p.key)
+
+    def _parts(self, p: Print) -> set[tuple[int, int]]:
+        """The parts of a file's fingerprints: a picture's; a video's frames' and picture's, of
+        fewer bits apart."""
+        if p.video:
+            return {part for f in p.footage for part in _parts(f, self.rules.frame_apart + 1)}
+        return set() if p.picture is None else {*_parts(p.picture, self.rules.look_apart + 1)}
+
+    def _unsum(self, p: Print | None) -> None:
+        if p and p.checksum:
+            _drop(self._bytes, p.checksum, p.key)
+
+    def _group(self, p: Print) -> dict[str, _Name]:
+        """The names with the numbers a file's has, of files of its kind."""
+        return self._names[p.video, numbers(p.name)]
+
+    def _name(self, p: Print) -> set[str]:
+        if not p.name:
+            return set()
+        group = self._names.setdefault((p.video, numbers(p.name)), {})
+        if (mine := group.get(p.name)) is None:
+            like = _alike(p.name, group, self.rules.named)
+            many = sum(len(group[name].files) for name in like)
+            mine = group[p.name] = _Name(set(), like, many)
+            for name in like:
+                group[name].like.add(p.name)
+        mine.files.add(p.key)
+        return self._more(group, mine, 1)
+
+    def _unname(self, p: Print | None) -> set[str]:
+        if not p or not p.name:
+            return set()
+        group = self._group(p)
+        mine = group[p.name]
+        mine.files.discard(p.key)
+        others = self._more(group, mine, -1)
+        if not mine.files:
+            for name in mine.like:
+                group[name].like.discard(p.name)
+            _drop(self._names, (p.video, numbers(p.name)), p.name)
+        return others
+
+    def _more(self, group: dict[str, _Name], mine: _Name, n: int) -> set[str]:
+        """One file more (``n``) of a name, or one fewer: the files whose names match too many by
+        that, or no longer do."""
+        changed: set[str] = set()
+        for one in (mine, *(group[name] for name in mine.like)):
+            told = self._tells(one)
+            one.many += n
+            if self._tells(one) != told:
+                changed |= one.files
+        return changed
+
+    def _tells(self, name: _Name) -> bool:
+        return name.many - 1 <= self.rules.named_most
+
+    def telling(self, p: Print) -> bool:
+        """Whether a file's name says something of it by itself: no more others match it than
+        ``named_most``."""
+        return bool(p.name) and self._tells(self._group(p)[p.name])
 
     def candidates(self, p: Print) -> set[str]:
-        """The files that could be copies of ``p``: all others are too unlike to be."""
-        return set(self._candidates(p))
-
-    def _candidates(self, p: Print) -> dict[str, float | None]:
-        """``candidates``, each with how alike its name is to ``p``'s where that's what found it
-        (fuzz.ratio's: ``named`` times 100), else None. While what ``p`` looks like isn't known,
-        it's a copy by its name alone, if at all: names less alike aren't looked at."""
-        looks, names = self._keys(p)
-        found = dict.fromkeys(set().union(*(self._looks.get(key, ()) for key in looks)))
-        if names and (group := self._names.get(names)):
-            cutoff = self.rules.name_cutoff if p.seen() else self.rules.named
-            alike = process.extract(
-                p.name, group, scorer=fuzz.ratio, score_cutoff=100 * cutoff, limit=None
-            )
-            found |= {key: score for _, score, key in alike}
+        """The files that could be copies of ``p`` (one of the index's): all others are too unlike
+        to be."""
+        found: set[str] = set()
+        if p.video:
+            for part in self._parts(p):
+                found |= self._frames[part]
+        elif p.picture is not None:
+            look, apart = p.picture, self.rules.most_apart
+            near = [self._looks[part] for part in self._parts(p)]
+            for pictures in (*near, self._numbered[numbers(p.name)]):
+                found.update(
+                    key for key, other in pictures.items() if (look ^ other).bit_count() <= apart
+                )
         if p.checksum:
-            for key in self._bytes.get(p.checksum, ()):
-                found.setdefault(key, None)
-        found.pop(p.key, None)
+            found |= self._bytes[p.checksum]
+        if p.name:
+            found |= self._by_name(p)
+        found.discard(p.key)
+        return found
+
+    def _by_name(self, p: Print) -> set[str]:
+        """The files that could be copies of ``p`` for their names, whatever they look like."""
+        group, rules, found = self._group(p), self.rules, set()
+        if self.telling(p):  # (while what one looks like isn't known)
+            for name in (p.name, *group[p.name].like):
+                if self._tells(group[name]):
+                    found |= group[name].files
+        if p.video and p.footage and rules.overall <= 1 - rules.weight:  # (names count for so much)
+            for name in _alike(p.name, group, rules.overall / (1 - rules.weight)):
+                found |= group[name].files
         return found
 
     def copies(self, p: Print) -> dict[str, Likeness]:
         """The files that are copies of ``p`` (or may well be), and how alike each is."""
         found = {}
-        for key, score in self._candidates(p).items():
+        for key in self.candidates(p):
             other = self.prints[key]
             if (
-                not _unlike(p, other, score, self.rules)
-                and (likeness := compare(p, other, self.rules))
+                (likeness := compare(p, other, self.rules))
                 and likeness.copy(self.rules)
+                and (likeness.visual is not None or (self.telling(p) and self.telling(other)))
             ):
                 found[key] = likeness
         return found
+
+
+def _drop(by: dict[Any, Any], at: Any, key: str) -> None:
+    """What's kept of a file (``key``) at a place, gone; and the place, if that was the last."""
+    kept = by[at]
+    kept.pop(key) if isinstance(kept, dict) else kept.discard(key)
+    if not kept:
+        del by[at]
+
+
+def _alike(name: str, among: Iterable[str], share: float) -> set[str]:
+    """The names at least so alike to one (``named``; all of the same numbers), itself too."""
+    cutoff = 100 * share - 1e-9  # (0.55 times 100 is a little over 55)
+    alike = process.extract(name, list(among), scorer=fuzz.ratio, score_cutoff=cutoff, limit=None)
+    return {other for other, *_ in alike}
