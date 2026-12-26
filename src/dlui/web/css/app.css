@@ -533,6 +533,8 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 #files-modal .files-order > :not([hidden], :not([hidden]) ~ *) { margin-left: 0;
   border-top-left-radius: var(--bs-btn-border-radius); border-bottom-left-radius: var(--bs-btn-border-radius); }
 @media (max-width: 991.98px) { #files-sort { flex-basis: 100%; } .files-order .btn { padding-inline: .25rem; } } /* filling a row */
+/* On a phone, how much there is makes room for what's chosen: a second line would move the list */
+@media (max-width: 575.98px) { .modal-footer:has(> :is(#files-delete, #files-restore):enabled:not(.d-none)) #files-count { display: none; } }
 /* A file's copies' two: a row of their own, side by side while there's room, else a row each, filled */
 .files-orders { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: .5rem; }
 .files-orders > .files-order { flex: 1 1 auto; }

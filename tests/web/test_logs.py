@@ -10,7 +10,7 @@ import re
 import pytest
 
 from dlui.serverlog import ServerLog
-from tests.web.conftest import DESKTOP, finished_job, open_page, serve, settled, until
+from tests.web.conftest import DESKTOP, PHONE, finished_job, open_page, serve, settled, until
 
 
 def test_a_logs_runs_all_hidden_say_so_after_its_files(browser):
@@ -35,6 +35,27 @@ def test_a_logs_runs_all_hidden_say_so_after_its_files(browser):
         assert page.is_visible("#log-text .log-files")
         page.click("#log-text [data-show-all]")
         until(page, runs)
+        page.context.close()
+        assert not page.errors
+
+
+def test_a_logs_footer_on_a_phone_is_a_line(browser):
+    """The runs shown, the job's id, Copy and Close: all of them side by side."""
+    job = finished_job(0)
+    job.id = "0123456789"  # (as long as they are)
+    with serve(jobs=[job]) as site:
+        page = open_page(browser, site.url, PHONE)
+        page.click("#jobs .job .job-tool")
+        page.click("#job-sheet-log")
+        page.wait_for_selector("#log-modal.show")
+        assert page.inner_text("#log-id") == "0123456789"
+        until(
+            page,
+            """() => {
+              const parts = document.querySelectorAll('#log-modal .modal-footer > :is(div, .btn)');
+              const tops = [...parts].map((el) => el.getBoundingClientRect().top);
+              return tops.length === 3 && Math.max(...tops) - Math.min(...tops) < 10; }""",
+        )
         page.context.close()
         assert not page.errors
 

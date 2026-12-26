@@ -49,7 +49,7 @@ export function openLog(id) {
   shownText = "";
   showShown([]);
   setHeader(state.jobs.get(id));
-  $("#log-id").textContent = `job ${id}`;
+  $("#log-id").innerHTML = `<span class="d-none d-sm-inline">job </span>${esc(id)}`;
   box.textContent = "Loading…";
   updateCopy();
   modal.show();

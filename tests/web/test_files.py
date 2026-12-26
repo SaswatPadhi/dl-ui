@@ -211,6 +211,25 @@ def test_the_sort_buttons_shown_are_a_group(browser):
         assert not page.errors
 
 
+def test_files_chosen_on_a_phone_leave_the_list_where_it_is(browser):
+    """What's chosen is said in the footer's one line, how much there is making room for it."""
+    with serve(files=[f"a file {n}.txt" for n in range(12)]) as site:
+        page = open_page(browser, site.url, PHONE)
+        page.click("#open-downloads")
+        until(page, f"() => ({COUNT})().startsWith('12 items')")
+        high = "() => document.querySelector('#files-modal .modal-footer').offsetHeight"
+        line = until(page, high)
+        for n in range(3):
+            page.check(f"#files-list [data-idx='{n}'] input")
+        assert page.inner_text("#files-delete").startswith("Delete 3 files")
+        assert page.is_hidden("#files-count")
+        assert page.evaluate(high) < line + 10  # (another line is 30 or more)
+        page.click("#files-modal [data-select=none]")
+        assert page.is_visible("#files-count")
+        page.context.close()
+        assert not page.errors
+
+
 def test_a_folder_on_its_way_says_so(page, site):
     """Until a folder's first listing comes, the window says it's being listed, not empty."""
     (site.downloads / "g").mkdir()
