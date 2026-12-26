@@ -4,7 +4,6 @@ options, its log), and the navbar, on top as the page scrolls past them."""
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -375,15 +374,15 @@ def test_the_navbars_buttons_have_a_color_each(device, request):
     assert len({border for _, _, border in rest}) == 1
 
     def tinted(n: int | None) -> None:
-        """The ``n``th alone is (None: none is)."""
+        """The ``n``th alone is, or comes to be, background and border (None: none is); the
+        icons as they were."""
         until(
             page,
-            f"(was) => JSON.stringify(({PAINT})()) {'!==' if n is not None else '==='} was",
-            json.dumps(rest, separators=(",", ":")),
+            f"""([was, want]) => ({PAINT})().every(([icon, back, border], i) =>
+              icon === was[i][0] && (back !== was[i][1]) === (i === want)
+              && (border !== was[i][2]) === (i === want))""",
+            [rest, n],
         )
-        for i, (now, was) in enumerate(zip(page.evaluate(PAINT), rest, strict=True)):
-            assert now[0] == was[0]
-            assert (now[1] != CLEAR, now[2] != was[2]) == (i == n, i == n)
 
     if device == "page":
         for n, btn in enumerate(page.query_selector_all(".navbar .btn")):

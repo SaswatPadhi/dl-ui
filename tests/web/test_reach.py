@@ -26,6 +26,11 @@ def site() -> Iterator[Site]:
         yield served
 
 
+def starts(page: Any, sel: str, at: float) -> None:
+    """It's there, or comes to be: a frame after what's over it came or went."""
+    until(page, f"([sel, at]) => Math.abs(({RECT})(sel).top - at) < 1", [sel, at])
+
+
 def passes(page: Any, script: str) -> None:
     """The page's time goes on, a second at once, till ``script`` is true (what it asks for
     meanwhile has a moment to come, or not to)."""
@@ -59,8 +64,8 @@ def test_a_banner_says_so_over_everything(device, request):
     assert page.evaluate(
         "() => !!document.elementFromPoint(innerWidth / 2, 5).closest('#offline-banner')"
     )
-    assert abs(settled(page, RECT, window)["top"] - top - banner["bottom"]) < 1
-    assert abs(page.evaluate(RECT, "#app-view > nav")["top"] - banner["bottom"]) < 1
+    starts(page, window, top + banner["bottom"])
+    starts(page, "#app-view > nav", banner["bottom"])
     assert page.evaluate(SAID) == []
     page.click("#tasks-modal .btn-close")
     page.clock.run_for(1000)
@@ -88,5 +93,5 @@ def test_a_banner_says_so_over_everything(device, request):
     page.context.set_offline(False)
     passes(page, f"() => !({AWAY})()")
     passes(page, "() => !!document.querySelector('#files-list [title=\"a.txt\"]')")
-    assert page.evaluate(RECT, "#app-view > nav")["top"] == 0
-    until(page, f"() => Math.abs(({RECT})('#files-modal .modal-content').top - {top}) < 1")
+    starts(page, "#app-view > nav", 0)
+    starts(page, "#files-modal .modal-content", top)
