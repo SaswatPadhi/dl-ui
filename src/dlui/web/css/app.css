@@ -844,6 +844,19 @@ summary { cursor: pointer; }
 .token-value { font-size: .8rem; }
 .token-example { white-space: pre-wrap; overflow-wrap: anywhere; } /* the token: wrapped, on a phone too */
 
+/* The navbar's buttons, each its own color: its icon's, in a gray border; and a tint of it while it's hovered or
+   pressed (the eye: while it's on) */
+.navbar { --eye: #7048c6; --copies: #b45f06; --folder: #0d6efd; --work: #198754; --tune: #0b7285; }
+[data-bs-theme="dark"] .navbar { --eye: #bfa0f5; --copies: #f0b35a; --folder: #7db1ff; --work: #74c99b; --tune: #66c7d8; }
+#hidden-btn { --hue: var(--eye); }
+#open-dupes { --hue: var(--copies); }
+#open-downloads { --hue: var(--folder); }
+.navbar [data-bs-target="#tasks-modal"] { --hue: var(--work); }
+.navbar [data-bs-target="#settings-modal"] { --hue: var(--tune); }
+.navbar .btn { --tint: color-mix(in srgb, var(--hue) 14%, transparent); --rim: color-mix(in srgb, var(--hue) 45%, transparent);
+  --bs-btn-color: var(--hue); --bs-btn-border-color: color-mix(in srgb, var(--bs-secondary) 50%, transparent);
+  --bs-btn-hover-color: var(--hue); --bs-btn-hover-bg: var(--tint); --bs-btn-hover-border-color: var(--rim);
+  --bs-btn-active-color: var(--hue); --bs-btn-active-bg: var(--tint); --bs-btn-active-border-color: var(--rim); }
 /* The navbar's buttons never look focused, nor hovered on a phone: a window closed with Esc gives its
    button the keyboard's focus back, and a phone keeps the button last tapped hovered, both of which
    looked like a button left on. Only the eye looks on, while hidden jobs are shown (its keyboard focus

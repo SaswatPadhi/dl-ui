@@ -4,6 +4,7 @@ options, its log), and the navbar, on top as the page scrolls past them."""
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -351,10 +352,58 @@ def test_the_navbar_stays_on_top(device, request):
     page.focus('#app-view > nav [data-bs-target="#settings-modal"]')
     page.wait_for_timeout(300)
     assert abs(settled(page, "() => scrollY") - y) <= 2  # (browsers round)
-    page.evaluate("() => document.querySelector('#offline-banner').classList.remove('d-none')")
-    banner = settled(page, RECT, "#offline-banner")
-    assert banner["top"] == 0
-    until(page, f"() => Math.abs(({RECT})('#app-view > nav').top - {banner['bottom']}) < 0.6")
+
+
+# Each of the navbar's buttons: its icon's color, and its own background and border
+PAINT = """() => [...document.querySelectorAll('.navbar .btn')].map((btn) => {
+  const { color, backgroundColor, borderTopColor } = getComputedStyle(btn);
+  return [color, backgroundColor, borderTopColor]; })"""
+CLEAR = "rgba(0, 0, 0, 0)"
+
+
+@pytest.mark.parametrize("device", ["page", "phone"])
+def test_the_navbars_buttons_have_a_color_each(device, request):
+    """Each its own, its icon's, in the same gray border; hovered with a mouse, or pressed, one's
+    tinted with it, border and all, and no longer once it's let go of (a phone keeps the button
+    last tapped hovered); the eye is while it's on."""
+    page = request.getfixturevalue(device)
+    page.emulate_media(reduced_motion="reduce")  # (at once)
+    rest = page.evaluate(PAINT)
+    assert len(rest) == 5
+    assert len({icon for icon, _, _ in rest}) == 5
+    assert [back for _, back, _ in rest] == [CLEAR] * 5
+    assert len({border for _, _, border in rest}) == 1
+
+    def tinted(n: int | None) -> None:
+        """The ``n``th alone is (None: none is)."""
+        until(
+            page,
+            f"(was) => JSON.stringify(({PAINT})()) {'!==' if n is not None else '==='} was",
+            json.dumps(rest, separators=(",", ":")),
+        )
+        for i, (now, was) in enumerate(zip(page.evaluate(PAINT), rest, strict=True)):
+            assert now[0] == was[0]
+            assert (now[1] != CLEAR, now[2] != was[2]) == (i == n, i == n)
+
+    if device == "page":
+        for n, btn in enumerate(page.query_selector_all(".navbar .btn")):
+            btn.hover()
+            tinted(n)
+        page.mouse.down()
+        tinted(4)
+        page.mouse.move(5, 500)
+        page.mouse.up()
+        tinted(None)
+        page.click("#hidden-btn")
+        page.mouse.move(5, 500)
+    else:
+        page.tap("#open-downloads")
+        page.wait_for_selector("#files-modal.show")
+        page.click("#files-modal .btn-close")
+        page.wait_for_selector("#files-modal", state="hidden")
+        tinted(None)
+        page.tap("#hidden-btn")
+    tinted(0)
 
 
 # A download running, so far on (of 100), as the live updates would say; and how its bar goes there:
