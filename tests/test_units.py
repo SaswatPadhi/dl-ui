@@ -3987,14 +3987,29 @@ def test_no_referer_carries_a_links_credentials(tmp_path):
         ("https://h.test/g?key=1", ["https://h.test/1.jpg", "http://h.test/2.jpg"], None),
         ("http://h.test:81/g?key=1", ["http://h.test/1.jpg"], "http://h.test:81/"),
         ("http://h.test/g?key=1", ["https://h.test/1.jpg"], "http://h.test/"),
+        # (however it's written: curl takes any case, and what has no scheme for http://)
+        ("HTTPS://h.test/g?key=1", ["HTTPS://h.test/1.jpg"], "https://h.test/"),
+        ("https://h.test/g?key=1", ["HTTP://h.test/1.jpg"], None),
+        ("https://h.test/g?key=1", ["h.test/1.jpg"], None),
     ],
 )
 def test_a_site_is_told_a_pages_site_alone(tmp_path, page, links, told):
     """Which page a picture's asked for from (a key in its link, say) no site is told, not the
     page's own, which may send it on to another: curl says the same there. In the clear, to
     http:// from https://, nothing's said, as browsers have it."""
-    argv = fetch_args(ctx(tmp_path, url=page), *links)
-    assert argv[argv.index("--referer") + 1 :][:1] == [told] if told else "--referer" not in argv
+    assert flag(fetch_args(ctx(tmp_path, url=page), *links), "--referer") == told
+
+
+@pytest.mark.parametrize("tool", [GDL, REG.get("opendir")], ids=lambda tool: tool.id)
+def test_nor_is_it_as_sizes_are_looked_up_in_the_clear(tmp_path, tool):
+    """Their links are in a file of their own, not on the command line. (An open directory's are
+    by http://, say, where its https:// link leads there.)"""
+    c, told = ctx(tmp_path, url="https://h.test/od/"), {}
+    for scheme in ("https", "http"):
+        item = Item("a", "a.bin", url=f"{scheme}://h.test/od/a.bin", idx=0)
+        argv, _ = tool.details_command(tool.validate({}), c, [item])
+        told[scheme] = flag(argv, "--referer")
+    assert told == {"https": "https://h.test/", "http": None}
 
 
 def test_mega_links_answers_and_pictures(tmp_path):

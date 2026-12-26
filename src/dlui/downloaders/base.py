@@ -822,9 +822,9 @@ def referer(url: str, links: Iterable[str]) -> str | None:
     """What's said of where ``links`` are asked for from, the page at ``url``: its site alone, as
     browsers tell another one, whose business the rest isn't (which page it is, a key in it). The
     page's own site is told no more: it may send what's asked for on to another, and curl says
-    the same there. Nothing (None) to http:// from https://, as it'd be said in the clear."""
-    site = "/".join(bare_url(url).split("/", 3)[:3])
-    if site.lower().startswith("https:") and any(link.startswith("http:") for link in links):
+    the same there. Nothing (None) from https:// to what isn't, as it'd be said in the clear."""
+    site = "/".join(bare_url(url).split("/", 3)[:3])  # (its scheme in lower case)
+    if site.startswith("https:") and not all(link.lower().startswith("https:") for link in links):
         return None
     return f"{site}/"
 

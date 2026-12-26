@@ -177,11 +177,14 @@ def test_nothing_leaks(dlui, tool, link, ways):
 
 
 def test_what_nobody_asks_for_yet_goes_its_downloads_way(dlui):
-    """Pictures and clips fetched ahead of time; and a picture that an open copies window lacks: of
+    """The sizes that an open directory's listing lacks, there by http:// where its link leads; the
+    pictures and clips fetched ahead of time; and a picture that an open copies window lacks: of
     another profile's download than the file it's opened from, and fetched through that one's."""
     link = LINKS["gallerydl"][0]
+    sizeless = f"{SAFE}/od/python/pics/?redirect={SITE}/od/python/pics/"
     with dlui.without_leaks("alpha"):
         ahead(dlui, 24)
+        listed(dlui, "opendir", sizeless, "alpha", "alpha.test")
         mine = listed(dlui, "gallerydl", link, "alpha", "alpha.test")
         until(
             lambda: all(
