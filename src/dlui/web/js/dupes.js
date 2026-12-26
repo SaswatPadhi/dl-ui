@@ -137,6 +137,20 @@ class Dupes extends FolderFiles {
 
   pace() { return this.comparing || Date.now() < this.settled ? COMPARING : COMPARED; }
 
+  /** Its own copies, as they were listed last: never another file's. */
+  get last() { return `${this.kind}\n${keyOf(this.of)}`; }
+
+  kept(part) {
+    const { tag, comparing, thresholds, counts } = this;
+    return { ...super.kept(part), tag, comparing, thresholds, counts };
+  }
+
+  recall({ tag, comparing, thresholds, counts, ...was }) {
+    Object.assign(this, { tag, comparing, thresholds, counts });
+    super.recall(was);
+    this.heading();
+  }
+
   /** Something was done with them (one was put back, say): seen to every second for a while. */
   again() {
     this.settled = Date.now() + SETTLING;

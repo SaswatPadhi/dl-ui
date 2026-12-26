@@ -381,6 +381,54 @@ def test_back_from_a_set_is_where_it_was(browser):
             assert not page.errors
 
 
+def test_a_set_opened_is_never_shown_as_another(browser):
+    """One set opened after another, the server slow to say what its copies are: none are shown till
+    it does (those of the one before were, as if they were its own). Opened again, a set has its own
+    at once, as they were."""
+    names = "() => [...document.querySelectorAll('#files-list .name')].map((el) => el.textContent)"
+    copies = {
+        one["file"]["path"]: {"file": one["file"], "copies": one["copies"], "comparing": False}
+        for one in (MOON, HARBOUR)
+    }
+    with serve() as site:
+        page = open_page(browser, site.url, DESKTOP)
+        planned(page, [MOON, HARBOUR])
+        held: list[Any] = []
+        page.route("**/api/dupes?*", held.append)
+
+        def answer(path: str) -> None:
+            asked(page, held, 1)
+            route = held.pop()
+            assert route.request.url.endswith(f"path={path.replace('/', '%2F')}")
+            route.fulfill(json=copies[path], headers={"ETag": f'"{path}"'})
+
+        def back() -> None:
+            page.click("#files-path [data-to]")
+            until(page, f"() => ({WINDOW})() === 'sets'")
+
+        page.click("#open-dupes")
+        page.click(f"{tile('moon.jpg')} .pic")
+        answer("a/moon.jpg")
+        moon = ["moon.jpg", "moon (1).jpg", "moon.jpg"]
+        until(page, f"(names) => JSON.stringify(({names})()) === JSON.stringify(names)", moon)
+        back()
+        page.click(f"{tile('harbour.jpg')} .pic")
+        asked(page, held, 1)
+        assert page.inner_text("#files-path .here").strip() == "harbour.jpg"
+        assert page.evaluate(names) == []
+        assert page.inner_text("#files-none") == "Listing…"
+        answer("a/harbour.jpg")
+        harbour = ["harbour.jpg", "Harbour at dusk.jpg"]
+        until(page, f"(names) => JSON.stringify(({names})()) === JSON.stringify(names)", harbour)
+        back()
+        page.click(f"{tile('moon.jpg')} .pic")
+        asked(page, held, 1)
+        assert page.evaluate(names) == moon
+        assert held[0].request.headers["if-none-match"] == '"a/moon.jpg"'
+        page.context.close()
+        assert not page.errors
+
+
 def test_a_finger_on_the_sets(browser):
     """A finger held on a set chooses it, and from then on a tap does, till none is; else a tap
     opens it."""
