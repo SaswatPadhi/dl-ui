@@ -3971,6 +3971,9 @@ def test_pictures_kept_before_fingerprints_get_theirs(settings, registry, file_s
     assert len(kept) == 6
     for fingerprint in kept:
         fingerprint.unlink()
+    with contextlib.closing(sqlite3.connect(settings.db_path)) as db, db:
+        for table in ("compared", "copies"):  # (nor did it keep what's compared)
+            db.execute(f"DELETE FROM {table}")
     with TestClient(create_app(settings, registry)) as client:
         wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 0], [2, 0], None])
         assert sorted(settings.previews_dir.rglob("*.phash")) == sorted(kept)
@@ -4404,8 +4407,9 @@ def test_the_download_folders_files_of_the_same_bytes_are_exact_copies(
     assert sorted(held) == ["x/IMG_9.mp4", "x/trip.mp4", "x/x.mp4"]
     with TestClient(create_app(settings, registry)) as client:
         copies_ = client.app.state.services.manager.copies
-        wait_until(lambda: _counted(client, "x") == counted)
+        wait_until(lambda: copies_.gathered)  # (walked again: what's to be had is known)
         assert (client.portal.call(copies_._sum_todo), len(held)) == ([], 3)
+        assert _counted(client, "x") == counted
 
 
 def test_a_jobs_downloaded_file_is_an_exact_copy_of_one_of_the_same_bytes(
