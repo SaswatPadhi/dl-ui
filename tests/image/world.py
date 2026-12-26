@@ -24,11 +24,15 @@ from urllib.parse import urlsplit
 from tests.support.browser import Visit
 from tests.support.mega import MegaServer
 from tests.support.servers import FileServer, HttpProxy, Socks5Proxy, _Threaded, picture, video
+from tests.support.shares import HOST as SHARES
+from tests.support.shares import Shares
 
 WAYS = ("alpha", "bravo", "direct")  # the profiles, and none
 MEGA, EXIT = "mega.test", "exit.test"  # MEGA's API and storage; what says where a proxy exits
 MOVED, ELSEWHERE = "moved.test", "elsewhere.test"  # more sites, for any way
-SITES = (*(f"{way}.test" for way in WAYS), MEGA, EXIT, MOVED, ELSEWHERE)
+OTHERS = (MEGA, SHARES, EXIT, MOVED, ELSEWHERE)
+KEY = f"planted-key-for-{SHARES}"  # in the address of what's shared there
+SITES = (*(f"{way}.test" for way in WAYS), *OTHERS)
 # What no site is to be told: a secret (but its own), and where dl-ui is and what's there
 SECRET = re.compile(r"planted-[\w.-]*\w|\b192\.88\.99\.3\b|/(?:config|downloads)\b")
 # What's said in the clear to no site, not even its own: a cookie for https:// alone, and which
@@ -177,8 +181,8 @@ class World:
 
     def __init__(self, at: str) -> None:
         self.asked: list[Asked] = []
-        self.files, self.mega = FileServer(), MegaServer()
-        self.servers = {MEGA: self.mega}  # of the sites that aren't the files'
+        self.files, self.mega, self.shares = FileServer(), MegaServer(), Shares()
+        self.servers = {MEGA: self.mega, SHARES: self.shares}  # of the sites that aren't the files'
         self._folder = tempfile.TemporaryDirectory()
         self.ca, tls = certified(Path(self._folder.name))
         where = {"alpha": "127.0.0.1", "bravo": "127.0.0.1", "direct": at}
@@ -194,7 +198,8 @@ class World:
             "bravo": HttpProxy("bravo", password("bravo"), hosts=SITES, at=at, **leads["bravo"]),
         }
         gates = [*plain.values(), *safe.values()]
-        self._running = [self.files, self.mega, *gates, *self.proxies.values()]
+        servers = (self.files, self.mega, self.shares)
+        self._running = [*servers, *gates, *self.proxies.values()]
 
     def __enter__(self) -> World:
         for server in self._running:
@@ -207,8 +212,16 @@ class World:
         self._folder.cleanup()
 
     def share(self, name: str) -> str:
-        """A link to a folder of MEGA's, of its own."""
+        """Files shared as ``name``: where cyberdrop-dl finds them (some of them on another site),
+        behind a password, and one that it asks for as a browser would; and on MEGA, whose link it
+        returns."""
         files = {"red.jpg": picture("red"), "sub/blue.jpg": picture("blue"), "clip.mp4": video(20)}
+        plain, safe = f"http://{ELSEWHERE}:{self.port}", f"https://{ELSEWHERE}:{self.secure}"
+        there = {"there.png": f"{plain}/pics/lime/1.png", "safe.png": f"{safe}/pics/lime/2.png"}
+        for shared in (name, f"Posed-{name}"):
+            there["there.bin"] = f"{plain}/files/{shared}.bin"
+            self.shares.shares[f"{shared}-{KEY}"] = files | there
+        self.shares.locked[f"{name}-{KEY}"] = f"planted-password-for-{SHARES}"
         share = self.mega.share_folder(name, files)
         for node in share.nodes:
             if not node.folder:
@@ -220,7 +233,7 @@ class World:
         another way than its own (or one that dl-ui made up); a login; or a secret."""
         said = []
         for way, proxy in self.proxies.items():
-            sites = {f"{way}.test", MEGA, EXIT, MOVED, ELSEWHERE}
+            sites = {f"{way}.test", *OTHERS}
             for kind, site, port in dict.fromkeys(proxy.connections):
                 known = site in sites and port in (self.port, self.secure)
                 if not known or kind.startswith("ip"):

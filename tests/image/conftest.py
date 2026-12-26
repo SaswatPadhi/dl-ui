@@ -21,6 +21,7 @@ import pytest
 
 from tests.image.world import EXIT, MEGA, SITES, World, password
 from tests.support.browser import StandIn
+from tests.support.shares import CRAWLER
 
 IMAGE = os.environ.get("DLUI_IMAGE", "")
 # Addresses that are nobody's (6to4's relays' once), but the Internet's as far as dl-ui can tell:
@@ -66,6 +67,9 @@ class DlUi:
 
     def __enter__(self) -> DlUi:
         shutil.copytree(FILES / "config", self.folder / "config")
+        plugin = self.folder / "config/cyberdrop-dl/plugins/shares.py"
+        plugin.parent.mkdir(parents=True)
+        plugin.write_text(CRAWLER)
         for name in ("downloads", "browser"):
             (self.folder / name).mkdir()
         (self.folder / "resolv.conf").write_text(f"nameserver {HERE}\n")  # (which doesn't answer)
@@ -75,8 +79,10 @@ class DlUi:
             network += ["--add-host", f"{site}:{HERE}"]
         network += ["--cap-add", "NET_ADMIN", *resolver, "-v", f"{FILES}/packets.py:/packets.py:ro"]
         # The sites' CA is the one that the image trusts: its system's list, and Python's tools' own
-        whose = ["--entrypoint", "python3", IMAGE, "-c", "import certifi; print(certifi.where())"]
-        trusted = ["/etc/ssl/certs/ca-certificates.crt", docker("run", "--rm", *whose)]
+        trusted = ["/etc/ssl/certs/ca-certificates.crt"]
+        for python in ("python3", "/opt/cyberdrop-dl/bin/python"):
+            whose = ["--entrypoint", python, IMAGE, "-c", "import certifi; print(certifi.where())"]
+            trusted.append(docker("run", "--rm", *whose))
         notes = ["--entrypoint", "python3", IMAGE, "-I", "/packets.py", HERE]
         docker("run", "-d", "--name", PACKETS, *network, *notes)
         until(lambda: self._noted()[:1] == ["ready"], "packets aren't noted")

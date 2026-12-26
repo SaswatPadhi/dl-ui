@@ -18,7 +18,7 @@ import pytest
 
 from tests.conftest import wait_job, wait_listed, wait_tasks
 from tests.image.conftest import HAS_BROWSER, HERE, UNSAID, DlUi, until
-from tests.image.world import ELSEWHERE, MOVED, WAYS, password
+from tests.image.world import ELSEWHERE, KEY, MOVED, SHARES, WAYS, password
 
 DATAGRAM = socket.SOCK_DGRAM
 
@@ -37,6 +37,11 @@ LINKS = {
         # (its files on another site, in the clear, or sent on there: that one's not told its link)
         f"{SAFE}/gallery.html?video=1&key=planted-key-for-{{site}}"
         f"&at=http://{ELSEWHERE}:{{port}}&on=https://{ELSEWHERE}:{{secure}}",
+    ],
+    "cyberdl": [
+        # (some of its files are on another site, by http:// too: which isn't told of the link)
+        f"https://{SHARES}:{{secure}}/s/{{site}}-{KEY}?password=planted-password-for-{SHARES}",
+        f"https://{SHARES}:{{secure}}/s/Posed-{{site}}-{KEY}",
     ],
     "megatools": ["{share}"],
     "filehost": [f"{SITE}/stand/{{site}}"],
