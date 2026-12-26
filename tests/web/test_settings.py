@@ -76,6 +76,36 @@ def test_a_duplicates_slider_moves_only_as_its_slid(browser, base):
     assert not page.errors
 
 
+def test_autos_two_lists_of_sites_are_apart(page):
+    """Auto's exceptions and cyberdrop-dl's sites, each saved as it's changed, the other as it was:
+    a site added, written as dl-ui keeps it; one that isn't one, left in its field to put right;
+    one taken away. Defaults brings both back."""
+    kept = "async () => (await (await fetch('api/state')).json()).auto"
+    page.click('[data-bs-target="#settings-modal"]')
+    page.click("#tab-btn-tools")
+    page.click("#auto-fold > summary")
+    initial = page.evaluate(kept)
+    want = {name: list(initial[name]) for name in ("except", "cyberdl")}
+    shown = """(want) => Object.entries(want).every(([name, sites]) => sites.join() ===
+      [...document.querySelectorAll(`#auto-${name} .site`)].map((el) => el.innerText).join())"""
+    for name, field in {"cyberdl": "#auto-share", "except": "#auto-add"}.items():
+        until(page, shown, want)
+        page.fill(field, "https://www.Files.example/s/1")
+        page.press(field, "Enter")
+        want[name].append("files.example")
+        until(page, shown, want)
+        page.fill(field, "nowhere")
+        page.press(field, "Enter")
+        until(page, "(at) => document.querySelector(at).matches('.is-invalid')", field)
+        page.fill(field, "")
+        page.click(f'#auto-{name} [data-site="{want[name].pop(0)}"]')
+        until(page, shown, want)
+        assert page.evaluate(kept) == {**initial, **want}
+    page.click("#auto-defaults")
+    until(page, shown, {name: initial[name] for name in want})
+    assert page.evaluate(kept) == initial
+
+
 def test_settings_tabs_and_mobile_fit(browser, base):
     """Each tab shows its own pane alone; Account is shown when signed in; no tab overflows
     horizontally on a phone."""

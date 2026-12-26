@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException
@@ -24,13 +23,17 @@ LookupVideos = Annotated[int, Field(ge=1, le=100)]  # videos a yt-dlp lookup ext
 
 class AutoIn(BaseModel):
     """Where yt-dlp and gallery-dl both know a link's site: the one Auto picks, but the other
-    on the sites ``except`` names (domains, each with its subdomains). Either one alone
-    changes; null: its default."""
+    on the sites ``except`` names; and the sites whose links it gives cyberdrop-dl
+    (``cyberdl``). Domains, each with its subdomains. Any of them alone changes; null: its
+    default."""
 
     model_config = ConfigDict(populate_by_name=True)
     prefer: Literal[BOTH] | None = None
     exceptions: list[Annotated[str, StringConstraints(max_length=300)]] | None = Field(
         default=None, alias="except", max_length=MAX_EXCEPTIONS
+    )
+    sharing: list[Annotated[str, StringConstraints(max_length=300)]] | None = Field(
+        default=None, alias="cyberdl", max_length=MAX_EXCEPTIONS
     )
 
 
@@ -161,10 +164,11 @@ async def set_auto(svc: Services, body: AutoIn) -> None:
         preference = Preference.made(
             body.prefer if "prefer" in given else now.tool,
             body.exceptions if "exceptions" in given else list(now.exceptions),
+            body.sharing if "sharing" in given else list(now.sharing),
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
     svc.registry.preference = preference
-    await svc.store.set_setting("auto_prefer", preference.tool)
-    await svc.store.set_setting("auto_except", json.dumps(preference.exceptions))
+    for name, value in preference.kept().items():
+        await svc.store.set_setting(name, value)
     svc.bus.publish("auto", preference.public())
