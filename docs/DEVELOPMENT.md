@@ -24,6 +24,12 @@ sh scripts/megatools/build.sh ~/megatools
 export PATH="$HOME/megatools/usr/bin:$PATH"
 ```
 
+For shared files, install cyberdrop-dl in an environment of its own, as the image does:
+
+```sh
+uv tool install cyberdrop-dl-patched    # after 10.18.0: cyberdrop-dl
+```
+
 ## Tests
 
 ```sh
@@ -32,7 +38,7 @@ uv run pytest tests/test_trash.py -k folder    # some of them
 uv run ruff check . && uv run ruff format --check .
 ```
 
-They run the real tools against local servers, through a local proxy that alone can resolve the test host, so a download passes only if it went through the proxy. MEGA's are skipped without megatools. CI runs them all on amd64 and arm64, and in the image.
+They run the real tools against local servers, through a local proxy that alone can resolve the test host, so a download passes only if it went through the proxy. MEGA's are skipped without megatools, shared files' without cyberdrop-dl. CI runs them all on amd64 and arm64, and in the image.
 
 **The page's tests** (`tests/web`) run in a browser, and are skipped where there's none:
 
@@ -60,7 +66,7 @@ DLUI_IMAGE=dl-ui uv run pytest tests/image    # Linux, 3 minutes
 uv run --with playwright python scripts/screenshots.py
 ```
 
-Keep those that show something new. Settings lists the tools, so megatools has to be on `PATH`, or it's shown as not installed.
+Keep those that show something new. Settings lists the tools, so megatools and cyberdrop-dl have to be on `PATH`, or they're shown as not installed.
 
 ## Changing it
 
@@ -89,10 +95,11 @@ mytool = "my_package:MyTool"
 
 ## Plugins
 
-yt-dlp's and gallery-dl's own plugins go in `/config`. They run in the tool's jail, never in dl-ui, and are listed in Settings.
+yt-dlp's, gallery-dl's and cyberdrop-dl's plugins go in `/config`. They run in the tool's jail, never in dl-ui, and are listed in Settings.
 
 - **yt-dlp:** `yt-dlp/plugins/<package>/yt_dlp_plugins/extractor/*.py`, or `yt-dlp/plugins/<package>.zip`
 - **gallery-dl:** `gallery-dl/plugins/*.py`
+- **cyberdrop-dl:** `cyberdrop-dl/plugins/*.py`. It has no plugins itself: dl-ui loads these before its crawlers are listed, so one can add a crawler (a subclass of its `Crawler`) or change one of its own.
 
 A plugin that works around a bug can name its issue, on GitHub or Codeberg, in a line of its source:
 

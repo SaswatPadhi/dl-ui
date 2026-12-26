@@ -8,13 +8,13 @@
   <a href="https://github.com/SaswatPadhi/dl-ui/releases/latest"><img src="https://img.shields.io/github/v/release/SaswatPadhi/dl-ui" alt="Release"></a>
 </p>
 
-A self-hosted web app that queues links for [yt-dlp], [gallery-dl], [megatools] and [curl]: videos, galleries, files and open directories, each through the proxy picked for it. It runs in Docker and works in any browser, phones included.
+A self-hosted web app that queues links for [yt-dlp], [gallery-dl], [cyberdrop-dl], [megatools] and [curl]: videos, galleries, shared folders, files and open directories, each through the proxy picked for it. It runs in Docker and works in any browser, phones included.
 
 ![The add form with detected tools, next to a live download queue](docs/screenshots/overview.png)
 
 ## Features
 
-- **1,500+ sites, and any direct link:** yt-dlp for videos and playlists, gallery-dl for galleries, megatools for MEGA, curl for files (HTTP or FTP), and open-dir for open directories (*Index of /* pages, S3 buckets, FTP folders). A link's tool and options can also be set by hand. `example.com/page` works without `https://`.
+- **1,500+ sites, and any direct link:** yt-dlp for videos and playlists, gallery-dl for galleries, cyberdrop-dl for files shared on Dropbox, Google Drive, OneDrive and the like ([more](#shared-files)), megatools for MEGA, curl for files (HTTP or FTP), and open-dir for open directories (*Index of /* pages, S3 buckets, FTP folders). A link's tool and options can also be set by hand. `example.com/page` works without `https://`.
 - **File hosts** (optional): their free downloads, through a real browser in a second container. You solve the captcha in dl-ui, on a phone too ([more](#file-hosts)).
 - **Proxy profiles:** SOCKS and HTTP proxies, each with its exit location and its own limits, picked per download or spread across links. The kernel enforces them: a download can connect only to its proxy ([more](#proxy-profiles-security-and-privacy)).
 - **File browser:** pick a playlist's, gallery's or folder's files by size, thumbnail and video preview, before or during the download, and check for new ones later. Browse, search and sort what's downloaded the same way, and open it right there: videos, music, pictures, PDFs, pages and text. Deleted files stay in a trash for 30 days.
@@ -82,7 +82,7 @@ services:
 
 Start it with `docker compose up -d`, open `http://<host>:8080`, and sign in as `admin`.
 
-It needs Linux 6.0 or later with Landlock (on in Debian, Ubuntu, Fedora, Alpine and TrueNAS SCALE); without it, dl-ui won't start. `latest` is the newest release (also `padhi/dl-ui` on Docker Hub), rebuilt when yt-dlp or gallery-dl release. Update with `docker compose pull && docker compose up -d`.
+It needs Linux 6.0 or later with Landlock (on in Debian, Ubuntu, Fedora, Alpine and TrueNAS SCALE); without it, dl-ui won't start. `latest` is the newest release (also `padhi/dl-ui` on Docker Hub), rebuilt when yt-dlp, gallery-dl or cyberdrop-dl release. Update with `docker compose pull && docker compose up -d`.
 
 **One container is all dl-ui needs.** A second one, its browser, is optional: only [file hosts](#file-hosts)' downloads go through it.
 
@@ -153,11 +153,19 @@ On a port other than 443 (`https://example.com:8443`), the `Host` header must ke
 
 **Folders.** Mount both; otherwise Docker keeps them in a hidden volume that's easily lost (dl-ui warns about it).
 
-- `/downloads`: yt-dlp's files by site and uploader, gallery-dl's by site, curl's by host, megatools' under `mega/`, open directories' as `<host>/<path>`. Thumbnails and previews go in a hidden `.dl-ui` folder.
+- `/downloads`: yt-dlp's files by site and uploader, gallery-dl's by site, curl's by host, megatools' under `mega/`, shared folders' as `<host>/<folder>/<path>`, open directories' as `<host>/<path>`. Thumbnails and previews go in a hidden `.dl-ui` folder.
 - `/config`: the database, logs and caches. These can be added by hand:
   - **Cookies**, picked per download: `cookies/*.txt`
-  - **The tools' own options:** `yt-dlp/config`, `gallery-dl/config.json`, `megatools/megarc`, and `curl/curlrc` (open-dir's too)
-  - **Plugins:** `yt-dlp/plugins` and `gallery-dl/plugins` ([more](docs/DEVELOPMENT.md#plugins)), and `file-host/plugins` ([file hosts](#file-hosts))
+  - **The tools' own options:** `yt-dlp/config`, `gallery-dl/config.json`, `cyberdrop-dl/config.yaml`, `megatools/megarc`, and `curl/curlrc` (cyberdrop-dl's and open-dir's downloads too)
+  - **Plugins:** `yt-dlp/plugins`, `gallery-dl/plugins` and `cyberdrop-dl/plugins` ([more](docs/DEVELOPMENT.md#plugins)), and `file-host/plugins` ([file hosts](#file-hosts))
+
+## Shared files
+
+cyberdrop-dl lists what's behind a link to a shared file or folder, subfolders included, and curl downloads what's chosen of it: it resumes, keeps to speed limits and goes through its proxy as any other download does.
+
+- **Auto** gives it the links of the sites listed in Settings (Dropbox, Google Drive and Photos, OneDrive, pCloud and MediaFire among them), and those it has nothing for to the tool that comes next. It knows [many more sites][cyberdrop-dl-sites]: pick it by hand for their links, or add them to the list.
+- **Left out:** streams, and files that come encrypted, which a link alone doesn't get. The log says how many.
+- **A password** is one of its link's options, or goes in the link (`?password=...`), as cyberdrop-dl takes it.
 
 ## Open directories
 
@@ -292,6 +300,8 @@ networks:
 dl-ui is released under the [MIT license](LICENSE); to build, test or extend it, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 [curl]: https://curl.se
+[cyberdrop-dl]: https://github.com/Cyberdrop-DL/cyberdrop-dl
+[cyberdrop-dl-sites]: https://script-ware.gitbook.io/cyberdrop-dl/reference/supported-websites
 [gallery-dl]: https://github.com/mikf/gallery-dl
 [GeoJS]: https://www.geojs.io
 [gluetun]: https://github.com/qdm12/gluetun

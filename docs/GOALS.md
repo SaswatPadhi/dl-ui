@@ -6,7 +6,7 @@ What dl-ui is for, the rules it keeps, and the decisions behind it, a line each.
 
 Downloading from the web to a home server, from a phone as easily as from a desktop, without leaking who's asking.
 
-- Paste links: dl-ui picks the tool (yt-dlp, gallery-dl, megatools, curl, open-dir; its own browser, for file hosts) and a proxy profile, and a live queue follows.
+- Paste links: dl-ui picks the tool (yt-dlp, gallery-dl, cyberdrop-dl, megatools, curl, open-dir; its own browser, for file hosts) and a proxy profile, and a live queue follows.
 - Choose a playlist's, gallery's or folder's files, before or while they download; pause anything; get a channel's new files as they come.
 - Look through the downloads, play them, delete and restore them, in the same window as a download's files.
 - Nothing leaks: every connection a download makes goes through its profile, as the kernel keeps it.
@@ -58,6 +58,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 ## Next
 
 - **3.8:** download groups.
+- **3.9:** files shared on cloud storage and file hosts, with cyberdrop-dl.
 - **Ideas** (nothing promised): per-site proxy rules; a profile's health, and a queue held while it's down; fallback profiles; presets (*Music: m4a, Direct*); subscriptions; a share target, an iOS Shortcut, a bookmarklet; notifications (ntfy, Apprise, a webhook); more tools as plugins (aria2c, spotdl, gdown, wget); cookie files uploaded in Settings.
 
 ## Decisions
@@ -65,7 +66,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 **Running it**
 - **Stack.** Python and FastAPI, a SQLite queue, one subprocess per run, Server-Sent Events, Bootstrap 5.3 and plain ES modules with no build step.
 - **Image.** `padhihomelab/alpine-base` (tini, su-exec, `DOCKER_UID`/`DOCKER_GID`), amd64 and arm64, on GHCR and Docker Hub.
-- **Releases.** `main` publishes `testing`; a tag `vX.Y` publishes `X.Y` and `latest`, and a GitHub release with the tag's message; rebuilt daily as yt-dlp or gallery-dl change.
+- **Releases.** `main` publishes `testing`; a tag `vX.Y` publishes `X.Y` and `latest`, and a GitHub release with the tag's message; rebuilt daily as yt-dlp, gallery-dl or cyberdrop-dl change.
 - **Volumes are the user's.** `/downloads` is mounted, never made: dl-ui warns about a volume Docker made instead.
 - **Fully local pages.** Everything the page loads is vendored (Swagger UI too), under `default-src 'self'`; nothing calls home.
 - **One dl-ui per `/config`.** A lock; a second refuses to start.
@@ -90,10 +91,11 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **Clear done** removes completed and cancelled jobs; failed ones stay.
 
 **The tools**
-- **Auto.** Direct file links go to curl, MEGA's to megatools, those of file hosts with a plugin to the browser; sites both yt-dlp and gallery-dl know, to the one Settings prefers (gallery-dl), the other on the sites it lists; then whichever knows the site; a folder's link to open-dir on a hunch, yt-dlp if it isn't a listing; any other link to curl on a hunch, yt-dlp if its server says it's a web page (open-dir, a folder's), so that a download link without a file's name is saved as a file, not handed to yt-dlp's generic extractor.
+- **Auto.** Direct file links go to curl, MEGA's to megatools, those of file hosts with a plugin to the browser; those of the sites that Settings lists for it to cyberdrop-dl, on a hunch, before the others; sites both yt-dlp and gallery-dl know, to the one Settings prefers (gallery-dl), the other on the sites it lists; then whichever knows the site; a folder's link to open-dir on a hunch, yt-dlp if it isn't a listing; any other link to curl on a hunch, yt-dlp if its server says it's a web page (open-dir, a folder's), so that a download link without a file's name is saved as a file, not handed to yt-dlp's generic extractor.
 - **Best is the biggest.** yt-dlp merges the best video and audio up to the size chosen, whatever their codecs.
 - **gallery-dl's files are their paths**, without the extension, in listings, filters and records alike.
 - **curl: one file a job**, its name claimed as it starts (`name (1)` if taken), resumed where the server allows; a link's file saved before completes at once.
+- **Shared files with cyberdrop-dl, which only lists**: curl downloads them, so that they resume, keep to limits and go through profiles as all else does, and it can't download what wasn't chosen. Auto gives it only the sites that no other tool does as well.
 - **MEGA with megatools**, built from its signed source with dl-ui's patches (the job's browser, MEGA's quota); keys, pictures and clips through MEGA's API, in Python.
 - **Open directories** with curl and a crawler of dl-ui's own, not wget2: 20 folders deep, 100,000 files, 5,000 folders.
 - **File hosts in a real browser**: Mozilla's Firefox as it ships, in a container of its own without a network, new for each download and gone after. The user solves the captchas; no solving service, no premium, nothing faked. Never two downloads of a host at once through a profile, and nothing asked of a host till the user's there, but of one that mostly asks for nothing back (its plugin says so).
@@ -113,7 +115,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **Colors.** Profiles white on vivid colors (Direct red), tools black on pastel: the route matters more.
 
 **Files**
-- **One `/downloads` tree.** gallery-dl's layout; yt-dlp's `<site>/<uploader>/<title> [<id>]`; curl's and open-dir's under the host; MEGA's under `mega/`.
+- **One `/downloads` tree.** gallery-dl's layout; yt-dlp's `<site>/<uploader>/<title> [<id>]`; curl's, cyberdrop-dl's and open-dir's under the host; MEGA's under `mega/`.
 - **Pictures and clips with the downloads** (`.dl-ui/<job>`), not in `/config`.
 - **A picture that's the file is its download**: fetched only for a chosen file, and kept as it.
 - **The trash.** Delete moves to `.trash` for 30 days; Restore puts it back; Purge is for good. The download folder's Delete takes what's downloaded alone, downloads going on; a download's own, all of it.
