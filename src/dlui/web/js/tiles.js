@@ -18,7 +18,8 @@ const FEW = 30;
 // browsers open six connections to a server, and the page needs some for everything else. They
 // wait while the clips of a video hovered or swiped across are on their way: those come first.
 const LOADING = 3;
-const SETTLING = 500; // ms: a file come back to is held where it was for so long (show)
+const SETTLING = 500; // ms: a file come back to is held where it was for so long, and so many frames
+const SETTLED = 12; // (a slow phone's), at least (show)
 
 /** Shows files in ``list``. ``files``, what it shows, says: ``entry(idx)``, a file by its number;
  * ``draw(it)``, its markup; ``hides(it)``, whether it's hidden: [by an eye, or by that or for having no
@@ -202,18 +203,25 @@ export function tileList(list, files) {
     drawPart(++drawing, Math.max(PART, rows * (view === "list" ? 1 : cols), back == null ? 0 : idxs.indexOf(back) + PART));
     if (was) (was[1] ? document.getElementById(`file-${was[0]}`) : tileMap().get(was[0]))?.focus({ preventScroll: true });
     if (back == null) return false;
-    // Held there for a moment: those above it have their own heights only once they're laid out (a long
-    // name's two lines), and Safari moves what's under them then (other browsers don't)
+    // Held there for a moment, till a hand's on the page: those above it have their own heights only once
+    // they're laid out (a long name's two lines), and Safari moves what's under them then (other browsers
+    // don't). (Where it's scrolled to doesn't tell of a hand: Safari rounds it, a pixel off.)
     measure();
     const mine = drawing;
     const since = performance.now();
-    let left = null; // how far down it was scrolled last
+    const held = new AbortController();
+    for (const type of ["wheel", "touchstart", "pointerdown", "keydown"]) {
+      addEventListener(type, () => held.abort(), { capture: true, passive: true, signal: held.signal });
+    }
+    let frames = 0;
     const hold = () => {
       const tile = mine === drawing && tileMap().get(back);
-      if (!tile || (left !== null && body.scrollTop !== left)) return; // (scrolled by hand: let go)
-      body.scrollTop += downTo(tile) - at.top;
-      left = body.scrollTop;
-      if (performance.now() - since < SETTLING) requestAnimationFrame(hold);
+      if (!tile || held.signal.aborted) return held.abort();
+      const off = downTo(tile) - at.top;
+      if (Math.abs(off) >= 1) body.scrollTop += off;
+      frames += 1;
+      if (frames < SETTLED || performance.now() - since < SETTLING) requestAnimationFrame(hold);
+      else held.abort();
     };
     hold();
     tileMap().get(back)?.focus({ preventScroll: true });

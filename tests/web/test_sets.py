@@ -108,8 +108,12 @@ def test_the_sets_of_copies_in_their_orders_searched_and_as_a_list(browser):
         planned(page, [SUNRISE, AURORA, HARBOUR, MOON])
         size = """(sel) => { const { width, height, top } = document.querySelector(sel)
           .getBoundingClientRect(); return [width, height, top]; }"""
-        others = page.evaluate(size, "#open-downloads")
-        assert page.evaluate(size, "#open-dupes") == others
+        # (once the others' icons, a font's, are there)
+        until(
+            page,
+            f"() => JSON.stringify(({size})('#open-dupes')) "
+            f"=== JSON.stringify(({size})('#open-downloads'))",
+        )
         page.click("#open-dupes")
         shown(page, ["moon.jpg", "aurora.jpg", "harbour.jpg", "sunrise.jpg"])
         assert page.inner_text("#files-path").strip() == "Duplicates"
@@ -360,6 +364,14 @@ def test_back_from_a_set_is_where_it_was(browser):
             assert abs(settled(page, TOP, tile(name)) - was) <= 2, how
             assert page.input_value("#files-filter") == "0"
             assert page.inner_text("#sets-summary") == count
+            if how == "title":  # (held there for a moment, but not from a hand that scrolls on)
+                page.click(f"{tile(name)} .pic")
+                until(page, f"() => ({WINDOW})() === 'dupes'")
+                page.click("#files-path [data-to]")
+                until(page, f"() => ({WINDOW})() === 'sets'")
+                page.mouse.move(600, 500)
+                page.mouse.wheel(0, -300)
+                assert abs(settled(page, TOP, tile(name)) - was - 300) <= 2
             page.context.close()
             assert not page.errors
 
