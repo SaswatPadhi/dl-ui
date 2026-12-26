@@ -8,7 +8,6 @@
 // formatting (Ctrl+B, say) none. The box grows with its rows, from 3 to 12, then scrolls.
 
 import { endsWithLink, startsWithLink } from "./links.js";
-import { esc } from "./util.js";
 
 /** ``box``, a links box (in a wrap of its own): ``button(text)`` says what the button of a line shows
  * ({tool, own, label, title}; none for a line without a link), ``open(line)`` is called as one is
@@ -25,6 +24,7 @@ export function linkBox(box, { button, open, apart: several }) {
 
   let rows = []; // each row's [top, height] in the box (below its rule), as laid out
   let laid = false; // whether they're as the box is now
+  const cells = new Map(); // the buttons drawn, by their row
   let frame = 0;
   let dragging = false; // text dragged from the box (moved in it as the browser does)
 
@@ -124,22 +124,43 @@ export function linkBox(box, { button, open, apart: several }) {
     laid = true;
   }
 
-  /** The buttons of the rows in view (and a box's height around them), as it's scrolled. */
+  /** The buttons of the rows in view (and a box's height around them), as it's scrolled. Those there
+   * already stay, brought up to date: one pressed as its link's tool is found is still the one let go of. */
   function paint() {
     const top = box.scrollTop;
     const seen = box.clientHeight;
     const els = box.children;
     track.style.transform = `translateY(${-top}px)`;
-    let cells = "";
+    const drawn = new Set();
+    let last = null;
     rows.forEach(([y, height], i) => {
       if (y + height < top - seen || y > top + 2 * seen || !els[i]) return;
       const b = button(els[i].textContent.replace(/\u00a0/g, " "));
       if (!b) return;
-      cells += `<button type="button" class="link-opts tool${b.tool ? ` tool-${esc(b.tool)}` : ""}${b.own ? " own" : ""}"
-        data-line="${i}" tabindex="-1" style="top: ${y}px; height: ${height}px" title="${esc(b.title)}"
-        aria-label="${esc(b.label)}"><i class="bi bi-sliders" aria-hidden="true"></i></button>`;
+      drawn.add(i);
+      let cell = cells.get(i);
+      if (!cell) {
+        cell = document.createElement("button");
+        cell.type = "button";
+        cell.tabIndex = -1;
+        cell.dataset.line = i;
+        cell.innerHTML = '<i class="bi bi-sliders" aria-hidden="true"></i>';
+        cells.set(i, cell);
+        if (last) last.after(cell); // (in the rows' order)
+        else track.prepend(cell);
+      }
+      cell.className = `link-opts tool${b.tool ? ` tool-${b.tool}` : ""}${b.own ? " own" : ""}`;
+      cell.style.top = `${y}px`;
+      cell.style.height = `${height}px`;
+      cell.title = b.title;
+      cell.setAttribute("aria-label", b.label);
+      last = cell;
     });
-    track.innerHTML = cells;
+    for (const [i, cell] of cells) {
+      if (drawn.has(i)) continue;
+      cell.remove();
+      cells.delete(i);
+    }
   }
 
   const schedule = () => {

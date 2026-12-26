@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from tests.web.conftest import until
+from tests.web.test_dupes import asked
 
 LINKS = [
     ("https://www.youtube.com/watch?v=YE7VzlLtp-4", "ytdlp"),
@@ -263,6 +264,24 @@ def test_a_links_sheet(page):
     page.click("#link-sheet-save")
     page.wait_for_selector("#link-sheet", state="hidden")
     cell(page, 0, "ytdlp", own=False)
+
+
+def test_a_cell_pressed_as_its_tool_is_found_opens(page):
+    """A link's cell is brought up to date as its tool is found, not drawn anew: pressed just then,
+    it opens the link's options as it's let go of."""
+    asks: list = []
+    page.route("**/api/resolve", asks.append)  # (its answer waits, till it's let go on)
+    page.fill("#urls", LINKS[0][0])
+    asked(page, asks, 1)
+    cell = page.locator('.link-opts[data-line="0"]')
+    box = cell.bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    asks.pop().continue_()
+    page.wait_for_selector(f".link-opts.tool-{LINKS[0][1]}")
+    page.mouse.up()
+    page.wait_for_selector("#link-sheet[open]")
+    assert page.inner_text("#link-sheet-title") == LINKS[0][0]
 
 
 def test_a_line_that_isnt_a_link_after_all_says_so(page):
