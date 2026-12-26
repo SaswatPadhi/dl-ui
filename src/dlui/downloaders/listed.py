@@ -39,10 +39,12 @@ from dlui.downloaders.curl import (
     user_config,
 )
 from dlui.downloaders.matchers import same_key
-from dlui.downloaders.opendir_run import NOTE, canonical, safe_path
+from dlui.downloaders.opendir_run import NOTE, canonical, page_instead, safe_path
 from dlui.proxies import curl_proxy_args, curl_quoted
 
 DONE = "done.jsonl"  # in the job's folder: the files saved (or there already), a JSON line each
+# Pictures a browser shows (and dl-ui's jail decodes): fetched whole, they're downloads.
+PICTURES = frozenset("jpg jpeg png gif webp avif bmp".split())
 _VIDEOS = frozenset("mp4 m4v mov webm mkv ogv flv avi wmv".split())  # (gallery-dl's)
 _BUSY = frozenset({"000", "408", "429", "500", "502", "503", "504"})  # (gallery-dl's lookups')
 # Seconds a file may come to nothing yet (curl's meter, anew at each file: "0 0 0 …") before its
@@ -87,26 +89,29 @@ class ListedFiles(Downloader):
 
     # --- the sizes a listing lacked -----------------------------------------------------
 
-    def _sizes(self, files: list[Item], ctx: RunContext) -> Details:
+    def _sizes(self, files: list[Item], ctx: RunContext, *own: str) -> Details:
         """HEAD requests for ``files``' sizes: one at a time, at most two a second, over a
-        connection kept alive (as gallery-dl's lookups)."""
+        connection kept alive (as gallery-dl's lookups); with curl's options that are the tool's
+        ``own`` for them."""
         if not files:
             return None
         urls = "".join(f'url = {curl_quoted(f.url)}\noutput = "/dev/null"\n' for f in files)  # type: ignore[arg-type]
         config = ctx.job_dir / f"sizes-{files[0].idx}.curlrc"  # (a part's: others run too)
         safefs.write(config, ctx.job_dir, urls)
-        argv = [*fetch_args(ctx), *credentials(ctx.url), "--head", "--rate", "2/s"]
+        argv = [*fetch_args(ctx), *own, *credentials(ctx.url), "--head", "--rate", "2/s"]
         argv += ["--connect-timeout", "10"]
-        argv += ["--write-out", "%{urlnum}\t%{http_code}\t%header{content-length}\n"]
+        said = "%{urlnum}\t%{http_code}\t%header{content-length}\t%{content_type}\n"
+        argv += ["--write-out", said]
 
         def read(line: str) -> tuple[Item, dict[str, Any] | None] | None:
-            num, status, length = [*line.split("\t"), "", ""][:3]
+            num, status, length, kind = [*line.split("\t"), "", "", ""][:4]
             if not num.isdigit() or int(num) >= len(files):
                 return None
             if status in _BUSY:  # (000: no answer)
                 return files[int(num)], None
-            if status[:1] == "2" and length.isdigit():
-                return files[int(num)], {"size": int(length)}
+            item = files[int(num)]
+            if status[:1] == "2" and length.isdigit() and not page_instead(item.name, kind):
+                return item, {"size": int(length)}
             return None
 
         return [*argv, "-K", str(config)], read
@@ -114,25 +119,26 @@ class ListedFiles(Downloader):
     # --- downloading ----------------------------------------------------------------------
 
     def build_command(self, url: str, options: dict[str, Any], ctx: RunContext) -> list[str]:
-        files = [
-            {
-                "key": item.key,
-                "url": item.url,
-                "path": (item.data or {}).get("path"),
-                "size": item.size,
-                "exact": bool((item.data or {}).get("exact")),
-            }
-            for item in ctx.selection or ()
-        ]
         spec = {
             "mode": "get",
             "dir": str(ctx.job_dir),
             "root": str(ctx.download_dir),
             "tag": tag(ctx.url),
             "done": str(ctx.job_dir / DONE),
-            "files": files,
+            "files": [self._asked(item, ctx) for item in ctx.selection or ()],
         }
         return self._run(options, ctx, spec)
+
+    def _asked(self, item: Item, ctx: RunContext) -> dict[str, Any]:
+        """A file to download, as the runner has it."""
+        data = item.data or {}
+        asked = {"key": item.key, "url": item.url, "path": data.get("path"), "size": item.size}
+        return asked | {"exact": bool(data.get("exact"))}
+
+    def _tag(self, item: Item, ctx: RunContext) -> str:
+        """What a file's partial one is named by: the job's link's tag (``tag``), where each has a
+        place of its own there."""
+        return tag(ctx.url)
 
     def parse_line(
         self, line: str, stream: str, state: JobState, ctx: RunContext
@@ -173,6 +179,9 @@ class ListedFiles(Downloader):
             return f"$ {shlex.join(str(a) for a in note['run'])}"
         if "files" in note:
             state.notes["files"] = note["files"]
+            return True
+        if "stage" in note:
+            state.update(stage=note["stage"])
             return True
         if "file" in note:  # it starts on a file
             had = note.get("had") or 0
@@ -257,7 +266,7 @@ class ListedFiles(Downloader):
         return {key: path for key, path in wanted.items() if folders.is_file(path)}
 
     def partial(self, ctx: RunContext, item: Item, state: JobState) -> str | None:
-        """``<file>.<tag>.part`` (``tag``), where the run is writing it (its name numbered, if
+        """``<file>.<tag>.part`` (``_tag``), where the run is writing it (its name numbered, if
         it was taken), else where the listing would put it."""
         writing = (
             state.notes.get("writing") if item.key in state.stats.get("downloading", ()) else None
@@ -265,16 +274,15 @@ class ListedFiles(Downloader):
         path = writing or (item.data or {}).get("path")
         if not path or not safe_path(path):
             return None
-        part = ctx.download_dir / f"{path}.{tag(ctx.url)}.part"
+        part = ctx.download_dir / f"{path}.{self._tag(item, ctx)}.part"
         return str(part) if safefs.is_file(part, ctx.download_dir) else None
 
     def leftovers(
         self, ctx: RunContext, items: list[Item], stats: dict[str, Any]
     ) -> dict[str, list[str]]:
         """The job's partial files (``partial``) of the files listed."""
-        end = f".{tag(ctx.url)}.part"
         parts = {
-            item.key: str(ctx.download_dir / f"{path}{end}")
+            item.key: str(ctx.download_dir / f"{path}.{self._tag(item, ctx)}.part")
             for item in items
             if (path := (item.data or {}).get("path")) and safe_path(path)
         }

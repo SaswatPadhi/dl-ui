@@ -225,6 +225,19 @@ def _quoted(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def _request(url: str, headers: dict[str, str]) -> str:
+    """A curl config file's lines for ``url``, asked for with ``headers`` over the job's own."""
+    lines = [f"url = {_quoted(url)}"]
+    for name, value in headers.items():
+        if re.search(r"[\x00-\x1f\x7f]", name + value):
+            continue
+        if name.lower() in ("user-agent", "referer"):
+            lines.append(f"{name.lower()} = {_quoted(value)}")
+        else:
+            lines.append(f"header = {_quoted(f'{name}: {value}')}")
+    return "\n".join(lines) + "\n"
+
+
 # --- index pages --------------------------------------------------------------------------------
 
 
@@ -620,6 +633,23 @@ class Curl:
         self.scratch = scratch  # (the job's folder: its configs and pages)
         # Files dl-ui gave it in memory (its proxy's config), as /proc/self/fd/N: curl opens them
         self.fds = tuple(int(m[1]) for a in argv if (m := re.fullmatch(r"/proc/self/fd/(\d+)", a)))
+        self.cookies: str | None = None  # a file of more of them, the files' own
+
+    def size(self, url: str, headers: dict[str, str]) -> int | None:
+        """How big its server says the file at ``url`` is; None if it doesn't (or sends a page)."""
+        config = os.path.join(self.scratch, "size.curlrc")
+        with open(config, "w", encoding="utf-8") as file:
+            file.write(f'{_request(url, headers)}output = "/dev/null"\n')
+        argv = [*self.argv, "-sS", "--fail", "--head", "--max-time", "60"]
+        argv += ["--cookie", self.cookies] if self.cookies else []
+        argv += ["--write-out", "%{content_type}\t%header{content-length}", "-K", config]
+        done = subprocess.run(
+            argv, capture_output=True, pass_fds=self.fds, stdin=subprocess.DEVNULL
+        )
+        os.unlink(config)
+        kind, _, length = done.stdout.decode("latin-1").partition("\t")
+        page = kind.partition(";")[0].strip().lower() in _PAGES
+        return int(length) if done.returncode == 0 and length.isdigit() and not page else None
 
     def pages(self, urls: list[str], at_once: int, request: str | None = None) -> list[Fetched]:
         """Index pages (or FTP folders' listings, by ``request``: MLSD, else LIST), a few at once
@@ -985,6 +1015,7 @@ class _File:
     path: str  # where it goes, in the downloads
     part: str
     had: int = 0  # bytes of it its part had as the run began
+    headers: dict[str, str] = field(default_factory=dict)  # it's asked for with (a run of its own)
 
 
 class Get:
@@ -997,6 +1028,7 @@ class Get:
         self.asked: list[dict[str, Any]] = spec["files"]
         self.curl = curl
         self.troubles = 0
+        self.ran: list[str] = []  # its last command, as noted
 
     def note(self, **what: Any) -> None:
         print(NOTE + json.dumps(what, ensure_ascii=False), flush=True)
@@ -1021,22 +1053,28 @@ class Get:
             self.failed(key, "Not a name a file can have here")
             return None
         path = os.path.join(self.root, rel)
+        tag = asked.get("tag") or self.tag
         for n in range(1000):
             candidate = numbered(path, n) if n else path
-            part = f"{candidate}.{self.tag}.part"
+            part = f"{candidate}.{tag}.part"
             size = _size(candidate)
             if os.path.lexists(part) and _size(part) is None:
                 continue  # (not a file its part could be: that name's taken)
             if size is None and not os.path.lexists(candidate):
-                return _File(key, asked["url"], candidate, part, _size(part) or 0)
-            exact = asked.get("exact") and asked.get("size") is not None
-            if size is not None and not (exact and asked["size"] != size):
+                headers = asked.get("headers") or {}
+                return _File(key, asked["url"], candidate, part, _size(part) or 0, headers)
+            if size is not None and self.there(asked, size):
                 if _size(part) is not None:  # (another download saved it meanwhile)
                     os.unlink(part)
                 self.saved(key, candidate, there=True)
                 return None
         self.failed(key, "No free name for it")
         return None
+
+    def there(self, asked: dict[str, Any], size: int) -> bool:
+        """Whether the file at its place, of ``size`` bytes, is it: unless its listed size is exact,
+        and another."""
+        return not asked.get("exact") or asked.get("size") in (None, size)
 
     def batch(self, files: list[_File], resume: bool) -> list[_File]:
         """Download ``files`` in one run of curl; those whose server couldn't carry them on, to
@@ -1056,13 +1094,16 @@ class Get:
         config = os.path.join(self.curl.scratch, "get.curlrc")
         with open(config, "w", encoding="utf-8") as out:
             for file in files:
-                out.write(f"url = {_quoted(file.url)}\noutput = {_quoted(file.part)}\n")
+                out.write(f"{_request(file.url, file.headers)}output = {_quoted(file.part)}\n")
         argv = [*self.curl.argv, "--fail", *(["--continue-at", "-"] if resume else [])]
         argv += ["--retry", "3", "--speed-limit", "1", "--speed-time", "60"]
+        argv += ["--cookie", self.curl.cookies] if self.curl.cookies else []
         said = "%{json}\t%header{content-range}\t%header{content-disposition}"
         argv += ["--write-out", f"%{{stderr}}{_RESULT}{said}\n"]
         argv += ["-K", config]
-        self.note(run=argv)
+        if argv != self.ran:  # (a run for each file: once)
+            self.note(run=argv)
+            self.ran = argv
         again: list[_File] = []
         with subprocess.Popen(
             argv,
@@ -1113,7 +1154,7 @@ class Get:
         ):
             if code == 0:  # (else what it has of the file is kept: the page wasn't)
                 os.unlink(file.part)
-            self.failed(file.key, A_PAGE)
+            self.refused(file, A_PAGE)
             return False
         if code == 0:
             self.complete(file)
@@ -1126,13 +1167,22 @@ class Get:
             return True
         if have == 0 and not file.had:  # (an empty part of this run's: not kept)
             os.unlink(file.part)
-        why = said.get("errormsg") or f"curl exited with code {code}"
         if (code == 22 and status in _GONE) or (ftp(file.url) and code in _FTP_GONE):
+            why = f"{'FTP' if ftp(file.url) else 'HTTP'} {status}"
+            self.refused(file, why, status, gone=True)
+        else:
+            why = said.get("errormsg") or f"curl exited with code {code}"
+            self.refused(file, why, status if code == 22 else 0)
+        return False
+
+    def refused(self, file: _File, why: str, status: int = 0, gone: bool = False) -> None:
+        """A file that didn't come: its server turned it down (``status``), has it no more
+        (``gone``), or sent a page in its place; or its connection failed."""
+        if gone:
             self.troubles += 1
-            self.note(gone=file.key, why=f"{'FTP' if ftp(file.url) else 'HTTP'} {status}")
+            self.note(gone=file.key, why=why)
         else:
             self.failed(file.key, why)
-        return False
 
     def complete(self, file: _File) -> bool:
         """A file curl has all of: renamed from its part (never over a file), recorded."""

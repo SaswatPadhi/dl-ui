@@ -216,7 +216,7 @@ class Pictures:
         # The picture is the file itself: fetching it is downloading it, so it's kept as the
         # download (never fetched again), only a chosen file's, and not while the queue holds
         # downloads (held by hand, or for disk space).
-        whole = tool.destination(ctx, item)
+        whole = await asyncio.to_thread(tool.destination, ctx, item)
         if not (
             item.selected
             and whole

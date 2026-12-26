@@ -28,15 +28,13 @@ from dlui.downloaders.base import (
     host_folder,
 )
 from dlui.downloaders.curl import FTP_TLS, Curl, credentials, ftp, protocols
-from dlui.downloaders.listed import DONE, ListedFiles
+from dlui.downloaders.listed import DONE, PICTURES, ListedFiles
 from dlui.downloaders.opendir_run import below, canonical, folder_of, local, origin, safe_path
 from dlui.downloaders.options import OptionSpec
 from dlui.errors import UserError
 
 _CUT = "listing.json"  # in the job's folder: where its last listing stopped, if it did
 _LIMITS = ("depth", "files", "folders")  # (its options': a listing stops at them)
-# Pictures a browser shows (and dl-ui's jail decodes): fetched whole, they're downloads.
-_PICTURES = frozenset("jpg jpeg png gif webp avif bmp".split())
 
 
 def _choices(*values: int) -> tuple[tuple[str, str], ...]:
@@ -291,7 +289,7 @@ class _Listing:
         name = "/".join(names)  # type: ignore[arg-type]
         size = said.get("size") if isinstance(said.get("size"), int) else None
         # (a picture's, fetched whole from a web server: an FTP server's, once it's downloaded)
-        picture = os.path.splitext(name)[1][1:].lower() in _PICTURES and not ftp(url)
+        picture = os.path.splitext(name)[1][1:].lower() in PICTURES and not ftp(url)
         return Item(
             key=url,
             name=name,
