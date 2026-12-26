@@ -3783,8 +3783,12 @@ def test_every_file_that_has_copies_is_in_a_set(client, file_server, monkeypatch
         200,
         404,  # (these bytes are no picture)
     )
-    [copy] = _sets(client)["b/Sunset (1).jpg"]
-    assert (_at(copy), copy["size"], copy["overall"]) == (f"{a}:0", 5000, 1)
+
+    def copies() -> list[tuple]:
+        of = _sets(client).get("b/Sunset (1).jpg", ())
+        return [(_at(copy), copy["size"], copy["overall"]) for copy in of]
+
+    wait_until(lambda: copies() == [(f"{a}:0", 5000, 1)])  # (its size, once that's gathered too)
     client.portal.call(services.store.update_items, a, {0: {"size": 9000}})
     wait_until(lambda: f"{a}:0" in _sets(client))  # (clearly bigger: that one is)
 
