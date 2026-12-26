@@ -18,6 +18,9 @@ const FEW = 30;
 // browsers open six connections to a server, and the page needs some for everything else. They
 // wait while the clips of a video hovered or swiped across are on their way: those come first.
 const LOADING = 3;
+// Pictures that come one right after another (a hundred a second, once the server has them) are shown
+// together, so often at most: each time, Firefox draws its whole window again, wherever they are in it.
+const TOGETHER = 100; // ms
 const SETTLING = 500; // ms: a file come back to is held where it was for so long, and so many frames
 const SETTLED = 12; // (a slow phone's), at least (show)
 
@@ -45,6 +48,9 @@ export function tileList(list, files) {
   // (``after``, ``before``: those above it), from that same first one, as none before is left.
   let waiting = null;
   let scrolled = false;
+  let come = []; // the pictures to show next, together (reveal): when that is, once it's known; and when some last were
+  let showing = null;
+  let lately = -Infinity;
 
   /** Draw the next ``count`` files placed (as ordered, or found since) at the list's end, then the
    * others a part at a time, each in a task of its own so that the page answers meanwhile (``later``:
@@ -379,6 +385,17 @@ export function tileList(list, files) {
     return at < seen.length ? seen[at].at : 0;
   }
 
+  /** Show a picture that has come: at once, or with others as they come (TOGETHER). */
+  function reveal(img) {
+    come.push(img);
+    showing ??= setTimeout(() => {
+      for (const one of come) one.classList.remove("coming");
+      come = [];
+      showing = null;
+      lately = performance.now();
+    }, Math.max(0, lately + TOGETHER - performance.now()));
+  }
+
   function pump() {
     const cap = files.busy() ? 1 : LOADING;
     if (loading >= cap || !list.offsetParent) return; // (1 picture slot kept while clips load; none while shut)
@@ -403,12 +420,14 @@ export function tileList(list, files) {
       const settle = () => {
         loading -= 1;
         loaded.add(src);
+        reveal(img);
         const idx = img.closest("[data-idx]")?.dataset.idx;
         if (idx != null && img.isConnected && files.entry(idx)) shown.set(Number(idx), files.draw(files.entry(idx))); // as it is
         pump();
       };
       loading += 1;
       img.removeAttribute("data-src");
+      img.classList.add("coming");
       img.addEventListener("load", settle, { once: true });
       img.addEventListener("error", settle, { once: true });
       img.src = src;

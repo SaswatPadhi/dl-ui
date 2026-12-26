@@ -1,14 +1,18 @@
 """A job's files, in a browser: chosen and saved; sent to the trash and back, or downloaded now;
-shown as they're found, and as its run goes; thousands of them, in blocks; a video's clips."""
+shown as they're found, and as its run goes; thousands of them, in blocks; their pictures; a video's
+clips."""
 
 from __future__ import annotations
 
+import io
 from pathlib import Path
 from typing import Any
 
 import pytest
+from PIL import Image
 
 from dlui.downloaders import Item
+from dlui.media.thumbs import thumb_id
 from tests.web.conftest import DESKTOP, MARK, NAMES, WEBKIT, gallery, open_page, serve, until
 
 CARD = ".job[data-id=done00]"
@@ -178,6 +182,39 @@ def test_thousands_of_files_stay_in_full_blocks(browser):
         shows(rest[1:])
         page.click("#files-show-all")
         shows(list(range(1000)))
+        page.context.close()
+        assert not page.errors
+
+
+# When pictures are shown from now on, as they've come: how many at once, each time
+SHOWN = """() => { window.shown = []; new MutationObserver((changes) => {
+  const n = changes.filter(({ target, oldValue }) => oldValue?.includes('coming')
+    && !target.classList.contains('coming')).length;
+  if (n) window.shown.push([performance.now(), n]);
+}).observe(document.querySelector('#files-list'),
+  { subtree: true, attributeFilter: ['class'], attributeOldValue: true }); }"""
+
+
+def test_pictures_that_come_together_are_shown_together(browser):
+    """A gallery's pictures, once the server has them, come one right after another: they're shown
+    ten times a second at most, those that came meanwhile at once, till they're all there. (Each
+    time, Firefox draws its whole window again, even for those out of view.)"""
+    (picture := Image.new("RGB", (64, 48), "teal")).save(buf := io.BytesIO(), "WEBP")
+    files = [Item(f"k{n}", f"{n}.jpg", thumb=f"http://127.0.0.1:9/{n}.jpg") for n in range(80)]
+    kept = {f".dl-ui/done00/thumbs/{thumb_id(f.thumb)}.webp": buf.getvalue() for f in files}
+    with serve(jobs=[gallery()], items={"done00": files}, kept=kept) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.evaluate("() => localStorage.setItem('dlui.files.view', '\"grid\"')")
+        page.reload()
+        page.wait_for_selector(f"{CARD} .job-open")
+        page.evaluate(SHOWN)
+        page.click(CARD)
+        until(page, "() => window.shown.reduce((sum, [, n]) => sum + n, 0) === 80", timeout=20000)
+        times = [at for at, _ in page.evaluate("() => window.shown")]
+        assert len(times) <= (times[-1] - times[0]) / 100 + 2
+        there = """(wide) => [...document.querySelectorAll('#files-list img')]
+          .filter((img) => img.naturalWidth === wide && img.checkVisibility()).length"""
+        assert page.evaluate(there, picture.width) == 80
         page.context.close()
         assert not page.errors
 
