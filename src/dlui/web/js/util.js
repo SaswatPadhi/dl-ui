@@ -9,11 +9,18 @@ export function esc(value) {
 
 export const $ = (sel) => document.querySelector(sel);
 
+/** What's thrown as dl-ui can't be reached (`unreachable`): the page's banner says so, over everything
+ * (main.js: "dlui:unreachable"), so that no window has to. */
+function unreachable(message, status) {
+  document.dispatchEvent(new CustomEvent("dlui:unreachable"));
+  return Object.assign(new Error(message), { unreachable: true, status });
+}
+
 /**
- * JSON API call. Throws Error(message) on HTTP errors (its `status` too). A 401 also dispatches
- * "dlui:unauthorized" so the app can return to the sign-in screen. `withHeaders`: the answer is
- * {body, headers}. `since`: the ETag of the answer last taken; while it's the same (304), the answer
- * is {body: null, headers}.
+ * JSON API call. Throws Error(message) on HTTP errors (its `status` too), and where dl-ui can't be
+ * reached (above). A 401 also dispatches "dlui:unauthorized" so the app can return to the sign-in
+ * screen. `withHeaders`: the answer is {body, headers}. `since`: the ETag of the answer last taken;
+ * while it's the same (304), the answer is {body: null, headers}.
  */
 export async function api(path, { method = "GET", body, withHeaders = false, since = null } = {}) {
   const init = { method, headers: {} };
@@ -27,17 +34,17 @@ export async function api(path, { method = "GET", body, withHeaders = false, sin
     res = await fetch("api" + path, init);
   } catch (e) {
     if (e.name === "AbortError") throw e;
-    throw new Error("Can't reach dl-ui: check the connection (or whether dl-ui is running), then try again");
+    throw unreachable("Can't reach the dl-ui server");
   }
   if (res.status === 401 && !path.startsWith("/auth/")) {
     document.dispatchEvent(new CustomEvent("dlui:unauthorized"));
   }
   if (res.status === 304 && since) return { body: null, headers: res.headers };
   if (!res.ok) {
-    // (HTTP/2 answers have no reason phrase; a reverse proxy's, when dl-ui is down, says so)
-    let message = [502, 503, 504].includes(res.status) && !res.headers.get("content-type")?.includes("json")
-      ? `dl-ui isn't answering (HTTP ${res.status}): is it running?`
-      : `HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ""}`;
+    if ([502, 503, 504].includes(res.status) && !res.headers.get("content-type")?.includes("json")) {
+      throw unreachable(`The dl-ui server isn't answering (HTTP ${res.status})`, res.status); // (a reverse proxy's)
+    }
+    let message = `HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ""}`; // (HTTP/2's have no reason phrase)
     try {
       const data = await res.json();
       if (typeof data.detail === "string") message = data.detail;

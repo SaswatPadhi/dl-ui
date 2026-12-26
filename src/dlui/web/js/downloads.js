@@ -82,7 +82,7 @@ class Downloads extends FolderFiles {
       if (late()) return;
       if (e.status === 404 && to) return this.list(parentOf(to), { top });
       this.going = null;
-      if (!this.failing) toast(e.message);
+      if (!this.failing && !e.unreachable) toast(e.message);
       this.failing = true;
       return;
     }

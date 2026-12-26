@@ -23,9 +23,13 @@
 .login-card { width: 100%; max-width: 22rem; }
 #login-error:empty::before { content: "\200b"; } /* its line kept, empty: the card doesn't move as it says why */
 
-/* dl-ui out of reach: a bar at the top of the page, there as it's scrolled (under dialogs) */
-.offline-banner { position: sticky; top: 0; z-index: 1040; padding: .3rem .75rem; text-align: center; font-size: .8rem;
-  color: var(--bs-danger-text-emphasis); background: var(--bs-danger-bg-subtle); border-bottom: 1px solid var(--bs-danger-border-subtle); }
+/* dl-ui out of reach: a bar at the top of the screen, over everything, windows and dialogs too (main.js); the
+   page, and what else is up there, under it (its height, --banner-height, none while it's hidden: main.js) */
+.offline-banner { position: fixed; inset: 0 0 auto; z-index: 1100; width: auto; margin: 0; padding: .3rem .75rem; text-align: center; font-size: .8rem;
+  color: var(--bs-danger-text-emphasis); background: var(--bs-danger-bg-subtle); border: 0; border-bottom: 1px solid var(--bs-danger-border-subtle); }
+body { padding-top: var(--banner-height, 0px); }
+.modal { top: var(--banner-height, 0px); height: calc(100% - var(--banner-height, 0px)); }
+dialog:modal { top: var(--banner-height, 0px); }
 .offline-banner .spinner-border-sm { --bs-spinner-width: .8rem; --bs-spinner-height: .8rem; --bs-spinner-border-width: .15em; vertical-align: -.1em; }
 
 /* The navbar, on top as the page scrolls too, under the banner while it's there; below both (their
@@ -481,7 +485,7 @@ div.tool-head > .tool-marker { visibility: hidden; }
    file as big as fits (a video fills it, its frame within) under a bar with its name and where it is
    among them; arrows at its sides where there's a mouse, a swipe where there's a finger (and side
    arrows on touch only when an embedded PDF/HTML frame swallows swipes). */
-dialog.viewer { position: fixed; inset: 0; width: auto; height: auto; max-width: none; max-height: none; margin: 0;
+dialog.viewer { position: fixed; inset: var(--banner-height, 0px) 0 0; width: auto; height: auto; max-width: none; max-height: none; margin: 0;
   padding: 0; border: 0; color: #fff; background: #000; overflow: hidden; } /* (the screen's: no vh, nor dvh, to fall short of) */
 dialog.viewer[open] { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
 dialog.viewer::backdrop { background: #000; }
@@ -981,7 +985,7 @@ dialog.ask { width: min(26rem, calc(100vw - 2rem)); padding: 0; border: 0; borde
 dialog.ask::backdrop, dialog.sheet::backdrop { background: rgba(0, 0, 0, .5); }
 /* A download's own options, over its file picker: as tall as they are (a phone's, at its bottom,
    as wide as it is); its body scrolls, its title and buttons stay */
-dialog.sheet { width: min(34rem, calc(100vw - 2rem)); max-height: min(40rem, calc(100dvh - 2rem)); padding: 0; border: 0;
+dialog.sheet { width: min(34rem, calc(100vw - 2rem)); max-height: min(40rem, calc(100dvh - 2rem - var(--banner-height, 0px))); padding: 0; border: 0;
   border-radius: var(--bs-border-radius-lg); color: var(--bs-body-color); background: var(--bs-body-bg); box-shadow: var(--bs-box-shadow-lg); }
 dialog.sheet[open] { display: flex; flex-direction: column; }
 dialog.sheet > form { display: flex; flex-direction: column; min-height: 0; }
@@ -1001,12 +1005,12 @@ dialog.sheet > form { display: flex; flex-direction: column; min-height: 0; }
    under it */
 .solve-via { display: flex; align-items: center; gap: .5rem; margin-bottom: .85rem; }
 .solve-wait { display: flex; align-items: center; justify-content: center; gap: .5rem; min-height: 5rem; color: var(--bs-secondary-color); }
-#solve-sheet { --most: calc(100dvh - 2rem); max-height: var(--most); }
+#solve-sheet { --most: calc(100dvh - 2rem - var(--banner-height, 0px)); max-height: var(--most); }
 @media (max-width: 575.98px) { #solve-sheet { --most: 92dvh; } }
 .solve-box { width: min(100%, var(--w) * 1px, max(16rem, var(--most) - 15.5rem) * var(--w) / var(--h)); aspect-ratio: var(--w) / var(--h); margin: .25rem auto;
   touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: default; }
 .solve-box img { display: block; width: 100%; height: 100%; pointer-events: none; }
-.solve-toasts { position: fixed; top: 0; right: 0; } /* (off the picture, at the screen's top) */
+.solve-toasts { position: fixed; top: var(--banner-height, 0px); right: 0; } /* (off the picture, at the screen's top) */
 .solve-typing { max-width: 20rem; margin: .75rem auto 0; }
 .solve-left { margin-top: 1rem; text-align: center; }
 .solve-left .progress { height: 3px; margin-bottom: .25rem; }

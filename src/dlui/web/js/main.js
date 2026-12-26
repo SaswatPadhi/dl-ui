@@ -25,6 +25,28 @@ let away = null; // the tab's out of sight: till its stream's let go, a timer
 let asleep = false; // it's been let go
 const REST = 10000; // ms: out of sight for so long
 let cutOff = null; // live updates lost a moment ago: the banner that says so, soon
+let opened = 0; // when they last came on (performance.now()'s clock)
+const banner = $("#offline-banner");
+
+/** Say that dl-ui can't be reached, or no longer: over everything, windows and dialogs too, one that's
+ * opened meanwhile as well (a popover, put over it again; where the browser has none, under dialogs). */
+function sayAway(away) {
+  if (away !== banner.classList.contains("d-none")) return;
+  banner.classList.toggle("d-none", !away);
+  if (!banner.showPopover) return;
+  if (away) {
+    banner.showPopover();
+    dialogs.observe(document.body, { subtree: true, attributeFilter: ["open"] });
+  } else {
+    banner.hidePopover();
+    dialogs.disconnect();
+  }
+}
+const dialogs = new MutationObserver((changes) => {
+  if (!changes.some(({ target }) => target.matches("dialog[open]"))) return;
+  banner.hidePopover();
+  banner.showPopover();
+});
 
 /** Show whether the live updates come: the dot, and, once they've been cut off for 4 s (``now``:
  * at once), a banner saying so; what's shown may be out of date meanwhile. (Not sooner: the
@@ -34,14 +56,25 @@ function setConnected(ok, now = false) {
   dot.className = `conn-dot ${ok ? "ok" : "bad"}`;
   dot.title = ok ? "Live" : "Reconnecting…";
   dot.setAttribute("aria-label", dot.title);
-  const banner = $("#offline-banner");
   if (ok) {
     clearTimeout(cutOff);
     cutOff = null;
-    banner.classList.add("d-none");
-  } else if (now) banner.classList.remove("d-none");
-  else cutOff ??= setTimeout(() => banner.classList.remove("d-none"), 4000);
+    sayAway(false);
+  } else if (now) sayAway(true);
+  else cutOff ??= setTimeout(sayAway, 4000, true);
 }
+
+// A request that didn't reach dl-ui (util.js: api) says so at once, if the live updates are cut off too.
+// If they seem to come still (a network gone without a word leaves them open), they're asked for anew,
+// which tells; not over and over, where it's that request alone that gets nowhere.
+document.addEventListener("dlui:unreachable", () => {
+  if (!source) return; // (signed out: what was asked for says it; or it's being tried: resume)
+  if (source.readyState !== EventSource.OPEN) setConnected(false, true);
+  else if (performance.now() - opened > 10000) {
+    connect();
+    setConnected(false);
+  }
+});
 
 // The banner's and the navbar's heights (none while hidden), for what's below them as the page scrolls
 // (app.css): the navbar under the banner, the add form and what's scrolled to under both.
@@ -51,7 +84,7 @@ const tops = new ResizeObserver((entries) => {
     document.documentElement.style.setProperty(name, `${box.blockSize}px`);
   }
 });
-tops.observe($("#offline-banner"), { box: "border-box" });
+tops.observe(banner, { box: "border-box" });
 tops.observe($("#app-view > .navbar"), { box: "border-box" });
 
 // A window has the focus once it has faded in (Bootstrap's: for keys), but not if something in it does
@@ -72,6 +105,7 @@ const HANDLERS = {
   state(s) {
     Object.assign(state, s, { jobs: new Map(s.jobs.map((j) => [j.id, came(j)])) });
     ["tools", "proxies", "queue", "jobs", "auto", "trash", "tasks"].forEach((topic) => emit(topic));
+    opened = performance.now();
     setConnected(true);
   },
   job(job) {

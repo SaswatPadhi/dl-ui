@@ -315,9 +315,9 @@ def test_a_tool_thats_gone_still_has_its_sheet_and_log(page):
 
 @pytest.mark.parametrize("device", ["page", "phone"])
 def test_the_navbar_stays_on_top(device, request):
-    """Scrolled, the navbar stays on top (under the offline banner while it shows), the add form
-    below it on a desktop; what's focused from under it comes to rest below it; its own buttons
-    focused, the page stays where it is."""
+    """Scrolled, the navbar stays on top (under the offline banner while it shows: test_reach), the
+    add form below it on a desktop; what's focused from under it comes to rest below it; its own
+    buttons focused, the page stays where it is."""
     page = request.getfixturevalue(device)
     # Scrolled at once, as with less motion: a focus that comes while a smooth scroll (the page's
     # way) still goes on, WebKit at times doesn't scroll to

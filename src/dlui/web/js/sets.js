@@ -139,7 +139,7 @@ class Sets extends FolderFiles {
       asked = await api("/dupes/sets", { since: this.tag, withHeaders: true });
     } catch (e) {
       if (!this.shown || ask !== this.asks) return;
-      if (!this.failing) toast(e.message);
+      if (!this.failing && !e.unreachable) toast(e.message);
       this.failing = true;
       return;
     }

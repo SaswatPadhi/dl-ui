@@ -102,8 +102,9 @@ def test_the_server_log_opens_over_the_running_tasks(page):
 
 
 def test_the_server_log_after_a_look_that_failed(page):
-    """The server log's lines as now chosen (as many as it shows), not had at once (the network,
-    for a moment): had at its next look, all of them, what it said of the failure gone."""
+    """The server log's lines as now chosen (as many as it shows), not had at once: had at its next
+    look, all of them, what it said of the failure gone. (Out of reach, it says nothing, and shows
+    those it has: the page's banner does.)"""
     logging.getLogger("dlui.test").warning("a line to look at")  # (dl-ui's, served from here)
     open_server_log(page)
     until(page, "() => document.querySelector('#server-log-lines .ln')")
@@ -113,8 +114,14 @@ def test_the_server_log_after_a_look_that_failed(page):
         if failed:
             return route.continue_()
         failed.append(route.request.url)
-        return route.abort()
+        return route.fulfill(status=500, json={"detail": "It failed"})
 
+    page.route(re.compile(r"/api/logs\?"), lambda route: route.abort())
+    page.select_option("#server-log-limit", "500")
+    page.wait_for_timeout(300)
+    assert page.query_selector("#server-log-lines .ln")
+    assert not page.query_selector("#server-log-lines .text-danger")
+    page.unroute(re.compile(r"/api/logs\?"))
     page.route(re.compile(r"/api/logs\?"), once)
     page.select_option("#server-log-limit", "100")
     until(page, "() => document.querySelector('#server-log-lines .text-danger')")

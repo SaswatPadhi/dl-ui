@@ -48,7 +48,8 @@ async function runTest(btn, out, body, id = null) {
   try {
     result = testResult(await api("/proxies/test", { method: "POST", body }));
   } catch (e) {
-    result = testResult({ ok: false, error: e.message });
+    result = e.unreachable ? "" : testResult({ ok: false, error: e.message });
+    if (e.unreachable) toast(e.message);
   } finally {
     if (id) testing.delete(id);
     if (btn.isConnected) {
@@ -314,7 +315,8 @@ $("#proxy-form").addEventListener("submit", async (ev) => {
     toast(editing ? "Profile updated" : "Profile added", "success");
     resetForm(true);
   } catch (e) {
-    $("#proxy-form-result").innerHTML = `<span class="text-danger">${esc(e.message)}</span>`;
+    if (e.unreachable) toast(e.message);
+    else $("#proxy-form-result").innerHTML = `<span class="text-danger">${esc(e.message)}</span>`;
   } finally {
     saveBtn.disabled = false;
   }

@@ -238,6 +238,7 @@ async function refresh(scrollToEnd) {
   live = Boolean(job && (ACTIVE.has(job.status) || job.listing?.state === "listing"
     || job.listing?.looking_up || job.listing?.refreshing));
   let held = false; // new lines, waiting while text is selected
+  let away = false; // dl-ui can't be reached (the banner says so): asked for again
   try {
     const { body: text, headers } = await api(`/jobs/${id}/log?tail=${TAIL}`, { withHeaders: true });
     if (id !== current) return;
@@ -262,13 +263,16 @@ async function refresh(scrollToEnd) {
     if ((scrollToEnd || atEnd) && !selecting()) scroller.scrollTop = scroller.scrollHeight;
   } catch (e) {
     if (id !== current) return;
-    raw = null; // next successful poll restores the log even if text didn't change
-    box.textContent = e.message;
-    updateCopy();
+    away = e.unreachable;
+    if (!away) {
+      raw = null; // next successful poll restores the log even if text didn't change
+      box.textContent = e.message;
+      updateCopy();
+    }
   }
   $("#log-live").textContent = held ? "New lines wait while text is selected" : "";
   clearTimeout(timer);
-  if (live || held) timer = setTimeout(() => refresh(false), 1000); // (held: once it's let go of)
+  if (live || held || away) timer = setTimeout(() => refresh(away && scrollToEnd), 1000); // (held: once it's let go of)
 }
 
 // Folded or opened by hand: kept so, as the log grows.

@@ -45,7 +45,7 @@ export class Trash extends FolderFiles {
     } catch (e) {
       if (!this.shown || ask !== this.asks) return;
       if (at && e.status === 404) return this.go(aboveIt(at));
-      if (!this.failing) toast(e.message);
+      if (!this.failing && !e.unreachable) toast(e.message);
       this.failing = true;
       return;
     }

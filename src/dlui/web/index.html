@@ -16,9 +16,9 @@
   <script src="js/theme.js"></script>
 </head>
 <body>
-  <!-- Shown when dl-ui can't be reached, or the live updates have been cut off for a moment -->
-  <div id="offline-banner" class="offline-banner d-none" role="status"><span class="spinner-border spinner-border-sm"
-    aria-hidden="true"></span> Can't reach dl-ui: trying again… What's shown may be out of date.</div>
+  <!-- Shown when dl-ui can't be reached, or the live updates have been cut off for a moment: over everything (main.js) -->
+  <div id="offline-banner" class="offline-banner d-none" popover="manual" role="status"><span class="spinner-border spinner-border-sm"
+    aria-hidden="true"></span> Can't reach the dl-ui server, retrying…</div>
 
   <!-- Sign-in screen (shown when authentication is on and there's no session) -->
   <div id="login-view" class="login-view d-none">

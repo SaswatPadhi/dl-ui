@@ -148,7 +148,8 @@ async function show(n) {
     isPage = headers.get("x-page") === "1"; // (sent as its text: see page())
   } catch (e) {
     const gone = it.partial ? "Nothing of it is downloaded yet." : "This file isn't on disk anymore.";
-    if (ask === asked) say(e.status === 415 ? CANT : e.status === 404 ? gone : e.message);
+    if (e.unreachable) setTimeout(() => ask === asked && dialog.open && show(n), 3000); // (the banner says so; till then, it's loading)
+    else if (ask === asked) say(e.status === 415 ? CANT : e.status === 404 ? gone : e.message);
     return;
   }
   if (ask !== asked || !dialog.open) return; // (moved on, or closed, meanwhile)

@@ -143,7 +143,7 @@ async function look(again = false) {
     showMore();
   } catch (e) {
     if (!open || mine !== looks) return;
-    if (anew || !shown.length) box.innerHTML = `<div class="log-empty text-danger"><i class="bi bi-exclamation-circle"></i><div>${esc(e.message)}</div></div>`;
+    if (!e.unreachable && (anew || !shown.length)) box.innerHTML = `<div class="log-empty text-danger"><i class="bi bi-exclamation-circle"></i><div>${esc(e.message)}</div></div>`;
   }
   timer = setTimeout(look, EVERY);
 }
