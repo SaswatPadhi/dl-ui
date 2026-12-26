@@ -74,6 +74,9 @@ class DlUi:
         for site in self.direct:
             network += ["--add-host", f"{site}:{HERE}"]
         network += ["--cap-add", "NET_ADMIN", *resolver, "-v", f"{FILES}/packets.py:/packets.py:ro"]
+        # The sites' CA is the one that the image trusts: its system's list, and Python's tools' own
+        whose = ["--entrypoint", "python3", IMAGE, "-c", "import certifi; print(certifi.where())"]
+        trusted = ["/etc/ssl/certs/ca-certificates.crt", docker("run", "--rm", *whose)]
         notes = ["--entrypoint", "python3", IMAGE, "-I", "/packets.py", HERE]
         docker("run", "-d", "--name", PACKETS, *network, *notes)
         until(lambda: self._noted()[:1] == ["ready"], "packets aren't noted")
@@ -82,13 +85,16 @@ class DlUi:
             "DOCKER_UID": user,
             "DOCKER_GID": user,
             "DLUI_PASSWORD": password("dl-ui"),
-            "DLUI_PROXY_TEST_URL": f"http://{EXIT}:{self.world.port}/ip",
+            "DLUI_PROXY_TEST_URL": f"https://{EXIT}:{self.world.secure}/ip",
             "DLUI_MIN_FREE_GB": 0,
+            # (http://: by https://, megatools goes to MEGA's own key alone)
             "MEGATOOLS_API_URL": f"http://{MEGA}:{self.world.port}/",
         }
         options = [part for key, value in settings.items() for part in ("-e", f"{key}={value}")]
         for name, there in (("config",) * 2, ("downloads",) * 2, ("browser", "run/dl-ui-browser")):
             options += ["-v", f"{self.folder}/{name}:/{there}"]
+        for there in trusted:
+            options += ["-v", f"{self.world.ca}:{there}:ro"]
         docker(
             "run",
             "-d",
@@ -131,18 +137,20 @@ class DlUi:
         except AssertionError as exc:
             exc.add_note("\n".join(["And what leaked:", *(self.leaks(*ways) or ["nothing"])]))
             raise
-        assert self.leaks(*ways) == []
+        leaked = self.leaks(*ways)
+        assert not leaked, "\n".join(["What leaked:", *leaked])
 
     def leaks(self, *ways: str) -> list[str]:
         """What leaked since this was last asked, of downloads through ``ways``: packets to
         anywhere but where those lead (for Direct, its sites' names are looked up too), tries that
         dl-ui's jail stopped, secrets in its log, and what the world was told that it shouldn't
         have been."""
-        ports = {way: proxy.port for way, proxy in self.world.proxies.items()}
-        ports["direct"] = self.world.port
-        stray = self.packets() - {("tcp", HERE, ports[way]) for way in ways}
-        if "direct" in ways:
-            stray -= {("lookup", site, 53) for site in self.direct}
+        ports = {way: [proxy.port] for way, proxy in self.world.proxies.items()}
+        ports["direct"] = [self.world.port, self.world.secure]
+        stray = self.packets() - {("tcp", HERE, port) for way in ways for port in ports[way]}
+        if "direct" in ways:  # (their addresses, and how they speak https://: curl asks)
+            how = [f"_{self.world.secure}._https.{site}" for site in self.direct]
+            stray -= {("lookup", name, 53) for name in (*self.direct, *how)}
         log = docker("logs", NAME)[self._read :]
         self._read += len(log)
         found = [f"a packet to {to}:{port} ({kind})" for kind, to, port in sorted(stray)]

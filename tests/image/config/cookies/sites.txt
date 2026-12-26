@@ -1,6 +1,11 @@
 # Netscape HTTP Cookie File
 alpha.test	FALSE	/	FALSE	2000000000	session	planted-cookie-for-alpha.test
+alpha.test	FALSE	/	TRUE	2000000000	safe	planted-secure-cookie-for-alpha.test
 bravo.test	FALSE	/	FALSE	2000000000	session	planted-cookie-for-bravo.test
+bravo.test	FALSE	/	TRUE	2000000000	safe	planted-secure-cookie-for-bravo.test
 direct.test	FALSE	/	FALSE	2000000000	session	planted-cookie-for-direct.test
+direct.test	FALSE	/	TRUE	2000000000	safe	planted-secure-cookie-for-direct.test
 moved.test	FALSE	/	FALSE	2000000000	session	planted-cookie-for-moved.test
+moved.test	FALSE	/	TRUE	2000000000	safe	planted-secure-cookie-for-moved.test
 bank.test	FALSE	/	FALSE	2000000000	session	planted-cookie-for-bank.test
+bank.test	FALSE	/	TRUE	2000000000	safe	planted-secure-cookie-for-bank.test

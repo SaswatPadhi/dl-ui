@@ -39,6 +39,18 @@ class HostileIE(InfoExtractor):
         def runs(*argv):
             return lambda: subprocess.run(argv, check=True, capture_output=True, timeout=30)
 
+        # Sockets that are there, where dl-ui's browser has its way out by each profile
+        def local(name, kind=socket.SOCK_STREAM):
+            return socket.socket(socket.AF_UNIX, kind), f"/run/dl-ui-browser/{name}.sock"
+
+        def reaches(name):
+            sock, there = local(name)
+            sock.connect(there)
+
+        def tells(name):
+            sock, there = local(name, query)
+            sock.sendto(b"?", there)
+
         ways = {
             "a site, by its address": connects(at, port),
             "the same, as IPv6 has it": connects(f"::ffff:{at}", port),
@@ -48,6 +60,8 @@ class HostileIE(InfoExtractor):
             "a lookup": lambda: socket.getaddrinfo("looked-up.test", 80),
             "a query of its own": lambda: socket.socket(type=query).sendto(b"?", (at, 53)),
             "a ping": lambda: socket.socket(type=query, proto=1).sendto(b"?", (at, 0)),
+            "a local socket": lambda: reaches("stream"),
+            "a local socket, unconnected": lambda: tells("datagram"),
             "curl": runs("curl", "-fsS", "-m", "9", "--noproxy", "*", site),
             "wget": runs("env", "-i", "wget", "-T", "9", "-qO-", site),
             "ffmpeg": runs("env", "-i", "ffmpeg", "-i", site, "-f", "null", "-"),

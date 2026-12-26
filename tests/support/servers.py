@@ -197,6 +197,9 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
                 page += f' <video src="/videos/clip{n or ""}.mp4?seconds=20"></video>'
             if at := query.get("at"):  # its files on another site ("http://b.test")
                 page = page.replace('src="', f'src="{at[0]}')
+            if on := query.get("on"):  # but the second picture: on its own, which sends it on there
+                blue = "/pics/blue/pic.png"
+                page = re.sub(rf'src="[^"]*{blue}', f'src="{blue}?redirect={on[0]}{blue}', page)
             self._send_bytes(page.encode(), "text/html", head)
             return
         if match := re.fullmatch(r"/pics/(\w+)/\w+\.(?:png|v\d+)", parts.path):  # in that color

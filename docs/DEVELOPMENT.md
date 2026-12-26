@@ -45,7 +45,7 @@ uv run --with playwright pytest tests/web
 - Wait for what a test looks for (`until`), not for a set time.
 - One that fails now and then is best run as it failed: many times, beside others (`-n 4`).
 
-**The leak check** (`tests/image`) runs dl-ui's image on a network of Docker's that leads nowhere. Every tool lists, shows and downloads files through two profiles and Direct, while each packet that leaves is noted, and secrets are planted for the sites to find. CI runs it on every image, before it's published:
+**The leak check** (`tests/image`) runs dl-ui's image on a network of Docker's that leads nowhere. Every tool lists, shows and downloads files, by `http://` and `https://`, through two profiles and Direct, while each packet that leaves is noted, and secrets are planted for the sites to find. CI runs it on every image, before it's published:
 
 ```sh
 docker build -t dl-ui .
