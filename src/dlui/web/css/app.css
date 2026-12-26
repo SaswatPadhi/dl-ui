@@ -211,6 +211,11 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
 .settings-pane { flex: 1 1 auto; min-width: 0; padding: .875rem; overflow-y: auto; }
 .settings-pane > .set-pane.active { display: flex; flex-direction: column; gap: 1rem; }
 .settings-foot { background: var(--bs-tertiary-bg); justify-content: space-between; }
+/* On a phone, the tabs are their icons, across the bar, the chosen one with its name */
+@media (max-width: 767.98px) {
+  .settings-nav .nav-link { flex: 1 1 auto; justify-content: center; }
+  .settings-nav .nav-link:not(.active) span { display: none; }
+}
 @media (min-width: 768px) {
   #settings-modal .modal-content { min-height: min(35rem, 78vh); }
   .settings-shell { display: grid; grid-template-columns: 10.5rem minmax(0, 1fr); }

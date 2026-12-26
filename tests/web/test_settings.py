@@ -102,22 +102,23 @@ def test_settings_tabs_and_mobile_fit(browser, base):
     assert not page.errors
 
 
-def test_what_a_phones_settings_have_is_whole(browser, base):
-    """A tab that's past the strip's edge in part comes whole into it once tapped; and which of the
-    browsers signed in is this one shows, beside its name."""
+def test_a_phones_settings_have_every_tab_in_view(browser, base):
+    """On a phone, the tabs are icons (named for a screen reader), all in the bar, the one chosen
+    with its name; and which of the browsers signed in is this one shows, beside its name."""
     page = open_page(browser, base, PHONE, has_touch=True, is_mobile=True, reduced_motion="reduce")
     page.tap('[data-bs-target="#settings-modal"]')
     page.wait_for_selector("#settings-modal.show")
     whole = """([sel, within]) => {
       const [a, b] = [sel, within].map((s) => document.querySelector(s)?.getBoundingClientRect());
       return a && a.width > 0 && a.left >= b.left && a.right <= b.right; }"""
-    tab = "#tab-btn-proxies"
-    assert not page.evaluate(whole, [tab, "#settings-nav"])
-    box = page.locator(tab).bounding_box()
-    # (where it's seen: tap() would scroll to it)
-    page.touchscreen.tap(box["x"] + 12, box["y"] + 12)
-    until(page, whole, [tab, "#settings-nav"])
-    page.tap("#tab-btn-account")
+    names = ["Downloads", "Duplicates", "Tools", "Proxies", "Account"]
+    for chosen in names:
+        page.get_by_role("tab", name=chosen).tap()
+        until(page, f"() => document.querySelector('#tab-btn-{chosen.lower()}.active') !== null")
+        for name in names:
+            tab = f"#tab-btn-{name.lower()}"
+            assert page.evaluate(whole, [tab, "#settings-nav"]), (chosen, name)
+            assert page.is_visible(f"{tab} span") == (name == chosen)
     until(page, whole, ["#session-list .badge", "#session-list .text-truncate"])
     page.context.close()
     assert not page.errors

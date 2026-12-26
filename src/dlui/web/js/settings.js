@@ -506,9 +506,8 @@ $("#sessions-end").addEventListener("click", async () => {
   loadSessions();
 });
 
-$("#settings-nav").addEventListener("shown.bs.tab", (ev) => {
+$("#settings-nav").addEventListener("shown.bs.tab", () => {
   settingsEl.querySelector(".settings-pane").scrollTop = 0;
-  ev.target.scrollIntoView({ block: "nearest", inline: "center" }); // (on a phone, past the strip's edge in part)
 });
 
 settingsEl.addEventListener("show.bs.modal", async () => {
