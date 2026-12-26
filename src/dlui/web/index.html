@@ -438,197 +438,380 @@
           </div>
           <button type="button" class="btn-close ms-3" data-bs-dismiss="modal" aria-label="Close"></button>
         </div>
-        <div class="modal-body vstack gap-3">
-          <!-- How fast each download goes (a slider, or any speed typed) and how many run at once -->
-          <section>
-            <h3 class="h6">Downloads</h3>
-            <div class="settings-limits">
-              <label for="speed-text" title="Speed limit of each download"><i class="bi bi-speedometer2" aria-hidden="true"></i><span>Speed limit</span></label>
-              <input id="speed-range" class="form-range" type="range" min="0" step="1" aria-label="Speed limit of each download">
-              <input id="speed-text" class="form-control form-control-sm" type="text" inputmode="decimal" autocomplete="off"
-                spellcheck="false" placeholder="No limit" aria-label="Speed limit of each download"
-                title="Any speed: 5M, 500K (a number alone: MB/s); empty for none">
-              <span id="at-once-label" title="Downloads at once">At once</span>
-              <div id="at-once" class="dropdown" role="group" aria-labelledby="at-once-label"></div>
+        <div class="modal-body settings-body p-0">
+          <div class="settings-shell">
+            <div id="settings-nav" class="nav nav-pills settings-nav" role="tablist" aria-label="Settings sections">
+              <button id="tab-btn-downloads" class="nav-link active" type="button" role="tab"
+                data-bs-toggle="pill" data-bs-target="#tab-downloads" aria-controls="tab-downloads" aria-selected="true">
+                <i class="bi bi-download" aria-hidden="true"></i><span>Downloads</span>
+              </button>
+              <button id="tab-btn-duplicates" class="nav-link" type="button" role="tab"
+                data-bs-toggle="pill" data-bs-target="#tab-duplicates" aria-controls="tab-duplicates" aria-selected="false">
+                <i class="bi bi-layers" aria-hidden="true"></i><span>Duplicates</span>
+              </button>
+              <button id="tab-btn-tools" class="nav-link" type="button" role="tab"
+                data-bs-toggle="pill" data-bs-target="#tab-tools" aria-controls="tab-tools" aria-selected="false">
+                <i class="bi bi-wrench-adjustable" aria-hidden="true"></i><span>Tools</span>
+              </button>
+              <button id="tab-btn-proxies" class="nav-link" type="button" role="tab"
+                data-bs-toggle="pill" data-bs-target="#tab-proxies" aria-controls="tab-proxies" aria-selected="false">
+                <i class="bi bi-shield-lock" aria-hidden="true"></i><span>Proxies</span>
+              </button>
+              <button id="tab-btn-account" class="nav-link d-none" type="button" role="tab"
+                data-bs-toggle="pill" data-bs-target="#tab-account" aria-controls="tab-account" aria-selected="false">
+                <i class="bi bi-person-lock" aria-hidden="true"></i><span>Account</span>
+              </button>
             </div>
-            <!-- The file picker's pictures and clips: how many of a download's are fetched at once (and
-                 MEGA's clips or not), a video's clips (how long, from where: the clips' track, dragged;
-                 − and + for one fewer or one more), a while before each request to a site, and last,
-                 whether they're prefetched (prefetch.js) -->
-            <h4 class="settings-sub">Previews</h4>
-            <p id="pv-quota-note" class="pv-footnote">* MEGA clip previews use quota</p>
-            <div id="previews" class="settings-previews">
-              <span id="pv-pictures-label">Images</span>
-              <div class="pv-row"><div id="pv-pictures" class="dropdown" role="group" aria-labelledby="pv-pictures-label"></div><span
-                class="pv-note">at once</span></div>
-              <span id="pv-clips-label">Videos</span>
-              <div class="pv-row"><span class="pv-group"><div id="pv-cuts" class="dropdown" role="group" aria-labelledby="pv-clips-label"></div><span
-                class="pv-note">at once</span></span><span class="form-check form-switch mb-0"><input id="pv-mega" class="form-check-input"
-                type="checkbox" role="switch" aria-describedby="pv-quota-note"><label class="form-check-label" for="pv-mega">MEGA too<span
-                aria-hidden="true">*</span>,</label></span><span
-                class="pv-group"><div id="pv-seconds" class="dropdown" role="group" aria-labelledby="pv-clips-label"></div><span
-                class="pv-note">each from:</span></span></div>
-              <span aria-hidden="true"></span>
-              <div class="pv-row pv-places">
-                <button id="pv-fewer" type="button" class="btn btn-sm btn-outline-secondary pv-step"><i class="bi bi-dash-lg" aria-hidden="true"></i></button>
-                <div id="pv-track" class="clip-track" role="group" aria-label="Where each clip is cut from"></div>
-                <button id="pv-more" type="button" class="btn btn-sm btn-outline-secondary pv-step" title="One clip more: where they're furthest apart"
-                  aria-label="One clip more"><i class="bi bi-plus-lg" aria-hidden="true"></i></button>
-                <button id="pv-spread" type="button" class="btn btn-link btn-sm p-0" title="Spread the clips evenly">Reset</button>
-              </div>
-              <span id="pv-sleep-label">Sleep</span>
-              <div class="pv-row"><span class="pv-note">up to</span><div id="pv-sleep" class="dropdown" role="group" aria-labelledby="pv-sleep-label"></div><span
-                class="pv-note">before each request</span></div>
-              <span id="pv-prefetch-label">Prefetch</span>
-              <div class="pv-row"><div id="pv-prefetch" class="dropdown" role="group" aria-labelledby="pv-prefetch-label"></div><span
-                id="pv-prefetch-note" class="pv-note">of each sort</span></div>
-              <span aria-hidden="true"></span>
-              <div class="pv-row pv-switches">
-                <div class="form-check form-switch mb-0"><input id="pv-clips" class="form-check-input" type="checkbox" role="switch"><label
-                  class="form-check-label" for="pv-clips">Videos too</label></div>
-                <div class="form-check form-switch mb-0"><input id="pv-quota" class="form-check-input" type="checkbox" role="switch"
-                  aria-describedby="pv-quota-note"><label class="form-check-label" for="pv-quota">MEGA too<span aria-hidden="true">*</span></label></div>
-              </div>
-            </div>
-          </section>
 
-          <!-- When files are copies: how many are fingerprinted and checksummed at once, the thresholds,
-               what counts, and, folded, the rest (duplicates.js) -->
-          <section id="duplicates">
-            <h3 class="h6">Duplicates</h3>
-            <h4 class="settings-sub">Hashing</h4>
-            <div class="dd-grid">
-              <span id="dd-fingerprints-label" class="dd-label">Fingerprints</span>
-              <div class="dd-control"><div id="dd-fingerprints" class="dropdown" role="group" aria-labelledby="dd-fingerprints-label"></div><span
-                class="dd-end">at a time</span></div>
-              <span id="dd-checksums-label" class="dd-label">Checksums</span>
-              <div class="dd-control"><div id="dd-checksums" class="dropdown" role="group" aria-labelledby="dd-checksums-label"></div><span
-                class="dd-end">at a time</span></div>
-            </div>
-            <h4 class="settings-sub">Matching</h4>
-            <div class="dd-grid">
-              <label for="dd-overall" class="dd-label">Match threshold</label>
-              <div class="dd-control"><input id="dd-overall" class="form-range" type="range" min="50" max="100" step="1"><output
-                for="dd-overall" class="dd-value"></output></div>
-              <label for="dd-weight" class="dd-label">Weighting</label>
-              <div class="dd-control dd-balance"><span class="dd-end" aria-hidden="true">Appearance</span><input id="dd-weight"
-                class="form-range" type="range" min="0" max="100" step="1" aria-label="Weighting: appearance to name"><span
-                class="dd-end" aria-hidden="true">Name</span><output for="dd-weight" class="dd-value"></output></div>
-              <label for="dd-named" class="dd-label">Name-only threshold</label>
-              <div class="dd-control"><input id="dd-named" class="form-range" type="range" min="50" max="100" step="1"><output
-                for="dd-named" class="dd-value"></output></div>
-              <span class="dd-label dd-top">Penalize</span>
-              <div class="dd-switches">
-                <div class="form-check form-switch"><input id="dd-shapes" class="form-check-input" type="checkbox" role="switch"><label
-                  class="form-check-label" for="dd-shapes">Different aspect ratios</label></div>
-                <div class="form-check form-switch"><input id="dd-lengths" class="form-check-input" type="checkbox" role="switch"><label
-                  class="form-check-label" for="dd-lengths">Different video lengths</label></div>
-              </div>
-            </div>
-            <details id="dd-fold">
-              <summary class="settings-sub">Advanced</summary>
-              <div class="dd-grid">
-                <label for="dd-visual" class="dd-label">Highlight appearance at</label>
-                <div class="dd-control"><input id="dd-visual" class="form-range" type="range" min="50" max="100" step="1"><output
-                  for="dd-visual" class="dd-value"></output></div>
-                <label for="dd-crop" class="dd-label">Thumbnail crop tolerance</label>
-                <div class="dd-control"><input id="dd-crop" class="form-range" type="range" min="0" max="20" step="1"><output
-                  for="dd-crop" class="dd-value"></output></div>
-                <span id="dd-picture-label" class="dd-label">Image tolerance</span>
-                <div class="dd-control"><div id="dd-picture-apart" class="dropdown" role="group" aria-labelledby="dd-picture-label"></div><span
-                  class="dd-end">bits</span></div>
-                <span id="dd-frame-label" class="dd-label">Video frame tolerance</span>
-                <div class="dd-control"><div id="dd-frame-apart" class="dropdown" role="group" aria-labelledby="dd-frame-label"></div><span
-                  class="dd-end">bits</span></div>
-              </div>
-            </details>
-            <button id="dd-reset" type="button" class="btn btn-link btn-sm p-0 dd-reset">Reset to defaults</button>
-          </section>
-
-          <!-- The tools: each one's version, and its options' defaults (new downloads', as this device
-               remembers them: form.js), one tool's open at a time (settings.js); then, folded,
-               where yt-dlp and gallery-dl both know a site, the one Auto picks, but the other on the
-               sites listed (auto.js) -->
-          <section>
-            <h3 class="h6">Tools</h3>
-            <div id="tool-list" class="list-group list-group-flush small"></div>
-            <details id="auto-fold">
-              <summary class="settings-sub">Auto</summary>
-              <div class="settings-auto">
-                <label for="auto-prefer" title="Where yt-dlp and gallery-dl both know a site, Auto picks this one">Prefer</label>
-                <div class="d-flex align-items-center">
-                  <select id="auto-prefer" class="form-select form-select-sm">
-                    <option value="gallerydl">gallery-dl</option>
-                    <option value="ytdlp">yt-dlp</option>
-                  </select>
-                  <button id="auto-defaults" type="button" class="btn btn-link btn-sm p-0 ms-auto" disabled>Defaults</button>
-                </div>
-                <label for="auto-add" title="Sites where Auto picks the other one, each with its subdomains">Except on</label>
-                <div id="auto-except" class="auto-sites">
-                  <input id="auto-add" class="form-control form-control-sm" type="text" placeholder="Add a site"
-                    spellcheck="false" autocomplete="off" autocapitalize="off" enterkeyhint="done">
-                </div>
-              </div>
-            </details>
-          </section>
-
-          <section>
-            <h3 class="h6">Proxy profiles</h3>
-            <div id="proxy-list" class="list-group mb-2"></div>
-
-            <details id="proxy-add" class="card">
-              <summary id="proxy-form-title" class="small fw-semibold">Add a profile</summary>
-              <form id="proxy-form" class="vstack gap-2" autocomplete="off" novalidate>
-                <div class="row g-2">
-                  <div class="col-sm-4">
-                    <input id="proxy-name" class="form-control form-control-sm" placeholder="Name, e.g. Home SSH" maxlength="8" aria-label="Profile name">
+            <div class="tab-content settings-pane">
+              <!-- Downloads & Previews (limits.js, prefetch.js) -->
+              <div id="tab-downloads" class="tab-pane set-pane show active" role="tabpanel" aria-labelledby="tab-btn-downloads">
+                <section>
+                  <div class="set-head">
+                    <h3 class="h6 mb-0">Downloads</h3>
                   </div>
-                  <div class="col-sm-8">
-                    <input id="proxy-url" class="form-control form-control-sm" placeholder="socks5h://host.docker.internal:1080" aria-label="Proxy URL">
+                  <div class="list-group set-card">
+                    <div class="list-group-item set-row set-row-range">
+                      <div class="set-meta">
+                        <label for="speed-text" class="set-title">Speed limit</label>
+                        <span class="set-desc">Per download</span>
+                      </div>
+                      <div class="set-ctrl set-speed">
+                        <input id="speed-range" class="form-range" type="range" min="0" step="1" aria-label="Speed limit of each download">
+                        <input id="speed-text" class="form-control form-control-sm" type="text" inputmode="decimal" autocomplete="off"
+                          spellcheck="false" placeholder="No limit" aria-label="Speed limit of each download"
+                          title="Any speed: 5M, 500K (a number alone: MB/s); empty for none">
+                      </div>
+                    </div>
+                    <div class="list-group-item set-row">
+                      <div class="set-meta">
+                        <span id="at-once-label" class="set-title">Downloads at once</span>
+                        <span class="set-desc">Across all profiles</span>
+                      </div>
+                      <div class="set-ctrl">
+                        <div id="at-once" class="dropdown" role="group" aria-labelledby="at-once-label"></div>
+                      </div>
+                    </div>
                   </div>
-                </div>
-                <div class="d-flex flex-wrap gap-3 align-items-center">
-                  <div id="proxy-colors" class="d-flex flex-wrap gap-1" role="radiogroup" aria-label="Color"></div>
-                  <div id="proxy-icons" class="btn-group btn-group-sm flex-wrap" role="radiogroup" aria-label="Icon"></div>
-                  <div class="d-flex gap-2 ms-auto">
-                    <button id="proxy-cancel-edit" type="button" class="btn btn-sm btn-outline-secondary d-none">Cancel</button>
-                    <button id="proxy-form-test" type="button" class="btn btn-sm btn-outline-secondary text-nowrap"><i class="bi bi-activity"></i> Test</button>
-                    <button type="submit" class="btn btn-sm btn-primary text-nowrap" id="proxy-save">Save</button>
-                  </div>
-                </div>
-                <span id="proxy-form-result" class="proxy-test"></span>
-              </form>
-            </details>
-          </section>
+                </section>
 
-          <section id="sessions-section" class="d-none">
-            <!-- Its note, and beside it (under it on a phone, the note the whole width) a sign-out of all
-                 the others -->
-            <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
-              <div class="sessions-note">
-                <h3 class="h6">Signed in</h3>
-                <p class="small text-body-secondary mb-0">Changing the password signs everyone out.</p>
+                <section id="previews">
+                  <div class="set-head">
+                    <h3 class="h6 mb-0">Previews</h3>
+                    <span id="pv-summary" class="set-summary"></span>
+                  </div>
+                  <div class="list-group set-card">
+                    <div class="list-group-item set-row">
+                      <div class="set-meta">
+                        <span class="set-title">Load at once</span>
+                        <span class="set-desc">Per download</span>
+                      </div>
+                      <div class="set-ctrl set-pair">
+                        <span class="set-pair-item">
+                          <span id="pv-pictures-label" class="set-unit">Images</span>
+                          <div id="pv-pictures" class="dropdown" role="group" aria-labelledby="pv-pictures-label"></div>
+                        </span>
+                        <span class="set-pair-item">
+                          <span id="pv-clips-label" class="set-unit">Videos</span>
+                          <div id="pv-cuts" class="dropdown" role="group" aria-labelledby="pv-clips-label"></div>
+                        </span>
+                      </div>
+                    </div>
+                    <div class="list-group-item set-row-stack">
+                      <div class="set-row-top">
+                        <div class="set-meta">
+                          <span class="set-title">Video clips</span>
+                          <span class="set-desc">Drag handles to set timestamps</span>
+                        </div>
+                        <div class="set-ctrl set-pair">
+                          <span class="set-pair-item">
+                            <span id="pv-seconds-label" class="set-unit">Length</span>
+                            <div id="pv-seconds" class="dropdown" role="group" aria-labelledby="pv-seconds-label"></div>
+                          </span>
+                          <button id="pv-spread" type="button" class="btn btn-link btn-sm p-0" title="Spread the clips evenly">Reset</button>
+                        </div>
+                      </div>
+                      <div class="pv-places">
+                        <button id="pv-fewer" type="button" class="btn btn-sm btn-outline-secondary pv-step"><i class="bi bi-dash-lg" aria-hidden="true"></i></button>
+                        <div id="pv-track" class="clip-track" role="group" aria-label="Where each clip is cut from"></div>
+                        <button id="pv-more" type="button" class="btn btn-sm btn-outline-secondary pv-step" title="One clip more: where they're furthest apart"
+                          aria-label="One clip more"><i class="bi bi-plus-lg" aria-hidden="true"></i></button>
+                      </div>
+                      <div class="set-subtoggle">
+                        <label class="form-check-label set-desc" for="pv-mega">Include MEGA<span aria-hidden="true">*</span></label>
+                        <div class="form-check form-switch mb-0">
+                          <input id="pv-mega" class="form-check-input" type="checkbox" role="switch" aria-describedby="pv-quota-note">
+                        </div>
+                      </div>
+                    </div>
+                    <div class="list-group-item set-row">
+                      <div class="set-meta">
+                        <span id="pv-sleep-label" class="set-title">Request delay</span>
+                        <span class="set-desc">Max. random pause before each request</span>
+                      </div>
+                      <div class="set-ctrl">
+                        <div id="pv-sleep" class="dropdown" role="group" aria-labelledby="pv-sleep-label"></div>
+                      </div>
+                    </div>
+                    <div class="list-group-item set-row-stack">
+                      <div class="set-row-top">
+                        <div class="set-meta">
+                          <span id="pv-prefetch-label" class="set-title">Prefetch</span>
+                          <span class="set-desc">Top items per sort order</span>
+                        </div>
+                        <div class="set-ctrl">
+                          <div id="pv-prefetch" class="dropdown" role="group" aria-labelledby="pv-prefetch-label"></div>
+                        </div>
+                      </div>
+                      <div class="pv-switches">
+                        <div class="form-check form-switch mb-0">
+                          <input id="pv-clips" class="form-check-input" type="checkbox" role="switch">
+                          <label class="form-check-label" for="pv-clips">Video clips</label>
+                        </div>
+                        <div class="form-check form-switch mb-0">
+                          <input id="pv-quota" class="form-check-input" type="checkbox" role="switch" aria-describedby="pv-quota-note">
+                          <label class="form-check-label" for="pv-quota">MEGA clips<span aria-hidden="true">*</span></label>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <p id="pv-quota-note" class="set-foot mb-0">* MEGA clip previews use transfer quota.</p>
+                </section>
               </div>
-              <button id="sessions-end" type="button" class="btn btn-sm btn-outline-danger text-nowrap d-none"><i class="bi bi-box-arrow-right"></i> Sign out everywhere else</button>
+
+              <!-- Duplicates: hashing workers, matching rules, and folded Advanced (duplicates.js) -->
+              <div id="tab-duplicates" class="tab-pane set-pane" role="tabpanel" aria-labelledby="tab-btn-duplicates">
+                <section id="duplicates">
+                  <div class="set-head">
+                    <h3 class="h6 mb-0">Duplicates</h3>
+                    <button id="dd-reset" type="button" class="btn btn-link btn-sm p-0">Reset to defaults</button>
+                  </div>
+                  <div class="list-group set-card">
+                    <div class="list-group-item set-row">
+                      <div class="set-meta">
+                        <span class="set-title">Hashing</span>
+                        <span class="set-desc">Low priority; pauses during previews</span>
+                      </div>
+                      <div class="set-ctrl set-pair">
+                        <span class="set-pair-item">
+                          <span id="dd-fingerprints-label" class="set-unit">Fingerprints</span>
+                          <div id="dd-fingerprints" class="dropdown" role="group" aria-labelledby="dd-fingerprints-label"></div>
+                        </span>
+                        <span class="set-pair-item">
+                          <span id="dd-checksums-label" class="set-unit">Checksums</span>
+                          <div id="dd-checksums" class="dropdown" role="group" aria-labelledby="dd-checksums-label"></div>
+                        </span>
+                      </div>
+                    </div>
+                    <div class="list-group-item set-row set-row-range">
+                      <div class="set-meta">
+                        <label for="dd-overall" class="set-title">Match threshold</label>
+                        <span class="set-desc">Minimum score to flag as duplicate</span>
+                      </div>
+                      <div class="set-ctrl set-slider">
+                        <input id="dd-overall" class="form-range" type="range" min="50" max="100" step="1">
+                        <output for="dd-overall" class="dd-value"></output>
+                      </div>
+                    </div>
+                    <div class="list-group-item set-row set-row-range">
+                      <div class="set-meta">
+                        <label for="dd-weight" class="set-title">Score weight</label>
+                        <span class="set-desc">Appearance vs. file name</span>
+                      </div>
+                      <div class="set-ctrl set-balance">
+                        <div class="dd-balance-head">
+                          <span aria-hidden="true">Appearance</span>
+                          <output for="dd-weight" class="dd-value"></output>
+                          <span aria-hidden="true">Name</span>
+                        </div>
+                        <input id="dd-weight" class="form-range" type="range" min="0" max="100" step="1" aria-label="Weighting: appearance to name">
+                      </div>
+                    </div>
+                    <div class="list-group-item set-row set-row-range">
+                      <div class="set-meta">
+                        <label for="dd-named" class="set-title">Name-only threshold</label>
+                        <span class="set-desc">Used before a preview exists</span>
+                      </div>
+                      <div class="set-ctrl set-slider">
+                        <input id="dd-named" class="form-range" type="range" min="50" max="100" step="1">
+                        <output for="dd-named" class="dd-value"></output>
+                      </div>
+                    </div>
+                    <div class="list-group-item set-row">
+                      <div class="set-meta">
+                        <span class="set-title">Penalize mismatches</span>
+                        <span class="set-desc">Lower score when files differ</span>
+                      </div>
+                      <div class="set-ctrl dd-switches">
+                        <div class="form-check form-switch form-check-reverse mb-0">
+                          <input id="dd-shapes" class="form-check-input" type="checkbox" role="switch">
+                          <label class="form-check-label" for="dd-shapes">Aspect ratio</label>
+                        </div>
+                        <div class="form-check form-switch form-check-reverse mb-0">
+                          <input id="dd-lengths" class="form-check-input" type="checkbox" role="switch">
+                          <label class="form-check-label" for="dd-lengths">Video length</label>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <details id="dd-fold" class="set-fold">
+                    <summary class="settings-sub">Advanced <span id="dd-adv-summary" class="set-fold-summary"></span></summary>
+                    <div class="list-group set-card">
+                      <div class="list-group-item set-row set-row-range">
+                        <div class="set-meta">
+                          <label for="dd-visual" class="set-title">Highlight appearance</label>
+                          <span class="set-desc">Turns visual ring amber (display only)</span>
+                        </div>
+                        <div class="set-ctrl set-slider">
+                          <input id="dd-visual" class="form-range" type="range" min="50" max="100" step="1">
+                          <output for="dd-visual" class="dd-value"></output>
+                        </div>
+                      </div>
+                      <div class="list-group-item set-row set-row-range">
+                        <div class="set-meta">
+                          <label for="dd-crop" class="set-title">Cropped thumbnail cutoff</label>
+                          <span class="set-desc">Skip visual match if aspect ratio differs more</span>
+                        </div>
+                        <div class="set-ctrl set-slider">
+                          <input id="dd-crop" class="form-range" type="range" min="0" max="20" step="1">
+                          <output for="dd-crop" class="dd-value"></output>
+                        </div>
+                      </div>
+                      <div class="list-group-item set-row">
+                        <div class="set-meta">
+                          <span id="dd-picture-label" class="set-title">Image search radius</span>
+                          <span class="set-desc">Max bit gap for matching</span>
+                        </div>
+                        <div class="set-ctrl set-pair-item">
+                          <div id="dd-picture-apart" class="dropdown" role="group" aria-labelledby="dd-picture-label"></div>
+                          <span class="set-unit">bits</span>
+                        </div>
+                      </div>
+                      <div class="list-group-item set-row">
+                        <div class="set-meta">
+                          <span id="dd-frame-label" class="set-title">Video frame tolerance</span>
+                          <span class="set-desc">Max bit gap for identical frames</span>
+                        </div>
+                        <div class="set-ctrl set-pair-item">
+                          <div id="dd-frame-apart" class="dropdown" role="group" aria-labelledby="dd-frame-label"></div>
+                          <span class="set-unit">bits</span>
+                        </div>
+                      </div>
+                    </div>
+                  </details>
+                </section>
+              </div>
+
+              <!-- Tools & Auto routing (settings.js, auto.js) -->
+              <div id="tab-tools" class="tab-pane set-pane" role="tabpanel" aria-labelledby="tab-btn-tools">
+                <section>
+                  <div class="set-head">
+                    <h3 class="h6 mb-0">Tools</h3>
+                    <span class="set-summary">Click a tool for default options</span>
+                  </div>
+                  <div id="tool-list" class="list-group set-card small"></div>
+                  <details id="auto-fold" class="set-fold">
+                    <summary class="settings-sub">Auto <span id="auto-summary" class="set-fold-summary"></span></summary>
+                    <div class="list-group set-card">
+                      <div class="list-group-item set-row">
+                        <div class="set-meta">
+                          <label for="auto-prefer" class="set-title">Prefer when both match</label>
+                          <span class="set-desc">Default tool on shared sites</span>
+                        </div>
+                        <div class="set-ctrl set-pair">
+                          <select id="auto-prefer" class="form-select form-select-sm">
+                            <option value="gallerydl">gallery-dl</option>
+                            <option value="ytdlp">yt-dlp</option>
+                          </select>
+                          <button id="auto-defaults" type="button" class="btn btn-link btn-sm p-0" disabled>Defaults</button>
+                        </div>
+                      </div>
+                      <div class="list-group-item set-row-stack">
+                        <div class="set-meta">
+                          <label for="auto-add" class="set-title">Except on</label>
+                          <span class="set-desc">Use the other tool for these domains</span>
+                        </div>
+                        <div id="auto-except" class="auto-sites">
+                          <input id="auto-add" class="form-control form-control-sm" type="text" placeholder="Add a site"
+                            spellcheck="false" autocomplete="off" autocapitalize="off" enterkeyhint="done">
+                        </div>
+                      </div>
+                    </div>
+                  </details>
+                </section>
+              </div>
+
+              <!-- Proxy profiles (settings.js) -->
+              <div id="tab-proxies" class="tab-pane set-pane" role="tabpanel" aria-labelledby="tab-btn-proxies">
+                <section>
+                  <div class="set-head">
+                    <h3 class="h6 mb-0">Proxy profiles</h3>
+                  </div>
+                  <div id="proxy-list" class="list-group mb-2"></div>
+                  <details id="proxy-add" class="card">
+                    <summary id="proxy-form-title" class="small fw-semibold">Add a profile</summary>
+                    <form id="proxy-form" class="vstack gap-2" autocomplete="off" novalidate>
+                      <div class="row g-2">
+                        <div class="col-sm-4">
+                          <input id="proxy-name" class="form-control form-control-sm" placeholder="Name, e.g. Home SSH" maxlength="8" aria-label="Profile name">
+                        </div>
+                        <div class="col-sm-8">
+                          <input id="proxy-url" class="form-control form-control-sm" placeholder="socks5h://host.docker.internal:1080" aria-label="Proxy URL">
+                        </div>
+                      </div>
+                      <div class="d-flex flex-wrap gap-3 align-items-center">
+                        <div id="proxy-colors" class="d-flex flex-wrap gap-1" role="radiogroup" aria-label="Color"></div>
+                        <div id="proxy-icons" class="btn-group btn-group-sm flex-wrap" role="radiogroup" aria-label="Icon"></div>
+                        <div class="d-flex gap-2 ms-auto">
+                          <button id="proxy-cancel-edit" type="button" class="btn btn-sm btn-outline-secondary d-none">Cancel</button>
+                          <button id="proxy-form-test" type="button" class="btn btn-sm btn-outline-secondary text-nowrap"><i class="bi bi-activity"></i> Test</button>
+                          <button type="submit" class="btn btn-sm btn-primary text-nowrap" id="proxy-save">Save</button>
+                        </div>
+                      </div>
+                      <span id="proxy-form-result" class="proxy-test"></span>
+                    </form>
+                  </details>
+                </section>
+              </div>
+
+              <!-- Account: Signed in sessions & API tokens (settings.js; hidden when auth is off) -->
+              <div id="tab-account" class="tab-pane set-pane" role="tabpanel" aria-labelledby="tab-btn-account">
+                <section id="sessions-section" class="d-none">
+                  <div class="set-head align-items-start">
+                    <div class="sessions-note">
+                      <h3 class="h6 mb-0">Signed in</h3>
+                      <p class="set-desc mb-0">Changing the password signs everyone out.</p>
+                    </div>
+                    <button id="sessions-end" type="button" class="btn btn-sm btn-outline-danger text-nowrap d-none"><i class="bi bi-box-arrow-right"></i> Sign out everywhere else</button>
+                  </div>
+                  <div id="session-list" class="list-group"></div>
+                </section>
+
+                <section id="tokens-section" class="d-none">
+                  <div class="set-head">
+                    <div>
+                      <h3 class="h6 mb-0">API tokens</h3>
+                      <p class="set-desc mb-0">Send as <code>Authorization: Bearer &lt;token&gt;</code>.</p>
+                    </div>
+                  </div>
+                  <div id="token-list" class="list-group mb-2"></div>
+                  <form id="token-form" class="d-flex gap-2" autocomplete="off" novalidate>
+                    <input id="token-name" class="form-control form-control-sm" placeholder="Name, e.g. iOS Shortcut" maxlength="60" aria-label="Token name">
+                    <button class="btn btn-sm btn-primary text-nowrap" type="submit">Create token</button>
+                  </form>
+                  <div id="token-created" class="alert alert-success small mt-2 mb-0 d-none" role="status"></div>
+                </section>
+              </div>
             </div>
-            <div id="session-list" class="list-group"></div>
-          </section>
-
-          <section id="tokens-section" class="d-none">
-            <h3 class="h6">API tokens</h3>
-            <p class="small text-body-secondary mb-2">For scripts and shortcuts. Send the token as <code>Authorization: Bearer &lt;token&gt;</code>.</p>
-            <div id="token-list" class="list-group mb-2"></div>
-            <form id="token-form" class="d-flex gap-2" autocomplete="off" novalidate>
-              <input id="token-name" class="form-control form-control-sm" placeholder="Name, e.g. iOS Shortcut" maxlength="60" aria-label="Token name">
-              <button class="btn btn-sm btn-primary text-nowrap" type="submit">Create token</button>
-            </form>
-            <div id="token-created" class="alert alert-success small mt-2 mb-0 d-none" role="status"></div>
-          </section>
-
-          <section class="small text-body-secondary">
-            dl-ui <span id="app-version"></span> · <a href="docs" target="_blank" rel="noopener">API docs</a> ·
+          </div>
+        </div>
+        <div class="modal-footer settings-foot py-2 small text-body-secondary">
+          <span>dl-ui <span id="app-version"></span></span>
+          <span class="ms-auto d-flex gap-3">
+            <a href="docs" target="_blank" rel="noopener">API docs</a>
             <a href="https://github.com/SaswatPadhi/dl-ui" target="_blank" rel="noopener">GitHub</a>
-          </section>
+          </span>
         </div>
       </div>
     </div>

@@ -264,7 +264,7 @@ document.addEventListener("keydown", (ev) => {
   if (document.querySelector("dialog[open], .dropdown-menu.show")) return;
   if (document.activeElement?.closest(KEY_OWNERS)) return;
   const modal = [...document.querySelectorAll(".modal.show")].at(-1);
-  const el = modal ? (modal.querySelector(".modal-body") || modal) : (document.scrollingElement || document.documentElement);
+  const el = modal ? (modal.querySelector(".settings-pane, .modal-body") || modal) : (document.scrollingElement || document.documentElement);
   if (!el) return;
   const page = Math.max(100, Math.round((modal ? el.clientHeight : window.innerHeight) * 0.85));
   ev.preventDefault();

@@ -589,11 +589,13 @@ def main() -> None:
             assert mobile.evaluate(signed_out)  # (Settings shows this device's sign-in alone)
             phone.close()
 
-            page.set_viewport_size({"width": 1280, "height": 2000})  # (all of Settings)
+            page.set_viewport_size({"width": 1280, "height": 1000})
             page.click("[data-bs-target='#settings-modal']")
             page.wait_for_selector("#settings-modal.show")
+            page.click("#tab-btn-proxies")
             page.click("[data-id='home-ssh'] [data-act='test']")
             page.wait_for_selector("[data-id='home-ssh'] [data-result] .text-success")
+            page.click("#tab-btn-downloads")
             page.evaluate("document.activeElement.blur()")
             page.mouse.move(1, 1)  # no hover highlight on the clicked button
             page.wait_for_timeout(400)

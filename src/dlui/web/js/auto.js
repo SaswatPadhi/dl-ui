@@ -38,6 +38,12 @@ function show() {
   add.before(...chips); // (the field stays where it is, and keeps the focus)
   const { auto_defaults: initial } = state;
   $("#auto-defaults").disabled = !initial || (auto.prefer === initial.prefer && same(auto.except, initial.except));
+  const summary = $("#auto-summary");
+  if (summary) {
+    const picked = auto.prefer === "gallerydl" ? "gallery-dl" : "yt-dlp";
+    const more = auto.except.length ? ` (${auto.except.length} ${auto.except.length === 1 ? "exception" : "exceptions"})` : "";
+    summary.textContent = `· prefer ${picked}${more}`;
+  }
 }
 
 /** Whether a change was saved (else it says why). */

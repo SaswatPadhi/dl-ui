@@ -21,6 +21,7 @@ def test_duplicates_are_saved_as_theyre_changed(page):
     keys once they stop (the weighting's, of the names' share), each shown as saved; another
     page's change shown too. Reset puts them all as by default."""
     page.click('[data-bs-target="#settings-modal"]')
+    page.click("#tab-btn-duplicates")
     until(page, SHOWS, DEFAULTS)
     page.click("#dd-fingerprints > button")
     page.click('#dd-fingerprints [data-value="3"]')
@@ -55,6 +56,7 @@ def test_a_duplicates_slider_moves_only_as_its_slid(browser, base):
     )
     hand = Hand(page)
     page.tap('[data-bs-target="#settings-modal"]')
+    page.tap("#tab-btn-duplicates")
     until(page, f"() => ({SHOWN})()[2] === '70%'")
     page.locator("#dd-overall").scroll_into_view_if_needed()
     hand.tap("#dd-overall")
@@ -66,5 +68,35 @@ def test_a_duplicates_slider_moves_only_as_its_slid(browser, base):
     assert moved > 75  # (from the middle, where the finger came down: 75%)
     until(page, f"async () => (await ({RULES})()).overall === {moved / 100}")
     assert [json.loads(put) for put in puts] == [{"duplicates": {"overall": moved / 100}}]
+    page.context.close()
+    assert not page.errors
+
+
+def test_settings_tabs_and_mobile_fit(browser, base):
+    """Each tab shows its own pane alone; Account is shown when signed in; no tab overflows
+    horizontally on a phone."""
+    page = open_page(browser, base, PHONE, has_touch=True, is_mobile=True, reduced_motion="reduce")
+    page.tap('[data-bs-target="#settings-modal"]')
+    page.wait_for_selector("#settings-modal.show")
+    assert page.locator("#tab-btn-account").is_visible()
+    for tab, pane in (
+        ("#tab-btn-downloads", "#tab-downloads"),
+        ("#tab-btn-duplicates", "#tab-duplicates"),
+        ("#tab-btn-tools", "#tab-tools"),
+        ("#tab-btn-proxies", "#tab-proxies"),
+        ("#tab-btn-account", "#tab-account"),
+    ):
+        page.locator(tab).scroll_into_view_if_needed()
+        page.tap(tab)
+        page.wait_for_selector(f"{pane}.active")
+        if pane == "#tab-duplicates":
+            page.click("#dd-fold > summary")
+        elif pane == "#tab-tools":
+            page.click("#auto-fold > summary")
+        overflow = page.evaluate(
+            "() => { const p = document.querySelector('.settings-pane');"
+            " return p.scrollWidth > p.clientWidth + 1; }"
+        )
+        assert not overflow, f"{pane} overflowed horizontally on phone"
     page.context.close()
     assert not page.errors

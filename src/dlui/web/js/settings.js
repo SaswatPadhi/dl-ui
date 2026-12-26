@@ -170,7 +170,7 @@ function toolRow(t) {
   const head = defaults === null ? `<div class="tool-head">${line}</div>`
     : `<button type="button" class="tool-head" data-defaults="${esc(t.id)}" aria-expanded="${open}"
         aria-controls="defaults-${esc(t.id)}" title="Default options">${line}</button>`;
-  return `<div class="list-group-item px-0 tool-row">${head}
+  return `<div class="list-group-item tool-row">${head}
       <div class="tool-about"><div class="text-body-secondary">${esc(t.description)}</div>${plugins}</div>
       ${defaults === null ? "" : `<div id="defaults-${esc(t.id)}" class="tool-options"${open ? "" : " hidden"}>${defaults}</div>`}
     </div>`;
@@ -496,7 +496,17 @@ $("#sessions-end").addEventListener("click", async () => {
   loadSessions();
 });
 
+$("#settings-nav").addEventListener("shown.bs.tab", () => {
+  settingsEl.querySelector(".settings-pane").scrollTop = 0;
+});
+
 settingsEl.addEventListener("show.bs.modal", async () => {
+  const account = state.auth.enabled && state.auth.via === "session";
+  const accountTab = $("#tab-btn-account");
+  accountTab.classList.toggle("d-none", !account);
+  if (!account && accountTab.classList.contains("active")) {
+    bootstrap.Tab.getOrCreateInstance($("#tab-btn-downloads")).show();
+  }
   renderProxies();
   if (!editing && !picked) renderPickers(); // (a profile's next color; not one being added's, as picked)
   renderTools();

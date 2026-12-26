@@ -47,7 +47,7 @@ async function save(changes) {
 /** Show where a slider is. */
 function show(slider) {
   const n = Number(slider.value);
-  slider.parentElement.querySelector("output").textContent = SLIDERS[slider.id][3](n);
+  slider.closest(".set-ctrl").querySelector("output").textContent = SLIDERS[slider.id][3](n);
   slider.setAttribute("aria-valuetext", SLIDERS[slider.id][4](n));
 }
 
@@ -71,6 +71,8 @@ function draw(force = false) {
   }
   $("#dd-shapes").checked = now.shapes;
   $("#dd-lengths").checked = now.lengths;
+  const adv = $("#dd-adv-summary");
+  if (adv) adv.textContent = `· highlight ${percent(now.visual)}%, crop ${percent(now.crop)}%, ${now.picture_apart}/${now.frame_apart} bits`;
 }
 
 /** Save a slider's place, unless it's the one there is already. */

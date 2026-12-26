@@ -227,6 +227,7 @@ def test_quiet_buttons_stay_bare(page):
 
     each_way("#jobs .job .eye [data-action='hide']")
     page.click('[data-bs-target="#settings-modal"]')
+    page.click("#tab-btn-tools")
     page.wait_for_selector('#tool-list [data-defaults="ytdlp"]')
     each_way('#tool-list [data-defaults="ytdlp"]')
     page.click('#tool-list [data-defaults="ytdlp"]')

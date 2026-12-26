@@ -15,6 +15,7 @@ def test_new_downloads_options_from_settings(page):
     its version too), one tool's at a time, a group's toggles on a line; changed, then folded, the
     line is as it was; new downloads get them (Queue sends them), remembered."""
     page.click('[data-bs-target="#settings-modal"]')
+    page.click("#tab-btn-tools")
     ytdlp, gallerydl = (
         '#tool-list [data-defaults="ytdlp"]',
         '#tool-list [data-defaults="gallerydl"]',

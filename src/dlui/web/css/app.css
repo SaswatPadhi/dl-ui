@@ -190,37 +190,86 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
 
 .conn-dot { width: .5rem; height: .5rem; border-radius: 50%; background: var(--bs-secondary); display: inline-block; }
 
-/* At the top of Settings, on one line as they were in the navbar: each label at its control's left, the
-   speed's slider as wide as there's room for, its text beside it, then downloads at once. On the
-   narrowest phones, the speed's label is its icon alone. */
-.settings-limits { display: flex; align-items: center; gap: .5rem; font-size: .875rem; }
-.settings-limits > label, #at-once-label { flex-shrink: 0; color: var(--bs-secondary-color); white-space: nowrap; }
-.settings-limits > label .bi { display: none; }
-.settings-limits .form-range { flex: 1 1 auto; min-width: 3rem; touch-action: pan-y; } /* (scrolling over it doesn't move it) */
-#speed-text { flex: 0 0 5.5rem; padding-inline: .4rem; font-variant-numeric: tabular-nums; }
-#at-once-label { margin-left: .5rem; }
-@media (max-width: 399.98px) { .settings-limits > label .bi { display: inline; } .settings-limits > label span { display: none; } }
-/* Previews, under Downloads: each row's label at its left (as Auto's), its controls wrapping */
-.settings-sub { font-size: .8125rem; font-weight: 600; color: var(--bs-secondary-color); margin: .875rem 0 .5rem; }
-.pv-footnote { font-size: .8125rem; color: var(--bs-secondary-color); margin: -.375rem 0 .5rem; } /* (what * marks) */
-/* (a label beside its row's first line, as tall as its buttons, when the row wraps on a phone) */
-.settings-previews { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: .5rem .75rem; font-size: .875rem; }
-.settings-previews > span { display: flex; align-items: center; min-height: calc(1.5em + .5rem + 2px); color: var(--bs-secondary-color); white-space: nowrap; }
-.settings-previews > span:empty { min-height: 0; }
-.pv-row { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem .5rem; min-width: 0; }
-.pv-note { color: var(--bs-secondary-color); }
-.pv-group { display: inline-flex; align-items: center; gap: .375rem .5rem; } /* (wrapped whole) */
-.pv-row .form-switch { display: flex; align-items: center; gap: .4rem; padding-left: 0; min-height: 0; }
-.pv-row .form-switch .form-check-input { float: none; margin: 0; }
-.pv-row .form-check-input:disabled ~ .form-check-label, .pv-row:has(:disabled) .pv-note { opacity: .5; }
-/* Videos too, and MEGA's beside it: one line on a phone too */
-.pv-switches { column-gap: .75rem; }
-.pv-row .dropdown-toggle .bi { margin-right: .1rem; }
+/* Settings: left rail on desktop, scrollable pill strip on mobile, with every section in unified
+   Bootstrap list-group cards and clean borderless folds underneath (Advanced, Auto). */
+.settings-body { display: flex; overflow: hidden; }
+.settings-shell { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; width: 100%; }
+.settings-nav {
+  flex-wrap: nowrap; gap: .25rem; padding: .5rem .75rem; flex-shrink: 0;
+  border-bottom: 1px solid var(--bs-border-color); background: var(--bs-tertiary-bg);
+  overflow-x: auto; scrollbar-width: none;
+}
+.settings-nav::-webkit-scrollbar { display: none; }
+.settings-nav .nav-link {
+  display: inline-flex; align-items: center; gap: .45rem; white-space: nowrap;
+  padding: .35rem .65rem; font-size: .875rem; font-weight: 500;
+  color: var(--bs-secondary-color); border-radius: .375rem;
+}
+.settings-nav .nav-link:hover { color: var(--bs-body-color); background: var(--bs-secondary-bg); }
+.settings-nav .nav-link.active { color: #fff; background: var(--bs-primary); }
+.settings-pane { flex: 1 1 auto; min-width: 0; padding: .875rem; overflow-y: auto; }
+.settings-pane > .set-pane.active { display: flex; flex-direction: column; gap: 1rem; }
+.settings-foot { background: var(--bs-tertiary-bg); justify-content: space-between; }
+@media (min-width: 768px) {
+  #settings-modal .modal-content { min-height: min(35rem, 78vh); }
+  .settings-shell { display: grid; grid-template-columns: 10.5rem minmax(0, 1fr); }
+  .settings-nav {
+    flex-direction: column; gap: .15rem; padding: .75rem .5rem;
+    border-bottom: 0; border-right: 1px solid var(--bs-border-color); overflow-y: auto;
+  }
+  .settings-nav .nav-link { width: 100%; padding: .425rem .7rem; }
+  .settings-nav .nav-link.active { color: var(--bs-body-color); background: var(--bs-secondary-bg); font-weight: 600; }
+  .settings-pane { padding: 1rem 1.25rem; }
+}
+
+.set-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .375rem .75rem; margin-bottom: .5rem; }
+.set-summary { font-size: .78rem; color: var(--bs-secondary-color); font-variant-numeric: tabular-nums; }
+.set-card { font-size: .875rem; }
+.set-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem 1rem; }
+.set-row-stack { display: flex; flex-direction: column; gap: .55rem; }
+.set-row-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem .75rem; }
+.set-meta { display: flex; flex-direction: column; min-width: 0; }
+.set-row > .set-meta { flex: 1 1 10rem; }
+.set-title { font-weight: 500; line-height: 1.3; margin: 0; }
+.set-desc { font-size: .78rem; color: var(--bs-secondary-color); line-height: 1.35; }
+.set-ctrl { display: flex; align-items: center; gap: .5rem; flex-shrink: 0; }
+.set-pair { flex-wrap: wrap; gap: .4rem .75rem; }
+.set-pair-item { display: inline-flex; align-items: center; gap: .4rem; }
+.set-unit { font-size: .8125rem; color: var(--bs-secondary-color); white-space: nowrap; }
+.set-speed, .set-slider { width: 14.5rem; max-width: 100%; }
+.set-speed .form-range, .set-slider .form-range, .set-balance .form-range { flex: 1 1 auto; min-width: 4rem; touch-action: pan-y; }
+#speed-text { flex: 0 0 5.25rem; padding-inline: .4rem; text-align: end; font-variant-numeric: tabular-nums; }
+.set-balance { flex-direction: column; align-items: stretch; gap: .2rem; width: 14.5rem; max-width: 100%; }
+.dd-balance-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; font-size: .78rem; color: var(--bs-secondary-color); }
+.dd-balance-head .dd-value { min-width: 0; color: var(--bs-body-color); font-weight: 500; }
+.dd-value { min-width: 2.6rem; text-align: end; font-size: .8125rem; font-weight: 500; font-variant-numeric: tabular-nums; }
+.dd-switches { flex-direction: column; align-items: flex-end; gap: .3rem; }
+.dd-switches .form-check-reverse { display: flex; flex-direction: row-reverse; align-items: center; gap: .5rem; padding-right: 0; min-height: 0; }
+.dd-switches .form-check-reverse .form-check-input { float: none; margin: 0; }
+.set-subtoggle { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding-top: .1rem; }
+.set-subtoggle .form-switch { padding-left: 0; min-height: 0; }
+.set-subtoggle .form-switch .form-check-input { float: none; margin: 0; }
+.set-foot { font-size: .78rem; color: var(--bs-secondary-color); margin-top: .4rem; padding-inline: .15rem; }
+.settings-sub { font-size: .8125rem; font-weight: 600; color: var(--bs-secondary-color); margin: .75rem 0 .45rem; }
+.set-fold:not([open]) > summary { margin-bottom: 0; }
+.set-fold-summary { font-weight: 400; font-size: .78rem; opacity: .8; font-variant-numeric: tabular-nums; }
+.set-fold[open] .set-fold-summary { display: none; }
+.pv-switches { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1.25rem; }
+.pv-switches .form-switch { display: flex; align-items: center; gap: .45rem; padding-left: 0; min-height: 0; }
+.pv-switches .form-switch .form-check-input { float: none; margin: 0; }
+.pv-switches .form-check-input:disabled ~ .form-check-label { opacity: .5; }
+.set-ctrl .dropdown-toggle .bi { margin-right: .1rem; }
 .pv-menu { --bs-dropdown-min-width: 6rem; max-height: 50vh; overflow-y: auto; }
+@media (max-width: 575.98px) {
+  .set-row { flex-wrap: wrap; }
+  .set-row-range { flex-direction: column; align-items: stretch; gap: .45rem; }
+  .set-row-range > .set-meta { flex: 0 0 auto; }
+  .set-speed, .set-slider, .set-balance { width: 100%; }
+}
 /* The clips' track: a video, quarters marked, each clip a handle where it's cut from (its
    width, how long it is, as of a minute's video), dragged along it; its place shows as it's
    dragged or has the keyboard's focus. */
-.pv-places { flex-wrap: nowrap; column-gap: .375rem; }
+.pv-places { display: flex; align-items: center; flex-wrap: nowrap; gap: .375rem; width: 100%; }
 .pv-step { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; padding: 0; }
 .clip-track {
   --w: max(.875rem, calc(var(--seconds, 2) / 60 * 100%));
@@ -263,30 +312,6 @@ div.tool-head > .tool-marker { visibility: hidden; }
 .tool-about, .tool-options { grid-column: 2; }
 .tool-options { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .5rem; }
 .tool-options[hidden] { display: none; }
-/* Duplicates: each setting's label to its left (above it, on a phone); a slider's value after it, the
-   weighting's two ends either side of it; Advanced folded, at first, as Auto is */
-.dd-grid { display: grid; grid-template-columns: 12rem minmax(0, 1fr); align-items: center; gap: .65rem 1rem; font-size: .875rem; }
-.dd-control { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem .6rem; min-width: 0; }
-.dd-control .form-range { flex: 1 1 10rem; min-width: 7rem; max-width: 20rem; touch-action: pan-y; }
-.dd-balance { flex-wrap: nowrap; }
-.dd-balance .form-range { flex: 1 1 0; min-width: 4rem; }
-.dd-value { min-width: 3.2rem; font-variant-numeric: tabular-nums; }
-.dd-end { color: var(--bs-secondary-color); }
-.dd-grid > .dd-top { align-self: start; }
-.dd-switches { display: flex; flex-direction: column; gap: .35rem; }
-.dd-switches .form-switch { margin: 0; }
-#dd-fold:not([open]) > summary { margin-bottom: 0; }
-.dd-reset { font-size: .875rem; margin-top: .75rem; }
-@media (max-width: 575.98px) {
-  .dd-grid { grid-template-columns: minmax(0, 1fr); gap: .3rem; }
-  .dd-grid > .dd-label { margin-top: .55rem; color: var(--bs-secondary-color); }
-}
-/* Auto, under the tools: folded, at first; folded, no room under its heading */
-#auto-fold:not([open]) > summary { margin-bottom: 0; }
-/* Auto's pick, and the sites where it picks the other tool: each with its label to its left */
-.settings-auto { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: .5rem; font-size: .875rem; }
-.settings-auto > label { color: var(--bs-secondary-color); white-space: nowrap; }
-.settings-auto > label[for="auto-add"] { align-self: start; padding-top: .3rem; }
 #auto-prefer { width: auto; }
 /* Auto's sites: site chips, as everywhere, each with × to take it away, wrapping as wide as there's
    room; then the field to add one, after the last of them (on a line of its own, if there's too
@@ -735,8 +760,9 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 .log-url { color: var(--bs-success-text-emphasis); }
 .log-failed { color: var(--bs-danger-text-emphasis); }
 
-/* Settings' lists: rows padded .5rem all round, like the form under the profiles. */
-#settings-modal .list-group { --bs-list-group-item-padding-x: .5rem; }
+/* Settings' lists: consistent card padding across tabs. */
+#settings-modal .list-group { --bs-list-group-item-padding-x: .75rem; --bs-list-group-item-padding-y: .55rem; }
+#settings-modal .set-card { --bs-list-group-item-padding-x: .85rem; --bs-list-group-item-padding-y: .6rem; }
 /* The theme, in Settings' title bar: icons alone, as small as ✕ beside them lets them be */
 #theme-picker .btn { --bs-btn-padding-y: .125rem; --bs-btn-padding-x: .4rem; }
 /* A proxy profile: its star (all in a column), badge and the same tools in every row (so that they
@@ -749,7 +775,7 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 .proxy-row .limits .head { font-size: .72rem; color: var(--bs-secondary-color); white-space: nowrap; }
 .proxy-row .limits .op { color: var(--bs-secondary-color); text-align: center; }
 .proxy-row .limits .btn { min-width: 4.6rem; padding: .05rem .4rem; font-size: .8rem; text-align: start; }
-@media (min-width: 576px) {
+@media (min-width: 992px) {
   .proxy-row { grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-areas: "star name tools limits" ". url url limits" ". quota quota limits" ". test test test"; }
   .proxy-row .limits { margin: 0 0 0 .75rem; padding-left: .9rem; border-left: 1px solid var(--bs-border-color); }
 }
@@ -812,8 +838,8 @@ summary { cursor: pointer; }
 /* How many tasks are under way or wait, on the corner of the navbar's button for them */
 #tasks-count, #hidden-count { position: absolute; top: 0; right: 0; transform: translate(40%, -35%); font-size: .625rem; }
 /* Adding a profile: folded under its heading (opened to edit one) */
-#proxy-add > summary { padding: .5rem; }
-#proxy-add > form { padding: 0 .5rem .5rem; }
+#proxy-add > summary { padding: .55rem .75rem; }
+#proxy-add > form { padding: 0 .75rem .75rem; }
 
 /* The server log: a line's time, level, source and message, in columns (on a phone, the message
    under the rest); warnings and errors stand out. */
