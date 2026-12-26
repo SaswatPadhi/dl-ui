@@ -12,6 +12,7 @@ from tests.support.servers import picture
 from tests.web.conftest import (
     CORNERS,
     DESKTOP,
+    FADED_IN,
     MARK,
     NAMES,
     PHONE,
@@ -397,6 +398,33 @@ SEEN = f"""() => {{ const list = document.querySelector('#files-list'); window.s
   new MutationObserver(() => {{ ({NAMES})().forEach((name) => window.seen.add(name));
     if (list.textContent.includes("can't be listed")) window.seen.add('-'); }})
   .observe(list, {{ childList: true, subtree: true, characterData: true }}); }}"""
+
+
+def test_the_viewer_over_many_files_looks_at_none_of_them(browser):
+    """A file shown over a folder of hundreds, and the focus moving on in the viewer: none of the
+    folder's files is looked at for that (Bootstrap, which keeps the focus in its window, looked at
+    each for one to give it to: with 10,000 files, the viewer was a minute in coming)."""
+    names = [f"{n:03d}.txt" for n in range(300)]
+    with serve(files=names) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.click("#open-downloads")
+        until(page, "() => document.querySelectorAll('#files-list [data-idx]').length === 300")
+        until(page, FADED_IN)
+        page.evaluate("""() => { window.looked = 0; const real = Element.prototype.getClientRects;
+          Element.prototype.getClientRects = function () {
+            if (this.closest('#files-list')) window.looked += 1;
+            return real.call(this); }; }""")
+        page.click("#files-list [data-idx]:has([title='001.txt']) .name-clamp")
+        until(page, "() => document.querySelector('#viewer-name').textContent === '001.txt'")
+        inside = "() => document.querySelector('#viewer').contains(document.activeElement)"
+        for _ in range(3):
+            until(page, inside)
+            page.keyboard.press("Tab")
+        assert page.evaluate("() => window.looked") == 0
+        page.keyboard.press("Escape")
+        until(page, "() => !document.querySelector('#viewer').open")
+        page.context.close()
+        assert not page.errors
 
 
 def test_a_jobs_undo_in_the_download_folders_window(browser):

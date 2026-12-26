@@ -491,7 +491,7 @@ def test_back_from_a_files_copies_is_where_it_was(browser):
           const look = () => {
             if (document.querySelector('#files-modal').dataset.window === window
               && list.querySelector("[title='373.jpg']") && ++frames === 4) {
-              list.style.setProperty('--file-in', '80px');
+              list.style.setProperty('--file-h', '80px');
             } else requestAnimationFrame(look); };
           look(); }"""
         for opened, window in ((CARD, "job"), ("#open-downloads", "downloads")):

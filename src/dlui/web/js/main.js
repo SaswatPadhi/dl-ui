@@ -62,6 +62,11 @@ document.addEventListener("show.bs.modal", ({ target }) => {
 document.addEventListener("shown.bs.modal", ({ target }) => {
   if (!target.contains(document.activeElement)) target.focus();
 });
+// A dialog over a window (the viewer, a question) keeps the focus by itself. Bootstrap, which keeps it in
+// the window, isn't told as it moves there: it'd look at each of the window's files for one to give it to.
+document.addEventListener("focusin", (ev) => {
+  if (ev.target.closest?.("dialog")) ev.stopPropagation();
+}, true);
 
 const HANDLERS = {
   state(s) {

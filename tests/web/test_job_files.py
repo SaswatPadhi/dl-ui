@@ -13,7 +13,17 @@ from PIL import Image
 
 from dlui.downloaders import Item
 from dlui.media.thumbs import thumb_id
-from tests.web.conftest import DESKTOP, MARK, NAMES, WEBKIT, gallery, open_page, serve, until
+from tests.web.conftest import (
+    DESKTOP,
+    FADED_IN,
+    MARK,
+    NAMES,
+    WEBKIT,
+    gallery,
+    open_page,
+    serve,
+    until,
+)
 
 CARD = ".job[data-id=done00]"
 SAVE = "() => document.querySelector('#files-save').textContent.split(' \u00b7 ')[0]"
@@ -160,16 +170,16 @@ BLOCKS = """() => [...document.querySelectorAll('#files-list .files-block')].map
 
 
 def test_thousands_of_files_stay_in_full_blocks(browser):
-    """A thousand files, in blocks of 240 the browser skips while they're out of view: as some are
-    hidden, or shown again (by an eye, many at once, or one alone), each block has 240 shown but
-    the last, all in their order."""
+    """A thousand files, in blocks of 60 the browser skips while they're out of view: as some are
+    hidden, or shown again (by an eye, many at once, or one alone), each block has 60 shown but the
+    last, all in their order."""
     files = [Item(str(n), f"{n}.jpg", selected=n % 3 == 0) for n in range(1000)]
     with serve(jobs=[gallery()], items={"done00": files}) as site:
         page = open_page(browser, site.url, DESKTOP)
         page.click(CARD)
 
         def shows(ones):
-            full = [ones[at : at + 240] for at in range(0, len(ones), 240)]
+            full = [ones[at : at + 60] for at in range(0, len(ones), 60)]
             until(page, f"(full) => JSON.stringify(({BLOCKS})()) === JSON.stringify(full)", full)
 
         shows(list(range(1000)))
@@ -182,6 +192,40 @@ def test_thousands_of_files_stay_in_full_blocks(browser):
         shows(rest[1:])
         page.click("#files-show-all")
         shows(list(range(1000)))
+        page.context.close()
+        assert not page.errors
+
+
+@pytest.mark.parametrize("view", ["list", "grid"])
+def test_a_look_at_every_file_lays_out_each_block_once(browser, view):
+    """What looks at everything on the page (a password manager's extension does, each time it
+    changes) has the browser lay out each block of files out of view, once: not each of the files
+    by itself, which held the page up for seconds with a gallery's hundreds."""
+    if WEBKIT:
+        pytest.skip("layouts are counted by Chromium")
+    files = [Item(str(n), f"{n}.jpg") for n in range(1000)]
+    with serve(jobs=[gallery()], items={"done00": files}) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.evaluate(
+            "(view) => localStorage.setItem('dlui.files.view', JSON.stringify(view))", view
+        )
+        page.reload()
+        page.click(CARD)
+        until(page, f"() => ({BLOCKS})().flat().length === 1000")
+        until(page, FADED_IN)
+        session = page.context.new_cdp_session(page.page)
+        session.send("Performance.enable")
+
+        def layouts() -> int:
+            said = session.send("Performance.getMetrics")["metrics"]
+            return next(int(one["value"]) for one in said if one["name"] == "LayoutCount")
+
+        before = layouts()
+        looked = page.evaluate("""() => [...document.querySelectorAll('#files-list [data-idx], '
+          + '#files-list input')].filter((el) => el.getBoundingClientRect().height
+            && getComputedStyle(el).visibility === 'visible' && el.checkVisibility()).length""")
+        assert looked == 2000
+        assert layouts() - before < 100  # (17 blocks, asked three things)
         page.context.close()
         assert not page.errors
 
