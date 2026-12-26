@@ -54,6 +54,15 @@ const tops = new ResizeObserver((entries) => {
 tops.observe($("#offline-banner"), { box: "border-box" });
 tops.observe($("#app-view > .navbar"), { box: "border-box" });
 
+// A window has the focus once it has faded in (Bootstrap's: for keys), but not if something in it does
+// by then: tapped as it was fading in, Search lost what was typed next.
+document.addEventListener("show.bs.modal", ({ target }) => {
+  bootstrap.Modal.getInstance(target)._focustrap._config.autofocus = false;
+});
+document.addEventListener("shown.bs.modal", ({ target }) => {
+  if (!target.contains(document.activeElement)) target.focus();
+});
+
 const HANDLERS = {
   state(s) {
     Object.assign(state, s, { jobs: new Map(s.jobs.map((j) => [j.id, came(j)])) });

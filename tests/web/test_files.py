@@ -484,3 +484,21 @@ def test_a_late_answer_leaves_what_is_shown_by_then_alone(browser):
         assert page.is_visible("#files-modal.show") and page.is_disabled("#files-delete")
         page.context.close()
         assert not page.errors
+
+
+def test_search_keeps_the_focus_as_its_window_opens(page):
+    """Tapped while the window's still fading in, Search has the focus once it's open too (what was
+    typed next was lost); else the window has it, for keys."""
+    focused = "() => document.activeElement.id"
+    faded = """() => document.querySelector('#files-modal.show')
+      && !document.querySelector('#files-modal .modal-dialog').getAnimations().length"""
+    page.click("#open-downloads")
+    page.wait_for_selector("#files-filter")  # (there, if hardly to be seen yet)
+    page.focus("#files-filter")
+    until(page, faded)
+    page.wait_for_timeout(300)
+    assert page.evaluate(focused) == "files-filter"
+    page.keyboard.press("Escape")
+    page.wait_for_selector("#files-modal", state="hidden")
+    page.click("#open-downloads")
+    until(page, f"() => ({focused})() === 'files-modal'")

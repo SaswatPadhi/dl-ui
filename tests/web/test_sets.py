@@ -352,6 +352,8 @@ def test_back_from_a_set_is_where_it_was(browser):
             page.fill("#files-filter", "0")  # (some three hundred)
             name = sets[602]["file"]["name"]
             until(page, "(sel) => document.querySelector(sel)", tile(name))
+            finds = "() => [...document.querySelectorAll('#files-list [data-idx]')]"
+            until(page, f"{finds}.every((el) => el.title.includes('0'))")  # (drawn anew)
             was = scrolled_to(page, tile(name))
             count = page.inner_text("#sets-summary")
             page.click(f"{tile(name)} .pic")
