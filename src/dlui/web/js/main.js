@@ -21,6 +21,9 @@ import { $, api, storage } from "./util.js";
 import { closeViewer } from "./viewer.js";
 
 let source = null; // the EventSource, while signed in
+let away = null; // the tab's out of sight: till its stream's let go, a timer
+let asleep = false; // it's been let go
+const REST = 10000; // ms: out of sight for so long
 let cutOff = null; // live updates lost a moment ago: the banner that says so, soon
 
 /** Show whether the live updates come: the dot, and, once they've been cut off for 4 s (``now``:
@@ -118,18 +121,30 @@ function connect() {
       setTimeout(resume, 3000);
     }
   });
+  if (document.visibilityState === "hidden") sight(); // (opened behind another)
 }
 
 function disconnect() {
   source?.close();
   source = null;
+  asleep = false;
 }
 
-// Back on a page whose stream was cut off meanwhile (a phone that slept): again at once, rather
-// than after the stream's own wait.
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && source && source.readyState !== EventSource.OPEN) connect();
-});
+/** A tab out of sight for a while lets its stream go, and has it again as it's back: each is a
+ * connection, and browsers open six to a server for all of its tabs (three tabs' and a gallery's
+ * pictures were all six: whatever else was asked for waited for a picture). So has one whose
+ * stream was cut off meanwhile (a phone that slept): at once, rather than after the stream's own wait. */
+function sight() {
+  clearTimeout(away);
+  if (document.visibilityState === "hidden") {
+    away = setTimeout(() => {
+      if (!source) return;
+      disconnect();
+      asleep = true;
+    }, REST);
+  } else if (asleep || (source && source.readyState !== EventSource.OPEN)) connect();
+}
+document.addEventListener("visibilitychange", sight);
 
 // --- sign-in ---------------------------------------------------------------------
 

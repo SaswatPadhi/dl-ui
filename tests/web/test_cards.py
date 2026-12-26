@@ -388,3 +388,32 @@ def test_a_bar_slides_by_steps_that_show(page):
     assert runs(12.04) == [None, "scaleX(0.12)", "ease-in-out"]
     assert runs(12.08) == [None, "scaleX(0.121)", "ease-in-out"]
     assert runs(2)[2] == "steps(40)"
+
+
+# The tab's in sight ("visible"), or not ("hidden"), from now on
+SIGHT = """(how) => {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => how });
+  document.dispatchEvent(new Event('visibilitychange')); }"""
+
+
+def test_a_tab_out_of_sight_lets_its_updates_go(browser, base):
+    """After a while, not at once; back in sight, it has what came meanwhile. (Each tab's updates
+    are a connection, of the six a browser opens to a server: three tabs' and a gallery's pictures
+    were all of them, and whatever else was asked for waited.)"""
+    page, other = (open_page(browser, base, DESKTOP) for _ in range(2))
+    page.clock.install()
+    page.evaluate(SIGHT, "hidden")
+    page.clock.run_for(8000)
+    page.wait_for_selector(card(add(other)))
+    page.clock.run_for(3000)
+    job = card(add(other, 1))
+    other.wait_for_selector(job)
+    page.wait_for_timeout(300)
+    assert page.locator(job).count() == 0
+    page.evaluate(SIGHT, "visible")
+    page.wait_for_selector(job)
+    job = card(add(other, 2))  # (and what comes from then on)
+    page.wait_for_selector(job)
+    for one in (page, other):
+        one.context.close()
+        assert not one.errors
