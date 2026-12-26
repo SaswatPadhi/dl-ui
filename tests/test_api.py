@@ -3431,7 +3431,7 @@ def test_a_video_whose_listed_link_expired_has_its_files_listed_again(client, mo
     async def set_listing(self, job_id, listing):
         if len(listed) == 2 and not turned:  # (listed again, not saved yet: its old link,
             turned.append(job_id)  # turned down meanwhile)
-            await self._relist(job_id)
+            await self.relist(job_id)
         return await real(self, job_id, listing)
 
     monkeypatch.setattr(Dummy, "list_items", list_items)
@@ -3456,7 +3456,8 @@ def test_a_video_whose_listed_link_expired_has_its_files_listed_again(client, mo
     client.portal.call(db.execute, sql, (now(-listings.RELIST_AFTER - 1), job["id"]))  # a while ago
     assert client.get(clip.format(0)).status_code == 503
     wait_until(lambda: client.get(clip.format(0)).status_code == 200)  # (listed again)
-    assert len(listed) == 2 and turned
+    wait_until(lambda: turned)  # (its listing is saved a moment after its files are)
+    assert len(listed) == 2
     expired.add("listing=2")
     assert client.get(clip.format(1)).status_code == 503
     time.sleep(0.5)
