@@ -8,7 +8,7 @@ import { ask } from "./ask.js";
 import { setOption, toolDefaults } from "./form.js";
 import { valueOf } from "./options.js";
 import { atOnce, LOOKUP_VIDEOS, on, proxyBadge, state, toolBadge } from "./state.js";
-import { $, api, clock, copyText, esc, toast } from "./util.js";
+import { $, api, byName, clock, copyText, esc, toast } from "./util.js";
 
 const settingsEl = $("#settings-modal");
 
@@ -186,13 +186,14 @@ function toolRow(t) {
     </div>`;
 }
 
-/** The tools, drawn again: the focus, if it was in there, where it was (a field's caret too). */
+/** The tools, by their names, drawn again: the focus, if it was in there, where it was (a field's caret
+ * too). */
 function renderTools() {
   const list = $("#tool-list");
   const at = list.contains(document.activeElement) ? document.activeElement : null;
   const again = at?.id ? `#${CSS.escape(at.id)}` : at?.dataset.defaults ? `[data-defaults="${CSS.escape(at.dataset.defaults)}"]` : null;
   const caret = at?.type === "text" ? [at.selectionStart, at.selectionEnd] : null;
-  list.innerHTML = state.tools.map(toolRow).join("");
+  list.innerHTML = [...state.tools].sort((a, b) => byName(a.name, b.name)).map(toolRow).join("");
   const el = again && list.querySelector(again);
   if (el) {
     el.focus({ preventScroll: true });

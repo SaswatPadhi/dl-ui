@@ -106,6 +106,14 @@ def test_settings_tabs_and_mobile_fit(browser, base):
     assert not page.errors
 
 
+def test_the_tools_are_in_the_order_of_their_names(page):
+    page.click('[data-bs-target="#settings-modal"]')
+    page.click("#tab-btn-tools")
+    page.wait_for_selector("#tool-list .tool-row")
+    names = page.locator("#tool-list .tool-head .badge").all_inner_texts()
+    assert len(names) >= 6 and names == sorted(names, key=str.lower)
+
+
 def test_a_phones_settings_have_every_tab_in_view(browser, base):
     """On a phone, the tabs are icons (named for a screen reader), all in the bar, the one chosen
     with its name; and which of the browsers signed in is this one shows, beside its name."""
