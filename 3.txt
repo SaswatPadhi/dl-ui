@@ -1,0 +1,13 @@
+feat(dupes): a name that matches many files says nothing by itself
+
+A file that hasn't been looked at yet is a copy of those named like it.
+But "01.jpg" is in every gallery: each one was a copy of all the others,
+4 million pairs for 30,000 files, and a gigabyte of memory. A name that
+matches more files than Settings says (Name-only matches, Max. matches:
+10 at first) no longer counts by itself. What files look like does, as
+before.
+
+What could be a copy is found in a simpler way: pictures by what they
+look like alone, and names once each, however many files have them.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>

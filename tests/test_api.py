@@ -31,6 +31,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from dlui import alike
+from dlui.api import dupes
 from dlui.app import create_app, host_allowed
 from dlui.db import MIGRATIONS
 from dlui.disk import browse, peeks, sums
@@ -3775,6 +3776,35 @@ def test_every_file_that_has_copies_is_in_a_set(client, file_server, monkeypatch
     client.put("/api/settings", json={"duplicates": {"overall": 0.7}})
     wait_until(lambda: len(_sets(client)) == 2)
     client.delete(f"/api/jobs/{b}")
+    wait_until(lambda: _sets(client) == {})
+
+
+def test_the_sets_of_copies_are_there_before_theyre_asked_for(client, file_server, monkeypatch):
+    """They're listed as they change, whether or not a window asks: it has them at once as it
+    opens, however long listing them again takes; what a window did alone is waited for."""
+    monkeypatch.setattr(dupes, "READY", 0.02)
+    services = client.app.state.services
+    mine = services.manager.copies
+    client.portal.call(mine._walk_first.set)  # (the download folder's files, found now)
+    jobs = _pictured(client, file_server, monkeypatch)
+
+    def listed() -> list:
+        return json.loads(was.answer.body)["sets"] if (was := dupes._listed.get(mine)) else []
+
+    wait_until(lambda: len(listed()) == 2)  # (none has asked for them)
+    held, sets = [], mine.sets
+
+    async def slow():
+        held.append(asyncio.Event())
+        await held[-1].wait()
+        return await sets()
+
+    monkeypatch.setattr(mine, "sets", slow)
+    client.delete(f"/api/jobs/{jobs['b']}")
+    wait_until(lambda: held)  # (being listed anew: the last ones meanwhile)
+    assert len(_sets(client)) == 2
+    monkeypatch.setattr(mine, "sets", sets)
+    client.portal.call(held[0].set)
     wait_until(lambda: _sets(client) == {})
 
 

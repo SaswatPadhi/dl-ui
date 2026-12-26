@@ -28,7 +28,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from dlui import __version__
-from dlui.api import router
+from dlui.api import dupes, router
 from dlui.api.auth import set_session_cookie
 from dlui.api.system import publish_tools
 from dlui.auth import SESSION_COOKIE, Authenticator
@@ -266,6 +266,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         await upstream.start()
         await peeks.start()
         await watcher.start()
+        ready = asyncio.create_task(dupes.keep_ready(svc))
         for coro in (registry.detect_versions(), asyncio.to_thread(warm_up)):
             task = asyncio.create_task(coro)
             background.add(task)
@@ -275,6 +276,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         try:
             yield
         finally:
+            ready.cancel()
             await watcher.stop()
             await peeks.stop()
             await totals.stop()

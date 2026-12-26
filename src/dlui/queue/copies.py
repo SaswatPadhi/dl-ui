@@ -56,7 +56,18 @@ LEASE = 10.0  # s: what an open copies window lacks is fetched first, while it a
 RESTING = 300.0  # s: a file whose picture couldn't be had isn't asked for again before this
 FIRST_WALK = 60.0  # s after dl-ui starts: the download folder's files are compared from then on
 WALK_EVERY = 300.0  # s: it's walked again (for what others put there, or took away)
-SLICE = 0.02  # s: compared at once at most, the loop let go of then (thousands of files)
+SLICE = 0.02  # s: compared at once at most, then as long a rest (``_rested``)
+
+
+async def _rested(began: float) -> float:
+    """Once files have been compared for SLICE s (since ``began``, by the loop's time), as long a
+    rest, for all else to have its turn: as a big library's were compared, whatever was asked of
+    dl-ui waited for a second or two. When they're compared since, then."""
+    loop = asyncio.get_running_loop()
+    if (took := loop.time() - began) <= SLICE:
+        return began
+    await asyncio.sleep(took)
+    return loop.time()
 
 
 class _Crew:
@@ -269,16 +280,8 @@ class Copies:
     async def _rematch(self, rules: Rules) -> None:
         """Every file's copies anew, as ``rules`` say: their fingerprints in other parts first, if
         those change (a new index, made from the old one, which it follows meanwhile: ``_put``);
-        at most SLICE at once, the loop let go of then."""
-        loop = asyncio.get_running_loop()
-        began = loop.time()
-
-        async def slice_() -> None:
-            nonlocal began
-            if loop.time() - began > SLICE:
-                await asyncio.sleep(0)
-                began = loop.time()
-
+        a while at a time (``_rested``)."""
+        began = asyncio.get_running_loop().time()
         try:
             now = self.index.rules
             if (rules.look_apart, rules.frame_apart) != (now.look_apart, now.frame_apart):
@@ -286,14 +289,14 @@ class Copies:
                 for key in list(self.index.prints):
                     if (p := self.index.prints.get(key)) is not None:  # (still: gone meanwhile)
                         self._indexing.add(p)
-                    await slice_()
+                    began = await _rested(began)
                 self.index, self._indexing = self._indexing, None
             self.index.rules = rules
             for key in list(self.index.prints):
                 if (p := self.index.prints.get(key)) is not None:
                     self._unpair(key)
                     self._pair(p)
-                await slice_()
+                began = await _rested(began)
         finally:
             if self._rematching is asyncio.current_task():
                 self._rematching, self._indexing = None, None
@@ -990,15 +993,12 @@ class Copies:
     # --- the copies ----------------------------------------------------------------------------
 
     async def _shown(self, keys: Iterable[str]) -> None:
-        """Each of these files compared as it is now (``_show``): at most SLICE at once, the loop
-        let go of then (a gallery's thousands, the download folder's)."""
-        loop = asyncio.get_running_loop()
-        began = loop.time()
+        """Each of these files compared as it is now (``_show``): a while at a time (``_rested``:
+        they're a gallery's thousands, or the download folder's)."""
+        began = asyncio.get_running_loop().time()
         for key in keys:
             self._show(key)
-            if loop.time() - began > SLICE:
-                await asyncio.sleep(0)
-                began = loop.time()
+            began = await _rested(began)
 
     def _show(self, key: str) -> None:
         """A file compared as its jobs' listings and the download folder say it is now (its
@@ -1113,13 +1113,18 @@ class Copies:
         None for one that wasn't there then, or isn't compared."""
         return self._disk.get(path)
 
+    @property
+    def gathered(self) -> bool:
+        """Whether all files have been found once, since dl-ui started: every job's, and the
+        download folder's, if they're compared."""
+        return bool(self._work and self._work.done()) and (not self._peeks or self._walked)
+
     def comparing(self) -> bool:
-        """Whether some files are still to be compared: those of the jobs and of the download
-        folder, till they're all found as dl-ui starts; all of them again, as Settings' duplicates
-        change; and those waiting to be fingerprinted."""
-        if not self._work or not self._work.done() or (self._peeks and not self._walked):
+        """Whether some files are still to be compared: till they're all found, as dl-ui starts; all
+        of them again, as Settings' duplicates change; and those waiting to be fingerprinted."""
+        if not self.gathered or self._rematching:
             return True
-        return self._rematching is not None or bool(self.unhashed())
+        return bool(self._unread or self._unframed or self._unmeasured) or self._sum_left > 0
 
     # --- what an open window lacks --------------------------------------------------------------
 

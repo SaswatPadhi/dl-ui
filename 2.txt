@@ -1,0 +1,6 @@
+fix(web): Downloads and Duplicates open as they were
+
+Opened again, they said "Listing" till the server answered. They show
+what they were at once, and what changed since as it answers.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>

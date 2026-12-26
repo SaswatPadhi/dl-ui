@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import os
 import stat
 import time
@@ -27,6 +28,7 @@ from dlui.errors import JobError, UserError
 from dlui.queue.copies import Copies, key_of
 from dlui.services import Services
 
+log = logging.getLogger(__name__)
 router = APIRouter(route_class=Route)
 
 
@@ -210,28 +212,33 @@ async def get_dupes(
 
 @dataclass
 class _Sets:
-    """The sets of copies as they were last listed."""
+    """The sets of copies as they were last listed (since ``at``; it took ``took`` s)."""
 
     answer: Tagged
-    as_of: tuple[int, bool]
-    acts: int
+    as_of: tuple[int, bool, int]
     at: float
     took: float
 
-    def hold(self, copies: Copies) -> bool:
-        """Whether they do for who asks again: while they're the same (but not for longer than
-        RELISTED: their pictures may not be). As copies are found (tens of thousands of files
-        being fingerprinted), listing them doesn't take more than a tenth of the time. What a
-        window did shows at once."""
-        if self.acts != copies.acts:
-            return False
-        same = self.as_of == (copies.version, copies.comparing())
+    def same(self, copies: Copies) -> bool:
+        """Whether they're the same still."""
+        return self.as_of == _as_of(copies)
+
+    def stale(self, copies: Copies) -> bool:
+        """Whether they're to be listed anew: as they've changed, or for a window (their pictures
+        may have) once RELISTED. But listing them takes a tenth of the time, at most: as tens of
+        thousands of files are fingerprinted, they change all along."""
         age = time.monotonic() - self.at
-        return age < RELISTED and (same or age < 10 * self.took)
+        return age >= 10 * self.took and (age >= RELISTED or not self.same(copies))
 
 
+def _as_of(copies: Copies) -> tuple[int, bool, int]:
+    return copies.version, copies.comparing(), copies.acts
+
+
+READY = 2.0  # s: how often it's seen to that they're ready (keep_ready)
 RELISTED = 10.0  # s
 _listed: WeakKeyDictionary[Copies, _Sets] = WeakKeyDictionary()
+_listing: WeakKeyDictionary[Copies, asyncio.Task[_Sets]] = WeakKeyDictionary()  # (under way)
 
 
 @router.get("/dupes/sets")
@@ -243,15 +250,48 @@ async def get_sets(request: Request, svc: Svc) -> Response:
     is to the file kept, 0 to 1 (``overall``: null while only their names are known to be), and
     its ``twin``, the first file of the set that's the same bytes, if one before it is (0: the
     file kept; 1: the first copy...): it's one too many, whatever else goes. ``comparing``:
-    whether there are files still to be compared. It's tagged (``ETag``): asked again with that
-    tag, 304 while it's the same."""
+    whether there are files still to be compared. It answers at once, with the sets as they were
+    last listed, and lists them again meanwhile if they may have changed (but what a window did
+    shows at once). It's tagged (``ETag``): asked again with that tag, 304 while it's the same."""
     copies = svc.manager.copies
-    if not (was := _listed.get(copies)) or not was.hold(copies):
-        as_of, acts, began = (copies.version, copies.comparing()), copies.acts, time.monotonic()
-        answer = Tagged({"sets": await _sets(svc), "comparing": as_of[1]})
-        now = time.monotonic()
-        was = _listed[copies] = _Sets(answer, as_of, acts, now, now - began)
+    was = _listed.get(copies)
+    while was is None or was.as_of[2] != copies.acts:  # (done as they were listed: once more)
+        was = await asyncio.shield(_again(svc))
+    if was.stale(copies):
+        _again(svc)
     return was.answer.to(request)
+
+
+async def keep_ready(svc: Services) -> None:
+    """List the sets of copies as they change, whether or not a window asks for them: it has them
+    at once as it opens, then. (Once all files have been found, as dl-ui starts: asked for before,
+    they're listed as far as they're known.)"""
+    copies = svc.manager.copies
+    while True:
+        await asyncio.sleep(READY)
+        was = _listed.get(copies)
+        if copies.gathered and (was is None or (not was.same(copies) and was.stale(copies))):
+            try:
+                await asyncio.shield(_again(svc))
+            except Exception:  # (a bug: logged, and tried again)
+                log.exception("couldn't list the sets of copies")
+
+
+def _again(svc: Services) -> asyncio.Task[_Sets]:
+    """The sets of copies, being listed anew (each listing one at a time, whoever asks)."""
+    copies = svc.manager.copies
+    if (listing := _listing.get(copies)) is None or listing.done():
+        listing = _listing[copies] = asyncio.create_task(_list(svc))
+    return listing
+
+
+async def _list(svc: Services) -> _Sets:
+    copies = svc.manager.copies
+    as_of, began = _as_of(copies), time.monotonic()
+    answer = await asyncio.to_thread(Tagged, {"sets": await _sets(svc), "comparing": as_of[1]})
+    now = time.monotonic()
+    was = _listed[copies] = _Sets(answer, as_of, now, now - began)
+    return was
 
 
 async def _sets(svc: Services) -> list[dict[str, Any]]:
