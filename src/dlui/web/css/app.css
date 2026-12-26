@@ -223,6 +223,7 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
 }
 
 .set-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .375rem .75rem; margin-bottom: .5rem; }
+.set-head > .btn-link { margin-block: -.25rem; } /* (its line no taller than another tab's) */
 .set-summary { font-size: .78rem; color: var(--bs-secondary-color); font-variant-numeric: tabular-nums; }
 .set-card { font-size: .875rem; }
 .set-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem 1rem; }
@@ -247,7 +248,7 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
 .dd-switches .form-check-reverse { display: flex; flex-direction: row-reverse; align-items: center; gap: .5rem; padding-right: 0; min-height: 0; }
 .dd-switches .form-check-reverse .form-check-input { float: none; margin: 0; }
 .set-subtoggle { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding-top: .1rem; }
-.set-subtoggle .form-switch { padding-left: 0; min-height: 0; }
+.set-subtoggle .form-switch { display: flex; padding-left: 0; min-height: 0; }
 .set-subtoggle .form-switch .form-check-input { float: none; margin: 0; }
 .set-foot { font-size: .78rem; color: var(--bs-secondary-color); margin-top: .4rem; padding-inline: .15rem; }
 .settings-sub { font-size: .8125rem; font-weight: 600; color: var(--bs-secondary-color); margin: .75rem 0 .45rem; }
@@ -788,6 +789,7 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 .proxy-row .tools .btn { width: 100%; }
 .proxy-row .url { grid-area: url; font-size: .78rem; overflow-wrap: anywhere; }
 .proxy-row .proxy-test { grid-area: test; }
+@media (max-width: 991.98px) { .proxy-row .proxy-test { margin-top: .4rem; } } /* (under its limits' buttons) */
 @media (max-width: 575.98px) { /* (more of a badge's name before it's cut short) */
   .proxy-row { column-gap: .375rem; }
   .proxy-row .tools { gap: .25rem; }

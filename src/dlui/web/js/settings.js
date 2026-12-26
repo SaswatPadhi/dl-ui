@@ -446,8 +446,8 @@ function renderSessions(sessions) {
         ${s.created_at ? `<div class="small text-body-secondary">signed in ${esc(clock(s.created_at))}${s.current
           ? "" : ` · last seen ${esc(clock(s.last_seen_at))}`}</div>` : ""}
       </div>
-      ${s.current ? `<button type="button" class="btn btn-sm btn-outline-secondary text-nowrap" data-logout><i
-        class="bi bi-box-arrow-right"></i> Sign out</button>` : `<button type="button" class="btn btn-sm btn-outline-danger" data-end
+      ${s.current ? `<button type="button" class="btn btn-sm btn-outline-secondary text-nowrap" data-logout
+        title="Sign out" aria-label="Sign out"><i class="bi bi-box-arrow-right"></i><span class="d-none d-sm-inline"> Sign out</span></button>` : `<button type="button" class="btn btn-sm btn-outline-danger" data-end
         title="Sign out" aria-label="Sign out ${esc(device(s.user_agent))}"><i class="bi bi-box-arrow-right"></i></button>`}
     </div>`).join("") + more;
   $("#sessions-end").classList.toggle("d-none", !sessions.some((s) => !s.current));
@@ -496,8 +496,9 @@ $("#sessions-end").addEventListener("click", async () => {
   loadSessions();
 });
 
-$("#settings-nav").addEventListener("shown.bs.tab", () => {
+$("#settings-nav").addEventListener("shown.bs.tab", (ev) => {
   settingsEl.querySelector(".settings-pane").scrollTop = 0;
+  ev.target.scrollIntoView({ block: "nearest", inline: "center" }); // (on a phone, past the strip's edge in part)
 });
 
 settingsEl.addEventListener("show.bs.modal", async () => {

@@ -100,3 +100,24 @@ def test_settings_tabs_and_mobile_fit(browser, base):
         assert not overflow, f"{pane} overflowed horizontally on phone"
     page.context.close()
     assert not page.errors
+
+
+def test_what_a_phones_settings_have_is_whole(browser, base):
+    """A tab that's past the strip's edge in part comes whole into it once tapped; and which of the
+    browsers signed in is this one shows, beside its name."""
+    page = open_page(browser, base, PHONE, has_touch=True, is_mobile=True, reduced_motion="reduce")
+    page.tap('[data-bs-target="#settings-modal"]')
+    page.wait_for_selector("#settings-modal.show")
+    whole = """([sel, within]) => {
+      const [a, b] = [sel, within].map((s) => document.querySelector(s)?.getBoundingClientRect());
+      return a && a.width > 0 && a.left >= b.left && a.right <= b.right; }"""
+    tab = "#tab-btn-proxies"
+    assert not page.evaluate(whole, [tab, "#settings-nav"])
+    box = page.locator(tab).bounding_box()
+    # (where it's seen: tap() would scroll to it)
+    page.touchscreen.tap(box["x"] + 12, box["y"] + 12)
+    until(page, whole, [tab, "#settings-nav"])
+    page.tap("#tab-btn-account")
+    until(page, whole, ["#session-list .badge", "#session-list .text-truncate"])
+    page.context.close()
+    assert not page.errors
