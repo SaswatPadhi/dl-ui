@@ -13,7 +13,7 @@
 import { linkBox } from "./linkbox.js";
 import { hasLink, LINK, SCHEMES, withScheme } from "./links.js";
 import { openLink, settle } from "./linksheet.js";
-import { optionControls } from "./options.js";
+import { inSettings, optionControls } from "./options.js";
 import { on, profile, proxyBadge, state, toolBadge, toolName } from "./state.js";
 import { $, api, debounce, esc, storage, toast } from "./util.js";
 
@@ -101,7 +101,7 @@ function hasOwn(url) {
 
 function remember() {
   const options = Object.fromEntries(state.tools.map((tool) => [tool.id, Object.fromEntries(
-    tool.options.filter((spec) => !spec.per_link).map((spec) => [spec.key, values[tool.id]?.[spec.key]]))]));
+    tool.options.filter(inSettings).map((spec) => [spec.key, values[tool.id]?.[spec.key]]))]));
   storage.set(KEY, {
     proxy: proxyChosen,
     cookies: cookiesChosen || null,
@@ -164,6 +164,17 @@ function initValues() {
       const valid = v !== undefined && (spec.type !== "select" || spec.choices.some((c) => c.value === v));
       return [spec.key, valid ? v : spec.default];
     }));
+  }
+  follow();
+}
+
+/** The options that follow another tool's (curl's speed), as that one's are. */
+function follow() {
+  for (const tool of state.tools) {
+    for (const { key, follows } of tool.options.filter((spec) => spec.follows)) {
+      const theirs = values[follows]?.[key];
+      if (theirs !== undefined && values[tool.id]) values[tool.id][key] = theirs;
+    }
   }
 }
 
@@ -253,6 +264,7 @@ export function toolDefaults(tool, prefix) {
 /** One of a tool's options, set in Settings: new downloads', remembered. */
 export function setOption(tool, key, value) {
   values[tool][key] = value;
+  follow();
   remember();
 }
 

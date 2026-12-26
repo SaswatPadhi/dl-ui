@@ -46,6 +46,9 @@ class OptionSpec:
     # A password: typed unseen (and never filled in by the browser); its tool takes it in a
     # file of its own, never on its command line (any process can read that) nor in its log
     secret: bool = False
+    # The tool whose option of that name new downloads have (Settings'), and not one of this
+    # tool's own: its downloads are made as that one's are
+    follows: str = ""
     # Of links of these schemes alone (FTP's TLS): shown for a link's own (its sheet's, a
     # download's) only where it's one; in Settings always (new downloads')
     schemes: tuple[str, ...] = ()

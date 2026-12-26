@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -47,7 +48,7 @@ class FileHost(OneFile):
     description = "File hosts' free downloads, whose captchas you solve. Each host is a plugin."
     options = (
         next(option for option in Curl.options if option.key == "filename"),
-        RATE_LIMIT,
+        replace(RATE_LIMIT, follows=Curl.id),
     )
     # Its runs go on as these change, and get them the next time: a link may work but once
     lists_alone = frozenset({"filename", "rate_limit"})

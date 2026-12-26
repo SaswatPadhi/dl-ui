@@ -68,6 +68,45 @@ def test_new_downloads_options_from_settings(page):
     assert sent[0]["options"]["ytdlp"]["quality"] == "720"
 
 
+def test_what_downloads_with_curl_has_curls_speed(page):
+    """open-dir's and the file hosts' downloads are curl's: Settings has no Max speed for them, and
+    new ones have curl's, unless a link has its own."""
+    page.click('[data-bs-target="#settings-modal"]')
+    page.click("#tab-btn-tools")
+    page.wait_for_selector('#tool-list [data-defaults="opendir"]')
+    speeds = page.locator('#tool-list [data-key="rate_limit"]')
+    tools = speeds.evaluate_all("(els) => els.map((el) => el.dataset.tool)")
+    assert tools == ["curl", "gallerydl", "megatools", "ytdlp"]
+    assert page.locator('#tool-list [data-defaults="filehost"]').count() == 0  # (it had no other)
+    page.click('#tool-list [data-defaults="curl"]')
+    page.fill('#defaults-curl [data-key="rate_limit"]', "7M")
+    page.keyboard.press("Escape")
+    page.wait_for_selector("#settings-modal", state="hidden")
+    page.fill("#urls", "http://127.0.0.1:9/a/")
+    page.wait_for_selector(".link-opts.tool-opendir")
+    page.click(".link-opts.tool-opendir")
+    page.wait_for_selector("#link-sheet[open]")
+    assert page.input_value('#link-sheet-options [data-key="rate_limit"]') == "7M"
+    page.keyboard.press("Escape")
+    page.wait_for_selector("#link-sheet", state="hidden")
+    with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/api/jobs")) as sent:
+        page.click("#paused-btn")
+    options = sent.value.post_data_json["options"]
+    assert {t: options[t]["rate_limit"] for t in ("curl", "opendir", "filehost")} == {
+        "curl": "7M",
+        "opendir": "7M",
+        "filehost": "7M",
+    }
+    assert options["ytdlp"]["rate_limit"] == ""
+    page.reload()  # (as this device remembers it)
+    page.wait_for_selector("#conn.ok")
+    page.fill("#urls", "http://127.0.0.1:9/b/")
+    page.wait_for_selector(".link-opts.tool-opendir")
+    page.click(".link-opts.tool-opendir")
+    page.wait_for_selector("#link-sheet[open]")
+    assert page.input_value('#link-sheet-options [data-key="rate_limit"]') == "7M"
+
+
 def test_a_downloads_own_options(page):
     """A download's options from its card (its tool's chip): its tool's, as it was added with them;
     changed (which others show follows), Save sends them, as Enter in a field does (none changed:

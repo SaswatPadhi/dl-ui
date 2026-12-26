@@ -6,7 +6,7 @@
 
 import { ask } from "./ask.js";
 import { setOption, toolDefaults } from "./form.js";
-import { valueOf } from "./options.js";
+import { inSettings, valueOf } from "./options.js";
 import { atOnce, LOOKUP_VIDEOS, on, proxyBadge, state, toolBadge } from "./state.js";
 import { $, api, byName, clock, copyText, esc, toast } from "./util.js";
 
@@ -173,7 +173,7 @@ function toolRow(t) {
   const version = t.status ? browserIs(t.status) : t.version ? esc(t.version) : t.checked ? '<span class="text-danger">not installed</span>' : "checking…";
   const plugins = t.plugins?.length
     ? `<div class="text-body-secondary">Detected plugins: ${t.plugins.map((name) => plugin(t, name)).join(", ")}</div>` : "";
-  const defaults = t.options.some((o) => !o.per_link) ? toolDefaults(t, "def") : null;
+  const defaults = t.options.some(inSettings) ? toolDefaults(t, "def") : null;
   const open = defaults !== null && defaultsOpen === t.id;
   const line = `<span class="tool-marker" aria-hidden="true"></span><span class="tool-line">${toolBadge(t.id)}
     <span class="tool-version text-body-secondary">${version}</span></span>`;

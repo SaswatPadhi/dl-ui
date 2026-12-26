@@ -55,10 +55,14 @@ function controls(tool, specs, prefix, vals) {
   }).join("");
 }
 
+/** Whether an option is one of Settings' (new downloads'): not a link's own, nor one that follows another
+ * tool's (curl's speed, where curl downloads for it). */
+export const inSettings = (spec) => !spec.per_link && !spec.follows;
+
 /** A tool's options as ``vals`` has them (all shown, essentials first): their controls, ids under
  * ``prefix``; with ``own``, the links' own too (a download's, a link's: those of ``links``). */
 export function optionControls(tool, vals, prefix, own = true, links = undefined) {
-  const shown = tool.options.filter((o) => (own || !o.per_link) && visible(tool, o, vals, links));
+  const shown = tool.options.filter((o) => (own || inSettings(o)) && visible(tool, o, vals, links));
   return controls(tool, [...shown.filter((o) => !o.advanced), ...shown.filter((o) => o.advanced)], prefix, vals);
 }
 

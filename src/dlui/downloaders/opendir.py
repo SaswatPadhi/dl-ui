@@ -14,6 +14,7 @@ import shlex
 import sys
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, quote, unquote, urlsplit
@@ -44,6 +45,7 @@ from dlui.downloaders.curl import (
     _RETRYING,
     FTP_TLS,
     SSL_WARNING,
+    Curl,
     _seconds,
     _size,
     credentials,
@@ -103,7 +105,7 @@ class OpenDirectory(Downloader):
     # may: a server's rate limit.)
     permanent_errors = re.compile(r"Not an open directory|Not a bucket's listing|A web page came")
     options = (
-        RATE_LIMIT,
+        replace(RATE_LIMIT, follows=Curl.id),
         OptionSpec(
             "depth",
             "Depth",
