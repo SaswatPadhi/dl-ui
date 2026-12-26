@@ -3,7 +3,7 @@
 // folder's are, and a part of it put back, or purged.
 
 import { ask } from "./ask.js";
-import { baseName, current, folderDepth, join, nameQuery, parentOf, plural, put, show, stepBack, stepUp, tiles } from "./files.js";
+import { baseName, current, folderDepth, hollow, join, nameQuery, parentOf, plural, put, show, stepBack, stepUp, tiles, UNFOUND } from "./files.js";
 import { FolderFiles, listedSize, numberOf, POLL, savedAt } from "./folderfiles.js";
 import { on, state } from "./state.js";
 import { $, api, bytes, esc, toast } from "./util.js";
@@ -100,7 +100,10 @@ export class Trash extends FolderFiles {
     return { to, title: to ? baseName(to.inner) || to.name : "Trash" };
   }
 
-  none() { return nameQuery() && this.items.length ? "No names match." : this.at ? "This folder is empty." : "The trash is empty."; }
+  none() {
+    return nameQuery() && this.items.length ? UNFOUND
+      : this.at ? hollow("bi-folder2-open", "This folder is empty") : hollow("bi-trash3", "The trash is empty");
+  }
 
   get whole() { return 2; } // (Trash, and what was put there)
 

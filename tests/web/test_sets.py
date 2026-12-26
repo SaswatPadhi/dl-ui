@@ -152,7 +152,7 @@ def test_the_sets_of_copies_in_their_orders_searched_and_as_a_list(browser):
         says(page, "· 1 set · 17.2 MB extra", "Trash exact extras · 17.2 MB")
         page.fill("#files-filter", "zzz")
         shown(page, [])
-        assert page.inner_text("#files-none") == "No names match."
+        assert page.inner_text("#files-none").strip() == "No names match"
         page.fill("#files-filter", "")
         page.click("[data-view=list]")
         shown(page, ["sunrise.jpg", "moon.jpg", "harbour.jpg", "aurora.jpg"])
@@ -176,7 +176,7 @@ def test_no_sets_of_copies(browser):
         until(page, f"() => ({text})() === 'Comparing files…'")
         assert not page.is_visible("#files-sort")
         planned(page, [])
-        until(page, f"() => ({text})() === 'No duplicates.'")
+        until(page, f"() => ({text})() === 'No duplicates'")
         says(page, "", None)
         planned(page, [MOON])
         shown(page, ["moon.jpg"])
@@ -500,7 +500,7 @@ def test_exact_extras_go_and_come_back_as_the_server_has_them(browser, monkeypat
         page.check(".stack input")
         until(page, f"() => ({SAID})()[1].startsWith('Trash 2 extras')")
         page.click("#sets-trash")
-        until(page, "() => document.querySelector('#files-none').innerText === 'No duplicates.'")
+        page.wait_for_selector("#files-none :text-is('No duplicates')")
         assert there() == ["a/sunset.png"]
         page.context.close()
         assert not page.errors

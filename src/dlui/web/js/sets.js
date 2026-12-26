@@ -15,7 +15,7 @@
 // first copy); and POST /dupes/sets/trash, ``sets`` of {file, copies}: what stays, and what goes for it.
 
 import { clipOf, keyOf, likeness, openDupes, pictureOf, refOf, sayGone } from "./dupes.js";
-import { baseName, current, nameQuery, openWindow, plural, put } from "./files.js";
+import { baseName, current, hollow, keyOf as keyOrder, nameQuery, openWindow, plural, put, UNFOUND } from "./files.js";
 import { FolderFiles, numberOf, POLL } from "./folderfiles.js";
 import { layers } from "./layers.js";
 import { $, api, bytes, inParts, storage, toast } from "./util.js";
@@ -172,12 +172,12 @@ class Sets extends FolderFiles {
 
   nothing(empty) {
     if (this.got && !this.items.length && this.comparing) {
-      return '<span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>Comparing files…';
+      return hollow('<span class="spinner-border" aria-hidden="true"></span>', "Comparing files…");
     }
     return super.nothing(empty);
   }
 
-  none() { return nameQuery() && this.items.length ? "No names match." : "No duplicates."; }
+  none() { return nameQuery() && this.items.length ? UNFOUND : hollow(ICON, "No duplicates"); }
 
   // --- drawn --------------------------------------------------------------------------------------
 

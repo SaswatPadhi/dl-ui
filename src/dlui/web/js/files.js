@@ -1,4 +1,4 @@
-// Files, a folder at a time, as a list or as a grid of pictures (one to six per row), in any order;
+// Files, a folder at a time, as a list or as a grid of pictures (one to four per row), in any order;
 // the way there is the title (its first folder whole, those between as "…", the one shown), a
 // ".." first in each folder goes up one (as Backspace or Alt+↑ do), and Search finds names in the
 // folder and every folder below it. One window, for a few uses:
@@ -59,6 +59,12 @@ export const folderDepth = (path) => (path ? path.split("/").length : 0);
 /** A file's address in the API, by its path: each name on its way encoded. */
 export const address = (path) => path.split("/").map(encodeURIComponent).join("/");
 export const plural = (n, one) => `${n.toLocaleString()} ${one}${n === 1 ? "" : "s"}`;
+/** What a window with nothing in it says: an icon (a name of Bootstrap's, or markup), big, and words
+ * under it; and what to do about it (``more``: a button). The same wherever it's said, in any view. */
+export const hollow = (icon, said, more = "") => `<div class="hollow">${icon.startsWith("<") ? icon
+  : `<i class="bi ${icon}" aria-hidden="true"></i>`}<div class="fw-medium text-body">${said}</div>${more}</div>`;
+/** What it says of a search with no finds. */
+export const UNFOUND = hollow("bi-search", "No names match");
 /** What's typed in Search. */
 export const nameQuery = () => $("#files-filter").value.trim().toLowerCase();
 /** The key of an order: "-size"'s is "size". */
@@ -181,7 +187,7 @@ export class Files {
   /** As its like were shown last. */
   begin() {
     this.view = storage.get(`${this.prefs}.view`, "list").replace("big", "grid"); // ("big": 1.5's first builds)
-    this.cols = storage.get(`${this.prefs}.cols`, narrow ? 2 : 4);
+    this.cols = Math.min(4, storage.get(`${this.prefs}.cols`, narrow ? 2 : 4)); // (up to 6, before 3.8)
     const was = storage.get(`${this.prefs}.order`, this.firstOrder).replace("modified", "date"); // (3.3's)
     this.order = TITLES[was] && this.orders.includes(keyOf(was)) ? was : this.firstOrder;
   }
@@ -265,10 +271,13 @@ export class Files {
   filter(only) {
     if (!this.shown) return;
     tiles.hide(only);
-    const empty = tiles.placed().every((idx) => { const it = this.entry(idx); return !it || it.up || this.hides(it)[1]; });
+    const placed = tiles.placed();
+    const seen = (idx) => { const it = this.entry(idx); return it && !this.hides(it)[1] ? it : null; };
+    const empty = !placed.some((idx) => { const it = seen(idx); return it && !it.up; }); // (".." alone: still nothing)
     const said = this.nothing(empty);
-    if (said) $("#files-none").innerHTML = said;
+    if (said) put("#files-none", said);
     $("#files-none").classList.toggle("d-none", !said);
+    list.classList.toggle("bare", empty && !placed.some(seen)); // (it takes no room: what's said stays put in any view)
     tiles.pump(); // the pictures of the files shown
   }
 

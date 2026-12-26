@@ -16,8 +16,8 @@
 
 import { ask } from "./ask.js";
 import {
-  address, baseName, current, entryAt, EXTRA, Files, join, list, modal, modalEl, nameQuery, noPreview, openWindow, parentOf, PLAYS, plural,
-  put, tiles,
+  address, baseName, current, entryAt, EXTRA, Files, hollow, join, list, modal, modalEl, nameQuery, noPreview, openWindow, parentOf, PLAYS,
+  plural, put, tiles, UNFOUND,
 } from "./files.js";
 import { on, profile, proxyBadge, siteBadge, state, toolBadge, UNTITLED } from "./state.js";
 import { $, api, bytes, copyLink, esc, storage, toast } from "./util.js";
@@ -367,10 +367,10 @@ class JobFiles extends Files {
 
   nothing(empty) {
     if (!empty || !this.items.length) return "";
-    if (nameQuery()) return "No names match.";
+    if (nameQuery()) return UNFOUND;
     // (how many, the eyes' button says: "0 of 15 shown")
-    return `No files to show.${hiding() && this.below().length
-      ? ' <button type="button" class="btn btn-link btn-sm p-0 align-baseline" data-show-all>Show all</button>' : ""}`;
+    return hollow("bi-eye-slash", "No files to show", hiding() && this.below().length
+      ? '<button type="button" class="btn btn-link btn-sm" data-show-all>Show all</button>' : "");
   }
 
   get top() { return this.job?.title || UNTITLED; }

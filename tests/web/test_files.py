@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 from dlui.downloaders import Item
 from tests.support.servers import picture
 from tests.web.conftest import (
@@ -30,32 +32,91 @@ SORTS = "() => document.querySelector('#files-sort').checkVisibility()"
 
 
 def test_an_empty_folder_counts_0_items(page, site):
-    """An empty folder of the download folder's: its count says 0 items, with nothing under "..";
-    the download folder itself, empty, says so (there's no ".." there), as the trash does. None has
-    the order's buttons, with nothing to sort; a search that finds nothing keeps them."""
+    """An empty folder of the download folder's says so, and its count 0 items; so does the
+    download folder itself, and the trash. None has the order's buttons, with nothing to sort; a
+    search that finds nothing keeps them."""
     page.click("#open-downloads")
     page.wait_for_selector("#files-modal.show")
     until(page, f"() => ({COUNT})() === '0 items'")
-    assert page.evaluate(NONE) == "This folder is empty."
+    assert page.evaluate(NONE) == "Downloads is empty"
     assert not page.evaluate(SORTS)
     (site.downloads / "nothing").mkdir()
     until(page, f"() => ({COUNT})() === '1 item'")  # (listed again every second)
     assert page.evaluate(NONE) is None
     assert page.evaluate(SORTS)
     page.fill("#files-filter", "zzz")
-    until(page, f"() => ({NONE})() === 'No names match.'")
+    until(page, f"() => ({NONE})() === 'No names match'")
     assert page.evaluate(SORTS)
     page.fill("#files-filter", "")
     until(page, f"() => ({NONE})() === null")
     page.click("#files-list [data-open]")
     page.wait_for_selector("#files-list [data-up]")
     until(page, f"() => ({COUNT})() === '0 items'")
-    assert page.evaluate(NONE) is None  # (the count says it: ".." alone)
+    assert page.evaluate(NONE) == "This folder is empty"  # (".." alone)
     assert not page.evaluate(SORTS)
     page.click("#files-trash")
-    until(page, f"() => ({NONE})() === 'The trash is empty.'")
+    until(page, f"() => ({NONE})() === 'The trash is empty'")
     assert page.evaluate(COUNT) == ""
     assert not page.evaluate(SORTS)
+
+
+# What an empty window says: where its icon and its words are, and how big its icon is
+HOLLOW = """() => {
+  const box = (el) => { const { left, top, width, height } = el.getBoundingClientRect();
+    return [left + width / 2, top, height].map(Math.round); };
+  const [icon, words] = document.querySelector('#files-none .hollow').children;
+  return [box(icon), box(words)]; }"""
+
+
+@pytest.mark.parametrize("device", ["page", "phone"])
+def test_an_empty_window_says_so_in_the_same_place_in_any_view(device, request):
+    """Downloads, the trash and Duplicates, empty: a big icon and words under it, in the middle, as
+    a list and as pictures in the same place."""
+    page = request.getfixturevalue(device)
+    middle = page.evaluate("() => Math.round(document.documentElement.clientWidth / 2)")
+
+    def says(words: str) -> None:
+        until(page, f"(words) => ({NONE})() === words", words)
+        places = []
+        for view in ("list", "grid", "list"):
+            page.click(f"#files-modal [data-view={view}]")
+            until(page, f"() => !!document.querySelector('[data-view={view}].active')")
+            places.append(page.evaluate(HOLLOW))
+        assert places[0] == places[1] == places[2]
+        icon, line = places[0]
+        assert abs(icon[0] - middle) <= 1 and abs(line[0] - middle) <= 1
+        assert icon[2] >= 40 and line[1] >= icon[1] + icon[2]
+
+    page.click("#open-downloads")
+    page.wait_for_selector("#files-modal.show")
+    says("Downloads is empty")
+    page.click("#files-trash")
+    says("The trash is empty")
+    page.click("#files-modal .btn-close")
+    page.wait_for_selector("#files-modal", state="hidden")
+    page.click("#open-dupes")
+    page.wait_for_selector("#files-modal.show")
+    says("No duplicates")
+
+
+def test_at_most_four_pictures_to_a_row(page, site):
+    """One to four to choose from, and as many as chosen: four, where it was more (up to six,
+    once)."""
+    for n in range(7):
+        (site.downloads / f"{n}.txt").write_text("x")
+    row = """() => {
+      const tops = [...document.querySelectorAll('#files-list .file-tile')]
+        .map((el) => el.getBoundingClientRect().top);
+      return tops.filter((top) => top === tops[0]).length; }"""
+    page.evaluate("() => localStorage.setItem('dlui.explorer.view', '\"grid\"')")
+    page.evaluate("() => localStorage.setItem('dlui.explorer.cols', '6')")
+    page.click("#open-downloads")
+    page.wait_for_selector("#files-modal.show")
+    until(page, f"() => ({row})() === 4")
+    assert page.locator("#files-modal [data-cols]").all_text_contents() == ["1", "2", "3", "4"]
+    page.click("#files-cols-menu")
+    page.click("#files-modal [data-cols='3']")
+    until(page, f"() => ({row})() === 3")
 
 
 def test_a_folder_in_the_trash_is_looked_through_and_a_part_put_back(page, site):
@@ -243,7 +304,7 @@ def test_a_folder_on_its_way_says_so(page, site):
     page.route("**/api/files?*", lambda route: held.append(route))
     page.evaluate("() => import('./js/downloads.js').then((m) => m.openDownloads('g'))")
     until(page, "() => !!document.querySelector('#files-none:not(.d-none) .spinner-border')")
-    assert page.evaluate(NONE) != "This folder is empty."
+    assert page.evaluate(NONE) == "Listing…"
     for route in held:
         route.continue_()
     page.unroute("**/api/files?*")
@@ -282,7 +343,7 @@ def test_deep_in_a_folder_in_the_trash(page, site):
     for name in ("g", "a", "b", "c"):
         page.click("#files-list [data-open]")  # (the one folder there)
         until(page, f"() => ({here})() === '{name}'")
-    until(page, f"() => ({NONE})() === 'This folder is empty.'")
+    until(page, f"() => ({NONE})() === 'This folder is empty'")
     page.click("#files-path [data-bs-toggle]")  # (a and b)
     page.click('#files-path .dropdown-menu >> text="a"')
     until(page, f"() => ({here})() === 'a'")
@@ -321,7 +382,7 @@ def test_what_is_chosen_in_the_trash_goes_back_or_for_good(browser):
         until(page, f"() => ({NAMES})().length === 3")
         page.click("#files-modal [data-select=all]")
         page.click("#files-delete")
-        until(page, f"() => ({NONE})() === 'This folder is empty.'")
+        until(page, f"() => ({NONE})() === 'Downloads is empty'")
         page.click("#files-trash")
 
         def left(*names):
@@ -346,7 +407,7 @@ def test_what_is_chosen_in_the_trash_goes_back_or_for_good(browser):
         page.focus("#files-list [data-idx]")
         page.keyboard.press("Delete")
         page.click("dialog.ask .btn-danger")
-        until(page, f"() => ({NONE})() === 'The trash is empty.'")
+        until(page, f"() => ({NONE})() === 'The trash is empty'")
         assert [p.name for p in site.downloads.rglob("*.txt")] == ["a.txt"]
         page.context.close()
         assert not page.errors

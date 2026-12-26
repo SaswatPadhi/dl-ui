@@ -4,7 +4,7 @@
 // was (304), and while it is, it's asked a little less often each time, up to every few seconds. Each
 // folder has how big it is; pictures and clips are made as they come into view.
 
-import { address, baseName, current, folderDepth, join, keyOf, nameQuery, openWindow, parentOf, plural, show, stepBack, stepIn } from "./files.js";
+import { address, baseName, current, folderDepth, hollow, join, keyOf, nameQuery, openWindow, parentOf, plural, show, stepBack, stepIn, UNFOUND } from "./files.js";
 import { FolderFiles, listedSize, numberOf, POLL, savedAt } from "./folderfiles.js";
 import { Trash } from "./trash.js";
 import { $, api, bytes, storage, toast } from "./util.js";
@@ -119,7 +119,7 @@ class Downloads extends FolderFiles {
 
   found() { return this.items; }
 
-  none() { return nameQuery() ? "No names match." : this.here ? "" : "This folder is empty."; } // (in one: its count says so)
+  none() { return nameQuery() ? UNFOUND : hollow("bi-folder2-open", this.here ? "This folder is empty" : "Downloads is empty"); }
 
   /** Sizes and saved times, while folders' files are being counted. */
   coming(key) { return (key === "size" || key === "saved") && this.items.some((it) => it.folder && it.files == null); }

@@ -12,14 +12,15 @@
 //
 // From the server: GET /dupes?job=&idx= (a job's file) or ?path= (Downloads'), its
 // ``file`` and its ``copies``, each as its own window lists it (where it is: ``job`` and ``idx``, or
-// ``path``) with how alike it is (``exact``; ``visual``, ``named`` and ``overall``, 0 to 1, or null
-// while still to come), whether it's still ``comparing``, and the ``thresholds`` over which they're
-// alike; POST /dupes/trash and /dupes/ignore (and /dupes/unignore), {file, copies}, as a file is asked
-// for. Copies are found by what's there already; asked for while they're still being compared, the
-// server fetches what's missing to compare them (their pictures, videos' clips) before any other
-// picture or clip, as long as this window keeps asking.
+// ``path``) with the ``tool`` of the download that has it (null: none has) and how alike it is
+// (``exact``; ``visual``, ``named`` and ``overall``, 0 to 1, or null while still to come), whether it's
+// still ``comparing``, and the ``thresholds`` over which they're alike; POST /dupes/trash and
+// /dupes/ignore (and /dupes/unignore), {file, copies}, as a file is asked for. Copies are found by what's
+// there already; asked for while they're still being compared, the server fetches what's missing to
+// compare them (their pictures, videos' clips) before any other picture or clip, as long as this window
+// keeps asking.
 
-import { address, baseName, current, entryAt, list, nameQuery, put, show, stepBack, stepIn, stepUp, tiles } from "./files.js";
+import { address, baseName, current, entryAt, hollow, list, nameQuery, put, show, stepBack, stepIn, stepUp, tiles, UNFOUND } from "./files.js";
 import { FolderFiles, POLL, numberOf } from "./folderfiles.js";
 import { layers } from "./layers.js";
 import { $, api, bytes, day, duration, esc, inParts, storage, toast } from "./util.js";
@@ -210,7 +211,7 @@ class Dupes extends FolderFiles {
     return at > 0 ? [all[at], ...all.slice(0, at), ...all.slice(at + 1)] : all;
   }
 
-  none() { return nameQuery() ? "No names match." : "No copies."; }
+  none() { return nameQuery() ? UNFOUND : hollow(layers(1, 0), "No copies"); }
 
   // --- the way back -----------------------------------------------------------------------------
 

@@ -604,7 +604,15 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 .ring circle { stroke: rgba(var(--bs-primary-rgb), .25); }
 .ring circle + circle { stroke: var(--bs-primary); stroke-dasharray: 50.27; transition: stroke-dashoffset 1s linear; }
 .ring .spinner-border { --bs-spinner-width: 1em; --bs-spinner-height: 1em; --bs-spinner-border-width: .125em; }
+/* What a window with nothing in it says (files.js), as Tasks does: a big icon, and words under it. The list
+   takes no room then, so that it's where it is in any view */
+.hollow { padding: 2rem 0; text-align: center; font-size: 1rem; }
+.hollow > .bi, .hollow > .layers { display: block; margin: 0 auto .5rem; font-size: 2.5rem; line-height: 1.2; }
+.hollow > .layers { width: 1em; height: 1.2em; }
+.hollow > .spinner-border { --bs-spinner-width: 2.5rem; --bs-spinner-height: 2.5rem; margin-bottom: .5rem; }
 .files-grid { padding: .75rem; } /* its blocks: grids of --cols to a row (chosen) */
+.files-grid.bare { padding-block: 0; }
+.bare .files-block { margin-top: 0 !important; }
 .files-grid .files-block { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); gap: .5rem;
   contain-intrinsic-height: auto max(0px, var(--rows, 0) * (var(--file-h, 12rem) + .5rem) - .5rem); }
 .files-grid .files-block:last-child { contain-intrinsic-height: max(0px, var(--rows, 0) * (var(--file-h, 12rem) + .5rem) - .5rem); }
