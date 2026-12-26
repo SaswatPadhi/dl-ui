@@ -4,12 +4,13 @@ over those that aren't that tool's kind after all."""
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from dlui.downloaders import Downloader
+from dlui.downloaders import AUTO, Downloader
 from dlui.downloaders.base import Unsuited
 from dlui.errors import JobError, UserError
 from dlui.queue.commands import Logged
@@ -86,21 +87,37 @@ class Hunches:
         self.manager.publish(job)
         return None
 
+    async def page_instead(self, job: Job, downloader: Downloader, why: str) -> Downloader | None:
+        """A link that Auto gave its tool for its name, a file's (curl's), but that led to a web
+        page: a tool with an extractor of its own for it takes it over (``Registry.for_page``),
+        and is returned. None if there's none, if its tool was picked by hand, or if another
+        download has the link with that tool."""
+        if job.requested_tool != AUTO:
+            return None
+        to = await asyncio.to_thread(self.registry.for_page, job.url, downloader)
+        return await self.fall_back(job.id, downloader, why, to=to) if to else None
+
     async def fall_back(
-        self, job_id: str, downloader: Downloader, why: str, kind: str = ""
+        self,
+        job_id: str,
+        downloader: Downloader,
+        why: str,
+        kind: str = "",
+        to: dict[str, Any] | None = None,
     ) -> Downloader | None:
         """A job whose tool Auto picked on a hunch (``Downloader.on_a_hunch``), its link not that
         tool's kind after all (an open directory's: a web page, not a listing; curl's: a web
         page, not a file): the tool Auto would pick next takes it over (``Job.fallback``), or the
         one it has for what the link is (``kind``: "folder", open-dir's), with the options it was
         given for that, its listing and title starting over (``go_on``); where that one has it on
-        a hunch too, the next one is left to take it after that. None where there's none (a tool
-        picked by hand), or another download has the link with that tool."""
+        a hunch too, the next one is left to take it after that. ``to``: that tool instead, and
+        its options. None where there's none (a tool picked by hand), or another download has the
+        link with that tool."""
         try:
             job = await self.manager.get_job(job_id)
         except JobError:  # (removed meanwhile)
             return None
-        fallback = job.fallback or {}
+        fallback = to or job.fallback or {}
         target = fallback.get(kind) if kind and isinstance(fallback.get(kind), dict) else fallback
         if job.tool != downloader.id or target.get("tool") not in self.registry:
             return None

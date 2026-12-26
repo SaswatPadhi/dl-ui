@@ -215,6 +215,9 @@ class Outcome:
     # Files that failed by something that's over by now, by their keys: its tool runs again for
     # them at once, once
     once_more: frozenset[str] = frozenset()
+    # Its link, a file's by its name, led to a web page (curl's): where Auto picked its tool, one
+    # with an extractor of its own for such links takes it over (``Hunches.page_instead``)
+    page: bool = False
 
 
 class Downloader:
@@ -336,6 +339,11 @@ class Downloader:
         nor a link to a file): where yt-dlp and gallery-dl both do, Auto picks the one the
         settings prefer (``registry.Preference``)."""
         return False
+
+    def extracts(self, url: str) -> bool:
+        """Whether the tool has an extractor of its own for ``url``, even if that's named as a
+        file is (``.../report.pdf``): for a link so named that led to a web page."""
+        return self.knows_site(url)
 
     def environment(self, ctx: RunContext) -> dict[str, str]:
         """What the tool's runs get in their environment, besides what every tool gets."""

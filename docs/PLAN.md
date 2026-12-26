@@ -69,7 +69,7 @@ Modules, in `queue/`: `manager.py` (what's asked of jobs), `dispatcher.py`, `run
 Each tool is a `Downloader` (`downloaders/`): its options (`OptionSpec`, from which the page draws its controls, essential ones first), its command line, a parser for its output, and, if it lists files, how to list them, look them up, and find what it downloaded. A new tool is one class.
 
 **Auto** picks a link's tool as it's queued (`registry.py`, `matchers.py`), by the tools' own offline matchers:
-1. A direct file link goes to curl; MEGA's links to megatools; those of file hosts that there's a plugin for to the file host tool.
+1. A direct file link goes to curl (one that leads to a web page fails, saying so, unless a tool has an extractor of its own for it, which takes it over); MEGA's links to megatools; those of file hosts that there's a plugin for to the file host tool.
 2. A site both yt-dlp and gallery-dl know goes to the one Settings prefers (gallery-dl), or the other on the sites Settings lists for it (video sites, at first).
 3. Else gallery-dl if it knows the site, else yt-dlp if it does.
 4. A link to a folder goes to open-dir, on a hunch: if its page isn't a listing, the job goes to yt-dlp.

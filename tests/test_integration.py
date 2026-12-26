@@ -31,6 +31,7 @@ from dlui.agents import user_agent
 from dlui.app import create_app
 from dlui.downloaders import RunContext
 from dlui.downloaders.gallerydl import GalleryDl
+from dlui.downloaders.ytdlp import YtDlp
 from dlui.jail import sandbox
 from dlui.media import previews
 from tests.conftest import refresh_listing, wait_job, wait_listed, wait_tasks
@@ -615,6 +616,69 @@ def test_auto_asks_with_a_get_where_head_is_turned_down(client, settings, file_s
     assert asked[:3] == [("HEAD", None), ("GET", "bytes=0-0"), ("GET", None)], asked
     saved = settings.download_dir / "127.0.0.1" / "data"
     assert saved.read_bytes() == make_payload("data", 3000)
+
+
+# --- a web page in a file's place -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("tool", ["auto", "curl"])
+def test_a_web_page_isnt_saved_as_a_file(client, settings, file_server, tool):
+    """A link to a PDF, by its name, whose server sends a web page (a sign-in, say): it fails at
+    once, saying so, with nothing left in the downloads, whoever picked curl. (yt-dlp's generic
+    extractor, which would find a video on that page, isn't tried: a PDF was asked for.)"""
+    url = file_server.url("/files/report.pdf?page=video")
+    job = auto(client, url) if tool == "auto" else queue(client, url, "curl")
+    done = wait_job(client, job["id"], timeout=30)
+    assert (done["status"], done["tool"], done["attempts"], done["error"]) == (
+        *("failed", "curl", 1),
+        "A web page came, not the file (its link may have expired, or need a sign-in)",
+    )
+    assert not list((settings.download_dir / "127.0.0.1").iterdir()) and not done["files"]
+
+
+@pytest.mark.parametrize(
+    "query", ["typed=text/html", "typed=text/html&page=", "typed=text/html&noranges=1"]
+)
+def test_a_file_that_its_server_calls_a_web_page_is_saved(client, settings, file_server, query):
+    """Some servers call every file they don't know a web page: it's a file by how it starts."""
+    job = auto(client, file_server.url(f"/files/disk.iso?size=9000&{query}"))
+    done = wait_job(client, job["id"], timeout=30)
+    assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
+    saved = settings.download_dir / "127.0.0.1" / "disk.iso"
+    assert saved.read_bytes() == make_payload("disk.iso", 9000)
+
+
+def test_a_web_page_leaves_what_there_is_of_a_file(client, settings, file_server):
+    """A download that broke off, its link expired by the time it goes on: the page that comes
+    isn't written over what there is of the file, for a retry with a link that works."""
+    url = file_server.url("/files/big.zip?size=300000&drop=100000&page=later")
+    job = queue(client, url, "curl")
+    for _ in range(300):
+        if client.get(f"/api/jobs/{job['id']}").json()["retry_at"]:  # (it broke off: later again)
+            break
+        time.sleep(0.1)
+    client.post(f"/api/jobs/{job['id']}/retry")
+    done = wait_job(client, job["id"])
+    assert (done["status"], done["error"][:21]) == ("failed", "A web page came, not "), done
+    kept = settings.download_dir / "127.0.0.1" / "big.zip"
+    assert kept.read_bytes() == make_payload("big.zip", 300_000)[: kept.stat().st_size]
+    assert kept.stat().st_size >= 60_000
+
+
+def test_a_web_page_goes_to_the_tool_that_knows_its_site(
+    client, settings, file_server, monkeypatch
+):
+    """A site whose links are named as files but lead to their pages: the tool with an extractor
+    for it takes the link over, where Auto picked curl; that isn't one of its tries."""
+    monkeypatch.setattr(YtDlp, "extracts", lambda self, url: "/files/clip.mp4" in url)
+    url = file_server.url("/files/clip.mp4?page=video")
+    done = wait_job(client, auto(client, url)["id"], timeout=60)
+    log = client.get(f"/api/jobs/{done['id']}/log").text
+    assert (done["status"], done["tool"], done["attempts"]) == ("completed", "ytdlp", 1), log
+    assert "or need a sign-in): yt-dlp takes it over" in log
+    assert [p.suffix for p in settings.download_dir.rglob("*") if p.is_file()] == [".mp4"]
+    done = wait_job(client, queue(client, url + "&n=2", "curl")["id"], timeout=30)
+    assert (done["status"], done["tool"]) == ("failed", "curl"), done  # (picked by hand)
 
 
 def test_waiting_jobs_find_their_titles(client, file_server):

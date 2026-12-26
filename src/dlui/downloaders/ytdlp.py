@@ -258,6 +258,9 @@ class YtDlp(Downloader):
     def knows_site(self, url: str) -> bool:
         return not is_direct_file_url(url) and site_name(url) is not None
 
+    def extracts(self, url: str) -> bool:
+        return site_name(url) is not None
+
     def plugin_entries(self, config_dir: Path) -> dict[str, Path]:
         return plugin_entries(config_dir / "yt-dlp" / "plugins")
 

@@ -224,6 +224,14 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
                 else None
             )
             size = len(data) if data else size
+        # page=video: a web page in the file's place, with a video on it; page=later: once its
+        # download broke off (drop=N)
+        page = query.get("page", [""])[0]
+        if page and (page != "later" or parts.path in self.server.dropped):
+            body = "<!-- hi -->\n<!DOCTYPE html>\n<title>Sign in</title>"
+            body += '<video src="/videos/on-a-page.mp4?seconds=2"></video>'
+            self._send_bytes(body.encode(), "text/html; charset=utf-8", head)
+            return
         rate = int(query.get("rate", ["0"])[0])  # bytes per second; 0 = unthrottled
 
         start, end, status = 0, size - 1, 200
@@ -244,9 +252,8 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
             return
 
         self.send_response(status)
-        self.send_header(
-            "Content-Type", mimetypes.guess_type(name)[0] or "application/octet-stream"
-        )
+        typed = query.get("typed", [mimetypes.guess_type(name)[0]])[0]  # (typed=text/html: any)
+        self.send_header("Content-Type", typed or "application/octet-stream")
         self.send_header("Content-Length", str(end - start + 1))
         if ranges:
             self.send_header("Accept-Ranges", "bytes")
@@ -306,6 +313,8 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
             if "refuse" in how and not rest.endswith("/"):  # (its files, not its listings)
                 self.send_error(403)
                 return None
+            if "page" in how:  # (its files all lead to web pages: a sign-in, say)
+                query["page"] = ["video"]
             found = listings.find(unquote(rest))
             if found.kind == "redirect":
                 self.send_response(301)

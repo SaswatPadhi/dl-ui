@@ -286,6 +286,24 @@ def test_a_download_whose_files_all_fail_says_why(client, file_server):
     assert (found["status"], found["error"]) == ("queued", "The requested URL returned error: 403")
 
 
+def test_a_web_page_isnt_saved_as_a_listed_file(client, settings, file_server):
+    """A server that sends a web page for each file it lists (a sign-in, say): none is saved,
+    each says why, and what there is of one from before stays."""
+    top = settings.download_dir / "127.0.0.1" / "od" / "nginx+page"
+    url = file_server.url("/od/nginx+page/sub/deep/")
+    job = queue(client, url, paused=True)
+    wait_listed(client, job["id"])
+    top.joinpath("sub", "deep").mkdir(parents=True)
+    part = top / "sub" / "deep" / f"x.bin.{_tag(url)}.part"
+    part.write_bytes(b"x" * 100)
+    client.post(f"/api/jobs/{job['id']}/resume")
+    done = wait_job(client, job["id"], timeout=60)
+    assert (done["status"], done["error"], done["attempts"]) == ("failed", run.A_PAGE, 1), done
+    assert {item["failed"] for item in items(client, job["id"])} == {run.A_PAGE}
+    assert part.read_bytes() == b"x" * 100
+    assert [p for p in top.rglob("*") if p.is_file()] == [part]
+
+
 def test_files_there_already(client, settings, file_server):
     """A file at its path counts as downloaded (it isn't fetched); one whose exact listed size
     differs is another, kept: the download is saved beside it, numbered."""

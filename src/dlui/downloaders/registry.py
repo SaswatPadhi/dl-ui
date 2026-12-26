@@ -169,6 +169,16 @@ class Registry:
             found["folder"] = {"tool": folders.id, "options": _options(folders, given)}
         return found
 
+    def for_page(self, url: str, tool: Downloader) -> dict[str, Any] | None:
+        """The tool for a link of ``tool``'s that's named as a file is, but led to a web page: one
+        with an extractor of its own for it, with its options as by default. None if there's
+        none (yt-dlp's generic one finds no file on a page)."""
+        others = [t for t in self._tools.values() if t is not tool and t.extracts(url)]
+        if not others:
+            return None
+        other = self._best(url, others)
+        return {"tool": other.id, "options": _options(other, None)}
+
     async def detect_versions(self) -> None:
         for downloader in self._tools.values():
             self.versions[downloader.id] = await downloader.version()

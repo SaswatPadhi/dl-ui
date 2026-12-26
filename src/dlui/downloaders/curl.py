@@ -32,6 +32,7 @@ from dlui.downloaders.base import (
     limit_rate,
     url_basename,
 )
+from dlui.downloaders.opendir_run import A_PAGE, PAGE_HEAD, page_instead, starts_page
 from dlui.downloaders.options import OptionSpec
 from dlui.jail.sandbox import Secret
 from dlui.proxies import curl_proxy_args, curl_quoted
@@ -60,6 +61,8 @@ SSL_WARNING = "Warning: --ssl is an insecure option"
 _RETRYING = re.compile(r"Will retry in (\d+) seconds?", re.I)
 _RANGES = re.compile(r"accept-ranges:\s*bytes\b", re.I)
 _PART = re.compile(r"content-range:\s*bytes\s+(\d+)-", re.I)  # where the part sent starts
+_TYPE = re.compile(r"content-type:\s*(\S.*)", re.I)
+_DISPOSED = re.compile(r"content-disposition:\s*(\S.*)", re.I)
 # The name a server gives a file, as curl -J takes it: filename= (not filename*=), its last part
 _DISPOSITION = re.compile(
     r"content-disposition:.*?;\s*filename=(?:\"([^\"]*)|'([^']*)|([^;]*))", re.I
@@ -260,6 +263,20 @@ def _said(ctx: RunContext) -> str:
     """What starts a download's result line (its ``--write-out``), among the server's headers that
     it passes on (``-D -``), which can't pose as one: they don't have the run's token."""
     return f"[dlui-result {ctx.token}] "
+
+
+def _head(path: str, ctx: RunContext) -> bytes:
+    """How a file in the downloads starts."""
+    try:
+        fd = safefs.opened(Path(path), ctx.download_dir, resolve=safefs.LINKS)
+    except (OSError, ValueError):
+        return b""
+    try:
+        return os.read(fd, PAGE_HEAD)
+    except OSError:
+        return b""
+    finally:
+        os.close(fd)
 
 
 def _status(answer: tuple[dict[str, Any], str] | None) -> int:
@@ -539,7 +556,35 @@ class Curl(OneFile):
         # A name the server gives can't resume (-J); one known up front, if the server can.
         return stats.get("ranges") if self.output_name(url, options) else False
 
+    @staticmethod
+    def _page_instead(name: str, state: JobState) -> bool:
+        """Whether what its server sent (its last answer) is a web page by its word, where the
+        file it's saved as is none (``opendir_run.page_instead``)."""
+        return page_instead(name, state.notes.get("type"), state.notes.get("disposed", ""))
+
+    def _got_a_page(self, state: JobState, ctx: RunContext) -> bool:
+        """Whether the run got a web page in its file's place: what it saved of it goes, and what
+        there is of the file from before stays as it was."""
+        if page := state.notes.get("page"):
+            with contextlib.suppress(OSError):
+                safefs.unlink(Path(page), ctx.download_dir, safefs.LINKS)
+            state.update(output=None, partial=None)
+            return True
+        # Its rest was asked for, but the server sent a page, from its start: curl gave up
+        own = ctx.last.get("output")
+        if (
+            own
+            and state.notes.get("cut")
+            and state.notes.get("status") == 200
+            and self._page_instead(own, state)
+        ):
+            state.update(ranges=ctx.last.get("ranges"))
+            return True
+        return False
+
     def finish(self, returncode: int, state: JobState, ctx: RunContext) -> Outcome:
+        if self._got_a_page(state, ctx):
+            return Outcome(ok=False, error=A_PAGE, permanent=True, page=True)
         outcome = super().finish(returncode, state, ctx)
         # The run's own file (ctx.last's, as it began): kept for its next runs, empty or
         # not, but a download that fails for good with none of the file gives it up.
@@ -607,6 +652,9 @@ class Curl(OneFile):
                 path = os.path.normpath(os.path.join(folder, path))
                 if os.path.dirname(path) != folder:  # (its file is in its folder, or none is)
                     return f"[curl] not its file: {path}"
+                if self._page_instead(path, state) and starts_page(_head(path, ctx)):
+                    state.notes["page"] = path
+                    return f"[curl] a web page, not the file: {path} isn't kept"
                 # Finished: the meter's last line may come after this (its own stream), and
                 # takes it for the file being written no more
                 if "ranges" in state.notes:
@@ -622,13 +670,18 @@ class Curl(OneFile):
                 state.notes["ranges"] = match[1] == "206"  # a part, as asked: it resumes
                 state.notes["offset"] = 0
                 state.notes["status"] = int(match[1])
+                state.notes |= {"type": "", "disposed": ""}
             elif _RANGES.match(line):
                 state.notes["ranges"] = True
             elif match := _PART.match(line):  # resumed: the file has what comes before
                 state.notes["offset"] = int(match[1])
-            elif match := _DISPOSITION.match(line):  # the first names it
-                served = re.split(r"[/\\]", next(filter(None, match.groups()), ""))[-1]
-                state.notes.setdefault("served", served.strip())
+            elif match := _TYPE.match(line):
+                state.notes["type"] = match[1]
+            elif match := _DISPOSED.match(line):
+                state.notes["disposed"] = match[1]
+                if named := _DISPOSITION.match(line):  # the first names it
+                    served = re.split(r"[/\\]", next(filter(None, named.groups()), ""))[-1]
+                    state.notes.setdefault("served", served.strip())
             elif ftp(ctx.url) and (match := _FTP_RESUMED.match(line)):  # (REST: the rest of it)
                 state.notes["offset"] = int(match[1])
             elif ftp(ctx.url) and _FTP_COMING.match(line):  # (it resumes, unless it can't: 31)
@@ -669,5 +722,6 @@ class Curl(OneFile):
             # It can't resume after all (FTP's REST: 31; a part bigger than its file: 36): the
             # next try starts over
             if match[1] in ("31", "33", "36"):
+                state.notes["cut"] = True
                 state.update(ranges=False)
         return None

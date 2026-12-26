@@ -453,6 +453,8 @@ class Run:
                 if failed or "files_failed" in self.state.stats:
                     self.state.update(files_failed=len(failed))
             stopped = self.told_to_stop.is_set()
+            if outcome.page and not stopped and await self._page_instead(outcome.error or ""):
+                return Outcome(ok=False, again=True), returncode
             if self.again and not self.ending:
                 self.again = False
                 self.told_to_stop.clear()
@@ -468,6 +470,17 @@ class Run:
                 self.slow_tried |= self.slow  # the rest are in: those too slow, once more
             else:
                 return self._slow_outcome(outcome), returncode
+
+    async def _page_instead(self, why: str) -> bool:
+        """Whether another tool took over its link, a file's by its name that led to a web page
+        (``Hunches.page_instead``): what its own noted of the file that wasn't is forgotten."""
+        other = await self.manager.hunches.page_instead(self.job, self.tool, why)
+        if other is None:
+            return False
+        note = f"{why}: {other.name} takes it over"
+        await asyncio.to_thread(self.commands.log_line, self.job.id, note)
+        self.state.stats.clear()
+        return True
 
     async def _solved_first(self) -> Outcome | None:
         """A file host's link: the captcha solved by the user, in a browser of its own

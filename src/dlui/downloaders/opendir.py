@@ -99,8 +99,9 @@ class OpenDirectory(Downloader):
     can_list = True
     folders = True  # (by their paths in the folder)
     tentative = True  # (Auto's, for a web link to a folder: yt-dlp's if it isn't a listing)
-    # Not a listing, or not there: no retry changes that. (A 403 may: a server's rate limit.)
-    permanent_errors = re.compile(r"Not an open directory|Not a bucket's listing")
+    # Not a listing, or not there, or web pages in its files' place: no retry changes that. (A 403
+    # may: a server's rate limit.)
+    permanent_errors = re.compile(r"Not an open directory|Not a bucket's listing|A web page came")
     options = (
         RATE_LIMIT,
         OptionSpec(

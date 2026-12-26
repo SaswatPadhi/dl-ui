@@ -65,6 +65,17 @@ _FTP_BUSY = frozenset({0, 421, 425, 426, 450, 451})
 _FTP_UNKNOWN = frozenset({500, 501, 502, 504})  # (a command it doesn't know: MLSD, say)
 _FTP_GONE = frozenset({9, 78})  # curl's: no such folder (its CWD turned down), no such file
 _FTP_AT_ONCE = 2  # an FTP server's listings at once, at most
+# A web page that a server sends in a file's place (a sign-in, a preview of it, "link expired"):
+# its type, how it starts, and names that may well be a page's
+_PAGES = frozenset({"text/html", "application/xhtml+xml"})
+_PAGE_STARTS = re.compile(
+    rb"(?:\xef\xbb\xbf)?\s*(?:<\?xml.*?\?>\s*)?(?:<!--.*?-->\s*)*"
+    rb"<(?:!doctype\s+html|html|head|title|meta|body|script)\b",
+    re.I | re.S,
+)
+_PAGE_NAMES = frozenset("html htm xhtml xht shtml php asp aspx jsp cgi cfm do".split())
+PAGE_HEAD = 4096  # bytes of what came that say whether it's a page (``starts_page``)
+A_PAGE = "A web page came, not the file (its link may have expired, or need a sign-in)"
 
 # A listing's title or first heading, and the folder it names (which the URL's path ends with:
 # a reverse proxy may serve it under a prefix of its own). IIS: "host - /path/".
@@ -192,6 +203,21 @@ def safe_path(path: str) -> bool:
     """Whether ``path`` (relative, "/" between its parts) is one a file can be saved at, in the
     folder it's relative to and nowhere else: each of its parts a name (``local``)."""
     return bool(path) and all(local(part.encode()) == part for part in path.split("/"))
+
+
+def page_instead(name: str, kind: Any, disposition: str = "") -> bool:
+    """Whether what a server sent, by its Content-Type, is a web page, though it's saved as
+    ``name``, a file's: if it starts as one too (``starts_page``), as some servers call any file
+    they don't know a page. Not one it says is to be saved (its Content-Disposition)."""
+    ext = os.path.splitext(name)[1][1:].lower()
+    if not ext or ext in _PAGE_NAMES or disposition.strip().lower().startswith("attachment"):
+        return False
+    return str(kind or "").partition(";")[0].strip().lower() in _PAGES
+
+
+def starts_page(head: bytes) -> bool:
+    """Whether a file that starts so (``PAGE_HEAD`` bytes of it) is a web page."""
+    return bool(_PAGE_STARTS.match(head))
 
 
 def _quoted(text: str) -> str:
@@ -943,6 +969,15 @@ def _size(path: str) -> int | None:
     return info.st_size if (info.st_mode & 0o170000) == 0o100000 else None
 
 
+def _is_page(path: str) -> bool:
+    """Whether the file at ``path`` starts as a web page does."""
+    try:
+        with open(path, "rb") as file:
+            return starts_page(file.read(PAGE_HEAD))
+    except OSError:
+        return False
+
+
 @dataclass
 class _File:
     key: str
@@ -1024,7 +1059,8 @@ class Get:
                 out.write(f"url = {_quoted(file.url)}\noutput = {_quoted(file.part)}\n")
         argv = [*self.curl.argv, "--fail", *(["--continue-at", "-"] if resume else [])]
         argv += ["--retry", "3", "--speed-limit", "1", "--speed-time", "60"]
-        argv += ["--write-out", f"%{{stderr}}{_RESULT}%{{json}}\t%header{{content-range}}\n"]
+        said = "%{json}\t%header{content-range}\t%header{content-disposition}"
+        argv += ["--write-out", f"%{{stderr}}{_RESULT}{said}\n"]
         argv += ["-K", config]
         self.note(run=argv)
         again: list[_File] = []
@@ -1059,7 +1095,7 @@ class Get:
 
     def ended(self, file: _File, result: str, resume: bool) -> bool:
         """What curl says of a file, as it's done with it: whether to start it over."""
-        info, _, ranged = result.partition("\t")
+        info, ranged, disposition = [*result.split("\t", 2), "", ""][:3]
         try:
             said = json.loads(info)
         except ValueError:
@@ -1072,6 +1108,13 @@ class Get:
                 self.complete(file)
                 return False
             code = 33
+        if page_instead(file.path, said.get("content_type"), disposition) and (
+            (code == 33 and status == 200) or (code == 0 and _is_page(file.part))
+        ):
+            if code == 0:  # (else what it has of the file is kept: the page wasn't)
+                os.unlink(file.part)
+            self.failed(file.key, A_PAGE)
+            return False
         if code == 0:
             self.complete(file)
             return False
