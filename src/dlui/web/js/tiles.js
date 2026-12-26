@@ -175,8 +175,9 @@ export function tileList(list, files) {
     for (const name of ["--file-h", "--file-in"]) list.style.removeProperty(name);
   }
 
-  /** Show the files numbered ``idxs``, in that order (``as``: {view, cols}); ``top``: from the top. */
-  function show(idxs, as, top = false) {
+  /** Show the files numbered ``idxs``, in that order (``as``: {view, cols}); ``top``: from the top, or
+   * from where a file was in view (``at``: ``spot``'s; it has the focus then). Whether it is. */
+  function show(idxs, as, top = false, at = null) {
     ({ view, cols } = as);
     if (top) body.scrollTop = 0;
     list.className = view === "list" ? "list-group list-group-flush" : "files-grid";
@@ -187,6 +188,8 @@ export function tileList(list, files) {
     const height = parseFloat(list.style.getPropertyValue("--file-h"));
     const rows = height ? Math.ceil((body.scrollTop + body.clientHeight) / height) : 0;
     placed = idxs;
+    const there = at && new Set(idxs);
+    const back = at?.idxs.find((idx) => there.has(idx));
     // (what had the focus keeps it, where it's drawn again)
     const had = list.contains(document.activeElement) && document.activeElement;
     const was = had && [Number(had.closest("[data-idx]")?.dataset.idx), had.matches("input")];
@@ -194,9 +197,22 @@ export function tileList(list, files) {
     ready = 0;
     list.replaceChildren();
     tiles = null;
-    drawPart(++drawing, Math.max(PART, rows * (view === "list" ? 1 : cols)));
+    drawPart(++drawing, Math.max(PART, rows * (view === "list" ? 1 : cols), back == null ? 0 : idxs.indexOf(back) + PART));
     if (was) (was[1] ? document.getElementById(`file-${was[0]}`) : tileMap().get(was[0]))?.focus({ preventScroll: true });
+    if (back == null) return false;
+    const mine = drawing;
+    const settle = () => {
+      const tile = mine === drawing && tileMap().get(back);
+      if (tile) body.scrollTop += downTo(tile) - at.top;
+    };
+    settle();
+    tileMap().get(back)?.focus({ preventScroll: true });
+    requestAnimationFrame(() => requestAnimationFrame(settle)); // (those above it as high as they are, once shown)
+    return true;
   }
+
+  /** How far down the list's box a file's tile is. */
+  const downTo = (tile) => tile.getBoundingClientRect().top - body.getBoundingClientRect().top;
 
   /** Show no files: ``html`` instead. */
   function say(html) {
@@ -419,6 +435,14 @@ export function tileList(list, files) {
     placed: () => placed,
     /** A file's tile, once it's drawn. */
     tile: (idx) => tileMap().get(idx),
+    /** Where a file is in view, for it to be there as it's shown again (show): how far down it is
+     * (``top``), and which it is, then those after it, and before (``idxs``: the first that's still
+     * there takes its place). */
+    spot(idx) {
+      const tile = tileMap().get(idx);
+      const n = placed.indexOf(idx);
+      return tile ? { idxs: [...placed.slice(n), ...placed.slice(0, n).reverse()], top: downTo(tile) } : null;
+    },
     /** Whether a picture has loaded here: drawn again, it shows at once. */
     loaded: (src) => loaded.has(src),
     /** A file's tile changed in place: it's as it'd be drawn now. */

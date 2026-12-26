@@ -97,7 +97,10 @@ export function show(files) {
   for (const el of modalEl.querySelectorAll("[data-mode]")) el.classList.toggle("d-none", !el.dataset.mode.split(" ").includes(files.kind));
   for (const el of [$("#files-more"), $("#files-cut")]) el.classList.add("d-none"); // (a job's, at times)
   for (const el of [$("#files-filter"), $("#files-shown"), ...modalEl.querySelectorAll("[data-select]")]) el.disabled = files.one;
-  $("#files-filter").value = ""; // (a search is for the folder it was typed in)
+  const { query = "", spot = null } = files.was ?? {};
+  files.was = null;
+  files.spot = spot;
+  $("#files-filter").value = query; // (none, but as it's come back to: a search is for the folder it was typed in)
   files.begin();
   showView();
   files.render(true);
@@ -164,6 +167,8 @@ export class Files {
   drawn = "name"; // the one they're in: that, or the first one while no file has its key
   lastPicked = null; // (Shift and a click: from there)
   asks = 0; // times its files were asked for: an answer to an earlier ask that comes later is old
+  was = null; // {query, spot}: what was searched for, and which file was where, as it's left to come back to
+  spot = null; // that, come back to, till its files are there (tiles.spot)
   counting = null; // the files to count and show or hide again (recount)
 
   /** Whether the window shows it. Nothing is drawn of it otherwise. */
@@ -232,7 +237,7 @@ export class Files {
     clips.stop();
     this.drawn = this.wanted();
     this.extra = this.gather();
-    tiles.show(this.sorted().map((it) => it.idx), this, top);
+    if (tiles.show(this.sorted().map((it) => it.idx), this, top, this.spot)) this.spot = null;
     // (what had the focus isn't there: the window has it, for keys such as Esc; but not while the viewer,
     // or a question, is over it: theirs)
     if (!document.querySelector("dialog[open]") && !modalEl.contains(document.activeElement)) modalEl.focus({ preventScroll: true });

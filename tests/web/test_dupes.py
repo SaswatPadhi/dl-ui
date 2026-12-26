@@ -14,7 +14,17 @@ from dlui.media import shrink
 from dlui.media.thumbs import thumb_id
 from dlui.queue import copies
 from tests.support.servers import scene
-from tests.web.conftest import DESKTOP, NAMES, gallery, open_page, serve, until
+from tests.web.conftest import (
+    DESKTOP,
+    NAMES,
+    TOP,
+    gallery,
+    open_page,
+    scrolled_to,
+    serve,
+    settled,
+    until,
+)
 
 CARD = ".job[data-id=done00]"
 SAVE = "() => document.querySelector('#files-save').textContent.split(' \u00b7 ')[0]"
@@ -456,5 +466,38 @@ def test_downloads_copies_as_the_server_finds_them(browser, monkeypatch):
         assert page.query_selector(f"{copy} [aria-label=downloaded]")  # (as the folder's are)
         page.check(f"{copy} input")
         assert page.inner_text("#dupes-trash").strip().startswith("Trash \u00b7 ")  # (its size)
+        page.context.close()
+        assert not page.errors
+
+
+def test_back_from_a_files_copies_is_where_it_was(browser):
+    """In a job's files, and in Downloads, searched and scrolled: a file's copies shown, and back,
+    what was searched for is there still, and the file where it was."""
+    names = [f"{i:03d}.jpg" for i in range(400)]
+    items = {"done00": [Item(name, name) for name in names]}
+    with serve(jobs=[gallery()], items=items, files=[f"d/{name}" for name in names]) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.route("**/jobs/done00/items*", counted("idx", {373: [4, 3]}))
+        page.route("**/api/files?*", counted("name", {"373.jpg": [4, 3]}))
+        page.route(
+            "**/api/dupes?*", lambda route: route.fulfill(json={"file": FILE, "copies": COPIES})
+        )
+        page.evaluate("() => localStorage.setItem('dlui.explorer.path', JSON.stringify('d'))")
+        for opened, window in ((CARD, "job"), ("#open-downloads", "downloads")):
+            page.click(opened)
+            until(page, f"(window) => ({WINDOW})() === window", window)
+            page.fill("#files-filter", "3")
+            until(page, f"() => ({NAMES})().length && ({NAMES})().every((n) => n.includes('3'))")
+            was = scrolled_to(page, row("373.jpg"))
+            page.click(f"{row('373.jpg')} [data-dupes]")
+            until(page, f"() => ({WINDOW})() === 'dupes'")
+            assert page.input_value("#files-filter") == ""
+            page.click("#files-path [data-to]")
+            until(page, f"(window) => ({WINDOW})() === window", window)
+            until(page, "(sel) => document.querySelector(sel)", row("373.jpg"))
+            assert abs(settled(page, TOP, row("373.jpg")) - was) <= 2, window
+            assert page.input_value("#files-filter") == "3", window
+            page.click("#files-modal .btn-close")
+            page.wait_for_selector("#files-modal", state="hidden")
         page.context.close()
         assert not page.errors

@@ -104,6 +104,7 @@ export class FolderFiles extends Files {
     }
     if (!same || resort || top || this.drawn !== this.wanted()) this.render(moved || top);
     else if (differ.length || first) this.update(differ); // (as it was: nothing to draw again)
+    this.spot = null; // (none of what was there is, else)
   }
 
   /** Whether they're in their order again as what it's by changes (folders' sizes, as they're counted). */

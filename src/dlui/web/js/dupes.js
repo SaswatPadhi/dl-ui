@@ -1,7 +1,7 @@
 // A file's copies, in the file window (files.js): opened by its icon (layers.js), from a job's files or
-// Downloads, in their place, and back to where it was (the way back, its title's first, Backspace;
-// what was chosen there, but not saved, is kept: closing asks first, as there). The file itself
-// first, whatever the order; then the others, the surest first (or by how alike they look, or their
+// Downloads, in their place, and back to where it was (the way back, its title's first, Backspace: the
+// same files in view, and searched for; what was chosen there, but not saved, is kept: closing asks
+// first, as there). The file itself first, whatever the order; then the others, the surest first (or by how alike they look, or their
 // names are; or by their length, size, resolution or date). On each, how alike it is to the file:
 // overall (Exact for the same bytes; ⌛ while it's still being compared), and its picture's (a video's,
 // its clips') and its name's, as rings, amber over their thresholds. Under its name, its properties,
@@ -18,7 +18,7 @@
 // server fetches what's missing to compare them (their pictures, videos' clips) before any other
 // picture or clip, as long as this window keeps asking.
 
-import { address, baseName, current, entryAt, list, nameQuery, put, show, stepBack, stepIn, stepUp } from "./files.js";
+import { address, baseName, current, entryAt, list, nameQuery, put, show, stepBack, stepIn, stepUp, tiles } from "./files.js";
 import { FolderFiles, POLL, numberOf } from "./folderfiles.js";
 import { layers } from "./layers.js";
 import { $, api, bytes, day, duration, esc, storage, toast } from "./util.js";
@@ -350,9 +350,11 @@ function byJob(refs) {
 }
 
 /** A file's copies, in the window, a step from ``from`` (the window it's in): on the way back, that
- * again (a job's as it was, with what's chosen there; Downloads' anew, as from the trash). */
+ * again (a job's as it was, with what's chosen there; Downloads' anew, as from the trash), what was
+ * searched for there too, and the file where it is now. */
 export function openDupes(from, it) {
   const back = from.anew ? from.anew() : from;
+  back.was = { query: $("#files-filter").value, spot: tiles.spot(it.idx) };
   stepIn({ kind: from.kind, key: from.key(from.at), depth: from.depth(from.at), back: () => show(back) });
   show(new Dupes(back, { ...it, dupes: from.dupesOf(it) }));
 }

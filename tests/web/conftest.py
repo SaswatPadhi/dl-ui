@@ -311,6 +311,21 @@ def settled(page: Any, script: str, arg: Any = None) -> Any:
     return values[-1]
 
 
+# How far down the window something is
+TOP = "(sel) => Math.round(document.querySelector(sel).getBoundingClientRect().top)"
+
+
+def scrolled_to(page: Any, selector: str) -> int:
+    """How far down the window a file is, scrolled to, once the list is as it's searched (drawn from
+    its top again, maybe, as its finds come)."""
+    for _ in range(20):
+        page.locator(selector).scroll_into_view_if_needed()
+        page.wait_for_timeout(400)
+        if 0 < (top := settled(page, TOP, selector)) < page.viewport_size["height"] - 100:
+            return top
+    raise AssertionError(f"never in view: {selector}")
+
+
 # The names of the files (and folders) shown in the file window's list, in its order
 NAMES = """() => [...document.querySelectorAll('#files-list .file-row:not(.up-row) .name-clamp')]
   .map((el) => el.textContent)"""
