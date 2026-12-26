@@ -4,8 +4,6 @@ sent to the trash."""
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import json
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any
 
@@ -14,7 +12,7 @@ from fastapi import Path as PathParam
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, StringConstraints
 
-from dlui.api.common import MOST_AT_ONCE, Route, Svc, kept, names_tag, shown
+from dlui.api.common import MOST_AT_ONCE, Route, Svc, Tagged, kept, shown
 from dlui.disk import browse
 from dlui.errors import UserError
 from dlui.media import previews
@@ -89,13 +87,7 @@ async def list_folder(
     answer: dict[str, Any] = {"path": rel, "entries": entries}
     if needle:
         answer |= {"search": needle, "more": more}
-    # (as FastAPI would, but at once: its encoder goes through each value, a gallery's thousands)
-    body = json.dumps(answer, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
-    tag = f'"{hashlib.blake2b(body, digest_size=12).hexdigest()}"'
-    headers = {"ETag": tag, "Cache-Control": "no-store"}  # (the page asks if it's the same)
-    if names_tag(request.headers.get("if-none-match"), tag):
-        return Response(status_code=304, headers=headers)
-    return Response(body, media_type="application/json", headers=headers)
+    return Tagged(answer).to(request)
 
 
 @router.get("/thumbs/{path:path}")

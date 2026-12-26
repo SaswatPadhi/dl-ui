@@ -4,6 +4,7 @@ given, and files as they're sent."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -196,3 +197,20 @@ def names_tag(header: str | None, tag: str) -> bool:
         named.strip() == "*" or named.strip().removeprefix("W/") == tag
         for named in (header or "").split(",")
     )
+
+
+class Tagged:
+    """An answer as JSON, with its tag (``ETag``): asked again with that tag, 304 while it's the
+    same (what a window asks for every second or so)."""
+
+    def __init__(self, answer: Any) -> None:
+        # (as FastAPI would, but at once: its encoder goes through each value, of thousands)
+        said = json.dumps(answer, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        self.body = said.encode()
+        self.tag = f'"{hashlib.blake2b(self.body, digest_size=12).hexdigest()}"'
+
+    def to(self, request: Request) -> Response:
+        headers = {"ETag": self.tag, "Cache-Control": "no-store"}
+        if names_tag(request.headers.get("if-none-match"), self.tag):
+            return Response(status_code=304, headers=headers)
+        return Response(self.body, media_type="application/json", headers=headers)

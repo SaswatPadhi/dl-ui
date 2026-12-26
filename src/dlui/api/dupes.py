@@ -5,15 +5,13 @@ longer chosen) or said not to be copies."""
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import json
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, model_validator
 
-from dlui.api.common import MOST_AT_ONCE, Route, Svc, names_tag
+from dlui.api.common import MOST_AT_ONCE, Route, Svc, Tagged
 from dlui.api.items import Index, Seen, seen_of, shown_item
 from dlui.disk import browse
 from dlui.errors import JobError, UserError
@@ -149,12 +147,7 @@ async def get_dupes(
         "comparing": copies.want(lacking),  # (what they look like on its way, first)
         "thresholds": copies.rules.thresholds(),
     }
-    body = json.dumps(answer, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
-    tag = f'"{hashlib.blake2b(body, digest_size=12).hexdigest()}"'
-    headers = {"ETag": tag, "Cache-Control": "no-store"}  # (the window asks every second)
-    if names_tag(request.headers.get("if-none-match"), tag):
-        return Response(status_code=304, headers=headers)
-    return Response(body, media_type="application/json", headers=headers)
+    return Tagged(answer).to(request)
 
 
 async def _where(svc: Services, ref: Ref) -> tuple[str | None, str | None, int | None, str]:
