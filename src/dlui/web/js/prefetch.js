@@ -62,10 +62,6 @@ function draw(force = false) {
   places = [...now.clip_places];
   pick($("#pv-prefetch"), now.prefetch, PREFETCH, "Previews per sort", "bi-collection",
     (n) => (n ? String(n) : "Off"));
-  const summary = $("#pv-summary");
-  if (summary) {
-    summary.textContent = `${now.pictures_at_once} img · ${now.clips_at_once} vid (${places.length}\u00d7${now.clip_seconds}\u00a0s) · prefetch ${now.prefetch || "off"}`;
-  }
   pick($("#pv-pictures"), now.pictures_at_once, PICTURES, "Per download", "bi-image"); // (fetched at once)
   pick($("#pv-cuts"), now.clips_at_once, CUTS, "Per download", "bi-film"); // (clips cut at once)
   $("#pv-mega").checked = now.clips_quota;
