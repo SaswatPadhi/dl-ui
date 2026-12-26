@@ -198,9 +198,10 @@ class Commands:
             logged = (
                 None if quiet else stack.enter_context(self.job_log(job_id, what, argv, held=held))
             )
+            jail = sandbox.tools_jail(ctx, f"job {job_id}, {what}", idle=idle)
             proc = await sandbox.spawn(
                 argv,
-                sandbox.tools_jail(ctx, f"job {job_id}, {what}", idle=idle),
+                jail,
                 cwd=ctx.job_dir,
                 env=self.env(ctx),
                 stdin=asyncio.subprocess.DEVNULL,
@@ -216,9 +217,10 @@ class Commands:
                     os.killpg(proc.pid, signal.SIGKILL)
                 raise
             errors = redact(err.decode("utf-8", "replace")).strip()
-            if logged is None and proc.returncode:
+            if logged is None and (proc.returncode or jail.refusals):
                 logged = stack.enter_context(self.job_log(job_id, what, argv, began, held))
             if logged is not None:
+                logged += [f"[killswitch] refused {text}" for text in jail.refusals]
                 if shown and (said := out.decode("utf-8", "replace").strip()):
                     logged.append(redact("\n".join(said.splitlines()[:SHOWN_LINES])))
                 logged += [errors] if errors else []

@@ -885,3 +885,28 @@ def test_a_tool_that_goes_around_its_proxy_is_stopped(client, monkeypatch):
     assert elsewhere.taken == 1
     proxy.close()
     elsewhere.close()
+
+
+def test_what_a_listing_was_refused_is_in_its_jobs_log(client, monkeypatch):
+    """As what a run was: a tool may do all its connecting as it lists a link's files."""
+    from dlui.downloaders import Item
+    from tests.conftest import wait_listed
+    from tests.support.dummy import Dummy
+
+    proxy, elsewhere = Listener(), Listener()
+
+    async def list_items(self, url, options, ctx, run, found=None):
+        around = f"socket.create_connection(('127.0.0.1', {elsewhere.port}), 5)"
+        await run([sys.executable, "-c", f"import socket\ntry: {around}\nexcept OSError: pass"])
+        return [Item("a", "a.bin", size=1)]
+
+    monkeypatch.setattr(Dummy, "list_items", list_items)
+    res = client.post("/api/proxies", json={"name": "A", "url": f"http://127.0.0.1:{proxy.port}"})
+    body = {"url": "https://a.b/x", "tool": "dummy", "proxy": res.json()["id"], "paused": True}
+    job = client.post("/api/jobs", json=body).json()[0]
+    wait_listed(client, job["id"])
+    log = client.get(f"/api/jobs/{job['id']}/log").text
+    assert f"[killswitch] refused a connection to 127.0.0.1:{elsewhere.port} (python" in log
+    assert elsewhere.taken == 0
+    proxy.close()
+    elsewhere.close()
