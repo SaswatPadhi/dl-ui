@@ -1,6 +1,0 @@
-fix(web): the switches for mismatches are on one line
-
-In Settings' duplicates, each switch is before its name, as those of
-previews are.
-
-Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
