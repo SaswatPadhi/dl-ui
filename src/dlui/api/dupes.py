@@ -254,6 +254,7 @@ async def get_sets(request: Request, svc: Svc) -> Response:
     last listed, and lists them again meanwhile if they may have changed (but what a window did
     shows at once). It's tagged (``ETag``): asked again with that tag, 304 while it's the same."""
     copies = svc.manager.copies
+    copies.asked()
     was = _listed.get(copies)
     while was is None or was.as_of[2] != copies.acts:  # (done as they were listed: once more)
         was = await asyncio.shield(_again(svc))
@@ -264,13 +265,14 @@ async def get_sets(request: Request, svc: Svc) -> Response:
 
 async def keep_ready(svc: Services) -> None:
     """List the sets of copies as they change, whether or not a window asks for them: it has them
-    at once as it opens, then. (Once all files have been found, as dl-ui starts: asked for before,
-    they're listed as far as they're known.)"""
+    at once as it opens, then. (As dl-ui starts, once those compared before are there, or all
+    files have been found: asked for before that, they're listed as far as they're known.)"""
     copies = svc.manager.copies
     while True:
         await asyncio.sleep(READY)
         was = _listed.get(copies)
-        if copies.gathered and (was is None or (not was.same(copies) and was.stale(copies))):
+        ready = copies.recalled or copies.gathered
+        if ready and (was is None or (not was.same(copies) and was.stale(copies))):
             try:
                 await asyncio.shield(_again(svc))
             except Exception:  # (a bug: logged, and tried again)

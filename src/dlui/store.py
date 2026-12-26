@@ -13,6 +13,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Concatenate, ParamSpec, TypeVar
 
+import aiosqlite
+
 from dlui.db import Database
 from dlui.downloaders import Item
 from dlui.proxies import DIRECT_ID, RESERVED_IDS, ProxyProfile, slugify
@@ -880,6 +882,40 @@ class Store:
                 "INSERT OR IGNORE INTO ignored (a, b) VALUES (?, ?)",
                 [pair for pair in pairs if pair[0] != pair[1]],
             )
+
+    # --- files compared, and their copies -----------------------------------------------
+
+    async def compared(self) -> tuple[list[aiosqlite.Row], list[aiosqlite.Row]]:
+        """The files compared, as they were kept (``keep_compared``): ``(key, job, disk)`` each,
+        and the copies of each, ``(a, b, visual, named, overall, exact)``."""
+        files = await self.db.fetchall("SELECT key, job, disk FROM compared")
+        copies = "SELECT a, b, visual, named, overall, exact FROM copies"
+        return files, await self.db.fetchall(copies)
+
+    async def keep_compared(
+        self,
+        files: Collection[tuple[str, str | None, str | None]],
+        copies: Collection[tuple[Any, ...]],
+        by: str,
+    ) -> None:
+        """Keep files as they're compared now (one with neither ``job`` nor ``disk`` no longer
+        is), with their copies, in place of those they had; and what they're compared ``by`` (""
+        till they're all kept: what's there isn't whole)."""
+        gone = [(key,) for key, job, disk in files if job is None and disk is None]
+        there = [row for row in files if row[1:] != (None, None)]
+        async with self.db.transaction():
+            await self.set_setting("compared", by)
+            await self.db.executemany("DELETE FROM copies WHERE a = ?", [(f[0],) for f in files])
+            await self.db.executemany("DELETE FROM compared WHERE key = ?", gone)
+            await self.db.executemany("INSERT OR REPLACE INTO compared VALUES (?, ?, ?)", there)
+            await self.db.executemany("INSERT INTO copies VALUES (?, ?, ?, ?, ?, ?)", copies)
+
+    async def forget_compared(self) -> None:
+        """Keep no files compared."""
+        async with self.db.transaction():
+            await self.set_setting("compared", "")
+            await self.db.execute("DELETE FROM compared")
+            await self.db.execute("DELETE FROM copies")
 
     # --- partial files held, and files saved -------------------------------
 

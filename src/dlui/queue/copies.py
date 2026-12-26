@@ -7,9 +7,12 @@ its picture (``media.thumbs``) as that's made, and a video's clips' frames', as 
 (``media.previews``); nothing is fetched for it. A job's files are gathered again as they change
 (the store tells as it writes them: listed, chosen, downloaded, trashed), as a picture or a clip
 of one is fingerprinted, or as Settings' clips change (cut at other places: a video's frames are
-those of its clips cut since). Nothing of it is kept: it's gathered again as dl-ui starts, a job
-at a time, in the background, and a picture kept from before fingerprints is fingerprinted as
-it's found.
+those of its clips cut since). A picture kept from before fingerprints is fingerprinted as it's
+found.
+
+The files compared, and their copies, are kept in the database as they change (``queue.compared``),
+and are all there as dl-ui starts. Every job's files are gathered then, a job at a time, in the
+background: only what changed since is read, and compared, again.
 
 The download folder's files are found by walking it: FIRST_WALK after dl-ui starts, every
 WALK_EVERY then, and soon after something's moved to the trash or out of it. What's known of each
@@ -26,12 +29,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import functools
+import json
 import logging
 import time
 from collections import Counter
-from collections.abc import Awaitable, Callable, Coroutine, Iterable
+from collections.abc import Awaitable, Callable, Collection, Coroutine, Iterable, Mapping
 from dataclasses import replace
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from dlui import alike, safefs
@@ -40,6 +45,7 @@ from dlui.disk import browse, peeks, sums
 from dlui.media import previews, thumbs
 from dlui.media.previews import MOST_CLIPS, preview_id
 from dlui.media.thumbs import thumb_id
+from dlui.queue import compared
 from dlui.queue.sets import CopySet, File, sets_of
 from dlui.queue.tasks import FOLDER, HASHING
 
@@ -50,6 +56,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 _T = TypeVar("_T")
+NONE: Mapping[str, Print] = MappingProxyType({})
 
 AGAIN_AFTER = 1.0  # s: a job's files are gathered again once its changes stop for so long
 LEASE = 10.0  # s: what an open copies window lacks is fetched first, while it asks within this
@@ -57,6 +64,9 @@ RESTING = 300.0  # s: a file whose picture couldn't be had isn't asked for again
 FIRST_WALK = 60.0  # s after dl-ui starts: the download folder's files are compared from then on
 WALK_EVERY = 300.0  # s: it's walked again (for what others put there, or took away)
 SLICE = 0.02  # s: compared at once at most, then as long a rest (``_rested``)
+KEPT_AFTER = 5.0  # s: files compared are kept so long after they change (with those since)
+KEPT_AT_ONCE = 500  # (so many in a transaction)
+STOPPING = 3.0  # s: kept as dl-ui stops, at most
 
 
 async def _rested(began: float) -> float:
@@ -143,6 +153,13 @@ def _compared(name: str) -> bool:
     return video(name) is not None
 
 
+def _fingerprint(p: Print | None) -> thumbs.Fingerprint | None:
+    """A file's picture's fingerprint, as it's known."""
+    if p is None or p.picture is None:
+        return None
+    return thumbs.Fingerprint(p.picture, p.width, p.height)
+
+
 def _merged(job: Print | None, disk: Print | None) -> Print | None:
     """What's compared of a file: what its job's listing says, with the fingerprint the download
     folder's kept of it (the file's own) if that has none but a thumbnail's, or none at all, a
@@ -227,6 +244,13 @@ class Copies:
         self._tasks: set[asyncio.Task[None]] = set()  # (others, under way)
         self._rematching: asyncio.Task[None] | None = None
         self._indexing: Index | None = None  # (being made, as Settings' changed: ``_rematch``)
+        # Files changed since they were kept (``_keep``); what those kept are compared by, once all
+        # are; and whether there were some, as dl-ui started
+        self._unkept: set[str] = set()
+        self._changed = asyncio.Event()
+        self._kept_by = ""
+        self._keeping: asyncio.Task[None] | None = None
+        self.recalled = False
         self._crews: set[_Crew] = set()  # (fingerprinting, checksumming: as many as Settings says)
 
     def downloads(self, peeks: Peeks) -> None:
@@ -244,22 +268,132 @@ class Copies:
             self._walking = asyncio.create_task(self._walk_now_and_then())
 
     async def stop(self) -> None:
+        """Compare nothing more, and keep what's been compared."""
         self.manager.store.written = lambda job_id: None
         thumbs.unlisten(self.fingerprinted)
         tasks = [self._work, self._fixing, *self._due.values(), *self._getting.values()]
         tasks += [self._walking, self._measuring, self._redoing, self._reframing, self._summing]
-        tasks += [self._rematching]
+        tasks += [self._rematching, self._keeping]
         tasks += self._tasks
         tasks = [task for task in tasks if task]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        if self._keeping:  # (else what was kept isn't all there yet)
+            try:
+                await asyncio.wait_for(self._keep(), STOPPING)
+            except Exception as exc:  # (compared again, then, as dl-ui starts)
+                log.warning("couldn't keep the files compared: %s", exc or "no time left")
 
     async def _gather_all(self) -> None:
-        self._ignoring(await self.manager.store.ignored())
+        """Every job's files, as dl-ui starts, over those kept as it stopped."""
+        async with self._lock:  # (at once: nothing's gathered, nor walked, before those are there)
+            self._ignoring(await self.manager.store.ignored())
+            await self._recall()
+        self._keeping = asyncio.create_task(self._keep_as_they_change())
         for job_id, *_ in await self.manager.store.job_heads():
             with contextlib.suppress(Exception):  # (gone meanwhile, say: as it changes)
-                await self._gather(job_id)
+                await self._gather(job_id, self._from_jobs)
+        for key in self._from_jobs.keys() - self._owners.keys():  # (no job's anymore)
+            self._disown(key, "")
+            self._show(key)
+
+    # --- kept from one start to the next ---------------------------------------------------------
+
+    def _compared_by(self) -> str:
+        """What the files are compared by, as far as what's kept of them goes: another dl-ui's, or
+        clips cut otherwise (Settings'), aren't as these are; copies by other rules aren't."""
+        return json.dumps([compared.VERSION, previews.clips_id(""), *self.rules.matching()])
+
+    async def _recall(self) -> None:
+        """The files compared as they were kept, and their copies; if they were compared by other
+        rules, or not all kept (dl-ui didn't stop, it was killed), their copies anew."""
+        store, by = self.manager.store, self._compared_by()
+        was = await store.get_setting("compared")
+        known = json.loads(was) if was else []
+        if was and known[:2] != json.loads(by)[:2]:
+            await store.forget_compared()
+            return
+        kept = await asyncio.to_thread(compared.unpacked, *await store.compared())
+        self._from_jobs, self._listed = kept.from_jobs, kept.listed
+        self._from_disk, self._disk, self._sums = kept.from_disk, kept.disk, kept.sums
+        began = asyncio.get_running_loop().time()
+        for key in kept.from_jobs.keys() | kept.from_disk.keys():
+            if p := _merged(self._from_jobs.get(key), self._from_disk.get(key)):
+                self.index.add(p)
+            began = await _rested(began)
+        there = self.index.prints
+        if was == by:
+            for key, copies in kept.pairs.items():
+                if key in there:
+                    self.pairs[key] = {
+                        other: how for other, how in copies.items() if other in there
+                    }
+            self._pair_again(
+                [key for key in self._unkept if key in there]
+            )  # (gone meanwhile, some)
+            self._kept_by = by
+        else:
+            for key in list(there):
+                self._pair(there[key])
+                began = await _rested(began)
+        self.version += 1
+        self.recalled = bool(there)
+
+    def _change(self, *keys: str) -> None:
+        """Files to be kept again: they, or their copies, changed."""
+        self._unkept.update(keys)
+        self._changed.set()
+
+    async def _keep_as_they_change(self) -> None:
+        while True:
+            await self._changed.wait()
+            await asyncio.sleep(KEPT_AFTER)
+            self._changed.clear()
+            try:
+                await self._keep()
+            except Exception:  # (a full disk, say)
+                log.exception("couldn't keep the files compared")
+
+    async def _keep(self) -> None:
+        """Keep the files changed since they were kept, a part at a time: till all are, what's kept
+        isn't whole, and says so."""
+        waiting = set()  # (still to be compared, as they are now: kept once they are)
+        while True:
+            part = [self._unkept.pop() for _ in range(min(KEPT_AT_ONCE, len(self._unkept)))]
+            files, copies = [], []
+            for key in part:
+                job, disk = self._from_jobs.get(key), self._from_disk.get(key)
+                if self.index.prints.get(key) != _merged(job, disk):
+                    waiting.add(key)
+                    continue
+                files.append(
+                    (
+                        key,
+                        compared.packed(job, *self._listed.get(key, (None, None))),
+                        compared.packed(
+                            disk,
+                            *self._disk.get(key[2:], (None, None)),
+                            *self._sums.get(key[2:], (None, None)),
+                        ),
+                    )
+                )
+                copies += [
+                    (key, other, how.visual, how.named, how.overall, how.exact)
+                    for other, how in self.pairs.get(key, {}).items()
+                ]
+            whole = not (self._unkept or waiting or self._rematching)
+            by = self._compared_by() if whole else ""
+            if files or by != self._kept_by:
+                try:
+                    await self.manager.store.keep_compared(files, copies, by)
+                except BaseException:
+                    self._unkept.update(part)
+                    raise
+                self._kept_by = by
+            if not self._unkept:
+                break
+        self._unkept |= waiting
 
     def choose(self, rules: Rules) -> None:
         """Settings' duplicates from now on: files compared anew if what tells copies changed (in
@@ -300,6 +434,7 @@ class Copies:
         finally:
             if self._rematching is asyncio.current_task():
                 self._rematching, self._indexing = None, None
+                self._change()  # (whole again, once those are kept)
 
     def _wake(self) -> None:
         """There may be more to start now (more to do, or more at once): crews waiting see."""
@@ -402,15 +537,16 @@ class Copies:
 
     # --- gathering -----------------------------------------------------------------------------
 
-    async def _gather(self, job_id: str) -> None:
-        """A job's files, as they are now, compared."""
+    async def _gather(self, job_id: str, known: Mapping[str, Print] = NONE) -> None:
+        """A job's files, as they are now, compared (``known``: what was known of them as dl-ui
+        started, not read again from their small files, as far as it is what those say)."""
         async with self._lock:
             job = await self.manager.store.get_job(job_id)
             tool = self.manager.registry.find(job.tool) if job else None
             items = await self.manager.store.list_items(job_id)
             folder = self.manager.pictures.folder(job_id)
             prints, read, framed, unread, unframed = await asyncio.to_thread(
-                self._prints, job_id, items, folder, tool
+                self._prints, job_id, items, folder, tool, known
             )
             if job_id in self._removed:  # (meanwhile)
                 return
@@ -432,9 +568,11 @@ class Copies:
             for key in gone:
                 self._disown(key, job_id)
             listed = {key: (i.name, i.size) for i in items if (key := by_idx.get(i.idx))}
-            if any(self._listed.get(key) != about for key, about in listed.items()):
+            if anew := [key for key, about in listed.items() if self._listed.get(key) != about]:
                 self._listed.update(listed)
                 self.version += 1
+            anew += [key for key, p in prints.items() if self._from_jobs.get(key) != p]
+            self._change(*anew)
             for key, p in prints.items():
                 self._owners.setdefault(key, set()).add(job_id)
                 self._from_jobs[key] = p
@@ -442,7 +580,12 @@ class Copies:
             await self._shown([*gone, *prints])
 
     def _prints(
-        self, job_id: str, items: list[Item], folder: Path, tool: Downloader | None
+        self,
+        job_id: str,
+        items: list[Item],
+        folder: Path,
+        tool: Downloader | None,
+        known: Mapping[str, Print],
     ) -> tuple[
         dict[str, Print],
         dict[Path, thumbs.Fingerprint],
@@ -454,7 +597,8 @@ class Copies:
         chosen or downloaded, pictures and videos, with what their pictures kept look like (one of
         the file itself first, downloaded), and videos' clips' frames; the fingerprints read anew,
         and the frames'; the pictures kept from before fingerprints (their files' names); and the
-        clips without their frames' (``_clips``). (In a thread: it reads, and changes nothing.)"""
+        clips without their frames' (``_clips``). Of those ``known`` already, a fingerprint isn't
+        read again. (In a thread: it reads, and changes nothing.)"""
         root = self.manager.settings.download_dir
         clips = folder / "previews"
         folder /= "thumbs"
@@ -467,6 +611,7 @@ class Copies:
                 or (moving := video(item.name, tool, item)) is None
             ):
                 continue
+            was = known.get(key := key_of(job_id, item))
             found, mine = None, f"file:{item.key}"  # (its picture made from the file itself)
             for url in (mine, item.thumb, f"video:{item.key}"):
                 if not url:
@@ -474,13 +619,16 @@ class Copies:
                 picture = folder / f"{thumb_id(url)}.webp"
                 if found := self._read.get(picture):
                     break
-                if f"{picture.stem}.phash" in kept and (found := thumbs.fingerprint(picture, root)):
-                    read[picture] = found
-                    break
+                if f"{picture.stem}.phash" in kept:
+                    same = was is not None and was.own == (url == mine)
+                    if found := (_fingerprint(was) if same else None) or thumbs.fingerprint(
+                        picture, root
+                    ):
+                        read[picture] = found
+                        break
                 if picture.name in kept and picture not in self._stopped:
                     unread[picture] = item.name
             own = found is None or url == mine  # (else a thumbnail's: a site's picture of it)
-            key = key_of(job_id, item)
             prints[key] = Print(
                 key,
                 moving,
@@ -494,6 +642,7 @@ class Copies:
                     unframed,
                     item.name,
                     lambda d=item.duration: d,
+                    was.clips if was else (),
                 )
                 if moving
                 else (),
@@ -521,12 +670,18 @@ class Copies:
         unframed: dict[Path, tuple[str, float]],
         name: str,
         duration: Callable[[], float | None],
+        known: tuple[Clip, ...],
     ) -> tuple[Clip, ...]:
         """A video's clips, as they were cut (``clips``: their name, ``previews.clips_id``'s), in
         ``folder`` (its names: ``kept``), those whose frames' fingerprints are kept, with them;
         those read anew, in ``framed``; those cut without, in ``unframed``: what each is (a clip
-        of the file ``name``), and where it starts in it (as far as its ``duration`` tells)."""
+        of the file ``name``), and where it starts in it (as far as its ``duration`` tells). If
+        it's ``known`` to have as many, they're those (with something in them, each)."""
         root, cutting = self.manager.settings.download_dir, thumbs.framing()
+        there = [at for n in range(MOST_CLIPS) if (at := f"{clips}-{n}.phash") in kept]
+        if known and len(there) == len(known):
+            for at, clip in zip(there, known, strict=True):
+                framed[folder / at] = (clip.at_start, clip.frames)
         found = []
         for n in range(MOST_CLIPS):
             hashed, clip = folder / f"{clips}-{n}.phash", folder / f"{clips}-{n}.mp4"
@@ -765,6 +920,7 @@ class Copies:
             return
         part, full = (self._sums[path][0], made) if wholly else (made, None)
         self._sums[path] = (part, full)
+        self._change(f"p:{path}")
         kept = self._peeks.folder / f"{peeks.key_of(path, *about)}.sum"
         try:
             await asyncio.to_thread(sums.keep, kept, root, part, full)
@@ -819,13 +975,17 @@ class Copies:
                 if files.get(path) != about:
                     self._forget(path, about, gone=path not in files)
             await self._shown([f"p:{path}" for path in was if path not in files])
-            await self._read_disk(changed)
+            if self._walked:
+                await self._read_disk(changed)
+            else:  # (the first one: what's still to be made of those kept is found too)
+                await self._read_disk(files, files.keys() - changed.keys())
             self._sum_recount()
             self._sum_later()  # (of the same size as others now, say)
 
     def _forget(self, path: str, about: tuple[int, str], gone: bool) -> None:
         """A file of the download folder isn't what it was (``about``: its size and time then), or
         it's gone."""
+        self._change(f"p:{path}")
         self._kept_as.pop(peeks.key_of(path, *about), None)
         self._sums.pop(path, None)  # (had again, as it is now)
         self._unsummable.discard(path)
@@ -833,14 +993,18 @@ class Copies:
             self._from_disk.pop(f"p:{path}", None)
             self._unmeasured.pop(path, None)
 
-    async def _read_disk(self, files: dict[str, tuple[int, str]]) -> None:
+    async def _read_disk(
+        self, files: dict[str, tuple[int, str]], known: Collection[str] = ()
+    ) -> None:
         """What's compared of these files of the download folder (by path: their sizes and
-        times), read anew; the pictures among them whose fingerprints aren't kept, to be made."""
+        times), read anew (but of those ``known`` still: ``_disk_prints``); the pictures among them
+        whose fingerprints aren't kept, to be made."""
         prints, names, unmeasured, framed, unframed, summed = await asyncio.to_thread(
-            self._disk_prints, files
+            self._disk_prints, files, known
         )
         self._framed.update(framed)
         self._reframe_later(unframed)
+        self._change(*(key for key, p in prints.items() if self._from_disk.get(key) != p))
         self._sums.update(summed)
         self._from_disk.update(prints)
         self._kept_as.update(names)
@@ -858,7 +1022,7 @@ class Copies:
         await self._shown(prints)
 
     def _disk_prints(
-        self, files: dict[str, tuple[int, str]]
+        self, files: dict[str, tuple[int, str]], known: Collection[str]
     ) -> tuple[
         dict[str, Print],
         dict[str, str],
@@ -872,8 +1036,9 @@ class Copies:
         checksums, if they're kept with the small copies and clips; the names their pictures are
         kept under there (by name: their paths), and the pictures whose fingerprints aren't kept,
         that aren't known not to be pictures (by path: their names); the frames read anew; the
-        clips without their frames' (``_clips``); and their checksums kept (by path). (In a
-        thread: it reads, and changes nothing.)"""
+        clips without their frames' (``_clips``); and their checksums kept (by path). What's
+        ``known`` of some (as dl-ui starts), as they still are, isn't read again. (In a thread: it
+        reads, and changes nothing.)"""
         assert self._peeks
         folder, root = self._peeks.folder, self.manager.settings.download_dir
         kept = self._names(folder, root)
@@ -881,13 +1046,17 @@ class Copies:
         for path, (size, modified) in files.items():
             name, moving = path.rpartition("/")[2], video(path) is True
             names[kept_as := peeks.key_of(path, size, modified)] = path
+            was = self._from_disk.get(f"p:{path}") if path in known else None
             found = None
             if f"{kept_as}.phash" in kept:
-                found = thumbs.fingerprint(folder / f"{kept_as}.webp", root)
+                found = _fingerprint(was) or thumbs.fingerprint(folder / f"{kept_as}.webp", root)
             if found is None and not moving and f"{kept_as}.none" not in kept:
                 unmeasured[path] = kept_as  # (a video's isn't made from it: a frame of it is)
-            if f"{kept_as}.sum" in kept and (known := sums.kept(folder / f"{kept_as}.sum", root)):
-                summed[path] = known
+            if f"{kept_as}.sum" in kept and (
+                summed_ := (self._sums.get(path) if path in known else None)
+                or sums.kept(folder / f"{kept_as}.sum", root)
+            ):
+                summed[path] = summed_
             prints[f"p:{path}"] = Print(
                 f"p:{path}",
                 moving,
@@ -901,6 +1070,7 @@ class Copies:
                     unframed,
                     name,
                     lambda key=kept_as: self._length(folder, kept, key),
+                    was.clips if was else (),
                 )
                 if moving
                 else (),
@@ -1036,15 +1206,19 @@ class Copies:
         self.pairs[p.key] = copies
         for other, likeness in copies.items():
             self.pairs.setdefault(other, {})[p.key] = likeness
+        self._change(p.key, *copies)
 
     def _unpair(self, key: str) -> None:
-        for other in self.pairs.pop(key, {}):
+        copies = self.pairs.pop(key, {})
+        for other in copies:
             if (theirs := self.pairs.get(other)) is not None:
                 theirs.pop(key, None)
+        self._change(key, *copies)
 
     def _disown(self, key: str, job_id: str) -> None:
         """A file no longer a job's: what's compared of it, no longer its listing's, if it's no
         other job's (to be shown: ``_show``)."""
+        self._change(key)
         owners = self._owners.get(key, set())
         owners.discard(job_id)
         if not owners:
@@ -1082,6 +1256,7 @@ class Copies:
             if key.startswith("p:") and (about := self._disk.pop(path := key[2:], None)):
                 self._forget(path, about, gone=True)
             self._from_jobs.pop(key, None)
+            self._change(key)
             self._show(key)
         self.acts += 1
 
@@ -1096,9 +1271,12 @@ class Copies:
 
     # --- the sets they make --------------------------------------------------------------------
 
+    def asked(self) -> None:
+        """A window asks for them all: if dl-ui just started, the download folder's walked now."""
+        self._walk_first.set()
+
     async def sets(self) -> list[CopySet]:
         """Every file that has copies, in sets: one to keep, and its copies (``queue.sets``)."""
-        self._walk_first.set()  # (dl-ui just started: the download folder's files are wanted now)
         pairs = {key: found for key in self.pairs if (found := self.copies_of(key))}
         files = {key: self._known(key) for key in pairs}
         return await asyncio.to_thread(sets_of, pairs, files)

@@ -281,6 +281,27 @@ MIGRATIONS: list[str] = [
         CHECK (a < b)
     );
     """,
+    """
+    -- The files compared (queue.copies), kept for dl-ui to have them as it starts again: which each
+    -- is ("p:<path>", downloaded; "j:<job>:<idx>"), what's known of it from its jobs, and from the
+    -- download folder (JSON: queue.compared); and the copies each has, how alike they are (both
+    -- ways: a's are b's too). As the setting "compared" has them compared: else to be made anew
+    -- (3.8).
+    CREATE TABLE compared (
+        key TEXT PRIMARY KEY,
+        job TEXT,
+        disk TEXT
+    ) WITHOUT ROWID;
+    CREATE TABLE copies (
+        a TEXT NOT NULL,
+        b TEXT NOT NULL,
+        visual REAL,
+        named REAL NOT NULL,
+        overall REAL,
+        exact INTEGER NOT NULL,
+        PRIMARY KEY (a, b)
+    ) WITHOUT ROWID;
+    """,
 ]
 
 
