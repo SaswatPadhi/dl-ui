@@ -72,7 +72,7 @@ function counts(groups) {
 function line({ status = "", jobs = 0, running, waiting }) {
   const count = (n, word, icon) => n && `<i class="bi bi-${icon} d-sm-none me-1" role="img" aria-label="${word}"></i>${n.toLocaleString()}<span
     class="d-none d-sm-inline"> ${word}</span>`;
-  const work = jobs && `<span class="task-jobs-count">${count(jobs, jobs === 1 ? "job" : "jobs", "arrow-down-circle")}</span>`;
+  const work = jobs && `<span class="task-jobs-count">${count(jobs, jobs === 1 ? "job" : "jobs", "box-arrow-in-down")}</span>`;
   return [esc(status), work, count(running, "running", "play-circle"), count(waiting, "waiting", "hourglass-split")]
     .filter(Boolean).join('<span class="task-dot"> · </span>');
 }
