@@ -311,8 +311,18 @@ class Cyberdl(ListedFiles):
         ctx: RunContext,
         run: Callable[[list[str]], Awaitable[str]],
     ) -> Media | None:
+        """Its video's file (``file_source``)."""
+        return await self.file_source(item, options, ctx, run) if self.previews(item) else None
+
+    async def file_source(
+        self,
+        item: Item,
+        options: dict[str, Any],
+        ctx: RunContext,
+        run: Callable[[list[str]], Awaitable[str]],
+    ) -> Media | None:
         """The file itself, by its link."""
-        if not (self.previews(item) and item.url):
+        if not item.url:
             return None
         cookies, headers = self.asks_with(item, item.url, ctx)
         return Media(item.url, headers, args=cookies)

@@ -26,6 +26,7 @@ from dlui.jail import sandbox
 from dlui.jail.runner import run_process
 from dlui.proxies import redact
 from dlui.queue.commands import logged_command
+from dlui.queue.ends import Ends
 from dlui.queue.files import finds_files, in_folder
 from dlui.queue.progress import TOO_SLOW, Pace, overall
 from dlui.queue.tasks import LISTING_FIRST
@@ -153,6 +154,7 @@ class Run:
         self.tool_running = False  # its tool's process is (a run of it)
         self.runs = 0  # runs of its tool that have ended (its processes gone)
         self.writing = Writing(self)
+        self.ends = Ends(self)  # its files' ends, fetched as they download (Settings' File ends)
         # It's over, how it ended being saved (it stays among those running till it is): what's
         # asked of its job meanwhile waits for that (``settled``)
         self.finishing = False
@@ -716,6 +718,7 @@ class Run:
                 updates.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await updates
+                self.ends.tool_ends()
             outcome = tool.finish(returncode, state, ctx)
             if jail.refusals:  # it would only be refused again
                 error = f"The killswitch refused {jail.refusals[0]}"
@@ -744,6 +747,10 @@ class Run:
                     await self.writing.look()
                 except Exception:  # the download goes on regardless
                     log.exception("looking at what job %s writes failed", job.id)
+                try:
+                    self.ends.look()
+                except Exception:  # the download goes on regardless
+                    log.exception("fetching the ends of job %s's files failed", job.id)
             # A new speed limit: the tool takes it as it starts over, if it can resume.
             if self.takes_new_limit():
                 self.restart()

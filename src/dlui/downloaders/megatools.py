@@ -301,10 +301,20 @@ class Megatools(Downloader):
         ctx: RunContext,
         run: Callable[[list[str]], Awaitable[str]],
     ) -> Media | None:
-        """Where MEGA has the video, for a while: its parts come encrypted, and are decrypted
+        """Where MEGA has the video (``file_source``)."""
+        return await self.file_source(item, options, ctx, run) if self.previews(item) else None
+
+    async def file_source(
+        self,
+        item: Item,
+        options: dict[str, Any],
+        ctx: RunContext,
+        run: Callable[[list[str]], Awaitable[str]],
+    ) -> Media | None:
+        """Where MEGA has the file, for a while: its parts come encrypted, and are decrypted
         as they come (its key known)."""
         link, key = mega.link(ctx.url), _key(item)
-        if not (link and key and self.previews(item)):
+        if not (link and key):
             return None
         try:
             reply = mega.answer(await run(mega.argv(ctx, link, mega.download(link, item.key))))

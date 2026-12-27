@@ -2002,6 +2002,8 @@ def test_previews_choices():
         {"pictures_at_once": 0},
         {"sleep": -1},
         {"prefetch": 501},
+        {"ends_most": 0},
+        {"ends_most": 51},
     ):
         with pytest.raises(ValueError):
             choice.changed(wrong)

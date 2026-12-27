@@ -5921,8 +5921,10 @@ def test_previews_settings(settings, registry):
             prefetch=0, pictures_at_once=1, prefetch_quota=True, clips_quota=False, sleep=0.25
         )
         assert res.status_code == 200, res.text
+        assert put(ends_most=20, ends_archives=False, ends_quota=True).status_code == 200
         assert (
-            res.json()["previews"]
+            res.json()["previews"] | {"ends_most": 20, "ends_archives": False, "ends_quota": True}
+            == client.get("/api/state").json()["queue"]["previews"]
             == previews.Choice(
                 prefetch=0,
                 pictures_at_once=1,
@@ -5930,9 +5932,17 @@ def test_previews_settings(settings, registry):
                 clips_quota=False,
                 sleep=0.25,
                 clip_places=(0.167, 0.5, 0.833),
+                ends_most=20,
+                ends_archives=False,
+                ends_quota=True,
             ).public()
         )
-        for wrong in ({"clip_places": [0.9, 0.1]}, {"clips_at_once": 0}, {"sleep": "x"}):
+        for wrong in (
+            {"clip_places": [0.9, 0.1]},
+            {"clips_at_once": 0},
+            {"sleep": "x"},
+            {"ends_most": 51},
+        ):
             res = client.put("/api/settings", json={"previews": wrong})
             assert res.status_code == 422, (wrong, res.text)
         job = add_paused(client, files="a")
@@ -5944,6 +5954,7 @@ def test_previews_settings(settings, registry):
         choice = again.put("/api/settings", json={}).json()["previews"]
         assert choice["sleep"] == 0.25 and len(choice["clip_places"]) == 3
         assert choice["clips_quota"] is False
+        assert [choice[f"ends_{n}"] for n in ("most", "archives", "quota")] == [20, False, True]
 
 
 def test_duplicates_settings(settings, registry, file_server, monkeypatch):

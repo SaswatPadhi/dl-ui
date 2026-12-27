@@ -217,6 +217,8 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
             if not (served := self._open_directory(parts.path, query, head)):
                 return
             kind, name, size, data = served
+        elif (data := self.server.given.get(parts.path)) is not None:  # a test's own file
+            kind, name, size = "files", unquote(parts.path.rsplit("/", 1)[-1]), len(data)
         else:
             match = re.fullmatch(r"/(files|cd|videos)/([^/]+)(?:/download)?", parts.path)
             if not match:
@@ -251,9 +253,9 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
         start, end, status = 0, size - 1, 200
         ranges = "noranges" not in query  # one that can't send a part: the whole file, always
         requested = self.headers.get("Range") if ranges else None
-        if requested and (rm := re.fullmatch(r"bytes=(\d+)-(\d*)", requested.strip())):
-            start = int(rm[1])
-            end = min(int(rm[2]), size - 1) if rm[2] else size - 1
+        if requested and (rm := re.fullmatch(r"bytes=(\d*)-(\d*)", requested.strip())):
+            start = int(rm[1]) if rm[1] else max(0, size - int(rm[2] or 0))  # (else its last N)
+            end = min(int(rm[2]), size - 1) if rm[1] and rm[2] else size - 1
             if start >= size:
                 self.send_response(416)
                 self.send_header("Content-Range", f"bytes */{size}")
@@ -289,9 +291,15 @@ class _FileHandler(http.server.BaseHTTPRequestHandler):
         # stall=N: every download stops sending after N bytes, keeping the connection.
         drop = int(query.get("drop", ["-1"])[0]) if parts.path not in self.server.dropped else -1
         cut = drop if drop >= 0 else int(query.get("stall", ["-1"])[0])
+        pause = int(query.get("pause", ["-1"])[0])  # pause=N: the rest once ``held`` is set
         with contextlib.suppress(BrokenPipeError, ConnectionResetError):
             sent = 0
             for chunk in self._chunks(name, start, end, rate, data):
+                if 0 <= pause < sent + len(chunk) and not self.server.held.is_set():
+                    self.wfile.write(chunk[: pause - sent])
+                    self.wfile.flush()
+                    self.server.held.wait(30)
+                    chunk, sent = chunk[pause - sent :], pause
                 if 0 <= cut < sent + len(chunk):
                     self.wfile.write(chunk[: cut - sent])
                     self.wfile.flush()
@@ -477,6 +485,7 @@ class _FileHTTPServer(http.server.ThreadingHTTPServer):
     requests: list
     dropped: set[str]
     refused: dict[str, int]
+    given: dict[str, bytes]
     held: threading.Event
 
     def handle_error(self, request: Any, client_address: Any) -> None:
@@ -500,14 +509,16 @@ class _Threaded:
 
 class FileServer(_Threaded):
     """Threaded HTTP file server on 127.0.0.1 with a random port. A request with ``hold`` in
-    its query is answered once ``held`` is set (30 s at most); one for a path in ``refused``, with
-    the status that has for it."""
+    its query is answered once ``held`` is set (30 s at most), and one with ``pause=N`` sends the
+    rest of its file after N bytes once it is; one for a path in ``refused``, with the status that
+    has for it; one for a path in ``given``, with those bytes, as a file."""
 
     def __init__(self) -> None:
         self._server = _FileHTTPServer(("127.0.0.1", 0), _FileHandler)
         self._server.requests = self.requests = []
         self._server.dropped = set()
         self._server.refused = self.refused = {}
+        self._server.given = self.given = {}
         self._server.held = self.held = threading.Event()
         self.port = self._server.server_address[1]
 

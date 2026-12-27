@@ -47,6 +47,11 @@ class PreviewsIn(BaseModel):
     clip_count: int | None = None
     clip_places: list[float] | None = None  # fractions of a video, in order
     sleep: float | None = None  # seconds before each request to a site, at random, at most
+    ends_most: int | None = None  # MB of a downloading file's end, fetched beside it, at most
+    ends_videos: bool | None = None  # of videos'
+    ends_audio: bool | None = None
+    ends_archives: bool | None = None
+    ends_quota: bool | None = None  # of sites with a transfer quota (MEGA's) too
 
 
 class DuplicatesIn(BaseModel):

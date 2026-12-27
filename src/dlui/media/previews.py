@@ -37,6 +37,7 @@ from dlui.downloaders import Item, Media, RunContext
 from dlui.downloaders.base import fetch_args, find_binary, header_args, side_args
 from dlui.errors import OverQuota
 from dlui.jail import sandbox
+from dlui.media.ends import Part
 from dlui.proxies import redact, scrubbed_env
 
 log = logging.getLogger(__name__)
@@ -66,6 +67,7 @@ _RANGE = re.compile(r"^range:\s*bytes=(\d+)-(\d*)\s*$", re.I | re.M)
 _TOTAL = re.compile(r"^content-range:\s*bytes\s+\d+-\d+/(\d+)", re.I | re.M)
 _FTP_SIZE = re.compile(r"^content-length:\s*(\d+)", re.I | re.M)  # (curl's, of an FTP file's SIZE)
 _TYPE = re.compile(r"^content-type:\s*([^;\s]+)", re.I | re.M)
+_PART = re.compile(r"bytes\s+(\d+)-(\d+)/(\d+)", re.I)  # a part's Content-Range
 # What a server answers for a video it doesn't send just now (an error's page, a check's): not a
 # video sent whole (Unseekable), which it is for good
 _PAGES = ("text/", "application/json", "application/xml", "application/xhtml")
@@ -125,7 +127,10 @@ class Choice:
     that no site is hammered, by prefetching or by scrolling. A video has a clip of
     ``clip_seconds`` from each of ``clip_places``, fractions of it, in order: of a file not
     downloaded from a site with a quota, none at all without ``clips_quota`` (``spared``), nor
-    is a frame of it grabbed for a picture, nor anything of it prefetched."""
+    is a frame of it grabbed for a picture, nor anything of it prefetched. A file still downloading
+    has its end fetched beside it, so that it opens as it downloads (``queue.ends``): one of the
+    kinds chosen (``ends_videos``, ``ends_audio``, ``ends_archives``), as much as its format
+    needs, ``ends_most`` MB at most; of a site with a quota, only with ``ends_quota`` too."""
 
     prefetch: int = 24
     pictures_at_once: int = 4
@@ -136,6 +141,11 @@ class Choice:
     clip_seconds: int = 2
     clip_places: tuple[float, ...] = field(default_factory=lambda: spread(5))
     sleep: float = 0.5
+    ends_most: int = 5
+    ends_videos: bool = True
+    ends_audio: bool = True
+    ends_archives: bool = True
+    ends_quota: bool = False  # (MEGA's, as its clips: apart from them)
 
     def __post_init__(self) -> None:
         """Raises ValueError if it isn't one Settings offers."""
@@ -154,6 +164,8 @@ class Choice:
             raise ValueError("Clips' places go in order, each once")
         if not (math.isfinite(self.sleep) and 0 <= self.sleep <= 10):
             raise ValueError("Sleep 0 to 10 seconds between requests")
+        if not 1 <= self.ends_most <= 50:
+            raise ValueError("Files' ends of 1 to 50 MB")
 
     def public(self) -> dict[str, Any]:
         return asdict(self) | {"clip_places": list(self.clip_places)}
@@ -406,6 +418,74 @@ async def _curl(
         stderr=asyncio.subprocess.PIPE,
         start_new_session=True,
     )
+
+
+async def fetch_part(
+    media: Media, ctx: RunContext, part: Part, most: int, kind: str = "video"
+) -> tuple[bytes, int, int]:
+    """A part of a remote file (``media``'s), fetched as the relay fetches a video's (``kind``: as
+    its page would ask for it): its bytes, where they begin in the file, and how big the file is,
+    as its server says (MEGA's: as it said when asked where the file is). At most ``most`` bytes.
+    Raises OSError saying why if it didn't come whole (Refused, OverQuota: as ``_why`` has it),
+    or Unseekable if its server sends all of the file, not a part."""
+    if media.ctr is not None:  # MEGA's: by its place in the URL, encrypted
+        total = media.size or 0
+        at = max(0, total - part.last) if part.start is None and part.last else part.start or 0
+        end = (part.stop or total) - 1
+        if not 0 <= at <= end < total or end - at + 1 > most:
+            raise OSError(f"MEGA's file has no such part, of at most {most} bytes")
+        plain = _Decrypted(media.ctr, at)
+        proc = await _curl(media, ctx, *_SAYS_TIME_LEFT, url=f"{media.url}/{plain.first}-{end}")
+        data, err = await _all(proc, end - plain.first + 1)
+        if proc.returncode:
+            raise _why(proc.returncode, err)
+        data = plain(data)
+        if len(data) != end - at + 1:
+            raise OSError("MEGA sent the file's part cut short")
+        return data, at, total
+    if part.start is None:
+        wanted = f"-{part.last}"
+    else:
+        wanted = f"{part.start}-{'' if part.stop is None else part.stop - 1}"
+    said = f"[dlui-part {ctx.token}] "  # (of the run's own: no header can pose as it)
+    told = ["-w", f"%{{stderr}}\n{said}%{{http_code}} %header{{content-range}}\n"]
+    proc = await _curl(media, ctx, "-r", wanted, "--max-filesize", str(most), *told, kind=kind)
+    data, err = await _all(proc, most)
+    if proc.returncode:
+        raise _why(proc.returncode, err)
+    lines = [line for line in err.decode("latin-1").splitlines() if line.startswith(said)]
+    status, _, told = lines[-1][len(said) :].strip().partition(" ") if lines else ("", "", "")
+    answer = _PART.fullmatch(told.strip()) if status == "206" else None
+    if not answer:  # (all of it: 200)
+        raise Unseekable("the file's server sends all of it, not a part")
+    first, last, total = (int(n) for n in answer.groups())
+    asked = first == part.start if part.start is not None else last == total - 1
+    if not asked or last - first + 1 != len(data) or last >= total:
+        raise OSError(f"the file's server sent bytes {first}-{last}/{total}, not those asked for")
+    return data, first, total
+
+
+async def _all(proc: asyncio.subprocess.Process, most: int) -> tuple[bytes, bytes]:
+    """What a fetch sent (at most ``most`` bytes: it's stopped past that), and what it said."""
+    assert proc.stdout and proc.stderr
+    stdout = proc.stdout
+
+    async def sent() -> bytes:
+        data = bytearray()
+        while chunk := await stdout.read(1 << 16):
+            data += chunk
+            if len(data) > most:
+                raise OSError(f"the file's server sent more than {most} bytes")
+        return bytes(data)
+
+    try:
+        data, err = await asyncio.gather(sent(), proc.stderr.read())
+        await proc.wait()
+        return data, err
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
 
 
 async def probe(media: Media, ctx: RunContext) -> None:

@@ -235,9 +235,19 @@ class OpenDirectory(ListedFiles):
         ctx: RunContext,
         run: Callable[[list[str]], Awaitable[str]],
     ) -> Media | None:
+        """Its video's file (``file_source``)."""
+        return await self.file_source(item, options, ctx, run) if self.previews(item) else None
+
+    async def file_source(
+        self,
+        item: Item,
+        options: dict[str, Any],
+        ctx: RunContext,
+        run: Callable[[list[str]], Awaitable[str]],
+    ) -> Media | None:
         """The file itself, at its link, part by part (a web server's, or an FTP server's: its
         protocols and TLS as the job's), with the job's link's credentials."""
-        if not (self.previews(item) and (url := canonical(item.url or ""))):
+        if not (url := canonical(item.url or "")):
             return None
         own = (*(protocols(url, options) if ftp(url) else ()), *credentials(ctx.url))
         return Media(url, args=own)

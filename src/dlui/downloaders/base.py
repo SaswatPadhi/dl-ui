@@ -593,6 +593,18 @@ class Downloader:
         ``run`` is as for ``list_items``; raising means: maybe next time."""
         return None
 
+    async def file_source(
+        self,
+        item: Item,
+        options: dict[str, Any],
+        ctx: RunContext,
+        run: Callable[[list[str]], Awaitable[str]],
+    ) -> Media | None:
+        """Where a listed file that a run is downloading can be fetched from, part by part, as
+        that run asks for it: for its end, fetched beside it (``queue.ends``). None where it
+        can't say. ``run`` is as for ``list_items``."""
+        return None
+
     def listed_source(self, item: Item) -> bool:
         """Whether a file's video (for its clips: ``preview_source``) and picture come from the
         links its listing found, which may expire (sites sign theirs): one turned down as if it

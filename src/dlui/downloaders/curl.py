@@ -22,6 +22,7 @@ from dlui.downloaders.base import (
     Downloader,
     Item,
     JobState,
+    Media,
     Outcome,
     Probed,
     RunContext,
@@ -654,6 +655,21 @@ class Curl(OneFile):
     def resumable(self, url: str, options: dict[str, Any], stats: dict[str, Any]) -> bool | None:
         # A name the server gives can't resume (-J); one known up front, if the server can.
         return stats.get("ranges") if self.output_name(url, options) else False
+
+    async def file_source(
+        self,
+        item: Item,
+        options: dict[str, Any],
+        ctx: RunContext,
+        run: Callable[[list[str]], Awaitable[str]],
+    ) -> Media | None:
+        """Its file, at its link, part by part: from the page its run names (its Referer),
+        through the protocols it takes, with the link's credentials."""
+        if item.key != ctx.url:
+            return None
+        page, url = options.get("referer"), ctx.url
+        own = (*(protocols(url, options) if ftp(url) else ()), *credentials(url))
+        return Media(bare_url(url), {"Referer": page} if page else {}, args=own)
 
     @staticmethod
     def _page_instead(name: str, state: JobState, ctx: RunContext) -> bool:

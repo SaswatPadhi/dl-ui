@@ -20,6 +20,7 @@ from PIL import Image
 
 from dlui.downloaders import mega as mega_api
 from dlui.media import previews
+from dlui.queue import ends
 from tests.conftest import wait_job, wait_listed, wait_retry
 from tests.support.mega import EBLOCKED, ENOENT, MegaServer
 from tests.support.servers import FAKE_HOST, HttpProxy, Socks5Proxy, picture, video
@@ -354,6 +355,28 @@ def test_through_a_profile(client, mega, monkeypatch, kind):
         hosts = {host for _, host, _ in proxy.connections}
         assert hosts == {FAKE_HOST} and set(proxy.logins) == {"alice"}
         assert "s3cret" not in log(client, job)
+
+
+def test_a_downloading_files_end_comes_decrypted_with_its_include_mega(
+    client, settings, mega, monkeypatch
+):
+    """With Settings' File ends' Include MEGA (MEGA counts what it sends against its quota), a
+    downloading video's index comes ahead of the rest, from where it is, decrypted; kept till its
+    download stops."""
+    monkeypatch.setattr(ends, "AFTER", 0)
+    film = video(20, index_last=True)
+    share = mega.share_folder("Films", {"film.mp4": film})
+    assert client.put("/api/settings", json={"previews": {"ends_quota": True}}).status_code == 200
+    mega.rate = 100_000  # bytes a second: some 4 s for all of it
+    job = queue(client, share.link)
+    folder = settings.previews_dir / job["id"] / "ends"
+    [end] = eventually(lambda: folder.is_dir() and [path.read_bytes() for path in folder.iterdir()])
+    assert end[4:8] == b"moov" and film.endswith(end)
+    start = len(film) - len(end)  # (asked from the start of its block, to decrypt it)
+    assert (share.node("film.mp4").handle, (start - start % 16, len(film) - 1)) in parts(mega)
+    client.post(f"/api/jobs/{job['id']}/cancel")
+    assert wait_job(client, job["id"])["status"] == "cancelled"
+    eventually(lambda: not any(folder.iterdir()))
 
 
 def test_pictures_and_clips_before_its_files_are_downloaded(client, settings, mega, monkeypatch):
