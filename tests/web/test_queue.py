@@ -17,6 +17,12 @@ SEND = """async ([method, path, body]) => {
   const res = await fetch(`api/${path}`, { method, headers, body: JSON.stringify(body) });
   return res.status === 204 ? null : res.json();
 }"""
+DRAWN = """async (id) => {
+  const { state } = await import('./js/state.js');
+  if (!state.jobs.has(id)) return false;
+  await new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
+  return true;
+}"""
 
 
 def profile(page: Page, name: str) -> str:
@@ -27,9 +33,11 @@ def profile(page: Page, name: str) -> str:
 
 
 def paused(page: Page, n: int, proxy: str) -> str:
-    """A download added paused on a profile (its link: nowhere): its id."""
+    """A download added paused on a profile (its link: nowhere), and drawn by the page: its id."""
     body = {"url": NOWHERE.format(n), "tool": "curl", "proxy": proxy, "paused": True}
-    return page.evaluate(SEND, ["POST", "jobs", body])[0]["id"]
+    job = page.evaluate(SEND, ["POST", "jobs", body])[0]["id"]
+    until(page, DRAWN, job)
+    return job
 
 
 def tab(page: Page, proxy: str) -> None:
@@ -85,7 +93,7 @@ def test_a_tabs_buttons_are_for_its_own_downloads(page):
     assert asks("#sort-menu [data-sort='name']", "sort")["proxy"] == home
     until(page, f"(first) => ({CARDS})()[0] === first", first)  # (03.bin, 04.bin)
     assert set(asks("#resume-btn", "resume")["ids"]) == {first, second}
-    until(page, "() => !document.querySelector('#pause-btn').disabled")
+    until(page, "() => !document.querySelector('#tab-counts').innerText.includes('paused')")
     assert set(asks("#pause-btn", "pause")["ids"]) == {first, second}
     for job in (first, second):
         page.evaluate(SEND, ["POST", f"jobs/{job}/cancel", {}])

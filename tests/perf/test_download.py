@@ -82,6 +82,7 @@ def test_the_last_files_of_thousands(
 
         of_dlui = work(dlui.cpu, 30, COMING // 2)
         steps = Steps(browser, dlui.url, "")
+        steps.page.click(".queue-tab[data-proxy='gallery']")
         steps.page.click(f".job[data-id='{job}'] .job-open")
         steps.settles(THERE, FADED_IN)
         late = site.sent > COMING - 60  # (its window took so long that nearly all had come)

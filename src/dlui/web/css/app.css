@@ -358,10 +358,10 @@ div.tool-head > .tool-marker { visibility: hidden; }
    (--figure-shift-400: main.js). The word is for who hears it. */
 .counts { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem .7rem; font-variant-numeric: tabular-nums; }
 .queue-info > .counts { justify-content: flex-end; min-height: 1.25rem; }
-.count { position: relative; display: inline-flex; align-items: center; gap: .3rem; line-height: 1; }
-.count .bi, .count .bi::before { display: block; line-height: 1; }
-.count .n { text-box: trim-both cap alphabetic; translate: 0 var(--figure-shift-400, 0em); }
-.count .word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.counts > .count { position: relative; display: inline-flex; align-items: center; gap: .3rem; line-height: 1; }
+.counts .bi, .counts .bi::before { display: block; line-height: 1; }
+.counts .n { text-box: trim-both cap alphabetic; translate: 0 var(--figure-shift-400, 0em); }
+.counts .word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 /* The queue's own on a computer, wherever they fit (else .short: queue.js): the words, no icons */
 @media (min-width: 576px) {
   .queue-info > .counts:not(.short) { display: block; }
