@@ -775,12 +775,26 @@ class Store:
     @_writes
     async def mark_unlisted(self, job_id: str, via: str, why: str) -> None:
         """Mark a job's files to come whose links were given to another profile than ``via``
-        alone: gone, as far as that one is told (but those deleted, till they're chosen again)."""
-        await self.db.execute(
-            "UPDATE items SET gone = ? WHERE job_id = ? AND via != ? AND gone IS NULL AND NOT done"
-            " AND NOT deleted AND idx NOT IN (SELECT idx FROM trashed_items WHERE job_id = ?)",
-            (why, job_id, via, job_id),
+        alone: gone, as far as that one is told (but those deleted, till they're chosen again).
+        One that this one was given by the same name is the same, by a link of its own (as some
+        sites make them, for each visit): chosen instead, if the other was."""
+        others = (
+            "job_id = :job AND via != :via AND gone IS NULL AND NOT done AND NOT deleted"
+            " AND idx NOT IN (SELECT idx FROM trashed_items WHERE job_id = :job)"
         )
+        given = {"job": job_id, "via": via, "why": why}
+        async with self.db.transaction():
+            await self.db.execute(
+                "UPDATE items SET selected = 1 WHERE job_id = :job AND via = :via AND NOT selected"
+                f" AND name IN (SELECT name FROM items WHERE {others} AND selected)",
+                given,
+            )
+            await self.db.execute(
+                "UPDATE items SET gone = :why, selected = selected AND name NOT IN"
+                " (SELECT name FROM items WHERE job_id = :job AND via = :via)"
+                f" WHERE {others}",
+                given,
+            )
 
     async def mark_failed(self, job_id: str, failed: dict[str, str]) -> None:
         """Mark the items that failed to download, not for good: ``{key: why}``; no others."""

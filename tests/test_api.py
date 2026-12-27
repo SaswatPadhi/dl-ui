@@ -4897,14 +4897,18 @@ def test_a_run_by_links_listed_through_another_profile_lists_them_again_first(
     """The links a job's tool downloads its files from, as its listing found them (their pages'
     too), may be made for the profile it was listed through: one that goes through another by then
     (or its own, at another address) has its files listed again before its tool runs, and those
-    that this one's list lacks aren't had through it; and it doesn't run if they can't be."""
-    fails = []
+    that this one's list lacks aren't had through it; and it doesn't run if they can't be. Where
+    each has links of its own for the same files, those chosen are, by their names."""
+    fails, apart = [], []
     real = Dummy.list_items
 
     async def list_items(self, url, options, ctx, run, found=None):
         if fails:
             raise UserError("no answer")
-        return await real(self, url, options, ctx, run, found)
+        items = await real(self, url, options, ctx, run, found)
+        for item in items if apart else ():
+            item.key += ctx.proxy.url[-1]
+        return items
 
     monkeypatch.setattr(Dummy, "list_items", list_items)
     monkeypatch.setattr(Dummy, "listed_link", lambda self, item: True)
@@ -4950,6 +4954,15 @@ def test_a_run_by_links_listed_through_another_profile_lists_them_again_first(
     assert wait_job(client, job)["status"] == "completed"
     assert ways(job) == ["list 9003", "list 9002", "run 9002", "run 9003"]
     assert (settings.jobs_dir / job / "done.txt").read_text() == "b\nc\na\n"
+
+    apart.append(True)
+    job = listed(6, "a,b,c")
+    assert client.put(f"/api/jobs/{job}/items", json={"selected": [0, 2]}).status_code == 200
+    client.post(f"/api/jobs/{job}/cancel")
+    client.post(f"/api/jobs/{job}/retry", json={"proxy": two})
+    assert wait_job(client, job)["status"] == "completed"
+    assert (settings.jobs_dir / job / "done.txt").read_text() == "a2\nc2\n"
+    apart.clear()
 
     job = listed(5)
     fails.append(True)
