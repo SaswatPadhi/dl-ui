@@ -371,9 +371,9 @@ def test_a_downloading_files_end_comes_decrypted_with_its_include_mega(
     job = queue(client, share.link)
     folder = settings.previews_dir / job["id"] / "ends"
     [end] = eventually(lambda: folder.is_dir() and [path.read_bytes() for path in folder.iterdir()])
-    assert end[4:8] == b"moov" and film.endswith(end)
-    start = len(film) - len(end)  # (asked from the start of its block, to decrypt it)
-    assert (share.node("film.mp4").handle, (start - start % 16, len(film) - 1)) in parts(mega)
+    start = (film.rindex(b"moov") - 4) // 32768 * 32768  # (that of the block it's in)
+    assert end == film[start:]
+    assert (share.node("film.mp4").handle, (start, len(film) - 1)) in parts(mega)
     client.post(f"/api/jobs/{job['id']}/cancel")
     assert wait_job(client, job["id"])["status"] == "cancelled"
     eventually(lambda: not any(folder.iterdir()))

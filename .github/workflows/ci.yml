@@ -113,6 +113,9 @@ jobs:
           sh scripts/7zip/install.sh ~/7zip
           echo ~/7zip/usr/bin >> "$GITHUB_PATH"
 
+      - name: FFmpeg
+        run: command -v ffmpeg || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg; }
+
       - name: Browser
         run: uv run --with playwright==1.66.0 playwright install --with-deps ${{ matrix.browser }}
 
