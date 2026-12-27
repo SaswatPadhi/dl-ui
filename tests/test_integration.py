@@ -1365,7 +1365,8 @@ def test_previews_of_a_gallerys_video(client, settings, file_server, tmp_path):
         assert len(sized) == 1  # how big it is: asked once, for all of its clips
         # The rest as a page's video is played: from a place in it, on and on
         parts = [h for *_, h in file_server.requests if h.get("Range", "bytes=0-0") != "bytes=0-0"]
-        assert len(parts) >= 5
+        # (its start for its picture, and once for all of its clips)
+        assert [h["Range"] for h in parts].count("bytes=0-") <= 2 <= len(parts)
         assert all(re.fullmatch(r"bytes=\d+-", h["Range"]) for h in parts)
         assert all(h["Accept"].startswith("video/") for h in parts)
         assert probe(clips[1].content, tmp_path) == {"codec": "h264", "height": 240, "seconds": 2}
@@ -1614,6 +1615,42 @@ async def test_a_clip_from_past_a_videos_end_is_none(file_server, tmp_path):
     assert not (tmp_path / "past.mp4").exists()
 
 
+async def test_what_a_clip_needs_is_fetched_once_before_its_cut(file_server, tmp_path, monkeypatch):
+    """What a clip needs of a video is fetched before FFmpeg works on it (as it works, it reads on:
+    on a fast line, several times as much), each part asked for once; and the video's start, which
+    FFmpeg reads whichever the clip, once for all of its clips, till another video's are cut."""
+    # (each part it seeks to asked for, as below)
+    monkeypatch.setattr(previews, "_ONLY", [*previews._ONLY, "-short_seek_size", "1"])
+    relay = previews.Relay()
+    local = sandbox.Direct(frozenset({"127.0.0.1"}))
+    ctx = RunContext("https://a.b/c", tmp_path, tmp_path, tmp_path, proxy=None, reach=local)
+    link = file_server.url("/videos/v.mp4?seconds=60&rate=2000000")
+    one, another = previews.Media(link, duration=60), previews.Media(link, duration=60)
+
+    async def clip(media: previews.Media, n: int) -> list[str]:
+        """The parts asked for, for a clip."""
+        asked = len(file_server.requests)
+        at = previews.starts(60)[n]
+        async with relay.serving(media, ctx) as url:
+            await relay.fetched(url, at, tmp_path)
+            fetched = len(file_server.requests)
+            assert await previews.cut(url, at, tmp_path / f"{n}.mp4", tmp_path)
+            assert len(file_server.requests) == fetched  # (nothing more, as it's cut)
+        ranges = [headers.get("Range") for *_, headers in file_server.requests[asked:]]
+        return [part for part in ranges if part != "bytes=0-0"]  # (but how big it is)
+
+    await relay.start()
+    try:
+        first = await clip(one, 0)
+        assert first[0] == "bytes=0-" and len(first) <= 2
+        for n in range(1, 5):
+            assert "bytes=0-" not in (asked := await clip(one, n)) and len(asked) <= 1
+        assert (await clip(another, 0))[0] == "bytes=0-"
+        assert (await clip(one, 0))[0] == "bytes=0-"  # (the last video's alone is kept)
+    finally:
+        relay.stop()
+
+
 async def test_the_relay_says_what_the_videos_server_answered(file_server, tmp_path, monkeypatch):
     """When a video's server turns the relay down, the error says what it answered, not what
     FFmpeg made of the relay's answer (a "5XX"): asked how big the video is, or later, for a
@@ -1622,6 +1659,7 @@ async def test_the_relay_says_what_the_videos_server_answered(file_server, tmp_p
     # FFmpeg asks for the part it seeks to, rather than reading on to it, as it does by default
     # when the part is within the connection's TCP window (whose size depends on the machine)
     monkeypatch.setattr(previews, "_ONLY", [*previews._ONLY, "-short_seek_size", "1"])
+    monkeypatch.setattr(previews._Part, "add", lambda *_: None)  # (nor any of it kept)
     relay = previews.Relay()
     local = sandbox.Direct(frozenset({"127.0.0.1"}))  # (its server: a site, standing in)
     ctx = RunContext("https://a.b/c", tmp_path, tmp_path, tmp_path, proxy=None, reach=local)

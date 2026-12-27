@@ -5,6 +5,7 @@ FFmpeg cuts them, small, from the video as the job's tool finds it, or from the 
 once it's downloaded. FFmpeg goes through ``http://`` proxies only, so it fetches nothing
 itself: it reads the video from a relay on 127.0.0.1, which fetches each part FFmpeg asks
 for with curl, through the job's proxy profile (MEGA's, encrypted, decrypted as they come).
+What a clip needs is fetched before FFmpeg works on it (``Relay.fetched``).
 FFmpeg may only speak HTTP (to the relay), or read the downloaded file, and only plain video
 files, not playlists or anything else that points elsewhere.
 """
@@ -23,11 +24,12 @@ import random
 import re
 import secrets
 import shutil
+import tempfile
 from collections.abc import AsyncIterator
 from dataclasses import asdict, dataclass, field, replace
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 from urllib.parse import urlsplit
 
 from Cryptodome.Cipher import AES
@@ -62,6 +64,7 @@ _PIECE, _PIECES = 1 << 20, 16 << 20
 # plain video files: nothing that points elsewhere, such as a playlist.
 _FORMATS = ["-format_whitelist", "mov,matroska,webm,avi,flv,mpegts,asf,ogg"]
 _ONLY = ["-protocol_whitelist", "http,tcp", *_FORMATS]
+_ONLY += ["-reconnect", "1", "-reconnect_delay_max", "0"]  # (the relay's part ends: asks on, once)
 _HERE = ["-protocol_whitelist", "file", *_FORMATS]
 _RANGE = re.compile(r"^range:\s*bytes=(\d+)-(\d*)\s*$", re.I | re.M)
 _TOTAL = re.compile(r"^content-range:\s*bytes\s+\d+-\d+/(\d+)", re.I | re.M)
@@ -278,12 +281,59 @@ def firsts(items: list[Item], count: int | None = None) -> list[Item]:
     return list(found.values())
 
 
+class _Part:
+    """A part of a video as it was fetched: from where in it (``start``) up to where (``stop``),
+    kept in a file with no name (a few MB; tens of them, a 4K video's), gone once this is."""
+
+    def __init__(self, start: int, folder: Path) -> None:
+        self.start = self.stop = start
+        self._folder = folder
+        self._file: IO[bytes] | None = None
+        self._full = False
+
+    def add(self, chunk: bytes) -> None:
+        """More of it, as it comes, as long as there's room for it."""
+        if self._full:
+            return
+        try:
+            self._file = self._file or tempfile.TemporaryFile(dir=self._folder)  # noqa: SIM115
+            self._file.write(chunk)
+            self._file.flush()
+            self.stop += len(chunk)
+        except OSError:  # (what's there is right all the same)
+            self._full = True
+
+    def read(self, at: int, most: int) -> bytes:
+        """What's there from ``at`` (somewhere in it) on, up to ``most`` bytes."""
+        assert self._file
+        return os.pread(self._file.fileno(), min(most, self.stop - at), at - self.start)
+
+    def __del__(self) -> None:
+        if self._file:
+            with contextlib.suppress(OSError):
+                self._file.close()
+
+
+@dataclass
+class _Served:
+    """A video FFmpeg reads from the relay, and the parts of it that are kept."""
+
+    media: Media
+    ctx: RunContext
+    parts: list[_Part]
+    cut_short: int | None = None  # where a part that didn't come (all of it) stopped
+
+
 class Relay:
     """Serves FFmpeg remote files on 127.0.0.1: each part as FFmpeg asks for it, fetched
-    with curl through the job's proxy profile, while ``serving`` them."""
+    with curl through the job's proxy profile, while ``serving`` them; and kept meanwhile, so
+    that what's read again isn't fetched again."""
 
     def __init__(self) -> None:
-        self._files: dict[str, tuple[Media, RunContext]] = {}
+        self._files: dict[str, _Served] = {}
+        # What's read of a video first (its index, say), whichever clip it's for: kept for its
+        # next clip, the last video's alone
+        self._opening: tuple[Media, list[_Part]] | None = None
         self._failed: dict[str, OSError] = {}  # why a part FFmpeg asked for didn't come
         self._server: asyncio.Server | None = None
         self.port = 0
@@ -306,7 +356,8 @@ class Relay:
         if media.size is None:
             media.size = await _size(media, ctx)
         token = secrets.token_urlsafe(16)
-        self._files[token] = media, ctx
+        opening = self._opening[1] if self._opening and self._opening[0] is media else []
+        self._files[token] = _Served(media, ctx, [*opening])
         try:
             yield f"http://127.0.0.1:{self.port}/{token}"
         except OSError as exc:
@@ -316,6 +367,27 @@ class Relay:
         finally:
             self._files.pop(token, None)
             self._failed.pop(token, None)
+
+    async def fetched(self, url: str, start: float, root: Path) -> None:
+        """What a clip of the video at ``url`` (``serving``'s) from ``start`` seconds needs,
+        fetched and kept: FFmpeg reads it as fast as it comes, doing nothing with it. As it works
+        on a clip, it reads on all the while, on a fast line several times what it needs. Raises
+        why, if a part of it didn't come (``check``)."""
+        if not (served := self._files.get(url.rsplit("/", 1)[-1])):
+            return
+        had = len(served.parts)
+        args = ["-hide_banner", "-loglevel", "error", "-nostdin", *_only(url), *_ONE_THREAD]
+        # (a second more: a clip's last pictures may take some of what's after them)
+        args += ["-ss", f"{start:.2f}", "-i", url, "-t", str(chosen.clip_seconds + 1)]
+        args += ["-map", "0:v:0", "-an", "-sn", "-c", "copy", "-f", "null", "-"]
+        await _run("ffmpeg", *args, url=url, root=root)
+        self.check(url)
+        if len(served.parts) > had:  # (all but what it read last: the clip's own)
+            self._opening = served.media, served.parts[: max(1, len(served.parts) - 1)]
+
+    def forget(self) -> None:
+        """Nothing's kept of a video for its next clip."""
+        self._opening = None
 
     def check(self, url: str) -> None:
         """Raise why a part FFmpeg asked for at ``url`` (``serving``'s) didn't come, if one
@@ -330,20 +402,33 @@ class Relay:
             head = (await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 10)).decode("latin-1")
             method, target = [*head.split(" ", 2), ""][:2]
             token = target.lstrip("/")
-            if method not in ("GET", "HEAD") or token not in self._files:
+            if method not in ("GET", "HEAD") or not (served := self._files.get(token)):
                 return _reply(writer, "404 Not Found")
-            media, ctx = self._files[token]
+            media, ctx = served.media, served.ctx
             size = media.size or 0
             wanted = _RANGE.search(head)
             start = int(wanted[1]) if wanted else 0
             end = min(int(wanted[2]), size - 1) if wanted and wanted[2] else size - 1
             if start > end:
                 return _reply(writer, "416 Range Not Satisfiable", f"Content-Range: bytes */{size}")
+            if start == served.cut_short:  # (FFmpeg asks once more: its site isn't)
+                return _reply(writer, "502 Bad Gateway")
             part = f"Content-Range: bytes {start}-{end}/{size}\r\nContent-Length: {end - start + 1}"
             _reply(writer, "206 Partial Content", part)
+            if method == "HEAD":
+                return
+            here = [kept for kept in served.parts if kept.start <= start < kept.stop]
+            if here:  # fetched already: as far as that goes (FFmpeg asks on, if it needs more)
+                kept = max(here, key=lambda one: one.stop)
+                while chunk := kept.read(start, min(1 << 20, end + 1 - start)):
+                    writer.write(chunk)
+                    await writer.drain()
+                    start += len(chunk)
+                return
+            served.parts.append(coming := _Part(start, ctx.job_dir))
             plain = _Decrypted(media.ctr, start) if media.ctr else None
             at, piece = (plain.first if plain else start), _PIECE
-            while method == "GET" and at <= end:
+            while at <= end:
                 if plain:  # MEGA's: a piece at a time, by its place in the URL, decrypted
                     last, piece = min(at + piece - 1, end), min(2 * piece, _PIECES)
                     proc = await _curl(media, ctx, *_SAYS_TIME_LEFT, url=f"{media.url}/{at}-{last}")
@@ -355,11 +440,15 @@ class Relay:
                 while came < wants and (chunk := await proc.stdout.read(1 << 16)):
                     chunk = chunk[: wants - came]
                     came += len(chunk)
-                    writer.write(plain(chunk) if plain else chunk)
+                    chunk = plain(chunk) if plain else chunk
+                    coming.add(chunk)
+                    writer.write(chunk)
                     await writer.drain()
+                    start += len(chunk)
                 code = await proc.wait() if plain or came < wants else 0
                 if code and token in self._files:
-                    self._failed[token] = _why(code, await proc.stderr.read())  # cut short
+                    self._failed[token] = _why(code, await proc.stderr.read())
+                    served.cut_short = start
                     break
                 if not (plain and came):  # (a site's part comes at once)
                     break

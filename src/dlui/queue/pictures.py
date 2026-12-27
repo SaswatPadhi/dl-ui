@@ -408,9 +408,11 @@ class Pictures:
                             if video.duration is None:  # (0: it doesn't say: from its start)
                                 video.duration = await length(url, root) or 0.0
                             at = starts(video.duration)
-                            if n < len(at) and await cut(url, at[n], path, root):
-                                frames_later(path, root, at[n], what)  # (once it's shown)
-                                return path
+                            if n < len(at):
+                                await self.relay.fetched(url, at[n], root)
+                                if await cut(url, at[n], path, root):
+                                    frames_later(path, root, at[n], what)  # (once it's shown)
+                                    return path
                             self.relay.check(url)  # (a part that didn't come: not none, for now)
                             return None  # (none from past its end)
                     except Refused as exc:  # (its link may have expired: found again next time)
@@ -520,6 +522,7 @@ class Pictures:
             self._clips[key].cancel()
         for key in [key for key in self._sources if key[0] == job_id]:
             del self._sources[key]
+        self.relay.forget()
 
     def _turns_of(self, job_id: str, kind: str) -> Turns:
         """A job's turns for its pictures (``kind`` PICTURES) or clips (CLIPS)."""
