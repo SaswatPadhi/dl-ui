@@ -5,7 +5,7 @@
 // and a button in the title bar counts them and goes there.
 
 import { jobTitle, state } from "./state.js";
-import { $, api, compact, copyText, debounce, esc, storage, toast, when } from "./util.js";
+import { $, api, compact, copyText, debounce, esc, storage, when } from "./util.js";
 
 const modalEl = $("#server-log-modal");
 const tasksEl = $("#tasks-modal"); // it opens over it
@@ -207,10 +207,9 @@ more.addEventListener("click", () => {
   showMore();
 });
 
-$("#server-log-copy").addEventListener("click", async () => {
+$("#server-log-copy").addEventListener("click", (ev) => {
   if (!shown.length) return;
   // (oldest first, as logs read)
   const lines = shown.map((l) => `${when(l.time)}  ${(SHORT[l.level] || l.level).padEnd(5)}  ${source(l.source)}  ${l.message}`);
-  if (await copyText(lines.join("\n"), modalEl)) toast(`${lines.length.toLocaleString()} lines copied`, "success");
-  else toast("Couldn't copy the log", "secondary");
+  copyText(ev.currentTarget, lines.join("\n"));
 });

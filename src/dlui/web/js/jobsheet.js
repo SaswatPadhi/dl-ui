@@ -89,7 +89,7 @@ $("#job-refresh").addEventListener("click", async () => {
   try {
     await api(`/jobs/${id}/refresh`, { method: "POST" });
   } catch (e) {
-    toast(e.message);
+    toast(e);
   }
   asking.delete(id);
   const job = state.jobs.get(id);
@@ -113,7 +113,7 @@ async function closed() {
   try {
     await api(`/jobs/${id}`, { method: "PATCH", body: { options: vals, refresh_hours: hours } });
   } catch (e) {
-    toast(e.message);
+    toast(e);
   }
 }
 // A close event comes after the closing, as a task of its own: one that comes as the sheet is open

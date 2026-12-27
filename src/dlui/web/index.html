@@ -374,7 +374,6 @@
       class="bi bi-chevron-left"></i></button>
     <button type="button" class="viewer-go" data-go="1" title="Next" aria-label="Next"><i
       class="bi bi-chevron-right"></i></button>
-    <div class="toast-container toasts viewer-toasts p-3"></div>
   </dialog>
 
   <!-- A download's own options, and its log, from its card (its tool's chip): its tool's options, saved
@@ -464,7 +463,6 @@
         <button type="button" class="btn btn-sm btn-outline-secondary" data-close>Cancel</button>
       </div>
     </form>
-    <div class="toast-container toasts solve-toasts p-3"></div>
   </dialog>
 
   <!-- Settings: proxy profiles, API tokens, tools, theme and signing out -->
@@ -982,7 +980,7 @@
     </div>
   </div>
 
-  <div class="toast-container position-fixed bottom-0 end-0 p-3" id="toasts"></div>
+  <div class="toasts" id="toasts"></div>
 
   <script src="vendor/bootstrap/bootstrap.bundle.min.js"></script>
   <script type="module" src="js/main.js"></script>

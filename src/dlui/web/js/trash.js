@@ -6,7 +6,7 @@ import { ask } from "./ask.js";
 import { baseName, current, folderDepth, hollow, join, nameQuery, parentOf, plural, put, show, stepBack, stepUp, tiles, UNFOUND } from "./files.js";
 import { FolderFiles, listedSize, numberOf, POLL, savedAt } from "./folderfiles.js";
 import { on, state } from "./state.js";
-import { $, api, bytes, esc, toast } from "./util.js";
+import { $, api, bytes, esc, failures, toast } from "./util.js";
 
 const DOWNLOADS = "downloads"; // (out of the trash, on the way there)
 let kept = 0; // days things stay in the trash (as the server keeps them)
@@ -45,7 +45,7 @@ export class Trash extends FolderFiles {
     } catch (e) {
       if (!this.shown || ask !== this.asks) return;
       if (at && e.status === 404) return this.go(aboveIt(at));
-      if (!this.failing && !e.unreachable) toast(e.message);
+      if (!this.failing && !e.unreachable) toast(e);
       this.failing = true;
       return;
     }
@@ -161,9 +161,8 @@ export class Trash extends FolderFiles {
     const { at } = this;
     const answer = await (at ? api(`/trash/${at.id}/parts/${what}`, { method: "POST", body: { paths: files.map((it) => it.inner) } })
       : api(`/trash/${what}`, { method: "POST", body: { ids: files.map((it) => it.id) } }));
-    for (const { path, id, error } of answer.failed) {
-      toast(`${path != null ? baseName(path) : files.find((it) => it.id === id)?.name ?? id}: ${error}`);
-    }
+    failures(answer.failed.map(({ path, id, error }) => (
+      { name: path != null ? baseName(path) : files.find((it) => it.id === id)?.name ?? id, error })));
   }
 
   /** What's chosen, put back where it was (beside what's there now, named anew, if need be). */
@@ -173,7 +172,7 @@ export class Trash extends FolderFiles {
     try {
       await this.send("restore", picked);
     } catch (e) {
-      toast(e.message);
+      toast(e);
       return;
     }
     this.chosen.clear();
@@ -192,7 +191,7 @@ export class Trash extends FolderFiles {
     try {
       await this.send("purge", files);
     } catch (e) {
-      toast(e.message);
+      toast(e);
     }
     this.chosen.clear();
     this.list();

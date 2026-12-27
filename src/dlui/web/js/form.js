@@ -309,7 +309,7 @@ async function openLine(i) {
       if (!tool) return toast(`Not an http(s) or ftp(s) URL: ${first}`); // (as it would be turned down)
       picks.set(first, tool);
     } catch (e) {
-      return toast(e.message);
+      return toast(e);
     }
     renderCounts();
     links.paint();
@@ -339,7 +339,6 @@ async function submit(ev, paused = false) {
   const { urls: found, other } = parse();
   const urls = [...new Set(found)];
   if (!urls.length) {
-    if (other.length) toast("No links to queue", "secondary");
     box.focus();
     return;
   }
@@ -368,18 +367,13 @@ async function submit(ev, paused = false) {
     }
     if (!jobs.length) throw new Error("Already in the queue");
     emit("added", jobs);
-    const left = found.length - jobs.length; // given twice, or in the queue already
-    const notes = [left && `${left} left out: already in the queue, or given twice`,
-      other.length && `${plural(other.length, "line")} without a link left in the box`].filter(Boolean);
-    toast([`${paused ? "Added" : "Queued"} ${plural(jobs.length, "download")}${paused ? ", paused" : ""}`, ...notes].join(" · "),
-      notes.length ? "secondary" : "success");
     links.set(other);
     for (const url of urls) own.delete(url);
     renderCounts();
     remember();
     keep(true);
   } catch (e) {
-    toast(e.message);
+    toast(e);
   } finally {
     $("#queue-btn").disabled = $("#paused-btn").disabled = false;
   }

@@ -46,8 +46,8 @@ def passes(page: Any, script: str) -> None:
 def test_a_banner_says_so_over_everything(device, request):
     """The server out of reach: a banner at the top of the screen, over a window that's open and a
     dialog that's opened meanwhile, each starting under it (as the navbar does), its way out in
-    reach. No window says so too, nor a toast, unless something was tapped. Back, it's gone, and
-    each is where it was, a folder listed that couldn't be."""
+    reach. No window says so too, nor a toast, whatever's tapped. Back, it's gone, and each is where
+    it was, a folder listed that couldn't be."""
     page = request.getfixturevalue(device)
     page.clock.install()
     window = "#tasks-modal .modal-content"
@@ -75,6 +75,11 @@ def test_a_banner_says_so_over_everything(device, request):
         clip = {"x": 4, "y": 4, "width": 1, "height": 1}
         shot = Image.open(io.BytesIO(page.screenshot(clip=clip)))
         return shot.convert("RGB").getpixel((0, 0))
+
+    with page.expect_event("requestfailed", lambda request: request.method == "PATCH"):
+        page.click(".job[data-id=done00] [data-action=hide]")
+    page.wait_for_timeout(100)
+    assert page.evaluate(SAID) == []
 
     plain = color()
     page.click(".job[data-id=done00] .job-tool")

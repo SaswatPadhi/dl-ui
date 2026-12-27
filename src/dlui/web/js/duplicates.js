@@ -40,7 +40,7 @@ async function save(changes) {
     const saved = await api("/settings", { method: "PUT", body: { duplicates: changes } });
     state.queue.duplicates = saved.duplicates;
   } catch (e) {
-    toast(e.message);
+    toast(e);
   }
   draw(true);
 }

@@ -20,7 +20,7 @@ import {
   plural, put, tiles, UNFOUND,
 } from "./files.js";
 import { endedWell, leftOut, on, profile, proxyBadge, siteBadge, state, toolBadge, UNTITLED } from "./state.js";
-import { $, api, bytes, copyLink, esc, storage, toast } from "./util.js";
+import { $, api, bytes, copyText, esc, failures, storage, toast, trashed } from "./util.js";
 
 const FINISHED = new Set(["completed", "failed", "cancelled"]);
 const RELOAD = 4000; // ms: the files fetched again at most so often as the job finds sizes, say
@@ -121,7 +121,7 @@ class JobFiles extends Files {
         ({ listing } = await api(`/jobs/${this.jobId}/list`, { method: "POST" }));
       }
     } catch (e) {
-      toast(e.message);
+      toast(e);
     }
     this.load(listing, true);
   }
@@ -161,7 +161,7 @@ class JobFiles extends Files {
     try {
       fresh = await api(`/jobs/${this.jobId}/items${check ? "?check=true" : ""}`);
     } catch (e) {
-      toast(e.message);
+      toast(e);
       return;
     }
     if (!this.shown || ask !== this.asks) return; // something else is shown by now, or it was asked again
@@ -592,7 +592,7 @@ class JobFiles extends Files {
       if (finished && selected.length && saved?.status === "paused") await api(`/jobs/${this.jobId}/resume`, { method: "POST" });
       if (this.shown) modal.hide();
     } catch (e) {
-      toast(e.message);
+      toast(e);
     } finally {
       this.saving = false;
     }
@@ -607,7 +607,7 @@ class JobFiles extends Files {
       this.chosen.add(it.idx);
       this.update();
     } catch (e) {
-      toast(e.message);
+      toast(e);
     }
   }
 
@@ -620,7 +620,7 @@ class JobFiles extends Files {
     try {
       await api(`/jobs/${this.jobId}/now`, { method: "POST", body: { items } });
     } catch (e) {
-      toast(e.message);
+      toast(e);
     }
   }
 
@@ -641,7 +641,7 @@ class JobFiles extends Files {
     try {
       entry = await api(`/jobs/${this.jobId}/items/${it.idx}/file`, { method: "DELETE" });
     } catch (e) {
-      toast(e.message);
+      toast(e);
       return;
     }
     if (this.items[it.idx]?.key === it.key) {
@@ -650,7 +650,7 @@ class JobFiles extends Files {
       this.items[it.idx] = { ...this.items[it.idx], done: false, selected: false, trashed: was }; // (as the server has it now)
       this.update();
     }
-    toast(`${it.name}: moved to the trash`, "dark", { label: "Undo", run: async () => {
+    trashed(it.name, async () => {
       try {
         await api(`/trash/${entry.id}/restore`, { method: "POST" });
         if (!was) {
@@ -658,10 +658,10 @@ class JobFiles extends Files {
           await api(`/jobs/${this.jobId}/items/${it.idx}/now`, { method: "POST" }).catch(() => {});
         }
       } catch (e) {
-        toast(e.message);
+        toast(e);
       }
       shownOf(this.jobId)?.load();
-    } });
+    });
   }
 
   /** A folder to the trash, all of it (its partial files too, which the download folder's Delete leaves),
@@ -671,27 +671,27 @@ class JobFiles extends Files {
     try {
       answer = await api(`/jobs/${this.jobId}/folders/${address(folder.path)}`, { method: "DELETE" });
     } catch (e) {
-      toast(e.message);
+      toast(e);
       return;
     }
-    for (const failed of answer.failed) toast(`${baseName(failed.path)}: ${failed.error}`);
+    failures(answer.failed.map(({ path, error }) => ({ name: baseName(path), error })));
     for (const idx of answer.unchosen) this.chosen.delete(idx);
     this.load(); // (its downloaded files in the trash, as the server has them now: not chosen either)
     const ids = answer.entries.map((entry) => entry.id);
-    toast(`${folder.name}: moved to the trash`, "dark", { label: "Undo", run: async () => {
+    trashed(folder.name, async () => {
       const files = () => shownOf(this.jobId);
       try {
         const back = await api("/trash/restore", { method: "POST", body: { ids } });
-        for (const failed of back.failed) toast(failed.error);
+        failures(back.failed.map(({ error }) => ({ name: folder.name, error })));
         if (answer.unchosen.length) {
           await api(`/jobs/${this.jobId}/items/choose`, { method: "POST", body: { items: answer.unchosen } });
           for (const idx of answer.unchosen) files()?.chosen.add(idx);
         }
       } catch (e) {
-        toast(e.message);
+        toast(e);
       }
       files()?.load();
-    } });
+    });
   }
 }
 
@@ -706,7 +706,7 @@ export function openFiles(jobId) {
 on("job", ({ job, prev }) => shownOf(job.id)?.changed(job, prev));
 
 $("#files-save").addEventListener("click", () => current.save());
-$("#files-copy").addEventListener("click", () => copyLink(current.job?.url, modalEl));
+$("#files-copy").addEventListener("click", (ev) => copyText(ev.currentTarget, current.job?.url));
 list.addEventListener("click", (ev) => {
   const btn = ev.target.closest("[data-bin], [data-now]");
   const it = btn && entryAt(btn);

@@ -573,9 +573,33 @@ div.tool-head > .tool-marker { visibility: hidden; }
 .crumbs .host { flex-shrink: 100; min-width: 3rem; overflow: hidden; text-overflow: ellipsis; }
 .crumbs .here { max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
 .crumbs .here:first-child { max-width: 100%; } /* (a job's title, alone) */
-.toast-body { min-width: 0; } /* a name too long for it wraps */
-/* A toast's button (Undo): as its text */
-.toast-action { flex-shrink: 0; align-self: center; padding-inline: .5rem; font-weight: 600; color: inherit; border: 0; text-decoration: underline; }
+/* Toasts (util.js), each as wide as its words: in the middle of the bar at the screen's top (the navbar, a window's,
+   the viewer's), where it's empty. On a small screen, a window's lie over its title, clear of its ✕; the navbar's
+   and the viewer's, full of buttons there, have them under it. */
+.toasts { --top: .375rem; position: fixed; z-index: 1090; top: calc(var(--banner-height, 0px) + var(--top)); left: 50%; translate: -50% 0;
+  display: flex; flex-direction: column; align-items: center; gap: .375rem; width: max-content; max-width: min(32rem, calc(100vw - 7rem)); pointer-events: none; }
+.modal-open > .toasts { --top: 1.9375rem; }
+.viewer > .toasts { --top: .125rem; }
+@media (max-width: 767.98px) {
+  .toasts, .viewer > .toasts { --top: 3.25rem; }
+  .modal-open > .toasts { --top: .125rem; }
+}
+.sheet > .toasts { --top: .5rem; } /* (over the sheet) */
+.toast { width: auto; border: 0; border-radius: 1.125rem; color: #fff; background: var(--bs-danger); cursor: pointer; }
+.toast.show { display: flex; align-items: center; gap: .5rem; min-height: 2.25rem; padding-inline: .875rem; }
+.toast-text { min-width: 0; padding-block: .5rem; line-height: 1.25rem; overflow-wrap: anywhere; }
+@supports (text-box: trim-both cap alphabetic) { .toast-text { text-box: trim-both cap alphabetic; padding-block: .75rem; } } /* (its capitals in the middle) */
+/* What can be undone: its icon, its name, on one line, and Undo's icon, as tall as it is */
+.toast.undoable { max-width: min(20rem, 100%); color: var(--bs-body-bg); background: var(--bs-body-color); }
+.undoable .bi, .undoable .bi::before { display: block; line-height: 1; vertical-align: 0; }
+.undoable > .bi { flex-shrink: 0; opacity: .7; }
+.undoable .toast-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toast-undo { align-self: stretch; flex-shrink: 0; display: grid; place-items: center; width: 2.75rem; margin-inline: -.25rem -.875rem; padding: 0; font-size: 1.25rem;
+  color: inherit; background: none; border: 0; border-radius: 0 1.125rem 1.125rem 0; }
+.toast-undo:is(:hover, :focus-visible) { background: rgba(127, 127, 127, .35); outline: 0; }
+/* A button that has just copied: its icon a tick, for a moment */
+.copied .bi::before { content: "\f633"; }
+.copy-link.copied { color: var(--bs-form-valid-color); }
 /* A downloaded file plays when it's tapped (or reached with keys, and Enter or Space pressed) */
 #files-list [data-play] { cursor: pointer; }
 /* Playing a downloaded file: over everything (the page's own <dialog>, as questions are), dark, the
@@ -592,7 +616,6 @@ dialog.viewer::backdrop { background: #000; }
 .viewer-open, .viewer-delete { flex-shrink: 0; padding: .25rem; border: 0; line-height: 1; color: rgba(255, 255, 255, .75); background: none; }
 .viewer-open:hover, .viewer-open:focus-visible, .viewer-delete:hover, .viewer-delete:focus-visible { color: #fff; }
 .viewer-delete:disabled { opacity: .5; }
-.viewer-toasts { position: absolute; bottom: 0; left: 50%; translate: -50% 0; width: max-content; max-width: 100%; }
 /* One cell, as big as the screen leaves it: a video (its controls at its foot) or a picture fits in it
    whatever its own size. (Sized by them, a 1080p video's row grew past the screen, its controls
    with it.) */
@@ -1110,7 +1133,6 @@ dialog.sheet > form { display: flex; flex-direction: column; min-height: 0; }
 .solve-box { width: min(100%, var(--w) * 1px, max(16rem, var(--most) - 15.5rem) * var(--w) / var(--h)); aspect-ratio: var(--w) / var(--h); margin: .25rem auto;
   touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: default; }
 .solve-box img { display: block; width: 100%; height: 100%; pointer-events: none; }
-.solve-toasts { position: fixed; top: var(--banner-height, 0px); right: 0; } /* (off the picture, at the screen's top) */
 .solve-typing { max-width: 20rem; margin: .75rem auto 0; }
 .solve-left { margin-top: 1rem; text-align: center; }
 .solve-left .progress { height: 3px; margin-bottom: .25rem; }

@@ -19,7 +19,7 @@ import {
   UNTITLED,
 } from "./state.js";
 import {
-  $, api, bytes, clock, compact, copyLink, duration, esc, eta, format, parseSpeed, speed, stamp, storage, toast,
+  $, api, bytes, clock, compact, copyText, duration, esc, eta, format, parseSpeed, speed, stamp, storage, toast,
 } from "./util.js";
 
 const list = $("#jobs");
@@ -261,17 +261,6 @@ function lineUp() {
   return [...new Set([...before.keys(), ...inLine.keys()])].filter((id) => before.get(id) !== inLine.get(id));
 }
 
-/** First in line, a job whose profile is full still waits for one of its downloads to end: say so. */
-function waitsForProfile(job) {
-  if (job?.solve) return; // (a file host's: its captcha comes first, whatever runs)
-  const p = job && profile(job.proxy);
-  let running = 0;
-  for (const other of state.jobs.values()) running += other.status === "running" && other.proxy === job?.proxy;
-  if (p?.max_active != null && running >= p.max_active) {
-    toast(`Next through ${p.name}, once one of its downloads ends (${p.max_active} at a time)`, "secondary");
-  }
-}
-
 function button(action, icon, title, id, cls = "btn-outline-secondary") {
   return `<button type="button" class="btn ${cls}" data-action="${action}" data-id="${id}" title="${title}" aria-label="${title}"><i class="bi ${icon}"></i></button>`;
 }
@@ -302,7 +291,7 @@ async function openFolder(id) {
 function openCard(card) {
   const { id, open } = card.dataset;
   if (open === "files") openFiles(id);
-  else if (open === "folder") openFolder(id).catch((e) => toast(e.message));
+  else if (open === "folder") openFolder(id).catch((e) => toast(e));
 }
 
 const group = (...buttons) => `<div class="btn-group btn-group-sm">${buttons.join("")}</div>`;
@@ -834,8 +823,7 @@ list.addEventListener("click", async (ev) => {
   try {
     if (["cancel", "pause", "resume", "next"].includes(action)) await api(`/jobs/${id}/${action}`, { method: "POST" });
     if (action === "solve") await openSolve(id);
-    else if (action === "next") waitsForProfile(state.jobs.get(id));
-    else if (action === "copy") await copyLink(state.jobs.get(id)?.url);
+    else if (action === "copy") await copyText(btn, state.jobs.get(id)?.url);
     else if (action === "hide") await hide(state.jobs.get(id), ev.detail === 0);
     else if (action === "retry") {
       await api(`/jobs/${id}/retry`, { method: "POST", body: { tool: tool || null, proxy: proxy || null } });
@@ -845,7 +833,7 @@ list.addEventListener("click", async (ev) => {
     else if (action === "folder") await openFolder(id);
     else if (action === "options") openOptions(id);
   } catch (e) {
-    toast(e.message);
+    toast(e);
   }
 });
 
@@ -881,14 +869,14 @@ $("#hidden-btn").addEventListener("click", () => {
 for (const [button, what] of [["#pause-btn", "pause"], ["#resume-btn", "resume"]]) {
   $(button).addEventListener("click", () => {
     const ids = [...state.jobs.values()].filter(inTab).map((job) => job.id);
-    api(`/jobs/${what}`, { method: "POST", body: { ids } }).catch((e) => toast(e.message));
+    api(`/jobs/${what}`, { method: "POST", body: { ids } }).catch((e) => toast(e));
   });
 }
 
 $("#clear-btn").addEventListener("click", async () => {
   const done = [...state.jobs.values()].filter((job) => inTab(job) && clears(job));
   if (!done.length || !await mayRemove(done)) return;
-  api("/jobs/clear", { method: "POST", body: { ids: done.map((job) => job.id) } }).catch((e) => toast(e.message));
+  api("/jobs/clear", { method: "POST", body: { ids: done.map((job) => job.id) } }).catch((e) => toast(e));
 });
 
 /** Removing jobs from the list asks first only if some of them look for new files, which they won't
@@ -954,7 +942,7 @@ $("#sort-menu").addEventListener("click", (ev) => {
   const by = item.dataset.sort;
   const sort = tabSort();
   const order = sort?.by !== by ? SORTS[by] : sort.order === "desc" ? "asc" : "desc";
-  api("/jobs/sort", { method: "POST", body: { by, order, proxy: open } }).catch((e) => toast(e.message));
+  api("/jobs/sort", { method: "POST", body: { by, order, proxy: open } }).catch((e) => toast(e));
 });
 
 on("jobs", () => {

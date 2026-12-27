@@ -525,7 +525,7 @@ def test_a_jobs_undo_in_the_download_folders_window(browser):
         page.click("#open-downloads")
         until(page, f"() => ({NAMES})().length")
         page.evaluate(SEEN)
-        page.click("#toasts .toast-action")  # Undo
+        page.click("#toasts [aria-label=Undo]")
         for _ in range(50):
             if (site.downloads / "a.txt").is_file():
                 break

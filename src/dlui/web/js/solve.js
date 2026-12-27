@@ -7,7 +7,7 @@
 import { opened } from "./back.js";
 import { closes } from "./sheet.js";
 import { on, profile, proxyBadge, secondsLeft, sortedJobs, state, UNTITLED } from "./state.js";
-import { $, api, clock, duration, esc, keepToasts, toast } from "./util.js";
+import { $, api, duration, esc, toast } from "./util.js";
 
 const sheet = $("#solve-sheet");
 const box = $("#solve-box"); // around a captcha's picture
@@ -41,7 +41,7 @@ export async function openSolve(id) {
   try {
     ({ solving } = await tell("", ready));
   } catch (e) {
-    toast(e.message);
+    toast(e);
   }
   if (!sheet.open || opening !== times) return; // (closed meanwhile, or opened for another)
   ids = ids.filter((i) => begun.has(i) || solving.includes(i)); // (the others are to be solved still)
@@ -90,11 +90,7 @@ function follow(id, job) {
   if (at === "told" || at === "going") begun.add(id);
   else if (at !== "ready" || begun.has(id)) { // (ready still: not begun yet)
     ids = ids.filter((i) => i !== id);
-    const title = job?.title || UNTITLED;
-    if (at === "ready") { if (job.solve.why) toast(`${title}: ${job.solve.why}`); }
-    else if (at === "wait") toast(`${job.solve.host} has you wait till ${clock(job.solve.until, true)}`, "secondary");
-    else if (at === "off") toast(job.solve.why);
-    else if (job?.status === "failed") toast(`${title}: ${job.error}`);
+    if (at === "ready" && job.solve.why) toast(`${job.title || UNTITLED}: ${job.solve.why}`); // (else its card says why)
   }
   if (sheet.open) draw();
 }
@@ -249,7 +245,7 @@ async function hand(body) {
   try {
     await api(`/jobs/${now}/captcha`, { method: "POST", body });
   } catch (e) {
-    if (e.status !== 404) toast(e.message); // (404: it's gone meanwhile)
+    if (e.status !== 404) toast(e); // (404: it's gone meanwhile)
   }
 }
 
@@ -280,7 +276,6 @@ $("#solve-sheet form").addEventListener("submit", (ev) => {
 closes(sheet);
 sheet.addEventListener("close", () => {
   if (sheet.open) return; // (opened again meanwhile)
-  keepToasts(sheet);
   clearInterval(ticking);
   time = null;
   // (one that's been answered goes on by itself)
@@ -295,7 +290,7 @@ sheet.addEventListener("close", () => {
   box.hidden = true;
   box.replaceChildren();
   if ($("#app-view").classList.contains("d-none")) return; // (signed out: nothing more can be asked)
-  if (left.length) tell("/stop", left).catch((e) => toast(e.message));
+  if (left.length) tell("/stop", left).catch((e) => toast(e));
 });
 
 on("job", ({ job }) => follow(job.id, job));

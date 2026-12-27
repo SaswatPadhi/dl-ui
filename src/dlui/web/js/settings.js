@@ -49,7 +49,7 @@ async function runTest(btn, out, body, id = null) {
     result = testResult(await api("/proxies/test", { method: "POST", body }));
   } catch (e) {
     result = e.unreachable ? "" : testResult({ ok: false, error: e.message });
-    if (e.unreachable) toast(e.message);
+    if (e.unreachable) toast(e);
   } finally {
     if (id) testing.delete(id);
     if (btn.isConnected) {
@@ -233,7 +233,7 @@ async function saveSettings(body) {
   try {
     await api("/settings", { method: "PUT", body });
   } catch (e) {
-    toast(e.message);
+    toast(e);
   }
 }
 
@@ -271,7 +271,7 @@ $("#proxy-list").addEventListener("click", async (ev) => {
     try {
       await api(`/proxies/${id}/mega-quota/check`, { method: "POST" });
     } catch (e) {
-      toast(e.message);
+      toast(e);
     } finally {
       renderProxies();
     }
@@ -281,7 +281,7 @@ $("#proxy-list").addEventListener("click", async (ev) => {
       await api(`/proxies/${id}`, { method: "DELETE" });
       if (editing === id) resetForm(true);
     } catch (e) {
-      toast(e.message);
+      toast(e);
     }
   }
 });
@@ -312,10 +312,9 @@ $("#proxy-form").addEventListener("submit", async (ev) => {
       await api(`/proxies/${editing}`, { method: "PUT", body });
       tested.delete(editing); // (a test of what it was)
     } else await api("/proxies", { method: "POST", body });
-    toast(editing ? "Profile updated" : "Profile added", "success");
     resetForm(true);
   } catch (e) {
-    if (e.unreachable) toast(e.message);
+    if (e.unreachable) toast(e);
     else $("#proxy-form-result").innerHTML = `<span class="text-danger">${esc(e.message)}</span>`;
   } finally {
     saveBtn.disabled = false;
@@ -365,7 +364,7 @@ async function loadTokens() {
   try {
     renderTokens(await api("/auth/tokens"));
   } catch (e) {
-    toast(e.message);
+    toast(e);
   }
 }
 
@@ -397,19 +396,19 @@ $("#token-form").addEventListener("submit", async (ev) => {
     box.classList.remove("d-none");
     await loadTokens();
   } catch (e) {
-    toast(e.message);
+    toast(e);
   } finally {
     if (submitBtn) submitBtn.disabled = false;
   }
 });
 
 $("#token-created").addEventListener("click", async (ev) => {
-  if (!ev.target.closest("[data-copy]")) return;
+  const btn = ev.target.closest("[data-copy]");
+  if (!btn) return;
   const input = $("#token-created input");
-  if (await copyText(input.value, settingsEl)) return toast("Token copied", "success");
+  if (await copyText(btn, input.value)) return;
   input.focus();
-  input.select();
-  toast("Couldn't copy the token: it's selected in its box, to copy from there", "secondary");
+  input.select(); // (to copy it from there)
 });
 
 $("#token-list").addEventListener("click", async (ev) => {
@@ -422,7 +421,7 @@ $("#token-list").addEventListener("click", async (ev) => {
     await api(`/auth/tokens/${row.dataset.token}`, { method: "DELETE" });
     await loadTokens();
   } catch (e) {
-    toast(e.message);
+    toast(e);
   }
 });
 
@@ -474,7 +473,7 @@ async function loadSessions() {
   try {
     renderSessions(await api("/auth/sessions"));
   } catch (e) {
-    toast(e.message);
+    toast(e);
     // (signing out here, still: this browser alone)
     if (!$("#session-list [data-logout]")) renderSessions([{ id: "", current: true, user_agent: navigator.userAgent }]);
   }
@@ -493,7 +492,7 @@ $("#session-list").addEventListener("click", async (ev) => {
   try {
     await api(`/auth/sessions/${row.dataset.session}`, { method: "DELETE" });
   } catch (e) {
-    toast(e.message);
+    toast(e);
   }
   loadSessions();
 });
@@ -501,10 +500,9 @@ $("#session-list").addEventListener("click", async (ev) => {
 $("#sessions-end").addEventListener("click", async () => {
   if (!await ask("Sign out everywhere but here? Each has to sign in again.", { ok: "Sign out", danger: true })) return;
   try {
-    const { ended } = await api("/auth/sessions", { method: "DELETE" });
-    toast(`Signed out ${ended === 1 ? "1 other browser" : `${ended} other browsers`}`, "success");
+    await api("/auth/sessions", { method: "DELETE" });
   } catch (e) {
-    toast(e.message);
+    toast(e);
   }
   loadSessions();
 });

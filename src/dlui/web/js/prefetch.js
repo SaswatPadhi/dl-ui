@@ -35,7 +35,7 @@ async function save(changes) {
     const saved = await api("/settings", { method: "PUT", body: { previews: changes } });
     state.queue.previews = saved.previews;
   } catch (e) {
-    toast(e.message);
+    toast(e);
   }
   draw(true);
 }

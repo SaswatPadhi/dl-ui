@@ -596,8 +596,8 @@ def test_on_a_screen_thats_low(solving: Solving) -> None:
 
 
 def test_a_page_that_isnt_known_and_a_hosts_wait(solving: Solving) -> None:
-    """Said over the sheet, which closes; the page is to be had from the failed card, the wait's end
-    is on the other's, which can be tried sooner."""
+    """The sheet closes, and their cards say why: the failed one's has the page to be had, the
+    other's when the wait ends, and can be tried sooner."""
 
     def script(visit: Visit) -> None:
         if "/one/" in visit.order["link"]:
@@ -611,9 +611,7 @@ def test_a_page_that_isnt_known_and_a_hosts_wait(solving: Solving) -> None:
     page.wait_for_selector(f'.job[data-id="{waits}"] .solve')
     page.click(f'.job[data-id="{failed}"] .solve')
     until(page, f"() => !({OPEN})()")
-    toasts = page.locator(".toast-body").all_inner_texts()
-    assert any("nothing to press" in said for said in toasts), toasts
-    assert any(said.startswith("Two has you wait till ") for said in toasts), toasts
+    assert page.inner_text(f'.job[data-id="{failed}"] .says') == "Can't read page"
     card = page.locator(f'.job[data-id="{waits}"]')
     assert card.locator(".foot").inner_text().startswith("Limit reached; ready at ")
     with page.expect_download() as download:

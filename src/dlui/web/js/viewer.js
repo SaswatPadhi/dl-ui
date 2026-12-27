@@ -9,7 +9,7 @@
 // next one is shown, and Undo puts it back, where it was.
 
 import { opened } from "./back.js";
-import { $, api, bytes, deletes, keepToasts, toast } from "./util.js";
+import { $, api, bytes, deletes, toast, trashed } from "./util.js";
 
 const dialog = $("#viewer");
 const stage = dialog.querySelector(".viewer-stage");
@@ -67,7 +67,7 @@ async function remove() {
   try {
     entry = await api(it.src, { method: "DELETE" });
   } catch (e) {
-    toast(e.message);
+    toast(e);
     return;
   } finally {
     deleting = bin.disabled = false;
@@ -83,18 +83,18 @@ async function remove() {
       place();
     }
   }
-  toast(`${it.name}: moved to the trash`, "dark", { label: "Undo", run: async () => {
+  trashed(it.name, async () => {
     try {
       await api(`/trash/${entry.id}/restore`, { method: "POST" });
     } catch (e) {
-      toast(e.message);
+      toast(e);
       return;
     }
     told();
     if (files !== list || !dialog.open) return;
     list.splice(Math.min(where, list.length), 0, it);
     show(list.indexOf(it));
-  } });
+  });
 }
 
 /** Close it, if it's open (its picker closes, say). */
@@ -410,7 +410,6 @@ dialog.addEventListener("close", () => {
   asked++; // (what's on its way is no longer wanted)
   stop();
   stage.replaceChildren();
-  keepToasts(dialog); // (an Undo, still a tap away)
   const [last, done] = [files[at], closed];
   files = [];
   closed = changed = null;

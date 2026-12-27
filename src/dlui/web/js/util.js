@@ -65,46 +65,62 @@ export async function api(path, { method = "GET", body, withHeaders = false, sin
   return withHeaders ? { body: data, headers: res.headers } : data;
 }
 
-/** Toasts above an open dialog's buttons (its footer), not over them: where they'd meet, in the
- * bottom right corner (a phone's dialog fills the screen); again as a footer's height changes. (Over
- * Bootstrap's bottom-0, which is !important, as only an !important style is.) */
+// --- toasts ----------------------------------------------------------------------------------------------
+// Only what the page doesn't show by itself: that something went wrong, or that what was done can be undone.
+// One of each at a time, the last.
+
+const toasts = $("#toasts");
+
+/** Toasts are where they're seen and can be tapped: in the <dialog> that's open over the rest (a question
+ * aside: it's gone once it's answered), else on the page; there again once it closes. */
 function placeToasts() {
-  const at = [...document.querySelectorAll(".modal.show .modal-footer")].at(-1)?.getBoundingClientRect();
-  const meet = at && at.top > 0 && at.top < innerHeight && at.right > innerWidth - 400;
-  const box = document.getElementById("toasts");
-  if (meet) box.style.setProperty("bottom", `${innerHeight - at.top}px`, "important");
-  else box.style.removeProperty("bottom");
+  const over = [...document.querySelectorAll("dialog[open]:not(.ask)")].at(-1) || document.body;
+  if (toasts.parentElement !== over) over.append(toasts);
 }
-for (const type of ["shown.bs.modal", "hidden.bs.modal"]) document.addEventListener(type, placeToasts);
-const footers = new ResizeObserver(() => placeToasts());
-for (const footer of document.querySelectorAll(".modal .modal-footer")) footers.observe(footer);
+document.addEventListener("close", placeToasts, true); // (it doesn't bubble)
 
-/** A toast: ``kind`` its color; ``action``: a button on it, {label, run} (Undo, say), tapped once.
- * Over an open <dialog> that has room for toasts (the viewer: over everything), in it. */
-export function toast(message, kind = "danger", action = null) {
+/** A toast, in place of the last one of its ``kind``, till it's tapped or for ``ms``. */
+function say(kind, role, html, ms) {
   placeToasts();
+  toasts.querySelector(`.${kind}`)?.remove();
   const el = document.createElement("div");
-  el.className = `toast align-items-center text-bg-${kind} border-0`;
-  el.setAttribute("role", kind === "danger" ? "alert" : "status");
-  el.innerHTML = `<div class="d-flex"><div class="toast-body">${esc(message)}</div>${action
-    ? `<button type="button" class="btn btn-sm toast-action">${esc(action.label)}</button>` : ""}
-    <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Close"></button></div>`;
-  const host = [...document.querySelectorAll("dialog[open] .toasts")].at(-1) || document.getElementById("toasts");
-  host.append(el);
-  const t = new bootstrap.Toast(el, { delay: action || kind === "danger" ? 8000 : 3000 });
-  el.querySelector(".toast-action")?.addEventListener("click", () => {
-    t.hide();
-    action.run();
-  }, { once: true });
-  el.addEventListener("hidden.bs.toast", () => el.remove());
-  t.show();
+  el.className = `toast ${kind}`;
+  el.setAttribute("role", role);
+  el.innerHTML = html;
+  toasts.prepend(el);
+  const shown = new bootstrap.Toast(el, { delay: ms });
+  el.addEventListener("click", () => shown.hide(), { once: true });
+  el.addEventListener("hidden.bs.toast", () => {
+    shown.dispose();
+    el.remove();
+  });
+  shown.show();
+  return el;
 }
 
-/** Toasts in a <dialog> that closes: on the page, as they were (an Undo still a tap away). */
-export function keepToasts(dialog) {
-  const toasts = dialog.querySelectorAll(".toasts > .toast");
-  if (toasts.length) document.getElementById("toasts").append(...toasts);
+/** What went wrong: an error, or words (but that dl-ui can't be reached, while the banner says so). */
+export function toast(wrong) {
+  if (wrong.unreachable && !$("#offline-banner").classList.contains("d-none")) return;
+  say("wrong", "alert", `<span class="toast-text">${esc(wrong.message ?? wrong)}</span>`, 8000);
 }
+
+/** What some files failed by ({name, error} of each), if any did: the first, and how many more. */
+export function failures(failed) {
+  if (!failed.length) return;
+  const [{ name, error }] = failed;
+  toast(`${name}: ${error}${failed.length > 1 ? ` · ${(failed.length - 1).toLocaleString()}\u00a0more\u00a0failed` : ""}`);
+}
+
+/** What was done (``what``: a few words, after its ``icon`` if it has one), undone by ``undo``. */
+export function undoable(what, undo, icon = "") {
+  say("undoable", "status", `${icon}<span class="toast-text" title="${esc(what)}">${esc(what)}</span>
+    <button type="button" class="toast-undo" title="Undo" aria-label="Undo"><i class="bi bi-reply-fill" aria-hidden="true"></i></button>`, 5000)
+    .querySelector("button").addEventListener("click", () => undo(), { once: true });
+}
+
+/** Files (``what``: one's name, or how many) went to the trash; ``undo`` puts them back. */
+export const trashed = (what, undo) => undoable(what, undo,
+  '<i class="bi bi-trash3" role="img" title="Moved to the trash" aria-label="Moved to the trash"></i>');
 
 /** ``each(part, done)`` of ``all``, so many at a time, one after another: each answer comes soon, however
  * many there are in all (a reverse proxy waits a minute for one, say). */
@@ -119,7 +135,7 @@ export const deletes = (ev) => !ev.altKey && !ev.ctrlKey && !ev.shiftKey
 /** Copy text: with the Clipboard API where the page may use it (over HTTPS, or on localhost),
  * else the old way, from a hidden box put in `place` (in an open dialog, which keeps the focus
  * in itself). Whether it worked. */
-export async function copyText(text, place = document.body) {
+async function toClipboard(text, place) {
   try {
     await navigator.clipboard.writeText(text);
     return true;
@@ -137,11 +153,19 @@ export async function copyText(text, place = document.body) {
   }
 }
 
-/** Copy a job's link (its title's button, in the queue and the file picker), saying so. */
-export async function copyLink(url, place) {
-  if (!url) return;
-  if (await copyText(url, place)) toast("Link copied", "success");
-  else toast("Couldn't copy the link", "secondary");
+const ticks = new WeakMap(); // a button that copied -> till when its icon is a tick: a timer
+
+/** Copy ``text``, as ``btn`` does: its icon a tick for a moment. Whether it worked (else it's said). */
+export async function copyText(btn, text) {
+  if (!text) return false;
+  if (!await toClipboard(text, btn.closest(".modal, dialog") || document.body)) {
+    toast("Couldn't copy");
+    return false;
+  }
+  btn.classList.add("copied");
+  clearTimeout(ticks.get(btn));
+  ticks.set(btn, setTimeout(() => btn.classList.remove("copied"), 1500));
+  return true;
 }
 
 export const storage = {

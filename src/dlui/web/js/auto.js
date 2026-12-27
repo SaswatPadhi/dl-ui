@@ -48,7 +48,7 @@ async function save(body) {
     state.auto = auto;
     return true;
   } catch (e) {
-    toast(e.message);
+    toast(e);
     return false;
   }
 }
@@ -209,10 +209,7 @@ $("#auto-tools").addEventListener("click", (ev) => {
 });
 
 $("#auto-reset").addEventListener("click", async () => {
-  if (await save({ priority: null, exceptions: null })) {
-    clear();
-    toast("Back to the defaults", "success");
-  }
+  if (await save({ priority: null, exceptions: null })) clear();
   show();
 });
 

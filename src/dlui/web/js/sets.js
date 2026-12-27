@@ -143,7 +143,7 @@ class Sets extends FolderFiles {
       asked = await api("/dupes/sets", { since: this.tag, withHeaders: true });
     } catch (e) {
       if (!this.shown || ask !== this.asks) return;
-      if (!this.failing && !e.unreachable) toast(e.message);
+      if (!this.failing && !e.unreachable) toast(e);
       this.failing = true;
       return;
     }
@@ -271,7 +271,7 @@ class Sets extends FolderFiles {
       });
       this.chosen.clear();
     } catch (e) {
-      toast(e.message); // (those gone so far are, and come back by Undo)
+      toast(e); // (those gone so far are, and come back by Undo)
     }
     this.busy = null;
     this.update();

@@ -356,8 +356,8 @@ def test_copies_in_their_orders_to_the_trash_or_ignored_and_back(browser):
             mine,
             theirs,
         )
-        assert "1 moved to the trash, 1 no longer chosen" in page.inner_text("#toasts .toast")
-        page.click("#toasts .toast-action")
+        assert page.inner_text("#toasts .toast").strip() == "1 file \u00b7 1 unselected"
+        page.click("#toasts [aria-label=Undo]")
         asked(page, posted, 3)
         assert posted[1:] == [
             ("trash/restore", {"ids": ["0123456789ab"]}),
@@ -367,8 +367,8 @@ def test_copies_in_their_orders_to_the_trash_or_ignored_and_back(browser):
         page.check(f"{at(2)} input")
         page.click("#dupes-ignore")
         until(page, "() => document.querySelector('#toasts .toast')")
-        assert "b-full.jpg: ignored" in page.inner_text("#toasts .toast")
-        page.click("#toasts .toast-action")
+        assert page.inner_text("#toasts .toast").strip() == "Ignored b-full.jpg"
+        page.click("#toasts [aria-label=Undo]")
         asked(page, posted, 5)
         ignored = {"file": mine, "copies": [{"path": "misc/b-full.jpg"}]}
         assert posted[3:] == [("dupes/ignore", ignored), ("dupes/unignore", ignored)]
@@ -412,7 +412,7 @@ def test_a_copy_put_back_is_shown_soon(browser):
         page.check(f"{at(2)} input")
         page.click("#dupes-trash")
         shown(page, [there[0], *there[2:]])
-        page.click(".toast .btn:has-text('Undo')")
+        page.click("#toasts [aria-label=Undo]")
         shown(page, there)
         page.context.close()
         assert not page.errors
@@ -517,7 +517,7 @@ def test_copies_as_the_server_finds_them(browser):
         page.check(f"{copy} input")
         page.click("#dupes-ignore")
         shown(page, ["sunset.jpg"])
-        page.click(".toast .btn:has-text('Undo')")
+        page.click("#toasts [aria-label=Undo]")
         shown(page, ["sunset.jpg", "Sunset (1).jpg"])
         assert tags[0] is None and all(tags[1:]) and len(tags) >= 3
         page.context.close()

@@ -9,7 +9,7 @@
 import { address, baseName, current, folderDepth, hollow, join, keyOf, nameQuery, openWindow, parentOf, plural, show, stepBack, stepIn, UNFOUND } from "./files.js";
 import { FolderFiles, listedSize, numberOf, POLL, savedAt } from "./folderfiles.js";
 import { Trash } from "./trash.js";
-import { $, api, bytes, storage, toast } from "./util.js";
+import { $, api, bytes, failures, storage, toast, trashed } from "./util.js";
 
 const POLL_MOST = 5000;
 const POLL_SEARCH = 3000;
@@ -107,7 +107,7 @@ class Downloads extends FolderFiles {
       if (late()) return;
       if (e.status === 404 && to) return this.list(parentOf(to), { top });
       this.going = null;
-      if (!this.failing && !e.unreachable) toast(e.message);
+      if (!this.failing && !e.unreachable) toast(e);
       this.failing = true;
       return;
     }
@@ -232,20 +232,20 @@ class Downloads extends FolderFiles {
         const body = { paths: picked.map((it) => it.rel), ...(eyes.partial && { partial: true }) }; // (leftovers too, then)
         answer = await api("/files/delete", { method: "POST", body });
       } catch (e) {
-        toast(e.message);
+        toast(e);
         return;
       }
-      for (const failed of answer.failed) toast(`${baseName(failed.path)}: ${failed.error}`);
+      failures(answer.failed.map(({ path, error }) => ({ name: baseName(path), error })));
       const { moved } = answer;
       if (moved.length) {
-        toast(`${moved.length === 1 ? moved[0].name : countOf(moved)}: moved to the trash`, "dark", { label: "Undo", run: async () => {
+        trashed(moved.length === 1 ? moved[0].name : countOf(moved), async () => {
           try {
             await api("/trash/restore", { method: "POST", body: { ids: moved.map((entry) => entry.id) } });
           } catch (e) {
-            toast(e.message);
+            toast(e);
           }
           if (current instanceof Downloads) current.list();
-        } });
+        });
       }
       const went = moved.map((entry) => entry.path);
       for (const it of files) { // (those in a folder that went, with it)

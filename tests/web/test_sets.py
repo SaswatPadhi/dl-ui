@@ -318,7 +318,7 @@ def test_thousands_of_extras_go_a_part_at_a_time(browser):
               .observe(document.querySelector('#sets-trash'), { childList: true }); }"""
         )
         page.click("#sets-trash")
-        page.click(".toast:has-text('250 moved to the trash') .btn:has-text('Undo')")
+        page.click(".toast:has-text('250 files') [aria-label=Undo]")
         assert [len(part) for part in posted] == [100, 100, 50]
         assert sorted(path for part in posted for path in part) == sorted(
             f"b/{i}.jpg" for i in range(250)
@@ -330,7 +330,7 @@ def test_thousands_of_extras_go_a_part_at_a_time(browser):
         failing, posted[:], back[:] = True, [], []
         page.click("#sets-trash")
         page.wait_for_selector(".toast:has-text('Not now')")
-        page.click(".toast:has-text('200 moved to the trash') .btn:has-text('Undo')")
+        page.click(".toast:has-text('200 files') [aria-label=Undo]")
         asked(page, back, 1)
         page.wait_for_timeout(300)  # (for a second one, were there any)
         assert [len(ids) for ids in back] == [200]
@@ -551,8 +551,9 @@ def test_exact_extras_go_and_come_back_as_the_server_has_them(browser, monkeypat
             return sorted(str(p.relative_to(site.downloads)) for p in site.downloads.glob("?/*"))
 
         assert there() == ["a/sunset.png", "c/sunset.png"]
-        assert "sunset (1).png: moved to the trash" in page.inner_text(".toast")
-        page.click(".toast .btn:has-text('Undo')")
+        gone = ".toast:has([aria-label='Moved to the trash'])"
+        assert page.inner_text(gone).strip() == "sunset (1).png"
+        page.click(".toast [aria-label=Undo]")
         until(page, f"() => ({SAID})()[1] === 'Trash exact extras · 2.9 MB'", timeout=10000)
         assert there() == ["a/sunset.png", "b/sunset (1).png", "c/sunset.png"]
         page.click(".stack .pic")  # (one of its copies gone from there, and back as soon)
@@ -561,7 +562,7 @@ def test_exact_extras_go_and_come_back_as_the_server_has_them(browser, monkeypat
         page.check("#files-list .files-block > :nth-child(3) input")
         page.click("#dupes-trash")
         until(page, f"() => ({shown})() === 2")
-        page.click(".toast:last-child .btn:has-text('Undo')")
+        page.click(".toast [aria-label=Undo]")
         until(page, f"() => ({shown})() === 3", timeout=8000)
         page.click("#files-path [data-to]")
         page.check(".stack input")

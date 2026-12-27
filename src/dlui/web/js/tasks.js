@@ -298,7 +298,7 @@ async function look() {
     failing = false;
   } catch (e) {
     if (!open || mine !== looks) return;
-    if (!failing && !e.unreachable) toast(e.message);
+    if (!failing && !e.unreachable) toast(e);
     failing = true;
   }
   timer = setTimeout(look, EVERY);
@@ -324,7 +324,7 @@ tree.addEventListener("click", async (ev) => {
     clearTimeout(reset);
     el.classList.remove("stopping");
     button.disabled = false;
-    toast(e.message);
+    toast(e);
   }
 });
 

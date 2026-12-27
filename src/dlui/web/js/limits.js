@@ -52,7 +52,7 @@ async function save(body) {
   try {
     return await api("/settings", { method: "PUT", body });
   } catch (e) {
-    toast(e.message);
+    toast(e);
     return null;
   }
 }
@@ -69,8 +69,6 @@ async function commit(rate = STOPS[range.value] ?? null) {
   const saved = await save({ speed_limit: rate });
   show(saved ? saved.speed_limit : state.queue.speed_limit);
   held = Boolean(press || pending);
-  const n = saved?.restarting;
-  if (n) toast(`${n === 1 ? "A running download starts" : `${n} running downloads start`} over at the new limit, where ${n === 1 ? "it" : "they"} stopped`, "secondary");
 }
 
 /** Back to where the slider was as the pointer came down: nothing to save. */
@@ -110,8 +108,7 @@ range.addEventListener("change", () => {
 text.addEventListener("change", () => {
   const rate = typed(text.value);
   if (rate === undefined) {
-    toast(`Not a speed: “${text.value.trim()}” (e.g. 5M, 500K)`);
-    text.blur();
+    text.blur(); // (not a speed: as it was)
     show(state.queue.speed_limit);
     return;
   }

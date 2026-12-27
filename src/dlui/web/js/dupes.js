@@ -20,18 +20,17 @@
 // compare them (their pictures, videos' clips) before any other picture or clip, as long as this window
 // keeps asking.
 
-import { address, baseName, current, entryAt, hollow, list, nameQuery, put, show, stepBack, stepIn, stepUp, tiles, UNFOUND } from "./files.js";
+import { address, baseName, current, entryAt, hollow, list, nameQuery, plural, put, show, stepBack, stepIn, stepUp, tiles, UNFOUND } from "./files.js";
 import { FolderFiles, POLL, numberOf } from "./folderfiles.js";
 import { layers } from "./layers.js";
 import { toolBadge } from "./state.js";
-import { $, api, bytes, day, duration, esc, inParts, storage, toast } from "./util.js";
+import { $, api, bytes, day, duration, esc, failures, inParts, storage, toast, trashed, undoable } from "./util.js";
 
 const COMPARING = POLL; // ms between askings while it's still being compared (as a folder's)
 const COMPARED = 15000; // and after
 const SETTLING = 10000; // but once something's done with them, every second for so long: it shows soon after
 const THRESHOLDS = { overall: 0.7, visual: 0.9, named: 0.85 }; // (the server's, once it says)
 const RING = 2 * Math.PI * 10; // a ring's length (its radius: 10 of 24)
-const MOST_SAID = 3; // of those that couldn't go
 const BACK_AT_ONCE = 500; // files put back in one request
 const TICK = '<i class="bi bi-check-circle-fill text-success" role="img" title="downloaded" aria-label="downloaded"></i> ';
 
@@ -63,26 +62,25 @@ export function likeness({ exact, overall }, hot, said = "alike overall") {
  * again (``undone()``, then). */
 export function sayGone(files, answer, undone = () => {}) {
   const { entries = [], unchosen = [], failed = [] } = answer;
-  for (const one of failed.slice(0, MOST_SAID)) toast(`${one.name}: ${one.error}`);
-  if (failed.length > MOST_SAID) toast(`${(failed.length - MOST_SAID).toLocaleString()} more stayed where they are`);
+  failures(failed.map(({ name, error }) => ({ name: baseName(name), error })));
   if (!entries.length && !unchosen.length) return;
-  const said = files.length === 1 ? `${files[0].name}: ${entries.length ? "moved to the trash" : "no longer chosen"}`
-    : [entries.length && `${entries.length.toLocaleString()} moved to the trash`,
-      unchosen.length && `${unchosen.length.toLocaleString()} no longer chosen`].filter(Boolean).join(", ");
-  toast(said, "dark", { label: "Undo", run: async () => {
+  const undo = async () => {
     try {
       const missed = [];
       await inParts(entries.map((entry) => entry.id), BACK_AT_ONCE, async (ids) => {
         missed.push(...(await api("/trash/restore", { method: "POST", body: { ids } })).failed);
       });
-      for (const one of missed.slice(0, MOST_SAID)) toast(one.error);
+      failures(missed.map(({ id, error }) => ({ name: entries.find((entry) => entry.id === id).name, error })));
       for (const [job, items] of byJob(unchosen)) await api(`/jobs/${job}/items/choose`, { method: "POST", body: { items } });
       undone();
     } catch (e) {
-      toast(e.message);
+      toast(e);
     }
     current?.again();
-  } });
+  };
+  const which = (some) => (files.length === 1 ? files[0].name : plural(some.length, "file"));
+  if (!entries.length) undoable(`Unselected ${which(unchosen)}`, undo);
+  else trashed(`${which(entries)}${unchosen.length ? ` · ${unchosen.length.toLocaleString()} unselected` : ""}`, undo);
 }
 
 /** A copy (or the file), as the server has it: numbered once for all, by where it is. */
@@ -175,7 +173,7 @@ class Dupes extends FolderFiles {
     } catch (e) {
       if (!this.shown || ask !== this.asks) return;
       if (e.status === 404) return this.back(); // (the file's gone)
-      if (!this.failing && !e.unreachable) toast(e.message);
+      if (!this.failing && !e.unreachable) toast(e);
       this.failing = true;
       return;
     }
@@ -334,7 +332,7 @@ class Dupes extends FolderFiles {
     try {
       answer = await api("/dupes/trash", { method: "POST", body: { file: this.of, copies: files.map((it) => it.ref) } });
     } catch (e) {
-      toast(e.message);
+      toast(e);
       return;
     }
     const unchosen = answer.unchosen || [];
@@ -362,20 +360,19 @@ class Dupes extends FolderFiles {
     try {
       await api("/dupes/ignore", { method: "POST", body });
     } catch (e) {
-      toast(e.message);
+      toast(e);
       return;
     }
     for (const it of copies) this.chosen.delete(it.idx);
     this.list();
-    const said = copies.length === 1 ? `${copies[0].name}: ignored` : `${copies.length.toLocaleString()} copies ignored`;
-    toast(said, "dark", { label: "Undo", run: async () => {
+    undoable(`Ignored ${copies.length === 1 ? copies[0].name : `${copies.length.toLocaleString()} copies`}`, async () => {
       try {
         await api("/dupes/unignore", { method: "POST", body });
       } catch (e) {
-        toast(e.message);
+        toast(e);
       }
       if (current instanceof Dupes) current.again();
-    } });
+    });
   }
 }
 

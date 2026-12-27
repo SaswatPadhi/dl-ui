@@ -7,7 +7,7 @@
 // do its files: those that went well, title, file and size lookups; Copy copies those shown.
 
 import { ACTIVE, jobTitle, numeric, on, state } from "./state.js";
-import { $, api, copyText, esc, storage, toast, when } from "./util.js";
+import { $, api, copyText, esc, storage, when } from "./util.js";
 
 const modalEl = $("#log-modal");
 const modal = new bootstrap.Modal(modalEl);
@@ -271,11 +271,7 @@ on("job", ({ job }) => {
 });
 
 // What's shown: all of it, as it is, or the runs shown
-$("#log-copy").addEventListener("click", async () => {
+$("#log-copy").addEventListener("click", (ev) => {
   const text = copyable();
-  if (!text) return;
-  const hiding = Object.values(show).includes(false);
-  const done = hiding ? "Runs shown copied" : cut ? `Its last ${TAIL.toLocaleString()} lines copied` : "Log copied";
-  if (await copyText(text, modalEl)) toast(done, "success");
-  else toast("Couldn't copy the log", "secondary");
+  if (text) copyText(ev.currentTarget, text);
 });
