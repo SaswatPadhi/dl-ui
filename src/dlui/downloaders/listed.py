@@ -39,6 +39,7 @@ from dlui.downloaders.curl import (
     _size,
     as_itself,
     credentials,
+    credentials_on,
     protocols,
     user_config,
 )
@@ -94,6 +95,12 @@ class ListedFiles(Downloader):
     def _credentials(self, ctx: RunContext) -> list[str]:
         """curl's options for the link's credentials, where its files are on its server."""
         return credentials(ctx.url) if self.own_server else []
+
+    def asks_with(
+        self, item: Item, url: str, ctx: RunContext
+    ) -> tuple[tuple[str, ...], dict[str, str]]:
+        """The link's credentials, for a picture on its server, where its files are."""
+        return (credentials_on(url, ctx.url) if self.own_server else ()), {}
 
     def _run(self, options: dict[str, Any], ctx: RunContext, spec: dict[str, Any]) -> list[str]:
         """Its runner, to do what ``spec`` says (written to the job's folder)."""

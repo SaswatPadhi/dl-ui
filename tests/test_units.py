@@ -4228,8 +4228,8 @@ def test_a_links_credentials_are_its_servers_alone_whichever_tool_has_it(tmp_pat
     """Told apart from the link (in a file of their own), for its server: an open directory's
     files are on it, so its curl has them; cyberdrop-dl's are on other servers, so neither it nor
     its curl has them. gallery-dl's link goes without them, its direct link's request with them;
-    dl-ui's own requests for what's on that server have them too (yt-dlp's files' too), but none
-    for another one's."""
+    dl-ui's own requests for what's on that server have them too (yt-dlp's files' too, and an open
+    directory's pictures), but none for another one's."""
     link = "https://me:s3cret@files.test/share/x.jpg#k"
     c = ctx(tmp_path, url=link)
 
@@ -4247,7 +4247,8 @@ def test_a_links_credentials_are_its_servers_alone_whichever_tool_has_it(tmp_pat
     assert "s3cret" not in " ".join(map(str, argv))
     auth = "Basic " + base64.b64encode(b"me:s3cret").decode()
     assert f'"Authorization": "{auth}"' in told(argv)
-    for tool in (gdl, YT):  # (yt-dlp keeps them to the link's server itself, but for dl-ui's)
+    # (yt-dlp keeps them to the link's server itself, but for dl-ui's)
+    for tool in (gdl, YT, opendir.OpenDirectory()):
         on = told(tool.asks_with(Item("x", "x.jpg"), "https://files.test/x.jpg", c)[0])
         assert 'user = "me:s3cret"' in on
         assert tool.asks_with(Item("x", "x.jpg"), "https://cdn.files.test/x.jpg", c) == ((), {})
