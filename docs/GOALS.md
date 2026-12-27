@@ -54,6 +54,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 | 3.5 | Each link's own tool and options; the tools' defaults in Settings |
 | 3.6 | FTP and FTPS links; a security review and a functional one, fixed; the code in packages |
 | 3.7 | Duplicate review, of the download folder's files too: by their pictures, names, videos' clips and bytes; hashing among the running tasks |
+| 3.8 | File hosts, through a browser of dl-ui's own; what dl-ui asks for itself looks like Firefox; a status bar on each card, and nothing left out unsaid; windows that hold thousands of files |
 
 ## Next
 
