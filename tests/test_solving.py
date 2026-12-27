@@ -826,7 +826,7 @@ def test_settings_say_how_the_browser_is(client, settings):
 
 
 def test_paused_it_carries_on_with_its_link(client, settings, file_server, add):
-    """No other captcha: it's asked for the rest. Nor is there one for a dl-ui started since."""
+    """No other captcha: it's asked for the rest."""
     file = file_server.url("/files/a.rar?size=2000000&rate=500000")
     with StandIn(settings.browser_dir, solved(lambda visit: file)) as browser:
         solve(client, job := add("a"))
@@ -838,6 +838,53 @@ def test_paused_it_carries_on_with_its_link(client, settings, file_server, add):
         client.post(f"/api/jobs/{job['id']}/resume")
         assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
         assert len(browser.seen) == 1
+    asked = [h.get("Range") for _, path, h in file_server.requests if path.startswith("/files/a.")]
+    assert asked[0] is None and len(asked) == 2 and int(asked[1][6:-1]) > 400_000
+    assert saved(settings, "a.rar").read_bytes() == make_payload("a.rar", 2000000)
+
+
+@pytest.mark.parametrize("how", ["by itself", "by hand"])
+def test_broken_off_it_carries_on_with_its_link(
+    client, settings, file_server, add, monkeypatch, how
+):
+    """Its file broken off, it's tried again by its link, for the rest: by itself, or by hand once
+    it's failed. No other captcha."""
+    monkeypatch.setattr(runs, "RETRY_DELAYS", (1,) if how == "by itself" else ())
+    file = file_server.url("/files/a.rar?size=2000000&rate=2000000&drop=500000")
+    with StandIn(settings.browser_dir, solved(lambda visit: file)) as browser:
+        solve(client, job := add("a"))
+        tap(client, job)
+        if how == "by hand":
+            assert wait_job(client, job["id"])["status"] == "failed", log(client, job)
+            client.post(f"/api/jobs/{job['id']}/retry")
+        assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
+        assert len(browser.seen) == 1
+    asked = [h.get("Range") for _, path, h in file_server.requests if path.startswith("/files/a.")]
+    assert asked[0] is None and len(asked) == 2 and 0 < int(asked[1][6:-1]) <= 500_000
+    assert saved(settings, "a.rar").read_bytes() == make_payload("a.rar", 2000000)
+
+
+def test_dl_ui_started_again_carries_on_with_its_link(settings, registry, file_server):
+    """dl-ui stopped as its file comes: started again, it asks for the rest by its link, with no
+    other captcha."""
+    file = file_server.url("/files/a.rar?size=2000000&rate=500000")
+    script = solved(lambda visit: file)
+    with (
+        TestClient(create_app(settings, registry)) as client,
+        StandIn(settings.browser_dir, script),
+    ):
+        job = client.post("/api/jobs", json={"url": file_server.url("/stand/a/a.rar.html")}).json()[
+            0
+        ]
+        solve(client, job)
+        tap(client, job)
+        until(client, job, lambda now: (now["stats"].get("bytes_done") or 0) > 400_000)
+    with (
+        TestClient(create_app(settings, registry)) as client,
+        StandIn(settings.browser_dir, script) as browser,
+    ):  # (started again)
+        assert wait_job(client, job["id"])["status"] == "completed", log(client, job)
+        assert browser.seen == []
     asked = [h.get("Range") for _, path, h in file_server.requests if path.startswith("/files/a.")]
     assert asked[0] is None and len(asked) == 2 and int(asked[1][6:-1]) > 400_000
     assert saved(settings, "a.rar").read_bytes() == make_payload("a.rar", 2000000)
