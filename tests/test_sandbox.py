@@ -834,7 +834,7 @@ def test_a_jail_reads_pythons_packages_from_another_environment_too(monkeypatch)
 def test_dl_ui_starts_nothing_outside_the_jail():
     """Every process dl-ui starts, it starts through ``sandbox.spawn``: its code has no other
     way to start one but in what runs in a jail already (the jailer becoming the tool,
-    megatools' driver, open directories' runner, dl-ui's FFmpeg)."""
+    megatools' driver, cyberdrop-dl's and open directories' runners, dl-ui's FFmpeg)."""
     src = Path(dlui.__file__).parent
     found = {
         str(path.relative_to(src)): sorted({m.group(0) for m in STARTS.finditer(path.read_text())})
@@ -844,6 +844,7 @@ def test_dl_ui_starts_nothing_outside_the_jail():
         "jail/sandbox.py": ["subprocess_exec"],  # (asyncio.create_subprocess_exec: spawn's)
         "jail/jailer.py": ["os.execvp"],
         "jail/ffmpeg.py": ["os.execv"],
+        "downloaders/cyberdl_run.py": ["subprocess.Popen("],
         "downloaders/megatools_run.py": ["subprocess.Popen(", "subprocess.run("],
         "downloaders/opendir_run.py": ["subprocess.Popen(", "subprocess.run("],
     }

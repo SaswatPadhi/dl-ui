@@ -139,9 +139,14 @@ class RunContext:
     last: dict[str, Any] = field(default_factory=dict)
     # The files the job's runs saved, as recorded (absolute paths): curl's one, once it's saved.
     files: list[str] = field(default_factory=list)
+    # curl's options, and headers, of its own for a picture asked for by this
+    # (``Downloader.asks_with``)
+    own: tuple[str, ...] = ()
+    headers: dict[str, str] = field(default_factory=dict)
     # Where its tools may connect (sandbox.Jail): its proxy's address; Direct, where it says.
     reach: frozenset[tuple[str, int]] | sandbox.Direct = frozenset()
     tool: str = ""  # its tool's id, whose config files its jail can read
+    installed: tuple[Path, ...] = ()  # where that is, if the jails don't know (installed_in)
     lookups: int = 4  # its lookups that run at once (its profile's): a listing's own too
     # The run's own, which nothing a site sends can have: a mark of the lines a tool's run says
     # itself, among those it passes on from a site (curl's result, among a server's headers)
@@ -396,6 +401,11 @@ class Downloader:
         ``list_items``."""
         return None
 
+    def taken(self, url: str, options: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        """A link and its options (checked) as a job of it has them: what's an option here, but
+        came in the link (its password), as that."""
+        return url, options
+
     def refuses(self, url: str) -> str | None:
         """Why it can't take ``url`` at all (said as the job's added, rather than once it runs);
         None if it may."""
@@ -538,6 +548,13 @@ class Downloader:
     def note_done(self, ctx: RunContext, keys: list[str]) -> None:
         """Record files dl-ui saved for the tool (whole pictures) as it records those it
         downloads, for ``done_keys`` and ``downloaded_items``."""
+
+    def asks_with(
+        self, item: Item, url: str, ctx: RunContext
+    ) -> tuple[tuple[str, ...], dict[str, str]]:
+        """What its site gave to go with its links, to ask for a listed file, or its picture, at
+        ``url``: curl's options (cookies), over the job's, and headers."""
+        return (), {}
 
     def own_picture(self, item: Item) -> bool:
         """Whether a listed file's picture is fetched by ``fetch_picture``, the tool's own way
@@ -738,6 +755,11 @@ class Downloader:
         first = out.decode("utf-8", "replace").strip().splitlines()
         return self.parse_version(first[0]) if first else None
 
+    def installed_in(self) -> tuple[Path, ...]:
+        """Its folders, for its jail to read, where they aren't what every jail does (the system's,
+        dl-ui's own environment, PATH's): an environment of its own, with its own Python."""
+        return ()
+
     def status(self) -> dict[str, Any] | None:
         """How it is now, where that changes as dl-ui runs (a file host's: its browser's there, or
         not), for Settings; None: its version says it all."""
@@ -873,7 +895,7 @@ def fetch_args(
     ``look.asked_from`` has it). An FTP server's: as curl itself."""
     if any(link.lower().startswith(("ftp:", "ftps:")) for link in links):
         return [find_binary("curl"), "-q", *side_args(ctx)]
-    own, page = look.asked_from(own, ctx.url)
+    own, page = look.asked_from({**ctx.headers, **(own or {})}, ctx.url)
     argv = firefox(kind, *links, page=page, own=own, part=part)
     return [*argv, *side_args(ctx)]
 
@@ -885,7 +907,7 @@ def side_args(ctx: RunContext) -> list[str]:
     argv += curl_proxy_args(ctx.proxy and ctx.proxy.url)
     if ctx.cookies:
         argv += ["--cookie", str(ctx.cookies)]
-    return argv
+    return [*argv, *ctx.own]
 
 
 def header_args(headers: Mapping[str, str]) -> list[str]:

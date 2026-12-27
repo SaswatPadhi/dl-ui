@@ -47,7 +47,8 @@ _ROWS = (
     ("DRM-protected", r"\bDRM\b"),
     (
         "Wrong password",
-        r"(?:wrong|invalid|incorrect|bad)\b[^.]{0,24}\bpassword|password\b[^.]{0,24}\bcorrect",
+        r"(?:wrong|invalid|incorrect|bad)\b[^.]{0,24}\bpassword|password\b[^.]{0,24}\bcorrect"
+        r"|password, not the one given",
     ),
     ("Password required", r"\bpassword\b(?!, or --netrc|, --netrc)|\bpasscode\b"),
     ("Captcha required", r"\bcaptcha\b"),

@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from dlui.downloaders.base import Downloader
 from dlui.downloaders.curl import Curl
+from dlui.downloaders.cyberdl import Cyberdl
 from dlui.downloaders.filehost import FileHost
 from dlui.downloaders.gallerydl import GalleryDl
 from dlui.downloaders.megatools import Megatools
@@ -194,7 +195,8 @@ def _options(tool: Downloader, given: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def default_registry() -> Registry:
-    registry = Registry([YtDlp(), GalleryDl(), Megatools(), FileHost(), Curl(), OpenDirectory()])
+    tools = [YtDlp(), GalleryDl(), Cyberdl(), Megatools(), FileHost(), Curl(), OpenDirectory()]
+    registry = Registry(tools)
     # Third-party plugins: expose a Downloader subclass under the
     # "dlui.downloaders" entry-point group in your package metadata.
     for ep in entry_points(group=ENTRY_POINT_GROUP):

@@ -49,6 +49,8 @@ from dlui.reasons import MOST, short
          "Web page, not a file"),
         ("The killswitch refused connect to 1.2.3.4:443", "Blocked by killswitch"),
         ("dl-ui's browser went away", "Browser not running"),
+        ("Its files are behind a password", "Password required"),
+        ("Its files are behind a password, not the one given", "Wrong password"),
         ("Couldn't list the files: The requested URL returned error: 403", "Access denied"),
         ("Couldn't list the files: Its listing isn't one dl-ui reads (neither MLSD's nor as ls -l"
          " writes it)", "Can't read listing"),
