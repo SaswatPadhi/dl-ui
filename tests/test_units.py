@@ -99,6 +99,7 @@ from dlui.proxies import (
 )
 from dlui.queue import JobManager, copies, partials, progress, tasks
 from dlui.queue.commands import logged_command
+from dlui.queue.files import _name
 from dlui.queue.progress import Pace
 from dlui.queue.runs import Run
 from dlui.queue.tasks import PICTURES, SIZES
@@ -5758,3 +5759,11 @@ async def test_a_stopped_stages_end_leaves_the_next_ones_be(tmp_path, monkeypatc
             assert "j1" not in doing and ("j1", kind) not in mgr.tasks.waiting
             started.clear()
             ends.clear()
+
+
+@pytest.mark.parametrize(
+    "named, name", [("a.zip", "a.zip"), ("g/a.zip", "a.zip"), ("AC/", "x"), ("..", "x"), ("", "x")]
+)
+def test_a_file_being_downloaded_is_to_have_a_files_name(named, name):
+    """What it's named may be a title: its last part, if that can be one, else its own for now."""
+    assert _name(named, "x") == name

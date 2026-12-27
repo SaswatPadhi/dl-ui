@@ -45,6 +45,13 @@ def finds_files(downloader: Downloader) -> bool:
     return type(downloader).paths is not Downloader.paths
 
 
+def _name(named: str, own: str) -> str:
+    """The name a file's to have in its folder: the last part of what it's ``named``, or its
+    ``own`` till then, if that's none (a video's title may end in a "/", or be "..")."""
+    name = os.path.basename(named)
+    return own if name in ("", ".", "..") else name
+
+
 class Files:
     """Where jobs' downloaded files are, as their tools saved them, and whether they still are;
     and what running downloads are writing."""
@@ -215,7 +222,7 @@ class Files:
         """Where a listed file is in the downloads (as they name it): one downloaded, or one being
         downloaded, by the name it's to have there (``growing``)."""
         if coming := await self.downloading(job_id, idx):
-            path = coming[0].with_name(os.path.basename(coming[1]))
+            path = coming[0].with_name(_name(coming[1], coming[0].name))
         else:
             path = await self.downloaded(job_id, idx)
         if (at := downloads_path(str(path), self.settings.download_dir)) is None:
@@ -261,7 +268,7 @@ class Files:
                 if (at := downloads_path(path, root)) is None:
                     continue
                 item = None if idx is None else await self.store.get_item(run.job.id, idx)
-                name = os.path.basename(item.name if item else path)
+                name = _name(item.name if item else "", os.path.basename(path))
                 ends = run.ends.kept
                 if item:
                     end = ends.get(item.key)
