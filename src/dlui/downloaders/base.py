@@ -826,12 +826,12 @@ def fetch_args(
 ) -> list[str]:
     """curl options to fetch a job's files (at ``links``) on the side (sizes, pictures, ``part`` of
     a video) as a page of its site would, in a browser: through the job's proxy, with its cookies;
-    and with headers of the files' ``own``. Which page it is (a key in its address, say), no site's
-    told, not its own, which may send what's asked for on to another: curl says the same there. An
-    FTP server's: as curl itself."""
+    and with headers of the files' ``own`` (from the page that those name, if they do: told as
+    ``look.asked_from`` has it). An FTP server's: as curl itself."""
     if any(link.lower().startswith(("ftp:", "ftps:")) for link in links):
         return [find_binary("curl"), "-q", *side_args(ctx)]
-    argv = firefox(kind, *links, page=f"{look.origin(ctx.url)}/", own=own, part=part)
+    own, page = look.asked_from(own, ctx.url)
+    argv = firefox(kind, *links, page=page, own=own, part=part)
     return [*argv, *side_args(ctx)]
 
 

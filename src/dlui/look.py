@@ -82,6 +82,18 @@ def referer(url: str, links: Iterable[str]) -> str:
     return bare_url(url) if all(origin(link) == site for link in links) else f"{site}/"
 
 
+def asked_from(own: Mapping[str, str] | None, page: str) -> tuple[dict[str, str], str]:
+    """A file's ``own`` headers but for the page they say it's on (a Referer), and what sites are
+    told of that page, or else of the one at ``page``: its site alone. Which page it is (a key in
+    its address, say), no site's told, not its own, which may send what's asked for on to another:
+    curl says the same there."""
+    own = dict(own or {})
+    for name in [name for name in own if name.lower() == "referer"]:
+        if (said := own.pop(name)).lower().startswith(("http://", "https://")):
+            page = said
+    return own, f"{origin(page)}/"
+
+
 def is_packed(name: str) -> bool:
     """Whether a file's compressed itself, by its name (a link's: its path)."""
     return os.path.splitext(name)[1][1:].lower() in _PACKED

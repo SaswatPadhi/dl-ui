@@ -3980,6 +3980,21 @@ def test_nor_is_it_as_sizes_are_looked_up_in_the_clear(tmp_path, tool):
     assert told == {"https": "https://h.test/", "http": None}
 
 
+@pytest.mark.parametrize(
+    ("link", "told"),
+    [
+        ("https://cdn.test/1.mp4", "https://embed.test/"),
+        ("https://embed.test/1.mp4", "https://embed.test/"),
+        ("http://cdn.test/1.mp4", None),
+    ],
+)
+def test_nor_is_it_where_a_tool_says_which_page_a_file_is_on(tmp_path, link, told):
+    """yt-dlp gives a video's link with its page's whole address (a Referer), for dl-ui's clips."""
+    own = {"referer": "https://embed.test/v?key=1", "X-Its-Own": "said"}
+    said = sent(fetch_args(ctx(tmp_path, url="https://h.test/g"), link, kind="video", own=own))
+    assert (said.get("Referer"), said["X-Its-Own"]) == (told, "said")
+
+
 def test_mega_links_answers_and_pictures(tmp_path):
     """MEGA's links' keys, its API's commands (which never send the link's key) and answers,
     the pictures it keeps of a file and one in its reply (each: its handle, its length, it,
