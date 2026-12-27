@@ -49,6 +49,11 @@ from dlui.reasons import MOST, short
          "Web page, not a file"),
         ("The killswitch refused connect to 1.2.3.4:443", "Blocked by killswitch"),
         ("dl-ui's browser went away", "Browser not running"),
+        ("Couldn't list the files: The requested URL returned error: 403", "Access denied"),
+        ("Couldn't list the files: Its listing isn't one dl-ui reads (neither MLSD's nor as ls -l"
+         " writes it)", "Can't read listing"),
+        ("Couldn't list its files again, through its profile", "Can't list files"),
+        ("no-such-tool is not installed", "Not installed"),
         ("Its page: free: nothing to press", "Can't read page"),
         # In none of those words: its own, without its link, nor what to tell the tool
         ("[x] y: this is odd at https://a.b/c?key=1. Try --verbose", "This is odd"),

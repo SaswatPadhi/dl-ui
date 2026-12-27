@@ -17,6 +17,8 @@ _ROWS = (
     ("dl-ui out of date", r"^dl-ui is too old"),
     ("Web page, not a file", r"^a web page\b"),
     ("Not an open directory", r"^not an open directory"),
+    ("Can't read listing", r"^its listing isn't one\b|^not a bucket's listing"),
+    ("Not installed", r"\bis(?:n't| not) installed$"),
     ("Too slow", r"^too slow\b"),
     ("Internal error", r"^internal error"),
     ("No space left", r"no space left|disk is full"),
@@ -53,7 +55,10 @@ _ROWS = (
         r"|\bregister\w*|\bcredentials\b|\bauthenticat\w+|\bauthoriz\w+|\bAuthRequired\b|\b401\b"
         r"|\bage\b|\badult\b",
     ),
-    ("Blocked by site", r"\bbots?\b|\bcloudflare\b|\bchallenge\b|\bblocked\b|\brejected by"),
+    (
+        "Blocked by site",
+        r"\bbots?\b|\bcloudflare\b|\bddos-guard\b|\bchallenge\b|\bblocked\b|\brejected by",
+    ),
     (
         "Not available yet",
         r"will (?:begin|start|be available)|premieres? (?:in|will)|\bupcoming\b|\bscheduled\b"
@@ -108,11 +113,13 @@ _ROWS = (
         r"decode|decrypt|recognize|solve|get|obtain|fetch|retrieve|identify|resolve)\b"
         r"|^(?:unexpected|missing|unknown|unrecognized|unsupported|its page:) ",
     ),
+    ("Can't list files", r"^couldn't list its files|^its files weren't listed"),
 )
 _MEANS = tuple((re.compile(words, re.I), means) for means, words in _ROWS)
-# Which part of the tool says so, of which video ("[youtube] dQw4w9WgXcQ: "); and of an error that
-# no row has words for, its kind ("HttpError: "), its links, and what to tell the tool
-_FROM = re.compile(r"^(?:ERROR: )?\[[^\]]+\] (?:[^\s:]+: )?")
+# Which part of the tool says so, of which video ("[youtube] dQw4w9WgXcQ: "), or as it did what; and
+# of an error that no row has words for, its kind ("HttpError: "), its links, and what to tell the
+# tool
+_FROM = re.compile(r"^(?:(?:ERROR: )?\[[^\]]+\] (?:[^\s:]+: )?|Couldn't list the files: )")
 _KIND = re.compile(r"^\w*(?:Error|Exception): ")
 _LINK = re.compile(r" *(?:\b(?:for|at|from) )?(?:'\w+://[^']*'|\w+://\S+)")
 _ADVICE = re.compile(
