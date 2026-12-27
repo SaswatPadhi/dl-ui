@@ -246,7 +246,7 @@ def test_what_ffmpeg_began_of_a_clip_is_gone_as_its_stopped(tmp_path, monkeypatc
 async def test_fingerprints_and_checksums_under_way_stop_with_their_loop():
     """Those under way (as many at once as Settings says) stop as their loop does (dl-ui stopping,
     say): they aren't waited for."""
-    crew, under_way, both = copies._Crew(lambda: 2), [], asyncio.Event()
+    crew, under_way, both = copies.Crew(lambda: 2), [], asyncio.Event()
 
     async def work() -> None:
         under_way.append(asyncio.current_task())

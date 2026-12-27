@@ -345,7 +345,7 @@ class Tasks:
                 stop_fetching(thumbs, thumbs / f"{task_id.partition(':')[2]}.webp")
             elif task_id.startswith(f"{HASHING}:"):
                 if (clip := clips / f"{task_id.partition(':')[2]}.mp4") in framing():
-                    self.manager.copies.hold_back([clip])
+                    self.manager.copies.fingerprints.hold_back([clip])
                 stop_framing(clips, clip)
         elif kind:
             self.stop(job_id, kind)
@@ -382,7 +382,9 @@ class Tasks:
     def _stop_hashing(self, job_id: str, clips: Path) -> None:
         """Stop a job's hashing (or the download folder's: FOLDER), of its clips (in ``clips``)
         as they're cut too, and what waits: not again till dl-ui starts again."""
-        self.manager.copies.hold_back([clip for clip in framing() if clip.parent == clips])
+        self.manager.copies.fingerprints.hold_back(
+            [clip for clip in framing() if clip.parent == clips]
+        )
         self.manager.copies.stop_hashing(job_id)
         stop_framing(clips)
 
