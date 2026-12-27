@@ -95,6 +95,10 @@ def test_the_counts_fit_after_the_windows_title(browser, width):
 NODES = """(cls) => [...document.querySelectorAll(`#tasks-tree .${cls}`)].map((el) =>
   [el.querySelector('.task-name').textContent.trim(),
     el.querySelector(':scope > .task-stop').checkVisibility()])"""
+# What's said of how many there are (not a task's own: how long it has been at it)
+COUNTS = """() => [...document.querySelectorAll('#tasks-tree summary .task-meta')]
+  .filter((el) => el.checkVisibility())
+  .map((el) => el.textContent.trim().replace(/\\s+/g, ' '))"""
 BEGAN = "2026-12-26T10:00:00+00:00"
 
 
@@ -249,7 +253,8 @@ def test_an_eye_for_each_kind_of_task(browser, width):
         assert page.evaluate(said) == "1 of 11 shown"
         assert page.evaluate(NODES, "task-profile") == [["Direct", True]]
         assert page.evaluate(NODES, "task-group") == [["Thumbnails", True]]
-        assert "10" not in page.inner_text("#tasks-tree")  # (what's hidden isn't counted there)
+        # (what's hidden isn't counted there: the profile's, the job's and the kind's)
+        assert page.evaluate(COUNTS) == ["1 job · 1 running", "completed · 1 running", "1 running"]
         mine["jobs"][0]["groups"] = groups[1:]  # its sizes are known by now
         until(page, f"() => ({said})() === '1 of 9 shown'")
         eyes = page.evaluate(EYES)
