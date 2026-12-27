@@ -2424,11 +2424,12 @@ def test_gallerydl_failures_name_their_cause(tmp_path):
 
 
 def test_gallerydl_files_that_are_gone(tmp_path):
-    """A file is gone if its site answers 404 or 410, or sends a placeholder instead (unless
-    it says why). Its key, printed on the other stream, may come before or after why."""
+    """A file is gone if its site answers 404 or 410, or sends what it has for removed ones (not
+    where that's something else, or it says why). Its key, printed on the other stream, may come
+    before or after why."""
     c, state = ctx(tmp_path), JobState()
     for stream, line in (
-        ("out", "[dlui-failed] s/1"),
+        ("out", "[dlui-failed] imgur\ts/1"),
         ("err", "[downloader.http][warning] '404 Not Found' for 'https://x/1.jpg'"),
         ("err", "[download][error] Failed to download 1.jpg"),
         ("err", "[downloader.http][warning] '503 Service Unavailable' for 'https://x/2.jpg' (5/5)"),
@@ -2438,25 +2439,26 @@ def test_gallerydl_files_that_are_gone(tmp_path):
         ("err", "[bunkr][warning] File server in maintenance mode"),
         ("err", "[downloader.http][warning] Invalid response"),
         ("err", "[download][error] Failed to download 4.mp4"),
-        ("out", "[dlui-failed] s/2"),
-        ("out", "[dlui-failed] s/3"),
-        ("out", "[dlui-failed] s/4"),
+        ("out", "[dlui-failed] imgur\ts/2"),
+        ("out", "[dlui-failed] imgur\ts/3"),
+        ("out", "[dlui-failed] bunkr\ts/4"),
+        ("err", "[downloader.http][warning] Invalid response"),  # (its link had expired)
+        ("err", "[download][error] Failed to download e.png"),
+        ("out", "[dlui-failed] sankaku\ts/e"),
     ):
         assert GDL.parse_line(line, stream, state, c) is not False
     assert state.gone == GDL.gone_keys(c) == {"s/1": "404 Not Found", "s/3": "Removed"}
     assert state.errors[1] == "Failed to download 1.jpg: '404 Not Found' for 'https://x/1.jpg'"
     # The others failed this time, not for good: to try again (why, without the link)
-    assert state.failed_files == {"s/2": "503 Service Unavailable", "s/4": "Invalid response"}
-    assert GDL.failed_keys(c) == {
-        "s/2": (1, "503 Service Unavailable"),
-        "s/4": (1, "Invalid response"),
-    }
+    unsaid = "Invalid response"
+    assert state.failed_files == {"s/2": "503 Service Unavailable", "s/4": unsaid, "s/e": unsaid}
+    assert GDL.failed_keys(c) == {key: (1, why) for key, why in state.failed_files.items()}
     assert not GDL.finish(4, state, c).ok  # and none came: the job failed
     only = JobState()
     for stream, line in (
         ("err", "[downloader.http][warning] '410 Gone' for 'https://x/5.jpg'"),
         ("err", "[download][error] Failed to download 5.jpg"),
-        ("out", "[dlui-failed] s/5"),
+        ("out", "[dlui-failed] x\ts/5"),
     ):
         GDL.parse_line(line, stream, only, c)
     outcome = GDL.finish(4, only, c)  # nothing else: the job failed for good
@@ -2469,6 +2471,31 @@ def test_gallerydl_files_that_are_gone(tmp_path):
     assert flag(gallery, "-c") and filters.endswith(" not in {'s/1', 's/3', 's/5'}")
 
 
+def test_gallerydl_files_with_other_links(tmp_path):
+    """A file with other links (a smaller copy's, say) is gone if all of them say so: not where
+    its server is down, or turns it down, for one of them. How another file's link failed that came
+    by its next one isn't taken for this one's."""
+    c, state = ctx(tmp_path), JobState()
+    down = "[downloader.http][warning] '503 Service Unavailable' for 'https://x/1.jpg' (5/5)"
+    missing = "[downloader.http][warning] '404 Not Found' for 'https://x/1s.jpg'"
+    another = "[download][info] Trying fallback URL #1"
+    failed = "[download][error] Failed to download 1.jpg"
+    for name, *lines in (
+        ("s/down", down, another, missing, failed),
+        ("s/gone", missing, another, missing, failed),
+        ("s/came", down, another),
+        ("s/gone2", missing, failed),
+        ("s/down2", missing, another, down, failed),
+    ):
+        GDL.parse_line(f"[dlui] {name}", "out", state, c)
+        for line in lines:
+            GDL.parse_line(line, "err", state, c)
+        if lines[-1] == failed:
+            GDL.parse_line(f"[dlui-failed] x\t{name}", "out", state, c)
+    assert state.gone == dict.fromkeys(("s/gone", "s/gone2"), "404 Not Found")
+    assert state.failed_files == dict.fromkeys(("s/down", "s/down2"), "503 Service Unavailable")
+
+
 def test_gallerydl_files_that_fail_this_time(tmp_path):
     """A file that fails, not for good, is tried again: a run counts once for it, however often
     it failed in it; yt-dlp's errors through gallery-dl, try by try, are why (a failure, once,
@@ -2478,10 +2505,10 @@ def test_gallerydl_files_that_fail_this_time(tmp_path):
         ("err", "[downloader.ytdl][error] HTTP Error 403: Forbidden (1/5)"),
         ("err", "[downloader.ytdl][error] HTTP Error 403: Forbidden (5/5)"),
         ("err", "[download][error] Failed to download v.mp4"),
-        ("out", "[dlui-failed] s/v"),
+        ("out", "[dlui-failed] x\ts/v"),
         ("err", "[downloader.http][warning] HTTPConnectionPool: Read timed out. (5/5)"),
         ("err", "[download][error] Failed to download w.jpg"),
-        ("out", "[dlui-failed] s/w"),
+        ("out", "[dlui-failed] x\ts/w"),
     ):
         GDL.parse_line(line, stream, state, c)
     assert state.failed == 2
@@ -2522,7 +2549,7 @@ def test_gallerydl_goes_on_from_where_its_site_failed(tmp_path):
     for stream, line in (
         ("err", "[downloader.http][warning] '503 Service Unavailable' for 'https://x/1.jpg'"),
         ("err", "[download][error] Failed to download 1.jpg"),
-        ("out", "[dlui-failed] s/1"),
+        ("out", "[dlui-failed] x\ts/1"),
         ("err", "[twitter][info] Use '-o cursor=END' to continue downloading from the current "),
     ):
         GDL.parse_line(line, stream, done, c)
@@ -2619,6 +2646,37 @@ def test_ytdlp_videos_that_are_gone(tmp_path):
         YT.parse_line(line, "err", listed, c)
     assert list(listed.gone) == ["gone1", link, "ep9"]  # (one not chosen: as named)
     assert YT.gone_keys(c) == {key: why for key, why in (state.gone | listed.gone).items()}
+
+
+@pytest.mark.parametrize(
+    ("why", "gone", "again"),
+    [
+        ("Video unavailable. This video has been removed by the uploader", True, False),
+        ("This content is no longer available", True, False),
+        ("Private video. Sign in if you've been granted access to this video", True, False),
+        # Its site for now
+        ("Video unavailable. This content isn't available, try again later. …", False, True),
+        ("Video unavailable. YouTube is requiring a captcha challenge", False, True),
+        ("Service temporarily unavailable", False, True),
+        ("This video is currently unavailable. It may still be processing", False, True),
+        ("Model is in a private show", False, True),
+        # Through another profile, or signed in
+        ("This video may be deleted or geo-restricted. … try a VPN or a proxy", False, True),
+        ("The uploader has not made this video available in your country", False, True),
+    ],
+)
+def test_ytdlp_videos_that_may_come_later(tmp_path, why, gone, again):
+    """Gone for good, or for now: in a playlist (left out of later runs, or not), and alone (the
+    job not tried again, or tried)."""
+    c, state = ctx(tmp_path), JobState()
+    c.selection = [Item("v1", "a"), Item("v2", "b")]
+    YT.parse_line(f"ERROR: [site] v1: {why}", "err", state, c)
+    assert ("v1" in state.gone, "v1" in state.failed_files) == (gone, not gone)
+    c.selection, alone = None, JobState()
+    (c.job_dir / "gone.tsv").unlink(missing_ok=True)
+    YT.parse_line(f"ERROR: [site] v1: {why}", "err", alone, c)
+    outcome = YT.finish(1, alone, c)
+    assert (outcome.ok, outcome.permanent) == (False, not again)
 
 
 def test_pictures_that_cant_be_made(tmp_path, monkeypatch):

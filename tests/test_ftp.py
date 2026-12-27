@@ -194,7 +194,8 @@ def test_a_file_an_ftp_server_no_longer_has(client, settings, served):
             i["name"]: (i["done"], i["gone"])
             for i in client.get(f"/api/jobs/{job['id']}/items").json()
         }
-        assert marks == {"c.bin": (False, "Removed (FTP 550)"), "deep/d.bin": (True, None)}
+        why = "Removed, or not allowed (FTP 550)"
+        assert marks == {"c.bin": (False, why), "deep/d.bin": (True, None)}
 
 
 @pytest.mark.parametrize("rest", [True, False])

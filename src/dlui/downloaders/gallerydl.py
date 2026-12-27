@@ -48,10 +48,16 @@ _ATTEMPT = re.compile(r" \(\d+/\d+\)$")
 # Album folders are named "<id> <title>", e.g. "72157720123456789 My photos" on Flickr.
 _ID_PREFIX = re.compile(r"^\d{5,} (?=\S)")
 _FAILED = "Failed to download"
-_FAILED_KEY = "[dlui-failed] "  # printed at the error event: the key of the file that failed
-# Causes that make a file gone for good: the site answered 404 or 410, or sent a placeholder
-# instead of it ("Invalid response": Imgur's "removed" picture, Kemono's "not found", …).
+# Printed at the error event: the site of the file that failed (gallery-dl's name of it), its key
+_FAILED_KEY = "[dlui-failed] "
+# Causes that make a file gone for good: the site answered 404 or 410, or sent something else
+# instead of it ("Invalid response"), where that's what its site has for the files it removed
+# (Imgur's "removed" picture, Kemono's "not found"). Elsewhere it's for now: a link that has
+# expired (Sankaku's), a check for bots (8chan's).
 _GONE = re.compile(r"'((?:404|410) [^']*)' for |(Invalid response)$")
+_REMOVED = "Removed"
+_SAY_REMOVED = frozenset({"imgur", "kemono", "coomer", "imagevenue", "ahottie"})
+_ANOTHER_LINK = "Trying fallback URL"  # (of the same file: a smaller copy's, say)
 # The status of a cause that has one: why a file failed, without the link it failed at
 _STATUS = re.compile(r"'(\d{3} [^']*)' for ")
 # Why a file failed whose folder another run of gallery-dl made at the same moment: it gives up on
@@ -89,6 +95,7 @@ _LISTING = (
     f" 'meta': {{k: d[k] for k in {_PREVIEW_KEYS!r} if k in d}}}},"
     r" default=str) + chr(10))(locals(), _path)"
 )
+_UNSAID = ("", False)  # why a link of a file failed (none said), and whether its site said so
 _FIT = 720  # pixels on the longer side: as big as pictures are kept (thumbs.SIZE)
 _DONE = "done.txt"  # in the job directory: the key of each file downloaded or found
 _VIDEOS = frozenset("mp4 m4v mov webm mkv ogv flv avi wmv".split())  # gallery-dl's exts_video
@@ -219,7 +226,7 @@ class GalleryDl(Downloader):
         done, key = str(ctx.job_dir / _DONE), rf"\fE {_KEY} + chr(10)"
         argv += ["--Print-to-file", f"after:{key}", done, "--Print-to-file", f"skip:{key}", done]
         argv += ["--Print", rf"prepare:\fE '[dlui] ' + {_KEY} + chr(10)"]  # the file it is on
-        argv += ["--Print", rf"error:\fE '{_FAILED_KEY}' + {_KEY} + chr(10)"]
+        argv += ["--Print", rf"error:\fE '{_FAILED_KEY}' + category + chr(9) + {_KEY} + chr(10)"]
         if cursor := ctx.last.get("cursor"):  # (from where the last run stopped, its site failing)
             argv += ["-o", f"cursor={cursor}"]
         argv += limit_rate(options["rate_limit"])
@@ -447,11 +454,13 @@ class GalleryDl(Downloader):
             # over (see poll).
             if (had := size_in(_part_file(key, ctx)[0] or "", ctx.download_dir)) is not None:
                 state.notes["had"] = key, had
+            state.notes.pop("causes", None)  # (the last file's, which came by another link)
             if state.title is None and (title := _folder_title(os.path.dirname(key))):
                 state.set_title(title)  # as soon as the first file starts
             return True
         if stream == "out" and line.startswith(_FAILED_KEY):
-            state.notes.setdefault("failed", []).append(line[len(_FAILED_KEY) :])
+            site, _, key = line[len(_FAILED_KEY) :].partition("\t")
+            state.notes.setdefault("failed", []).append((site, key))
             self._pair(state, ctx)
             return True
         if stream == "out":
@@ -478,8 +487,11 @@ class GalleryDl(Downloader):
                 state.set_title(_folder_title(folder) or os.path.basename(path))
             return None
         match = _LOG_LINE.match(line)
-        if match and match["level"] == "info" and (cursor := _CURSOR.match(match["message"])):
-            state.update(cursor=cursor[1])  # (kept, for the next run: see finish)
+        if match and match["level"] == "info":
+            if cursor := _CURSOR.match(match["message"]):
+                state.update(cursor=cursor[1])  # (kept, for the next run: see finish)
+            elif match["message"].startswith(_ANOTHER_LINK):  # (why the one before failed: kept)
+                state.notes.setdefault("causes", []).append(state.notes.pop("cause", _UNSAID))
             return None
         if not match or match["level"] not in ("warning", "error"):
             return None
@@ -499,12 +511,15 @@ class GalleryDl(Downloader):
         if not message.startswith(_FAILED):
             state.add_error(message)
             return None
-        cause, explained = state.notes.pop("cause", ("", False))
+        # Why each of its links failed: gone if all say so, else why the last that doesn't did
+        causes = [*state.notes.pop("causes", ()), state.notes.pop("cause", _UNSAID)]
+        for_now = [c for c in causes if c[1] or not _GONE.match(c[0])]
+        cause, _ = (for_now or causes)[-1]
         state.add_error(f"{message}: {cause}" if cause else message)  # "…: '404 Not Found' for …"
-        gone = None if explained else _GONE.match(cause)
+        gone = None if for_now else _GONE.match(cause)
         status = _STATUS.search(cause)
         why = status[1] if status else cause or "Failed to download"
-        state.notes.setdefault("whys", []).append((gone and (gone[1] or "Removed"), why))
+        state.notes.setdefault("whys", []).append((gone and (gone[1] or _REMOVED), why))
         self._pair(state, ctx)
         return None
 
@@ -553,13 +568,13 @@ class GalleryDl(Downloader):
             state.update(speed=round(rate if speed is None else 0.7 * speed + 0.3 * rate))
 
     def _pair(self, state: JobState, ctx: RunContext) -> None:
-        """Pair the files that failed (their keys, printed at the error event) with why (from
-        the log), in order: each failure has one of both, though on two streams. A file gone
-        is gone for good; another, failed this time (tried again)."""
+        """Pair the files that failed (their sites and keys, printed at the error event) with why
+        (from the log), in order: each failure has one of both, though on two streams. A file
+        gone is gone for good; another, failed this time (tried again)."""
         keys, whys = state.notes.get("failed", []), state.notes.get("whys", [])
         while keys and whys:
-            key, (gone, why) = keys.pop(0), whys.pop(0)
-            if gone:
+            (site, key), (gone, why) = keys.pop(0), whys.pop(0)
+            if gone and (gone != _REMOVED or site in _SAY_REMOVED):
                 self.note_gone(state, ctx, key, gone)
             else:
                 self.note_failed(state, ctx, key, why)

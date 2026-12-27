@@ -120,14 +120,18 @@ _BOILERPLATE = re.compile(r";?\s*please report this issue on https://github\.com
 # An error about one video, e.g. of a playlist: "[youtube] dQw4w9WgXcQ: Video unavailable".
 _VIDEO_ERROR = re.compile(r"\[[^\]]+\] (?P<id>[^\s:]+): (?P<why>.+?)(?: \(caused by .*\))?$")
 # Errors that make a video gone for good (removed, deleted, private, not found), but not
-# those that another proxy, cookies or a later try can get past.
+# those that another proxy or cookies can get past, nor those a later try can.
 _GONE = re.compile(
     r"HTTP Error 4(?:04|10)\b|unavailable|removed|deleted|private|no longer available"
     r"|terminated|copyright",
     re.I,
 )
-_NOT_GONE = re.compile(
-    r"country|region|location|members|confirm your age|try again"
+_ELSEWHERE = re.compile(
+    r"country|region|location|geo.?restrict|members|confirm your age",
+    re.I,
+)
+_LATER = re.compile(
+    r"try again|temporar|currently|captcha|in (?:a )?private show"
     r"|HTTP Error 5\d\d",  # (its site's down for now: "Service Unavailable")
     re.I,
 )
@@ -652,7 +656,7 @@ class YtDlp(Downloader):
             state.add_error(error)
             state.failed += 1
             video = _VIDEO_ERROR.match(error)
-            if video and _GONE.search(video["why"]) and not _NOT_GONE.search(video["why"]):
+            if video and _is_gone(video["why"]):
                 self.note_gone(state, ctx, _listed_key(video["id"], ctx), video["why"])
             elif key := _failed_video(video, state, ctx):  # this time: tried again
                 self.note_failed(state, ctx, key, video["why"] if video else error)
@@ -728,6 +732,11 @@ class YtDlp(Downloader):
             state.add_file(path)
         return super().finish(returncode, state, ctx)
 
+    def is_permanent(self, error: str) -> bool:
+        """As every tool's; but not one that's for now, in words that others are for good in
+        (YouTube's rate limit: "Video unavailable. … try again later")."""
+        return not _LATER.search(error) and super().is_permanent(error)
+
 
 def _mark(ctx: RunContext, of: str = "") -> str:
     """What starts a line of a download's that yt-dlp prints for dl-ui (its progress; ``of`` "pp":
@@ -752,6 +761,11 @@ def plugin_entries(folder: Path) -> dict[str, Path]:
                     if any(n.startswith(f"{_PLUGINS}/") for n in held):
                         found[name] = folder / entry.name
     return found
+
+
+def _is_gone(why: str) -> bool:
+    """Whether an error says that a video is gone for good: for everyone, however it's asked."""
+    return bool(_GONE.search(why)) and not (_ELSEWHERE.search(why) or _LATER.search(why))
 
 
 def _failed_video(video: re.Match[str] | None, state: JobState, ctx: RunContext) -> str | None:

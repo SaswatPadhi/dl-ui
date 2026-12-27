@@ -359,9 +359,12 @@ class OpenDirectory(Downloader):
             return True
         if "gone" in note:
             state.failed += 1
-            self.note_gone(state, ctx, note["gone"], f"Removed ({note.get('why') or 'gone'})")
+            why = str(note.get("why") or "gone")
+            # (an FTP server says the same of a file that it doesn't let one read)
+            what = "Removed, or not allowed" if why.startswith("FTP") else "Removed"
+            self.note_gone(state, ctx, note["gone"], f"{what} ({why})")
             self._end_file(state)
-            return f"[opendir] {_name_of(note['gone'], ctx)}: {note.get('why')}: no longer there"
+            return f"[opendir] {_name_of(note['gone'], ctx)}: {what.lower()} ({why})"
         if "failed" in note:
             state.failed += 1
             self.note_failed(state, ctx, note["failed"], note.get("why") or "Failed")
