@@ -308,6 +308,12 @@ def _by_itself(name: str) -> int | _Work:
     return work
 
 
+def finished(name: str) -> bool:
+    """Whether a file's name says by itself that it's finished, whatever's beside it (else it
+    takes the names there: ``partials``)."""
+    return _by_itself(name) == SURE
+
+
 def partials(names: Iterable[str]) -> set[str]:
     """Those of a folder's ``names`` (its files, hidden ones too) that the tools are still
     writing, or working on, as the comment above says: all at once, as some are told by what's

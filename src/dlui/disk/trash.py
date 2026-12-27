@@ -191,8 +191,7 @@ class Trash:
 
     async def summary(self) -> dict[str, Any]:
         """How many things are in the trash, and how big they are (those counted so far)."""
-        entries = await self.store.trash_entries()
-        return {"count": len(entries), "size": sum(e["size"] or 0 for e in entries)}
+        return await self.store.trash_summary()
 
     async def _publish(self) -> None:
         self.bus.publish("trash", await self.summary())
@@ -209,7 +208,7 @@ class Trash:
         [idx]}``. As found before, while the job is as it was then (its state, and how many of
         its files are downloaded, of how many); the trash forgets those of a job whose files
         it takes or puts back (``_changed``)."""
-        listing = job.listing or {}
+        listing = job.listing or {}  # (its stamp: as Store.job_stamps has it)
         stamp = (job.status, job.finished_at, listing.get("state"), listing.get("done"))
         stamp += (listing.get("total"), len(job.files))
         if (kept := self._where.get(job.id)) and kept[0] == stamp:
@@ -242,17 +241,24 @@ class Trash:
         for job_id in job_ids:
             self._where.pop(job_id, None)
 
-    async def _taken(self, path: str) -> list[tuple[str, int, str]]:
-        """The jobs' downloaded files that deleting ``path`` takes away, ``(job_id, idx,
-        where)``: any job's that has a file there (one that two jobs downloaded is both's)."""
-        jobs = await self.manager.list_jobs()
-        known = {job.id for job in jobs}
-        self._where = {key: kept for key, kept in self._where.items() if key in known}
+    async def _taken(self, path: str, folder: bool) -> list[tuple[str, int, str]]:
+        """The jobs' downloaded files that deleting ``path`` (a ``folder``, or a file) takes away,
+        ``(job_id, idx, where)``: any job's that has a file there (one that two jobs downloaded is
+        both's). Only the jobs that changed since the last deletion are loaded."""
+        stamps = await self.store.job_stamps()
+        self._where = {key: kept for key, kept in self._where.items() if key in stamps}
         taken = []
-        for job in jobs:
-            for at, idxs in (await self._files_of(job)).items():
-                if browse.within(at, path):
-                    taken += [(job.id, idx, at) for idx in idxs]
+        for job_id, stamp in stamps.items():
+            kept = self._where.get(job_id)
+            if job_id not in self.manager.active and kept and kept[0] == stamp:
+                files = kept[1]
+            else:
+                try:
+                    files = await self._files_of(await self.manager.get_job(job_id))
+                except JobError:  # (removed meanwhile)
+                    continue
+            there = [at for at in files if browse.within(at, path)] if folder else [path]
+            taken += [(job_id, idx, at) for at in there for idx in files.get(at, ())]
         return taken
 
     async def delete(self, rel: str, whole: bool = True, partial: bool = False) -> dict[str, Any]:
@@ -290,7 +296,7 @@ class Trash:
                     raise _refused(exc) from exc
                 if kept and not other:
                     raise UserError("It's still being downloaded", 409)
-            taken = await self._taken(path)
+            taken = await self._taken(path, folder)
             if kept:  # (a file a job has downloaded, being written again: it stays theirs too)
                 there = {f"{up}/{each}" if up else each for each in kept}
                 taken = [each for each in taken if each[2] not in there]

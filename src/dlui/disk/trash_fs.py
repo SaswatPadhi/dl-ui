@@ -149,6 +149,8 @@ def still_written(
     folder that can't be read, as it is (nothing of it kept: there's something)."""
     kept: set[str] = set()
     other = False
+    if not folder and name not in writing and browse.finished(name):
+        return kept, True
     with _closing(safefs.opened(real, base, _READ)) as top:
         if not folder:
             files, _ = _listed(top)

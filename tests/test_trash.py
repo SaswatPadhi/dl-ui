@@ -10,6 +10,7 @@ import os
 import time
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -518,8 +519,8 @@ def test_a_file_whose_job_is_removed_as_it_goes_goes(client, settings, on_disk, 
     services = client.app.state.services
     taken = services.trash._taken
 
-    async def removed_meanwhile(path: str) -> list:
-        found = await taken(path)
+    async def removed_meanwhile(*args: Any) -> list:
+        found = await taken(*args)
         await services.store.delete_job(first["id"])
         return found
 

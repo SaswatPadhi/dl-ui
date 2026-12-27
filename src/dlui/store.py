@@ -308,6 +308,16 @@ class Store:
         )
         return [(r["id"], r["status"], r["proxy_id"], r["retry_at"]) for r in rows]
 
+    async def job_stamps(self) -> dict[str, tuple[Any, ...]]:
+        """What tells whether each job's downloaded files are where they were: its state, and how
+        many of its files are downloaded, of how many (every job loaded whole took long, for each
+        of the thousands of files deleted at once)."""
+        rows = await self.db.fetchall(
+            "SELECT id, status, finished_at, listing ->> 'state', listing ->> 'done',"
+            " listing ->> 'total', json_array_length(files) FROM jobs"
+        )
+        return {row[0]: tuple(row)[1:] for row in rows}
+
     async def tools_of(self, job_ids: Collection[str]) -> dict[str, str]:
         """With which tool each of these jobs downloads, once one's chosen; in the queue's order,
         top first."""
@@ -849,6 +859,11 @@ class Store:
         """What's in the trash, as it was put there, the last first."""
         rows = await self.db.fetchall("SELECT * FROM trash ORDER BY deleted_at DESC, rowid DESC")
         return [dict(row) for row in rows]
+
+    async def trash_summary(self) -> dict[str, int]:
+        """How many things are in the trash, and how big they are (those counted so far)."""
+        row = await self.db.fetchone("SELECT COUNT(*), COALESCE(SUM(size), 0) FROM trash")
+        return {"count": row[0], "size": row[1]}
 
     async def get_trash(self, trash_id: str) -> dict[str, Any] | None:
         row = await self.db.fetchone("SELECT * FROM trash WHERE id = ?", (trash_id,))
