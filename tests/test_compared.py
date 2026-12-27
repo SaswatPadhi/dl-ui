@@ -154,7 +154,7 @@ def test_copies_are_kept_whole_or_found_again(tmp_path, monkeypatch):
                 (mine._from_jobs, mine._from_disk), there.get(key, (None, None)), strict=True
             ):
                 if kept.get(key) != p:
-                    mine._change(key)
+                    mine.change(key)
                     kept.update({key: p}) if p else kept.pop(key)
             mine._disk[key[2:]] = (len(key), "2026-12-26T10:00:00+00:00")
             mine._show(key)

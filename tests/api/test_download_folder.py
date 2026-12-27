@@ -267,7 +267,7 @@ def test_the_download_folders_files_of_the_same_bytes_are_exact_copies(
         later.callback(gates[-1].set)
         later.callback(idle.set)
         copies_ = client.app.state.services.manager.copies
-        wait_until(lambda: copies_._summing in waiting)
+        wait_until(lambda: copies_.checksums._summing in waiting)
         assert _sums_kept(settings) == []  # (none made meanwhile)
         idle.set()
         wait_until(lambda: held)  # (the first whole one, of three)
@@ -293,7 +293,7 @@ def test_the_download_folders_files_of_the_same_bytes_are_exact_copies(
     with TestClient(create_app(settings, registry)) as client:
         copies_ = client.app.state.services.manager.copies
         wait_until(lambda: copies_.gathered)  # (walked again: what's to be had is known)
-        assert (client.portal.call(copies_._sum_todo), len(held)) == ([], 3)
+        assert (client.portal.call(copies_.checksums._todo), len(held)) == ([], 3)
         assert _counted(client, "x") == counted
 
 
@@ -366,7 +366,7 @@ def test_checksums_stopped_from_the_running_tasks_stay_stopped(settings, registr
         wait_until(lambda: len(held) == 2)  # (the other two's first: neither of its pair's)
         assert [waiting for _, waiting in hashing()] == [1]
         gates[-1].set()
-        wait_until(lambda: copies_._summing is None)
+        wait_until(lambda: copies_.checksums._summing is None)
         assert (len(held), _sums_kept(settings)) == (3, [1, 1, 2, 2])
         idle.clear()
         for name in ("r.mp4", "s.mp4", "t.mp4"):
@@ -379,7 +379,7 @@ def test_checksums_stopped_from_the_running_tasks_stay_stopped(settings, registr
         stop(kind="hashing")
         assert hashing() == []
         idle.set()
-        wait_until(lambda: copies_._summing is None)
+        wait_until(lambda: copies_.checksums._summing is None)
         assert (len(partly), len(held), _sums_kept(settings)) == (4, 3, [1, 1, 2, 2])
         names = ["p.mp4", "q.mp4", "u.mp4", "v.mp4", "s.mp4", "t.mp4"]
         pair = names[2:4] if held[0].rpartition("/")[2] in names[:2] else names[:2]  # (not stopped)

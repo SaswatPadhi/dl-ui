@@ -366,12 +366,174 @@ class Fingerprints:
         )
 
 
+class Checksums:
+    """The download folder's files' checksums (``disk.sums``), made in the background: partial ones
+    of those of the same size as another, then whole ones of those whose partial ones are the same
+    too. As many at once as Settings says (``Rules.checksums``)."""
+
+    def __init__(self, copies: Copies) -> None:
+        self.copies = copies
+        self.manager = copies.manager
+        # By path, as far as they're known: partial, then whole (those of files of the same size as
+        # another's alone); those that couldn't be had (or were stopped), not again till dl-ui
+        # starts again, or they change
+        self.known: dict[str, tuple[str, str | None]] = {}
+        self._twins: dict[int, list[str]] = {}  # (by size: those of the same size as others)
+        self._unsummable: set[str] = set()
+        self._summing: asyncio.Task[None] | None = None
+        self._pass: list[tuple[str, bool]] = []  # (those to be had, as the pass began)
+        self._next = 0  # (the first of them not under way yet, nor passed over)
+        self.left = 0  # (how many from there are still to be had: ``recount``)
+
+    def under_way(self) -> list[asyncio.Task[None] | None]:
+        """What it does in the background, to be stopped with dl-ui."""
+        return [self._summing]
+
+    def walked(self, files: Mapping[str, tuple[int, str]]) -> None:
+        """The download folder's files, as they are now (by path: their sizes and times): those of
+        the same size as others."""
+        sizes: dict[int, list[str]] = {}
+        for path, (size, _) in files.items():
+            if size:  # (nothing in it: nothing to tell)
+                sizes.setdefault(size, []).append(path)
+        self._twins = {size: paths for size, paths in sizes.items() if len(paths) > 1}
+
+    def forget(self, path: str) -> None:
+        """A file isn't what it was, or it's gone: its checksum's had again, as it is now."""
+        self.known.pop(path, None)
+        self._unsummable.discard(path)
+
+    def stop_waiting(self) -> None:
+        """Those waiting for theirs no longer do: not till dl-ui starts again, or they change."""
+        self._unsummable.update(path for path, _ in self._todo())
+        self.recount()
+
+    def _todo(self) -> list[tuple[str, bool]]:
+        """The download folder's files whose checksums are to be had, in order: of each file of the
+        same size as another, its partial one; then of those whose partial ones are the same too,
+        their whole ones (``True``)."""
+        partly: list[tuple[str, bool]] = []
+        alike: dict[tuple[int, str], list[str]] = {}
+        for size, paths in self._twins.items():
+            for path in paths:
+                if path in self._unsummable:
+                    continue
+                if (known := self.known.get(path)) is None:
+                    partly.append((path, False))
+                else:
+                    alike.setdefault((size, known[0]), []).append(path)
+        wholly = [
+            (path, True)
+            for paths in alike.values()
+            if len(paths) > 1
+            for path in paths
+            if self.known[path][1] is None
+        ]
+        return partly + wholly
+
+    def later(self) -> None:
+        """Have the download folder's files' checksums made, those to be (``_todo``), in the
+        background (``_sum``)."""
+        if self.copies._peeks and not self._summing and self._todo():
+            self._summing = asyncio.create_task(self._sum())
+
+    def _due(self, path: str, wholly: bool) -> bool:
+        """Whether a file's partial checksum is still to be had (or its whole one: ``wholly``), as
+        ``_todo`` has them."""
+        if path in self._unsummable or (about := self.copies._disk.get(path)) is None:
+            return False
+        if (twins := self._twins.get(about[0])) is None:
+            return False
+        known = self.known.get(path)
+        if not wholly:
+            return known is None
+        return (
+            known is not None
+            and known[1] is None
+            and any(
+                other != path
+                and other not in self._unsummable
+                and (theirs := self.known.get(other)) is not None
+                and theirs[0] == known[0]
+                for other in twins
+            )
+        )
+
+    async def _sum(self) -> None:
+        """Make the download folder's files' checksums, as many at once as Settings says
+        (``Rules.checksums``), and not while what a window shows is being made: those to be had
+        (``_todo``), then those to be had then (the whole ones of files whose partial ones
+        are the same: a pass's all made first), till there are none."""
+        last = None  # (a pass that made none: the next one, the same, isn't gone through)
+        try:
+            async with self.copies.fingerprints.crew(lambda: self.copies.rules.checksums) as crew:
+                while (todo := self._todo()) and todo != last:
+                    self._pass, self._next, self.left, last = todo, 0, len(todo), todo
+                    for path, wholly in todo:
+                        if self._due(path, wholly):
+                            await crew.room()
+                            await self.manager.pictures.unviewed()
+                        self._next += 1  # (under way, or passed over)
+                        if self._due(path, wholly):  # (still: the folder walked meanwhile)
+                            self.left -= 1
+                            crew.go(self._sum_one(path, wholly))
+                            last = None
+                    await crew.idle()
+        finally:
+            self._summing, self._pass, self._next, self.left = None, [], 0, 0
+
+    def recount(self) -> None:
+        """Count again how many of the pass's checksums not under way yet are still to be had, as
+        some may no longer be: their files changed or gone as the folder's walked, or stopped, or
+        the only ones whose partial ones theirs were the same as stopped (a pass's partial ones
+        all come before its whole ones: else nothing makes more of them due as it goes on)."""
+        self.left = sum(self._due(p, w) for p, w in self._pass[self._next :])
+
+    async def _sum_one(self, path: str, wholly: bool) -> None:
+        """Make a file's partial checksum (or its whole one: ``wholly``, at the lowest
+        priorities), shown among the download folder's running tasks as it's made, and keep it,
+        if the file's as it was then (else it's had again, as it is now). One that can't be had
+        (gone, say), or is stopped, isn't again till dl-ui starts again, or the file changes. A
+        whole one's compared by at once: two files of the same bytes are exact copies."""
+        assert self.copies._peeks
+        root, about = self.manager.settings.download_dir, self.copies._disk.get(path)
+        if about is None:  # (gone since it was its turn)
+            return
+        if wholly:
+            work = sums.whole(root, path)
+        else:
+            work = asyncio.to_thread(sums.partial, root, path, about[0])
+        made = await self.copies.fingerprints.hashing(
+            FOLDER, f"{path.rpartition('/')[2]} · checksum", work
+        )
+        if self.copies._disk.get(path) != about:  # (changed meanwhile)
+            return
+        if made is None:
+            self._unsummable.add(path)
+            self.recount()
+            return
+        part, full = (self.known[path][0], made) if wholly else (made, None)
+        self.known[path] = (part, full)
+        self.copies.change(f"p:{path}")
+        kept = self.copies._peeks.folder / f"{peeks.key_of(path, *about)}.sum"
+        try:
+            await asyncio.to_thread(sums.keep, kept, root, part, full)
+        except OSError as exc:  # (a full disk, say)
+            log.debug("couldn't keep the checksum of %s: %s", path, exc)
+            self._unsummable.add(path)
+            self.recount()
+            return
+        if wholly:
+            await self.copies._read_now(path)
+
+
 class Copies:
     """The files compared (``index``), their copies (``pairs``, both ways), and whose they are."""
 
     def __init__(self, manager: JobManager) -> None:
         self.manager = manager
         self.fingerprints = Fingerprints(self)
+        self.checksums = Checksums(self)
         self.rules = alike.DEFAULT  # (Settings': ``choose``)
         self.index = Index(self.rules)
         self.pairs: dict[str, dict[str, Likeness]] = {}  # by file: its copies, how alike each is
@@ -395,16 +557,6 @@ class Copies:
         self._framed: dict[Path, previews.Frames | None] = {}  # clips' frames', read once
         self._due: dict[str, asyncio.Task[None]] = {}  # jobs to gather again, soon
         self._took: dict[str, float] = {}  # how long that took each the last time, s
-        # The download folder's files' checksums (by path), as far as they're known: partial, then
-        # whole (those of files of the same size as another's alone); those that couldn't be had
-        # (or were stopped), not again till dl-ui starts again, or they change
-        self._sums: dict[str, tuple[str, str | None]] = {}
-        self._twins: dict[int, list[str]] = {}  # (by size: those of the same size as others)
-        self._unsummable: set[str] = set()
-        self._summing: asyncio.Task[None] | None = None
-        self._sum_pass: list[tuple[str, bool]] = []  # (those to be had, as the pass began)
-        self._sum_next = 0  # (the first of them not under way yet, nor passed over)
-        self._sum_left = 0  # (how many from there are still to be had: ``_sum_recount``)
         self._work: asyncio.Task[None] | None = None
         self._wanted: dict[str, float] = {}  # by file: till when an open window lacks its picture
         self._getting: dict[str, asyncio.Task[None]] = {}  # (fetching it)
@@ -468,8 +620,8 @@ class Copies:
         self.manager.store.unlisten(self.written)
         thumbs.unlisten(self.fingerprinted)
         tasks = [self._work, *self._due.values(), *self._getting.values()]
-        tasks += [self._walking, self._makes, self._redoing, self._summing]
-        tasks += [self._rematching, self._keeping, *self.fingerprints.under_way()]
+        tasks += [self._walking, self._makes, self._redoing, self._rematching, self._keeping]
+        tasks += [*self.fingerprints.under_way(), *self.checksums.under_way()]
         tasks += self._tasks
         tasks = [task for task in tasks if task]
         for task in tasks:
@@ -520,7 +672,7 @@ class Copies:
             return
         kept = await asyncio.to_thread(compared.unpacked, *await store.compared())
         self._from_jobs, self._listed = kept.from_jobs, kept.listed
-        self._from_disk, self._disk, self._sums = kept.from_disk, kept.disk, kept.sums
+        self._from_disk, self._disk, self.checksums.known = kept.from_disk, kept.disk, kept.sums
         self._updated = kept.updated
         began = asyncio.get_running_loop().time()
         for key in kept.from_jobs.keys() | kept.from_disk.keys():
@@ -562,7 +714,7 @@ class Copies:
         for key, keys in old.items():
             times = [saved[k] for k in keys if k in saved]
             self._updated.setdefault(key, max(times, default=time.time()))
-        self._change(*old)
+        self.change(*old)
 
     def _saved(self, keys: Iterable[str]) -> dict[str, float]:
         """When those of these files that are downloaded were saved. (In a thread.)"""
@@ -573,7 +725,7 @@ class Copies:
                     saved[key] = os.stat(real).st_ctime
         return saved
 
-    def _change(self, *keys: str) -> None:
+    def change(self, *keys: str) -> None:
         """Files to be kept again: they, or their copies, changed."""
         self._unkept.update(keys)
         self._changed.set()
@@ -607,7 +759,7 @@ class Copies:
                         compared.packed(
                             disk,
                             *self._disk.get(key[2:], (None, None)),
-                            *self._sums.get(key[2:], (None, None)),
+                            *self.checksums.known.get(key[2:], (None, None)),
                         ),
                         self._updated.get(key),
                     )
@@ -671,7 +823,7 @@ class Copies:
         finally:
             if self._rematching is asyncio.current_task():
                 self._rematching, self._indexing = None, None
-                self._change()  # (whole again, once those are kept)
+                self.change()  # (whole again, once those are kept)
 
     # --- as things change ----------------------------------------------------------------------
 
@@ -803,7 +955,7 @@ class Copies:
                 self._listed.update(listed)
                 self.version += 1
             anew += [key for key, p in prints.items() if self._from_jobs.get(key) != p]
-            self._change(*anew)
+            self.change(*anew)
             for key, p in prints.items():
                 self._owners.setdefault(key, set()).add(job_id)
                 self._from_jobs[key] = p
@@ -943,7 +1095,7 @@ class Copies:
         show them."""
         prints = self.fingerprints
         waiting = Counter((prints.owner(kept), HASHING) for kept in prints.waiting())
-        waiting[FOLDER, HASHING] += max(0, self._sum_left)
+        waiting[FOLDER, HASHING] += max(0, self.checksums.left)
         waiting.update((FOLDER, kind) for _, kind in self._unmade.values())
         return {what: n for what, n in waiting.items() if n}
 
@@ -959,127 +1111,8 @@ class Copies:
         """A job's files (or the download folder's: FOLDER) waiting to be fingerprinted no longer
         wait, as the running tasks ask: not till dl-ui starts again."""
         if job_id == FOLDER:
-            self._unsummable.update(path for path, _ in self._sum_todo())
-            self._sum_recount()
+            self.checksums.stop_waiting()
         self.fingerprints.stop_waiting(job_id)
-
-    def _sum_todo(self) -> list[tuple[str, bool]]:
-        """The download folder's files whose checksums are to be had, in order: of each file of the
-        same size as another, its partial one; then of those whose partial ones are the same too,
-        their whole ones (``True``)."""
-        partly: list[tuple[str, bool]] = []
-        alike: dict[tuple[int, str], list[str]] = {}
-        for size, paths in self._twins.items():
-            for path in paths:
-                if path in self._unsummable:
-                    continue
-                if (known := self._sums.get(path)) is None:
-                    partly.append((path, False))
-                else:
-                    alike.setdefault((size, known[0]), []).append(path)
-        wholly = [
-            (path, True)
-            for paths in alike.values()
-            if len(paths) > 1
-            for path in paths
-            if self._sums[path][1] is None
-        ]
-        return partly + wholly
-
-    def _sum_later(self) -> None:
-        """Have the download folder's files' checksums made, those to be (``_sum_todo``), in the
-        background (``_sum``)."""
-        if self._peeks and not self._summing and self._sum_todo():
-            self._summing = asyncio.create_task(self._sum())
-
-    def _sum_due(self, path: str, wholly: bool) -> bool:
-        """Whether a file's partial checksum is still to be had (or its whole one: ``wholly``), as
-        ``_sum_todo`` has them."""
-        if path in self._unsummable or (about := self._disk.get(path)) is None:
-            return False
-        if (twins := self._twins.get(about[0])) is None:
-            return False
-        known = self._sums.get(path)
-        if not wholly:
-            return known is None
-        return (
-            known is not None
-            and known[1] is None
-            and any(
-                other != path
-                and other not in self._unsummable
-                and (theirs := self._sums.get(other)) is not None
-                and theirs[0] == known[0]
-                for other in twins
-            )
-        )
-
-    async def _sum(self) -> None:
-        """Make the download folder's files' checksums, as many at once as Settings says
-        (``Rules.checksums``), and not while what a window shows is being made: those to be had
-        (``_sum_todo``), then those to be had then (the whole ones of files whose partial ones
-        are the same: a pass's all made first), till there are none."""
-        last = None  # (a pass that made none: the next one, the same, isn't gone through)
-        try:
-            async with self.fingerprints.crew(lambda: self.rules.checksums) as crew:
-                while (todo := self._sum_todo()) and todo != last:
-                    self._sum_pass, self._sum_next, self._sum_left, last = todo, 0, len(todo), todo
-                    for path, wholly in todo:
-                        if self._sum_due(path, wholly):
-                            await crew.room()
-                            await self.manager.pictures.unviewed()
-                        self._sum_next += 1  # (under way, or passed over)
-                        if self._sum_due(path, wholly):  # (still: the folder walked meanwhile)
-                            self._sum_left -= 1
-                            crew.go(self._sum_one(path, wholly))
-                            last = None
-                    await crew.idle()
-        finally:
-            self._summing, self._sum_pass, self._sum_next, self._sum_left = None, [], 0, 0
-
-    def _sum_recount(self) -> None:
-        """Count again how many of the pass's checksums not under way yet are still to be had, as
-        some may no longer be: their files changed or gone as the folder's walked, or stopped, or
-        the only ones whose partial ones theirs were the same as stopped (a pass's partial ones
-        all come before its whole ones: else nothing makes more of them due as it goes on)."""
-        self._sum_left = sum(self._sum_due(p, w) for p, w in self._sum_pass[self._sum_next :])
-
-    async def _sum_one(self, path: str, wholly: bool) -> None:
-        """Make a file's partial checksum (or its whole one: ``wholly``, at the lowest
-        priorities), shown among the download folder's running tasks as it's made, and keep it,
-        if the file's as it was then (else it's had again, as it is now). One that can't be had
-        (gone, say), or is stopped, isn't again till dl-ui starts again, or the file changes. A
-        whole one's compared by at once: two files of the same bytes are exact copies."""
-        assert self._peeks
-        root, about = self.manager.settings.download_dir, self._disk.get(path)
-        if about is None:  # (gone since it was its turn)
-            return
-        if wholly:
-            work = sums.whole(root, path)
-        else:
-            work = asyncio.to_thread(sums.partial, root, path, about[0])
-        made = await self.fingerprints.hashing(
-            FOLDER, f"{path.rpartition('/')[2]} · checksum", work
-        )
-        if self._disk.get(path) != about:  # (changed meanwhile)
-            return
-        if made is None:
-            self._unsummable.add(path)
-            self._sum_recount()
-            return
-        part, full = (self._sums[path][0], made) if wholly else (made, None)
-        self._sums[path] = (part, full)
-        self._change(f"p:{path}")
-        kept = self._peeks.folder / f"{peeks.key_of(path, *about)}.sum"
-        try:
-            await asyncio.to_thread(sums.keep, kept, root, part, full)
-        except OSError as exc:  # (a full disk, say)
-            log.debug("couldn't keep the checksum of %s: %s", path, exc)
-            self._unsummable.add(path)
-            self._sum_recount()
-            return
-        if wholly:
-            await self._read_now(path)
 
     # --- the download folder ---------------------------------------------------------------------
 
@@ -1118,11 +1151,7 @@ class Copies:
             if was != files:
                 self.version += 1
             self._clips_for = None  # (its videos' clips' names, found again)
-            sizes: dict[int, list[str]] = {}
-            for path, (size, _) in files.items():
-                if size:  # (nothing in it: nothing to tell)
-                    sizes.setdefault(size, []).append(path)
-            self._twins = {size: paths for size, paths in sizes.items() if len(paths) > 1}
+            self.checksums.walked(files)
             changed = {path: about for path, about in files.items() if was.get(path) != about}
             for path, about in was.items():
                 if files.get(path) != about:
@@ -1132,8 +1161,8 @@ class Copies:
                 await self._read_disk(changed)
             else:  # (the first one: what's still to be made of those kept is found too)
                 await self._read_disk(files, files.keys() - changed.keys())
-            self._sum_recount()
-            self._sum_later()  # (of the same size as others now, say)
+            self.checksums.recount()
+            self.checksums.later()  # (of the same size as others now, say)
         if files and self._peeks and time.monotonic() - self._pruned > PRUNE_EVERY:
             self._pruned = time.monotonic()
             self._clips_of("")  # (the names they have now)
@@ -1167,10 +1196,9 @@ class Copies:
     def _forget(self, path: str, about: tuple[int, str], gone: bool) -> None:
         """A file of the download folder isn't what it was (``about``: its size and time then), or
         it's gone."""
-        self._change(f"p:{path}")
+        self.change(f"p:{path}")
         self._kept_as.pop(peeks.key_of(path, *about), None)
-        self._sums.pop(path, None)  # (had again, as it is now)
-        self._unsummable.discard(path)
+        self.checksums.forget(path)
         if gone:
             self._from_disk.pop(f"p:{path}", None)
             self._unmade.pop(path, None)
@@ -1187,8 +1215,8 @@ class Copies:
         )
         self._framed.update(framed)
         self.fingerprints.reframe_later(unframed)
-        self._change(*(key for key, p in prints.items() if self._from_disk.get(key) != p))
-        self._sums.update(summed)
+        self.change(*(key for key, p in prints.items() if self._from_disk.get(key) != p))
+        self.checksums.known.update(summed)
         self._from_disk.update(prints)
         self._kept_as.update(names)
         for path in files:  # (one that waits still, as it was, keeps its turn)
@@ -1239,7 +1267,7 @@ class Copies:
             if lacks := self._lacks(kept_as, moving, kept):
                 unmade[path] = kept_as, lacks
             if f"{kept_as}.sum" in kept and (
-                summed_ := (self._sums.get(path) if path in known else None)
+                summed_ := (self.checksums.known.get(path) if path in known else None)
                 or sums.kept(folder / f"{kept_as}.sum", root)
             ):
                 summed[path] = summed_
@@ -1453,7 +1481,7 @@ class Copies:
             ]
         if found or (p.key not in self._updated and (copies or self.index.group(p))):
             self._updated |= dict.fromkeys((p.key, *found), time.time())
-        self._change(p.key, *copies)
+        self.change(p.key, *copies)
 
     def _unpair(self, key: str) -> dict[str, Likeness]:
         """A file's copies, no longer: those it had."""
@@ -1461,13 +1489,13 @@ class Copies:
         for other in copies:
             if (theirs := self.pairs.get(other)) is not None:
                 theirs.pop(key, None)
-        self._change(key, *copies)
+        self.change(key, *copies)
         return copies
 
     def _disown(self, key: str, job_id: str) -> None:
         """A file no longer a job's: what's compared of it, no longer its listing's, if it's no
         other job's (to be shown: ``_show``)."""
-        self._change(key)
+        self.change(key)
         owners = self._owners.get(key, set())
         owners.discard(job_id)
         if not owners:
@@ -1505,7 +1533,7 @@ class Copies:
             if key.startswith("p:") and (about := self._disk.pop(path := key[2:], None)):
                 self._forget(path, about, gone=True)
             self._from_jobs.pop(key, None)
-            self._change(key)
+            self.change(key)
             self._show(key)
         self.acts += 1
 
@@ -1587,7 +1615,7 @@ class Copies:
             return True
         return (
             bool(self.fingerprints.unread or self.fingerprints.unframed or self._unmade)
-            or self._sum_left > 0
+            or self.checksums.left > 0
         )
 
     # --- what an open window lacks --------------------------------------------------------------
