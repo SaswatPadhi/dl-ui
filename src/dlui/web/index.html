@@ -226,6 +226,10 @@
             data-mode="job" title="Copy the link" aria-label="Copy the link"><i class="bi bi-copy small" aria-hidden="true"></i></button><span
             class="crumbs" id="files-path"></span><small class="fw-normal text-body-secondary text-truncate" id="sets-summary"
             data-mode="sets"></small></h2>
+          <!-- The download folder's trash (a recycling sign, not a bin, as Delete is no button to it),
+               pressed while it's shown -->
+          <button id="files-trash" type="button" class="btn btn-outline-secondary text-nowrap mx-2"
+            data-mode="downloads trash" aria-pressed="false"><i class="bi bi-recycle" aria-hidden="true"></i> Trash</button>
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
           <!-- A tag line: with which tool, from which site, on which profile -->
           <div class="files-tagline" id="files-via" data-mode="job trash dupes"></div>
@@ -315,13 +319,21 @@
             </ul>
           </div>
           <button id="files-save" type="button" class="btn btn-sm btn-primary" data-mode="job">Save</button>
-          <!-- The download folder's: its trash (a recycling sign, not a bin, as Delete is no button to
-               it), and Delete, what's chosen to the trash; the trash's: Restore and Purge -->
-          <div class="d-flex align-items-center gap-2 me-auto" data-mode="downloads trash">
-            <button id="files-trash" type="button" class="btn btn-sm btn-outline-secondary"
-              aria-pressed="false"><i class="bi bi-recycle" aria-hidden="true"></i> Trash</button>
-            <span id="files-count" class="small text-body-secondary"></span>
+          <!-- The download folder's: what's shown, as a job's files' eyes (a button that says how many, and
+               how big, opens an eye for hidden items and one for the tools' partial files, each with how
+               many there are; before it, one that shows them all, greyed out while nothing is hidden), and
+               Delete, what's chosen to the trash. The trash's: how much there is, Restore and Purge -->
+          <div class="btn-group dropup me-auto" data-mode="downloads">
+            <button id="downloads-show-all" type="button" class="btn btn-sm btn-outline-secondary"
+              title="Reset: show all" aria-label="Reset: show all"><i class="bi bi-eye-fill"></i></button>
+            <button id="downloads-shown" type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle"
+              data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false"><i class="bi bi-eye"></i> <span></span></button>
+            <ul class="dropdown-menu small">
+              <li><button id="downloads-show-hidden" type="button" class="dropdown-item files-eye"><i class="bi"></i> Hidden Items <span id="downloads-hidden-count"></span></button></li>
+              <li><button id="downloads-show-partial" type="button" class="dropdown-item files-eye"><i class="bi"></i> Partial Items <span id="downloads-partial-count"></span></button></li>
+            </ul>
           </div>
+          <span id="files-count" class="small text-body-secondary me-auto" data-mode="trash"></span>
           <button id="files-delete" type="button" class="btn btn-sm btn-danger" data-mode="downloads" disabled>Delete</button>
           <button id="files-restore" type="button" class="btn btn-sm btn-outline-primary" data-mode="trash" disabled>Restore</button>
           <button id="files-purge" type="button" class="btn btn-sm btn-danger" data-mode="trash" disabled>Purge</button>

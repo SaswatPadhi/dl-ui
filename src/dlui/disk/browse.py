@@ -1,12 +1,12 @@
 """The download folder, looked through from the page: its folders, and each file shown as the
 browser shows it (each browser what it can).
 
-Nothing outside the download folder is reached this way, nor anything hidden in it (a name that
-starts with "."), dl-ui's own folder (.dl-ui: its logs, pictures and partial files) among them:
-not by "..", nor by a link that points out of it or into a hidden one. The tools write the
-download folder, and could swap a folder in it for a link at any moment: so a path is opened
-once (``safefs``: links that stay in the folder alone), and what's opened is checked, then used,
-by its file descriptor; never the path again.
+Nothing outside the download folder is reached this way, nor dl-ui's own folders in it
+(``OURS``: its pictures and clips, its trash): not by "..", nor by a link that points out of it
+or into one of those. The tools write the download folder, and could swap a folder in it for a
+link at any moment: so a path is opened once (``safefs``: links that stay in the folder alone),
+and what's opened is checked, then used, by its file descriptor; never the path again. Hidden
+names (that start with ".") and what the tools are still writing are listed when asked for.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ import os
 import re
 import stat
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple
@@ -155,22 +155,26 @@ def within(path: str, folder: str) -> bool:
     return path == folder or path.startswith(f"{folder}/")
 
 
-def hidden(path: Path, base: Path) -> bool:
-    """Whether ``path`` (a real one: no links on its way) is out of ``base``, or hidden in it."""
+# dl-ui's own folders at the downloads' top, never listed nor reached: its pictures and clips
+# (config's previews_dir) and its trash (trash_fs.TRASH)
+OURS = frozenset({".dl-ui", ".trash"})
+
+
+def walled(path: Path, base: Path) -> bool:
+    """Whether ``path`` (a real one: no links on its way) is out of ``base``, or in dl-ui's own
+    folders there (``OURS``)."""
     if path == base:
         return False
-    return not path.is_relative_to(base) or any(
-        part.startswith(".") for part in path.relative_to(base).parts
-    )
+    return not path.is_relative_to(base) or path.relative_to(base).parts[0] in OURS
 
 
 @contextlib.contextmanager
 def _opened(base: Path, rel: str, flags: int) -> Iterator[tuple[int, Path] | None]:
     """``rel`` ("a/b/c.mp4", as the page names it) in ``base`` (a real path), opened once: its
     descriptor and where it really is (closed after); None if it isn't there, or is out of
-    ``base`` or hidden in it (or a link on its way points there)."""
+    ``base`` or in dl-ui's own folders there (or a link on its way points there)."""
     parts = PurePosixPath(rel).parts
-    if "\0" in rel or rel.startswith("/") or any(part.startswith(".") for part in parts):
+    if "\0" in rel or rel.startswith("/") or ".." in parts or (parts and parts[0] in OURS):
         yield None
         return
     try:
@@ -180,15 +184,15 @@ def _opened(base: Path, rel: str, flags: int) -> Iterator[tuple[int, Path] | Non
         return
     try:
         real = Path(os.readlink(f"/proc/self/fd/{fd}"))
-        yield None if hidden(real, base) else (fd, real)
+        yield None if walled(real, base) else (fd, real)
     finally:
         os.close(fd)
 
 
 def resolve(base: Path, rel: str) -> Path | None:
     """Where ``rel`` ("a/b/c.mp4", as the page names it) in ``base`` (a real path) really is,
-    if it's there: None if it isn't, or is out of it or hidden in it (or a link on its way
-    points there)."""
+    if it's there: None if it isn't, or is out of it or in dl-ui's own folders there (or a link
+    on its way points there)."""
     with _opened(base, rel, os.O_PATH) as found:
         return found and found[1]
 
@@ -372,11 +376,36 @@ def _judged(own: list[str], others: list[str], seen: list[tuple[str, _Work]]) ->
     return found
 
 
-def _partial_only(base: Path, path: Path) -> bool:
+BUSY = 60.0  # s: a partial file changed so lately, or another of the same file's, is being written
+
+
+def _stem(name: str) -> str:
+    """What a partial file (``partials``) is a part of: the file it's being written as ("x.mp4"'s
+    "x"), or yt-dlp's video ("T [id]"); megatools' own, or a removed download's held, itself."""
+    if name.startswith(_OWN_HIDDEN):
+        return name
+    whole = _OWN.sub("", name)
+    work = _work(whole)
+    return work.stem if work else whole.rpartition(".")[0] or whole
+
+
+def busy(partial: dict[str, float], writing: Collection[str], now: float) -> set[str]:
+    """Of a folder's partial files (``partial``: their names, and when each last changed), those
+    still being written or worked on: those its downloads are writing now (``writing``: names in
+    the folder), and every one of the same file's (``_stem``) as one of those, or as one that
+    changed in the last BUSY s (yt-dlp's streams as they're merged, say). The others are left
+    over: a download's that stopped, or failed, or was removed."""
+    stems = {_stem(name) for name in writing}
+    stems.update(_stem(name) for name, when in partial.items() if now - when < BUSY)
+    return {name for name in partial if name in writing or _stem(name) in stems}
+
+
+def _partial_only(base: Path, path: Path, hidden: bool = False) -> bool:
     """Whether ``path`` (a real folder in ``base``) holds only what the tools are still writing
     (``partials``), in it and in its folders all the way down: something, and no finished file
-    (looked for no further than the first that's surely one). A truly empty one is listed (made
-    or emptied by hand), as is one with a link in it."""
+    (looked for no further than the first that's surely one); a hidden file is one only where
+    ``hidden`` ones are shown. A truly empty one is listed (made or emptied by hand), as is one
+    with a link in it."""
     saw = False
     stack = [path]
     while stack:
@@ -393,9 +422,9 @@ def _partial_only(base: Path, path: Path) -> bool:
             with os.scandir(fd) as listed:
                 for entry in listed:
                     name = entry.name
-                    if not _named(name):
+                    if not _named(name) or (cur == base and name in OURS):
                         continue
-                    if name.startswith("."):
+                    if name.startswith(".") and not hidden:
                         if name.startswith(_OWN_HIDDEN):
                             saw = anything = True
                         continue
@@ -428,42 +457,97 @@ def _partial_only(base: Path, path: Path) -> bool:
     return saw
 
 
-def _unfinished(base: Path, path: Path, rel: str, finished: dict[str, str] | None) -> bool:
-    """Whether a folder holds only what the tools are still writing (``_partial_only``): not
-    looked in where a finished file the downloads' last walk found in it (``finished``: by the
-    folders' paths in ``base``, ``rel`` this one's) is still there."""
+def _unfinished(
+    base: Path, path: Path, rel: str, finished: dict[str, str] | None, hidden: bool = False
+) -> bool:
+    """Whether a folder holds only what the tools are still writing (``_partial_only``, as it's
+    shown: ``hidden`` ones too, or not): not looked in where a finished file the downloads' last
+    walk found in it (``finished``: by the folders' paths in ``base``, ``rel`` this one's) is
+    still there."""
     if finished and (file := finished.get(rel)):
         with contextlib.suppress(OSError, ValueError):
             if safefs.exists(base / file, base):
                 return False
-    return _partial_only(base, path)
+    return _partial_only(base, path, hidden)
+
+
+HIDDEN, PARTIAL = 1, 2  # what's listed when asked for: hidden names, what the tools still write
+
+
+class Listed(list[dict[str, Any]]):
+    """What a folder holds (``folder``), or a search finds (``search``), as it's shown; and how
+    many there are (``counts``: ``all``, and of those, ``hidden`` ones and ``partial`` ones, the
+    tools' work), shown or not."""
+
+    counts: dict[str, int]
+
+
+def _marked(entry: dict[str, Any], what: int, written: set[str]) -> dict[str, Any]:
+    """An entry shown that says what it is: "hidden", "partial" (``what``), and a partial file
+    still being ``written``, "writing"."""
+    if what & HIDDEN:
+        entry["hidden"] = True
+    if what & PARTIAL:
+        entry["partial"] = True
+        if not entry.get("folder") and entry["name"] in written:
+            entry["writing"] = True
+    return entry
+
+
+def _listed(found: list[tuple[dict[str, Any], int]], shows: int, written: set[str]) -> Listed:
+    """Of what's ``found`` (each entry, and what it is: ``HIDDEN``, ``PARTIAL``), those that
+    ``shows`` lets through, each saying what it is (``_marked``), and how many there were."""
+    listed = Listed()
+    listed.counts = {"all": len(found), "hidden": 0, "partial": 0}
+    for entry, what in found:
+        listed.counts["hidden"] += bool(what & HIDDEN)
+        listed.counts["partial"] += bool(what & PARTIAL)
+        if not what & ~shows:
+            listed.append(_marked(entry, what, written))
+    return listed
+
+
+def _writing_in(writing: Collection[str], walked: str) -> set[str]:
+    """Of the files downloads are writing (``writing``: as the downloads name them), the names of
+    those in the folder at ``walked`` (as walks name it: "" for the top)."""
+    return {path.rpartition("/")[2] for path in writing if path.rpartition("/")[0] == walked}
 
 
 def folder(
-    base: Path, rel: str, finished: dict[str, str] | None = None
-) -> list[dict[str, Any]] | None:
-    """What the folder at ``rel`` in ``base`` (a real path) holds, but what's hidden, or what the
-    tools are still writing (``partials``; a folder of only that too: one where ``finished``,
-    from the downloads' last walk, ``Walked``, has a finished file still there isn't looked
-    through): its folders, then its files, by name; None if there's no such folder."""
+    base: Path,
+    rel: str,
+    finished: dict[str, str] | None = None,
+    hidden: bool = False,
+    partial: bool = False,
+    writing: Collection[str] = (),
+) -> Listed | None:
+    """What the folder at ``rel`` in ``base`` (a real path) holds: its folders, then its files,
+    by name; None if there's no such folder. Not what's hidden (a name that starts with "."),
+    unless ``hidden``, nor what the tools are still writing (``partials``; a folder of only that
+    too: one where ``finished``, from the downloads' last walk, ``Walked``, has a finished file
+    still there isn't looked through), unless ``partial``: each of those says what it is, and a
+    partial file still being written (``busy``; ``writing``, the files downloads are writing
+    now, as the downloads name them), so (``_listed``). Never dl-ui's own folders (``OURS``)."""
     with _opened(base, rel, os.O_RDONLY | os.O_DIRECTORY | os.O_NONBLOCK) as found:
         if found is None:
             return None
         fd, real = found
-        entries: list[dict[str, Any]] = []
+        everything: list[tuple[dict[str, Any], int]] = []  # (each, and what it is: _listed)
         own: list[str] = []
         others: list[str] = []
         seen: list[tuple[str, _Work]] = []
         maybe: list[tuple[str, os.stat_result]] = []
+        stamps: dict[str, float] = {}  # (the tools' work: when each last changed)
         walked = "" if real == base else real.relative_to(base).as_posix()  # (as walks name it)
         with os.scandir(fd) as listed:
             for entry in listed:
                 name = entry.name
-                if name.startswith(".") or not _named(name):
+                if not _named(name) or (real == base and name in OURS):
                     continue
+                dot = HIDDEN if name.startswith(".") else 0
                 try:
                     info = _entry(base, real, name) if entry.is_symlink() else entry.stat()
-                except OSError:  # (a link to nothing, in a loop, out or hidden; gone meanwhile)
+                except OSError:  # (a link to nothing, in a loop, out or walled; gone meanwhile)
                     continue
                 if info is None:
                     continue
@@ -474,22 +558,31 @@ def folder(
                     )
                     known = None if linked else finished  # (the walk goes through no link)
                     inner = f"{walked}/{name}" if walked else name
-                    if target is not None and _unfinished(base, target, inner, known):
-                        continue
-                    entries.append(described(name, info))
+                    unfinished = target is not None and _unfinished(
+                        base, target, inner, known, hidden
+                    )
+                    everything.append((described(name, info), dot | PARTIAL * unfinished))
                 elif stat.S_ISREG(info.st_mode):  # (no pipes, sockets or devices)
                     if (sort := _by_itself(name)) == OWN:
                         own.append(name)
+                        stamps[name] = info.st_mtime
+                        everything.append((described(name, info), dot | PARTIAL))
                         continue
                     others.append(name)
                     if sort == SURE:
-                        entries.append(described(name, info))
+                        everything.append((described(name, info), dot))
                     else:
                         seen.append((name, sort))
                         maybe.append((name, info))
     if maybe:  # (finished, or not, by what's beside them)
         work = _judged(own, others, seen)
-        entries += [described(name, info) for name, info in maybe if name not in work]
+        for name, info in maybe:
+            if name in work:
+                stamps[name] = info.st_mtime
+            dot = HIDDEN if name.startswith(".") else 0
+            everything.append((described(name, info), dot | PARTIAL * (name in work)))
+    near = busy(stamps, _writing_in(writing, walked), time.time()) if partial and stamps else set()
+    entries = _listed(everything, HIDDEN * hidden | PARTIAL * partial, near)
     entries.sort(key=lambda entry: (not entry.get("folder"), entry["name"].casefold()))
     return entries
 
@@ -545,30 +638,52 @@ def _is_file(entry: os.DirEntry[str]) -> bool:
 
 class Walked(dict[str, FolderTotal]):
     """``totals``, and with them, for each folder with a file in it (or in its folders) that's
-    finished whatever's beside it, that file's path in the folder walked (``finished``); and
-    the files counted that were looked for (``files``: by path, their size and when they last
-    changed, as listings say)."""
+    finished whatever's beside it, that file's path in the folder walked (``finished``); the
+    files counted that were looked for (``files``: by path, their size and when they last
+    changed, as listings say); and for each folder with hidden files in it, or the tools' work,
+    its totals with those counted (``more``: with hidden ones, with the tools', with both)."""
 
     finished: dict[str, str]
     files: dict[str, tuple[int, str]]
+    more: dict[str, tuple[FolderTotal, FolderTotal, FolderTotal]]
+
+
+def _merge(into: list[Any], counted: list[Any]) -> None:
+    """A folder's ``[size, files, saved]`` counted in another's."""
+    into[0] += counted[0]
+    into[1] += counted[1]
+    if counted[2] is not None and (into[2] is None or counted[2] > into[2]):
+        into[2] = counted[2]
+
+
+def _kind(more: dict[str, list[list[Any]]], rel: str, what: int) -> list[Any]:
+    """A folder's ``[size, files, saved]`` of one kind of file beside its own (``what``:
+    ``HIDDEN``, ``PARTIAL``, or both), made as it's first needed."""
+    if (kinds := more.get(rel)) is None:
+        kinds = more[rel] = [[0, 0, None], [0, 0, None], [0, 0, None]]
+    return kinds[what - 1]
 
 
 def totals(base: Path, keep: Callable[[str], bool] | None = None) -> Walked:
     """How big each folder of ``base`` (a real path) is, how many files it has, and the latest
     completion timestamp (``st_ctime``) across all its subfolders and files: by its path there
-    ("a/b"; "" for ``base`` itself). Hidden files aren't counted, nor what the tools are still
-    writing (``partials``), nor anything through a link (a link's own folder is counted where it
-    is), nor what's in a folder that can't be read. The files counted whose names ``keep`` says
-    yes to are found too (``Walked.files``)."""
+    ("a/b"; "" for ``base`` itself). Hidden files aren't counted (nor what's in a hidden
+    folder), nor what the tools are still writing (``partials``), but in ``Walked.more``; nor
+    anything through a link (a link's own folder is counted where it is), nor what's in a folder
+    that can't be read, nor dl-ui's own folders. The files counted whose names ``keep`` says yes
+    to are found too (``Walked.files``)."""
     own: dict[str, list[Any]] = {}
+    more: dict[str, list[list[Any]]] = {}  # (each folder's of each kind: _kind)
     noted: dict[str, str] = {}  # (a finished file in each folder: Walked.finished)
     files: dict[str, tuple[int, str]] = {}  # (those looked for: Walked.files)
     order: list[str] = []  # each folder before those in it
+    hid: set[str] = set()  # (the folders in a hidden one, or hidden themselves)
     stack = [""]
     while stack:
         rel = stack.pop()
         order.append(rel)
         own[rel] = counted = [0, 0, None]
+        shown = rel not in hid
         try:
             fd = safefs.opened(base / rel if rel else base, base, _LISTED)
         except (OSError, ValueError):  # (gone meanwhile, or not to be read)
@@ -579,37 +694,49 @@ def totals(base: Path, keep: Callable[[str], bool] | None = None) -> Walked:
             with os.scandir(fd) as listed:
                 for entry in listed:
                     name = entry.name
-                    if name.startswith(".") or not _named(name):
+                    if not _named(name) or (not rel and name in OURS):
                         continue
                     try:
                         if entry.is_dir(follow_symlinks=False):
-                            stack.append(f"{rel}/{name}" if rel else name)
+                            stack.append(inner := f"{rel}/{name}" if rel else name)
+                            if name[0] == "." or not shown:
+                                hid.add(inner)
                         elif entry.is_file(follow_symlinks=False):
                             if (sort := _by_itself(name)) == SURE:
                                 info = entry.stat(follow_symlinks=False)
+                                if name[0] == ".":
+                                    _count(_kind(more, rel, HIDDEN), info)
+                                    continue
                                 counted[0] += info.st_size
                                 counted[1] += 1
                                 if counted[2] is None or info.st_ctime > counted[2]:
                                     counted[2] = info.st_ctime
                                 sure = name
-                                if keep and keep(name):
+                                if keep and shown and keep(name):
                                     path = f"{rel}/{name}" if rel else name
                                     files[path] = (info.st_size, stamp(info))
-                            elif sort != OWN:
+                            elif sort == OWN:
+                                what = PARTIAL | HIDDEN * (name[0] == ".")
+                                _count(_kind(more, rel, what), entry.stat(follow_symlinks=False))
+                            else:
                                 maybe.append(entry)
                     except OSError:  # (gone meanwhile)
                         continue
             if maybe:  # (finished, or not, by what's beside them: the folder's files, again)
                 with os.scandir(fd) as listed:
-                    names = [e.name for e in listed if e.name[0] != "." and _is_file(e)]
+                    names = [e.name for e in listed if _is_file(e)]
                 work = partials(name for name in names if _named(name))
                 for entry in maybe:
-                    if entry.name not in work:
-                        with contextlib.suppress(OSError):  # (gone meanwhile)
-                            _count(counted, info := entry.stat(follow_symlinks=False))
-                            if keep and keep(entry.name):
-                                path = f"{rel}/{entry.name}" if rel else entry.name
-                                files[path] = (info.st_size, stamp(info))
+                    with contextlib.suppress(OSError):  # (gone meanwhile)
+                        info = entry.stat(follow_symlinks=False)
+                        what = PARTIAL * (entry.name in work) | HIDDEN * (entry.name[0] == ".")
+                        if what:
+                            _count(_kind(more, rel, what), info)
+                            continue
+                        _count(counted, info)
+                        if keep and shown and keep(entry.name):
+                            path = f"{rel}/{entry.name}" if rel else entry.name
+                            files[path] = (info.st_size, stamp(info))
             if sure is not None:
                 noted[rel] = f"{rel}/{sure}" if rel else sure
         except OSError:
@@ -618,18 +745,45 @@ def totals(base: Path, keep: Callable[[str], bool] | None = None) -> Walked:
             os.close(fd)
     for rel in reversed(order):  # (a folder's after those in it: theirs are its own by then)
         if rel:
-            up_rel = rel.rpartition("/")[0]
-            up = own[up_rel]
-            up[0] += own[rel][0]
-            up[1] += own[rel][1]
-            if (child_saved := own[rel][2]) is not None and (up[2] is None or child_saved > up[2]):
-                up[2] = child_saved
+            up, _, name = rel.rpartition("/")
+            kinds = more.get(rel)
+            if name[0] == ".":  # (all of it hidden, from the folder it's in)
+                _merge(_kind(more, up, HIDDEN), own[rel])
+                if kinds:
+                    _merge(_kind(more, up, HIDDEN), kinds[0])
+                    _merge(_kind(more, up, HIDDEN | PARTIAL), kinds[1])
+                    _merge(_kind(more, up, HIDDEN | PARTIAL), kinds[2])
+                continue  # (nor is a finished file in it one of that folder's)
+            _merge(own[up], own[rel])
+            if kinds:
+                for what in (HIDDEN, PARTIAL, HIDDEN | PARTIAL):
+                    _merge(_kind(more, up, what), kinds[what - 1])
             if rel in noted:
-                noted.setdefault(up_rel, noted[rel])
+                noted.setdefault(up, noted[rel])
     found = Walked({rel: FolderTotal(*counted) for rel, counted in own.items()})
     found.finished = noted
     found.files = files
+    found.more = {}
+    for rel, (hidden, partial, both) in more.items():
+        ways = []
+        for kinds in ((hidden,), (partial,), (hidden, partial, both)):
+            way = list(own[rel])
+            for each in kinds:
+                _merge(way, each)
+            ways.append(FolderTotal(*way))
+        if any(way != found[rel] for way in ways):
+            found.more[rel] = (ways[0], ways[1], ways[2])
     return found
+
+
+def total(
+    found: dict[str, FolderTotal], rel: str, hidden: bool = False, partial: bool = False
+) -> FolderTotal | None:
+    """A folder's totals (``totals``) as it's shown: its hidden files counted too (``hidden``),
+    and what the tools are still writing (``partial``); None until it's counted."""
+    if (hidden or partial) and (ways := getattr(found, "more", {}).get(rel)):
+        return ways[HIDDEN * hidden + PARTIAL * partial - 1]
+    return found.get(rel)
 
 
 SEARCHED = 1000  # names found at most
@@ -637,14 +791,21 @@ SEARCH_TIME = 3.0  # s spent looking at most
 
 
 def search(
-    base: Path, rel: str, needle: str, finished: dict[str, str] | None = None
-) -> tuple[list[dict[str, Any]], bool] | None:
+    base: Path,
+    rel: str,
+    needle: str,
+    finished: dict[str, str] | None = None,
+    hidden: bool = False,
+    partial: bool = False,
+    writing: Collection[str] = (),
+) -> tuple[Listed, bool] | None:
     """The names that hold ``needle`` (whatever its case) in the folder at ``rel`` in ``base``
     (a real path) and in its folders, all the way down, the nearest first: up to SEARCHED
     of them, each as ``folder()`` lists it, with ``path``, the folder it's in from ``rel``
     ("" for that one); and whether there were more (or looking took too long). None if there's
-    no such folder. Hidden names aren't listed, nor what the tools are still writing (nor a
-    folder of only that: ``finished`` as for ``folder``), nor anything through a link."""
+    no such folder. What's hidden, or the tools' work (or a folder of only that: ``finished``
+    as for ``folder``), as ``folder`` lists it: so is what's in such a folder, which isn't looked
+    through unless it's shown. Never anything through a link, nor dl-ui's own folders."""
     limit = SEARCHED
     with _opened(base, rel, _LISTED) as found:
         if found is None:
@@ -652,11 +813,14 @@ def search(
         top = found[1]
     walked = "" if top == base else top.relative_to(base).as_posix()  # (as walks name it)
     needle = needle.casefold()
-    hits: list[dict[str, Any]] = []
+    shows = HIDDEN * hidden | PARTIAL * partial
+    hits = Listed()
+    hits.counts = counts = {"all": 0, "hidden": 0, "partial": 0}
     until = time.monotonic() + SEARCH_TIME
-    queue: collections.deque[str] = collections.deque([""])
+    # (each folder to look through, and what it is, by those on its way: HIDDEN, PARTIAL)
+    queue: collections.deque[tuple[str, int]] = collections.deque([("", 0)])
     while queue:
-        sub = queue.popleft()
+        sub, within = queue.popleft()
         cur = top / sub if sub else top
         try:  # (no link on its way from the download folder: ``top`` is where it really is)
             fd = safefs.opened(cur, base, _LISTED)
@@ -665,37 +829,53 @@ def search(
         try:
             with os.scandir(fd) as listed:  # (each stat'ed only if it's found: d_type tells)
                 here = sorted(
-                    (e for e in listed if not e.name.startswith(".") and _named(e.name)),
+                    (e for e in listed if _named(e.name) and not (cur == base and e.name in OURS)),
                     key=lambda e: e.name.casefold(),
                 )
-            work: set[str] | None = None  # (those of yt-dlp's work, if any's named so)
+            work: set[str] | None = None  # (the tools' work, if any's named so: partials)
+            written: set[str] | None = None  # (of that, what's still being written: busy)
             for entry in here:
                 name = entry.name
+                what = within | (HIDDEN if name.startswith(".") else 0)
+                found_it = needle in name.casefold()
                 try:
                     if entry.is_dir(follow_symlinks=False):
+                        if what & HIDDEN & ~shows and not found_it:
+                            continue  # (not looked through, nor found)
                         inner = f"{sub}/{name}" if sub else name
                         whole = f"{walked}/{inner}" if walked else inner
-                        if _unfinished(base, cur / name, whole, finished):
-                            continue
-                        queue.append(inner)
-                    elif (
-                        not entry.is_file(follow_symlinks=False)
-                        or (sort := _by_itself(name)) == OWN
-                    ):
+                        if _unfinished(base, cur / name, whole, finished, hidden):
+                            what |= PARTIAL
+                        if not what & ~shows:
+                            queue.append((inner, what))
+                    elif not entry.is_file(follow_symlinks=False):
                         continue
+                    elif (sort := _by_itself(name)) == OWN:
+                        what |= PARTIAL
                     elif sort != SURE:  # (yt-dlp's work, or a finished file?)
                         if work is None:
                             work = partials(e.name for e in here if _is_file(e))
                         if name in work:
-                            continue
-                    if needle not in name.casefold():
+                            what |= PARTIAL
+                    if not found_it:
+                        continue
+                    counts["all"] += 1
+                    counts["hidden"] += bool(what & HIDDEN)
+                    counts["partial"] += bool(what & PARTIAL)
+                    if what & ~shows:
                         continue
                     info = entry.stat(follow_symlinks=False)
                 except OSError:  # (gone meanwhile)
                     continue
                 if len(hits) == limit:
                     return hits, True
-                hits.append({**described(name, info), "path": sub})
+                entry_found = {**described(name, info), "path": sub}
+                if what & PARTIAL and not entry_found.get("folder") and written is None:
+                    if work is None:
+                        work = partials(e.name for e in here if _is_file(e))
+                    at = "/".join(part for part in (walked, sub) if part)
+                    written = _busy_among(here, work, _writing_in(writing, at))
+                hits.append(_marked(entry_found, what, written or set()))
         except OSError:
             pass
         finally:
@@ -703,6 +883,17 @@ def search(
         if time.monotonic() > until:
             return hits, bool(queue)
     return hits, False
+
+
+def _busy_among(here: list[os.DirEntry[str]], work: set[str], writing: set[str]) -> set[str]:
+    """Of a folder's files (``here``), those of the tools' ``work`` still being written
+    (``busy``; ``writing``: the names of those its downloads are writing now)."""
+    stamps: dict[str, float] = {}
+    for entry in here:
+        if entry.name in work:
+            with contextlib.suppress(OSError):  # (gone meanwhile)
+                stamps[entry.name] = entry.stat(follow_symlinks=False).st_mtime
+    return busy(stamps, writing, time.time())
 
 
 TOTALS_FRESH = 10.0  # s a walk's totals are kept at least (or five times as long as it took)
@@ -752,11 +943,11 @@ class Totals:
 
 
 def _entry(base: Path, real: Path, name: str) -> os.stat_result | None:
-    """What a link in the folder (really at ``real``) is of, if that's in ``base`` and not
-    hidden there; None if it isn't."""
+    """What a link in the folder (really at ``real``) is of, if that's in ``base`` and not in
+    dl-ui's own folders there; None if it isn't."""
     fd = safefs.opened(real / name, base, os.O_PATH, resolve=safefs.LINKS)
     try:
-        if hidden(Path(os.readlink(f"/proc/self/fd/{fd}")), base):
+        if walled(Path(os.readlink(f"/proc/self/fd/{fd}")), base):
             return None
         return os.fstat(fd)
     finally:
@@ -766,7 +957,7 @@ def _entry(base: Path, real: Path, name: str) -> os.stat_result | None:
 def opened(base: Path, rel: str) -> tuple[int, os.stat_result] | None:
     """The regular file at ``rel`` in ``base`` (a real path), opened to be shown: its
     descriptor (the caller's to close) and what it is; None if there's none there (or out of
-    ``base``, hidden, or a pipe or a device)."""
+    ``base``, in dl-ui's own folders there, or a pipe or a device)."""
     with _opened(base, rel, os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY) as found:
         if found is None:
             return None

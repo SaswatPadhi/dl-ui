@@ -3,8 +3,8 @@ What's moved in, put back or purged, how big it is, and what's in it. Each a cal
 for a thread; none knows of the jobs, nor of the database.
 
 The tools write the downloads, ``.trash`` too: so dl-ui goes through no link there at all. Where
-the explorer follows links (in the downloads, never out of them, nor into what's hidden), what
-it names is moved: a link itself, never what it points to.
+the explorer follows links (in the downloads, never out of them, nor into dl-ui's own folders),
+what it names is moved: a link itself, never what it points to.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import itertools
 import os
 import shutil
 import stat
+import time
 from collections.abc import Collection, Iterator
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -22,7 +23,7 @@ from typing import Any
 from dlui import safefs
 from dlui.disk import browse, storage
 
-TRASH = ".trash"  # in the downloads: hidden, as .dl-ui is
+TRASH = ".trash"  # in the downloads: one of dl-ui's own folders there (browse.OURS)
 _READ = os.O_RDONLY | os.O_DIRECTORY  # a folder, to list
 _PATH = os.O_PATH | os.O_DIRECTORY  # a folder, for the *at calls
 
@@ -46,10 +47,10 @@ def cleaned(inner: str) -> str:
 
 def split(rel: str) -> tuple[str, ...]:
     """The names on the way to ``rel`` (as the page names a file or folder of the downloads);
-    ValueError for the downloads' top, or what's hidden in them (a name that starts with ".",
-    ".." among them) or out of them."""
+    ValueError for the downloads' top, dl-ui's own folders in them (``browse.OURS``), and what's
+    out of them ("..")."""
     parts = PurePosixPath(rel).parts
-    if not parts or "\0" in rel or rel.startswith("/") or any(p.startswith(".") for p in parts):
+    if not parts or "\0" in rel or rel.startswith("/") or ".." in parts or parts[0] in browse.OURS:
         raise ValueError(rel)
     return parts
 
@@ -58,7 +59,7 @@ def named(base: Path, rel: str) -> tuple[Path, str, bool]:
     """Where ``rel`` (a file or folder of the downloads, as the page names it) really is: the
     real path of the folder it's in (links on the way in the downloads followed, as the explorer
     does), its name, and whether it's a folder (not a link to one). ValueError for the top, and
-    for what's hidden or out of the downloads (or a link on its way points there);
+    for dl-ui's own folders or what's out of the downloads (or a link on its way points there);
     FileNotFoundError if nothing is there."""
     parts = split(rel)
     try:
@@ -70,10 +71,10 @@ def named(base: Path, rel: str) -> tuple[Path, str, bool]:
     with _closing(fd):
         real = Path(os.readlink(f"/proc/self/fd/{fd}"))
         info = os.stat(parts[-1], dir_fd=fd, follow_symlinks=False)
-    if browse.hidden(real, base):
+    if browse.walled(real, base):
         raise ValueError(rel)
     if stat.S_ISLNK(info.st_mode) and browse.resolve(base, rel) is None:
-        raise ValueError(rel)  # (a link the explorer doesn't show: out, hidden, to nothing)
+        raise ValueError(rel)  # (a link the explorer doesn't show: out, walled, to nothing)
     return real, parts[-1], stat.S_ISDIR(info.st_mode)
 
 
@@ -115,22 +116,43 @@ def _listed(fd: int) -> tuple[list[str], list[str]]:
     return files, folders
 
 
+def _staying(at: int, files: list[str], partial: bool, writing: set[str]) -> set[str]:
+    """Of a folder's ``files`` (the folder ``at``), those that stay as it's deleted: what running
+    tools are writing now (``writing``), and their partial files, as the explorer tells them
+    (``browse.partials``: it hides them); where those are shown (``partial``), only those still
+    being written (``browse.busy``), the others left over (a download's that stopped, failed, or
+    was removed)."""
+    own = browse.partials(files)
+    if partial and own:
+        stamps = {}
+        for each in own:
+            with contextlib.suppress(OSError):  # (gone meanwhile)
+                stamps[each] = os.stat(each, dir_fd=at, follow_symlinks=False).st_mtime
+        own = browse.busy(stamps, writing, time.time())
+    return own | writing
+
+
 def still_written(
-    base: Path, real: Path, name: str, folder: bool, writing: Collection[str]
+    base: Path,
+    real: Path,
+    name: str,
+    folder: bool,
+    writing: Collection[str],
+    partial: bool = False,
 ) -> tuple[set[str], bool]:
-    """What of ``name`` (a file or folder in the folder at ``real``: a real path) the tools are
-    still writing, or working on, all the way down: their partial files, as the explorer tells
-    them (``browse.partials``: it hides them), and ``writing`` (those running tools are writing
-    now: curl's goes by its finished file's name); as paths from ``real``, as ``writing`` is
-    too ("name/a/b.jpg.part"; a file's own, its name). And whether anything else is there: a
-    file, all the way down. Never through a link; a folder that can't be read, as it is (nothing
-    of it kept: there's something)."""
+    """What of ``name`` (a file or folder in the folder at ``real``: a real path) stays as it's
+    deleted, all the way down (``_staying``: the tools' partial files, or where those are shown,
+    ``partial``, those still being written; and ``writing``, those running tools are writing
+    now: curl's goes by its finished file's name; a file chosen alone, as if they're shown: it
+    was); as paths from ``real``, as ``writing`` is too ("name/a/b.jpg.part"; a file's own, its
+    name). And whether anything else is there: a file, all the way down. Never through a link; a
+    folder that can't be read, as it is (nothing of it kept: there's something)."""
     kept: set[str] = set()
     other = False
     with _closing(safefs.opened(real, base, _READ)) as top:
         if not folder:
             files, _ = _listed(top)
-            if name in writing or name in browse.partials(files):
+            if name in _staying(top, files, True, {each for each in files if each in writing}):
                 return {name}, False
             return kept, True
         levels = [[safefs.openat2(top, name, _READ), name, None]]  # (each: a folder open, its
@@ -141,8 +163,8 @@ def still_written(
                 if left is None:
                     files, level[2] = _listed(here)
                     left = level[2]
-                    own = browse.partials(files)
-                    own |= {each for each in files if f"{path}/{each}" in writing}
+                    now = {each for each in files if f"{path}/{each}" in writing}
+                    own = _staying(here, files, partial, now)
                     kept.update(f"{path}/{each}" for each in own)
                     other = other or len(own) < len(files)
                 if left:
@@ -161,38 +183,53 @@ def still_written(
     return kept, other
 
 
-def _moved_but(src: int, dst: int, name: str, path: str, kept: set[str], ways: set[str]) -> None:
+def _moved_but(
+    src: int,
+    dst: int,
+    name: str,
+    path: str,
+    kept: set[str],
+    ways: set[str],
+    partial: bool,
+) -> None:
     """The folder ``name`` (in the folder ``src``; ``path``, its path, as ``kept`` and ``ways``
     have theirs) made again in ``dst``, and what's in it moved there, all the way down, but
-    ``kept``, and what the tools started writing since beside it (``browse.partials``), which
-    stay; and the folders on their way (``ways``), each made again there the same way.
-    FileNotFoundError, nothing made, if it's gone."""
+    ``kept``, and what the tools started writing since beside it, which stay (``_staying``, as
+    it's shown: ``partial``); and the folders on their way (``ways``), each made again there the
+    same way. FileNotFoundError, nothing made, if it's gone."""
     with _closing(safefs.openat2(src, name, _READ)) as here:
         os.mkdir(name, dir_fd=dst)
         with _closing(safefs.openat2(dst, name, _PATH)) as there:
             files, folders = _listed(here)
-            started = browse.partials(files)
+            held = {each for each in files if f"{path}/{each}" in kept}
+            staying = _staying(here, files, partial, held)
             for each in files:
-                if each not in started and f"{path}/{each}" not in kept:
+                if each not in staying:
                     with contextlib.suppress(FileNotFoundError):  # (gone meanwhile)
                         safefs.rename_new(here, each, there, each)
             for each in folders:
                 with contextlib.suppress(FileNotFoundError):
                     if (inner := f"{path}/{each}") in ways:
-                        _moved_but(here, there, each, inner, kept, ways)
+                        _moved_but(here, there, each, inner, kept, ways, partial)
                     else:
                         safefs.rename_new(here, each, there, each)
 
 
 def move_except(
-    base: Path, real: Path, name: str, trash_id: str, kept: Collection[str], path: str
+    base: Path,
+    real: Path,
+    name: str,
+    trash_id: str,
+    kept: Collection[str],
+    path: str,
+    partial: bool = False,
 ) -> None:
     """The folder ``name`` (in the folder at ``real``: a real path) moved to a folder of its own
     in the trash, ``.trash/<trash_id>/<name>``, as ``move_in`` moves one, but what of it is
-    ``kept`` (as ``still_written`` has them: "name/a/b.jpg.part"), which stays, with the
-    folders on its way (each of those made again in the trash, what else is in it moved there).
-    Something that couldn't be moved: what was, put back (``path``: the folder's, as the
-    downloads name it), and the error."""
+    ``kept`` (as ``still_written`` has them: "name/a/b.jpg.part", as the tools' partial files
+    are shown: ``partial``), which stays, with the folders on its way (each of those made again
+    in the trash, what else is in it moved there). Something that couldn't be moved: what was,
+    put back (``path``: the folder's, as the downloads name it), and the error."""
     ways = set()  # (the folders on the way to what's kept: "name", "name/a"…)
     for each in kept:
         parts = each.split("/")
@@ -205,7 +242,7 @@ def move_except(
                 raise OSError(errno.EXDEV, "on another file system", name)
             if _holds_mount(real / name):
                 raise OSError(errno.EBUSY, "holds another file system", name)
-            _moved_but(src, dst, name, name, set(kept), ways)
+            _moved_but(src, dst, name, name, set(kept), ways, partial)
     except BaseException:
         with contextlib.suppress(Exception):  # (none of it moved: nothing to put back)
             put_back(base, trash_id, path)

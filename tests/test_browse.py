@@ -3,6 +3,7 @@ and clips of downloaded files by their paths, and moving many to the trash (and 
 
 import asyncio
 import contextlib
+import os
 import threading
 import time
 
@@ -592,7 +593,9 @@ def test_a_folder_with_a_finished_file_still_there_isnt_looked_through(tmp_path,
     (base / "c" / "post_1.f137.mp4").write_bytes(b"x")  # (finished, by what's beside it)
     looked: list[str] = []
     walk = browse._partial_only
-    monkeypatch.setattr(browse, "_partial_only", lambda b, p: looked.append(p.name) or walk(b, p))
+    monkeypatch.setattr(
+        browse, "_partial_only", lambda b, p, *how: looked.append(p.name) or walk(b, p, *how)
+    )
     sizes = browse.totals(base)
     finished = sizes.finished
     assert sizes["a"][:2] == (1, 1) and sizes["c"][:2] == (1, 1)
@@ -669,3 +672,127 @@ def test_saved_timestamp_tracks_finish_time_and_propagates_to_folders(client, se
     assert hits["second.mp4"]["saved"] == top["newer"]["saved"]
     assert hits["newer"]["saved"] == top["newer"]["saved"]
     assert hits["empty"]["saved"] is None
+
+
+def test_hidden_items_and_partial_files_are_listed_when_asked_for(client, settings):
+    """Hidden ones (a name that starts with ".") and the tools' partial files (and a folder of
+    only those) are listed when asked for, each saying so, and folders counted with them; a
+    partial file still being written says that too. How many there are, shown or not, comes
+    with them. dl-ui's own folders never."""
+    root = settings.download_dir
+    site = root / "site"
+    (site / ".h").mkdir(parents=True)
+    (site / "Only").mkdir()
+    (site / "a.mp4").write_bytes(b"x")
+    (site / ".DS_Store").write_bytes(b"x" * 10)
+    (site / ".h" / "in.jpg").write_bytes(b"x" * 100)
+    (site / "old.mp4.part").write_bytes(b"x" * 1000)
+    (site / "new.mp4.part").write_bytes(b"x" * 10000)
+    (site / "Only" / "z.mp4.part").write_bytes(b"x" * 100000)
+    long_ago = time.time() - 2 * browse.BUSY
+    os.utime(site / "old.mp4.part", (long_ago, long_ago))
+    os.utime(site / "Only" / "z.mp4.part", (long_ago, long_ago))
+    (root / ".dl-ui").mkdir(exist_ok=True)
+    (root / ".trash").mkdir(exist_ok=True)
+
+    def shown(**eyes):
+        found = listing(client, "site", **eyes)
+        assert found["counts"] == {"all": 6, "hidden": 2, "partial": 3}
+        return {
+            e["name"]: {k for k in ("hidden", "partial", "writing") if e.get(k)}
+            for e in found["entries"]
+        }
+
+    assert shown() == {"a.mp4": set()}
+    assert shown(hidden=1) == {".h": {"hidden"}, ".DS_Store": {"hidden"}, "a.mp4": set()}
+    assert shown(partial=1) == {
+        "Only": {"partial"}, "a.mp4": set(), "new.mp4.part": {"partial", "writing"},
+        "old.mp4.part": {"partial"},
+    }  # fmt: skip
+    assert len(shown(hidden=1, partial=1)) == 6
+    assert [e["name"] for e in listing(client, "", hidden=1, partial=1)["entries"]] == ["site"]
+    # What a folder holds, as it's shown
+    sizes = {
+        eyes: wait_for(lambda eyes=eyes: folders_shown(client, dict(eyes))["site"]["size"])
+        for eyes in ((), (("hidden", 1),), (("partial", 1),), (("hidden", 1), ("partial", 1)))
+    }
+    assert list(sizes.values()) == [1, 111, 111001, 111111]
+    # Searched, so too: what's in a hidden folder is hidden
+    found = listing(client, "", search=".", hidden=1)
+    assert sorted(e["name"] for e in found["entries"]) == [".DS_Store", ".h", "a.mp4", "in.jpg"]
+    assert all(e.get("hidden") for e in found["entries"] if e["name"] != "a.mp4")
+    assert found["counts"] == {"all": 6, "hidden": 3, "partial": 2}  # (none in Only: not shown)
+    assert listing(client, "", search="in.jpg")["entries"] == []  # (not looked through)
+
+
+def folders_shown(client, eyes):
+    return {e["name"]: e for e in listing(client, "", **eyes)["entries"] if e.get("folder")}
+
+
+def test_partial_files_left_over_go_to_the_trash_those_being_written_stay(client, settings):
+    """A partial file no download is writing (nor has, of the same file, in the last minute)
+    goes to the trash, chosen by itself or in a folder while they're shown; one being written
+    stays, and so does every partial file in a folder deleted while they aren't shown. A hidden
+    file goes, and comes back."""
+    root = settings.download_dir
+    (root / "g").mkdir()
+    (root / "g" / "done.jpg").write_bytes(b"x")
+    (root / "g" / "old.mp4.part").write_bytes(b"x")
+    (root / "g" / "T [id].f137.mp4").write_bytes(b"x")  # (a stream, its audio being written)
+    (root / "g" / "T [id].f140.m4a.part").write_bytes(b"x")
+    long_ago = time.time() - 2 * browse.BUSY
+    for name in ("old.mp4.part", "T [id].f137.mp4"):
+        os.utime(root / "g" / name, (long_ago, long_ago))
+    (root / "h").mkdir()
+    (root / "h" / "left.mp4.part").write_bytes(b"x")
+    os.utime(root / "h" / "left.mp4.part", (long_ago, long_ago))
+
+    failed = client.post("/api/files/delete", json={"paths": ["g/T [id].f137.mp4"]}).json()
+    assert [f["status"] for f in failed["failed"]] == [409]  # (beside one being written)
+    assert client.delete("/api/files/g/old.mp4.part").status_code == 200  # (left over)
+    failed = client.post("/api/files/delete", json={"paths": ["h"]}).json()["failed"]
+    assert [f["status"] for f in failed] == [409]  # (not shown: it stays, and that's all of it)
+    assert sorted(os.listdir(root / "h")) == ["left.mp4.part"]
+    moved = client.post("/api/files/delete", json={"paths": ["h"], "partial": True}).json()
+    assert moved["failed"] == [] and not (root / "h").exists()
+    (root / "g" / "older.mp4.part").write_bytes(b"x")
+    os.utime(root / "g" / "older.mp4.part", (long_ago, long_ago))
+    assert client.post("/api/files/delete", json={"paths": ["g"], "partial": True}).json()["moved"]
+    assert sorted(os.listdir(root / "g")) == ["T [id].f137.mp4", "T [id].f140.m4a.part"]
+
+    (root / ".DS_Store").write_bytes(b"x")
+    entry = client.delete("/api/files/.DS_Store").json()
+    assert not (root / ".DS_Store").exists()
+    assert client.post("/api/trash/restore", json={"ids": [entry["id"]]}).status_code == 200
+    assert (root / ".DS_Store").exists()
+    for path in (".trash", ".dl-ui", "g/%2e%2e/.trash"):
+        assert client.delete(f"/api/files/{path}").status_code == 404, path
+
+
+@pytest.mark.parametrize(
+    ("partial", "writing", "busy"),
+    [
+        ({"a.mp4.part": 0}, set(), set()),  # (left over)
+        ({"a.mp4.part": 1}, set(), {"a.mp4.part"}),  # (changed just now)
+        ({"a.mp4.part": 0}, {"a.mp4.part"}, {"a.mp4.part"}),  # (its download says so)
+        (
+            {"T [x].f137.mp4": 0, "T [x].f140.m4a.part": 1},
+            set(),
+            {"T [x].f137.mp4", "T [x].f140.m4a.part"},
+        ),
+        ({"T [x].f137.mp4": 0, "T [x].temp.mp4": 1}, set(), {"T [x].f137.mp4", "T [x].temp.mp4"}),
+        ({"T [x].f137.mp4": 0, "U [y].f140.m4a.part": 1}, set(), {"U [y].f140.m4a.part"}),
+        (
+            {"f.zip.partial.20261219-101500": 0},
+            {"f.zip"},
+            {"f.zip.partial.20261219-101500"},
+        ),  # (curl's)
+        ({".megatmp.Ab": 0, ".dl-ui-held-0a": 1}, set(), {".dl-ui-held-0a"}),
+    ],
+)
+def test_which_partial_files_are_still_being_written(partial, writing, busy):
+    """By what downloads are writing, and what's changed in the last minute: all of the same
+    file's (yt-dlp's video, its streams and FFmpeg's work on it), or a file and curl's beside it."""
+    now = 1000.0
+    when = {name: now - (1 if recent else 2 * browse.BUSY) for name, recent in partial.items()}
+    assert browse.busy(when, writing, now) == busy

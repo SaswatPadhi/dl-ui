@@ -31,7 +31,7 @@ function sameSite(href, from) {
     return false;
   }
 }
-let files = []; // the files to go through, as shown: {name, src (its address in the API), picture, partial}
+let files = []; // the files to go through, as shown: {name, src (its address in the API), picture, partial, stays}
 let at = 0; // the one shown
 let asked = 0; // the file asked for last: an answer to an earlier one that comes later is old
 let closed = null; // called with the file shown last, as it closes
@@ -60,7 +60,7 @@ export function openViewer(list, start, onClose, onChange = null) {
  * over the same files. */
 async function remove() {
   const it = files[at];
-  if (!changed || deleting || !it) return;
+  if (!changed || deleting || !it || it.stays) return;
   const [list, where, told] = [files, at, changed];
   deleting = bin.disabled = true;
   let entry;
@@ -137,7 +137,7 @@ async function show(n) {
   const ask = ++asked;
   stop();
   $("#viewer-name").textContent = it.partial ? `${it.name} · downloading` : it.name; // (as far as it's there)
-  bin.hidden = !changed;
+  bin.hidden = !changed || it.stays; // (one that can't be moved to the trash)
   place();
   stage.innerHTML = '<span class="spinner-border" role="status" aria-label="Loading"></span>';
   tab.hidden = true; // (until it's known to be one the browser shows)

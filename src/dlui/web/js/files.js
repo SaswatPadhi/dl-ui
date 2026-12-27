@@ -612,6 +612,7 @@ export class Files {
       picture: f.thumb ? this.picture(f) : null,
       src: this.src(f),
       partial: this.partial(f),
+      stays: this.stays(f),
     }));
     openViewer(files, Math.max(0, playable.indexOf(it)), (last) => tiles.focus(last.idx), () => current?.again());
   }
@@ -620,6 +621,9 @@ export class Files {
 
   /** Whether a file isn't all there yet (being downloaded). */
   partial() { return false; }
+
+  /** Whether a file stays as the viewer's 🗑 is pressed: none has one then. */
+  stays() { return false; }
 }
 
 /** A row's buttons, at its right: the bottom one (⚡, or a ring), then the top one (🗑). */

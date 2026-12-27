@@ -235,9 +235,14 @@ class Files:
         """The files running downloads' tools are writing now in ``rel`` (a file or folder of
         the downloads, as the page names it), as the downloads name them: left as they are as
         the download folder's Delete takes what's downloaded there (``Trash.delete``)."""
+        return {at for at in await self.writing_now() if within(at, rel)}
+
+    async def writing_now(self) -> set[str]:
+        """The files running downloads' tools are writing now, as the downloads name them: the
+        download folder's window says which of the tools' partial files are (``GET /files``)."""
         root, found = self.settings.download_dir, set()
         for run in list(self.manager.active.values()):
             for path in await run.writing.now():
-                if (at := downloads_path(path, root)) is not None and within(at, rel):
+                if (at := downloads_path(path, root)) is not None:
                     found.add(at)
         return found

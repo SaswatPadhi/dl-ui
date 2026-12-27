@@ -25,6 +25,7 @@ class PathsIn(BaseModel):
     paths: list[Annotated[str, StringConstraints(min_length=1, max_length=4096)]] = Field(
         min_length=1, max_length=MOST_AT_ONCE
     )
+    partial: bool = False  # (the tools' partial files are shown: see DELETE /files/{path})
 
 
 @router.get("/files")
@@ -33,6 +34,8 @@ async def list_folder(
     svc: Svc,
     path: str = "",
     search: Annotated[str, Query(max_length=200)] = "",
+    hidden: bool = False,
+    partial: bool = False,
 ) -> Response:
     """A folder of the download folder (``path`` in it, e.g. "site/gallery"; its top by
     default): its folders, then its files, by name. Each file with its size, when it last
@@ -43,28 +46,38 @@ async def list_folder(
     and its length (``duration``) once they're known; one with copies (``GET /dupes``), with
     how many it has, itself counted, and how many of those are downloaded (``dupes``: [3, 2],
     say). Each folder with its ``size`` and the number of ``files`` in it, all the way down
-    (null until they're counted, which they are again every few seconds). Hidden ones (a name
-    starting with "."), dl-ui's own folder among them, aren't listed, nor reached; nor is
-    anything out of the download folder (a link that points out of it). Nor are the files the
-    tools are still writing or working on ("x.mp4.part"; yt-dlp's streams, till they're
-    merged: ``browse.partials``), nor a folder holding only those.
+    (null until they're counted, which they are again every few seconds), as they're listed:
+    those hidden, or the tools', counted where they're shown. dl-ui's own folders aren't
+    listed, nor reached (its pictures and clips, its trash); nor is anything out of the download
+    folder (a link that points out of it).
+
+    Hidden ones (a name starting with ".") are listed with ``hidden``, each saying so
+    (``"hidden": true``), and the files the tools are still writing or working on with
+    ``partial`` ("x.mp4.part"; yt-dlp's streams, till they're merged: ``browse.partials``), and
+    a folder holding only those, each saying so (``"partial": true``), and a file of theirs
+    still being written (as their downloads say, or by what's changed in the last minute:
+    ``browse.busy``), that too (``"writing": true``: Delete leaves it). ``counts``, how many there
+    are, shown or not: ``all``, and of those, ``hidden`` ones and ``partial`` ones.
 
     With ``search``, the names that hold it (whatever its case) in the folder and in its
     folders, all the way down, the nearest first, each with ``path``, the folder it's in
     from ``path`` ("" for that one): at most a thousand, and ``more`` says whether there were
-    others (or looking took too long).
+    others (or looking took too long). What's in a hidden folder, or one of the tools', is as
+    that folder is (and looked through only where it's shown).
 
     It's tagged (``ETag``): asked again with that tag (``If-None-Match``), it answers 304, with
     nothing more, while it's the same (the window lists its folder every second or so)."""
     base = svc.settings.download_dir.resolve()
     needle = search.strip()
     finished = svc.totals.finished()  # (a finished file in each folder, as last walked)
+    writing = await svc.manager.files.writing_now() if partial else set()
+    shown = (hidden, partial, writing)
     if needle:
-        found = await asyncio.to_thread(browse.search, base, path, needle, finished)
+        found = await asyncio.to_thread(browse.search, base, path, needle, finished, *shown)
         if found is None:
             raise HTTPException(404, "No such folder")
         entries, more = found
-    elif (entries := await asyncio.to_thread(browse.folder, base, path, finished)) is None:
+    elif (entries := await asyncio.to_thread(browse.folder, base, path, finished, *shown)) is None:
         raise HTTPException(404, "No such folder")
     svc.trash.warm()  # (ahead of a deletion)
     rel = "/".join(Path(path).parts)
@@ -73,7 +86,7 @@ async def list_folder(
     for entry in entries:
         here = "/".join(part for part in (rel, entry.get("path"), entry["name"]) if part)
         if entry.get("folder"):
-            if (counted := sizes.get(here)) is not None:
+            if (counted := browse.total(sizes, here, hidden, partial)) is not None:
                 entry["size"], entry["files"] = counted.size, counted.files
                 entry["saved"] = (
                     browse.stamp_at(counted.saved) if counted.saved is not None else None
@@ -84,7 +97,7 @@ async def list_folder(
             entry |= svc.peeks.about(here, entry)
             if counted := svc.manager.copies.counts(f"p:{here}"):
                 entry["dupes"] = counted
-    answer: dict[str, Any] = {"path": rel, "entries": entries}
+    answer: dict[str, Any] = {"path": rel, "entries": entries, "counts": entries.counts}
     if needle:
         answer |= {"search": needle, "more": more}
     return Tagged(answer).to(request)
@@ -133,7 +146,7 @@ async def get_download(path: str, request: Request, svc: Svc) -> FileResponse:
 
 
 @router.delete("/files/{path:path}")
-async def delete_download(path: str, svc: Svc) -> dict[str, Any]:
+async def delete_download(path: str, svc: Svc, partial: bool = False) -> dict[str, Any]:
     """Move a file or folder of the download folder (``path`` in it, e.g. "site/gallery") to the
     trash: an entry of its own there (as ``GET /trash`` lists them), for 30 days, until it's
     put back (``POST /trash/{id}/restore``) or purged. A link is moved itself, never
@@ -141,9 +154,11 @@ async def delete_download(path: str, svc: Svc) -> dict[str, Any]:
     downloaded, nor chosen (``trashed``); what the tools are still writing, or working on (their
     partial files, which the folder's listing hides, and a file a running download is writing),
     stays where it is, with the folders on its way, and their downloads go on, nothing of them
-    unchosen (409 if that's all there is of it). 409 for what's on another drive than the trash
-    (a folder mounted in the downloads), or holds one."""
-    entry = await svc.trash.delete(path, whole=False)
+    unchosen (409 if that's all there is of it). Where their partial files are shown
+    (``partial``), and for one of those deleted by itself, only those still being written stay
+    (``"writing"``, as ``GET /files`` says): the others are left over, and go. 409 for what's
+    on another drive than the trash (a folder mounted in the downloads), or holds one."""
+    entry = await svc.trash.delete(path, whole=False, partial=partial)
     svc.totals.changed()
     return entry
 
@@ -151,13 +166,14 @@ async def delete_download(path: str, svc: Svc) -> dict[str, Any]:
 @router.post("/files/delete")
 async def delete_downloads(body: PathsIn, svc: Svc) -> dict[str, Any]:
     """Move files and folders of the download folder to the trash, each as
-    ``DELETE /files/{path}`` moves one: ``moved``, their entries there (as it answers), and
-    ``failed``, those that weren't (``path``, ``status``, ``error``: why)."""
+    ``DELETE /files/{path}`` moves one (``partial`` as it takes it): ``moved``, their entries
+    there (as it answers), and ``failed``, those that weren't (``path``, ``status``, ``error``:
+    why)."""
     moved: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []
     for path in dict.fromkeys(body.paths):
         try:
-            moved.append(await svc.trash.delete(path, whole=False))
+            moved.append(await svc.trash.delete(path, whole=False, partial=body.partial))
         except UserError as exc:
             failed.append({"path": path, "status": exc.status, "error": str(exc)})
     if moved:

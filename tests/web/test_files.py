@@ -5,7 +5,9 @@ shown."""
 
 from __future__ import annotations
 
+import os
 import re
+import time
 
 import pytest
 
@@ -27,6 +29,7 @@ from tests.web.conftest import (
 )
 
 COUNT = "() => document.querySelector('#files-count').textContent"
+SHOWN = "() => document.querySelector('#downloads-shown').textContent.trim()"
 NONE = """() => { const none = document.querySelector('#files-none');
   return none.classList.contains('d-none') ? null : none.textContent; }"""
 SORTS = "() => document.querySelector('#files-sort').checkVisibility()"
@@ -38,11 +41,11 @@ def test_an_empty_folder_counts_0_items(page, site):
     search that finds nothing keeps them."""
     page.click("#open-downloads")
     page.wait_for_selector("#files-modal.show")
-    until(page, f"() => ({COUNT})() === '0 items'")
+    until(page, f"() => ({SHOWN})() === '0 items'")
     assert page.evaluate(NONE) == "Downloads is empty"
     assert not page.evaluate(SORTS)
     (site.downloads / "nothing").mkdir()
-    until(page, f"() => ({COUNT})() === '1 item'")  # (listed again every second)
+    until(page, f"() => ({SHOWN})() === '1 item'")  # (listed again every second)
     assert page.evaluate(NONE) is None
     assert page.evaluate(SORTS)
     page.fill("#files-filter", "zzz")
@@ -52,7 +55,7 @@ def test_an_empty_folder_counts_0_items(page, site):
     until(page, f"() => ({NONE})() === null")
     page.click("#files-list [data-open]")
     page.wait_for_selector("#files-list [data-up]")
-    until(page, f"() => ({COUNT})() === '0 items'")
+    until(page, f"() => ({SHOWN})() === '0 items'")
     assert page.evaluate(NONE) == "This folder is empty"  # (".." alone)
     assert not page.evaluate(SORTS)
     page.click("#files-trash")
@@ -280,16 +283,16 @@ def test_files_chosen_on_a_phone_leave_the_list_where_it_is(browser):
     with serve(files=[f"a file {n}.txt" for n in range(12)]) as site:
         page = open_page(browser, site.url, PHONE)
         page.click("#open-downloads")
-        until(page, f"() => ({COUNT})().startsWith('12 items')")
+        until(page, f"() => ({SHOWN})().startsWith('All 12 items')")
         high = "() => document.querySelector('#files-modal .modal-footer').offsetHeight"
         line = until(page, high)
         for n in range(3):
             page.check(f"#files-list [data-idx='{n}'] input")
         assert page.inner_text("#files-delete").startswith("Delete 3 files")
-        assert page.is_hidden("#files-count")
+        assert page.is_hidden("#downloads-shown > span")
         assert page.evaluate(high) < line + 10  # (another line is 30 or more)
         page.click("#files-modal [data-select=none]")
-        assert page.is_visible("#files-count")
+        assert page.is_visible("#downloads-shown > span")
         page.context.close()
         assert not page.errors
 
@@ -631,3 +634,39 @@ def test_downloads_opened_again_show_what_they_were(browser):
         until(page, f"() => ({names})().length === 3")
         page.context.close()
         assert not page.errors
+
+
+def test_hidden_items_and_partial_files_are_shown_by_their_eyes(page, site):
+    """Hidden items and the tools' partial files are left out till their eyes show them (in every
+    folder, from then on): the eyes' button says how many are shown of how many, each eye how many
+    are of its kind, and the eye before it shows them all, greyed out while nothing's hidden. A
+    partial file still being written can't be chosen; one left over can, and goes to the trash."""
+    (site.downloads / "a.txt").write_text("a")
+    (site.downloads / ".hidden.txt").write_text("h")
+    (site.downloads / "old.mp4.part").write_text("o")
+    long_ago = time.time() - 3600
+    os.utime(site.downloads / "old.mp4.part", (long_ago, long_ago))
+    (site.downloads / "new.mp4.part").write_text("n")  # (just written: being written)
+    page.click("#open-downloads")
+    until(page, f"() => ({SHOWN})() === '1 of 4 shown · 1\u00a0B'")
+    assert page.evaluate(NAMES) == ["a.txt"]
+    assert page.is_enabled("#downloads-show-all")
+    page.click("#downloads-shown")
+    counts = [page.inner_text(f"#downloads-{kind}-count") for kind in ("hidden", "partial")]
+    assert counts == ["1", "2"]
+    page.click("#downloads-show-hidden")
+    until(page, f"() => ({SHOWN})() === '2 of 4 shown · 2\u00a0B'")
+    assert page.evaluate(NAMES) == [".hidden.txt", "a.txt"]
+    assert page.evaluate("() => localStorage.getItem('dlui.explorer.show-hidden')") == "true"
+    page.click("#downloads-show-all")
+    until(page, f"() => ({SHOWN})() === 'All 4 items · 4\u00a0B'")
+    assert page.evaluate(NAMES) == [".hidden.txt", "a.txt", "new.mp4.part", "old.mp4.part"]
+    assert page.is_disabled("#downloads-show-all")
+    assert page.is_disabled("#files-list .file-row:has-text('new.mp4.part') input")
+    page.check("#files-list .file-row:has-text('old.mp4.part') input")
+    with page.expect_request(lambda r: r.url.endswith("/api/files/delete")) as sent:
+        page.click("#files-delete")
+    assert sent.value.post_data_json == {"paths": ["old.mp4.part"], "partial": True}
+    until(page, f"() => ({NAMES})().length === 3")
+    assert not (site.downloads / "old.mp4.part").exists()
+    assert (site.downloads / "new.mp4.part").exists()

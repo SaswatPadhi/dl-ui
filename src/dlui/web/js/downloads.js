@@ -2,7 +2,9 @@
 // what's chosen to the trash (Undo puts it back). Listed again every second while it's shown (a search's
 // finds, every few: it looks through every folder below), by its tag: the server says whether it's as it
 // was (304), and while it is, it's asked a little less often each time, up to every few seconds. Each
-// folder has how big it is; pictures and clips are made as they come into view.
+// folder has how big it is; pictures and clips are made as they come into view. Hidden items (a name
+// that starts with ".") and the tools' partial files are shown only by their eyes (in every folder); a
+// partial file still being written can't be chosen (Delete leaves it).
 
 import { address, baseName, current, folderDepth, hollow, join, keyOf, nameQuery, openWindow, parentOf, plural, show, stepBack, stepIn, UNFOUND } from "./files.js";
 import { FolderFiles, listedSize, numberOf, POLL, savedAt } from "./folderfiles.js";
@@ -12,6 +14,14 @@ import { $, api, bytes, storage, toast } from "./util.js";
 const POLL_MOST = 5000;
 const POLL_SEARCH = 3000;
 const PATH = "dlui.explorer.path"; // the folder it was at last
+// Whether hidden items and the tools' partial files are shown: in every folder
+const eyes = {
+  hidden: storage.get("dlui.explorer.show-hidden", false),
+  partial: storage.get("dlui.explorer.show-partial", false),
+};
+const EYES = { hidden: "hidden items", partial: "partial items" };
+/** The eyes, as the server's asked for them ("&hidden=1"). */
+const shownBy = () => Object.entries(eyes).filter(([, on]) => on).map(([kind]) => `&${kind}=1`).join("");
 
 /** Of files and folders chosen (a search's, from all over), those not in a folder that's chosen too:
  * they go with it. */
@@ -28,8 +38,9 @@ const countOf = (files) => {
 
 class Downloads extends FolderFiles {
   going = null; // the folder being fetched, while navigating, so that rapid steps back don't repeat
-  tag = null; // {of: "path\nsearch", etag}: its listing as last taken
+  tag = null; // {of: "path\nsearch\neyes", etag}: its listing as last taken
   unchanged = 0; // the times in a row it was listed as it was
+  counts = null; // how many there are, shown or not: {all, hidden, partial}, as the server says
 
   /** ``here``: the folder shown ("": the top), as the server names it; ``remember``: whether it's the one
    * shown next time (not one opened for a job). */
@@ -49,7 +60,20 @@ class Downloads extends FolderFiles {
 
   get at() { return this.going ?? this.here; }
 
-  get last() { return `${super.last}\n${nameQuery()}`; } // (the server's asked for a search's finds)
+  get last() { return `${super.last}\n${nameQuery()}${shownBy()}`; } // (the server's asked for a search's finds)
+
+  kept(part) { return { ...super.kept(part), counts: this.counts }; }
+
+  recall(was) {
+    this.counts = was.counts;
+    super.recall(was);
+  }
+
+  /** A partial file being written, chosen while it wasn't: no longer. */
+  take(fresh, how) {
+    for (const it of fresh) if (it.writing) this.chosen.delete(it.idx);
+    super.take(fresh, how);
+  }
 
   /** The same folder, opened again. */
   anew() { return new Downloads(this.at, this.remember); }
@@ -64,11 +88,12 @@ class Downloads extends FolderFiles {
     const query = nameQuery();
     const late = () => !this.shown || ask !== this.asks;
     if (to !== this.here) this.going = to;
-    const of = `${to}\n${query}`;
+    const eyed = shownBy();
+    const of = `${to}\n${query}\n${eyed}`;
     let answer;
     try {
       const since = polled && this.got && this.tag?.of === of ? this.tag.etag : null;
-      const asked = await api(`/files?path=${encodeURIComponent(to)}${query ? `&search=${encodeURIComponent(query)}` : ""}`,
+      const asked = await api(`/files?path=${encodeURIComponent(to)}${query ? `&search=${encodeURIComponent(query)}` : ""}${eyed}`,
         { since, withHeaders: true });
       if (late()) return;
       if (asked.body === null) { // (as it was)
@@ -77,7 +102,7 @@ class Downloads extends FolderFiles {
         return;
       }
       answer = asked.body;
-      this.tag = { of: `${answer.path}\n${query}`, etag: asked.headers.get("ETag") };
+      this.tag = { of: `${answer.path}\n${query}\n${eyed}`, etag: asked.headers.get("ETag") };
     } catch (e) {
       if (late()) return;
       if (e.status === 404 && to) return this.list(parentOf(to), { top });
@@ -86,8 +111,9 @@ class Downloads extends FolderFiles {
       this.failing = true;
       return;
     }
-    if (query !== nameQuery()) return; // (another's typed: on its way)
+    if (query !== nameQuery() || eyed !== shownBy()) return; // (another's typed, or an eye: on its way)
     this.unchanged = 0;
+    this.counts = answer.counts;
     this.going = null;
     const moved = answer.path !== this.here;
     this.here = answer.path;
@@ -119,7 +145,13 @@ class Downloads extends FolderFiles {
 
   found() { return this.items; }
 
-  none() { return nameQuery() ? UNFOUND : hollow("bi-folder2-open", this.here ? "This folder is empty" : "Downloads is empty"); }
+  none() {
+    if (nameQuery()) return UNFOUND;
+    if (this.counts?.all) { // (all of it hidden: how many, the eyes' button says)
+      return hollow("bi-eye-slash", "No items to show", '<button type="button" class="btn btn-link btn-sm" data-show-everything>Show all</button>');
+    }
+    return hollow("bi-folder2-open", this.here ? "This folder is empty" : "Downloads is empty");
+  }
 
   /** Sizes and saved times, while folders' files are being counted. */
   coming(key) { return (key === "size" || key === "saved") && this.items.some((it) => it.folder && it.files == null); }
@@ -151,11 +183,37 @@ class Downloads extends FolderFiles {
     return it.saved ? `Saved: ${savedAt(it.saved)}` : "";
   }
 
-  /** "12 items · 1.2 GB" (what's listed); "Delete 1 folder, 2 files · 1.1 GB" (what's chosen). */
+  // A partial file still being written: no box to tick, Delete (nor the viewer's 🗑) leaves it
+
+  marks(it) { return it.writing ? { off: true } : {}; }
+
+  choosable(it) { return super.choosable(it) && !it.writing; }
+
+  flips(it) { return super.flips(it) && !it.writing; }
+
+  pressable(it) { return super.pressable(it) && !it.writing; }
+
+  deleting(it) { return it.writing && !this.chosen.size ? null : super.deleting(it); }
+
+  partial(it) { return Boolean(it.writing); }
+
+  stays(it) { return Boolean(it.writing); }
+
+  /** "All 12 items · 1.2 GB", or "5 of 12 shown · 1.1 GB" (and its eye shut) while some are hidden, on
+   * the eyes' button, each eye with how many are of its kind; "Delete 1 folder, 2 files · 1.1 GB" (what's
+   * chosen). */
   summarize() {
     if (!this.shown) return;
-    $("#files-count").textContent = !this.got ? "" : !this.items.length ? "0 items"
-      : [plural(this.items.length, "item"), listedSize(this.items)].filter(Boolean).join(" · ");
+    const shown = this.items.length;
+    const all = this.counts?.all ?? shown;
+    const hiding = shown < all;
+    const btn = $("#downloads-shown");
+    btn.firstElementChild.className = `bi bi-eye${hiding ? "-slash" : ""}`;
+    const many = !all ? "0 items" : hiding ? `${shown.toLocaleString()} of ${all.toLocaleString()} shown`
+      : all === 1 ? "1 item" : `All ${all.toLocaleString()} items`;
+    btn.lastElementChild.textContent = this.got ? [many, listedSize(this.items)].filter(Boolean).join(" · ") : "";
+    $("#downloads-show-all").disabled = !hiding;
+    for (const kind of Object.keys(eyes)) $(`#downloads-${kind}-count`).textContent = all ? (this.counts?.[kind] ?? 0).toLocaleString() : "";
     const picked = outermost(this.picked());
     const size = picked.reduce((sum, it) => sum + (it.size || 0), 0);
     $("#files-delete").textContent = [`Delete ${countOf(picked)}`.trim(), size ? bytes(size) : ""].filter(Boolean).join(" · ");
@@ -170,7 +228,8 @@ class Downloads extends FolderFiles {
     try {
       let answer;
       try {
-        answer = await api("/files/delete", { method: "POST", body: { paths: picked.map((it) => it.rel) } });
+        const body = { paths: picked.map((it) => it.rel), ...(eyes.partial && { partial: true }) }; // (leftovers too, then)
+        answer = await api("/files/delete", { method: "POST", body });
       } catch (e) {
         toast(e.message);
         return;
@@ -205,5 +264,30 @@ export function openDownloads(to = null) {
   openWindow(new Downloads(to ?? storage.get(PATH, ""), to == null));
 }
 
+/** Each eye: open while its items are shown, shut while they're hidden. */
+function showEyes() {
+  for (const [kind, on] of Object.entries(eyes)) {
+    const eye = $(`#downloads-show-${kind}`);
+    eye.setAttribute("aria-pressed", on);
+    eye.firstElementChild.className = `bi bi-eye${on ? "" : "-slash"}`;
+    eye.title = `${on ? "Hide" : "Show"} ${EYES[kind]}`;
+  }
+}
+/** Items of some kinds shown, or hidden: the folder listed again so. */
+function setShown(kinds, on) {
+  for (const kind of kinds) {
+    eyes[kind] = on;
+    storage.set(`dlui.explorer.show-${kind}`, on);
+  }
+  showEyes();
+  if (current instanceof Downloads) current.list();
+}
+showEyes();
+
 $("#open-downloads").addEventListener("click", () => openDownloads());
 $("#files-delete").addEventListener("click", () => current.remove(current.picked()));
+for (const kind of Object.keys(eyes)) $(`#downloads-show-${kind}`).addEventListener("click", () => setShown([kind], !eyes[kind]));
+$("#downloads-show-all").addEventListener("click", () => setShown(Object.keys(eyes), true));
+$("#files-none").addEventListener("click", (ev) => {
+  if (ev.target.closest("[data-show-everything]")) setShown(Object.keys(eyes), true);
+});

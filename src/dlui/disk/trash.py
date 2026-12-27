@@ -10,12 +10,13 @@ downloads them again; chosen again, each is put back. What's done on disk is ``t
 Anything shown can be deleted, downloads' files too (``Trash._taken``): those in it are no
 longer downloaded, nor chosen, as their downloads have them (in the trash). The download
 folder's Delete takes what's downloaded alone: what the tools are still writing, or working on
-(their partial files, which it hides), stays where it is, their downloads going on, nothing of
-them unchosen (``trash_fs.still_written``). A download's own (its files', a folder of its
-listing's) takes all of it: a file its tool is writing is no longer chosen, its tool running
-again without it, before it goes (``Files.stop_writing``). Nothing is moved from another file
-system (a folder mounted in the downloads), nor a folder holding one: it would be copied, and
-the files of a mount in the trash would be deleted with it.
+(their partial files, which it hides but when asked; where it shows them, those still being
+written alone), stays where it is, their downloads going on, nothing of them unchosen
+(``trash_fs.still_written``). A download's own (its files', a folder of its listing's) takes
+all of it: a file its tool is writing is no longer chosen, its tool running again without it,
+before it goes (``Files.stop_writing``). Nothing is moved from another file system (a folder
+mounted in the downloads), nor a folder holding one: it would be copied, and the files of a
+mount in the trash would be deleted with it.
 """
 
 from __future__ import annotations
@@ -254,13 +255,14 @@ class Trash:
                     taken += [(job.id, idx, at) for idx in idxs]
         return taken
 
-    async def delete(self, rel: str, whole: bool = True) -> dict[str, Any]:
+    async def delete(self, rel: str, whole: bool = True, partial: bool = False) -> dict[str, Any]:
         """Move a file or folder of the downloads (``rel``, as the page names it: "a/b.jpg") to
         the trash, as an entry of its own: the jobs' downloaded files in it aren't downloaded
         anymore, nor chosen. ``whole`` (a download's own deletions): all of it, a file a running
         download is writing in it too, no longer chosen, its tool stopped first
         (``Files.stop_writing``). Else (the download folder's Delete), what's downloaded of
-        it alone: what the tools are still writing, or working on (``trash_fs.still_written``),
+        it alone: what the tools are still writing, or working on (``trash_fs.still_written``:
+        where their partial files are shown, ``partial``, those still being written alone),
         stays where it is, with the folders on its way, their downloads going on (409 if that's
         all of it)."""
         base = self.base
@@ -282,7 +284,7 @@ class Trash:
                 }
                 try:
                     kept, other = await asyncio.to_thread(
-                        trash_fs.still_written, base, real, name, folder, writing
+                        trash_fs.still_written, base, real, name, folder, writing, partial
                     )
                 except OSError as exc:
                     raise _refused(exc) from exc
@@ -297,7 +299,7 @@ class Trash:
             try:
                 if kept:
                     await asyncio.to_thread(
-                        trash_fs.move_except, base, real, name, trash_id, kept, path
+                        trash_fs.move_except, base, real, name, trash_id, kept, path, partial
                     )
                 else:
                     await asyncio.to_thread(trash_fs.move_in, base, real, name, trash_id)

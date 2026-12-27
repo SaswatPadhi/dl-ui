@@ -1067,8 +1067,9 @@ def test_the_file_being_downloaded_plays_as_far_as_it_has_it(client, settings, m
 def test_the_download_folder_looked_through(client, settings):
     """The download folder is listed a folder at a time: its folders, then its files, by name,
     each file with its size, when it changed and what it is; and each file is shown as browsers
-    show it (as a job's files are). Nothing hidden (dl-ui's own folder among them) is listed or
-    reached, nor anything out of the download folder, by ".." or by a link."""
+    show it (as a job's files are). Nothing hidden is listed but when asked for (a hidden file's
+    shown all the same), nor dl-ui's own folder ever, nor reached, nor anything out of the
+    download folder, by ".." or by a link."""
     root = settings.download_dir
     site, gallery = root / "site", root / "site" / "gallery"
     gallery.mkdir(parents=True)
@@ -1093,7 +1094,9 @@ def test_the_download_folder_looked_through(client, settings):
     os.mkfifo(site / "pipe")
 
     top = client.get("/api/files").json()
-    assert top == {"path": "", "entries": [top["entries"][0]]}
+    assert top == {
+        "path": "", "entries": [top["entries"][0]], "counts": {"all": 1, "hidden": 0, "partial": 0}
+    }  # fmt: skip
     assert (top["entries"][0]["name"], top["entries"][0]["folder"]) == ("site", True)
     listing = client.get("/api/files", params={"path": "site"}).json()
     assert listing["path"] == "site"
@@ -1155,9 +1158,10 @@ def test_the_download_folder_looked_through(client, settings):
     assert pdf.headers["content-type"] == "application/pdf"
     assert pdf.headers["content-security-policy"] == browse.INERT
     assert shown("site/blob").status_code == 415
+    assert shown("site/.hidden.txt").text == "hidden"
     for path in (
-        "site/.hidden.txt", ".dl-ui/own.txt", "site/own/own.txt", "site/out.txt", "site/pipe",
-        "site/gallery", "site/%2e%2e/site/notes", "site/nope.txt", "%2fetc/hostname",
+        ".dl-ui/own.txt", "site/own/own.txt", "site/out.txt", "site/pipe", "site/gallery",
+        "site/%2e%2e/site/notes", "site/nope.txt", "%2fetc/hostname",
     ):  # fmt: skip
         assert shown(path).status_code == 404, path
 
