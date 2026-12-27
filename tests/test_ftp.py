@@ -15,6 +15,7 @@ from dlui.downloaders import JobState, RunContext, default_registry
 from dlui.downloaders import opendir_run as run
 from dlui.downloaders.listed import tag
 from dlui.jail import sandbox
+from dlui.media import previews
 from tests.conftest import refresh_listing, wait_job, wait_listed
 from tests.support.servers import FAKE_HOST, FTPS_PEM, FtpServer, HttpProxy, make_payload, video
 
@@ -199,12 +200,14 @@ def test_a_file_an_ftp_server_no_longer_has(client, settings, served):
 
 
 @pytest.mark.parametrize("rest", [True, False])
-def test_an_ftp_servers_videos_clips_and_frames(client, settings, served, rest):
+def test_an_ftp_servers_videos_clips_and_frames(client, settings, served, rest, monkeypatch):
     """A listed video's clips, and a frame of it for its picture, come from the server a part at
     a time (REST), as the job's link logs in: nothing of it is downloaded. A server that sends no
     part has none, for good (FFmpeg couldn't seek in it)."""
     # (its index last: FFmpeg goes back for the part it wants, which it asks for anew; a part
-    # ahead it may read on to instead, as far as the machine's TCP window, which grows as it reads)
+    # ahead it may read on to instead, as far as the machine's TCP window, which grows as it reads.
+    # And nothing kept of it: else so small a video may all have come with its first part)
+    monkeypatch.setattr(previews._Part, "add", lambda *_: None)
     (served / "pub" / "v.mp4").write_bytes(video(20, index_last=True))
     with FtpServer(served, user="me", password="s3cret", anonymous=False, rest=rest) as ftp:
         job = add(client, ftp.url("/pub/").replace("://", "://me:s3cret@"), paused=True)

@@ -1365,8 +1365,8 @@ def test_previews_of_a_gallerys_video(client, settings, file_server, tmp_path):
         assert len(sized) == 1  # how big it is: asked once, for all of its clips
         # The rest as a page's video is played: from a place in it, on and on
         parts = [h for *_, h in file_server.requests if h.get("Range", "bytes=0-0") != "bytes=0-0"]
-        # (its start for its picture, and once for all of its clips)
-        assert [h["Range"] for h in parts].count("bytes=0-") <= 2 <= len(parts)
+        # (its start for its picture, maybe, and once for all of its clips)
+        assert 1 <= [h["Range"] for h in parts].count("bytes=0-") <= 2
         assert all(re.fullmatch(r"bytes=\d+-", h["Range"]) for h in parts)
         assert all(h["Accept"].startswith("video/") for h in parts)
         assert probe(clips[1].content, tmp_path) == {"codec": "h264", "height": 240, "seconds": 2}

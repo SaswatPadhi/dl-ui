@@ -387,6 +387,7 @@ def test_pictures_and_clips_before_its_files_are_downloaded(client, settings, me
     FFmpeg seeks to them, a piece at a time."""
     monkeypatch.setattr(previews, "_PIECE", 16 * 1024)  # (a few pieces of the film:
     monkeypatch.setattr(previews, "_PIECES", 64 * 1024)  # 16, 32, then 64 KiB)
+    monkeypatch.setattr(previews._Part, "add", lambda *_: None)  # (none kept: each asked for)
     film = video(20)
     share = mega.share_folder("Album", {"red.jpg": b"jpeg", "film.mp4": film, "plain.jpg": b"x"})
     red = share.node("red.jpg")
