@@ -108,9 +108,10 @@ def test_a_file_in_one_is_shown_as_any_other(client, settings):
 
 
 def test_a_name_is_only_a_name(client, settings):
-    """An archive's, or its files': none stands for others ("*"), and its spaces are its own. One
-    kept once under two names is both."""
+    """An archive's, or its files': none stands for others ("*", or as it has a line's end in it),
+    and its spaces are its own. One kept once under two names is both."""
     files = {"a?.txt": b"1", "a!.txt": b"2", " c.txt ": b"3", '"d".txt': b"4", "e.mp3": NOISE}
+    files['f\r"a!.txt"\r.txt'] = b"5"
     for folder in ("who?", "whom"):
         (settings.download_dir / folder).mkdir()
         (settings.download_dir / folder / "what! x.7z").write_bytes(b"another")

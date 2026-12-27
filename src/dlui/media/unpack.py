@@ -775,7 +775,7 @@ class Unpacking:
             return True
         least = min(locked, key=lambda one: one.through)
         with _names([least]) as names, files.named() as named:
-            argv = ["t", "-bso0", "-bsp0", names, "--", named]
+            argv = ["t", "-bso0", "-bsp0", *names, "--", named]
             proc = await self._seven(argv, files, password, "an archive's password", least.needs)
         assert proc.stdout and proc.stderr
         try:
@@ -819,7 +819,7 @@ class Unpacking:
                 fcntl.fcntl(ours, fcntl.F_SETPIPE_SZ, PIECE)
             needs, what = max(one.needs for one in some), "an archive's file"
             with _names(some) as names, files.named() as named:
-                argv = ["e", "-so", "-bse0", "-bsp0", names, "--", named]
+                argv = ["e", "-so", "-bse0", "-bsp0", *names, "--", named]
                 proc = await self._seven(argv, files, password, what, needs, idle, stdout=theirs)
         except BaseException:
             os.close(ours)
@@ -1010,16 +1010,22 @@ _AS_BYTES = {0xDC00 + byte: chr(0xEF00 + byte) for byte in range(0x80, 0x100)} |
 
 
 @contextlib.contextmanager
-def _names(some: Iterable[Inner]) -> Iterator[sandbox.Held]:
-    """Files' names for 7-Zip to read, while in the block, in a file in memory: of thousands,
-    maybe, and none for other processes to see. (In quotes: it leaves out the spaces around one,
-    else. In UTF-16, the one way that a byte that isn't UTF-8 can be said.)"""
+def _names(some: Iterable[Inner]) -> Iterator[list[sandbox.Held | str]]:
+    """How 7-Zip's asked for files by their names, while in the block: in a file in memory, of
+    thousands, maybe, and none for other processes to see. (In quotes: it leaves out the spaces
+    around one, else. In UTF-16, the one way that a byte that isn't UTF-8 can be said.) One with
+    a "\\r" in it (a Mac's "Icon\\r") would be two there, another file's, say: it's asked for by
+    itself."""
+    apart = []
     with os.fdopen(os.memfd_create("dl-ui-names", os.MFD_CLOEXEC), "wb") as file:
         for one in some:
-            name = (one.named or one.path).translate(_AS_BYTES)
-            file.write(f'"{name}"\n'.encode("utf-16-le"))
+            name = one.named or one.path
+            if "\r" in name:
+                apart.append(f"-i!{name}")
+            else:
+                file.write(f'"{name.translate(_AS_BYTES)}"\n'.encode("utf-16-le"))
         file.flush()
-        yield sandbox.Held(file.fileno(), "-i@")
+        yield [sandbox.Held(file.fileno(), "-i@"), *apart]
 
 
 def _ends_alone(files: Files, tail: Tail) -> int:
