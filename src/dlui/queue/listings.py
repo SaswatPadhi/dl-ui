@@ -13,7 +13,7 @@ from collections.abc import Awaitable, Callable, Coroutine
 from typing import TYPE_CHECKING, Any
 
 from dlui.downloaders import Downloader, Item, RunContext
-from dlui.downloaders.base import Unsuited, told
+from dlui.downloaders.base import NO_FILES, Unsuited, told
 from dlui.errors import JobError, UserError
 from dlui.jail import sandbox
 from dlui.jail.runner import run_process
@@ -551,7 +551,7 @@ class Listings:
             out = [line for *_, lines in held for text in lines for line in text.splitlines()]
             left_out = downloader.left_out(ctx, out)
             if not items:
-                raise UserError(left_out[0].why if left_out else "No files found")
+                raise UserError(left_out[0].why if left_out else NO_FILES)
             done, gone = downloader.done_keys(ctx), downloader.gone_keys(ctx)  # (by now)
             mark(items)
             downloaded = [i for i in items if i.done]

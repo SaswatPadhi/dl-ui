@@ -1653,6 +1653,36 @@ def test_how_fast_gallerydl_goes(tmp_path, monkeypatch):
     assert look(None) == 1295  # nothing more: slower
 
 
+@pytest.mark.parametrize("tool", [YT, GDL])
+def test_a_run_that_finds_nothing_fails(tmp_path, tool):
+    """One that went well through all of its link, and saved no file there, nor has one from before
+    (kept in its record: as it finds it downloaded already). Not one for chosen files, nor one that
+    left files out."""
+    c = ctx(tmp_path)
+    ended = tool.finish(0, JobState(), c)
+    assert (ended.ok, ended.error, ended.permanent) == (False, "No files found", True)
+    assert tool.finish(0, JobState(files=["/dl/a.mp4"]), c).ok
+    c.selection = []
+    assert tool.finish(0, JobState(), c).ok
+    c.selection, c.skip = None, frozenset({"a"})
+    assert tool.finish(0, JobState(), c).ok
+    c.skip = frozenset()
+    record = {
+        "ytdlp": ("files.tsv", "a\thttps://v/a\t/dl/a.mp4\n"),
+        "gallerydl": ("done.txt", "a\n"),
+    }
+    name, line = record[tool.id]
+    (c.job_dir / name).write_text(line)
+    assert tool.finish(0, JobState(), c).ok
+
+
+async def test_gallerydl_lists_nothing_where_there_is_nothing(tmp_path):
+    async def run(argv: list[str]) -> str:
+        return ""
+
+    assert await GDL.list_items("https://k.party/u", GDL.validate({}), ctx(tmp_path), run) == []
+
+
 def test_ytdlp_finish_reads_files(tmp_path):
     c, state = ctx(tmp_path), JobState()
     lines = ["a\thttps://v/a\t/dl/a.mp4", "b\thttps://v/b\t/dl/b.mp4", "a\thttps://v/a\t/dl/a.mp4"]

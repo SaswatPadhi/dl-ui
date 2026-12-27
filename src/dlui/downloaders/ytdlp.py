@@ -771,7 +771,7 @@ class YtDlp(Downloader):
     def finish(self, returncode: int, state: JobState, ctx: RunContext) -> Outcome:
         for *_, path in _lines(ctx):
             state.add_file(path)
-        return super().finish(returncode, state, ctx)
+        return self.found_any(super().finish(returncode, state, ctx), state, ctx)
 
     def is_permanent(self, error: str) -> bool:
         """As every tool's; but not one that's for now, in words that others are for good in

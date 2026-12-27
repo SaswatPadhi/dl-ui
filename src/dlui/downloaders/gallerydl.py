@@ -591,7 +591,7 @@ class GalleryDl(Downloader):
         """As every tool's; a run that went through it all (its files that failed aside) has
         no cursor to go on from: the next starts at the start. A file it gave up on for its
         folder, just made by another run: once more."""
-        outcome = super().finish(returncode, state, ctx)
+        outcome = self.found_any(super().finish(returncode, state, ctx), state, ctx)
         if outcome.ok or outcome.permanent:
             state.stats.pop("cursor", None)
         failed = state.failed_files
@@ -767,6 +767,8 @@ def _folder_title(folder: str) -> str | None:
 def _items(files: dict[str, dict[str, Any]], download_dir: Path) -> list[Item]:
     """The listed files (``files``: by key), named from the folder they all share, so that
     "001.jpg" of one chapter can be told from "001.jpg" of another."""
+    if not files:
+        return []
     folders = [os.path.dirname(info["path"]) for info in files.values()]
     common = os.path.commonpath(folders) if all(folders) else ""
     start = len(common) + 1 if common else 0

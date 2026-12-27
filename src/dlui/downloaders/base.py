@@ -51,6 +51,7 @@ _FAILED = "failed.tsv"
 # What a run is at as something of it goes wrong, for now (``JobState.step``)
 NO_ANSWER = "No answer; retrying"
 SERVER_BUSY = "Server busy; retrying"
+NO_FILES = "No files found"  # what a link that a tool went all through, in vain, is said to have
 
 
 class Unsuited(UserError):
@@ -727,6 +728,14 @@ class Downloader:
                 return Outcome(ok=False, error=error, permanent=True)
         error = redact(state.errors[-1] if state.errors else why)
         return Outcome(ok=False, error=error, permanent=self.is_permanent(error))
+
+    def found_any(self, outcome: Outcome, state: JobState, ctx: RunContext) -> Outcome:
+        """How a run ended: badly, if it went well through all of its link and found no file there
+        (nor has one from before)."""
+        some = ctx.selection is not None or ctx.skip or state.files or self.done_keys(ctx)
+        if some or not outcome.ok:
+            return outcome
+        return Outcome(ok=False, error=NO_FILES, permanent=True)
 
     def is_permanent(self, error: str) -> bool:
         """Whether retrying can't fix ``error``: missing content, bad input and so on."""
