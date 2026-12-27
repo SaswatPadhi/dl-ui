@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from dlui import __version__
 from dlui.api.common import MAX_URLS, Route, Svc, is_link, list_cookies, with_scheme
 from dlui.api.proxies import proxies_payload
-from dlui.downloaders.registry import Preference
+from dlui.downloaders.auto import Preference
 from dlui.events import CLOSED
 from dlui.serverlog import SIZE
 from dlui.services import Services
@@ -110,8 +110,8 @@ async def get_cookies(svc: Svc) -> list[str]:
 
 @router.post("/resolve")
 async def resolve(body: ResolveRequest, svc: Svc) -> list[dict[str, Any]]:
-    """The tool that automatic selection picks for each URL (offline, no network); where it
-    picks it on a hunch, the one that takes the link over if it's a web page (``fallback``)."""
+    """The tool that automatic selection picks for each URL (offline, no network); and the one
+    that takes the link over if there's nothing for that one there, if any (``fallback``)."""
 
     def pick(given: str) -> dict[str, Any]:
         url = with_scheme(given)  # (as it was given, in the answer)

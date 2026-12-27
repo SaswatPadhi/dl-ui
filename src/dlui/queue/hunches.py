@@ -105,12 +105,11 @@ class Hunches:
         kind: str = "",
         to: dict[str, Any] | None = None,
     ) -> Downloader | None:
-        """A job whose tool Auto picked on a hunch (``Downloader.on_a_hunch``), its link not that
-        tool's kind after all (an open directory's: a web page, not a listing; curl's: a web
-        page, not a file): the tool Auto would pick next takes it over (``Job.fallback``), or the
-        one it has for what the link is (``kind``: "folder", open-dir's), with the options it was
-        given for that, its listing and title starting over (``go_on``); where that one has it on
-        a hunch too, the next one is left to take it after that. ``to``: that tool instead, and
+        """A job whose link isn't for the tool that Auto picked after all (open-dir's: a web page,
+        not a listing; curl's: a web page, not a file): the tool Auto would pick next takes it over
+        (``Job.fallback``), or the one it has for what the link is (``kind``: "folder",
+        open-dir's), with the options it was given for that, its listing and title starting over
+        (``go_on``); the one after that is left to take it then. ``to``: that tool instead, and
         its options. None where there's none (a tool picked by hand), or another download has the
         link with that tool."""
         try:
@@ -130,8 +129,8 @@ class Hunches:
             options = other.validate(target.get("options"))
         except UserError:  # (a tool's options changed meanwhile: as by default)
             options = other.validate(None)
-        rest = None  # (open-dir's, for a page that isn't a listing: yt-dlp's, as Auto picked it)
-        if target is not fallback and other.on_a_hunch(job.url):
+        rest = target.get("next")
+        if target is not fallback and other.on_a_hunch(job.url):  # (open-dir's: a page's, still)
             rest = {"tool": fallback.get("tool"), "options": fallback.get("options")}
         title = other.initial_title(job.url, options)
         # As its run has it, if it runs (claimed meanwhile, say: its copy as it waited is older

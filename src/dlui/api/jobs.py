@@ -167,7 +167,7 @@ async def create_jobs(body: JobCreate, svc: Svc) -> list[dict[str, Any]]:
 
     def pick(url: str) -> tuple[str, str, Downloader, dict[str, Any], dict[str, Any] | None]:
         """A link's tool as asked for, its tool, and its options by tool id; and where Auto
-        picked it on a hunch, the one it would pick next."""
+        picked it, the one it would pick next."""
         asked, given = own.get(url, (body.tool, options))
         if asked != AUTO:
             return url, asked, svc.registry.get(asked), given, None

@@ -20,11 +20,12 @@ from dlui.alike import Rules
 from dlui.config import Settings
 from dlui.disk import peeks, storage
 from dlui.downloaders import AUTO, Downloader, Item, Registry
+from dlui.downloaders.auto import Preference
 from dlui.downloaders.base import forget_failed, forget_gone
 from dlui.downloaders.matchers import same_key, site_label
 from dlui.downloaders.options import masked, unmasked
 from dlui.downloaders.rates import MOST, format_rate, kept_rate
-from dlui.downloaders.registry import Preference
+from dlui.downloaders.registry import given_after
 from dlui.errors import JobError, UserError
 from dlui.events import EventBus
 from dlui.media import previews
@@ -676,11 +677,11 @@ class JobManager:
             waiting = job.status == QUEUED and job.retry_at  # for an automatic retry: now instead
             if job.status not in FINISHED and not waiting:
                 raise JobError("Only finished jobs, and ones waiting to be retried, can be retried")
-            fallback = job.fallback  # (Auto's next pick, if it picked on a hunch: kept)
+            fallback = job.fallback  # (Auto's next pick: kept)
             if tool == AUTO:
                 picked = await asyncio.to_thread(self.registry.resolve, job.url)
                 tool = picked.id
-                given = job.fallback and {job.fallback["tool"]: job.fallback["options"]}
+                given = given_after(job.fallback)
                 fallback = await asyncio.to_thread(self.registry.fallback, job.url, picked, given)
             elif tool:
                 fallback = None  # (picked by hand)

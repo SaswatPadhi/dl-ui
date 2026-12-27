@@ -327,6 +327,35 @@ MIGRATIONS: list[str] = [
     UPDATE jobs SET status = 'queued', finished_at = NULL
      WHERE status IN ('completed', 'failed') AND retry_at IS NOT NULL;
     """,
+    """
+    -- Auto has the tools in an order, and sites with a tool of their own (3.9), in place of the one
+    -- of yt-dlp and gallery-dl that it preferred, and of the sites where it picked the other: those
+    -- added to them go with that one; those taken away, where gallery-dl knows them too, with the
+    -- one preferred. (yt-dlp's of old are its own now: ``auto.BEST``.)
+    INSERT INTO settings (key, value)
+    SELECT 'auto_priority', '["ytdlp", "gallerydl", "cyberdl"]'
+      FROM settings WHERE key = 'auto_prefer' AND value = 'ytdlp';
+    WITH mine AS (
+        SELECT (SELECT value FROM settings WHERE key = 'auto_prefer') IS 'ytdlp' AS ytdlp, value
+          FROM settings WHERE key = 'auto_except'
+           AND CASE WHEN json_valid(value) THEN json_type(value) END = 'array'
+    )
+    INSERT INTO settings (key, value)
+    SELECT 'auto_exceptions', json_group_object(site, tool) FROM (
+        SELECT added.value AS site, iif(ytdlp, 'gallerydl', 'ytdlp') AS tool
+          FROM mine, json_each(mine.value) AS added
+         WHERE added.value NOT IN (
+            'youtube.com', 'youtu.be', 'vimeo.com', 'twitch.tv', 'tiktok.com', 'tiktokv.com',
+            'dailymotion.com', 'dai.ly', 'soundcloud.com', 'bandcamp.com', 'nicovideo.jp',
+            'nico.ms', 'rumble.com', 'odysee.com', 'lbry.tv', 'streamable.com', 'kick.com',
+            'mixcloud.com', 'bitchute.com', 'vk.com', 'vk.ru', 'vkvideo.ru', 'ted.com')
+        UNION ALL
+        SELECT both.value, 'gallerydl'
+          FROM mine, json_each('["tiktok.com", "tiktokv.com", "vk.com", "vk.ru"]') AS both
+         WHERE NOT ytdlp AND both.value NOT IN (SELECT value FROM json_each(mine.value))
+    ) HAVING count(*) > 0;
+    DELETE FROM settings WHERE key IN ('auto_prefer', 'auto_except');
+    """,
 ]
 
 

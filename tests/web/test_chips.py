@@ -301,10 +301,13 @@ def test_chips_hold_what_they_hold_on_their_middle_line(browser, monkeypatch):
                         off.append(f"{scope} {target['name']}: {what} {offset:+.2f} device px")
 
         check("#app-view")
+        page.evaluate("""() => fetch('api/settings', {method: 'PUT',
+          headers: {'content-type': 'application/json'},
+          body: '{"auto": {"exceptions": {"x.com": "ytdlp", "files.example": "curl"}}}'})""")
         page.click("[data-bs-target='#settings-modal']")
         page.wait_for_selector("#settings-modal.show")
         page.click("#tab-btn-tools")
-        page.click("#auto-fold > summary")
+        page.wait_for_selector("#auto-exceptions .site")
         check("#settings-modal")
         page.click("#tab-btn-proxies")
         check("#settings-modal")

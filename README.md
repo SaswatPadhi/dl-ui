@@ -166,7 +166,7 @@ On a port other than 443 (`https://example.com:8443`), the `Host` header must ke
 
 cyberdrop-dl lists what's behind a link to a shared file or folder, subfolders included, and curl downloads what's chosen of it: it resumes, keeps to speed limits and goes through its proxy as any other download does.
 
-- **Auto** gives it the links of the sites listed in Settings (Dropbox, Google Drive and Photos, OneDrive, pCloud and MediaFire among them), and those it has nothing for to the tool that comes next. It knows [many more sites][cyberdrop-dl-sites]: pick it by hand for their links, or add them to the list.
+- **Auto** gives it the sites it's best at (Dropbox, Google Drive and Photos, OneDrive, pCloud and MediaFire among them), and [those][cyberdrop-dl-sites] that no other tool knows. A link it has nothing for goes to the next tool.
 - **Left out:** streams, and files that come encrypted, which a link alone doesn't get. The log says how many.
 - **A password** is one of its link's options, or goes in the link (`?password=...`), as cyberdrop-dl takes it.
 

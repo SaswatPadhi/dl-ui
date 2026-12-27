@@ -782,44 +782,41 @@
                     <span class="set-summary">Click a tool for default options</span>
                   </div>
                   <div id="tool-list" class="list-group set-card small"></div>
-                  <details id="auto-fold" class="set-fold">
-                    <summary class="settings-sub">Auto <span id="auto-summary" class="set-fold-summary"></span></summary>
-                    <div class="list-group set-card">
-                      <div class="list-group-item set-row">
-                        <div class="set-meta">
-                          <label for="auto-prefer" class="set-title">Prefer when both match</label>
-                          <span class="set-desc">Default tool on shared sites</span>
-                        </div>
-                        <div class="set-ctrl set-pair">
-                          <select id="auto-prefer" class="form-select form-select-sm">
-                            <option value="gallerydl">gallery-dl</option>
-                            <option value="ytdlp">yt-dlp</option>
-                          </select>
-                          <button id="auto-defaults" type="button" class="btn btn-link btn-sm p-0" disabled>Defaults</button>
-                        </div>
+                </section>
+                <section id="auto">
+                  <div class="set-head">
+                    <h3 class="h6 mb-0">Auto</h3>
+                    <button id="auto-reset" type="button" class="btn btn-link btn-sm p-0" disabled>Reset to defaults</button>
+                  </div>
+                  <div class="list-group set-card">
+                    <div class="list-group-item set-row">
+                      <div class="set-meta">
+                        <span id="auto-priority-label" class="set-title">Priority</span>
+                        <span class="set-desc">When several tools fit</span>
                       </div>
-                      <div class="list-group-item set-row-stack">
-                        <div class="set-meta">
-                          <label for="auto-add" class="set-title">Except on</label>
-                          <span class="set-desc">Use the other tool for these domains</span>
-                        </div>
-                        <div id="auto-except" class="auto-sites">
-                          <input id="auto-add" class="form-control form-control-sm" type="text" placeholder="Add a site"
-                            spellcheck="false" autocomplete="off" autocapitalize="off" enterkeyhint="done">
-                        </div>
-                      </div>
-                      <div class="list-group-item set-row-stack">
-                        <div class="set-meta">
-                          <label for="auto-share" class="set-title">File sharing sites</label>
-                          <span class="set-desc">Use cyberdrop-dl for these domains</span>
-                        </div>
-                        <div id="auto-cyberdl" class="auto-sites">
-                          <input id="auto-share" class="form-control form-control-sm" type="text" placeholder="Add a site"
-                            spellcheck="false" autocomplete="off" autocapitalize="off" enterkeyhint="done">
-                        </div>
-                      </div>
+                      <div id="auto-priority" class="set-ctrl auto-order" role="group" aria-labelledby="auto-priority-label"></div>
                     </div>
-                  </details>
+                    <div class="list-group-item set-row-stack">
+                      <div class="set-row-top">
+                        <div class="set-meta">
+                          <label for="auto-site" class="set-title">Exceptions</label>
+                          <span class="set-desc">Sites that always use one tool</span>
+                        </div>
+                        <form id="auto-add" class="auto-add" novalidate>
+                          <input id="auto-site" class="form-control form-control-sm" type="text" placeholder="Add a site"
+                            spellcheck="false" autocomplete="off" autocapitalize="off" enterkeyhint="done">
+                          <div class="dropdown chip-picker">
+                            <button id="auto-tool" class="form-select form-select-sm" type="button" data-bs-toggle="dropdown"
+                              aria-expanded="false" aria-haspopup="menu"><span class="visually-hidden">Its tool: </span><span
+                              id="auto-chosen"></span></button>
+                            <ul id="auto-tools" class="dropdown-menu dropdown-menu-end chip-menu" role="menu" aria-label="Its tool"></ul>
+                          </div>
+                          <button type="submit" class="btn btn-sm btn-outline-secondary" title="Add" aria-label="Add"><i class="bi bi-plus-lg" aria-hidden="true"></i></button>
+                        </form>
+                      </div>
+                      <div id="auto-exceptions" class="auto-lines"></div>
+                    </div>
+                  </div>
                 </section>
               </div>
 

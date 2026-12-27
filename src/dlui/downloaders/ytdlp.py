@@ -42,7 +42,7 @@ from dlui.downloaders.base import (
     without_credentials,
 )
 from dlui.downloaders.curl import credentials_on
-from dlui.downloaders.matchers import site_name, ytdlp_returns_playlist
+from dlui.downloaders.matchers import site_name, ytdlp_returns_playlist, ytdlp_works
 from dlui.downloaders.options import OptionSpec
 from dlui.errors import NoSourceNow, UserError
 from dlui.jail.sandbox import Secret
@@ -283,13 +283,16 @@ class YtDlp(Downloader):
             return 5
         if site_name(url) is None:
             return 10  # the generic extractor still finds embedded media
-        return 70  # (below gallery-dl's: where both know a site, the settings say which)
+        return 80  # (as others that know a site: ``Registry`` says which goes first)
 
     def refuses(self, url: str) -> str | None:
         return None if is_web_url(url) else "yt-dlp takes http(s) links"
 
     def knows_site(self, url: str) -> bool:
         return not is_direct_file_url(url) and site_name(url) is not None
+
+    def works(self, url: str) -> bool:
+        return ytdlp_works(url)
 
     def extracts(self, url: str) -> bool:
         return site_name(url) is not None

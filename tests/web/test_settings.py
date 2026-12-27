@@ -1,4 +1,5 @@
-"""Settings, in a browser: its duplicates (when files are copies), each change saved at once."""
+"""Settings, in a browser: its duplicates (when files are copies) and Auto's, each change saved at
+once."""
 
 from __future__ import annotations
 
@@ -76,34 +77,122 @@ def test_a_duplicates_slider_moves_only_as_its_slid(browser, base):
     assert not page.errors
 
 
-def test_autos_two_lists_of_sites_are_apart(page):
-    """Auto's exceptions and cyberdrop-dl's sites, each saved as it's changed, the other as it was:
-    a site added, written as dl-ui keeps it; one that isn't one, left in its field to put right;
-    one taken away. Defaults brings both back."""
-    kept = "async () => (await (await fetch('api/state')).json()).auto"
+AUTO = "async () => (await (await fetch('api/state')).json()).auto"
+# The tools as Auto's order shows them; its exceptions, by tool
+ORDER = """() => [...document.querySelectorAll('#auto-priority [data-tool]')]
+  .map((el) => el.dataset.tool)"""
+EXCEPTIONS = """() => [...document.querySelectorAll('.auto-line')].map((line) =>
+  [...line.querySelectorAll('.badge')].map((el) => el.innerText.trim()))"""
+IS = "(want) => JSON.stringify(({})()) === JSON.stringify(want)"
+
+
+def test_autos_order_is_dragged(page):
+    """A tool's chip, moved past the others (each makes room as it's passed), is where it's let go,
+    and saved so; let go where it was, or moved a little, nothing is. Moved with the arrow keys, it
+    keeps the focus. Reset puts them back."""
+    puts = []
+    page.on("request", lambda r: r.method == "PUT" and puts.append(json.loads(r.post_data)))
     page.click('[data-bs-target="#settings-modal"]')
     page.click("#tab-btn-tools")
-    page.click("#auto-fold > summary")
-    initial = page.evaluate(kept)
-    want = {name: list(initial[name]) for name in ("except", "cyberdl")}
-    shown = """(want) => Object.entries(want).every(([name, sites]) => sites.join() ===
-      [...document.querySelectorAll(`#auto-${name} .site`)].map((el) => el.innerText).join())"""
-    for name, field in {"cyberdl": "#auto-share", "except": "#auto-add"}.items():
-        until(page, shown, want)
-        page.fill(field, "https://www.Files.example/s/1")
-        page.press(field, "Enter")
-        want[name].append("files.example")
-        until(page, shown, want)
-        page.fill(field, "nowhere")
-        page.press(field, "Enter")
-        until(page, "(at) => document.querySelector(at).matches('.is-invalid')", field)
-        page.fill(field, "")
-        page.click(f'#auto-{name} [data-site="{want[name].pop(0)}"]')
-        until(page, shown, want)
-        assert page.evaluate(kept) == {**initial, **want}
-    page.click("#auto-defaults")
-    until(page, shown, {name: initial[name] for name in want})
-    assert page.evaluate(kept) == initial
+    until(page, IS.format(ORDER), ["gallerydl", "ytdlp", "cyberdl"])
+    page.locator("#auto-exceptions").evaluate("(el) => el.parentElement.scrollIntoView()")
+
+    def drag(tool: str, past: str, to: float) -> None:
+        """Its chip by its left end, to there on another's (0: its left edge, 1: its right one)."""
+        start, end = (
+            page.locator(f"#auto-priority [data-tool={it}]").bounding_box() for it in (tool, past)
+        )
+        page.mouse.move(start["x"] + 5, y := start["y"] + start["height"] / 2)
+        page.mouse.down()
+        page.mouse.move(end["x"] + end["width"] * to, y + 4, steps=8)
+
+    drag("gallerydl", "gallerydl", 0.3)
+    page.mouse.up()
+    drag("gallerydl", "ytdlp", 0.7)
+    assert (
+        page.evaluate(ORDER) == ["ytdlp", "gallerydl", "cyberdl"] and not puts
+    )  # (not let go yet)
+    page.mouse.up()
+    until(page, f"async () => (await ({AUTO})()).priority[0] === 'ytdlp'")
+    drag("cyberdl", "ytdlp", 0)
+    page.mouse.up()
+    until(page, f"async () => (await ({AUTO})()).priority[0] === 'cyberdl'")
+    until(page, IS.format(ORDER), ["cyberdl", "ytdlp", "gallerydl"])
+    for key, order in {
+        "ArrowRight": ["ytdlp", "cyberdl", "gallerydl"],
+        "ArrowDown": ["ytdlp", "gallerydl", "cyberdl"],
+        "ArrowLeft": ["ytdlp", "cyberdl", "gallerydl"],
+    }.items():
+        page.keyboard.press(key)
+        until(page, IS.format(ORDER), order)
+        until(page, "() => document.activeElement.dataset.tool === 'cyberdl'")
+        until(page, f"async () => (await ({AUTO})()).priority.join() === '{','.join(order)}'")
+    page.click("#auto-reset")
+    until(page, IS.format(ORDER), ["gallerydl", "ytdlp", "cyberdl"])
+    until(page, "() => document.querySelector('#auto-reset').disabled")
+    assert [list(put["auto"]) for put in puts] == [["priority"]] * 5 + [["priority", "exceptions"]]
+
+
+def test_autos_order_is_dragged_with_a_finger(browser, base):
+    """On a touch screen: the page doesn't scroll with it."""
+    page = open_page(browser, base, PHONE, has_touch=True, is_mobile=True, reduced_motion="reduce")
+    hand = Hand(page)
+    page.tap('[data-bs-target="#settings-modal"]')
+    page.tap("#tab-btn-tools")
+    until(page, IS.format(ORDER), ["gallerydl", "ytdlp", "cyberdl"])
+    page.locator("#auto-exceptions").evaluate("(el) => el.parentElement.scrollIntoView()")
+    scrolled = "() => document.querySelector('.settings-pane').scrollTop"
+    was = page.evaluate(scrolled)
+    hand.down("#auto-priority [data-tool=gallerydl]")
+    hand.move(90, -30)
+    hand.up()
+    until(page, f"async () => (await ({AUTO})()).priority[0] === 'ytdlp'")
+    assert page.evaluate(scrolled) == was
+    page.click("#auto-reset")
+    until(page, "() => document.querySelector('#auto-reset').disabled")
+    page.context.close()
+    assert not page.errors
+
+
+def test_autos_exceptions(page):
+    """A site added, written as dl-ui keeps it, with the tool chosen; several pasted, a line each;
+    one of them given another tool. One that isn't a site stays in the field, marked, with those
+    beside it, till it's put right (Esc clears it, and leaves Settings open). One taken away, the
+    next one has the focus."""
+    site = "#auto-site"
+    page.click('[data-bs-target="#settings-modal"]')
+    page.click("#tab-btn-tools")
+    page.fill(site, "https://www.Files.example/s/1")
+    page.press(site, "Enter")
+    until(page, IS.format(EXCEPTIONS), [["yt-dlp", "files.example"]])
+    page.click("#auto-tool")
+    page.click("#auto-tools [data-tool=curl]")
+    page.evaluate("""() => {
+      const data = new DataTransfer();
+      data.setData('text', 'x.com\\n files.example\\nreddit.com');
+      document.querySelector('#auto-site').dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    }""")
+    page.click("#auto-add [type=submit]")
+    until(page, IS.format(EXCEPTIONS), [["curl", "x.com", "files.example", "reddit.com"]])
+    page.click("#auto-tool")
+    page.click("#auto-tools [data-tool=ytdlp]")
+    page.fill(site, "x.com nowhere")
+    page.press(site, "Enter")
+    until(page, f"() => document.querySelector('{site}').matches('.is-invalid')")
+    assert page.input_value(site) == "x.com nowhere"
+    page.press(site, "Escape")
+    assert page.input_value(site) == "" and page.locator("#settings-modal").is_visible()
+    page.fill(site, "x.com")
+    page.press(site, "Enter")
+    shown = [["curl", "files.example", "reddit.com"], ["yt-dlp", "x.com"]]
+    until(page, IS.format(EXCEPTIONS), shown)
+    page.click('[data-site="files.example"]')
+    until(page, IS.format(EXCEPTIONS), [["curl", "reddit.com"], ["yt-dlp", "x.com"]])
+    until(page, "() => document.activeElement.dataset.site === 'reddit.com'")
+    assert page.evaluate(AUTO)["exceptions"] == {"reddit.com": "curl", "x.com": "ytdlp"}
+    page.click("#auto-reset")
+    until(page, IS.format(EXCEPTIONS), [])
 
 
 def test_settings_tabs_and_mobile_fit(browser, base):
@@ -125,8 +214,6 @@ def test_settings_tabs_and_mobile_fit(browser, base):
         page.wait_for_selector(f"{pane}.active")
         if pane == "#tab-duplicates":
             page.click("#dd-fold > summary")
-        elif pane == "#tab-tools":
-            page.click("#auto-fold > summary")
         overflow = page.evaluate(
             "() => { const p = document.querySelector('.settings-pane');"
             " return p.scrollWidth > p.clientWidth + 1; }"

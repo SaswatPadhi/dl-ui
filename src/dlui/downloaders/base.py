@@ -419,9 +419,18 @@ class Downloader:
 
     def knows_site(self, url: str) -> bool:
         """Whether the tool has an extractor of its own for ``url``'s site (not a generic one,
-        nor a link to a file): where yt-dlp and gallery-dl both do, Auto picks the one the
-        settings prefer (``registry.Preference``)."""
+        nor a link to a file). Where more than one does, Auto picks the best (``auto``)."""
         return False
+
+    def works(self, url: str) -> bool:
+        """Whether its extractor for ``url`` works, as far as it says itself: where it doesn't,
+        another tool that knows the site goes before it (Auto)."""
+        return True
+
+    def takes(self, url: str) -> bool:
+        """Whether it gets a link of a site that the user gives it (``auto.Preference``), whichever
+        tool else knows it: by default, one that it knows itself."""
+        return self.extracts(url)
 
     def extracts(self, url: str) -> bool:
         """Whether the tool has an extractor of its own for ``url``, even if that's named as a

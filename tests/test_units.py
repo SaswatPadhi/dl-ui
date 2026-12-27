@@ -26,6 +26,7 @@ from typing import Any
 
 import pytest
 from PIL import Image
+from yt_dlp.extractor import gen_extractor_classes
 
 from dlui import alike, safefs
 from dlui.config import Settings
@@ -46,6 +47,7 @@ from dlui.downloaders import (
     opendir,
     ytdlp,
 )
+from dlui.downloaders.auto import BEST, TOOLS, Preference, domain
 from dlui.downloaders.base import (
     Downloader,
     JobState,
@@ -75,7 +77,8 @@ from dlui.downloaders.megatools_run import (
 )
 from dlui.downloaders.options import OptionError, OptionSpec, validate_options
 from dlui.downloaders.rates import MOST, format_rate, kept_rate, parse_rate
-from dlui.downloaders.registry import EXCEPTIONS, SHARING, Preference, domain
+from dlui.downloaders.registry import Registry, given_after
+from dlui.downloaders.ytdlp import YtDlp
 from dlui.errors import JobError, NoSourceNow, OverQuota, UserError
 from dlui.jail import sandbox
 from dlui.jail.ffmpeg import around
@@ -3456,52 +3459,165 @@ def test_megas_links_megatools_cant_take_are_refused_as_theyre_added(client):
         assert res.status_code == 201, res.text
 
 
-def test_auto_prefers_as_the_settings_say():
-    """Where yt-dlp and gallery-dl both know a link's site, Auto picks the one preferred, but the
-    other on the sites excepted, with their subdomains; any other link, the tool that fits it
-    best, whatever the preference."""
+def with_cyberdrop_dl(*parts: str) -> Registry:
+    """The tools, cyberdrop-dl installed, which knows sites by these parts of their hosts' names."""
     reg = default_registry()
-    x, reddit = (
-        "https://x.com/user/status/123456789",
-        "https://www.reddit.com/r/pics/comments/ab1/t/",
-    )
-    tiktok, short = "https://www.tiktok.com/@user/video/123", "https://vm.tiktok.com/ZTR45GpSF/"
-    for url in (x, reddit, tiktok, short):
-        assert YT.knows_site(url) and GDL.knows_site(url), url
-    assert not YT.knows_site("https://example.com/a.mp4") and not GDL.knows_site("https://a.b/")
-    picks = lambda: [reg.resolve(url).id for url in (x, reddit, tiktok, short)]  # noqa: E731
-    # By default gallery-dl, but yt-dlp on video sites: TikTok's short links too, as its own
-    assert reg.preference == Preference() and picks() == [
-        "gallerydl",
+    reg.versions["cyberdl"] = "10.18.0"
+    reg.get("cyberdl").sites = dict.fromkeys(parts, "Its name")
+    return reg
+
+
+def chain(reg: Registry, url: str) -> list[str]:
+    """The tool that Auto picks for a link, and those to take it over from it, one after another."""
+    tools, after = [(picked := reg.resolve(url)).id], reg.fallback(url, picked)
+    while after:
+        tools.append(after["tool"])
+        after = after.get("next")
+    return tools
+
+
+@pytest.mark.parametrize("priority", [TOOLS, TOOLS[::-1]])
+def test_auto_gives_each_site_to_the_tool_thats_best_there(priority):
+    """Whatever the settings' order: videos' and sound's sites to yt-dlp, but for what it doesn't
+    have there (a set of photos); those that files are shared on to cyberdrop-dl, a link named as a
+    file is too (that's the file's page), where it's installed; to who else knows them, if not."""
+    reg = with_cyberdrop_dl("vk.com", "soundcloud", "gofile.io", "dropbox")
+    reg.preference = Preference.made(priority, None)
+    best = {
+        "https://www.facebook.com/radio/videos/3676516585958356/": "ytdlp",
+        "https://www.facebook.com/media/set/?set=a.123": "gallerydl",
+        "https://www.bbc.co.uk/programmes/b039g8p7": "ytdlp",
+        "https://www.tiktok.com/@user/video/123": "ytdlp",
+        "https://vm.tiktok.com/ZTR45GpSF/": "ytdlp",
+        "https://vk.com/video-1_2": "ytdlp",
+        "https://soundcloud.com/someone/a-song": "ytdlp",
+        "https://gofile.io/d/abc123": "cyberdl",
+        "https://www.dropbox.com/scl/fo/key/hash?rlkey=k&dl=0": "cyberdl",
+        "https://www.dropbox.com/scl/fi/abc/report.pdf?rlkey=k&dl=0": "cyberdl",
+        "https://www.mediafire.com/file/abc/a.zip": "cyberdl",
+    }
+    assert {url: reg.resolve(url).id for url in best} == best
+    reg.versions["cyberdl"] = None
+    assert [reg.resolve(url).id for url in list(best)[-4:]] == [
         "gallerydl",
         "ytdlp",
-        "ytdlp",
+        "curl",
+        "curl",
     ]
-    reg.preference = Preference.made("ytdlp", ["x.com"])
-    assert picks() == ["gallerydl", "ytdlp", "ytdlp", "ytdlp"]
-    reg.preference = Preference.made("gallerydl", [])
-    assert picks() == ["gallerydl"] * 4
-    reg.preference = Preference.made("ytdlp", ["tiktok.com"])  # (its subdomains too)
-    assert picks() == ["ytdlp", "ytdlp", "gallerydl", "gallerydl"]
+    assert "cyberdl" not in chain(reg, "https://gofile.io/d/abc123")
+
+
+def test_auto_goes_by_the_order_where_none_is_best(monkeypatch):
+    """Of the tools that know a link, the first in the settings' order, but one whose extractor for
+    it doesn't work after the others. Cyberdrop-dl knows a site by a whole part of its host's name,
+    not by some letters of it. Any other link, the tool that fits it best, whatever the order; one
+    that a tool knows better than all of them, its."""
+    reg = with_cyberdrop_dl("bsky.app", "kick")
+    broken = "https://www.reddit.com/r/pics/comments/ab1/t/"
+    monkeypatch.setattr(YtDlp, "works", lambda self, url: url != broken)
     others = {
-        "https://www.youtube.com/watch?v=dQw4w9WgXcQ": "ytdlp",
+        "https://www.kickstarter.com/projects/1/a": "ytdlp",
         "https://www.pixiv.net/en/artworks/12345": "gallerydl",
-        "https://example.com/files/archive.zip": "curl",
+        "https://i.bsky.app/a.jpg": "curl",
         "https://example.com/some/page": "curl",
         MEGA_FILE: "megatools",
     }
-    for preference in (Preference.made("gallerydl", []), Preference.made("ytdlp", ["x.com"])):
-        reg.preference = preference
-        assert {url: reg.resolve(url).id for url in others} == others
+    post = "https://bsky.app/profile/someone.bsky.social/post/3l4omssdl632g"
+    for order in (TOOLS, ("ytdlp", "gallerydl", "cyberdl"), ("cyberdl", "ytdlp", "gallerydl")):
+        reg.preference = Preference.made(order, None)
+        assert [reg.resolve(url).id for url in (post, broken)] == [order[0], "gallerydl"], order
+        assert {url: reg.resolve(url).id for url in others} == others, order
 
     class Better(Downloader):
         id = "better"
 
         def score(self, url: str) -> int:
-            return 95 if "x.com" in url else 0
+            return 95 if "bsky.app" in url else 0
 
-    reg.add(Better())  # a tool that knows a link better than both: its
-    assert reg.resolve(x).id == "better" and reg.resolve(reddit).id == "ytdlp"
+    reg.add(Better())
+    assert reg.resolve(post).id == "better"
+
+
+def test_yt_dlp_says_which_of_its_extractors_dont_work():
+    """Those it has marked as broken, and those that only say why it won't have their site."""
+    broken = (ie for ie in gen_extractor_classes() if not ie.working())
+    tests = (test["url"] for ie in broken for test in ie.get_testcases(include_onlymatching=True))
+    for url in (next(filter(YT.knows_site, tests)), "https://dood.to/e/5s1wmbdacezb"):
+        assert YT.knows_site(url) and not YT.works(url), url
+    for url in ("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "https://example.com/some/page"):
+        assert YT.works(url), url
+
+
+def test_a_site_thats_an_exception_has_its_tool(monkeypatch):
+    """Before all else, the user's plugin for a file host too: with its subdomains, unless one is an
+    exception of its own; whatever its links look like, but one that its tool doesn't know and
+    another does. It's their word: none takes such a link over."""
+    reg = with_cyberdrop_dl()
+    monkeypatch.setattr(FileHost, "score", lambda self, url: 120 if "crate" in url else 0)
+    sites = {"x.com": "ytdlp", "tiktok.com": "gallerydl", "vm.tiktok.com": "curl"}
+    sites |= {"a.example": "curl", "b.example": "ytdlp", "c.example": "opendir"}
+    reg.preference = Preference.made(None, sites | {"crate.example": "cyberdl"})
+    picks = {
+        "https://x.com/user/status/123456789": "ytdlp",
+        "https://x.com/user/media": "gallerydl",  # (not yt-dlp's)
+        "https://www.tiktok.com/@user/video/123": "gallerydl",
+        "https://vm.tiktok.com/ZTR45GpSF/": "curl",
+        "https://www.a.example/some/page": "curl",
+        "https://a.example/pub/": "curl",
+        "https://b.example/some/page": "ytdlp",
+        "https://b.example/a.zip": "curl",
+        "https://c.example/some/page": "opendir",
+        "https://c.example/a.zip": "curl",
+        "https://dl.crate.example/f/a.zip": "cyberdl",
+        "https://crate.example.org/f/1": "filehost",
+        "ftp://x.com/pub/": "opendir",
+    }
+    assert {url: reg.resolve(url).id for url in picks} == picks
+    for url in ("https://x.com/user/status/1", "https://a.example/page", "https://c.example/pub/"):
+        assert len(chain(reg, url)) == 1, url
+    assert reg.for_page("https://b.example/a.zip", CURL)["tool"] == "ytdlp"
+
+
+def test_what_takes_a_link_over_from_autos_pick():
+    """The next tools that know its site, in order, each with the options given for it; after
+    cyberdrop-dl alone, which knows a link by its host only, those that ask what it is."""
+    reg = with_cyberdrop_dl("bsky.app", "bunkr", "gofile.io")
+    post = "https://bsky.app/profile/someone.bsky.social/post/3l4omssdl632g"
+    chains = {
+        post: ["gallerydl", "ytdlp", "cyberdl"],
+        "https://gofile.io/d/abc123": ["cyberdl", "gallerydl", "ytdlp"],
+        "https://bunkr.cr/a/abc123": ["gallerydl", "cyberdl"],
+        "https://www.pixiv.net/en/artworks/12345": ["gallerydl"],
+        "https://www.mediafire.com/folder/abc/x": ["cyberdl", "curl", "ytdlp"],
+        "https://1fichier.com/?abcdefghij": ["cyberdl", "opendir", "ytdlp"],
+        "https://www.dropbox.com/scl/fi/abc/report.pdf?rlkey=k&dl=0": ["cyberdl", "curl"],
+    }
+    assert {url: chain(reg, url) for url in chains} == chains
+    given = {"ytdlp": {"quality": "720"}, "cyberdl": {"password": "secret"}}
+    after = reg.fallback(post, reg.resolve(post), given)
+    assert after["options"]["quality"] == "720" and after["next"]["options"]["password"] == "secret"
+    assert given_after(after).keys() == {"ytdlp", "cyberdl"}
+    # A link named as a file, which led to a page: whoever has an extractor for it, but one that has
+    # had it already
+    assert reg.for_page("https://i.imgur.com/AbCdEfG.jpg", CURL)["tool"] == "gallerydl"
+    share = "https://www.dropbox.com/scl/fi/abc/report.pdf?rlkey=k&dl=0"
+    assert reg.for_page(share, CURL)["tool"] == "ytdlp"
+
+
+def test_auto_gives_cyberdrop_dl_no_link_that_it_asks_others_about():
+    """X's, TikTok's and Reddit's: it asks another service about them, which is told the link so.
+    Not as Auto's pick, nor after it, even first in the order; but as an exception, the user's."""
+    reg = with_cyberdrop_dl("x.com", "twitter.com", "tiktok", "reddit.com")
+    reg.preference = Preference.made(["cyberdl"], None)
+    links = {
+        "https://x.com/user/status/123456789": ["gallerydl", "ytdlp"],
+        "https://www.reddit.com/r/pics/comments/ab1/t/": ["gallerydl", "ytdlp"],
+        "https://www.tiktok.com/@user/video/123": ["ytdlp", "gallerydl"],
+        "https://www.tiktok.com/some/page": ["curl", "ytdlp"],
+    }
+    assert {url: chain(reg, url) for url in links} == links
+    reg.preference = Preference.made(None, {"x.com": "cyberdl"})
+    assert reg.resolve("https://x.com/user/status/123456789").id == "cyberdl"
 
 
 def test_what_cyberdrop_dl_says_of_a_file_is_a_web_link_and_headers():
@@ -3525,34 +3641,6 @@ def test_what_cyberdrop_dl_says_of_a_file_is_a_web_link_and_headers():
     ):
         assert said(url=wrong) is None, wrong
     assert said(url="https://a.b/a.jpg", thumb="file:///etc/x").thumb is None
-
-
-def test_auto_gives_cyberdrop_dl_the_sites_that_files_are_shared_on(tmp_path, monkeypatch):
-    """The links of the sites the settings name for it, whatever they look like (a file's by its
-    name, one that yt-dlp plays the videos of), on a hunch: it may know no such link, and then the
-    tool that would have had it does. Not where it isn't installed, nor of a host that the user
-    has a recipe for, nor what isn't a web link."""
-    reg = default_registry()
-    links = {
-        "https://www.dropbox.com/scl/fi/abc/report.pdf?rlkey=k&dl=0": "curl",
-        "https://www.dropbox.com/scl/fo/key/hash?rlkey=k&dl=0": "ytdlp",
-        "https://drive.google.com/drive/folders/1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7": "ytdlp",
-        "https://1fichier.com/?abcdefghij": "ytdlp",  # (then: open-dir's, on a hunch too)
-    }
-    others = ["https://x.com/user/status/123456789", "https://example.com/a.zip", MEGA_FILE]
-    before = {url: reg.resolve(url).id for url in [*links, *others]}
-    assert "cyberdl" not in before.values()
-    reg.versions["cyberdl"] = "10.18.0"
-    shares = reg.get("cyberdl")
-    for url, after in links.items():
-        assert reg.resolve(url) is shares and reg.fallback(url, shares)["tool"] == after, url
-    assert {url: reg.resolve(url).id for url in others} == {url: before[url] for url in others}
-    assert reg.resolve("ftp://dropbox.com/a/").id == "opendir"
-    reg.preference = Preference.made(None, None, ["example.com"])
-    assert reg.resolve("https://files.example.com/a.zip") is shares
-    assert reg.resolve(next(iter(links))).id == "curl"
-    monkeypatch.setattr(FileHost, "score", lambda self, url: 120 if "example.com" in url else 0)
-    assert reg.resolve("https://files.example.com/a.zip").id == "filehost"
 
 
 @pytest.mark.parametrize(
@@ -3598,34 +3686,46 @@ def test_lines_that_arent_sites(text):
         domain(text)
 
 
-def test_auto_preference_made_and_kept():
-    """Lines as domains, each once, in their order; blank ones left out; nothing: no exceptions;
-    None: the defaults. A preference kept wrong is the default (and says so)."""
-    made = Preference.made("ytdlp", ["  ", "https://www.X.com/a", "x.com", "reddit.com", ""])
-    assert made == Preference("ytdlp", ("x.com", "reddit.com"))
-    assert Preference.made(None, None) == Preference("gallerydl", EXCEPTIONS)
-    assert Preference.made("ytdlp", []).exceptions == ()
-    with pytest.raises(ValueError):
-        Preference.made("curl", None)
-    with pytest.raises(ValueError, match="At most 1000"):
-        Preference.made(None, ["x.com"] * 1001)
-    assert Preference.loaded("ytdlp", '["x.com"]') == Preference("ytdlp", ("x.com",))
-    assert Preference.loaded(None, None) == Preference()
-    for tool, sites in (("nope", None), (None, "{bad json"), (None, "[1, 2]"), (None, '"x.com"')):
-        assert Preference.loaded(tool, sites) == Preference()
-    # Kept, and back: a list that's the default as that, to be a newer dl-ui's then
-    for mine in (made, Preference(), Preference.made(None, [], []), Preference("ytdlp")):
+def test_autos_preference_made_and_kept():
+    """Sites as their domains, each once (the last said is its tool); the tools that an order leaves
+    out after it; None: the defaults. One kept wrong is the default (and says so)."""
+    given = {"https://www.X.com/a": "curl", "reddit.com": "ytdlp", "x.com": "ytdlp"}
+    made = Preference.made(["ytdlp"], given)
+    assert made == Preference(
+        ("ytdlp", "gallerydl", "cyberdl"), {"x.com": "ytdlp", "reddit.com": "ytdlp"}
+    )
+    assert Preference.made(None, None) == Preference() == Preference(TOOLS, {})
+    for order, sites, why in (
+        (["curl"], None, "not 'curl'"),
+        (None, {"x.com": "megatools"}, "not 'megatools'"),
+        (None, {"nowhere": "curl"}, "Not a site's domain"),
+        (None, {f"{n}.com": "curl" for n in range(1001)}, "At most 1000"),
+    ):
+        with pytest.raises(ValueError, match=why):
+            Preference.made(order, sites)
+    for order, sites in (('["nope"]', None), ("{bad json", None), (None, "[1, 2]"), (None, '"x"')):
+        assert Preference.loaded(order, sites) == Preference(), (order, sites)
+    for mine in (made, Preference(), Preference.made(["cyberdl"], None)):  # kept, and back
         assert Preference.loaded(*mine.kept().values()) == mine
-    assert Preference("ytdlp").kept() == {
-        "auto_prefer": "ytdlp",
-        "auto_except": "null",
-        "auto_cyberdl": "null",
-    }
-    assert len({domain(site) for site in SHARING}) == len(SHARING)
+    # An order that's the default as that, to be a newer dl-ui's then
+    assert Preference().kept() == {"auto_priority": "null", "auto_exceptions": "{}"}
     # A link's host as its domains are written: its case, IDNA, a dot at its end
-    bucher = Preference.made("ytdlp", ["bücher.de"])
-    assert bucher.pick("https://WWW.Bücher.de./x") == bucher.pick("http://bücher.de") == "gallerydl"
-    assert bucher.pick("https://notbücher.de/x") == "ytdlp" and bucher.pick("nonsense") == "ytdlp"
+    bucher = Preference.made(None, {"bücher.de": "curl"})
+    for url, tool in (
+        ("https://WWW.Bücher.de./x", "curl"),
+        ("http://bücher.de", "curl"),
+        ("https://notbücher.de/x", None),
+        ("nonsense", None),
+    ):
+        assert bucher.exception(url) == tool, url
+
+
+def test_the_sites_a_tool_is_best_at_are_domains_each_ones_alone():
+    """As links are looked up by them: a domain written otherwise would have no effect, and one of
+    two tools', or part of another, only the first's."""
+    sites = [site for theirs in BEST.values() for site in theirs]
+    assert [domain(site) for site in sites] == sites and len(set(sites)) == len(sites)
+    assert not [site for site in sites if any(site.endswith(f".{other}") for other in sites)]
 
 
 def test_site_labels():

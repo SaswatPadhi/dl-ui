@@ -9,7 +9,7 @@ export const state = {
   proxies: { default: "direct", profiles: [], colors: [], icons: [] },
   tools: [],
   cookies: [],
-  auto: null, // where yt-dlp and gallery-dl both know a site: {prefer, except} (auto.js)
+  auto: null, // what Auto goes by: {priority, exceptions} (auto.js)
   auto_defaults: null, // and as it is unless changed
   auth: { enabled: false, authenticated: true, user: null },
   trash: { count: 0, size: 0 }, // what's in the trash: how many things, how big

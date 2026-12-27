@@ -107,9 +107,9 @@ class Job:
     # When it was added (a retry doesn't change it): created_at's; of links added at once, the
     # first's (by when added, they tie: they stay in the order given)
     added_at: str | None = None
-    # The tool Auto would pick next, where it picked one on a hunch (an open directory, for a link
-    # to a folder): {"tool", "options"}. It takes the job over if the link isn't that tool's kind
-    # after all (Unsuited); None: none.
+    # The tool Auto would pick next, if there's one: {"tool", "options"}, and what comes after it
+    # ("next": Registry.fallback). It takes the job over if the link isn't for the one picked after
+    # all, or that finds nothing there (queue.hunches); None: none.
     fallback: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:

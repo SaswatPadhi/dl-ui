@@ -19,9 +19,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, unquote_plus, urlsplit
+from urllib.parse import quote, unquote_plus
 
 from dlui import safefs
+from dlui.downloaders.auto import best
 from dlui.downloaders.base import (
     RATE_LIMIT,
     Details,
@@ -43,7 +44,7 @@ from dlui.downloaders.curl import Curl
 from dlui.downloaders.cyberdl_run import ENDLESS, JAR, PASSWORD, PATHS, UNKNOWN, unlocked
 from dlui.downloaders.gallerydl import plugin_modules
 from dlui.downloaders.listed import DONE, PICTURES, ListedFiles, part
-from dlui.downloaders.matchers import same_key
+from dlui.downloaders.matchers import host, on_site, same_key
 from dlui.downloaders.opendir_run import safe_path
 from dlui.downloaders.options import OptionSpec
 from dlui.errors import UserError
@@ -54,6 +55,9 @@ from dlui.proxies import scrubbed_env
 _START = Path(__file__).with_name("cyberdl_start.py")
 _CONFIG = "cyberdrop-dl"  # the user's settings and plugins, in /config
 _LOCKED = "Its files are behind a password"
+# Sites whose links it asks another service about, which is told them so (FxTwitter, TikWM, Arctic
+# Shift): only by the user's word, never as Auto's pick
+_ELSEWHERE = ("x.com", "twitter.com", "t.co", "tiktok.com", "reddit.com")
 _LINK = re.compile(r"https?://[^/\s][^\s\x00-\x1f\x7f]*")
 _HEADER = re.compile(r"[!#$%&'*+.^_`|~\w-]+: [^\x00-\x1f\x7f]*", re.ASCII)
 
@@ -66,9 +70,7 @@ class Cyberdl(ListedFiles):
     description = "Files and folders shared on cloud storage and file hosts, downloaded with curl."
     runner = Path(__file__).with_name("cyberdl_run.py")
     own_server = False  # (its files are on its sites' servers: none gets its link's credentials)
-    # Auto gives it the sites the settings name (``Registry``): it may have nothing for one of their
-    # links after all
-    tentative = True
+    tentative = True  # (it's known by its links' hosts alone: it may have nothing for one)
     options = (
         OptionSpec(
             "password",
@@ -93,6 +95,25 @@ class Cyberdl(ListedFiles):
 
     # --- the links it's for -----------------------------------------------------------------------
 
+    def score(self, url: str) -> int:
+        """Where it's best: 110, over curl for a link named as a file is (100), which is that
+        file's page there; else, of a site that it knows, as the others that know one."""
+        if not self.knows_site(url):
+            return 0
+        return 110 if best(url) == self.id else 80
+
+    def knows_site(self, url: str) -> bool:
+        """Whether it has a crawler for the link's host, which it goes by parts of the name for:
+        here, by whole ones ("kick.com", not "kickstarter.com"). (Those that it's best at, though
+        it isn't there to ask yet; not those it asks another service about.)"""
+        if not is_web_url(url) or on_site(url, _ELSEWHERE):
+            return False
+        at = f".{host(url)}."
+        return best(url) == self.id or any(f".{part.strip('.')}." in at for part in self.sites)
+
+    def takes(self, url: str) -> bool:
+        return True  # (a plugin's site isn't among those it says it knows)
+
     def refuses(self, url: str) -> str | None:
         return None if is_web_url(url) else "cyberdrop-dl takes http(s) links"
 
@@ -110,11 +131,8 @@ class Cyberdl(ListedFiles):
     def site(self, url: str) -> str | None:
         """What it calls the site: by the longest part of its host's name that it knows, as it finds
         its crawler for it."""
-        try:
-            host = (urlsplit(url.strip()).hostname or "").lower()
-        except ValueError:
-            return None
-        known = max((part for part in self.sites if part in host), key=len, default="")
+        at = host(url)
+        known = max((part for part in self.sites if part in at), key=len, default="")
         return self.sites.get(known)
 
     # --- the program ------------------------------------------------------------------------------

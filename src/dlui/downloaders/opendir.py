@@ -26,6 +26,7 @@ from dlui.downloaders.base import (
     Unsuited,
     common_folder,
     host_folder,
+    is_direct_file_url,
 )
 from dlui.downloaders.curl import FTP_TLS, Curl, credentials, ftp, protocols
 from dlui.downloaders.listed import DONE, PICTURES, ListedFiles, part, short
@@ -110,6 +111,9 @@ class OpenDirectory(ListedFiles):
 
     def on_a_hunch(self, url: str) -> bool:
         return not ftp(url)
+
+    def takes(self, url: str) -> bool:
+        return not is_direct_file_url(url)
 
     def refuses(self, url: str) -> str | None:
         return None if canonical(url) else "An open directory is at an http(s) or ftp(s) link"

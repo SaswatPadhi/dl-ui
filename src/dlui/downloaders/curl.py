@@ -489,6 +489,9 @@ class Curl(OneFile):
     def on_a_hunch(self, url: str) -> bool:
         return self.score(url) == 15
 
+    def takes(self, url: str) -> bool:
+        return True
+
     async def probe(
         self,
         url: str,

@@ -35,8 +35,8 @@ from dlui.app import create_app, host_allowed
 from dlui.db import MIGRATIONS
 from dlui.disk import browse, peeks, sums
 from dlui.downloaders import Item, Media, default_registry
+from dlui.downloaders.auto import Preference
 from dlui.downloaders.options import OptionSpec
-from dlui.downloaders.registry import EXCEPTIONS, SHARING, Preference
 from dlui.errors import JobError, NoSourceNow, UserError
 from dlui.jail import sandbox
 from dlui.media import previews, thumbs
@@ -6025,7 +6025,7 @@ def test_text_that_isnt_unicode_is_turned_down(client):
         ("post", "/api/resolve", '{"urls": ["https://a.b/%s"]}'),
         ("post", "/api/proxies", '{"name": "a%s", "url": "http://p.lan:3128"}'),
         ("post", "/api/auth/tokens", '{"name": "a%s"}'),
-        ("put", "/api/settings", '{"auto": {"except": ["a%s.com"]}}'),
+        ("put", "/api/settings", '{"auto": {"exceptions": {"a%s.com": "curl"}}}'),
     ):
         res = client.request(method, url, content=(body % lone).encode(), headers=JSON)
         assert res.status_code == 422 and res.json()["detail"][0]["type"] == "json_invalid"
@@ -6061,62 +6061,92 @@ def test_speed_limits_the_tools_take(settings, registry):
 
 
 def test_auto_picks_as_set(settings, registry):
-    """Where yt-dlp and gallery-dl both know a site: the tool Auto picks, and the sites where it
-    picks the other one, as set (either alone; null: its default), told to every page, kept."""
-    x, tiktok = "https://x.com/u/status/1", "https://www.tiktok.com/@u/video/1"
+    """Where more than one tool knows a site: the first in the order set, but a site's own tool, as
+    set (either alone; null: its default), told to every page, kept."""
+    x, reddit = "https://x.com/u/status/1", "https://www.reddit.com/r/pics/comments/ab1/t/"
 
     def picks(client: TestClient) -> list[str]:
-        res = client.post("/api/resolve", json={"urls": [x, tiktok]})
+        res = client.post("/api/resolve", json={"urls": [x, reddit]})
         return [found["tool"] for found in res.json()]
 
     def auto(client: TestClient, **body) -> httpx2.Response:
         return client.put("/api/settings", json={"auto": body})
 
-    defaults = {"prefer": "gallerydl", "except": list(EXCEPTIONS), "cyberdl": list(SHARING)}
+    defaults = {"priority": ["gallerydl", "ytdlp", "cyberdl"], "exceptions": {}}
     with TestClient(create_app(settings, registry)) as client:
         state = client.get("/api/state").json()
         assert state["auto"] == state["auto_defaults"] == defaults
-        assert picks(client) == ["gallerydl", "ytdlp"]
+        assert picks(client) == ["gallerydl", "gallerydl"]
         bus = client.app.state.services.bus
         events = bus.subscribe()
-        assert auto(client, prefer="ytdlp").json()["auto"] == {**defaults, "prefer": "ytdlp"}
-        assert picks(client) == ["ytdlp", "gallerydl"]
-        res = auto(client, **{"except": [" https://www.X.com/someone ", "", "x.com"]})
-        mine = {**defaults, "prefer": "ytdlp", "except": ["x.com"]}
+        first = {**defaults, "priority": ["ytdlp", "gallerydl", "cyberdl"]}
+        assert auto(client, priority=["ytdlp"]).json()["auto"] == first
+        assert picks(client) == ["ytdlp", "ytdlp"]
+        res = auto(client, exceptions={" https://www.X.com/someone ": "gallerydl"})
+        mine = {**first, "exceptions": {"x.com": "gallerydl"}}
         assert res.json()["auto"] == mine
         assert picks(client) == ["gallerydl", "ytdlp"]
         sent = [events.get_nowait() for _ in range(events.qsize())]
         bus.unsubscribe(events)
-        assert [data for name, data in sent if name == "auto"] == [
-            {**defaults, "prefer": "ytdlp"},
-            mine,
-        ]
+        assert [data for name, data in sent if name == "auto"] == [first, mine]
         client.post("/api/queue/pause")  # (as queued: Auto's pick, for each)
-        jobs = client.post("/api/jobs", json={"url": f"{x}\n{tiktok}", "tool": "auto"}).json()
+        jobs = client.post("/api/jobs", json={"url": f"{x}\n{reddit}", "tool": "auto"}).json()
         assert [job["tool"] for job in jobs] == ["gallerydl", "ytdlp"]
         for body, why in (
-            ({"prefer": "curl"}, "Input should be"),
-            ({"prefer": "auto"}, "Input should be"),
-            ({"except": ["x.com", "not a domain"]}, "Not a site's domain: 'not a domain'"),
-            ({"except": ["x.com"] * 1001}, "at most 1000"),
-            ({"except": "x.com"}, "valid list"),
-            ({"except": ["x" * 301]}, "at most 300"),
-            ({"cyberdl": ["not a domain"]}, "Not a site's domain: 'not a domain'"),
+            ({"priority": ["curl"]}, "Input should be"),
+            ({"priority": "ytdlp"}, "valid list"),
+            ({"exceptions": {"x.com": "auto"}}, "Input should be"),
+            (
+                {"exceptions": {"x.com": "curl", "nowhere": "curl"}},
+                "Not a site's domain: 'nowhere'",
+            ),
+            ({"exceptions": {f"{n}.com": "curl" for n in range(1001)}}, "at most 1000"),
+            ({"exceptions": ["x.com"]}, "valid dictionary"),
+            ({"exceptions": {"x" * 301: "curl"}}, "at most 300"),
         ):
             res = auto(client, **body)
             assert res.status_code == 422 and why in res.text, (body, res.text)
         assert client.get("/api/state").json()["auto"] == mine
     with TestClient(create_app(settings, registry)) as client:  # kept
         assert client.get("/api/state").json()["auto"] == mine
-        assert auto(client, **{"except": []}).json()["auto"] == {**mine, "except": []}
-        assert picks(client) == ["ytdlp", "ytdlp"]
-        shares = {"cyberdl": ["https://www.Files.example/s/1", "box.com"]}
-        cloud = auto(client, **shares).json()["auto"]["cyberdl"]
-        assert cloud == ["files.example", "box.com"]
-        back = {"prefer": None, "except": None, "cyberdl": None}
-        assert auto(client, **back).json()["auto"] == defaults
+        assert auto(client, exceptions=None).json()["auto"] == first
+        assert auto(client, priority=None, exceptions=None).json()["auto"] == defaults
     with TestClient(create_app(settings, registry)) as client:
         assert client.get("/api/state").json()["auto"] == defaults
+
+
+@pytest.mark.parametrize(
+    ("prefer", "added", "away", "priority", "exceptions"),
+    [
+        (None, None, None, "gallerydl", {}),  # (never changed)
+        ("gallerydl", [], [], "gallerydl", {}),
+        ("ytdlp", None, None, "ytdlp", {}),
+        # Sites added had the tool that wasn't preferred; those taken away, the one that was: said
+        # so where it would be another now
+        ("gallerydl", ["reddit.com"], [], "gallerydl", {"reddit.com": "ytdlp"}),
+        ("ytdlp", ["pixiv.net"], ["ted.com"], "ytdlp", {"pixiv.net": "gallerydl"}),
+        ("gallerydl", [], ["tiktok.com", "ted.com"], "gallerydl", {"tiktok.com": "gallerydl"}),
+    ],
+)
+def test_autos_old_lists_are_carried_over(
+    settings, registry, prefer, added, away, priority, exceptions
+):
+    """What an older dl-ui's Auto was set to: the one of yt-dlp and gallery-dl preferred, and the
+    sites where it picked the other (yt-dlp's video sites, unless changed)."""
+    with TestClient(create_app(settings, registry)):
+        pass
+    db = sqlite3.connect(settings.db_path)
+    version = before("'auto_exceptions'")
+    old = re.findall(r"'([a-z]+\.[a-z]+)'", MIGRATIONS[version].partition("NOT IN (")[2])
+    sites = None if added is None else [site for site in old if site not in away] + added
+    if prefer:
+        kept = [("auto_prefer", prefer), ("auto_except", json.dumps(sites))]
+        db.executemany("INSERT INTO settings VALUES (?, ?)", kept)
+    rewind(db, version)
+    db.close()
+    with TestClient(create_app(settings, registry)) as client:
+        auto = client.get("/api/state").json()["auto"]
+        assert (auto["priority"][0], auto["exceptions"]) == (priority, exceptions)
 
 
 def test_state_and_resolve(client, settings):

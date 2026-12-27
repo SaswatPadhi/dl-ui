@@ -72,6 +72,14 @@ def ytdlp_extractor(url: str) -> str | None:
     return ie.IE_NAME if ie else None
 
 
+def ytdlp_works(url: str) -> bool:
+    """Whether yt-dlp's extractor for ``url`` works, by its own word: not one it has marked as
+    broken, nor one that only says why it doesn't have the site (DRM, say)."""
+    ie = _ytdlp_ie(url)
+    module = getattr(ie, "_module", None) or getattr(ie, "__module__", "")
+    return ie is None or (ie.working() and not module.endswith(".unsupported"))
+
+
 # Query parameters that say where a link was shared from, not what it points to.
 _TRACKING = re.compile(r"utm_\w+|fbclid|gclid|dclid|msclkid|igshid|igsh|mc_cid|mc_eid|si", re.I)
 
@@ -202,7 +210,7 @@ def _domain(host: str) -> str:
 
 
 def host(url: str) -> str:
-    """The host of ``url`` as ``registry.domain`` writes domains, or ""."""
+    """The host of ``url`` as ``auto.domain`` writes domains, or ""."""
     try:
         name = (urlsplit(url.strip()).hostname or "").rstrip(".")
         return name.encode("idna").decode("ascii")

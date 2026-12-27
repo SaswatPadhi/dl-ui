@@ -5,13 +5,13 @@ from __future__ import annotations
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints
 
 from dlui.alike import DEFAULT
 from dlui.api.common import Route, Svc
 from dlui.api.proxies import default_proxy_id, publish_proxies, resolve_proxy_id
+from dlui.downloaders.auto import ANY, MAX_EXCEPTIONS, TOOLS, Preference
 from dlui.downloaders.rates import parse_rate
-from dlui.downloaders.registry import BOTH, MAX_EXCEPTIONS, Preference
 from dlui.media import previews
 from dlui.queue import runs
 from dlui.services import Services
@@ -23,18 +23,13 @@ LookupVideos = Annotated[int, Field(ge=1, le=100)]  # videos a yt-dlp lookup ext
 
 
 class AutoIn(BaseModel):
-    """Where yt-dlp and gallery-dl both know a link's site: the one Auto picks, but the other
-    on the sites ``except`` names; and the sites whose links it gives cyberdrop-dl
-    (``cyberdl``). Domains, each with its subdomains. Any of them alone changes; null: its
-    default."""
+    """What Auto goes by (``auto.Preference``): the order of the tools that know many sites, for
+    those that more than one of them has and none is best at; and the sites (domains, each with its
+    subdomains) that have one tool, before all else. Either alone changes; null: its default."""
 
-    model_config = ConfigDict(populate_by_name=True)
-    prefer: Literal[BOTH] | None = None
-    exceptions: list[Annotated[str, StringConstraints(max_length=300)]] | None = Field(
-        default=None, alias="except", max_length=MAX_EXCEPTIONS
-    )
-    sharing: list[Annotated[str, StringConstraints(max_length=300)]] | None = Field(
-        default=None, alias="cyberdl", max_length=MAX_EXCEPTIONS
+    priority: list[Literal[TOOLS]] | None = Field(default=None, max_length=len(TOOLS))
+    exceptions: dict[Annotated[str, StringConstraints(max_length=300)], Literal[ANY]] | None = (
+        Field(default=None, max_length=MAX_EXCEPTIONS)
     )
 
 
@@ -185,9 +180,8 @@ async def set_auto(svc: Services, body: AutoIn) -> None:
     given = body.model_fields_set
     try:
         preference = Preference.made(
-            body.prefer if "prefer" in given else now.tool,
-            body.exceptions if "exceptions" in given else list(now.exceptions),
-            body.sharing if "sharing" in given else list(now.sharing),
+            body.priority if "priority" in given else now.priority,
+            body.exceptions if "exceptions" in given else now.exceptions,
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
