@@ -17,7 +17,7 @@ from dlui.errors import JobError
 from dlui.media import previews
 from dlui.media.previews import rest as REST  # (the tests' own does nothing: conftest)
 from dlui.queue import JobManager
-from dlui.queue.listings import Lookup
+from dlui.queue.lookups import Lookup
 from dlui.queue.runs import Run
 from dlui.queue.tasks import PICTURES, SIZES
 from dlui.queue.turns import AHEAD, Shared, Turns

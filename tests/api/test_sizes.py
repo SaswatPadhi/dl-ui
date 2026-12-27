@@ -6,7 +6,7 @@ import logging
 import re
 import time
 
-from dlui.queue import listings
+from dlui.queue import listings, lookups
 from tests.api.common import add, add_paused, held_last
 from tests.conftest import wait_job, wait_listed, wait_until
 from tests.support.dummy import Dummy
@@ -16,8 +16,8 @@ def test_sizes_are_looked_up_as_files_are_found(client, monkeypatch, tmp_path):
     """A listing that comes a file at a time has its files' sizes looked up meanwhile, those
     found close together in a part, and shown with them; the rest once it's done."""
     monkeypatch.setattr(listings, "LISTING_SHOW_INTERVAL", 0.1)
-    monkeypatch.setattr(listings, "LOOKUP_GATHER", 0.3)
-    monkeypatch.setattr(listings, "LOOKUP_SAVE_INTERVAL", 0)  # (each size saved as it's found)
+    monkeypatch.setattr(lookups, "LOOKUP_GATHER", 0.3)
+    monkeypatch.setattr(lookups, "LOOKUP_SAVE_INTERVAL", 0)  # (each size saved as it's found)
     last = held_last(monkeypatch, tmp_path)
     options = {"list_each": "0.1", "list_last": str(last), "look_up": True}
     job = add_paused(client, files="a,b,c,d,e,f,g,h", **options)
@@ -39,8 +39,8 @@ def test_sizes_are_looked_up_as_files_are_found(client, monkeypatch, tmp_path):
 def test_sizes_go_by_options_changed_as_files_are_found(client, monkeypatch, tmp_path):
     """A listing that comes a file at a time, an option its files' sizes go by changed as
     they're found: those found already are looked up again too, by it."""
-    monkeypatch.setattr(listings, "LOOKUP_GATHER", 0.1)
-    monkeypatch.setattr(listings, "LOOKUP_SAVE_INTERVAL", 0)
+    monkeypatch.setattr(lookups, "LOOKUP_GATHER", 0.1)
+    monkeypatch.setattr(lookups, "LOOKUP_SAVE_INTERVAL", 0)
     last = held_last(monkeypatch, tmp_path)
     options = {"list_each": "0.05", "list_last": str(last), "look_up": True}
     job = add_paused(client, files="a,bb,ccc", **options)
@@ -68,7 +68,7 @@ def test_sizes_are_looked_up_after_listing(client):
 def test_sizes_a_busy_server_didnt_give_are_asked_for_again(client, monkeypatch):
     """Files whose server was busy (it didn't answer, or said so) are asked about again, in a
     run of their own after a pause, rather than left without sizes."""
-    monkeypatch.setattr(listings, "LOOKUP_PAUSE", (0.1, 0.2))
+    monkeypatch.setattr(lookups, "LOOKUP_PAUSE", (0.1, 0.2))
     body = {"files": "a,bb,ccc", "look_up": True, "busy": "bb,ccc", "delay": "0.01"}
     job = client.post(
         "/api/jobs",
@@ -89,8 +89,8 @@ def test_sizes_a_server_never_gives_are_left_after_a_few_tries(client, monkeypat
     later), and its job's lookup pauses; files it never answers about are left without sizes
     after a few tries, which the server log says."""
     caplog.set_level(logging.INFO, logger="dlui")
-    monkeypatch.setattr(listings, "LOOKUP_PAUSE", (0.1, 0.2))
-    monkeypatch.setattr(listings, "LOOKUP_STREAK", 2)
+    monkeypatch.setattr(lookups, "LOOKUP_PAUSE", (0.1, 0.2))
+    monkeypatch.setattr(lookups, "LOOKUP_STREAK", 2)
     body = {"files": "a,bb,ccc,dddd,eeeee", "look_up": True, "delay": "0.05"}
     body["busy"] = "!bb,!ccc,!dddd,!eeeee"
     job = client.post(
@@ -101,10 +101,10 @@ def test_sizes_a_server_never_gives_are_left_after_a_few_tries(client, monkeypat
     sizes = [item["size"] for item in client.get(f"/api/jobs/{job['id']}/items").json()]
     assert sizes == [1000, None, None, None, None]
     log = client.get(f"/api/jobs/{job['id']}/log").text
-    assert log.count("=== looking up sizes again") == listings.LOOKUP_TRIES - 1
+    assert log.count("=== looking up sizes again") == lookups.LOOKUP_TRIES - 1
     # (2 in a row stop it; a slow machine reads a line or two more before its tool stops)
     stopped = re.findall(r"· no answer for (\d+) files in a row: the rest later", log)
-    assert len(stopped) == listings.LOOKUP_TRIES and all(int(n) >= 2 for n in stopped)
+    assert len(stopped) == lookups.LOOKUP_TRIES and all(int(n) >= 2 for n in stopped)
     again = log.split("=== looking up sizes again")[1]
     assert re.search(r" bb ccc dddd eeeee\n\[dl-ui\] sizes found: 0 of 4, 4 to ask ", again)
     said = client.get("/api/logs", params={"level": "INFO", "text": job["id"]}).json()["lines"]
