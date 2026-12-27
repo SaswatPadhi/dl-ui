@@ -570,6 +570,6 @@ def test_a_videos_window_plays_its_clips_one_after_another(browser):
         until(page, f"() => ({SHOWING})() === '0 alone'")
         page.keyboard.press("Escape")
         until(page, f"() => ({ABOUT})() === null")
-        assert not page.query_selector("#about video, #files-list video")
+        until(page, "() => !document.querySelector('#about video, #files-list video')")
         page.context.close()
         assert not page.errors
