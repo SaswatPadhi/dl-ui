@@ -1877,6 +1877,27 @@ def test_the_queues_pause_and_resume(client, settings):
         client.post(f"/api/jobs/{job_id}/cancel")
 
 
+def test_the_queues_pause_leaves_whats_cancelled_meanwhile(client, monkeypatch):
+    """A download that's cancelled (or done) as the queue's Pause goes through those before it isn't
+    opened again, paused, as its own pause would."""
+    client.post("/api/queue/pause")
+    ids = [add(client, f"https://a.b/{n}")["id"] for n in range(3)]
+    manager = client.app.state.services.manager
+    pause, left = manager.pause_job, set(ids)
+
+    async def pausing(job_id: str, **how: bool) -> Job:
+        job = await pause(job_id, **how)
+        left.discard(job_id)
+        if len(left) == 2:
+            await manager.cancel(max(left))
+        return job
+
+    monkeypatch.setattr(manager, "pause_job", pausing)
+    assert len(client.post("/api/jobs/pause").json()["paused"]) == 2
+    said = [client.get(f"/api/jobs/{job_id}").json()["status"] for job_id in ids]
+    assert sorted(said) == ["cancelled", "paused", "paused"]
+
+
 def test_a_paused_jobs_file_asked_for_now_waits_out_the_queue_held(client, settings):
     """Held with the queue as it runs, it's back in line for those files alone; and paused again
     by hand before it runs, it's as it was: resumed, it gets all of its chosen files."""

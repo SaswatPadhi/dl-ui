@@ -336,7 +336,7 @@ class JobManager:
         paused = []
         for job in sorted(jobs, key=lambda j: j.status == RUNNING):
             with contextlib.suppress(JobError):  # (one finished, or removed, meanwhile)
-                await self.pause_job(job.id)
+                await self.pause_job(job.id, reopens=False)
                 paused.append(job.id)
         return paused
 
@@ -521,16 +521,19 @@ class JobManager:
                 yield run
                 return
 
-    async def pause_job(self, job_id: str, quiet: bool = False) -> Job:
+    async def pause_job(self, job_id: str, quiet: bool = False, reopens: bool = True) -> Job:
         """Hold a job until it is resumed, listing its files (``quiet``, from the running tasks:
         not, so that nothing more goes through its profile): a running job stops (keeping
-        partial files), and a finished one re-opens, to download more of its files."""
+        partial files), and a finished one re-opens, to download more of its files (not
+        ``reopens``: asked for as it was waiting, or running)."""
         async with self.as_it_is(job_id) as run:
             if run:
                 run.pause(quiet)  # (the job's marked paused once its tool has stopped)
                 return run.job
             job = await self.get_job(job_id)
             if job.status in FINISHED:
+                if not reopens:
+                    raise JobError("It's finished")
                 await self.check_unfinished(job)
             job.status, job.progress, job.retry_at, job.finished_at = PAUSED, None, None, None
             job.stats.pop(GRAB, None)  # (files asked for now, not yet: no longer)

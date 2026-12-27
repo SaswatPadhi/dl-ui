@@ -195,6 +195,17 @@ def test_cancel_stops_a_tool_that_ignores_sigterm(client, settings, monkeypatch)
     assert not alive(child)
 
 
+def test_a_download_paused_then_cancelled_as_its_tool_stops_is_cancelled(
+    client, settings, monkeypatch
+):
+    monkeypatch.setattr(runs, "run_process", functools.partial(run_process, kill_grace=1))
+    job = add(client, "stubborn")
+    wait_until((settings.jobs_dir / job["id"] / "child.pid").is_file)
+    for what in ("pause", "cancel"):
+        assert client.post(f"/api/jobs/{job['id']}/{what}").json()["status"] == "running"
+    assert wait_job(client, job["id"], until=("paused", "cancelled"))["status"] == "cancelled"
+
+
 def test_output_that_isnt_text(client, settings):
     job = wait_job(client, add(client, "noisy")["id"])
     assert job["status"] == "completed" and job["progress"] == 100.0

@@ -297,14 +297,14 @@ class Run:
     async def _end(self, outcome: Outcome) -> None:
         """What the job is now, by how its run ended."""
         job = self.job
-        if self.paused:
+        if self.cancelled:  # (paused too, maybe, just before)
+            job.status = CANCELLED
+            job.stats.pop(GRAB, None)
+        elif self.paused:
             job.status = PAUSED
             job.stats.pop(GRAB, None)
             if not self.quiet:
                 self.listings.start(job)
-        elif self.cancelled:
-            job.status = CANCELLED
-            job.stats.pop(GRAB, None)
         elif self.held or self.manager.stopping:
             # Jobs held with the queue (by hand, or for storage) run again once it resumes, and
             # jobs interrupted by a shutdown on the next start (those for files asked for now, for

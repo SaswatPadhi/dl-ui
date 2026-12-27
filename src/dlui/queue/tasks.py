@@ -371,7 +371,7 @@ class Tasks:
                 job_id in self.manager.active
                 or (await self.manager.get_job(job_id)).status == QUEUED
             ):
-                await self.manager.pause_job(job_id, quiet=True)
+                await self.manager.pause_job(job_id, quiet=True, reopens=False)
 
     async def stop_profile(self, profile: str, kind: str | None = None) -> None:
         """Stop all that goes through a proxy profile, or all of a ``kind`` (from the window; or
