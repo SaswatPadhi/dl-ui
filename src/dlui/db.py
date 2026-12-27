@@ -321,6 +321,12 @@ MIGRATIONS: list[str] = [
                                 AND selected AND NOT done AND gone IS NOT NULL)
                 ELSE json_extract(stats, '$.files_gone') > 0 END;
     """,
+    """
+    -- A job whose files that failed are to be tried again by themselves waits for that, as any
+    -- other to be tried again does, rather than be failed meanwhile (3.8).
+    UPDATE jobs SET status = 'queued', finished_at = NULL
+     WHERE status IN ('completed', 'failed') AND retry_at IS NOT NULL;
+    """,
 ]
 
 

@@ -23,8 +23,8 @@ from dlui.proxies import DIRECT_ID, RESERVED_IDS, ProxyProfile, slugify
 QUEUED, RUNNING, PAUSED = "queued", "running", "paused"
 COMPLETED, FAILED, CANCELLED = "completed", "failed", "cancelled"
 FINISHED = (COMPLETED, FAILED, CANCELLED)
-# In the stats of a job whose files failed (it ended well but for them: failed, till they're in):
-# they're tried again by themselves, as it runs next
+# In the stats of a job that waits for files of it that failed to be tried again (its run ended well
+# but for them): it runs next for those alone
 RETRY_FILES = "retry_files"
 # In a paused job's stats: its listed files asked for now (Download now), by index: it runs for
 # those alone, ahead of the jobs waiting, and is paused again once they're done (or failed)
@@ -118,8 +118,11 @@ class Job:
 
     @property
     def ended_well(self) -> bool:
-        """Whether its last run went through all of its files: completed, or failed for some of
-        them alone, which failed, or which its site no longer has (no error of its own)."""
+        """Whether its last run went through all of its files, though some failed, or its site no
+        longer has them: completed, failed for those alone (no error of its own), or waiting to
+        try them again."""
+        if self.status == QUEUED:
+            return RETRY_FILES in self.stats
         return self.status == COMPLETED or (self.status == FAILED and self.error is None)
 
     @classmethod
@@ -327,14 +330,13 @@ class Store:
         running: Collection[str] = (),
         solved: tuple[Collection[str], Collection[str]] = ((), ()),
     ) -> Job | None:
-        """Atomically mark the next due queued job as running and return it (or a finished
-        one whose files that failed are due to be tried again), skipping the jobs of the proxy
-        profiles that are ``full``, and those of ``held``'s tools on its profiles (MEGA's, on
-        those whose transfer quota is used up), and those whose runs aren't over (``running``:
-        a run saves how it ended just before, and a copy of a job saved as it waited may say it
-        waits still); and of ``solved``'s tools (file hosts'), all but its jobs (the user is needed
-        for the others: ``claim``); one for files asked for now first (``grab``, or ``first``:
-        resumed as it waited for them)."""
+        """Atomically mark the next due queued job as running and return it, skipping the jobs
+        of the proxy profiles that are ``full``, and those of ``held``'s tools on its profiles
+        (MEGA's, on those whose transfer quota is used up), and those whose runs aren't over
+        (``running``: a run saves how it ended just before, and a copy of a job saved as it
+        waited may say it waits still); and of ``solved``'s tools (file hosts'), all but its jobs
+        (the user is needed for the others: ``claim``); one for files asked for now first
+        (``grab``, or ``first``: resumed as it waited for them)."""
         tools, profiles = held
         each = [json.dumps(list(some)) for some in solved]
         row = await self.db.fetchone(
@@ -343,8 +345,7 @@ class Store:
                SET status = 'running', started_at = ?, attempts = attempts + 1,
                    retry_at = NULL, error = NULL, exit_code = NULL, finished_at = NULL
              WHERE id = (SELECT id FROM jobs
-                          WHERE (status = 'queued' AND (retry_at IS NULL OR retry_at <= ?)
-                                 OR status IN ('completed', 'failed') AND retry_at <= ?)
+                          WHERE status = 'queued' AND (retry_at IS NULL OR retry_at <= ?)
                             AND id NOT IN ({", ".join("?" * len(running))})
                             AND proxy_id NOT IN ({", ".join("?" * len(full))})
                             AND NOT (tool IN ({", ".join("?" * len(tools))})
@@ -355,7 +356,7 @@ class Store:
                           LIMIT 1)
             RETURNING *
             """,
-            (stamp := now(), stamp, stamp, *running, *full, *tools, *profiles, *each),
+            (stamp := now(), stamp, *running, *full, *tools, *profiles, *each),
         )
         return Job.from_row(row) if row else None
 
@@ -412,13 +413,12 @@ class Store:
         held: tuple[Collection[str], Collection[str]] = ((), ()),
         solved: tuple[Collection[str], Collection[str]] = ((), ()),
     ) -> str | None:
-        """When the next job waiting to be retried is due, or a finished job's files that
-        failed (but those of ``full`` profiles, those ``held``, and those not ``solved``, as
-        claim_next has them)."""
+        """When the next job waiting to be retried is due (but those of ``full`` profiles, those
+        ``held``, and those not ``solved``, as claim_next has them)."""
         tools, profiles = held
         each = [json.dumps(list(some)) for some in solved]
         row = await self.db.fetchone(
-            "SELECT MIN(retry_at) FROM jobs WHERE status IN ('queued', 'completed', 'failed')"
+            "SELECT MIN(retry_at) FROM jobs WHERE status = 'queued'"
             f" AND proxy_id NOT IN ({', '.join('?' * len(full))})"
             f" AND NOT (tool IN ({', '.join('?' * len(tools))})"
             f" AND proxy_id IN ({', '.join('?' * len(profiles))}))"
@@ -428,7 +428,7 @@ class Store:
         return row[0] if row else None
 
     async def release(self, job_ids: Collection[str]) -> None:
-        """Jobs waiting to be retried (or their files that failed), due now."""
+        """Jobs waiting to be retried, due now."""
         await self.db.execute(
             f"UPDATE jobs SET retry_at = ? WHERE retry_at IS NOT NULL AND id IN {_EACH}",
             (now(), json.dumps(list(job_ids))),
@@ -465,11 +465,10 @@ class Store:
         return {row[0] for row in rows}
 
     async def jobs_using_proxy(self, proxy_id: str) -> int:
-        """How many unfinished jobs go through a profile: finished ones whose files that failed
-        are tried again by themselves too (``retry_at``)."""
+        """How many unfinished jobs go through a profile."""
         row = await self.db.fetchone(
-            "SELECT COUNT(*) FROM jobs WHERE proxy_id = ? AND (status IN ('queued', 'running',"
-            " 'paused') OR status IN ('completed', 'failed') AND retry_at IS NOT NULL)",
+            "SELECT COUNT(*) FROM jobs WHERE proxy_id = ?"
+            " AND status IN ('queued', 'running', 'paused')",
             (proxy_id,),
         )
         return row[0]

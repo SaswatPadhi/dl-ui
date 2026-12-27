@@ -141,3 +141,12 @@ def wait_job(client: TestClient, job_id: str, until=FINISHED, timeout: float = 3
         if time.monotonic() > deadline:
             raise AssertionError(f"job {job_id} stuck in {job['status']}: {job}")
         time.sleep(0.1)
+
+
+def wait_retry(client: TestClient, job_id: str, timeout: float = 30) -> dict:
+    """The job once it waits to be tried again: the whole of it, or its files that failed."""
+    deadline = time.monotonic() + timeout
+    while not (job := client.get(f"/api/jobs/{job_id}").json())["retry_at"]:
+        assert time.monotonic() < deadline, f"job {job_id} waits for no retry: {job}"
+        time.sleep(0.05)
+    return job

@@ -84,9 +84,10 @@ export const secondsLeft = ({ solve, came: at }) =>
 export const here = (iso) => Date.parse(iso) - state.ahead;
 
 export const ACTIVE = new Set(["queued", "running"]);
-/** Whether a job's last run went through all of its files: completed, or failed for some of them alone,
- * which failed, or which its site no longer has (no error of its own). */
-export const endedWell = (job) => job.status === "completed" || (job.status === "failed" && !job.error);
+/** Whether a job's last run went through all of its files, though some failed, or its site no longer has them:
+ * completed, failed for those alone (no error of its own), or waiting to try them again. */
+export const endedWell = (job) => job.status === "completed" || (job.status === "failed" && !job.error)
+  || (job.status === "queued" && Boolean(job.stats?.retry_files));
 
 /** Jobs in the queue's order, top first: new ones go on top, and only sorting moves them. */
 export const sortedJobs = () => [...state.jobs.values()].sort((a, b) => a.position - b.position);

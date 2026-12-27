@@ -60,8 +60,7 @@ const percent = (p) => (p == null ? "Downloading" : `${Math.floor(100 * p)}%`);
 /** Whether a job's files can be downloaded now: a running one's (next, then the others), a paused
  * one's (those alone, it paused again after them), one's waiting for those (or resumed as it
  * waited for them: those first, then the others), and a completed one's not chosen till now, or one's
- * that failed for some of its files alone (it runs again for them, as a running one: then it's as it
- * was). */
+ * whose run went through all of its files but some failed (it runs again for them, as a running one). */
 const nowable = (j) => Boolean(j) && (j.status === "running" || j.status === "paused" || endedWell(j)
   || (j.status === "queued" && (j.stats?.grab?.length > 0 || j.stats?.first?.length > 0)));
 

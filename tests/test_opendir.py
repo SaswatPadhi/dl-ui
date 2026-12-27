@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 from dlui.downloaders import JobState, RunContext
 from dlui.downloaders import opendir_run as run
 from dlui.downloaders.opendir import OpenDirectory, _tag
-from tests.conftest import refresh_listing, wait_job, wait_listed, wait_tasks
+from tests.conftest import refresh_listing, wait_job, wait_listed, wait_retry, wait_tasks
 from tests.support import listings
 from tests.support.servers import FAKE_HOST, make_payload
 
@@ -299,11 +299,8 @@ def test_a_download_whose_files_all_fail_says_why(client, file_server):
     """Its files fail, each for a while (its server refuses them): it's tried again later, and says
     what its last one failed of, not only that it did."""
     job = queue(client, file_server.url("/od/nginx+refuse/sub/deep/"))
-    for _ in range(300):
-        if (found := client.get(f"/api/jobs/{job['id']}").json())["retry_at"]:
-            break
-        time.sleep(0.1)
-    assert (found["status"], found["error"]) == ("queued", "The requested URL returned error: 403")
+    waits = wait_retry(client, job["id"])
+    assert (waits["status"], waits["error"]) == ("queued", "The requested URL returned error: 403")
 
 
 def test_a_web_page_isnt_saved_as_a_listed_file(client, settings, file_server):
@@ -637,13 +634,13 @@ def test_a_rows_cells_are_its_own():
 
 def test_a_file_where_a_folder_goes(client, settings, file_server):
     """A folder of the server's that can't be made (a file of that name is there): its files
-    fail (the download with them, till they're in), the rest are downloaded."""
+    fail (the download waits to try them again), the rest are downloaded."""
     top = settings.download_dir / "127.0.0.1" / "od" / "nginx"
     top.mkdir(parents=True)
     (top / "pics").write_bytes(b"not a folder")
     job = queue(client, file_server.url("/od/nginx/"))
-    done = wait_job(client, job["id"], timeout=60)
-    assert done["status"] == "failed" and done["error"] is None, done
+    waits = wait_retry(client, job["id"], timeout=60)
+    assert waits["status"] == "queued" and waits["error"] is None, waits
     marks = {item["name"]: item for item in items(client, job["id"])}
     assert marks["pics/red.png"]["failed"].startswith("Couldn't make its folder")
     assert marks["a b.txt"]["done"] and marks["sub/v.mp4"]["done"]

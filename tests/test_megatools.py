@@ -20,7 +20,7 @@ from PIL import Image
 
 from dlui.downloaders import mega as mega_api
 from dlui.media import previews
-from tests.conftest import wait_job, wait_listed
+from tests.conftest import wait_job, wait_listed, wait_retry
 from tests.support.mega import EBLOCKED, ENOENT, MegaServer
 from tests.support.servers import FAKE_HOST, HttpProxy, Socks5Proxy, picture, video
 
@@ -212,7 +212,7 @@ def test_over_the_transfer_quota(client, settings, mega):
     """Over the quota, megatools stops at once (rather than try again by itself, for hours): the
     file it's on and those after it failed, without being asked for, and they're tried again when
     MEGA said (X-MEGA-Time-Left, and a little after), however often that comes. The files before
-    are downloaded: the job is failed, for the others, until then."""
+    are downloaded: the job waits for the others."""
     share = mega.share_folder(
         "Popular", {"a.bin": b"a" * 1000, "b.bin": b"b" * 1000, "c.bin": b"c"}
     )
@@ -220,8 +220,9 @@ def test_over_the_transfer_quota(client, settings, mega):
     job = wait_listed(client, queue(client, share.link, paused=True)["id"])
     client.post(f"/api/jobs/{job['id']}/resume")
     started = time.time()
-    done = wait_job(client, job["id"], timeout=60)
-    assert (done["status"], done["error"]) == ("failed", None), log(client, job)
+    done = wait_retry(client, job["id"], timeout=60)
+    assert (done["status"], done["error"]) == ("queued", None), log(client, job)
+    assert done["why"] == "Over quota"
     assert time.time() - started < 30  # (no waiting)
     assert done["stats"]["files_failed"] == 2 and done["listing"]["failed"] == 2
     wait = datetime.fromisoformat(done["retry_at"]).timestamp() - time.time()

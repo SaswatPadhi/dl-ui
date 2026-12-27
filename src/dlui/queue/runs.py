@@ -325,7 +325,7 @@ class Run:
 
     async def _complete(self) -> None:
         """Its run ended well, but for files that failed, or that its site no longer has, if any:
-        failed, for those."""
+        it waits to try those that failed again, or is failed, for all of them."""
         job = self.job
         job.stats.pop("cursor", None)  # (its files that failed: tried from the start)
         await self._saved_one()  # (counted as downloaded, first)
@@ -334,9 +334,11 @@ class Run:
         if self.tool.remembers_saved:
             await self._note_saved()
         # Completed once its files that failed are counted and their retry set: never, as it's
-        # asked about meanwhile, without them. Any of them failed (not for good): failed, till
-        # they're in. Any its site no longer has: failed too, but not tried again by itself.
-        if job.stats.get("files_failed") or job.stats.get("files_gone"):
+        # asked about meanwhile, without them. It waits for that; none to come, it's failed, for
+        # them, or for any its site no longer has.
+        if job.retry_at:
+            job.status = QUEUED
+        elif job.stats.get("files_failed") or job.stats.get("files_gone"):
             job.status = FAILED
         else:
             job.status, job.progress = COMPLETED, 100.0
@@ -864,7 +866,7 @@ class Run:
     async def _failed_again(self, error: str | None) -> bool:
         """Whether a run for a job's files that failed, which ended badly (its site's error,
         say), was for those alone: then each of them failed again (once more, those this run
-        didn't see fail), and the job is as it was (failed, for them)."""
+        didn't see fail), and the job waits for them again, or is failed."""
         if not (left := await self._failed_left()):
             return False
         if self.listed:

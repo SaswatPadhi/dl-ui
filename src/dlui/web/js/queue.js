@@ -143,9 +143,9 @@ function says(job) {
     if (job.solve) return [captchaText(job), meanwhile];
     if (lightning(job)) return [`Getting ${count(s.grab.length, "file")} next`, meanwhile];
     if (job.status === "paused") return [after(job.why, "paused"), meanwhile];
-    return [job.retry_at ? after(job.why, again(job)) : placeText(inLine.get(job.id)), meanwhile];
+    if (!job.retry_at) return [placeText(inLine.get(job.id)), meanwhile];
+    return [after(job.why || lacks, again(job)), job.why || meanwhile !== lacks ? meanwhile : ""];
   }
-  if (job.status === "failed" && job.retry_at) return [after(job.why || lacks, again(job)), job.why && lacks]; // (its files that failed)
   const what = job.status === "failed" ? job.why || lacks || "Failed" : job.status === "cancelled" ? "Cancelled" : "Finished";
   const tries = job.error && job.attempts > 1 && count(job.attempts, "attempt");
   return [what, [tries, what !== lacks && lacks, clock(job.finished_at)].filter(Boolean).join(" · ")];

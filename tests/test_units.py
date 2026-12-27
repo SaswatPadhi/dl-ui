@@ -94,7 +94,7 @@ from dlui.queue.progress import Pace
 from dlui.queue.runs import Run
 from dlui.queue.tasks import PICTURES, SIZES
 from dlui.queue.turns import AHEAD, Shared, Turns
-from dlui.store import FIRST, GRAB, PAUSED, QUEUED, RUNNING, Job, Store
+from dlui.store import FIRST, GRAB, PAUSED, QUEUED, RETRY_FILES, RUNNING, Job, Store
 from tests.support.servers import scene, video
 from tests.test_alike import prints
 
@@ -5185,8 +5185,8 @@ async def test_a_link_taken_over_as_its_job_changes(tmp_path, monkeypatch, meanw
             assert runs[1].tool == "opendir"  # (its run's)
 
 
-DUE = {"retry_at": "2000-01-01T00:00:00+00:00"}  # (a retry due, or one failed for its files)
-FAILED_DUE = {"status": "failed", "listing": {"state": "ready"}, **DUE}
+DUE = {"retry_at": "2000-01-01T00:00:00+00:00"}  # (a retry due: of all of it, or of its files)
+FILES_DUE = {"stats": {RETRY_FILES: True}, "listing": {"state": "ready"}, **DUE}
 # What's asked of a job (of files a and b; b failed, if it did) as it's claimed: the job's fields;
 # the ask; the job as saved if that's done first and it waits no more then (else: claimed, it
 # runs); and what its run has of it, asked once it runs (None: turned down then)
@@ -5207,9 +5207,9 @@ ASKED = {
         "running",
         lambda run: run.first == {0, 1},
     ),
-    "choose": (FAILED_DUE, lambda m: m.choosing.select("j1", {0, 1}), "paused", lambda run: True),
+    "choose": (FILES_DUE, lambda m: m.choosing.select("j1", {0, 1}), "running", lambda run: True),
     "unchoose": (
-        FAILED_DUE,
+        FILES_DUE,
         lambda m: m.choosing.unchoose("j1", [1]),
         "completed",
         lambda run: True,
@@ -5220,7 +5220,7 @@ ASKED = {
         "running",
         lambda run: "cursor" not in run.state.stats,
     ),
-    "retry": (FAILED_DUE, lambda m: m.retry("j1"), "running", None),
+    "retry": (FILES_DUE, lambda m: m.retry("j1"), "running", None),
     "options": (
         {},
         lambda m: m.set_options("j1", {"rate_limit": "1M"}),
@@ -5242,7 +5242,7 @@ async def test_whats_asked_of_a_job_as_its_claimed(tmp_path, monkeypatch, claime
     async with _manager(tmp_path) as mgr:
         job = Job("j1", "https://example.com/g", "gallerydl", "gallerydl", **fields)
         await mgr.store.add_job(job)
-        failed = "503" if job.status == "failed" else None
+        failed = "503" if job.stats.get(RETRY_FILES) else None
         files = [Item("a", "a.jpg", done=bool(failed)), Item("b", "b.jpg", failed=failed)]
         await mgr.store.save_items("j1", files)
 

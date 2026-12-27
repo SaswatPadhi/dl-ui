@@ -9,16 +9,21 @@ from typing import TYPE_CHECKING
 from dlui.downloaders.base import forget_failed
 from dlui.errors import JobError
 from dlui.media.thumbs import stop_fetching, thumb_id
-from dlui.store import COMPLETED, FAILED, FINISHED, FIRST, GRAB, PAUSED, QUEUED, RETRY_FILES, Job
+from dlui.store import (
+    COMPLETED,
+    FAILED,
+    FINISHED,
+    FIRST,
+    GRAB,
+    PAUSED,
+    QUEUED,
+    RETRY_FILES,
+    Job,
+    now,
+)
 
 if TYPE_CHECKING:
     from dlui.queue import JobManager
-
-
-def _failed_files(job: Job) -> bool:
-    """Whether a job failed for its files alone: its run ended well, but files of it failed (not
-    for good: tried again by themselves), or its site no longer has them."""
-    return job.status == FAILED and job.ended_well
 
 
 class Choosing:
@@ -35,8 +40,9 @@ class Choosing:
         being listed, of those found so far. Those after the first ``seen`` (the files the
         choice was made from, if given: others came meanwhile) are chosen if all of those are,
         as those found later will be. Those its site no longer has can't change either. A
-        running job carries on with the new choice, and a finished one re-opens, paused, if the
-        choice has files it hasn't downloaded."""
+        running job carries on with the new choice; a finished one re-opens, paused, if the
+        choice has files it hasn't downloaded; and one that waits to try those that failed
+        again runs next, if it has more."""
         async with self.manager.as_it_is(job_id) as run:
             job = await self.manager.get_job(job_id)
             items = await self.store.list_items(job_id)
@@ -48,6 +54,7 @@ class Choosing:
             gone = {item.idx: item.selected for item in items if item.gone}  # (as they are)
             selected = (selected - gone.keys()) | {idx for idx, chosen in gone.items() if chosen}
             reopen = job.status in FINISHED and bool(undone & selected)
+            more = any(it.idx in undone & selected and not it.selected for it in items)
             if reopen:
                 await self.manager.check_unfinished(job)
             if run:  # (files chosen before where it stopped: from the start)
@@ -68,7 +75,13 @@ class Choosing:
                 forget_failed(self.settings.jobs_dir / job_id)  # chosen again: from the first
                 await self.store.mark_failed(job_id, {})
                 await self.manager.save(job)
-            elif _failed_files(job):
+            elif job.status == QUEUED and job.ended_well and more:
+                job = await self.manager.get_job(job_id)
+                job.retry_at = None
+                job.stats.pop(RETRY_FILES, None)
+                await self.manager.save(job)
+                self.manager.dispatcher.wake()
+            elif job.ended_well:
                 await self._failed_no_more(job_id)
             if run:
                 run.leave_out(undone - selected)
@@ -115,11 +128,10 @@ class Choosing:
         others as before; a paused job's (and one waiting for files asked for so) alone, once a
         download may start, ahead of the jobs waiting, the job paused again once they're done
         (``GRAB``), its other files chosen as they were; a completed job's (those it has, not
-        chosen till now), or one's that failed for its files alone, chosen, as it runs again
-        for them (and those that failed, after them), ahead of the jobs waiting (``FIRST``), as
-        it was again once they're in. Those downloaded
-        already, or that the site no longer has, aren't asked for (JobError: if none is left,
-        or one alone was)."""
+        chosen till now), or one's whose run went through all of its files but some failed,
+        chosen, as it runs again for them (and those that failed, after them), ahead of the jobs
+        waiting (``FIRST``). Those downloaded already, or that the site no longer has, aren't
+        asked for (JobError: if none is left, or one alone was)."""
         asked = set(idxs)
         async with self.manager.as_it_is(job_id) as run:
             found = await self.store.get_items(job_id, asked)
@@ -167,15 +179,22 @@ class Choosing:
         return await self.manager.listings.recount(job_id)
 
     async def _failed_no_more(self, job_id: str) -> None:
-        """A job failed for its files alone, none of which is chosen now: completed, with the
-        rest (unless it's running them meanwhile). Held as it is (``JobManager.as_it_is``), by
-        the caller."""
+        """A job whose files that failed aren't chosen any more, none of them: ended, with the
+        rest, completed (or failed, for those its site no longer has), if it was failed for them
+        or waits to try them again (unless it's running them meanwhile). Held as it is
+        (``JobManager.as_it_is``), by the caller."""
         counts = await self.store.item_counts(job_id)
-        if counts["failed"] or counts["missing"]:
-            return
         job = await self.manager.get_job(job_id)
-        if _failed_files(job) and job_id not in self.manager.active:
-            job.status, job.progress, job.retry_at = COMPLETED, 100.0, None
-            job.stats.pop(RETRY_FILES, None)
-            job.stats |= {"files_failed": 0, "files_gone": 0}
-            await self.manager.save(job)
+        if counts["failed"] or not job.ended_well or job_id in self.manager.active:
+            return
+        if job.status == QUEUED:
+            if await self.store.list_items(job_id, pending=True):  # (put back from the trash, say)
+                return
+            job.finished_at = now()
+        elif job.status == COMPLETED or counts["missing"]:  # (as it is)
+            return
+        job.status = FAILED if counts["missing"] else COMPLETED
+        job.progress, job.retry_at = 100.0, None
+        job.stats.pop(RETRY_FILES, None)
+        job.stats |= {"files_failed": 0, "files_gone": counts["missing"]}
+        await self.manager.save(job)

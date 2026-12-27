@@ -51,12 +51,12 @@ from dlui.reasons import short
 from dlui.store import (
     CANCELLED,
     COMPLETED,
-    FAILED,
     FINISHED,
     FIRST,
     GRAB,
     PAUSED,
     QUEUED,
+    RETRY_FILES,
     RUNNING,
     Job,
     Store,
@@ -73,13 +73,6 @@ SETTLING = 10  # seconds what's asked of a job waits for its run's end to be sav
 def lists(downloader: Downloader) -> bool:
     """Whether a plugin lists a job's files before it downloads them (not a single file's)."""
     return downloader.can_list and not downloader.one_file
-
-
-def _due(job: Job) -> bool:
-    """Whether a finished job's files that failed are to be tried again by themselves (when its
-    ``retry_at`` comes): as good as waiting (paused by Pause All, its link with its tool not
-    added again, its profile kept)."""
-    return job.status in (COMPLETED, FAILED) and bool(job.retry_at)
 
 
 class JobManager:
@@ -305,7 +298,7 @@ class JobManager:
         jobs = [
             j
             for j in await self._in_view(ids)
-            if (j.status in (QUEUED, RUNNING) or _due(j)) and GRAB not in j.stats
+            if j.status in (QUEUED, RUNNING) and GRAB not in j.stats
         ]
         paused = []
         for job in sorted(jobs, key=lambda j: j.status == RUNNING):
@@ -340,8 +333,8 @@ class JobManager:
             data["options"] = masked(tool.options, job.options)  # (its secrets: never shown)
             data["resumable"] = tool.resumable(job.url, job.options, job.stats)
             # Held by its profile's MEGA quota: tried when it lets it (but a paused one)
-            waits = job.status == QUEUED or (job.status in (COMPLETED, FAILED) and job.retry_at)
-            until = self.quotas.until(job.proxy_id) if tool.quota and waits else None
+            waits = tool.quota and job.status == QUEUED
+            until = self.quotas.until(job.proxy_id) if waits else None
             if until and until >= (job.retry_at or ""):
                 data |= {"retry_at": until, "why": "Over quota"}
         else:  # (its tool gone: which of them are secret isn't known, so none is shown)
@@ -470,11 +463,7 @@ class JobManager:
     async def _unfinished_jobs(self, but: str = "") -> list[Job]:
         """The jobs that aren't finished: no two jobs may get the same link with the same
         tool at once, since they would write the same files."""
-        return [
-            j
-            for j in await self.list_jobs()
-            if j.id != but and (j.status not in FINISHED or _due(j))
-        ]
+        return [j for j in await self.list_jobs() if j.id != but and j.status not in FINISHED]
 
     async def check_unfinished(self, job: Job) -> None:
         others = await self._unfinished_jobs(but=job.id)
@@ -513,6 +502,7 @@ class JobManager:
             job.status, job.progress, job.retry_at, job.finished_at = PAUSED, None, None, None
             job.stats.pop(GRAB, None)  # (files asked for now, not yet: no longer)
             job.stats.pop(FIRST, None)
+            job.stats.pop(RETRY_FILES, None)  # (resumed, it's for all of those it lacks)
             if not quiet:
                 self.listings.start(job)
             await self.save(job)

@@ -175,7 +175,7 @@ def test_a_cards_status_bar(browser):
         (queued | listed, ["Next in line", "Listing files", "secondary"]),
         (queued | soon | {"why": "No answer"}, ["No answer; retrying soon", "secondary"]),
         ({"status": "paused"}, ["Paused", "warning"]),
-        (failed | soon | {"listing": listing}, [f"{lacks}; retrying soon", "danger"]),
+        (queued | soon | {"listing": listing}, [f"{lacks}; retrying soon", "secondary"]),
         (failed | refused, ["Sign in required", "4 attempts · 2:30 PM", "danger"]),
         (failed | {"listing": without}, ["2 files unavailable", "2:30 PM", "danger"]),
         ({"status": "cancelled"}, ["Cancelled", "2:30 PM", "secondary"]),

@@ -81,7 +81,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **Files as they're found.** A listing's files are shown as it goes.
 - **New files by choice.** Each job lists its link again at its own interval (never, by default), set in its card's options.
 - **Gone files** (404, 410, removed) fail their download, so that nothing's missing unsaid, but aren't tried again; Retry tries them.
-- **Failed files** fail their download till they're in, but don't hold up the rest: they're tried again by themselves after it; one too slow (under 10 KB/s for a minute) waits its turn.
+- **Failed files** don't hold up the rest: they're tried again by themselves after it, their download waiting for them; it's failed once they are for good. One too slow (under 10 KB/s for a minute) waits its turn.
 - **Speed limits kept by the tools**, each download's; moving the overall one moves theirs in proportion.
 - **A finished job's files come from disk**, its tool's record of them: nothing fetched.
 - **Titles, not links.** A job is named for its playlist, gallery, folder or file; its site for its domain.
