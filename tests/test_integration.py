@@ -143,6 +143,37 @@ def test_a_links_credentials_go_to_its_server_alone(
     assert not [v for h in sent_on for v in h.values() if token.split()[1] in v], sent_on
 
 
+def test_ytdlps_video_of_a_link_with_a_password_doesnt_say_it(
+    client, settings, file_server, monkeypatch
+):
+    """A link's ``user:password@``, to a video on its server itself: yt-dlp keeps them in the
+    video's link, but dl-ui's fetch of its clip has them apart (in a file: not on curl's command
+    line), and its file says where it's from without them."""
+    seen, spawn = [], sandbox.spawn
+
+    async def spawned(argv, *args, **kwargs):
+        seen.append(" ".join(map(str, argv)))
+        return await spawn(argv, *args, **kwargs)
+
+    monkeypatch.setattr(sandbox, "spawn", spawned)
+    url = file_server.url("/videos/auth.mp4?seconds=2").replace("://", "://me:s3cret@")
+    body = {"url": url, "tool": "ytdlp", "paused": True}
+    body["options"] = {"ytdlp": {"embed_thumbnail": False}}  # (its metadata: embedded)
+    job = wait_listed(client, client.post("/api/jobs", json=body).json()[0]["id"])
+    log = f"/api/jobs/{job['id']}/log"
+    res = client.get(f"/api/jobs/{job['id']}/items/0/preview/0")
+    assert res.status_code == 200, client.get(log).text
+    client.post(f"/api/jobs/{job['id']}/resume")
+    done = wait_job(client, job["id"], timeout=60)
+    assert done["status"] == "completed", client.get(log).text
+    saved = (settings.download_dir / done["files"][0]).read_bytes()
+    assert b"/videos/auth.mp4" in saved and b"s3cret" not in saved  # (its comment)
+    assert seen and not [argv for argv in seen if "s3cret" in argv]
+    token = "Basic " + base64.b64encode(b"me:s3cret").decode()
+    asked = [h for _, at, h in file_server.requests if at.startswith("/videos/auth.mp4")]
+    assert asked and {h.get("Authorization") for h in asked} == {token}
+
+
 def test_direct_ignores_proxy_environment(client, settings, file_server, monkeypatch):
     # A bogus proxy in the environment must not affect Direct downloads.
     for var in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "all_proxy"):

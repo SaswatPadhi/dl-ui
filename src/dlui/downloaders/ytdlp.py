@@ -39,6 +39,7 @@ from dlui.downloaders.base import (
     mended,
     safe_segment,
     size_in,
+    without_credentials,
 )
 from dlui.downloaders.curl import credentials_on
 from dlui.downloaders.matchers import site_name, ytdlp_returns_playlist
@@ -76,6 +77,13 @@ _EXT_FIXED = f"video:%(ext)s mp4:^(?:{_VERSIONED} (?P<ext>mp4)|.*)$"
 _THUMB_LEFT = (
     "video:%(thumbnails.-1.ext,thumbnails.-1.url)s:"
     f"^(?:(?:{_VERSIONED}|[^?]*/[^/?]*\\.{_VERSIONED}(?:\\?.*)?)$(?P<thumbnails>)|.*)$"
+)
+# Of a link with a password (user:password@), what its files say of the page they're from (their
+# comment and purl, its page's link): the page without it, as a browser shows it. (Its own
+# record keeps it: a file's downloaded again by that link.)
+_BARE_PAGE = (
+    *("--parse-metadata", "webpage_url:(?P<meta_comment>(?P<meta_purl>.+))"),
+    *("--replace-in-metadata", "meta_comment,meta_purl", r"^([^:/?#]+://)[^/?#]*@", r"\1"),
 )
 # A preview's video: the smallest of 480 lines or more (as many as clips are cut at:
 # previews.HEIGHT), else the biggest below that, else (its lines unknown) the smallest, as one
@@ -356,6 +364,8 @@ class YtDlp(Downloader):
                     argv.append("--write-auto-subs")
         if options["embed_metadata"]:
             argv.append("--embed-metadata")
+            if urlsplit(url).username is not None:
+                argv += _BARE_PAGE
         argv += ["--parse-metadata", _EXT_FIXED]
         if options["embed_thumbnail"] and (audio or options["container"] != "webm"):
             argv.append("--embed-thumbnail")  # (webm can't hold one)
@@ -623,7 +633,8 @@ class YtDlp(Downloader):
             length = float(duration)
         except ValueError:  # "NA"
             length = None
-        return Media(url, sent, length, args=credentials_on(url, ctx.url))  # (on its server)
+        # (a link's credentials, which yt-dlp keeps in its videos' links: for its server, apart)
+        return Media(without_credentials(url), sent, length, args=credentials_on(url, ctx.url))
 
     def asks_with(
         self, item: Item, url: str, ctx: RunContext
@@ -854,19 +865,19 @@ def _playlist(ctx: RunContext) -> dict[str, Any] | None:
     return found if isinstance(found, dict) else None
 
 
-def _link(url: str) -> list[str]:
-    """yt-dlp's arguments for ``url``: it, or, with credentials (``user:password@``), a file of
-    its own that has it (a command line is anyone's to read)."""
-    if urlsplit(url).username is None:
-        return ["--", url]
-    return ["--batch-file", Secret("link.txt", f"{url}\n")]
+def _link(*urls: str) -> list[str]:
+    """yt-dlp's arguments for ``urls``: them, or, with credentials (``user:password@``) in any,
+    a file of its own that has them (a command line is anyone's to read)."""
+    if all(urlsplit(url).username is None for url in urls):
+        return ["--", *urls]
+    return ["--batch-file", Secret("link.txt", "".join(f"{url}\n" for url in urls))]
 
 
 def _playlist_of(items: list[Item], ctx: RunContext, name: str) -> list[str]:
     """Options that load the listed playlist, cut down to ``items`` (saved as ``name``);
     without the listed playlist (its file deleted), the items' own URLs."""
     if (playlist := _playlist(ctx)) is None:
-        return ["--", *(item.data.get("url") or item.key for item in items if item.data)]
+        return _link(*(item.data.get("url") or item.key for item in items if item.data))
     playlist["entries"] = [item.data for item in items]
     path = ctx.job_dir / name
     safefs.write(path, ctx.job_dir, json.dumps(playlist))
@@ -937,6 +948,7 @@ def _item(info: dict[str, Any], data: dict[str, Any] | None = None) -> Item:
     elif day := info.get("upload_date") or info.get("release_date"):
         date = f"{day[:4]}-{day[4:6]}-{day[6:8]}"
     size = info.get("filesize") or info.get("filesize_approx")
+    thumb = _thumb(info)  # (a link's credentials, which yt-dlp keeps in links on its server: apart)
     return Item(
         key=key,
         name=info.get("title") or _stand_in(info, key),
@@ -944,6 +956,6 @@ def _item(info: dict[str, Any], data: dict[str, Any] | None = None) -> Item:
         size=int(size) if size else None,
         duration=info.get("duration"),
         date=date,
-        thumb=_thumb(info),
+        thumb=thumb and without_credentials(thumb),
         data=data,
     )
