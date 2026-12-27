@@ -322,11 +322,15 @@ class Archives:
             raise UserError("Too much is being unpacked just now", 503) from None
         if listing.cut and not files.growing:
             archive.missing = archive.missing or _unending(files)
-        if archive.password is not None and given not in (None, files.changed):
+        locked = any(one.locked for one in listing.files)
+        if archive.password is not None and not files.growing and given != files.changed:
             # (in place of the one it's of, another, it may be)
-            right = await self.unpacking.opens(files, listing.files, archive.password)
-            archive.password = archive.password if right else None
-        archive.locked = archive.password is None and any(one.locked for one in listing.files)
+            if locked and await self.unpacking.opens(files, listing.files, archive.password):
+                self._passwords[rel] = files.changed, archive.password
+            else:
+                archive.password = None
+                self._passwords.pop(rel, None)
+        archive.locked = archive.password is None and locked
         archive.top = await asyncio.to_thread(tree, listing)
         return archive
 
@@ -489,7 +493,7 @@ class Inside:
     def clips(self) -> bool:
         """Whether its clips are cut: not where a jump in it takes long, nor of what isn't to be
         kept."""
-        return self.one.jumps and not self.one.tight
+        return self.one.jumps and not self.one.tight and not self.private
 
     @contextlib.asynccontextmanager
     async def url(self) -> AsyncIterator[str]:

@@ -226,9 +226,11 @@ def test_a_password_opens_a_locked_one(client, settings, monkeypatch, name, opti
 
 
 def test_another_archive_in_its_place_asks_for_its_own_password(client, settings):
-    """A password is an archive's as it was given for it: another by that name has its own."""
+    """A password is an archive's as it was given for it: another by that name has its own, and
+    the one before's is forgotten."""
     at = settings.download_dir / "x.zip"
-    for n, (password, locked) in enumerate((("one", True), ("one", False), ("two", True))):
+    each = ("one", True), ("one", False), ("two", True), ("one", True)
+    for n, (password, locked) in enumerate(each):
         at.unlink(missing_ok=True)
         pack(at, {"a.txt": b"a" * n}, f"-p{password}")
         assert ("locked" in client.get("/api/files?path=x.zip").json()["archive"]) == locked
@@ -322,6 +324,31 @@ async def test_one_still_downloading_goes_by_the_name_its_to_have(tmp_path):
         opened._asked = 0
         assert before and before == await opened.listing("g/x.zip")
         assert await opened.listing("g/y.zip") is None
+    finally:
+        await opened.stop()
+
+
+async def test_a_password_given_as_it_downloads_is_its_own_alone(tmp_path):
+    """It's still open once it's whole; another that takes its place later asks for its own."""
+    at, now = tmp_path / "x.zip", {"x.zip": Growing("x.zip", None)}
+
+    async def growing():
+        return now
+
+    async def about() -> dict:
+        opened._asked = 0
+        return (await opened.listing("x.zip") or {})["archive"]
+
+    pack(at, {"a.txt": b"a"}, "-pone")
+    opened = Archives(tmp_path, tmp_path, growing)
+    try:
+        assert await about() == {"path": "x.zip", "locked": True}
+        assert await opened.unlock("x.zip", "one")
+        now.clear()
+        assert await about() == {"path": "x.zip"}
+        at.unlink()
+        pack(at, {"a.txt": b"another"}, "-ptwo")
+        assert await about() == {"path": "x.zip", "locked": True}
     finally:
         await opened.stop()
 
