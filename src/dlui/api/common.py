@@ -198,10 +198,13 @@ class AsItComes(Opened):
         self.start, self.tail = tail
         self.coming, self.total = coming, info.st_size
         super().__init__(fd, info, **kwargs)
-        self.part = wanted(request, self.total, self.headers["etag"])
-        if self.part and os.fstat(fd).st_size < self.part[0] < self.start:
+        try:
+            self.part = wanted(request, self.total, self.headers["etag"])
+            if self.part and os.fstat(fd).st_size < self.part[0] < self.start:
+                raise HTTPException(409, "Not downloaded yet")
+        except HTTPException:
             self.close()
-            raise HTTPException(409, "Not downloaded yet")
+            raise
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         begin, stop = self.part or (0, self.total)

@@ -167,7 +167,8 @@ class Ends:
             return None
         for _ in range(2):  # (a zip's or 7z's: where its list is, then that)
             asked = part if kind == "archives" else ends.in_blocks(part)
-            data, start, total = await previews.fetch_part(media, ctx, asked, most, _AS[kind])
+            room = most + ends.BLOCK  # (its block's start comes on top of what Settings lets it be)
+            data, start, total = await previews.fetch_part(media, ctx, asked, room, _AS[kind])
             at = start if part.start is None else part.start
             more = await asyncio.to_thread(ends.then, how, read, data[at - start :], at, total)
             if more is None:
