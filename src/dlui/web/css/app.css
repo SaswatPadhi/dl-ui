@@ -372,8 +372,8 @@ div.tool-head > .tool-marker { visibility: hidden; }
 .conn-dot.ok { background: var(--bs-success); }
 .conn-dot.bad { background: var(--bs-danger); }
 
-/* The queue's filter, and at its right, on two lines, their middle on its own: the free space and the
-   speed, and how many downloads there are. They have the room they need, the filter the rest. */
+/* The queue's filter, and at its right, on two lines, their middle on its own: the speed and the free
+   space, and how many downloads there are. They have the room they need, the filter the rest. */
 .queue-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: .75rem; }
 .queue-filter { flex: 1 0 6rem; max-width: 18rem; }
 /* Under the form, as on a phone: as tall as the screen while it has something, or the page, shorter with

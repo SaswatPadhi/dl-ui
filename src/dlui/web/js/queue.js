@@ -118,15 +118,15 @@ function renderEye(hidden) {
 /** How fast ``jobs`` come, together. */
 const pace = (jobs) => jobs.reduce((sum, job) => sum + (job.status === "running" ? job.stats?.speed || 0 : 0), 0);
 
-/** Free space in /downloads, and while downloads run, their speed together, each after its icon; and each
- * profile's, in its tab. */
+/** While downloads run, their speed together, and the free space in /downloads, each after its icon; and each
+ * profile's speed, in its tab. */
 function renderTotals() {
-  const { free, total } = state.queue;
+  const { free } = state.queue;
   const jobs = [...state.jobs.values()], rate = pace(jobs);
   const shown = (icon, label, text) => `<span title="${label}"><i class="bi ${icon}" role="img" aria-label="${label}"></i> ${text}</span>`;
   put($("#queue-totals"), [
-    free != null && total && shown("bi-hdd", "Free space", `${bytes(free)} (${Math.round((100 * free) / total)}%) free`),
     rate > 0 && shown("bi-arrow-down", "Overall speed", `${bytes(rate)}/s`), // (none while they start)
+    free != null && shown("bi-hdd", "Free space", `${bytes(free)} free`),
   ].filter(Boolean).join(" · "));
   renderTabs(jobs);
 }
