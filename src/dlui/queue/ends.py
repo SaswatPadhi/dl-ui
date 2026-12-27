@@ -38,12 +38,13 @@ _LATER = object()  # (what says where a file's end is isn't there yet: looked at
 
 @dataclass(frozen=True)
 class End:
-    """A file's end, as kept: where (``path``), from where in the file (``start``), and how big
-    the file is (``total``), as its server said."""
+    """A file's end, as kept: where (``path``), from where in the file (``start``), how big the
+    file is (``total``), as its server said, and whether it plays only with it (``needed``)."""
 
     path: Path
     start: int
     total: int
+    needed: bool
 
 
 class Ends:
@@ -62,22 +63,44 @@ class Ends:
         # What an earlier run left (dl-ui stopped as it ran): taken away as the first end is kept
         self._cleared = False
         self._clearing = asyncio.Lock()
+        # Set (another in its place) each time it's looked at what its tool is on: there may be
+        # more of a file by then, or it's no longer on it
+        self.looked = asyncio.Event()
+
+    def on(self) -> list[str]:
+        """The files its tool is on, by their keys."""
+        return [k for k in self.run.state.stats.get("downloading") or () if isinstance(k, str)]
 
     def look(self) -> None:
         """What its tool is on, looked at as it runs: a file still downloading after AFTER has its
         end fetched; one it's no longer on (whole, or left) has its end taken away."""
-        keys = {k for k in self.run.state.stats.get("downloading") or () if isinstance(k, str)}
+        keys = set(self.on())
         now = time.monotonic()
         for key in [key for key in self._seen if key not in keys]:
             self._drop(key)
         for key in keys:
             if now - self._seen.setdefault(key, now) >= AFTER and key not in self._fetching:
                 self._fetching[key] = asyncio.create_task(self._fetch(key))
+        self._tell()
 
     def tool_ends(self) -> None:
         """Its tool stopped: its files' ends are taken away (fetched again as it runs again)."""
         for key in {*self._seen, *self._fetching, *self.kept}:
             self._drop(key)
+        self._tell()
+
+    def _tell(self) -> None:
+        self.looked.set()
+        self.looked = asyncio.Event()
+
+    async def now(self, key: str) -> bool:
+        """Once the end of a file its tool is on is fetched, now if it wasn't yet; or isn't to be.
+        False if what says where it is isn't there yet, or its tool left the file meanwhile."""
+        self._seen.setdefault(key, time.monotonic())
+        if not (task := self._fetching.get(key)):
+            task = self._fetching[key] = asyncio.create_task(self._fetch(key))
+        await asyncio.wait({task})
+        return self._fetching.get(key) is task
 
     def _drop(self, key: str) -> None:
         self._seen.pop(key, None)
@@ -143,37 +166,89 @@ class Ends:
         if media is None:
             return None
         for _ in range(2):  # (a zip's or 7z's: where its list is, then that)
-            data, start, total = await previews.fetch_part(media, ctx, part, most, _AS[kind])
-            more = await asyncio.to_thread(ends.then, how, read, data, start, total)
+            asked = part if kind == "archives" else ends.in_blocks(part)
+            data, start, total = await previews.fetch_part(media, ctx, asked, most, _AS[kind])
+            at = start if part.start is None else part.start
+            more = await asyncio.to_thread(ends.then, how, read, data[at - start :], at, total)
             if more is None:
-                return await self._keep(key, item.name or path.name, data, start, total)
+                end = End(self._path(key), start, total, how in ends.NEEDED)
+                return await self._keep(key, item.name or path.name, data, end)
             if (more.stop or total) - (more.start or 0) > most:
                 return None
             part = more
         return None
 
-    async def _keep(self, key: str, name: str, data: bytes, start: int, total: int) -> None:
-        """A file's end, as it came (from ``start``, of a file of ``total`` bytes): kept, unless
-        its file was left meanwhile."""
-        path = self.folder / hashlib.sha256(key.encode()).hexdigest()[:16]
+    def _path(self, key: str) -> Path:
+        return self.folder / hashlib.sha256(key.encode()).hexdigest()[:16]
+
+    async def _keep(self, key: str, name: str, data: bytes, end: End) -> None:
+        """A file's end, as it came: kept, unless its file was left meanwhile."""
         async with self._clearing:
             if not self._cleared:
                 await asyncio.to_thread(self._clear)
                 self._cleared = True
-        await asyncio.to_thread(safefs.write, path, self.root, data)
+        await asyncio.to_thread(safefs.write, end.path, self.root, data)
         if self._fetching.get(key) is not _me():  # left meanwhile
-            safefs.unlink(path, self.root)
+            safefs.unlink(end.path, self.root)
             return
-        self.kept[key] = End(path, start, total)
-        log.info(
-            "job %s: the end of %s fetched, from byte %s of %s", self.run.job.id, name, start, total
-        )
+        self.kept[key] = end
+        said = "job %s: the end of %s fetched, from byte %s of %s"
+        log.info(said, self.run.job.id, name, end.start, end.total)
 
     def _clear(self) -> None:
         """The folder made, and what an earlier run left in it taken away."""
         makedirs(self.folder, self.root)
         for name in safefs.names(self.folder, self.root):
             safefs.unlink(self.folder / name, self.root)
+
+
+class Coming:
+    """A file that a run's tool is writing (by its ``key``: None, the only one it's on, not
+    listed), as a player has it: what's there of it, and its end, where that's fetched."""
+
+    def __init__(self, of: Ends, key: str | None) -> None:
+        self.of, self._key = of, key
+
+    @property
+    def key(self) -> str | None:
+        return next(iter(self.of.on()), None) if self._key is None else self._key
+
+    @property
+    def end(self) -> End | None:
+        return self.of.kept.get(self.key or "")
+
+    async def opened(self, file: int) -> End | None:
+        """Its end, as someone opens it (``file``: its descriptor). One that doesn't start to play
+        without it has it fetched at once, not after AFTER, and waited for, if it's to be."""
+
+        def read(at: int, size: int) -> bytes:
+            return os.pread(file, size, at)
+
+        while not self.end and self.of.run.tool_running:
+            looked = self.of.looked
+            if key := self.key:  # (it says which it's on a moment after it begins)
+                if key not in self.of.on():
+                    break
+                with contextlib.suppress(ends.Later):
+                    if not await asyncio.to_thread(ends.plays_with, read):
+                        break
+                    if await self.of.now(key):
+                        break
+            await looked.wait()
+        return self.end
+
+    def tail(self, total: int) -> tuple[int, int] | None:
+        """From where in it its end is, and what that's kept in, opened; None if it isn't there
+        (anymore), or is that of a file of another size than ``total``."""
+        if (end := self.end) and end.total == total:
+            with contextlib.suppress(OSError):
+                return end.start, safefs.opened(end.path, self.of.root)
+        return None
+
+    def more(self) -> asyncio.Event | None:
+        """What's set as there may be more of it; None if there won't be (its tool has done with
+        it, or dl-ui is stopping)."""
+        return None if not self.end or self.of.manager.bus.closed else self.of.looked
 
 
 def _me() -> asyncio.Task[object] | None:

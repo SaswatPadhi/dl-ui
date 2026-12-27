@@ -9,7 +9,7 @@ import logging
 import os
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from dlui import safefs
 from dlui.disk.archives import Growing
@@ -18,12 +18,22 @@ from dlui.downloaders import Downloader, Item, RunContext
 from dlui.downloaders.base import Folders, common_folder, downloaded_path, size_in
 from dlui.errors import JobError
 from dlui.media.unpack import Tail
+from dlui.queue.ends import Coming
 from dlui.store import Job
 
 if TYPE_CHECKING:
     from dlui.queue import JobManager
 
 log = logging.getLogger(__name__)
+
+
+class Downloading(NamedTuple):
+    """A listed file that a running job is downloading: where its tool writes it (its partial
+    file), the name it's to have (which says what it is), and what of it is there (``Coming``)."""
+
+    path: Path
+    name: str
+    coming: Coming
 
 
 def in_folder(path: str, folder: Path) -> bool:
@@ -203,11 +213,10 @@ class Files:
             raise JobError("This file isn't there anymore", 404)
         return path
 
-    async def downloading(self, job_id: str, idx: int) -> tuple[Path, str] | None:
-        """The listed file a running job is downloading now, as far as it has it (its tool's
-        partial file, where it can say), and the name it's to have (which says what it is); None
-        if the job isn't on this file, or nothing of it is there yet (or it's out of the
-        download folder, as its tool writes it)."""
+    async def downloading(self, job_id: str, idx: int) -> Downloading | None:
+        """The listed file a running job is downloading now, as far as it has it (where its tool
+        can say); None if the job isn't on this file, or nothing of it is there yet (or it's out
+        of the download folder, as its tool writes it)."""
         run = self.manager.active.get(job_id)
         item = await self.store.get_item(job_id, idx)
         if not (run and item and not item.done):
@@ -216,13 +225,15 @@ class Files:
             return None
         tool, ctx = self.registry.get(run.job.tool), self.commands.on_disk(run.job)
         found = await asyncio.to_thread(tool.partial, ctx, item, run.state)
-        return (Path(found), item.name) if found and in_folder(found, ctx.download_dir) else None
+        if not (found and in_folder(found, ctx.download_dir)):
+            return None
+        return Downloading(Path(found), item.name, Coming(run.ends, item.key))
 
     async def place(self, job_id: str, idx: int) -> str:
         """Where a listed file is in the downloads (as they name it): one downloaded, or one being
         downloaded, by the name it's to have there (``growing``)."""
         if coming := await self.downloading(job_id, idx):
-            path = coming[0].with_name(_name(coming[1], coming[0].name))
+            path = coming.path.with_name(_name(coming.name, coming.path.name))
         else:
             path = await self.downloaded(job_id, idx)
         if (at := downloads_path(str(path), self.settings.download_dir)) is None:
@@ -257,26 +268,33 @@ class Files:
         the download folder's Delete takes what's downloaded there (``Trash.delete``)."""
         return {at for at in await self.writing_now() if within(at, rel)}
 
-    async def growing(self) -> dict[str, Growing]:
-        """The files running downloads' tools are writing now, by the names they're to have there
-        (as the downloads name them): each with where it's written, and its end, where that's
-        fetched already (``ends``): an archive's list of what's in it."""
-        root = self.settings.download_dir
-        found: dict[str, Growing] = {}
+    async def _written(self) -> list[tuple[str, str, Coming]]:
+        """The files running downloads' tools are writing now: where each is, as the downloads name
+        them, the name it's to have, and what of it is there."""
+        root, found = self.settings.download_dir, []
         for run in list(self.manager.active.values()):
             for path, idx in (await run.writing.now()).items():
                 if (at := downloads_path(path, root)) is None:
                     continue
                 item = None if idx is None else await self.store.get_item(run.job.id, idx)
                 name = _name(item.name if item else "", os.path.basename(path))
-                ends = run.ends.kept
-                if item:
-                    end = ends.get(item.key)
-                else:  # (its one file's)
-                    end = next(iter(ends.values())) if len(ends) == 1 else None
-                tail = Tail(end.path, end.start, end.total) if end else None
-                found[os.path.join(os.path.dirname(at), name)] = Growing(at, tail)
+                found.append((at, name, Coming(run.ends, item and item.key)))
         return found
+
+    async def growing(self) -> dict[str, Growing]:
+        """The files running downloads' tools are writing now, by the names they're to have there
+        (as the downloads name them): each with where it's written, and its end, where that's
+        fetched already (``ends``): an archive's list of what's in it."""
+        found: dict[str, Growing] = {}
+        for at, name, coming in await self._written():
+            tail = Tail(end.path, end.start, end.total) if (end := coming.end) else None
+            found[os.path.join(os.path.dirname(at), name)] = Growing(at, tail)
+        return found
+
+    async def coming(self, at: str) -> Coming | None:
+        """The file that a running download's tool is writing at ``at`` (as the downloads name it);
+        None if none is."""
+        return next((coming for path, _, coming in await self._written() if path == at), None)
 
     async def writing_now(self) -> set[str]:
         """The files running downloads' tools are writing now, as the downloads name them: the

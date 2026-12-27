@@ -23,6 +23,7 @@ from dlui import safefs
 from dlui.disk import browse
 from dlui.disk.archives import Inside
 from dlui.media.unpack import Source, Unreadable
+from dlui.queue.ends import Coming
 from dlui.services import Services
 
 log = logging.getLogger(__name__)
@@ -179,40 +180,111 @@ async def kept(path: Path, svc: Services, media_type: str) -> Opened:
     )
 
 
-# How big a file still being written was as it was opened (``shown``)
+class AsItComes(Opened):
+    """A file still being downloaded whose end is there already (``tail``: from where in it, and
+    what that's kept in, opened), sent as the whole it's to be (``info``'s size): what has come of
+    it, then more as it comes; cut short if its download stops meanwhile. A part from further on
+    than it has come is a 409: a player that jumped there is told so at once."""
+
+    def __init__(
+        self,
+        fd: int,
+        info: os.stat_result,
+        tail: tuple[int, int],
+        coming: Coming,
+        request: Request,
+        **kwargs: Any,
+    ) -> None:
+        self.start, self.tail = tail
+        self.coming, self.total = coming, info.st_size
+        super().__init__(fd, info, **kwargs)
+        self.part = wanted(request, self.total, self.headers["etag"])
+        if self.part and os.fstat(fd).st_size < self.part[0] < self.start:
+            self.close()
+            raise HTTPException(409, "Not downloaded yet")
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        begin, stop = self.part or (0, self.total)
+        headers = {**self.headers, "content-length": str(stop - begin)}
+        if self.part:
+            headers["content-range"] = f"bytes {begin}-{stop - 1}/{self.total}"
+        status = 206 if self.part else 200
+        try:
+            if scope["method"] == "HEAD":
+                await Response(None, status, headers)(scope, receive, send)
+            else:
+                await Unpacked(self._pieces(begin, stop), status, headers)(scope, receive, send)
+        finally:
+            self.close()
+
+    async def _pieces(self, begin: int, stop: int) -> AsyncGenerator[bytes]:
+        while begin < stop:
+            more = self.coming.more()  # (before it's read: what comes after that sets it)
+            fd, at = (self.fd, begin) if begin < self.start else (self.tail, begin - self.start)
+            piece = await asyncio.to_thread(os.pread, fd, min(self.chunk_size, stop - begin), at)
+            if piece:
+                yield piece
+                begin += len(piece)
+            elif more:
+                await more.wait()
+            else:
+                break
+
+    def close(self) -> None:
+        super().close()
+        if self.tail is not None:
+            tail, self.tail = self.tail, None
+            os.close(tail)
+
+
+# How big a file still being written was as it was opened, or is to be (``shown``)
 Size = Annotated[int | None, Query(ge=1)]
 
 
 async def shown(
-    fd: int, info: os.stat_result, name: str, cache: str, request: Request, size: int | None = None
-) -> FileResponse:
+    fd: int,
+    info: os.stat_result,
+    name: str,
+    cache: str,
+    request: Request,
+    size: int | None = None,
+    coming: Coming | None = None,
+) -> Opened:
     """A file opened already (``fd``, which this closes, sent or not), as the browser is to show
     it (see browse.media_type: an SVG as a picture only where it's one), or 415. Opened by
     itself (its address in a tab), it's a page of no site's (see browse.policy). With a ``size``,
     as it was with so many bytes, however many it has by now: a player asks for a part at a time,
-    and gives up on a file that's another size from one to the next (409 if it isn't that big)."""
-    if size is not None:
-        if size > info.st_size:
-            os.close(fd)
-            raise HTTPException(409, "This file isn't what it was")
-        info = os.stat_result((*info[:6], size, 0, 0, 0))  # (its tag, by its time, the same too)
+    and gives up on a file that's another size from one to the next (409 if it isn't that big).
+    A video or music still being downloaded (``coming``) that has its end already says how big
+    it's to be (``X-Whole``, to a ``HEAD``; ``X-End: needed``: it doesn't play without that end):
+    with that ``size``, it's sent as it comes."""
     dest = request.headers.get("sec-fetch-dest")
+    more, tail = {}, None
     try:
-        kind = await asyncio.to_thread(browse.media_type, name, fd, dest)
+        if not (kind := await asyncio.to_thread(browse.media_type, name, fd, dest)):
+            raise HTTPException(415, "This file can't be shown here")
+        if size is not None:
+            if size > info.st_size:
+                tail = coming and await asyncio.to_thread(coming.tail, size)
+                if not tail and size > os.fstat(fd).st_size:  # (it may be whole by now)
+                    raise HTTPException(409, "This file isn't what it was")
+            info = os.stat_result((*info[:6], size, 0, 0, 0))  # (its tag, by its time: the same)
+        elif coming and request.method == "HEAD" and kind.startswith(("video/", "audio/")):
+            if end := await coming.opened(fd):
+                more = {"X-Whole": str(end.total), **({"X-End": "needed"} if end.needed else {})}
+            info = os.fstat(fd)  # (more of it may have come meanwhile)
     except BaseException:
         os.close(fd)
         raise
-    if not kind:
-        os.close(fd)
-        raise HTTPException(415, "This file can't be shown here")
-    return Opened(
-        fd,
-        info,
-        media_type=kind,
-        filename=name,
-        content_disposition_type="inline",
-        headers={**_shown_as(name, kind), "Cache-Control": cache},
-    )
+    about: dict[str, Any] = {
+        "media_type": kind,
+        "filename": name,
+        "content_disposition_type": "inline",
+        "headers": {**_shown_as(name, kind), "Cache-Control": cache, **more},
+    }
+    if coming and tail:
+        return AsItComes(fd, info, tail, coming, request, **about)
+    return Opened(fd, info, **about)
 
 
 def _shown_as(name: str, kind: str) -> dict[str, str]:

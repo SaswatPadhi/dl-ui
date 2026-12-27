@@ -205,10 +205,10 @@ async def get_download(path: str, request: Request, svc: Svc, size: Size = None)
     no longer "x.mp4.part") is found by its old name too: it may be playing."""
     base = svc.settings.download_dir.resolve()
     for at in dict.fromkeys((path, path.removesuffix(".part"))):
-        writing = await svc.manager.files.writing_now()  # (before it's opened: not, it's whole)
+        coming = await svc.manager.files.coming(at)  # (before it's opened: if not, it's whole)
         if found := await asyncio.to_thread(browse.opened, base, at):
-            cache = "no-store" if at in writing else "private, no-cache"
-            return await shown(*found, PurePosixPath(at).name, cache, request, size)
+            cache = "no-store" if coming else "private, no-cache"
+            return await shown(*found, PurePosixPath(at).name, cache, request, size, coming)
         if one := await svc.archives.file(at):
             return await inside(one, request)
     raise HTTPException(404, "No such file")

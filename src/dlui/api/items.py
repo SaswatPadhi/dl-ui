@@ -210,16 +210,16 @@ async def get_file(
     so many bytes, to play one that grows (``shown``)."""
     try:
         path = await svc.manager.files.downloaded(job_id, idx)
-        name, cache = path.name, "private, max-age=600"
+        name, cache, coming = path.name, "private, max-age=600", None
     except JobError:
         if not (partial := await svc.manager.files.downloading(job_id, idx)):
             raise
-        (path, name), cache = partial, "no-store"
+        (path, name, coming), cache = partial, "no-store"
     try:  # (in the downloads alone, whatever a link on its way points to by now)
         fd, info, _ = await asyncio.to_thread(safefs.served, path, svc.settings.download_dir)
     except FileNotFoundError:
         raise HTTPException(404, "This file isn't there anymore") from None
-    return await shown(fd, info, name, cache, request, size)
+    return await shown(fd, info, name, cache, request, size, coming)
 
 
 @router.get("/jobs/{job_id}/items/{idx}/path")

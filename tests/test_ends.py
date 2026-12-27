@@ -4,6 +4,7 @@ format (``media.ends``), and a run's fetching each beside its tool, kept till it
 
 from __future__ import annotations
 
+import concurrent.futures
 import functools
 import io
 import os
@@ -242,6 +243,14 @@ def test_other_files_need_no_end():
         assert ends.first(reader(data)) is None
 
 
+def test_an_mp4_with_its_index_last_or_an_ogg_doesnt_play_without_its_end():
+    """The others do (and aren't kept waiting for it)."""
+    needs = video(4, index_last=True), b"OggS" + bytes(100)
+    assert all(ends.plays_with(reader(data)) for data in needs)
+    others = video(4), matroska(4), flac(9000), b"ID3\x04" + bytes(100)
+    assert not any(ends.plays_with(reader(data)) for data in others)
+
+
 # --- a run's files' ends, fetched beside its tool -------------------------------------------------
 
 
@@ -405,13 +414,55 @@ def test_a_downloading_videos_end_is_fetched_beside_it_till_its_whole(
     job = queued(client, file_server.url("/given/clip.mp4?pause=200000"))  # (the rest: later)
     wait_until(lambda: kept(settings, job["id"]))
     [end] = kept(settings, job["id"])
-    assert end[4:8] == b"moov" and data.endswith(end)
-    assert ranges(file_server) == [f"bytes={len(data) - len(end)}-"]
+    # (from the start of the block it's in, of 32 KB, as browsers ask for it)
+    start = (data.rindex(b"moov") - 4) // 32768 * 32768
+    assert end == data[start:] and ranges(file_server) == [f"bytes={start}-"]
     [asked] = [headers for _, _, headers in file_server.requests if "Range" in headers]
     assert asked["Accept"].startswith("video/")  # (as a player asks)
     file_server.held.set()
     assert wait_job(client, job["id"])["status"] == "completed"
     wait_until(lambda: not kept(settings, job["id"]))
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("then", ["the rest comes", "it stops"])
+def test_a_video_still_downloading_is_sent_as_all_of_it(client, file_server, then):
+    """One that doesn't play without its end has that fetched as it's opened, and says how big it's
+    to be: asked for as that big, what's there of it comes, and its end, and what's still to come as
+    it does (cut short as its download stops); what's further on is refused, not waited for."""
+    data = video(20, index_last=True)
+    file_server.given["/given/clip.mp4"] = data
+    job = queued(client, file_server.url("/given/clip.mp4?pause=200000"))
+    url, said = "/api/files/127.0.0.1/clip.mp4", {}
+
+    def opened() -> bool:
+        said.update(client.head(url).headers)
+        return said.get("cache-control") == "no-store"
+
+    def part(start: int, stop: int | None = None):
+        wanted = f"bytes={start}-{'' if stop is None else stop - 1}"
+        return client.get(url, params={"size": len(data)}, headers={"Range": wanted})
+
+    wait_until(opened)
+    # (at once: not once it has been downloading for 5 s)
+    assert (said["x-whole"], said["x-end"]) == (str(len(data)), "needed")
+    for start, stop in ((100, 1000), (len(data) - 9000, None)):
+        res = part(start, stop)
+        assert (res.status_code, res.content) == (206, data[start:stop])
+    assert part(300_000).status_code == 409
+    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        rest = pool.submit(part, 150_000)
+        assert not concurrent.futures.wait([rest], 0.5).done
+        if then == "it stops":
+            client.post(f"/api/jobs/{job['id']}/pause")
+            come = rest.result(10).content
+            assert come and data[150_000:200_000].startswith(come)
+            return
+        file_server.held.set()
+        res = rest.result(10)
+    assert (res.status_code, res.content) == (206, data[150_000:])
+    assert wait_job(client, job["id"])["status"] == "completed"
+    assert part(0).headers["etag"] == res.headers["etag"]  # (the same file, to its player)
 
 
 @pytest.mark.integration

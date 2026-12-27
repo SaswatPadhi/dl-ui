@@ -9,7 +9,10 @@ import os
 import re
 import shutil
 import struct
+import subprocess
+import tempfile
 import time
+from pathlib import Path
 
 import pytest
 
@@ -513,42 +516,69 @@ def test_the_viewer_over_many_files_looks_at_none_of_them(browser):
         assert not page.errors
 
 
-def test_a_song_still_downloading_plays_on_as_more_comes(browser):
+def song(name: str, seconds: int) -> tuple[bytes, int, int]:
+    """A silent song, as many bytes each second: a WAV, its length said first; or Opus in an MP4,
+    its index last. With where its sound begins, and how many bytes a second of it is."""
+    if name.endswith(".wav"):
+        second = 48_000 * 4  # (16 bits, stereo)
+        size = seconds * second
+        head = struct.pack("<4sI4s", b"RIFF", size + 36, b"WAVE")
+        head += struct.pack("<4sIHHIIHH", b"fmt ", 16, 1, 2, 48_000, second, 4, 16)
+        return head + struct.pack("<4sI", b"data", size) + bytes(size), 44, second
+    with tempfile.TemporaryDirectory() as tmp:
+        argv = ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"anullsrc=d={seconds}"]
+        argv += ["-c:a", "libopus", "-b:a", "128k", "-vbr", "off", "-movflags", "-faststart"]
+        subprocess.run([*argv, f"{tmp}/song.mp4"], check=True)
+        data = Path(tmp, "song.mp4").read_bytes()
+    return data, data.index(b"mdat") + 4, 16_000
+
+
+@pytest.mark.parametrize("name", ["song.wav", "song.m4a"])
+def test_a_song_still_downloading_plays_on_as_more_comes(browser, name):
     """A song (as a video) opened as it downloads plays as far as it's there: jumped past that,
     it's back where it was; at that end it waits, and goes on by itself once there's more. Then
-    it's jumped around in, as it's still coming: big enough for the browser to ask for it a part
-    at a time (Chrome gives up on a file that's another size from one to the next)."""
+    it's jumped around in, as it's still coming: a WAV as big as it was as it was opened (Chrome
+    gives up on a file that's another size from one part to the next); an MP4 that needs its end,
+    fetched ahead, as big as it's to be. (Its download paused meanwhile, it only waits.)"""
     if WEBKIT:
         pytest.skip("Playwright's WebKit plays by GStreamer, not as Safari does")
-    second = 48_000 * 4  # (bytes: 16 bits, stereo)
-    size, there = 300 * second, 200 * second
-    header = struct.pack("<4sI4s", b"RIFF", size + 36, b"WAVE")
-    header += struct.pack("<4sIHHIIHH", b"fmt ", 16, 1, 2, 48_000, second, 4, 16)
+    data, start, second = song(name, 300)
+    # (Chrome plays it by whole blocks of 32 KB; curl keeps its last 4 KB till there's more)
+    there = (start + 200 * second) // 32768 * 32768 + 4096
     download = """(url) => fetch('api/jobs', { method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ url, tool: 'curl' }) })"""
-    is_there = """(size) => fetch('api/files/127.0.0.1/song.wav', { method: 'HEAD' })
+      body: JSON.stringify({ url, tool: 'curl' }) })
+      .then((r) => r.json()).then(([job]) => job.id)"""
+    is_there = """([name, size]) => fetch(`api/files/127.0.0.1/${name}`, { method: 'HEAD' })
       .then(({ headers }) => headers.get('cache-control') === 'no-store'
         && headers.get('content-length') > size)"""
-    view = """() => import('./js/viewer.js').then((m) => m.openViewer(
-      [{ name: 'song.wav', src: '/files/127.0.0.1/song.wav', partial: true }], 0, () => {}))"""
+    view = """(name) => import('./js/viewer.js').then((m) => m.openViewer(
+      [{ name, src: `/files/127.0.0.1/${name}`, partial: true }], 0, () => {}))"""
     plays = """([start, end]) => { const song = document.querySelector('#viewer audio');
       return song && !song.paused && !song.seeking && !song.error && !song.ended
         && song.currentTime > start && song.currentTime < end; }"""
+    waits = """() => { const song = document.querySelector('#viewer audio');
+      return song.currentTime > 198 && (song.ended || song.readyState < 3); }"""
     jump = "(to) => { document.querySelector('#viewer audio').currentTime = to; }"
+    act = "([id, what]) => fetch(`api/jobs/${id}/${what}`, { method: 'POST' }).then((r) => r.ok)"
     with FileServer() as files, serve() as site:
-        files.given["/song.wav"] = header + struct.pack("<4sI", b"data", size) + bytes(size)
+        files.given[f"/{name}"] = data
         page = open_page(browser, site.url, DESKTOP)
-        page.evaluate(download, files.url(f"/song.wav?pause={there}"))
-        until(page, is_there, there - 65536, timeout=15_000)  # (curl keeps its last few KB a while)
-        page.evaluate(view)
+        job = page.evaluate(download, files.url(f"/{name}?pause={there}"))
+        until(page, is_there, [name, there - 65536], timeout=15_000)  # (curl keeps some a while)
+        page.evaluate(view, name)
         until(page, plays, [0.3, 5])
         page.evaluate(jump, 290)
         until(page, plays, [0.3, 10])
-        page.evaluate(jump, 199.5)
-        until(page, "() => document.querySelector('#viewer audio').ended")
+        page.evaluate(jump, 196)
+        until(page, waits, timeout=15_000)
+        if name == "song.m4a":
+            assert page.evaluate(act, [job, "pause"])
+            until(page, "() => !!document.querySelector('#viewer audio').error")
         files.held.set()
-        until(page, plays, [200.3, 210])
+        if name == "song.m4a":
+            assert page.evaluate(act, [job, "resume"])
+        until(page, plays, [200.3, 210], timeout=15_000)
         for to in (150, 20, 190):
             page.evaluate(jump, to)
             until(page, plays, [to + 0.3, to + 5])

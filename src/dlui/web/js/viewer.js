@@ -132,8 +132,15 @@ function place() {
   for (const btn of dialog.querySelectorAll("[data-go]")) btn.disabled = !files[at + Number(btn.dataset.go)];
 }
 
-/** Whether there's more of a file to come, as its server says: it's being downloaded. */
-const grows = (headers) => (headers.get("cache-control") || "").includes("no-store");
+/** How much of a file is there, as its server says; whether that's all of it (``done``), or it's still being
+ * downloaded; and then how big it's to be (``whole``), where its end is there already, and whether it doesn't
+ * play without that (``needs``). */
+const isAs = (headers) => ({
+  there: Number(headers.get("content-length")),
+  done: !(headers.get("cache-control") || "").includes("no-store"),
+  whole: Number(headers.get("x-whole")),
+  needs: headers.get("x-end") === "needed",
+});
 
 async function show(n) {
   at = n;
@@ -145,12 +152,11 @@ async function show(n) {
   place();
   stage.innerHTML = '<span class="spinner-border" role="status" aria-label="Loading"></span>';
   tab.hidden = true; // (until it's known to be one the browser shows)
-  let type, isPage, size, growing;
+  let type, isPage, now;
   try {
     const { headers } = await api(it.src, { method: "HEAD", withHeaders: true });
     type = (headers.get("content-type") || "").split(";")[0].trim();
-    size = Number(headers.get("content-length"));
-    growing = grows(headers);
+    now = isAs(headers);
     isPage = headers.get("x-page") === "1"; // (sent as its text: see page())
   } catch (e) {
     const gone = it.partial ? "Nothing of it is downloaded yet." : "This file isn't on disk anymore.";
@@ -185,7 +191,7 @@ async function show(n) {
     if (it.picture) media.poster = it.picture;
   }
   const cant = () => say(`This browser can't play this ${kind === "video" ? "video" : "music"}.`);
-  if (growing && size) asItComes(media, it, size, ask, cant);
+  if (!now.done && now.there) asItComes(media, it, now, ask, cant);
   else {
     media.addEventListener("error", () => { if (ask === asked && media.error) cant(); });
     media.src = src;
@@ -206,11 +212,13 @@ async function show(n) {
   media.focus({ preventScroll: true }); // (Space plays and pauses it)
 }
 
-/** Play a video or music that's still being downloaded: as it was with ``size`` bytes (a browser gives up on
- * a file that's another size from one part it asks for to the next). Where that ends (it's over, or an error:
- * each browser has its own), it's opened again, as big as it is by then: where it stopped, once there's more;
- * jumped past it, there if it has come since, else where it was. ``cant``: said of one that doesn't play. */
-function asItComes(media, it, size, ask, cant) {
+/** Play a video or music that's still being downloaded. Where its end is there already, as all of it: its server
+ * sends the rest as it comes, and turns down what's further on (jumped to: an error). Else as it ``was`` as it was
+ * opened, with so many bytes (a browser gives up on a file that's another size from one part it asks for to the
+ * next). Where it stops (it's over, or an error: each browser has its own), it's opened again, as it is by then:
+ * where it was, once there's more; jumped past what was there, there if it has come since, else where it was.
+ * ``cant``: said of one that doesn't play. */
+function asItComes(media, it, was, ask, cant) {
   let loaded = false;
   let at = 0; // how far it has played
   let to = null; // where it's to play from, and doesn't yet: jumped to, or opened again at
@@ -218,28 +226,39 @@ function asItComes(media, it, size, ask, cant) {
   let plays = true; // (not: paused, by hand)
   let paused = null; // where it was, last
   let more = 1; // (seconds of it to go on with: twice as many each time it has to wait)
+  let whole = 0; // how big it's to be, once that's known
   let asking = false, opening = false;
   const isOver = () => media.ended || media.error;
+  const size = (is) => (!is.done && is.whole) || is.there;
   const open = (now, from, anew = true) => {
-    [size, to, newest] = [now, from, anew];
+    [was, to, newest] = [now, from, anew];
     media.autoplay = plays;
     media.defaultPlaybackRate = media.playbackRate; // (kept, as it loads)
-    media.src = tab.href = `api${it.src}?size=${size}`;
+    media.src = tab.href = `api${it.src}?size=${size(was)}`;
     if (from) media.currentTime = from;
     opening = from > 0; // (it jumps there by itself, then)
+    if (plays) media.play().catch(() => {}); // (by autoplay alone, not till it's sure to play to its end with no wait)
   };
-  /** It's over, and ``now`` bytes are there (``whole``: all of it): on it goes, if it can. Whether that's that. */
-  const goOn = (now, whole, waited) => {
-    if (!now) return false; // (begun again)
-    if (whole && now === size) { // its own end
+  /** It's over, and it's as it's ``now``: on it goes, if it can. Whether that's that. */
+  const goOn = (now, waited) => {
+    if (!now.there) return false; // (begun again)
+    whole ||= was.whole || now.whole;
+    if (now.there < whole) now.done = false; // (left as it is: its download is paused, say)
+    const jumped = to !== null && Math.abs(to - at) > 0.5;
+    if (was.done || (media.ended && (now.done ? now.there === size(was) : was.whole && !jumped))) { // its own end
       if (media.error) cant();
       return true;
     }
-    if (to !== null && Math.abs(to - at) > 0.5) { // jumped past what was there
-      open(now, whole || (now !== size && !newest) ? to : at);
+    const less = was.whole && !now.whole && !now.done; // (its end isn't there anymore: as far as it's there, then)
+    if (less && was.needs) return false;
+    if (jumped || less) { // past what was there, it may be
+      const come = waited || less || (!was.whole && now.there !== was.there);
+      open(now, jumped && (now.done || (come && !newest)) ? to : at);
       return true;
     }
-    if (!whole && now >= size && now - size < (more * size) / Math.max(at, 1)) return false;
+    if (was.whole && !waited) was.there = now.there; // (as it stopped)
+    const come = now.there - was.there;
+    if (!now.done && come >= 0 && come < (more * was.there) / Math.max(at, 1)) return false;
     if (waited || to !== null) more *= 2; // (or it got no further, opened again)
     open(now, at);
     return true;
@@ -252,7 +271,7 @@ function asItComes(media, it, size, ask, cant) {
       try {
         const { headers } = await api(it.src, { method: "HEAD", withHeaders: true });
         if (ask !== asked) return;
-        if (!isOver() || goOn(Number(headers.get("content-length")), !grows(headers), waited)) break; // (or jumped back)
+        if (!isOver() || goOn(isAs(headers), waited)) break; // (or jumped back)
       } catch { /* its download paused, say, or out of reach: it may be there again */ }
       await new Promise((then) => setTimeout(then, 1000));
       if (ask !== asked) return;
@@ -268,11 +287,11 @@ function asItComes(media, it, size, ask, cant) {
     if (own) return;
     const again = asking && !media.error && !media.paused; // (▶, as it waits: a browser would start it over)
     [to, newest] = [again ? at : media.currentTime, false];
-    if (again || media.error) open(size, to, false); // (with an error, it takes no jump)
+    if (again || media.error) open(was, to, false); // (with an error, it takes no jump)
     else if (asking && plays) media.play(); // (it had stopped, as at its end)
   });
   media.addEventListener("timeupdate", () => {
-    if (media.seeking || isOver()) return;
+    if (media.seeking || media.ended) return; // (Firefox plays on what it has, after an error)
     if (to === null || media.currentTime > to + 0.2) [at, to] = [media.currentTime, null];
   });
   // (paused, it says no more than that it's there; that this is its end, it knows a moment later)
@@ -282,7 +301,7 @@ function asItComes(media, it, size, ask, cant) {
     over();
   });
   media.addEventListener("error", over);
-  open(size, 0);
+  open(was, 0);
 }
 
 /** A PDF, in the browser's own viewer, where it has one that shows PDFs in a page: Chrome on Android

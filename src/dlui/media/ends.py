@@ -16,7 +16,7 @@ from __future__ import annotations
 import os
 import zlib
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 # Settings' kinds of file (File ends), by their names' extensions
 GROUPS = {
@@ -27,6 +27,10 @@ GROUPS = {
 HEAD = 1 << 20  # what's read of a file's start, at most, to find where its end is
 _OGG_PAGE = 27 + 255 + 255 * 255  # an Ogg page, at most: its last one says how long it is
 _ZIP_END = 22 + 0xFFFF  # a zip's end of its list, with the longest comment it can have
+_BLOCK = 1 << 15  # Chrome and Firefox ask for a video or music from the start of one of these
+# The formats of those that don't start to play without their end (an MP4's index); the others are
+# only jumped around in by it
+NEEDED = frozenset({"mp4", "ogg"})
 
 Read = Callable[[int, int], bytes]  # up to n bytes of a file from a place, as far as it's there
 
@@ -75,6 +79,21 @@ def first(read: Read) -> tuple[str, Part] | None:
     except _Beyond:
         return None
     return (kind, part) if part else None
+
+
+def plays_with(read: Read) -> bool:
+    """Whether a video or music (``read``: as for ``first``) doesn't start to play without its end:
+    an MP4 with its index there, an Ogg. Raises Later if what says isn't downloaded yet."""
+    found = first(read)
+    return found is not None and found[0] in NEEDED
+
+
+def in_blocks(part: Part) -> Part:
+    """A part up to a file's end as a browser's player asks for it: from the start of the block
+    where it begins."""
+    if part.start is not None:
+        return replace(part, start=part.start - part.start % _BLOCK)
+    return replace(part, last=(part.last or 0) + _BLOCK)  # (where that is isn't known yet)
 
 
 def then(kind: str, read: Read, piece: bytes, start: int, total: int) -> Part | None:
