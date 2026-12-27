@@ -182,7 +182,7 @@ def test_a_stopped_download_carries_on(client, settings, mega):
 
 def test_files_no_longer_there(client, mega):
     """Files the folder no longer has, or that MEGA took down, are unavailable: the others
-    are downloaded, and the job completes."""
+    are downloaded, and the job failed, for those."""
     share = mega.share_folder("Old", {"a.txt": b"a", "b.txt": b"b", "c.txt": b"c", "d.txt": b"d"})
     share.node("a.txt").gone = ENOENT
     share.node("b.txt").gone = EBLOCKED
@@ -191,7 +191,7 @@ def test_files_no_longer_there(client, mega):
     share.nodes.remove(share.node("d.txt"))  # (removed after it was listed)
     client.post(f"/api/jobs/{job['id']}/resume")
     done = wait_job(client, job["id"])
-    assert done["status"] == "completed", log(client, job)
+    assert done["status"] == "failed" and done["retry_at"] is None, log(client, job)
     status = {item["name"]: item["gone"] or item["done"] for item in items(client, job)}
     assert status == {"a.txt": "Removed", "b.txt": "Taken down", "c.txt": True, "d.txt": "Removed"}
     assert done["listing"]["gone"] == 3

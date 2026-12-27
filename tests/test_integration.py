@@ -1084,8 +1084,8 @@ def test_files_moved_by_post_processing_stay_downloaded(client, settings, file_s
 
 
 def test_a_gallery_with_a_removed_picture(client, settings, file_server):
-    """The other picture is downloaded and the job done; listed, the removed one shows as
-    gone, and isn't tried again."""
+    """The other picture is downloaded, and the job failed, for the removed one alone; listed, it
+    shows as gone, and isn't tried again."""
     config = settings.config_dir / "gallery-dl" / "config.json"
     config.parent.mkdir(parents=True, exist_ok=True)
     generic = {"enabled": True, "filename": "{num}_{filename}.{extension}"}
@@ -1094,7 +1094,8 @@ def test_a_gallery_with_a_removed_picture(client, settings, file_server):
         page = f"http://{FAKE_HOST}/gallery.html?gone=1"
         job = queue(client, page, "gallerydl", proxy=add_proxy(client, proxy))
         done = wait_job(client, job["id"], timeout=60)
-        assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
+        failed = ("failed", None, None)  # (no error of its own, nor a retry to come)
+        assert (done["status"], done["error"], done["retry_at"]) == failed, done
         assert done["stats"]["files_gone"] == 1
         assert [p.name for p in settings.download_dir.rglob("*.png")] == ["1_pic.png"]
         client.post(f"/api/jobs/{job['id']}/list")
@@ -1302,8 +1303,8 @@ def forget_listing(client: TestClient, job_id: str) -> None:
 
 
 @pytest.mark.parametrize("tool", ["gallerydl", "ytdlp"])
-def test_a_completed_download_lists_its_files_from_disk(client, settings, file_server, tool):
-    """A completed download not listed (one from before dl-ui listed files first, or whose
+def test_a_finished_download_lists_its_files_from_disk(client, settings, file_server, tool):
+    """A finished download not listed (one from before dl-ui listed files first, or whose
     listing failed: here, one forgotten) has its files listed from disk, at once: nothing is
     fetched, nor is its profile needed (deleted since). Those downloaded are as big as they are,
     and the one the site no longer had is unavailable. Listed from the site again (⟳), they're
@@ -1319,15 +1320,15 @@ def test_a_completed_download_lists_its_files_from_disk(client, settings, file_s
         job = queue(client, url, tool, proxy=proxy_id)
         done = wait_job(client, job["id"], timeout=60)
         log = client.get(f"/api/jobs/{job['id']}/log").text
-        assert done["status"] == "completed", log
-        assert done["stats"].get("files_gone") == (1 if tool == "gallerydl" else None), log
+        gone = 1 if tool == "gallerydl" else 0
+        assert done["status"] == ("failed" if gone else "completed"), log
+        assert done["stats"].get("files_gone", 0) == gone, log
         forget_listing(client, job["id"])
         assert client.delete(f"/api/proxies/{proxy_id}").status_code == 204
         sent, items = len(file_server.requests), f"/api/jobs/{job['id']}/items"
         client.post(f"/api/jobs/{job['id']}/list")
         listing = wait_listed(client, job["id"])["listing"]
         assert file_server.requests[sent:] == []
-        gone = 1 if tool == "gallerydl" else 0
         assert (listing["total"], listing["done"], listing["gone"]) == (3, 3 - gone, gone), listing
         files = client.get(items).json()
         downloaded = {f["key"]: f["name"] for f in files if f["done"]}
@@ -1349,8 +1350,8 @@ def test_a_completed_download_lists_its_files_from_disk(client, settings, file_s
 
 @pytest.mark.parametrize("tool", ["gallerydl", "ytdlp"])
 def test_a_job_listed_from_disk_retries_its_unavailable_files(client, settings, file_server, tool):
-    """Listed from disk, a completed job has its unavailable file too: a retry tries it again
-    (still gone, it's unavailable again)."""
+    """Listed from disk, a job has its unavailable file too: a retry tries it again (still gone,
+    it's unavailable again)."""
     config = settings.config_dir / "gallery-dl" / "config.json"
     config.parent.mkdir(parents=True, exist_ok=True)
     generic = {"enabled": True, "filename": "{num}_{filename}.{extension}"}  # (pics alike)
@@ -1363,7 +1364,7 @@ def test_a_job_listed_from_disk_retries_its_unavailable_files(client, settings, 
         job = queue(client, url, tool, proxy=proxy_id)
         done = wait_job(client, job["id"], timeout=60)
         log = client.get(f"/api/jobs/{job['id']}/log").text
-        assert done["status"] == "completed", log
+        assert done["status"] == "failed", log
         assert done["listing"]["gone"] == 1, log  # (listed first: a feed's videos by their links)
         forget_listing(client, job["id"])  # (listed from disk, then)
         client.post(f"/api/jobs/{job['id']}/list")
@@ -1373,7 +1374,7 @@ def test_a_job_listed_from_disk_retries_its_unavailable_files(client, settings, 
         assert client.post(f"/api/jobs/{job['id']}/retry").status_code == 200
         done = wait_job(client, job["id"], timeout=60)
         log = client.get(f"/api/jobs/{job['id']}/log").text
-        assert done["status"] == "completed", log
+        assert done["status"] == "failed", log
         assert any(path.startswith(gone) for _, path, _ in file_server.requests[sent:]), log
         assert (done["listing"]["gone"], done["stats"]["files_gone"]) == (1, 1), log
 
@@ -1601,7 +1602,7 @@ def test_a_feed_with_a_missing_episode(client, file_server):
     job = wait_listed(client, client.post("/api/jobs", json=body).json()[0]["id"])
     client.post(f"/api/jobs/{job['id']}/resume")
     done = wait_job(client, job["id"], timeout=60)
-    assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
+    assert done["status"] == "failed", client.get(f"/api/jobs/{job['id']}/log").text
     assert (done["listing"]["done"], done["stats"]["files_gone"]) == (2, 1)
     assert done["listing"]["gone"] == 1  # (listed by its link: yt-dlp names it by an id)
 

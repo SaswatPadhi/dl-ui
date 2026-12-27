@@ -189,7 +189,7 @@ def test_a_file_an_ftp_server_no_longer_has(client, settings, served):
         (served / "pub" / "sub" / "c.bin").unlink()
         client.post(f"/api/jobs/{job['id']}/resume")
         done = wait_job(client, job["id"], timeout=60)
-        assert done["status"] == "completed", log(client, job)
+        assert done["status"] == "failed" and done["error"] is None, log(client, job)
         marks = {
             i["name"]: (i["done"], i["gone"])
             for i in client.get(f"/api/jobs/{job['id']}/items").json()

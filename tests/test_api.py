@@ -172,9 +172,9 @@ def test_videos_named_by_their_links_are_named_again(settings, registry):
     db.close()
 
 
-def test_listings_counted_before_301_are_counted_again(settings, registry):
-    """dl-ui 3.0 didn't count the size of all of a job's files, chosen or not (a completed job's
-    card shows it, beside its files downloaded of all): counted as it starts."""
+def test_listings_counted_before_38_are_counted_again(settings, registry):
+    """An older dl-ui didn't count which of a job's chosen files its site no longer has (nor, 3.0,
+    the size of all of them, chosen or not): counted as it starts."""
     with TestClient(create_app(settings, registry)) as c:
         body = {
             "url": "https://a.b/g",
@@ -184,13 +184,14 @@ def test_listings_counted_before_301_are_counted_again(settings, registry):
         }
         job = wait_listed(c, c.post("/api/jobs", json=body).json()[0]["id"])
     db = sqlite3.connect(settings.db_path)
-    listing = {k: v for k, v in job["listing"].items() if k not in ("size_all", "unsized_all")}
+    since = ("size_all", "unsized_all", "missing")
+    listing = {k: v for k, v in job["listing"].items() if k not in since}
     db.execute("UPDATE jobs SET listing = ? WHERE id = ?", (json.dumps(listing), job["id"]))
     db.commit()
     db.close()
     with TestClient(create_app(settings, registry)) as c:
         again = c.get(f"/api/jobs/{job['id']}").json()["listing"]
-        assert (again["size_all"], again["unsized_all"]) == (300, 0)
+        assert [again[key] for key in since] == [300, 0, 0]
         assert again | listing == again  # (the rest as it was)
 
 
@@ -543,7 +544,8 @@ def test_files_that_keep_failing_wait_for_a_retry_by_hand(client, monkeypatch, t
 def test_a_download_whose_files_are_there_already_is_finished(client, settings, monkeypatch):
     """A download whose chosen files are all downloaded as it's listed (its link added again,
     its files there from before), unavailable ones aside: finished, paused or waiting, with no
-    run of its tool. One with a file to fetch still waits, as it was."""
+    run of its tool (failed, for those that are unavailable). One with a file to fetch still
+    waits, as it was."""
     monkeypatch.setattr(Dummy, "done_keys", lambda self, ctx: {"a", "b"})
     monkeypatch.setattr(Dummy, "gone_keys", lambda self, ctx: {"c": "Removed by its site"})
     client.post("/api/queue/pause")  # (held: one that waits isn't run)
@@ -558,8 +560,9 @@ def test_a_download_whose_files_are_there_already_is_finished(client, settings, 
     waiting = added("https://a.b/waiting", "a,b", paused=False)
     left = added("https://a.b/left", "a,b,x", paused=True)
     for job, gone in ((paused, 1), (waiting, 0)):
-        done = wait_job(client, job["id"], until={"completed"})
+        done = wait_job(client, job["id"], until={"failed" if gone else "completed"})
         assert done["progress"] == 100 and done["finished_at"] and done["error"] is None
+        assert done["retry_at"] is None
         assert (done["listing"]["done"], done["listing"]["gone"]) == (2, gone)
         assert done["stats"]["saved"] == done["listing"]["done_size"]
         assert "run" not in [step for step, *_ in routes(settings.jobs_dir / job["id"])]
@@ -622,6 +625,32 @@ def test_downloads_completed_with_failed_files_before_are_failed(settings, regis
     with TestClient(create_app(settings, registry)) as c:
         status = {j["id"]: j["status"] for j in c.get("/api/jobs").json()}
     assert [status[j["id"]] for j in (listed, unlisted, fine)] == ["failed", "failed", "completed"]
+
+
+def test_downloads_completed_without_some_files_before_are_failed(settings, registry):
+    """Those that completed though their site no longer had some of their files, before (3.8), are
+    failed as dl-ui starts, for those chosen; one not listed, for those its run found so."""
+    with TestClient(create_app(settings, registry)) as c:
+        listed, left_out, unlisted, fine = (
+            add(c, f"https://a.b/{n}", files="a,b") for n in ("listed", "left-out", "un", "fine")
+        )
+        for job in (listed, left_out, unlisted, fine):
+            assert wait_job(c, job["id"])["listing"]["done"] == 2
+    db = sqlite3.connect(settings.db_path)
+    rewind(db, before("site no longer had some of its files"))
+    gone = "UPDATE items SET gone = '404', done = 0, selected = ? WHERE job_id = ? AND key = 'b'"
+    db.execute(gone, (1, listed["id"]))
+    db.execute(gone, (0, left_out["id"]))
+    stats = json.dumps({"files_gone": 1})
+    db.execute("UPDATE jobs SET listing = json_remove(listing, '$.missing')")  # (not counted then)
+    db.execute("UPDATE jobs SET listing = 'null', stats = ? WHERE id = ?", (stats, unlisted["id"]))
+    db.commit()
+    db.close()
+    with TestClient(create_app(settings, registry)) as c:
+        jobs = {j["id"]: j for j in c.get("/api/jobs").json()}
+    status = [jobs[j["id"]]["status"] for j in (listed, left_out, unlisted, fine)]
+    assert status == ["failed", "completed", "failed", "completed"]
+    assert jobs[listed["id"]]["listing"]["missing"] == 1
 
 
 def test_failed_files_tried_again_meet_a_site_error(client, monkeypatch, tmp_path):
@@ -752,6 +781,7 @@ def test_add_paused_choose_files_and_resume(client, settings):
         "failed": 0,
         "size_all": 600,
         "unsized_all": 0,
+        "missing": 0,
         "looked_up": True,
     }
     log = client.get(f"/api/jobs/{job['id']}/log").text  # what its listing found
@@ -4898,7 +4928,7 @@ def test_a_run_by_links_listed_through_another_profile_lists_them_again_first(
     names.write_text("b,c")
     client.post(f"/api/jobs/{job}/cancel")
     client.post(f"/api/jobs/{job}/retry", json={"proxy": two})
-    assert wait_job(client, job)["status"] == "completed"
+    assert wait_job(client, job)["status"] == "failed"  # (for a, which it doesn't get)
     a, *others = client.get(f"/api/jobs/{job}/items").json()
     assert "Not in its list" in a["gone"] and all(item["done"] for item in others)
     client.post(f"/api/jobs/{job}/retry", json={"proxy": one})  # (whose link it is)
@@ -5604,30 +5634,33 @@ def test_each_profile_has_its_own_lookups(client, monkeypatch):
 
 
 def test_files_that_are_gone(client):
-    """Files the site no longer has don't fail a job that has others, and aren't tried
-    again: until the job is retried by hand."""
+    """Files the site no longer has fail a job, once it has its others, and aren't tried again:
+    until it's retried by hand. It stays as finished ones are cleared, and its files are listed
+    from disk as theirs are."""
     files = {"files": "a,b,c", "gone": "b"}
     body = {"url": "https://a.b/g", "tool": "dummy", "paused": True, "options": files}
     job = wait_listed(client, client.post("/api/jobs", json=body).json()[0]["id"])
     client.post(f"/api/jobs/{job['id']}/resume")
     done = wait_job(client, job["id"])
-    assert done["status"] == "completed", done
+    failed = ("failed", None, None)
+    assert (done["status"], done["error"], done["retry_at"]) == failed, done
     assert (done["listing"]["done"], done["listing"]["gone"]) == (2, 1)
-    assert done["stats"]["files_gone"] == 1
+    assert done["stats"]["files_gone"] == done["listing"]["missing"] == 1
     items = client.get(f"/api/jobs/{job['id']}/items").json()
     assert [(i["done"], i["gone"]) for i in items] == [
         (True, None),
         (False, "404 Not Found"),
         (True, None),
     ]
-    # Choosing it doesn't re-open the job, and it can't be had now.
-    assert client.put(f"/api/jobs/{job['id']}/items", json={"selected": [1]}).json()["status"] == (
-        "completed"
-    )
+    # Chosen or not, it's as it is: it can't be had now.
+    for selected in ([1], []):
+        same = client.put(f"/api/jobs/{job['id']}/items", json={"selected": selected}).json()
+        assert (same["status"], same["listing"]["missing"]) == ("failed", 1)
+    client.post("/api/jobs/clear")
     # Retried by hand, it is tried again.
-    client.post(f"/api/jobs/{job['id']}/retry")
+    assert client.post(f"/api/jobs/{job['id']}/retry").status_code == 200
     done = wait_job(client, job["id"])
-    assert (done["status"], done["listing"]["gone"]) == ("completed", 1)
+    assert (done["status"], done["listing"]["gone"]) == ("failed", 1)
     log = client.get(f"/api/jobs/{job['id']}/log").text
     assert log.count("=== attempt") == 2
 
@@ -5637,7 +5670,7 @@ def test_files_that_are_gone(client):
     listed = client.post(f"/api/jobs/{job['id']}/list").json()
     listed = wait_listed(client, listed["id"], looked_up=False)
     gone = [i["gone"] for i in client.get(f"/api/jobs/{job['id']}/items").json()]
-    assert (listed["status"], gone) == ("completed", ["404 Not Found", None])
+    assert (listed["status"], gone) == ("failed", ["404 Not Found", None])
     # All of a job's files gone: it fails.
     job = add(client, "https://a.b/i", files="z", gone="z")
     assert wait_job(client, job["id"])["status"] == "failed"

@@ -19,7 +19,7 @@ import {
   address, baseName, current, entryAt, EXTRA, Files, hollow, join, list, modal, modalEl, nameQuery, noPreview, openWindow, parentOf, PLAYS,
   plural, put, tiles, UNFOUND,
 } from "./files.js";
-import { on, profile, proxyBadge, siteBadge, state, toolBadge, UNTITLED } from "./state.js";
+import { endedWell, on, profile, proxyBadge, siteBadge, state, toolBadge, UNTITLED } from "./state.js";
 import { $, api, bytes, copyLink, esc, storage, toast } from "./util.js";
 
 const FINISHED = new Set(["completed", "failed", "cancelled"]);
@@ -59,10 +59,11 @@ const percent = (p) => (p == null ? "Downloading" : `${Math.floor(100 * p)}%`);
 
 /** Whether a job's files can be downloaded now: a running one's (next, then the others), a paused
  * one's (those alone, it paused again after them), one's waiting for those (or resumed as it
- * waited for them: those first, then the others), and a completed one's not chosen till now (it
- * runs again for them, as a running one: then it's completed again). */
-const nowable = (j) => j?.status === "running" || j?.status === "paused" || j?.status === "completed"
-  || (j?.status === "queued" && (j.stats?.grab?.length > 0 || j.stats?.first?.length > 0));
+ * waited for them: those first, then the others), and a completed one's not chosen till now, or one's
+ * that failed for some of its files alone (it runs again for them, as a running one: then it's as it
+ * was). */
+const nowable = (j) => Boolean(j) && (j.status === "running" || j.status === "paused" || endedWell(j)
+  || (j.status === "queued" && (j.stats?.grab?.length > 0 || j.stats?.first?.length > 0)));
 
 /** "4.2 GB" ("4.2 GB+" while some sizes aren't known). */
 const sizeOf = (files) => {

@@ -80,6 +80,9 @@ export const secondsLeft = ({ solve, came: at }) =>
   (solve?.left == null ? null : Math.max(0, solve.left - (performance.now() - at) / 1000));
 
 export const ACTIVE = new Set(["queued", "running"]);
+/** Whether a job's last run went through all of its files: completed, or failed for some of them alone,
+ * which failed, or which its site no longer has (no error of its own). */
+export const endedWell = (job) => job.status === "completed" || (job.status === "failed" && !job.error);
 
 /** Jobs in the queue's order, top first: new ones go on top, and only sorting moves them. */
 export const sortedJobs = () => [...state.jobs.values()].sort((a, b) => a.position - b.position);

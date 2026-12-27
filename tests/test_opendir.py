@@ -64,12 +64,18 @@ def test_each_servers_listing_lists_the_same_files(client, file_server, flavor):
     assert job["title"] == flavor
 
 
+def all_but_gone(done: dict) -> bool:
+    """Whether a download of the tree has all of it but ``gone.bin``, for which alone it failed."""
+    left = done["listing"]["selected"] - done["listing"]["done"], done["listing"]["missing"]
+    return (done["status"], done["error"], left) == ("failed", None, (0, 1))
+
+
 def test_an_open_directory_downloads_to_its_path(client, settings, file_server):
     """Each file goes where it is on the server, under its host: ``127.0.0.1/od/nginx/a b.txt``;
-    one the server no longer has is unavailable, and the rest complete the download."""
+    one the server no longer has is unavailable, and the download failed for it, with the rest."""
     job = queue(client, file_server.url("/od/nginx/"))
     done = wait_job(client, job["id"], timeout=60)
-    assert done["status"] == "completed", done
+    assert all_but_gone(done), done
     top = settings.download_dir / "127.0.0.1" / "od" / "nginx"
     for name in FILES:
         path = top / name
@@ -232,7 +238,7 @@ def test_an_open_directory_through_a_proxy(client, settings, file_server, socks_
     url = file_server.url("/od/caddy/sub/", host=FAKE_HOST)
     job = queue(client, url, proxy=proxy.json()["id"])
     done = wait_job(client, job["id"], timeout=60)
-    assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
+    assert all_but_gone(done), client.get(f"/api/jobs/{job['id']}/log").text
     saved = settings.download_dir / FAKE_HOST / "od" / "caddy" / "sub" / "deep" / "x.bin"
     assert saved.read_bytes() == make_payload("x.bin", 1000)
     assert ("domain", FAKE_HOST, file_server.port) in socks_proxy.connections
@@ -253,7 +259,7 @@ def test_a_download_paused_carries_on_where_it_was(client, settings, file_server
     assert 0 < had < 300_000
     client.post(f"/api/jobs/{job['id']}/resume")
     done = wait_job(client, job["id"], timeout=60)
-    assert done["status"] == "completed"
+    assert all_but_gone(done)
     saved = part.parent / "big.bin"
     assert saved.read_bytes() == make_payload("big.bin", 300_000)
     asked = [h.get("Range") for _, path, h in file_server.requests if path.endswith("/big.bin")]
@@ -327,7 +333,7 @@ def test_files_there_already(client, settings, file_server):
     (top / "big.bin").write_bytes(b"something else")
     job = queue(client, file_server.url("/od/nginx/"))
     done = wait_job(client, job["id"], timeout=60)
-    assert done["status"] == "completed"
+    assert all_but_gone(done)
     assert (top / "a b.txt").read_bytes() == b"mine!!"
     assert (top / "big.bin").read_bytes() == b"something else"
     assert (top / "big (1).bin").read_bytes() == make_payload("big.bin", 300_000)
@@ -357,7 +363,7 @@ def test_a_removed_downloads_part_is_carried_on_by_its_link(client, settings, fi
     assert not list(folder.rglob("*.part")) and [p.stat().st_size for p in held] == [had]
     again = queue(client, url)
     done = wait_job(client, again["id"], timeout=60)
-    assert done["status"] == "completed", client.get(f"/api/jobs/{again['id']}/log").text
+    assert all_but_gone(done), client.get(f"/api/jobs/{again['id']}/log").text
     assert (folder / "big.bin").read_bytes() == make_payload("big.bin", 300_000)
     assert not list(folder.glob(".dl-ui-held-*")) and not list(folder.rglob("*.part"))
     asked = [h.get("Range") for _, path, h in file_server.requests if path.endswith("/big.bin")]

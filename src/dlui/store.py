@@ -116,6 +116,12 @@ class Job:
         if self.added_at is None:
             self.added_at = self.created_at
 
+    @property
+    def ended_well(self) -> bool:
+        """Whether its last run went through all of its files: completed, or failed for some of
+        them alone, which failed, or which its site no longer has (no error of its own)."""
+        return self.status == COMPLETED or (self.status == FAILED and self.error is None)
+
     @classmethod
     def from_row(cls, row: Any) -> Job:
         data = dict(row)
@@ -375,13 +381,16 @@ class Store:
 
     async def finish_waiting(self, job_id: str) -> Job | None:
         """Mark a job that waits or is paused, and never ran, finished: its files listed and all
-        of those chosen downloaded (but unavailable ones), any chosen. Atomically, so not one
-        claimed meanwhile. Its stats as a run's end has them (``saved``; nothing asked for now).
-        The job as it is then, or None if it isn't so."""
+        of those chosen downloaded (but unavailable ones: failed for those), any chosen.
+        Atomically, so not one claimed meanwhile. Its stats as a run's end has them (``saved``;
+        nothing asked for now). The job as it is then, or None if it isn't so."""
         row = await self.db.fetchone(
             """
             UPDATE jobs
-               SET status = 'completed', progress = 100, retry_at = NULL, error = NULL,
+               SET status = CASE WHEN EXISTS (SELECT 1 FROM items WHERE job_id = jobs.id
+                                                 AND selected AND NOT done AND gone IS NOT NULL)
+                                 THEN 'failed' ELSE 'completed' END,
+                   progress = 100, retry_at = NULL, error = NULL,
                    finished_at = ?,
                    stats = json_remove(json_set(stats, '$.saved',
                                                 coalesce(json_extract(listing, '$.done_size'), 0)),
@@ -795,19 +804,21 @@ class Store:
         """Totals for the job's listing: items, those chosen (and still there), done and
         gone; the size of those chosen and of those done, how many chosen have none, how many
         are new, and how many chosen failed to download (to be tried again); the size of all of
-        them still there, chosen or not, and how many of those have none."""
+        them still there, chosen or not, and how many of those have none; and how many chosen
+        are gone (``missing``)."""
         chosen = "selected AND gone IS NULL"
         row = await self.db.fetchone(
             f"SELECT COUNT(*), TOTAL({chosen}), TOTAL(done), TOTAL(gone IS NOT NULL),"
             f" TOTAL(CASE WHEN {chosen} THEN size END), TOTAL(CASE WHEN done THEN size END),"
             f" TOTAL({chosen} AND size IS NULL), TOTAL(new),"
             f" TOTAL({chosen} AND NOT done AND failed IS NOT NULL),"
-            " TOTAL(CASE WHEN gone IS NULL THEN size END), TOTAL(gone IS NULL AND size IS NULL)"
+            " TOTAL(CASE WHEN gone IS NULL THEN size END), TOTAL(gone IS NULL AND size IS NULL),"
+            " TOTAL(selected AND NOT done AND gone IS NOT NULL)"
             " FROM items WHERE job_id = ?",
             (job_id,),
         )
         keys = ("total", "selected", "done", "gone", "size", "done_size", "unsized", "new")
-        keys += ("failed", "size_all", "unsized_all")
+        keys += ("failed", "size_all", "unsized_all", "missing")
         return dict(zip(keys, map(int, row), strict=True))
 
     # --- the trash -------------------------------------------------------------

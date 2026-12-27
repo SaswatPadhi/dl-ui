@@ -71,8 +71,8 @@ def natural(text: str) -> tuple[list[tuple[Any, ...]], str]:
 def shown_size(job: Job, one_file: bool) -> int | None:
     """How big a job is, as its card says: what it's to download all told (a completed one's
     that lacks some files: all of them), or at least what it has where that's all that's known;
-    what its files take, once completed. None where its card says nothing of it. (As queue.js's
-    statsHtml; ``one_file``: its tool's listing is its one file, of which its card says
+    what its files take, once its run ended well. None where its card says nothing of it. (As
+    queue.js's numbers; ``one_file``: its tool's listing is its one file, of which its card says
     nothing.)"""
     s = job.stats or {}
     listing = job.listing or {}
@@ -92,7 +92,7 @@ def shown_size(job: Job, one_file: bool) -> int | None:
             and shown.get("size_all") is not None
         )
         done, total = shown.get("done_size"), shown.get("size_all" if short else "size")
-    elif job.status == COMPLETED:
+    elif job.ended_well:
         done, total = None, s.get("saved")  # (what its files take, over all of its runs)
         if total is None and job.file_count <= 1:  # (done before dl-ui kept that: its last run's)
             total = s.get("bytes_total") or s.get("bytes_done")

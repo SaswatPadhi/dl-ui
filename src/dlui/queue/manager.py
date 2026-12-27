@@ -128,8 +128,8 @@ class JobManager:
         for job in await self.store.list_jobs():
             if job.site is None:  # (added before sites were kept)
                 await self.store.set_site(job.id, await asyncio.to_thread(site_label, job.url))
-            if job.listing and "total" in job.listing and "size_all" not in job.listing:
-                # (counted before 3.1, without the size of all of its files)
+            if job.listing and "total" in job.listing and "missing" not in job.listing:
+                # (counted before 3.8, without those chosen that its site no longer has)
                 await self.store.patch_listing(job.id, await self.store.item_counts(job.id))
             await self._upgrade(job)
         await self.lookup_turns.start()

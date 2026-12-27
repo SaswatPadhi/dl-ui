@@ -324,7 +324,8 @@ class Run:
         self.job.status, self.job.attempts = QUEUED, max(self.job.attempts - 1, 0)
 
     async def _complete(self) -> None:
-        """Its run ended well, but for files that failed, if any: failed, till they're in."""
+        """Its run ended well, but for files that failed, or that its site no longer has, if any:
+        failed, for those."""
         job = self.job
         job.stats.pop("cursor", None)  # (its files that failed: tried from the start)
         await self._saved_one()  # (counted as downloaded, first)
@@ -334,8 +335,8 @@ class Run:
             await self._note_saved()
         # Completed once its files that failed are counted and their retry set: never, as it's
         # asked about meanwhile, without them. Any of them failed (not for good): failed, till
-        # they're in.
-        if job.stats.get("files_failed"):
+        # they're in. Any its site no longer has: failed too, but not tried again by itself.
+        if job.stats.get("files_failed") or job.stats.get("files_gone"):
             job.status = FAILED
         else:
             job.status, job.progress = COMPLETED, 100.0
@@ -483,8 +484,10 @@ class Run:
             finally:
                 await asyncio.to_thread(tool.prune_failed, ctx)  # (downloaded now)
                 await self._mark()
-                if gone := tool.gone_keys(ctx):
-                    self.state.update(files_gone=len(gone))
+                # (a listed job's: those chosen)
+                gone = job.listing["missing"] if self.listed else len(tool.gone_keys(ctx))
+                if gone or "files_gone" in self.state.stats:
+                    self.state.update(files_gone=gone)
                 failed = tool.failed_keys(ctx)
                 if failed or "files_failed" in self.state.stats:
                     self.state.update(files_failed=len(failed))

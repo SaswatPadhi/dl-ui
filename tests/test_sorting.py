@@ -59,27 +59,30 @@ SIZES = {"size": 3000, "done_size": 1000, "size_all": 4000}
         ("paused", {}, LISTED | SIZES, 0, False, 3000),
         ("queued", {}, {**LISTED, **SIZES, "state": "listing"}, 0, False, 3000),
         ("failed", {}, LISTED | SIZES, 0, False, 3000),
-        ("failed", {"saved": 9}, {**LISTED, **SIZES, "state": "listing"}, 0, False, None),
+        ("failed", {"saved": 9}, {**LISTED, **SIZES, "state": "listing"}, 0, False, 9),
         ("completed", {"saved": 9}, LISTED | SIZES, 0, False, 4000),
         ("completed", {"saved": 9}, {**LISTED, **SIZES, "total": 3, "done": 3}, 0, False, 3000),
         ("completed", {}, {**LISTED, **SIZES, "selected": 0}, 0, False, 3000),
         ("paused", {}, {**LISTED, "size": 0, "done_size": 0}, 0, False, None),
         ("paused", {}, {**LISTED, "size": 0, "done_size": 700}, 0, False, 700),
-        # Completed, not listed (or curl's, whose listing is its one file): what its files take
+        # Completed (or failed for some of its files alone), not listed (or curl's, whose listing
+        # is its one file): what its files take
         ("completed", {"saved": 7000, "bytes_total": 5}, None, 3, False, 7000),
         ("completed", {"saved": 7000}, LISTED | SIZES, 1, True, 7000),
         ("completed", {"bytes_total": 5000, "bytes_done": 10}, None, 1, False, 5000),
         ("completed", {"bytes_done": 10}, None, 0, False, 10),
         ("completed", {"bytes_total": 5000}, None, 2, False, None),  # (before 3.4: its last run's)
         ("completed", {"saved": 0}, None, 1, False, None),
-        # Not running, not listed, not completed: nothing said
+        # Not running, not listed, nor ended well: nothing said
         ("queued", {"bytes_total": 5000}, None, 0, False, None),
         ("cancelled", {"saved": 5000}, None, 2, False, None),
+        ("failed: why", {"saved": 5000}, None, 2, False, None),
     ],
 )
 def test_a_jobs_size_is_as_its_card_says(status, stats, listing, file_count, one_file, size):
-    shown = job(status=status, stats=stats, listing=listing, file_count=file_count)
-    assert shown_size(shown, one_file) == size
+    status, _, error = status.partition(": ")
+    fields = {"stats": stats, "listing": listing, "file_count": file_count, "error": error or None}
+    assert shown_size(job(status=status, **fields), one_file) == size
 
 
 TOOLS = {"y": "yt-dlp", "c": "curl", "g": "gallery-dl"}

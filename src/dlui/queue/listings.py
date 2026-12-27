@@ -21,7 +21,7 @@ from dlui.proxies import DIRECT_ID, redact
 from dlui.queue.commands import Logged
 from dlui.queue.tasks import FILES, SIZES, Task, done_by, track
 from dlui.queue.turns import Turns
-from dlui.store import CANCELLED, COMPLETED, FINISHED, MAX_REFRESH_HOURS, Job, now
+from dlui.store import CANCELLED, FINISHED, MAX_REFRESH_HOURS, Job, now
 
 if TYPE_CHECKING:
     from dlui.queue import JobManager
@@ -347,7 +347,7 @@ class Listings:
 
             feed = _Feed(look_up)
         try:
-            # A completed job's: its files on disk, at once (as big as they are: nothing to
+            # A finished job's: its files on disk, at once (as big as they are: nothing to
             # look up). Asking its site again for them is ⟳'s (refresh).
             disk = None if listed or refresh else await self._list_downloaded(job_id, downloader)
             if disk:
@@ -440,14 +440,14 @@ class Listings:
         return rank
 
     async def _list_downloaded(self, job_id: str, downloader: Downloader) -> dict[str, Any] | None:
-        """A completed job's files as its tool's record and the disk have them, with nothing
-        fetched (nor its profile needed, which may be gone): those still there, downloaded, as
-        big as they are. Files listed before (a listing cut short) stay as they were. Listed
-        as of when it ended, its link last asked. None if its tool can't tell, or none are
-        there: listed as before, then."""
+        """The files of a job that ended well (completed, or failed for some of them alone) as
+        its tool's record and the disk have them, with nothing fetched (nor its profile needed,
+        which may be gone): those still there, downloaded, as big as they are. Files listed
+        before (a listing cut short) stay as they were. Listed as of when it ended, its link
+        last asked. None if its tool can't tell, or none are there: listed as before, then."""
         try:
             job = await self.manager.get_job(job_id)
-            if job.status != COMPLETED:
+            if not job.ended_well:
                 return None
             ctx = self.commands.on_disk(job)
             items = await asyncio.to_thread(downloader.downloaded_items, ctx)

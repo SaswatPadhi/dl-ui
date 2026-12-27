@@ -14,7 +14,7 @@ import { openFiles } from "./jobfiles.js";
 import { openOptions } from "./jobsheet.js";
 import { needsYou, openSolve } from "./solve.js";
 import {
-  ACTIVE, came, emit, on, profile, proxyBadge, secondsLeft, siteBadge, sortedJobs, state, toolName, UNTITLED,
+  ACTIVE, came, emit, endedWell, on, profile, proxyBadge, secondsLeft, siteBadge, sortedJobs, state, toolName, UNTITLED,
 } from "./state.js";
 import { $, api, bytes, clock, compact, copyLink, esc, eta, format, parseSpeed, speed, stamp, storage, toast } from "./util.js";
 
@@ -95,8 +95,8 @@ function statsHtml(job) {
     if (!one) parts.push(tight(l.selected ? files : "no files chosen"));
   } else if (running && s.items) parts.push(tight(`${(s.item - 1).toLocaleString()} / ${s.items.toLocaleString()} files`)); // (those before the one it's on)
   else if (running && s.files_done) parts.push(tight(`${s.files_done.toLocaleString()}+ files`));
-  else if (job.status === "completed" && job.file_count > 1) parts.push(count(job.file_count, "file"));
-  if (!l && s.files_skipped && (running || job.status === "completed")) parts.push(tight(`${s.files_skipped.toLocaleString()} skipped`));
+  else if (endedWell(job) && job.file_count > 1) parts.push(count(job.file_count, "file"));
+  if (!l && s.files_skipped && (running || endedWell(job))) parts.push(tight(`${s.files_skipped.toLocaleString()} skipped`));
   if (unavailable(job)) parts.push(tight(`${unavailable(job).toLocaleString()} unavailable`));
   if (failedFiles(job)) parts.push(tight(`${failedFiles(job).toLocaleString()} failed`));
   if (running) {
@@ -109,7 +109,7 @@ function statsHtml(job) {
   else if (l) parts.push(sizes(l.done_size, l.size, more || l.unsized > 0, whole));
   else if (waiting && s.bytes_done) parts.push(sizes(s.bytes_done, s.bytes_total, !s.bytes_total, false)); // (one file: so far)
   // How much its files take, over all its runs (of jobs done before dl-ui kept that: the last run's)
-  else if (job.status === "completed") parts.push(sizes(0, s.saved ?? (job.file_count > 1 ? null : s.bytes_total || s.bytes_done), false, true));
+  else if (endedWell(job)) parts.push(sizes(0, s.saved ?? (job.file_count > 1 ? null : s.bytes_total || s.bytes_done), false, true));
   if (job.status === "failed" && job.attempts > 1) parts.push(count(job.attempts, "attempt"));
   if (job.status === "failed" && s.page) parts.push("its page is kept");
   if (running && !parts.some(Boolean) && !(job.progress > 0)) parts.push("starting…"); // (else its bar says how far)
@@ -142,9 +142,9 @@ function addedAt(iso) {
   return format(d, { year, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
-/** How many of a job's files its site no longer has, at least: as its listing has them, or as its
- * last run found them (a feed's episodes, say, which its listing knows by other keys). */
-const unavailable = (job) => Math.max(job.listing?.gone || 0, job.stats?.files_gone || 0);
+/** How many of a job's files its site no longer has: of a listed job, those chosen; or as its last run
+ * found them (one's not listed; or a feed's episodes, say, which its listing knows by other keys). */
+const unavailable = (job) => Math.max(job.listing?.missing || 0, job.stats?.files_gone || 0);
 
 /** How many of a job's files failed to download, not for good (tried again): of a listed job, those
  * chosen. */
@@ -274,8 +274,8 @@ function actions(job) {
     return group(button("resume", "bi-play-fill", "Resume", id, "btn-outline-success")) + last;
   }
   // Done, nothing to retry: but files that failed, or that the site didn't have, which a retry tries again
-  // (failed for those alone: its run ended well, no error of its own).
-  const done = job.status === "completed" || (job.status === "failed" && !job.error);
+  // (failed for those alone).
+  const done = endedWell(job);
   if (job.status === "completed" && !unavailable(job) && !failedFiles(job)) return last;
   // The page that dl-ui's browser gave up on, at a file host: what its recipe is mended by
   const what = "Download the page it gave up on (to mend its host's recipe by)";
@@ -425,8 +425,8 @@ function render(job) {
   status.setAttribute("aria-label", label);
   // Under the status icon: a download that pausing would start over, as it can't resume.
   el.querySelector(".restarts").hidden = !(job.resumable === false && (ACTIVE.has(job.status) || job.status === "paused"));
-  // A completed job whose link has new files (found by listing it again): how many, by its title.
-  const added = job.status === "completed" && job.listing?.new
+  // A finished job whose link has new files (found by listing it again): how many, by its title.
+  const added = endedWell(job) && job.listing?.new
     ? `<span class="badge rounded-pill text-bg-info" title="New files: choose them in the file picker">${job.listing.new}&nbsp;new</span>` : "";
   const title = job.title; // (no link: those are for logs)
   const name = `<span class="title${title ? "" : " untitled"}"${title ? ` title="${esc(title)}"` : ""}>${esc(title || UNTITLED)}</span>`;

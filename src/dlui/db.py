@@ -310,6 +310,17 @@ MIGRATIONS: list[str] = [
     UPDATE items SET via = (SELECT proxy_id FROM jobs WHERE id = job_id)
      WHERE job_id IN (SELECT id FROM jobs WHERE tool IN ('ytdlp', 'gallerydl'));
     """,
+    """
+    -- A job whose site no longer had some of its files is failed too, for those, though it isn't
+    -- tried again by itself (3.8): those that ended so before. A listed job's are its chosen
+    -- files.
+    UPDATE jobs SET status = 'failed'
+     WHERE status = 'completed' AND error IS NULL
+       AND CASE WHEN json_extract(listing, '$.state') = 'ready'
+                THEN EXISTS (SELECT 1 FROM items WHERE job_id = jobs.id
+                                AND selected AND NOT done AND gone IS NOT NULL)
+                ELSE json_extract(stats, '$.files_gone') > 0 END;
+    """,
 ]
 
 
