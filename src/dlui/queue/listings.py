@@ -10,6 +10,7 @@ import logging
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Coroutine
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from dlui.downloaders import Downloader, Item, RunContext
@@ -58,7 +59,7 @@ RELIST_AFTER = 3600.0
 UNLISTED = "Not in its list, as this profile gets it"
 
 
-class _Feed:
+class Feed:
     """The files a listing finds, for their sizes to be looked up meanwhile (``add``), and the
     rest once it's done (``end``). ``start`` starts the lookup, as the first are found."""
 
@@ -90,6 +91,272 @@ class _Feed:
             await asyncio.wait_for(self.more.wait(), left)
 
 
+@dataclass
+class _Part:
+    """Some of a job's files, whose sizes are looked up in one run of its tool."""
+
+    span: str  # which they are, of all that are looked up ("11-20")
+    files: list[Item]
+    asked: int = 0  # how often they were asked about
+    after: float = 0.0  # when they may be again (time.monotonic())
+
+
+class Lookup:
+    """The sizes (and such) that a job's listing lacked, looked up (``run``): of ``only`` these
+    files, if given; of those the ``feed`` gives, as they're found, if given. New files' first, a
+    part of the files at a time (``details_chunk``), each part waiting its turn (``rank``), so
+    that other jobs' parts go between them, its profile's turns (``lookup_turns``);
+    ``details_at_once`` parts at once (else as many as there are turns), if there are turns to
+    spare. They're saved as they come."""
+
+    def __init__(
+        self,
+        listings: Listings,
+        job_id: str,
+        downloader: Downloader,
+        rank: Callable[[], int],
+        only: set[int] | None = None,
+        feed: Feed | None = None,
+    ) -> None:
+        self.listings = listings
+        self.manager = listings.manager
+        self.store = listings.store
+        self.commands = listings.commands
+        self.tasks = listings.tasks
+        self.job_id = job_id
+        self.downloader = downloader
+        self.rank = rank
+        self.only = only
+        self.feed = feed
+        self._items: list[Item] = []  # the files it looks up, as far as they're found
+        self._size = 1  # how many of them a part has
+        self._parts: deque[_Part] = deque()  # those to come
+        self._found: dict[int, dict[str, Any]] = {}  # by file (idx), what's not saved yet
+        self._sized = 0  # how many files' were found
+        self._saved = 0.0  # when they were last saved (time.monotonic())
+        # The job's title, if that's found too; else its file's name, if it has just the one
+        self._job_title: str | None = None
+        self._single_name: str | None = None
+        # While its server doesn't answer: how long it pauses, until when
+        self._pause, self._calm = 0.0, 0.0
+
+    async def run(self) -> None:
+        """Look them all up (but those its server doesn't give, asked a few times)."""
+        job_id, began = self.job_id, time.monotonic()
+        self._saved = began
+        try:
+            job = await self.manager.get_job(job_id)
+            if await self.listings.elsewhere(job):
+                return  # (not by another profile's links: once they're listed again)
+            _, ctx = await self.commands.context(job)
+            if not self.feed:
+                self._items = [
+                    i
+                    for i in await self.store.list_items(job_id)
+                    if i.size is None and not i.done and (self.only is None or i.idx in self.only)
+                    if not ctx.anothers(i)
+                ]
+            self._items.sort(key=lambda i: not i.new)  # (listed again: the rest after the new ones)
+            self.listings.looking_up[job_id] = self
+            self.manager.publish(await self.manager.get_job(job_id))
+            turns = self.manager.lookup_turns
+            # (yt-dlp's: as many videos as its profile has)
+            chunk = turns.videos_of(job.proxy_id) if self.downloader.lookup_videos else None
+            self._size = max(1, chunk or self.downloader.details_chunk)
+            for at in range(0, len(self._items), self._size):
+                files = self._items[at : at + self._size]
+                self._parts.append(_Part(f"{at + 1}–{at + len(files)}", files))
+            self.tasks.waiting[job_id, SIZES] = lambda: len(self._parts)
+            if self._parts or self.feed:
+                if self.feed:
+                    log.info("job %s: looking up the sizes of its files as they're found", job_id)
+                else:
+                    log.info("job %s: looking up the sizes of %d files", job_id, len(self._items))
+                at_once = self.downloader.details_at_once or turns.at_once(job.proxy_id)
+                workers = [
+                    asyncio.create_task(self._turns(job, ctx))
+                    for _ in range(at_once if self.feed else min(len(self._parts), at_once))
+                ]
+                try:
+                    await asyncio.gather(*workers)
+                finally:
+                    for worker in workers:
+                        worker.cancel()
+                log.info(
+                    "job %s: sizes of %d of %d files found in %.0f s",
+                    job_id,
+                    self._sized,
+                    len(self._items),
+                    time.monotonic() - began,
+                )
+        except asyncio.CancelledError:
+            raise
+        except JobError:
+            return  # the job is gone, or its proxy: try again when it's paused again
+        except Exception:
+            log.exception("looking up sizes for job %s failed", job_id)
+        finally:
+            done_by(self.listings.looking_up, job_id, self)
+        with contextlib.suppress(JobError):
+            await self._save(looked_up=True)
+
+    async def _turns(self, job: Job, ctx: RunContext) -> None:
+        """Ask about a part at a time, each as its turn comes, till there are no more."""
+        while True:
+            self._take()
+            if not self._parts:
+                if not self.feed or (self.feed.ended and not self.feed.files):
+                    return
+                await self.feed.wait()  # (more found, or those found have waited enough)
+                continue
+            if (wait := max(self._calm, self._parts[0].after) - time.monotonic()) > 0:
+                await asyncio.sleep(wait)  # (its server didn't answer: let it be)
+                continue
+            async with self.manager.lookup_turns.of(job.proxy_id)(self.rank):
+                if not self._parts:
+                    continue
+                part = self._parts.popleft()
+                again = " again" if part.asked else ""
+                what = f"Files {part.span} of {len(self._items)}"
+                if part.asked:
+                    what = f"{len(part.files)} of files {part.span}{again}"
+                asking = self._ask(job, ctx, part.files, f"looking up sizes{again}")
+                one = asyncio.create_task(asking)
+                with self.tasks.doing(self.job_id, SIZES, what, one.cancel) as task:
+                    task.began = time.time()
+                    try:
+                        unanswered = await one
+                    except asyncio.CancelledError:  # stopped alone: on to the next part
+                        if (me := asyncio.current_task()) and me.cancelling():
+                            raise
+                        continue
+            self._answered(part, unanswered)
+
+    def _take(self) -> None:
+        """Parts of the files found meanwhile: whole ones, and the rest once they've waited
+        LOOKUP_GATHER s or the listing is done; before those asked about again."""
+        feed, size = self.feed, self._size
+        while (
+            feed
+            and feed.files
+            and (
+                len(feed.files) >= size
+                or feed.ended
+                or time.monotonic() - feed.since >= LOOKUP_GATHER
+            )
+        ):
+            files = feed.files[:size]
+            del feed.files[:size]
+            feed.since = time.monotonic()
+            before = len(self._items)
+            self._parts.insert(
+                next((k for k, part in enumerate(self._parts) if part.asked), len(self._parts)),
+                _Part(f"{before + 1}–{before + len(files)}", files),
+            )
+            self._items.extend(files)
+
+    async def _ask(self, job: Job, ctx: RunContext, files: list[Item], what: str) -> list[Item]:
+        """Look up ``files``; return those whose server didn't answer (or said it's busy),
+        and all the rest if it stopped answering (``LOOKUP_STREAK`` files in a row)."""
+        again: list[Item] = []
+        answered: set[int] = set()
+        streak, stop = 0, asyncio.Event()  # (cancelling the task stops it too)
+        command = self.downloader.details_command(job.options, ctx, files)
+        if not command:
+            return again
+        argv, read = command
+        with self.commands.job_log(self.job_id, what, argv) as logged:
+
+            async def on_line(line: str, stream: str) -> None:
+                nonlocal streak
+                if stream == "err":
+                    logged.append(redact(line))
+                elif result := read(line):
+                    item, details = result
+                    answered.add(item.idx)
+                    if details is None:
+                        again.append(item)
+                        streak += 1
+                        if streak >= LOOKUP_STREAK:
+                            stop.set()
+                        return
+                    streak = 0
+                    if title := details.pop("job_title", None):
+                        self._job_title = self._job_title or title
+                    if name := details.get("name"):
+                        self._single_name = self._single_name or name
+                    self._found[item.idx] = details
+                    self._sized += 1
+                    if time.monotonic() - self._saved >= LOOKUP_SAVE_INTERVAL:
+                        self._saved = time.monotonic()
+                        await self._save()
+
+            code = await run_process(
+                argv,
+                cwd=ctx.job_dir,
+                env=self.commands.env(ctx),
+                on_line=on_line,
+                cancel=stop,
+                jail=sandbox.tools_jail(ctx, f"job {self.job_id}'s lookup"),
+            )
+            if stop.is_set():  # it stopped answering: the rest of them too, later
+                again += [item for item in files if item.idx not in answered]
+                why = f"no answer for {streak} files in a row: the rest later"
+            else:
+                why = ""
+            got = len(files) - len(again)
+            later = f", {len(again):,} to ask again later" if again else ""
+            logged.append(f"[dl-ui] sizes found: {got:,} of {len(files):,}{later}")
+            if why:
+                logged.append(f"=== ended · {now()} · {why}")
+            else:
+                logged.append(f"=== exit code {code} · {now()}")
+        return again
+
+    def _answered(self, part: _Part, unanswered: list[Item]) -> None:
+        """A part's been asked about: those of its files that went ``unanswered`` go back in line,
+        after the rest, LOOKUP_TRIES times in all; most of them, the whole lookup pauses."""
+        if 2 * len(unanswered) > len(part.files):  # most of them: let its server be a while
+            self._pause = min(max(2 * self._pause, LOOKUP_PAUSE[0]), LOOKUP_PAUSE[1])
+            self._calm = time.monotonic() + self._pause
+        else:
+            self._pause = 0.0
+        if not unanswered:
+            return
+        if part.asked + 1 >= LOOKUP_TRIES:
+            log.warning(
+                "job %s: no answer about %d files, asked %d times: left without sizes",
+                self.job_id,
+                len(unanswered),
+                LOOKUP_TRIES,
+            )
+            return
+        later = max(self._calm, time.monotonic() + LOOKUP_PAUSE[0])
+        self._parts.append(_Part(part.span, unanswered, part.asked + 1, later))
+        log.info(
+            "job %s: no answer about %d of %d files: asking again in %.0f s%s",
+            self.job_id,
+            len(unanswered),
+            len(part.files),
+            later - time.monotonic(),
+            f" (its lookup pauses for {self._pause:.0f} s)"
+            if self._calm > time.monotonic()
+            else "",
+        )
+
+    async def _save(self, **extra: Any) -> None:
+        """Save what's been found since the last time (``extra``: for the job's listing), and the
+        job's title, if it has none."""
+        sizes = self._found.copy()  # (other parts find more meanwhile)
+        self._found.clear()
+        await self.store.update_items(self.job_id, sizes, undone_only=True)  # (it may be running)
+        counts = await self.store.item_counts(self.job_id)
+        title = self._job_title or (self._single_name if counts["total"] == 1 else None)
+        if title and not (await self.manager.get_job(self.job_id)).title:
+            await self.manager.set_title(self.job_id, title)
+        await self.listings.patch(self.job_id, counts | extra)
+
+
 class Listings:
     """Jobs' files: listed, their sizes looked up, listed again. A job has one such piece of work
     at a time (``under_way``), which goes on from stage to stage; stopped, it starts over at the
@@ -104,7 +371,7 @@ class Listings:
         self.tasks = manager.tasks
         self.pictures = manager.pictures
         self.under_way: dict[str, asyncio.Task] = {}  # by job
-        self._looking_up: dict[str, object] = {}  # jobs whose sizes are being looked up: by whom
+        self.looking_up: dict[str, object] = {}  # jobs whose sizes are being looked up: by whom
         self._refreshing: set[str] = set()  # jobs whose files are being listed again
         # By job: when its files were last listed again, or that was tried (saved after: _listing)
         self._refreshed: dict[str, float] = {}
@@ -268,7 +535,7 @@ class Listings:
             task.cancel()
         for jobs in (self._in_line, self._listing_files, self._refreshing):
             jobs.discard(job_id)
-        self._looking_up.pop(job_id, None)
+        self.looking_up.pop(job_id, None)
         self.pictures.prefetching.pop(job_id, None)
         self._asked.discard(job_id)
         if clips:
@@ -282,7 +549,7 @@ class Listings:
 
     def stop_lookup(self, job_id: str) -> None:
         """Stop looking up a job's sizes, if it is."""
-        if job_id in self._looking_up:
+        if job_id in self.looking_up:
             self.stop(job_id, clips=False)
 
     def forget(self, job_id: str) -> None:
@@ -298,7 +565,7 @@ class Listings:
         if listing is None:
             return None
         doing = {
-            "looking_up": self._looking_up,
+            "looking_up": self.looking_up,
             "in_line": self._in_line,
             "refreshing": self._refreshing,
         }
@@ -341,11 +608,10 @@ class Listings:
         if not (listed or refresh):
 
             def look_up() -> Coroutine[Any, Any, None]:
-                return self.tasks.stage(
-                    job_id, SIZES, self._look_up(job_id, downloader, rank, feed=feed)
-                )
+                work = Lookup(self, job_id, downloader, rank, feed=feed).run()
+                return self.tasks.stage(job_id, SIZES, work)
 
-            feed = _Feed(look_up)
+            feed = Feed(look_up)
         try:
             # A finished job's: its files on disk, at once (as big as they are: nothing to
             # look up). Asking its site again for them is ⟳'s (refresh).
@@ -397,9 +663,8 @@ class Listings:
                     await feed.task  # type: ignore[misc]
             elif not looked_up:  # right away, as other jobs' files are listed; while it runs too
                 with finding():
-                    await self.tasks.stage(
-                        job_id, SIZES, self._look_up(job_id, downloader, rank, only)
-                    )
+                    work = Lookup(self, job_id, downloader, rank, only).run()
+                    await self.tasks.stage(job_id, SIZES, work)
         finally:
             if feed and feed.task:  # (stopped, or the listing failed)
                 feed.task.cancel()
@@ -480,7 +745,7 @@ class Listings:
         downloader: Downloader,
         refresh: bool = False,
         task: Task | None = None,
-        feed: _Feed | None = None,
+        feed: Feed | None = None,
     ) -> tuple[dict[str, Any] | None, set[int] | None]:
         """List a job's files (``refresh``: again, adding new ones); return its listing, and
         the files whose sizes are to be looked up, if not all whose sizes aren't known: listed
@@ -619,245 +884,7 @@ class Listings:
         finally:
             self.commands.write_log(job_id, held, said)
 
-    async def _look_up(
-        self,
-        job_id: str,
-        downloader: Downloader,
-        rank: Callable[[], int],
-        only: set[int] | None = None,
-        feed: _Feed | None = None,
-    ) -> None:
-        """Find the sizes (and such) that the listing lacked (of ``only`` these files, if given;
-        of those the ``feed`` gives, as they're found, if given), new files' first, a part of the
-        files at a time (``details_chunk``), each part waiting its turn (``rank``), so that other
-        jobs' parts go between them, its profile's turns (``lookup_turns``); ``details_at_once``
-        parts at once (else as many as there are turns), if there are turns to spare. Save them
-        as they come."""
-        found: dict[int, dict[str, Any]] = {}
-        sized, began, saved = 0, time.monotonic(), time.monotonic()
-        job_title: str | None = None
-        single_name: str | None = None
-
-        async def save(**extra: Any) -> None:
-            sizes = found.copy()  # (other parts find more meanwhile)
-            found.clear()
-            await self.store.update_items(job_id, sizes, undone_only=True)  # (it may be running)
-            counts = await self.store.item_counts(job_id)
-            if (
-                found_title := job_title or (single_name if counts["total"] == 1 else None)
-            ) and not (await self.manager.get_job(job_id)).title:
-                await self.manager.set_title(job_id, found_title)
-            await self._patch(job_id, counts | extra)
-
-        async def ask(job: Job, ctx: RunContext, files: list[Item], what: str) -> list[Item]:
-            """Look up ``files``; return those whose server didn't answer (or said it's busy),
-            and all the rest if it stopped answering (``LOOKUP_STREAK`` files in a row)."""
-            nonlocal sized, saved, job_title, single_name
-            again: list[Item] = []
-            answered: set[int] = set()
-            streak, stop = 0, asyncio.Event()  # (cancelling the task stops it too)
-            command = downloader.details_command(job.options, ctx, files)
-            if not command:
-                return again
-            argv, read = command
-            with self.commands.job_log(job_id, what, argv) as logged:
-
-                async def on_line(line: str, stream: str) -> None:
-                    nonlocal saved, sized, streak, job_title, single_name
-                    if stream == "err":
-                        logged.append(redact(line))
-                    elif result := read(line):
-                        item, details = result
-                        answered.add(item.idx)
-                        if details is None:
-                            again.append(item)
-                            streak += 1
-                            if streak >= LOOKUP_STREAK:
-                                stop.set()
-                            return
-                        streak = 0
-                        if title := details.pop("job_title", None):
-                            job_title = job_title or title
-                        if name := details.get("name"):
-                            single_name = single_name or name
-                        found[item.idx] = details
-                        sized += 1
-                        if time.monotonic() - saved >= LOOKUP_SAVE_INTERVAL:
-                            saved = time.monotonic()
-                            await save()
-
-                code = await run_process(
-                    argv,
-                    cwd=ctx.job_dir,
-                    env=self.commands.env(ctx),
-                    on_line=on_line,
-                    cancel=stop,
-                    jail=sandbox.tools_jail(ctx, f"job {job_id}'s lookup"),
-                )
-                if stop.is_set():  # it stopped answering: the rest of them too, later
-                    again += [item for item in files if item.idx not in answered]
-                    why = f"no answer for {streak} files in a row: the rest later"
-                else:
-                    why = ""
-                got = len(files) - len(again)
-                later = f", {len(again):,} to ask again later" if again else ""
-                logged.append(f"[dl-ui] sizes found: {got:,} of {len(files):,}{later}")
-                if why:
-                    logged.append(f"=== ended · {now()} · {why}")
-                else:
-                    logged.append(f"=== exit code {code} · {now()}")
-            return again
-
-        me = object()  # (this lookup, as _looking_up has it)
-        try:
-            job = await self.manager.get_job(job_id)
-            if await self.elsewhere(job):
-                return  # (not by another profile's links: once they're listed again)
-            _, ctx = await self.commands.context(job)
-            items = (
-                []
-                if feed
-                else [
-                    i
-                    for i in await self.store.list_items(job_id)
-                    if i.size is None and not i.done and (only is None or i.idx in only)
-                    if not ctx.anothers(i)
-                ]
-            )
-            items.sort(key=lambda i: not i.new)  # (listed again: the rest after the new ones)
-            self._looking_up[job_id] = me
-            self.manager.publish(await self.manager.get_job(job_id))
-            # (yt-dlp's: as many videos as its profile has)
-            chunk = (
-                self.manager.lookup_turns.videos_of(job.proxy_id)
-                if downloader.lookup_videos
-                else None
-            )
-            size = max(1, chunk or downloader.details_chunk)
-            # Each part: which of the files it has ("11-20"), them, how often they were asked
-            # about, and when they may be (again)
-            parts = deque(
-                (f"{at + 1}–{min(at + size, len(items))}", items[at : at + size], 0, 0.0)
-                for at in range(0, len(items), size)
-            )
-            self.tasks.waiting[job_id, SIZES] = lambda: len(parts)
-            pause, calm = 0.0, 0.0  # (while its server doesn't answer: how long it pauses, until)
-
-            def take() -> None:
-                """Parts of the files found meanwhile: whole ones, and the rest once they've
-                waited LOOKUP_GATHER s or the listing is done; before those asked about again."""
-                while (
-                    feed
-                    and feed.files
-                    and (
-                        len(feed.files) >= size
-                        or feed.ended
-                        or time.monotonic() - feed.since >= LOOKUP_GATHER
-                    )
-                ):
-                    files = feed.files[:size]
-                    del feed.files[:size]
-                    feed.since = time.monotonic()
-                    span = f"{len(items) + 1}–{len(items) + len(files)}"
-                    parts.insert(
-                        next((k for k, p in enumerate(parts) if p[2]), len(parts)),
-                        (span, files, 0, 0.0),
-                    )
-                    items.extend(files)
-
-            async def turns() -> None:
-                nonlocal pause, calm
-                while True:
-                    take()
-                    if not parts:
-                        if not feed or (feed.ended and not feed.files):
-                            return
-                        await feed.wait()  # (more found, or those found have waited enough)
-                        continue
-                    if (wait := max(calm, parts[0][3]) - time.monotonic()) > 0:
-                        await asyncio.sleep(wait)  # (its server didn't answer: let it be)
-                        continue
-                    async with self.manager.lookup_turns.of(job.proxy_id)(rank):
-                        if not parts:
-                            continue
-                        span, files, asked, _ = parts.popleft()
-                        again = " again" if asked else ""
-                        what = f"{len(files)} of files {span}{again}" if asked else ""
-                        what = what or f"Files {span} of {len(items)}"
-                        one = asyncio.create_task(ask(job, ctx, files, f"looking up sizes{again}"))
-                        with self.tasks.doing(job_id, SIZES, what, one.cancel) as task:
-                            task.began = time.time()
-                            try:
-                                unanswered = await one
-                            except asyncio.CancelledError:  # stopped alone: on to the next part
-                                if (me := asyncio.current_task()) and me.cancelling():
-                                    raise
-                                continue
-                    if 2 * len(unanswered) > len(files):  # most of them: let its server be a while
-                        pause = min(max(2 * pause, LOOKUP_PAUSE[0]), LOOKUP_PAUSE[1])
-                        calm = time.monotonic() + pause
-                    else:
-                        pause = 0.0
-                    if not unanswered:
-                        continue
-                    if asked + 1 >= LOOKUP_TRIES:
-                        log.warning(
-                            "job %s: no answer about %d files, asked %d times: left without sizes",
-                            job_id,
-                            len(unanswered),
-                            LOOKUP_TRIES,
-                        )
-                        continue
-                    later = max(calm, time.monotonic() + LOOKUP_PAUSE[0])
-                    parts.append((span, unanswered, asked + 1, later))
-                    log.info(
-                        "job %s: no answer about %d of %d files: asking again in %.0f s%s",
-                        job_id,
-                        len(unanswered),
-                        len(files),
-                        later - time.monotonic(),
-                        f" (its lookup pauses for {pause:.0f} s)"
-                        if calm > time.monotonic()
-                        else "",
-                    )
-
-            if parts or feed:
-                if feed:
-                    log.info("job %s: looking up the sizes of its files as they're found", job_id)
-                else:
-                    log.info("job %s: looking up the sizes of %d files", job_id, len(items))
-                at_once = downloader.details_at_once or self.manager.lookup_turns.at_once(
-                    job.proxy_id
-                )
-                workers = [
-                    asyncio.create_task(turns())
-                    for _ in range(at_once if feed else min(len(parts), at_once))
-                ]
-                try:
-                    await asyncio.gather(*workers)
-                finally:
-                    for worker in workers:
-                        worker.cancel()
-                took = time.monotonic() - began
-                log.info(
-                    "job %s: sizes of %d of %d files found in %.0f s",
-                    job_id,
-                    sized,
-                    len(items),
-                    took,
-                )
-        except asyncio.CancelledError:
-            raise
-        except JobError:
-            return  # the job is gone, or its proxy: try again when it's paused again
-        except Exception:
-            log.exception("looking up sizes for job %s failed", job_id)
-        finally:
-            done_by(self._looking_up, job_id, me)
-        with contextlib.suppress(JobError):
-            await save(looked_up=True)
-
-    async def _patch(self, job_id: str, changes: dict[str, Any]) -> None:
+    async def patch(self, job_id: str, changes: dict[str, Any]) -> None:
         """Add ``changes`` (counts) to a job's listing as it is as they're saved, and publish it:
         one under way stays so, one done meanwhile stays done, and none stays none."""
         await self.store.patch_listing(job_id, changes)

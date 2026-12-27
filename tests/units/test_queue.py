@@ -17,6 +17,7 @@ from dlui.errors import JobError
 from dlui.media import previews
 from dlui.media.previews import rest as REST  # (the tests' own does nothing: conftest)
 from dlui.queue import JobManager
+from dlui.queue.listings import Lookup
 from dlui.queue.runs import Run
 from dlui.queue.tasks import PICTURES, SIZES
 from dlui.queue.turns import AHEAD, Shared, Turns
@@ -246,7 +247,7 @@ async def test_a_listing_changed_as_a_run_reads_it_stays_so(tmp_path, monkeypatc
         async def changing(job_id: str) -> Job | None:
             found = await read(job_id)
             if "looked_up" not in job.listing:
-                await mgr.listings._patch(job_id, {"looked_up": True})
+                await mgr.listings.patch(job_id, {"looked_up": True})
             return found
 
         monkeypatch.setattr(mgr.store, "get_job", changing)
@@ -436,7 +437,11 @@ async def test_a_stopped_stages_end_leaves_the_next_ones_be(tmp_path, monkeypatc
         monkeypatch.setattr(mgr.lookup_turns, "of", lambda profile: turn)
         curl = mgr.registry.get("curl")
         for kind, doing, begin in [
-            (SIZES, mgr.listings._looking_up, lambda: mgr.listings._look_up("j1", curl, lambda: 0)),
+            (
+                SIZES,
+                mgr.listings.looking_up,
+                lambda: Lookup(mgr.listings, "j1", curl, lambda: 0).run(),
+            ),
             (PICTURES, mgr.pictures.prefetching, lambda: mgr.pictures.ahead("j1", curl)),
         ]:
             first = asyncio.create_task(mgr.tasks.stage("j1", kind, begin()))

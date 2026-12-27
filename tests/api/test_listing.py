@@ -113,13 +113,13 @@ def test_a_job_whose_listing_starts_is_shown_before_thats_saved(client):
     job_id = client.post("/api/jobs", json=body).json()[0]["id"]
     for marks in (manager.listings._in_line, manager.listings._refreshing):
         marks.add(job_id)
-    manager.listings._looking_up[job_id] = object()
+    manager.listings.looking_up[job_id] = object()
     try:
         res = client.get(f"/api/jobs/{job_id}")
     finally:
         for marks in (manager.listings._in_line, manager.listings._refreshing):
             marks.discard(job_id)
-        manager.listings._looking_up.pop(job_id)
+        manager.listings.looking_up.pop(job_id)
     assert (res.status_code, res.json()["listing"]) == (200, None)
 
 
@@ -135,7 +135,7 @@ def test_a_running_jobs_counts_keep_what_its_listing_got_meanwhile(client, monke
 
     async def meanwhile(job_id: str) -> dict:
         found = await counts(job_id)
-        await manager.listings._patch(job_id, {"looked_up": True})
+        await manager.listings.patch(job_id, {"looked_up": True})
         return found
 
     monkeypatch.setattr(manager.store, "item_counts", meanwhile)
