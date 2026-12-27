@@ -5,7 +5,8 @@ finished downloads are seeded into the history, and two live downloads (a
 video and an open directory) run through a local SOCKS5 proxy. The UI is then
 captured in headless Chrome. The running tasks window shows the live downloads
 as they are, and the other kinds of work staged beside them (each as dl-ui
-words it): they'd need the sites themselves.
+words it): they'd need the sites themselves. So would the file hosts, which are
+made up, as is their captcha: the tests' stand-in for dl-ui's browser shows it.
 
     uv run --with playwright python scripts/screenshots.py
 
@@ -17,9 +18,12 @@ instead, run ``playwright install chromium`` and set
 from __future__ import annotations
 
 import asyncio
+import base64
+import io
 import json
 import math
 import os
+import platform
 import random
 import re
 import sys
@@ -39,6 +43,8 @@ from dlui.app import create_app  # noqa: E402
 from dlui.config import Settings  # noqa: E402
 from dlui.db import Database  # noqa: E402
 from dlui.downloaders import Item  # noqa: E402
+from dlui.filehosts import browser as the_browser  # noqa: E402
+from dlui.filehosts.hosts import PLUGINS  # noqa: E402
 from dlui.media.previews import preview_id  # noqa: E402
 from dlui.media.thumbs import thumb_id  # noqa: E402
 from dlui.proxies import ProxyProfile  # noqa: E402
@@ -46,6 +52,7 @@ from dlui.queue import copies  # noqa: E402
 from dlui.queue.tasks import CLIPS, FILES, FOLDER, HASHING, PICTURES, SIZES, TITLE, Task  # noqa: E402
 from dlui.store import Job, Store  # noqa: E402
 from tests.support import listings  # noqa: E402
+from tests.support.browser import StandIn, Visit  # noqa: E402
 from tests.support.servers import PROXY_ENV, FileServer, Socks5Proxy, serve_app  # noqa: E402
 
 OUT = ROOT / "docs" / "screenshots"
@@ -59,6 +66,7 @@ SHOTS = (
     "viewer",
     "dupes",
     "tasks",
+    "captcha",
 )
 WEB = ROOT / "src" / "dlui" / "web"
 PASSWORD = "demo-password"
@@ -96,24 +104,21 @@ def finished(minutes_ago: float, url: str, tool: str, **fields) -> Job:
 # Finished: as few as leave the queue about as tall as the form beside it, in the overview.
 HISTORY = [
     finished(
-        13,
-        "https://www.instagram.com/skyline.nights/",
-        "gallerydl",
-        status="failed",
-        title="skyline.nights",
-        proxy_id="vps-fra",
-        attempts=4,
-        error="HttpError: '429 Too Many Requests' for 'https://www.instagram.com/api/v1/media/…'",
-    ),
-    finished(
         8,
-        "https://www.deviantart.com/skyline-nights/gallery",
-        "gallerydl",
-        title="skyline-nights",
-        file_count=212,
-        stats={"saved": 1_873_000_000},
+        "https://mega.nz/folder/q3RzWYpA#tH6nKd0sXu2LbE9vCfJ4Mw",
+        "megatools",
+        title="Field recordings",
+        file_count=48,
+        stats={"saved": 2_310_000_000},
     ),
 ]
+
+# File hosts, made up: what their links are like; and a file of one's, whose captcha is to be solved
+FILE_HOSTS = {
+    "Attic": r"^https?://attic\.example/f/(?<id>\w+)(/(?<name>[^/?#]+))?$",
+    "Crate": r"^https?://crate\.example/(?<id>\w+)$",
+}
+HOSTED = "https://attic.example/f/3vR7pYcN/aurora-timelapse-4k.mp4"
 
 
 # A channel added paused, with its videos listed and partly chosen, looking for new ones every
@@ -160,8 +165,6 @@ ALBUM_DIR = "flickr/skyline-nights/Northern Lights"  # where gallery-dl saves it
 PHOTOS = 15
 ON_DISK = 9  # the first ones, in the downloads folder
 CLIPS_OF = {5: (24, 5), 10: (72, 3), 14: (48, 1)}  # timelapse videos: seconds, clips cut so far
-# The failed profile's posts: listed, the first downloaded before its site said no more (its bar)
-POSTS, POSTS_DONE = 60, 23
 # One of the album's pictures, kept elsewhere too, bigger and named otherwise (its copies window)
 COPIED = 7
 COPIES = {  # where, how big (pixels, bytes), and when
@@ -230,27 +233,8 @@ async def seed(settings: Settings, proxy_port: int) -> None:
     await store.set_setting("speed_limit", str(20 << 20))  # 20 MB/s for each download
     await store.set_setting("profile_max_active", json.dumps({"vps-fra": 1}))
     for job in HISTORY:
-        if job.status == "completed" and not job.files:
-            job.files = [str(settings.download_dir / "deviantart/skyline-nights/1.jpg")]
+        job.files = [str(settings.download_dir / "mega" / job.title / "1.flac")]
         await store.add_job(job)
-    failed = HISTORY[0]
-    posts = [
-        Item(
-            f"instagram/skyline.nights/{3_480_000 + n}",
-            f"{3_480_000 + n}.jpg",
-            1_900_000 + (n * 617_000) % 2_500_000,
-            idx=n,
-            done=n < POSTS_DONE,
-        )
-        for n in range(POSTS)
-    ]
-    await store.save_items(failed.id, posts)
-    await on_no_disk(db, failed.id)
-    counts = await store.item_counts(failed.id)
-    listed = (datetime.now(UTC) - timedelta(minutes=20)).isoformat(timespec="seconds")
-    await store.set_listing(
-        failed.id, {"state": "ready", **counts, "looked_up": True, "listed_at": listed}
-    )
     videos = [  # about 4 Mbit/s in 1080p
         Item(
             f"v{n}",
@@ -416,6 +400,41 @@ def unstaged(manager, ids: list[str]) -> None:
         manager.tasks.waiting.pop(key, None)
 
 
+def captcha(browser: Browser) -> dict[str, object]:
+    """A captcha, as dl-ui's browser has it of a host's page: six skies, two of them with a moon,
+    one picked already."""
+    skies = []
+    for n in (1, 3, 5, 7, 24, 8):  # (each third has a moon: night_sky)
+        night_sky(n).crop((60, 0, 300, 200)).save(sky := io.BytesIO(), "PNG")
+        picked = ' class="picked"' if n == 3 else ""
+        skies.append(
+            f"<img{picked} src='data:image/png;base64,{base64.b64encode(sky.getvalue()).decode()}'>"
+        )
+    page = browser.new_page(viewport={"width": 320, "height": 330}, device_scale_factor=3)
+    page.set_content(
+        """<style>
+          body { margin: 0; padding: 16px; font: 600 16px Inter, system-ui, sans-serif;
+            color: #1f2937; background: #fff; }
+          p { margin: 0 0 12px; text-align: center; }
+          div { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+          img { width: 100%; border-radius: 8px; box-sizing: border-box; }
+          .picked { outline: 4px solid #7c3aed; outline-offset: -1px; }
+          button { width: 100%; margin-top: 14px; padding: 11px; border: 0; border-radius: 8px;
+            font: inherit; color: #fff; background: #7c3aed; }
+        </style>
+        <p>Tap every sky with a moon</p><div>"""
+        + "".join(skies)
+        + "</div><button>Continue</button>"
+    )
+    height = (
+        math.ceil(page.evaluate("document.querySelector('button').getBoundingClientRect().bottom"))
+        + 16
+    )
+    look = page.screenshot(clip={"x": 0, "y": 0, "width": 320, "height": height})
+    page.close()
+    return {"picture": base64.b64encode(look).decode(), "width": 320, "height": height}
+
+
 def touch_icon(browser: Browser) -> None:
     """A 180 px PNG of the icon, full-bleed (iOS rounds the corners itself)."""
     svg = (WEB / "icon.svg").read_text().replace('rx="16"', 'rx="0"')
@@ -427,7 +446,8 @@ def touch_icon(browser: Browser) -> None:
 def balance(readme: Path) -> None:
     """Make the screenshots side by side in the README (a paragraph of them) as tall as each other,
     and as wide as the page together: all of them in a row, or on a phone two at a time (their
-    ``<source>``'s width). What's left of 100% is between them (``hspace``, and a space)."""
+    ``<source>``'s width; a phone's by itself, as wide as one of two). What's left of 100% is
+    between them (``hspace``, and a space)."""
     row = re.compile(r'<p align="center">\s*(?:<a [^>]+><picture>.*?</picture></a>\s*)+</p>', re.S)
     shot = re.compile(r'<img src="docs/screenshots/([\w-]+\.png)"')
 
@@ -437,7 +457,11 @@ def balance(readme: Path) -> None:
     def even(match: re.Match[str]) -> str:
         sizes = [Image.open(OUT / name).size for name in shot.findall(match[0])]
         aspects = [width / height for width, height in sizes]
-        phone = [w for i in range(0, len(aspects), 2) for w in share(aspects[i : i + 2], 95)]
+        twos = [aspects[i : i + 2] for i in range(0, len(aspects), 2)]
+        alone = [len(two) == 1 and two[0] < 0.6 for two in twos]
+        phone = [
+            w for two, one in zip(twos, alone, strict=True) for w in share(two, 47.5 if one else 95)
+        ]
         widths = iter(w for pair in zip(phone, share(aspects, 92.5), strict=True) for w in pair)
         return re.sub(r'width="[\d.]+%"', lambda _: f'width="{next(widths):.2f}%"', match[0])
 
@@ -458,18 +482,36 @@ def main() -> None:
             config_dir=tmp / "config",
             download_dir=tmp / "downloads",
             password=PASSWORD,
+            browser_dir=tmp / "browser",
             min_free_gb=0,
             proxy_test_url=files.url("/ip", host="ip.example.org"),
         )
         settings.ensure_dirs()
+        settings.browser_dir.mkdir()
+        (plugins := settings.config_dir / PLUGINS).mkdir(parents=True)
+        for name, links in FILE_HOSTS.items():
+            host = {"name": name, "links": links, "pages": ".", "steps": []}
+            (plugins / f"{name.lower()}.json").write_text(json.dumps(host))
+        the_browser._MACHINES = (platform.machine(),)  # (its image's: Intel's and AMD's alone)
+        shows: dict[str, object] = {}
+
+        def solving(visit: Visit) -> None:
+            visit.say("captcha", seconds=118, **shows)
+            visit.tapped()
+
         asyncio.run(seed(settings, proxy.port))
 
         app = create_app(settings)
-        with serve_app(app) as port, sync_playwright() as pw:
+        with (
+            serve_app(app) as port,
+            StandIn(settings.browser_dir, solving),
+            sync_playwright() as pw,
+        ):
             base = f"http://127.0.0.1:{port}/"
             channel = os.environ.get("DLUI_SCREENSHOT_CHANNEL", "chrome")
             browser = pw.chromium.launch(channel=channel)
             touch_icon(browser)
+            shows |= captcha(browser)
 
             # Playwright's waits run code the pages' policy otherwise turns down (eval).
             desktop = browser.new_context(
@@ -501,6 +543,9 @@ def main() -> None:
                 "https://www.flickr.com/photos/nasa2explore/albums/72157719264386711\n"
                 "ftp://ftp.example.org/pub/notes.txt\n"
                 "https://mega.nz/folder/NkQ2xbZT#Lr8yP3dVwqH5sT0aE7cJ1g\n"
+                "https://attic.example/f/8Kd2mQxZ/night-sky-pack.zip\n"
+                "https://attic.example/f/5Wb9tGhE/star-trails.zip\n"
+                "https://crate.example/x4Tn9wLb\n"
                 "For the homelab:\n"
                 "https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-13.2.0-amd64-netinst.iso\n"
                 "https://download.blender.org/release/\n"
@@ -557,6 +602,9 @@ def main() -> None:
                 "document.querySelector('#tasks-count').textContent === '2'"
             )
             moving(page)
+
+            queue({"url": HOSTED})
+            page.wait_for_selector("#jobs .solve")
 
             # By status: running ones first, then paused, failed, completed
             page.click("#sort-btn")
@@ -697,6 +745,21 @@ def main() -> None:
             page.wait_for_selector("#viewer .viewer-stage > img")  # (put there once it's in)
             page.wait_for_timeout(400)
             page.screenshot(path=OUT / "viewer.png")
+
+            # A file host's captcha, solved on a phone
+            hand = browser.new_context(
+                viewport={"width": 390, "height": 844},
+                device_scale_factor=3,
+                is_mobile=True,
+                has_touch=True,
+                bypass_csp=True,
+            )
+            page = hand.new_page()
+            sign_in(page, base)
+            page.tap("#jobs .solve")
+            page.wait_for_function("document.querySelector('#solve-box img')?.naturalWidth > 0")
+            page.wait_for_timeout(600)
+            page.screenshot(path=OUT / "captcha.png")
             browser.close()
 
     balance(ROOT / "README.md")

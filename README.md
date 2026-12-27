@@ -52,11 +52,14 @@ A self-hosted web app that queues links for [yt-dlp], [gallery-dl], [megatools] 
 
 <p align="center">
   <a href="docs/screenshots/dupes.png"><picture>
-    <source media="(max-width: 767px)" srcset="docs/screenshots/dupes.png" width="51.53%">
-    <img src="docs/screenshots/dupes.png" alt="A picture's copies: in an album not downloaded yet, the same bytes in a backup, and elsewhere in the downloads, bigger and named otherwise, each with how alike it looks and is named" width="50.18%" hspace="0.75%"></picture></a>
+    <source media="(max-width: 767px)" srcset="docs/screenshots/dupes.png" width="52.37%">
+    <img src="docs/screenshots/dupes.png" alt="A picture's copies: in an album not downloaded yet, the same bytes in a backup, and elsewhere in the downloads, bigger and named otherwise, each with how alike it looks and is named" width="39.32%" hspace="0.75%"></picture></a>
   <a href="docs/screenshots/tasks.png"><picture>
-    <source media="(max-width: 767px)" srcset="docs/screenshots/tasks.png" width="43.47%">
-    <img src="docs/screenshots/tasks.png" alt="The running tasks, by proxy profile and download: downloads, a file list, file sizes, thumbnails, previews, hashing and a title being found" width="42.32%" hspace="0.75%"></picture></a>
+    <source media="(max-width: 767px)" srcset="docs/screenshots/tasks.png" width="42.63%">
+    <img src="docs/screenshots/tasks.png" alt="The running tasks, by proxy profile and download: downloads, a file list, file sizes, thumbnails, previews, hashing and a title being found" width="32.01%" hspace="0.75%"></picture></a>
+  <a href="docs/screenshots/captcha.png"><picture>
+    <source media="(max-width: 767px)" srcset="docs/screenshots/captcha.png" width="47.50%">
+    <img src="docs/screenshots/captcha.png" alt="Solving a file host's captcha on a phone: as it is on the host's page, with the time left" width="21.17%" hspace="0.75%"></picture></a>
 </p>
 
 </details>
