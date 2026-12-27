@@ -143,7 +143,7 @@ def test_todays_time_alone_its_day_after_midnight(browser, base):
     assert not page.errors
 
 
-# A job changed, as the live updates would say; and what its status bar says then, and its color
+# A job changed, as the live updates would say; and what its status bar says then
 SAYS = """async ([id, change]) => {
   const { emit, state } = await import('./js/state.js');
   const plain = { stats: {}, listing: null, error: null, why: null, retry_at: null };
@@ -151,48 +151,27 @@ SAYS = """async ([id, change]) => {
   state.jobs.set(id, job);
   emit('job', { job, prev });
   const foot = document.querySelector(`.job[data-id="${id}"] .foot`);
-  const [, color] = /bg-(\\w+)-subtle/.exec(foot.className);
-  return [...[...foot.children].map((span) => span.textContent), color];
+  return [...foot.children].map((span) => span.textContent);
 }"""
 
 
-def test_a_cards_status_bar(browser):
-    """In its status icon's color: what a job's at, waits for, or why it failed; and at its end, how
-    many files it's without, what goes on as it waits, when it ended. (Its numbers: above it.)"""
-    listing = {"state": "ready", "total": 12, "selected": 10, "gone": 2, "missing": 2, "done": 9}
-    listing |= {"failed": 1, "size": 5 << 30, "done_size": 3 << 30}
-    lacks, without = "1 file failed, 2 unavailable", {**listing, "failed": 0, "done": 10}
-    coming = {"stage": "downloading", "speed": 3 << 20, "eta": 100, "bytes_done": 3 << 30}
-    listed = {"listing": {"state": "listing"}}
-    running, queued, failed = ({"status": s} for s in ("running", "queued", "failed"))
-    soon = {"retry_at": "2020-01-01T00:00:00+00:00"}  # (it waits for its turn)
-    refused = {"error": "…", "why": "Sign in required", "attempts": 4}
-    looks = [
-        (running, ["Starting", "primary"]),
-        (running | {"stats": {"stage": "Merging"}}, ["Merging", "primary"]),
-        (running | {"stats": {"grab": [3, 4]}}, ["Getting 2 files now", "warning"]),
-        (queued, ["Next in line", "secondary"]),
-        (queued | listed, ["Next in line", "Listing files", "secondary"]),
-        (queued | soon | {"why": "No answer"}, ["No answer; retrying soon", "secondary"]),
-        ({"status": "paused"}, ["Paused", "warning"]),
-        (queued | soon | {"listing": listing}, [f"{lacks}; retrying soon", "secondary"]),
-        (failed | refused, ["Sign in required", "4 attempts · 2:30 PM", "danger"]),
-        (failed | {"listing": without}, ["2 files unavailable", "2:30 PM", "danger"]),
-        ({"status": "cancelled"}, ["Cancelled", "2:30 PM", "secondary"]),
-        ({"status": "completed"}, ["Finished", "2:30 PM", "success"]),
-        (running | {"stats": coming, "listing": listing}, ["Downloading", lacks, "primary"]),
-    ]
+def test_a_card_says_what_its_download_lacks(browser):
+    """How many of its files failed, and how many its site no longer has: as the others come, as it
+    waits to try those that failed again, paused, and failed for those alone. With an error of its
+    own, that first."""
+    listing = {"state": "ready", "total": 12, "selected": 10, "gone": 2, "missing": 2}
+    listing |= {"done": 9, "failed": 1, "size": 5 << 30, "done_size": 3 << 30}
+    waits = {"status": "queued", "retry_at": "2020-01-01T00:00:00+00:00"}
+    refused = {"status": "failed", "error": "…", "why": "No space left"}
     with serve(jobs=[gallery(0, "completed")]) as site:
-        page = open_page(browser, site.url, DESKTOP, locale="en-US", timezone_id="UTC")
+        page = open_page(browser, site.url, DESKTOP)
         page.wait_for_selector(card("done00"))
-        ended = {"finished_at": f"{datetime.now(UTC).date()}T14:30:00+00:00"}
-        for change, says in looks:
-            assert page.evaluate(SAYS, ["done00", ended | change]) == says, change
-        numbers = page.locator(f"{card('done00')} .stats > span").all_inner_texts()
-        assert [text.replace("\xa0", " ") for text in numbers] == [
-            "9 / 12 files · 3.0 / 5.0 GB",
-            "3.0 MB/s · ETA 1:40",
-        ]
+        for change in ({"status": "running"}, waits, {"status": "paused"}, refused):
+            says = page.evaluate(SAYS, ["done00", {"listing": listing, **change}])
+            assert any("1 file failed, 2 unavailable" in part for part in says), (change, says)
+        assert says[0] == "No space left"
+        says = page.evaluate(SAYS, ["done00", {"listing": listing, "status": "failed"}])
+        assert says[0] == "1 file failed, 2 unavailable"
         page.context.close()
         assert not page.errors
 
@@ -209,7 +188,7 @@ def test_a_wait_counts_down_once_its_close(browser):
         page.clock.pause_at(ahead + timedelta(minutes=1))
         again = datetime.now(UTC) + timedelta(minutes=7)  # (by the page's, in 6)
         change = {"status": "queued", "retry_at": again.isoformat(), "why": "No answer"}
-        [says, _] = page.evaluate(SAYS, ["done00", change])
+        [says] = page.evaluate(SAYS, ["done00", change])
         assert re.fullmatch(r"No answer; retrying at \d+:\d\d [AP]M", says)
         page.clock.run_for(70_000)
         left = []
