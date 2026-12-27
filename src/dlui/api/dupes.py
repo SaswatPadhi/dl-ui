@@ -129,7 +129,7 @@ class _Entries:
         for job_id, idxs in jobs.items():
             for idx, entry in (await self.of_jobs(job_id, idxs)).items():
                 found[f"j:{job_id}:{idx}"] = entry
-        about = {path: self.svc.manager.copies.on_disk(path) for path in paths}
+        about = {path: self.svc.manager.copies.folder.on_disk(path) for path in paths}
         if fresh := [path for path, known in about.items() if known is None]:  # (come since)
             about |= await asyncio.to_thread(self._looked_up, fresh)
         await self.svc.peeks.known()
@@ -264,7 +264,7 @@ async def get_sets(request: Request, svc: Svc) -> Response:
     meanwhile if they may have changed (but what a window did shows at once). It's tagged
     (``ETag``): asked again with that tag, 304 while it's the same."""
     copies = svc.manager.copies
-    copies.asked()
+    copies.folder.walk_now()
     was = _listed.get(copies)
     while was is None or was.as_of[2] != copies.acts:  # (done as they were listed: once more)
         was = await asyncio.shield(_again(svc))

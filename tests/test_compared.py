@@ -142,7 +142,7 @@ def test_copies_are_kept_whole_or_found_again(tmp_path, monkeypatch):
             mine = Copies(SimpleNamespace(store=store, tasks=Tasks(None)))
             mine.choose(rules)
             await mine._recall()
-            for key in {*mine._from_jobs, *mine._from_disk, *there}:  # (gathered, and walked)
+            for key in {*mine._from_jobs, *mine.folder.prints, *there}:  # (gathered, and walked)
                 put(mine, key)
             merged = [p for both in there.values() if (p := copies._merged(*both))]
             pairs = {key: them for key, them in mine.pairs.items() if them}
@@ -151,12 +151,12 @@ def test_copies_are_kept_whole_or_found_again(tmp_path, monkeypatch):
 
         def put(mine: Copies, key: str) -> None:
             for kept, p in zip(
-                (mine._from_jobs, mine._from_disk), there.get(key, (None, None)), strict=True
+                (mine._from_jobs, mine.folder.prints), there.get(key, (None, None)), strict=True
             ):
                 if kept.get(key) != p:
                     mine.change(key)
                     kept.update({key: p}) if p else kept.pop(key)
-            mine._disk[key[2:]] = (len(key), "2026-12-26T10:00:00+00:00")
+            mine.folder.files[key[2:]] = (len(key), "2026-12-26T10:00:00+00:00")
             mine._show(key)
 
         mine = await started()

@@ -347,7 +347,7 @@ class Run:
         job.stats.pop("cursor", None)  # (its files that failed: tried from the start)
         await self._saved_one()  # (counted as downloaded, first)
         job.stats["saved"] = await asyncio.to_thread(_saved, job, self.settings.download_dir)
-        self.manager.copies.came(job.files)
+        self.manager.copies.folder.came(job.files)
         await self._left_out()
         await self._retry_failed()
         if self.tool.remembers_saved:

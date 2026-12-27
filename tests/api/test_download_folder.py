@@ -117,7 +117,9 @@ def test_hashing_shows_among_the_running_tasks(settings, registry, file_server, 
         stop(job="downloads", kind="pictures")  # (all of those: not its hashing)
         wait_until(lambda: making_now() == ([], 0))
         assert folder in hashing()
-        client.portal.call(copies_._read_now, "x/0.jpg")  # (not made as it's read again, either)
+        client.portal.call(
+            copies_.folder.read_now, "x/0.jpg"
+        )  # (not made as it's read again, either)
         assert making_now() == ([], 0)
         stop(profile=":server")  # (all of it)
         wait_until(lambda: folder not in hashing())
@@ -200,13 +202,15 @@ def test_the_download_folders_pictures_stopped_stay_stopped_as_its_files_are_rea
     with TestClient(create_app(settings, registry)) as client, contextlib.ExitStack() as later:
         later.callback(go.set)
         copies_ = client.app.state.services.manager.copies
-        wait_until(lambda: made and len(copies_._unmade) == 1)  # (one being made, one waiting)
+        wait_until(
+            lambda: made and len(copies_.folder.unmade) == 1
+        )  # (one being made, one waiting)
         stop = {"job": "downloads", "kind": "pictures"}
         assert client.post("/api/tasks/stop", json=stop).status_code == 200
-        wait_until(lambda: copies_._makes is None)
+        wait_until(lambda: copies_.folder._makes is None)
         for n in range(2):
-            client.portal.call(copies_._read_now, f"x/{n}.png")
-        assert (copies_._makes, len(made)) == (None, 1)
+            client.portal.call(copies_.folder.read_now, f"x/{n}.png")
+        assert (copies_.folder._makes, len(made)) == (None, 1)
 
 
 def _flipped(data: bytes, *at: int) -> bytes:
@@ -371,10 +375,10 @@ def test_checksums_stopped_from_the_running_tasks_stay_stopped(settings, registr
         idle.clear()
         for name in ("r.mp4", "s.mp4", "t.mp4"):
             (folder / name).write_bytes(data + b"!")
-        client.portal.call(copies_.walk_soon)
+        client.portal.call(copies_.folder.walk_soon)
         wait_until(lambda: hashing() == [([], 3)])  # (their partial ones, after the windows')
         (folder / "r.mp4").unlink()
-        client.portal.call(copies_.walk_soon)
+        client.portal.call(copies_.folder.walk_soon)
         wait_until(lambda: hashing() == [([], 2)])  # (r's no longer: it's gone)
         stop(kind="hashing")
         assert hashing() == []
@@ -386,7 +390,7 @@ def test_checksums_stopped_from_the_running_tasks_stay_stopped(settings, registr
         assert _counted(client, "x") == dict.fromkeys(names) | {name: [2, 2] for name in pair}
         (changed := settings.download_dir / held[0]).write_bytes(_flipped(data, 0))  # (stopped)
         os.utime(changed, (when := changed.stat().st_mtime + 5, when))
-        client.portal.call(copies_.walk_soon)
+        client.portal.call(copies_.folder.walk_soon)
         wait_until(lambda: _sums_kept(settings) == [1, 1, 1, 2, 2])  # (as it is now, too)
 
 
@@ -408,8 +412,8 @@ def test_a_file_changed_as_its_checksum_is_made_is_had_again(settings, registry,
         changed = settings.download_dir / held[0]
         changed.write_bytes(_flipped(data, 0))  # (its partial checksum is another now)
         os.utime(changed, (when := changed.stat().st_mtime + 5, when))
-        client.portal.call(copies_.walk_soon)
-        wait_until(lambda: copies_._disk[held[0]][1] == browse.stamp(changed.stat()))
+        client.portal.call(copies_.folder.walk_soon)
+        wait_until(lambda: copies_.folder.files[held[0]][1] == browse.stamp(changed.stat()))
         gates[-1].set()
         wait_until(lambda: _sums_kept(settings) == [1, 1, 1])  # (as they were, and as they are)
         assert _counted(client, "x") == {"p.mp4": None, "q.mp4": None}
@@ -489,7 +493,9 @@ def test_a_files_picture_and_clips_are_made_as_its_downloaded(settings, registry
         client.portal.call(manager.store.found_at, job, {n: f"b/{f}" for n, f in enumerate(files)})
         # (by its clips, or its picture)
         wait_until(lambda: _dupes(client, job) == [[2, 2], None], timeout=60)
-        wait_until(lambda: not (manager.copies.comparing() or manager.copies._makes), timeout=60)
+        wait_until(
+            lambda: not (manager.copies.comparing() or manager.copies.folder._makes), timeout=60
+        )
 
         async def never(*args) -> bool:
             raise AssertionError("made again")
@@ -530,7 +536,9 @@ def test_what_was_there_has_its_pictures_made_after_whats_just_come(
 
     def come(name: str) -> None:
         (folder / name).write_bytes(b"x")
-        client.portal.call(client.app.state.services.manager.copies.came, [str(folder / name)])
+        client.portal.call(
+            client.app.state.services.manager.copies.folder.came, [str(folder / name)]
+        )
 
     walked, totals = threading.Event(), browse.totals
 
@@ -543,17 +551,17 @@ def test_what_was_there_has_its_pictures_made_after_whats_just_come(
     monkeypatch.setattr(thumbs, "from_file", making)
     with TestClient(create_app(settings, registry)) as client:
         copies_ = client.app.state.services.manager.copies
-        wait_until(lambda: copies_._since is not None)
+        wait_until(lambda: copies_.folder.since is not None)
         come("early.jpg")
         wait_until(lambda: made)
         walked.set()
-        wait_until(lambda: len(copies_._unmade) == 4)
+        wait_until(lambda: len(copies_.folder.unmade) == 4)
         come("new.jpg")
-        wait_until(lambda: "new.jpg" in copies_._unmade)
+        wait_until(lambda: "new.jpg" in copies_.folder.unmade)
         client.portal.call(first.set)
         wait_until(lambda: len(made) == 6)
         assert made == ["early.jpg", "new.jpg", "c.jpg", "b.jpg", "a.jpg", "v.mp4"]
-        assert "early.jpg" in copies_._disk
+        assert "early.jpg" in copies_.folder.files
 
 
 def test_pictures_and_clips_last_as_long_as_their_file(settings, registry, monkeypatch):
@@ -570,8 +578,10 @@ def test_pictures_and_clips_last_as_long_as_their_file(settings, registry, monke
         copies_ = client.app.state.services.manager.copies
         # (each picture with its fingerprint; the video's length, and its clips with theirs)
         names = functools.partial(safefs.names, kept, settings.download_dir)
-        wait_until(lambda: len(names()) == 3 * 2 + 1 + 2 * 2 and not copies_._makes, timeout=60)
-        keys = {path: key for key, path in copies_._kept_as.items()}
+        wait_until(
+            lambda: len(names()) == 3 * 2 + 1 + 2 * 2 and not copies_.folder._makes, timeout=60
+        )
+        keys = {path: key for key, path in copies_.folder._kept_as.items()}
     there = {path.name for path in kept.iterdir() if keys["x/gone.png"] not in path.name}
     (kept / f"{keys['x/photo.png']}-0123abcd.part").touch()
     for path in kept.iterdir():
@@ -733,7 +743,7 @@ def test_files_are_fingerprinted_and_checksummed_as_many_at_once_as_settings_say
         at_once(fingerprints=6)
         wait_until(lambda: len(making) == 5)
         scene(2).save(folder / "2.jpg")
-        client.portal.call(client.app.state.services.manager.copies.walk_soon)
+        client.portal.call(client.app.state.services.manager.copies.folder.walk_soon)
         wait_until(lambda: len(making) == 6)  # (as it's found: there's room)
         assert (len(held), shown()) == (1, {"pictures": (6, 0), "hashing": (1, 2)})
         at_once(checksums=3)

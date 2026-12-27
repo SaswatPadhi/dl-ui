@@ -99,7 +99,7 @@ def test_only_what_goes_through_the_same_profile_holds_them_up(
     queued(client, "https://a.b/busy", pics, files="busy1,busy2")
     queued(client, "https://a.b/idle", away, home, files="idle1,idle2")
     manager = client.app.state.services.manager
-    client.portal.start_task_soon(manager.copies._peeks.picture, "a.png")  # (its window asks)
+    client.portal.start_task_soon(manager.copies.folder.peeks.picture, "a.png")  # (its window asks)
     client.portal.call(making.wait)
     begin(monkeypatch)
     wait_until(lambda: fetched(file_server) == ["idle1", "idle2"], timeout=60)

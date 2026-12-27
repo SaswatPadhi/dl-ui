@@ -281,7 +281,7 @@ def test_the_sets_of_copies_are_there_before_theyre_asked_for(client, file_serve
     monkeypatch.setattr(dupes, "READY", 0.02)
     services = client.app.state.services
     mine = services.manager.copies
-    client.portal.call(mine._walk_first.set)  # (the download folder's files, found now)
+    client.portal.call(mine.folder._walk_first.set)  # (the download folder's files, found now)
     jobs = _pictured(client, file_server, monkeypatch)
 
     def listed() -> list:

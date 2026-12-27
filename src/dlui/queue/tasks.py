@@ -355,14 +355,14 @@ class Tasks:
             elif kind == HASHING:
                 self._stop_hashing(job_id, clips)
             if job_id == FOLDER:
-                self.manager.copies.stop_making(kind)
+                self.manager.copies.folder.stop_making(kind)
         else:
             self.stop(job_id, HASHING)
             self._stop_hashing(job_id, clips)
             if job_id == FOLDER:
                 for made in (PICTURES, CLIPS):
                     self.stop(job_id, made)
-                self.manager.copies.stop_making(PICTURES, CLIPS)
+                self.manager.copies.folder.stop_making(PICTURES, CLIPS)
                 return
             self.manager.idle.leave(job_id)
             self.manager.listings.stop(job_id)
