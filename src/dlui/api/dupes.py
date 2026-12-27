@@ -25,7 +25,8 @@ from dlui.api.common import MOST_AT_ONCE, Route, Svc, Tagged
 from dlui.api.items import Index, Seen, seen_of, shown_item
 from dlui.disk import browse
 from dlui.errors import JobError, UserError
-from dlui.queue.dupes.copies import Copies, key_of
+from dlui.queue.dupes.copies import Copies
+from dlui.queue.dupes.prints import key_of
 from dlui.services import Services
 
 log = logging.getLogger(__name__)

@@ -14,7 +14,7 @@ from dlui.downloaders.cyberdl import Cyberdl
 from dlui.jail import sandbox
 from dlui.media import previews
 from dlui.queue import idle
-from dlui.queue.dupes import copies
+from dlui.queue.dupes import folder as dupes_folder
 from tests.support.dummy import Dummy
 from tests.support.servers import FileServer, Socks5Proxy
 
@@ -56,7 +56,7 @@ def nothing_unasked(monkeypatch) -> None:
     """What dl-ui does by itself once it's been up for a while (the download folder's files looked
     at, pictures fetched while a profile's idle) isn't done in a test that takes as long, on a busy
     machine: those of it have it done at once."""
-    monkeypatch.setattr(copies, "FIRST_WALK", 1e9)
+    monkeypatch.setattr(dupes_folder, "FIRST_WALK", 1e9)
     monkeypatch.setattr(idle, "QUIET", 1e9)
 
 

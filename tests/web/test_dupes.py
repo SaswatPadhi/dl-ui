@@ -14,7 +14,7 @@ import pytest
 from dlui.downloaders import Item
 from dlui.media import shrink
 from dlui.media.thumbs import thumb_id
-from dlui.queue.dupes import copies
+from dlui.queue.dupes import folder as dupes_folder
 from tests.support.servers import scene
 from tests.web.conftest import (
     AT,
@@ -564,7 +564,7 @@ def test_downloads_copies_as_the_server_finds_them(browser, monkeypatch):
     """With nothing answered for it: two pictures of the download folder's that are the same, by
     other names, are copies once it's walked (their fingerprints made from them): the icon on
     each, and the window shows them, how alike."""
-    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(dupes_folder, "FIRST_WALK", 0)
     kept = {}
     for path, seed in (("misc/sunset.jpg", 1), ("misc/IMG_0001.png", 1), ("misc/lake.jpg", 2)):
         level = 1 if path.endswith("IMG_0001.png") else 6  # (the same picture, not the same bytes)

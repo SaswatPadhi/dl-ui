@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from dlui.downloaders import Item
 from dlui.jail import sandbox
 from dlui.media import previews
-from dlui.queue.dupes import copies
+from dlui.queue.dupes import folder as dupes_folder
 from tests.conftest import wait_listed
 from tests.support.dummy import Dummy
 
@@ -61,7 +61,7 @@ def _pictured(
 ) -> dict[str, str]:
     """Two jobs whose files are _LISTED, waiting, their pictures fetched (or not): their ids.
     ``paths``: their tool says where their files are, downloaded (for the trash)."""
-    monkeypatch.setattr(copies, "AGAIN_AFTER", 0.02)
+    monkeypatch.setattr(dupes_folder, "AGAIN_AFTER", 0.02)
     monkeypatch.setattr(previews, "chosen", previews.Choice(prefetch=0))  # (asked for alone)
 
     async def list_items(self, url, options, ctx, run, found=None):

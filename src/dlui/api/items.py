@@ -19,7 +19,7 @@ from dlui.errors import JobError
 from dlui.media import previews, unpack
 from dlui.media.previews import MOST_CLIPS, preview_id
 from dlui.media.thumbs import thumb_id
-from dlui.queue.dupes.copies import key_of
+from dlui.queue.dupes.prints import key_of
 from dlui.queue.pictures import pictured
 from dlui.services import Services
 

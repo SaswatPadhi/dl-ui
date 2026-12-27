@@ -20,7 +20,7 @@ from dlui.disk import browse, peeks, sums
 from dlui.downloaders import Item, Media
 from dlui.media import previews, thumbs
 from dlui.queue import pictures
-from dlui.queue.dupes import copies
+from dlui.queue.dupes import folder as dupes_folder
 from tests.api import common
 from tests.api.common import _counted, _dupes, _pictured, _serving, add
 from tests.conftest import wait_listed, wait_until
@@ -34,7 +34,7 @@ def test_hashing_shows_among_the_running_tasks(settings, registry, file_server, 
     proxy, and there its files' pictures being made too, with how many wait their turn; and it
     stops from there, one at a time or all of it, those waiting too: not again till dl-ui starts
     again (as the job's files are gathered again, say)."""
-    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(dupes_folder, "FIRST_WALK", 0)
     go, held = threading.Event(), asyncio.Event()  # (the pool's threads, as few as can be)
     keep, make = previews.keep_frames, thumbs.from_file
 
@@ -138,8 +138,8 @@ def test_the_download_folders_videos_are_compared_by_the_clips_they_share(
     same video by a name unlike its own is a copy. A short video's clip, from its start, shares
     nothing with a long one's, from other moments: their names tell. Settings' clips changed,
     they're no longer compared by them, till they're cut again."""
-    monkeypatch.setattr(copies, "FIRST_WALK", 0)
-    monkeypatch.setattr(copies, "AGAIN_AFTER", 0.02)
+    monkeypatch.setattr(dupes_folder, "FIRST_WALK", 0)
+    monkeypatch.setattr(dupes_folder, "AGAIN_AFTER", 0.02)
     monkeypatch.setattr(pictures.Pictures, "unviewed", _never)  # (cut as they're asked for alone)
     folder = settings.download_dir / "x"
     folder.mkdir(parents=True)
@@ -187,7 +187,7 @@ def test_the_download_folders_pictures_stopped_stay_stopped_as_its_files_are_rea
     """The download folder's files whose pictures were stopped from the running tasks, one being
     made and one waiting, don't have them made as they're read again (their whole checksums had,
     say), till dl-ui starts again or they change."""
-    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(dupes_folder, "FIRST_WALK", 0)
     (folder := settings.download_dir / "x").mkdir(parents=True)
     for n in range(2):
         scene(n).save(folder / f"{n}.png")
@@ -249,8 +249,8 @@ def test_the_download_folders_files_of_the_same_bytes_are_exact_copies(
     end), and of those whose partial ones are the same too, the whole one: in the background,
     once what windows show is made, shown among the running tasks, and kept (not made again as
     dl-ui starts again). One of another size isn't read at all, nor an empty one."""
-    monkeypatch.setattr(copies, "FIRST_WALK", 0)
-    monkeypatch.setattr(copies, "AGAIN_AFTER", 0.02)
+    monkeypatch.setattr(dupes_folder, "FIRST_WALK", 0)
+    monkeypatch.setattr(dupes_folder, "AGAIN_AFTER", 0.02)
     waiting, idle = [], threading.Event()
 
     async def unviewed(self):  # (what windows show, made: once it's set)
@@ -306,7 +306,7 @@ def test_a_jobs_downloaded_file_is_an_exact_copy_of_one_of_the_same_bytes(
 ):
     """A job's downloaded file and a file of the download folder of the same bytes, by unlike
     names, are exact copies: of the job's file, as its job has it too."""
-    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(dupes_folder, "FIRST_WALK", 0)
     monkeypatch.setattr(common, "_LISTED", {"a": [("trip.mp4", 1)]})
     data = random.Random(7).randbytes(1 << 16)
     for folder, name in (("x", "IMG_9.mp4"), ("b", "trip.mp4")):
@@ -328,7 +328,7 @@ def test_checksums_stopped_from_the_running_tasks_stay_stopped(settings, registr
     if none other's is (those of others still are); or all of the download folder's, those
     waiting their turn too, no longer shown waiting (nor those of files gone meanwhile) though
     what windows show is being made."""
-    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(dupes_folder, "FIRST_WALK", 0)
     data, other = (random.Random(n).randbytes(1 << 16) for n in (8, 9))
     (folder := settings.download_dir / "x").mkdir(parents=True)
     for name, content in (("p.mp4", data), ("q.mp4", data), ("u.mp4", other), ("v.mp4", other)):
@@ -398,8 +398,8 @@ def test_a_file_changed_as_its_checksum_is_made_is_had_again(settings, registry,
     """A file of the download folder that changes as its whole checksum is made (seen to, as the
     folder's walked meanwhile): what's made of it isn't kept, and its checksums are had again,
     as it is now."""
-    monkeypatch.setattr(copies, "FIRST_WALK", 0)
-    monkeypatch.setattr(copies, "AGAIN_AFTER", 0.02)
+    monkeypatch.setattr(dupes_folder, "FIRST_WALK", 0)
+    monkeypatch.setattr(dupes_folder, "AGAIN_AFTER", 0.02)
     data = random.Random(6).randbytes(1 << 18)
     (folder := settings.download_dir / "x").mkdir(parents=True)
     for name in ("p.mp4", "q.mp4"):
@@ -425,8 +425,8 @@ def test_the_download_folders_files_are_compared_too(settings, registry, monkeyp
     by what it looks like, a video by its name; not a file of another kind, nor a hidden one.
     Counted on the folder's listing. One moved to the trash is no longer compared, and one put
     back is again."""
-    monkeypatch.setattr(copies, "FIRST_WALK", 0)
-    monkeypatch.setattr(copies, "AGAIN_AFTER", 0.02)
+    monkeypatch.setattr(dupes_folder, "FIRST_WALK", 0)
+    monkeypatch.setattr(dupes_folder, "AGAIN_AFTER", 0.02)
     folder = settings.download_dir / "x"
     folder.mkdir(parents=True)
     scene(1).save(folder / "sunset.jpg")
@@ -460,8 +460,8 @@ def test_a_files_picture_and_clips_are_made_as_its_downloaded(settings, registry
     """As a job's files are downloaded, their pictures and videos' clips are made from them, with
     what they look like, before any window asks, and once for every window: a copy of one is
     found, and its job's window has them too, its picture still there once it's in the trash."""
-    monkeypatch.setattr(copies, "FIRST_WALK", 0)
-    monkeypatch.setattr(copies, "AGAIN_AFTER", 0.02)
+    monkeypatch.setattr(dupes_folder, "FIRST_WALK", 0)
+    monkeypatch.setattr(dupes_folder, "AGAIN_AFTER", 0.02)
     monkeypatch.setattr(previews, "chosen", previews.Choice(clip_places=(0.25, 0.75)))
     files = {"trip.mp4": video(20), "beach.png": picture("red")}
 
@@ -522,7 +522,7 @@ def test_what_was_there_has_its_pictures_made_after_whats_just_come(
     """The download folder's files that were there have their pictures made too, the photos
     first, from the newest, then the videos; a file downloaded meanwhile goes before them (one
     that comes just after the folder's walked past it, too: it's known from then on)."""
-    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(dupes_folder, "FIRST_WALK", 0)
     (folder := settings.download_dir).mkdir(parents=True)
     for age, name in enumerate(["v.mp4", "c.jpg", "b.jpg", "a.jpg"]):
         (folder / name).write_bytes(b"x")
@@ -567,7 +567,7 @@ def test_what_was_there_has_its_pictures_made_after_whats_just_come(
 def test_pictures_and_clips_last_as_long_as_their_file(settings, registry, monkeypatch):
     """A month on, the pictures and clips of files that are still there stay (not made again),
     and those of files gone go, as does what was left half made."""
-    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(dupes_folder, "FIRST_WALK", 0)
     monkeypatch.setattr(previews, "chosen", previews.Choice(clip_places=(0.25, 0.75)))
     (folder := settings.download_dir / "x").mkdir(parents=True)
     scene(1).save(folder / "photo.png")
@@ -605,8 +605,8 @@ def test_what_an_open_copies_window_of_the_download_folders_lacks_is_made_first(
     """What an open copies window of the download folder's files lacks is made first, from the
     files (their small copies, as it shows them), the background's fingerprinting waiting its
     turn; and they're compared as they come."""
-    monkeypatch.setattr(copies, "FIRST_WALK", 0)
-    monkeypatch.setattr(copies, "AGAIN_AFTER", 0.02)
+    monkeypatch.setattr(dupes_folder, "FIRST_WALK", 0)
+    monkeypatch.setattr(dupes_folder, "AGAIN_AFTER", 0.02)
     monkeypatch.setattr(pictures.Pictures, "unviewed", _never)
     folder = settings.download_dir / "x"
     folder.mkdir(parents=True)
@@ -634,7 +634,7 @@ def test_the_download_folders_pictures_are_fingerprinted_once_windows_are_shown(
 ):
     """The download folder's pictures are fingerprinted in the background once what a window
     shows is made, not meanwhile."""
-    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(dupes_folder, "FIRST_WALK", 0)
     walk, totals = threading.Event(), browse.totals
 
     def walked(*args):  # (once the window's under way)
@@ -664,7 +664,7 @@ def test_a_downloaded_file_is_one_file_compared_its_jobs_and_the_folders(
     """A job's downloaded file is one file compared, the download folder's too: the fingerprint
     the folder tells of it (made from the file) where its job's listing has a thumbnail's (its
     site's picture of it, unlike it). Its job removed, it's still compared, as the folder's."""
-    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(dupes_folder, "FIRST_WALK", 0)
     monkeypatch.setattr(common, "_LISTED", {"a": [("beach.jpg", 5)]})
     (settings.download_dir / "x").mkdir(parents=True)
     scene(4).save(settings.download_dir / "x" / "IMG_7.png")
@@ -690,8 +690,8 @@ def test_a_downloaded_file_is_one_file_compared_its_jobs_and_the_folders(
 def test_the_download_folder_is_walked_again_now_and_then(settings, registry, monkeypatch):
     """The download folder is walked again every WALK_EVERY: a file put there by something else
     is compared then."""
-    monkeypatch.setattr(copies, "FIRST_WALK", 0)
-    monkeypatch.setattr(copies, "WALK_EVERY", 0.05)
+    monkeypatch.setattr(dupes_folder, "FIRST_WALK", 0)
+    monkeypatch.setattr(dupes_folder, "WALK_EVERY", 0.05)
     (settings.download_dir / "x").mkdir(parents=True)
     scene(4).save(settings.download_dir / "x" / "IMG_7.png")
     with TestClient(create_app(settings, registry)) as client:
@@ -706,7 +706,7 @@ def test_files_are_fingerprinted_and_checksummed_as_many_at_once_as_settings_say
     """The download folder's files have their pictures made, what they look like with them, and
     their checksums, as many at once as Settings says: one of each, by default; more as soon as it
     says so, or as more come. The photos' come first."""
-    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(dupes_folder, "FIRST_WALK", 0)
     (folder := settings.download_dir / "x").mkdir(parents=True)
     for n in range(3):
         (folder / f"{n}.mp4").write_bytes(b"the same bytes" * 1000)

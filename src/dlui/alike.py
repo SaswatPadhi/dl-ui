@@ -88,7 +88,7 @@ class Rules:
     look like ``picture_apart`` bits apart at most (further, by their names: which copies are found
     doesn't change, only how), and videos' frames are of the same moment ``frame_apart`` bits apart
     at most (near twins: their fingerprints in one part more than that, one of them is the same).
-    And so many files are fingerprinted at once (``fingerprints``, of each kind: copies.py), and
+    And so many files are fingerprinted at once (``fingerprints``, of each kind: queue.dupes), and
     checksummed (``checksums``)."""
 
     fingerprints: int = 1

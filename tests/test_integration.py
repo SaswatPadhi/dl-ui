@@ -39,7 +39,7 @@ from dlui.errors import UserError
 from dlui.jail import runner, sandbox
 from dlui.media import previews
 from dlui.queue import progress, writing
-from dlui.queue.dupes import copies
+from dlui.queue.dupes import folder as dupes_folder
 from tests.conftest import (
     refresh_listing,
     wait_job,
@@ -1172,7 +1172,7 @@ def test_a_videos_picture_and_clips_are_made_as_its_downloaded(
 ):
     """A video has its picture and its clips, made from its file, as it's downloaded, whether its
     job lists its files or not (curl's)."""
-    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(dupes_folder, "FIRST_WALK", 0)
     monkeypatch.setattr(previews, "chosen", previews.Choice(clip_places=(0.25, 0.75)))
     kept = settings.previews_dir / peeks.FILES
 

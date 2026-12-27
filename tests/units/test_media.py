@@ -24,7 +24,7 @@ from dlui.jail import sandbox
 from dlui.media import previews, thumbs
 from dlui.proxies import ProxyProfile
 from dlui.queue import JobManager, tasks
-from dlui.queue.dupes import copies
+from dlui.queue.dupes import copies, fingerprints
 from tests.support.servers import scene, video
 from tests.test_alike import prints
 from tests.units.common import GDL, YT, ctx, flag, runner
@@ -246,7 +246,7 @@ def test_what_ffmpeg_began_of_a_clip_is_gone_as_its_stopped(tmp_path, monkeypatc
 async def test_fingerprints_and_checksums_under_way_stop_with_their_loop():
     """Those under way (as many at once as Settings says) stop as their loop does (dl-ui stopping,
     say): they aren't waited for."""
-    crew, under_way, both = copies.Crew(lambda: 2), [], asyncio.Event()
+    crew, under_way, both = fingerprints.Crew(lambda: 2), [], asyncio.Event()
 
     async def work() -> None:
         under_way.append(asyncio.current_task())

@@ -24,6 +24,8 @@ from dlui.errors import JobError
 from dlui.media import previews, thumbs
 from dlui.queue import pictures, tasks
 from dlui.queue.dupes import copies
+from dlui.queue.dupes import folder as dupes_folder
+from dlui.queue.dupes import prints as dupes_prints
 from tests.api import common
 from tests.api.common import _LISTED, _counted, _dupes, _pictured, _serving
 from tests.conftest import wait_until
@@ -309,8 +311,8 @@ def test_a_sets_extra_copies_go_and_come_back(settings, registry, file_server, m
     no longer chosen; at once no copies of what stays. A file that stays in a set never goes, nor
     does one that wouldn't leave a copy behind: what stays must be there, and downloaded if what
     goes is."""
-    monkeypatch.setattr(copies, "FIRST_WALK", 0)
-    monkeypatch.setattr(copies, "AGAIN_AFTER", 0.02)
+    monkeypatch.setattr(dupes_folder, "FIRST_WALK", 0)
+    monkeypatch.setattr(dupes_folder, "AGAIN_AFTER", 0.02)
     data = random.Random(3).randbytes(1 << 16)
     (folder := settings.download_dir / "x").mkdir(parents=True)
     for name in ("sunset.jpg", "sunset (1).jpg", "copy of it.jpg"):
@@ -383,7 +385,9 @@ def test_what_an_open_copies_window_lacks_is_fetched(client, file_server, monkey
     file and its copies alone), and they're compared as they come."""
     jobs = _pictured(client, file_server, monkeypatch, fetched=False)
     wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 0], None, [2, 0]])  # (by their names)
-    monkeypatch.setattr(copies, "AGAIN_AFTER", 60)  # (as one is fetched, gathered again at once)
+    monkeypatch.setattr(
+        dupes_folder, "AGAIN_AFTER", 60
+    )  # (as one is fetched, gathered again at once)
 
     def asked(idx: int) -> dict:
         return client.get(f"/api/dupes?job={jobs['a']}&idx={idx}").json()
@@ -548,7 +552,7 @@ def test_a_downloaded_videos_clips_count_whichever_window_cut_them(
 ):
     """A job's downloaded video is one video compared, the download folder's too: the clips the
     Downloads window cut of it count, though its job's file picker cut none."""
-    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(dupes_folder, "FIRST_WALK", 0)
     monkeypatch.setattr(common, "_LISTED", {"a": [("trip.mp4", 1)]})
     for folder, name in (("x", "IMG_9.mp4"), ("b", "trip.mp4")):
         (settings.download_dir / folder).mkdir(parents=True)
@@ -571,9 +575,9 @@ def test_clips_cut_without_hashes_get_them_from_themselves(
     """Clips cut without their frames' fingerprints (by an older dl-ui, or their fingerprinting
     stopped) get them from the clips themselves, in the background, one at a time, a job's and
     the download folder's alike, shown among the running tasks: compared by them as they come."""
-    monkeypatch.setattr(copies, "FIRST_WALK", 0)
-    monkeypatch.setattr(copies.Reader, "_lacks", lambda *args: None)  # (none made but as asked)
-    monkeypatch.setattr(copies, "AGAIN_AFTER", 0.02)
+    monkeypatch.setattr(dupes_folder, "FIRST_WALK", 0)
+    monkeypatch.setattr(dupes_prints.Reader, "_lacks", lambda *args: None)  # (made only as asked)
+    monkeypatch.setattr(dupes_folder, "AGAIN_AFTER", 0.02)
     monkeypatch.setattr(common, "_LISTED", {"a": [("trip.mp4", 1)]})
 
     async def source(self, item, options, ctx, run):

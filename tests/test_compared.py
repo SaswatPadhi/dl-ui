@@ -20,6 +20,8 @@ from dlui.db import Database
 from dlui.disk import browse, sums
 from dlui.media import thumbs
 from dlui.queue.dupes import compared, copies
+from dlui.queue.dupes import folder as dupes_folder
+from dlui.queue.dupes import prints as dupes_prints
 from dlui.queue.dupes.copies import Copies
 from dlui.queue.tasks import Tasks
 from dlui.store import Store
@@ -62,7 +64,7 @@ def test_nothing_is_compared_again_as_dlui_starts_again(
     neither read again from what's kept of each (a small file), nor compared again. What changed
     meanwhile is: a file that's gone, one that's new, one that's another now; the sets with a copy
     more are updated, no others."""
-    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(dupes_folder, "FIRST_WALK", 0)
     monkeypatch.setattr(dupes, "READY", 0.02)
     folder = settings.download_dir / "x"
     folder.mkdir(parents=True)
@@ -144,7 +146,7 @@ def test_copies_are_kept_whole_or_found_again(tmp_path, monkeypatch):
             await mine._recall()
             for key in {*mine._from_jobs, *mine.folder.prints, *there}:  # (gathered, and walked)
                 put(mine, key)
-            merged = [p for both in there.values() if (p := copies.merged(*both))]
+            merged = [p for both in there.values() if (p := dupes_prints.merged(*both))]
             pairs = {key: them for key, them in mine.pairs.items() if them}
             assert pairs == {key: them for key, them in every_pair(merged, rules).items() if them}
             return mine

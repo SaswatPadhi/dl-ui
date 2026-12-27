@@ -11,6 +11,7 @@ import pytest
 
 from dlui.media import thumbs
 from dlui.queue.dupes import copies
+from dlui.queue.dupes import folder as dupes_folder
 from tests.support.servers import scene
 from tests.web.conftest import DESKTOP, NOWHERE, open_page, serve, until
 
@@ -304,7 +305,7 @@ def test_the_download_folders_work_shows_as_its_own(browser, monkeypatch):
     def summed(text: str) -> str:
         return f"() => document.querySelector('#tasks-summary').textContent === '· {text}'"
 
-    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(dupes_folder, "FIRST_WALK", 0)
     monkeypatch.setattr(thumbs, "from_file", making)
     monkeypatch.setattr("dlui.queue.tasks.TELL_EVERY", 0.05)
     names = "(s) => [...document.querySelectorAll(`#tasks-tree ${s}`)].map((e) => e.textContent)"

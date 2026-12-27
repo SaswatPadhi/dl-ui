@@ -14,7 +14,7 @@ from urllib.parse import unquote
 from PIL import Image
 
 from dlui.api import dupes
-from dlui.queue.dupes import copies
+from dlui.queue.dupes import folder as dupes_folder
 from tests.support.servers import scene
 from tests.web.conftest import (
     AT,
@@ -538,8 +538,8 @@ def test_exact_extras_go_and_come_back_as_the_server_has_them(browser, monkeypat
     and a smaller one like them, are a set as they're compared. The exact one goes at a tap, at
     once, and Undo brings it back (so does one that went from the set opened); the set chosen,
     both go."""
-    monkeypatch.setattr(copies, "FIRST_WALK", 0)
-    monkeypatch.setattr(copies, "AGAIN_AFTER", 0.05)
+    monkeypatch.setattr(dupes_folder, "FIRST_WALK", 0)
+    monkeypatch.setattr(dupes_folder, "AGAIN_AFTER", 0.05)
     scene(1).save(big := io.BytesIO(), "PNG")
     scene(1, (400, 300)).save(small := io.BytesIO(), "PNG")
     more = random.Random(1).randbytes(3_000_000)  # (after a picture's end: not looked at)
@@ -589,8 +589,8 @@ def test_exact_extras_go_and_come_back_as_the_server_has_them(browser, monkeypat
 def test_the_navbar_counts_the_sets_as_the_server_says(browser, monkeypatch):
     """The navbar's count of the sets of copies is the server's: as they're found, as the page
     opens, then as they change (a copy deleted, then another's); the page never asks for them."""
-    monkeypatch.setattr(copies, "FIRST_WALK", 0)
-    monkeypatch.setattr(copies, "AGAIN_AFTER", 0.05)
+    monkeypatch.setattr(dupes_folder, "FIRST_WALK", 0)
+    monkeypatch.setattr(dupes_folder, "AGAIN_AFTER", 0.05)
     monkeypatch.setattr(dupes, "READY", 0.05)
     kept = {}
     for name, n in (("sunset", 1), ("harbour", 3)):
