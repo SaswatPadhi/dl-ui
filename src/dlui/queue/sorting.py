@@ -69,7 +69,7 @@ def shown_size(job: Job, one_file: bool) -> int | None:
     """How big a job is, as its card says: what it's to download all told (a completed one's
     that lacks some files: all of them), or at least what it has where that's all that's known;
     what its files take, once its run ended well. None where its card says nothing of it. (As
-    queue.js's numbers; ``one_file``: its tool's listing is its one file, of which its card says
+    card.js's numbers; ``one_file``: its tool's listing is its one file, of which its card says
     nothing.)"""
     s = job.stats or {}
     listing = job.listing or {}

@@ -438,7 +438,7 @@ div.tool-head > .tool-marker { visibility: hidden; }
 }
 
 #jobs { display: flex; flex-direction: column; gap: .625rem; }
-/* A job: a card of its own, framed in its status bar's color (queue.js), for that to be plainly its own.
+/* A job: a card of its own, framed in its status bar's color (card.js), for that to be plainly its own.
    Its status icon beside its title; under the icon, its eye (hide it from the queue, or show
    it again), on the line of its buttons. The icon's column is as wide as a button (.875rem, its
    padding and its border), and the body takes it in, in a column as wide (its gap is .1rem less). */
@@ -515,7 +515,7 @@ div.tool-head > .tool-marker { visibility: hidden; }
 [data-bs-theme="dark"] .text-gold { color: var(--bs-warning); }
 .job .stats:empty { display: none; } /* (a job's not listed yet): no gap for it under the buttons */
 .job .badge { font-size: .7rem; }
-.job .progress { height: 4px; --bs-progress-bar-transition: transform 1s linear; } /* sliding on between updates (queue.js: slide) */
+.job .progress { height: 4px; --bs-progress-bar-transition: transform 1s linear; } /* sliding on between updates (card.js: slide) */
 /* How far, as a scale: sliding, it lays nothing out again (by its width, each frame laid out every
    card of a long queue). */
 .job .progress-bar { width: 100%; transform-origin: left; position: relative; }
