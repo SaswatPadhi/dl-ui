@@ -5,6 +5,7 @@ video, there or here (previews). Both are kept with the downloads."""
 from __future__ import annotations
 
 import asyncio
+import collections
 import contextlib
 import functools
 import itertools
@@ -93,13 +94,32 @@ def _retry_after(until: str | None) -> dict[str, str] | None:
     return {"Retry-After": str(max(1, math.ceil(wait)))}
 
 
+class _Viewing:
+    """What windows show that's being made: how much, and ``over`` while it's nothing."""
+
+    def __init__(self) -> None:
+        self._now = 0
+        self.over = asyncio.Event()
+        self.over.set()
+
+    @contextlib.contextmanager
+    def __call__(self) -> Iterator[None]:
+        self._now += 1
+        self.over.clear()
+        try:
+            yield
+        finally:
+            self._now -= 1
+            if not self._now:
+                self.over.set()
+
+
 class Pictures:
     """Listed jobs' files' pictures and clips. What the file picker asks for goes first (each job's
     turns). Those ahead of time take turns with their job's profile's lookups: one at a time while
     files or sizes are being found through it, or wait their turn (but those listed again in the
     background), else as many as it has (Shared), the jobs whose came first first; none while a
-    clip the file picker asked for is being cut, or a picture or clip the download folder's window
-    asked for is made (``viewing``)."""
+    clip the file picker asked for is being cut through the same profile (``viewing``)."""
 
     def __init__(self, manager: JobManager) -> None:
         self.manager = manager
@@ -114,9 +134,8 @@ class Pictures:
         self._turns: dict[tuple[str, str], Turns] = {}
         # Jobs whose first pictures and clips are fetched ahead of time: by whom
         self.prefetching: dict[str, object] = {}
-        self._viewing_now = 0  # pictures and clips a window asked for, being made (viewing)
-        self._not_viewing = asyncio.Event()  # set while there are none
-        self._not_viewing.set()
+        self._viewed = _Viewing()  # (all windows'; and those fetched through each profile)
+        self._viewed_by: dict[str, _Viewing] = collections.defaultdict(_Viewing)
         self._ahead_order = itertools.count()  # jobs' pictures and clips ahead of time: in turn
         self.relay = Relay()  # FFmpeg reads the videos it cuts clips of from here
         # The file the picker asked for clips of last (hovered, or swiped across last): its go
@@ -314,7 +333,7 @@ class Pictures:
                 break
             job = await self.manager.get_job(job_id)
         try:
-            with self.viewing():  # (ahead of time: after it)
+            with self.viewing(job.proxy_id):  # (ahead of time: after it)
                 path = await self._clip(job, tool, ctx, item, n, shown=True)
         except ClipLater as exc:  # not none: the file picker plays the others meanwhile
             later = _retry_after(exc.until)  # (not asked for before then)
@@ -528,22 +547,18 @@ class Pictures:
         return turns
 
     @contextlib.contextmanager
-    def viewing(self) -> Iterator[None]:
-        """What a window is showing is being made: a clip the file picker asked for, or a picture
-        or clip of the download folder's (peeks): pictures and clips ahead of time wait
-        meanwhile, every profile's (theirs are FFmpeg's too, at the same lowest priorities)."""
-        self._viewing_now += 1
-        self._not_viewing.clear()
-        try:
+    def viewing(self, profile: str | None = None) -> Iterator[None]:
+        """What a window is showing is being made: a clip the file picker asked for, fetched
+        through its job's ``profile`` (its pictures and clips ahead of time wait meanwhile), or a
+        picture or clip of the download folder's (peeks: nothing's fetched). What's fingerprinted
+        in the background waits for either."""
+        through = self._viewed_by[profile]() if profile else contextlib.nullcontext()
+        with self._viewed(), through:
             yield
-        finally:
-            self._viewing_now -= 1
-            if not self._viewing_now:
-                self._not_viewing.set()
 
     async def unviewed(self) -> None:
         """Till nothing a window shows is being made (``viewing``)."""
-        await self._not_viewing.wait()
+        await self._viewed.over.wait()
 
     def ahead_of_time(self, job: Job, tool: Downloader, item: Item) -> bool:
         """Whether a file's picture may be fetched from its site before it's asked for. One that's
@@ -562,11 +577,10 @@ class Pictures:
         background, as many at once as the job's turns let (what the file picker asks for goes
         first), each a while after the last (``previews.rest``), each in a turn of its profile's
         lookups': one at a time while files or sizes are being found through it, else as many as
-        it has, the jobs whose came first first (Shared); none while what a window shows is
-        made (viewing: a clip the file picker asked for, the download folder's pictures and
-        clips); and not while the job downloads, nor while it waits to (it gets them: its file
-        picker asks for those it shows), unless its file picker asked for its files
-        (``asked``)."""
+        it has, the jobs whose came first first (Shared); none while a clip the file picker asked
+        for is cut through that profile (viewing); and not while the job downloads, nor while it
+        waits to (it gets them: its file picker asks for those it shows), unless its file picker
+        asked for its files (``asked``)."""
         chosen = previews.chosen
         if job_id in self.manager.active or not chosen.prefetch:
             return
@@ -604,12 +618,14 @@ class Pictures:
                 with contextlib.suppress(ClipLater):  # when it's asked for, then
                     await self._clip(job, downloader, ctx, item, 0)
 
+            unviewed = self._viewed_by[job.proxy_id].over
+
             async def each(left: deque[Item], take: Callable[[Item], Awaitable[None]]) -> None:
                 """One after another, each in a turn of the profile's lookups'."""
                 while left:
-                    await self._not_viewing.wait()
+                    await unviewed.wait()
                     async with shared(lambda: AHEAD, ahead=True, order=first):
-                        if left and self._not_viewing.is_set():  # (else after it, or none left)
+                        if left and unviewed.is_set():  # (else after it, or none left)
                             await take(left.popleft())
 
             async def all_of(

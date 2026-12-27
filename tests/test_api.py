@@ -2738,6 +2738,21 @@ def test_pictures_ahead_of_time_arent_whole_files(client, file_server, settings,
     assert [p.name for p in (settings.download_dir / "dummy").iterdir()] == ["a.bin"]
 
 
+def test_pictures_ahead_of_time_wait_for_whats_shown_through_their_profile(client, file_server):
+    """While a window's clip is fetched through a profile, no pictures ahead of time are; what's
+    fetched for one through another, or made here of downloaded files, holds none up."""
+    pictures = client.app.state.services.manager.pictures
+    shown = {through: pictures.viewing(through) for through in ("direct", "another", None)}
+    for viewing in shown.values():
+        client.portal.call(viewing.__enter__)
+    thumb = file_server.url("/pics/red/{name}.png")
+    wait_listed(client, paused_job(client, "https://a.b/c", files="a,b", thumb=thumb)["id"])
+    time.sleep(0.3)
+    assert not file_server.requests
+    client.portal.call(shown["direct"].__exit__, None, None, None)
+    wait_until(lambda: len(file_server.requests) == 2)
+
+
 def test_a_jobs_sizes_dont_wait_for_other_jobs_files(client):
     """A job's sizes are found once its files are listed, as other jobs' files are listed
     (as in 1.2). A job whose files wait their turn (four jobs' at a time) says so."""
