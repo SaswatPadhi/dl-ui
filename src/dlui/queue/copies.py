@@ -300,7 +300,7 @@ class Copies:
     def start(self) -> None:
         """Gather every job's files, in the background, and those of each as it changes (the
         store tells as it writes them); and the download folder's, if they're compared."""
-        self.manager.store.written = self.written
+        self.manager.store.listen(self.written)
         thumbs.listen(self.fingerprinted)
         self._work = asyncio.create_task(self._gather_all())
         if self._peeks:
@@ -308,7 +308,7 @@ class Copies:
 
     async def stop(self) -> None:
         """Compare nothing more, and keep what's been compared."""
-        self.manager.store.written = lambda job_id: None
+        self.manager.store.unlisten(self.written)
         thumbs.unlisten(self.fingerprinted)
         tasks = [self._work, self._fixing, *self._due.values(), *self._getting.values()]
         tasks += [self._walking, self._makes, self._redoing, self._reframing, self._summing]
@@ -539,7 +539,7 @@ class Copies:
     # --- as things change ----------------------------------------------------------------------
 
     def written(self, job_id: str) -> None:
-        """A job's files were written (``Store.written``): gathered again soon."""
+        """A job's files were written: gathered again soon."""
         self._soon(job_id)
 
     def fingerprinted(self, picture: Path) -> None:

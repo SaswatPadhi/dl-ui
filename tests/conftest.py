@@ -13,7 +13,7 @@ from dlui.downloaders import default_registry
 from dlui.downloaders.cyberdl import Cyberdl
 from dlui.jail import sandbox
 from dlui.media import previews
-from dlui.queue import copies
+from dlui.queue import copies, idle
 from tests.support.dummy import Dummy
 from tests.support.servers import FileServer, Socks5Proxy
 
@@ -51,9 +51,10 @@ def viewing_as_the_rest(monkeypatch) -> None:
 @pytest.fixture(autouse=True)
 def nothing_unasked(monkeypatch) -> None:
     """What dl-ui does by itself once it's been up for a while (the download folder's files looked
-    at) isn't done in a test that takes as long, on a busy machine: those of it have it done at
-    once."""
+    at, pictures fetched while a profile's idle) isn't done in a test that takes as long, on a busy
+    machine: those of it have it done at once."""
     monkeypatch.setattr(copies, "FIRST_WALK", 1e9)
+    monkeypatch.setattr(idle, "QUIET", 1e9)
 
 
 @pytest.fixture(autouse=True)

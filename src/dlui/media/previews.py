@@ -123,7 +123,8 @@ def spread(count: int) -> tuple[float, ...]:
 @dataclass(frozen=True)
 class Choice:
     """How previews are fetched, as Settings has it. The first ``prefetch`` files of each of the
-    file picker's orders get their pictures before it's opened (none: 0), and with
+    file picker's orders get their pictures before it's opened (none: 0), the others theirs while
+    their proxy profile's idle (``queue.idle``), and with
     ``prefetch_clips`` their videos' first clips (of a site that counts what it sends against a
     quota, MEGA's, only with ``prefetch_quota`` too). Each download fetches ``pictures_at_once``
     pictures and cuts ``clips_at_once`` clips at once, as the picker asks for them (first) and

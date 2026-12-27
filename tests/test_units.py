@@ -3149,7 +3149,7 @@ async def test_a_downloaded_files_picture_is_made_from_it(tmp_path):
 
 async def test_the_store_tells_of_each_job_whose_files_it_writes(tmp_path):
     """Whatever writes a job's files (listed, chosen, downloaded, deleted, gone, to the trash and
-    back) tells of it (``Store.written``), as their copies are found by what they are now."""
+    back) tells of it (``Store.listen``), as their copies are found by what they are now."""
     db = Database(tmp_path / "db.sqlite")
     await db.connect()
     try:
@@ -3160,7 +3160,7 @@ async def test_the_store_tells_of_each_job_whose_files_it_writes(tmp_path):
 
 async def _tells(store: Store) -> None:
     told = []
-    store.written = told.append
+    store.listen(told.append)
     for job in ("j", "k"):
         await store.add_job(Job(job, f"https://s.test/{job}", "dummy", "dummy"))
     await store.add_trash("t", "x", folder=True)

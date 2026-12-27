@@ -199,12 +199,24 @@ class Tasks:
             for profile in sorted(profiles, key=lambda p: place.get(p, len(place)))
         ]
 
+    def fetching_jobs(self) -> set[str]:
+        """The jobs that have something going through their proxy profiles, or waiting its turn:
+        their downloads, listings, lookups and titles, and the pictures and clips their windows
+        ask for. (Not what's fetched while a profile's idle, for that: ``queue.idle``.)"""
+        manager = self.manager
+        jobs = {*manager.active, *manager.listings.under_way, *manager.titles.under_way}
+        jobs |= {task.job_id for task in self.under_way.values() if task.kind == CLIPS}
+        return jobs | {
+            path.parent.parent.name for path in fetching().keys() - manager.pictures.quiet
+        }
+
     def _gathered(
-        self, heads: list[tuple[str, str, str, str | None]]
+        self, heads: list[tuple[str, str, str, str | None]], idle: bool = True
     ) -> dict[str, tuple[str, dict[str, dict[str, Any]]]]:
         """What the window shows of each job of ``heads`` (the store's; those running as their runs
         have them): its proxy profile, and by kind (in KINDS' order) each task and how many more
-        wait to start. A job that's gone isn't there: what it had under way stops."""
+        wait to start (but not pictures fetched while its profile's idle, unless ``idle``). A job
+        that's gone isn't there: what it had under way stops."""
         jobs: dict[str, dict[str, dict[str, Any]]] = {}
 
         def add(
@@ -230,14 +242,16 @@ class Tasks:
         for task in self.under_way.values():
             add(task.job_id, task.kind, task.id, task.what, task.began, task.stop is not None)
         for path, fetch in fetching().items():  # pictures, kept by thumbs
-            job_id = path.parent.parent.name
-            add(job_id, PICTURES, f"{PICTURES}:{path.stem}", fetch.name, fetch.began)
+            if idle or path not in self.manager.pictures.quiet:
+                job_id = path.parent.parent.name
+                add(job_id, PICTURES, f"{PICTURES}:{path.stem}", fetch.name, fetch.began)
         folder = self.manager.settings.previews_dir / peeks.FILES  # (the download folder's)
         for path, under_way in framing().items():  # clips' frames, fingerprinted by thumbs
             job_id = FOLDER if path.parent == folder else path.parent.parent.name
             add(job_id, HASHING, f"{HASHING}:{path.stem}", under_way.what, under_way.began)
         waiting = [(key, count()) for key, count in self.waiting.items()]
         waiting += self.manager.copies.waiting().items()
+        waiting += self.manager.idle.waiting().items() if idle else ()
         for (job_id, kind), count in waiting:
             if count:
                 jobs.setdefault(job_id, {}).setdefault(kind, {"tasks": [], "waiting": 0})
@@ -264,9 +278,9 @@ class Tasks:
         self._changes += 1
 
     async def count(self) -> int:
-        """How many tasks there are, under way or waiting their turn: all the window shows (the
-        navbar's count)."""
-        jobs = self._gathered(await self.manager.store.job_heads())
+        """How many tasks there are, under way or waiting their turn (the navbar's count): all the
+        window shows, but what's fetched while a profile's idle, for that."""
+        jobs = self._gathered(await self.manager.store.job_heads(), idle=False)
         return sum(
             len(group["tasks"]) + group["waiting"]
             for _, kinds in jobs.values()
@@ -282,7 +296,8 @@ class Tasks:
         )
         waiting = sorted((key, count()) for key, count in self.waiting.items())
         hashing = len(framing()), sorted(self.manager.copies.waiting().items())
-        return self._changes, runs, len(self.under_way), len(fetching()), waiting, hashing
+        pictures = len(fetching().keys() - self.manager.pictures.quiet)
+        return self._changes, runs, len(self.under_way), pictures, waiting, hashing
 
     async def telling(self) -> None:
         """Tell the pages how many tasks there are as that changes (as a lookup's parts are found,
@@ -335,6 +350,7 @@ class Tasks:
         elif kind:
             self.stop(job_id, kind)
             if kind == PICTURES:
+                self.manager.idle.leave(job_id)
                 stop_fetching(thumbs)
             elif kind == HASHING:
                 self._stop_hashing(job_id, clips)
@@ -348,6 +364,7 @@ class Tasks:
                     self.stop(job_id, made)
                 self.manager.copies.stop_making(PICTURES, CLIPS)
                 return
+            self.manager.idle.leave(job_id)
             self.manager.listings.stop(job_id)
             self.manager.titles.stop(job_id)
         if job_id == FOLDER:
@@ -392,3 +409,6 @@ class Tasks:
         ]
         for job_id in sorted(jobs, key=lambda job_id: job_id in self.manager.active):
             await self.stop_job(job_id, kind)
+        if kind in (None, PICTURES):  # (nor the others', while it's idle)
+            newest = await self.manager.store.newest()
+            self.manager.idle.leave(*(job for job, _, its, _ in newest if its == profile))

@@ -99,6 +99,7 @@ class Dispatcher:
         self.paused, self.reason = True, problem
         self._resumed.clear()
         stop_fetching(None, wholes=True)  # pictures that are files themselves: their downloads
+        self.manager.idle.held()
         if not problem:
             await self.store.set_setting("paused", "1")
         self.manager.publish_queue()
@@ -111,6 +112,7 @@ class Dispatcher:
         self.paused, self.reason = False, None
         await self.store.set_setting("paused", "0")
         self._resumed.set()
+        self.manager.idle.held()
         self.wake()
         self.manager.publish_queue()
 

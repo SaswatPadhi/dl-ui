@@ -65,6 +65,8 @@ SOURCE_TTL = 3600.0
 # Seconds a video whose tool finds no source of one file for it just now (NoSourceNow: streamed in
 # parts, as its site has it for now) goes without clips, till it's asked again
 NO_SOURCE_TTL = 600.0
+# What came of a picture fetched while its profile's idle (Pictures.quietly)
+CAME, GONE, LATER = "came", "gone", "later"
 
 
 class ClipLater(Exception):
@@ -149,6 +151,7 @@ class Pictures:
         self._sources: dict[tuple[str, str], tuple[float, Media | NoSourceNow | None]] = {}
         self._profile_gen: dict[str, int] = {}  # bumped when a profile's proxy changes
         self.peeks: peeks.Peeks | None = None  # the downloaded files' own, by path
+        self.quiet: set[Path] = set()  # being fetched while their profiles are idle (quietly)
 
     async def thumbnail(self, job_id: str, idx: int, rank: int = 0) -> Path:
         """A small picture of a listed file (see _picture), fetched or made once: before those
@@ -179,12 +182,14 @@ class Pictures:
         slots: asyncio.Semaphore | None = None,
         allow_frame: bool = True,
         idle: bool = False,
+        refused: Callable[[], Awaitable[None]] | None = None,
     ) -> Path | None:
         """A small picture of a listed file, kept with the downloads: one fetched before, as it
         is; else a downloaded file's, made from the file itself, with nothing fetched; else
         fetched from its site, through the job's proxy; else (when a video has no thumbnail or
         its fetch fails permanently) a single frame grabbed from the video via the relay. None if
-        it has none."""
+        it has none. ``idle``: ahead of time, for no window. ``refused`` is told of a link turned
+        down as if it had expired (else its job's files are listed again)."""
         folder, root = self.folder(job.id) / "thumbs", ctx.download_dir
         if item.thumb and safefs.exists(kept := folder / f"{thumb_id(item.thumb)}.webp", root):
             return kept
@@ -235,12 +240,12 @@ class Pictures:
             own, headers = tool.asks_with(item, item.thumb, ctx)
             ctx = replace(ctx, own=own, headers=headers)
 
-        async def refused() -> None:  # (its link as its listing found it: listed again)
+        async def expired() -> None:  # (its link as its listing found it: listed again)
             if tool and tool.listed_source(item):
                 await self.manager.listings.relist(job.id)
 
         fetch = functools.partial(
-            thumbnail, item.thumb, ctx, folder, slots, item.name, refused=refused
+            thumbnail, item.thumb, ctx, folder, slots, item.name, refused=refused or expired
         )
         full = bool(tool and not item.done and tool.whole(item))
         if full and (not previews.chosen.full_images or self.manager.dispatcher.reason):
@@ -622,6 +627,35 @@ class Pictures:
         wanted = previews.chosen.full_images and item.selected and job.status in (QUEUED, PAUSED)
         return wanted and not self.manager.dispatcher.paused
 
+    async def quietly(self, job_id: str, idx: int) -> str | None:
+        """A file's picture fetched from its site while its profile's idle (``queue.idle``), its
+        job's files not listed again for it: CAME; or GONE, its link turned down as if it had
+        expired, or nothing it can be had from; or LATER, its site busy, say, or not answering.
+        None if there's none to fetch (anymore)."""
+        job = await self.manager.get_job(job_id)
+        item, tool = await self.store.get_item(job_id, idx), self.registry.find(job.tool)
+        if not (item and tool and self.ahead_of_time(job, tool, item)):
+            return None
+        _, ctx = await self.commands.context(job)
+        if ctx.anothers(item):
+            return None
+        expired = False
+
+        async def refused() -> None:
+            nonlocal expired
+            expired = True
+
+        turn = self._turns_of(job_id, PICTURES)(lambda: 1)
+        path = self.folder(job_id) / "thumbs" / f"{thumb_id(item.thumb or '')}.webp"
+        self.quiet.add(path)
+        try:
+            if await self._picture(job, tool, ctx, item, turn, False, idle=True, refused=refused):
+                return CAME
+        finally:
+            self.quiet.discard(path)
+        none = await asyncio.to_thread(safefs.exists, path.with_suffix(".none"), ctx.download_dir)
+        return GONE if expired or none else LATER
+
     async def ahead(self, job_id: str, downloader: Downloader, asked: bool = False) -> None:
         """Prefetch the pictures, then the first clips, of the files the file picker shows first,
         whichever its order, before it's opened, as Settings has it (``previews.chosen``): in the
@@ -630,8 +664,8 @@ class Pictures:
         lookups': one at a time while files or sizes are being found through it, else as many as
         it has, the jobs whose came first first (Shared); none while a clip the file picker asked
         for is cut through that profile (viewing); and not while the job downloads, nor while it
-        waits to (it gets them: its file picker asks for those it shows), unless its file picker
-        asked for its files (``asked``)."""
+        waits to (it gets them, or once its profile's idle: ``queue.idle``), unless its file
+        picker asked for its files (``asked``)."""
         chosen = previews.chosen
         if job_id in self.manager.active or not chosen.prefetch:
             return

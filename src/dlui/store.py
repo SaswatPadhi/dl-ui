@@ -171,10 +171,6 @@ def _items_of(rows: Iterable[aiosqlite.Row]) -> list[Item]:
     ]
 
 
-def _nobody(job_id: str) -> None:
-    """(Who's told of a job's files written, at first: nobody.)"""
-
-
 _P = ParamSpec("_P")
 _R = TypeVar("_R")
 
@@ -182,15 +178,15 @@ _R = TypeVar("_R")
 def _writes(
     method: Callable[Concatenate[Store, str, _P], Awaitable[_R]],
 ) -> Callable[Concatenate[Store, str, _P], Awaitable[_R]]:
-    """A method that writes a job's files, the job's id first: the store tells (``written``) as
-    they're written, as their copies are found by what they are (``queue.copies``)."""
+    """A method that writes a job's files, the job's id first: those who listen are told as
+    they're written (``Store.listen``)."""
 
     @functools.wraps(method)
     async def writing(store: Store, job_id: str, *args: _P.args, **kwargs: _P.kwargs) -> _R:
         try:
             return await method(store, job_id, *args, **kwargs)
         finally:
-            store.written(job_id)
+            store._wrote([job_id])
 
     return writing
 
@@ -198,7 +194,16 @@ def _writes(
 class Store:
     def __init__(self, db: Database) -> None:
         self.db = db
-        self.written: Callable[[str], None] = _nobody  # told of each job whose files are written
+        self._told: list[Callable[[str], None]] = []  # of each job whose files are written
+
+    def listen(self, told: Callable[[str], None]) -> None:
+        """Have ``told`` told of each job whose files are written from now on: as their copies are
+        found by what they are, say (``queue.copies``)."""
+        self._told.append(told)
+
+    def unlisten(self, told: Callable[[str], None]) -> None:
+        """``told`` told no more."""
+        self._told = [other for other in self._told if other != told]
 
     # --- jobs -------------------------------------------------------------
 
@@ -307,6 +312,13 @@ class Store:
             "SELECT id, status, proxy_id, retry_at FROM jobs ORDER BY position, created_at DESC"
         )
         return [(r["id"], r["status"], r["proxy_id"], r["retry_at"]) for r in rows]
+
+    async def newest(self) -> list[tuple[str, str, str, str | None]]:
+        """Each job's id, status, proxy profile and site, the last added first."""
+        rows = await self.db.fetchall(
+            "SELECT id, status, proxy_id, site FROM jobs ORDER BY created_at DESC"
+        )
+        return [(r["id"], r["status"], r["proxy_id"], r["site"]) for r in rows]
 
     async def unfinished_links(self) -> dict[str, str]:
         """The link of each job that isn't finished, by its id."""
@@ -832,6 +844,15 @@ class Store:
     async def clear_gone(self, job_id: str) -> None:
         await self.db.execute("UPDATE items SET gone = NULL WHERE job_id = ?", (job_id,))
 
+    async def pictured_to_come(self, job_id: str) -> bool:
+        """Whether any of a job's files that isn't downloaded, nor gone, has a picture there."""
+        row = await self.db.fetchone(
+            "SELECT EXISTS (SELECT 1 FROM items"
+            " WHERE job_id = ? AND thumb IS NOT NULL AND NOT done AND gone IS NULL)",
+            (job_id,),
+        )
+        return bool(row[0])
+
     async def item_counts(self, job_id: str) -> dict[str, int]:
         """Totals for the job's listing: items, those chosen (and still there), done and
         gone; the size of those chosen and of those done, how many chosen have none, how many
@@ -952,9 +973,10 @@ class Store:
         self._wrote({job_id for job_id, *_ in items})
 
     def _wrote(self, jobs: Iterable[str]) -> None:
-        """Tell of the files of ``jobs`` written (``written``)."""
+        """Tell of the files of ``jobs`` written."""
         for job_id in jobs:
-            self.written(job_id)
+            for told in self._told:
+                told(job_id)
 
     # --- files said not to be copies of each other --------------------------------------
 

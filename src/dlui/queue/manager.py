@@ -39,6 +39,7 @@ from dlui.queue.copies import Copies
 from dlui.queue.dispatcher import Dispatcher
 from dlui.queue.files import Files
 from dlui.queue.hunches import Hunches
+from dlui.queue.idle import Idle
 from dlui.queue.listings import Listings
 from dlui.queue.partials import Partials
 from dlui.queue.pictures import Pictures
@@ -111,6 +112,7 @@ class JobManager:
         self.partials = Partials(self)
         self.choosing = Choosing(self)
         self.copies = Copies(self)  # each file's copies
+        self.idle = Idle(self)  # pictures fetched while a proxy profile has nothing else to do
         self.dispatcher = Dispatcher(self)
         self.active: dict[str, Run] = {}  # by job: those running
         self.anonymous_volumes: list[str] = []  # where Docker made them: /downloads, say
@@ -163,6 +165,7 @@ class JobManager:
         self._purger = asyncio.create_task(self.partials.purge_hourly())
         self._telling = asyncio.create_task(self.tasks.telling())
         self.copies.start()
+        self.idle.start()
         for job in await self.store.list_jobs():  # what a restart cut short
             if job.status in (QUEUED, PAUSED):
                 self.titles.start(job)  # (unless it has its title)
@@ -211,6 +214,7 @@ class JobManager:
         for fetch in fetching().values():  # pictures, of any job
             fetch.task.cancel()
         await asyncio.gather(*side, return_exceptions=True)
+        await self.idle.stop()
         await self.copies.stop()
         self.pictures.relay.stop()
         await self.dispatcher.finish()
@@ -296,6 +300,8 @@ class JobManager:
         if recut or (choice.clips_ahead and not was.clips_ahead):
             self.copies.reclipped()  # (videos' frames, at other places; or downloaded ones' clips)
         self.pictures.resize(choice)
+        if (choice.prefetch, choice.full_images) != (was.prefetch, was.full_images):
+            self.idle.again()
         self.publish_queue()
         clips = choice.prefetch_clips and (
             not was.prefetch_clips
@@ -853,6 +859,7 @@ class JobManager:
         self.solving.removed(job_id)
         self.tasks.removed(job_id)
         self.copies.removed(job_id)
+        self.idle.forget(job_id)
         await asyncio.to_thread(self._delete, job_id)  # (thousands of pictures, on a NAS)
 
     def _delete(self, job_id: str) -> None:

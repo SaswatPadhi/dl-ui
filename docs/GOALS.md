@@ -19,7 +19,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **Secure by default.** Sign-in required, unprivileged, every tool jailed.
 - **Modular.** A tool is one Python class; every profile works with every tool.
 - **dl-ui itself connects nowhere.** What goes on the network goes through a jailed process (a tool, curl, the relay FFmpeg reads from), through the job's profile.
-- **No wasted work.** Nothing fetched twice, or unasked. A picture or clip begun is finished, unless its file is deleted, its job's route changes or it's stopped.
+- **No wasted work.** Nothing fetched twice, or unasked (but pictures and first clips, ahead of time: *Prefetch*). A picture or clip begun is finished, unless its file is deleted, its job's route changes or it's stopped.
 - **The disk is the truth.** Nothing is locked: a file deleted anywhere is deleted for its download.
 - **Nothing deleted unasked.** Deleting moves to the trash (30 days); a removed download's partial files are held (30 days).
 - **Groups, when they come:** no drag-and-drop, never "ungroup", no group of one.
@@ -58,7 +58,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 
 ## Next
 
-- **3.9:** files shared on cloud storage and file hosts, with cyberdrop-dl; a tab for each profile in the queue.
+- **3.9:** files shared on cloud storage and file hosts, with cyberdrop-dl; a tab for each profile in the queue; pictures and clips ready before they're asked for.
 - **Ideas** (nothing promised): per-site proxy rules; a profile's health, and a queue held while it's down; fallback profiles; presets (*Music: m4a, Direct*); subscriptions; a share target, an iOS Shortcut, a bookmarklet; notifications (ntfy, Apprise, a webhook); more tools as plugins (aria2c, spotdl, gdown, wget); cookie files uploaded in Settings.
 
 ## Decisions
@@ -134,7 +134,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **One limit for each download**: pictures and clips at once, and a random sleep before each request, prefetched or browsed.
 - **MEGA's quota.** Clips and frames of MEGA's files not downloaded only with Video clips' *Include MEGA* (on); ahead of time only with Prefetch's *MEGA clips* (off); files' ends only with File ends' *Include MEGA* (off).
 - **Files open as they download.** A file still downloading has its end fetched beside it, as much as its format needs (a video's index, an archive's list of files), kept apart from it till it's whole.
-- **Pictures before they're asked for.** A downloaded file's picture and clips are made from it at once.
+- **Pictures before they're asked for.** A downloaded file's picture and clips are made from it at once. The others' pictures come while their proxy profile is idle, a few of each download's in turn; what's made here never holds up what's fetched, nor one profile another.
 - **Viewing takes what downloading leaves**: previews' FFmpeg and decoders at the lowest CPU and disk priorities, on one thread; the downloads' files sent as they are, never compressed.
 - **A frame for a video without a picture**, grabbed through the relay.
 
