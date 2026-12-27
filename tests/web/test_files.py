@@ -18,6 +18,7 @@ from tests.web.conftest import (
     MARK,
     NAMES,
     PHONE,
+    close_files,
     gallery,
     open_page,
     rounded,
@@ -92,8 +93,7 @@ def test_an_empty_window_says_so_in_the_same_place_in_any_view(device, request):
     says("Downloads is empty")
     page.click("#files-trash")
     says("The trash is empty")
-    page.click("#files-modal .btn-close")
-    page.wait_for_selector("#files-modal", state="hidden")
+    close_files(page)
     page.click("#open-dupes")
     page.wait_for_selector("#files-modal.show")
     says("No duplicates")
@@ -253,9 +253,7 @@ def test_a_file_is_taken_to_be_as_high_as_its_own_windows(browser):
             page.click(opened)
             page.wait_for_selector("#files-list .file-row:nth-child(4)")
             seen.append(until(page, height))
-            until(page, FADED_IN)  # (closed before, it stays: Bootstrap's)
-            page.click("#files-modal .btn-close")
-            page.wait_for_selector("#files-modal", state="hidden")
+            close_files(page)
         assert seen[0] != seen[1]  # (else this tells nothing)
         page.context.close()
         assert not page.errors
@@ -272,8 +270,7 @@ def test_the_sort_buttons_shown_are_a_group(browser):
             page.wait_for_selector("#files-list [data-idx]")
             groups = f"JSON.stringify(({CORNERS})())"
             until(page, f"(groups) => {groups} === JSON.stringify(groups)", rounded(shown))
-            page.click("#files-modal .btn-close")
-            page.wait_for_selector("#files-modal", state="hidden")
+            close_files(page)
         page.context.close()
         assert not page.errors
 
@@ -521,8 +518,7 @@ def test_a_jobs_undo_in_the_download_folders_window(browser):
         page.keyboard.press("Enter")
         page.click("#viewer .viewer-delete")
         until(page, "() => !document.querySelector('#viewer').open")  # (its last file: it closes)
-        page.click("#files-modal .btn-close")
-        page.wait_for_selector("#files-modal", state="hidden")
+        close_files(page)
         page.click("#open-downloads")
         until(page, f"() => ({NAMES})().length")
         page.evaluate(SEEN)

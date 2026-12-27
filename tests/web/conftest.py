@@ -367,6 +367,15 @@ def scrolled_to(page: Any, selector: str) -> int:
 # Whether the file window has faded in, with the focus in it: Bootstrap keeps it there from then on
 FADED_IN = """() => { const el = document.querySelector('#files-modal');
   return getComputedStyle(el).opacity === '1' && el.contains(document.activeElement); }"""
+
+
+def close_files(page: Any) -> None:
+    """Close the file window by its ✕, once it has faded in: till then, Bootstrap's don't close."""
+    until(page, FADED_IN)
+    page.click("#files-modal .btn-close")
+    page.wait_for_selector("#files-modal", state="hidden")
+
+
 # The names of the files (and folders) shown in the file window's list, in its order
 NAMES = """() => [...document.querySelectorAll('#files-list .file-row:not(.up-row) .name-clamp')]
   .map((el) => el.textContent)"""

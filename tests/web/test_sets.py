@@ -20,6 +20,7 @@ from tests.web.conftest import (
     PHONE,
     TOP,
     Hand,
+    close_files,
     open_page,
     rounded,
     scrolled_to,
@@ -169,8 +170,7 @@ def test_the_sets_of_copies_in_their_orders_searched_and_as_a_list(browser):
         shown(page, ["sunrise.jpg", "moon.jpg", "harbour.jpg", "aurora.jpg"])
         assert page.locator("#files-list .file-row").count() == 4
         assert page.locator(".stack").count() == 0
-        page.click("#files-modal .btn-close")
-        page.wait_for_selector("#files-modal", state="hidden")
+        close_files(page)
         page.click("#open-dupes")  # (again: as it was left)
         until(page, "() => document.querySelectorAll('#files-list .file-row').length === 4")
         page.context.close()
@@ -584,9 +584,7 @@ def test_duplicates_opened_again_show_what_they_were(browser):
         page.route("**/api/dupes/sets", answer)
         page.click("#open-dupes")
         shown(page, ["moon.jpg", "harbour.jpg"])
-        page.wait_for_timeout(500)  # (open: as it's fading in, it can't be closed)
-        page.click("#files-modal .btn-close")
-        page.wait_for_selector("#files-modal", state="hidden")
+        close_files(page)
         held = len(asked)
         page.click("#open-dupes")
         page.wait_for_selector(tile("harbour.jpg"))

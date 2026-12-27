@@ -20,6 +20,7 @@ from tests.web.conftest import (
     AT,
     DESKTOP,
     NAMES,
+    close_files,
     gallery,
     open_page,
     scrolled_to,
@@ -595,7 +596,6 @@ def test_back_from_a_files_copies_is_where_it_was(browser):
             )
             stays(page, AT, [row("373.jpg"), was])
             assert page.input_value("#files-filter") == "3", window
-            page.click("#files-modal .btn-close")
-            page.wait_for_selector("#files-modal", state="hidden")
+            close_files(page)
         page.context.close()
         assert not page.errors
