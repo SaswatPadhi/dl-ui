@@ -275,11 +275,16 @@ class Archives:
         if folder is None:
             return None
         try:  # (what its tool calls something else till it's there is by itself)
-            names = unpack.volumes(name, os.listdir(folder) if here else [])
-            infos = [os.stat(folder / one) for one in names.names]
+            beside = os.listdir(folder) if here else []
+            names = unpack.volumes(name, beside)
+            infos = [self._volume(folder, above, one) for one in names.names]
+            if None in infos:  # (as if those weren't there: the first is missing)
+                gone = {one for one, info in zip(names.names, infos, strict=True) if not info}
+                names = unpack.volumes(name, [one for one in beside if one not in gone])
+                infos = [self._volume(folder, above, one) for one in names.names]
         except OSError:
             return None
-        if not all(stat.S_ISREG(info.st_mode) for info in infos):
+        if None in infos:
             return None
         within = [f"{above}/{one}".lstrip("/") for one in names.names]
         written = {one.path for one in self._growing.values()}
@@ -294,6 +299,15 @@ class Archives:
             growing=not written.isdisjoint(within),
             tail=coming.tail if coming and len(within) == 1 and not _RAR(rel) else None,
         )
+
+    def _volume(self, folder: Path, above: str, name: str) -> os.stat_result | None:
+        """What the disk says of a file beside an archive (in ``folder``, which is ``above`` in the
+        downloads), if it's one to be read: a link's, only where the downloads show what it's to."""
+        info = os.lstat(folder / name)
+        if stat.S_ISLNK(info.st_mode):
+            real = browse.resolve(self.base, f"{above}/{name}".lstrip("/"))
+            info = os.stat(real) if real else None
+        return info if info and stat.S_ISREG(info.st_mode) else None
 
     def _is_file(self, rel: str) -> bool:
         if not (real := browse.resolve(self.base, rel)):

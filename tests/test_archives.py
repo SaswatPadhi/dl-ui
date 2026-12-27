@@ -272,6 +272,24 @@ def test_a_missing_volume_is_named(client, settings, gone):
     assert split["error"] == f"s.7z.{gone:03} is missing"
 
 
+def test_a_volume_the_downloads_dont_show_is_missing(client, settings, tmp_path):
+    """A link to somewhere else, or into the trash: it isn't read. One to another file of the
+    downloads is."""
+    base = settings.download_dir
+    rar(base / "r.rar", {"b.mp3": NOISE}, volume=90_000)
+    data = (part := base / "r.part2.rar").read_bytes()
+    missing = {"error": "r.part2.rar is missing"}
+    for folder, about in ((tmp_path / "away", missing), (base / ".trash", missing), (base, {})):
+        folder.mkdir(exist_ok=True)
+        (folder / "x").write_bytes(data)
+        part.unlink()
+        part.symlink_to(folder / "x")
+        listed = client.get("/api/files?path=r.part1.rar").json()
+        assert listed["archive"] == {"path": "r.part1.rar"} | about
+        assert client.get("/api/files/r.part1.rar/b.mp3").status_code == (404 if about else 200)
+    assert client.get("/api/files/r.part1.rar/b.mp3").content == NOISE
+
+
 # --- one still downloading ------------------------------------------------------------------------
 
 
