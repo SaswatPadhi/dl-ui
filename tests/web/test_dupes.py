@@ -635,3 +635,41 @@ def test_back_from_a_files_copies_is_where_it_was(browser):
             close_files(page)
         page.context.close()
         assert not page.errors
+
+
+def test_files_in_order_of_how_many_matches_each_has(browser):
+    """A download's files, and the download folder's, by how many copies of each are found so far,
+    once one has any: the most first, those with none after; pressed again, the other way round.
+    Downloads' are in order again as more are found."""
+    names = [f"{n}.jpg" for n in "abcdef"]
+    matches = {"b.jpg": [3, 1], "d.jpg": [2, 2], "f.jpg": [4, 0]}
+    sort = "#files-sort [data-sort=matches]"
+    with serve(
+        jobs=[gallery()],
+        items={"done00": [Item(name, name) for name in names]},
+        files=[*(f"misc/{name}" for name in names), "plain/x.jpg", "plain/y.jpg"],
+    ) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        by_idx = {n: matches[name] for n, name in enumerate(names) if name in matches}
+        page.route("**/jobs/done00/items*", counted("idx", by_idx))
+        page.route("**/api/files?*", counted("name", matches))
+        page.click(CARD)
+        page.click(sort)
+        shown(page, ["f.jpg", "b.jpg", "d.jpg", "a.jpg", "c.jpg", "e.jpg"])
+        page.click(sort)
+        shown(page, ["a.jpg", "c.jpg", "e.jpg", "d.jpg", "b.jpg", "f.jpg"])
+        page.click("#files-modal .btn-close")
+        page.wait_for_selector("#files-modal", state="hidden")
+        page.evaluate("() => localStorage.setItem('dlui.explorer.path', JSON.stringify('plain'))")
+        page.click("#open-downloads")
+        shown(page, ["x.jpg", "y.jpg"])
+        page.wait_for_selector("#files-sort [data-sort=name]", state="visible")
+        assert page.is_hidden(sort)  # (none of its files has any)
+        page.click("#files-path [data-to]")
+        page.click("#files-list [title='misc']")
+        page.click(sort)
+        shown(page, ["f.jpg", "b.jpg", "d.jpg", "a.jpg", "c.jpg", "e.jpg"])
+        matches["a.jpg"] = [6, 1]  # (found as the window's open)
+        shown(page, ["a.jpg", "f.jpg", "b.jpg", "d.jpg", "c.jpg", "e.jpg"])
+        page.context.close()
+        assert not page.errors

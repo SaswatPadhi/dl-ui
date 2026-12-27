@@ -70,7 +70,7 @@ class Downloads extends FolderFiles {
 
   get prefs() { return "dlui.explorer"; }
 
-  get orders() { return ["name", "size", "date", "saved"]; }
+  get orders() { return ["name", "size", "date", "saved", "matches"]; }
 
   get firstOrder() { return "name"; }
 

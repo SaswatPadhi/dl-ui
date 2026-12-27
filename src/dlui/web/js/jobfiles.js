@@ -97,7 +97,7 @@ class JobFiles extends Files {
 
   get prefs() { return "dlui.files"; }
 
-  get orders() { return ["listed", "name", "size", "date", "duration"]; }
+  get orders() { return ["listed", "name", "size", "date", "duration", "matches"]; }
 
   get firstOrder() { return "listed"; }
 

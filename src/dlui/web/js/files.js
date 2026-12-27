@@ -31,12 +31,13 @@ export const modal = new bootstrap.Modal(modalEl);
 export const list = $("#files-list");
 const orderEls = [...modalEl.querySelectorAll(".files-order")]; // their buttons, one for each key (each kind's own)
 const narrow = matchMedia("(max-width: 575.98px)").matches;
-// A key chosen anew starts the way most wanted: names A to Z, the largest, newest, longest first; of a
-// file's copies, the most alike, and the most pixels, first; of sets of them, those with the most extra.
+// A key chosen anew starts the way most wanted: names A to Z, the largest, newest, longest first, and
+// files with the most copies; of a file's copies, the most alike, and the most pixels, first; of sets of
+// them, those with the most extra.
 const START = {
   listed: "listed", name: "name", size: "-size", date: "-date", saved: "-saved", deleted: "-deleted", duration: "-duration",
   overall: "-overall", visual: "-visual", named: "-named", pixels: "-pixels", extra: "-extra", alike: "-alike", copies: "-copies",
-  updated: "-updated",
+  updated: "-updated", matches: "-matches",
 };
 const TITLES = {
   listed: "As listed", "-listed": "As listed, reversed", name: "Name, A to Z", "-name": "Name, Z to A",
@@ -48,6 +49,7 @@ const TITLES = {
   named: "Names least alike first", "-named": "Names most alike first", pixels: "Fewest pixels first", "-pixels": "Most pixels first",
   extra: "Least extra first", "-extra": "Most extra first", alike: "Least alike first", "-alike": "Most alike first",
   copies: "Fewest items first", "-copies": "Most items first", updated: "Updated earliest", "-updated": "Recently updated",
+  matches: "Fewest matches first", "-matches": "Most matches first",
 };
 // Shown among the files, numbered past them: ".." (this one), and a job's folders
 export const EXTRA = 2 ** 30;
@@ -234,6 +236,7 @@ export class Files {
 
   /** Whether the files can be sorted by a key: by most, once some file has it. */
   has(key) {
+    if (key === "matches") return this.orders.includes(key) && this.items.some((it) => this.dupesOf(it)); // (once one has)
     return this.orders.includes(key) && (key === "listed" || key === "name" || this.items.some((it) => it[key] != null));
   }
 
@@ -243,8 +246,11 @@ export class Files {
   /** What's shown, in its order: "..", then its folders, then its files (by size or saved time, folders
    * and files together: the biggest or latest first, whatever it is). Unknown last. */
   /** What a file (or folder) is put in order by, in an order (``key``): its value of it (a folder's,
-   * as listed: its first file's number). */
-  sortValue(it, key) { return key === "listed" ? (it.folder ? it.first : it.idx) : it[key]; }
+   * as listed: its first file's number; by its matches, how many copies of it are found so far). */
+  sortValue(it, key) {
+    if (key === "matches") return (this.dupesOf(it)?.[0] ?? 1) - 1;
+    return key === "listed" ? (it.folder ? it.first : it.idx) : it[key];
+  }
 
   sorted() {
     const all = [...[...this.extra.values()].filter((it) => it.folder), ...this.found()];

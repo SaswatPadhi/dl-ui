@@ -122,8 +122,9 @@ export class FolderFiles extends Files {
     if (lasts.size > LASTS) lasts.delete(lasts.keys().next().value);
   }
 
-  /** Whether they're in their order again as what it's by changes (folders' sizes, as they're counted). */
-  resorts(key) { return ["size", "saved", "deleted"].includes(key); }
+  /** Whether they're in their order again as what it's by changes (folders' sizes, as they're counted; files'
+   * copies, as they're found). */
+  resorts(key) { return ["size", "saved", "deleted", "matches"].includes(key); }
 
   file(idx) { return this.byIdx.get(idx); }
 
