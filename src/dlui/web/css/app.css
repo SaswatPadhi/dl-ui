@@ -1003,7 +1003,7 @@ summary { cursor: pointer; }
 }
 /* How many tasks are under way or wait, sets of copies there are or downloads hidden, on the corner of the
    navbar's button for them */
-#tasks-count, #dupes-count, #hidden-count { position: absolute; top: 0; right: 0; transform: translate(40%, -35%); font-size: .625rem; }
+#tasks-count, #dupes-badge, #hidden-count { position: absolute; top: 0; right: 0; transform: translate(40%, -35%); font-size: .625rem; }
 /* Adding a profile: folded under its heading (opened to edit one) */
 #proxy-add > summary { padding: .55rem .75rem; }
 #proxy-add > form { padding: 0 .75rem .75rem; }

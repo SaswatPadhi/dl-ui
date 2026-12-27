@@ -341,9 +341,9 @@ def test_a_copys_tool_is_beside_its_rings(browser, width):
 
 def test_copies_in_their_orders_to_the_trash_or_ignored_and_back(browser):
     """A file's copies, the file itself first whatever the order: the surest first; by how alike
-    their names are; by size, the biggest first. Those chosen go: the downloaded ones to the trash
-    (Trash says how big they are), the others no longer chosen; Undo puts them back, chosen again.
-    Ignored, they're not copies of it; Undo, they are again."""
+    their names are; by size, the biggest first. Those chosen are counted, and go: the downloaded
+    ones to the trash (Trash says how big they are), the others no longer chosen; Undo puts them
+    back, chosen again. Ignored, they're not copies of it; Undo, they are again."""
     files = [Item(name, name) for name in ("a.jpg", "b.jpg")]
     files[1].done = True
     with serve(jobs=[gallery()], items={"done00": files}) as site:
@@ -381,6 +381,7 @@ def test_copies_in_their_orders_to_the_trash_or_ignored_and_back(browser):
         page.check(f"{at(4)} input")
         trash = "() => document.querySelector('#dupes-trash').textContent.trim()"
         until(page, f"() => ({trash})() === 'Trash \u00b7 2.9\u00a0MB'")
+        assert page.inner_text("#files-modal #dupes-count").startswith("2 ")
         page.click("#dupes-trash")
         until(page, "() => document.querySelector('#toasts .toast')")
         path, body = posted[0]

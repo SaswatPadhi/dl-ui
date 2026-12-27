@@ -286,7 +286,7 @@ $("#open-dupes").addEventListener("click", () => openWindow(new Sets()));
 /** How many sets of copies there are, on the navbar's button for them (short, as Tasks' count): as the
  * server says, in the state it sends first, then as that changes. */
 on("sets", () => {
-  const badge = $("#dupes-count");
+  const badge = $("#dupes-badge");
   const button = badge.closest("button");
   badge.textContent = compact(state.sets);
   badge.classList.toggle("d-none", !state.sets);

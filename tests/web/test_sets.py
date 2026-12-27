@@ -40,7 +40,7 @@ SAID = """() => { const btn = document.querySelector('#sets-trash');
   return [document.querySelector('#sets-summary').textContent, btn.disabled ? null : btn.innerText]
     .map((said) => said && said.trim().replaceAll('\\u00a0', ' ')); }"""
 # What the navbar's button for them says on its corner ('': nothing)
-BADGE = """() => { const badge = document.querySelector('#dupes-count');
+BADGE = """() => { const badge = document.querySelector('#dupes-badge');
   return badge.classList.contains('d-none') ? '' : badge.textContent; }"""
 
 
@@ -600,6 +600,14 @@ def test_the_navbar_counts_the_sets_as_the_server_says(browser, monkeypatch):
         assert not asked
         page.context.close()
         assert not page.errors
+
+
+def test_no_two_elements_of_the_page_have_the_same_id(page):
+    """Asked for by an id that two have, a script gets the first of them: what the copies window
+    says of those chosen went to the navbar's count."""
+    twice = """() => { const ids = [...document.querySelectorAll('[id]')].map((el) => el.id);
+      return ids.filter((id, i) => ids.indexOf(id) !== i); }"""
+    assert page.evaluate(twice) == []
 
 
 def test_duplicates_opened_again_show_what_they_were(browser):
