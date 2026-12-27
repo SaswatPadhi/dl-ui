@@ -494,7 +494,8 @@ def test_one_that_takes_too_much_memory_isnt_unpacked(client, settings, monkeypa
     limits, spawn = [], sandbox.spawn
 
     async def limited(argv, jail, memory=None, **kwargs):
-        limits.append(memory)
+        if memory is not None:  # (else a tool's asked its version, as dl-ui starts)
+            limits.append(memory)
         return await spawn(argv, jail, memory=memory, **kwargs)
 
     monkeypatch.setattr(sandbox, "spawn", limited)

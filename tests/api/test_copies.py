@@ -193,7 +193,8 @@ def test_every_file_that_has_copies_is_in_a_set(client, file_server, monkeypatch
     began = browse.stamp_at(time.time())
     jobs = _pictured(client, file_server, monkeypatch, paths=True)
     a, b = jobs["a"], jobs["b"]
-    wait_until(lambda: len(_sets(client)) == 2)  # (the sunsets, the cat and the dog)
+    # (the sunsets, the cat and the dog; not the beaches, of one name, till they're looked at)
+    wait_until(lambda: {at.rpartition(":")[2] for at in _sets(client)} == {"0", "1"})
     first = updated()
     assert min(first) > began
     asked = client.get("/api/dupes/sets")
@@ -289,7 +290,7 @@ def test_the_sets_of_copies_are_there_before_theyre_asked_for(client, file_serve
     def listed() -> list:
         return json.loads(was.answer.body)["sets"] if (was := dupes._listed.get(mine)) else []
 
-    wait_until(lambda: len(listed()) == 2)  # (none has asked for them)
+    wait_until(lambda: {one["file"]["idx"] for one in listed()} == {0, 1})  # (none has asked)
     held, sets = [], mine.sets
 
     async def slow():

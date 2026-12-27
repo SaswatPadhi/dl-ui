@@ -44,6 +44,13 @@ def _sets(client) -> list:
     return client.get("/api/dupes/sets").json()["sets"]
 
 
+def _as_they_are(client) -> bool:
+    """Whether the sets were last listed as they are now: asked for, they're told as they were."""
+    copies = client.app.state.services.manager.copies
+    was = dupes._listed.get(copies)
+    return was is not None and was.same(copies)
+
+
 def _updated(client) -> dict[str, str]:
     """When each set was updated: by the names of all of its files."""
     return {
@@ -81,8 +88,9 @@ def test_nothing_is_compared_again_as_dlui_starts_again(
         jobs = _pictured(client, file_server, monkeypatch)
         wait_until(lambda: _of(client, jobs) == theirs)
         wait_until(lambda: _counted(client, "x") == was and _done(client))
-        wait_until(lambda: len(_sets(client)) == 4)  # (scenes 1, 2 and 4, and the clips)
+        wait_until(lambda: _as_they_are(client))
         listed = _sets(client)
+        assert len(listed) == 4  # (scenes 1, 2 and 4, and the clips)
 
     done: list[str] = []
 

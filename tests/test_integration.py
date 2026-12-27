@@ -1697,17 +1697,22 @@ async def test_what_a_clip_needs_is_fetched_once_before_its_cut(file_server, tmp
     link = file_server.url("/videos/v.mp4?seconds=60&rate=2000000")
     one, another = previews.Media(link, duration=60), previews.Media(link, duration=60)
 
+    def parts(since: int) -> list[str]:
+        ranges = [headers.get("Range") for *_, headers in file_server.requests[since:]]
+        return [part for part in ranges if part != "bytes=0-0"]  # (but how big it is)
+
     async def clip(media: previews.Media, n: int) -> list[str]:
         """The parts asked for, for a clip."""
         asked = len(file_server.requests)
         at = previews.starts(60)[n]
         async with relay.serving(media, ctx) as url:
             await relay.fetched(url, at, tmp_path)
-            fetched = len(file_server.requests)
+            needed, fetched = parts(asked), len(file_server.requests)
+            ends = {f"bytes={part.stop}-" for part in relay._files[url.rpartition("/")[2]].parts}
             assert await previews.cut(url, at, tmp_path / f"{n}.mp4", tmp_path)
-            assert len(file_server.requests) == fetched  # (nothing more, as it's cut)
-        ranges = [headers.get("Range") for *_, headers in file_server.requests[asked:]]
-        return [part for part in ranges if part != "bytes=0-0"]  # (but how big it is)
+            # (nothing again; at most on: FFmpeg reads on to what's a few KB ahead, or asks for it)
+            assert set(parts(fetched)) <= ends
+        return needed
 
     await relay.start()
     try:
