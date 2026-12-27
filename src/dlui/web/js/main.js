@@ -103,7 +103,7 @@ document.addEventListener("focusin", (ev) => {
 
 const HANDLERS = {
   state(s) {
-    Object.assign(state, s, { jobs: new Map(s.jobs.map((j) => [j.id, came(j)])) });
+    Object.assign(state, s, { jobs: new Map(s.jobs.map((j) => [j.id, came(j)])), ahead: Date.parse(s.now) - Date.now() });
     ["tools", "proxies", "queue", "jobs", "auto", "trash", "tasks"].forEach((topic) => emit(topic));
     opened = performance.now();
     setConnected(true);

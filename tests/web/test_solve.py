@@ -142,8 +142,8 @@ def test_captchas_one_after_another(solving: Solving) -> None:
     first, second, third = solving.add(page, *links)
     card = f'.job[data-id="{first}"]'
     page.wait_for_selector(f"{card} .solve")
-    assert page.inner_text(f"{card} .stats") == "Captcha needed"
-    assert page.inner_text(f'.job[data-id="{third}"] .stats').replace("\xa0", " ") == "#2 for One"
+    assert page.inner_text(f"{card} .foot") == "Captcha needed"
+    assert page.inner_text(f'.job[data-id="{third}"] .foot') == "#2 in line"
     assert "2 captchas" in page.inner_text("#queue-counts").replace("\n", " ")
     page.tap(f"{card} .solve")
     until(page, ASKS)
@@ -167,8 +167,7 @@ def test_captchas_one_after_another(solving: Solving) -> None:
     page.fill("#solve-text", "7Kq")
     page.press("#solve-text", "Enter")
     until(page, f"() => !({OPEN})()", timeout=15_000)
-    stats = page.inner_text(f"{card} .stats").replace("\xa0", " ")
-    assert stats.startswith("One's countdown: "), stats
+    assert page.inner_text(f"{card} .foot").startswith("Countdown till ")
     assert page.locator(f'{card} [data-action="pause"]').count() == 1
     over.set()
     # (Their files: tests/test_solving.py's. The runner isn't found here: Playwright is, of a
@@ -238,7 +237,7 @@ def test_one_that_started_by_itself_has_a_captcha(solving: Solving) -> None:
     page = solving.page(DESKTOP)
     [own] = solving.add(page, "/three/c/c.rar")
     card = f'.job[data-id="{own}"]'
-    page.locator(f"{card} .stats", has_text="countdown").wait_for()
+    page.locator(f"{card} .foot", has_text="Countdown").wait_for()
     assert page.locator(f"{card} .solve").count() == 0
     [first] = solving.add(page, "/one/a/a.rar")
     page.click(f'.job[data-id="{first}"] .solve')
@@ -376,29 +375,37 @@ def test_signed_out_meanwhile(solving: Solving) -> None:
 
 
 def test_a_countdowns_end_is_when_it_is(solving: Solving) -> None:
-    """On the card, however often it's drawn again; with its day, if that's another."""
+    """On the card, however often it's drawn again; with its day, if that's another. What's left,
+    counting down, once it's close."""
     over = threading.Event()
 
     def script(visit: Visit) -> None:
-        visit.say("wait", seconds=100_000 if "/one/" in visit.order["link"] else 7000)
+        visit.say("wait", seconds=100_000 if "/one/" in visit.order["link"] else 3700)
         assert over.wait(30)
 
     solving.script = script
     page = solving.page(DESKTOP)
     one, two = solving.add(page, "/one/a/a.rar", "/two/b/b.rar")
     page.click(f'.job[data-id="{one}"] .solve')
-    stats = [page.locator(f'.job[data-id="{job}"] .stats') for job in (one, two)]
-    for of in stats:
-        of.filter(has_text="countdown").wait_for()
-    assert re.search(r"[A-Z][a-z]+ \d+, \d+:\d\d", stats[0].inner_text().replace("\xa0", " "))
-    before = stats[1].inner_text()
+    feet = [page.locator(f'.job[data-id="{job}"] .foot') for job in (one, two)]
+    for foot in feet:
+        foot.filter(has_text="Countdown").wait_for()
+    assert re.search(r"till [A-Z][a-z]+ \d+, \d+:\d\d", feet[0].inner_text())
+    page.evaluate("() => import('./js/state.js').then(({emit}) => emit('tools'))")
+    assert re.fullmatch(r"Countdown till \d+:\d\d [AP]M", feet[1].inner_text())
     page.evaluate(  # (as if an hour had gone by since that was said)
         """() => { const [now, day] = [performance.now.bind(performance), Date.now];
         performance.now = () => now() + 3600e3; Date.now = () => day() + 3600e3; }"""
     )
     page.evaluate("() => import('./js/state.js').then(({emit}) => emit('tools'))")
-    page.wait_for_timeout(300)
-    assert stats[1].inner_text() == before
+    left, first = re.compile(r"Countdown: 1:[0-4]\d"), feet[1].inner_text()  # (of 3700 s)
+    assert left.fullmatch(first), first
+    until(  # (a second on)
+        page,
+        "([sel, was]) => document.querySelector(sel).textContent !== was",
+        [f'.job[data-id="{two}"] .foot', first],
+    )
+    assert left.fullmatch(feet[1].inner_text())
     over.set()
 
 
@@ -608,7 +615,7 @@ def test_a_page_that_isnt_known_and_a_hosts_wait(solving: Solving) -> None:
     assert any("nothing to press" in said for said in toasts), toasts
     assert any(said.startswith("Two has you wait till ") for said in toasts), toasts
     card = page.locator(f'.job[data-id="{waits}"]')
-    assert card.locator(".stats").inner_text().startswith("Two's wait: ".replace(" ", "\xa0"))
+    assert card.locator(".foot").inner_text().startswith("Limit reached; ready at ")
     with page.expect_download() as download:
         page.click(f'.job[data-id="{failed}"] a[download]')
     with zipfile.ZipFile(io.BytesIO(Path(download.value.path()).read_bytes())) as pack:

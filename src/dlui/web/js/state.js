@@ -13,6 +13,7 @@ export const state = {
   auto_defaults: null, // and as it is unless changed
   auth: { enabled: false, authenticated: true, user: null },
   trash: { count: 0, size: 0 }, // what's in the trash: how many things, how big
+  ahead: 0, // ms: how far dl-ui's clock is ahead of this device's
 };
 
 const listeners = new Map(); // topic -> Set(fn)
@@ -78,6 +79,9 @@ export const came = (job) => Object.assign(job, { came: performance.now() });
  * (null), where there's no such end. */
 export const secondsLeft = ({ solve, came: at }) =>
   (solve?.left == null ? null : Math.max(0, solve.left - (performance.now() - at) / 1000));
+
+/** A time of dl-ui's (ISO 8601), by this device's clock (ms): the one may be ahead of the other. */
+export const here = (iso) => Date.parse(iso) - state.ahead;
 
 export const ACTIVE = new Set(["queued", "running"]);
 /** Whether a job's last run went through all of its files: completed, or failed for some of them alone,

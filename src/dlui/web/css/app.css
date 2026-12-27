@@ -48,17 +48,18 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
 /* The links, a row a line (linkbox.js): a link's lines, as it's wrapped, close; rows further apart, a
    light rule between them, across the box's margin too; that, at their left, as wide as their buttons'
    cells (its own color where there are none, below the rows too). As tall as the rows (3 at least, 12
-   at most, then it scrolls); the first and the last as tall as the others. */
-.urls-wrap { position: relative; --gutter: 1.75rem; --row: calc(.75rem * 1.4 + .6rem); }
-.urls { padding: 0; font-size: .75rem; line-height: 1.4; white-space: pre-wrap; overflow-wrap: break-word;
+   at most, then it scrolls); the first and the last as tall as the others, on whole pixels (the queue
+   under it, on a phone, is too then: see .job .foot). */
+.urls-wrap { position: relative; --gutter: 1.75rem; --row: calc(1.0625rem + 2 * .3125rem); }
+.urls { padding: 0; font-size: .75rem; line-height: 1.0625rem; white-space: pre-wrap; overflow-wrap: break-word;
   min-height: calc(3 * var(--row) + 2px + 2 * var(--bs-border-width));
   max-height: calc(12 * var(--row) + 11px + 2 * var(--bs-border-width)); overflow-y: auto;
   background-image: linear-gradient(to right, var(--bs-tertiary-bg) calc(var(--gutter) - var(--bs-border-width)),
     var(--bs-border-color-translucent) 0 var(--gutter), transparent 0); }
-.urls > div { padding: .3rem .75rem .3rem calc(var(--gutter) + .45rem); }
+.urls > div { padding: .3125rem .75rem .3125rem calc(var(--gutter) + .45rem); }
 .urls > div + div { border-top: var(--bs-border-width) solid var(--bs-border-color-translucent); }
-.urls-wrap[data-empty]::after { content: attr(data-placeholder); position: absolute; top: calc(var(--bs-border-width) + .3rem);
-  left: calc(var(--bs-border-width) + var(--gutter) + .45rem); font: .75rem / 1.4 var(--bs-font-monospace);
+.urls-wrap[data-empty]::after { content: attr(data-placeholder); position: absolute; top: calc(var(--bs-border-width) + .3125rem);
+  left: calc(var(--bs-border-width) + var(--gutter) + .45rem); font: .75rem / 1.0625rem var(--bs-font-monospace);
   color: var(--bs-secondary-color); pointer-events: none; }
 /* Over the box, inside its border: the buttons, scrolled as the box is */
 .urls-layer { position: absolute; inset: var(--bs-border-width); overflow: hidden; pointer-events: none;
@@ -357,11 +358,13 @@ div.tool-head > .tool-marker { visibility: hidden; }
 /* A job: its status icon beside its title; under the icon, its eye (hide it from the queue, or show
    it again), on the line of its buttons. The icon's column is as wide as a button (.875rem, its
    padding and its border), and the body takes it in, in a column as wide (its gap is .1rem less). */
-.job { --side: calc(1.875rem + 2px); display: grid; grid-template-columns: var(--side) minmax(0, 1fr); column-gap: .5rem; padding: .45rem .6rem; }
+.job { --side: calc(1.875rem + 2px); display: grid; grid-template-columns: var(--side) minmax(0, 1fr); column-gap: .5rem; padding: .4375rem .6rem 0;
+  border-bottom: 0; } /* (its status bar ends it: a line under a gray one had looked a pixel more of it) */
+@media (forced-colors: active) { .job { border-bottom: 1px solid; } } /* (its bar has no color then) */
 @media (min-width: 576px) { .job { --side: calc(1.675rem + 2px); } }
 /* On top, across the card in small type (as the add form's "on … with …"): its profile; at the right,
    its tool's chip and when it was added; then its title beside its icon, then the rest. */
-.job .top { grid-area: 1 / 1 / 2 / -1; display: flex; align-items: center; gap: .4rem; min-width: 0; margin-bottom: .3rem;
+.job .top { grid-area: 1 / 1 / 2 / -1; display: flex; align-items: center; gap: .4rem; min-width: 0; height: 1.1875rem; margin-bottom: .3125rem;
   font-size: .75rem; color: var(--bs-secondary-color); }
 .job .top .badge { font-size: inherit; --bs-badge-padding-y: .2em; --bs-badge-padding-x: .45em; }
 .job .top .proxy { flex-shrink: 1; min-width: 0; margin-right: auto; overflow: hidden; text-overflow: ellipsis; }
@@ -390,8 +393,8 @@ div.tool-head > .tool-marker { visibility: hidden; }
 /* A job without a title yet (links are shown in logs only) */
 .untitled, .job .title.untitled { font-style: italic; font-weight: 400; color: var(--bs-secondary-color); }
 /* Under the title: the chips, a running job's progress bar and the actions on one line, each on its
-   middle (the buttons are the tallest), the eye under the icon; then the stats, and the error, across
-   the card. A running job's bar keeps a little room: its chips wrap first. */
+   middle (the buttons are the tallest), the eye under the icon; then its numbers, across the card. A
+   running job's bar keeps a little room: its chips wrap first. */
 .job { --bar: 0px; }
 .job.status-running { --bar: 2.5rem; }
 .job .body { grid-area: 3 / 1 / 4 / -1; display: grid; grid-template-columns: calc(var(--side) + .1rem) auto minmax(var(--bar), 1fr) auto;
@@ -405,12 +408,29 @@ div.tool-head > .tool-marker { visibility: hidden; }
 .job .actions > .way { margin-left: .25rem; } /* its way out, the last: a little apart */
 .job .actions .btn.solve { padding-inline: .9rem; }
 .job .actions [data-action="folder"]:disabled { --bs-btn-disabled-opacity: .38; }
-.job .stats { grid-area: 2 / 2 / 3 / -1; font-variant-numeric: tabular-nums; } /* digits as wide as each other: no wobble */
+/* Its numbers: how much it has at the left, how fast it goes at the right (on a line of its own where they
+   don't both fit); digits as wide as each other: no wobble */
+.job .stats { grid-area: 2 / 1 / 3 / -1; display: flex; flex-wrap: wrap; column-gap: .9rem; line-height: 1.1875rem; font-variant-numeric: tabular-nums; }
+.job .stats > :last-child { margin-left: auto; }
+/* Its status bar, at its foot, as wide as the card, in its status icon's color: what it's at, or how it ended
+   and why, cut short where it must be; at its end, how many of its files it's without. Its text on its middle
+   line by its capitals: the browser trims its line to them (from their baseline to cap height), padded alike
+   over and under (room for a "g", which the cut would take). A capital's 9 pixels tall in it, and it's 25, an
+   odd number too, on whole pixels: so are the rows above it (their heights in sixteenths of a rem), else its
+   edges and its text each went to the nearest ones, a pixel apart in some cards. */
+.job .foot { grid-area: 4 / 1 / 5 / -1; display: flex; align-items: center; column-gap: .9rem; height: 1.5625rem; margin: .25rem -.6rem 0;
+  padding-inline: .6rem; border-end-start-radius: inherit; border-end-end-radius: inherit; white-space: nowrap;
+  font-size: .78rem; font-variant-numeric: tabular-nums; }
+.job:has(.stats:empty) .foot { margin-top: .375rem; } /* (under its buttons: a little further) */
+.job .foot > span { text-box: trim-both cap alphabetic; padding-block: .4em; }
+.job .foot > .says { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* On a computer, both in line with its title */
+@media (min-width: 576px) { .job .stats { padding-left: calc(var(--side) + .5rem); } .job .foot { padding-left: calc(var(--side) + 1.1rem); } }
 /* Yellow text: a darker gold on a light background, where Bootstrap's yellow is hard to read
    (the owner's pick); its own yellow on a dark one. Icons, bars and buttons keep the bright one. */
 .text-gold { color: #b8860b; }
 [data-bs-theme="dark"] .text-gold { color: var(--bs-warning); }
-.job .stats:empty { display: none; } /* (a waiting or paused job's): no gap for it under the buttons */
+.job .stats:empty { display: none; } /* (a job's not listed yet): no gap for it under the buttons */
 .job .badge { font-size: .7rem; }
 /* A border like the site chip's, so as tall as it: stretched to it, its text sat above its middle. */
 .job .proxy { border: 1px solid var(--proxy); }
@@ -424,9 +444,9 @@ div.tool-head > .tool-marker { visibility: hidden; }
   background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .45), transparent); animation: bar-flow 2.4s var(--light, ease-in-out) infinite; }
 @keyframes bar-flow { to { transform: translateX(100%); } }
 @media (prefers-reduced-motion: reduce) { .job .progress-bar.flowing::after { display: none; } }
-@media (min-width: 576px) { .job :is(.eye, .actions) .btn { padding: .1rem .4rem; } } /* full size for fingers */
+@media (min-width: 576px) { .job :is(.eye, .actions) .btn { padding: .125rem .4rem; } } /* full size for fingers */
 /* A files button that can't be used, as the files couldn't be listed: it still says why, hovered or tapped. */
-.job.status-failed { box-shadow: inset 3px 0 0 var(--bs-danger); }
+.job.status-failed, .job.status-failed .foot { box-shadow: inset 3px 0 0 var(--bs-danger); }
 .min-w-0 { min-width: 0; }
 
 .files-filter { flex: 1 1 8rem; } /* beside the select and view buttons from 360px */

@@ -14,9 +14,11 @@ import { openFiles } from "./jobfiles.js";
 import { openOptions } from "./jobsheet.js";
 import { needsYou, openSolve } from "./solve.js";
 import {
-  ACTIVE, came, emit, endedWell, on, profile, proxyBadge, secondsLeft, siteBadge, sortedJobs, state, toolName, UNTITLED,
+  ACTIVE, came, emit, endedWell, here, on, profile, proxyBadge, secondsLeft, siteBadge, sortedJobs, state, toolName, UNTITLED,
 } from "./state.js";
-import { $, api, bytes, clock, compact, copyLink, esc, eta, format, parseSpeed, speed, stamp, storage, toast } from "./util.js";
+import {
+  $, api, bytes, clock, compact, copyLink, duration, esc, eta, format, parseSpeed, speed, stamp, storage, toast,
+} from "./util.js";
 
 const list = $("#jobs");
 const nodes = new Map(); // job id -> element
@@ -24,40 +26,35 @@ let showHidden = storage.get("dlui.queue.showHidden", false); // hidden jobs sho
 /** Whether a job's card is in the queue. */
 const inQueue = (job) => showHidden || !job.hidden;
 
+// Each status's icon, its color, its name, and its status bar's color, the same
 const STATUS = {
-  queued: ["bi-hourglass-split", "text-body-secondary", "Queued"],
-  paused: ["bi-pause-circle-fill", "text-warning", "Paused"],
-  running: ["bi-arrow-down-circle-fill", "text-primary", "Downloading"],
-  completed: ["bi-check-circle-fill", "text-success", "Done"],
-  failed: ["bi-x-octagon-fill", "text-danger", "Failed"],
-  cancelled: ["bi-slash-circle", "text-body-secondary", "Cancelled"],
+  queued: ["bi-hourglass-split", "text-body-secondary", "Queued", "secondary"],
+  paused: ["bi-pause-circle-fill", "text-warning", "Paused", "warning"],
+  running: ["bi-arrow-down-circle-fill", "text-primary", "Downloading", "primary"],
+  completed: ["bi-check-circle-fill", "text-success", "Done", "success"],
+  failed: ["bi-x-octagon-fill", "text-danger", "Failed", "danger"],
+  cancelled: ["bi-slash-circle", "text-body-secondary", "Cancelled", "secondary"],
 };
 /** A paused download getting files asked for now (its ⚡), or waiting its turn to: paused, as the
  * queue counts it, its bar yellow (a paused one's), sweeping while they come; ▶ resumes it all, and
  * the running tasks' pause stops them. */
 const lightning = (job) => (job.status === "running" || job.status === "queued") && job.stats?.grab?.length > 0;
-const LIGHTNING = ["bi-lightning-charge-fill", "text-warning", "Paused, getting files now"];
+const LIGHTNING = ["bi-lightning-charge-fill", "text-warning", "Paused, getting files now", "warning"];
 /** One that needs the user, for its captcha: counted by itself, waiting for them or as they solve it. */
-const CAPTCHA = ["bi-puzzle-fill", "text-primary", "Captcha needed"];
+const CAPTCHA = ["bi-puzzle-fill", "text-primary", "Captcha needed", "primary"];
+const statusOf = (job) => (lightning(job) ? LIGHTNING : needsYou(job) ? CAPTCHA : STATUS[job.status] || STATUS.queued);
 
-/** A value that never breaks across lines, e.g. "ETA 3:33". */
-const tight = (text) => text.replaceAll(" ", "\u00a0");
-const count = (n, word) => tight(`${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`);
+const count = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
 /** Whether a job's listing is the one file it saved (curl's), to play: its card says nothing of it. */
 const oneFile = (job) => Boolean(state.tools.find((t) => t.id === job.tool)?.one_file);
 
-/** A job's line under its title, as markup: the same parts, in the same order, whatever its state
- * (those it has). What it's doing or waiting for: its step, its place in line ("Retrying: 4:19 PM",
- * in gold: one that failed for now, or that MEGA's quota holds), listing its files or finding
- * their sizes; or, finished, when it ended, first ("Finished: 4:48 PM"; "Failed: 4:48 PM", in red;
- * "Cancelled: 4:48 PM"), and when its files that failed are tried again: "Failed: 4:48 PM (Retrying: 4:53 PM)". Why it
- * failed is in its log, not here. Its files: "184 / 615 files"
- * (downloaded, of those chosen), "615 files" (all of them downloaded, or none yet of a job waiting
- * to), "5 / 10 files" (completed, downloaded of all that it has: some weren't chosen, or new ones
- * were found since), "13+ files" (more than are known: being listed, or its listing's limits stopped it), and
- * those skipped, unavailable and failed. How big: "300 MB / 1.2 GB", or "1.2 GB" as its files are
- * (a paused or waiting one's of one file too, as far as it got); "+" while there's more than is
- * known. (How far it is, in all, its bar says.) Its speed and ETA, running; its attempts, failed. */
+/** A job's numbers, on a line under its title, as markup. At its left, how much it has got: its files,
+ * "184 / 615 files" (downloaded, of those chosen: those its site no longer has too), "615 files" (all of
+ * them downloaded, or none yet of a job waiting to), "5 / 10 files" (completed, downloaded of all that it
+ * has: some weren't chosen, or new ones were found since), "13+ files" (more than are known: being listed,
+ * or its listing's limits stopped it); and how big: "300 MB / 1.2 GB", or "1.2 GB" as its files are (a paused
+ * or waiting one's of one file too, as far as it got); "+" while there's more than is known. At its right, as
+ * it runs, its speed and ETA. (How far it is, in all, its bar says; what it's at, or how it ended, its foot.) */
 function statsHtml(job) {
   const s = job.stats || {};
   const running = job.status === "running", waiting = job.status === "queued" || job.status === "paused";
@@ -67,71 +64,139 @@ function statsHtml(job) {
   const l = listed && !oneFile(job) ? job.listing : null;
   const more = l?.state === "listing"; // more may be found
   const cut = Object.keys(l?.cut || {}).length > 0; // its limits stopped its listing: more are there
-  const ended = { failed: "Failed", cancelled: "Cancelled" }[job.status] ?? "Finished";
-  const finished = !running && !waiting && job.finished_at ? tight(`${ended}: ${clock(job.finished_at)}`) : "";
-  const retrying = job.retry_at ? tight(`Retrying: ${clock(job.retry_at, true)}`) : ""; // (its time, after midnight too)
-  // The first part, in its status's color: failed, or waiting to be tried again
-  const mark = job.status === "failed" ? "text-danger" : job.status === "queued" && retrying ? "text-gold" : "";
-  const parts = [];
-  const solve = job.solve ? captchaText(job) : null;
-  if (solve) parts.push(solve[0]);
-  else if (running && s.stage && s.stage !== "downloading" && s.stage !== "downloaded") parts.push(s.stage);
-  if (job.status === "queued" && !solve) parts.push(retrying || (inLine.has(job.id) ? placeText(job.id) : ""));
-  else if (finished) parts.push(retrying ? `${finished} (${retrying})` : finished); // (and its files that failed)
-  else if (retrying) parts.push(retrying);
-  if (more) parts.push(l.in_line ? "in line to list files…" : "listing files…");
-  else if (waiting && l?.looking_up) parts.push("finding sizes…");
+  const has = [], pace = [];
+  const chosen = l ? l.selected + (l.missing || 0) : 0;
   // All of its files downloaded, or none yet of one waiting to: just how many and how big they are.
-  const whole = l && ((!more && l.done >= l.selected) || (waiting && !l.done));
+  const whole = l && ((!more && l.done >= chosen) || (waiting && !l.done));
   // Completed without all of its files (some not chosen, new ones found since): downloaded, of all
   // that it has (but those unavailable): "5 / 10 files · 1.2 GB / 3.4 GB".
-  const has = l ? l.total - l.gone : 0;
-  const short = job.status === "completed" && l && !more && l.selected > 0 && l.done < has && l.size_all != null;
-  if (short) parts.push(tight(`${l.done.toLocaleString()} / ${has.toLocaleString()}${cut ? "+" : ""} files`));
+  const there = l ? l.total - l.gone : 0;
+  const short = job.status === "completed" && l && !more && l.selected > 0 && l.done < there && l.size_all != null;
+  if (short) has.push(`${l.done.toLocaleString()} / ${there.toLocaleString()}${cut ? "+" : ""} files`);
   else if (l?.total > 0) {
-    const of = `${l.selected.toLocaleString()}${more || cut ? "+" : ""}`;
-    const files = `${whole ? of : `${l.done.toLocaleString()} / ${of}`} file${l.selected === 1 && !more && !cut ? "" : "s"}`;
-    const one = l.total === 1 && l.selected === 1 && !more && !cut; // (a download of one file: not counted)
-    if (!one) parts.push(tight(l.selected ? files : "no files chosen"));
-  } else if (running && s.items) parts.push(tight(`${(s.item - 1).toLocaleString()} / ${s.items.toLocaleString()} files`)); // (those before the one it's on)
-  else if (running && s.files_done) parts.push(tight(`${s.files_done.toLocaleString()}+ files`));
-  else if (endedWell(job) && job.file_count > 1) parts.push(count(job.file_count, "file"));
-  if (!l && s.files_skipped && (running || endedWell(job))) parts.push(tight(`${s.files_skipped.toLocaleString()} skipped`));
-  if (unavailable(job)) parts.push(tight(`${unavailable(job).toLocaleString()} unavailable`));
-  if (failedFiles(job)) parts.push(tight(`${failedFiles(job).toLocaleString()} failed`));
+    const of = `${chosen.toLocaleString()}${more || cut ? "+" : ""}`;
+    const files = `${whole ? of : `${l.done.toLocaleString()} / ${of}`} file${chosen === 1 && !more && !cut ? "" : "s"}`;
+    const one = l.total === 1 && chosen === 1 && !more && !cut; // (a download of one file: not counted)
+    if (!one) has.push(chosen ? files : "No files chosen");
+  } else if (running && s.items) has.push(`${(s.item - 1).toLocaleString()} / ${s.items.toLocaleString()} files`); // (those before the one it's on)
+  else if (running && s.files_done) has.push(`${s.files_done.toLocaleString()}+ files`);
+  else if (endedWell(job) && job.file_count > 1) has.push(count(job.file_count, "file"));
   if (running) {
     const total = s.bytes_total || l?.size;
-    parts.push(sizes(s.bytes_done, total, !s.bytes_total && (!l || l.unsized > 0), whole));
-    if (s.speed) parts.push(`${bytes(s.speed)}/s`);
+    has.push(sizes(s.bytes_done, total, !s.bytes_total && (!l || l.unsized > 0), whole));
+    if (s.speed) pace.push(`${bytes(s.speed)}/s`);
     const left = eta(s.eta); // (none past 99 days)
-    if (left && (l || s.stage === "downloading")) parts.push(tight(`ETA ${left}`));
-  } else if (short) parts.push(sizes(l.done_size, l.size_all, l.unsized_all > 0, false));
-  else if (l) parts.push(sizes(l.done_size, l.size, more || l.unsized > 0, whole));
-  else if (waiting && s.bytes_done) parts.push(sizes(s.bytes_done, s.bytes_total, !s.bytes_total, false)); // (one file: so far)
+    if (left && (l || s.stage === "downloading")) pace.push(`ETA ${left}`);
+  } else if (short) has.push(sizes(l.done_size, l.size_all, l.unsized_all > 0, false));
+  else if (l) has.push(sizes(l.done_size, l.size, more || l.unsized > 0, whole));
+  else if (waiting && s.bytes_done) has.push(sizes(s.bytes_done, s.bytes_total, !s.bytes_total, false)); // (one file: so far)
   // How much its files take, over all its runs (of jobs done before dl-ui kept that: the last run's)
-  else if (endedWell(job)) parts.push(sizes(0, s.saved ?? (job.file_count > 1 ? null : s.bytes_total || s.bytes_done), false, true));
-  if (job.status === "failed" && job.attempts > 1) parts.push(count(job.attempts, "attempt"));
-  if (job.status === "failed" && s.page) parts.push("its page is kept");
-  if (running && !parts.some(Boolean) && !(job.progress > 0)) parts.push("starting…"); // (else its bar says how far)
-  const ink = solve ? solve[1] : mark;
-  return parts.filter(Boolean).map((part, i) => (i === 0 && ink ? `<span class="${ink}">${esc(part)}</span>` : esc(part)))
-    .join(" · ");
+  else if (endedWell(job)) has.push(sizes(0, s.saved ?? (job.file_count > 1 ? null : s.bytes_total || s.bytes_done), false, true));
+  const line = (parts) => parts.filter(Boolean).map(esc).join(" · ");
+  return line([...has, ...pace]) && `<span>${line(has)}</span><span>${line(pace)}</span>`;
 }
 
-/** What a file host's download says of its captcha, and in what color: that it needs the user; where it
- * is in line for its host (one at a time through a profile); till when its host has it wait; how its
- * browser gets on; or that there's none to use. */
-function captchaText(job) {
-  const { state: at, host, place, until, why, phase, picture } = job.solve;
-  if (at === "wait") return [tight(`${host}'s wait: ${clock(until, true)}`), "text-gold"];
-  if (at === "off") return [why, "text-gold"];
-  if (at === "line") return [tight(`${place > 1 ? `#${place}` : "next"} for ${host}`), ""];
-  if (at === "going" && picture == null) {
-    const left = phase === "countdown" ? secondsLeft(job) : 0;
-    const ends = left ? `: ${clock(new Date(Date.now() + left * 1000), true)}` : "";
-    return [{ countdown: tight(`${host}'s countdown${ends}`), sent: `waiting for ${host}…` }[phase] ?? `opening ${host}…`, ""];
+// --- a card's status bar, at its foot ---
+
+const SOON = 300; // s: with no more left than this, a wait counts down
+const waits = new Map(); // the jobs whose bars say when a wait ends -> when (ms, by this device's clock)
+let ticking = 0; // (a timer: when the next of them changes)
+
+/** When a job's wait ends (``at``: ms, by this device's clock): " in 4:32", counting down, once that's under 5
+ * minutes; else " at 4:53 PM" (its day too, past midnight). None once it's over. */
+function ends(job, at, soon = " in ", later = " at ") {
+  const left = Math.round((at - Date.now()) / 1000);
+  if (left <= 0) return "";
+  waits.set(job.id, at);
+  return left > SOON ? `${later}${clock(at, true)}` : `${soon}${duration(left)}`;
+}
+
+/** Draw the bars that say when a wait ends again as they change: each second, as they count down; once,
+ * as they start to. */
+function tick() {
+  for (const id of [...waits.keys()]) {
+    waits.delete(id);
+    if (state.jobs.has(id) && nodes.has(id)) drawFoot(state.jobs.get(id));
   }
-  return ["Captcha needed", "text-primary fw-semibold"];
+  goOn();
+}
+function goOn() {
+  clearTimeout(ticking);
+  if (!waits.size) return;
+  const half = 500; // (what's left is rounded: it changes half a second off)
+  const next = [...waits.values()].map((at) => {
+    const left = at - Date.now() + half;
+    return left > (SOON + 1) * 1000 ? left - (SOON + 1) * 1000 : left % 1000;
+  });
+  ticking = setTimeout(tick, Math.min(...next, 3_600_000) + 10); // (looked at again within the hour: timers go no further than days)
+}
+
+/** What a job's status bar says, at its left and at its right, in as few words as do: nothing that its chips,
+ * its icon or its color say already. At its left, what it's at, or waits for, or why it failed; at its right,
+ * what else there is to say: how many of its files it's without, what goes on as it waits, when it ended. */
+function says(job) {
+  const s = job.stats || {}, lacks = lacking(job);
+  if (job.status === "running") return [job.solve ? captchaText(job) : step(job), lacks];
+  if (job.status === "queued" || job.status === "paused") {
+    const { state: listing, in_line: later, looking_up: sizing } = job.listing || {};
+    const meanwhile = listing === "listing" ? `Listing ${later ? "soon" : "files"}` : sizing ? "Finding sizes" : lacks;
+    if (job.solve) return [captchaText(job), meanwhile];
+    if (lightning(job)) return [`Getting ${count(s.grab.length, "file")} next`, meanwhile];
+    if (job.status === "paused") return [after(job.why, "paused"), meanwhile];
+    return [job.retry_at ? after(job.why, again(job)) : placeText(inLine.get(job.id)), meanwhile];
+  }
+  if (job.status === "failed" && job.retry_at) return [after(job.why || lacks, again(job)), job.why && lacks]; // (its files that failed)
+  const what = job.status === "failed" ? job.why || lacks || "Failed" : job.status === "cancelled" ? "Cancelled" : "Finished";
+  const tries = job.error && job.attempts > 1 && count(job.attempts, "attempt");
+  return [what, [tries, what !== lacks && lacks, clock(job.finished_at)].filter(Boolean).join(" · ")];
+}
+
+/** Why, then what comes of it: "Server error; retrying in 4:32"; just that, where nothing's known of why. */
+const after = (why, what) => (why ? `${why}; ${what}` : what[0].toUpperCase() + what.slice(1));
+
+/** When a job is tried again: "retrying in 4:32", "retrying at 4:53 PM"; "retrying soon", as it waits for its turn. */
+const again = (job) => `retrying${ends(job, here(job.retry_at)) || " soon"}`;
+
+/** Where a job is in line: "Next in line", "#3 in line". */
+const placeText = (n) => (n == null ? "In line" : n === 1 ? "Next in line" : `#${n} in line`);
+
+/** What a running job is at: its step, and when it goes on from there, if it waits; or that it downloads. */
+function step(job) {
+  const { stage, until, speed: pace, downloading, grab } = job.stats || {};
+  if (stage && stage !== "downloading" && stage !== "downloaded") return `${stage}${until ? ends(job, here(until)) : ""}`;
+  if (lightning(job)) return `Getting ${count(grab.length, "file")} now`;
+  return stage || pace || downloading?.length ? "Downloading" : "Starting";
+}
+
+/** Which of its files a job is without, and why: "1 file failed, 2 unavailable"; or passed by (there already). */
+function lacking(job) {
+  const passed = job.listing?.state !== "ready" && (job.status === "running" || endedWell(job)) ? job.stats?.files_skipped : 0;
+  return [[failedFiles(job), "failed"], [unavailable(job), "unavailable"], [passed, "skipped"]].filter(([n]) => n)
+    .map(([n, what], i) => `${i ? n.toLocaleString() : count(n, "file")} ${what}`).join(", ");
+}
+
+/** What a file host's download says of its captcha: that it needs the user; where it is in line for its host
+ * (one at a time through a profile); when its host lets it, past its limit; how its browser gets on; or that
+ * there's none to use. */
+function captchaText(job) {
+  const { state: at, place, until, why, phase, picture } = job.solve;
+  if (at === "wait") return `Limit reached; ready${ends(job, here(until)) || " soon"}`;
+  if (at === "off") return why;
+  if (at === "line") return placeText(place);
+  if (at !== "going" || picture != null) return "Captcha needed";
+  if (phase === "sent") return "Waiting for site";
+  if (phase !== "countdown") return "Opening page";
+  return `Countdown${ends(job, Date.now() + (secondsLeft(job) || 0) * 1000, ": ", " till ")}`;
+}
+
+/** Draw a job's status bar, in its status icon's color. */
+function drawFoot(job) {
+  const el = nodes.get(job.id).querySelector(".foot");
+  waits.delete(job.id);
+  const [text, aside] = says(job);
+  const tone = statusOf(job)[3];
+  el.className = `foot bg-${tone}-subtle text-${tone}-emphasis`;
+  put(el, `<span class="says">${esc(text)}</span>${aside ? `<span>${esc(aside)}</span>` : ""}`);
 }
 
 /** When a job was added, with its day: "Dec 15, 4:31 PM" (another year's with it), as its card's time
@@ -150,19 +215,20 @@ const unavailable = (job) => Math.max(job.listing?.missing || 0, job.stats?.file
  * chosen. */
 const failedFiles = (job) => (job.listing?.state === "ready" ? job.listing.failed : job.stats?.files_failed) || 0;
 
-/** How big: "300 MB / 1.2 GB" (downloaded, of all); ``whole`` (or all of it downloaded), just "1.2
- * GB"; "+" if there's more than ``total`` says (some sizes not known, more files coming); "137 MB+"
- * with no total known. */
+/** How big: "300 MB / 1.2 GB" (downloaded, of all), "1.1 / 4.2 GB" (in the same unit); ``whole`` (or all of
+ * it downloaded), just "1.2 GB"; "+" if there's more than ``total`` says (some sizes not known, more files
+ * coming); "137 MB+" with no total known. */
 function sizes(done, total, more, whole) {
   const plus = more ? "+" : "";
-  if (!total) return done ? tight(`${bytes(done)}${plus}`) : "";
-  const all = whole || (done >= total && !more);
-  return tight(all ? `${bytes(total)}${plus}` : `${bytes(done || 0)} / ${bytes(total)}${plus}`);
+  if (!total) return done ? `${bytes(done)}${plus}` : "";
+  if (whole || (done >= total && !more)) return `${bytes(total)}${plus}`;
+  const [[some, unit], [, of]] = [done || 0, total].map((n) => bytes(n).split("\u00a0"));
+  return `${unit === of ? some : bytes(done || 0)} / ${bytes(total)}${plus}`;
 }
 
 // Where each waiting job is in line: they start oldest first, as downloads end, but a profile
-// held to fewer at once has its jobs wait for its own (those before them in line, and running).
-let inLine = new Map(); // id -> [place, profile] (profile: the full one it waits for, else null)
+// held to fewer at once has its jobs wait for its own, in a line of their own.
+let inLine = new Map(); // id -> its place there
 /** Each waiting job's place (those waiting to be retried later aside), as the server takes them: those
  * for files asked for now first, then by when they came, to the microsecond (to the second for jobs
  * from before 1.7, which tie by where they're shown); the ids of those whose place changed. */
@@ -180,13 +246,12 @@ function lineUp() {
     const limit = profile(job.proxy).max_active;
     if (limit != null && (going.get(job.proxy) || 0) >= limit) {
       behind.set(job.proxy, (behind.get(job.proxy) || 0) + 1);
-      return [job.id, [behind.get(job.proxy), job.proxy]];
+      return [job.id, behind.get(job.proxy)];
     }
     going.set(job.proxy, (going.get(job.proxy) || 0) + 1);
-    return [job.id, [++place, null]];
+    return [job.id, ++place];
   }));
-  const key = (id) => String(before.get(id) ?? "");
-  return [...new Set([...before.keys(), ...inLine.keys()])].filter((id) => key(id) !== String(inLine.get(id) ?? ""));
+  return [...new Set([...before.keys(), ...inLine.keys()])].filter((id) => before.get(id) !== inLine.get(id));
 }
 
 /** First in line, a job whose profile is full still waits for one of its downloads to end: say so. */
@@ -198,12 +263,6 @@ function waitsForProfile(job) {
   if (p?.max_active != null && running >= p.max_active) {
     toast(`Next through ${p.name}, once one of its downloads ends (${p.max_active} at a time)`, "secondary");
   }
-}
-
-/** "next in line", "#3 in line"; or for a full profile's, "next for Home SSH". */
-function placeText(id) {
-  const [n, waits] = inLine.get(id);
-  return tight(`${n === 1 ? "next" : `#${n}`} ${waits ? `for ${profile(waits).name}` : "in line"}`);
 }
 
 function button(action, icon, title, id, cls = "btn-outline-secondary") {
@@ -267,7 +326,7 @@ function actions(job) {
   if (ACTIVE.has(job.status)) {
     const pause = button("pause", "bi-pause-fill", "Pause (choose files, resume later)", id);
     const now = job.retry_at || job.solve?.state === "wait" ? button("next", "bi-arrow-clockwise", "Retry now", id)
-      : (inLine.get(job.id)?.[0] ?? job.solve?.place) > 1 ? button("next", "bi-chevron-double-up", "Start next", id) : "";
+      : (inLine.get(job.id) ?? job.solve?.place) > 1 ? button("next", "bi-chevron-double-up", "Start next", id) : "";
     return group(now, pause) + last;
   }
   if (job.status === "paused") {
@@ -318,7 +377,8 @@ const CARD = `<div class="top"></div>
     <div class="eye"></div><div class="chips"></div>
     <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div class="progress-bar"></div></div>
     <div class="actions"></div><div class="stats"></div>
-  </div>`;
+  </div>
+  <div class="foot"></div>`;
 const drawn = new WeakMap(); // element -> the markup in it
 const changed = new WeakMap(); // a card's buttons (its eye, the others, its chip) -> when they last changed
 const tapped = new WeakMap(); // a card's buttons (its eye, the others, its chip) -> when they were last tapped, and which
@@ -408,7 +468,7 @@ function render(job) {
     el.innerHTML = CARD;
     nodes.set(job.id, el);
   }
-  const [icon, color, label] = lightning(job) ? LIGHTNING : needsYou(job) ? CAPTCHA : STATUS[job.status] || STATUS.queued;
+  const [icon, color, label] = statusOf(job);
   const how = pick(job);
   el.className = `list-group-item job status-${job.status}${how ? " job-clickable" : ""}`;
   el.dataset.id = job.id;
@@ -456,6 +516,8 @@ function render(job) {
   put(el.querySelector(".eye"), group(eye));
   put(el.querySelector(".actions"), actions(job));
   drawBar(el.querySelector(".progress"), job);
+  drawFoot(job);
+  goOn(); // (its wait, if it's in one)
   return el;
 }
 
@@ -826,4 +888,8 @@ function atMidnight() {
   }, next - now);
 }
 atMidnight();
-document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && redate());
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible") return;
+  redate();
+  tick(); // (its timers were held back)
+});

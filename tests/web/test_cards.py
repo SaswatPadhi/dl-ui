@@ -4,19 +4,24 @@ options, its log), and the navbar, on top as the page scrolls past them."""
 
 from __future__ import annotations
 
+import io
 import re
 from collections.abc import Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
+from PIL import Image
 
 from dlui.downloaders import Item
 from tests.web.conftest import (
     DESKTOP,
     NAMES,
+    PHONE,
     add,
     close_files,
     finished_job,
+    gallery,
     open_page,
     serve,
     settled,
@@ -128,15 +133,150 @@ def test_todays_time_alone_its_day_after_midnight(browser, base):
     assert re.fullmatch(time, page.evaluate(shown, f"{card(added)} .added"))
     title = page.get_attribute(f"{card(added)} .added", "title")
     assert re.fullmatch(rf"Added [A-Z][a-z]{{2}} \d{{1,2}}, {time}", title)
-    assert re.match(rf"Finished:\s{time}", page.inner_text(f"{card('done00')} .stats"))
+    ended = f"{card('done00')} .foot > :last-child"
+    assert re.fullmatch(time, page.inner_text(ended))
     page.clock.run_for(4000)
     until(page, f"(sel) => !/^\\d/.test(({shown})(sel))", f"{card(added)} .added")
     assert page.evaluate(shown, f"{card(added)} .added") == title.removeprefix("Added ")
-    assert re.match(
-        r"Finished:\s[A-Z][a-z]{2}\s\d{1,2}\b", page.inner_text(f"{card('done00')} .stats")
-    )
+    assert re.fullmatch(r"[A-Z][a-z]{2} \d{1,2}", page.inner_text(ended))
     page.context.close()
     assert not page.errors
+
+
+# A job changed, as the live updates would say; and what its status bar says then, and its color
+SAYS = """async ([id, change]) => {
+  const { emit, state } = await import('./js/state.js');
+  const plain = { stats: {}, listing: null, error: null, why: null, retry_at: null };
+  const prev = state.jobs.get(id), job = { ...prev, ...plain, ...change };
+  state.jobs.set(id, job);
+  emit('job', { job, prev });
+  const foot = document.querySelector(`.job[data-id="${id}"] .foot`);
+  const [, color] = /bg-(\\w+)-subtle/.exec(foot.className);
+  return [...[...foot.children].map((span) => span.textContent), color];
+}"""
+
+
+def test_a_cards_status_bar(browser):
+    """In its status icon's color: what a job's at, waits for, or why it failed; and at its end, how
+    many files it's without, what goes on as it waits, when it ended. (Its numbers: above it.)"""
+    listing = {"state": "ready", "total": 12, "selected": 10, "gone": 2, "missing": 2, "done": 9}
+    listing |= {"failed": 1, "size": 5 << 30, "done_size": 3 << 30}
+    lacks, without = "1 file failed, 2 unavailable", {**listing, "failed": 0, "done": 10}
+    coming = {"stage": "downloading", "speed": 3 << 20, "eta": 100, "bytes_done": 3 << 30}
+    listed = {"listing": {"state": "listing"}}
+    running, queued, failed = ({"status": s} for s in ("running", "queued", "failed"))
+    soon = {"retry_at": "2020-01-01T00:00:00+00:00"}  # (it waits for its turn)
+    refused = {"error": "…", "why": "Sign in required", "attempts": 4}
+    looks = [
+        (running, ["Starting", "primary"]),
+        (running | {"stats": {"stage": "Merging"}}, ["Merging", "primary"]),
+        (running | {"stats": {"grab": [3, 4]}}, ["Getting 2 files now", "warning"]),
+        (queued, ["Next in line", "secondary"]),
+        (queued | listed, ["Next in line", "Listing files", "secondary"]),
+        (queued | soon | {"why": "No answer"}, ["No answer; retrying soon", "secondary"]),
+        ({"status": "paused"}, ["Paused", "warning"]),
+        (failed | soon | {"listing": listing}, [f"{lacks}; retrying soon", "danger"]),
+        (failed | refused, ["Sign in required", "4 attempts · 2:30 PM", "danger"]),
+        (failed | {"listing": without}, ["2 files unavailable", "2:30 PM", "danger"]),
+        ({"status": "cancelled"}, ["Cancelled", "2:30 PM", "secondary"]),
+        ({"status": "completed"}, ["Finished", "2:30 PM", "success"]),
+        (running | {"stats": coming, "listing": listing}, ["Downloading", lacks, "primary"]),
+    ]
+    with serve(jobs=[gallery(0, "completed")]) as site:
+        page = open_page(browser, site.url, DESKTOP, locale="en-US", timezone_id="UTC")
+        page.wait_for_selector(card("done00"))
+        ended = {"finished_at": f"{datetime.now(UTC).date()}T14:30:00+00:00"}
+        for change, says in looks:
+            assert page.evaluate(SAYS, ["done00", ended | change]) == says, change
+        numbers = page.locator(f"{card('done00')} .stats > span").all_inner_texts()
+        assert [text.replace("\xa0", " ") for text in numbers] == [
+            "9 / 12 files · 3.0 / 5.0 GB",
+            "3.0 MB/s · ETA 1:40",
+        ]
+        page.context.close()
+        assert not page.errors
+
+
+def test_a_wait_counts_down_once_its_close(browser):
+    """A job that's to be tried again says when; from 5 minutes before, how long is left, each
+    second; then that it's soon. By dl-ui's clock: this device's is an hour ahead."""
+    with serve(finished=1) as site:
+        page = open_page(browser, site.url, DESKTOP, locale="en-US")
+        ahead = datetime.now(UTC) + timedelta(hours=1)
+        page.clock.install(time=ahead)
+        page.reload()
+        page.wait_for_selector(card("done00"))
+        page.clock.pause_at(ahead + timedelta(minutes=1))
+        again = datetime.now(UTC) + timedelta(minutes=7)  # (by the page's, in 6)
+        change = {"status": "queued", "retry_at": again.isoformat(), "why": "No answer"}
+        [says, _] = page.evaluate(SAYS, ["done00", change])
+        assert re.fullmatch(r"No answer; retrying at \d+:\d\d [AP]M", says)
+        page.clock.run_for(70_000)
+        left = []
+        for _ in range(3):
+            says = page.inner_text(f"{card('done00')} .foot")
+            minutes, seconds = re.fullmatch(r"No answer; retrying in (\d):(\d\d)", says).groups()
+            left.append(60 * int(minutes) + int(seconds))
+            page.clock.run_for(1000)
+        assert 280 < left[0] < 300 and [left[0] - n for n in left] == [0, 1, 2]
+        page.clock.run_for(300_000)
+        assert page.inner_text(f"{card('done00')} .foot") == "No answer; retrying soon"
+        page.context.close()
+        assert not page.errors
+
+
+def edges(rows: list[float]) -> tuple[float, float]:
+    """Where a glyph begins and ends, down the screen, by how much of each row it covers."""
+    on = [y for y, covered in enumerate(rows) if covered > 0.08]
+    return on[0] + 1 - min(rows[on[0]], 1), on[-1] + min(rows[on[-1]], 1)
+
+
+@pytest.mark.parametrize("scale", [1, 2, 3])
+def test_a_status_bars_text_is_on_its_middle(browser, scale):
+    """As a screen paints it, a computer's or a phone's (3 of its pixels to one of the page's): each
+    bar's capitals are as far from its top edge as from its bottom one, to a pixel of the screen's,
+    whatever's above it in its card."""
+    looks = ("running", "queued", "paused", "failed", "cancelled", "completed")
+    title = "A title that takes both of the lines it may on a phone's screen, and then some more"
+    more = {"running": {"stats": {"bytes_done": 3 << 30}}, "paused": {"title": title}}
+    with serve(finished=len(looks)) as site:
+        page = open_page(browser, site.url, PHONE, device_scale_factor=scale)
+        page.wait_for_selector(card("done00"))
+        off = {}
+        for i, status in enumerate(looks):
+            page.evaluate(SAYS, [f"done{i:02d}", {"status": status, **more.get(status, {})}])
+        settled(page, RECT, f"{card('done00')} .foot")  # (the line over the queue: counted anew)
+        for i, status in enumerate(looks):
+            foot = f"{card(f'done{i:02d}')} .foot"
+            box = page.evaluate(
+                """(sel) => { const foot = document.querySelector(sel);
+                foot.scrollIntoView({ block: 'center', behavior: 'instant' });
+                for (const text of foot.children) text.textContent = 'H';
+                const [{ left, top, bottom }, text] = [foot, foot.firstElementChild]
+                  .map((el) => el.getBoundingClientRect());
+                return { left, top, bottom, at: text.left }; }""",
+                foot,
+            )
+            clip = {"x": box["left"], "y": int(box["top"]) - 3, "width": 60, "height": 34}
+            shot = Image.open(io.BytesIO(page.screenshot(clip=clip))).convert("RGB")
+            px, middle = shot.load(), int((box["top"] + box["bottom"]) / 2 - clip["y"]) * scale
+            own = px[shot.width - 1, middle]  # (its color, clear of the text)
+
+            def unlike(x: int, y: int, px: Any = px, own: Any = own) -> int:
+                return sum(abs(a - b) for a, b in zip(px[x, y], own, strict=True))
+
+            top, bottom = middle, middle + 1
+            while unlike(shot.width - 1, top - 1) < 8:
+                top -= 1
+            while unlike(shot.width - 1, bottom) < 8:
+                bottom += 1
+            columns = range(int((box["at"] - box["left"]) * scale), shot.width - 1)
+            rows = [max(unlike(x, y) for x in columns) for y in range(top, bottom)]
+            first, last = edges([value / max(rows) for value in rows])
+            off[status] = round((first - (bottom - top - last)) / 2, 2)
+        assert all(abs(by) <= 0.6 for by in off.values()), off  # (screen pixels, + lower)
+        page.context.close()
+        assert not page.errors
 
 
 MARKED = """() => [...document.querySelectorAll('#sort-menu [data-sort].active')].map((item) =>
