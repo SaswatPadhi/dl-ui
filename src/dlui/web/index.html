@@ -511,7 +511,7 @@
             </div>
 
             <div class="tab-content settings-pane">
-              <!-- Downloads & Previews (limits.js, prefetch.js) -->
+              <!-- Downloads, Previews & Prefetch (limits.js, prefetch.js) -->
               <div id="tab-downloads" class="tab-pane set-pane show active" role="tabpanel" aria-labelledby="tab-btn-downloads">
                 <section>
                   <div class="set-head">
@@ -599,10 +599,10 @@
                         <button id="pv-more" type="button" class="btn btn-sm btn-outline-secondary pv-step" title="One clip more: where they're furthest apart"
                           aria-label="One clip more"><i class="bi bi-plus-lg" aria-hidden="true"></i></button>
                       </div>
-                      <div class="set-subtoggle">
-                        <label class="form-check-label set-desc" for="pv-mega">Include MEGA<span aria-hidden="true">*</span></label>
+                      <div class="pv-switches">
                         <div class="form-check form-switch mb-0">
                           <input id="pv-mega" class="form-check-input" type="checkbox" role="switch" aria-describedby="pv-quota-note">
+                          <label class="form-check-label" for="pv-mega">Include MEGA<span aria-hidden="true">*</span></label>
                         </div>
                       </div>
                     </div>
@@ -615,10 +615,18 @@
                         <div id="pv-sleep" class="dropdown" role="group" aria-labelledby="pv-sleep-label"></div>
                       </div>
                     </div>
+                  </div>
+                </section>
+
+                <section id="prefetch">
+                  <div class="set-head">
+                    <h3 class="h6 mb-0">Prefetch</h3>
+                  </div>
+                  <div class="list-group set-card">
                     <div class="list-group-item set-row-stack">
                       <div class="set-row-top">
                         <div class="set-meta">
-                          <span id="pv-prefetch-label" class="set-title">Prefetch</span>
+                          <span id="pv-prefetch-label" class="set-title">Previews</span>
                           <span class="set-desc">Top items per sort order</span>
                         </div>
                         <div class="set-ctrl">
@@ -636,8 +644,40 @@
                         </div>
                       </div>
                     </div>
+                    <div class="list-group-item set-row-stack">
+                      <div class="set-row-top">
+                        <div class="set-meta">
+                          <span class="set-title">File ends</span>
+                          <span class="set-desc">To open files as they download</span>
+                        </div>
+                        <div class="set-ctrl set-pair">
+                          <span class="set-pair-item">
+                            <span id="fe-most-label" class="set-unit">Max.</span>
+                            <div id="fe-most" class="dropdown" role="group" aria-labelledby="fe-most-label"></div>
+                          </span>
+                        </div>
+                      </div>
+                      <div class="pv-switches">
+                        <div class="form-check form-switch mb-0">
+                          <input id="fe-videos" class="form-check-input" type="checkbox" role="switch">
+                          <label class="form-check-label" for="fe-videos">Videos</label>
+                        </div>
+                        <div class="form-check form-switch mb-0">
+                          <input id="fe-audio" class="form-check-input" type="checkbox" role="switch">
+                          <label class="form-check-label" for="fe-audio">Audio</label>
+                        </div>
+                        <div class="form-check form-switch mb-0">
+                          <input id="fe-archives" class="form-check-input" type="checkbox" role="switch">
+                          <label class="form-check-label" for="fe-archives">Archives</label>
+                        </div>
+                        <div class="form-check form-switch mb-0">
+                          <input id="fe-mega" class="form-check-input" type="checkbox" role="switch" aria-describedby="pv-quota-note">
+                          <label class="form-check-label" for="fe-mega">Include MEGA<span aria-hidden="true">*</span></label>
+                        </div>
+                      </div>
+                    </div>
                   </div>
-                  <p id="pv-quota-note" class="set-foot mb-0">* MEGA clip previews use transfer quota.</p>
+                  <p id="pv-quota-note" class="set-foot mb-0">* MEGA clips and file ends use transfer quota.</p>
                 </section>
               </div>
 

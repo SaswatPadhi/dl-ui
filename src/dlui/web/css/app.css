@@ -251,6 +251,7 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
 .set-pair { flex-wrap: wrap; gap: .4rem .75rem; }
 .set-pair-item { display: inline-flex; align-items: center; gap: .4rem; }
 .set-unit { font-size: .8125rem; color: var(--bs-secondary-color); white-space: nowrap; }
+.set-pair-item:has(.dropdown-toggle:disabled) > .set-unit { opacity: .5; } /* (as a switch's name) */
 .set-speed, .set-slider { width: 14.5rem; max-width: 100%; }
 .set-speed .form-range, .set-slider .form-range, .set-balance .form-range { flex: 1 1 auto; min-width: 4rem; touch-action: pan-y; }
 #speed-text { flex: 0 0 5.25rem; padding-inline: .4rem; text-align: end; font-variant-numeric: tabular-nums; }
@@ -259,9 +260,6 @@ main *:not(.urls *, .urls-layer *) { scroll-margin-top: calc(var(--banner-height
 .form-range + .dd-balance-head { margin-top: .35rem; } /* (another slider's, under one) */
 .dd-balance-head .dd-value { min-width: 0; color: var(--bs-body-color); font-weight: 500; }
 .dd-value { min-width: 2.6rem; text-align: end; font-size: .8125rem; font-weight: 500; font-variant-numeric: tabular-nums; }
-.set-subtoggle { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding-top: .1rem; }
-.set-subtoggle .form-switch { display: flex; padding-left: 0; min-height: 0; }
-.set-subtoggle .form-switch .form-check-input { float: none; margin: 0; }
 .set-foot { font-size: .78rem; color: var(--bs-secondary-color); margin-top: .4rem; padding-inline: .15rem; }
 .settings-sub { font-size: .8125rem; font-weight: 600; color: var(--bs-secondary-color); margin: .75rem 0 .45rem; }
 .set-fold:not([open]) > summary { margin-bottom: 0; }

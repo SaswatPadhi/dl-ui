@@ -1,6 +1,7 @@
-// Settings' previews, under Downloads: how the file picker's pictures and clips are fetched. Each
-// change is saved at once (PUT /settings {previews}), and what the server has comes with the
-// queue's state (another page's change too). The clips' track is a video, each of its clips where
+// Settings' previews, under Downloads: how the file picker's pictures and clips are fetched, and
+// what's prefetched (Prefetch: the first files' previews, and downloading files' ends, of the kinds
+// chosen, so that they open as they download). Each change is saved at once (PUT /settings
+// {previews}), and what the server has comes with the queue's state (another page's change too). The clips' track is a video, each of its clips where
 // it's cut from: dragged by a pointer or a finger (a tap on the track takes the nearest clip
 // there), or moved by keys, and saved as it's let go. − takes the clip last moved away (else the
 // last one), + adds one in the middle of the widest gap (the others stay where they are); Reset
@@ -15,11 +16,13 @@ const CUTS = [1, 2, 3, 4]; // clips cut at once, each download's
 const MOST = 8; // a video's clips, at most (previews.MOST_CLIPS)
 const SECONDS = [1, 2, 3, 4, 5]; // each clip's
 const SLEEPS = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]; // at most, before a request
+const ENDS = [1, 2, 5, 10, 20, 50]; // MB of a downloading file's end, at most
+const KINDS = { "fe-videos": "ends_videos", "fe-audio": "ends_audio", "fe-archives": "ends_archives" };
 const GAP = 0.02; // between two clips' places, at least
 const LAST = 0.98; // a clip's place, at most (one at the very end would have nothing to show)
 const KEYS = { ArrowLeft: -0.01, ArrowDown: -0.01, ArrowRight: 0.01, ArrowUp: 0.01, PageDown: -0.1, PageUp: 0.1 };
 
-const box = $("#previews");
+const boxes = [$("#previews"), $("#prefetch")];
 const track = $("#pv-track");
 let drawn = ""; // the choice as drawn (JSON): drawn again only when it changes
 let places = []; // the clips' places, as shown (dragged, but not saved yet)
@@ -75,6 +78,13 @@ function draw(force = false) {
   $("#pv-clips").disabled = !now.prefetch;
   $("#pv-quota").checked = clips && now.clips_quota && now.prefetch_quota;
   $("#pv-quota").disabled = !clips || !now.clips_quota;
+  // Files' ends: of none of the kinds, none at all (MEGA's neither: shown off meanwhile, as saved)
+  pick($("#fe-most"), now.ends_most, ENDS, "Of each file's end, at most", "bi-skip-end", (n) => `${n} MB`);
+  for (const [id, field] of Object.entries(KINDS)) $(`#${id}`).checked = now[field];
+  const kinds = Object.values(KINDS).some((field) => now[field]);
+  $("#fe-most button").disabled = !kinds;
+  $("#fe-mega").checked = kinds && now.ends_quota;
+  $("#fe-mega").disabled = !kinds;
   drawTrack();
 }
 
@@ -211,19 +221,22 @@ $("#pv-more").addEventListener("click", () => {
   recount([...places.slice(0, widest), at, ...places.slice(widest)], widest);
 });
 
-box.addEventListener("click", (ev) => {
-  const item = ev.target.closest("[data-value]");
-  if (!item) return;
-  const value = Number(item.dataset.value);
-  const field = {
-    "pv-prefetch": "prefetch",
-    "pv-pictures": "pictures_at_once",
-    "pv-cuts": "clips_at_once",
-    "pv-seconds": "clip_seconds",
-    "pv-sleep": "sleep",
-  }[item.closest(".dropdown")?.id];
-  if (field) save({ [field]: value });
-});
+for (const box of boxes) {
+  box.addEventListener("click", (ev) => {
+    const item = ev.target.closest("[data-value]");
+    if (!item) return;
+    const value = Number(item.dataset.value);
+    const field = {
+      "pv-prefetch": "prefetch",
+      "pv-pictures": "pictures_at_once",
+      "pv-cuts": "clips_at_once",
+      "pv-seconds": "clip_seconds",
+      "pv-sleep": "sleep",
+      "fe-most": "ends_most",
+    }[item.closest(".dropdown")?.id];
+    if (field) save({ [field]: value });
+  });
+}
 /** A switch tapped or clicked doesn't stay focused, looking it (the keyboard's stays). */
 const toggled = (ev) => ev.target.matches(":focus-visible") || ev.target.blur();
 $("#pv-clips").addEventListener("change", (ev) => {
@@ -238,5 +251,11 @@ $("#pv-quota").addEventListener("change", (ev) => {
   toggled(ev);
   save({ prefetch_quota: ev.target.checked });
 });
+for (const [id, field] of [...Object.entries(KINDS), ["fe-mega", "ends_quota"]]) {
+  $(`#${id}`).addEventListener("change", (ev) => {
+    toggled(ev);
+    save({ [field]: ev.target.checked });
+  });
+}
 
 on("queue", () => draw());

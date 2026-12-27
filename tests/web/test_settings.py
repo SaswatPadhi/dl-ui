@@ -1,5 +1,5 @@
-"""Settings, in a browser: its duplicates (when files are copies) and Auto's, each change saved at
-once."""
+"""Settings, in a browser: its duplicates (when files are copies), Auto's, Retries and File ends,
+each change saved at once."""
 
 from __future__ import annotations
 
@@ -268,3 +268,43 @@ def test_retries_are_chosen_in_downloads(page):
     page.click('#retry-every [data-count="600"]')
     until(page, f'() => JSON.stringify(({shown})()) === \'["No limit","10 min"]\'')
     assert page.evaluate(retries) == {"max": None, "every": 600}
+
+
+def test_file_ends_are_chosen_under_prefetch(page):
+    """Settings' File ends, under Prefetch: its kinds, and MEGA's own switch (apart from its
+    clips'), saved as they're flipped, and its Max. as it's chosen; with none of its kinds, Max.
+    and MEGA's greyed out, MEGA's off as it's shown (as saved, once a kind is on again)."""
+    previews = "async () => (await (await fetch('api/state')).json()).queue.previews"
+    shown = """() => {
+      const [most, mega] = [$('#fe-most .dropdown-toggle'), $('#fe-mega')];
+      const kinds = ['videos', 'audio', 'archives'].map((kind) => $(`#fe-${kind}`).checked);
+      return JSON.stringify([most.textContent.trim(), most.disabled, ...kinds, mega.checked,
+        mega.disabled]);
+    }""".replace("$(", "document.querySelector(")
+    shows = f"(want) => ({shown})() === JSON.stringify(want)"
+    page.click('[data-bs-target="#settings-modal"]')
+    until(page, shows, ["5 MB", False, True, True, True, False, False])
+    page.click("#fe-mega")
+    until(page, f"async () => (await ({previews})()).ends_quota")
+    chosen = page.evaluate(previews)
+    assert (chosen["clips_quota"], chosen["prefetch_quota"]) == (True, False)  # (clips': apart)
+    for kind in ("videos", "audio", "archives"):
+        page.click(f"#fe-{kind}")
+    until(page, shows, ["5 MB", True, False, False, False, False, True])
+    chosen = page.evaluate(previews)
+    assert not (chosen["ends_videos"] or chosen["ends_audio"] or chosen["ends_archives"])
+    assert chosen["ends_quota"]  # (as it was)
+    page.click("#fe-audio")
+    until(page, shows, ["5 MB", False, False, True, False, True, False])
+    page.click("#fe-most > button")
+    assert page.locator("#fe-most .dropdown-item").all_text_contents() == [
+        "1 MB",
+        "2 MB",
+        "5 MB",
+        "10 MB",
+        "20 MB",
+        "50 MB",
+    ]
+    page.click('#fe-most [data-value="20"]')
+    until(page, shows, ["20 MB", False, False, True, False, True, False])
+    assert page.evaluate(previews)["ends_most"] == 20
