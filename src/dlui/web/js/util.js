@@ -9,6 +9,14 @@ export function esc(value) {
 
 export const $ = (sel) => document.querySelector(sel);
 
+/** Whether two answers of the server's (or parts of them) say the same. */
+export function same(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  const keys = Object.keys(b);
+  return keys.length === Object.keys(a).length && keys.every((key) => same(a[key], b[key]));
+}
+
 /** What's thrown as dl-ui can't be reached (`unreachable`): the page's banner says so, over everything
  * (main.js: "dlui:unreachable"), so that no window has to. */
 function unreachable(message, status) {

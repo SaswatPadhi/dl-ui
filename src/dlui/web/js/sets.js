@@ -18,18 +18,23 @@ import { clipOf, keyOf, likeness, openDupes, pictureOf, refOf, sayGone } from ".
 import { baseName, current, hollow, keyOf as keyOrder, nameQuery, openWindow, plural, put, UNFOUND } from "./files.js";
 import { FolderFiles, numberOf, POLL } from "./folderfiles.js";
 import { layers } from "./layers.js";
-import { $, api, bytes, inParts, storage, toast } from "./util.js";
+import { $, api, bytes, inParts, same, storage, toast } from "./util.js";
 
 const POLL_MOST = 5000;
 const MANY = 5000; // sets: looked through once typing stops a moment
 const AT_ONCE = 100; // files that go in one request
 const ICON = layers(3, 1);
 
-/** A set, as the server has it: its best copy's, with what's said of the others. */
-function setOf({ file, copies }) {
-  const ref = refOf(file);
-  const key = `set:${keyOf(ref)}`;
-  const rest = copies.map((copy) => ({ ...copy, ref: refOf(copy) }));
+/** What a set is known by: where its best copy is. */
+const setKey = (said) => `set:${keyOf(refOf(said.file))}`;
+
+/** A set, as the server has it (``said``): its best copy's, with what's said of the others (``at``: where
+ * each is, as they're told apart by). */
+function setOf(said) {
+  const { file, copies } = said;
+  const key = setKey(said);
+  const placed = (copy) => { const ref = refOf(copy); return { ...copy, ref, at: keyOf(ref) }; };
+  const rest = copies.map(placed);
   const sure = rest.filter((copy) => copy.overall != null); // (else by their names alone, so far)
   const known = (copies) => copies.map((copy) => copy.size).filter((size) => size != null);
   const sum = (sizes) => (sizes.length ? sizes.reduce((all, size) => all + size, 0) : null);
@@ -37,10 +42,10 @@ function setOf({ file, copies }) {
   const all = known([file, ...copies]);
   const names = [file, ...copies].map((copy) => baseName(copy.name).toLowerCase());
   return {
-    ...file, ref, key, idx: numberOf(key), name: baseName(file.name), rest,
+    ...placed(file), said, key, idx: numberOf(key), name: baseName(file.name), rest,
     names: [...new Set(names)],
     copies: 1 + rest.length,
-    dupes: [1 + rest.length, [ref, ...rest.map((copy) => copy.ref)].filter((at) => at.path != null).length],
+    dupes: [1 + rest.length, [file, ...copies].filter((copy) => copy.path != null).length],
     extra: sum(sizes),
     more: sizes.length < sure.length, // (some aren't known to be so big)
     space: sum(all), // (all of them take)
@@ -53,7 +58,7 @@ function setOf({ file, copies }) {
 /** The extra copies of some sets, each once (one may be in two), by where it is. */
 function extras(sets) {
   const found = new Map();
-  for (const { rest } of sets) for (const copy of rest) if (copy.overall != null) found.set(keyOf(copy.ref), copy);
+  for (const { rest } of sets) for (const copy of rest) if (copy.overall != null) found.set(copy.at, copy);
   return found;
 }
 
@@ -65,14 +70,15 @@ const extraOf = (size, more, word = "extra") => (size ? `${bytes(size)}${more ? 
 function going(sets, exact) {
   const goes = new Map(); // by where it is
   const stay = new Set();
-  for (const { ref, rest } of sets) {
-    const refs = [ref, ...rest.map((copy) => copy.ref)];
+  for (const best of sets) {
+    const { rest } = best;
     for (const copy of rest) {
-      const early = copy.ref.path != null && ref.path == null; // (it's here, the best one isn't yet)
-      const left = exact || early ? refs[copy.twin] : copy.overall != null && ref;
+      const early = copy.path != null && best.path == null; // (it's here, the best one isn't yet)
+      const twin = copy.twin === 0 ? best : rest[copy.twin - 1];
+      const left = exact || early ? twin : copy.overall != null && best;
       if (!left) continue;
-      stay.add(keyOf(left));
-      goes.set(keyOf(copy.ref), { copy, left });
+      stay.add(left.at);
+      goes.set(copy.at, { copy, left });
     }
   }
   for (const at of stay) goes.delete(at); // (what stays for one set stays for all)
@@ -83,9 +89,8 @@ function going(sets, exact) {
 function told(goes) {
   const sets = new Map();
   for (const { copy, left } of goes) {
-    const at = keyOf(left);
-    if (!sets.has(at)) sets.set(at, { file: left, copies: [] });
-    sets.get(at).copies.push(copy.ref);
+    if (!sets.has(left.at)) sets.set(left.at, { file: left.ref, copies: [] });
+    sets.get(left.at).copies.push(copy.ref);
   }
   return [...sets.values()];
 }
@@ -97,6 +102,7 @@ class Sets extends FolderFiles {
   unchanged = 0; // the times in a row they were listed as they were
   comparing = true; // whether there are files still to be compared
   busy = null; // while what's extra goes: {done, all}, how many have
+  sums = null; // what's said of those shown, all told, and which exact extras go (summarize)
 
   get kind() { return "sets"; }
 
@@ -150,7 +156,9 @@ class Sets extends FolderFiles {
     this.unchanged = 0;
     this.tag = asked.headers.get("ETag");
     this.comparing = asked.body.comparing;
-    this.take(asked.body.sets.map(setOf));
+    // (of thousands, most are as they were, each time: those stay)
+    const was = (said) => this.byIdx.get(numberOf(setKey(said)));
+    this.take(asked.body.sets.map((said) => (same(was(said)?.said, said) ? was(said) : setOf(said))));
     if (!this.items.length) this.settle([]); // (whether there may be some yet)
   }
 
@@ -218,13 +226,17 @@ class Sets extends FolderFiles {
    * extras" where none of them is downloaded. */
   summarize() {
     if (!this.shown) return;
-    const shown = this.found();
-    const extra = [...extras(shown).values()];
     const sum = (copies) => copies.reduce((size, copy) => size + (copy.size || 0), 0);
-    const said = [plural(shown.length, "set"), extraOf(sum(extra), extra.some((copy) => copy.size == null))];
-    put("#sets-summary", this.items.length ? said.filter(Boolean).map((part) => `· ${part}`).join(" ") : "");
+    const { items } = this, query = nameQuery();
+    if (this.sums?.items !== items || this.sums.query !== query) { // (once for all, however many are ticked)
+      const shown = this.found();
+      const extra = [...extras(shown).values()];
+      const said = [plural(shown.length, "set"), extraOf(sum(extra), extra.some((copy) => copy.size == null))];
+      this.sums = { items, query, said, exact: going(shown, true) };
+    }
+    put("#sets-summary", items.length ? this.sums.said.filter(Boolean).map((part) => `· ${part}`).join(" ") : "");
     const picked = this.picked();
-    const files = going(picked.length ? picked : shown, !picked.length).map(({ copy }) => copy);
+    const files = (picked.length ? going(picked) : this.sums.exact).map(({ copy }) => copy);
     const here = files.filter((copy) => copy.ref.path != null);
     const size = sum(here);
     const trash = `<i class="bi bi-trash3" aria-hidden="true"></i> Trash`;

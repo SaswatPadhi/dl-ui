@@ -5,7 +5,7 @@
 // unchosen.
 
 import { Files, clips, keyOf, plural } from "./files.js";
-import { $, bytes, clock, day } from "./util.js";
+import { $, bytes, clock, day, same } from "./util.js";
 
 export const POLL = 1000; // ms between listings
 // A file with no picture: its kind's icon
@@ -43,13 +43,6 @@ export function listedSize(shown) {
     else size += it.size;
   }
   return size ? `${bytes(size)}${more ? "+" : ""}` : "";
-}
-
-/** Whether two listings of a file (or a folder) say the same of it. */
-function alike(was, now) {
-  const keys = Object.keys(now);
-  return keys.length === Object.keys(was).length && keys.every((k) => was[k] === now[k]
-    || (typeof now[k] === "object" && JSON.stringify(was[k]) === JSON.stringify(now[k])));
 }
 
 /** A folder's files. A kind of it says how it's listed (``list()``: ``polled``, by itself), how long
@@ -104,10 +97,10 @@ export class FolderFiles extends Files {
   take(fresh, { moved = false, top = false, part = false } = {}) {
     const first = !this.got;
     const was = this.byIdx;
-    const same = !moved && fresh.length === this.items.length && fresh.every((it) => was.has(it.idx));
+    const kept = !moved && fresh.length === this.items.length && fresh.every((it) => was.has(it.idx));
     const key = keyOf(this.drawn);
-    const resort = same && this.resorts(key) && fresh.some((it) => this.sortValue(was.get(it.idx), key) !== this.sortValue(it, key));
-    const differ = same ? fresh.filter((it) => !alike(was.get(it.idx), it)).map((it) => it.idx) : [];
+    const resort = kept && this.resorts(key) && fresh.some((it) => this.sortValue(was.get(it.idx), key) !== this.sortValue(it, key));
+    const differ = kept ? fresh.filter((it) => !same(was.get(it.idx), it)).map((it) => it.idx) : [];
     this.got = true;
     this.failing = false;
     this.items = fresh;
@@ -121,7 +114,7 @@ export class FolderFiles extends Files {
       for (const idx of this.chosen) if (!this.byIdx.has(idx)) this.chosen.delete(idx); // (gone)
       for (const idx of this.known.keys()) if (!this.byIdx.has(idx)) this.known.delete(idx);
     }
-    if (!same || resort || top || this.drawn !== this.wanted()) this.render(moved || top);
+    if (!kept || resort || top || this.drawn !== this.wanted()) this.render(moved || top);
     else if (differ.length || first) this.update(differ); // (as it was: nothing to draw again)
     this.spot = null; // (none of what was there is, else)
     lasts.delete(this.last); // (the latest last)
