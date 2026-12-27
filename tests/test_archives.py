@@ -25,7 +25,7 @@ from dlui.app import create_app
 from dlui.disk import archives
 from dlui.disk.archives import Archives, Growing
 from dlui.jail import sandbox
-from dlui.media import inflate, previews, unpack
+from dlui.media import inflate, previews, stored, unpack
 from dlui.queue import ends as queue_ends
 from tests.conftest import wait_job, wait_until
 from tests.support.archives import pack, rar
@@ -425,6 +425,12 @@ def test_its_names_lead_nowhere_outside_it(client, settings):
     assert [read(name) for name in ("../secret.txt", "%2e%2e/secret.txt", "link.txt")] == [
         "404"
     ] * 3
+
+
+@pytest.mark.parametrize("last", [b"", b"\x17\x06", b"\x17\x06\x81", b"\x17\x06\xff" + bytes(7)])
+def test_a_7zs_last_header_cut_short_says_nothing(last):
+    data = b"7z\xbc\xaf\x27\x1c" + bytes(26) + last
+    assert stored.seven(lambda at, size: data[at : at + size], [0]) is False
 
 
 def test_what_it_says_of_a_files_size_is_all_thats_read(client, settings):

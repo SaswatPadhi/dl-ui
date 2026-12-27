@@ -143,11 +143,13 @@ def seven(read: Read, packed: list[int]) -> bool:
     return last[:4] == b"\x01\x04\x06\x00"
 
 
-def _seven_number(data: bytes) -> int:
+def _seven_number(data: bytes) -> int | None:
     """A 7z's number: as many bits on, at the top of its first byte, as bytes follow, the lowest
-    first; the rest of the first are its highest."""
-    first, more = data[0], 0
+    first; the rest of the first are its highest. None if it isn't all there."""
+    first, more = data[0] if data else 0, 0
     while more < 8 and first & 0x80 >> more:
         more += 1
+    if len(data) <= more:
+        return None
     high = first & (0x7F >> more)
     return int.from_bytes(data[1 : 1 + more], "little") | high << 8 * more
