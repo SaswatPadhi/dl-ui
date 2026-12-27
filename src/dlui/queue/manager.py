@@ -232,7 +232,8 @@ class JobManager:
             "total": total,
             "speed_limit": self.speed_limit,  # bytes/s, each download without a limit of its own
             "retries": self.retry_choice(),  # Settings' Retries
-            "sort": self.order.sorted_by,  # the sort last chosen: None till one is
+            "sort": self.order.sorted_by,  # the sort last chosen for all: None till one is
+            "sorts": self.order.sorts,  # by profile: those sorted by themselves since
             "previews": previews.chosen.public(),  # how they're fetched (Settings)
             "duplicates": self.copies.rules.public(),  # when files are copies (Settings)
             "mega_quota": self.quotas.used_up(),  # by profile: until when MEGA's quota is used up
@@ -765,13 +766,14 @@ class JobManager:
         await self.partials.tidy([(job, undone)])
         await self._forget(job_id)
 
-    async def clear(self) -> list[str]:
-        jobs = {job.id: job for job in await self.list_jobs()}
+    async def clear(self, ids: Collection[str] | None = None) -> list[str]:
+        """Remove the completed and cancelled jobs (all of them, or of ``ids``), but hidden ones."""
+        jobs = {job.id: job for job in await self._in_view(ids)}
         cleared = [
             j.id for j in jobs.values() if j.status in (COMPLETED, CANCELLED) and not j.hidden
         ]
         undone = {job_id: await self.partials.undone(job_id) for job_id in cleared}
-        removed = await self.store.delete_finished()
+        removed = await self.store.delete_finished(cleared)
         await self.partials.tidy([(jobs[j], undone.get(j, [])) for j in removed if j in jobs])
         for job_id in removed:
             await self._forget(job_id)

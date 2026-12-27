@@ -68,20 +68,19 @@ class SortWithin(BaseModel):
 
 class SortRequest(BaseModel):
     # ("finished": "saved", as it was called before 3.4)
-    by: Literal["status", "added", "saved", "finished", "name", "size", "tool", "profile"] = (
-        "status"
-    )
+    by: Literal["status", "added", "saved", "finished", "name", "size", "tool"] = "status"
     # "desc": downloading first (by status), the newest (by when added or saved) or the largest
-    # first; "asc": the other way round; none: the way that one is first done (by name, by tool
-    # and by profile, A to Z: "asc"; the others "desc")
+    # first; "asc": the other way round; none: the way that one is first done (by name and by
+    # tool, A to Z: "asc"; the others "desc")
     order: Literal["desc", "asc"] | None = None
-    # By tool or by profile: the sort within each (else the one chosen before, else by name)
+    # By tool: the sort within each (else the one chosen before, else by name)
     then: SortWithin | None = None
+    proxy: str | None = None  # this profile's jobs alone (none: every job)
 
     @model_validator(mode="after")
-    def _within_groups(self) -> SortRequest:
-        if self.then is not None and self.by not in ("tool", "profile"):
-            raise ValueError("then: only a sort by tool or by profile has one")
+    def _within_tools(self) -> SortRequest:
+        if self.then is not None and self.by != "tool":
+            raise ValueError("then: only a sort by tool has one")
         return self
 
 
@@ -204,14 +203,15 @@ async def create_jobs(body: JobCreate, svc: Svc) -> list[dict[str, Any]]:
 
 
 @router.post("/jobs/clear")
-async def clear_jobs(svc: Svc) -> dict[str, Any]:
-    """Remove completed and cancelled jobs (failed ones stay)."""
-    return {"removed": await svc.manager.clear()}
+async def clear_jobs(svc: Svc, body: JobsChosen | None = None) -> dict[str, Any]:
+    """Remove the completed and cancelled jobs (all of them, or of ``ids``), but hidden ones (and
+    failed ones, which stay)."""
+    return {"removed": await svc.manager.clear((body or JobsChosen()).ids)}
 
 
 @router.post("/jobs/pause")
 async def pause_jobs(svc: Svc, body: JobsChosen | None = None) -> dict[str, Any]:
-    """Pause the downloads waiting or running (all but hidden ones, or ``ids``): the queue's
+    """Pause the downloads waiting or running (all but hidden ones, or ``ids``): a tab's
     Pause. One getting files asked for now goes on."""
     return {"paused": await svc.manager.pause_jobs((body or JobsChosen()).ids)}
 
@@ -219,20 +219,20 @@ async def pause_jobs(svc: Svc, body: JobsChosen | None = None) -> dict[str, Any]
 @router.post("/jobs/resume")
 async def resume_jobs(svc: Svc, body: JobsChosen | None = None) -> dict[str, Any]:
     """Resume the paused downloads (all but hidden ones, or ``ids``), and the queue if it was
-    held: the queue's Resume."""
+    held: a tab's Resume."""
     return {"resumed": await svc.manager.resume_jobs((body or JobsChosen()).ids)}
 
 
 @router.post("/jobs/sort")
 async def sort_jobs(svc: Svc, body: SortRequest | None = None) -> dict[str, Any]:
-    """Order the queue (``Order.sort``): by status, by when jobs were added or saved, by
-    name, by size, by tool or by proxy profile, either way round. Otherwise jobs keep their
-    place, and new ones go on top. The sort is the queue's now (``sort``: ``queue.sort`` in the
-    state)."""
+    """Order a profile's jobs, or every job (``Order.sort``): by status, by when they were added
+    or saved, by name, by size or by tool, either way round. Otherwise jobs keep their place,
+    and new ones go on top. The sort is the profile's now (``queue.sorts`` in the state), or
+    every one's (``queue.sort``)."""
     body = body or SortRequest()
     then = body.then.model_dump() if body.then else None
-    positions = await svc.manager.order.sort(body.by, body.order, then)
-    return {"positions": positions, "sort": svc.manager.order.sorted_by}
+    positions, sort = await svc.manager.order.sort(body.by, body.order, then, body.proxy)
+    return {"positions": positions, "sort": sort}
 
 
 @router.get("/jobs/{job_id}")

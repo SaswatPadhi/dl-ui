@@ -456,12 +456,13 @@ class Store:
     async def delete_job(self, job_id: str) -> bool:
         return await self.db.execute("DELETE FROM jobs WHERE id = ?", (job_id,)) > 0
 
-    async def delete_finished(self) -> list[str]:
-        """Remove completed and cancelled jobs; failed ones stay, and hidden ones (kept, out of
-        sight)."""
+    async def delete_finished(self, ids: Collection[str]) -> list[str]:
+        """Remove those of these jobs that are completed or cancelled (still: a retried one stays),
+        but hidden ones (kept, out of sight)."""
         rows = await self.db.fetchall(
             "DELETE FROM jobs WHERE status IN ('completed', 'cancelled') AND NOT hidden"
-            " RETURNING id"
+            " AND id IN (SELECT value FROM json_each(?)) RETURNING id",
+            (json.dumps(list(ids)),),
         )
         return [r[0] for r in rows]
 

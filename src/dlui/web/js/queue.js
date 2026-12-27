@@ -796,11 +796,11 @@ async function mayRemove(jobs) {
 
 // Sort: a menu of sorts (by name in it), as the file picker's buttons are. Each orders the queue as
 // it's chosen (what happens to the jobs after doesn't move them, and new ones come on top), the way
-// it's first done: A to Z by name, by tool or by profile, else downloading, the newest or the largest
+// it's first done: A to Z by name or by tool, else downloading, the newest or the largest
 // first. The one chosen last, the queue's (on every device), is marked, its arrow the way it sorts:
-// chosen again, the other way round. By tool or by profile, each one's are sorted as the sort chosen
+// chosen again, the other way round. By tool, each one's are sorted as the sort chosen
 // before had them (by name if none was).
-const SORTS = { status: "desc", added: "desc", saved: "desc", name: "asc", size: "desc", tool: "asc", profile: "asc" };
+const SORTS = { status: "desc", added: "desc", saved: "desc", name: "asc", size: "desc", tool: "asc" };
 const SORT_TITLES = {
   status: { desc: "Downloading, then waiting, paused, failed, cancelled and completed", asc: "Completed, then cancelled, failed, paused, waiting and downloading" },
   added: { desc: "Newest first", asc: "Oldest first" },
@@ -808,7 +808,6 @@ const SORT_TITLES = {
   name: { asc: "Name, A to Z", desc: "Name, Z to A" },
   size: { desc: "Largest first", asc: "Smallest first" },
   tool: { asc: "Tool, A to Z", desc: "Tool, Z to A" },
-  profile: { asc: "Proxy profile, A to Z", desc: "Proxy profile, Z to A" },
 };
 /** The queue's sort: the one chosen last; none chosen yet, Added, the newest first, if the queue is in
  * that order (it is till it's sorted, new ones going on top, links added at once as given: by when
