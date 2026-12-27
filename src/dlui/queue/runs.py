@@ -773,7 +773,7 @@ class Run:
                         await self._mark()
                 titled = job.title
                 self._apply_state()
-                if tool.one_file and job.stats.get("partial") and not job.listing:
+                if tool.one_file and job.stats.get("downloading") and not job.listing:
                     await self._list_one()
                 if job.title != titled or time.monotonic() - last_save >= SAVE_INTERVAL:
                     last_save = time.monotonic()

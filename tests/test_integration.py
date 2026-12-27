@@ -38,7 +38,7 @@ from dlui.downloaders.ytdlp import YtDlp
 from dlui.errors import UserError
 from dlui.jail import runner, sandbox
 from dlui.media import previews
-from dlui.queue import copies, progress
+from dlui.queue import copies, progress, writing
 from tests.conftest import (
     refresh_listing,
     wait_job,
@@ -1586,6 +1586,16 @@ def test_a_curl_download_is_listed_as_it_comes(client, settings, file_server, mo
     retried, its listing goes, to come again with its file, its picture and clips made from it."""
     monkeypatch.setattr(progress, "TRICKLE_TIME", 1.0)
     monkeypatch.setattr(progress, "TRICKLE_RATE", 10**9)
+    look = writing.Writing.look
+
+    async def looking(self) -> None:  # (curl says where it saves it just then: it's on it after)
+        await look(self)
+        run = self.run
+        await asyncio.to_thread(
+            wait_until, lambda: run.state.stats.get("partial") or not run.tool_running
+        )
+
+    monkeypatch.setattr(writing.Writing, "look", looking)
     whole, job = (
         video(4),
         queue(
