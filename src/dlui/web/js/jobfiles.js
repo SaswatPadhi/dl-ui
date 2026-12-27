@@ -2,9 +2,11 @@
 // downloaded, the one a running job is on (with a ring of how far it is), and those the site no longer has
 // can't be changed; each kind can be hidden (the eyes: downloaded, deleted, unavailable, chosen, not
 // chosen, with no picture, with no clips); a running job can get a file next (⚡, where the ring would be).
-// The title's first copies the job's link. Files deleted since they were downloaded (by anything: the
-// server sees them go) are marked so, and can be chosen again; closed with changes not saved, it asks
-// first. A finished job's new choice downloads at once. A single file's (curl's, once saved) has nothing
+// The title's first copies the job's link. A file tapped opens: a downloaded one (or the one being
+// downloaded) in the viewer, any other in its own window, what's known of it (about.js); a file is chosen,
+// or not, by its box, its long press (on a touch screen), Ctrl/⌘+click or Space, and Shift+click chooses those
+// from the last one chosen. Files deleted since they were downloaded (by anything: the server sees them go)
+// are marked so, and can be chosen again; closed with changes not saved, it asks first. A finished job's new choice downloads at once. A single file's (curl's, once saved) has nothing
 // to choose, order, filter or look for again: those are off. Its downloaded files can go to the trash (🗑 on
 // each, Delete, or the viewer's 🗑), and the one it's on (Delete, or the viewer's 🗑: no longer chosen), and
 // Undo puts one back; one in the trash, chosen again, is put back as it's saved (not downloaded again).
@@ -14,6 +16,7 @@
 // files' count and size, and a box that chooses them all, as its long press does (but not yt-dlp's, whose
 // titles may have a "/": its tool says, ``folders``).
 
+import { openAbout } from "./about.js";
 import { ask } from "./ask.js";
 import { openArchive } from "./downloads.js";
 import {
@@ -410,8 +413,9 @@ class JobFiles extends Files {
       on: this.chosen.has(it.idx) || now,
       off: it.done || now || it.gone || this.one,
       top: it.done ? BIN : "",
-      bottom: now ? this.ring(it) : nowable(this.job) && !it.done && !it.gone ? NOW : "",
-      ...(there && it.archive ? OPENS : { keys: there ? PLAYS : "" }),
+      bottom: now ? this.ring(it) : this.canNow(it) ? NOW : "",
+      ...(there && it.archive ? OPENS : { keys: PLAYS }), // (tapped: the viewer, or its window)
+      boxed: ' tabindex="-1"', // (a key for it alone: Space on it chooses it, Enter opens it)
       name: this.baseOf(it),
     };
   }
@@ -540,7 +544,7 @@ class JobFiles extends Files {
 
   // --- chosen ---------------------------------------------------------------------------------------
 
-  choosing() { return false; } // (its box, or its name's: a downloaded file plays, a folder opens)
+  choosing(ev) { return ev.ctrlKey || ev.metaKey; } // (else a file opens, as a folder does: its box chooses it)
 
   choosable(it) { return !(this.one || it.up || it.folder || it.done || this.busy(it) || it.gone || this.hides(it)[1]); }
 
@@ -565,19 +569,37 @@ class JobFiles extends Files {
     this.update(); // (its box, and those of the files of it shown: a search's)
   }
 
-  flips() { return false; }
+  flips(it) { return this.choosable(it); } // (Space; Enter opens it)
 
-  pressable(it) { return it.folder; }
+  pressable(it) { return it.folder || this.choosable(it); }
 
-  /** All of a folder's files chosen (as its box chooses them), or none if they all are. */
+  /** A file chosen, or not, as its box would be; a folder, all of its files (as its box chooses them), or
+   * none if they all are. */
   press({ idx }) {
-    const folder = this.entry(idx); // (as it is now: its files may have changed meanwhile)
-    if (folder?.open) this.chooseAll(folder, folder.on !== folder.open); // (else, as its box: nothing)
+    const it = this.entry(idx); // (as it is now: its files may have changed meanwhile)
+    if (!it?.folder) {
+      if (it && this.choosable(it)) this.flip(it);
+    } else if (it.open) this.chooseAll(it, it.on !== it.open); // (else, as its box: nothing)
   }
 
   clear() { return false; }
 
   playable(it) { return (it.done || this.busy(it)) && !it.archive && !this.hides(it)[1]; }
+
+  /** Whether a file opens its own window, tapped: neither downloaded nor being downloaded. */
+  aboutable(it) { return !it.folder && !it.up && !it.done && !this.underWay(it); }
+
+  /** A downloaded file plays (the one being downloaded, as far as it's there); any other's window opens,
+   * with those of the others shown whose windows would, to go through. */
+  play(it) {
+    if (!this.aboutable(it)) return super.play(it);
+    const shown = tiles.placed().map((idx) => this.entry(idx)).filter((f) => f && this.aboutable(f));
+    openAbout(this, shown.map((f) => f.idx), Math.max(0, shown.findIndex((f) => f.idx === it.idx)));
+  }
+
+  /** Whether a file can be downloaded now (⚡): one of a job that can, not downloaded, nor being downloaded
+   * already, nor gone. */
+  canNow(it) { return nowable(this.job) && !it.done && !it.gone && !this.underWay(it); }
 
   into(it) {
     if (it.archive) openArchive(this, it);

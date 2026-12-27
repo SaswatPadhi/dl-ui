@@ -1,0 +1,210 @@
+// A file of a download that isn't downloaded, nor being downloaded, tapped in its file picker: what's
+// known of it, in a window over the picker. Above, a video's clips play one after another, as its tile's
+// do (its strip under them: a segment tapped, that clip over and over), else its picture shows, whole,
+// else an icon of its kind; under that, what's known of it: its name, its folder, its kind, size, length
+// and date, what's become of it (failed; unavailable, and why; deleted; in the trash; new), and its
+// duplicates (tapped: their window). At its foot, Choose (as its box) and Download now (as its ⚡). ←/→,
+// a swipe sideways or the arrows at its sides (where there's a mouse) go through the others the picker
+// shows whose windows these are, in its order. ✕, Esc, back or a click beside it close it: the file shown
+// last has the focus in the picker then (in view).
+
+import { opened } from "./back.js";
+import { dotsOf } from "./clips.js";
+import { openDupes } from "./dupes.js";
+import { baseName, clips, noPreview, tiles } from "./files.js";
+import { copiesOf } from "./layers.js";
+import { $, bytes, day, duration, esc, format } from "./util.js";
+
+const dialog = $("#about");
+const title = $("#about-name");
+const stage = dialog.querySelector(".about-stage");
+const facts = dialog.querySelector(".about-props");
+const chosen = $("#about-chosen");
+const choose = dialog.querySelector('label[for="about-chosen"]');
+const now = $("#about-now");
+
+let files = null; // the picker it's over (jobfiles.js)
+let list = []; // the files to go through, by their numbers, as the picker shows them
+let at = 0; // the one shown
+const asked = new Set(); // those downloaded now (⚡) since it opened: its ⚡ is gone
+
+// A file's kind, by its name's extension: its word and its icon (as Downloads' for the same kinds); a few
+// formats by their own names
+const KINDS = [
+  ["video", "bi-file-earmark-play", "mp4 m4v mov mkv mk3d webm avi wmv flv mpg mpeg ts m2ts mts 3gp ogv"],
+  ["audio", "bi-file-earmark-music", "mp3 m4a m4b aac flac wav ogg oga opus wma aif aiff mka weba"],
+  ["picture", "bi-file-earmark-image", "jpg jpeg png gif webp avif heic heif bmp tif tiff svg jxl"],
+  ["archive", "bi-file-earmark-zip", "zip 7z rar tar gz tgz bz2 xz zst cbz cbr cb7 cbt iso"],
+  ["document", "bi-file-earmark-pdf", "pdf"],
+  ["text", "bi-file-earmark-text", "txt md nfo srt vtt ass ssa log csv json xml yml yaml"],
+  ["page", "bi-file-earmark-richtext", "html htm mhtml"],
+];
+const NAMES = { jpg: "JPEG", tif: "TIFF", htm: "HTML", "7z": "7-Zip", gz: "Gzip", md: "Markdown", txt: "Plain" };
+const OWN = {
+  doc: ["Word document", "bi-file-earmark-word"], docx: ["Word document", "bi-file-earmark-word"],
+  xls: ["Excel spreadsheet", "bi-file-earmark-excel"], xlsx: ["Excel spreadsheet", "bi-file-earmark-excel"],
+  ppt: ["PowerPoint presentation", "bi-file-earmark-ppt"], pptx: ["PowerPoint presentation", "bi-file-earmark-ppt"],
+  epub: ["EPUB book", "bi-book"],
+};
+
+/** [what a file is ("MP4 video"), its icon], by its name. */
+export function kindOf(name) {
+  const ext = /\.([a-z0-9]+)$/i.exec(name)?.[1].toLowerCase() || "";
+  if (OWN[ext]) return OWN[ext];
+  const [word, icon] = KINDS.find(([, , exts]) => exts.split(" ").includes(ext)) || ["file", "bi-file-earmark"];
+  const said = NAMES[ext] || ext.toUpperCase();
+  return [said ? `${said} ${word}` : "File", icon];
+}
+
+/** When, as a day and its time ("Jul 2, 2026, 4:20 PM"); a day alone, as such (as day() takes them: a time
+ * without its zone is UTC). */
+function dated(iso) {
+  if (!iso || iso.length === 10) return day(iso);
+  const date = new Date(/(?:Z|[+-]\d\d:?\d\d)$/i.test(iso) ? iso : `${iso}Z`);
+  return Number.isNaN(date.getTime()) ? "" : format(date, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+const said = (word) => word.charAt(0).toUpperCase() + word.slice(1);
+
+/** Open it on ``idxs[start]`` of the picker ``picker``, the others of ``idxs`` to go through. */
+export function openAbout(picker, idxs, start) {
+  files = picker;
+  list = idxs;
+  asked.clear();
+  if (!dialog.open) {
+    dialog.showModal();
+    opened(dialog);
+  }
+  show(start);
+}
+
+/** Close it, if it's open (its picker closes, say). */
+export function closeAbout() {
+  if (dialog.open) dialog.close();
+}
+
+function show(i) {
+  const it = files?.entry(list[i]);
+  if (!it) return;
+  at = i;
+  title.textContent = baseName(it.name);
+  draw(it);
+  tell(it);
+  foot(it);
+  for (const btn of dialog.querySelectorAll("[data-go]")) {
+    const to = at + Number(btn.dataset.go);
+    btn.disabled = to < 0 || to >= list.length;
+  }
+}
+
+function go(step) {
+  if (at + step >= 0 && at + step < list.length) show(at + step);
+}
+
+/** Its clips (as its tile plays them), else its picture, else its kind's icon. */
+function draw(it) {
+  const src = files.picture(it);
+  const video = !noPreview(it);
+  stage.dataset.idx = it.idx; // (its clips are found by it, as a tile's)
+  stage.classList.toggle("plain", !src && !video);
+  stage.innerHTML = `<span class="pic">${src ? `<img src="${src}" alt="">`
+    : `<i class="bi ${video ? "bi-film" : kindOf(it.name)[1]}" aria-hidden="true"></i>`}</span>${video ? dotsOf(it) : ""}`;
+  if (video) clips.show(stage);
+  else clips.stop(); // (another's: a tile's, or the file's before)
+}
+
+/** What's known of it: name, folder, kind, size, length, date, what's become of it, its duplicates. */
+function tell(it) {
+  const folder = files.folderOf(it);
+  const [icon, word, color] = files.mark(it);
+  const dupes = files.dupesOf(it);
+  const rows = [
+    ["Name", esc(baseName(it.name))],
+    folder && ["In", esc(folder)],
+    ["Type", esc(kindOf(it.name)[0])],
+    it.size != null && ["Size", esc(bytes(it.size))],
+    it.duration && ["Duration", esc(duration(it.duration))],
+    it.date && ["Date", esc(dated(it.date))],
+    word && ["Status", `<span class="${color}"><i class="bi ${icon}" aria-hidden="true"></i> ${esc(said(word))}${
+      typeof it.gone === "string" && it.gone ? `: ${esc(it.gone)}` : ""}</span>`],
+    dupes && ["Duplicates", `<button type="button" class="btn btn-link p-0 about-dupes">${esc(said(copiesOf(...dupes)))}</button>`],
+  ];
+  facts.innerHTML = rows.filter(Boolean).map(([name, value]) => `<div><dt>${name}</dt><dd>${value}</dd></div>`).join("");
+}
+
+/** Choose (ticked: Chosen), where it can be chosen; ⚡, where it can be downloaded now. */
+function foot(it) {
+  const can = files.choosable(it);
+  chosen.hidden = choose.hidden = !can;
+  chosen.checked = can && files.chosen.has(it.idx);
+  choose.querySelector("i").className = `bi ${chosen.checked ? "bi-check-square-fill" : "bi-square"}`;
+  choose.querySelector("span").textContent = chosen.checked ? "Chosen" : "Choose";
+  now.hidden = !files.canNow(it) || asked.has(it.idx);
+  dialog.querySelector(".about-foot").hidden = !can && now.hidden;
+}
+
+chosen.addEventListener("change", () => {
+  const it = files?.entry(list[at]);
+  if (!it || !files.choosable(it)) return;
+  files.pick(it, chosen.checked);
+  files.lastPicked = it.idx; // (Shift+click from it, in the picker)
+  files.update(); // its box there, and what Save says
+  foot(it);
+});
+
+now.addEventListener("click", async () => {
+  const [it, picker] = [files?.entry(list[at]), files];
+  if (!it) return;
+  asked.add(it.idx);
+  foot(it);
+  await picker.now(it); // (chosen, too)
+  const shown = files?.entry(list[at]);
+  if (shown?.idx === it.idx) foot(shown);
+});
+
+dialog.querySelector(".btn-close").addEventListener("click", () => dialog.close());
+dialog.addEventListener("click", (ev) => {
+  if (ev.target === dialog) return dialog.close(); // (beside it: its backdrop)
+  const btn = ev.target.closest("[data-go]");
+  if (btn) return go(Number(btn.dataset.go));
+  const dot = ev.target.closest(".clip-dot");
+  if (dot) return clips.show(stage, Number(dot.dataset.n)); // that clip, over and over
+  if (ev.target.closest(".about-dupes")) {
+    const [it, picker] = [files?.entry(list[at]), files];
+    dialog.close();
+    if (it && picker) openDupes(picker, it);
+  }
+});
+dialog.addEventListener("keydown", (ev) => {
+  ev.stopPropagation(); // (its keys: not the picker's under it)
+  if (ev.altKey || ev.ctrlKey || ev.metaKey || !["ArrowLeft", "ArrowRight"].includes(ev.key)) return;
+  ev.preventDefault();
+  go(ev.key === "ArrowLeft" ? -1 : 1);
+});
+// A swipe sideways on what it shows (one finger, not on its strip): the next file, or the one before
+let touch = null; // where the finger came down
+stage.addEventListener("pointerdown", (ev) => {
+  if (ev.pointerType !== "touch" || ev.target.closest(".clip-dot")) return;
+  touch = touch ? null : { id: ev.pointerId, x: ev.clientX, y: ev.clientY }; // (a second finger: none)
+});
+stage.addEventListener("pointerup", (ev) => {
+  if (ev.pointerId !== touch?.id) return;
+  const [dx, dy] = [ev.clientX - touch.x, ev.clientY - touch.y];
+  touch = null;
+  if (Math.abs(dx) > 50 && Math.abs(dx) > 2 * Math.abs(dy)) go(dx < 0 ? 1 : -1);
+});
+stage.addEventListener("pointercancel", () => { touch = null; });
+// A picture that can't be had: its kind's icon instead
+stage.addEventListener("error", (ev) => {
+  if (ev.target.tagName === "IMG") ev.target.outerHTML = '<i class="bi bi-image" aria-hidden="true"></i>';
+}, true);
+// Its picker closed under it (signed out, say): it closes too
+$("#files-modal").addEventListener("hidden.bs.modal", closeAbout);
+dialog.addEventListener("close", () => {
+  if (clips.tile() === stage) clips.stop();
+  stage.replaceChildren();
+  const [last, picker] = [list[at], files];
+  files = null;
+  list = [];
+  if (picker?.shown && last != null) tiles.focus(last);
+});

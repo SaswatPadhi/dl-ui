@@ -80,6 +80,63 @@ def test_what_is_chosen_is_what_is_saved(browser):
         assert not page.errors
 
 
+ABOUT = """() => document.querySelector('#about').open
+  ? document.querySelector('#about-name').textContent : null"""
+FACTS = "() => document.querySelector('#about .about-props').textContent"
+FOCUSED = """() => document.activeElement.closest('[data-idx]')?.querySelector('[title]')?.title
+  ?? null"""
+
+
+def test_a_file_tapped_opens_its_window_and_its_box_chooses_it(browser):
+    """A file tapped that isn't downloaded opens its window, chosen no more than it was: what's
+    known of it; ←/→ go through the others shown that aren't downloaded (not a folder, nor a
+    downloaded file, which plays as ever), its Choose is its box, its ⚡ downloads it now. Esc
+    closes it, the last one with the focus. Its box, Ctrl+click and Space choose a file, or not;
+    Enter opens it."""
+    names = ["a.jpg", "b.jpg", "c.mp4", "d/e.txt", "f.pdf"]
+    # (as its tool has them)
+    files = [Item(name.rsplit(".", 1)[0], name, size=2048) for name in names]
+    files[1].done, files[1].size = True, None  # (as its file there is)
+    files[2].duration, files[2].selected = 102.0, False
+    with serve(jobs=[gallery()], items={"done00": files}, files=["b.jpg"]) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.evaluate("() => localStorage.setItem('dlui.files.view', '\"list\"')")
+        page.click(CARD)
+        says(page, "Save 4 files")
+        page.click(f"{row('a.jpg')} .name-clamp")
+        until(page, f"() => ({ABOUT})() === 'a.jpg'")
+        assert page.evaluate(SAVE) == "Save 4 files"
+        steps = [("ArrowRight", "c.mp4"), ("ArrowRight", "f.pdf"), ("ArrowRight", "f.pdf")]
+        for key, name in [*steps, ("ArrowLeft", "c.mp4")]:
+            page.keyboard.press(key)
+            until(page, f"(name) => ({ABOUT})() === name", name)
+        assert "1:42" in page.evaluate(FACTS)
+        page.click("#about label[for=about-chosen]")
+        says(page, "Save 5 files")
+        assert page.is_checked(f"{row('c.mp4')} input")
+        page.route("**/now", lambda route: route.fulfill(json={}))
+        with page.expect_request("**/api/jobs/done00/items/2/now"):
+            page.click("#about-now")
+        page.keyboard.press("Escape")
+        until(page, f"() => ({ABOUT})() === null && ({FOCUSED})() === 'c.mp4'")
+        page.click(f"{row('a.jpg')} .name-clamp", modifiers=["Control"])
+        says(page, "Save 4 files")
+        page.click(f"{row('a.jpg')} input")
+        says(page, "Save 5 files")
+        assert page.evaluate(ABOUT) is None
+        page.focus(row("f.pdf"))
+        page.keyboard.press("Space")
+        says(page, "Save 4 files")
+        page.keyboard.press("Enter")
+        until(page, f"() => ({ABOUT})() === 'f.pdf'")
+        page.keyboard.press("Escape")
+        # (its box can't be ticked: Playwright wouldn't click it)
+        page.click(f"{row('b.jpg')} .name-clamp", force=True)
+        page.wait_for_selector("#viewer[open]")
+        page.context.close()
+        assert not page.errors
+
+
 def test_a_jobs_files_and_folders_go_to_the_trash_and_back(browser):
     """🗑 on a job's downloaded file, and on its folder: to the trash, no longer chosen, those of
     the folder left to download neither; each one's Undo puts it back as it was. ⚡ downloads a
@@ -442,5 +499,32 @@ def test_a_videos_clips_play_as_the_mouse_rests_on_it(browser):
         assert page.is_checked("#files-list [data-idx='0'] input")  # (as it was)
         page.mouse.move(5, 5)
         until(page, f"() => ({PLAYING})() === null && ({STRIP})() === 'cut cut cut'")
+        page.context.close()
+        assert not page.errors
+
+
+SHOWING = """() => { const video = document.querySelector('#about .about-stage video');
+  return video && !video.paused ? `${video.dataset.n}${video.loop ? ' alone' : ''}` : null; }"""
+
+
+def test_a_videos_window_plays_its_clips_one_after_another(browser):
+    """A video's window plays its clips one after another, as its tile does, also as the picker is
+    drawn anew under it; one of its strip's tapped, that one alone; closed, none."""
+    if WEBKIT:
+        pytest.skip("its video player for Linux (not Safari's) at times hangs as a clip is closed")
+    files = [Item("0", "0.mp4", duration=60.0), Item("1", "1.mp4", duration=60.0)]
+    with serve(jobs=[gallery()], items={"done00": files}) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        with_clips(page, 2)
+        page.click(CARD)
+        page.click("#files-list [data-idx='1'] .name")
+        until(page, f"() => ({ABOUT})() === '1.mp4' && ({SHOWING})() === '0'")
+        page.evaluate("async () => (await import('./js/files.js')).current.render()")
+        until(page, f"() => ({SHOWING})() === '1'")  # (the next, by itself)
+        page.click("#about .clip-dot[data-n='0']")
+        until(page, f"() => ({SHOWING})() === '0 alone'")
+        page.keyboard.press("Escape")
+        until(page, f"() => ({ABOUT})() === null")
+        assert not page.query_selector("#about video, #files-list video")
         page.context.close()
         assert not page.errors

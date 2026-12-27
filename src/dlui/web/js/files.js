@@ -274,7 +274,7 @@ export class Files {
    * folder). */
   render(top = false) {
     if (!this.shown) return;
-    clips.stop();
+    if (!clips.tile() || list.contains(clips.tile())) clips.stop(); // (a file's own window's play on)
     this.drawn = this.wanted();
     this.extra = this.gather();
     if (tiles.show(this.sorted().map((it) => it.idx), this, top, this.spot)) this.spot = null;
@@ -420,9 +420,9 @@ export class Files {
   draw(it) {
     if (it.up) return this.drawUp(it);
     if (it.folder) return this.drawFolder(it);
-    const { cls = "", on = this.chosen.has(it.idx), off = false, top = "", bottom = "", keys = PLAYS, name = it.name, icon = "", under = "" } = this.marks(it);
+    const { cls = "", on = this.chosen.has(it.idx), off = false, top = "", bottom = "", keys = PLAYS, name = it.name, icon = "", under = "", boxed = "" } = this.marks(it);
     const box = (of = "") => (`<input class="form-check-input ${of}" type="checkbox" id="file-${it.idx}"
-    ${on ? "checked" : ""} ${off ? "disabled" : ""}>`);
+    ${on ? "checked" : ""} ${off ? "disabled" : ""}${boxed}>`);
     const dupes = this.dupesOf(it);
     const copies = dupes ? dupesButton(...dupes) : "";
     if (this.view !== "list") {

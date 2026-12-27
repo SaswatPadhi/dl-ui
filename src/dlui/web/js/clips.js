@@ -348,6 +348,14 @@ export function clipPlayer(list, files) {
 
   return {
     stop: stopClips,
+    /** Play a file's clips in ``el``, as its tile would play them (``el`` is drawn as one is: its
+     * ``data-idx``, a ``.pic``, and its strip after that): one after another, or, with ``n``, clip ``n``
+     * alone, over and over (as its segment is tapped). What plays elsewhere stops. */
+    show(el, n = -1) {
+      if (clips?.tile === el && clips.player && n >= 0) return clips.player.loop(n);
+      stopClips();
+      clips = { tile: el, timer: null, player: playClips(el, n) };
+    },
     /** The tile whose clips play (or are about to), if any. */
     tile: () => clips?.tile,
     /** Whether clips are on their way. */

@@ -40,6 +40,36 @@ def test_a_file_held_is_chosen(browser):
         assert not page.errors
 
 
+def test_a_file_held_in_a_downloads_files_is_chosen(browser):
+    """In a download's files, a file held is chosen, and again not: its window doesn't open. A tap
+    opens it, and a swipe sideways there shows the next one; Back closes it alone."""
+    about = """() => document.querySelector('#about').open
+      ? document.querySelector('#about-name').textContent : null"""
+    files = [Item(name, name) for name in ("a.jpg", "b.jpg", "c.jpg")]
+    with serve(jobs=[gallery()], items={"done00": files}) as site:
+        page = open_page(browser, site.url, PHONE, **TOUCH)
+        hand = Hand(page)
+        page.evaluate("() => localStorage.setItem('dlui.files.view', '\"list\"')")
+        page.tap(CARD)
+        until(page, f"() => ({SAVE})() === 'Save 3 files'")
+        for label in ("Save 2 files", "Save 3 files"):
+            hand.down(f"{row('b.jpg')} .name-clamp")
+            until(page, f"(label) => ({SAVE})() === label", label)
+            hand.up()
+        page.wait_for_timeout(LONG)
+        assert page.evaluate(about) is None
+        page.tap(f"{row('a.jpg')} .name-clamp")
+        until(page, f"() => ({about})() === 'a.jpg'")
+        hand.down("#about .about-stage")
+        hand.move(-150, 10)
+        hand.up()
+        until(page, f"() => ({about})() === 'b.jpg'")
+        hand.back()
+        hand.waits(f"({about})() === null && document.querySelector('#files-modal.show') !== null")
+        page.context.close()
+        assert not page.errors
+
+
 def test_a_swipe_across_videos_plays_their_clips(browser):
     """A finger drawn sideways across videos plays the clips of the one it's on, which play on once
     it's lifted, till the next touch; the choice stays as it is. Drawn up, the window scrolls, and

@@ -647,6 +647,38 @@ dialog.viewer.zoomed .viewer-stage, dialog.viewer.zoomed .viewer-text { touch-ac
 .viewer-go[data-go="1"] { right: .5rem; }
 .viewer-go:disabled { visibility: hidden; }
 @media (hover: none) { dialog.viewer:not(:has(.viewer-doc)) .viewer-go { display: none; } }
+/* A file not downloaded yet, tapped in its picker (about.js): what's known of it, over the picker. Its clips,
+   picture or icon as big as a 16:9 box lets them be, whole (a phone's: all the room what's known of it leaves,
+   at least 40% of its height), what's known under them; its title and buttons stay as it scrolls */
+dialog.about { width: min(45rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem - var(--banner-height, 0px)); padding: 0; border: 0;
+  border-radius: var(--bs-border-radius-lg); color: var(--bs-body-color); background: var(--bs-body-bg); box-shadow: var(--bs-box-shadow-lg); }
+dialog.about[open] { display: flex; flex-direction: column; }
+dialog.about::backdrop { background: rgba(0, 0, 0, .5); }
+[data-bs-theme="dark"] dialog.about { background: var(--bs-tertiary-bg); }
+.about-body { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.about-view { position: relative; display: flex; flex-direction: column; flex-shrink: 0; }
+.about-stage { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; touch-action: pan-y; } /* (a swipe sideways: its own) */
+.about-stage .pic { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; overflow: hidden; background: #000;
+  color: var(--bs-secondary-color); font-size: 6rem; }
+.about-stage .pic > * { grid-area: 1 / 1; }
+.about-stage .pic > img, .about-stage .pic > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.about-stage.plain .pic { background: var(--bs-secondary-bg); }
+.about-stage .clip-dots { --strip: .45rem; --strip-gap: 0px; margin: .5rem .75rem 0; }
+.about-props { margin: 0; font-size: .875rem; }
+.about-props > div { display: flex; gap: 1rem; padding: .45rem 1rem; }
+.about-props > div + div { border-top: var(--bs-border-width) solid var(--bs-border-color); }
+.about-props dt { flex: 0 0 6rem; font-weight: 400; color: var(--bs-secondary-color); }
+.about-props dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.about-props .btn-link { font-size: inherit; text-align: start; }
+.sheet-foot.about-foot { justify-content: flex-start; }
+#about-now .bi { color: var(--bs-warning-text-emphasis); }
+@media (hover: none) { dialog.about .viewer-go { display: none; } }
+@media (max-width: 575.98px) {
+  dialog.about { position: fixed; inset: var(--banner-height, 0px) 0 0; width: auto; height: auto; max-width: none; max-height: none;
+    margin: 0; border-radius: 0; }
+  .about-view { flex: 1 0 40vh; }
+  .about-stage .pic { flex: 1 1 auto; min-height: 0; aspect-ratio: auto; }
+}
 /* The eyes in the menu of what's shown: how many files are of each kind at its right */
 .files-eye { display: flex; align-items: baseline; gap: .5rem; }
 .files-eye span { margin-left: auto; padding-left: 1.5rem; color: var(--bs-secondary-color); font-variant-numeric: tabular-nums; }
