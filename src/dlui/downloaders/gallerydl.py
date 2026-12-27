@@ -26,6 +26,7 @@ from dlui.downloaders.base import (
     Folders,
     Item,
     JobState,
+    LeftOut,
     Media,
     Outcome,
     RunContext,
@@ -74,6 +75,34 @@ _FOLDER_THERE = "FileExistsError: "
 # Where a run that failed stopped, where its site's extractor can go on from there (X/Twitter,
 # Instagram, Pixiv, Patreon, as of 1.32): its next run's start
 _CURSOR = re.compile(r"Use '-o cursor=(.+?)' to continue downloading")
+# What an extractor warns of that it leaves out: a post, or a file of one, that its site doesn't let
+# it see, or that it couldn't read (and its errors, all of them); not what it does without, or
+# another way, or that the user's own options leave out
+_LEAVES_OUT = re.compile(
+    r"\bnot allowed to \w+ post|\bskipping\b|\berror wh(?:en|ile) (?:extracting|processing)\b"
+    r"|\b(?:un|not )able to (?:access|decode|download|extract|fetch|find|get|process)\b"
+    r"|\bfailed to (?:extract|find|get|process)\b|\b(?:is|media) unavailable\b|\bnot available\b"
+    r"|\bprivate\b|\blocked\b|\bhidden for\b|\bblocked article\b|\bdeleted$|\bis missing$"
+    r"|\bmissing '?media|\bno (?:suitable |download |image |photo )?(?:format|media|URLs?|video)\b"
+    r"|\busers can|\brequired (?:for|to (?:access|download))\b|\bneeded\b"
+    r"|(?:^|\()(?:\w+(?:Error|Exception)|AuthRequired)\b|^\".*\"$|^.+: '.*'$",
+    re.I,
+)
+_DOES_WITHOUT = re.compile(
+    r"\bmetadata\b|'\w+' data\b|\bdata of user\b|\bcategories\b|\bavatar\b|'set_id'|content_json"
+    r"|'creator not found'|\bhigher-resolution\b|\brequested format\b|\bfeeRequired\b"
+    r"|\bunsupported\b|\bno longer supported\b|\b(?:attempting|retrying|falling back)\b"
+    r"|^(?:cookies|netrc|xff): |^invalid ",
+    re.I,
+)
+# (said once for all of them, however many)
+_OF_SOME = re.compile(
+    r"\b(?:posts|deviations|page|premium|required)\b|\busers can|^\w+(?:Error|Exc|Req)|^\"", re.I
+)
+# Its log's lines that aren't its sites' extractors', by who says them
+_ITS_OWN = re.compile(
+    r"(?:archive|cache|config|cookies|formatter|gallery-dl|nuxt|unsupported)$|download|postprocessor"
+)
 # A file is identified by where gallery-dl saves it, relative to the downloads folder
 # and without the extension (which can change on download, when the content shows
 # another file type). Different files with the same name land in different folders;
@@ -294,6 +323,11 @@ class GalleryDl(Downloader):
             add(line)
         return await asyncio.to_thread(_items, files, ctx.download_dir)
 
+    def left_out(self, ctx: RunContext, said: list[str]) -> list[LeftOut]:
+        """The posts it skipped (its site doesn't let it see them, say), and those after the page
+        that its site didn't send, if it broke off there."""
+        return [part for line in said if (part := _left_out(_LOG_LINE.match(line)))]
+
     def details_command(
         self, options: dict[str, Any], ctx: RunContext, items: list[Item]
     ) -> Details:
@@ -510,6 +544,8 @@ class GalleryDl(Downloader):
             return None
         if not match or match["level"] not in ("warning", "error"):
             return None
+        if part := _left_out(match):
+            state.left_out.append(part)
         message = _ATTEMPT.sub("", match["message"])
         downloader = match["source"].startswith("download")
         # A downloader's errors before "Failed to download" are why, try by try (yt-dlp's,
@@ -615,6 +651,17 @@ def _how_long(waits: re.Match[str]) -> float:
     left = (till - now).total_seconds()
     left += 86400 * round((said - left) / 86400)  # (past midnight, or days on)
     return left if abs(left - said) < 90 else said  # (else its time zone is another)
+
+
+def _left_out(said: re.Match[str] | None) -> LeftOut | None:
+    """What a line of its log (``_LOG_LINE``) says that it leaves out, if it does."""
+    if not said or said["level"] not in ("warning", "error") or _ITS_OWN.match(said["source"]):
+        return None
+    message = said["message"]
+    one = _LEAVES_OUT.search(message)
+    if not (one or said["level"] == "error") or _DOES_WITHOUT.search(message):
+        return None
+    return LeftOut("post", message, some=not one or bool(_OF_SOME.search(message)))
 
 
 def plugin_modules(folder: Path) -> dict[str, Path]:

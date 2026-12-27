@@ -52,6 +52,7 @@ from dlui.downloaders.base import (
     fit_name,
     limit_rate,
     mended,
+    told,
     url_basename,
 )
 from dlui.downloaders.matchers import site_label
@@ -2172,6 +2173,47 @@ async def test_gallerydl_lists_and_chooses(tmp_path):
     assert all("std.os.path.splitext(" in p for p in prints)  # and one that failed
     (c.job_dir / "done.txt").write_text("kemono/u/2/01\nit's\n")
     assert GDL.done_keys(c) == {"kemono/u/2/01", "it's"}
+
+
+@pytest.mark.parametrize(
+    ("line", "left_out"),  # (how many posts, None: some; and why)
+    [
+        ("[site][warning] Not allowed to view post 1", (1, "Access denied")),
+        ("[site][warning] gallery 1a: deleted", (1, "Removed")),
+        (
+            "[site][error] gallery 1a: unable to fetch download URL for item 2",
+            (1, "Can't read page"),
+        ),
+        (
+            "[site][warning] Skipping post 1 (HttpError: '404 Not Found' for 'https://s.test/1')",
+            (1, "Not found"),
+        ),
+        ("[site][warning] 1: 'Followers only' locked", (1, None)),
+        ('[site][warning] "Age-restricted adult content"', (None, "Sign in required")),
+        ("[site][warning] Private posts detected! Provide login credentials", (None, "Private")),
+        (
+            "[site][error] HttpError: '503 Busy' for 'https://s.test/?page=2'",
+            (None, "Server error"),
+        ),
+        ("[site][error] Rate limit exceeded", (None, "Too many requests")),
+        # Not what it only does without, nor what the user's config leaves out
+        ("[site][warning] 1: Unable to retrieve album metadata (HttpError: '404 Not Found')", None),
+        ("[site][warning] Unable to fetch higher-resolution version of a.jpg (1)", None),
+        ("[site][warning] Failed to find photo download URL for 1. Retrying in 5 seconds.", None),
+        ("[site][warning] Skipping post 1 (feeRequired of 500 > 100)", None),
+        ("[site][warning] cookies: .s.test/session expired at 2026-01-01", None),
+        ("[site][info] No results for https://s.test/", None),
+        ("[config][error] JSONDecodeError when loading 'gallery-dl.conf': Extra data", None),
+        ("[download][error] Failed to download 1.jpg", None),  # (a file's own: note_failed)
+    ],
+)
+def test_gallerydl_tells_what_it_left_out(tmp_path, line, left_out):
+    """By a line of its log, as it lists a link's files or as it runs."""
+    c, state = ctx(tmp_path), JobState()
+    GDL.parse_line(line, "err", state, c)
+    parts = told(GDL.left_out(c, [line]))
+    assert [(part["count"], part["why"]) for part in parts] == ([left_out] if left_out else [])
+    assert told(state.left_out) == parts
 
 
 async def test_gallerydl_files_are_found_as_they_come(tmp_path):

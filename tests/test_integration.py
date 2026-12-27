@@ -33,10 +33,11 @@ from dlui.app import create_app
 from dlui.downloaders import RunContext
 from dlui.downloaders.gallerydl import GalleryDl
 from dlui.downloaders.ytdlp import YtDlp
+from dlui.errors import UserError
 from dlui.jail import sandbox
 from dlui.media import previews
 from dlui.queue import progress
-from tests.conftest import refresh_listing, wait_job, wait_listed, wait_tasks
+from tests.conftest import refresh_listing, wait_job, wait_listed, wait_retry, wait_tasks
 from tests.support.servers import (
     FAKE_HOST,
     GEO,
@@ -852,6 +853,93 @@ class PluggedGalleryExtractor(Extractor):
         video = f"ytdl:{root}/plugged-video/{name}v"
         yield Message.Url, video, {"name": f"{name}v", "extension": "mp4"}
 """
+
+
+# A gallery of four posts, a page of two at a time: it's not let see one of them ("locked" beside
+# it), and its second page may be turned down
+POSTS_PLUGIN = """
+import os
+
+from gallery_dl.extractor.common import Extractor, Message
+
+
+class PostsExtractor(Extractor):
+    category = "posts"
+    subcategory = "user"
+    pattern = r"(https?://[^/]+)/posts"
+    directory_fmt = ("{category}",)
+    filename_fmt = "{name}.{extension}"
+    archive_fmt = "{name}"
+
+    def items(self):
+        root = self.groups[0]
+        for n in range(1, 5):
+            if n == 3:
+                self.request(f"{root}/files/page2?size=10", retries=0)
+            if n == 2 and os.path.exists(os.path.join(os.path.dirname(__file__), "locked")):
+                self.log.warning("Not allowed to view post %s", n)
+                continue
+            yield Message.Directory, "", {"name": n}
+            yield Message.Url, f"{root}/files/{n}.jpg?size=3000", {"name": n, "extension": "jpg"}
+"""
+
+
+@pytest.fixture
+def posts(settings, file_server):
+    """Such a gallery's link, and the file that locks its second post."""
+    folder = settings.config_dir / "gallery-dl" / "plugins"
+    folder.mkdir(parents=True)
+    (folder / "posts.py").write_text(POSTS_PLUGIN)
+    return file_server.url("/posts"), folder / "locked"
+
+
+@pytest.mark.parametrize("listed", [True, False])
+def test_a_gallerys_posts_that_it_isnt_let_see_fail_it(client, monkeypatch, posts, listed):
+    """The others downloaded (or there from before), it's failed for them, and says why: by its
+    listing, or by its run, if that failed. Let see them by now, a retry gets them: its files
+    are listed again first, listed from disk as they may be."""
+
+    async def cant(*_: object, **__: object) -> None:
+        raise UserError("Not now")
+
+    url, locked = posts
+    locked.touch()
+    with monkeypatch.context() as patch:
+        if not listed:
+            patch.setattr(GalleryDl, "list_items", cant)
+        for paused in (False, True):  # (then with the others there: not done as it's listed)
+            job = queue(client, url, "gallerydl", paused=paused)
+            if paused:
+                assert wait_listed(client, job["id"])["status"] == "paused"
+                client.post(f"/api/jobs/{job['id']}/resume")
+            done = wait_job(client, job["id"])
+            assert (done["status"], done["error"], done["retry_at"]) == ("failed", None, None), done
+            left_out = [{"what": "post", "count": 1, "why": "Access denied"}]
+            assert done["stats"]["left_out"] == left_out
+    client.post(f"/api/jobs/{job['id']}/list")
+    listing = wait_listed(client, job["id"])["listing"]
+    assert (listing["done"], listing["left_out"]) == (3, left_out)
+
+    locked.unlink()
+    client.post(f"/api/jobs/{job['id']}/retry", json={})
+    done = wait_job(client, job["id"])
+    assert (done["status"], done["listing"]["done"]) == ("completed", 4), done
+
+
+def test_a_gallery_whose_site_broke_off_is_listed_again(client, file_server, posts):
+    """Its site turned down a page of it as it was listed: with the files found before that
+    downloaded, it waits to be listed again, and gets the rest then."""
+    file_server.refused["/files/page2"] = 503
+    job = queue(client, posts[0], "gallerydl", paused=True)
+    assert wait_listed(client, job["id"])["listing"]["total"] == 2
+    file_server.refused.clear()
+    client.post(f"/api/jobs/{job['id']}/resume")
+    waits = wait_retry(client, job["id"])
+    assert waits["stats"]["left_out"] == [{"what": "post", "count": None, "why": "Server error"}]
+    assert (waits["status"], waits["listing"]["done"]) == ("queued", 2)
+    client.post(f"/api/jobs/{job['id']}/retry", json={})
+    done = wait_job(client, job["id"])
+    assert (done["status"], done["listing"]["done"]) == ("completed", 4), done
 
 
 def test_the_users_plugins(client, settings, file_server):
