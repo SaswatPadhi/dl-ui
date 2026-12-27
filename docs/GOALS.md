@@ -92,7 +92,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **Clear done** removes completed and cancelled jobs; failed ones stay.
 
 **The tools**
-- **Auto gives each site to the tool that's best there**, however many know it: yt-dlp for videos and sound, cyberdrop-dl where files are shared, else the first in Settings' order (gallery-dl's, for pictures and the videos among them). Which is best is dl-ui's to know, not the user's to list: Settings has exceptions, none at first.
+- **Auto gives each site to the tool that's best there**, however many know it: yt-dlp for videos and sound, cyberdrop-dl where files are shared, else the first in Settings' order (gallery-dl's, for pictures and the videos among them). Which is best is dl-ui's to know, not the user's to list: Settings has exceptions, none at first. Where the pick finds nothing at a link, the next that knows the site does, if it can.
 - **Links no site's tool knows.** Direct file links go to curl, MEGA's to megatools, those of file hosts with a plugin to the browser; a folder's link to open-dir on a hunch, yt-dlp if it isn't a listing; any other link to curl on a hunch, yt-dlp if its server says it's a web page (open-dir, a folder's), so that a download link without a file's name is saved as a file, not handed to yt-dlp's generic extractor.
 - **Best is the biggest.** yt-dlp merges the best video and audio up to the size chosen, whatever their codecs.
 - **gallery-dl's files are their paths**, without the extension, in listings, filters and records alike.

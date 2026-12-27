@@ -1,25 +1,31 @@
-"""Links that Auto gave their tool on a hunch (curl, for one that may be a file; open-dir, for one
-that may be a folder of an open directory): their site asked what they are, and another tool taking
-over those that aren't that tool's kind after all."""
+"""Links that Auto gave a tool that they may not be for: on a hunch (curl, for one that may be a
+file; open-dir, for one that may be a folder of an open directory), their site asked what they are,
+or as the best that knows their site, which may find nothing there. Another takes those over."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from dlui.downloaders import AUTO, Downloader
+from dlui.downloaders import AUTO, Downloader, Item
 from dlui.downloaders.base import Unsuited
 from dlui.errors import JobError, UserError
 from dlui.queue.commands import Logged
+from dlui.reasons import ITS_OWN, known
 from dlui.store import PAUSED, QUEUED, Job
 
 if TYPE_CHECKING:
     from dlui.queue import JobManager
 
 log = logging.getLogger(__name__)
+
+
+class _Found(Exception):
+    """A tool found a file at a link: that's all it was asked."""
 
 
 class Hunches:
@@ -96,6 +102,59 @@ class Hunches:
             return None
         to = await asyncio.to_thread(self.registry.for_page, job.url, downloader)
         return await self.fall_back(job.id, downloader, why, to=to) if to else None
+
+    async def not_listed(
+        self, job_id: str, downloader: Downloader, why: Exception, held: list[Logged]
+    ) -> Downloader | None:
+        """A job whose files its tool, Auto's pick, couldn't list: its link isn't that tool's kind
+        (``Unsuited``), and the next takes it over (``fall_back``); or it found nothing there
+        (``why``), and the first of the next that does takes it over, if one does. That one is
+        returned. What they say is ``held``, for the log."""
+        if isinstance(why, Unsuited):
+            return await self.fall_back(job_id, downloader, str(why))
+        to = await self._finder(job_id, str(why), held)
+        return await self.fall_back(job_id, downloader, str(why), to=to) if to else None
+
+    async def _finder(self, job_id: str, why: str, held: list[Logged]) -> dict[str, Any] | None:
+        """The first of the tools after a job's own that know its link's site (``Job.fallback``) to
+        find a file there. None if none does, or if ``why`` is no reason to ask them: its site
+        doesn't answer, say, or no longer has it."""
+        if (means := known(why)) and means not in ITS_OWN:
+            return None
+        with contextlib.suppress(JobError):  # (removed meanwhile)
+            job = await self.manager.get_job(job_id)
+            after = None if job.files else job.fallback  # (it did find some, once)
+            while after and (tool := self.registry.find(after["tool"])):
+                if not tool.knows_site(job.url):  # (it would only guess)
+                    break
+                if await self._finds(job, tool, after["options"], held):
+                    return after
+                after = after.get("next")
+        return None
+
+    async def _finds(
+        self, job: Job, tool: Downloader, options: dict[str, Any], held: list[Logged]
+    ) -> bool:
+        """Whether a tool finds a file at a job's link: it lists it, till its first."""
+
+        async def found(items: list[Item]) -> None:
+            raise _Found("it finds files there")
+
+        def run(argv: list[str], lines: Callable[[str], Awaitable[None]] | None = None):
+            what = f"listing files with {tool.name}"
+            return self.commands.capture(job.id, argv, ctx, what, lines=lines, held=held)
+
+        try:
+            options = tool.validate(options)
+            _, ctx = await self.commands.context(replace(job, tool=tool.id, options=options))
+            return bool(await tool.list_items(job.url, options, ctx, run, found))
+        except _Found:
+            return True
+        except (UserError, Unsuited):
+            return False
+        except Exception:
+            log.exception("job %s: %s couldn't be asked about its link", job.id, tool.name)
+            return False
 
     async def fall_back(
         self,

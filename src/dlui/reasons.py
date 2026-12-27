@@ -126,6 +126,14 @@ FOR_NOW = frozenset(
         *("No answer", "Connection lost", "Server error"),
     }
 )
+# Those that may be the tool's own doing, as may what no row has words for: another that knows the
+# site may find something there (``queue.hunches``)
+ITS_OWN = frozenset(
+    {
+        *("Nothing to download", "Unsupported link", "Can't read page", "Can't list files"),
+        *("Sign in required", "Captcha required", "Blocked by site", "Access denied"),
+    }
+)
 # Which part of the tool says so, of which video ("[youtube] dQw4w9WgXcQ: "), or as it did what; and
 # of an error that no row has words for, its kind ("HttpError: "), its links, and what to tell the
 # tool

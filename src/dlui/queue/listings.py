@@ -13,7 +13,7 @@ from collections.abc import Awaitable, Callable, Coroutine
 from typing import TYPE_CHECKING, Any
 
 from dlui.downloaders import Downloader, Item, RunContext
-from dlui.downloaders.base import NO_FILES, Unsuited, told
+from dlui.downloaders.base import NO_FILES, told
 from dlui.errors import JobError, UserError
 from dlui.jail import sandbox
 from dlui.jail.runner import run_process
@@ -604,10 +604,10 @@ class Listings:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            fell = isinstance(exc, Unsuited) and not refresh
-            if fell and (
-                other := await self.manager.hunches.fall_back(job_id, downloader, str(exc))
-            ):
+            other = None
+            if not refresh:
+                other = await self.manager.hunches.not_listed(job_id, downloader, exc, held)
+            if other:
                 said = f"{exc}: {other.name} takes it over"
                 return _FELL_BACK, None
             if isinstance(exc, UserError):
