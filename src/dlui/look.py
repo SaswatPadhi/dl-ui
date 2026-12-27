@@ -74,11 +74,14 @@ def origin(url: str) -> str:
     return "/".join(bare_url(url).split("/", 3)[:3])
 
 
-def referer(url: str, links: Iterable[str]) -> str:
+def referer(url: str, links: Iterable[str]) -> str | None:
     """The page at ``url`` as a browser there says where it asks for ``links`` from: its address
     to its own site, but to another its site's alone, as the rest is none of that one's business
-    (which page it is, a key in it)."""
-    site = origin(url)
+    (which page it is, a key in it). Nothing (None) from https:// to what isn't, as it'd be said in
+    the clear."""
+    site = origin(url)  # (its scheme in lower case)
+    if site.startswith("https:") and not all(link.lower().startswith("https:") for link in links):
+        return None
     return bare_url(url) if all(origin(link) == site for link in links) else f"{site}/"
 
 
@@ -154,8 +157,8 @@ def headers(
     said["Connection"] = "keep-alive"
     if given.get("referer"):
         said["Referer"] = given["referer"]
-    elif page and (secure or not page.lower().startswith("https:")):
-        said["Referer"] = referer(page, links)
+    elif page and (told := referer(page, links)):
+        said["Referer"] = told
     for name in ("Range", "Content-Type", "Content-Length"):
         if name.lower() in given:
             said[name] = given[name.lower()]

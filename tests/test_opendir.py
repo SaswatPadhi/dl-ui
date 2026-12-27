@@ -5,16 +5,19 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import gzip
 import json
 import logging
 import subprocess
 import sys
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 from fastapi.testclient import TestClient
 
+from dlui import look
 from dlui.downloaders import JobState, RunContext
 from dlui.downloaders import opendir_run as run
 from dlui.downloaders.listed import tag
@@ -294,6 +297,40 @@ def test_files_that_a_server_compresses_are_saved_as_they_were(
     top = settings.download_dir / "127.0.0.1" / "od" / f"nginx+packed={packed}"
     assert (top / "sub" / "deep" / "x.bin").read_bytes() == make_payload("x.bin", 1000)
     assert not list(top.rglob("*.part"))
+
+
+@pytest.mark.skipif(not look.CURL, reason="scripts/firefox isn't built here")
+def test_a_file_thats_compressed_itself_by_its_name_alone(file_server, tmp_path):
+    """Saved as it's sent, though its server says that it's compressed as it is: a file that its
+    link says nothing of (cyberdrop-dl's, say)."""
+    sent = file_server.url("/files/logs.tar.gz?size=9000&packed=gzip,said")
+    link = file_server.url("/files/7?redirect=" + quote(sent, safe=""))
+    file = {"key": "k", "url": link, "path": "logs.tar.gz"}
+    spec = {"dir": str(tmp_path), "link": link, "itself": False}
+    curl = run.Curl([look.CURL, "-q", "--location", "-sS"], spec)
+    record = str(tmp_path / "done")
+    assert (
+        run.Get({"root": str(tmp_path), "tag": "t", "done": record, "files": [file]}, curl).run()
+        == 0
+    )
+    saved = (tmp_path / "logs.tar.gz").read_bytes()
+    assert saved == gzip.compress(make_payload("logs.tar.gz", 9000), mtime=0)
+
+
+@pytest.mark.parametrize("itself", [False, True])
+def test_no_site_is_told_which_page_a_file_is_on(tmp_path, itself):
+    """Where a listed file has headers of its own (cyberdrop-dl's do): its page's site alone is
+    told. Not even that one is told more, as it may send it on to another; and nothing is in the
+    clear, from https://."""
+    spec = {"dir": str(tmp_path), "link": "https://h.test/s/a", "itself": itself}
+    curl, told = run.Curl(["curl"], spec), {}
+    own = {"referer": "https://page.test/f/SeCrEt", "X-Its-Own": "said"}
+    for link in ("https://page.test/1", "https://cdn.test/1", "http://cdn.test/1"):
+        lines = curl.asks(link, page=curl.page, own=own)
+        assert "SeCrEt" not in lines and 'header = "X-Its-Own: said"\n' in lines
+        told[link] = [line for line in lines.splitlines() if "Referer" in line]
+    site = ['header = "Referer: https://page.test/"']
+    assert [*told.values()] == [site, site, []]
 
 
 def test_a_download_whose_files_all_fail_says_why(client, file_server):
