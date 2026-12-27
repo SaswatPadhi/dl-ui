@@ -121,9 +121,12 @@
       </section>
 
       <section class="col-lg-7 queue-col bare">
-        <!-- Of every download it shows: the free space and their speed, and how many there are, by status -->
+        <!-- A filter for every tab's downloads; and of every download it shows, the free space and their speed,
+             and how many there are, by status -->
         <div class="queue-head">
-          <h2 class="h5 mb-0">Queue</h2>
+          <h2 class="visually-hidden">Queue</h2>
+          <input id="queue-filter" class="form-control form-control-sm queue-filter" type="search"
+            placeholder="Filter" aria-label="Show only downloads with this in their name, link or tool">
           <div class="queue-info">
             <div id="queue-totals"></div>
             <div id="queue-counts" class="counts"></div>

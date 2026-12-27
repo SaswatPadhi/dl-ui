@@ -14,7 +14,7 @@ import { openFiles } from "./jobfiles.js";
 import { openOptions } from "./jobsheet.js";
 import { needsYou, openSolve } from "./solve.js";
 import {
-  ACTIVE, came, emit, on, profile, proxyBadge, sortedJobs, state, UNTITLED,
+  ACTIVE, came, emit, on, profile, proxyBadge, sortedJobs, state, toolName, UNTITLED,
 } from "./state.js";
 import {
   $, api, bytes, compact, copyText, esc, storage, toast,
@@ -24,9 +24,15 @@ const list = $("#jobs");
 let showHidden = storage.get("dlui.queue.showHidden", false); // hidden jobs shown too (the eye above, open)
 /** Whether a job is in the queue: in its profile's tab. */
 const inQueue = (job) => showHidden || !job.hidden;
+const filter = $("#queue-filter"); // for the downloads of every tab, kept in this browser
+filter.value = storage.get("dlui.queue.filter", "");
+let sought = filter.value.trim().toLowerCase();
+/** Whether a job has what's in the filter in its name, its link or its tool's name. */
+const found = (job) => !sought
+  || [job.title, job.url, toolName(job.tool)].some((text) => text?.toLowerCase().includes(sought));
 let open = null; // the profile whose tab is open (none while there are no tabs)
 /** Whether a job's card is in the open tab's panel. */
-const inTab = (job) => job.proxy === open && inQueue(job);
+const inTab = (job) => job.proxy === open && inQueue(job) && found(job);
 
 /** Whether Clear removes a job: a completed or cancelled one, not hidden (kept, out of sight). */
 const clears = (job) => (job.status === "completed" || job.status === "cancelled") && !job.hidden;
@@ -69,9 +75,12 @@ function renderHeader() {
   put($("#tab-counts"), countsHtml(mine));
   fit();
   tabButtons(mine);
+  const unfound = sought && shown.length > 0;
   $("#empty").classList.toggle("d-none", mine.length > 0);
+  $("#empty > .bi").className = `bi bi-${unfound ? "search" : "inbox"} fs-3 d-block mb-1`;
   // (all hidden: how many, the eye above says)
-  $("#empty-text").textContent = jobs.length ? "No downloads to show." : "Nothing here yet. Paste a link to get started.";
+  $("#empty-text").textContent = unfound ? "No downloads match"
+    : jobs.length ? "No downloads to show." : "Nothing here yet. Paste a link to get started.";
   renderEye(jobs.filter((job) => job.hidden).length);
 }
 
@@ -91,7 +100,7 @@ new ResizeObserver(([entry]) => {
   if (entry.contentRect.width === queueWidth) return; // (its height changes with its lines)
   queueWidth = entry.contentRect.width;
   fit();
-}).observe($(".queue-info"));
+}).observe($(".queue-head"));
 
 /** The eye above: open while hidden jobs are shown too, shut while they aren't; how many there are. */
 function renderEye(hidden) {
@@ -173,7 +182,9 @@ function renderTabs(jobs) {
       tab.setAttribute("aria-controls", "queue-panel");
       tabs.set(id, tab);
     }
-    put(tab, tabHtml(id, jobs.filter((job) => job.proxy === id)));
+    const its = jobs.filter((job) => job.proxy === id);
+    put(tab, tabHtml(id, its));
+    tab.classList.toggle("unfound", sought !== "" && !its.some((job) => inQueue(job) && found(job)));
     if (tab.getAttribute("aria-selected") !== `${id === open}`) {
       tab.setAttribute("aria-selected", id === open);
       tab.tabIndex = id === open ? 0 : -1; // (the others: by the arrows)
@@ -385,6 +396,14 @@ async function hide(job, keyed) {
   if (keyed && !inQueue(state.jobs.get(job.id) || changed)) next?.querySelector('[data-action="hide"]')?.focus();
 }
 
+/** Show the downloads that have what's in the filter now. */
+function sift() {
+  storage.set("dlui.queue.filter", filter.value);
+  sought = filter.value.trim().toLowerCase();
+  soon(ORDER);
+}
+filter.addEventListener("input", sift);
+
 $("#hidden-btn").addEventListener("click", () => {
   showHidden = !showHidden;
   storage.set("dlui.queue.showHidden", showHidden);
@@ -482,8 +501,9 @@ on("job", ({ job, prev }) => {
     || !prev.solve !== !job.solve;
   if (moved) relined(); // (others' places in line, and its own)
   redraw([job]);
-  // A new job: on top, in its tab; one hidden: out of the list; one retried through another profile: in its tab
-  if (!prev || prev.hidden !== job.hidden || prev.proxy !== job.proxy) soon(ORDER);
+  // A new job: on top, in its tab; one hidden: out of the list; one retried through another profile: in its tab;
+  // one whose name's known now, say: in the list if it's what's filtered for
+  if (!prev || prev.hidden !== job.hidden || prev.proxy !== job.proxy || found(prev) !== found(job)) soon(ORDER);
   else if (prev.status !== job.status || lightning(prev) !== lightning(job) || needsYou(prev) !== needsYou(job)) soon(HEADER); // it stays where it is
   else soon(TOTALS); // its speed
 });
@@ -503,8 +523,11 @@ on("queue", () => {
 });
 on("proxies", renderAll); // names, retry menus, and the tabs' order
 on("tools", renderAll);
-on("added", (jobs) => { // (seen at once: the tab of one of them, unless one's open)
+on("added", (jobs) => { // (seen at once: the tab of one of them, unless one's open; the filter emptied, if it hides any)
   if (!jobs.some((job) => job.proxy === open)) openTab(jobs[0].proxy);
+  if (jobs.every(found)) return;
+  filter.value = "";
+  sift();
 });
 
 // Today's times are the time alone (when a card was added, when it finished): drawn again with their

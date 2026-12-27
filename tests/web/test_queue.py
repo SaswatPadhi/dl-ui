@@ -154,6 +154,57 @@ def test_a_download_added_or_moved_is_in_its_own_profiles_tab(page):
     assert "done00" in page.evaluate(CARDS)
 
 
+def test_the_filter_is_for_every_tab(page):
+    """Each tab has the downloads with what's typed in their name, link or tool alone, and its
+    counts and buttons are for those; with none, it says so. It's kept as the page is loaded again.
+    One whose name is known only now comes; and none that's added is hidden by it."""
+    home = profile(page, "Home")
+    first, second = paused(page, 3, home), paused(page, 4, home)
+    until(page, f"() => ({TABS})().length === 2")
+    page.fill("#queue-filter", "none of them")
+    page.wait_for_selector("#empty:not(.d-none)")
+    assert page.inner_text("#empty-text") == "No downloads match"
+    page.fill("#queue-filter", " Files/1.BIN ")  # (its link has it)
+    until(page, f"() => ({CARDS})().join() === 'done01'")
+    assert page.inner_text("#tab-counts").split() == ["1", "done"]
+    assert page.inner_text("#queue-counts").split() == ["2", "paused", "2", "done"]
+    tab(page, home)
+    assert page.evaluate(CARDS) == [] and page.is_disabled("#resume-btn")
+    page.evaluate(CHANGED, {first: {"title": "files/1.bin, and more"}})
+    until(page, f"(first) => ({CARDS})().join() === first", first)
+    with page.expect_request(lambda r: r.url.endswith("/api/jobs/resume")) as asked:
+        page.click("#resume-btn")
+    assert asked.value.post_data_json["ids"] == [first]
+    page.reload()
+    until(page, f"() => ({TABS})().length === 2")
+    assert page.input_value("#queue-filter") == " Files/1.BIN "
+    tab(page, "direct")
+    assert page.evaluate(CARDS) == ["done01"]
+    page.click("#urls")
+    page.keyboard.type(NOWHERE.format(7))
+    page.click("#paused-btn")
+    until(page, f"() => ({CARDS})().length === 3")
+    assert page.input_value("#queue-filter") == ""
+    tab(page, home)
+    assert set(page.evaluate(CARDS)) == {first, second}
+
+
+def test_the_filter_stays_under_the_finger(browser):
+    """On a phone, under the form, it's where it was as its few finds make the page shorter."""
+    with serve(finished=9) as site:
+        page = open_page(browser, site.url, PHONE)
+        page.wait_for_selector("#jobs .job")
+        at = "() => document.querySelector('#queue-filter').getBoundingClientRect().top"
+        page.evaluate(f"() => scrollBy({{ top: ({at})() - 80, behavior: 'instant' }})")
+        was = page.evaluate(at)
+        assert was < 100
+        page.fill("#queue-filter", "07.bin")
+        until(page, f"() => ({CARDS})().length === 1")
+        assert page.evaluate(at) == was
+        page.context.close()
+        assert not page.errors
+
+
 def test_the_tabs_go_by_the_arrows_and_scroll(browser, base):
     """From keys, the arrows open the next tab, around the ends, and Home and End the first and the
     last; where there are more than fit (a phone's screen), the open one's scrolled to."""
