@@ -88,6 +88,13 @@ def socks_proxy() -> Iterator[Socks5Proxy]:
         yield proxy
 
 
+def wait_until(condition, timeout: float = 10) -> None:
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, "condition not met in time"
+        time.sleep(0.05)
+
+
 def wait_listed(client: TestClient, job_id: str, looked_up: bool = True) -> dict:
     """Wait until a job's files are listed (or listing failed), and with ``looked_up``
     their sizes too."""

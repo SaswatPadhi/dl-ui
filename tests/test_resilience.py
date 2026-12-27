@@ -29,7 +29,7 @@ from dlui.jail.runner import run_process
 from dlui.jail.sandbox import Jail
 from dlui.queue import dispatcher, runs
 from dlui.store import Store
-from tests.conftest import wait_job, wait_listed
+from tests.conftest import wait_job, wait_listed, wait_until
 from tests.support.dummy import Dummy
 
 # A tool that ignores SIGTERM, with a child process of its own (as yt-dlp has ffmpeg).
@@ -47,6 +47,23 @@ import sys
 sys.stdout.buffer.write(b"\xff\xfe broken \xc3\x28\n" + b"x" * 2_000_000 + b"\n")
 sys.stdout.write("PROGRESS 1 2\rPROGRESS 2 2\r\n")
 """
+# Writes its cookies file as yt-dlp does as it ends: emptied, then written again, with one more.
+# With half of it written, it says so (a file, half), and waits to go on (another, go).
+_WRITES = """
+import pathlib, sys, time
+cookies = open(sys.argv[1]).read() + "b.test\\tFALSE\\t/\\tFALSE\\t0\\tset\\tyes\\n"
+with open(sys.argv[1], "w", buffering=1) as file:
+    first, *others = cookies.splitlines(keepends=True)
+    file.write(first)
+    pathlib.Path("half").touch()
+    for _ in range(1000):
+        if pathlib.Path("go").exists():
+            break
+        time.sleep(0.02)
+    file.writelines(others)
+"""
+COOKIES = "# Netscape HTTP Cookie File\na.test\tFALSE\t/\tFALSE\t0\tmine\tyes\n"
+SET = "b.test\tFALSE\t/\tFALSE\t0\tset\tyes\n"  # (by the site)
 
 
 class Tool(Dummy):
@@ -78,6 +95,13 @@ class Stubborn(Tool):
 class Noisy(Tool):
     id = name = "noisy"
     script = _NOISY
+
+
+class Baker(Tool):
+    id = name = "baker"
+
+    def build_command(self, url: str, options: dict[str, Any], ctx: RunContext) -> list[str]:
+        return [sys.executable, "-c", _WRITES, str(ctx.cookies)]
 
 
 class Listless(Dummy):
@@ -112,7 +136,7 @@ class Large(Dummy):
 
 @pytest.fixture
 def registry(registry):  # the tests' registry, plus misbehaving tools
-    for plugin in (Missing(), Crashing(), Stubborn(), Noisy(), Listless(), Large()):
+    for plugin in (Missing(), Crashing(), Stubborn(), Noisy(), Baker(), Listless(), Large()):
         registry.add(plugin)
     return registry
 
@@ -210,6 +234,74 @@ def test_a_tool_stopped_midway_leaves_no_errors(tmp_path):
 
     asyncio.run(stop_midway())
     assert errors == []
+
+
+def test_commands_at_once_each_have_their_cookies_whole(client, settings):
+    """A tool empties its cookies file and writes it again as it ends. Another command through the
+    same profile just then (a download's files listed as its title is looked up) has all of it:
+    each has a copy of its own. (One in some hundreds found none, and failed.) What one left is
+    its profile's once it has ended by itself: not if it was stopped, nor over a new version of
+    the user's file."""
+    mine = settings.cookies_dir / "site.txt"
+    mine.write_text(COOKIES)
+    manager, portal = client.app.state.services.manager, client.portal
+    job = portal.call(manager.get_job, add(client, "baker", paused=True, cookies="site.txt")["id"])
+    _, ctx = portal.call(manager.commands.context, job)
+    kept, half, go = ctx.cookies, ctx.job_dir / "half", ctx.job_dir / "go"
+
+    def run(script: str) -> Any:
+        argv = [sys.executable, "-c", script, str(kept)]
+        return portal.start_task_soon(manager.commands.capture, job.id, argv, ctx)
+
+    def writing() -> Any:  # (half of it's there by now)
+        for left in (half, go):
+            left.unlink(missing_ok=True)
+        writer = run(_WRITES)
+        wait_until(half.exists)
+        return writer
+
+    writer = writing()
+    reads = "import sys; print(open(sys.argv[1]).read(), end='')"
+    assert run(reads).result(20) == kept.read_text() == COOKIES
+    go.touch()
+    writer.result(20)
+    assert kept.read_text() == COOKIES + SET
+
+    writing().cancel()
+    wait_until(lambda: sorted(os.listdir(kept.parent)) == ["site.txt", "site.txt.from"])
+    assert kept.read_text() == COOKIES + SET
+
+    writer = writing()
+    mine.write_text(newer := COOKIES.replace("yes", "newer"))
+    portal.call(manager.commands.context, job)  # (another command's)
+    go.touch()
+    writer.result(20)
+    assert kept.read_text() == newer
+
+
+def test_a_download_stopped_as_it_writes_its_cookies_leaves_them_whole(settings, registry):
+    """So does a download: one stopped as it wrote its cookies file left half of it to every one
+    after it, till the user's changed. What's left of a command that dl-ui didn't see end (it
+    was killed) is taken away as it starts."""
+    settings.ensure_dirs()
+    (settings.cookies_dir / "site.txt").write_text(COOKIES)
+    cookies = settings.config_dir / "cache" / "profiles" / "direct" / "cookies"
+    cookies.mkdir(parents=True)
+    for left in ("site.txt.lent-0a1b2c3d", "site.txt.lent-0a1b2c3d.tmp"):
+        (cookies / left).write_text("")
+    with TestClient(create_app(settings, registry)) as client:
+        assert os.listdir(cookies) == []
+        job = add(client, "baker", cookies="site.txt")["id"]
+        half, go = (settings.jobs_dir / job / name for name in ("half", "go"))
+        wait_until(half.exists)
+        client.post(f"/api/jobs/{job}/pause")
+        wait_job(client, job, until=("paused",))
+        assert sorted(os.listdir(cookies)) == ["site.txt", "site.txt.from"]
+        assert (cookies / "site.txt").read_text() == COOKIES
+        go.touch()
+        client.post(f"/api/jobs/{job}/resume")
+        assert wait_job(client, job)["status"] == "completed"
+        assert (cookies / "site.txt").read_text() == COOKIES + SET
 
 
 def test_a_listing_stopped_midway_leaves_nothing_running(client, tmp_path):

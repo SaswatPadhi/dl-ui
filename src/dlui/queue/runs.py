@@ -682,15 +682,17 @@ class Run:
             self.writing.tool_starts()
             self.tool_running = True
             try:
-                returncode = await run_process(
-                    argv,
-                    cwd=ctx.job_dir,
-                    env=self.commands.env(ctx),
-                    on_line=on_line,
-                    cancel=self.told_to_stop,
-                    jail=jail,
-                    started=lambda pid: setattr(state, "pid", pid),
-                )
+                with self.commands.lent(ctx, argv) as (own, ended):
+                    returncode = await run_process(
+                        own,
+                        cwd=ctx.job_dir,
+                        env=self.commands.env(ctx),
+                        on_line=on_line,
+                        cancel=self.told_to_stop,
+                        jail=jail,
+                        started=lambda pid: setattr(state, "pid", pid),
+                    )
+                    ended(returncode)
             finally:
                 self.tool_running = False
                 self.runs += 1

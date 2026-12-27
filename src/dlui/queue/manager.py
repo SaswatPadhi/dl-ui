@@ -121,6 +121,7 @@ class JobManager:
         await self.order.start()
         await self._remove_orphans()
         await asyncio.to_thread(self._move_kept)
+        await asyncio.to_thread(self.commands.tidy)
         await self.partials.start()
         if requeued := await self.store.requeue_interrupted():
             log.info("re-queued %d interrupted job(s)", requeued)

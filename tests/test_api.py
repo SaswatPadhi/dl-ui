@@ -45,7 +45,7 @@ from dlui.proxies import MASK, ProxyProfile
 from dlui.queue import copies, listings, partials, pictures, progress, runs, tasks
 from dlui.queue.tasks import Tasks
 from dlui.store import Job, now
-from tests.conftest import refresh_listing, wait_job, wait_listed
+from tests.conftest import refresh_listing, wait_job, wait_listed, wait_until
 from tests.support.dummy import Dummy, routes
 from tests.support.servers import FAKE_HOST, Socks5Proxy, picture, scene, serve_app, video
 
@@ -5601,13 +5601,6 @@ def test_each_profile_has_its_own_lookups(client, monkeypatch):
     )
     assert client.delete("/api/proxies/a").status_code == 204
     assert manager.lookup_turns.videos == {"direct": 2}
-
-
-def wait_until(condition, timeout: float = 10) -> None:
-    deadline = time.monotonic() + timeout
-    while not condition():
-        assert time.monotonic() < deadline, "condition not met in time"
-        time.sleep(0.05)
 
 
 def test_files_that_are_gone(client):

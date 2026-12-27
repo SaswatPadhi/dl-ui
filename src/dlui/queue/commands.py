@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import secrets
 import shlex
 import signal
 from collections.abc import Awaitable, Callable, Iterator
@@ -23,6 +24,7 @@ from dlui.store import Job, Store, now
 
 LINE_LIMIT = 1 << 24  # bytes in a line of a listing's output, at most
 SHOWN_LINES = 20  # of a lookup's output that goes to the log (a title's), at most
+LENT = ".lent-"  # in the name of a cookies file that's one command's alone (Commands.lent)
 
 # A side command's lines for the job's log, as job_log keeps them: what it is, when it began,
 # its command, and what it said
@@ -107,6 +109,53 @@ class Commands:
             safefs.write(seen, cache, version)
         return copy
 
+    @contextlib.contextmanager
+    def lent(
+        self, ctx: RunContext, argv: list[str]
+    ) -> Iterator[tuple[list[str], Callable[[int], None]]]:
+        """``argv`` with a cookies file that's this command's alone while it runs: a copy of its
+        profile's (``ctx.cookies``). Tools empty theirs and write it again as they end: another
+        that read it just then would find nothing in it, and so would every one after it, were
+        the first stopped just then. Told how the command ended (its exit code), the function
+        has the profile's be as that left its own: if it ended by itself, and there's no new
+        version of the user's file since."""
+        kept, cache = ctx.cookies, ctx.cache_dir
+        lends = kept and cache and str(kept) in argv
+        if (before := safefs.read(kept, cache) if lends else None) is None:
+            yield argv, lambda code: None
+            return
+        seen = kept.with_name(f"{kept.name}.from")
+        version = safefs.read(seen, cache, 100)
+        own = kept.with_name(f"{kept.name}{LENT}{secrets.token_hex(4)}")
+        safefs.write(own, cache, before)
+
+        def ended(code: int) -> None:
+            if code < 0:  # killed: as it wrote it, maybe
+                return
+            with contextlib.suppress(OSError):  # (no room, say: what it was given stays)
+                left = safefs.read(own, cache)
+                if left and left != before and safefs.read(seen, cache, 100) == version:
+                    safefs.write(kept, cache, left)
+
+        try:
+            yield [str(own) if arg == str(kept) else arg for arg in argv], ended
+        finally:
+            self._take_back(cache, own.name)
+
+    def _take_back(self, cache: Path, name: str) -> None:
+        """Take away the cookies files in a profile's cache with ``name`` in theirs (what a tool
+        was writing beside its own, too)."""
+        with contextlib.suppress(OSError):
+            for lent in safefs.names(cache / "cookies", cache):
+                if name in lent:
+                    safefs.unlink(cache / "cookies" / lent, cache)
+
+    def tidy(self) -> None:
+        """Take away the cookies files lent to commands that dl-ui didn't see end (it was
+        killed), as it starts."""
+        for cache in (self.settings.config_dir / "cache" / "profiles").glob("*"):
+            self._take_back(cache, LENT)
+
     async def context(self, job: Job) -> tuple[Downloader, RunContext]:
         if job.tool not in self.registry:
             raise JobError(f"Unknown tool {job.tool!r}")
@@ -184,8 +233,9 @@ class Commands:
                 None if quiet else stack.enter_context(self.job_log(job_id, what, argv, held=held))
             )
             jail = sandbox.tools_jail(ctx, f"job {job_id}, {what}", idle=idle)
+            own, ended = stack.enter_context(self.lent(ctx, argv))
             proc = await sandbox.spawn(
-                argv,
+                own,
                 jail,
                 cwd=ctx.job_dir,
                 env=self.env(ctx),
@@ -201,6 +251,7 @@ class Commands:
                 with contextlib.suppress(ProcessLookupError):
                     os.killpg(proc.pid, signal.SIGKILL)
                 raise
+            ended(proc.returncode)
             errors = redact(err.decode("utf-8", "replace")).strip()
             if logged is None and (proc.returncode or jail.refusals):
                 logged = stack.enter_context(self.job_log(job_id, what, argv, began, held))
