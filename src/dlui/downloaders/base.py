@@ -600,10 +600,11 @@ class Downloader:
         anew each time (a playlist's listed as a link to it: yt-dlp extracts it again)."""
         return False
 
-    def listed_link(self, item: Item) -> bool:
+    def listed_link(self, item: Item, link: str = "") -> bool:
         """Whether a file is asked for by any link that its listing found: its video's and its
         picture's, or its page's, which doesn't expire, but which a site may have made for who
-        asked all the same: not for another profile, so (``RunContext.anothers``)."""
+        asked all the same: not for another profile, so (``RunContext.anothers``). ``link``: its
+        job's."""
         return self.listed_source(item)
 
     def downloads_listed(self, item: Item) -> bool:

@@ -174,6 +174,43 @@ def test_ytdlps_video_of_a_link_with_a_password_doesnt_say_it(
     assert asked and {h.get("Authorization") for h in asked} == {token}
 
 
+def test_ytdlps_videos_of_a_page_with_a_password_dont_say_it(
+    client, settings, file_server, monkeypatch
+):
+    """A link's ``user:password@``, to a page of two videos on its server, then of two on
+    another: yt-dlp downloads them by its listing, where it's that server's alone. No request
+    says it but in its Authorization to that server (not as a video's Referer: the page's link),
+    nor do the files (what they say they're from), nor a command line."""
+    seen, spawn = [], sandbox.spawn
+
+    async def spawned(argv, *args, **kwargs):
+        seen.append(" ".join(map(str, argv)))
+        return await spawn(argv, *args, **kwargs)
+
+    monkeypatch.setattr(sandbox, "spawn", spawned)
+    monkeypatch.setattr(runner, "spawn", spawned)  # (downloads')
+    token, port = "Basic " + base64.b64encode(b"me:s3cret").decode(), file_server.port
+    for host, videos in (("127.0.0.1", ""), ("localhost", f"&at=http://127.0.0.1:{port}")):
+        file_server.requests.clear()
+        page = f"http://me:s3cret@{host}:{port}/gallery.html?video=2{videos}"
+        body = {"url": page, "tool": "ytdlp", "options": {"ytdlp": {"embed_thumbnail": False}}}
+        job = client.post("/api/jobs", json=body).json()[0]
+        done = wait_job(client, job["id"], timeout=90)
+        assert done["status"] == "completed", client.get(f"/api/jobs/{job['id']}/log").text
+        asked = [{k.lower(): v for k, v in h.items()} for *_, h in file_server.requests]
+        its = [h for h in asked if h["host"] == f"{host}:{port}"]
+        elsewhere = [h for h in asked if h["host"] != f"{host}:{port}"]
+        assert its and {h.get("authorization") for h in its} == {token}
+        assert bool(elsewhere) == bool(videos)
+        assert not [h for h in elsewhere if "authorization" in h]
+        assert not [h for h in asked if "s3cret" in json.dumps(h)]
+        assert len(done["files"]) == 2
+        for name in done["files"]:
+            saved = (settings.download_dir / name).read_bytes()
+            assert b"/gallery.html" in saved and b"s3cret" not in saved  # (its comment)
+    assert seen and not [argv for argv in seen if "s3cret" in argv]
+
+
 def test_direct_ignores_proxy_environment(client, settings, file_server, monkeypatch):
     # A bogus proxy in the environment must not affect Direct downloads.
     for var in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "all_proxy"):

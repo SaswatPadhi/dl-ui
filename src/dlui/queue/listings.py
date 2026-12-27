@@ -516,7 +516,7 @@ class Listings:
                         item.key = aliases[item.key]
                     item.done = item.done or item.key in done
                     item.gone = None if item.done else gone.get(item.key)
-                    item.via = ctx.via if downloader.listed_link(item) else None
+                    item.via = ctx.via if downloader.listed_link(item, ctx.url) else None
 
             waiting: list[Item] = []  # found, not shown yet
             shown, what = 0.0, task.what if task else ""

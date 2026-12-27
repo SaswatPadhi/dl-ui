@@ -4953,7 +4953,7 @@ def test_a_run_by_links_listed_through_another_profile_lists_them_again_first(
         return items
 
     monkeypatch.setattr(Dummy, "list_items", list_items)
-    monkeypatch.setattr(Dummy, "listed_link", lambda self, item: True)
+    monkeypatch.setattr(Dummy, "listed_link", lambda self, item, link="": True)
 
     def profile(name, port, how="POST", at=""):
         body = {"name": name, "url": f"http://127.0.0.1:{port}"}

@@ -604,10 +604,11 @@ def test_curl_keeps_a_links_credentials_off_its_command_line(tmp_path):
 
 
 async def test_ytdlp_and_gallerydl_keep_a_links_credentials_off_their_command_lines(tmp_path):
-    """``user:password@``, as it's downloaded, listed and named, and its videos' clips are found:
-    yt-dlp's link in a file of their own (a command line is anyone's to read), which it keeps to
-    the link's server; gallery-dl's without them (its direct link's Referer would send them on),
-    and they go apart, in its config, for a direct link's request alone."""
+    """``user:password@``, as it's listed and named, and its videos' clips are found (and
+    gallery-dl's downloaded): yt-dlp's link in a file of their own (a command line is anyone's to
+    read), which it keeps to the link's server; gallery-dl's without them (its direct link's
+    Referer would send them on), and they go apart, in its config, for a direct link's request
+    alone. (yt-dlp's downloads go from its listing: ``test_ytdlp_downloads_…``.)"""
     url = "https://me:s3cret@ex.com/a/pic.jpg"
     c, asked = ctx(tmp_path, url=url), []
 
@@ -619,13 +620,14 @@ async def test_ytdlp_and_gallerydl_keep_a_links_credentials_off_their_command_li
     for tool in (YT, GDL):
         options = tool.validate({})
         asked.clear()
-        asked.append(tool.build_command(url, options, c))
+        if tool is GDL:
+            asked.append(tool.build_command(url, options, c))
         await tool.list_items(url, options, c, run)
         await tool.find_title(url, options, c, run)
         if tool is YT:
             with contextlib.suppress(Exception):  # (its answer: not one, here)
                 await tool.preview_source(Item("a", "a.jpg"), options, c, run)
-        assert len(asked) == (4 if tool is YT else 3)
+        assert len(asked) == 3
         for argv in asked:
             assert "s3cret" not in " ".join(argv), argv
             if tool is YT:
@@ -4409,6 +4411,78 @@ async def test_ytdlps_links_on_a_links_server_dont_say_its_credentials(tmp_path)
     argv = ytdlp._playlist_of(videos, c, "some.json")  # (no listed playlist)
     assert "s3cret" not in " ".join(map(str, argv))
     assert secret(argv, "--batch-file") == "https://me:s3cret@files.test/v.mp4\n"
+
+
+async def test_ytdlp_downloads_a_password_links_videos_from_its_listing_without_it(tmp_path):
+    """yt-dlp keeps a link's ``user:password@`` in all it finds there, its videos' Referer too
+    (the page's link), which it would send with them: such a link's listing is kept without it
+    but in the links yt-dlp fetches, a page there that it would extract anew listed in full (a
+    page further down extracted without it), and its downloads go from that, never from the
+    link (nor, listed before, from none)."""
+    link, on = "https://me:s3cret@files.test/page", "https://me:s3cret@files.test"
+    c = ctx(tmp_path, url=link)
+
+    def video(n: int) -> dict:
+        own = {"url": f"{on}/v{n}.mp4", "http_headers": {"Referer": f"{on}/page"}}
+        return {"id": f"v{n}", "title": f"V{n}", "webpage_url": f"{on}/page", **own} | {
+            "webpage_url_domain": "me:s3cret@files.test",
+            "formats": [own],
+            "thumbnails": [{"url": f"{on}/v{n}.jpg"}],
+        }
+
+    def page(*entries: dict) -> dict:
+        return {"_type": "playlist", "id": "page", "webpage_url": f"{on}/page"} | {
+            "extractor_key": "Generic",
+            "entries": list(entries),
+        }
+
+    def there(at: str) -> dict:  # (a link to a page there, of another site's: not a playlist)
+        return {"_type": "url", "url": f"{on}/{at}", "ie_key": "Elsewhere"}
+
+    listed = {
+        link: page(video(1), there("sub"), there("v3")),
+        f"{on}/sub": page(video(2), there("deeper")),
+        f"{on}/v3": video(3),
+    }
+
+    async def run(argv: list[str], **_: Any) -> str:
+        return json.dumps(listed[secret(argv, "--batch-file").strip()])
+
+    def said(value: Any, key: str | None = None) -> list[str | None]:
+        """Where the password is in what's handed to yt-dlp: its fields' names."""
+        if isinstance(value, dict):
+            return [name for key, each in value.items() for name in said(each, key)]
+        if isinstance(value, list):
+            return [name for each in value for name in said(each, key)]
+        return [key] if "s3cret" in str(value) else []
+
+    items = await YT.list_items(link, YT.validate({}), c, run)
+    deeper = "https://files.test/deeper"
+    assert [item.key for item in items] == ["v1", "v2", deeper, "v3"]
+    kept = json.loads((c.job_dir / "listed.json").read_text())
+    assert [entry.get("id") or entry["url"] for entry in kept["entries"]] == [
+        "v1",
+        "v2",
+        deeper,
+        "v3",
+    ]
+    assert set(said(kept)) == set(said([item.data for item in items])) == {"url"}
+    assert kept["entries"][0]["formats"][0]["http_headers"] == {
+        "Referer": "https://files.test/page"
+    }
+    assert kept["entries"][0]["webpage_url_domain"] == "files.test"
+    argv = YT.build_command(link, YT.validate({}), c)
+    assert argv[-3:] == ["--no-clean-info-json", "--load-info-json", str(c.job_dir / "listed.json")]
+    assert "--batch-file" not in argv and "s3cret" not in " ".join(argv)
+    assert YT.lists_first(link) and not YT.lists_first("https://files.test/page")
+    single = Item("v", "v.mp4")  # (a single video: its listing's too, through its profile)
+    assert YT.listed_link(single, link) and not YT.listed_link(single, "https://files.test/page")
+    before = Item("v4", "v4.mp4", data=video(4))  # (listed by an older dl-ui)
+    assert ytdlp._playlist_of([before], c, "chosen.json")[-1] == str(c.job_dir / "chosen.json")
+    assert set(said(json.loads((c.job_dir / "chosen.json").read_text()))) == {"url"}
+    (c.job_dir / "listed.json").unlink()
+    with pytest.raises(UserError, match="weren't listed"):
+        YT.build_command(link, YT.validate({}), c)
 
 
 @pytest.mark.parametrize(
