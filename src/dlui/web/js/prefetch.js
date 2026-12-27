@@ -67,6 +67,7 @@ function draw(force = false) {
     (n) => (n ? String(n) : "Off"));
   pick($("#pv-pictures"), now.pictures_at_once, PICTURES, "Per download", "bi-image"); // (fetched at once)
   pick($("#pv-cuts"), now.clips_at_once, CUTS, "Per download", "bi-film"); // (clips cut at once)
+  $("#pv-full").checked = now.full_images;
   $("#pv-mega").checked = now.clips_quota;
   pick($("#pv-seconds"), now.clip_seconds, SECONDS, "Per clip", "bi-stopwatch", (n) => `${n} s`); // (its seconds)
   pick($("#pv-sleep"), now.sleep, SLEEPS, "Before each request to a site, at most", "bi-hourglass-split",
@@ -251,7 +252,8 @@ $("#pv-quota").addEventListener("change", (ev) => {
   toggled(ev);
   save({ prefetch_quota: ev.target.checked });
 });
-for (const [id, field] of [...Object.entries(KINDS), ["fe-mega", "ends_quota"]]) {
+const others = [["fe-mega", "ends_quota"], ["pv-full", "full_images"]];
+for (const [id, field] of [...Object.entries(KINDS), ...others]) {
   $(`#${id}`).addEventListener("change", (ev) => {
     toggled(ev);
     save({ [field]: ev.target.checked });

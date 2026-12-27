@@ -304,6 +304,7 @@ class JobManager:
         megas = choice.prefetch_quota and choice.clips_quota  # (MEGA's prefetched: both)
         if (
             choice.prefetch > was.prefetch
+            or choice.full_images > was.full_images
             or clips
             or (megas and not (was.prefetch_quota and was.clips_quota))
         ):

@@ -1142,7 +1142,7 @@ def test_choose_gallery_files_with_the_same_name(client, settings, file_server, 
     # are two files to choose from, each with its size and picture, via the proxy. Each
     # picture is the whole file: the chosen one's, fetched, is its download.
     monkeypatch.setattr(
-        previews, "chosen", previews.Choice(prefetch=0)
+        previews, "chosen", previews.Choice(prefetch=0, full_images=True)
     )  # (pictures as they're asked for: not ahead)
     config = settings.config_dir / "gallery-dl" / "config.json"
     config.parent.mkdir(parents=True, exist_ok=True)

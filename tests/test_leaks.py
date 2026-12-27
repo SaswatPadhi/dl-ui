@@ -273,8 +273,9 @@ def test_every_request_goes_through_its_own_profile(client, settings, file_serve
     config = settings.config_dir / "gallery-dl" / "config.json"  # galleries of any site
     config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text(json.dumps({"extractor": {"generic": {"enabled": True}}}))
+    client.put("/api/settings", json={"previews": {"full_images": True}})
     # Listed, with sizes, pictures and their videos' clips (each picture the file itself, its
-    # download, but while the queue is held), then downloaded:
+    # download), then downloaded:
     listed = [
         queue(
             client,

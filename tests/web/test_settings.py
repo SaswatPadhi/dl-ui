@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import json
 
-from tests.web.conftest import PHONE, Hand, open_page, until
+from dlui.downloaders import Item
+from tests.web.conftest import DESKTOP, PHONE, Hand, gallery, open_page, serve, until
 
 RULES = "async () => (await (await fetch('api/state')).json()).queue.duplicates"
 # What's shown: each dropdown's and slider's value, in order, then whether each switch is on
@@ -268,6 +269,24 @@ def test_retries_are_chosen_in_downloads(page):
     page.click('#retry-every [data-count="600"]')
     until(page, f'() => JSON.stringify(({shown})()) === \'["No limit","10 min"]\'')
     assert page.evaluate(retries) == {"max": None, "every": 600}
+
+
+def test_an_image_with_no_smaller_picture_has_one_if_settings_says_so(browser):
+    """An image that its site has no smaller picture of has none, till Settings has full images
+    fetched for their thumbnails (Previews; off at first), saved as it's flipped."""
+    link = "https://media.test/1.jpg"
+    item = Item("a", "a/1.jpg", url=link, thumb=link)
+    pictured = """async () =>
+      Boolean((await (await fetch('api/jobs/done00/items')).json())[0].thumb)"""
+    with serve(jobs=[gallery()], items={"done00": [item]}) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        assert not page.evaluate(pictured)
+        page.click('[data-bs-target="#settings-modal"]')
+        assert not page.is_checked("#pv-full")
+        page.click("#pv-full")
+        until(page, pictured)
+        page.click("#pv-full")
+        until(page, f"async () => !(await ({pictured})())")
 
 
 def test_file_ends_are_chosen_under_prefetch(page):

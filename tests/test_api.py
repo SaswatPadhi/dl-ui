@@ -2208,9 +2208,10 @@ def test_pictures_of_listed_files(client, file_server):
 
 
 def test_a_picture_thats_the_whole_file_is_its_download(client, file_server, settings, monkeypatch):
-    """Where a file's picture is the file itself (no smaller one known), fetching it is
-    downloading it: it's kept as the download, never fetched again. Only a chosen file's, at
-    the speed limit, and not while the queue holds downloads; a file there already stays."""
+    """Where a file's picture is the file itself (no smaller one known), it has none, unless
+    Settings has full images fetched. Fetching it is downloading it: a chosen file's is kept as
+    its download, never fetched again, at the speed limit; a file there already stays. Another
+    file's isn't kept as its download. None is fetched while there's no room for downloads."""
     monkeypatch.setattr(
         previews, "chosen", previews.Choice(prefetch=0)
     )  # as they're asked for only
@@ -2222,25 +2223,29 @@ def test_a_picture_thats_the_whole_file_is_its_download(client, file_server, set
         return await spawn(argv, *args, **kwargs)
 
     monkeypatch.setattr(thumbs.sandbox, "spawn", spawned)
-    options = {"files": "a,b,c", "thumb": file_server.url("/pics/red/{name}.png"), "whole": True}
+    options = {"files": "a,b,c,d", "thumb": file_server.url("/pics/red/{name}.png"), "whole": True}
     body = {"url": "https://a.b/w", "tool": "dummy", "paused": True, "options": options}
     job = client.post("/api/jobs", json=body).json()[0]
     wait_listed(client, job["id"])
     url = f"/api/jobs/{job['id']}"
     idx = {item["key"]: item["idx"] for item in client.get(f"{url}/items").json()}
     client.put(f"{url}/items", json={"selected": [idx["a"], idx["c"]]})
+    assert [item["thumb"] for item in client.get(f"{url}/items").json()] == [None] * 4
+    assert client.get(f"{url}/items/{idx['a']}/thumb").status_code == 404
+    assert not file_server.requests
+    client.put("/api/settings", json={"previews": {"full_images": True}})
     saved = settings.download_dir / "dummy"
     saved.mkdir(parents=True)
     (saved / "c.bin").write_bytes(b"mine")  # there already: it stays
     client.put("/api/settings", json={"speed_limit": "1M"})
 
-    items = {item["key"]: item for item in client.get(f"{url}/items").json()}
-    assert items["a"]["thumb"] and items["b"]["thumb"] is None  # not chosen: none
+    assert all(item["thumb"] for item in client.get(f"{url}/items").json())
     assert client.get(f"{url}/items/{idx['a']}/thumb").status_code == 200
     assert (saved / "a.bin").read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
     fetch = next(argv for argv in argvs if "--output" in argv and "--limit-rate" in argv)
     assert "--remote-time" in fetch and fetch[fetch.index("--limit-rate") + 1] == "1048576"
-    assert client.get(f"{url}/items/{idx['b']}/thumb").status_code == 404
+    assert client.get(f"{url}/items/{idx['b']}/thumb").status_code == 200
+    assert not (saved / "b.bin").exists()
     assert client.get(f"{url}/items/{idx['c']}/thumb").status_code == 200
     assert (saved / "c.bin").read_bytes() == b"mine"
     items = {item["key"]: item for item in client.get(f"{url}/items").json()}
@@ -2249,21 +2254,23 @@ def test_a_picture_thats_the_whole_file_is_its_download(client, file_server, set
     assert client.get(url).json()["listing"]["done"] == 2
     assert (settings.jobs_dir / job["id"] / "done.txt").read_text().split() == ["a", "c"]
 
-    client.put(f"{url}/items", json={"selected": list(idx.values())})
-    client.post("/api/queue/pause")
-    assert client.get(f"{url}/items/{idx['b']}/thumb").status_code == 404  # held for now
-    assert "/pics/red/b.png" not in [path for _, path, _ in file_server.requests]
-    client.post("/api/queue/resume")
-    assert client.get(f"{url}/items/{idx['b']}/thumb").status_code == 200
-    assert (saved / "b.bin").is_file() and client.get(url).json()["listing"]["done"] == 3
+    client.put(f"{url}/items", json={"selected": [idx["a"], idx["c"], idx["d"]]})
+    dispatcher = client.app.state.services.manager.dispatcher
+    monkeypatch.setattr(dispatcher, "reason", "Less than 2 GB free")
+    assert client.get(f"{url}/items/{idx['d']}/thumb").status_code == 404  # for now
+    monkeypatch.setattr(dispatcher, "reason", None)
+    client.post("/api/queue/pause")  # (by hand: no job starts; a window's still shown)
+    assert client.get(f"{url}/items/{idx['d']}/thumb").status_code == 200
+    assert (saved / "d.bin").is_file() and client.get(url).json()["listing"]["done"] == 3
     fetched = Counter(path for _, path, _ in file_server.requests)
-    assert fetched == {"/pics/red/a.png": 1, "/pics/red/b.png": 1, "/pics/red/c.png": 1}
+    assert fetched == {f"/pics/red/{name}.png": 1 for name in "abcd"}
     assert not list(saved.glob(".dlui-*"))  # nothing left of the fetches
 
 
 def test_a_picture_thats_the_whole_file_stops_with_its_download(client, file_server, settings):
     """Being fetched, a picture that's the file itself (its download) stops as the queue holds
     downloads, or as its file is no longer chosen: nothing of it is kept."""
+    client.put("/api/settings", json={"previews": {"prefetch": 0, "full_images": True}})
     slow = file_server.url("/pics/red/{name}.png?delay=2")
     options = {"files": "a,b", "thumb": slow, "whole": True}
     body = {"url": "https://a.b/w", "tool": "dummy", "paused": True, "options": options}
@@ -2705,9 +2712,9 @@ def test_a_job_waiting_to_download_gets_no_pictures_ahead_of_time(client, file_s
 
 
 def test_pictures_ahead_of_time_arent_whole_files(client, file_server, settings, caplog):
-    """Pictures fetched ahead of time leave out those that are the files themselves (whole):
-    fetching one would download its file, a paused job's too. The file picker asks for those
-    (a chosen file's); others' come ahead of time, as ever."""
+    """Pictures fetched ahead of time leave out those that are the files themselves (whole), as
+    fetching one would download its file, a paused job's too, till Settings has full images
+    fetched: then a paused job's chosen files' come as well, and are their downloads."""
     caplog.set_level(logging.INFO, logger="dlui")  # (that says when they're done)
     ids = {}
     for name, color, whole in (("whole", "red", True), ("previews", "blue", False)):
@@ -2725,8 +2732,10 @@ def test_pictures_ahead_of_time_arent_whole_files(client, file_server, settings,
     assert sorted(fetched) == ["/pics/blue/a.png", "/pics/blue/b.png"]
     assert not (settings.download_dir / "dummy").exists()
     url = f"/api/jobs/{ids['whole']}"
-    assert client.get(f"{url}/items/0/thumb").status_code == 200  # (asked for: the download)
-    assert (settings.download_dir / "dummy" / "a.bin").is_file()
+    client.put(f"{url}/items", json={"selected": [0]})
+    client.put("/api/settings", json={"previews": {"full_images": True}})
+    wait_until(lambda: client.get(url).json()["listing"]["done"] == 1)
+    assert [p.name for p in (settings.download_dir / "dummy").iterdir()] == ["a.bin"]
 
 
 def test_a_jobs_sizes_dont_wait_for_other_jobs_files(client):

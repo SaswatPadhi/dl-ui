@@ -48,7 +48,7 @@ from dlui.media.thumbs import (
 )
 from dlui.queue.tasks import CLIPS, PICTURES, done_by
 from dlui.queue.turns import AHEAD, Turns
-from dlui.store import QUEUED, Job, now
+from dlui.store import PAUSED, QUEUED, Job, now
 
 if TYPE_CHECKING:
     from dlui.queue import JobManager
@@ -214,25 +214,20 @@ class Pictures:
             if tool and tool.listed_source(item):
                 await self.manager.listings.relist(job.id)
 
-        if not (tool and not item.done and tool.whole(item)):
-            return await thumbnail(
-                item.thumb, ctx, folder, slots, item.name, fallback=fallback, refused=refused
-            )
-        # The picture is the file itself: fetching it is downloading it, so it's kept as the
-        # download (never fetched again), only a chosen file's, and not while the queue holds
-        # downloads (held by hand, or for disk space).
-        whole = await asyncio.to_thread(tool.destination, ctx, item)
-        if not (
-            item.selected
-            and whole
-            and not self.manager.dispatcher.paused
-            and _inside(whole, ctx.download_dir)
-        ):
-            return None
-        rate = self.manager.limit_of(job)
-        path = await thumbnail(
-            item.thumb, ctx, folder, slots, item.name, whole=whole, rate=rate, refused=refused
+        fetch = functools.partial(
+            thumbnail, item.thumb, ctx, folder, slots, item.name, refused=refused
         )
+        full = bool(tool and not item.done and tool.whole(item))
+        if full and (not previews.chosen.full_images or self.manager.dispatcher.reason):
+            return None  # (Settings has none fetched in full; or the disk has no room for them)
+        if not (tool and full and item.selected):
+            return await fetch(fallback=fallback)
+        # The picture is the file itself: fetching it is downloading it, so a chosen file's is kept
+        # as its download, never fetched again (another's isn't, as it may never be downloaded).
+        whole = await asyncio.to_thread(tool.destination, ctx, item)
+        if not (whole and _inside(whole, ctx.download_dir)):
+            return None
+        path = await fetch(whole=whole, rate=self.manager.limit_of(job))
         if path and await asyncio.to_thread(safefs.exists, whole, root, safefs.LINKS):
             await self._kept_whole(job.id, tool, ctx, item, whole)
         return path
@@ -550,6 +545,17 @@ class Pictures:
         """Till nothing a window shows is being made (``viewing``)."""
         await self._not_viewing.wait()
 
+    def ahead_of_time(self, job: Job, tool: Downloader, item: Item) -> bool:
+        """Whether a file's picture may be fetched from its site before it's asked for. One that's
+        the file itself (its site has no smaller one), if Settings has those, only of a chosen
+        file (it's kept as its download) of a job that's to download it, the queue not held."""
+        if not item.thumb or item.done or item.gone:
+            return False
+        if not tool.whole(item):
+            return True
+        wanted = previews.chosen.full_images and item.selected and job.status in (QUEUED, PAUSED)
+        return wanted and not self.manager.dispatcher.paused
+
     async def ahead(self, job_id: str, downloader: Downloader, asked: bool = False) -> None:
         """Prefetch the pictures, then the first clips, of the files the file picker shows first,
         whichever its order, before it's opened, as Settings has it (``previews.chosen``): in the
@@ -576,13 +582,11 @@ class Pictures:
             # counts what it sends against a quota (MEGA's) unless it says so too (its clips
             # too), but those of downloaded files (from them)
             costs = downloader.quota and not (chosen.prefetch_quota and chosen.clips_quota)
-            # (not a picture that's the file itself, of one not downloaded: fetching it would
-            # download the file, which only the file picker asks for, or a run)
             pictures = deque(
                 item
                 for item in files
                 if (item.done and pictured(downloader, item))  # (made from it: see pictured)
-                or (item.thumb and not downloader.whole(item))
+                or self.ahead_of_time(job, downloader, item)
                 or (downloader.previews(item) and not costs)
             )
             clipped = [i for i in files if downloader.previews(i) and (i.done or not costs)]

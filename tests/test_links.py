@@ -159,6 +159,7 @@ def test_pictures_never_made_served_or_kept_through_a_link(
     """A job's pictures are kept in dl-ui's own folder in the downloads: a link where one is to
     go (a tool's) is taken away; one put in a picture's place is never served; and a whole
     picture's download is never put through a link out of the downloads."""
+    client.put("/api/settings", json={"previews": {"prefetch": 0, "full_images": True}})
     options = {"files": "a,b", "thumb": file_server.url("/pics/red/{name}.png"), "whole": True}
     body = {"url": "https://a.b/w", "tool": "dummy", "paused": True, "options": options}
     job = client.post("/api/jobs", json=body).json()[0]

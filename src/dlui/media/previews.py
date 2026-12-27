@@ -131,13 +131,16 @@ class Choice:
     that no site is hammered, by prefetching or by scrolling. A video has a clip of
     ``clip_seconds`` from each of ``clip_places``, fractions of it, in order: of a file not
     downloaded from a site with a quota, none at all without ``clips_quota`` (``spared``), nor
-    is a frame of it grabbed for a picture, nor anything of it prefetched. A file still downloading
-    has its end fetched beside it, so that it opens as it downloads (``queue.ends``): one of the
-    kinds chosen (``ends_videos``, ``ends_audio``, ``ends_archives``), as much as its format
-    needs, ``ends_most`` MB at most; of a site with a quota, only with ``ends_quota`` too."""
+    is a frame of it grabbed for a picture, nor anything of it prefetched. An image that its site
+    has no smaller picture of has none, unless ``full_images`` has it fetched in full. A file
+    still downloading has its end fetched beside it, so that it opens as it downloads
+    (``queue.ends``): one of the kinds chosen (``ends_videos``, ``ends_audio``,
+    ``ends_archives``), as much as its format needs, ``ends_most`` MB at most; of a site with a
+    quota, only with ``ends_quota`` too."""
 
     prefetch: int = 24
     pictures_at_once: int = 4
+    full_images: bool = False
     prefetch_clips: bool = True
     prefetch_quota: bool = False  # (MEGA's: what it sends counts against its transfer quota)
     clips_at_once: int = 2

@@ -477,7 +477,9 @@ def test_an_s3_buckets_folder(client, file_server):
 
 
 def test_a_pictures_picture_is_its_download(client, settings, file_server):
-    """A chosen picture's picture is the file itself: fetching it downloads it."""
+    """A chosen picture's picture is the file itself: fetching it, if Settings has full images
+    fetched, downloads it."""
+    client.put("/api/settings", json={"previews": {"prefetch": 0, "full_images": True}})
     job = queue(client, file_server.url("/od/nginx/pics/"), paused=True)
     wait_listed(client, job["id"])
     red = next(item for item in items(client, job["id"]) if item["name"] == "red.png")

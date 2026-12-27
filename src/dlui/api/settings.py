@@ -39,6 +39,7 @@ class PreviewsIn(BaseModel):
 
     prefetch: int | None = None  # the first files of each order, prefetched; 0: none
     pictures_at_once: int | None = None  # each download's
+    full_images: bool | None = None  # images fetched in full where their site has no smaller one
     prefetch_clips: bool | None = None  # their videos' first clips too
     prefetch_quota: bool | None = None  # and of sites with a transfer quota (MEGA's)
     clips_at_once: int | None = None  # each download's

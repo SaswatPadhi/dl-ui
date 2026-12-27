@@ -354,6 +354,7 @@ def test_a_password_is_asked_for_and_given(client, settings, shares, through):
 def test_its_pictures_and_clips_are_asked_for_as_its_files_are(client, shares, through):
     """With the cookies that the site set as it was listed, and from the pages they're on: some
     sites have a key in either (gofile). Another site that has a file's picture isn't told them."""
+    client.put("/api/settings", json={"previews": {"full_images": True}})
     shares.shares["Seen"] = {"red.png": picture("red"), "film.mp4": video(20)}
     job = queue(client, f"http://{HOST}/s/Seen", through, paused=True)
     assert wait_listed(client, job["id"])["listing"]["state"] == "ready", log(client, job)

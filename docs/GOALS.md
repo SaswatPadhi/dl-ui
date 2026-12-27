@@ -120,7 +120,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 **Files**
 - **One `/downloads` tree.** gallery-dl's layout; yt-dlp's `<site>/<uploader>/<title> [<id>]`; curl's, cyberdrop-dl's and open-dir's under the host; MEGA's under `mega/`.
 - **Pictures and clips with the downloads** (`.dl-ui/<job>`), not in `/config`.
-- **A picture that's the file is its download**: fetched only for a chosen file, and kept as it.
+- **A picture that's the file is its download**: fetched only if Settings has full images fetched (off at first), and a chosen file's is kept as it.
 - **The trash.** Delete moves to `.trash` for 30 days; Restore puts it back; Purge is for good. The download folder's Delete takes what's downloaded alone, downloads going on; a download's own, all of it.
 - **Partial files held.** A removed download's, for 30 days, hidden beside themselves: the same link carries on from them.
 - **Downloads follow the disk.** Watched (inotify, and a sweep for shares): a file deleted anywhere is deleted for its download; put back, it's downloaded again. Nothing is locked.

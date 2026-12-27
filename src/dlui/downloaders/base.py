@@ -543,8 +543,8 @@ class Downloader:
 
     def whole(self, item: Item) -> bool:
         """Whether a listed file's picture is the file itself, fetched whole (no smaller one is
-        known). Fetching it is downloading it, so it's kept as the download (``destination``),
-        and only a chosen file's is fetched."""
+        known): fetched only if Settings has full images fetched, as that's downloading it; a
+        chosen file's is kept as its download (``destination``)."""
         return False
 
     def destination(self, ctx: RunContext, item: Item) -> Path | None:
