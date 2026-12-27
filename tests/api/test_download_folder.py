@@ -19,7 +19,8 @@ from dlui.app import create_app
 from dlui.disk import browse, peeks, sums
 from dlui.downloaders import Item, Media
 from dlui.media import previews, thumbs
-from dlui.queue import copies, pictures
+from dlui.queue import pictures
+from dlui.queue.dupes import copies
 from tests.api import common
 from tests.api.common import _counted, _dupes, _pictured, _serving, add
 from tests.conftest import wait_listed, wait_until

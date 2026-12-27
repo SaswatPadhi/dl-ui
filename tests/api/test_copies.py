@@ -22,7 +22,8 @@ from dlui.disk import browse
 from dlui.downloaders import Media
 from dlui.errors import JobError
 from dlui.media import previews, thumbs
-from dlui.queue import copies, pictures, tasks
+from dlui.queue import pictures, tasks
+from dlui.queue.dupes import copies
 from tests.api import common
 from tests.api.common import _LISTED, _counted, _dupes, _pictured, _serving
 from tests.conftest import wait_until

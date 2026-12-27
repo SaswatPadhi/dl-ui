@@ -198,7 +198,7 @@ class Store:
 
     def listen(self, told: Callable[[str], None]) -> None:
         """Have ``told`` told of each job whose files are written from now on: as their copies are
-        found by what they are, say (``queue.copies``)."""
+        found by what they are, say (``queue.dupes``)."""
         self._told.append(told)
 
     def unlisten(self, told: Callable[[str], None]) -> None:

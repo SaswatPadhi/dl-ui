@@ -38,7 +38,8 @@ from dlui.downloaders.ytdlp import YtDlp
 from dlui.errors import UserError
 from dlui.jail import runner, sandbox
 from dlui.media import previews
-from dlui.queue import copies, progress, writing
+from dlui.queue import progress, writing
+from dlui.queue.dupes import copies
 from tests.conftest import (
     refresh_listing,
     wait_job,

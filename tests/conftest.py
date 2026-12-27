@@ -13,7 +13,8 @@ from dlui.downloaders import default_registry
 from dlui.downloaders.cyberdl import Cyberdl
 from dlui.jail import sandbox
 from dlui.media import previews
-from dlui.queue import copies, idle
+from dlui.queue import idle
+from dlui.queue.dupes import copies
 from tests.support.dummy import Dummy
 from tests.support.servers import FileServer, Socks5Proxy
 

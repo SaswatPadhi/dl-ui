@@ -16,7 +16,7 @@ import pytest
 from PIL import Image, ImageChops
 
 from dlui.downloaders import Item
-from dlui.queue import copies
+from dlui.queue.dupes import copies
 from tests.web.conftest import DESKTOP, PASSWORD, WEBKIT, gallery, serve, unavailable
 from tests.web.test_dupes import CARD, counted, row
 

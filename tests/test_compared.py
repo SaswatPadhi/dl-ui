@@ -1,5 +1,5 @@
 """The files compared, and their copies, as they're kept from one run of dl-ui to the next
-(``queue.compared``)."""
+(``queue.dupes.compared``)."""
 
 from __future__ import annotations
 
@@ -19,8 +19,8 @@ from dlui.app import create_app
 from dlui.db import Database
 from dlui.disk import browse, sums
 from dlui.media import thumbs
-from dlui.queue import compared, copies
-from dlui.queue.copies import Copies
+from dlui.queue.dupes import compared, copies
+from dlui.queue.dupes.copies import Copies
 from dlui.queue.tasks import Tasks
 from dlui.store import Store
 from tests.api.common import _dupes, _pictured

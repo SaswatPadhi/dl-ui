@@ -14,8 +14,8 @@ import pytest
 
 from dlui import alike
 from dlui.alike import Clip, Index, Likeness, Print, Rules, compare, name_of, named
-from dlui.queue import copies as queue_copies
-from dlui.queue.copies import Copies
+from dlui.queue.dupes import copies as queue_copies
+from dlui.queue.dupes.copies import Copies
 
 
 def test_names_as_theyre_compared():
@@ -222,7 +222,7 @@ def test_copies_are_found_without_comparing_every_pair(rules):
 @pytest.mark.parametrize("many", [alike.MANY, 2], ids=["", "groups"])
 @pytest.mark.parametrize("rules", RULES.values(), ids=RULES)
 def test_copies_are_kept_up_as_files_come_and_go(rules, many, monkeypatch):
-    """Each file's copies, both ways, as files come, change and go (``queue.copies``), are those
+    """Each file's copies, both ways, as files come, change and go (``queue.dupes``), are those
     comparing every pair of them finds in the end: whichever way they came, and whoever else's
     copies that changed (those of a name that matches too many files, or no longer does; those
     that are all the same, once they're many, a group). So are how many there are, and the sets

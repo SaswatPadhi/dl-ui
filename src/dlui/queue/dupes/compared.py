@@ -1,4 +1,4 @@
-"""The files compared (``queue.copies``), as the database keeps them: what's known of each, and its
+"""The files compared (``queue.dupes``), as the database keeps them: what's known of each, and its
 copies. As dl-ui starts again they're all there, and only what changed since is read again (each
 picture's fingerprint is a small file of its own: thousands of them took a slow disk minutes) and
 compared again."""

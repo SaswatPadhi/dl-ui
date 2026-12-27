@@ -14,7 +14,7 @@ from urllib.parse import unquote
 from PIL import Image
 
 from dlui.api import dupes
-from dlui.queue import copies
+from dlui.queue.dupes import copies
 from tests.support.servers import scene
 from tests.web.conftest import (
     AT,

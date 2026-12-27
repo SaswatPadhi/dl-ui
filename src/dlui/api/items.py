@@ -19,7 +19,7 @@ from dlui.errors import JobError
 from dlui.media import previews, unpack
 from dlui.media.previews import MOST_CLIPS, preview_id
 from dlui.media.thumbs import thumb_id
-from dlui.queue.copies import key_of
+from dlui.queue.dupes.copies import key_of
 from dlui.queue.pictures import pictured
 from dlui.services import Services
 
@@ -66,7 +66,7 @@ async def get_items(job_id: str, svc: Svc, check: bool = False) -> list[dict[str
     or purged from it; not downloaded, nor chosen: chosen again, it's downloaded again).
     ``trashed``: its file is in the trash (not downloaded, nor chosen: chosen again, it's put
     back). ``dupes``: how many copies of it there are, itself among them, and how many of those
-    are downloaded (``queue.copies``); null if it has none. ``archive``: true, of one that opens
+    are downloaded (``queue.dupes``); null if it has none. ``archive``: true, of one that opens
     (``GET /files``)."""
     if check:
         await svc.manager.files.check(job_id)

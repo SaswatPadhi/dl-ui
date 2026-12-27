@@ -1,5 +1,5 @@
 """Sets of copies, as the Duplicates window shows them: a file to keep, the best of its copies, and
-those copies (``queue.copies``).
+those copies (``queue.dupes``).
 
 Each of them is a copy of the one kept itself, not of another copy of it: whatever goes from a set,
 what stays is like it. Files each like the next, the first and the last not (a burst's photos), are

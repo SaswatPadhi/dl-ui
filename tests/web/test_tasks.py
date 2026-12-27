@@ -10,7 +10,7 @@ import threading
 import pytest
 
 from dlui.media import thumbs
-from dlui.queue import copies
+from dlui.queue.dupes import copies
 from tests.support.servers import scene
 from tests.web.conftest import DESKTOP, NOWHERE, open_page, serve, until
 

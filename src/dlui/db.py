@@ -272,7 +272,7 @@ MIGRATIONS: list[str] = [
     """,
     """
     -- Two files said not to be copies of each other (Ignore, in a file's copies), by which they
-    -- are as compared (queue.copies: "p:<path>", downloaded; "j:<job>:<idx>"), the first the
+    -- are as compared (queue.dupes: "p:<path>", downloaded; "j:<job>:<idx>"), the first the
     -- lesser (3.7).
     CREATE TABLE ignored (
         a TEXT NOT NULL,
@@ -282,9 +282,9 @@ MIGRATIONS: list[str] = [
     );
     """,
     """
-    -- The files compared (queue.copies), kept for dl-ui to have them as it starts again: which each
+    -- The files compared (queue.dupes), kept for dl-ui to have them as it starts again: which each
     -- is ("p:<path>", downloaded; "j:<job>:<idx>"), what's known of it from its jobs, and from the
-    -- download folder (JSON: queue.compared); and the copies each has, how alike they are (both
+    -- download folder (JSON: dupes.compared); and the copies each has, how alike they are (both
     -- ways: a's are b's too). As the setting "compared" has them compared: else to be made anew
     -- (3.8).
     CREATE TABLE compared (
@@ -357,7 +357,7 @@ MIGRATIONS: list[str] = [
     DELETE FROM settings WHERE key IN ('auto_prefer', 'auto_except');
     """,
     """
-    -- When each file compared last got a copy (3.9; queue.copies says it of those of old).
+    -- When each file compared last got a copy (3.9; queue.dupes says it of those of old).
     ALTER TABLE compared ADD COLUMN updated REAL;
     """,
 ]

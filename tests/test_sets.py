@@ -1,11 +1,11 @@
-"""Sets of copies (dlui.queue.sets): which file of each is kept, and which go with it."""
+"""Sets of copies (dlui.queue.dupes.sets): which file of each is kept, and which go with it."""
 
 from __future__ import annotations
 
 import random
 
 from dlui.alike import Likeness
-from dlui.queue.sets import File, sets_of
+from dlui.queue.dupes.sets import File, sets_of
 
 ALIKE = Likeness(0.9, 0.9, 0.9)
 EXACT = Likeness(1.0, 1.0, 1.0, exact=True)

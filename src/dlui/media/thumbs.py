@@ -79,7 +79,7 @@ class Framing:
 
 
 _fetching: dict[Path, Fetch] = {}  # by where it's kept
-_told: list[Callable[[Path], None]] = []  # as a fingerprint is kept (queue.copies)
+_told: list[Callable[[Path], None]] = []  # as a fingerprint is kept (queue.dupes)
 _framing: dict[Path, Framing] = {}  # by the clip
 
 

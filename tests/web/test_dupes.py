@@ -14,7 +14,7 @@ import pytest
 from dlui.downloaders import Item
 from dlui.media import shrink
 from dlui.media.thumbs import thumb_id
-from dlui.queue import copies
+from dlui.queue.dupes import copies
 from tests.support.servers import scene
 from tests.web.conftest import (
     AT,

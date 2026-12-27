@@ -1,5 +1,5 @@
 """Checksums of downloaded files, for copies that are the same bytes: as little of each file read as
-tells them apart. Only files of the same size as another can be (``queue.copies`` asks for those
+tells them apart. Only files of the same size as another can be (``queue.dupes`` asks for those
 alone); of those, a partial checksum first (their start, middle and end), then, of those whose
 partial checksums are the same too, the whole one, in a jail of its own, at the lowest
 priorities (the disk's too: it's read whole). Both are kept beside the Downloads window's small

@@ -10,7 +10,7 @@ of one is fingerprinted, or as Settings' clips change (cut at other places: a vi
 those of its clips cut since). A picture kept from before fingerprints is fingerprinted as it's
 found.
 
-The files compared, and their copies, are kept in the database as they change (``queue.compared``),
+The files compared, and their copies, are kept in the database as they change (``compared``),
 and are all there as dl-ui starts. Every job's files are gathered then, a job at a time, in the
 background: only what changed since is read, and compared, again.
 
@@ -56,8 +56,8 @@ from dlui.disk import browse, peeks, storage, sums
 from dlui.media import previews, thumbs
 from dlui.media.previews import MOST_CLIPS, preview_id
 from dlui.media.thumbs import thumb_id
-from dlui.queue import compared
-from dlui.queue.sets import CopySet, File, sets_of
+from dlui.queue.dupes import compared
+from dlui.queue.dupes.sets import CopySet, File, sets_of
 from dlui.queue.tasks import CLIPS, COMPARING, DUPLICATES, FOLDER, HASHING, PICTURES, Task
 
 if TYPE_CHECKING:
@@ -1494,7 +1494,7 @@ class Copies:
         self._walk_first.set()
 
     async def sets(self) -> list[CopySet]:
-        """Every file that has copies, in sets: one to keep, and its copies (``queue.sets``)."""
+        """Every file that has copies, in sets: one to keep, and its copies (``sets_of``)."""
         pairs = {
             key: found
             for key, them in self.pairs.items()

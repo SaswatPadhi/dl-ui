@@ -1,5 +1,5 @@
 """Pictures and clips of the download folder's files, by their paths: each made from the file itself
-(nothing fetched), in the background as the file's downloaded (``queue.copies``), or as a window
+(nothing fetched), in the background as the file's downloaded (``queue.dupes``), or as a window
 first asks for it (a tile coming into view, a video's hovered or swiped across), and kept with the
 pictures and clips of the jobs' files (``.dl-ui/files``), named for the file's path, size and time,
 so that a file that changes gets new ones. What's known of each (a video's length, which of its

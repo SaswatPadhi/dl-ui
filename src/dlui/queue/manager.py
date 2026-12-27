@@ -35,8 +35,8 @@ from dlui.proxies import MASK, ProxyProfile, cache_key
 from dlui.queue import runs
 from dlui.queue.choosing import Choosing
 from dlui.queue.commands import Commands
-from dlui.queue.copies import Copies
 from dlui.queue.dispatcher import Dispatcher
+from dlui.queue.dupes.copies import Copies
 from dlui.queue.files import Files
 from dlui.queue.hunches import Hunches
 from dlui.queue.idle import Idle

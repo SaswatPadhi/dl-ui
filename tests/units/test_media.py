@@ -23,7 +23,8 @@ from dlui.errors import NoSourceNow, UserError
 from dlui.jail import sandbox
 from dlui.media import previews, thumbs
 from dlui.proxies import ProxyProfile
-from dlui.queue import JobManager, copies, tasks
+from dlui.queue import JobManager, tasks
+from dlui.queue.dupes import copies
 from tests.support.servers import scene, video
 from tests.test_alike import prints
 from tests.units.common import GDL, YT, ctx, flag, runner

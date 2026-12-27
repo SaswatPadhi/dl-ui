@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from dlui.downloaders import Item
 from dlui.jail import sandbox
 from dlui.media import previews
-from dlui.queue import copies
+from dlui.queue.dupes import copies
 from tests.conftest import wait_listed
 from tests.support.dummy import Dummy
 

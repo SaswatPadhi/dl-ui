@@ -1,7 +1,7 @@
-"""A file's copies (``queue.copies``): of a job's file, or of one in the downloads, each as its own
+"""A file's copies (``queue.dupes``): of a job's file, or of one in the downloads, each as its own
 window lists it, with how alike it is to the file; and those chosen, gone (to the trash, or no
 longer chosen) or said not to be copies. And every file that has copies, in sets of them
-(``queue.sets``), and the extra ones of the sets chosen, gone."""
+(``queue.dupes.sets``), and the extra ones of the sets chosen, gone."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ from dlui.api.common import MOST_AT_ONCE, Route, Svc, Tagged
 from dlui.api.items import Index, Seen, seen_of, shown_item
 from dlui.disk import browse
 from dlui.errors import JobError, UserError
-from dlui.queue.copies import Copies, key_of
+from dlui.queue.dupes.copies import Copies, key_of
 from dlui.services import Services
 
 log = logging.getLogger(__name__)
@@ -252,7 +252,7 @@ _listing: WeakKeyDictionary[Copies, asyncio.Task[_Sets]] = WeakKeyDictionary()  
 
 @router.get("/dupes/sets")
 async def get_sets(request: Request, svc: Svc) -> Response:
-    """Every file that has copies, in sets of them (``queue.sets``): ``sets``, each the ``file`` to
+    """Every file that has copies, in sets of them (``sets_of``): ``sets``, each the ``file`` to
     keep, the best of them, as ``GET /dupes`` has it (but when one in the downloads was
     ``saved``), and its ``copies``, the others, the best first: where each is (``path``, or
     ``job`` and ``idx``), its ``name`` and ``size`` (null while that isn't known), how alike it
