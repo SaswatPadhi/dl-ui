@@ -796,3 +796,24 @@ def test_which_partial_files_are_still_being_written(partial, writing, busy):
     now = 1000.0
     when = {name: now - (1 if recent else 2 * browse.BUSY) for name, recent in partial.items()}
     assert browse.busy(when, writing, now) == busy
+
+
+def test_a_file_being_written_says_so_whatever_its_name(client, settings, monkeypatch):
+    """A file a download is writing now says so, listed or found, the eyes shut or open, though
+    its name is a finished file's (curl's); Delete leaves it."""
+    root = settings.download_dir
+    (root / "host").mkdir()
+    (root / "host" / "big.iso").write_bytes(b"x")
+    (root / "host" / "done.iso").write_bytes(b"x")
+
+    async def writing_now():
+        return {"host/big.iso"}
+
+    monkeypatch.setattr(client.app.state.services.manager.files, "writing_now", writing_now)
+    for eyes in ({}, {"hidden": 1, "partial": 1}):
+        for path, more in (("host", {}), ("", {"search": "iso"})):
+            entries = listing(client, path, **eyes, **more)["entries"]
+            assert {e["name"]: bool(e.get("writing")) for e in entries} == {
+                "big.iso": True, "done.iso": False
+            }  # fmt: skip
+    assert client.delete("/api/files/host/big.iso").status_code == 409

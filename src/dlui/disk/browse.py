@@ -483,14 +483,14 @@ class Listed(list[dict[str, Any]]):
 
 
 def _marked(entry: dict[str, Any], what: int, written: set[str]) -> dict[str, Any]:
-    """An entry shown that says what it is: "hidden", "partial" (``what``), and a partial file
-    still being ``written``, "writing"."""
+    """An entry shown that says what it is: "hidden", "partial" (``what``), and a file still
+    being ``written``, "writing"."""
     if what & HIDDEN:
         entry["hidden"] = True
     if what & PARTIAL:
         entry["partial"] = True
-        if not entry.get("folder") and entry["name"] in written:
-            entry["writing"] = True
+    if not entry.get("folder") and entry["name"] in written:
+        entry["writing"] = True
     return entry
 
 
@@ -525,9 +525,11 @@ def folder(
     by name; None if there's no such folder. Not what's hidden (a name that starts with "."),
     unless ``hidden``, nor what the tools are still writing (``partials``; a folder of only that
     too: one where ``finished``, from the downloads' last walk, ``Walked``, has a finished file
-    still there isn't looked through), unless ``partial``: each of those says what it is, and a
-    partial file still being written (``busy``; ``writing``, the files downloads are writing
-    now, as the downloads name them), so (``_listed``). Never dl-ui's own folders (``OURS``)."""
+    still there isn't looked through), unless ``partial``: each of those says what it is
+    (``_listed``), and so does a file still being written: one of those downloads are writing
+    now (``writing``: as the downloads name them; curl's by its finished file's name), and of the
+    tools' partial files where they're shown, one of the same file's (``busy``). Never dl-ui's
+    own folders (``OURS``)."""
     with _opened(base, rel, os.O_RDONLY | os.O_DIRECTORY | os.O_NONBLOCK) as found:
         if found is None:
             return None
@@ -581,7 +583,9 @@ def folder(
                 stamps[name] = info.st_mtime
             dot = HIDDEN if name.startswith(".") else 0
             everything.append((described(name, info), dot | PARTIAL * (name in work)))
-    near = busy(stamps, _writing_in(writing, walked), time.time()) if partial and stamps else set()
+    near = _writing_in(writing, walked)
+    if partial and stamps:
+        near |= busy(stamps, near, time.time())
     entries = _listed(everything, HIDDEN * hidden | PARTIAL * partial, near)
     entries.sort(key=lambda entry: (not entry.get("folder"), entry["name"].casefold()))
     return entries
@@ -870,11 +874,12 @@ def search(
                 if len(hits) == limit:
                     return hits, True
                 entry_found = {**described(name, info), "path": sub}
-                if what & PARTIAL and not entry_found.get("folder") and written is None:
-                    if work is None:
-                        work = partials(e.name for e in here if _is_file(e))
-                    at = "/".join(part for part in (walked, sub) if part)
-                    written = _busy_among(here, work, _writing_in(writing, at))
+                if not entry_found.get("folder") and written is None:
+                    written = _writing_in(writing, "/".join(part for part in (walked, sub) if part))
+                    if partial:  # (and of the tools' partial files, those of the same file's)
+                        if work is None:
+                            work = partials(e.name for e in here if _is_file(e))
+                        written |= _busy_among(here, work, written)
                 hits.append(_marked(entry_found, what, written or set()))
         except OSError:
             pass

@@ -4,7 +4,7 @@
 // was (304), and while it is, it's asked a little less often each time, up to every few seconds. Each
 // folder has how big it is; pictures and clips are made as they come into view. Hidden items (a name
 // that starts with ".") and the tools' partial files are shown only by their eyes (in every folder); a
-// partial file still being written can't be chosen (Delete leaves it).
+// file still being written can't be chosen (Delete leaves it).
 
 import { address, baseName, current, folderDepth, hollow, join, keyOf, nameQuery, openWindow, parentOf, plural, show, stepBack, stepIn, UNFOUND } from "./files.js";
 import { FolderFiles, listedSize, numberOf, POLL, savedAt } from "./folderfiles.js";
@@ -69,7 +69,7 @@ class Downloads extends FolderFiles {
     super.recall(was);
   }
 
-  /** A partial file being written, chosen while it wasn't: no longer. */
+  /** A file being written, chosen while it wasn't: no longer. */
   take(fresh, how) {
     for (const it of fresh) if (it.writing) this.chosen.delete(it.idx);
     super.take(fresh, how);
@@ -183,7 +183,8 @@ class Downloads extends FolderFiles {
     return it.saved ? `Saved: ${savedAt(it.saved)}` : "";
   }
 
-  // A partial file still being written: no box to tick, Delete (nor the viewer's 🗑) leaves it
+  // A file still being written (as its download says; of the tools' partial files, one of the same file's
+  // too): no box to tick, Delete (nor the viewer's 🗑) leaves it
 
   marks(it) { return it.writing ? { off: true } : {}; }
 

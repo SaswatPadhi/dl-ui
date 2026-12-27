@@ -239,7 +239,7 @@ class Files:
 
     async def writing_now(self) -> set[str]:
         """The files running downloads' tools are writing now, as the downloads name them: the
-        download folder's window says which of the tools' partial files are (``GET /files``)."""
+        download folder's window says so of each (``GET /files``)."""
         root, found = self.settings.download_dir, set()
         for run in list(self.manager.active.values()):
             for path in await run.writing.now():

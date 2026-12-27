@@ -54,10 +54,11 @@ async def list_folder(
     Hidden ones (a name starting with ".") are listed with ``hidden``, each saying so
     (``"hidden": true``), and the files the tools are still writing or working on with
     ``partial`` ("x.mp4.part"; yt-dlp's streams, till they're merged: ``browse.partials``), and
-    a folder holding only those, each saying so (``"partial": true``), and a file of theirs
-    still being written (as their downloads say, or by what's changed in the last minute:
-    ``browse.busy``), that too (``"writing": true``: Delete leaves it). ``counts``, how many there
-    are, shown or not: ``all``, and of those, ``hidden`` ones and ``partial`` ones.
+    a folder holding only those, each saying so (``"partial": true``). A file a download is
+    writing now says so (``"writing": true``: Delete leaves it; curl's has its finished name),
+    and where the tools' partial files are shown, so does one of the same file's as that, or as
+    one that's changed in the last minute (``browse.busy``). ``counts``, how many there are,
+    shown or not: ``all``, and of those, ``hidden`` ones and ``partial`` ones.
 
     With ``search``, the names that hold it (whatever its case) in the folder and in its
     folders, all the way down, the nearest first, each with ``path``, the folder it's in
@@ -70,7 +71,7 @@ async def list_folder(
     base = svc.settings.download_dir.resolve()
     needle = search.strip()
     finished = svc.totals.finished()  # (a finished file in each folder, as last walked)
-    writing = await svc.manager.files.writing_now() if partial else set()
+    writing = await svc.manager.files.writing_now()
     shown = (hidden, partial, writing)
     if needle:
         found = await asyncio.to_thread(browse.search, base, path, needle, finished, *shown)
