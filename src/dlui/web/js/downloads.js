@@ -42,12 +42,12 @@ class Downloads extends FolderFiles {
   unchanged = 0; // the times in a row it was listed as it was
   counts = null; // how many there are, shown or not: {all, hidden, partial}, as the server says
 
-  /** ``here``: the folder shown ("": the top), as the server names it; ``remember``: whether it's the one
-   * shown next time (not one opened for a job). */
-  constructor(here, remember) {
+  /** ``here``: the folder shown ("": the top), as the server names it; ``job``, where it's opened at a job's:
+   * {id, folder}. Else it's the one shown next time. */
+  constructor(here, job = null) {
     super();
     this.here = here;
-    this.remember = remember;
+    this.job = job;
   }
 
   get kind() { return "downloads"; }
@@ -76,7 +76,15 @@ class Downloads extends FolderFiles {
   }
 
   /** The same folder, opened again. */
-  anew() { return new Downloads(this.at, this.remember); }
+  anew() { return new Downloads(this.at, this.job); }
+
+  get whose() { return this.job?.id ?? ""; }
+
+  /** (A job's: in its folder, or below it, as that's where it's opened again.) */
+  keepSearch(text) {
+    const { folder } = this.job ?? {};
+    if (!folder || `${this.at}/`.startsWith(`${folder}/`)) super.keepSearch(text);
+  }
 
   pace() { return nameQuery() ? POLL_SEARCH : Math.min(POLL * 2 ** this.unchanged, POLL_MOST); }
 
@@ -105,7 +113,10 @@ class Downloads extends FolderFiles {
       this.tag = { of: `${answer.path}\n${query}\n${eyed}`, etag: asked.headers.get("ETag") };
     } catch (e) {
       if (late()) return;
-      if (e.status === 404 && to) return this.list(parentOf(to), { top });
+      if (e.status === 404 && to) {
+        $("#files-filter").value = ""; // (a search is for the folder it was typed in)
+        return this.list(parentOf(to), { top });
+      }
       this.going = null;
       if (!this.failing && !e.unreachable) toast(e);
       this.failing = true;
@@ -117,7 +128,10 @@ class Downloads extends FolderFiles {
     this.going = null;
     const moved = answer.path !== this.here;
     this.here = answer.path;
-    if (this.remember) storage.set(PATH, this.here);
+    if (!this.job) { // (shown next time, with what's searched for there)
+      storage.set(PATH, this.here);
+      if (moved) this.keepSearch($("#files-filter").value);
+    }
     stepBack(this.kind, this.here);
     if (moved) this.heading();
     this.take(answer.entries.map((e) => {
@@ -137,6 +151,7 @@ class Downloads extends FolderFiles {
   /** The trash, a step from here. */
   swap() {
     const files = this.anew();
+    files.was = { query: $("#files-filter").value };
     stepIn({ kind: this.kind, key: this.at, depth: folderDepth(this.at), back: () => show(files) });
     show(new Trash(files));
   }
@@ -260,9 +275,9 @@ class Downloads extends FolderFiles {
   }
 }
 
-/** Open the download folder, at ``to`` if given, else at the folder it was at last. */
-export function openDownloads(to = null) {
-  openWindow(new Downloads(to ?? storage.get(PATH, ""), to == null));
+/** Open the download folder: at a job's (``job``: {id, folder}), if given, else at the folder it was at last. */
+export function openDownloads(job = null) {
+  openWindow(new Downloads(job?.folder ?? storage.get(PATH, ""), job));
 }
 
 /** Each eye: open while its items are shown, shut while they're hidden. */

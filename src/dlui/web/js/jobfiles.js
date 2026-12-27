@@ -100,6 +100,8 @@ class JobFiles extends Files {
 
   get firstOrder() { return "listed"; }
 
+  get whose() { return this.jobId; }
+
   get at() { return this.here; }
 
   begin() {

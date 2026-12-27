@@ -18,7 +18,7 @@ const EVERY = 2000; // ms between looks for new lines
 
 let level = storage.get("dlui.logLevel", "INFO");
 let limit = storage.get("dlui.logLines", 500);
-let text = ""; // the filter
+let text = storage.get("dlui.logFilter", ""); // the filter
 let last = 0; // the number of the last line logged, as of the last look: how many there are in all
 let earlier = 0; // how many there were before dl-ui started again, if it did with the window open
 let shown = []; // the lines shown
@@ -152,6 +152,7 @@ modalEl.addEventListener("show.bs.modal", () => {
   open = true;
   $(`#log-level-${level.toLowerCase()}`).checked = true;
   $("#server-log-limit").value = String(limit);
+  $("#server-log-filter").value = text;
   $("#server-log-copy").disabled = true;
   box.innerHTML = `<div class="log-empty"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span><div>Loading…</div></div>`;
   shown = [];
@@ -189,6 +190,7 @@ $("#server-log-limit").addEventListener("change", (ev) => {
 
 $("#server-log-filter").addEventListener("input", debounce((ev) => {
   text = ev.target.value.trim();
+  storage.set("dlui.logFilter", text);
   look(true);
 }, 300));
 

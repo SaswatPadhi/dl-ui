@@ -21,6 +21,7 @@
 import { fit, onBack } from "./back.js";
 import { clipPlayer, dotsOf } from "./clips.js";
 import { dupesButton } from "./layers.js";
+import { state } from "./state.js";
 import { tileList } from "./tiles.js";
 import { $, byName, bytes, day, deletes, duration, esc, storage } from "./util.js";
 import { closeViewer, openViewer } from "./viewer.js";
@@ -111,10 +112,10 @@ export function show(files) {
   for (const el of modalEl.querySelectorAll("[data-mode]")) el.classList.toggle("d-none", !el.dataset.mode.split(" ").includes(files.kind));
   for (const el of [$("#files-more"), $("#files-cut")]) el.classList.add("d-none"); // (a job's, at times)
   for (const el of [$("#files-filter"), $("#files-shown"), ...modalEl.querySelectorAll("[data-select]")]) el.disabled = files.one;
-  const { query = "", spot = null } = files.was ?? {};
+  const { query = files.one ? "" : files.searched, spot = null } = files.was ?? {};
   files.was = null;
   files.spot = spot;
-  $("#files-filter").value = query; // (none, but as it's come back to: a search is for the folder it was typed in)
+  $("#files-filter").value = query; // (as it's come back to; opened, what was searched for there last)
   files.begin();
   showView();
   files.render(true);
@@ -152,8 +153,8 @@ export function stepUp(kind, depth) {
 /** What the window shows, from the moment it's opened, or goes to it, till it shows something else.
  *
  * What a kind of it is, it says itself:
- * - ``kind``, its name; ``prefs``, what its like were shown as is stored under; ``orders``, the keys its
- *   files can be sorted by, and ``firstOrder``;
+ * - ``kind``, its name; ``prefs``, what its like were shown as is stored under (and what was searched for
+ *   in each, by ``whose`` it is); ``orders``, the keys its files can be sorted by, and ``firstOrder``;
  * - ``start()``, as it's shown; ``leave()``, as something else is; ``again()``, to list its files again;
  *   ``summarize()``, its footer;
  * - its files: ``file(idx)``, one by its number; ``found()``, those in the folder shown, or that Search
@@ -195,6 +196,23 @@ export class Files {
     const was = storage.get(`${this.prefs}.order`, this.firstOrder).replace("modified", "date"); // (3.3's)
     this.order = TITLES[was] && this.orders.includes(keyOf(was)) ? was : this.firstOrder;
   }
+
+  /** What was typed in Search there last, for it to have again as it's opened: kept as the order is, but
+   * each job's, and each file's copies', its own (``whose``), as the names in one say nothing of another's. */
+  get searched() { return storage.get(`${this.prefs}.search`, {})[this.whose] ?? ""; }
+
+  get whose() { return ""; }
+
+  /** What's typed there now, kept; nothing, forgotten. (Emptied for another folder, what was typed stays.) */
+  keepSearch(text) {
+    const all = Object.entries(storage.get(`${this.prefs}.search`, {})).filter(([whose]) => whose !== this.whose);
+    if (text.trim()) all.push([this.whose, text]);
+    storage.set(`${this.prefs}.search`, Object.fromEntries(this.stillKept(all)));
+  }
+
+  /** Of what's kept so ([whose, text]), what's to stay: no removed job's (once it's known which there
+   * are: the page may be so new that none is here yet). */
+  stillKept(all) { return state.jobs.size ? all.filter(([id]) => !id || state.jobs.has(id)) : all; }
 
   // --- its files ------------------------------------------------------------------
 
@@ -758,7 +776,8 @@ list.addEventListener("error", (ev) => {
 // --- the window's own -----------------------------------------------------------------------
 
 let searching = null; // a search, once typing stops a moment
-$("#files-filter").addEventListener("input", () => {
+$("#files-filter").addEventListener("input", (ev) => {
+  current?.keepSearch(ev.target.value); // (at once: the window may be closed before it's looked for)
   clearTimeout(searching);
   searching = setTimeout(() => current?.search(), current.pause());
 });

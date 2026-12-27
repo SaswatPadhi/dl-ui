@@ -379,6 +379,9 @@ def close_files(page: Any) -> None:
 # The names of the files (and folders) shown in the file window's list, in its order
 NAMES = """() => [...document.querySelectorAll('#files-list .file-row:not(.up-row) .name-clamp')]
   .map((el) => el.textContent)"""
+# Whether Search has some text, and the files (and folders) shown are those (any order)
+SEARCHED = f"""([text, names]) => document.querySelector('#files-filter').value === text
+  && JSON.stringify(({NAMES})().sort()) === JSON.stringify([...names].sort())"""
 # Its rows, marked: one drawn anew has no mark
 MARK = """() => document.querySelectorAll('#files-list .file-row')
   .forEach((el) => { el.dataset.kept = 1; })"""

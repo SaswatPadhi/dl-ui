@@ -95,6 +95,11 @@ document.addEventListener("show.bs.modal", ({ target }) => {
 document.addEventListener("shown.bs.modal", ({ target }) => {
   if (!target.contains(document.activeElement)) target.focus();
 });
+// Esc in a window's Search (or the log's Filter) closes it, as anywhere in it: a browser would empty the
+// field as well, and what's typed there is for when the window's opened next.
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && ev.target.matches?.("input[type=search]")) ev.preventDefault();
+});
 // A dialog over a window (the viewer, a question) keeps the focus by itself. Bootstrap, which keeps it in
 // the window, isn't told as it moves there: it'd look at each of the window's files for one to give it to.
 document.addEventListener("focusin", (ev) => {

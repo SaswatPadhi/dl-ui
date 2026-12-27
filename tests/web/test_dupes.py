@@ -174,6 +174,41 @@ def test_a_files_copies_open_from_its_icon_and_back_as_it_was(browser):
         assert not page.errors
 
 
+def test_each_files_copies_have_a_search_of_their_own(browser):
+    """What was typed in Search over a file's copies last is there as they're shown again, and not
+    over another file's."""
+    files = [Item(name, name) for name in ("a.jpg", "b.jpg", "c.jpg")]
+    with serve(jobs=[gallery()], items={"done00": files}) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.route("**/jobs/done00/items*", counted("idx", {1: [4, 3], 2: [4, 3]}))
+        page.route(
+            "**/api/dupes?*", lambda route: route.fulfill(json={"file": FILE, "copies": COPIES})
+        )
+        page.click(CARD)
+
+        def copies(name: str, text: str, count: int) -> None:
+            page.click(f"{row(name)} [data-dupes]")
+            until(
+                page,
+                f"""([text, count]) => ({WINDOW})() === 'dupes' && ({NAMES})().length === count
+                  && document.querySelector('#files-filter').value === text""",
+                [text, count],
+            )
+
+        def back() -> None:
+            page.click("#files-path [data-to]")
+            until(page, f"() => ({WINDOW})() === 'job'")
+
+        copies("b.jpg", "", 4)
+        page.fill("#files-filter", "full")
+        back()
+        copies("c.jpg", "", 4)
+        back()
+        copies("b.jpg", "full", 1)
+        page.context.close()
+        assert not page.errors
+
+
 def test_a_copy_still_compared_fills_in_as_it_is(browser):
     """While a file's copies are still being compared, the window asks for them again soon, and
     draws each as it's compared: how alike it is overall and by its picture, and its place in the

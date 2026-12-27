@@ -119,6 +119,10 @@ class Dupes extends FolderFiles {
 
   get firstOrder() { return "-overall"; }
 
+  get whose() { return keyOf(this.of); }
+
+  stillKept(all) { return all; } // (each a file's, not a job's)
+
   get at() { return ""; }
 
   // What the window it came from has chosen and not saved is its: closing asks about that first.

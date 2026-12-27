@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import time
 
 import pytest
@@ -20,7 +21,9 @@ from tests.web.conftest import (
     MARK,
     NAMES,
     PHONE,
+    SEARCHED,
     close_files,
+    finished_job,
     gallery,
     open_page,
     rounded,
@@ -33,6 +36,9 @@ SHOWN = "() => document.querySelector('#downloads-shown').textContent.trim()"
 NONE = """() => { const none = document.querySelector('#files-none');
   return none.classList.contains('d-none') ? null : none.textContent; }"""
 SORTS = "() => document.querySelector('#files-sort').checkVisibility()"
+# The folder "g" opened, as a download's
+OPEN_G = """() => import('./js/downloads.js')
+  .then((m) => m.openDownloads({ id: 'done00', folder: 'g' }))"""
 
 
 def test_an_empty_folder_counts_0_items(page, site):
@@ -174,7 +180,7 @@ def test_a_folder_listed_again_as_it_was_draws_nothing_anew(page, site):
                return res;
              }; }"""
     )
-    page.evaluate("() => import('./js/downloads.js').then((m) => m.openDownloads('g'))")
+    page.evaluate(OPEN_G)
     until(page, f"() => Object.keys(({ROWS})()).length === 3")
     page.evaluate(MARK)
     until(page, "() => window.told.includes(304)")  # (listed again, as it was)
@@ -303,7 +309,7 @@ def test_a_folder_on_its_way_says_so(page, site):
     (site.downloads / "g" / "a.bin").write_bytes(b"x")
     held = []
     page.route("**/api/files?*", lambda route: held.append(route))
-    page.evaluate("() => import('./js/downloads.js').then((m) => m.openDownloads('g'))")
+    page.evaluate(OPEN_G)
     until(page, "() => !!document.querySelector('#files-none:not(.d-none) .spinner-border')")
     assert page.evaluate(NONE) == "Listing…"
     for route in held:
@@ -632,6 +638,124 @@ def test_downloads_opened_again_show_what_they_were(browser):
         held[0].continue_()
         page.unroute("**/api/files?*")
         until(page, f"() => ({names})().length === 3")
+        page.context.close()
+        assert not page.errors
+
+
+def has(page, text: str, *names: str) -> None:
+    """The file window's open, its Search with that text, and shows those files alone."""
+    until(page, FADED_IN)
+    until(page, SEARCHED, [text, names])
+
+
+def reopen(page, button: str = "#open-downloads") -> None:
+    """The file window closed, and opened again."""
+    close_files(page)
+    page.click(button)
+
+
+def test_a_window_opened_again_has_what_was_searched_for_there(browser):
+    """As its order is, what was typed in a window's Search last is there as it's opened again, the
+    page loaded anew too, or the window closed by Esc in it (a browser would empty it), and what it
+    finds alone is shown: in the trash's list, in Duplicates, and in Downloads, in the folder it was
+    at, each its own. Another folder opened has none, as before, in Downloads (opened there next)
+    and in the trash (back in its list next); nor has the one above a folder that's gone."""
+    files = ["d/cat.txt", "d/cats/tom.txt", "d/dog.txt", "old/a.txt", "older.txt"]
+    with serve(files=files) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.evaluate("() => localStorage.setItem('dlui.explorer.path', '\"d\"')")
+        for path in ("old", "older.txt"):
+            page.evaluate("(path) => fetch(`api/files/${path}`, { method: 'DELETE' })", path)
+        page.click("#open-downloads")
+        has(page, "", "cat.txt", "cats", "dog.txt")
+        page.fill("#files-filter", "cat")
+        page.click("#files-trash")
+        has(page, "", "old", "older.txt")
+        page.fill("#files-filter", "old")
+        page.click("#files-list [title='old']")
+        has(page, "", "a.txt")
+        page.fill("#files-filter", "a")
+        page.click("#files-path [title='Trash']")
+        has(page, "", "old", "older.txt")
+        page.click("#files-trash")
+        has(page, "cat", "cat.txt", "cats")
+        reopen(page, "#open-dupes")
+        has(page, "")
+        page.fill("#files-filter", "moon")
+        page.reload()
+        page.click("#open-dupes")
+        has(page, "moon")
+        reopen(page)
+        has(page, "cat", "cat.txt", "cats")
+        page.press("#files-filter", "Escape")
+        page.wait_for_selector("#files-modal", state="hidden")
+        page.click("#open-downloads")
+        has(page, "cat", "cat.txt", "cats")
+        page.click("#files-trash")
+        has(page, "old", "old", "older.txt")
+        page.click("#files-trash")
+        page.click("#files-list [title='cats']")
+        has(page, "", "tom.txt")
+        reopen(page)
+        has(page, "", "tom.txt")
+        page.fill("#files-filter", "to")
+        close_files(page)
+        page.wait_for_selector(".modal-backdrop", state="detached")  # (closed: it lists no more)
+        shutil.rmtree(site.downloads / "d" / "cats")
+        page.click("#open-downloads")
+        has(page, "", "cat.txt", "dog.txt")
+        reopen(page)
+        has(page, "", "cat.txt", "dog.txt")
+        page.context.close()
+        assert not page.errors
+
+
+def test_a_downloads_folder_has_a_search_of_its_own(browser):
+    """What was typed in Search over a download's folder last is there as that folder's opened from
+    its card again, the page loaded anew too, whatever folder was opened from there since (what's
+    typed in one that isn't its isn't its): not over another download's, nor in Downloads opened by
+    itself, which has its own. Typed there before the page knows its downloads, theirs stay."""
+    jobs = [finished_job(0), finished_job(1)]
+    for job, folder in zip(jobs, ("one", "two"), strict=True):
+        job.files = [f"{folder}/{name}.bin" for name in ("cat", "dog")]
+    cards = [f".job[data-id={job.id}] .job-open" for job in jobs]
+    with serve(jobs=jobs, files=[path for job in jobs for path in job.files]) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        page.click(cards[0])
+        has(page, "", "cat.bin", "dog.bin")
+        page.fill("#files-filter", "cat")
+        reopen(page, cards[1])
+        has(page, "", "cat.bin", "dog.bin")
+        page.fill("#files-filter", "dog")
+        reopen(page)
+        has(page, "", "one", "two")
+        page.fill("#files-filter", "tw")
+        page.reload()
+        page.click(cards[0])
+        has(page, "cat", "cat.bin")
+        page.keyboard.press("Alt+ArrowUp")
+        has(page, "", "one", "two")
+        page.fill("#files-filter", "one")
+        page.click("#files-trash")
+        has(page, "")
+        page.click("#files-trash")
+        has(page, "one", "one")
+        reopen(page, cards[0])
+        has(page, "cat", "cat.bin")
+        page.fill("#files-filter", "")
+        reopen(page, cards[1])
+        has(page, "dog", "dog.bin")
+        reopen(page, cards[0])
+        has(page, "", "cat.bin", "dog.bin")
+        page.route("**/api/events", lambda route: None)  # (its downloads aren't here yet)
+        page.reload()
+        page.click("#open-downloads")
+        has(page, "tw", "two")
+        page.fill("#files-filter", "on")
+        page.unroute("**/api/events")
+        page.reload()
+        page.click(cards[1])
+        has(page, "dog", "dog.bin")
         page.context.close()
         assert not page.errors
 

@@ -67,7 +67,14 @@ export class Trash extends FolderFiles {
   // --- its places ------------------------------------------------------------------------------
 
   /** Each place in it is shown anew. */
-  goTo(to) { show(new Trash(this.from, to)); }
+  goTo(to) {
+    const place = new Trash(this.from, to);
+    place.was = { query: "" }; // (a search is for the folder it was typed in)
+    show(place);
+  }
+
+  /** (In its list alone: it's opened there.) */
+  keepSearch(text) { if (!this.at) super.keepSearch(text); }
 
   key(place) { return place ? `${place.id}:${place.inner}` : ""; }
 

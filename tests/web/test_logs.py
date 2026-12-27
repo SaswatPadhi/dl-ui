@@ -207,6 +207,27 @@ def test_the_server_log_says_how_many_entries_there_are(page):
     )
 
 
+def test_the_server_log_opened_again_has_its_filter(page):
+    """What was typed in its filter last is there as it's opened again, the page loaded anew too,
+    and only the lines it finds are shown. Esc in it closes the window alone (a browser would empty
+    it too)."""
+    log = logging.getLogger("dlui.test")
+    for i in range(20):
+        log.warning("entry %d", i)
+    open_server_log(page)
+    lines = "(n) => document.querySelectorAll('#server-log-lines .ln').length === n"
+    page.fill("#server-log-filter", "entry 19")
+    until(page, lines, 1)
+    page.press("#server-log-filter", "Escape")
+    page.wait_for_selector("#server-log-modal", state="hidden")
+    assert page.input_value("#server-log-filter") == "entry 19"
+    page.reload()
+    page.wait_for_selector("#conn.ok")
+    open_server_log(page)
+    assert page.input_value("#server-log-filter") == "entry 19"
+    until(page, lines, 1)
+
+
 def test_an_open_server_log_goes_on_as_dl_ui_starts_again(page):
     """dl-ui started again with its log open: the new start's lines, from the first, come above
     those from before it, and count with them; as now chosen (another level), its own alone."""

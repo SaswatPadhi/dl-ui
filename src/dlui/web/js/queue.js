@@ -283,8 +283,8 @@ function pick(job) {
 
 /** Open a job's folder in the download folder's window. */
 async function openFolder(id) {
-  const { path } = await api(`/jobs/${id}/folder`);
-  openDownloads(path);
+  const { path: folder } = await api(`/jobs/${id}/folder`);
+  openDownloads({ id, folder });
 }
 
 /** Open what tapping a card opens (pick()): its file picker, or its folder. */

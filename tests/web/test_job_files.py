@@ -18,7 +18,10 @@ from tests.web.conftest import (
     FADED_IN,
     MARK,
     NAMES,
+    SEARCHED,
     WEBKIT,
+    close_files,
+    finished_job,
     gallery,
     open_page,
     serve,
@@ -293,6 +296,57 @@ def test_the_window_is_as_tall_as_its_files_or_as_it_gets(browser):
         until(page, f"() => !({high})()[0] && ({high})()[1] < 400")
         page.fill("#files-filter", "")
         until(page, f"(most) => ({high})().join() === `true,${{most}}`", most)
+        page.context.close()
+        assert not page.errors
+
+
+def test_each_jobs_files_have_a_search_of_their_own(browser):
+    """What was typed in Search over a job's files last is there as they're opened again, the page
+    loaded anew too, whatever folder of them was opened since; not over another job's. None over a
+    job's one file, which can't be searched. A removed job's isn't kept."""
+    one = finished_job(2)
+    one.status, one.finished_at = "paused", None
+    one.listing = {"state": "ready", "looked_up": True}
+    names = ("a.jpg", "b.jpg", "sea/c.jpg")
+    items = {job: [Item(f"{job}/{n}", n) for n in names] for job in ("done00", "done01")}
+    items["done02"] = [Item(one.url, "02.bin", url=one.url)]
+    with serve(jobs=[gallery(0), gallery(1), one], items=items) as site:
+        page = open_page(browser, site.url, DESKTOP)
+        kept = "() => JSON.parse(localStorage.getItem('dlui.files.search'))"
+
+        def opens(job: str, text: str, *names: str) -> None:
+            page.click(f".job[data-id={job}] .job-open")
+            until(page, FADED_IN)
+            until(page, SEARCHED, [text, names])
+
+        opens("done00", "", "sea", "a.jpg", "b.jpg")
+        page.fill("#files-filter", "SEA")
+        page.click(row("sea"))
+        until(page, SEARCHED, ["", ["c.jpg"]])  # (another folder has none, as before)
+        close_files(page)
+        opens("done01", "", "sea", "a.jpg", "b.jpg")
+        page.fill("#files-filter", "b")
+        close_files(page)  # (at once, however long till it's looked for)
+        page.evaluate(
+            f"""() => localStorage.setItem('dlui.files.search',
+              JSON.stringify({{ ...({kept})(), done02: 'z' }}))"""
+        )
+        page.reload()
+        opens("done00", "SEA", "sea")
+        close_files(page)
+        opens("done01", "b", "b.jpg")
+        close_files(page)
+        opens("done02", "", "02.bin")
+        close_files(page)
+        page.evaluate("() => fetch('api/jobs/done01', { method: 'DELETE' })")
+        page.wait_for_selector(".job[data-id=done01]", state="detached")
+        opens("done00", "SEA", "sea")
+        page.fill("#files-filter", "a.")
+        assert page.evaluate(kept) == {"done00": "a.", "done02": "z"}
+        page.fill("#files-filter", "")
+        assert page.evaluate(kept) == {"done02": "z"}
+        close_files(page)
+        opens("done00", "", "sea", "a.jpg", "b.jpg")
         page.context.close()
         assert not page.errors
 
