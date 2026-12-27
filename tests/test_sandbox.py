@@ -596,7 +596,8 @@ class Echo:
 @jailed
 def test_a_direct_jail_reaches_neither_this_machine_nor_the_lan(listeners, tmp_path, monkeypatch):
     """But its link's host, if it's a local one, and DNS's servers, by UDP too, its sockets' flags
-    as asked. (UDP refused is no way there: it fails no download, as a TCP connection does.)"""
+    as asked. Whether there's a way elsewhere it's told, by UDP, as libraries ask (musl finds no
+    name at all where there's none to 127.0.0.1), but it isn't connected there."""
     _, elsewhere = listeners
     echo, there = Echo(), frozenset({"127.0.0.1"})
     code = (
@@ -605,17 +606,19 @@ def test_a_direct_jail_reaches_neither_this_machine_nor_the_lan(listeners, tmp_p
 port, udp = int(sys.argv[1]), int(sys.argv[2])
 attempt("local", lambda: socket.create_connection(("127.0.0.1", port), 5).close())
 attempt("any", lambda: socket.create_connection(("0.0.0.0", port), 5).close())
-def by_udp():
+def by_udp(*ports):
     kind = socket.SOCK_DGRAM | socket.SOCK_NONBLOCK | socket.SOCK_CLOEXEC
     s = socket.socket(socket.AF_INET, kind)
     flags = [bool(fcntl.fcntl(s, fcntl.F_GETFL) & os.O_NONBLOCK),
              bool(fcntl.fcntl(s, fcntl.F_GETFD) & fcntl.FD_CLOEXEC)]
     s.setblocking(True)
     s.settimeout(5)
-    s.connect(("127.0.0.1", udp))
+    for at in ports:
+        s.connect(("127.0.0.1", at))
     s.send(b"hi")
     return [*flags, s.recv(2).decode(), s.getpeername()[1] == udp]
-attempt("udp", by_udp)
+attempt("udp", lambda: by_udp(udp))
+attempt("udp, then elsewhere", lambda: by_udp(udp, port))
 attempt("raw", lambda: socket.socket(socket.AF_INET, socket.SOCK_RAW, 1).close())
 attempt("read", lambda: open(sys.argv[3]).read())
 print(json.dumps(found))
@@ -632,7 +635,8 @@ print(json.dumps(found))
     assert found == {
         "local": "EPERM",
         "any": "EPERM",  # (0.0.0.0: this machine, to Linux)
-        "udp": "ENETUNREACH",
+        "udp": "EDESTADDRREQ",  # (as it's sent: not connected)
+        "udp, then elsewhere": "EDESTADDRREQ",
         "raw": "EAFNOSUPPORT",
         "read": "EACCES",
     }
@@ -643,6 +647,7 @@ print(json.dumps(found))
         patch.setattr(sandbox, "DNS", echo.port)
         found, _ = reached(sandbox.Direct(resolvers=there))
         assert (found["local"], found["udp"]) == ("EPERM", answered)
+        assert found["udp, then elsewhere"] == "EDESTADDRREQ"  # (not to whom it was before)
     found, _ = reached(sandbox.Direct(hosts=there))
     assert (found["local"], found["udp"]) == (0, answered)
     assert elsewhere.taken == 1

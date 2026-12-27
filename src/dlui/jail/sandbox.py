@@ -17,8 +17,9 @@ keeps, whatever the tool does. This is dl-ui's side of it:
   (``EPERM``), and said in the job's log. A local (Unix) socket: none there (``ENOENT``,
   which musl takes for no nscd). A Direct jail's UDP sockets (DNS's) are the broker's too,
   made as the tool asks for one: so it knows them, connecting one, which it does where TCP
-  may go. They hear DNS's servers alone, or the one they're connected to. (What's sent by one
-  that isn't connected goes where the tool says: nobody but such a server is heard for it.)
+  may go. (Elsewhere, it says whether there's a way there, which is all that libraries connect
+  one for, and leaves it unconnected.) They hear DNS's servers alone, or the one they're
+  connected to. What's sent by one that isn't goes where the tool says.
 - ``check``: dl-ui starts only where the jail works.
 - ``Beneath``: a path in a folder the tools write too, which dl-ui opens itself, never through
   a link (``safefs``), for a jail's rule to be on what it opened.
@@ -425,10 +426,8 @@ class Broker:
         # One of its UDP sockets (DNS's) is put in place of the tool's as a TCP one is: a TCP one
         # swapped in at its number meanwhile is replaced too.
         datagram = inode in jail.datagrams
-        if not jail.allows(where):
-            if datagram:  # (libraries connect one to each of a name's addresses, sending nothing,
-                # to put those there's a way to first: there's none to this, and no harm done)
-                return self._reply(listener, nid, errno.ENETUNREACH)
+        allowed = jail.allows(where)
+        if not allowed and not datagram:
             public = ", not a public address" if isinstance(jail.to, Direct) else ""
             jail.refuse(f"a connection to {_text(where)} ({_name(pid)}){public}")
             return self._reply(listener, nid, errno.EPERM)
@@ -438,6 +437,13 @@ class Broker:
                 sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
             if datagram:  # (connected at once: it hears whom it's connected to, no one else)
                 error = sock.connect_ex(connect_to)
+                if not allowed:
+                    # Libraries ask so whether there's a way there, and send nothing: musl of
+                    # 127.0.0.1, for whether there's IPv4 at all (AI_ADDRCONFIG: no name is found
+                    # without), and of each of a name's addresses, to sort them. They're told, and
+                    # it's one that isn't connected.
+                    sock.close()
+                    sock = self._datagram(jail, family)
                 sock.setblocking(not flags & os.O_NONBLOCK)
                 jail.datagrams.add(os.fstat(sock.fileno()).st_ino)
                 return self._place(listener, nid, sock, tool_fd, flags, error)
@@ -762,13 +768,17 @@ def attempt(name, how):
         found[name] = exc.errno
 port = int(sys.argv[1])
 def by_udp(port):
-    return lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).connect(("127.0.0.1", port))
+    def how():
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.connect(("127.0.0.1", port))
+        sock.getpeername()  # (whether it is connected)
+    return how
 attempt("dns", by_udp(53))
 attempt("local by udp", by_udp(port))
 attempt("local", lambda: socket.create_connection(("127.0.0.1", port), 10).close())
 print(json.dumps(found))
 """
-_DIRECT_EXPECTED = {"dns": 0, "local by udp": errno.ENETUNREACH, "local": errno.EPERM}
+_DIRECT_EXPECTED = {"dns": 0, "local by udp": errno.ENOTCONN, "local": errno.EPERM}
 _checked = False
 
 
