@@ -174,6 +174,11 @@ class Choice:
         if not 1 <= self.ends_most <= 50:
             raise ValueError("Files' ends of 1 to 50 MB")
 
+    @property
+    def clips_ahead(self) -> bool:
+        """Whether clips are cut before they're asked for."""
+        return self.prefetch > 0 and self.prefetch_clips
+
     def public(self) -> dict[str, Any]:
         return asdict(self) | {"clip_places": list(self.clip_places)}
 

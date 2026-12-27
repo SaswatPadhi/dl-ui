@@ -26,7 +26,7 @@ import os
 import secrets
 import stat
 import struct
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 RESOLVE_NO_MAGICLINKS, RESOLVE_NO_SYMLINKS, RESOLVE_BENEATH = 0x02, 0x04, 0x08
@@ -301,6 +301,22 @@ def names(path: Path, root: Path) -> set[str]:
         return set(os.listdir(fd))
 
 
+def there(path: Path, root: Path, names: Iterable[str]) -> set[str]:
+    """Which of ``names`` are in the folder at ``path`` (none if it isn't one): each looked for,
+    rather than all that's there listed (hundreds of thousands, maybe)."""
+    found = set()
+    try:
+        with folder(path, root) as at:
+            for name in names:
+                with contextlib.suppress(FileNotFoundError):
+                    os.stat(name, dir_fd=at, follow_symlinks=False)
+                    found.add(name)
+    except OSError as exc:
+        if exc.errno not in UNREACHABLE:
+            raise
+    return found
+
+
 # What ``listed`` says is at a name, as its folder does (``d_type``)
 FILE, FOLDER, LINK, OTHER = "file", "folder", "link", "other"
 
@@ -463,6 +479,21 @@ def link(source: Path, dest: Path, root: Path, resolve: int = STRICT) -> bool:
         finally:
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(source.name, dir_fd=src)
+
+
+def share(source: Path, dest: Path, root: Path) -> None:
+    """A small file of dl-ui's (``source``) at ``dest`` as well, unless something is there: the same
+    file (a hard link), or a copy of it where the file system has none (exFAT, some shares)."""
+    with folder(source.parent, root) as src, folder(dest.parent, root) as dst:
+        try:
+            os.link(source.name, dest.name, src_dir_fd=src, dst_dir_fd=dst, follow_symlinks=False)
+        except FileExistsError:
+            pass
+        except OSError as exc:
+            if exc.errno not in _NO_HARD_LINKS:
+                raise
+            if (data := read(source, root)) is not None:
+                write(dest, root, data)
 
 
 def served(path: Path, root: Path, resolve: int = LINKS) -> tuple[int, os.stat_result, str]:

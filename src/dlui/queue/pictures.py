@@ -1,6 +1,7 @@
 """A job's files' pictures and clips: those a page asks for, and the first files' ahead of time. A
-picture comes from its site, or is made from the downloaded file (thumbs); a clip is cut from the
-video, there or here (previews). Both are kept with the downloads."""
+picture comes from its site (thumbs), and a clip is cut from the video there (previews); a
+downloaded file's are made from it, once for every window (peeks). All are kept with the
+downloads."""
 
 from __future__ import annotations
 
@@ -41,9 +42,11 @@ from dlui.media.thumbs import (
     fetching,
     frame_later,
     frames_later,
+    framing,
     from_url,
     makedirs,
     stop_fetching,
+    tell,
     thumb_id,
     thumbnail,
 )
@@ -145,6 +148,7 @@ class Pictures:
         # Videos, as found (or that none of one file was, just now)
         self._sources: dict[tuple[str, str], tuple[float, Media | NoSourceNow | None]] = {}
         self._profile_gen: dict[str, int] = {}  # bumped when a profile's proxy changes
+        self.peeks: peeks.Peeks | None = None  # the downloaded files' own, by path
 
     async def thumbnail(self, job_id: str, idx: int, rank: int = 0) -> Path:
         """A small picture of a listed file (see _picture), fetched or made once: before those
@@ -197,6 +201,8 @@ class Pictures:
             and pictured(tool, item)  # (else none's made of it)
             and (here := await asyncio.to_thread(downloaded_path, tool, ctx, item))
         ):
+            if await self._shared(here, made, root, shown=not idle):
+                return made
             mine = f"file:{item.key}"  # (the items' thumb names it so too)
             if path := await thumbnail(mine, ctx, folder, slots, item.name, here, item.duration):
                 return path
@@ -250,6 +256,47 @@ class Pictures:
         if path and await asyncio.to_thread(safefs.exists, whole, root, safefs.LINKS):
             await self._kept_whole(job.id, tool, ctx, item, whole)
         return path
+
+    async def _shared(
+        self, here: Path, path: Path, root: Path, n: int | None = None, shown: bool = True
+    ) -> bool:
+        """A downloaded file's (``here``) picture, or its clip ``n``, as the download folder has it
+        (made first, if need be: ``shown`` in a window, or ahead of time), put at ``path`` as its
+        job's too, for as long as that has it: the same file, not made again. False if it has none
+        there (a file that isn't a picture or a video by its name, say)."""
+        if not self.peeks:
+            return False
+        rel, kept = safefs.relative(here, root), None
+        if n is not None:
+            kept = await self.peeks.clip(rel, n, shown)
+        else:
+            with contextlib.suppress(OSError):  # (none for now: no CPU to spare in time, say)
+                kept = await self.peeks.picture(rel, shown)
+        if not kept:
+            return False
+
+        def share() -> None:
+            for suffix in (".phash", kept.suffix):  # (what it looks like first: known with it)
+                with contextlib.suppress(FileNotFoundError):  # (a clip's: not known yet)
+                    safefs.share(kept.with_suffix(suffix), path.with_suffix(suffix), root)
+
+        def framed(_: object) -> None:
+            with contextlib.suppress(OSError):  # (its job's removed meanwhile, say)
+                share()
+                tell(path)
+
+        under_way = framing().get(kept)  # (looked for first: it may be done as the others are)
+        try:
+            await asyncio.to_thread(makedirs, path.parent, root)
+            await asyncio.to_thread(share)
+        except OSError as exc:  # (a full disk, say)
+            log.debug("couldn't keep what's made of %s with its job's: %s", rel, exc)
+            return False
+        if under_way:  # (what a clip's frames look like: once it's known)
+            under_way.task.add_done_callback(framed)
+        else:
+            tell(path)
+        return True
 
     async def _video_frame(
         self,
@@ -361,8 +408,10 @@ class Pictures:
             folder / f"{preview_id(item)}{NO_CLIPS}",
         )
         root = self.settings.download_dir
-        if safefs.exists(path, root) or safefs.exists(none, root):
-            return path if safefs.exists(path, root) else None
+        if safefs.exists(path, root):
+            return path
+        if not item.done and safefs.exists(none, root):  # (downloaded since, it has its own)
+            return None
         key = (job.id, preview_id(item), n)
         if not (task := self._clips.get(key)):  # one cut at a time, however often it's asked
             task = self._clips[key] = asyncio.create_task(self._cut(job, tool, ctx, item, n, shown))
@@ -399,6 +448,8 @@ class Pictures:
                     if here := item.done and await asyncio.to_thread(
                         downloaded_path, tool, ctx, item
                     ):
+                        if await self._shared(here, path, root, n, shown):
+                            return path
                         makedirs(folder, root)  # downloaded: cut from it, not fetched
                         file = f"file:{here}"
                         at = starts(item.duration or await length(file, root) or 0.0)
@@ -550,8 +601,8 @@ class Pictures:
     def viewing(self, profile: str | None = None) -> Iterator[None]:
         """What a window is showing is being made: a clip the file picker asked for, fetched
         through its job's ``profile`` (its pictures and clips ahead of time wait meanwhile), or a
-        picture or clip of the download folder's (peeks: nothing's fetched). What's fingerprinted
-        in the background waits for either."""
+        picture or clip of the download folder's (peeks: nothing's fetched). What's made of
+        downloaded files in the background waits for either."""
         through = self._viewed_by[profile]() if profile else contextlib.nullcontext()
         with self._viewed(), through:
             yield

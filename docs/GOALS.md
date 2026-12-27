@@ -134,6 +134,7 @@ Downloading from the web to a home server, from a phone as easily as from a desk
 - **One limit for each download**: pictures and clips at once, and a random sleep before each request, prefetched or browsed.
 - **MEGA's quota.** Clips and frames of MEGA's files not downloaded only with Video clips' *Include MEGA* (on); ahead of time only with Prefetch's *MEGA clips* (off); files' ends only with File ends' *Include MEGA* (off).
 - **Files open as they download.** A file still downloading has its end fetched beside it, as much as its format needs (a video's index, an archive's list of files), kept apart from it till it's whole.
+- **Pictures before they're asked for.** A downloaded file's picture and clips are made from it at once.
 - **Viewing takes what downloading leaves**: previews' FFmpeg and decoders at the lowest CPU and disk priorities, on one thread; the downloads' files sent as they are, never compressed.
 - **A frame for a video without a picture**, grabbed through the relay.
 

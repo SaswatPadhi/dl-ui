@@ -237,7 +237,7 @@ class Tasks:
             job_id = FOLDER if path.parent == folder else path.parent.parent.name
             add(job_id, HASHING, f"{HASHING}:{path.stem}", under_way.what, under_way.began)
         waiting = [(key, count()) for key, count in self.waiting.items()]
-        waiting += [((job_id, HASHING), n) for job_id, n in self.manager.copies.unhashed().items()]
+        waiting += self.manager.copies.waiting().items()
         for (job_id, kind), count in waiting:
             if count:
                 jobs.setdefault(job_id, {}).setdefault(kind, {"tasks": [], "waiting": 0})
@@ -281,7 +281,7 @@ class Tasks:
             for job_id, run in self.manager.active.items()
         )
         waiting = sorted((key, count()) for key, count in self.waiting.items())
-        hashing = len(framing()), sorted(self.manager.copies.unhashed().items())
+        hashing = len(framing()), sorted(self.manager.copies.waiting().items())
         return self._changes, runs, len(self.under_way), len(fetching()), waiting, hashing
 
     async def telling(self) -> None:
@@ -313,13 +313,14 @@ class Tasks:
         """Stop a job's download (it pauses) and background work (from the window): all of it, all
         of a ``kind``, or one task. What's stopped is done again when it's needed: its files, say,
         when the file picker asks for them, or when the job is paused again or dl-ui restarts; a
-        download, when it's resumed. Of dl-ui's own, the download folder's (FOLDER) alone."""
+        download, when it's resumed. Of dl-ui's own, the download folder's (FOLDER) alone: its
+        files' pictures and clips, and their hashing."""
         if job_id == DUPLICATES:
             return
         thumbs = self.manager.pictures.folder(job_id) / "thumbs"
         clips = self.manager.pictures.folder(job_id) / "previews"
-        if job_id == FOLDER:  # (its hashing alone, whatever's asked)
-            clips, kind = self.manager.settings.previews_dir / peeks.FILES, kind and HASHING
+        if job_id == FOLDER:
+            clips = self.manager.settings.previews_dir / peeks.FILES
         elif task_id == f"{DOWNLOAD}:{job_id}" or kind == DOWNLOAD or not (task_id or kind):
             await self._pause_quietly(job_id)
         if task_id:
@@ -337,10 +338,15 @@ class Tasks:
                 stop_fetching(thumbs)
             elif kind == HASHING:
                 self._stop_hashing(job_id, clips)
+            if job_id == FOLDER:
+                self.manager.copies.stop_making(kind)
         else:
             self.stop(job_id, HASHING)
             self._stop_hashing(job_id, clips)
             if job_id == FOLDER:
+                for made in (PICTURES, CLIPS):
+                    self.stop(job_id, made)
+                self.manager.copies.stop_making(PICTURES, CLIPS)
                 return
             self.manager.listings.stop(job_id)
             self.manager.titles.stop(job_id)

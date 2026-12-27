@@ -118,7 +118,8 @@ def shown_item(job_id: str, item: Item, seen: Seen, svc: Services) -> dict[str, 
     else:
         thumb = video if video and not spared and f"{video}.none" not in pictures else None
     preview = preview_id(item) if tool and tool.previews(item) and not spared else None
-    preview = None if f"{preview}{previews.NO_CLIPS}" in clips else preview
+    if f"{preview}{previews.NO_CLIPS}" in clips and not item.done:  # (else from its file)
+        preview = None
     cut = [n for n in range(seen.count) if f"{preview}-{n}.mp4" in clips] if preview else []
     return (
         {k: v for k, v in asdict(item).items() if k not in ("url", "data", "path", "via")}

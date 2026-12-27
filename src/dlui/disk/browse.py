@@ -631,6 +631,20 @@ def described(name: str, info: os.stat_result) -> dict[str, Any]:
 _LISTED = os.O_RDONLY | os.O_DIRECTORY | os.O_NONBLOCK
 
 
+def about(base: Path, paths: Iterable[str]) -> dict[str, tuple[int, str]]:
+    """How big files of ``base`` (a real path) are, and when they last changed, by their paths
+    there: those there, as ``totals`` finds them (``files``: none hidden, nor in a hidden folder,
+    nor through a link)."""
+    found = {}
+    for path in paths:
+        if not any(part.startswith(".") for part in path.split("/")):
+            with contextlib.suppress(OSError, ValueError):
+                info = safefs.lstat(base / path, base)
+                if info and stat.S_ISREG(info.st_mode):
+                    found[path] = (info.st_size, stamp(info))
+    return found
+
+
 class FolderTotal(NamedTuple):
     """A folder's recursive byte size, file count, and latest file completion timestamp."""
 

@@ -50,7 +50,8 @@ def test_the_navbars_counts_are_short(browser, monkeypatch):
     """The navbar's counts take little room: past 999, in thousands (to a tenth under ten), then
     millions, a hair space before the unit; the button says how many there are exactly."""
     monkeypatch.setattr("dlui.queue.tasks.TELL_EVERY", 0.05)
-    monkeypatch.setattr(copies.Copies, "unhashed", lambda self: {copies.FOLDER: 12_950})
+    waiting = {(copies.FOLDER, "hashing"): 12_950}
+    monkeypatch.setattr(copies.Copies, "waiting", lambda self: waiting)
     with serve() as site:
         page = open_page(browser, site.url, DESKTOP)
         until(page, f"() => ({BADGE})() === '13\\u200aK'")
@@ -286,15 +287,15 @@ def test_an_eye_for_each_kind_of_task(browser, width):
         assert not page.errors
 
 
-def test_the_download_folders_hashing_shows_as_its_own(browser, monkeypatch):
-    """The download folder's hashing (of its files no job lists) shows in the running tasks as an
-    entry of its own: a picture being fingerprinted, and how many wait; one stopped, the next one's
-    fingerprinted, and the navbar's count is told; all of it, none."""
-    go, measure = threading.Event(), thumbs.measure
+def test_the_download_folders_work_shows_as_its_own(browser, monkeypatch):
+    """What's made of the download folder's files shows in the running tasks as an entry of its
+    own: a picture being made, and how many wait; one stopped, the next one is, and the navbar's
+    count is told; all of it, none."""
+    go, make = threading.Event(), thumbs.from_file
 
-    async def measuring(file, picture, root):
+    async def making(*args):
         await asyncio.to_thread(go.wait, 30)
-        return await measure(file, picture, root)
+        return await make(*args)
 
     def jpeg(seed: int) -> bytes:
         scene(seed).save(saved := io.BytesIO(), "JPEG")
@@ -304,7 +305,7 @@ def test_the_download_folders_hashing_shows_as_its_own(browser, monkeypatch):
         return f"() => document.querySelector('#tasks-summary').textContent === '· {text}'"
 
     monkeypatch.setattr(copies, "FIRST_WALK", 0)
-    monkeypatch.setattr(thumbs, "measure", measuring)
+    monkeypatch.setattr(thumbs, "from_file", making)
     monkeypatch.setattr("dlui.queue.tasks.TELL_EVERY", 0.05)
     names = "(s) => [...document.querySelectorAll(`#tasks-tree ${s}`)].map((e) => e.textContent)"
     named = "> details > summary > .task-name"
@@ -317,7 +318,7 @@ def test_the_download_folders_hashing_shows_as_its_own(browser, monkeypatch):
         page.click("[data-bs-target='#tasks-modal']")
         until(page, summed("1 running · 2 waiting"))
         assert page.evaluate(names, f".task-job {named}") == ["Downloads/"]
-        assert page.evaluate(names, f".task-group {named}") == ["Hashing"]
+        assert page.evaluate(names, f".task-group {named}") == ["Thumbnails"]
         until(page, f"() => ({BADGE})() === '3'")
         page.click("#tasks-tree .task-item .task-stop")  # (the next one's turn)
         until(page, summed("1 running · 1 waiting"))

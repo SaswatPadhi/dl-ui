@@ -249,7 +249,7 @@ def test_chips_hold_what_they_hold_on_their_middle_line(browser, monkeypatch):
         pytest.skip(
             "a real device scale is Chrome's flag (WebKit's emulated one isn't checked here)"
         )
-    monkeypatch.setattr(copies.Copies, "unhashed", lambda self: {copies.FOLDER: 3})
+    monkeypatch.setattr(copies.Copies, "waiting", lambda self: {(copies.FOLDER, "hashing"): 3})
     files = [Item(name, name) for name in ("a.jpg", "b.jpg")]
     files[1].done = True
     jobs = [gallery(0), gallery(1, status="completed", new=12)]

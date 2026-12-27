@@ -1,22 +1,24 @@
-"""Pictures and clips of the download folder's files, by their paths, for the Downloads window:
-each made as it's first asked for (a tile coming into view, a video's hovered or swiped across),
-from the file itself (nothing fetched), and kept with the pictures and clips of the jobs' files
-(``.dl-ui/files``), named for the file's path, size and time, so that a file that changes gets
-new ones. What's known of each (a video's length, which of its clips are cut, that it has no
-picture) is kept here too, for listings to say. Those made more than PRUNE days ago are deleted
-(and made again if they're asked for again).
+"""Pictures and clips of the download folder's files, by their paths: each made from the file itself
+(nothing fetched), in the background as the file's downloaded (``queue.copies``), or as a window
+first asks for it (a tile coming into view, a video's hovered or swiped across), and kept with the
+pictures and clips of the jobs' files (``.dl-ui/files``), named for the file's path, size and time,
+so that a file that changes gets new ones. What's known of each (a video's length, which of its
+clips are cut, that it has no picture) is kept here too, for listings to say. Those of a file that's
+no longer there (or not as it was), and of one in an archive, are deleted PRUNE days after they're
+made (and made again if they're asked for again).
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import hashlib
 import logging
 import os
 import stat
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection
 from contextlib import AbstractAsyncContextManager, AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -33,7 +35,7 @@ log = logging.getLogger(__name__)
 
 FILES = "files"  # in .dl-ui, beside each job's own folder
 PRUNE = 30 * 86400
-PRUNE_INTERVAL = 86400.0
+KEPT = frozenset({"webp", "none", "phash", "sum", "len", "mp4"})  # (else left over: half made)
 SHOWN = frozenset({"image", "video"})  # the kinds with pictures
 READ = 200  # lengths kept (a small file each) read at a time, in a thread
 
@@ -103,8 +105,7 @@ class Peeks:
         self.base = base  # the download folder, a real path (browse's)
         self.root = root  # the same, as dl-ui names it (safefs')
         self.folder = previews_dir / FILES
-        # While one is made (asked for, as the window shows it): the jobs' pictures and clips
-        # ahead of time wait (Pictures.viewing)
+        # While one a window asks for is made: those made in the background wait (Pictures.viewing)
         self._viewing = viewing
         self._lengths: dict[str, float | None] = {}  # a video's (None: it doesn't say)
         self._clips: dict[str, set[int]] = {}  # those cut
@@ -113,16 +114,12 @@ class Peeks:
         self._kept: asyncio.Task[None] | None = None
         self._reading: asyncio.Task[None] | None = None
         self._work: dict[tuple[str, ...], asyncio.Task[Any]] = {}
-        self._pictures = asyncio.Semaphore(4)  # made at once (by FFmpeg)
+        self._pictures = asyncio.Semaphore(4)  # made at once, as windows ask (by FFmpeg)
         self._packed = asyncio.Semaphore(4)  # (so that a big archive's don't hold up the others)
         self._cuts = asyncio.Semaphore(2)
-        self._pruner: asyncio.Task[None] | None = None
-
-    async def start(self) -> None:
-        self._pruner = asyncio.create_task(self._prune_daily())
 
     async def stop(self) -> None:
-        for task in [self._pruner, self._kept, self._reading, *self._work.values()]:
+        for task in [self._kept, self._reading, *self._work.values()]:
             if task:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -154,13 +151,14 @@ class Peeks:
             }
         return about
 
-    async def picture(self, rel: str) -> Path | None:
+    async def picture(self, rel: str, shown: bool = True) -> Path | None:
         """A small picture of the file at ``rel`` (in the download folder, as the page names
-        it): a picture's, or a frame of a video's, made first if need be. None if there's none
-        (no such file, nor one of those)."""
+        it): a picture's, or a frame of a video's, made first if need be: for a window (``shown``),
+        None too if it couldn't be for now; else in the background, OSError then. None if there's
+        none (no such file, nor one of those)."""
         if not (found := await asyncio.to_thread(self._file, rel)):
             return None
-        return await self.pictured(*found)
+        return await self.pictured(*found, shown)
 
     async def picture_of(self, real: Path, rel: str, info: os.stat_result) -> Path | None:
         """As ``picture``, of a file found otherwise: one in the trash (``real``: where it is,
@@ -172,24 +170,39 @@ class Peeks:
         key = key_of(rel, info.st_size, browse.stamp(info))
         return await self.pictured(Here(real, browse.kind(rel) or ""), key)
 
-    async def pictured(self, one: Seen, key: str) -> Path | None:
-        """A file's small picture, kept under ``key`` (``key_of``), made first if need be."""
+    async def pictured(self, one: Seen, key: str, shown: bool = True) -> Path | None:
+        """A file's small picture, kept under ``key`` (``key_of``), made first if need be (as
+        ``picture``)."""
         path = self.folder / f"{key}.webp"
         if await asyncio.to_thread(safefs.exists, path, self.root):
             return path
         if key in self._unpictured:
             return None
-        return await self._once(("picture", key), lambda: self._picture(one, key, path))
+        make = functools.partial(self._picture, one, key, path, shown)
+        try:
+            return await self._once(("picture", key), make)
+        except OSError as exc:  # (the disk, say, or no CPU to spare in time: maybe next time)
+            if not shown:
+                raise
+            log.warning("no picture of %s for now: %s", one.name, exc)
+            return None
 
-    async def clip(self, rel: str, n: int) -> Path | None:
+    async def clips(self, rel: str) -> int:
+        """How many clips the video at ``rel`` has, as Settings has them now (none: it isn't one,
+        or it isn't there); TimeoutError if that couldn't be told in time, for now."""
+        if not (found := await asyncio.to_thread(self._file, rel)) or found[0].kind != "video":
+            return 0
+        return len(previews.starts(await self._length(*found)))
+
+    async def clip(self, rel: str, n: int, shown: bool = True) -> Path | None:
         """Clip ``n`` of the video at ``rel`` (as a job's are: from across it, a short one's
-        alone), cut first if need be. None if there's none; TimeoutError if it couldn't be cut
-        in time (no CPU to spare, as downloads run), for now."""
+        alone), cut first if need be (``shown``: as ``picture``). None if there's none;
+        TimeoutError if it couldn't be cut in time (no CPU to spare, as downloads run), for now."""
         if not (found := await asyncio.to_thread(self._file, rel)):
             return None
-        return await self.clip_of(*found, n)
+        return await self.clip_of(*found, n, shown)
 
-    async def clip_of(self, one: Seen, key: str, n: int) -> Path | None:
+    async def clip_of(self, one: Seen, key: str, n: int, shown: bool = True) -> Path | None:
         """As ``clip``, of a file whose clips are kept under ``key``."""
         if one.kind != "video" or not one.clips:
             return None
@@ -197,7 +210,8 @@ class Peeks:
         path = self.folder / f"{cut}-{n}.mp4"
         if await asyncio.to_thread(safefs.exists, path, self.root):
             return path
-        return await self._once(("clip", cut, str(n)), lambda: self._cut(one, key, n, path))
+        make = functools.partial(self._cut, one, key, n, path, shown)
+        return await self._once(("clip", cut, str(n)), make)
 
     def _file(self, rel: str) -> tuple[Here, str] | None:
         """The file at ``rel``, and what it's known by here; None if there's no such file, or it's
@@ -222,33 +236,35 @@ class Peeks:
             task.add_done_callback(lambda _: self._work.pop(what, None))
         return await asyncio.shield(task)
 
-    async def _picture(self, one: Seen, key: str, path: Path) -> Path | None:
+    @contextlib.asynccontextmanager
+    async def _turn(self, turns: asyncio.Semaphore, shown: bool) -> AsyncIterator[None]:
+        """A turn to make one that a window asks for (``shown``), those made in the background
+        waiting meanwhile (which take none of these: as many at once as their own turns let)."""
+        if not shown:
+            yield
+            return
         with self._viewing():
-            return await self._picture_made(one, key, path)
+            async with turns:
+                yield
 
     async def shrunk(self, one: Inside, key: str) -> bytes | None:
         """The small picture of a file in a locked archive: made each time, kept nowhere."""
         if key in self._unpictured:
             return None
         try:
-            with self._viewing():
-                async with self._packed:
-                    if picture := await one.shrunk():
-                        return picture
+            async with self._turn(self._packed, shown=True):
+                if picture := await one.shrunk():
+                    return picture
         except OSError as exc:
             log.warning("no picture of %s for now: %s", one.name, exc)
             return None
         self._unpictured.add(key)
         return None
 
-    async def _picture_made(self, one: Seen, key: str, path: Path) -> Path | None:
-        async with self._packed if one.packed else self._pictures:
-            try:
-                duration = await self._length(one, key) if one.kind == "video" else None
-                made = await one.picture(path, duration, self.root)
-            except OSError as exc:  # (the disk, say, or no CPU to spare in time: maybe next time)
-                log.warning("no picture of %s for now: %s", one.name, exc)
-                return None
+    async def _picture(self, one: Seen, key: str, path: Path, shown: bool) -> Path | None:
+        async with self._turn(self._packed if one.packed else self._pictures, shown):
+            duration = await self._length(one, key) if one.kind == "video" else None
+            made = await one.picture(path, duration, self.root)
         if made:
             return path
         self._unpictured.add(key)
@@ -276,12 +292,8 @@ class Peeks:
             safefs.write(self.folder / f"{key}.len", self.root, said)
         return seconds
 
-    async def _cut(self, one: Seen, key: str, n: int, path: Path) -> Path | None:
-        with self._viewing():
-            return await self._cut_made(one, key, n, path)
-
-    async def _cut_made(self, one: Seen, key: str, n: int, path: Path) -> Path | None:
-        async with self._cuts:
+    async def _cut(self, one: Seen, key: str, n: int, path: Path, shown: bool) -> Path | None:
+        async with self._turn(self._cuts, shown):
             try:
                 at = previews.starts(await self._length(one, key) or 0.0)
                 if n >= len(at):
@@ -344,16 +356,9 @@ class Peeks:
         for i in range(0, len(keys), READ):
             self._lengths.update(await asyncio.to_thread(read, keys[i : i + READ]))
 
-    async def _prune_daily(self) -> None:
-        while True:
-            try:
-                await asyncio.to_thread(self.prune)
-            except Exception:  # (a bug: logged, and tried again tomorrow)
-                log.exception("couldn't delete old pictures and clips of downloaded files")
-            await asyncio.sleep(PRUNE_INTERVAL)
-
-    def prune(self) -> None:
-        """Delete the pictures and clips made more than PRUNE days ago (never through a link)."""
+    def prune(self, current: Collection[str]) -> None:
+        """Delete the pictures and clips made more than PRUNE days ago (never through a link), but
+        those of files that are there as they were then (``current``: the names those have)."""
         old = time.time() - PRUNE
         gone = False
         with contextlib.suppress(OSError), safefs.folder(self.folder, self.root) as kept:
@@ -362,6 +367,10 @@ class Peeks:
                 with os.scandir(fd) as listed:
                     for entry in listed:
                         with contextlib.suppress(OSError):
+                            stem, _, ext = entry.name.partition(".")
+                            whose = stem.rpartition("-")[0]  # (a clip's: <clips_id>-<n>)
+                            if ext in KEPT and (stem in current or whose in current):
+                                continue
                             if entry.stat(follow_symlinks=False).st_mtime < old:
                                 os.unlink(entry.name, dir_fd=fd)
                                 gone = True

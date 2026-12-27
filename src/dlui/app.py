@@ -248,6 +248,7 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         totals = Totals(base)
         peeks = Peeks(base, settings.download_dir, settings.previews_dir, manager.pictures.viewing)
         manager.copies.downloads(peeks)
+        manager.pictures.peeks = peeks
         archives = Archives(base, settings.download_dir, manager.files.growing)
         watcher = Watcher(manager)
         svc = app.state.services = Services(
@@ -269,7 +270,6 @@ def create_app(settings: Settings | None = None, registry: Registry | None = Non
         await manager.start()
         await trash.start()
         await upstream.start()
-        await peeks.start()
         await archives.start()
         await watcher.start()
         ready = asyncio.create_task(dupes.keep_ready(svc))

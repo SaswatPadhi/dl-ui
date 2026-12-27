@@ -29,16 +29,24 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from dlui import look, proxies
+from dlui import look, proxies, safefs
 from dlui.app import create_app
+from dlui.disk import peeks
 from dlui.downloaders import RunContext
 from dlui.downloaders.gallerydl import GalleryDl
 from dlui.downloaders.ytdlp import YtDlp
 from dlui.errors import UserError
 from dlui.jail import runner, sandbox
 from dlui.media import previews
-from dlui.queue import progress
-from tests.conftest import refresh_listing, wait_job, wait_listed, wait_retry, wait_tasks
+from dlui.queue import copies, progress
+from tests.conftest import (
+    refresh_listing,
+    wait_job,
+    wait_listed,
+    wait_retry,
+    wait_tasks,
+    wait_until,
+)
 from tests.support.servers import (
     FAKE_HOST,
     GEO,
@@ -1125,6 +1133,27 @@ def test_half_an_emoji_in_a_title_hides_no_listing(
     log = client.get(f"/api/jobs/{job['id']}/log").text
     assert (job["listing"]["state"], job["title"]) == ("ready", title), log
     assert [i["name"] for i in client.get(f"/api/jobs/{job['id']}/items").json()] == names
+
+
+@pytest.mark.parametrize("tool", ["curl", "ytdlp"])
+def test_a_videos_picture_and_clips_are_made_as_its_downloaded(
+    settings, registry, file_server, monkeypatch, tool
+):
+    """A video has its picture and its clips, made from its file, as it's downloaded, whether its
+    job lists its files or not (curl's)."""
+    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(previews, "chosen", previews.Choice(clip_places=(0.25, 0.75)))
+    kept = settings.previews_dir / peeks.FILES
+
+    def made() -> tuple[int, int]:
+        names = safefs.names(kept, settings.download_dir)
+        return tuple(sum(name.endswith(end) for name in names) for end in (".webp", ".mp4"))
+
+    with TestClient(create_app(settings, registry)) as client:
+        wait_until(lambda: client.app.state.services.manager.copies.gathered)
+        job = queue(client, file_server.url("/videos/film.mp4?seconds=20"), tool)
+        assert wait_job(client, job["id"], timeout=60)["status"] == "completed"
+        wait_until(lambda: made() == (1, 2), timeout=60)
 
 
 def test_half_an_emoji_in_a_playlists_title_leaves_no_job_running(client, file_server, cut_titles):

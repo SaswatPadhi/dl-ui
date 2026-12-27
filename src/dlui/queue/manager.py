@@ -292,8 +292,9 @@ class JobManager:
         was = previews.chosen
         previews.choose(choice)
         await self.store.set_setting("previews", json.dumps(choice.public()))
-        if (choice.clip_places, choice.clip_seconds) != (was.clip_places, was.clip_seconds):
-            self.copies.reclipped()  # (videos' frames, at other places)
+        recut = (choice.clip_places, choice.clip_seconds) != (was.clip_places, was.clip_seconds)
+        if recut or (choice.clips_ahead and not was.clips_ahead):
+            self.copies.reclipped()  # (videos' frames, at other places; or downloaded ones' clips)
         self.pictures.resize(choice)
         self.publish_queue()
         clips = choice.prefetch_clips and (

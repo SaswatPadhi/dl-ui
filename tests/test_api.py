@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import contextlib
+import functools
 import io
 import itertools
 import json
@@ -29,7 +30,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from dlui import alike
+from dlui import alike, safefs
 from dlui.api import dupes
 from dlui.app import create_app, host_allowed
 from dlui.db import MIGRATIONS
@@ -4011,7 +4012,9 @@ def test_every_file_that_has_copies_is_in_a_set(client, file_server, monkeypatch
     client.put("/api/settings", json={"duplicates": {"overall": 0.7}})
     wait_until(lambda: len(_sets(client)) == 2)
     assert (updated()[0], updated()[1] > first[1]) == (first[0], True)  # (found again)
-    client.delete(f"/api/jobs/{b}")
+    client.delete(f"/api/jobs/{b}")  # (its file's still in the downloads, till that goes too)
+    wait_until(lambda: {_at(c) for c in _sets(client)[f"{a}:0"]} == {"b/Sunset (1).jpg"})
+    client.delete("/api/files/b/Sunset (1).jpg")
     wait_until(lambda: _sets(client) == {})
 
 
@@ -4310,26 +4313,26 @@ def test_a_clip_is_shown_before_its_frames_are_fingerprinted(
 def test_hashing_shows_among_the_running_tasks(settings, registry, file_server, monkeypatch):
     """Hashing shows among the running tasks while it's under way: a job's clips' frames under the
     job, the download folder's (of its files no job lists) under a job of its own, through no
-    proxy, with how many of its pictures wait their turn; and it stops from there, one at a time
-    or all of it, those waiting too: not again till dl-ui starts again (as the job's files are
-    gathered again, say)."""
+    proxy, and there its files' pictures being made too, with how many wait their turn; and it
+    stops from there, one at a time or all of it, those waiting too: not again till dl-ui starts
+    again (as the job's files are gathered again, say)."""
     monkeypatch.setattr(copies, "FIRST_WALK", 0)
     go, held = threading.Event(), asyncio.Event()  # (the pool's threads, as few as can be)
-    keep, measure = previews.keep_frames, thumbs.measure
+    keep, make = previews.keep_frames, thumbs.from_file
 
     def keep_frames(clip, root, start):  # (in a thread: as they are)
         go.wait(30)
         return keep(clip, root, start)
 
-    async def measuring(file, picture, root):
+    async def making(file, *args):
         await held.wait()
-        return await measure(file, picture, root)
+        return await make(file, *args)
 
     async def source(self, item, options, ctx, run):
         return Media(file_server.url(f"/videos/{item.key}.mp4?seconds=20"), duration=20.0)
 
     monkeypatch.setattr(previews, "keep_frames", keep_frames)
-    monkeypatch.setattr(thumbs, "measure", measuring)
+    monkeypatch.setattr(thumbs, "from_file", making)
     monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
     monkeypatch.setattr(Dummy, "preview_source", source)
     monkeypatch.setattr(previews.Relay, "serving", _serving)
@@ -4339,15 +4342,19 @@ def test_hashing_shows_among_the_running_tasks(settings, registry, file_server, 
     for n in range(3):
         scene(n).save(folder / f"{n}.jpg")
 
-    def hashing() -> dict[tuple[str, str], tuple[list[str], int]]:
-        shown = client.get("/api/tasks").json()
+    def shown(kind: str) -> dict[tuple[str, str], tuple[list[str], int]]:
         return {
             (p["profile"], job["id"]): ([t["what"] for t in group["tasks"]], group["waiting"])
-            for p in shown
+            for p in client.get("/api/tasks").json()
             for job in p["jobs"]
             for group in job["groups"]
-            if group["kind"] == "hashing"
+            if group["kind"] == kind
         }
+
+    hashing = functools.partial(shown, "hashing")
+
+    def making_now() -> tuple[list[str], int]:  # (the download folder's pictures)
+        return shown("pictures").get((":server", "downloads"), ([], 0))
 
     def stop(**what) -> None:
         assert client.post("/api/tasks/stop", json=what).status_code == 200
@@ -4364,32 +4371,36 @@ def test_hashing_shows_among_the_running_tasks(settings, registry, file_server, 
         assert client.get("/api/clips/0/x/v.mp4").status_code == 200
         mine, folder, clip = ("direct", job), (":server", "downloads"), "v.mp4 · clip 1"
         name = client.get(f"/api/jobs/{job}/items").json()[0]["name"]
-        wait_until(lambda: len(hashing().get(folder, ([], 0))[0]) == 2)  # (a picture, and v's)
-        [measured] = set(hashing()[folder][0]) - {clip}
-        assert measured in {"0.jpg", "1.jpg", "2.jpg"}  # (the others waiting their turn)
+        wait_until(lambda: len(making_now()[0]) == 1)
+        [made] = making_now()[0]
+        assert made in {"0.jpg", "1.jpg", "2.jpg"}  # (then the others, and then the video)
+        assert making_now()[1] == 3
         clips = [f"{name} · clip {n}" for n in (1, 2)]
-        assert hashing() == {mine: (clips, 0), folder: (hashing()[folder][0], 2)}
+        assert hashing() == {mine: (clips, 0), folder: ([clip], 0)}
         assert list(hashing()) == [folder, mine]  # (dl-ui's own first)
 
-        def tasks(job_id: str) -> list[dict]:
+        def tasks(job_id: str, kind: str) -> list[dict]:
             return next(
                 group["tasks"]
                 for profile in client.get("/api/tasks").json()
                 for shown in profile["jobs"]
                 if shown["id"] == job_id
                 for group in shown["groups"]
-                if group["kind"] == "hashing"
+                if group["kind"] == kind
             )
 
         copies_ = client.app.state.services.manager.copies
-        stop(job=job, task=tasks(job)[0]["id"])
+        stop(job=job, task=tasks(job, "hashing")[0]["id"])
         wait_until(lambda: hashing()[mine] == (clips[1:], 0))
         client.portal.call(copies_._gather, job)  # (its clip without, not fingerprinted from it)
         assert hashing()[mine] == (clips[1:], 0)
-        [picture] = [task["id"] for task in tasks("downloads") if task["what"] == measured]
-        stop(job="downloads", task=picture)  # (the next one's turn)
-        wait_until(lambda: len(hashing()[folder][0]) == 2 and hashing()[folder][1] == 1)
-        assert measured not in hashing()[folder][0]
+        stop(job="downloads", task=tasks("downloads", "pictures")[0]["id"])  # (the next one's turn)
+        wait_until(lambda: making_now()[0] not in ([], [made]) and making_now()[1] == 2)
+        stop(job="downloads", kind="pictures")  # (all of those: not its hashing)
+        wait_until(lambda: making_now() == ([], 0))
+        assert folder in hashing()
+        client.portal.call(copies_._read_now, "x/0.jpg")  # (not made as it's read again, either)
+        assert making_now() == ([], 0)
         stop(profile=":server")  # (all of it)
         wait_until(lambda: folder not in hashing())
         assert mine in hashing()
@@ -4404,7 +4415,8 @@ def test_videos_are_compared_by_the_clips_they_share(client, file_server, monkey
     else through the relay), told as each is: the same video under another name is a copy;
     another of its name isn't, once their clips are cut. Their pictures count for them: two of
     unlike names, of the same picture (their sites' covers), are copies. Settings' clips changed,
-    those cut before are of other moments than those cut since: no longer compared."""
+    those cut before are of other moments than those cut since: no longer compared. (The clip of
+    one downloaded gets to its job after its frames are fingerprinted: they count all the same.)"""
     patterns = {"trip.mp4": "testsrc", "Trip (1).mp4": "testsrc"}
     patterns |= {"clip.mp4": "testsrc2", "holiday.mp4": "testsrc", "IMG_77.mp4": "testsrc2"}
 
@@ -4415,6 +4427,14 @@ def test_videos_are_compared_by_the_clips_they_share(client, file_server, monkey
     monkeypatch.setattr(Dummy, "previews", lambda self, item: True)
     monkeypatch.setattr(Dummy, "preview_source", source)
     monkeypatch.setattr(previews.Relay, "serving", _serving)
+    share = safefs.share
+
+    def late(source: Path, dest: Path, root: Path) -> None:
+        if source.suffix == ".mp4":
+            wait_until(lambda: source not in thumbs.framing())
+        share(source, dest, root)
+
+    monkeypatch.setattr(safefs, "share", late)
     monkeypatch.setitem(_LISTED, "a", [("trip.mp4", 1), ("clip.mp4", 2), ("holiday.mp4", 3)])
     monkeypatch.setitem(_LISTED, "b", [("Trip (1).mp4", 1), ("clip (1).mp4", 2), ("IMG_77.mp4", 3)])
     jobs = _pictured(client, file_server, monkeypatch, paths=True, fetched=False)
@@ -4450,6 +4470,7 @@ def test_the_download_folders_videos_are_compared_by_the_clips_they_share(
     they're no longer compared by them, till they're cut again."""
     monkeypatch.setattr(copies, "FIRST_WALK", 0)
     monkeypatch.setattr(copies, "AGAIN_AFTER", 0.02)
+    monkeypatch.setattr(pictures.Pictures, "unviewed", _never)  # (cut as they're asked for alone)
     folder = settings.download_dir / "x"
     folder.mkdir(parents=True)
     sources = {"trip.mp4": "testsrc", "IMG_9.mp4": "testsrc", "spin.mp4": "testsrc2"}
@@ -4485,6 +4506,11 @@ def test_the_download_folders_videos_are_compared_by_the_clips_they_share(
         wait_until(lambda: _counted(client, "x") == named | pictured)
 
 
+async def _never(self) -> None:
+    """(What windows show is never done: what's made in the background never gets its turn.)"""
+    await asyncio.Event().wait()
+
+
 def test_a_downloaded_videos_clips_count_whichever_window_cut_them(
     settings, registry, file_server, monkeypatch
 ):
@@ -4514,6 +4540,7 @@ def test_clips_cut_without_hashes_get_them_from_themselves(
     stopped) get them from the clips themselves, in the background, one at a time, a job's and
     the download folder's alike, shown among the running tasks: compared by them as they come."""
     monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(copies.Copies, "_lacks", lambda *args: None)  # (none made but as asked)
     monkeypatch.setattr(copies, "AGAIN_AFTER", 0.02)
     monkeypatch.setattr(sys.modules[__name__], "_LISTED", {"a": [("trip.mp4", 1)]})
 
@@ -4563,35 +4590,34 @@ def test_clips_cut_without_hashes_get_them_from_themselves(
         wait_until(lambda: _dupes(client, jobs["a"]) == [[2, 1]])  # (by their clips, again)
 
 
-def test_the_download_folders_fingerprints_stopped_stay_stopped_as_its_files_are_read_again(
+def test_the_download_folders_pictures_stopped_stay_stopped_as_its_files_are_read_again(
     settings, registry, monkeypatch
 ):
-    """The download folder's pictures whose fingerprints were stopped from the running tasks, one
-    being made and one waiting, aren't fingerprinted as they're read again (their whole checksums
-    had, say), till dl-ui starts again or they change."""
+    """The download folder's files whose pictures were stopped from the running tasks, one being
+    made and one waiting, don't have them made as they're read again (their whole checksums had,
+    say), till dl-ui starts again or they change."""
     monkeypatch.setattr(copies, "FIRST_WALK", 0)
     (folder := settings.download_dir / "x").mkdir(parents=True)
     for n in range(2):
         scene(n).save(folder / f"{n}.png")
-    go, made, measure = threading.Event(), [], thumbs.measure
+    go, made, make = threading.Event(), [], thumbs.from_file
 
-    async def holding(*args, **kwargs):
+    async def holding(*args):
+        made.append(args[0].name)
         await asyncio.to_thread(go.wait, 30)
-        made.append(args[0])
-        return await measure(*args, **kwargs)
+        return await make(*args)
 
-    monkeypatch.setattr(thumbs, "measure", holding)
+    monkeypatch.setattr(thumbs, "from_file", holding)
     with TestClient(create_app(settings, registry)) as client, contextlib.ExitStack() as later:
         later.callback(go.set)
         copies_ = client.app.state.services.manager.copies
-        wait_until(lambda: len(copies_._unmeasured) == 1)  # (one being made, one waiting)
-        stop = {"job": "downloads", "kind": "hashing"}
+        wait_until(lambda: made and len(copies_._unmade) == 1)  # (one being made, one waiting)
+        stop = {"job": "downloads", "kind": "pictures"}
         assert client.post("/api/tasks/stop", json=stop).status_code == 200
-        go.set()
-        wait_until(lambda: copies_._measuring is None)
+        wait_until(lambda: copies_._makes is None)
         for n in range(2):
             client.portal.call(copies_._read_now, f"x/{n}.png")
-        assert (copies_._measuring, made) == (None, [])
+        assert (copies_._makes, len(made)) == (None, 1)
 
 
 def _flipped(data: bytes, *at: int) -> bytes:
@@ -4662,6 +4688,7 @@ def test_the_download_folders_files_of_the_same_bytes_are_exact_copies(
             for job in profile["jobs"]
             if job["id"] == "downloads"
             for group in job["groups"]
+            if group["kind"] == "hashing"
         ]
         name = held[0].rpartition("/")[2]
         assert ([t["what"] for t in folder_shown["tasks"]], folder_shown["waiting"]) == (
@@ -4737,6 +4764,7 @@ def test_checksums_stopped_from_the_running_tasks_stay_stopped(settings, registr
             for job in profile["jobs"]
             if job["id"] == "downloads"
             for group in job["groups"]
+            if group["kind"] == "hashing"
         ]
 
     with TestClient(create_app(settings, registry)) as client, contextlib.ExitStack() as later:
@@ -4862,9 +4890,9 @@ def _counted(client, path: str) -> dict:
 
 def test_the_download_folders_files_are_compared_too(settings, registry, monkeypatch):
     """The download folder's pictures and videos are compared too, from FIRST_WALK on: a picture
-    by what it looks like, its fingerprint made from it (no small copy of it made), a video by
-    its name; not a file of another kind, nor a hidden one. Counted on the folder's listing.
-    One moved to the trash is no longer compared, and one put back is again."""
+    by what it looks like, a video by its name; not a file of another kind, nor a hidden one.
+    Counted on the folder's listing. One moved to the trash is no longer compared, and one put
+    back is again."""
     monkeypatch.setattr(copies, "FIRST_WALK", 0)
     monkeypatch.setattr(copies, "AGAIN_AFTER", 0.02)
     folder = settings.download_dir / "x"
@@ -4890,12 +4918,147 @@ def test_the_download_folders_files_are_compared_too(settings, registry, monkeyp
                 }
             )
         )
-        kept = settings.previews_dir / peeks.FILES
-        assert sorted(p.suffix for p in kept.iterdir()) == [".phash"] * 3
         gone = client.delete("/api/files/x/IMG_0001.png").json()
         wait_until(lambda: _counted(client, "x")["sunset.jpg"] is None)
         client.post("/api/trash/restore", json={"ids": [gone["id"]]})
         wait_until(lambda: _counted(client, "x")["sunset.jpg"] == [2, 2])
+
+
+def test_a_files_picture_and_clips_are_made_as_its_downloaded(settings, registry, monkeypatch):
+    """As a job's files are downloaded, their pictures and videos' clips are made from them, with
+    what they look like, before any window asks, and once for every window: a copy of one is
+    found, and its job's window has them too, its picture still there once it's in the trash."""
+    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(copies, "AGAIN_AFTER", 0.02)
+    monkeypatch.setattr(previews, "chosen", previews.Choice(clip_places=(0.25, 0.75)))
+    files = {"trip.mp4": video(20), "beach.png": picture("red")}
+
+    async def list_items(self, url, options, ctx, run, found=None):
+        beach = "http://127.0.0.1:9/beach.png"  # (as an open directory's: its picture is itself)
+        return [
+            Item("trip.mp4", "trip.mp4"),
+            Item("beach.png", "beach.png", url=beach, thumb=beach),
+        ]
+
+    def found(self, ctx, items):
+        return {item.key: str(ctx.download_dir / "b" / item.key) for item in items}
+
+    monkeypatch.setattr(Dummy, "list_items", list_items)
+    monkeypatch.setattr(Dummy, "paths", found)
+    monkeypatch.setattr(Dummy, "previews", lambda self, item: item.name.endswith(".mp4"))
+    (settings.download_dir / "x").mkdir(parents=True)
+    (settings.download_dir / "x" / "IMG_9.mp4").write_bytes(video(20, index_last=True))
+    with TestClient(create_app(settings, registry)) as client:
+        manager = client.app.state.services.manager
+        wait_until(lambda: manager.copies.gathered and not manager.copies.comparing(), timeout=60)
+        body = {"url": "https://a.b/c", "tool": "dummy", "paused": True}
+        job = client.post("/api/jobs", json=body).json()[0]["id"]
+        wait_listed(client, job)
+        (settings.download_dir / "b").mkdir()
+        for name, content in files.items():
+            (settings.download_dir / "b" / name).write_bytes(content)
+        client.portal.call(manager.store.mark_done, job, {*files})
+        client.portal.call(manager.store.found_at, job, {n: f"b/{f}" for n, f in enumerate(files)})
+        # (by its clips, or its picture)
+        wait_until(lambda: _dupes(client, job) == [[2, 2], None], timeout=60)
+        wait_until(lambda: not (manager.copies.comparing() or manager.copies._makes), timeout=60)
+
+        async def never(*args) -> bool:
+            raise AssertionError("made again")
+
+        for module, made in ((thumbs, "from_file"), (thumbs, "_make"), (previews, "cut")):
+            monkeypatch.setattr(module, made, never)
+        monkeypatch.setattr(pictures, "cut", never)
+        items = f"/api/jobs/{job}/items"
+        for path in (
+            f"{items}/0/thumb",
+            f"{items}/1/thumb",
+            *(f"{items}/0/preview/{n}" for n in (0, 1)),
+        ):
+            assert client.get(path).status_code == 200, path
+        client.delete("/api/files/b/beach.png")
+        beach = client.get(items).json()[1]
+        assert (beach["done"], beach["pictured"]) == (False, True)
+        assert client.get(f"{items}/1/thumb").status_code == 200
+
+
+def test_what_was_there_has_its_pictures_made_after_whats_just_come(
+    settings, registry, monkeypatch
+):
+    """The download folder's files that were there have their pictures made too, the photos
+    first, from the newest, then the videos; a file downloaded meanwhile goes before them (one
+    that comes just after the folder's walked past it, too: it's known from then on)."""
+    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    (folder := settings.download_dir).mkdir(parents=True)
+    for age, name in enumerate(["v.mp4", "c.jpg", "b.jpg", "a.jpg"]):
+        (folder / name).write_bytes(b"x")
+        os.utime(folder / name, (1e9 - age * 60, 1e9 - age * 60))
+    made, first = [], asyncio.Event()
+
+    async def making(real, *args) -> bool:
+        made.append(real.name)
+        await first.wait()
+        return False
+
+    def come(name: str) -> None:
+        (folder / name).write_bytes(b"x")
+        client.portal.call(client.app.state.services.manager.copies.came, [str(folder / name)])
+
+    walked, totals = threading.Event(), browse.totals
+
+    def walking(*args):
+        found = totals(*args)
+        walked.wait(30)
+        return found
+
+    monkeypatch.setattr(browse, "totals", walking)
+    monkeypatch.setattr(thumbs, "from_file", making)
+    with TestClient(create_app(settings, registry)) as client:
+        copies_ = client.app.state.services.manager.copies
+        wait_until(lambda: copies_._since is not None)
+        come("early.jpg")
+        wait_until(lambda: made)
+        walked.set()
+        wait_until(lambda: len(copies_._unmade) == 4)
+        come("new.jpg")
+        wait_until(lambda: "new.jpg" in copies_._unmade)
+        client.portal.call(first.set)
+        wait_until(lambda: len(made) == 6)
+        assert made == ["early.jpg", "new.jpg", "c.jpg", "b.jpg", "a.jpg", "v.mp4"]
+        assert "early.jpg" in copies_._disk
+
+
+def test_pictures_and_clips_last_as_long_as_their_file(settings, registry, monkeypatch):
+    """A month on, the pictures and clips of files that are still there stay (not made again),
+    and those of files gone go, as does what was left half made."""
+    monkeypatch.setattr(copies, "FIRST_WALK", 0)
+    monkeypatch.setattr(previews, "chosen", previews.Choice(clip_places=(0.25, 0.75)))
+    (folder := settings.download_dir / "x").mkdir(parents=True)
+    scene(1).save(folder / "photo.png")
+    scene(2).save(folder / "gone.png")
+    (folder / "clip.mp4").write_bytes(video(20))
+    kept = settings.previews_dir / peeks.FILES
+    with TestClient(create_app(settings, registry)) as client:
+        copies_ = client.app.state.services.manager.copies
+        # (each picture with its fingerprint; the video's length, and its clips with theirs)
+        names = functools.partial(safefs.names, kept, settings.download_dir)
+        wait_until(lambda: len(names()) == 3 * 2 + 1 + 2 * 2 and not copies_._makes, timeout=60)
+        keys = {path: key for key, path in copies_._kept_as.items()}
+    there = {path.name for path in kept.iterdir() if keys["x/gone.png"] not in path.name}
+    (kept / f"{keys['x/photo.png']}-0123abcd.part").touch()
+    for path in kept.iterdir():
+        os.utime(path, (time.time() - 40 * 86400,) * 2)
+    (folder / "gone.png").unlink()
+    made = []
+
+    async def making(real, *args) -> bool:
+        made.append(real.name)
+        return False
+
+    monkeypatch.setattr(thumbs, "from_file", making)
+    with TestClient(create_app(settings, registry)) as client:
+        wait_until(lambda: {path.name for path in kept.iterdir()} == there)
+        assert made == []
 
 
 def test_what_an_open_copies_window_of_the_download_folders_lacks_is_made_first(
@@ -4906,11 +5069,7 @@ def test_what_an_open_copies_window_of_the_download_folders_lacks_is_made_first(
     turn; and they're compared as they come."""
     monkeypatch.setattr(copies, "FIRST_WALK", 0)
     monkeypatch.setattr(copies, "AGAIN_AFTER", 0.02)
-
-    async def never(self):  # (the background's turn never comes)
-        await asyncio.Event().wait()
-
-    monkeypatch.setattr(pictures.Pictures, "unviewed", never)
+    monkeypatch.setattr(pictures.Pictures, "unviewed", _never)
     folder = settings.download_dir / "x"
     folder.mkdir(parents=True)
     for name, seed in (("sunset.jpg", 1), ("Sunset (1).jpg", 1), ("sunset (2).jpg", 3)):
@@ -6040,8 +6199,9 @@ def test_duplicates_settings(settings, registry, file_server, monkeypatch):
 def test_files_are_fingerprinted_and_checksummed_as_many_at_once_as_settings_say(
     settings, registry, monkeypatch
 ):
-    """The download folder's pictures are fingerprinted, and its files checksummed, as many at once
-    as Settings says: one of each, by default; more as soon as it says so, or as more come."""
+    """The download folder's files have their pictures made, what they look like with them, and
+    their checksums, as many at once as Settings says: one of each, by default; more as soon as it
+    says so, or as more come. The photos' come first."""
     monkeypatch.setattr(copies, "FIRST_WALK", 0)
     (folder := settings.download_dir / "x").mkdir(parents=True)
     for n in range(3):
@@ -6049,45 +6209,46 @@ def test_files_are_fingerprinted_and_checksummed_as_many_at_once_as_settings_say
     for n in range(2):
         scene(n).save(folder / f"{n}.jpg")
     held, gates = _holding(monkeypatch)  # (whole checksums)
-    measuring, measure, gate = [], thumbs.measure, threading.Event()
+    making, make, gate = [], thumbs.from_file, asyncio.Event()  # (few threads in the pool)
 
-    async def holding(real, kept, root):
-        measuring.append(real.name)
-        await asyncio.to_thread(gate.wait, 30)
-        return await measure(real, kept, root)
+    async def holding(real, *args):
+        making.append(real.name)
+        await gate.wait()
+        return await make(real, *args)
 
-    monkeypatch.setattr(thumbs, "measure", holding)
+    monkeypatch.setattr(thumbs, "from_file", holding)
 
-    def hashing() -> list[tuple[int, int]]:  # (the download folder's: under way, waiting)
-        return [
-            (len(group["tasks"]), group["waiting"])
+    def shown() -> dict[str, tuple[int, int]]:  # (the download folder's: under way, waiting)
+        return {
+            group["kind"]: (len(group["tasks"]), group["waiting"])
             for profile in client.get("/api/tasks").json()
             for job in profile["jobs"]
             if job["id"] == "downloads"
             for group in job["groups"]
-        ]
+        }
 
     def at_once(**changes) -> None:
         assert client.put("/api/settings", json={"duplicates": changes}).status_code == 200
 
     with TestClient(create_app(settings, registry)) as client, contextlib.ExitStack() as later:
-        later.callback(gate.set)
+        later.callback(client.portal.call, gate.set)
         later.callback(lambda: gates[-1].set())
-        wait_until(lambda: measuring and held)
-        assert hashing() == [(2, 3)]  # (a picture, a checksum; a picture, two checksums waiting)
-        at_once(fingerprints=3)
-        wait_until(lambda: len(measuring) == 2)
+        wait_until(lambda: making and held)
+        assert making[0].endswith(".jpg")
+        assert shown() == {"pictures": (1, 4), "hashing": (1, 2)}
+        at_once(fingerprints=6)
+        wait_until(lambda: len(making) == 5)
         scene(2).save(folder / "2.jpg")
         client.portal.call(client.app.state.services.manager.copies.walk_soon)
-        wait_until(lambda: len(measuring) == 3)  # (as it's found: there's room)
-        assert (len(held), hashing()) == (1, [(4, 2)])
+        wait_until(lambda: len(making) == 6)  # (as it's found: there's room)
+        assert (len(held), shown()) == (1, {"pictures": (6, 0), "hashing": (1, 2)})
         at_once(checksums=3)
         wait_until(lambda: len(held) == 3)
-        gate.set()
+        client.portal.call(gate.set)
         gates[-1].set()
         mp4s = {f"{n}.mp4": [3, 3] for n in range(3)}  # (exact copies: three, downloaded)
         jpgs = dict.fromkeys(f"{n}.jpg" for n in range(3))
-        wait_until(lambda: _counted(client, "x") == jpgs | mp4s and hashing() == [])
+        wait_until(lambda: _counted(client, "x") == jpgs | mp4s and shown() == {})
 
 
 def test_a_sites_requests_rest(client, file_server, monkeypatch):
