@@ -94,9 +94,10 @@ class Broker(sandbox.Broker):
         return super()._socket(listener, jail, nid, args)
 
     def _datagram(self, jail: sandbox.Jail, family: int, protocol: int = 0) -> socket.socket:
-        sock = super()._datagram(jail, family, protocol)
-        if isinstance(jail, Jail):
-            deafen(sock, jail.hears or ())
+        if not isinstance(jail, Jail):
+            return super()._datagram(jail, family, protocol)
+        sock = socket.socket(family, socket.SOCK_DGRAM, protocol)
+        deafen(sock, jail.hears or ())
         return sock
 
     def _connect(self, listener: int, jail: sandbox.Jail, nid: int, pid: int, args: tuple) -> None:

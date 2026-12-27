@@ -16,7 +16,7 @@ keeps, whatever the tool does. This is dl-ui's side of it:
   (``EPERM``), and said in the job's log. A local (Unix) socket: none there (``ENOENT``,
   which musl takes for no nscd). A Direct jail's UDP sockets (DNS's) are the broker's too,
   made as the tool asks for one: so it knows them, connecting one (anywhere: nothing of
-  dl-ui's answers UDP).
+  dl-ui's answers UDP). They hear DNS's servers alone, or the one they're connected to.
 - ``check``: dl-ui starts only where the jail works.
 - ``Beneath``: a path in a folder the tools write too, which dl-ui opens itself, never through
   a link (``safefs``), for a jail's rule to be on what it opened.
@@ -81,6 +81,7 @@ LD_HALF = 0x28
 # seccomp's listener (linux/seccomp.h)
 _RECV, _SEND, _ID_VALID, _ADDFD = 0xC0502100, 0xC0182101, 0x40082102, 0x40182103
 _ADDFD_FLAG_SETFD, _ADDFD_FLAG_SEND = 1, 2
+DNS = 53  # its servers' port (the tests': theirs)
 _KEEPALIVE = 60  # seconds, curl's
 CONNECT_TIMEOUT = 60  # seconds a blocking connection is waited for (the kernel's: ~130)
 _SOCKET = jailer.ARCHES.get(platform.machine(), (0, {"socket": -1}, None))[1]["socket"]
@@ -146,7 +147,7 @@ class Direct:
 
     def allows(self, where: Address) -> bool:
         ip, port = where
-        if ip in self.hosts or (port == 53 and ip in self.resolvers):
+        if ip in self.hosts or (port == DNS and ip in self.resolvers):
             return True
         return public(ip)
 
@@ -393,8 +394,12 @@ class Broker:
                 self._reply(listener, nid, exc.errno or errno.EPERM)
 
     def _datagram(self, jail: Jail, family: int, protocol: int = 0) -> socket.socket:
-        """A UDP socket for a jail."""
-        return socket.socket(family, socket.SOCK_DGRAM, protocol)
+        """A UDP socket for a jail, which hears what's sent from DNS's port alone: it'd be an open
+        port else, for anyone who found it."""
+        sock = socket.socket(family, socket.SOCK_DGRAM, protocol)
+        whose = [(LD_HALF, 0, 0, 0), (jailer.JEQ, 0, 1, DNS)]  # (the first of UDP's header)
+        hears_only(sock, [*whose, (jailer.RET, 0, 0, 0xFFFFFFFF), (jailer.RET, 0, 0, 0)])
+        return sock
 
     def _connect(self, listener: int, jail: Jail, nid: int, pid: int, args: tuple) -> None:
         tool_fd = ctypes.c_int(args[0] & 0xFFFFFFFF).value
@@ -426,7 +431,7 @@ class Broker:
         try:
             if family == socket.AF_INET6:
                 sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
-            if datagram:  # (connected at once)
+            if datagram:  # (connected at once: it hears whom it's connected to, no one else)
                 error = sock.connect_ex(connect_to)
                 sock.setblocking(not flags & os.O_NONBLOCK)
                 jail.datagrams.add(os.fstat(sock.fileno()).st_ino)

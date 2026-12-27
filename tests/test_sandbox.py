@@ -643,6 +643,44 @@ print(json.dumps(found))
 
 
 @jailed
+def test_a_direct_jails_udp_hears_dns_servers_alone(monkeypatch):
+    """What a socket of its own is sent by anyone else, it isn't given: else it'd be an open port.
+    It can't take that off. (Connected to one, it hears that one: the test before.)"""
+    server, stranger = (socket.socket(socket.AF_INET, socket.SOCK_DGRAM) for _ in "ab")
+    server.bind(("127.0.0.1", 0))
+    monkeypatch.setattr(sandbox, "DNS", server.getsockname()[1])
+    code = (
+        ATTEMPT
+        + """
+sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+attempt("the filter off", lambda: sock.setsockopt(socket.SOL_SOCKET, 27, 0))  # SO_DETACH_FILTER
+sock.bind(("0.0.0.0", 0))
+print(sock.getsockname()[1], flush=True)
+sys.stdin.readline()  # (once it's been sent both)
+sock.setblocking(False)
+for name in ("first", "then"):
+    attempt(name, lambda: sock.recv(100).decode())
+print(json.dumps(found))
+"""
+    )
+
+    async def go() -> dict:
+        pipe = asyncio.subprocess.PIPE
+        jail = sandbox.Jail(to=sandbox.Direct(), what="the jail's tests")
+        argv = [sys.executable, "-I", "-c", code]
+        proc = await sandbox.spawn(argv, jail, env=ENV, stdin=pipe, stdout=pipe)
+        port = int(await asyncio.wait_for(proc.stdout.readline(), 60))
+        stranger.sendto(b"a stranger", ("127.0.0.1", port))
+        server.sendto(b"a server", ("127.0.0.1", port))
+        return json.loads((await asyncio.wait_for(proc.communicate(b"go\n"), 60))[0])
+
+    found = asyncio.run(go())
+    server.close()
+    stranger.close()
+    assert found == {"the filter off": "EPERM", "first": "a server", "then": "EAGAIN"}
+
+
+@jailed
 def test_a_blocking_connection_is_waited_for_a_while_only(monkeypatch):
     """Else a jail could hold the broker's workers up (and every other jail's connections)
     with connections that never come."""
